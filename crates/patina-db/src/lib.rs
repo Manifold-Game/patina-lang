@@ -1267,6 +1267,17 @@ impl Db {
                 prelude.dep_components.push((m.clone(), n.clone(), held));
             }
         }
+        // Each dependency's `sync(viewers)` vars, by its components' keys [A5].
+        for (_, module, text, _) in &surfaces {
+            for (c, v) in patina_sema::interface::viewers_vars(text) {
+                let key = format!(
+                    "{}:{}.{v}",
+                    prelude.key_ns(module),
+                    patina_sema::predict::snake(&c)
+                );
+                prelude.dep_viewers.insert(key);
+            }
+        }
         // Each component's key, in its mod's key namespace: a team kind's entry is
         // keyed like its component [M6; rung 13].
         for (_, module, _, parse) in &surfaces {

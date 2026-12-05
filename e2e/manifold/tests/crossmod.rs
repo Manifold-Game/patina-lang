@@ -1216,8 +1216,10 @@ fn a_loops_filter_runs_for_the_items_that_offer_its_trait() {
     a_mod(
         &poker,
         POKER,
-        &format!("{VAULT} = \"^0.1\"
-"),
+        &format!(
+            "{VAULT} = \"^0.1\"
+"
+        ),
         "component Poker {
     sync var looped = 0
     sync var filtered = 0
@@ -2660,6 +2662,8 @@ component Finder {
         }
         server.step_with(&mut [&mut ada], 1).unwrap();
     }
+    // The chunks around the body load before a block is set in them.
+    server.step_with(&mut [&mut ada], 60).unwrap();
     let body = body.expect("ada's body");
     let at = support::position(&mut server, body);
     let near = [
@@ -2730,4 +2734,183 @@ fn a_second_glue_mods_clashing_offer_for_a_block_type_is_refused_at_load() {
             && p.contains(&format!("`{GLUE_TOO}`"))),
         "the clash refused at load, both mods named: {problems:#?}"
     );
+}
+
+/// Inside a glue on another mod's block type there is no entity (A6; the owner's
+/// decision, 2026-12-05): a bare `play_cue(…, at: self.position)` reaches the world,
+/// heard by the player near the rail, and `self.cell` is the rail's `BlockPos`, the
+/// cell `world.is_empty` reads. The trait's function is `acts`, so it may play a
+/// sound.
+#[test]
+fn a_glue_on_a_block_plays_a_cue_at_it_and_knows_its_cell() {
+    home();
+    const ANSWERS_FINDER: &str = "patina-r7-answers-finder";
+    const ANSWERS_GLUE: &str = "patina-r7-answers-glue";
+    let tmp = tempfile::tempdir().unwrap();
+    let content = support::repo().join("tests/mods/test-patina");
+    let rails_dir = tmp.path().join(RAILS);
+    rails(&rails_dir);
+    let finder = tmp.path().join(ANSWERS_FINDER);
+    a_mod(
+        &finder,
+        ANSWERS_FINDER,
+        "",
+        "pub trait Flares {
+    fn flare() -> int acts
+}
+
+component Finder {
+    sync var found = 0
+    sync var total = 0
+
+    on use(user: Entity) {
+        for s in world.all(Flares, within: 8m, of: entity.position) {
+            found += 1
+            total += s.flare()
+        }
+    }
+}
+",
+    );
+    let glue = tmp.path().join(ANSWERS_GLUE);
+    write(
+        &glue,
+        "mod.toml",
+        &format!(
+            "[package]
+id = \"{ANSWERS_GLUE}\"
+name = \"{ANSWERS_GLUE}\"
+display_name = \"{ANSWERS_GLUE}\"
+version = \"0.1.0\"
+sdk = \"0.2\"
+side = \"both\"
+kind = \"game-module\"
+wasm = \"{}.component.wasm\"
+data_format = 1
+
+[deps]
+{RAILS} = \"^0.1\"
+{ANSWERS_FINDER} = \"^0.1\"
+test-patina = \"^0.1\"
+
+[permissions]
+uses = [\"gameplay.presentation\"]
+
+[runtime]
+memory = \"scratch\"
+",
+            ANSWERS_GLUE.replace('-', "_")
+        ),
+    );
+    write(
+        &glue,
+        "scripts/main.pta",
+        "extend patina_e2e_rails.Rail: Flares {
+    fn flare() -> int acts {
+        play_cue(@test:door_creak, at: self.position)
+        if world.is_empty(self.cell) {
+            return -1
+        }
+        return self.cell.x * 1000 + self.cell.y
+    }
+}
+",
+    );
+    Session::open(&rails_dir, &[])
+        .build()
+        .expect("the rails build");
+    Session::open(&finder, &[])
+        .build()
+        .expect("the finder builds");
+    Session::open(&glue, &[rails_dir.clone(), finder.clone(), content.clone()])
+        .build()
+        .expect("the glue builds against all three");
+    let players = tmp.path().join(PACK);
+    player_pack(&players, PACK, &[], true);
+    write(
+        &players,
+        "data/archetypes/rig.ron",
+        &format!(
+            "Archetype(id: \"{PACK}:rig\", persistence: External,
+    components: {{
+        \"manifold-sim:position\": (),
+        \"{ANSWERS_FINDER}:finder\": (),
+        \"{ANSWERS_FINDER}:finder--public\": (),
+    }})
+"
+        ),
+    );
+    let booted = ModTest::at(&finder)
+        .with_dev_mod(&content)
+        .with_dev_mod(&rails_dir)
+        .with_dev_mod(&glue)
+        .with_dev_mod(&players)
+        .boot()
+        .expect("the mods boot");
+    let mut server = booted
+        .serve_with(
+            ServeOptions::default()
+                .development()
+                .fill_block(format!("{PACK}:floor")),
+        )
+        .expect("a development session");
+    let creak = server
+        .sound_event_id("test:door_creak")
+        .unwrap()
+        .expect("the creak is a sound event");
+    let mut ada = server.join("ada").expect("ada joins");
+    let mut body = None;
+    for _ in 0..400 {
+        body = ada
+            .player_id()
+            .and_then(|p| support::body_of(&mut server, p));
+        if body.is_some() {
+            break;
+        }
+        server.step_with(&mut [&mut ada], 1).unwrap();
+    }
+    // The chunks around the body load before a block is set in them.
+    server.step_with(&mut [&mut ada], 60).unwrap();
+    let body = body.expect("ada's body");
+    let at = support::position(&mut server, body);
+    let near = [
+        at.x.floor() as i32 + 2,
+        at.y.floor() as i32,
+        at.z.floor() as i32,
+    ];
+    let rail = format!("{RAILS}:rail");
+    server.set_block(near, &rail).unwrap();
+    let rig = support::spawn(&mut server, &format!("{PACK}:rig"), at);
+    server.step_with(&mut [&mut ada], 2).unwrap();
+    assert_eq!(
+        server.block_at(near).unwrap().as_deref(),
+        Some(rail.as_str())
+    );
+    let heard_before = ada
+        .sound_events()
+        .iter()
+        .filter(|s| s.event == creak)
+        .count();
+    support::use_entity(&mut server, body, rig);
+    server.step_with(&mut [&mut ada], 10).unwrap();
+    let got = ints(&support::part(
+        &mut server,
+        rig,
+        &format!("{ANSWERS_FINDER}:finder--public"),
+    ));
+    let heard = ada
+        .sound_events()
+        .iter()
+        .filter(|s| s.event == creak)
+        .count()
+        - heard_before;
+    let problems = support::notices(&mut server);
+    server.shutdown().unwrap();
+    assert!(problems.is_empty(), "no problem: {problems:#?}");
+    assert_eq!(
+        got,
+        [1, i64::from(near[0]) * 1000 + i64::from(near[1])],
+        "the rail found, and its cell is where it was set"
+    );
+    assert_eq!(heard, 1, "the glue's cue, played at the rail, reached ada");
 }

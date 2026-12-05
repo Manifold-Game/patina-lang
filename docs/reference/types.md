@@ -418,6 +418,12 @@ structs, components and blocks offer. All three are declared in [Items](items.md
   without values compare with `==`, also in an enum whose other cases carry values
   (`reason == .gone`); two values of such an enum, or a case with its values, don't
   (P0903): take them apart with `match`.
+- A component var may hold an enum whose cases carry values (`sync var phase =
+  Phase.idle`): saved and synced as its case and that case's values, which are what a
+  saved struct's field may be or a block's place (P0407). It starts at a case written
+  out that carries nothing, or at its first case when none is written and that case
+  carries nothing (P0434). A screen binds its case's name, `….phase.case`, and its
+  values by their names, `….phase.left`.
 - A value whose type is a trait is a **thing**: one component of one entity, or one
   block, that offers the trait. Only what the trait promises can be called on it, plus
   `.entity`, `.position` and `.block` (the block it is, or `none`; a block is asked its
@@ -519,7 +525,7 @@ engine to say whether an entity has it, and says so.
   `Style` (`.chat`, the default, `.title`, `.subtitle` or `.hint`) and `for:` how long a
   title, subtitle or hint stays up (`for: 3s`). Messages are sent when the run succeeds;
   a failed run sends none. The base library's `Zone.tell` tells the players in a zone
-  the same way.
+  the same way, and `Zone.players()` lists them.
 
 ```patina
 component Counter {

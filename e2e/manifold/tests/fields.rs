@@ -25,6 +25,8 @@
 //!   `Referee` adds a part; the engine's development reload adds it to the running
 //!   world (`reload_adds_components`), the compiler says nothing, and the round
 //!   carries on.
+//! - `a_setting_renamed_with_was_keeps_a_placed_things_value` (A1): a setting an
+//!   editor set, saved, renamed with `was` while the game is off, loads its value.
 //! - `field_changes_across_a_save_and_a_restart`: save, quit, rename and change a
 //!   type, load: the saved copy upgrades and the paused round carries on; then a
 //!   second restart whose edit moves a wait loses the round, and `on load`
@@ -1092,6 +1094,54 @@ fn a_first_synced_var_is_added_live() {
         "{:?}",
         problems(&mut server)
     );
+}
+
+/// A setting renamed with `was` keeps a placed thing's saved value [A1; the owner's
+/// decision, 2026-12-05]: the round's `points_to_win`, set to 7 as an editor sets
+/// it and saved with the world, is renamed `goal` while the game is off (declared
+/// first, so the part's bytes are in a new order); loaded, `goal` is 7, not its
+/// default of 100. Renamed without `was`, it starts again at 100.
+#[test]
+fn a_setting_renamed_with_was_keeps_a_placed_things_value() {
+    for (was, want) in [(" was points_to_win", 7), ("", 100)] {
+        let tmp = tempfile::tempdir().unwrap();
+        let saves = tmp.path().join("saves");
+        std::fs::create_dir_all(&saves).unwrap();
+        let Round {
+            mut session,
+            mut server,
+            mut ada,
+            carrier,
+        } = start(tmp.path(), Some(&saves), |s| s);
+        set_setting(&mut server, carrier, 3, DynScalar::I64(7));
+        step(&mut server, &mut ada, 2);
+        ada.leave();
+        server.shutdown().expect("a clean shutdown saves the world");
+
+        let edited = session
+            .file("king_of_the_hill.pta")
+            .replace("    let points_to_win = 100
+", "")
+            .replace(
+                "    let hill: Zone ",
+                &format!("    let goal = 100{was}
+    let hill: Zone "),
+            )
+            .replace(">= points_to_win", ">= goal");
+        let saved = session
+            .save("king_of_the_hill.pta", &edited)
+            .unwrap_or_else(|e| panic!("the edit compiles: {e:#?}"));
+        eprintln!("the build's warnings: {:?}", saved.warnings);
+
+        let mut server = boot_server(&session.dir, tmp.path(), Some(&saves));
+        server.step(2).unwrap();
+        let carrier = carrying(&mut server, KOTH).expect("the saved world's carrier");
+        let b = bytes_of(&mut server, carrier, KOTH_SETTINGS);
+        assert!(!b.is_empty(), "the saved settings");
+        let goal = zigzag(varint(&b, &mut 0));
+        eprintln!("`goal`{was}: {goal}");
+        assert_eq!(goal, want, "`goal`{was} after the load");
+    }
 }
 
 #[test]

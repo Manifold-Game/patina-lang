@@ -345,3 +345,82 @@ fn a_realms_screen_close_needs_an_engine_that_names_the_realms_carrier() {
         "{said:#?}"
     );
 }
+
+// ---- A dependency's screen [A5; the owner's decision, 2026-12-05] -------------------
+
+/// A mod's surface marks each `sync(viewers)` var of its components, `pub` or not
+/// (`// viewers Stall.bids`), so a dependent's client code opening the dependency's
+/// screen that shows one is P0891 too; the dependency's screen showing synced state
+/// still opens.
+#[test]
+fn client_code_opens_no_dependencys_screen_that_shows_its_viewers_state() {
+    let Some(backend) = backend() else { return };
+    // The provider `market`: a stall whose bids only the screen's viewers have, and
+    // its two screens.
+    let mut db = patina_db::Db::new(Arc::clone(&backend));
+    db.set_assets(assets());
+    db.set_file(
+        "scripts/market.pta",
+        "pub component Stall {
+    sync(viewers) var bids = 0
+    sync var price = 3
+}
+"
+        .to_string(),
+    );
+    let b = db.build("market", &Default::default());
+    assert!(!b.has_errors(), "{:#?}", b.diagnostics);
+    let surface = db.interface("market");
+    assert!(
+        surface.text.contains("// viewers Stall.bids\n"),
+        "{}",
+        surface.text
+    );
+    assert!(!surface.text.contains("// viewers Stall.price"));
+    // The dependent reads the provider's screens as it reads its folder.
+    let mut a = assets();
+    for (stem, bind) in [
+        ("bids", "market:stall.bids"),
+        ("price", "market:stall.price"),
+    ] {
+        patina_manifold::assets::add_screen_file(
+            &mut a,
+            "market",
+            stem,
+            &format!(
+                r#"UiDocument(format_version: 1, root: Screen(
+    title: Literal("Stall"),
+    subject: Entity(with: "market:stall"),
+    root: Label(text: Bind("{bind}")),
+))"#
+            ),
+        );
+    }
+    let open = |line: &str| {
+        let src = format!(
+            "client component StallHud {{
+    on frame(dt: time) {{
+        {line}
+    }}
+}}
+"
+        );
+        let mut db = patina_db::Db::new(Arc::clone(&backend));
+        db.set_assets(a.clone());
+        db.set_file("scripts/game.pta", src.clone());
+        db.set_interfaces(vec![surface.clone()]);
+        let b = db.build("game", &Default::default());
+        (errors(&b, &src), b)
+    };
+    let (got, b) = open("me.open_screen(@market:bids, on: entity)");
+    assert_eq!(got, [("P0891", "@market:bids".to_string())], "{got:?}");
+    let words = &b
+        .diagnostics
+        .iter()
+        .find(|d| d.code == "P0891")
+        .unwrap()
+        .message;
+    assert!(words.contains("`market:stall.bids`"), "{words}");
+    let (got, _) = open("me.open_screen(@market:price, on: entity)");
+    assert!(got.is_empty(), "{got:?}");
+}

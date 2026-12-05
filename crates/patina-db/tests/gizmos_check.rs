@@ -167,3 +167,29 @@ fn an_arrow_sets_a_distance_not_an_angle() {
     let e = o.only();
     assert_eq!((e.line, e.token.as_str()), (3, "open_angle"), "{e:?}");
 }
+
+/// A point and a box set a place (`Vec3`): another kind is a type error at `sets:`
+/// [A2].
+#[test]
+fn a_point_or_a_box_sets_a_place_not_an_angle() {
+    let o = with_hinge(
+        "gizmo for Hinge {
+    on draw(selected: bool) {
+        handle.point(at: pivot.position).drag(sets: open_angle)
+    }
+}
+",
+    );
+    let e = o.only();
+    assert_eq!((e.line, e.token.as_str()), (3, "open_angle"), "{e:?}");
+    let o = with_hinge(
+        "gizmo for Hinge {
+    on draw(selected: bool) {
+        handle.box(at: pivot.position, size: 1m * .up).drag(sets: open_angle)
+    }
+}
+",
+    );
+    let e = o.only();
+    assert_eq!((e.line, e.token.as_str()), (3, "open_angle"), "{e:?}");
+}

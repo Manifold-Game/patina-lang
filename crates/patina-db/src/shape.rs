@@ -147,6 +147,7 @@ fn setting(x: &SettingSig, s: &mut Sides) {
         range,
         public,
         placed,
+        was,
     } = x;
     s.what(&(
         name,
@@ -157,6 +158,7 @@ fn setting(x: &SettingSig, s: &mut Sides) {
         tooltip,
         public,
         placed,
+        was,
     ));
     s.what(&range.as_ref().map(|r| (&r.low, &r.high, &r.step, &r.text)));
     s.what(&(
@@ -477,6 +479,7 @@ pub fn host(prelude: &HostPrelude) -> Key {
         text_per_reader,
         imports: _,
         dep_components: _,
+        dep_viewers: _,
         data_scripts: _,
         scripts_offered: _,
     } = prelude;
@@ -528,6 +531,7 @@ pub fn types(prelude: &HostPrelude, host: Key, s: &mut Sides) {
         text_per_reader: _,
         imports,
         dep_components,
+        dep_viewers,
         data_scripts,
         scripts_offered,
     } = prelude;
@@ -548,7 +552,15 @@ pub fn types(prelude: &HostPrelude, host: Key, s: &mut Sides) {
         component_keys,
         screens,
         key_namespaces,
-        (imports, dep_components, data_scripts, scripts_offered),
+        // And a dependency's `sync(viewers)` vars: which screens client code opens
+        // [A5].
+        (
+            imports,
+            dep_components,
+            data_scripts,
+            scripts_offered,
+            dep_viewers,
+        ),
     ));
     // The mod's table of its dependencies' types held by their mod's name, and which
     // file is whose surface [X1].

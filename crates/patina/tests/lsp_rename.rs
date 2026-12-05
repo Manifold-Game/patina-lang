@@ -427,6 +427,162 @@ fn a_var_renamed_follows_into_the_archetype_values_that_set_it() {
     assert_eq!(c.stop(), 0);
 }
 
+/// A setting renamed as a var is [A1; the owner's decision, 2026-12-05]: its uses,
+/// `was <old>` so a placed thing's saved value carries over, and the archetypes'
+/// fields of the settings part (a map's value, a patch's path); another component's
+/// setting of the same name stays; a rename can start from the archetype's field,
+/// and a rename back takes the new name out of `was`.
+#[test]
+fn a_setting_renamed_gets_was_and_follows_into_the_archetype_values_that_set_it() {
+    let Some(engine) = engine() else { return };
+    let dir = folder("rename-settings");
+    let m = dir.join("patina-counter");
+    copy_test_mod("patina-counter", &m);
+    write(
+        &m,
+        "scripts/counter.pta",
+        "component Counter {
+    let step = 2 // How much a use counts.
+    sync var clicks = 0
+
+    on use(by: Player) {
+        clicks += step
+        by.tell(\"{clicks} in all, {step} a use\")
+    }
+}
+
+component Echo {
+    let step = 1
+}
+",
+    );
+    write(
+        &m,
+        "data/archetypes/post.ron",
+        "Archetype(id: \"patina-counter:post\", persistence: Saved,
+    components: {
+        \"manifold-sim:position\": (),
+        \"patina-counter:counter\": (),
+        \"patina-counter:counter--public\": (),
+        \"patina-counter:counter--settings\": (step: 5),
+        \"patina-counter:echo--settings\": (step: 3),
+    })
+",
+    );
+    write(
+        &m,
+        "data/archetypes/post.update.ron",
+        "[Patch(target: \"patina-counter:post\", ops: [
+    Set(path: [\"components\", \"patina-counter:counter--settings\", \"step\"], value: 7),
+])]
+",
+    );
+    let mut c = Client::start(Some(&engine), json!({}));
+    let script = c.open(&m.join("scripts/counter.pta"));
+    let post = c.open(&m.join("data/archetypes/post.ron"));
+    let patch = c.open(&m.join("data/archetypes/post.update.ron"));
+    c.open(&m.join("assets/ui/hud/counter.ui.ron"));
+    no_errors(&mut c, &script);
+
+    // From a use in the script: what can be renamed is the setting, by its name.
+    let at = c.pos(&script, "clicks += step", 0, 10);
+    let p = prepare(&mut c, &script, at.clone());
+    assert_eq!(p["result"]["placeholder"], "step", "{p:#}");
+    let r = rename(&mut c, &script, at, "stride");
+    assert!(r["error"].is_null(), "{r:#}");
+    let s = c.text(&script).to_string();
+    assert!(
+        s.contains(
+            "    let stride = 2 was step // How much a use counts.
+"
+        ),
+        "{s}"
+    );
+    assert!(
+        s.contains(
+            "clicks += stride
+"
+        ),
+        "{s}"
+    );
+    assert!(s.contains("{clicks} in all, {stride} a use"), "{s}");
+    assert!(
+        s.contains(
+            "    let step = 1
+"
+        ),
+        "{s}"
+    );
+    let data = c.text(&post).to_string();
+    assert!(
+        data.contains("\"patina-counter:counter--settings\": (stride: 5),"),
+        "{data}"
+    );
+    assert!(
+        data.contains("\"patina-counter:echo--settings\": (step: 3),"),
+        "{data}"
+    );
+    assert!(
+        c.text(&patch)
+            .contains("[\"components\", \"patina-counter:counter--settings\", \"stride\"]")
+    );
+    no_errors(&mut c, &script);
+    no_errors(&mut c, &post);
+
+    // A setting's new name is a small-letter name no member has.
+    let at = c.pos(&script, "let stride", 0, 4);
+    let r = rename(&mut c, &script, at.clone(), "Stride");
+    assert!(
+        r["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("a setting's name starts with a small letter"),
+        "{r:#}"
+    );
+    let r = rename(&mut c, &script, at, "clicks");
+    assert!(
+        r["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("already has a member `clicks`"),
+        "{r:#}"
+    );
+
+    // Back to `step`, from the archetype's field: `step` leaves `was`, and `stride`
+    // heads it, as a var's rename back does.
+    let at = c.pos(&post, "stride: 5", 0, 1);
+    let p = prepare(&mut c, &post, at.clone());
+    assert_eq!(p["result"]["placeholder"], "stride", "{p:#}");
+    assert_eq!(covered(c.text(&post), &p["result"]["range"]), "stride");
+    let r = rename(&mut c, &post, at, "step");
+    assert!(r["error"].is_null(), "{r:#}");
+    let s = c.text(&script).to_string();
+    assert!(
+        s.contains(
+            "    let step = 2 was stride // How much a use counts.
+"
+        ),
+        "{s}"
+    );
+    assert!(c.text(&post).contains("counter--settings\": (step: 5),"));
+    assert!(
+        c.text(&patch)
+            .contains("\"patina-counter:counter--settings\", \"step\"]")
+    );
+    // `Echo.step`, from its field: `Counter`'s stays.
+    let at = c.pos(&post, "step: 3", 0, 1);
+    let r = rename(&mut c, &post, at, "beat");
+    assert!(r["error"].is_null(), "{r:#}");
+    assert!(c.text(&script).contains(
+        "    let beat = 1 was step
+"
+    ));
+    assert!(c.text(&post).contains("echo--settings\": (beat: 3),"));
+    assert!(c.text(&post).contains("counter--settings\": (step: 5),"));
+    no_errors(&mut c, &script);
+    assert_eq!(c.stop(), 0);
+}
+
 /// The quest's types, and the world component whose function its `Check` names
 /// [Q1].
 const QUESTS: &str = "pub data Chapter in \"quests/\"

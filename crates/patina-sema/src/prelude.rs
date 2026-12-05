@@ -343,6 +343,10 @@ pub struct HostPrelude {
     /// dependency has a component of that name: then `beltworks.Conveyor`, which code
     /// names by qualifying it or through an `import` [X1].
     pub dep_components: Vec<(String, String, String)>,
+    /// Each dependency's `sync(viewers)` vars its surface marks, as `<component
+    /// key>.<var>` (`base:auction.bids`): what a screen client code opens may not
+    /// show (P0891) [A5].
+    pub dep_viewers: std::collections::BTreeSet<String>,
     /// Every `Script("…")` name the mod's data files write, in name order, once
     /// each: what a `Script` value can be when its code calls it
     /// (`condition(player)`) [Q1; the owner's decision, 2026-12-04].

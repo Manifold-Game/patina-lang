@@ -428,6 +428,9 @@ pub struct SettingSig {
     /// `Reference`, which protects what it points at from code's despawns and is
     /// cleared when the thing is destroyed. Read unset, it fails the run naming it.
     pub placed: bool,
+    /// Its old names, newest first: `let reach = 4m was range`, so a placed thing's
+    /// saved value of it carries over [A1; the owner's decision, 2026-12-05].
+    pub was: Vec<String>,
 }
 
 /// A setting's range [E6]: inclusive ends and the notches values snap to, counted
@@ -2834,6 +2837,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                         range: None,
                         public: s.is_pub(),
                         placed: false,
+                        was: s.was().iter().map(|t| t.text.clone()).collect(),
                     })),
                 },
                 Member::Needs(n) => {
@@ -3178,13 +3182,15 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                 _ => {}
             }
         }
-        // Old names [O5]: a var's old name is free, and given once.
+        // Old names [O5]: a var's or a setting's old name is free, and given once
+        // [A1; the owner's decision, 2026-12-05].
         let mut olds: Vec<(String, TextRange)> = Vec::new();
-        for member in members.iter().filter_map(|m| match m {
-            Member::Var(v) => Some(v),
+        for was in members.iter().filter_map(|m| match m {
+            Member::Var(v) => Some(v.was()),
+            Member::Setting(s) => Some(s.was()),
             _ => None,
         }) {
-            for t in member.was() {
+            for t in was {
                 if let Some(r) = sig.member_range(&t.text) {
                     out.diagnostics.push(
                         Diagnostic::error(
@@ -3193,14 +3199,14 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                             format!("`{}` is still a member of `{}`, so it can't be an old name", t.text, sig.name),
                         )
                         .label(r, "declared here")
-                        .help("`was` names what a var was called before; a var of that name now would take its saved value"),
+                        .help("`was` names what a var or a setting was called before; a member of that name now would take its saved value"),
                     );
                 } else if let Some((_, first)) = olds.iter().find(|(n, _)| *n == t.text) {
                     out.diagnostics.push(
                         Diagnostic::error(
                             "P0962",
                             t.range,
-                            format!("`{}` is already an old name of another var", t.text),
+                            format!("`{}` is already an old name of another member", t.text),
                         )
                         .label(*first, "here"),
                     );
@@ -5495,7 +5501,35 @@ fn var_sig_in(
                 (ty, default_of(ty))
             }
         },
-        (Some((ty, _)), None) => (ty, default_of(ty)),
+        (Some((ty, _)), None) => {
+            // An enum whose cases carry values starts at its first case, when that
+            // one carries nothing: no value is made up for one [A9].
+            if let Ty::Payload(p) = ty
+                && let Some((first, values)) = p.cases.first()
+                && !values.is_empty()
+            {
+                let empty = p.cases.iter().find(|(_, fs)| fs.is_empty());
+                diags.push(
+                    Diagnostic::error(
+                        "P0434",
+                        name.range,
+                        format!(
+                            "`{}` would start at `{first}`, whose values nothing gives: write the case it starts at",
+                            name.text
+                        ),
+                    )
+                    .help(match empty {
+                        Some((c, _)) => format!(
+                            "a var starts at a case that carries nothing: `var {}: … = .{c}`",
+                            name.text
+                        ),
+                        None => "every case carries values: keep it as one that may be missing (`?`), starting at `none`".to_string(),
+                    }),
+                );
+                return None;
+            }
+            (ty, default_of(ty))
+        }
         (None, Some((value, vty, range))) => {
             if vty == Ty::None {
                 diags.push(
@@ -5631,6 +5665,13 @@ fn var_type_ok(ty: Ty) -> bool {
         Ty::Map(kv) if saved_map_key_ok(kv.0) => map_value_ok(kv.1),
         // A list of what a kept list may hold [T3; lang-core-2].
         Ty::List(t) => list_item_ok(*t),
+        // An enum whose cases carry values: saved and synced as its case, then that
+        // case's values, as one that may be missing is [A9; the owner's decision,
+        // 2026-12-05].
+        Ty::Payload(p) => p
+            .cases
+            .iter()
+            .all(|(_, fs)| fs.iter().all(|(_, f)| case_value_ok(*f))),
         // A place, or a struct of plain values, that may be missing: saved and
         // synced as an optional record [A4, F1].
         Ty::Opt(t) => match *t {
@@ -6171,6 +6212,9 @@ fn default_of(ty: Ty) -> Const {
         t if t.is_floating() => Const::float(0.0),
         // An enum's first case.
         Ty::Enum(id) => Const::Enum(id, 0),
+        // The first case of an enum whose cases carry values, when it carries none
+        // (the var's check says so otherwise) [A9].
+        Ty::Payload(_) => Const::Case(0),
         _ => Const::Int(0),
     }
 }
@@ -6443,6 +6487,7 @@ fn setting_sig_in(
             // places a team.
             placed: !matches!(ty, Ty::Host(h)
                 if cx.prelude.types.get(h.id as usize).is_some_and(|t| t.name == "Team")),
+            was: s.was().iter().map(|t| t.text.clone()).collect(),
         });
     }
     let Some(e) = s.init() else {
@@ -6468,12 +6513,23 @@ fn setting_sig_in(
         Some(_) => None,
         None => struct_named(e, cx),
     };
-    let (init, ty, plain) = match as_struct {
-        Some(sty) => {
+    // A place setting: `Vec3(x: 0m, y: 2m, z: 0m)`, in the entity's frame [A2; the
+    // owner's decision, 2026-12-05].
+    let as_place = match declared {
+        Some(d @ Ty::Host(h)) if h.repr == crate::ty::Repr::Point => Some(d),
+        Some(_) => None,
+        None => place_named(e, cx),
+    };
+    let (init, ty, plain) = match (as_struct, as_place) {
+        (Some(sty), _) => {
             let c = struct_setting(e, sty, &name.text, cx, diags)?;
             (c, sty, false)
         }
-        None => setting_value(e, declared, cx, diags)?,
+        (None, Some(pty)) => {
+            let c = place_setting(e, &name.text, cx, diags)?;
+            (c, pty, false)
+        }
+        (None, None) => setting_value(e, declared, cx, diags)?,
     };
     let (init, ty) = match declared {
         None => (init, ty),
@@ -6518,6 +6574,7 @@ fn setting_sig_in(
         range,
         public: s.is_pub(),
         placed: false,
+        was: s.was().iter().map(|t| t.text.clone()).collect(),
     })
 }
 
@@ -6907,6 +6964,130 @@ fn struct_named(e: ast::Expr<'_>, cx: &ItemCx<'_>) -> Option<Ty> {
         return None;
     };
     cx.prelude.strukt(&t.text).map(|sig| sig.ty)
+}
+
+/// The place a setting's default names by writing one (`Vec3(x: 1m, y: 0m, z: 0m)`),
+/// when no type is written: the prelude's `Vec3`.
+fn place_named(e: ast::Expr<'_>, cx: &ItemCx<'_>) -> Option<Ty> {
+    let ExprKind::Call {
+        callee: Some(c), ..
+    } = e.kind()
+    else {
+        return None;
+    };
+    let ExprKind::Name(t) = c.kind() else {
+        return None;
+    };
+    cx.prelude
+        .host_ty(&t.text)
+        .filter(|ty| matches!(ty, Ty::Host(h) if h.repr == crate::ty::Repr::Point))
+}
+
+/// The three axes of a place setting, in order.
+const PLACE_AXES: [&str; 3] = ["x", "y", "z"];
+
+/// A place setting's default, `Vec3(x: 1m, y: 2m, z: 0m)`: each axis labelled and a
+/// distance written out, in the entity's frame (x east, y up, z south of the entity
+/// as it was placed, turned with it). Every axis is given: a place has no default
+/// of its own [A2; the owner's decision, 2026-12-05].
+fn place_setting(
+    e: ast::Expr<'_>,
+    setting: &str,
+    cx: &ItemCx<'_>,
+    diags: &mut Vec<Diagnostic>,
+) -> Option<Const> {
+    let (callee, args) = match e.kind() {
+        ExprKind::Paren(Some(inner)) => return place_setting(inner, setting, cx, diags),
+        ExprKind::Call {
+            callee: Some(c),
+            args,
+        } => (c, args),
+        _ => {
+            diags.push(
+                Diagnostic::error(
+                    "P0409",
+                    e.range(),
+                    "a place setting's default is the place written out: `Vec3(x: 0m, y: 0m, z: 0m)`",
+                )
+                .help("each axis labelled, a distance from the entity in its own frame"),
+            );
+            return None;
+        }
+    };
+    let named_vec3 = matches!(callee.kind(), ExprKind::Name(t)
+        if cx.prelude.host_ty(&t.text).is_some_and(|ty| matches!(ty, Ty::Host(h) if h.repr == crate::ty::Repr::Point)));
+    if !named_vec3 {
+        diags.push(Diagnostic::error(
+            "P0301",
+            e.range(),
+            format!(
+                "`{setting}` is a `Vec3`, and its default isn't one: write `Vec3(x: 0m, y: 0m, z: 0m)`"
+            ),
+        ));
+        return None;
+    }
+    let mut given: [Option<Const>; 3] = [None, None, None];
+    let mut ok = true;
+    for a in args {
+        let (Some(label), Some(v)) = (a.label(), a.value()) else {
+            diags.push(
+                Diagnostic::error(
+                    "P0430",
+                    a.range(),
+                    "each value of a `Vec3` says which axis it is",
+                )
+                .help("write `x: 1m`, `y: 1m` or `z: 1m`"),
+            );
+            ok = false;
+            continue;
+        };
+        let Some(i) = PLACE_AXES.iter().position(|x| *x == label.text) else {
+            diags.push(
+                Diagnostic::error(
+                    "P0431",
+                    label.range,
+                    format!("`Vec3` has no field `{}`", label.text),
+                )
+                .help("its axes are `x`, `y` and `z`"),
+            );
+            ok = false;
+            continue;
+        };
+        if given[i].is_some() {
+            diags.push(Diagnostic::error(
+                "P0432",
+                label.range,
+                format!("`{}` is given twice", label.text),
+            ));
+            ok = false;
+            continue;
+        }
+        match field_setting_value(v, Ty::Distance, &label.text, cx, diags) {
+            Some(c) => given[i] = Some(c),
+            None => ok = false,
+        }
+    }
+    if !ok {
+        return None;
+    }
+    let mut out = Vec::with_capacity(3);
+    for (axis, c) in PLACE_AXES.iter().zip(given) {
+        match c {
+            Some(c) => out.push(c),
+            None => {
+                diags.push(
+                    Diagnostic::error(
+                        "P0433",
+                        e.range(),
+                        format!("this `Vec3` needs its `{axis}`"),
+                    )
+                    .help("a place setting writes all three axes: `Vec3(x: 0m, y: 2m, z: 0m)`"),
+                );
+                return None;
+            }
+        }
+    }
+    Some(Const::Struct(out))
 }
 
 /// Whether a field of a struct setting holds a value written out: a number (with

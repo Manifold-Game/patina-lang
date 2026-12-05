@@ -916,6 +916,8 @@ enum MemberOf {
     BlockAs(String),
     /// A found block's `.position`, its centre [X5].
     BlockCentre,
+    /// A found block's `.cell`, where it is as a `BlockPos` [A6].
+    BlockCell,
     /// A member of the entity a thing is on, which a thing has too: `.position`.
     OfThingEntity(Box<crate::prelude::HostMember>),
     /// A list's `.count`.
@@ -973,6 +975,11 @@ struct HostFn {
 pub const REQUEST_SEND: &str = "guest:client.request";
 /// `play_cue`'s target: in client code it gives the `Cue` it played [tags-and-cues].
 pub const PLAY_CUE: &str = "Client.play_sound";
+
+/// The entity functions that act at a place they are given (`at:`) and on no
+/// entity, so a bare call of one reaches the world where there is no entity (a
+/// block's code, a glue on a block) [A6; the owner's decision, 2026-12-05].
+pub const WORLD_REACHING: &[&str] = &[PLAY_CUE];
 /// `tags.add` and `tags.remove`: a tag changed through the press's reaction [P3;
 /// tags-and-cues].
 pub const TAGS_ADD: &str = "guest:tags.add";
@@ -6972,6 +6979,14 @@ impl Cx<'_> {
                 },
                 None => error_expr(range),
             },
+            MemberOf::BlockCell => match self.cx.prelude.host_ty("BlockPos") {
+                Some(ty) => Expr {
+                    kind: ExprKind::BlockCell(receiver),
+                    ty,
+                    range,
+                },
+                None => error_expr(range),
+            },
             MemberOf::OfThingEntity(member) => {
                 self.of_thing_entity(receiver, member, n, call, range)
             }
@@ -9989,7 +10004,8 @@ impl Cx<'_> {
 
     /// What a found block is asked (`thing.block?…`) [X5]: whether it is a block
     /// type, by the type's name (`.Conveyor`, the mod's own or a dependency's `pub
-    /// block`: the same block, or none), and `.position`, its centre. A dependency's
+    /// block`: the same block, or none), `.position`, its centre, and `.cell`, where
+    /// it is as a `BlockPos` [A6]. A dependency's
     /// block type is asked by the key its surface names; a name two dependencies
     /// share, written bare, is P0609, as a component's is.
     fn found_block_member(&mut self, n: &SyntaxToken, called: bool) -> MemberOf {
@@ -9997,6 +10013,11 @@ impl Cx<'_> {
         let module = self.member_mod.take();
         if !called && module.is_none() && n.text == "position" {
             return MemberOf::BlockCentre;
+        }
+        // `self.cell`: where it is, the cell `world.set_block` takes [A6; the owner's
+        // decision, 2026-12-05].
+        if !called && module.is_none() && n.text == "cell" {
+            return MemberOf::BlockCell;
         }
         // The mod's own block type of the name, a dependency's the file imports
         // under it, or the one dependency's that has it [X1]; named by its mod,
@@ -10055,7 +10076,7 @@ impl Cx<'_> {
         self.report(diag(|| {
             Diagnostic::error("P0438", n.range, format!("A block has no `{}`.", n.text))
                 .help(
-                    "ask it whether it is a block type by the type's name (`.Conveyor`), or where it is (`.position`)",
+                    "ask it whether it is a block type by the type's name (`.Conveyor`), or where it is (`.position`, its centre; `.cell`, its `BlockPos`)",
                 )
         }));
         MemberOf::Unknown
@@ -10638,8 +10659,9 @@ impl Cx<'_> {
     }
 
     /// The first `sync(viewers)` var screen `key` shows, by its component's name and
-    /// the var's: what the build read of the screen's bindings, against the mod's own
-    /// components (a dependency's surface names no vars) [P6].
+    /// the var's: what the build read of the screen's bindings (its own screens' and
+    /// its dependencies'), against the mod's own components and the vars its
+    /// dependencies' surfaces mark [P6; A5].
     fn screen_shows_viewers(&self, key: &str) -> Option<(String, String)> {
         let prefix = format!("{key}#");
         let mut paths: Vec<&str> = self
@@ -10657,7 +10679,17 @@ impl Cx<'_> {
             }
             let bound = path.rsplit('/').next().unwrap_or(path);
             let mut chain = bound.split('.');
-            let comp = self.component_keyed(chain.next()?)?;
+            let comp_key = chain.next()?;
+            if let Some(var) = bound.split('.').nth(1)
+                && self
+                    .cx
+                    .prelude
+                    .dep_viewers
+                    .contains(&format!("{comp_key}.{var}"))
+            {
+                return Some((comp_key.to_string(), var.to_string()));
+            }
+            let comp = self.component_keyed(comp_key)?;
             let var = chain.next()?;
             let c = self
                 .cx
@@ -13442,6 +13474,13 @@ impl Cx<'_> {
         if let Some(e) = self.free_call(t, args, range, how) {
             return e;
         }
+        // A block is no entity: a function that acts at a place reaches the world
+        // (`play_cue(@crackle, at: p)`) [A6; the owner's decision, 2026-12-05].
+        if self.component.is_block()
+            && let Some(e) = self.world_reaching_call(t, args, range, how)
+        {
+            return e;
+        }
         // Not the component's own function: a function of its entity
         // (`play_sound(…)` plays from the entity) [decisions: calls default
         // sensibly]. A block is no entity.
@@ -13622,7 +13661,39 @@ impl Cx<'_> {
             self.args_alone(Some(args));
             return error_expr(range);
         }
+        // A glue on a block has no entity: a function that acts at a place reaches
+        // the world (`play_cue(@crackle, at: self.position)`) [A6; the owner's
+        // decision, 2026-12-05].
+        if me_ty == Ty::FoundBlock
+            && let Some(e) = self.world_reaching_call(t, args, range, how)
+        {
+            return e;
+        }
         self.member(receiver, t, Some(args), range, how)
+    }
+
+    /// A bare call, where there is no entity (a block's code, a glue on a block), of
+    /// an entity's function that acts at a place it is given rather than on the
+    /// entity ([`WORLD_REACHING`]): it reaches the world, as it would from an entity
+    /// [A6; the owner's decision, 2026-12-05]. `None` for any other name.
+    fn world_reaching_call(
+        &mut self,
+        t: &SyntaxToken,
+        args: &[ast::Arg<'_>],
+        range: TextRange,
+        how: How,
+    ) -> Option<Expr> {
+        let member = self.cx.prelude.member(Ty::Entity, &t.text)?;
+        if !WORLD_REACHING.contains(&member.target.as_deref()?) {
+            return None;
+        }
+        // The function reads no entity of it: the run's own stands in.
+        let receiver = Box::new(Expr {
+            kind: ExprKind::SelfEntity,
+            ty: Ty::Entity,
+            range: t.range,
+        });
+        Some(self.member(receiver, t, Some(args), range, how))
     }
 
     fn dot_case_call(

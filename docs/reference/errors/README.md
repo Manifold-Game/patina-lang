@@ -125,7 +125,7 @@ under.
 | [P0431](p04.md#p0431-a-struct-value-names-a-field-the-struct-doesnt-have) | error | A struct value names a field the struct doesn't have | `patina-sema/check.rs`, `patina-sema/items.rs` |
 | [P0432](p04.md#p0432-a-struct-value-gives-one-field-twice) | error | A struct value gives one field twice | `patina-sema/check.rs`, `patina-sema/items.rs` |
 | [P0433](p04.md#p0433-a-struct-value-leaves-out-a-field-that-has-no-default) | error | A struct value leaves out a field that has no default | `patina-sema/check.rs`, `patina-sema/items.rs` |
-| [P0434](p04.md#p0434-an-enum-case-that-carries-values-is-written-without-them) | error | An enum case that carries values is written without them | `patina-sema/check.rs` |
+| [P0434](p04.md#p0434-an-enum-case-that-carries-values-is-written-without-them) | error | An enum case that carries values is written without them | `patina-sema/check.rs`, `patina-sema/items.rs` |
 | [P0435](p04.md#p0435-a-traits-default-uses-what-the-trait-doesnt-promise) | error | A trait's default uses what the trait doesn't promise | `patina-sema/prelude.rs` |
 | [P0437](p04.md#p0437-a-struct-is-passed-where-a-thing-found-in-the-world-is-wanted) | error | A struct is passed where a thing found in the world is wanted | `patina-sema/check.rs` |
 | [P0438](p04.md#p0438-a-trait-value-is-asked-for-what-its-trait-doesnt-promise) | error | A trait value is asked for what its trait doesn't promise | `patina-sema/check.rs` |
@@ -394,7 +394,7 @@ under.
 | [P0959](p09.md#p0959-a-gizmo-reads-its-components-var) | error | A gizmo reads its component's var | `patina-sema/editor.rs` |
 | [P0960](p09.md#p0960-a-component-has-two-upgrades) | error | A component has two upgrades | `patina-sema/items.rs` |
 | [P0961](p09.md#p0961-was-names-a-member-the-component-still-has) | error | `was` names a member the component still has | `patina-sema/items.rs` |
-| [P0962](p09.md#p0962-two-vars-give-the-same-old-name) | error | Two vars give the same old name | `patina-sema/items.rs` |
+| [P0962](p09.md#p0962-two-members-give-the-same-old-name) | error | Two members give the same old name | `patina-sema/items.rs` |
 | [P0963](p09.md#p0963-old-is-asked-for-a-var-no-earlier-release-saved) | error | `old` is asked for a var no earlier release saved | `patina-sema/check.rs` |
 | [P0964](p09.md#p0964-an-older-copys-var-is-read-as-if-it-is-always-there) | error | An older copy's var is read as if it is always there | `patina-sema/check.rs` |
 | [P0965](p09.md#p0965-old-is-used-as-a-value) | error | `old` is used as a value | `patina-sema/check.rs` |

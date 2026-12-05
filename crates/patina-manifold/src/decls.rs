@@ -1626,22 +1626,29 @@ pub fn encode(bundle: &HostBundle, input: &DeclInput<'_>) -> Result<Vec<u8>, Str
                             "version",
                             Value::Uint(u64::from((input.persist)(&p.local_id))),
                         ),
-                        // A var's old names, newest first (`was`) [O5].
+                        // A var's old names, newest first (`was`) [O5], and a
+                        // setting's in the settings part, so a placed thing's saved
+                        // value carries over [A1; the owner's decision, 2026-12-05].
                         (
                             "was",
                             Value::list(
                                 p.vars
                                     .iter()
-                                    .filter(|_| !p.settings)
-                                    .map(|&i| &c.vars[i])
-                                    .filter(|v| !v.was.is_empty())
-                                    .map(|v| {
+                                    .map(|&i| {
+                                        if p.settings {
+                                            (&c.settings[i].name, &c.settings[i].was)
+                                        } else {
+                                            (&c.vars[i].name, &c.vars[i].was)
+                                        }
+                                    })
+                                    .filter(|(_, was)| !was.is_empty())
+                                    .map(|(name, was)| {
                                         Value::record([
-                                            ("path", Value::str(v.name.clone())),
+                                            ("path", Value::str(name.clone())),
                                             (
                                                 "names",
                                                 Value::list(
-                                                    v.was.iter().map(|w| Value::str(w.clone())),
+                                                    was.iter().map(|w| Value::str(w.clone())),
                                                 ),
                                             ),
                                         ])

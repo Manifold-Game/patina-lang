@@ -737,6 +737,7 @@ fn does(b: &BodyIn<'_>, components: &[ComponentSig], prelude: &HostPrelude) -> V
                     | ExprKind::Maths(..)
                     | ExprKind::BlockAs { .. }
                     | ExprKind::BlockCentre(_)
+                    | ExprKind::BlockCell(_)
                     | ExprKind::ToFloat(_)
                     | ExprKind::Some(_)
                     | ExprKind::OptOr { .. }

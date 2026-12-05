@@ -2087,6 +2087,7 @@ impl Pass<'_> {
             | ExprKind::ThingBlock(x)
             | ExprKind::BlockAs { value: x, .. }
             | ExprKind::BlockCentre(x)
+            | ExprKind::BlockCell(x)
             | ExprKind::ThingOn(x, _)
             | ExprKind::OwnThing { entity: x, .. }
             | ExprKind::ComponentOn(x, _)

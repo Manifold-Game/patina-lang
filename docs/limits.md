@@ -1183,16 +1183,16 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   player's body (a screen about them, the realm or the experience: those two are
   heard there too, PROVISIONAL). A handler runs whichever mod opened the screen. A
   block's screen is heard by the block (below).
-- **Rename** (the language server's): a component, a component's var or a component's
+- **Rename** (the language server's): a component, a component's var, setting or
   function, from a script, from a screen's binding or from a brain file's
   `Script("…")`. It follows into the mod's own scripts, its screens' bound paths (and a
   block's `subject: Block(with: …)`) and its brain files' and state trees' `Script("…")`
   names (a bare name the new name would make two components' is written with its
-  component), and adds `was <old>` to a renamed var. It doesn't follow into other mods,
+  component), and adds `was <old>` to a renamed var or setting. It doesn't follow into other mods,
   a data file's `Script("world.…")` or component key, or a name written with escapes in
   its string; a renamed component's saved values start again (the engine keeps them by
-  its name). Settings, events, locals and other types can't be renamed yet: the editor
-  is told so.
+  its name). Events, locals and other types can't be renamed yet: the editor is told
+  so.
 
 ## Client code (rung 14)
 
@@ -1989,7 +1989,7 @@ listing a larger area fails the run. Any code makes a `BlockPos` from its number
 - **Gizmos compile, and no editor calls them yet.** A `gizmo for` compiles to a kernel
   the editor calls on the editing player's machine (`enki:gizmo`, a provisional name).
   It is given the component's settings, the poses of the parts it reads and whether the
-  entity is selected, and answers labels and handles (arcs and arrows), each with the
+  entity is selected, and answers labels and handles (arcs, arrows, points and boxes), each with the
   setting it ties.
   Gizmos wait for the Manifold Studio, which will host them (the owner's call): until
   then nothing calls the kernel, `patina build` writes no `[[extends]]` for it, and a
@@ -2000,9 +2000,14 @@ listing a larger area fails the run. Any code makes a `BlockPos` from its number
   has what a designer types in the inspector, not the running game's state. Nor does it
   read a setting that names an asset (P0969): the editor's sandbox can't look a key up.
 - **A handle is tied where it is drawn**: `handle.arc(…).drag(sets: …)` (P0968). An arc
-  sets an angle and an arrow (`handle.arrow(from:, along:, length:)`) a distance;
-  `point` and `box` aren't in this compiler yet: they would set a place or a size, and
-  a setting can't hold one.
+  sets an angle, an arrow (`handle.arrow(from:, along:, length:)`) a distance, and a
+  point (`handle.point(at:)`) or a box (`handle.box(at:, size:)`) a place setting
+  (`Vec3(x:, y:, z:)`): the point its place, the box its size, centred on its place.
+- **A point's place and a box's are in the entity's frame**, as a place setting is: the
+  kernel answers them as written, and the editor places them by the entity's position
+  and facing. Game code reads a place setting as written, an offset from the entity:
+  nothing turns it by the entity's facing yet. `Vec3(x:, y:, z:)` is written only as a
+  place setting's default: no expression builds a `Vec3` from its axes.
 - **A gizmo draws each editor tick**, not each frame: the editor drags a handle at frame
   rate, and a label follows the drag a tick late. The game sees a drag's value on
   release (one edit, one undo step), not while dragging.

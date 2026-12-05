@@ -440,6 +440,9 @@ pub enum ExprKind {
     },
     /// Where a found block is: its cell's centre (`belt.position`) [X5].
     BlockCentre(Box<Expr>),
+    /// A found block's cell (`self.cell`), a `BlockPos` [A6; the owner's decision,
+    /// 2026-12-05].
+    BlockCell(Box<Expr>),
     /// `entity.Freezable?`: the thing on the entity that offers trait `.1` (by its
     /// index in the prelude's traits), or none, as the engine answers
     /// (`entity.offering-on`) [C2, X3; crossmod-1 T, the engine's E6].
@@ -894,6 +897,7 @@ impl Clone for ExprKind {
             | K::ThingBlock(_)
             | K::BlockAs { .. }
             | K::BlockCentre(_)
+            | K::BlockCell(_)
             | K::ThingOn(..)
             | K::OwnThing { .. }
             | K::ComponentOn(..)
@@ -993,6 +997,7 @@ fn clone_nested(k: &ExprKind) -> ExprKind {
             key: key.clone(),
         },
         K::BlockCentre(x) => K::BlockCentre(x.clone()),
+        K::BlockCell(x) => K::BlockCell(x.clone()),
         K::ThingOn(x, t) => K::ThingOn(x.clone(), *t),
         K::OwnThing { entity, offer } => K::OwnThing {
             entity: entity.clone(),
@@ -1985,6 +1990,7 @@ pub fn children<'e>(e: &'e Expr, ex: &mut dyn FnMut(&'e Expr), st: &mut dyn FnMu
         | ExprKind::ThingBlock(a)
         | ExprKind::BlockAs { value: a, .. }
         | ExprKind::BlockCentre(a)
+        | ExprKind::BlockCell(a)
         | ExprKind::ThingOn(a, _)
         | ExprKind::OwnThing { entity: a, .. }
         | ExprKind::ComponentOn(a, _)
@@ -2453,6 +2459,7 @@ fn map_expr(e: &mut Expr, f: &mut dyn FnMut(Mut<'_>)) {
         | ExprKind::ThingBlock(a)
         | ExprKind::BlockAs { value: a, .. }
         | ExprKind::BlockCentre(a)
+        | ExprKind::BlockCell(a)
         | ExprKind::ThingOn(a, _)
         | ExprKind::OwnThing { entity: a, .. }
         | ExprKind::ComponentOn(a, _)

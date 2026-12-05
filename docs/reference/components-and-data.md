@@ -41,6 +41,7 @@ type picks the inspector's control:
 | `let hill: Zone`, `let spawn: Marker` | a thing placed in the world, chosen in the viewport |
 | `let ids: [int] = [1, 2]` | a list of written-out values |
 | `let rule: Rule = Rule(count: 3, delay: 2s)` | a struct, field by field |
+| `let spawn_at = Vec3(x: 0m, y: 1m, z: 2m)` | a place in the entity's frame |
 
 A setting with no value points at a placed thing. The studio flags it until it is set,
 and the engine won't let code despawn a thing a setting points at. Its type stays `Zone`,
@@ -57,6 +58,12 @@ given (P0433). A struct holding anything else, such as a place or an asset, isn'
 setting (P0418), and a struct setting is never `none` (P0414). The engine keeps it as a
 record of its fields, which data sets like any setting; the inspector's form for one
 comes with the Studio.
+
+A setting may be a place: `let spawn_at = Vec3(x: 0m, y: 1m, z: 2m)`, each axis
+labelled and a distance, all three given (P0433). It is in the entity's frame: x east, y
+up and z south of the entity as it was placed, turned with it. Code reads it as written,
+an offset from the entity. The engine keeps it as a record of three distances in metres;
+a gizmo's `handle.point` and `handle.box` drag one ([The editor](editor.md#gizmos)).
 
 ```patina
 struct Wave {
@@ -813,6 +820,8 @@ the server only through [requests](events.md#requests).
 
 A script opens a screen for a player with `player.open_screen(@game:board)`, for each
 player on a team with `team.open_screen`, or for every player with `world.open_screen`;
+a zone has none, so a game opens one for each player standing in it (`for p in
+hill.players() { p.open_screen(@game:score) }`, base-logic's `Zone.players()`);
 `close_screen` and `has_screen_open` complete the set. The screen is written out, and its
 file's `subject:` says what it is about: a screen about an entity is opened `on:` that
 entity, one about a team only on the team, and one about the player, the world, the realm
@@ -885,6 +894,9 @@ can't be removed: empty it in one release, remove it in the next.
   `Script("…")`s, and its archetypes' fields that set the var
   (`"game:belt--public": (load: 2.0)`). Renaming a component renames its keys in the
   archetypes too, and warns that things a game already saved keep the old key.
+- `let reach = 4m was range` renames a setting the same way: a placed thing's saved
+  value of `range` loads into `reach`. The editor's Rename writes it, and the new name
+  in the archetypes' fields of the settings part (`"game:lamp--settings": (reach: 6m)`).
 - `rain was drizzle` in an enum renames a case and keeps its saved values, wherever the
   mod's vars hold the enum (in a list, a map, an optional or a struct's field). Several old names go in brackets, newest first: `storm was [gale, squall]`.
 - `struct Plate: Shape was Square` renames a struct. A struct's name is saved only as

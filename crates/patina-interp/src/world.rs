@@ -711,6 +711,12 @@ impl<'m> World<'m> {
                 vec![Val::I32(rows as i32), Val::I32(items.len() as i32)]
             }
             // A struct setting: each field's values in turn.
+            // A place setting: its three axes [A2].
+            Const::Struct(axes) if matches!(inner, Ty::Host(h) if h.repr == patina_sema::Repr::Point) => {
+                axes.iter()
+                    .flat_map(|c| self.const_vals(Ty::Distance, c))
+                    .collect()
+            }
             Const::Struct(fields) => {
                 let Ty::Struct(st) = inner else {
                     panic!("a struct's type: {ty:?}")

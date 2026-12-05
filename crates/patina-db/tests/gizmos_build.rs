@@ -92,11 +92,21 @@ enum RowReply {
     Fault(String),
 }
 
-/// A handle drawn: an arc (case 0) or an arrow (case 1, since 1.1).
+/// A handle drawn: an arc (case 0), an arrow (case 1, since 1.1), a point (case 2,
+/// since 1.2) or a box (case 3, since 1.2).
 #[derive(Debug, PartialEq)]
 enum Handle {
     Arc(Arc),
     Arrow(Arrow),
+    Point {
+        at: [f64; 3],
+        tied: Option<(u64, f64)>,
+    },
+    Box {
+        at: [f64; 3],
+        size: [f64; 3],
+        tied: Option<(u64, f64)>,
+    },
 }
 
 /// An arrow: where it starts, its direction, its length, and its tie.
@@ -130,7 +140,7 @@ fn three(r: &mut R<'_>) -> [f64; 3] {
 
 fn read_rows(reply: &[u8]) -> Vec<(u64, RowReply)> {
     let mut r = R(reply, 0);
-    assert_eq!((r.uint(), r.uint()), (1, 1), "version 1.1");
+    assert_eq!((r.uint(), r.uint()), (1, 2), "version 1.2");
     let n = r.uint();
     let mut out = Vec::new();
     for _ in 0..n {
@@ -141,10 +151,12 @@ fn read_rows(reply: &[u8]) -> Vec<(u64, RowReply)> {
                 let arcs = (0..r.uint())
                     .map(|_| {
                         let case = r.uint();
-                        let (at, way) = (three(&mut r), three(&mut r));
+                        let at = three(&mut r);
+                        let way = if case == 2 { [0.0; 3] } else { three(&mut r) };
                         let numbers: Vec<f64> = match case {
                             0 => (0..3).map(|_| f64_at(&mut r)).collect(),
                             1 => vec![f64_at(&mut r)],
+                            2 | 3 => vec![],
                             other => panic!("no handle case {other}"),
                         };
                         let tied = match r.0[r.1] {
@@ -167,12 +179,18 @@ fn read_rows(reply: &[u8]) -> Vec<(u64, RowReply)> {
                                 radius: numbers[2],
                                 tied,
                             }),
-                            _ => Handle::Arrow(Arrow {
+                            1 => Handle::Arrow(Arrow {
                                 from: at,
                                 along: way,
                                 length: numbers[0],
                                 tied,
                             }),
+                            2 => Handle::Point { at, tied },
+                            _ => Handle::Box {
+                                at,
+                                size: way,
+                                tied,
+                            },
                         }
                     })
                     .collect();
@@ -263,7 +281,7 @@ fn the_hinges_gizmo_describes_the_setting_its_handle_ties() {
     let mut run = Run::new(&linked, Scripted::new());
     let want = W::default()
         .uint(1)
-        .uint(1) // version 1.1
+        .uint(2) // version 1.2
         .uint(1) // one gizmo
         .str("game:hinge")
         .str("game:hinge--settings")
@@ -593,7 +611,7 @@ fn an_arrow_ties_a_distance_and_says_its_range_and_step() {
     let mut run = Run::new(&linked, Scripted::new());
     let want = W::default()
         .uint(1)
-        .uint(1) // version 1.1
+        .uint(2) // version 1.2
         .uint(1) // one gizmo
         .str("game:lamp")
         .str("game:lamp--settings")
@@ -798,4 +816,192 @@ fn each_call_draws_its_rows_alone_so_the_editor_calls_it_each_tick() {
             )]
         );
     }
+}
+
+// ---- A point and a box [A2; the owner's decision, 2026-12-05] -------------------------
+
+const SPAWNER: &str = "component Spawner {
+    let spawn_at = Vec3(x: 1m, y: 2m, z: -3m)
+    let area = Vec3(x: 4m, y: 2m, z: 4m)
+}
+";
+
+const SPAWNER_GIZMO: &str = "gizmo for Spawner {
+    on draw(selected: bool) {
+        handle.point(at: spawn_at).drag(sets: spawn_at, snap: 0.5m)
+        handle.box(at: spawn_at, size: area).drag(sets: area, snap: 1m)
+        if selected {
+            draw.label(\"spawn\", at: spawn_at + 1m * .up)
+        }
+    }
+}
+";
+
+fn spawner() -> Option<patina_manifold::Linked> {
+    let backend = backend()?;
+    Some(linked(build(
+        &backend,
+        &[
+            ("spawner.pta", SPAWNER),
+            ("spawner_gizmo.pta", SPAWNER_GIZMO),
+        ],
+    )))
+}
+
+/// The spawner's settings as the engine encodes them: `spawn_at` and `area`, three
+/// `f64`s each (metres).
+fn spawner_settings(at: [f64; 3], area: [f64; 3]) -> Vec<u8> {
+    let mut w = W::default();
+    for v in at.iter().chain(&area) {
+        w = w.raw(&v.to_le_bytes());
+    }
+    w.0
+}
+
+/// A request of one row, its drag (if any) a place's three numbers.
+fn place_request(
+    entity: u64,
+    settings: Vec<u8>,
+    selected: bool,
+    drag: Option<(u64, [f64; 3])>,
+) -> Vec<u8> {
+    let mut w = W::default()
+        .uint(1)
+        .uint(2)
+        .uint(1)
+        .uint(entity)
+        .uint(settings.len() as u64)
+        .raw(&settings)
+        .uint(0)
+        .byte(u8::from(selected));
+    w = match drag {
+        Some((field, v)) => {
+            let mut w = w.byte(1).uint(field);
+            for x in v {
+                w = w.raw(&x.to_le_bytes());
+            }
+            w
+        }
+        None => w.byte(0),
+    };
+    w.uint(0).0
+}
+
+fn draw_place(linked: &patina_manifold::Linked, request: &[u8]) -> Vec<(u64, RowReply)> {
+    let mut run = Run::new(linked, Scripted::new());
+    let answer = invoke(&mut run, POINT, "game:spawner", request);
+    assert!(run.host().log.is_empty(), "{:?}", run.host().log);
+    match answer {
+        Answer::Reply(r) => read_rows(&r),
+        other => panic!("a reply wanted: {other:?}"),
+    }
+}
+
+#[test]
+fn a_place_setting_a_handle_ties_is_described_as_a_place() {
+    let Some(linked) = spawner() else { return };
+    let mut run = Run::new(&linked, Scripted::new());
+    let want = W::default()
+        .uint(1)
+        .uint(2) // version 1.2
+        .uint(1) // one gizmo
+        .str("game:spawner")
+        .str("game:spawner--settings")
+        .uint(2) // two fields handles tie
+        .uint(0)
+        .str("spawn_at")
+        .uint(3) // a place: three distances, in the entity's frame
+        .byte(0) // no range
+        .byte(0) // no step
+        .uint(1)
+        .str("area")
+        .uint(3)
+        .byte(0)
+        .byte(0)
+        .uint(0) // no extension
+        .0;
+    assert_eq!(describe(&mut run, POINT.as_bytes()), want);
+}
+
+#[test]
+fn a_point_and_a_box_are_drawn_at_their_settings_in_the_entitys_frame() {
+    let Some(linked) = spawner() else { return };
+    let settings = spawner_settings([1.0, 2.0, -3.0], [4.0, 2.0, 4.0]);
+    let rows = draw_place(&linked, &place_request(6, settings, true, None));
+    assert_eq!(
+        rows,
+        vec![(
+            6,
+            RowReply::Drawn {
+                labels: vec![("spawn".into(), [1.0, 3.0, -3.0])],
+                arcs: vec![
+                    Handle::Point {
+                        at: [1.0, 2.0, -3.0],
+                        tied: Some((0, 0.5)),
+                    },
+                    Handle::Box {
+                        at: [1.0, 2.0, -3.0],
+                        size: [4.0, 2.0, 4.0],
+                        tied: Some((1, 1.0)),
+                    },
+                ],
+            }
+        )]
+    );
+}
+
+/// A dragged place is three numbers in the request: the point, and the box centred
+/// on it, follow the drag; a dragged size changes only the box.
+#[test]
+fn a_dragged_point_or_box_draws_at_its_value() {
+    let Some(linked) = spawner() else { return };
+    let settings = spawner_settings([1.0, 2.0, -3.0], [4.0, 2.0, 4.0]);
+    let moved = draw_place(
+        &linked,
+        &place_request(6, settings.clone(), false, Some((0, [0.0, 0.5, 8.0]))),
+    );
+    assert_eq!(
+        moved,
+        vec![(
+            6,
+            RowReply::Drawn {
+                labels: vec![],
+                arcs: vec![
+                    Handle::Point {
+                        at: [0.0, 0.5, 8.0],
+                        tied: Some((0, 0.5)),
+                    },
+                    Handle::Box {
+                        at: [0.0, 0.5, 8.0],
+                        size: [4.0, 2.0, 4.0],
+                        tied: Some((1, 1.0)),
+                    },
+                ],
+            }
+        )]
+    );
+    let sized = draw_place(
+        &linked,
+        &place_request(6, settings, false, Some((1, [6.0, 1.0, 2.0]))),
+    );
+    assert_eq!(
+        sized,
+        vec![(
+            6,
+            RowReply::Drawn {
+                labels: vec![],
+                arcs: vec![
+                    Handle::Point {
+                        at: [1.0, 2.0, -3.0],
+                        tied: Some((0, 0.5)),
+                    },
+                    Handle::Box {
+                        at: [1.0, 2.0, -3.0],
+                        size: [6.0, 1.0, 2.0],
+                        tied: Some((1, 1.0)),
+                    },
+                ],
+            }
+        )]
+    );
 }

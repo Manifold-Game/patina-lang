@@ -1003,6 +1003,42 @@ fn bloom_mod(src: &str) -> patina_manifold::Linked {
     built.linked.expect("it links")
 }
 
+/// A block's own code has no entity: a bare `play_cue(…, at:)` reaches the world
+/// from it, through the host's sound at a place, and `block.position` is its cell
+/// [A6; the owner's decision, 2026-12-05].
+#[test]
+fn a_blocks_own_code_plays_a_cue_at_a_place() {
+    let backend = engine::backend()
+        .expect("an engine checkout: PATINA_MANIFOLD_ENGINE, or one linked at engine/");
+    let mut db = Db::new(Arc::clone(&backend));
+    let mut assets = Assets::parse(
+        "block m:water
+item m:petal
+sound m:pop
+",
+    );
+    assets.add_block(
+        patina_manifold::block_defs::read("bloom.ron", BLOOM_HANDLERS_DEF).expect("a definition"),
+    );
+    db.set_assets(assets);
+    db.set_file(
+        "scripts/bloom.pta",
+        "block Bloom {
+    on use(by: Player) {
+        let p = block.position
+        play_cue(@m:pop, at: p.x * 1m * .east + p.y * 1m * .up + p.z * 1m * .south)
+    }
+}
+"
+        .to_string(),
+    );
+    let built = db.build("m", &Default::default());
+    let errors: Vec<_> = built.diagnostics.iter().filter(|d| d.is_error()).collect();
+    assert!(errors.is_empty(), "{errors:#?}");
+    let linked = built.linked.expect("it links");
+    assert!(format!("{:?}", linked.pir).contains("patina.host.play_cue"));
+}
+
 /// The build of the mod `m` of the bloom script `src`, against the definition
 /// `def`.
 fn bloom_built(src: &str, def: &str) -> patina_db::Build {

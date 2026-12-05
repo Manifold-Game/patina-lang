@@ -387,7 +387,8 @@ request.
   about what this machine already has: the player, their world, realm or experience, or
   an entity `on:` one. A screen about an entity that shows a `sync(viewers)` var is
   refused (P0891): only the players the server opened a screen for have that var, so
-  open it from server code. A screen about a team, or a block, is the server's to open.
+  open it from server code. A dependency's screen is checked the same way: its
+  surface marks its components' `sync(viewers)` vars. A screen about a team, or a block, is the server's to open.
 - `now()` is real time on this machine: its own clock, the one its screens count down
   against, read at the call. A `Moment` the server set compares with it as long as the
   two clocks agree; an engine that answers real time on the server only refuses it in

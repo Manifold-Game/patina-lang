@@ -93,7 +93,7 @@ properties) and no `on tick`; a brush has settings, `on stroke` and `fn cell`; a
 ```ebnf
 member       = deprecated? ( setting | state | needs | event | function | handler | upgrade ) ;
 
-setting      = 'pub'? 'let' name [ ':' type ] [ '=' expr ] NL ;
+setting      = 'pub'? 'let' name [ ':' type ] [ '=' expr ] [ 'was' name { ',' name } ] NL ;
 state        = 'pub'? sync? 'var' name [ ':' type ] [ '=' expr ] [ 'was' name { ',' name } ] NL ;
 sync         = 'sync' [ '(' name ')' ] ;                          (* owner, viewers *)
 needs        = 'needs' name ':' type NL ;

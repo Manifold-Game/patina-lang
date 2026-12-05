@@ -195,8 +195,12 @@ A glue mod extends a dependency's `pub block` the same way: `extend belta.Convey
 { … }` offers the trait for that block type, under the type's key the dependency's surface
 names, so a search by the trait finds its blocks and a call runs the glue's function on
 one of them. Inside, `self` is that block as a search finds it: asked where it is
-(`self.position`, its cell's centre) and what type it is. Its state, the block's
-properties, stays its own mod's.
+(`self.position`, its cell's centre; `self.cell`, its `BlockPos`, which `world.set_block`
+and `world.block_at` take) and what type it is. Its state, the block's properties, stays
+its own mod's. There is no entity there, so a function that acts at a place it is given
+reaches the world: `play_cue(@glue:crackle, at: self.position)` plays the sound at the
+block for the players near it, as it would from an entity. A function that acts on an
+entity (`make_noise`) is no block's (P0438). A block's own code is the same.
 
 ```ron mod=belta id=belta file=assets/blocks/conveyor.block.ron
 Block(
@@ -216,7 +220,7 @@ pub block Conveyor {
 
 ```patina mod=glue deps=belta file=scripts/glue.pta
 extend belta.Conveyor: Shiny {
-    fn shine() -> int => round(self.position.y / 1m)
+    fn shine() -> int => self.cell.y + round(self.position.y / 1m)
 }
 ```
 
