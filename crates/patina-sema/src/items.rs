@@ -1911,7 +1911,7 @@ pub fn event_values(
             }
             // A trait's event gives the thing that raised it [crossmod-1 E1]. It is
             // raised on the server.
-            let of_trait = owner_trait(&owner).and_then(|t| traits.iter().position(|x| *x == t));
+            let of_trait = owner_trait(&owner).and_then(|t| traits.iter().rposition(|x| *x == t));
             if client && of_trait.is_some() {
                 out.push((
                     file.clone(),
@@ -1973,22 +1973,19 @@ pub fn event_values(
                 // runs for a player's body, given the player, and the most specific
                 // handler runs [T7; P0503]. Client code takes the event's values as
                 // they come.
-                if p.ty == Ty::Player && *ty == Ty::Entity && of_trait.is_none() && !client {
+                // A trait's event's value narrows too: what its offerers raise is the
+                // trait's to say, and a hearer filters it as it would one of the
+                // mod's own [T7; P0503].
+                if p.ty == Ty::Player && *ty == Ty::Entity && !client {
                     p.filter = Some(Ty::Player);
                     continue;
                 }
                 p.filter = None;
                 if p.ty != Ty::None && p.ty != *ty && !p.ty.is_error() && !ty.is_error() {
                     let narrowing = p.ty == Ty::Player && *ty == Ty::Entity;
-                    let help = match (narrowing, of_trait.is_some()) {
-                        (true, true) => Some(
-                            "a trait's event gives its values as it declares them: write `Entity`, and match the value for a player",
-                        ),
-                        (true, false) => Some(
-                            "client code takes a `sync` event's values as the event gives them: write `Entity`, and match the value for a player",
-                        ),
-                        (false, _) => None,
-                    };
+                    let help = narrowing.then_some(
+                        "client code takes a `sync` event's values as the event gives them: write `Entity`, and match the value for a player",
+                    );
                     let d = Diagnostic::error(
                         "P0503",
                         p.name_range,
@@ -2573,7 +2570,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
         }
         // What it says it offers [X3]. A trait's events are the offerer's own.
         for t in traits.iter().copied() {
-            match cx.prelude.traits.iter().position(|x| x.name == t.text) {
+            match cx.prelude.trait_named(&t.text).map(usize::from) {
                 Some(i) if sig.offers.iter().any(|(have, _)| *have == i as u16) => {
                     out.diagnostics.push(Diagnostic::error(
                         "P0402",
@@ -2744,6 +2741,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                     }
                     if let (Some(nm), Some(ty)) = (n.name(), n.ty().and_then(|t| t.name())) {
                         lower_name_check(nm, &mut out.diagnostics);
+                        mod_name_check(cx.prelude, nm, &mut out.diagnostics);
                         sig.needs.push(NeedSig {
                             name: nm.text.clone(),
                             name_range: nm.range,
@@ -2759,6 +2757,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                 Member::Event(e) => {
                     if let Some(nm) = e.name() {
                         lower_name_check(nm, &mut out.diagnostics);
+                        mod_name_check(cx.prelude, nm, &mut out.diagnostics);
                         let mut params = Vec::new();
                         for p in e.params() {
                             let Some(pn) = p.name() else { continue };
@@ -3708,8 +3707,8 @@ pub fn glue_targets(
             }
         }
         for (t, at) in &glue.traits {
-            match prelude.traits.iter().position(|x| x.name == *t) {
-                Some(i) => c.offers.push((i as u16, *at)),
+            match prelude.trait_named(t) {
+                Some(i) => c.offers.push((i, *at)),
                 None => {
                     c.unknown_offers = true;
                     out.push((
@@ -4481,6 +4480,8 @@ pub fn check_traits(
             let Some(tr) = prelude.traits.get(t as usize) else {
                 continue;
             };
+            // "the engine's `Motion`" where the mod has a trait of the name.
+            let tname = prelude.trait_name(t);
             for tf in &tr.fns {
                 let found = holder
                     .and_then(|h| h.func(&tf.name))
@@ -4504,6 +4505,8 @@ pub fn check_traits(
                         None => String::new(),
                     }
                 ) + if tf.acts { " acts" } else { "" };
+                // Code, as it is written: `engine.Body` for the engine's hidden type.
+                let want = crate::diag::as_code(&want);
                 match found {
                     None if tf.has_default => {}
                     None => out.push((
@@ -4511,10 +4514,7 @@ pub fn check_traits(
                         Diagnostic::error(
                             "P0425",
                             s.at,
-                            format!(
-                                "`{}` offers `{}`, so it needs `{}`",
-                                s.name, tr.name, tf.name
-                            ),
+                            format!("`{}` offers `{}`, so it needs `{}`", s.name, tname, tf.name),
                         )
                         .help(format!("add `{want} {{ … }}` to `{}`", s.name)),
                     )),
@@ -4529,12 +4529,12 @@ pub fn check_traits(
                             f.name_range,
                             format!(
                                 "`{}` is `{}`'s `{}`, so it can't be `internal`",
-                                f.name, tr.name, tf.name
+                                f.name, tname, tf.name
                             ),
                         )
                         .help(format!(
                             "drop `internal`: any mod that names `{}` calls `{}` through it",
-                            tr.name, tf.name
+                            tname, tf.name
                         )),
                     )),
                     Some(f) => {
@@ -4551,32 +4551,32 @@ pub fn check_traits(
                                     f.name_range,
                                     format!(
                                         "`{}` must be exactly as `{}` says: `{want}`",
-                                        f.name, tr.name
+                                        f.name, tname
                                     ),
                                 ),
                             ));
                         } else if f.ret != tf.ret && !f.ret.is_error() && !tf.ret.is_error() {
                             // Only what it gives back differs: say that, where the
                             // result's type is written.
-                            let gives = type_name(prelude, tf.ret);
+                            let gives = crate::diag::as_code(&type_name(prelude, tf.ret));
                             let d = Diagnostic::error(
                                 "P0428",
                                 f.ret_range,
                                 if tf.ret == Ty::Unit {
                                     format!(
                                         "`{}` must return nothing, as `{}` says.",
-                                        f.name, tr.name
+                                        f.name, tname
                                     )
                                 } else {
                                     format!(
                                         "`{}` must return `{gives}`, as `{}` says.",
-                                        f.name, tr.name
+                                        f.name, tname
                                     )
                                 },
                             )
                             .help(format!(
                                 "A trait's functions are a promise: every type that says it is {} has them, with exactly these types.",
-                                tr.name
+                                tname
                             ));
                             // Where a result's type is written, the fix writes the
                             // trait's there.
@@ -4923,6 +4923,41 @@ pub(crate) fn lower_name_check(name: &SyntaxToken, diags: &mut Vec<Diagnostic>) 
     }
 }
 
+/// A name code reads bare is no mod's name: not the mod's own, nor a dependency's
+/// as code writes it (`base_logic` for `base-logic`), since `base_logic.Zone` names
+/// the mod's type [X1]. A var, a setting, a function, a parameter, a local, a
+/// `needs` name, an event. A field, a case and a label are read after a `.` or a
+/// value, so they may be any word. P0232.
+pub(crate) fn mod_name_check(
+    prelude: &HostPrelude,
+    name: &SyntaxToken,
+    diags: &mut Vec<Diagnostic>,
+) {
+    let Some(&id) = prelude.mods_written(&name.text).first() else {
+        return;
+    };
+    let whose = if id == prelude.module {
+        "this mod's".to_string()
+    } else {
+        format!("the name of `{id}`, a mod this one depends on, and")
+    };
+    let said = if id == prelude.module {
+        format!(
+            "`{}` is {whose} own name, which code uses to name its things (`{}.…`)",
+            name.text, name.text
+        )
+    } else {
+        format!(
+            "`{}` is {whose} code names its things by it (`{}.…`)",
+            name.text, name.text
+        )
+    };
+    diags.push(
+        Diagnostic::error("P0232", name.range, said)
+            .help("a mod's name stays its own wherever code is written: give this another name"),
+    );
+}
+
 /// A capitalized value's name in snake case, as a value's name is written [C8]:
 /// `MaxHeight` is `max_height`, `HTTPPort` is `http_port`, `X` is `x`.
 fn snake_name(name: &str) -> String {
@@ -5005,6 +5040,7 @@ fn var_sig_in(
 ) -> Option<VarSig> {
     let name = v.name()?;
     lower_name_check(name, diags);
+    mod_name_check(cx.prelude, name, diags);
     let audience = match v.sync() {
         None => Audience::Server,
         Some(s) => match s.audience.as_deref() {
@@ -6031,6 +6067,7 @@ fn setting_sig_in(
 ) -> Option<SettingSig> {
     let name = s.name()?;
     lower_name_check(name, diags);
+    mod_name_check(cx.prelude, name, diags);
     let mut named: Option<(String, TextRange)> = None;
     let mut range: Option<SettingRange> = None;
     let declared = s.ty().and_then(|t| {
@@ -7369,6 +7406,7 @@ fn fn_sig(
 ) -> Option<FnSig> {
     let name = f.name()?;
     lower_name_check(name, diags);
+    mod_name_check(cx.prelude, name, diags);
     // The function's code: its block, or a one-line function's `=>` value [T2].
     let code: Option<&SyntaxNode> = f
         .body()
@@ -7401,6 +7439,7 @@ fn fn_sig(
             );
         }
         lower_name_check(pname, diags);
+        mod_name_check(cx.prelude, pname, diags);
         param_clash(sig, named, pname, code, diags);
         // A parameter of a mod's function takes what it is given [A6]: `look` is the
         // host prelude's word in this compiler (Q7).
@@ -7921,14 +7960,15 @@ fn handler_sig(
     if let Some(script) = script {
         // The names it gives the event's values, each with the type it wrote, if it
         // wrote one: the event says what they are ([`event_values`]). A `Player`
-        // written for one of the mod's own events' values filters, as it does an
-        // engine event's (`on health.died(by: Player)`): [`event_values`] keeps it
-        // where the event's value is an `Entity` [T7; P0503].
-        let own_event = owner_trait(&script.0).is_none();
+        // written for a value of one of the mod's own events or of a trait's event
+        // filters, as it does an engine event's (`on health.died(by: Player)`):
+        // [`event_values`] keeps it where the event's value is an `Entity`, in
+        // server code [T7; P0503].
         let mut params = Vec::new();
         for p in h.params() {
             let Some(pn) = p.name() else { continue };
             lower_name_check(pn, diags);
+            mod_name_check(cx.prelude, pn, diags);
             param_clash(sig, members, pn, h.body().map(|b| b.syntax()), diags);
             let written = p.ty().and_then(|t| cx.type_ref(t, diags));
             params.push(HandlerParam {
@@ -7936,7 +7976,7 @@ fn handler_sig(
                 name_range: pn.range,
                 label: None,
                 ty: written.unwrap_or(Ty::None),
-                filter: (own_event && written == Some(Ty::Player)).then_some(Ty::Player),
+                filter: (written == Some(Ty::Player)).then_some(Ty::Player),
                 with: p
                     .ty()
                     .map(|t| cx.prelude.with_of(t).into_iter().map(|(w, _)| w).collect())
@@ -8111,6 +8151,7 @@ fn handler_sig(
             continue;
         };
         lower_name_check(pname, diags);
+        mod_name_check(cx.prelude, pname, diags);
         param_clash(sig, members, pname, h.body().map(|b| b.syntax()), diags);
         let base = ep.ty;
         let with: Vec<String> = p
@@ -8446,6 +8487,7 @@ fn request_sig(
     for (i, p) in h.params().enumerate() {
         let Some(pn) = p.name() else { continue };
         lower_name_check(pn, diags);
+        mod_name_check(cx.prelude, pn, diags);
         param_clash(sig, members, pn, h.body().map(|b| b.syntax()), diags);
         let written = p.ty().and_then(|t| cx.type_ref(t, diags));
         let at = p.ty().map_or(pn.range, |t| t.range());

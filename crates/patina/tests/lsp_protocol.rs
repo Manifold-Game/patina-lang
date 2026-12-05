@@ -1013,7 +1013,7 @@ fn a_dependencys_deprecated_function_warns_and_hover_says_why() {
     write(
         &dir,
         "game/scripts/clerk.pta",
-        "component Clerk {\n    needs ledger: Ledger\n    var got = 0\n\n    on use(by: Player) {\n        got = ledger.tally()\n    }\n}\n",
+        "component Clerk {\n    needs book: Ledger\n    var got = 0\n\n    on use(by: Player) {\n        got = book.tally()\n    }\n}\n",
     );
     let mut c = Client::start(Some(&engine), json!({}));
     let u = c.open(&dir.join("game/scripts/clerk.pta"));

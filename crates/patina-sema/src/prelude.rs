@@ -296,6 +296,13 @@ pub struct HostPrelude {
     /// name of one of the host's (`enum Step`) [X1; the owner's decision,
     /// 2026-11-14].
     pub host_payloads: Option<usize>,
+    /// How many of [`Self::structs`] and [`Self::traits`] are the host's own, as
+    /// [`Self::host_enums`] says of the enums: a mod's struct or trait may take the
+    /// name of one of the host's (`struct Body`, `trait Motion`), and the host's is
+    /// `engine.Body` in its code [X1; the owner's decisions, 2026-11-14 and
+    /// 2026-12-04].
+    pub host_structs: Option<usize>,
+    pub host_traits: Option<usize>,
     /// The defaults of the values a case carries, where any has one: the enum (a
     /// [`Ty::Payload`]), the case, and each value's default in order (`enum
     /// Outcome { done, failed(reason: Fail = .other) }`, so `.failed` is
@@ -516,19 +523,56 @@ impl HostPrelude {
             return Some(Ty::Enum(i as u16));
         }
         let own = self.host_payloads.unwrap_or(self.payloads.len());
-        self.payloads[..own]
+        if let Some(p) = self.payloads[..own]
             .iter()
             .find(|p| matches!(p, Ty::Payload(x) if x.name == name))
-            .copied()
+        {
+            return Some(*p);
+        }
+        let own = self.host_structs.unwrap_or(self.structs.len());
+        if let Some(s) = self.structs[..own].iter().find(|s| s.name == name) {
+            return Some(s.ty);
+        }
+        self.host_trait(name).map(Ty::Trait)
+    }
+
+    /// The host's own trait called `name`, whatever the mod calls its own: the
+    /// engine's `Motion` of `engine.Motion` and of the compiler's own lookups.
+    pub fn host_trait(&self, name: &str) -> Option<u16> {
+        let own = self.host_traits.unwrap_or(self.traits.len());
+        self.traits[..own]
+            .iter()
+            .position(|t| t.name == name)
+            .map(|i| i as u16)
+    }
+
+    /// The trait code names `name`: the mod's own (or a dependency's) before the
+    /// host's of the name, which the mod's hides (`trait Motion`) [X1].
+    pub fn trait_named(&self, name: &str) -> Option<u16> {
+        self.traits
+            .iter()
+            .rposition(|t| t.name == name)
+            .map(|i| i as u16)
+    }
+
+    /// Whether trait `id` is the host's own.
+    pub fn is_host_trait(&self, id: u16) -> bool {
+        (id as usize) < self.host_traits.unwrap_or(self.traits.len())
     }
 
     /// Whether `ty` is the host's enum whose cases carry values, hidden by the
     /// mod's own of its name (`enum Step`): a message names it "the engine's
     /// `Step`".
     pub fn hidden_payload(&self, ty: Ty) -> bool {
-        let Ty::Payload(p) = ty else { return false };
-        let own = self.host_payloads.unwrap_or(self.payloads.len());
-        self.shadowed.contains(&p.name) && self.payloads[..own].contains(&ty)
+        match ty {
+            Ty::Payload(p) => {
+                let own = self.host_payloads.unwrap_or(self.payloads.len());
+                self.shadowed.contains(&p.name) && self.payloads[..own].contains(&ty)
+            }
+            // The host's struct, when the mod has one of its name (`struct Body`).
+            Ty::Struct(s) => s.host && self.shadowed.contains(&s.name),
+            _ => false,
+        }
     }
 
     /// A type named in source: a built-in or one of the prelude's.
@@ -549,14 +593,11 @@ impl HostPrelude {
             {
                 return Some(*p);
             }
-            if let Some(s) = self.structs.iter().find(|s| s.name == name) {
+            // The mod's struct or trait, after the host's of the name.
+            if let Some(s) = self.structs.iter().rev().find(|s| s.name == name) {
                 return Some(s.ty);
             }
-            return self
-                .traits
-                .iter()
-                .position(|t| t.name == name)
-                .map(|i| Ty::Trait(i as u16));
+            return self.trait_named(name).map(Ty::Trait);
         }
         if let Some(i) = self.types.iter().position(|t| t.name == name) {
             return Some(Ty::Host(HostTy {
@@ -643,15 +684,20 @@ impl HostPrelude {
         })
     }
 
-    /// The struct named `name`.
+    /// The struct code names `name`: the mod's own before the host's of the name,
+    /// which the mod's hides (`struct Body`) [X1].
     pub fn strukt(&self, name: &str) -> Option<&StructSig> {
-        self.structs.iter().find(|s| s.name == name)
+        self.structs.iter().rev().find(|s| s.name == name)
     }
 
-    /// The struct of type `ty`.
+    /// The struct of type `ty`: by its type, so the host's `Body` and a mod's own
+    /// `Body` are each their own.
     pub fn struct_of(&self, ty: Ty) -> Option<&StructSig> {
         let Ty::Struct(s) = ty else { return None };
-        self.structs.iter().find(|x| x.name == s.name)
+        self.structs
+            .iter()
+            .find(|x| x.ty == ty)
+            .or_else(|| self.structs.iter().find(|x| x.name == s.name))
     }
 
     /// Whether type `ty` offers trait `t` [X3].
@@ -659,10 +705,19 @@ impl HostPrelude {
         self.struct_of(ty).is_some_and(|s| s.traits.contains(&t))
     }
 
+    /// A trait's name, for messages: "the engine's `Motion`" for the host's when the
+    /// mod has a trait of its name.
     pub fn trait_name(&self, id: u16) -> String {
-        self.traits
-            .get(id as usize)
-            .map_or_else(|| "?".into(), |t| t.name.clone())
+        self.traits.get(id as usize).map_or_else(
+            || "?".into(),
+            |t| {
+                if self.shadowed.contains(&t.name) && self.is_host_trait(id) {
+                    crate::diag::engines(&t.name)
+                } else {
+                    t.name.clone()
+                }
+            },
+        )
     }
 
     /// A type's name as its own mod declares it: `Speed` of the held
@@ -1359,6 +1414,8 @@ pub fn read(src: &str) -> (HostPrelude, Vec<Diagnostic>) {
     // Everything declared so far is the host's own: a mod's types come after.
     p.host_enums = Some(p.enums.len());
     p.host_payloads = Some(p.payloads.len());
+    p.host_structs = Some(p.structs.len());
+    p.host_traits = Some(p.traits.len());
     (p, diags)
 }
 
@@ -1601,47 +1658,29 @@ pub fn declare_types_from(
         for n in names {
             // What already has the name, before any of the mod's types is declared:
             // a word of the language, or something of the host's.
-            let held = if Ty::builtin(&n.text).is_some() {
-                Some("words")
-            } else {
-                match prelude.ty(&n.text) {
-                    // A host type or a plain enum is known by its number, so the
-                    // mod's type can have the name [X1]: declared below, and noted.
-                    // So is an enum whose cases carry values, by its shape
-                    // (`enum Step`) [the owner's decision, 2026-11-14].
-                    Some(Ty::Host(_) | Ty::Enum(_) | Ty::Payload(_)) => {
-                        prelude.shadowed.insert(n.text.clone());
-                        None
-                    }
-                    Some(Ty::Struct(_)) => Some("structs"),
-                    Some(Ty::Trait(_)) => Some("traits"),
-                    _ => None,
-                }
-            };
-            if let Some(held) = held {
+            // A word of the language stays reserved. Anything of the host's may be
+            // the mod's type's name: a host type or an enum is known by its number,
+            // an enum whose cases carry values by its shape (`enum Step`) [the
+            // owner's decision, 2026-11-14], and a struct or a trait (`struct
+            // Body`, `trait Motion`) by its own type, the host's being
+            // `engine.Body` [the owner's decisions, 2026-11-14 and 2026-12-04].
+            // Declared below, and noted.
+            let word = Ty::builtin(&n.text).is_some();
+            if !word && prelude.ty(&n.text).is_some() {
+                prelude.shadowed.insert(n.text.clone());
+            }
+            if word {
                 diags.push((
                     file.to_string(),
-                    if held == "words" {
-                        Diagnostic::error(
-                            "P0404",
-                            n.range,
-                            format!(
-                                "`{}` is one of the language's own words, so a type can't take its name",
-                                n.text
-                            ),
-                        )
-                        .help("give it another name")
-                    } else {
-                        Diagnostic::error(
-                            "P0404",
-                            n.range,
-                            format!(
-                                "`{}` is one of the engine's {held}, and a mod's type can't take such a name in this compiler yet",
-                                n.text
-                            ),
-                        )
-                        .help("give it another name. A mod's type may take the name of one of the engine's other types")
-                    },
+                    Diagnostic::error(
+                        "P0404",
+                        n.range,
+                        format!(
+                            "`{}` is one of the language's own words, so a type can't take its name",
+                            n.text
+                        ),
+                    )
+                    .help("give it another name"),
                 ));
                 left_out.push((file, n.range));
             } else if let Some((_, first_file, first)) =
@@ -2030,6 +2069,7 @@ pub fn declare_types_from(
                                 name: held.clone(),
                                 fields,
                                 unique: s.is_unique(),
+                                host: prelude.host_structs.is_none(),
                             });
                             let was = s.was();
                             if !was.is_empty() {
@@ -2204,10 +2244,17 @@ pub fn declare_types_from(
                 continue;
             }
             let mut offered = Vec::new();
-            for t in s.traits() {
+            for (q, t) in s.traits_qualified() {
                 let named = prelude.type_name_in(file, &t.text);
-                match prelude.traits.iter().position(|x| x.name == named) {
-                    Some(i) => offered.push(i as u16),
+                // `engine.Motion`: the engine's, which the mod's own of the name hides.
+                let found = match q {
+                    Some(q) if q.text == ENGINE && prelude.mods_written(ENGINE).is_empty() => {
+                        prelude.host_trait(&t.text)
+                    }
+                    _ => prelude.trait_named(named),
+                };
+                match found {
+                    Some(i) => offered.push(i),
                     // A dependency's struct offering a trait of a mod this one doesn't
                     // depend on: it offers nothing this mod can name (K1c).
                     None if origin_of(file).is_some() => {}
@@ -2222,7 +2269,7 @@ pub fn declare_types_from(
                 }
             }
             let held = declared_as(file, &name.text);
-            if let Some(sig) = prelude.structs.iter_mut().find(|x| x.name == held) {
+            if let Some(sig) = prelude.structs.iter_mut().rev().find(|x| x.name == held) {
                 sig.traits = offered;
             }
         }

@@ -132,11 +132,11 @@ fn w_a_dependencys_function_that_waits_is_offered_and_waited_on() {
     let d = dependent(
         &backend,
         "component Potter {
-    needs kiln: Kiln
+    needs oven: Kiln
     var got = 0
 
     on use(by: Player) {
-        got = kiln.fire(5)
+        got = oven.fire(5)
     }
 }
 ",
@@ -156,17 +156,17 @@ fn w_a_dependencys_function_that_waits_is_offered_and_waited_on() {
     let d = dependent(
         &backend,
         "component Potter {
-    needs kiln: Kiln
+    needs oven: Kiln
     var firing: Task? = none
     var got = 0
 
     on use(by: Player) {
-        firing = start kiln.fire(5)
+        firing = start oven.fire(5)
     }
 
     fn race() {
         wait first {
-            kiln.fire(6) => { got = 1 }
+            oven.fire(6) => { got = 1 }
             3s => { got = 2 }
         }
     }

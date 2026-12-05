@@ -5012,7 +5012,17 @@ impl<'a> Glue<'a> {
         // player's when there is none (or it doesn't fit), to the handler for
         // anything [D21].
         let script = matches!(d.event, DispatchEvent::Script(_) | DispatchEvent::From(..));
-        if let (Some((h, label)), true) = (d.player, script) {
+        let of_trait = matches!(d.event, DispatchEvent::Trait(_));
+        if let (Some((h, label)), true) = (d.player, of_trait) {
+            // A value of a trait's event that a `Player` filters, as of the mod's own
+            // events: the handler runs when each such value is a player's body
+            // [T7; P0503].
+            let (args, found) = Self::trait_values(&mut b, h, target, target_id, user);
+            match found {
+                Some(found) => b.if_(l(found), |b| run(b, h, label, args)),
+                None => run(&mut b, h, label, args),
+            }
+        } else if let (Some((h, label)), true) = (d.player, script) {
             // A value of the mod's own event that a `Player` filters: the entity it
             // names is looked for among the players, and the handler runs when each
             // such value is one's body; else the handler for anything does
@@ -5102,27 +5112,7 @@ impl<'a> Glue<'a> {
                 DispatchEvent::Trait(_) if h.params.is_empty() => vec![],
                 // Then the event's values, read from their bytes in the handler's
                 // order, as many as it names [trait events, 2026-12-04].
-                DispatchEvent::Trait(_) => {
-                    let mut args = match patina_ir::lower::wide_things() {
-                        true => {
-                            vec![l(target), l(user), l(target_id), i64c(0), i64c(0), i64c(0)]
-                        }
-                        false => vec![l(target), l(target_id), l(user)],
-                    };
-                    let values = &h.params[1..];
-                    if !values.is_empty() {
-                        let p = b.un(UnOp::Wrap, ValTy::I64, l(b.param(5)));
-                        for param in values {
-                            let outs: Vec<Local> = patina_ir::lower::flat(param.ty)
-                                .into_iter()
-                                .map(|t| b.local(t))
-                                .collect();
-                            crate::wire::decode(&mut b, param.ty, &outs, &mut 0, p);
-                            args.extend(outs.into_iter().map(l));
-                        }
-                    }
-                    args
-                }
+                DispatchEvent::Trait(_) => Self::trait_values(&mut b, h, target, target_id, user).0,
                 // As many as the handler names, by name: `away` the time, any other
                 // the missed runs, as a block's [B5].
                 DispatchEvent::CatchUp => h
@@ -5138,6 +5128,57 @@ impl<'a> Glue<'a> {
         }
         b.ret(vec![]);
         Ok(b.finish())
+    }
+
+    /// A trait's event's values for handler `h`: the thing that raised it (its
+    /// entity, `target`, as its component that offers the trait, which `user`
+    /// carries), then the event's values, read from their bytes (where the
+    /// dispatch's sixth parameter says) in the handler's order, as many as it names
+    /// [crossmod-1 E1; trait events, 2026-12-04]. A value a `Player` filters is read
+    /// as the entity the event gives and handed on as the player whose body it is;
+    /// with any such value, the local that says whether each was a player's body
+    /// [T7; P0503].
+    fn trait_values(
+        b: &mut FnBuilder,
+        h: &HandlerSig,
+        target: Local,
+        target_id: Local,
+        user: Local,
+    ) -> (Vec<Operand>, Option<Local>) {
+        let mut args = match patina_ir::lower::wide_things() {
+            true => vec![l(target), l(user), l(target_id), i64c(0), i64c(0), i64c(0)],
+            false => vec![l(target), l(target_id), l(user)],
+        };
+        let mut found: Option<Local> = None;
+        let values = h.params.get(1..).unwrap_or_default();
+        if values.is_empty() {
+            return (args, found);
+        }
+        let p = b.un(UnOp::Wrap, ValTy::I64, l(b.param(5)));
+        for param in values {
+            let filtered = param.filter == Some(Ty::Player);
+            let ty = if filtered { Ty::Entity } else { param.ty };
+            let outs: Vec<Local> = patina_ir::lower::flat(ty)
+                .into_iter()
+                .map(|t| b.local(t))
+                .collect();
+            crate::wire::decode(b, ty, &outs, &mut 0, p);
+            if filtered {
+                let r = b.call_fn(
+                    FIND_PLAYER,
+                    vec![l(outs[0])],
+                    &[ValTy::I32, ValTy::I64, ValTy::I64, ValTy::I64],
+                );
+                found = Some(match found {
+                    Some(f) => b.set(ValTy::I32, Expr::Bin(BinOp::And, ValTy::I32, l(f), l(r[0]))),
+                    None => r[0],
+                });
+                args.extend([l(r[1]), l(r[2]), l(r[3]), l(outs[0]), l(outs[1])]);
+            } else {
+                args.extend(outs.into_iter().map(l));
+            }
+        }
+        (args, found)
     }
 
     /// A script event's values for handler `h`: read from their bytes (`user` is

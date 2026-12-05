@@ -1,0 +1,26 @@
+component Keep {
+    var kept: Warm? = none
+    sync var joins = 0
+    sync var seen = 0
+    sync var warmed = 0
+
+    on player_joined(player: Player) {
+        joins += 1
+        if joins == 1 {
+            kept = world.all(Warm).first
+            return
+        }
+        if let k = kept {
+            seen = joins
+            start warm_it()
+        }
+    }
+
+    fn warm_it() {
+        wait 1s
+        if let k = kept {
+            k.warm(1)
+            warmed += 1
+        }
+    }
+}

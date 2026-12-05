@@ -182,6 +182,28 @@ impl<'a> SourceFile<'a> {
     }
 }
 
+/// The trait names after a type's name, each with what qualifies it: `(Some(engine),
+/// Motion)` of `: engine.Motion` [X1, X3].
+fn trait_names_qualified(node: &SyntaxNode) -> Vec<(Option<&SyntaxToken>, &SyntaxToken)> {
+    let mut out = Vec::new();
+    let Some(l) = node.node(K::TraitList) else {
+        return out;
+    };
+    let mut module = None;
+    for n in l.nodes() {
+        match n.kind {
+            K::ModQualifier => module = n.token_kind(K::Ident),
+            K::Name => {
+                if let Some(t) = n.token_kind(K::Ident) {
+                    out.push((module.take(), t));
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
 /// The trait names after a type's name: `: Motion, Freezable` [X3].
 fn trait_names(node: &SyntaxNode) -> Vec<&SyntaxToken> {
     node.node(K::TraitList)
@@ -219,6 +241,10 @@ impl<'a> StructItem<'a> {
     }
     pub fn traits(self) -> Vec<&'a SyntaxToken> {
         trait_names(self.0)
+    }
+    /// [`Self::traits`], each with the word that qualifies it (`engine.Motion`).
+    pub fn traits_qualified(self) -> Vec<(Option<&'a SyntaxToken>, &'a SyntaxToken)> {
+        trait_names_qualified(self.0)
     }
     /// `struct Gather: QuestTask was Collect`: the names it had, newest first
     /// [Q7; versioning-1].
@@ -272,6 +298,10 @@ impl<'a> ExtendItem<'a> {
     }
     pub fn traits(self) -> Vec<&'a SyntaxToken> {
         trait_names(self.0)
+    }
+    /// [`Self::traits`], each with the word that qualifies it (`engine.Motion`).
+    pub fn traits_qualified(self) -> Vec<(Option<&'a SyntaxToken>, &'a SyntaxToken)> {
+        trait_names_qualified(self.0)
     }
     pub fn members(self) -> impl Iterator<Item = Member<'a>> {
         fn_members(self.0)
@@ -806,6 +836,10 @@ impl<'a> Component<'a> {
     pub fn traits(self) -> Vec<&'a SyntaxToken> {
         trait_names(self.0)
     }
+    /// [`Self::traits`], each with the word that qualifies it (`engine.Motion`).
+    pub fn traits_qualified(self) -> Vec<(Option<&'a SyntaxToken>, &'a SyntaxToken)> {
+        trait_names_qualified(self.0)
+    }
     pub fn members(self) -> impl Iterator<Item = Member<'a>> {
         members_of(self.0)
     }
@@ -847,6 +881,10 @@ impl<'a> BlockItem<'a> {
     pub fn traits(self) -> Vec<&'a SyntaxToken> {
         trait_names(self.0)
     }
+    /// [`Self::traits`], each with the word that qualifies it (`engine.Motion`).
+    pub fn traits_qualified(self) -> Vec<(Option<&'a SyntaxToken>, &'a SyntaxToken)> {
+        trait_names_qualified(self.0)
+    }
     /// Its members, read as a component's are: the checker says which a block may
     /// have (`var` is not one) [B2].
     pub fn members(self) -> impl Iterator<Item = Member<'a>> {
@@ -873,6 +911,10 @@ impl<'a> ItemItem<'a> {
     pub fn traits(self) -> Vec<&'a SyntaxToken> {
         trait_names(self.0)
     }
+    /// [`Self::traits`], each with the word that qualifies it (`engine.Motion`).
+    pub fn traits_qualified(self) -> Vec<(Option<&'a SyntaxToken>, &'a SyntaxToken)> {
+        trait_names_qualified(self.0)
+    }
     /// Its members, read as a component's: the checker says which an item may have.
     pub fn members(self) -> impl Iterator<Item = Member<'a>> {
         members_of(self.0)
@@ -897,6 +939,10 @@ impl<'a> BrushItem<'a> {
     /// Traits after its name, which a brush can't offer.
     pub fn traits(self) -> Vec<&'a SyntaxToken> {
         trait_names(self.0)
+    }
+    /// [`Self::traits`], each with the word that qualifies it (`engine.Motion`).
+    pub fn traits_qualified(self) -> Vec<(Option<&'a SyntaxToken>, &'a SyntaxToken)> {
+        trait_names_qualified(self.0)
     }
     /// Its members, read as a component's are: the checker says which a brush may
     /// have (settings, `on stroke`, `fn cell`, `fn mask` and its own functions) [E2, E3].

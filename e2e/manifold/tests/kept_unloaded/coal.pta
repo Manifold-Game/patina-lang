@@ -1,0 +1,7 @@
+component Coal: Warm {
+    sync var heat = 0
+
+    fn warm(by: int) acts {
+        heat += by
+    }
+}

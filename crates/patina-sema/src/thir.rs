@@ -444,6 +444,13 @@ pub enum ExprKind {
     /// index in the prelude's traits), or none, as the engine answers
     /// (`entity.offering-on`) [C2, X3; crossmod-1 T, the engine's E6].
     ThingOn(Box<Expr>, u16),
+    /// `self` where a trait the component offers is wanted: the thing of the
+    /// component on `entity` (its own), whose offer is the component's type id
+    /// (the `fnv1a` of its key), as a kept thing's is.
+    OwnThing {
+        entity: Box<Expr>,
+        offer: u64,
+    },
     /// `player.CoinPurse?`: the entity (a player's body) when it carries the
     /// component named `.1` (the mod's or a dependency's), else none: a
     /// `Remote?` [C2].
@@ -878,6 +885,7 @@ impl Clone for ExprKind {
             | K::BlockAs { .. }
             | K::BlockCentre(_)
             | K::ThingOn(..)
+            | K::OwnThing { .. }
             | K::ComponentOn(..)
             | K::Count(_)
             | K::ListDraw { .. }
@@ -976,6 +984,10 @@ fn clone_nested(k: &ExprKind) -> ExprKind {
         },
         K::BlockCentre(x) => K::BlockCentre(x.clone()),
         K::ThingOn(x, t) => K::ThingOn(x.clone(), *t),
+        K::OwnThing { entity, offer } => K::OwnThing {
+            entity: entity.clone(),
+            offer: *offer,
+        },
         K::ComponentOn(x, c) => K::ComponentOn(x.clone(), c.clone()),
         K::Count(x) => K::Count(x.clone()),
         K::ListDraw { list, index } => K::ListDraw {
@@ -1964,6 +1976,7 @@ pub fn children<'e>(e: &'e Expr, ex: &mut dyn FnMut(&'e Expr), st: &mut dyn FnMu
         | ExprKind::BlockAs { value: a, .. }
         | ExprKind::BlockCentre(a)
         | ExprKind::ThingOn(a, _)
+        | ExprKind::OwnThing { entity: a, .. }
         | ExprKind::ComponentOn(a, _)
         | ExprKind::Count(a)
         | ExprKind::Some(a)
@@ -2431,6 +2444,7 @@ fn map_expr(e: &mut Expr, f: &mut dyn FnMut(Mut<'_>)) {
         | ExprKind::BlockAs { value: a, .. }
         | ExprKind::BlockCentre(a)
         | ExprKind::ThingOn(a, _)
+        | ExprKind::OwnThing { entity: a, .. }
         | ExprKind::ComponentOn(a, _)
         | ExprKind::Count(a)
         | ExprKind::MapKey { key: a, .. } => map_expr(a, f),

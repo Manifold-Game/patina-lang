@@ -978,6 +978,19 @@ impl Parser {
         self.start(K::TraitList);
         self.bump();
         loop {
+            // `engine.Motion`: the engine's trait, which the mod's own of the name
+            // hides [X1; the owner's decision, 2026-12-04].
+            let qualified = self.at_kind(K::Ident)
+                && self
+                    .peek_nth(1)
+                    .is_some_and(|t| t.kind == K::Punct && t.text == ".")
+                && self.peek_nth(2).is_some_and(|t| t.kind == K::Ident);
+            if qualified {
+                self.start(K::ModQualifier);
+                self.bump();
+                self.bump();
+                self.finish();
+            }
             self.name();
             if !self.eat(",") {
                 break;

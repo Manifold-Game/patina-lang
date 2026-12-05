@@ -414,7 +414,7 @@ component Pay {
 }
 ";
     let mut db = a_mod(&backend, &[("scripts/p.pta", src)], &[]);
-    clean(&db.build("coins", &Default::default()));
+    clean(&db.build("wallet", &Default::default()));
 }
 
 /// A component reads a component it needs: its vars and its settings [P0909].

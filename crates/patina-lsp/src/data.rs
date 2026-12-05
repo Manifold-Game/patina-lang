@@ -182,7 +182,7 @@ fn walk(a: &Analysis, node: &Node, ty: Ty, offset: u32) -> Option<(TextRange, Fo
                     if holds(*r, offset) {
                         return Some((*r, Found::Struct(n.clone())));
                     }
-                    a.prelude.structs.iter().find(|s| s.name == *n)?.ty
+                    a.prelude.structs.iter().rev().find(|s| s.name == *n)?.ty
                 }
                 None => ty,
             };
@@ -233,7 +233,7 @@ pub fn hover(a: &Analysis, rel: &str, text: &str, offset: u32) -> Option<Hover> 
     let cx = a.names();
     let (sig, doc) = match f {
         Found::Field(s, i) => {
-            let sig = a.prelude.structs.iter().find(|x| x.name == s)?;
+            let sig = a.prelude.structs.iter().rev().find(|x| x.name == s)?;
             let Ty::Struct(shape) = sig.ty else {
                 return None;
             };
@@ -243,7 +243,7 @@ pub fn hover(a: &Analysis, rel: &str, text: &str, offset: u32) -> Option<Hover> 
             (format!("{s}.{n}: {}", t.name(&cx)), doc)
         }
         Found::Struct(s) => {
-            let sig = a.prelude.structs.iter().find(|x| x.name == s)?;
+            let sig = a.prelude.structs.iter().rev().find(|x| x.name == s)?;
             let doc = (!sig.file.is_empty())
                 .then(|| nav::member_doc(a, &sig.file, sig.name_range))
                 .flatten();
@@ -344,7 +344,7 @@ pub fn definition(a: &Analysis, rel: &str, text: &str, offset: u32) -> Option<Pl
     let own = |file: &str| a.files[..a.own_files].iter().any(|(p, ..)| p == file);
     match f {
         Found::Field(s, i) => {
-            let sig = a.prelude.structs.iter().find(|x| x.name == s)?;
+            let sig = a.prelude.structs.iter().rev().find(|x| x.name == s)?;
             if own(&sig.file) {
                 let (file, range) = nav::struct_field_def(a, &s, i)?;
                 return Some(Place::Mod(file, range));
@@ -356,7 +356,7 @@ pub fn definition(a: &Analysis, rel: &str, text: &str, offset: u32) -> Option<Pl
             outside(a, &s, Decl::Member(s.clone(), field))
         }
         Found::Struct(s) => {
-            let sig = a.prelude.structs.iter().find(|x| x.name == s)?;
+            let sig = a.prelude.structs.iter().rev().find(|x| x.name == s)?;
             if own(&sig.file) {
                 return Some(Place::Mod(sig.file.clone(), sig.name_range));
             }
@@ -532,7 +532,7 @@ fn wanted(a: &Analysis, root: Ty, open: &[Open]) -> Option<Wanted> {
                     continue;
                 }
                 let record = match name {
-                    Some(n) => a.prelude.structs.iter().find(|s| s.name == *n)?.ty,
+                    Some(n) => a.prelude.structs.iter().rev().find(|s| s.name == *n)?.ty,
                     None => inner,
                 };
                 let Ty::Struct(shape) = record else {
