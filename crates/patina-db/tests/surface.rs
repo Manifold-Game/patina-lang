@@ -436,3 +436,49 @@ component Show {
     let mut db = a_mod(&backend, &[("scripts/b.pta", src)], &[]);
     clean(&db.build("game", &Default::default()));
 }
+
+/// The scripts of the e2e test (`e2e/manifold/tests/surface.rs`): a sibling changes a
+/// `pub var` and tells the conveyor, and another mod, naming it by an `import … as`,
+/// hears its event and reads its `pub var` and `pub let`.
+#[test]
+fn an_imported_components_event_is_heard_and_its_surface_read() {
+    let Some(backend) = backend() else { return };
+    let belts = surface(
+        &backend,
+        "belts",
+        "pub component Conveyor {
+    pub let speed = 3
+    pub var load = 0
+    pub event loaded
+
+    pub fn tell() {
+        emit loaded
+    }
+}
+
+component Loader {
+    needs belt: Conveyor
+
+    on use(user: Entity) {
+        belt.load += 5
+        belt.tell()
+    }
+}
+",
+    );
+    let watch = "import belts.Conveyor as Belt
+
+component Watch {
+    needs belt: Belt
+    sync var seen = 0
+    sync var fast = 0
+
+    on belt.loaded {
+        seen = belt.load
+        fast = belt.speed
+    }
+}
+";
+    let mut db = a_mod(&backend, &[("scripts/main.pta", watch)], &[belts]);
+    clean(&db.build("watch", &Default::default()));
+}
