@@ -2559,7 +2559,7 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
   the presser predicts; a predicted cue plays at once for them and is sent only to the
   others. `server { }` inside predicted code is skipped on the presser's machine.
   `client` code runs on every machine and only changes looks [P2; the handler set agreed
-  with the script-host-predicted engine spec, 2026-11-09]. <!-- proof: test e2e/manifold/tests/frost.rs::a_cast_is_predicted_at_once_and_kept; test e2e/manifold/tests/frost.rs::a_cast_the_server_refuses_is_undone; test crates/patina-db/tests/predicted.rs::predicted_and_server_belong_together; test e2e/manifold/tests/probes_predicted.rs::a_predicted_release_agrees_on_both_machines; test e2e/manifold/tests/probes_predicted.rs::a_cue_in_a_server_block_is_heard_by_another_player; test e2e/manifold/tests/grapple.rs::the_end_handler_is_told_why; test crates/patina-db/tests/grapple.rs::q3_client_code_changes_only_looks; error P0830; untested an undone prediction not running defer; untested motions removed and position re-predicted on undo -->
+  with the script-host-predicted engine spec, 2026-11-09]. <!-- proof: test e2e/manifold/tests/frost.rs::a_cast_is_predicted_at_once_and_kept; test e2e/manifold/tests/frost.rs::a_cast_the_server_refuses_is_undone; test crates/patina-db/tests/predicted.rs::predicted_and_server_belong_together; test e2e/manifold/tests/probes_predicted.rs::a_predicted_release_agrees_on_both_machines; test e2e/manifold/tests/probes_predicted.rs::a_cue_in_a_server_block_is_heard_by_another_player; test e2e/manifold/tests/grapple.rs::the_end_handler_is_told_why; test crates/patina-db/tests/grapple.rs::q3_client_code_changes_only_looks; error P0830; test e2e/manifold/tests/proofs_r7_a_undo.rs::an_undone_prediction_runs_no_defer_and_its_motion_is_taken_back -->
 - A predicted handler has its own fuel. The server gives its `server { }` blocks an
   allowance of their own on top, so server-only work never eats into the predicted part's
   share. At most 32 predicted handlers run for one input tick of one player [P2]. <!-- proof: test e2e/manifold/tests/proofs_f_predicted.rs::a_predicted_part_runs_out_of_its_own_fuel_on_the_pressers_machine; test e2e/manifold/tests/proofs_f_predicted.rs::a_server_block_has_an_allowance_of_its_own; test e2e/manifold/tests/proofs_f_predicted.rs::at_most_32_predicted_handlers_run_for_one_press -->
@@ -2677,7 +2677,7 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
     next press predicts it.
   - A mod that declares no system carries no system export.
   - Brushes and other kernel code don't run in the browser: it has no kernel executor yet
-    (the engine's own track). <!-- proof: test crates/patina/tests/publish_driver.rs::a_publish_builds_to_ship_and_its_archive_is_the_packers; test crates/patina/tests/publish_driver.rs::a_packer_of_another_sdk_or_none_is_refused_before_anything_is_built; test crates/patina/tests/publish_driver.rs::a_packer_that_refuses_publishes_nothing_and_says_why; test crates/patina/tests/publish_driver.rs::the_packers_process_is_asked_as_cargo_runs_it; test e2e/manifold/tests/publish.rs::each_example_mod_publishes_with_its_browser_form; test e2e/manifold/tests/publish.rs::every_case_of_the_examples_is_compared_and_runs; test e2e/manifold/tests/browser_dev.rs::a_dev_mod_reaches_a_browser_player; test e2e/manifold/tests/browser_dev.rs::its_saves_reload_in_the_browser; untested a case the gate can't compare failing the publish; test crates/patina-db/tests/proofs_c_input.rs::a_mod_with_no_system_carries_no_system_export -->
+    (the engine's own track). <!-- proof: test crates/patina/tests/publish_driver.rs::a_publish_builds_to_ship_and_its_archive_is_the_packers; test crates/patina/tests/publish_driver.rs::a_packer_of_another_sdk_or_none_is_refused_before_anything_is_built; test crates/patina/tests/publish_driver.rs::a_packer_that_refuses_publishes_nothing_and_says_why; test crates/patina/tests/publish_driver.rs::the_packers_process_is_asked_as_cargo_runs_it; test e2e/manifold/tests/publish.rs::each_example_mod_publishes_with_its_browser_form; test e2e/manifold/tests/publish.rs::every_case_of_the_examples_is_compared_and_runs; test e2e/manifold/tests/browser_dev.rs::a_dev_mod_reaches_a_browser_player; test e2e/manifold/tests/browser_dev.rs::its_saves_reload_in_the_browser; test e2e/manifold/tests/proofs_r7_a_publish.rs::a_case_the_gate_cant_compare_fails_the_publish; test crates/patina-db/tests/proofs_c_input.rs::a_mod_with_no_system_carries_no_system_export -->
 - Client code can open a screen about what its machine already has, with no round trip:
   `me.open_screen(@base:questbook)` opens a screen whose subject is the player, their
   team, world, realm or experience, or an entity `on:` one. It can't open one that needs
@@ -2761,7 +2761,7 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
   both machines answer, and the engine fails a predicted run that makes a server-only
   call there [decided by the owner, 2026-11-11; the engine's check, 2026-11-13]. A call
   through a trait inside `server { }` is the server's too [the owner's decision,
-  2026-12-04; built the same day]. <!-- proof: test crates/patina-db/tests/freeze.rs::a_call_through_a_trait_inside_server_is_the_servers; test e2e/manifold/tests/probes_predicted.rs::a_server_block_calls_through_a_trait; test e2e/manifold/tests/probes_predicted.rs::a_server_block_emits_and_starts_on_the_pressers_body; test crates/patina-db/tests/review_backend_predicted.rs::p2_a_server_block_emits_and_starts_on_the_pressers_body; test e2e/manifold/tests/probes_predicted.rs::a_server_block_may_despawn_what_the_aim_hit; test crates/patina-db/tests/review_backend_predicted.rs::predicted_code_outside_a_block_calls_only_what_both_machines_answer; test e2e/manifold/tests/frost.rs::a_cast_slows_the_one_it_hits_on_both_machines; untested the engine failing a predicted run that makes a server-only call outside a block -->
+  2026-12-04; built the same day]. <!-- proof: test crates/patina-db/tests/freeze.rs::a_call_through_a_trait_inside_server_is_the_servers; test e2e/manifold/tests/probes_predicted.rs::a_server_block_calls_through_a_trait; test e2e/manifold/tests/probes_predicted.rs::a_server_block_emits_and_starts_on_the_pressers_body; test crates/patina-db/tests/review_backend_predicted.rs::p2_a_server_block_emits_and_starts_on_the_pressers_body; test e2e/manifold/tests/probes_predicted.rs::a_server_block_may_despawn_what_the_aim_hit; test crates/patina-db/tests/review_backend_predicted.rs::predicted_code_outside_a_block_calls_only_what_both_machines_answer; test e2e/manifold/tests/frost.rs::a_cast_slows_the_one_it_hits_on_both_machines; test e2e/manifold/tests/proofs_r7_a_refused.rs::the_engine_fails_a_predicted_run_that_makes_a_server_only_call -->
 - Predicted code may change synced vars of components it `needs` on the same body,
   through their functions: the engine lets the player's machine write exactly the synced
   parts of the handler's component and of the components it needs on that body. Changes
@@ -2824,7 +2824,7 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
   server's answer wins where they don't. (Replaces slice 6's "aim predicted code at
   `.blocks`".) [decided under the owner's delegation, 2026-11-11] <!-- proof: test e2e/manifold/tests/grapple.rs::a_spotters_entity_trace_agrees_on_both_machines -->
 - A ray does not hit a body box it starts inside, on either machine
-  [decided under the owner's delegation, 2026-11-13]. <!-- proof: untested a ray not hitting a body box it starts inside -->
+  [decided under the owner's delegation, 2026-11-13]. <!-- proof: test e2e/manifold/tests/proofs_r7_a_traces.rs::a_ray_doesnt_hit_a_body_box_it_starts_inside -->
 - Entity traces agree exactly, by rewinding everything: every traceable body keeps a
   short history of where its clients drew it, the server rewinds body boxes as it does
   hit volumes, and the player's machine uses the same candidates, pose, normal, hit
@@ -2834,7 +2834,10 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
   a path or between snapshots are traced to the bit alike on both machines when the
   server tested the instant the input frame claimed and the player's machine held the
   data either side of it; outside those conditions the ordinary undo settles it. Not
-  covered: an agent riding a frame, and a body with no yaw. <!-- proof: test e2e/manifold/tests/grapple.rs::a_spotters_entity_trace_agrees_on_both_machines; untested a character's hit volumes and an agent on a path traced alike to the bit -->
+  covered: an agent riding a frame, and a body with no yaw. (Not built: a test of a
+  character's hit volumes and an agent on a path through Patina, which needs the test
+  harness's predicting player to mirror agents and hit volumes as a real client does; the
+  engine's own trace-parity tests hold them.) <!-- proof: test e2e/manifold/tests/grapple.rs::a_spotters_entity_trace_agrees_on_both_machines; not-built a character's hit volumes and an agent on a path traced alike to the bit through Patina (the harness's predicting player mirrors only players) -->
 - Motions [P4]: the host's surface declares `trait Motion { fn step(body: Body, input:
   StepInput) -> Step }`, `Body` (position, velocity, on the ground), `StepInput` (the
   step's length and how many steps ran), `Step`, `MotionEnd` and `Until`; a motion kind
@@ -2855,7 +2858,7 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
   it starts (`start(m, until:, reads: [@game:dive])`, `input.held(@game:dive)`), built
   later. Found playtesting the swinging grapple, which could not be steered [the owner,
   2026-12-01: "Yes, build it", on `docs/proposals/2026-12-01-motion-input.md`; the
-  names `move`/`look`/`rise` over the engine's `wish`/`aim`/`move_up`]. <!-- proof: test crates/patina-db/tests/motion_step.rs::a_step_reads_the_players_input; test crates/patina-db/tests/motion_step.rs::reading_the_input_needs_an_engine_that_sends_it; test e2e/manifold/tests/steer.rs::a_motion_moves_where_its_players_keys_point; untested a body with no player or a downed one having no keys -->
+  names `move`/`look`/`rise` over the engine's `wish`/`aim`/`move_up`]. <!-- proof: test crates/patina-db/tests/motion_step.rs::a_step_reads_the_players_input; test crates/patina-db/tests/motion_step.rs::reading_the_input_needs_an_engine_that_sends_it; test e2e/manifold/tests/steer.rs::a_motion_moves_where_its_players_keys_point; test e2e/manifold/tests/proofs_r7_a_keys.rs::a_body_with_no_player_or_a_downed_one_has_no_keys -->
 - An `acceleration` is a quantity: a speed over a time, written `9.8m/s/s` (any time
   units: `60m/s/min`) and kept in metres a second squared. A speed over a time is one,
   an acceleration for a time is a speed, and a speed over an acceleration is a time. A
