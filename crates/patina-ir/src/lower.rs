@@ -3139,14 +3139,19 @@ impl Lw<'_> {
         vec![]
     }
 
-    /// A thing is its entity, then the component that offers.
+    /// A thing is its entity (handle and lasting id), then the component that
+    /// offers. A wide thing is its handle, its offer, then its lasting form, whose
+    /// first value is an entity's lasting id (the engine's `found-lasting::entity`).
     #[inline(never)]
     fn expr_thing_entity(&mut self, e: &TE) -> Vec<Operand> {
         let TK::ThingEntity(thing) = &e.kind else {
             unreachable!("`expr_thing_entity` lowers its own kind")
         };
         let v = self.expr(thing);
-        v[..2].to_vec()
+        match wide_things() {
+            true => vec![v[0].clone(), v[2].clone()],
+            false => v[..2].to_vec(),
+        }
     }
 
     /// A found block [X5]. `thing.block`: whether a wide thing's lasting form is a

@@ -1499,38 +1499,110 @@ fn x5_a_dependencys_block_is_asked_of_a_found_block() {
     );
 }
 
-/// beltworks' surface: its trait, and its conveyor block, keyed in `belts`.
+/// beltworks' surface: its trait, and its conveyor block, whose type's key it names
+/// (`yard:belt_segment`: neither its namespace nor its name's).
 fn beltworks_surface() -> patina_sema::Interface {
+    keyed_surface("beltworks", Some("yard:belt_segment"))
+}
+
+/// The surface of `module`: the trait `Freezable` and `pub block Conveyor`, keyed
+/// `key` (none: a surface written before blocks' keys were).
+fn keyed_surface(module: &str, key: Option<&str>) -> patina_sema::Interface {
+    let key = key.map_or(String::new(), |k| format!("    // key {k}\n"));
     patina_sema::Interface {
-        module: "beltworks".into(),
-        text: "pub trait Freezable {\n    fn freeze(duration: time) acts\n}\n\npub block Conveyor: Freezable {\n}\n".into(),
+        module: module.into(),
+        text: format!(
+            "pub trait Freezable {{\n    fn freeze(duration: time) acts\n}}\n\npub block Conveyor: Freezable {{\n{key}}}\n"
+        ),
         namespace: Some("belts".into()),
     }
 }
 
-/// The found block asks its type by the offer id of the dependency's key: what
-/// the engine declares a block type's offers under.
+/// `FrostNova`, asking each thing it finds whether it is a `name`, after `head`.
+fn nova(head: &str, name: &str) -> String {
+    format!(
+        "{head}component FrostNova {{
+    on use(by: Player) {{
+        for thing in world.all(Freezable, within: 6m, of: entity.position) {{
+            if let belt = thing.block?.{name} {{
+                play_cue(@game:arrow_shot, at: belt.position)
+            }}
+        }}
+    }}
+}}
+"
+    )
+}
+
+/// Whether `b` linked, comparing a found block's offer with `key`'s.
+fn compares_with(b: &Build, key: &str) -> bool {
+    let id = patina_manifold::blocks::block_offer_id(key) as i64;
+    let linked = b.linked.as_ref().expect("it links");
+    format!("{:?}", linked.pir).contains(&format!("I64({id})"))
+}
+
+/// The found block asks its type by the offer id of the key the dependency's
+/// surface names: what the engine declares a block type's offers under.
 #[test]
-fn x5_a_dependencys_block_is_keyed_in_its_namespace() {
+fn x5_a_dependencys_block_is_keyed_as_its_surface_says() {
     let Some(backend) = backend() else { return };
-    let surfaces = vec![beltworks_surface()];
+    let b = dependent(&backend, &nova("", "Conveyor"), vec![beltworks_surface()]);
+    assert!(errors(&b).is_empty(), "{:#?}", b.diagnostics);
+    assert!(compares_with(&b, "yard:belt_segment"), "the surface's key");
+    assert!(
+        !compares_with(&b, "belts:conveyor"),
+        "not a key made from names"
+    );
+}
+
+/// A dependency's surface that names no key for its block (written before
+/// surfaces did): asking a found block whether it is one says so [X5].
+#[test]
+fn x5_a_block_its_surface_names_no_key_for_is_refused() {
+    let Some(backend) = backend() else { return };
     let b = dependent(
         &backend,
-        "component FrostNova {
-    on use(by: Player) {
-        for thing in world.all(Freezable, within: 6m, of: entity.position) {
-            if let belt = thing.block?.Conveyor {
-                play_cue(@game:arrow_shot, at: belt.position)
-            }
-        }
-    }
+        &nova("", "Conveyor"),
+        vec![keyed_surface("beltworks", None)],
+    );
+    assert!(
+        errors(&b).iter().any(|(c, m)| *c == "P0438"
+            && m == "`beltworks` doesn't say which block type its `Conveyor` is."),
+        "{:#?}",
+        b.diagnostics
+    );
 }
-",
-        surfaces,
+
+/// Two dependencies with a `pub block Conveyor`: written bare it is P0609, as a
+/// component's or a type's name two dependencies share is; an `import` says which
+/// [X1, X5].
+#[test]
+fn x5_a_block_name_two_dependencies_share_says_which() {
+    let Some(backend) = backend() else { return };
+    let two = || {
+        vec![
+            beltworks_surface(),
+            // Its own trait: only the block's name is shared.
+            {
+                let mut s = keyed_surface("rollers", Some("rollers:conveyor"));
+                s.text = s.text.replace("Freezable", "Rollable");
+                s
+            },
+        ]
+    };
+    let b = dependent(&backend, &nova("", "Conveyor"), two());
+    assert!(
+        errors(&b).iter().any(|(c, m)| *c == "P0609"
+            && m.contains("`Conveyor` is a block type of both `beltworks` and `rollers`")),
+        "{:#?}",
+        b.diagnostics
+    );
+    let b = dependent(
+        &backend,
+        &nova("import rollers.Conveyor as Roller\n\n", "Roller"),
+        two(),
     );
     assert!(errors(&b).is_empty(), "{:#?}", b.diagnostics);
-    let linked = b.linked.expect("it links");
-    let id = patina_manifold::blocks::block_offer_id("belts:conveyor") as i64;
-    let pir = format!("{:?}", linked.pir);
-    assert!(pir.contains(&format!("I64({id})")), "compared with {id}");
+    assert!(compares_with(&b, "rollers:conveyor"), "the one imported");
+    assert!(!compares_with(&b, "yard:belt_segment"), "not the other");
 }

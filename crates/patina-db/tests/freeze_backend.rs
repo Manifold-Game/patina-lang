@@ -1966,9 +1966,12 @@ fn what_a_mods_bytes_are() {
     // code's entity is in, so the nova's world reads ask the engine's `space-of` once
     // (`patina.host.here.space`) for the entity its runs keep: 125 bytes, 101
     // shipped. Re-pinned under the owner's delegation.
+    // r3/types (X3, X5; 38,450 and 29,206 before): the census reads `thing.position`,
+    // a block thing's cell centre, so its things are wide (handle, offer, lasting
+    // form) to tell a cell from an entity: 2,047 bytes, 1,670 shipped.
     assert_eq!(
         (nova.component.len(), shipped(&nova)),
-        (38_450, 29_206),
+        (40_497, 30_876),
         "patina-nova"
     );
     // The belt likewise (31,034 and 23,484 before).

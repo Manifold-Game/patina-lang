@@ -845,8 +845,20 @@ impl Db {
             .iter()
             .map(|(path, text, parse)| (path.as_str(), text.as_str(), &parse.tree))
             .collect();
+        // Each `pub block`'s type key, from the definition its script is typed from
+        // (the one whose name is the block's, as `patina_sema::blocks` finds it): a
+        // dependent asks a found block by it [X5].
+        let assets = &self.assets;
         Interface::of_marked(mod_id, &files, &computes, &waits, &predictable)
             .in_namespace(self.namespace.as_deref())
+            .with_block_keys(|name| {
+                let local = patina_sema::predict::snake(name);
+                let mut found = assets.blocks().filter(|d| d.local_name() == local);
+                match (found.next(), found.next()) {
+                    (Some(d), None) => Some(d.key.clone()),
+                    _ => None,
+                }
+            })
     }
 
     /// Check the database's own reuse: every result a build takes from a cache is
@@ -1224,7 +1236,10 @@ impl Db {
             let mut theirs: Vec<(String, String)> = Vec::new();
             for (_, module, _, parse) in &surfaces {
                 if let Some(sf) = ast::SourceFile::cast(&parse.tree) {
-                    for n in sf.components().filter_map(|c| c.name()) {
+                    // Its `pub block`s too: a block type is named as a component
+                    // is, so one two dependencies share is P0609 written bare [X5].
+                    let blocks = sf.blocks().filter(|b| b.is_pub()).filter_map(|b| b.name());
+                    for n in sf.components().filter_map(|c| c.name()).chain(blocks) {
                         theirs.push((module.clone(), n.text.clone()));
                     }
                 }
@@ -1399,12 +1414,10 @@ impl Db {
                 components.push(c);
             }
             // Its `pub block`s: the dependent asks a block a query found whether it
-            // is one (`thing.block?.Conveyor`) [X5]. Only their names: their code
-            // and definitions stay with their mod.
+            // is one (`thing.block?.Conveyor`) [X5]. Only their names and the type
+            // keys their surface names: their code and definitions stay with their
+            // mod.
             for c in items.components.iter().filter(|c| c.is_block() && c.public) {
-                if components.iter().any(|x| x.is_block() && x.name == c.name) {
-                    continue;
-                }
                 let mut c = c.clone();
                 c.foreign = Some(module.clone());
                 c.offers.clear();
@@ -1413,7 +1426,10 @@ impl Db {
                 c.needs.clear();
                 if let Some(b) = &mut c.block {
                     b.def = None;
+                    b.key = patina_sema::interface::block_key(text, &c.name);
                 }
+                // Held under its own name, or qualified where another has it [X1].
+                c.name = prelude.component_name("", Some(module), &c.name);
                 components.push(c);
             }
             // Its `extend` blocks' `pub` functions: called on the dependent's own

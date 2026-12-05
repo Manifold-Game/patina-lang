@@ -101,7 +101,8 @@ pub fn block_sig(
             Some((*first).clone())
         }
     };
-    BlockSig { def, keyword }
+    let key = def.as_ref().map(|d| d.key.clone());
+    BlockSig { def, key, keyword }
 }
 
 /// `var` in a block [B2]: its state belongs in its definition. The help says

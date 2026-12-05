@@ -6712,7 +6712,11 @@ impl Cx<'_> {
         e
     }
 
-    /// A member of the entity a thing is on, read on the thing: `thing.position`.
+    /// Where a thing is, read on the thing: `thing.position`. A thing that is a
+    /// block is at its cell's centre; any other at its entity's position. As
+    /// `thing.block?.position ?? thing.entity.position`, so a mod that asks has wide
+    /// things, which tell a cell from an entity [X3, X5]. The thing is read twice,
+    /// as a thing is a value read from a local or a list.
     #[inline(never)]
     fn of_thing_entity(
         &mut self,
@@ -6722,7 +6726,43 @@ impl Cx<'_> {
         call: Option<&[ast::Arg<'_>]>,
         range: TextRange,
     ) -> Expr {
-        self.host_value(Box::new(thing_entity(thing, range)), member, n, call, range)
+        let on_entity = self.host_value(
+            Box::new(thing_entity(thing.clone(), range)),
+            member,
+            n,
+            call,
+            range,
+        );
+        let vec3 = self.cx.prelude.host_ty("Vec3");
+        if call.is_some() || vec3 != Some(on_entity.ty) {
+            return on_entity;
+        }
+        let ty = on_entity.ty;
+        self.scopes.push(Vec::new());
+        let found = self.declare("?", Ty::FoundBlock, false, thing.range, None);
+        self.scopes.pop();
+        let centre = Expr {
+            kind: ExprKind::BlockCentre(Box::new(Expr {
+                kind: ExprKind::Local(found),
+                ty: Ty::FoundBlock,
+                range,
+            })),
+            ty,
+            range,
+        };
+        let block = Expr {
+            kind: ExprKind::ThingBlock(thing),
+            ty: Ty::opt(Ty::FoundBlock),
+            range,
+        };
+        Expr {
+            kind: ExprKind::OptOr {
+                value: Box::new(chain_of(block, found, centre, range)),
+                default: Box::new(on_entity),
+            },
+            ty,
+            range,
+        }
     }
 
     /// Function `mi` of trait `t`, called on a thing that offers it [X3]; `at`
@@ -9419,32 +9459,46 @@ impl Cx<'_> {
     /// What a found block is asked (`thing.block?…`) [X5]: whether it is a block
     /// type, by the type's name (`.Conveyor`, the mod's own or a dependency's `pub
     /// block`: the same block, or none), and `.position`, its centre. A dependency's
-    /// block type is keyed as its components are, `<namespace>:<snake name>`: its
-    /// surface carries no definition.
+    /// block type is asked by the key its surface names; a name two dependencies
+    /// share, written bare, is P0609, as a component's is.
     fn found_block_member(&mut self, n: &SyntaxToken, called: bool) -> MemberOf {
         if !called && n.text == "position" {
             return MemberOf::BlockCentre;
         }
+        // The mod's own block type of the name, a dependency's the file imports
+        // under it, or the one dependency's that has it [X1].
+        let held = self.held(&n.text);
         let block = self
             .cx
             .components
             .iter()
-            .find(|c| c.is_block() && c.name == n.text);
+            .find(|c| c.is_block() && c.name == held);
         if !called && let Some(c) = block {
-            let key = match &c.foreign {
-                Some(m) => Some(format!(
-                    "{}:{}",
-                    self.cx.prelude.key_ns(m),
-                    crate::predict::snake(&c.name)
-                )),
-                None => c
-                    .block
-                    .as_ref()
-                    .and_then(|b| b.def.as_ref())
-                    .map(|d| d.key.clone()),
-            };
-            // A block with no definition is reported where it is declared.
+            // Its type's key: its definition's, or the one its mod's surface names.
+            let key = c.block.as_ref().and_then(|b| b.key.clone());
+            if key.is_none()
+                && let Some(m) = c.foreign.clone()
+            {
+                // A surface written before surfaces named blocks' keys.
+                self.report(diag(|| {
+                    Diagnostic::error(
+                        "P0438",
+                        n.range,
+                        format!("`{m}` doesn't say which block type its `{}` is.", n.text),
+                    )
+                    .help(format!(
+                        "its surface was written before surfaces named blocks' keys: build against a release of `{m}` built since"
+                    ))
+                }));
+            }
+            // A block of the mod's own with no definition is reported where it is
+            // declared.
             return key.map_or(MemberOf::Unknown, MemberOf::BlockAs);
+        }
+        if !called && let Some((a, b)) = self.cx.prelude.component_clash(&n.text) {
+            let d = crate::items::clash_error(&n.text, "block type", a, b, n.range);
+            self.report(diag(|| d));
+            return MemberOf::Unknown;
         }
         self.report(diag(|| {
             Diagnostic::error("P0438", n.range, format!("A block has no `{}`.", n.text))

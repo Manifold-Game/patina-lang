@@ -2723,3 +2723,79 @@ fn a_found_block_has_only_its_types_and_position() {
     assert_eq!(d.code, "P0438", "{d:?}");
     assert!(d.message.contains("A block has no `speed`"), "{d:?}");
 }
+
+/// Where a thing is, and the entity it is on, in a mod whose things are wide: a
+/// thing that is a block is at its cell's centre, and one on an entity at the
+/// entity's position (`thing.position`); `thing.entity` is the entity by its
+/// lasting id, the engine's `found-lasting::entity`, so it is the keeper itself
+/// [X3, X5]. The search finds the keeper (handle 50, as its lasting id) and a lamp
+/// cell: each plays `m:tick` where it is, and the one that is the keeper `m:rime`.
+#[test]
+fn a_wide_things_position_and_entity_are_where_and_what_it_is() {
+    let linked = wide_mod_with(
+        "component Keeper {
+    on use(player: Player) {
+        for thing in world.all(Freezable, within: 6m, of: entity.position) {
+            play_cue(@m:tick, at: thing.position)
+            if thing.entity == entity {
+                play_cue(@m:rime, at: thing.position)
+            }
+        }
+    }
+}
+",
+        "sound m:tick
+sound m:rime
+",
+    );
+    let mut h = wide_host();
+    h.on("manifold:entity/entity#offering-near", |cx, args| {
+        let rp = args[1].i32() as u32;
+        // The keeper, found as handle 50: its lasting form `entity(id)`, case 0.
+        let mut rows = vec![0u8; 88];
+        rows[..8].copy_from_slice(&50u64.to_le_bytes());
+        rows[40..48].copy_from_slice(&123u64.to_le_bytes());
+        rows[56..64].copy_from_slice(&KEEPER.1.to_le_bytes());
+        rows.extend(found_cell(78, "lights:lamp", [1, 2, -3]));
+        cx.list_at(rp, 0, 4, &rows);
+        cx.u32(rp + 8, 2);
+        Ok(vec![])
+    });
+    h.on("manifold:audio/sound-events#emit", |_, _| Ok(vec![]));
+    let mut run = Machine::new(&linked.pir, h);
+    let mut args = vec![
+        Val::I32(0),
+        Val::I64(KEEPER.0 as i64),
+        Val::I64(KEEPER.1 as i64),
+    ];
+    args.extend([
+        Val::I64(9),
+        Val::I64(1),
+        Val::I64(2),
+        Val::I64(3),
+        Val::I64(4),
+    ]);
+    run.call("Keeper.use", &args).unwrap();
+    assert!(run.host.failing.is_empty(), "{:?}", run.host.failing);
+    let f = |v: &Val| match v {
+        Val::I64(b) => f64::from_bits(*b as u64),
+        Val::F64(x) => *x,
+        other => panic!("a coordinate {other:?}"),
+    };
+    let cues: Vec<(String, [f64; 3])> = asked(&run, "emit")
+        .iter()
+        .map(|a| {
+            let name = String::from_utf8(bytes(&run, a[0], a[1])).unwrap();
+            (name, [f(&a[5]), f(&a[6]), f(&a[7])])
+        })
+        .collect();
+    assert_eq!(
+        cues,
+        [
+            ("m:tick".to_string(), [5.0, 64.0, 0.0]),
+            ("m:rime".to_string(), [5.0, 64.0, 0.0]),
+            ("m:tick".to_string(), [1.5, 2.5, -2.5]),
+        ],
+        "the keeper where the engine says it is, and as the keeper; the lamp at its centre, not read as an entity"
+    );
+}

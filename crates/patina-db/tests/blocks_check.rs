@@ -327,7 +327,11 @@ block Bloom {
     let d = db.build("m", &Default::default()).diagnostics;
     assert!(errors(&d).is_empty(), "{d:#?}");
     let text = db.interface("m").text;
-    assert!(text.contains("pub block Belt: Freezable {"), "{text}");
+    // With its type's key, which a dependent asks a found block by.
+    assert!(
+        text.contains("pub block Belt: Freezable {\n    // key m:belt\n}"),
+        "{text}"
+    );
     assert!(!text.contains("Bloom"), "{text}");
 }
 
