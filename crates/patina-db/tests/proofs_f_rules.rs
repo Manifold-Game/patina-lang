@@ -286,6 +286,14 @@ fn predicted_code_keeps_the_default_world_on_both_machines() {
             cx.u8(rp + 4, 0);
             Ok(vec![])
         });
+        h.on("manifold:entity/entity#ref-of", |cx, args| {
+            let rp = args[1].i32() as u32;
+            cx.u8(rp, 0);
+            cx.u8(rp + 8, 1);
+            cx.u64(rp + 16, args[0].i64() as u64);
+            cx.u64(rp + 24, 70);
+            Ok(vec![])
+        });
         // Were it asked, the engine would name world (5, 6).
         h.on(SPACE_OF, |cx, args| {
             let rp = args[args.len() - 1].i32() as u32;
