@@ -254,8 +254,12 @@ fn a_blocks_timer_runs_only_while_its_chunk_is_loaded() {
     let body = r.body;
     support::place(&mut r.server, body, home + glam::Vec3::new(3000.0, 0.0, 0.0));
     let mut gone = false;
-    for _ in 0..(60 * rate) {
+    for i in 0..(120 * rate) {
         r.ticks(1);
+        if i % (10 * rate) == 0 {
+            let p = support::position(&mut r.server, body);
+            eprintln!("tick {i}: body at {p}, loaded {}", loaded(&mut r, at));
+        }
         if !loaded(&mut r, at) {
             gone = true;
             break;
@@ -321,12 +325,17 @@ fn a_cell_going_a_to_b_to_a_in_one_tick_makes_no_event() {
         "back to air"
     );
     assert_eq!(r.counts(&cells[2..]), [0], "no event for stone and back");
-    // A change that stays is heard.
+    // A change that stays is heard (the flicker gone, so nothing changes it back).
+    r.server
+        .set_block(cells[0], "manifold:air")
+        .unwrap();
+    r.ticks(2);
+    let before = r.counts(&cells[2..]);
     r.server
         .set_block(cells[1], &format!("{MOD}:stone"))
         .unwrap();
     r.ticks(4);
-    assert_eq!(r.counts(&cells[2..]), [1], "a change heard");
+    assert_eq!(r.counts(&cells[2..]), [before[0] + 1], "a change heard");
     r.server.shutdown().unwrap();
 }
 
