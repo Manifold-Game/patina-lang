@@ -387,6 +387,69 @@ data_format = 1
     }
 }
 
+/// The body of [`player_pack`] `id` in `dir` given jump, sprint and sneak keys of the
+/// pack's own: three Simulation buttons `<id>:jump`, `<id>:sprint` and `<id>:sneak`
+/// (a presser holds them by those keys), the roles of the same keys bound to them, and
+/// the body's controls reading those roles, as base-player's body reads its own.
+pub fn body_keys(dir: &Path, id: &str) {
+    let button = |name: &str, key: &str, order: u32| {
+        format!(
+            "    (
+        key: \"{id}:{name}\",
+        kind: Button,
+        scope: Simulation,
+        contexts: [],
+        defaults: [(slot: KBM0, binding_ron: \"Key({key})\", host: Any)],
+        category: Some(\"movement\"),
+        order: {order},
+        sampling: State,
+        accumulation: None,
+        consume: true,
+        a11y: (toggle: false, repeat_to_hold: None),
+        remappable: true,
+        shares_with: [],
+        command: None,
+        processors_ron: [],
+    ),
+"
+        )
+    };
+    write(
+        dir,
+        "data/declarations/actions.ron",
+        &format!(
+            "// The body's jump, sprint and sneak keys (support::body_keys).\n[\n{}{}{}]\n",
+            button("jump", "Space", 30),
+            button("sprint", "ShiftLeft", 50),
+            button("sneak", "KeyC", 60)
+        ),
+    );
+    write(
+        dir,
+        "data/declarations/roles.ron",
+        &format!(
+            "// The roles the body's controls read.\n[\n    (key: \"{id}:jump\", kind: Button, scope: Simulation),\n    (key: \"{id}:sprint\", kind: Button, scope: Simulation),\n    (key: \"{id}:sneak\", kind: Button, scope: Simulation),\n]\n"
+        ),
+    );
+    write(
+        dir,
+        "data/declarations/role_bindings.ron",
+        &format!(
+            "// Each role filled by the action of its key.\n[\n    (role: \"{id}:jump\", action: \"{id}:jump\"),\n    (role: \"{id}:sprint\", action: \"{id}:sprint\"),\n    (role: \"{id}:sneak\", action: \"{id}:sneak\"),\n]\n"
+        ),
+    );
+    let frame = dir.join("data/player_bodies/frame.ron");
+    let text = std::fs::read_to_string(&frame).expect("a player pack's frame");
+    let keyed = text.replace(
+        "controls: (jump: None, sneak: None, sprint: None,",
+        &format!(
+            "controls: (jump: Some(\"{id}:jump\"), sneak: Some(\"{id}:sneak\"), sprint: Some(\"{id}:sprint\"),"
+        ),
+    );
+    assert_ne!(keyed, text, "the frame's controls were the player pack's");
+    std::fs::write(frame, keyed).unwrap();
+}
+
 /// What one build gave: its time, the component's size, its warnings as
 /// `file:line:col code message`, what the driver itself said, and whether the
 /// component file on disk changed.

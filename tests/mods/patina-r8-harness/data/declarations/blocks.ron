@@ -1,0 +1,11 @@
+// The blocks the mod declares, as asset paths under assets/.
+[
+    "blocks/slow.ron",
+    "blocks/spring.ron",
+    "blocks/prod.ron",
+    "blocks/stone.ron",
+    "blocks/water.ron",
+    "blocks/keep.ron",
+    "blocks/jar.ron",
+    "blocks/bin.ron",
+]

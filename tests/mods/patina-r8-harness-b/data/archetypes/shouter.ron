@@ -1,0 +1,6 @@
+// Raises an event as many times as it is asked (scripts/shout.pta).
+Archetype(id: "patina-r8-harness-b:shouter", persistence: Saved,
+    components: {
+        "manifold-sim:position": (),
+        "patina-r8-harness-b:shouter": (),
+    })

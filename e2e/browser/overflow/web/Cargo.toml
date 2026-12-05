@@ -1,0 +1,50 @@
+# Empty workspace table: this wasm32-only crate is built standalone (via
+# wasm-pack / --manifest-path) and is listed in the root [workspace.exclude].
+[workspace]
+
+# Receive the relay challenge even when it arrives immediately after WS open.
+# Provenance and regeneration: tools/patches/ws-stream-wasm/README.md.
+[patch.crates-io]
+ws_stream_wasm = { path = "../../patches/ws-stream-wasm/generated" }
+# Temporary: parry 0.29.0 with upstream #434's `Bvh::remove` fix (a stale
+# leaf crashes the broad phase). Remove with the rapier 0.36 upgrade, #534;
+# see tools/patches/parry3d/README.md.
+parry3d = { path = "../../patches/parry3d/generated" }
+# hecs 0.10.5 with the entity allocator's snapshot and restore (replay
+# checkpoints), as the engine workspace patches it; see
+# tools/patches/hecs/README.md.
+hecs = { path = "../../patches/hecs/generated" }
+
+[package]
+name = "patina-overflow-web"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# An int overflow in the browser (e2e/browser/overflow/README.md): the engine's test
+# game (canary-web's canary-station on test-world) with patina-overflow baked beside
+# it, so browser singleplayer runs it in its server worker. Copied into an export of
+# the engine at tools/test-games/patina-overflow-web by
+# e2e/browser/overflow/build-web.sh and built there by the engine's
+# `MANIFOLD_WEB_GAME_CRATE=tools/test-games/patina-overflow-web bash
+# crates/manifold-host-web/e2e/build.sh`, with PATINA_OVERFLOW_DIR naming the built
+# mod.
+
+[lib]
+crate-type = ["cdylib"]
+
+[features]
+threads = ["manifold-host-web/threads"]
+default = ["threads"]
+
+[dependencies]
+manifold-host-web = { path = "../../../crates/manifold-host-web" }
+canary-bundle = { path = "../canary-bundle" }
+manifold-client-state = { path = "../../../crates/manifold-client-state" }
+wasm-bindgen = "0.2"
+
+[build-dependencies]
+canary-bundle = { path = "../canary-bundle" }
+manifold-contract = { path = "../../../crates/manifold-contract" }
+# pack_content_zip: each Patina mod's data/ as a baked module's archive.
+manifold-bundle-build = { path = "../../../crates/manifold-bundle-build" }
