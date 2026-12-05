@@ -678,6 +678,31 @@ fn items_and_coins_a_block_needs_are_kept_in_its_cells() {
     }
 }
 
+/// B3: the undo choice. A cell component that keeps only values is brought back by
+/// an editor's revert (`undo: Include`, the engine's default, written out); one that
+/// keeps items or coins is not (`undo: Exclude`), as the engine keeps its item cells
+/// and every container's contents out of undo.
+#[test]
+fn a_cell_component_holding_items_is_kept_out_of_undo() {
+    let undo_of = |linked: &patina_manifold::Linked| {
+        let (_, text) = linked
+            .data_files
+            .iter()
+            .find(|(p, _)| p.starts_with("data/block_components/"))
+            .expect("the jar's declaration");
+        let at = text.find("undo: ").expect(text);
+        text[at..].lines().next().unwrap().to_string()
+    };
+    let values = linked(built(&needing(
+        "    sync var count = 0\n\n    pub fn add() {\n        count += 1\n    }\n",
+        "    on placed(by: Player?) {\n        jar.add()\n    }\n",
+    )));
+    assert_eq!(undo_of(&values), "undo: Include,");
+    let backend = backend().expect("an engine checkout");
+    let items = linked(built_with_petal(&holding(""), backend));
+    assert_eq!(undo_of(&items), "undo: Exclude,");
+}
+
 /// B3: a component a block needs that keeps only coins has no record on the cell,
 /// so no declaration; a `sync var` of coins and a map of plain values are refused
 /// (P0456); and an engine without block cells keeps none (a build error).

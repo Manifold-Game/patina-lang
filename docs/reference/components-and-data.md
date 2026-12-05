@@ -182,6 +182,10 @@ that has no `name:` at its top, is a warning, and the block's script has no defi
   warns (P0446). A chance written as an `if` that is the whole handler, or its
   opening line that leaves it (`if random(in: 0..99) < 5 { … }`), is rolled every time the
   timer runs: the build warns, and its fix moves the chance into the header (P0518).
+  A timer whose code opens with a check that reads only the world
+  (`if !world.clock.is_night { return }`: the world's own values, such as its clock's,
+  values written out and comparisons) has the check asked once for the blocks due in one
+  world in one tick, and the code of those blocks runs only where it goes on.
 - **`needs` on a block** keeps a component of the mod on the block's cell, read when the
   block's run starts and written back when it changed; the block calls its functions. The
   component keeps plain vars, hears no events, has no settings and doesn't wait (P0456),
@@ -191,7 +195,9 @@ that has no `name:` at its top, is a warning, and the block's script has no defi
   (`var stacks: [int: ItemStack]`), in the engine's item cells on the block: `on
   broken` reads and takes what the block held (`stacks.remove(0)`), and the engine
   drops what is left once it has run, stacks on the ground and coins to
-  lost-and-found.
+  lost-and-found. An editor's revert of the block brings back a component that keeps
+  only plain vars; one that keeps coins or items comes back with its starting values,
+  as a container comes back empty.
 - **`Loot.roll(@table)`** rolls a loot table (`data/loot_tables/`) and gives its stacks,
   a list: a `for` loop's list, where each turn holds one stack and hands it on and the
   loop can't `break`, `return` or `wait` (P0726), or kept in a local

@@ -45,6 +45,10 @@
 //!   through its script's `world.break_block` (the engine's fix, bulk-15).
 //! - `a_timer_in_ticks_runs_every_so_many_ticks` (blocks-1b, E4): the test-only
 //!   tally's `on every 2t` runs about every second tick.
+//! - `a_world_check_stops_a_types_cells_at_night` (the engine note of B4): the
+//!   test-only sprig's code opens with `if world.clock.is_night { return }`, a check
+//!   of the world the compiled code asks once for a record's world: by day two sprigs
+//!   count on, at night neither does, and by day again both go on.
 //! - `a_broken_pinata_drops_its_loot_tables_stacks` (blocks-1b, E2): the test-only
 //!   piñata's `on broken` rolls its loot table (`Loot.roll`) and drops the stack it
 //!   gives, minted under the table.
@@ -55,6 +59,9 @@
 //! - `a_needed_component_is_kept_on_the_cell` (blocks-1b, E3b): the test-only
 //!   keeper's `needs counter: Counter` is a record on its cell, which its timer's runs
 //!   count on in turn, and which goes with the block when it breaks.
+//! - `a_cell_component_holding_items_is_kept_out_of_undo` (B3, the undo choice): the
+//!   keeper's record comes back with an editor's revert (`undo: Include`); the jar's,
+//!   which keeps coins and stacks, does not (`undo: Exclude`).
 //! - `a_broken_jar_gives_part_of_what_it_held_and_drops_the_rest` (B3): the test-only
 //!   jar keeps coins and two stacks of petals (one and two) in the engine's item cells
 //!   on its cell, the map's entries in its record (a use fills it). The player breaks
@@ -106,6 +113,7 @@ const TICKER: &str = "patina-crops:ticker";
 const WATCHER: &str = "patina-crops:watcher";
 const BREAKER: &str = "patina-crops:breaker";
 const TALLY: &str = "patina-crops:tally";
+const SPRIG: &str = "patina-crops:sprig";
 const PINATA: &str = "patina-crops:pinata";
 const KEEPER: &str = "patina-crops:keeper";
 const HOARD: &str = "patina-crops:hoard";
@@ -1203,6 +1211,45 @@ fn a_timer_in_ticks_runs_every_so_many_ticks() {
     r.server.shutdown().unwrap();
 }
 
+/// The engine note of B4: the test-only sprig's code (`scripts/sprig.pta`) opens
+/// with `if world.clock.is_night { return }`, which the compiled code asks once for
+/// the world of a record's cells. Two sprigs, both in one record each tick they are
+/// due: by day both count on; at night neither does, and nothing is said.
+#[test]
+fn a_world_check_stops_a_types_cells_at_night() {
+    let mut r = rig();
+    assert!(!r.time_of_day(0.5), "noon is day");
+    let (a, b) = (r.cell(5), r.cell(6));
+    r.put(a, SPRIG);
+    r.put(b, SPRIG);
+    r.step(10);
+    let count = |r: &mut Rig, at: [i32; 3]| -> i64 {
+        r.prop(at, "count").expect("a sprig").parse().unwrap()
+    };
+    let (day_a, day_b) = (count(&mut r, a), count(&mut r, b));
+    assert!(
+        (3..=9).contains(&day_a) && (3..=9).contains(&day_b),
+        "by day, about one run in 2 ticks: {day_a}, {day_b}"
+    );
+    assert!(r.time_of_day(0.0), "midnight is night");
+    let (night_a, night_b) = (count(&mut r, a), count(&mut r, b));
+    r.step(20);
+    assert_eq!(
+        (count(&mut r, a), count(&mut r, b)),
+        (night_a, night_b),
+        "at night neither counts"
+    );
+    // By day again, both count on from where they stopped.
+    assert!(!r.time_of_day(0.5), "noon again");
+    r.step(20);
+    assert!(
+        count(&mut r, a) > night_a && count(&mut r, b) > night_b,
+        "by day again both count on"
+    );
+    r.no_problems();
+    r.server.shutdown().unwrap();
+}
+
 /// blocks-1b, E2: the test-only piñata (`scripts/pinata.pta`) rolls its loot table
 /// when it breaks (`Loot.roll`) and drops what it gives where it stood: two petals,
 /// made under the table.
@@ -1295,6 +1342,32 @@ fn a_needed_component_is_kept_on_the_cell() {
         (1..=3).contains(&again),
         "a new record: {again} (after {n})"
     );
+    r.no_problems();
+    r.server.shutdown().unwrap();
+}
+
+/// B3, the undo choice: the engine took the declarations the compiler wrote for
+/// the components blocks need. The keeper's `Counter`, which keeps only a number,
+/// is brought back by an editor's revert (`undo: Include`); the jar's `Stash`,
+/// which keeps coins and stacks, is not (`undo: Exclude`), as the engine keeps its
+/// item cells and every container's contents out of undo.
+#[test]
+fn a_cell_component_holding_items_is_kept_out_of_undo() {
+    use manifold_world::block_model::component::{BlockComponentTable, UndoPolicy};
+    let mut r = rig();
+    let undo = r
+        .server
+        .with_world(|world| {
+            let table = world.resource::<Arc<BlockComponentTable>>();
+            ["patina-crops:counter", "patina-crops:stash"].map(|key| {
+                table
+                    .get(key)
+                    .map(|(_, decl)| decl.undo)
+                    .unwrap_or_else(|| panic!("the engine declares {key}"))
+            })
+        })
+        .unwrap();
+    assert_eq!(undo, [UndoPolicy::Include, UndoPolicy::Exclude]);
     r.no_problems();
     r.server.shutdown().unwrap();
 }

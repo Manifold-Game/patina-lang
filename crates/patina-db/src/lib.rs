@@ -2100,6 +2100,32 @@ impl Db {
             let file = components[ci].file.clone();
             bodies.push((ci, BodyRef::Getter(k), body, file));
         }
+        // A block timer whose code opens with a check that reads only the world: the
+        // check, a function of its own, which the block system asks once for the
+        // type's blocks due in one world in one tick (the engine note of B4).
+        let checks: Vec<(usize, usize, TypedBody)> = bodies
+            .iter()
+            .filter_map(|(ci, which, body, _)| {
+                let BodyRef::Fn(fi) = which else {
+                    return None;
+                };
+                let c = &components[*ci];
+                let hi = c.fns.get(*fi)?.timer?;
+                if !c.is_block() {
+                    return None;
+                }
+                let check = patina_sema::blocks::world_check_body(
+                    body,
+                    &c.handlers.get(hi)?.qualified,
+                    &prelude,
+                )?;
+                Some((*ci, hi, check))
+            })
+            .collect();
+        for (ci, hi, body) in checks {
+            let file = components[ci].file.clone();
+            bodies.push((ci, BodyRef::Check(hi), body, file));
+        }
         // A dependency's function that waits, started or raced: a function of the
         // caller's component that makes the call and waits with it [lists-seams S4,
         // S5].
@@ -2191,9 +2217,10 @@ impl Db {
                     which: match which {
                         BodyRef::Handler(h) => patina_sema::predict::Which::Handler(*h),
                         BodyRef::Fn(f) => patina_sema::predict::Which::Fn(*f),
-                        BodyRef::Upgrade | BodyRef::Getter(_) | BodyRef::Instance(..) => {
-                            patina_sema::predict::Which::Other
-                        }
+                        BodyRef::Upgrade
+                        | BodyRef::Getter(_)
+                        | BodyRef::Check(_)
+                        | BodyRef::Instance(..) => patina_sema::predict::Which::Other,
                     },
                     body,
                     file,

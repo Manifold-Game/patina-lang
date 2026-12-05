@@ -1,0 +1,11 @@
+// Test-only (the engine note of B4): a sprig that grows only by day, a stage every
+// other tick. Its code opens with a check that reads only the world, which the
+// compiled code asks once for each world a record's cells are in, not once for
+// each cell.
+
+block Sprig {
+    on every 2t {
+        if world.clock.is_night { return }
+        if block.count < 15 { block.count += 1 }
+    }
+}

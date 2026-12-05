@@ -2166,6 +2166,127 @@ fn a_timers_cells_each_run_alone() {
     assert_eq!(asked(&run, "handled").len(), 1);
 }
 
+/// A cell in a record in the world `(hi, lo)`.
+fn cell_in(world: (u64, u64), pos: [i32; 3]) -> Vec<u8> {
+    let mut out = [&world.0.to_be_bytes()[..], &world.1.to_be_bytes()[..]].concat();
+    for v in pos {
+        out.extend(varint(((v << 1) ^ (v >> 31)) as u32 as u64));
+    }
+    out
+}
+
+/// The bloom's timer record with two cells in the test's world and one in world
+/// (1, 7), heard where `sun-of` says night (`night`) or day.
+fn bloom_in_two_worlds(night: bool) -> Machine<'static, Scripted> {
+    let linked: &'static patina_manifold::Linked = Box::leak(Box::new(bloom_handlers()));
+    let event = [
+        varint(28),
+        text_bytes(TIMER_KEY),
+        varint(3),
+        cell_bytes([5, 64, -3]),
+        varint(1002),
+        cell_bytes([6, 64, -3]),
+        varint(1002),
+        cell_in((1, 7), [5, 64, -3]),
+        varint(1002),
+    ]
+    .concat();
+    let mut h = bloom_host(2);
+    h.on("manifold:world/world-time#sun-of", move |cx, args| {
+        let rp = args[2].i32() as u32;
+        cx.u8(rp, 1);
+        cx.u8(rp + 8, u8::from(night));
+        Ok(vec![])
+    });
+    let records = [varint(1), varint(1), event].concat();
+    h.on("manifold:core/host-events#take-events", move |cx, args| {
+        let rp = args[0].i32() as u32;
+        let at = cx.alloc(&records);
+        cx.u32(rp, at);
+        cx.u32(rp + 4, records.len() as u32);
+        Ok(vec![])
+    });
+    let mut run = Machine::new(&linked.pir, h);
+    run.call(patina_manifold::blocks::SYSTEM_BLOCKS_FN, &[Val::I32(1)])
+        .unwrap();
+    assert!(run.host.failing.is_empty(), "{:?}", run.host.failing);
+    run
+}
+
+/// The engine note of B4: a timer whose code opens with a check that reads only the
+/// world (`if !world.clock.is_night { return }`) has it asked once for each world
+/// its record's cells are in, not once for each cell. By day no cell's code runs:
+/// nothing is asked of a block, and each cell is still its own part.
+#[test]
+fn a_world_check_is_asked_once_for_each_world_in_a_record() {
+    let linked = bloom_handlers();
+    let names: Vec<&str> = linked
+        .pir
+        .functions
+        .iter()
+        .map(|f| f.name.as_str())
+        .collect();
+    assert!(
+        names.contains(&"Bloom.every ~grow_time#check"),
+        "the check is a function of its own: {names:?}"
+    );
+    let day = bloom_in_two_worlds(false);
+    let worlds: Vec<(i64, i64)> = asked(&day, "sun-of")
+        .iter()
+        .map(|a| (a[0].i64(), a[1].i64()))
+        .collect();
+    assert_eq!(worlds, [(0x1111, 0x2222), (1, 7)], "once for each world");
+    assert!(set(&day).is_empty(), "nothing grows by day");
+    assert!(asked(&day, "count-near").is_empty(), "no cell's code ran");
+    let marked: Vec<i32> = asked(&day, "handled-parts")
+        .iter()
+        .map(|a| a[0].i32())
+        .collect();
+    assert_eq!(marked, [0, 1, 2, 3], "each cell still its own part");
+    // At night every cell's code runs, and reads the check again itself.
+    let night = bloom_in_two_worlds(true);
+    assert_eq!(set(&night).len(), 3);
+    assert_eq!(asked(&night, "sun-of").len(), 2 + 3);
+}
+
+/// What counts as a check that reads only the world: the code's first statement, an
+/// `if` that only returns, reading the world's own values, values written out and
+/// comparisons. Anything else opens the code as before, with no check made.
+#[test]
+fn only_an_opening_check_of_the_world_is_made_a_check() {
+    let made = |body: &str| {
+        let src = format!(
+            "block Bloom {{\n    let grow_time = 8min\n\n    on every ~grow_time {{\n{body}\n        if block.stage < 4 {{ block.stage += 1 }}\n    }}\n}}\n"
+        );
+        bloom_mod(&src)
+            .pir
+            .functions
+            .iter()
+            .any(|f| f.name.ends_with("#check"))
+    };
+    for body in [
+        "        if !world.clock.is_night { return }",
+        "        if world.clock.is_night == false || world.clock.day < 2 { return }",
+        "        if world.clock.day_length < 1min { return }",
+    ] {
+        assert!(made(body), "a check: {body}");
+    }
+    for body in [
+        // Not the first statement.
+        "        let s = block.stage\n        if !world.clock.is_night { return }",
+        // It reads the block, a setting, or draws.
+        "        if block.stage == 4 { return }",
+        "        if grow_time < 1min { return }",
+        "        if random(in: 1..2) == 1 { return }",
+        "        if !block.near(@m:water, within: 4) { return }",
+        // It does more than return, or has an `else`.
+        "        if !world.clock.is_night { block.stage = 0\n            return }",
+        "        if !world.clock.is_night { return } else { block.stage = 1 }",
+    ] {
+        assert!(!made(body), "no check: {body}");
+    }
+}
+
 /// A use is one part: its record runs as before, with no parts marked.
 #[test]
 fn a_use_is_one_run_with_no_parts() {
