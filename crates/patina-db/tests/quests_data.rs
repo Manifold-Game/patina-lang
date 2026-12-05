@@ -895,3 +895,98 @@ pub struct Marker {
         ("P0615", "there is no tag `base:opens_gates`")
     );
 }
+
+// ---- ids made once from the title (Q7) ---------------------------------------------
+
+/// Q7: a quest written without its `id` is P0613, whose fix writes one made from its
+/// title. Once written, it is the file's: retitling the quest keeps it, and the
+/// chapter checks.
+#[test]
+fn a_quest_without_an_id_is_given_one_made_from_its_title() {
+    let Some(o) = build(&[(
+        "quests/one.ron",
+        &with("(title: \"Seeds of Change\", at: (x: 1, y: 0), tasks: []),"),
+    )]) else {
+        return;
+    };
+    let e = o.only();
+    assert_eq!(
+        said(&e),
+        (
+            7,
+            "(",
+            "P0613",
+            "`Quest` needs `id`",
+            "an id is made once, from the title, and kept when the title changes: progress is saved by it",
+            "Add `id: \"seeds_of_change\"`"
+        )
+    );
+    let fixed = o.fixed();
+    assert!(
+        fixed.contains("(id: \"seeds_of_change\", title: \"Seeds of Change\", at:"),
+        "{fixed}"
+    );
+    // Retitled after: the id stays, and the chapter checks.
+    let retitled = fixed.replace("\"Seeds of Change\"", "\"Seeds of Plenty\"");
+    let Some(o) = build(&[("quests/one.ron", &retitled)]) else {
+        return;
+    };
+    assert!(o.errors().is_empty(), "{:#?}", o.errors());
+    assert!(retitled.contains("id: \"seeds_of_change\""));
+}
+
+/// Q7: a made id is none of its list's others (`a` is taken, so a quest titled "A"
+/// is `a_2`); an apostrophe goes and other marks separate words. A task or a reward,
+/// which has no title, is named by its kind (`Collect` is `collect`, `CoinReward`
+/// `coin_reward`), two of one kind apart. A chapter's own id is its key, in the mod's
+/// namespace.
+#[test]
+fn a_made_id_is_none_of_its_siblings_and_a_task_is_named_by_its_kind() {
+    let fixes = |text: &str| -> Vec<(String, String)> {
+        let Some(o) = build(&[("quests/one.ron", text)]) else {
+            return Vec::new();
+        };
+        o.build
+            .diagnostics
+            .iter()
+            .filter(|d| d.is_error())
+            .map(|d| {
+                (
+                    d.message.clone(),
+                    d.fixes.first().map(|f| f.title.clone()).unwrap_or_default(),
+                )
+            })
+            .collect()
+    };
+    let got = fixes(&with(
+        "(title: \"A\", at: (x: 1, y: 0), tasks: []),
+        (title: \"Night's Watch!\", at: (x: 2, y: 0),
+         tasks: [(kind: Collect(item: \"base:bread\")), (kind: Collect(item: \"base:bread\"))],
+         rewards: [(kind: CoinReward(amount: 5))]),",
+    ));
+    if got.is_empty() && backend().is_none() {
+        return;
+    }
+    let want = |m: &str, f: &str| (m.to_string(), f.to_string());
+    assert_eq!(
+        got,
+        [
+            want("`Quest` needs `id`", "Add `id: \"a_2\"`"),
+            want("`Quest` needs `id`", "Add `id: \"nights_watch\"`"),
+            want("`TaskEntry` needs `id`", "Add `id: \"collect\"`"),
+            want("`TaskEntry` needs `id`", "Add `id: \"collect_2\"`"),
+            want("`Reward` needs `id`", "Add `id: \"coin_reward\"`"),
+        ]
+    );
+    let root = ONE
+        .replace("    id: \"game:one\",\n", "")
+        .replace("QUEST", "");
+    let got = fixes(&root);
+    assert_eq!(
+        got,
+        [want(
+            "`Chapter` needs its `id`: `\"game:<name>\"`",
+            "Add `id: \"game:one\"`"
+        )]
+    );
+}
