@@ -27,6 +27,10 @@ use crate::wire;
 /// `xcall(handle, component type, function id, args, len) -> (bytes, len)`:
 /// `calls.call` on a `component` target.
 pub const XCALL: &str = "patina.host.xcall";
+/// What a call to a dependency's component an entity doesn't carry fails the run
+/// with: the engine's words for its own refusal ([`Glue::xcall_fn`]'s `missing`).
+const MISSING: &str =
+    "a call to another mod's function: the entity is gone, or doesn't carry that mod's component";
 
 /// `calls.call` on a free function (`target::free`): a dependency's `extend`
 /// function, its receiver in the arguments [K2c; base-lib-4].
@@ -474,7 +478,12 @@ impl Glue<'_> {
 
     /// `patina.remote.<mod>::<Component>.<fn>(handle, id, params…) -> results`: a
     /// dependency's function on another entity, through the host.
-    pub fn foreign_entry(&self, c: &ComponentSig, f: &FnSig) -> Result<Function, String> {
+    pub fn foreign_entry(
+        &self,
+        m: &mut Module,
+        c: &ComponentSig,
+        f: &FnSig,
+    ) -> Result<Function, String> {
         let module = c
             .foreign
             .as_deref()
@@ -552,6 +561,21 @@ impl Glue<'_> {
             b.ret(outs.into_iter().map(l).collect());
             return Ok(b.finish());
         }
+        // The entity must carry the component. The engine refuses a call to one it
+        // doesn't carry only once the caller's run has read that component, so the
+        // run asks first (a read of its base part, which also tells the engine) and
+        // fails here in the engine's words: a player a game gave no purse fails the
+        // claim at the reward's line (Q37).
+        let has = b.call_fn(
+            &patina_ir::lower::has_component(&c.name),
+            vec![l(handle)],
+            &[ValTy::I32],
+        )[0];
+        let (said, said_len) = crate::glue::Glue::text(m, MISSING);
+        let missing = b.bin32(BinOp::Eq, l(has), i32c(0));
+        b.if_(l(missing), |b| {
+            b.call_fn(crate::glue_ext::FAIL_HERE, vec![said, said_len], &[]);
+        });
         let call_args = vec![
             l(handle),
             i64c(component_type(module, &c.name) as i64),

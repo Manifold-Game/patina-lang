@@ -156,7 +156,12 @@ fn the_coin_mod_and_the_towers_are_as_they_were() {
     // thing is the engine's entity reference, decoded as a handle and then the lasting
     // id, and a read of one unset or gone fails the run naming it: the towers, whose
     // waves read a marker, a road and a lever, 370 bytes more; the coin has none.
-    assert_eq!((coin, towers), (33_791, 71_426));
+    // r8/quests (Q37, 2026-12-05; 71,426 before): a call to a dependency's component
+    // asks first whether the entity carries it, and fails the run in the engine's
+    // words when it doesn't (the engine refuses one only once the run has read the
+    // component): the towers, which call base-vitals', base-logic's and base-items'
+    // components, 181 bytes more; the coin calls none.
+    assert_eq!((coin, towers), (33_791, 71_607));
 }
 
 /// E13 (feature `player_lookup`): a mod built against an engine that finds one
