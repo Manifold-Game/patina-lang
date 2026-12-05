@@ -45,6 +45,27 @@ fn zero(t: ValTy) -> Cell {
     }
 }
 
+/// The cells of a value of type `ty` nothing reads: as wide as [`cell_width`] says,
+/// text empty and the rest zero.
+fn zero_cells(ty: Ty) -> Vec<Cell> {
+    match ty {
+        t if patina_ir::frame::text_like(t) => vec![Cell::Text(Vec::new())],
+        Ty::Struct(s) => s.fields.iter().flat_map(|(_, t)| zero_cells(*t)).collect(),
+        Ty::Payload(p) => std::iter::once(Cell::I32(0))
+            .chain(
+                p.cases
+                    .iter()
+                    .flat_map(|(_, f)| f.iter().flat_map(|(_, t)| zero_cells(*t))),
+            )
+            .collect(),
+        Ty::Opt(t) if t.has_niche() => zero_cells(*t),
+        Ty::Opt(t) => std::iter::once(Cell::I32(0))
+            .chain(zero_cells(*t))
+            .collect(),
+        t => flat(t).into_iter().map(zero).collect(),
+    }
+}
+
 fn of_operand(o: &Operand) -> Cell {
     match o {
         Operand::I32(n) => Cell::I32(*n),
@@ -72,10 +93,19 @@ pub fn cells(
             v.extend(cells(*inner, c, text)?);
             v
         }
-        // A case with no values of an enum whose other cases carry some.
-        (Ty::Payload(_), Const::Case(i)) => {
-            let mut v: Vec<Cell> = flat(ty).into_iter().map(zero).collect();
-            v[0] = Cell::I32(i32::from(*i));
+        // A case of an enum whose cases carry values: its case, then every case's
+        // values, its own as written and the others' at zero (no value is read from
+        // a case the value isn't) [A3; Q45].
+        (Ty::Payload(p), Const::Case(i, values)) => {
+            let mut v = vec![Cell::I32(i32::from(*i))];
+            for (ci, (_, fields)) in p.cases.iter().enumerate() {
+                for (k, (_, t)) in fields.iter().enumerate() {
+                    match values.get(k).filter(|_| ci == usize::from(*i)) {
+                        Some(c) => v.extend(cells(*t, c, text)?),
+                        None => v.extend(zero_cells(*t)),
+                    }
+                }
+            }
             v
         }
         (Ty::Enum(_), Const::Enum(_, case)) => vec![Cell::I32(i32::from(*case))],

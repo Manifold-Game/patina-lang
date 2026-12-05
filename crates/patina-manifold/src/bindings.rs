@@ -402,6 +402,9 @@ pub enum Lowering {
     Unit,
     /// `entity.position`: the entity's row, read for its pose.
     Position,
+    /// `entity.world_place(of:)`: the entity's row, read for its pose, and a place
+    /// in its frame turned by its facing and moved to it [A2; r8/lang].
+    WorldPlace,
     /// `world.players`: the world's players as a list, from `entity.players-in` for
     /// the world [FL C01; ladder-on-base 2].
     WorldPlayers,
@@ -917,9 +920,11 @@ fn guest_reads(target: &str, read_mode: &dyn Fn(&str) -> bool) -> bool {
         }
         "guest:input.value" => read_mode("manifold:entity/entity#input-value"),
         "guest:world.players" => read_mode("manifold:entity/entity#players-in"),
-        "guest:position" | "guest:placed.position" | "guest:owner" | "guest:player.online" => {
-            read_mode("manifold:entity/entity#read-entities")
-        }
+        "guest:position"
+        | "guest:entity.world_place"
+        | "guest:placed.position"
+        | "guest:owner"
+        | "guest:player.online" => read_mode("manifold:entity/entity#read-entities"),
         "guest:now" | "guest:clock.is_night" | "guest:clock.now" => {
             read_mode("manifold:world/world-time#now-ms")
         }
@@ -1483,6 +1488,7 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
                 }
             }
             Some("guest:position") => Lowering::Position,
+            Some("guest:entity.world_place") => Lowering::WorldPlace,
             Some("guest:task.cancel") => Lowering::TaskCancel,
             Some("guest:aim") => Lowering::Aim,
             Some("Player.aim") => Lowering::EntityWithin {

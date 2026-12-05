@@ -731,9 +731,21 @@ impl<'m> World<'m> {
             Const::Bool(b) => vec![Val::I32(i32::from(*b))],
             Const::Float(b) => vec![Val::F64(f64::from_bits(*b))],
             Const::Enum(_, case) => vec![Val::I32(i32::from(*case))],
-            Const::Case(case) => {
-                let mut v: Vec<Val> = flat(inner).into_iter().map(Val::zero).collect();
-                v[0] = Val::I32(i32::from(*case));
+            // Its case, then every case's values: its own as written, the others'
+            // at zero [A3; Q45].
+            Const::Case(case, values) => {
+                let Ty::Payload(p) = inner else {
+                    panic!("a case's type: {ty:?}")
+                };
+                let mut v = vec![Val::I32(i32::from(*case))];
+                for (ci, (_, fields)) in p.cases.iter().enumerate() {
+                    for (k, (_, t)) in fields.iter().enumerate() {
+                        match values.get(k).filter(|_| ci == usize::from(*case)) {
+                            Some(c) => v.extend(self.const_vals(*t, c)),
+                            None => v.extend(flat(*t).into_iter().map(Val::zero)),
+                        }
+                    }
+                }
                 v
             }
             Const::Str(s) | Const::Asset(s) | Const::Part(s) => {

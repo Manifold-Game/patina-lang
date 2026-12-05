@@ -3,8 +3,9 @@
 //! Declared to the engine as a record of three distances in metres, its default
 //! bytes the written-out place; read into the run when code reads it, the entity's
 //! own bytes when it has a settings part. A gizmo's `handle.point` and
-//! `handle.box` drag one (`gizmos_build.rs`). Run against a scripted host; fails
-//! without an engine.
+//! `handle.box` drag one (`gizmos_build.rs`). `entity.world_place(of:)` turns one by
+//! the way the entity faces and moves it to the entity's feet [A2; r8/lang]. Run
+//! against a scripted host; fails without an engine.
 
 mod review_backend_support;
 
@@ -153,5 +154,128 @@ fn a_place_settings_default_writes_each_axis_as_a_distance() {
         "P0409",
         "{:?}",
         errors_of("let at: Vec3 = 3m")
+    );
+}
+
+// ---- Where a place setting is in the world [A2; r8/lang] ------------------------------
+
+const TURNED: &str = "component Spawner {
+    let spawn_at = Vec3(x: 1m, y: 2m, z: -3m)
+    var mm = [0, 0, 0]
+
+    on use(by) {
+        let p = entity.world_place(of: spawn_at)
+        mm = [round(p.x / 1m * 1000.0), round(p.y / 1m * 1000.0), round(p.z / 1m * 1000.0)]
+    }
+}
+";
+
+/// Entity rows as `entity.read-entities` gives them: the handle, its lasting id, its
+/// feet and its yaw in radians.
+fn posed(handle: u64, id: u64, at: [f64; 3], yaw: f32) -> Vec<u8> {
+    let mut out = Vec::new();
+    out.extend_from_slice(&1u32.to_le_bytes());
+    out.extend_from_slice(&1u32.to_le_bytes());
+    out.extend_from_slice(&[0u8; 16]);
+    out.extend_from_slice(&handle.to_le_bytes());
+    out.extend_from_slice(&id.to_le_bytes());
+    out.extend_from_slice(&1u32.to_le_bytes());
+    out.extend_from_slice(&0u32.to_le_bytes());
+    out.extend_from_slice(&0u64.to_le_bytes());
+    for c in at {
+        out.extend_from_slice(&c.to_le_bytes());
+    }
+    out.extend_from_slice(&yaw.to_le_bytes());
+    out.extend_from_slice(&0f32.to_le_bytes());
+    out
+}
+
+/// Where `TURNED`'s entity, standing at (10, 70, 20) and turned `yaw`, finds its
+/// setting (1 m, 2 m, -3 m) in the world, in millimetres; and the fields each read
+/// of the entity asked for.
+fn turned(yaw: f32) -> (Vec<u8>, Vec<i32>) {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    let backend = backend().expect("an engine");
+    let linked = linked(build(&backend, &[("spawner.pta", TURNED)]));
+    let mut h = Scripted::new();
+    h.server = true;
+    h.parts
+        .insert((4, part("spawner")), Bytes::default().uint(0).done());
+    let asked: Rc<RefCell<Vec<i32>>> = Rc::default();
+    let seen = Rc::clone(&asked);
+    h.on("manifold:entity/entity#read-entities", move |cx, args| {
+        seen.borrow_mut().push(args[2].i32());
+        let rp = args[3].i32() as u32;
+        cx.list_at(rp, 0, 4, &posed(4, 40, [10.0, 70.0, 20.0], yaw));
+        Ok(vec![])
+    });
+    let mut run = Run::new(&linked, h);
+    run.dispatch("Spawner", "use", (4, 40), (5, 50)).unwrap();
+    let mm = run.host().parts[&(4, part("spawner"))].clone();
+    let fields = asked.borrow().clone();
+    (mm, fields)
+}
+
+/// The list of three whole numbers `mm` holds.
+fn mm(x: i64, y: i64, z: i64) -> Vec<u8> {
+    Bytes::default().uint(3).int(x).int(y).int(z).done()
+}
+
+#[test]
+fn a_place_setting_is_found_in_the_world_turned_by_the_entitys_facing() {
+    let Some(_) = backend() else { return };
+    assert_eq!(errors_of_src(TURNED), []);
+    // Facing north (yaw 0): the entity's frame is the world's.
+    let (mm_, fields) = turned(0.0);
+    assert_eq!(mm_, mm(11_000, 72_000, 17_000));
+    assert_eq!(fields, [1], "the entity's pose, once");
+    // A quarter turn left, facing west: its x (east) points north and its z
+    // (south) east, so (1, 2, -3) is 3 m west and 1 m north of its feet.
+    let (mm_, _) = turned(std::f32::consts::FRAC_PI_2);
+    assert_eq!(mm_, mm(7_000, 72_000, 19_000));
+    // Facing south: x and z both reversed.
+    let (mm_, _) = turned(std::f32::consts::PI);
+    assert_eq!(mm_, mm(9_000, 72_000, 23_000));
+}
+
+fn errors_of_src(src: &str) -> Vec<(&'static str, String)> {
+    let Some(backend) = backend() else {
+        return vec![];
+    };
+    build(&backend, &[("spawner.pta", src)])
+        .diagnostics
+        .iter()
+        .filter(|d| d.is_error())
+        .map(|d| (d.code, d.message.clone()))
+        .collect()
+}
+
+/// It is server code's: the engine answers an entity's pose to the server's code
+/// (client code reads where an entity is drawn, `entity.position`).
+#[test]
+fn finding_a_place_setting_in_the_world_is_server_codes() {
+    if backend().is_none() {
+        return;
+    }
+    let src = "component Spawner {
+    let spawn_at = Vec3(x: 1m, y: 2m, z: -3m)
+}
+
+client component Look {
+    needs spawner: Spawner
+    var seen = 0.0
+
+    on frame {
+        seen = entity.world_place(of: spawner.spawn_at).y / 1m
+    }
+}
+";
+    let got = errors_of_src(src);
+    eprintln!("{got:?}");
+    assert_eq!(
+        got.iter().map(|e| e.0).collect::<Vec<_>>(),
+        ["P0858"],
+        "{got:?}"
     );
 }

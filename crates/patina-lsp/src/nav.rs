@@ -1177,8 +1177,20 @@ pub(crate) fn const_text(
             ".{}",
             prelude.enums.get(*e as usize)?.cases.get(*c as usize)?
         ),
-        Const::Case(c) => match ty {
-            Ty::Payload(pl) => format!(".{}", pl.cases.get(*c as usize)?.0),
+        Const::Case(c, values) => match ty {
+            Ty::Payload(pl) => {
+                let (name, fields) = pl.cases.get(*c as usize)?;
+                if values.is_empty() {
+                    format!(".{name}")
+                } else {
+                    let mut parts = Vec::new();
+                    for (k, (v, (n, t))) in values.iter().zip(fields).enumerate() {
+                        let text = const_text(prelude, v, *t)?;
+                        parts.push(if k == 0 { text } else { format!("{n}: {text}") });
+                    }
+                    format!(".{name}({})", parts.join(", "))
+                }
+            }
             _ => return None,
         },
         Const::Empty => "[:]".into(),

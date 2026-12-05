@@ -1280,7 +1280,7 @@ pub fn read(src: &str) -> (HostPrelude, Vec<Diagnostic>) {
                 (ast::ExprKind::DotCase(Some(c)), Ty::Payload(pl)) => pl
                     .case(&c.text)
                     .filter(|i| pl.cases[*i].1.is_empty())
-                    .map(|i| crate::items::Const::Case(i as u16)),
+                    .map(|i| crate::items::Const::Case(i as u16, Vec::new())),
                 // Or a number, as a field's is: `size: distance = 0.25m` [tier 1].
                 (
                     _,

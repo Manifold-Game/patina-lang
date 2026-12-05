@@ -649,13 +649,18 @@ confirm, with its alternative]:
   synced as its case and that case's values; a screen binds it as its case's name
   (`….phase.case`) and its values by their names (`….phase.left`) [A9; the owner's
   decision, 2026-12-05]. <!-- proof: test crates/patina-db/tests/auction_backend.rs::a_map_is_declared_as_rows_with_roles_at_their_paths; test crates/patina-db/tests/review_backend_values.rs::bk3_an_optional_enum_starts_as_none_and_is_declared_as_one; test crates/patina-db/tests/proofs_f_rules.rs::an_amount_is_shown_as_its_number; test crates/patina-db/tests/payload_vars.rs::an_enum_with_values_is_kept_in_a_var_as_its_case_and_values; test crates/patina-db/tests/payload_vars.rs::the_engine_knows_it_as_an_enum_of_its_cases_values_starting_at_its_case; test e2e/manifold/tests/r7_answers.rs::a_screen_shows_an_enum_var_by_its_case_and_values -->
-- **A var of an enum whose cases carry values starts at a case that carries nothing**:
-  written out (`var phase = Phase.idle`), or its first case when no starting value is
-  written and that case carries nothing (P0434 otherwise); a case's values are what a
-  saved record's field may be, or a block's place (P0407 otherwise), as for one that may
-  be missing [decided under the owner's delegation, 2026-12-05; the alternative: a
-  starting value written as a case with its values, `Phase.running(left: 3)`, which no
-  starting value builds yet (P0409)]. <!-- proof: test crates/patina-db/tests/payload_vars.rs::a_var_of_an_enum_with_values_starts_at_a_case_that_carries_nothing; test crates/patina-db/tests/areas.rs::a_var_keeps_an_area_or_a_place_only_as_one_that_may_be_missing; error P0434 -->
+- **A var of an enum whose cases carry values starts at the case written out**, with its
+  values when it carries some (`var phase: Phase = .running(3, at: Vec3(x: 0m, y: 2m,
+  z: 0m))`, `var phase = Phase.running(left: 3)`): each value written out, the first
+  bare or labelled and the rest labelled, a place as a place setting's is, and one left
+  out at the default its case gives it (P0433 when it has none). Saved and synced vars
+  alike are declared to the engine starting at that case and its values, which a screen
+  shows as its case and values before any code runs. With no starting value written it
+  starts at its first case, when that case carries nothing (P0434 otherwise). A case's
+  values are what a saved record's field may be, or a block's place (P0407 otherwise), as
+  for one that may be missing [Q45; the owner's decision, 2026-12-05, replacing "starts
+  at a case that carries nothing", decided under the owner's delegation the same day].
+  <!-- proof: test crates/patina-db/tests/payload_vars.rs::a_var_of_an_enum_with_values_starts_at_a_case_written_out_or_its_first_bare_case; test crates/patina-db/tests/payload_vars.rs::a_var_starts_at_a_case_with_its_values_saved_and_synced_as_case_and_values; test crates/patina-db/tests/payload_vars.rs::a_var_that_starts_at_a_case_with_values_runs_from_there; test crates/patina-db/tests/payload_vars.rs::a_case_written_out_gives_each_value_it_carries_as_a_value_written_out; test crates/patina-db/tests/payload_vars.rs::a_value_a_case_written_out_leaves_out_takes_its_default; test e2e/manifold/tests/r8_lang.rs::a_screen_shows_a_var_at_the_case_and_values_it_starts_at; test crates/patina-db/tests/areas.rs::a_var_keeps_an_area_or_a_place_only_as_one_that_may_be_missing; error P0434 -->
 - A player's screen reaches the server only through `on request name(player: Player, …)`
   handlers. The engine fills in `player` with the real sender, drops values of the wrong
   type, rate-limits each request (5 a second by default, adjustable), and delivers requests
@@ -3815,8 +3820,12 @@ except where marked]:
   fields), in the entity's frame. The engine keeps it as a record of three distances in
   metres, its default the written-out place; code reads it as written, an offset from
   the entity. (`Vec3(…)` is a place setting's default only: no expression builds a
-  `Vec3` from its axes, which no decision asks for. Not built: turning a place setting
-  into the world by the entity's facing in game code.) <!-- proof: test crates/patina-db/tests/place_settings.rs::a_place_setting_is_declared_as_three_distances_with_its_written_default; test crates/patina-db/tests/place_settings.rs::a_place_setting_the_entity_lacks_reads_its_declared_default; test crates/patina-db/tests/place_settings.rs::a_place_setting_reads_what_the_entity_holds; test crates/patina-db/tests/place_settings.rs::a_place_settings_default_writes_each_axis_as_a_distance; error P0433; not-built turning a place setting into the world by the entity's facing in game code -->
+  `Vec3` from its axes, which no decision asks for.) Server code finds where one is in
+  the world with `entity.world_place(of: spawn_at)`: turned about the up axis by the
+  entity's yaw as the engine keeps it (a positive yaw turns left, as the camera's does)
+  and moved to its feet, with the language's own sine and cosine [r8/lang, building A2;
+  named as the prelude names an entity's place, `position`, and its `socket`].
+  <!-- proof: test crates/patina-db/tests/place_settings.rs::a_place_setting_is_declared_as_three_distances_with_its_written_default; test crates/patina-db/tests/place_settings.rs::a_place_setting_the_entity_lacks_reads_its_declared_default; test crates/patina-db/tests/place_settings.rs::a_place_setting_reads_what_the_entity_holds; test crates/patina-db/tests/place_settings.rs::a_place_settings_default_writes_each_axis_as_a_distance; error P0433; test crates/patina-db/tests/place_settings.rs::a_place_setting_is_found_in_the_world_turned_by_the_entitys_facing; test e2e/manifold/tests/r8_lang.rs::a_place_setting_is_found_in_the_world_by_the_entitys_facing -->
 - **`handle.point(at:)` and `handle.box(at:, size:)`** each `.drag(sets: place, snap:)`:
   a point sets a place, a box its size, centred on its place; another kind is a type
   error at `sets:`. A snap is a distance, for each axis. <!-- proof: test crates/patina-db/tests/gizmos_build.rs::a_point_and_a_box_are_drawn_at_their_settings_in_the_entitys_frame; test crates/patina-db/tests/gizmos_check.rs::a_point_or_a_box_sets_a_place_not_an_angle -->
