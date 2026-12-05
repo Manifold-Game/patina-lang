@@ -51,3 +51,26 @@ component Mason {
         }
     }
 }
+
+// The same fill in a block's code, where a player's use is a run the player caused.
+block Trowel {
+    fn pave() {
+        let a = block.position.above.above.above
+        match wait world.fill(Area.box(a, to: a.east), with: @patina-proofs-f:slab) {
+            n: int => { block.filled = true }
+            .refused(reason) => {
+                block.refused = true
+                print("refused: {reason}")
+            }
+            .conflict => { block.refused = true }
+        }
+    }
+
+    on placed(by: Player?) {
+        start pave()
+    }
+
+    on use(player: Player) {
+        start pave()
+    }
+}

@@ -1017,6 +1017,53 @@ fn client_code_sends_a_request_its_handler_reads() {
     );
 }
 
+/// `on:` names the entity a request is about: another than the sending component's
+/// own (here this machine's player, entity 6, while the sender is on entity 4) goes
+/// as that entity's handle (decision-proofs, r6/proofs-1).
+#[test]
+fn a_request_sent_on_another_entity_is_about_it() {
+    let src = SHOP.replace(
+        "requests.send(Shop.buy, n: -3, note: \"hi\", kind: .pear, price: 2.5)",
+        "requests.send(Shop.buy, n: 1, note: \"me\", on: me)",
+    );
+    assert!(src.contains("on: me"));
+    let backend = backend().expect("an engine");
+    let linked = linked(build(&backend, &[("shop.pta", &src)]));
+    let decls = declared(&backend, &linked);
+    let mut h = Scripted::new();
+    fresh(&mut h, &decls, 4, true);
+    client_host(&mut h, &backend, vec![4]);
+    // `manifold:local_player`: this machine's player is entity 6.
+    h.on(
+        "manifold:ecs/resource-bundle#[method]resource-bundle-handle.read-resource",
+        |cx, args| {
+            let rp = args[args.len() - 1].i32() as u32;
+            let mut me = vec![6u8];
+            me.extend([7u8; 16]);
+            me.push(9);
+            cx.list_at(rp, 1, 4, &me);
+            Ok(vec![])
+        },
+    );
+    let sent: Sent = Rc::default();
+    let into = Rc::clone(&sent);
+    h.on("manifold:net/requests#send", move |cx, args| {
+        into.borrow_mut().push((
+            args[0].i64() as u64,
+            cx.text(args[1], args[2]),
+            cx.text(args[3], args[4]),
+            cx.bytes(args[5], args[6]),
+        ));
+        ok(cx, args)
+    });
+    let mut run = Run::new(&linked, h);
+    frame(&mut run);
+    let sent = sent.borrow().clone();
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!(sent[0].0, 6, "about the entity `on:` names, not the sender's own");
+    assert_eq!((sent[0].1.as_str(), sent[0].2.as_str()), ("game:shop", "buy"));
+}
+
 /// A request's values at [`VALUES`], to `name` on entity 4 from player (1, 2).
 fn add_to(run: &mut Run<'_>, name: &str, bytes: &[u8]) {
     run.m.mem.ensure(VALUES + bytes.len() as u32 + 8);

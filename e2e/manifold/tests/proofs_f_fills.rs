@@ -2,11 +2,13 @@
 //! unit r6/proofs-1), on the test mod `tests/mods/patina-proofs-f`
 //! (`scripts/fills.pta`; the mod uses `build.edit` but not `build.act-as-player`):
 //!
-//! - `a_fill_acts_as_the_player_who_caused_the_run_else_the_mod`: a fill in a run a
-//!   player's request caused acts as the player, which the mod may not do, so it is
-//!   refused; the same fill in a timer's run acts as the mod and fills the cells.
-//! - `a_refusal_at_the_call_doesnt_pause`: the refused fill's wait fails in the run
-//!   that asked, in the tick it runs; nothing is left paused.
+//! - `a_fill_acts_as_the_player_who_caused_the_run_else_the_mod`: a block's fill in
+//!   the run of a player's use acts as the player, which the mod may not do, so it is
+//!   refused naming `build.act-as-player`; the same fill in the run of its placing by
+//!   nobody acts as the mod and fills the cells. (An entity's code acts as the mod,
+//!   as its `set_block` does: the mason's fill asked by a player's request fills.)
+//! - `a_refusal_at_the_call_doesnt_pause`: a fill refused at the call fails its wait
+//!   without the call ever pausing; one the engine takes pauses until it is done.
 //! - `a_refusals_words_are_the_protections_own_case_and_code_or_the_cases_name`:
 //!   `protected` says the protection's own words, `not-permitted` its node after the
 //!   case's name, `unloaded` (which carries nothing) its name.
@@ -42,37 +44,85 @@ fn as_the_mod(r: &mut Rig, mason: u64, aim: i64) {
     r.play(1.0);
 }
 
+/// The cell `dx` east of the player's feet, at floor level.
+fn cell(r: &mut Rig, dx: i32) -> [i32; 3] {
+    let at = r.at;
+    [at.x.floor() as i32 + dx, at.y.floor() as i32, at.z.floor() as i32 + 2]
+}
+
+/// The two cells a trowel at `at` fills.
+fn over(at: [i32; 3]) -> Vec<[i32; 3]> {
+    vec![[at[0], at[1] + 3, at[2]], [at[0] + 1, at[1] + 3, at[2]]]
+}
+
+/// A property of the block at `pos`, as the engine says it.
+fn prop(r: &mut Rig, pos: [i32; 3], name: &'static str) -> Option<String> {
+    r.server
+        .with_world(move |world| {
+            let registry = {
+                let resources = world.resources_ref();
+                std::sync::Arc::clone(&*resources.get::<std::sync::Arc<manifold_world::BlockRegistry>>())
+            };
+            let value = manifold_server_state::script_edit::block_at(
+                world,
+                manifold_world::WorldSpaceId::DEFAULT,
+                manifold_world::BlockPos::new(pos[0], pos[1], pos[2]),
+            )?;
+            registry.prop_text(value, name)
+        })
+        .unwrap()
+}
+
+/// The player uses the block at `pos`, as the engine queues a use.
+fn use_block(r: &mut Rig, pos: [i32; 3]) {
+    let (peer, body) = (r.peer, r.body);
+    let heard = r
+        .server
+        .with_world(move |world| {
+            let at = manifold_world::BlockPos::new(pos[0], pos[1], pos[2]);
+            let space = manifold_world::WorldSpaceId::DEFAULT;
+            let value = manifold_server_state::script_edit::block_at(world, space, at)
+                .expect("a block there");
+            manifold_server_state::block_events::queue_use(world, space, at, value, body, peer)
+        })
+        .unwrap();
+    assert!(heard, "a handler hears the use");
+}
+
+const TROWEL: &str = "patina-proofs-f:trowel";
+
 #[test]
 fn a_fill_acts_as_the_player_who_caused_the_run_else_the_mod() {
     let mut r = rig();
-    let m = r.spawn("mason", 1.0);
-    r.ticks(4);
-    let cells = above(&mut r, m);
-    let ada = r.ada();
-    // [outcome, count]
-    r.request(ada, m, "mason", "pave", int(1), false).unwrap();
-    r.ticks(4);
-    assert_eq!(r.ints(m, "mason--public"), [2, 0], "as ada: refused");
+    // Placed by nobody: the mod's run fills.
+    let at = cell(&mut r, 3);
+    r.server.set_block(at, TROWEL).unwrap();
+    r.ticks(10);
+    assert_eq!(prop(&mut r, at, "filled").as_deref(), Some("true"), "as the mod");
+    for c in over(at) {
+        assert_eq!(r.server.block_at(c).unwrap().as_deref(), Some(SLAB), "at {c:?}");
+    }
+    assert!(said(&mut r).is_empty());
+
+    // Used by ada: her run's fill acts as her, which the mod may not do.
+    use_block(&mut r, at);
+    r.ticks(10);
+    assert_eq!(prop(&mut r, at, "refused").as_deref(), Some("true"), "as ada");
     let words = said(&mut r);
     assert!(
         words
             .last()
-            .is_some_and(|w| w.contains("not-permitted: build.act-as-player")),
+            .is_some_and(|w| w.ends_with("refused: not-permitted: build.act-as-player")),
         "the mod may not act as her: {words:#?}"
     );
-    for c in &cells {
-        assert_ne!(r.server.block_at(*c).unwrap().as_deref(), Some(SLAB));
-    }
 
-    as_the_mod(&mut r, m, 1);
-    assert_eq!(r.ints(m, "mason--public"), [1, 2], "as the mod: filled");
-    for c in &cells {
-        assert_eq!(
-            r.server.block_at(*c).unwrap().as_deref(),
-            Some(SLAB),
-            "at {c:?}"
-        );
-    }
+    // An entity's code acts as the mod, a request's included.
+    let m = r.spawn("mason", 1.0);
+    r.ticks(4);
+    let ada = r.ada();
+    r.request(ada, m, "mason", "pave", int(1), false).unwrap();
+    r.ticks(10);
+    assert_eq!(r.ints(m, "mason--public"), [1, 2], "the mason's fill as the mod");
     r.no_problems();
     r.server.shutdown().unwrap();
 }
@@ -80,24 +130,24 @@ fn a_fill_acts_as_the_player_who_caused_the_run_else_the_mod() {
 #[test]
 fn a_refusal_at_the_call_doesnt_pause() {
     let mut r = rig();
+    // Refused at the call: placed in reach of a far, unloaded cell.
     let m = r.spawn("mason", 1.0);
     r.ticks(4);
     let ada = r.ada();
-    r.request(ada, m, "mason", "pave", int(1), false).unwrap();
-    // One tick: the request's run, and in it the wait's failure.
-    r.ticks(1);
-    assert_eq!(
-        r.ints(m, "mason--public"),
-        [2, 0],
-        "the wait failed in the run that asked"
-    );
-    assert!(
-        support::tasks(&mut r.server, MOD).is_empty(),
-        "nothing paused"
-    );
+    r.request(ada, m, "mason", "pave", int(2), false).unwrap();
+    let mut ticks = 0;
+    while r.ints(m, "mason--public")[0] == 0 {
+        assert!(ticks < 40, "the wait never failed");
+        r.ticks(1);
+        ticks += 1;
+        assert!(
+            support::tasks(&mut r.server, MOD).is_empty(),
+            "nothing paused, tick {ticks}"
+        );
+    }
+    assert_eq!(r.ints(m, "mason--public")[0], 2, "the wait failed");
     // A fill the engine takes pauses until it is done.
-    let ada = r.ada();
-    r.request(ada, m, "mason", "arm", int(1), false).unwrap();
+    r.request(ada, m, "mason", "pave", int(1), false).unwrap();
     let mut paused = false;
     for _ in 0..40 {
         r.ticks(1);
@@ -165,9 +215,11 @@ fn a_refusals_words_are_the_protections_own_case_and_code_or_the_cases_name() {
         "protected: the protection's own words: {words:#?}"
     );
 
-    let ada = r.ada();
-    r.request(ada, m, "mason", "pave", int(1), false).unwrap();
-    r.ticks(4);
+    let at = cell(&mut r, -3);
+    r.server.set_block(at, TROWEL).unwrap();
+    r.ticks(10);
+    use_block(&mut r, at);
+    r.ticks(10);
     let words = said(&mut r);
     assert!(
         words
