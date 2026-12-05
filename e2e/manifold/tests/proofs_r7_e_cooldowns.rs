@@ -145,23 +145,6 @@ fn stacks(
         .unwrap()
 }
 
-/// The casts of the wand `uid` in `entity`'s container.
-fn casts(server: &mut Server, entity: u64, uid: u64) -> Option<i64> {
-    stacks(server, entity, WAND)
-        .into_iter()
-        .find(|s| s.1 == Some(uid))
-        .map(|s| s.3)
-}
-
-/// The slot of the wand `uid` in `entity`'s container.
-fn slot_of(server: &mut Server, entity: u64, uid: u64) -> u32 {
-    stacks(server, entity, WAND)
-        .into_iter()
-        .find(|s| s.1 == Some(uid))
-        .unwrap_or_else(|| panic!("no wand {uid} there"))
-        .0
-}
-
 /// Move the stack in slot `from_index` of `from`'s container to slot `to_index` of
 /// `to`'s (merging if `to_index` holds one it merges with), by the server's own rule.
 fn move_stack(

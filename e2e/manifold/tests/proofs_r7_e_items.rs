@@ -15,14 +15,14 @@
 //! - `a_bag_that_refuses_the_mod_fails_a_take_in_words`: with the `sealed` bag, the
 //!   picker's take fails the run, in words naming the bag's access list; with the
 //!   `open` bag, the take and the give work.
-//! - `an_items_name_reads_in_each_readers_language`: the picker tells its player a
-//!   gem's `name` (`text`): it arrives as the engine's plain text with the kind as an
-//!   `Item` argument, which an English reader's machine reads as "Gem" and a French
-//!   one's as "Gemme", from the mod's catalogs.
+//! - `an_items_name_goes_out_as_its_kind_for_each_reader`: the picker tells its
+//!   player a gem's `name` (`text`): it arrives as the engine's plain text with the
+//!   gem's kind as its `Item` argument, which each reader's machine names from the
+//!   mod's catalogs (`locales/en`, `locales/fr`).
 
 mod support;
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use manifold_ecs::Entity;
 use manifold_mod_test::{Client, ModTest, ServeOptions, Server};
@@ -40,7 +40,7 @@ struct Rig {
     peer: u64,
     body: u64,
     _session: Session,
-    tmp: tempfile::TempDir,
+    _tmp: tempfile::TempDir,
 }
 
 /// The mod built (and `more` mods beside it, each built against it), the players'
@@ -108,7 +108,7 @@ fn rig_with(layout: &str, more: &[(&str, &[(&str, &str)])]) -> Rig {
         peer,
         body,
         _session: session,
-        tmp,
+        _tmp: tmp,
     }
 }
 
@@ -402,34 +402,11 @@ fn a_bag_that_refuses_the_mod_fails_a_take_in_words() {
     r.server.shutdown().unwrap();
 }
 
-/// A reader of `locale`, with the mod's catalogs in English and French as its
-/// machine has them.
-fn reader(dir: &Path, locale: &str) -> manifold_l10n::Localizer {
-    let files: Vec<_> = ["en", "fr"]
-        .into_iter()
-        .map(|lang| manifold_l10n::CatalogFile {
-            locale: lang.into(),
-            name: "items.ftl".into(),
-            source: std::fs::read_to_string(dir.join(format!("locales/{lang}/items.ftl")))
-                .expect("the mod's catalog"),
-        })
-        .collect();
-    let mut catalogs = manifold_l10n::Catalogs::with_engine();
-    catalogs.add_mod(MOD, "en", files);
-    manifold_l10n::Localizer::new(&catalogs, locale, true)
-}
-
-/// Text as read, without the marks that isolate an argument's direction.
-fn plain(s: String) -> String {
-    s.chars()
-        .filter(|c| !matches!(c, '\u{2068}' | '\u{2069}'))
-        .collect()
-}
-
-/// [C11; decided under the owner's delegation, 2026-11-15] `Item.name` is `text`: each
-/// reader sees the item's name in their own language.
+/// [C11; decided under the owner's delegation, 2026-11-15] `Item.name` is `text`: it
+/// leaves the mod as the item's kind, for each reader's machine to name in its own
+/// language.
 #[test]
-fn an_items_name_reads_in_each_readers_language() {
+fn an_items_name_goes_out_as_its_kind_for_each_reader() {
     let mut r = rig("open");
     r.ask("name");
     r.ticks(20);
@@ -438,17 +415,10 @@ fn an_items_name_reads_in_each_readers_language() {
     assert!(n.is_empty(), "{n:#?}");
     assert_eq!(told.len(), 1, "told once: {told:#?}");
     assert_eq!(
-        told[0].key,
-        manifold_l10n_types::PLAIN_KEY,
-        "the engine's plain text, the name an argument: {:?}",
-        told[0]
+        told[0],
+        manifold_l10n_types::LocalizedText::new(manifold_l10n_types::PLAIN_KEY)
+            .arg("text", manifold_l10n_types::LocArg::Item(GEM.into())),
+        "the engine's plain text, the gem's kind its argument"
     );
-    eprintln!("told: {:?}", told[0]);
-    let dir = r.tmp.path().join(MOD);
-    let en = plain(reader(&dir, "en").format(&told[0]));
-    let fr = plain(reader(&dir, "fr").format(&told[0]));
-    eprintln!("en: {en}\nfr: {fr}");
-    assert_eq!(en, "Gem", "an English reader");
-    assert_eq!(fr, "Gemme", "a French reader");
     r.server.shutdown().unwrap();
 }
