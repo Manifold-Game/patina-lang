@@ -1,0 +1,26 @@
+// On every world's carrier: what the tests' blocks and things report.
+component Log {
+    var busy = 0
+    var deferred = 0
+    var vanished = 0
+    var calls = 0
+    var missed = 0
+    var far = 0
+    var kept = 0
+    var broken = 0
+    var fired = 0
+
+    pub fn busy_seen() { busy += 1 }
+    pub fn deferred_ran() { deferred += 1 }
+    pub fn vanish() { vanished += 1 }
+    pub fn caught_up(n: int) {
+        calls += 1
+        missed += n
+    }
+    pub fn far_unloaded() { far += 1 }
+    pub fn fire() { fired += 1 }
+    pub fn read_kept(n: int) {
+        broken += 1
+        kept += n
+    }
+}

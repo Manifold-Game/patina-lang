@@ -1,0 +1,14 @@
+// The offers the shop read from data (TIER-2 D8): a row per offer.
+UiDocument(format_version: 1, root: Screen(
+    title: Literal("Offers"),
+    subject: Me,
+    modal: false,
+    root: VBox(spacing: 4.0, align: Stretch, children: [
+        ForEach(binding: "me/patina-r7-proofs-3:shop.offers", item_var: "o",
+            direction: Vertical, spacing: 2.0, template:
+            HBox(spacing: 6.0, align: Center, children: [
+                Label(text: Bind("o.name")),
+                Label(text: Bind("o.cost")),
+            ])),
+    ]),
+))

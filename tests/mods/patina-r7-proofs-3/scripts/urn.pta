@@ -1,0 +1,36 @@
+// A block screen's close [E3]: it runs on the cell's type at the close, as the mod.
+
+component Contents {
+    sync var fills = 0
+
+    pub fn fill() {
+        fills += 1
+    }
+}
+
+block Urn {
+    needs contents: Contents
+
+    on use(player: Player) {
+        contents.fill()
+        player.open_screen(@patina-r7-proofs-3:urn, on: block)
+    }
+
+    on screen_closed(player: Player, screen: Screen) {
+        contents.fill()
+    }
+}
+
+// What stands where the urn stood when its screen closes: its edit is the mod's.
+block Vase {
+    on screen_closed(player: Player, screen: Screen) {
+        world.set_block(block.position.above, to: @patina-r7-proofs-3:stone) ?? return
+    }
+}
+
+// A use's edit is the player's, which the mod may not make.
+block Stamp {
+    on use(player: Player) {
+        world.set_block(block.position.above, to: @patina-r7-proofs-3:stone) ?? return
+    }
+}

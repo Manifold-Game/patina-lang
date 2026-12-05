@@ -1,0 +1,8 @@
+// A container whose break gives into it (scripts/cells.pta).
+Block(
+    name: "patina-r7-proofs-3:box",
+    is_solid: true,
+    render_pass: Opaque,
+    textures: All("patina-r7-proofs-3:block/plain"),
+    traits: { "manifold:usable": true, "manifold:container_layout": "patina-r7-proofs-3:box" },
+)

@@ -1,0 +1,7 @@
+// What runs put.
+Block(
+    name: "patina-r7-proofs-3:stone",
+    is_solid: true,
+    render_pass: Opaque,
+    textures: All("patina-r7-proofs-3:block/plain"),
+)
