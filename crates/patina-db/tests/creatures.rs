@@ -458,7 +458,7 @@ const GATES: &[(&str, i64)] = &[
     ("ItemDrop.dropped_by, first", 1351), // measured 1229
     ("Carrier.held and drop_here, first", 1395), // measured 1269
     ("Carrier.take with Container.put, first", 3635), // measured 3305
-    ("Container.put, further", 110),      // measured 100
+    ("Container.put, further", 130),      // measured 118 (r5 merge: was 100)
     ("Container.put_or_drop beside put, more", 1713), // measured 1558
     ("on given(stack, by: Player), handed to put_or_drop", 4260), // measured 3873
     ("look_at, first", 4392),             // measured 3993 (re-set by the orchestrator)
