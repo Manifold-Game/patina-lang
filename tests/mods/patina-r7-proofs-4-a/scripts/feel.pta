@@ -1,0 +1,30 @@
+// A motion that tells which input its step saw: any movement key (where they point,
+// the up and down keys) and it pushes east; none and it pushes north. A body with no
+// player, or a downed one, has no keys, so it goes north whatever is held.
+
+struct Feel: Motion {
+    speed: speed
+
+    fn step(body: Body, input: StepInput) -> Step {
+        let east: Vec3 = .east
+        let north: Vec3 = .north
+        if input.move.length > 0m || input.rise != 0.0 {
+            return .keep(east * speed)
+        }
+        return .keep(north * speed)
+    }
+}
+
+// Whoever uses it is moved by `Feel` for a second.
+component Wheel {
+    on use(user: Entity) {
+        user.motion.start(Feel(speed: 4m/s), until: .after(1s))
+    }
+}
+
+// Used, it moves itself by `Feel` for a second: a creature's body, with no player.
+component Runner {
+    on use(user: Entity) {
+        entity.motion.start(Feel(speed: 4m/s), until: .after(1s))
+    }
+}

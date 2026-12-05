@@ -2472,7 +2472,7 @@ in bulk-12; each call below decided under the owner's delegation, with its alter
   point in the same tick and sees the creature as it was. Writes to the gone creature are
   dropped, and "at its feet" is where it stood. A placement on the ground where no chunk
   is loaded is refused, and what the creature carried stays carried
-  [decided under the owner's delegation, 2026-11-16]. <!-- proof: test e2e/manifold/tests/magpie.rs::a_despawned_magpies_task_stops_and_lets_go_where_it_stood; untested writes dropped and a refused placement where no chunk is loaded -->
+  [decided under the owner's delegation, 2026-11-16]. <!-- proof: test e2e/manifold/tests/magpie.rs::a_despawned_magpies_task_stops_and_lets_go_where_it_stood; test e2e/manifold/tests/magpie.rs::a_despawned_magpies_stop_drops_its_own_writes_and_others_apply; test e2e/manifold/tests/magpie.rs::a_despawned_magpies_placement_where_no_chunk_is_loaded_is_refused -->
 - An activity whose own step picks up its target keeps that target while the creature
   carries it, even though the pick-up cleared the memory it came from. While it carries it,
   the same activity's other targets aren't candidates; other activities compete as always
@@ -2514,7 +2514,7 @@ in bulk-12; each call below decided under the owner's delegation, with its alter
   on waking (dormant counts as away, as in B5). `brain.keep_awake = true` pins one awake.
   The studio, `/ai budget` and the profiler show each hook's cost, per hook rather than
   per creature [H7]. `/ai budget` prints a line per hook under the classes' totals: its
-  calls and work units that tick (r7/engine-levers). (Not built: the studio.) <!-- proof: test e2e/manifold/tests/catch_up.rs::a_sleeping_hive_catches_up_when_it_wakes; test crates/patina-db/tests/creatures_follow.rs::code_pins_its_creature_awake; test e2e/manifold/tests/magpie.rs::a_gift_is_remembered_as_its_kinds_say; test e2e/manifold/tests/magpie.rs::the_hook_cost_is_the_ai_budgets; test e2e/manifold/tests/magpie.rs::ai_budget_prints_a_line_per_hook; not-built the studio; untested the profiler showing each hook's cost -->
+  calls and work units that tick (r7/engine-levers). (Not built: the studio.) <!-- proof: test e2e/manifold/tests/catch_up.rs::a_sleeping_hive_catches_up_when_it_wakes; test crates/patina-db/tests/creatures_follow.rs::code_pins_its_creature_awake; test e2e/manifold/tests/magpie.rs::a_gift_is_remembered_as_its_kinds_say; test e2e/manifold/tests/magpie.rs::the_hook_cost_is_the_ai_budgets; test e2e/manifold/tests/magpie.rs::ai_budget_prints_a_line_per_hook; not-built the studio; test e2e/manifold/tests/magpie.rs::the_profiler_shows_each_hooks_cost -->
 - The wake's catch-up is the reload's: the engine stamps an entity carrying a component
   with a catch-up when it goes to sleep (`Dormant` added, whatever put it down: the AI's
   LOD pass for a creature) and queues the same `Entity.catch_up` (host event 33) when it
@@ -2594,7 +2594,7 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
   the presser predicts; a predicted cue plays at once for them and is sent only to the
   others. `server { }` inside predicted code is skipped on the presser's machine.
   `client` code runs on every machine and only changes looks [P2; the handler set agreed
-  with the script-host-predicted engine spec, 2026-11-09]. <!-- proof: test e2e/manifold/tests/frost.rs::a_cast_is_predicted_at_once_and_kept; test e2e/manifold/tests/frost.rs::a_cast_the_server_refuses_is_undone; test crates/patina-db/tests/predicted.rs::predicted_and_server_belong_together; test e2e/manifold/tests/probes_predicted.rs::a_predicted_release_agrees_on_both_machines; test e2e/manifold/tests/probes_predicted.rs::a_cue_in_a_server_block_is_heard_by_another_player; test e2e/manifold/tests/grapple.rs::the_end_handler_is_told_why; test crates/patina-db/tests/grapple.rs::q3_client_code_changes_only_looks; error P0830; untested an undone prediction not running defer; untested motions removed and position re-predicted on undo -->
+  with the script-host-predicted engine spec, 2026-11-09]. <!-- proof: test e2e/manifold/tests/frost.rs::a_cast_is_predicted_at_once_and_kept; test e2e/manifold/tests/frost.rs::a_cast_the_server_refuses_is_undone; test crates/patina-db/tests/predicted.rs::predicted_and_server_belong_together; test e2e/manifold/tests/probes_predicted.rs::a_predicted_release_agrees_on_both_machines; test e2e/manifold/tests/probes_predicted.rs::a_cue_in_a_server_block_is_heard_by_another_player; test e2e/manifold/tests/grapple.rs::the_end_handler_is_told_why; test crates/patina-db/tests/grapple.rs::q3_client_code_changes_only_looks; error P0830; test e2e/manifold/tests/proofs_r7_a_undo.rs::an_undone_prediction_runs_no_defer_and_its_motion_is_taken_back -->
 - A predicted handler has its own fuel, the same grant on the presser's machine and on
   the server, so a predicted part that runs out on the presser's machine runs out on the
   server too and both fail the run alike. No allowance is added on the server for the
@@ -2726,7 +2726,7 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
     next press predicts it.
   - A mod that declares no system carries no system export.
   - Brushes and other kernel code don't run in the browser: it has no kernel executor yet
-    (the engine's own track). <!-- proof: test crates/patina/tests/publish_driver.rs::a_publish_builds_to_ship_and_its_archive_is_the_packers; test crates/patina/tests/publish_driver.rs::a_packer_of_another_sdk_or_none_is_refused_before_anything_is_built; test crates/patina/tests/publish_driver.rs::a_packer_that_refuses_publishes_nothing_and_says_why; test crates/patina/tests/publish_driver.rs::the_packers_process_is_asked_as_cargo_runs_it; test e2e/manifold/tests/publish.rs::each_example_mod_publishes_with_its_browser_form; test e2e/manifold/tests/publish.rs::every_case_of_the_examples_is_compared_and_runs; test e2e/manifold/tests/browser_dev.rs::a_dev_mod_reaches_a_browser_player; test e2e/manifold/tests/browser_dev.rs::its_saves_reload_in_the_browser; untested a case the gate can't compare failing the publish; test crates/patina-db/tests/proofs_c_input.rs::a_mod_with_no_system_carries_no_system_export -->
+    (the engine's own track). <!-- proof: test crates/patina/tests/publish_driver.rs::a_publish_builds_to_ship_and_its_archive_is_the_packers; test crates/patina/tests/publish_driver.rs::a_packer_of_another_sdk_or_none_is_refused_before_anything_is_built; test crates/patina/tests/publish_driver.rs::a_packer_that_refuses_publishes_nothing_and_says_why; test crates/patina/tests/publish_driver.rs::the_packers_process_is_asked_as_cargo_runs_it; test e2e/manifold/tests/publish.rs::each_example_mod_publishes_with_its_browser_form; test e2e/manifold/tests/publish.rs::every_case_of_the_examples_is_compared_and_runs; test e2e/manifold/tests/browser_dev.rs::a_dev_mod_reaches_a_browser_player; test e2e/manifold/tests/browser_dev.rs::its_saves_reload_in_the_browser; test e2e/manifold/tests/proofs_r7_a_publish.rs::a_case_the_gate_cant_compare_fails_the_publish; test crates/patina-db/tests/proofs_c_input.rs::a_mod_with_no_system_carries_no_system_export -->
 - Client code can open a screen about what its machine already has, with no round trip:
   `me.open_screen(@base:questbook)` opens a screen whose subject is the player, their
   team, world, realm or experience, or an entity `on:` one. It can't open one that needs
@@ -2819,7 +2819,7 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
   both machines answer, and the engine fails a predicted run that makes a server-only
   call there [decided by the owner, 2026-11-11; the engine's check, 2026-11-13]. A call
   through a trait inside `server { }` is the server's too [the owner's decision,
-  2026-12-04; built the same day]. <!-- proof: test crates/patina-db/tests/freeze.rs::a_call_through_a_trait_inside_server_is_the_servers; test e2e/manifold/tests/probes_predicted.rs::a_server_block_calls_through_a_trait; test e2e/manifold/tests/probes_predicted.rs::a_server_block_emits_and_starts_on_the_pressers_body; test crates/patina-db/tests/review_backend_predicted.rs::p2_a_server_block_emits_and_starts_on_the_pressers_body; test e2e/manifold/tests/probes_predicted.rs::a_server_block_may_despawn_what_the_aim_hit; test crates/patina-db/tests/review_backend_predicted.rs::predicted_code_outside_a_block_calls_only_what_both_machines_answer; test e2e/manifold/tests/frost.rs::a_cast_slows_the_one_it_hits_on_both_machines; untested the engine failing a predicted run that makes a server-only call outside a block -->
+  2026-12-04; built the same day]. <!-- proof: test crates/patina-db/tests/freeze.rs::a_call_through_a_trait_inside_server_is_the_servers; test e2e/manifold/tests/probes_predicted.rs::a_server_block_calls_through_a_trait; test e2e/manifold/tests/probes_predicted.rs::a_server_block_emits_and_starts_on_the_pressers_body; test crates/patina-db/tests/review_backend_predicted.rs::p2_a_server_block_emits_and_starts_on_the_pressers_body; test e2e/manifold/tests/probes_predicted.rs::a_server_block_may_despawn_what_the_aim_hit; test crates/patina-db/tests/review_backend_predicted.rs::predicted_code_outside_a_block_calls_only_what_both_machines_answer; test e2e/manifold/tests/frost.rs::a_cast_slows_the_one_it_hits_on_both_machines; test e2e/manifold/tests/proofs_r7_a_refused.rs::the_engine_fails_a_predicted_run_that_makes_a_server_only_call -->
 - Predicted code may change synced vars of components it `needs` on the same body,
   through their functions: the engine lets the player's machine write exactly the synced
   parts of the handler's component and of the components it needs on that body. Changes
@@ -2884,7 +2884,7 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
   server's answer wins where they don't. (Replaces slice 6's "aim predicted code at
   `.blocks`".) [decided under the owner's delegation, 2026-11-11] <!-- proof: test e2e/manifold/tests/grapple.rs::a_spotters_entity_trace_agrees_on_both_machines -->
 - A ray does not hit a body box it starts inside, on either machine
-  [decided under the owner's delegation, 2026-11-13]. <!-- proof: untested a ray not hitting a body box it starts inside -->
+  [decided under the owner's delegation, 2026-11-13]. <!-- proof: test e2e/manifold/tests/proofs_r7_a_traces.rs::a_ray_doesnt_hit_a_body_box_it_starts_inside -->
 - Entity traces agree exactly, by rewinding everything: every traceable body keeps a
   short history of where its clients drew it, the server rewinds body boxes as it does
   hit volumes, and the player's machine uses the same candidates, pose, normal, hit
@@ -2894,7 +2894,10 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
   a path or between snapshots are traced to the bit alike on both machines when the
   server tested the instant the input frame claimed and the player's machine held the
   data either side of it; outside those conditions the ordinary undo settles it. Not
-  covered: an agent riding a frame, and a body with no yaw. <!-- proof: test e2e/manifold/tests/grapple.rs::a_spotters_entity_trace_agrees_on_both_machines; untested a character's hit volumes and an agent on a path traced alike to the bit -->
+  covered: an agent riding a frame, and a body with no yaw. (Not built: a test of a
+  character's hit volumes and an agent on a path through Patina, which needs the test
+  harness's predicting player to mirror agents and hit volumes as a real client does; the
+  engine's own trace-parity tests hold them.) <!-- proof: test e2e/manifold/tests/grapple.rs::a_spotters_entity_trace_agrees_on_both_machines; not-built a character's hit volumes and an agent on a path traced alike to the bit through Patina (the harness's predicting player mirrors only players) -->
 - Motions [P4]: the host's surface declares `trait Motion { fn step(body: Body, input:
   StepInput) -> Step }`, `Body` (position, velocity, on the ground), `StepInput` (the
   step's length and how many steps ran), `Step`, `MotionEnd` and `Until`; a motion kind
@@ -2915,7 +2918,7 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
   it starts (`start(m, until:, reads: [@game:dive])`, `input.held(@game:dive)`), built
   later. Found playtesting the swinging grapple, which could not be steered [the owner,
   2026-12-01: "Yes, build it", on `docs/proposals/2026-12-01-motion-input.md`; the
-  names `move`/`look`/`rise` over the engine's `wish`/`aim`/`move_up`]. <!-- proof: test crates/patina-db/tests/motion_step.rs::a_step_reads_the_players_input; test crates/patina-db/tests/motion_step.rs::reading_the_input_needs_an_engine_that_sends_it; test e2e/manifold/tests/steer.rs::a_motion_moves_where_its_players_keys_point; untested a body with no player or a downed one having no keys -->
+  names `move`/`look`/`rise` over the engine's `wish`/`aim`/`move_up`]. <!-- proof: test crates/patina-db/tests/motion_step.rs::a_step_reads_the_players_input; test crates/patina-db/tests/motion_step.rs::reading_the_input_needs_an_engine_that_sends_it; test e2e/manifold/tests/steer.rs::a_motion_moves_where_its_players_keys_point; test e2e/manifold/tests/proofs_r7_a_keys.rs::a_body_with_no_player_or_a_downed_one_has_no_keys -->
 - An `acceleration` is a quantity: a speed over a time, written `9.8m/s/s` (any time
   units: `60m/s/min`) and kept in metres a second squared. A speed over a time is one,
   an acceleration for a time is a speed, and a speed over an acceleration is a time. A
@@ -2952,7 +2955,9 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
   the body after that step; an end decided before the step (the motion's time ran out)
   sees the body the step began from; an end decided by input (a stop, a replacement)
   sees the body of its input frame, as a press does
-  [decided under the owner's delegation, 2026-11-13]. <!-- proof: untested which body an end's handler sees for a wall, a timeout and an input end -->
+  [decided under the owner's delegation, 2026-11-13]. (Not built: an end the step
+  decides at a wall or a ledge seeing the body after that step; the engine hands it the
+  body the step began from, as it does a timeout.) <!-- proof: test e2e/manifold/tests/proofs_r7_a_ends.rs::an_end_by_time_sees_the_body_its_step_began_from; test e2e/manifold/tests/proofs_r7_a_ends.rs::an_end_by_input_sees_the_body_of_its_input_frame; not-built an end the step decides seeing the body after that step (the engine gives the body the step began from: proofs_r7_a_ends.rs::an_end_a_step_decides_sees_the_body_that_step_began_from) -->
 - Every component on the body with a `predicted on entity.motion.ended` handler hears
   the end of a predicted motion, not only the component whose code started it. Each
   hearer is its own reaction: predicted, answered and undone by itself, and all of them
@@ -2960,7 +2965,10 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
   which motion ended, so it hears every predicted motion's end on its body
   [decided by the owner, 2026-11-13; built in the second engine wave, 2026-11-14]. An
   item component whose reaction started the motion hears the end for that item alone.
-  A motion started before a code reload has its end handled after it by the same rule. <!-- proof: test e2e/manifold/tests/grapple.rs::another_component_hears_the_motions_end; untested an item component hearing the end for its item alone; untested a motion started before a reload handled after it -->
+  A motion started before a code reload has its end handled after it by the same rule.
+  (Not built: an item component hearing the end, since an item's handlers can't name
+  `entity.motion.ended` (P0873); the engine already sends the end to the item that
+  started the motion.) <!-- proof: test e2e/manifold/tests/grapple.rs::another_component_hears_the_motions_end; not-built an item component hearing the end for its item alone (P0873 refuses the handler on an item); test e2e/manifold/tests/proofs_r7_a_reload.rs::a_motion_started_before_a_reload_is_handled_after_it_by_the_same_rule -->
 - Places and speeds: `Vec3` (the place type, `hit.point`'s) has `x`, `y`, `z`
   (distances), `length` and `normal`, adds and takes away, and scales by a number or a
   quantity; `18m/s` is a `speed`, a speed for a time is a distance and a distance over a
@@ -3134,7 +3142,7 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
   with its test (re-audit 2026-12-01).) A dependency's `pub block` named on a found block
   (`thing.block?.Conveyor`) is one of its names; its surface names its type's key, and a
   name two dependencies' blocks share is P0609 written bare, as a component's is [the
-  owner's decision, 2026-12-04]. (Not built: an incompatible installed version reported and skipped: the engine's resolver refuses the whole load instead.) <!-- proof: test crates/patina-db/tests/crossmod.rs::o_an_optional_dependencys_names_exist_only_inside_if_mod; error P0621; test crates/patina-db/tests/crossmod.rs::x5_a_dependencys_block_is_asked_of_a_found_block; test crates/patina-db/tests/crossmod.rs::x5_a_block_name_two_dependencies_share_says_which; test crates/patina-db/tests/crossmod.rs::x5_a_block_its_surface_names_no_key_for_is_refused; test crates/patina-db/tests/blocks_check.rs::a_pub_block_is_on_the_surface; test crates/patina-sema/tests/src/grade_test.rs::a_blocks_key_is_graded; test e2e/manifold/tests/crossmod.rs::an_if_mod_block_runs_only_when_the_mod_is_there; not-built an incompatible installed version reported and skipped (the engine refuses the whole load); untested optional data patches (their test is in the engine) and an installed optional dependency loading first; test crates/patina-db/tests/audit_deps.rs::an_optional_dependencys_component_in_a_with_is_inside_if_mod_only -->
+  owner's decision, 2026-12-04]. (Not built: an incompatible installed version reported and skipped: the engine's resolver refuses the whole load instead.) <!-- proof: test crates/patina-db/tests/crossmod.rs::o_an_optional_dependencys_names_exist_only_inside_if_mod; error P0621; test crates/patina-db/tests/crossmod.rs::x5_a_dependencys_block_is_asked_of_a_found_block; test crates/patina-db/tests/crossmod.rs::x5_a_block_name_two_dependencies_share_says_which; test crates/patina-db/tests/crossmod.rs::x5_a_block_its_surface_names_no_key_for_is_refused; test crates/patina-db/tests/blocks_check.rs::a_pub_block_is_on_the_surface; test crates/patina-sema/tests/src/grade_test.rs::a_blocks_key_is_graded; test e2e/manifold/tests/crossmod.rs::an_if_mod_block_runs_only_when_the_mod_is_there; not-built an incompatible installed version reported and skipped (the engine refuses the whole load); test e2e/manifold/tests/proofs_r7_c_load.rs::an_optional_dependency_loads_first_and_its_data_patch_applies_only_when_there; test crates/patina-db/tests/audit_deps.rs::an_optional_dependencys_component_in_a_with_is_inside_if_mod_only -->
 - Each release publishes its interface (everything `pub` with its types, trait contracts,
   event parameters and public data keys), written by the compiler. The studio grades
   changes against the last release as breaking, compatible or internal, and publishing
@@ -3153,7 +3161,7 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
   as aliases (`was`, the engine's data stage, batch V); `deprecated` on a struct's field and
   a trait's function, warned where a dependent reads or gives the field or calls the
   function, 2026-12-01; a `pub type` alias graded by the type it spells out,
-  2026-12-04. The studio's grading is not built.) <!-- proof: test crates/patina/tests/publish_driver.rs::x6_a_release_whose_version_understates_its_change_is_refused; test crates/patina-sema/tests/src/grade_test.rs::a_version_that_understates_its_grade_is_refused; test crates/patina-db/tests/crossmod.rs::i_what_a_dependency_deprecates_is_on_its_surface_and_warned_where_used; error P0449; test crates/patina/tests/publish_driver.rs::x6_a_public_data_key_gone_is_graded_breaking; test crates/patina-db/tests/creatures_asks.rs::a_renamed_style_named_by_its_old_key_is_warned_and_built_as_its_key_now; test crates/patina-db/tests/crossmod.rs::x6_a_deprecated_field_and_trait_function_are_warned_where_used; test crates/patina-db/tests/no_overloading.rs::a_function_declared_twice_is_an_error; test crates/patina-db/tests/no_overloading.rs::a_new_form_is_a_parameter_with_a_default; test crates/patina-sema/tests/src/grade_test.rs::a_pub_type_added_is_compatible_and_one_gone_breaks; test crates/patina-sema/tests/src/grade_test.rs::a_pub_type_naming_another_type_breaks_and_one_written_another_way_does_not; ladder conformance/X6; untested servers checking dependents at load and refusing a breaking provider with a clear message; not-built the studio's grading -->
+  2026-12-04. The studio's grading is not built.) <!-- proof: test crates/patina/tests/publish_driver.rs::x6_a_release_whose_version_understates_its_change_is_refused; test crates/patina-sema/tests/src/grade_test.rs::a_version_that_understates_its_grade_is_refused; test crates/patina-db/tests/crossmod.rs::i_what_a_dependency_deprecates_is_on_its_surface_and_warned_where_used; error P0449; test crates/patina/tests/publish_driver.rs::x6_a_public_data_key_gone_is_graded_breaking; test crates/patina-db/tests/creatures_asks.rs::a_renamed_style_named_by_its_old_key_is_warned_and_built_as_its_key_now; test crates/patina-db/tests/crossmod.rs::x6_a_deprecated_field_and_trait_function_are_warned_where_used; test crates/patina-db/tests/no_overloading.rs::a_function_declared_twice_is_an_error; test crates/patina-db/tests/no_overloading.rs::a_new_form_is_a_parameter_with_a_default; test crates/patina-sema/tests/src/grade_test.rs::a_pub_type_added_is_compatible_and_one_gone_breaks; test crates/patina-sema/tests/src/grade_test.rs::a_pub_type_naming_another_type_breaks_and_one_written_another_way_does_not; ladder conformance/X6; test e2e/manifold/tests/proofs_r7_c_load.rs::a_dependent_is_checked_at_load_by_exactly_what_it_uses; test e2e/manifold/tests/proofs_r7_c_load.rs::a_dependent_of_an_absent_optional_dependency_loads; not-built the studio's grading -->
 - `internal fn` is one level between a component's own `fn` and `pub fn`: every
   component of its mod calls it, and the engine, and no other mod. Its mod's surface
   names it in a comment and doesn't declare it, so a dependent naming it is told why
@@ -3172,7 +3180,10 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
   them together at one tick, or is refused with the errors at their call sites while the
   world keeps the last version that compiled; a dependent installed from the registry
   refuses the edit, naming what it uses [X6; agreed with the mod-calls engine spec,
-  2026-11-09]. <!-- proof: test crates/patina-db/tests/crossmod.rs::d0_the_surface_marks_what_waits_and_says_what_a_component_offers; test crates/patina-sema/tests/src/grade_test.rs::a_function_gaining_a_mark_is_what_dependents_used; test crates/patina-db/tests/creatures_check.rs::a_surface_lists_its_pub_functions_and_which_compute_only; untested the interface saying what each pub fn reads and changes, a dependent's package listing what it uses for an exact load check, and a development session swapping dependents in together or refusing the edit -->
+  2026-11-09]. (Not built: the interface's reads and changes of each `pub fn`, and a
+  session recompiling a provider's dependents, refusing with their errors at their call
+  sites, and a registry dependent refusing the edit; the engine's exact load check and its
+  swap of a provider and dependents saved together are built.) <!-- proof: test crates/patina-db/tests/crossmod.rs::d0_the_surface_marks_what_waits_and_says_what_a_component_offers; test crates/patina-sema/tests/src/grade_test.rs::a_function_gaining_a_mark_is_what_dependents_used; test crates/patina-db/tests/creatures_check.rs::a_surface_lists_its_pub_functions_and_which_compute_only; test e2e/manifold/tests/proofs_r7_c_load.rs::a_dependent_is_checked_at_load_by_exactly_what_it_uses; test e2e/manifold/tests/proofs_r7_c_load.rs::a_provider_edit_swaps_alone_or_with_its_dependents_or_is_refused; not-built the interface saying what each pub fn reads and changes; not-built the session recompiling a provider's dependents, their errors at their call sites, and a registry dependent's refusal -->
 - When a mod is removed, its things stay offline and untouched: blocks as the unknown
   placeholder with their data (they can't be broken or overwritten), its components on
   entities as offline records, its items in inventories as unusable placeholders. Other
@@ -3187,7 +3198,7 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
   declares, by namespace: block names and the chunks that hold them, component records,
   stacks in containers, and paused calls of a mod not running; logged, and kept as the
   world's `OfflineReport`. Not built: `/mods purge`, waiting on when a purge reaches what
-  is not loaded: unloaded chunks and offline players' records.) <!-- proof: test e2e/manifold/tests/removed_mods.rs::a_removed_mods_things_are_kept_offline_reported_and_restored; not-built /mods purge (when a purge reaches what is not loaded is the owner's question) -->
+  is not loaded: unloaded chunks and offline players' records.) <!-- proof: test e2e/manifold/tests/removed_mods.rs::a_removed_mods_things_are_kept_offline_reported_and_restored; test e2e/manifold/tests/proofs_r7_c_saves.rs::a_removed_mods_things_stay_offline_and_come_back; not-built /mods purge (when a purge reaches what is not loaded is the owner's question) -->
 - Safety is the host's to enforce, never the compiler's. The rule: scope by ownership
   first, ask consent only to reach beyond, and cap every size and rate a mod controls.
   Raised messages get size and rate caps like `emit`, and handlers declare the event
@@ -3313,7 +3324,7 @@ asks E1-E6 in the crossmod-1 engine asks]:
   rebuilt: base-items' `CoinPurse.withdraw` was (base `7141be0`, batch L). A component
   built before the engine's bulk-16 is refused at boot too, since bulk-16 changed the
   declarations in place (`item_scopes`): base `09117a2` rebuilds the four code packs
-  (batch M). <!-- proof: test crates/patina-db/tests/crossmod.rs::f_a_dependencys_function_that_fails_is_handled_as_a_mods_own; test crates/patina-db/tests/crossmod.rs::f_an_unhandled_failure_of_a_dependencys_function_is_p0703; error P0703; test crates/patina-db/tests/x4_calls.rs::a_dependencys_function_that_can_fail_is_called_and_its_failure_handled; test e2e/manifold/tests/crossmod.rs::a_call_between_mods_fails_carries_lists_and_its_trait_event_is_heard; untested a provider built before F refused at load until rebuilt -->
+  (batch M). <!-- proof: test crates/patina-db/tests/crossmod.rs::f_a_dependencys_function_that_fails_is_handled_as_a_mods_own; test crates/patina-db/tests/crossmod.rs::f_an_unhandled_failure_of_a_dependencys_function_is_p0703; error P0703; test crates/patina-db/tests/x4_calls.rs::a_dependencys_function_that_can_fail_is_called_and_its_failure_handled; test e2e/manifold/tests/crossmod.rs::a_call_between_mods_fails_carries_lists_and_its_trait_event_is_heard; test e2e/manifold/tests/proofs_r7_c_load.rs::a_provider_built_before_f_is_refused_until_rebuilt -->
 - **A failing trait function on a thing** (T) crosses as F's failure does, and a
   component may offer one (P0439 narrowed to block types, whose cell export then had no
   failure to answer; retired by trait-remainders, the export answering `failed`). The failing host call is its own function, emitted only by a mod
@@ -3671,7 +3682,7 @@ change]:
 - Editor code changes the world through `edit` (the stroke): `set`, `place`, `clear`, and
   `get` for the stroke so far. Reads through `world` see the world before the stroke. A
   stroke commits on release as one write-if-unchanged transaction and one history entry;
-  protections and the change log apply [E4]. <!-- proof: test crates/patina-db/tests/brushes_check.rs::s1_a_brush_edits_through_its_stroke; ladder examples/scripts/10-scatter-brush/mistakes/s1.pta; test crates/patina-db/tests/brushes_stroke.rs::a_stroke_reads_the_world_before_it_and_its_own_writes; test e2e/manifold/tests/brushes.rs::strata_through_enki_commits_once_and_undoes_once; untested protections and the change log applied to a stroke -->
+  protections and the change log apply [E4]. <!-- proof: test crates/patina-db/tests/brushes_check.rs::s1_a_brush_edits_through_its_stroke; ladder examples/scripts/10-scatter-brush/mistakes/s1.pta; test crates/patina-db/tests/brushes_stroke.rs::a_stroke_reads_the_world_before_it_and_its_own_writes; test e2e/manifold/tests/brushes.rs::strata_through_enki_commits_once_and_undoes_once; test e2e/manifold/tests/proofs_r7_d_editor.rs::a_protection_refuses_a_stroke_and_a_commit_is_in_the_change_log -->
 - A `gizmo for Component` shows on every entity with it in the editor. `on draw(selected:)`
   runs each editor frame; `handle.arc/point/arrow/box(…).drag(sets: setting, snap:)` ties a
   handle to a setting, so dragging is typing in the inspector (undoable, saved, live in a
@@ -3689,7 +3700,7 @@ change]:
   player's machine against what it has loaded; the stroke runs on the server, sliced
   across ticks within per-stroke fuel and cell budgets. Over budget or an error refuses
   the stroke with the line and reason, writing nothing. The studio shows each brush's
-  cost per stroke, from the engine's cost ledger, not per cell [E7] (the studio is not built). <!-- proof: test e2e/manifold/tests/brushes.rs::a_fault_refuses_the_stroke_with_its_line; test e2e/manifold/tests/brushes.rs::an_over_grant_refuses_the_stroke_and_the_next_still_runs; test e2e/manifold/tests/brushes.rs::a_stroke_runs_on_the_servers_lanes_as_in_the_tick; test crates/patina-db/tests/brushes_stroke.rs::a_stroke_that_fails_says_its_line; untested the editor permission; not-built the studio's cost per stroke -->
+  cost per stroke, from the engine's cost ledger, not per cell [E7] (the studio is not built). <!-- proof: test e2e/manifold/tests/brushes.rs::a_fault_refuses_the_stroke_with_its_line; test e2e/manifold/tests/brushes.rs::an_over_grant_refuses_the_stroke_and_the_next_still_runs; test e2e/manifold/tests/brushes.rs::a_stroke_runs_on_the_servers_lanes_as_in_the_tick; test crates/patina-db/tests/brushes_stroke.rs::a_stroke_that_fails_says_its_line; test e2e/manifold/tests/proofs_r7_d_editor.rs::editor_code_runs_only_for_a_player_with_the_editor_permission; not-built the studio's cost per stroke -->
 
 How rung 16 built these [decided under the owner's delegation, 2026-11-18 and 2026-11-19,
 except where marked]:
@@ -3698,14 +3709,14 @@ except where marked]:
   Enki; golden bytes copied from Enki's tests pin the format. The driver keeps the mod's
   `[[extends]]` entry in a block of `mod.toml` it writes; a point the author's own
   `[[extends]]` names is theirs. A stroke needs `enki.use`: a Patina brush is installed
-  content, as Enki's brush mods are [the permission decided by the owner, 2026-11-18]. <!-- proof: test crates/patina/tests/brushes_driver.rs::a_build_of_a_mod_with_brushes_writes_its_extends; test e2e/manifold/tests/brushes.rs::the_driver_writes_the_mods_extends; test crates/patina-db/tests/brushes_stroke.rs::placements_are_laid_out_as_enki_reads_them; untested a stroke needing enki.use -->
+  content, as Enki's brush mods are [the permission decided by the owner, 2026-11-18]. <!-- proof: test crates/patina/tests/brushes_driver.rs::a_build_of_a_mod_with_brushes_writes_its_extends; test e2e/manifold/tests/brushes.rs::the_driver_writes_the_mods_extends; test crates/patina-db/tests/brushes_stroke.rs::placements_are_laid_out_as_enki_reads_them; test e2e/manifold/tests/proofs_r7_d_editor.rs::a_stroke_needs_enki_use -->
 - **Blocks.** In brush code a `Block` is the host's value: `now` keeps its state, `==`
   compares types (B6), and writing a named block writes its default state, as
   `set_block` does. Enki's request carries the values of the blocks a brush names (K10),
   and a stroke naming a block that isn't registered is refused. What a block means in game
   code is unchanged. The engine's own block keys (`@manifold:air`, `@manifold:unknown`)
   are known from its content list, with no `assets.txt` line. A dependency's blocks and
-  block traits are names a mod may use, as any asset its data declares. <!-- proof: test crates/patina-db/tests/brushes_build.rs::two_states_of_one_block_are_the_same_block; test crates/patina-db/tests/brushes_build.rs::strata_describes_its_options_and_the_blocks_it_names; test crates/patina-manifold/tests/src/assets_test.rs::the_engine_s_blocks_are_read_from_its_content_list; test crates/patina/tests/brushes_driver.rs::a_dependencys_blocks_and_traits_are_named_with_no_assets_txt; untested a stroke naming an unregistered block refused -->
+  block traits are names a mod may use, as any asset its data declares. <!-- proof: test crates/patina-db/tests/brushes_build.rs::two_states_of_one_block_are_the_same_block; test crates/patina-db/tests/brushes_build.rs::strata_describes_its_options_and_the_blocks_it_names; test crates/patina-manifold/tests/src/assets_test.rs::the_engine_s_blocks_are_read_from_its_content_list; test crates/patina/tests/brushes_driver.rs::a_dependencys_blocks_and_traits_are_named_with_no_assets_txt; test e2e/manifold/tests/proofs_r7_d_editor.rs::a_stroke_naming_an_unregistered_block_is_refused -->
 - **Blueprints.** `Blueprint` is a saved block structure (Enki's MBLU), shipped as a mod
   asset. A blueprint another mod ships is named in `assets.txt`
   (`blueprint game:oak_small`); the compiler doesn't read a provider's `enki:blueprints`
@@ -3868,7 +3879,7 @@ except where marked]:
   missing quests, quests that can never open, duplicate ids). The quest map draws and
   edits them; open quests are updated when a quest completes [Q6]. (Not built at run
   time: `visible`, `optional` and `repeat` check and build as a chapter's data, and the
-  questbook doesn't act on them yet.) <!-- proof: test crates/patina-db/tests/quests_data.rs::u2_quests_that_require_each_other; test crates/patina-db/tests/quests_data.rs::a_longer_circle_and_one_across_chapters; test crates/patina-db/tests/quests_data.rs::each_mistake_in_a_record_at_its_place; test crates/patina-db/tests/questbook_run.rs::a_player_collects_completes_and_opens_the_next; test crates/patina/tests/quests_driver.rs::u2_stops_the_build_at_its_circle; ladder examples/scripts/11-questbook/mistakes/u2.ron; error P0617; error P0618; error P0619; test crates/patina-db/tests/quests_options.rs::every_option_of_a_quest_checks_and_builds; test crates/patina-db/tests/quests_options.rs::a_quest_options_mistakes_are_said_at_their_place; test crates/patina-db/tests/quests_options.rs::a_struct_of_one_field_is_written_with_its_value_alone; test crates/patina-db/tests/quests_options.rs::a_check_names_a_world_components_function; ladder conformance/Q6; not-built visible (WhenOpen, WhenDone) and optional quests shown and counted at run time; not-built repeat: Every(...) resetting on real time; untested quests that can never open checked at load -->
+  questbook doesn't act on them yet.) <!-- proof: test crates/patina-db/tests/quests_data.rs::u2_quests_that_require_each_other; test crates/patina-db/tests/quests_data.rs::a_longer_circle_and_one_across_chapters; test crates/patina-db/tests/quests_data.rs::each_mistake_in_a_record_at_its_place; test crates/patina-db/tests/questbook_run.rs::a_player_collects_completes_and_opens_the_next; test crates/patina/tests/quests_driver.rs::u2_stops_the_build_at_its_circle; ladder examples/scripts/11-questbook/mistakes/u2.ron; error P0617; error P0618; error P0619; test crates/patina-db/tests/quests_options.rs::every_option_of_a_quest_checks_and_builds; test crates/patina-db/tests/quests_options.rs::a_quest_options_mistakes_are_said_at_their_place; test crates/patina-db/tests/quests_options.rs::a_struct_of_one_field_is_written_with_its_value_alone; test crates/patina-db/tests/quests_options.rs::a_check_names_a_world_components_function; ladder conformance/Q6; not-built visible (WhenOpen, WhenDone) and optional quests shown and counted at run time; not-built repeat: Every(...) resetting on real time; test crates/patina-db/tests/quests_data.rs::a_quest_that_can_never_open_stops_the_build -->
 - Quests, tasks and rewards have stable ids (made once from the title, kept on retitle),
   and progress is saved by id. Retitling, moving and reordering change nothing; a lowered
   goal completes tasks already past it; a raised goal or an added task keeps completed
@@ -4111,7 +4122,7 @@ except where marked]:
   rules, with one exception: a block property whose range narrows clamps (age 9 under
   `0..7` becomes 7) rather than resetting; components reset as above [O5; the clamp
   exception agreed with the save-migrations engine spec, 2026-11-08; drafts built
-  2026-11-19]. The studio's preview is not built. <!-- proof: test crates/patina-manifold/tests/src/package_test.rs::a_changed_shape_is_a_draft_of_the_next_version_and_the_ledger_is_unchanged; test crates/patina-db/tests/review_driver_versions.rs::d09_a_sessions_saves_share_one_draft_and_a_publish_records_it; untested newer saves staying offline in an older release; untested a block property whose range narrows clamping; not-built the studio's release preview -->
+  2026-11-19]. The studio's preview is not built. <!-- proof: test crates/patina-manifold/tests/src/package_test.rs::a_changed_shape_is_a_draft_of_the_next_version_and_the_ledger_is_unchanged; test crates/patina-db/tests/review_driver_versions.rs::d09_a_sessions_saves_share_one_draft_and_a_publish_records_it; test e2e/manifold/tests/proofs_r7_c_saves.rs::newer_saves_stay_offline_in_an_older_release; test e2e/manifold/tests/proofs_r7_c_saves.rs::a_block_property_whose_range_narrows_clamps; not-built the studio's release preview -->
 - A part's persist version rises when the names and types of its fields change, or when
   what the engine is told each field is changes: an enum's cases, a struct's fields, an
   optional. The shape ledger (`.patina/shapes.txt`) records both. The ledger is
@@ -4127,7 +4138,7 @@ except where marked]:
   shapes only and runs only when a copy's version rises: between two saves of one draft
   it doesn't run, and a var it sets is carried as any var is (P0971 says when that
   starts it again) [decided by the owner, 2026-11-11; built 2026-11-19 (final list D09,
-  engine E1)]. <!-- proof: test crates/patina/tests/publish_driver.rs::d09_a_publish_records_its_drafts_and_a_refused_one_records_nothing; test crates/patina/tests/publish_driver.rs::d09_a_ledger_not_written_removes_the_archive_and_a_lost_one_is_refused; test crates/patina-db/tests/review_driver_versions.rs::d09_a_sessions_saves_share_one_draft_and_a_publish_records_it; test e2e/manifold/tests/reload_rules.rs::d09_a_draft_carries_values_by_name_through_saves_a_restart_and_a_revert; test crates/patina/tests/review_driver_ledger.rs::d09_an_upgrade_is_typed_by_the_release_through_a_sessions_saves; untested the engine's publish refusing a draft component -->
+  engine E1)]. <!-- proof: test crates/patina/tests/publish_driver.rs::d09_a_publish_records_its_drafts_and_a_refused_one_records_nothing; test crates/patina/tests/publish_driver.rs::d09_a_ledger_not_written_removes_the_archive_and_a_lost_one_is_refused; test crates/patina-db/tests/review_driver_versions.rs::d09_a_sessions_saves_share_one_draft_and_a_publish_records_it; test e2e/manifold/tests/reload_rules.rs::d09_a_draft_carries_values_by_name_through_saves_a_restart_and_a_revert; test crates/patina/tests/review_driver_ledger.rs::d09_an_upgrade_is_typed_by_the_release_through_a_sessions_saves; test e2e/manifold/tests/proofs_r7_c_saves.rs::the_engines_publish_refuses_a_draft_component -->
 - `patina publish` refuses when `.patina/shapes.txt` is missing and the folder's
   component or archive carries released versions the ledger would have held: rows
   recovered from an archive would give only the newest release, and `upgrade` would lose
@@ -4253,7 +4264,7 @@ except where marked]:
   - A merged stack keeps the longer remaining time, so a merge can't clear a cooldown;
     a split gives both halves the same ready-again tick.
   - An item opts in with `per: .item` on its Cooldown. A per-player cooldown, the
-    default, stays exactly as it was. <!-- proof: test e2e/manifold/tests/base_cooldown_item.rs::an_items_own_time_follows_it_runs_down_anywhere_and_survives_a_merge; test e2e/manifold/tests/base_cooldown_item.rs::a_cooldown_per_player_is_shared_by_a_players_items; test crates/patina-db/tests/items_behaviour.rs::an_items_own_cooldown_is_read_and_started_on_its_body_by_its_id; test crates/patina-db/tests/items_behaviour.rs::an_items_cooldown_is_its_holders_keyed_by_the_item; test e2e/manifold/tests/items_behaviour.rs::a_wands_cast_is_predicted_and_its_cooldown_is_the_items; untested a split giving both halves the same tick; untested per: .item naming no item counting as .player -->
+    default, stays exactly as it was. <!-- proof: test e2e/manifold/tests/base_cooldown_item.rs::an_items_own_time_follows_it_runs_down_anywhere_and_survives_a_merge; test e2e/manifold/tests/base_cooldown_item.rs::a_cooldown_per_player_is_shared_by_a_players_items; test crates/patina-db/tests/items_behaviour.rs::an_items_own_cooldown_is_read_and_started_on_its_body_by_its_id; test crates/patina-db/tests/items_behaviour.rs::an_items_cooldown_is_its_holders_keyed_by_the_item; test e2e/manifold/tests/items_behaviour.rs::a_wands_cast_is_predicted_and_its_cooldown_is_the_items; test e2e/manifold/tests/proofs_r7_e_cooldowns.rs::a_split_gives_both_halves_the_same_ready_again_tick; test e2e/manifold/tests/proofs_r7_e_cooldowns.rs::per_item_naming_no_item_counts_as_per_player -->
 
   The presser's machine still predicts the press: while the item is active on a body,
   the engine hands the stack's time to that body's reaction cooldowns. Built by
@@ -4326,16 +4337,19 @@ except where marked]:
   client code reads a held item's synced vars for a HUD (`me.Wand`) [decided by the owner,
   2026-11-20, accepting items-1's recommendations Q7, Q8; built by items-1]. Looks, icon,
   grip and stack size stay data [O6; item vars in predicted code agreed with the
-  script-host-predicted engine spec, 2026-11-09]. <!-- proof: test crates/patina-db/tests/items_behaviour.rs::an_equip_runs_on_equipped_with_the_stacks_state_and_writes_back_what_changed; test crates/patina-db/tests/items_behaviour.rs::an_unequip_runs_on_unequipped_and_a_load_or_an_unload_runs_neither; test crates/patina-db/tests/items_behaviour.rs::an_items_started_function_is_a_task_the_item_owns; test crates/patina-db/tests/items_behaviour.rs::a_predicted_press_reads_and_writes_the_items_synced_state_on_both_machines; test crates/patina-db/tests/items_behaviour.rs::a_predicted_items_synced_write_inside_server_is_refused; test crates/patina-db/tests/items_behaviour.rs::an_item_offers_a_trait_on_its_stacks_through_its_own_export; test crates/patina-db/tests/items_behaviour.rs::an_item_calls_a_trait_on_its_own_stack_by_its_place; test crates/patina-db/tests/items_behaviour.rs::client_code_reads_the_synced_vars_of_an_item_the_player_holds; test e2e/manifold/tests/items_behaviour.rs::an_items_task_runs_while_it_is_active_and_its_defer_when_it_stops; test e2e/manifold/tests/items_behaviour.rs::a_wands_charge_is_spent_on_the_pressers_machine_at_once; test e2e/manifold/tests/items_behaviour.rs::client_code_reads_the_wand_its_player_holds; error P0872; error P0882; untested slots beyond the hands from data; untested a trait clash on stacks refused at load -->
+  script-host-predicted engine spec, 2026-11-09]. <!-- proof: test crates/patina-db/tests/items_behaviour.rs::an_equip_runs_on_equipped_with_the_stacks_state_and_writes_back_what_changed; test crates/patina-db/tests/items_behaviour.rs::an_unequip_runs_on_unequipped_and_a_load_or_an_unload_runs_neither; test crates/patina-db/tests/items_behaviour.rs::an_items_started_function_is_a_task_the_item_owns; test crates/patina-db/tests/items_behaviour.rs::a_predicted_press_reads_and_writes_the_items_synced_state_on_both_machines; test crates/patina-db/tests/items_behaviour.rs::a_predicted_items_synced_write_inside_server_is_refused; test crates/patina-db/tests/items_behaviour.rs::an_item_offers_a_trait_on_its_stacks_through_its_own_export; test crates/patina-db/tests/items_behaviour.rs::an_item_calls_a_trait_on_its_own_stack_by_its_place; test crates/patina-db/tests/items_behaviour.rs::client_code_reads_the_synced_vars_of_an_item_the_player_holds; test e2e/manifold/tests/items_behaviour.rs::an_items_task_runs_while_it_is_active_and_its_defer_when_it_stops; test e2e/manifold/tests/items_behaviour.rs::a_wands_charge_is_spent_on_the_pressers_machine_at_once; test e2e/manifold/tests/items_behaviour.rs::client_code_reads_the_wand_its_player_holds; error P0872; error P0882; test e2e/manifold/tests/proofs_r7_e_items.rs::a_ring_is_active_only_in_the_slot_its_data_lists; test e2e/manifold/tests/proofs_r7_e_items.rs::a_second_mod_offering_a_trait_on_one_kind_is_refused_at_load -->
 - `inventory.take(slot)` lifts a slot's stack; the engine gives the bag's layout and the
   kind of what was lifted. `inventory.give(stack)` puts the stack in the bag and fails
   `BagFull` when the engine says it does not fit, with the stack kept by the run. It has
   no room check of its own: `has_room_for(stack)` sees this tick's earlier runs, so the
   two agree within a tick. A bag that refuses the mod fails the run in words
-  [decided under the owner's delegation, 2026-11-15]. <!-- proof: test e2e/manifold/tests/auction.rs::a_place_that_does_not_fit_after_its_check; test e2e/manifold/tests/auction.rs::a_listing_expires_and_goes_home; test crates/patina-db/tests/x4_stacks.rs::a_dependencys_function_takes_an_item_stack; untested a bag refusing the mod failing the run in words -->
+  [decided under the owner's delegation, 2026-11-15]. (Not built: a give into a bag that
+  refuses the mod reads as `BagFull` until the engine's place says the refusal.) <!-- proof: test e2e/manifold/tests/auction.rs::a_place_that_does_not_fit_after_its_check; test e2e/manifold/tests/auction.rs::a_listing_expires_and_goes_home; test crates/patina-db/tests/x4_stacks.rs::a_dependencys_function_takes_an_item_stack; test e2e/manifold/tests/proofs_r7_e_items.rs::a_bag_that_refuses_the_mod_fails_a_take_in_words; not-built a give into a bag that refuses the mod reads as no room (BagFull), not a refusal in words (engine: manifold-item place_container) -->
 - `Item.name` is `text` (C11): each reader sees the item's name in their own language
   (since screens-text-1, the engine's `plain` with the kind as an `Item` argument), with no
-  change to any script [decided under the owner's delegation, 2026-11-15]. <!-- proof: test crates/patina-db/tests/proofs_d_items.rs::an_items_name_is_the_engines_text_of_its_kind; untested the engine showing it in each reader's language -->
+  change to any script [decided under the owner's delegation, 2026-11-15]. (Not built:
+  the engine's `plain` shows a lone `Item` argument empty for every reader, until
+  manifold-l10n names it.) <!-- proof: test crates/patina-db/tests/proofs_d_items.rs::an_items_name_is_the_engines_text_of_its_kind; test e2e/manifold/tests/proofs_r7_e_items.rs::an_items_name_goes_out_as_its_kind_for_each_reader; not-built the engine's plain text naming a lone Item argument in each reader's language (manifold-l10n Localizer::format) -->
 
 ## Gameplay patterns
 
@@ -4420,7 +4434,7 @@ in [performance.md](performance.md), "Hot reload, compile tiers and calls betwee
   14 ms off a save, a second compile path to test), or the 500 ms poll. <!-- proof: test e2e/manifold/tests/compile_tiers.rs::what_compiling_each_example_costs; test e2e/manifold/tests/reload_load.rs::the_largest_example_is_live_within_a_second_of_a_save -->
 - **Calls between mods are measured in the browser through a trait**, since browser
   singleplayer never tells baked server mods of the player's join; the direct way is
-  measured natively. The bench page is canary-web with the mods baked. <!-- proof: test e2e/manifold/tests/call_costs.rs::what_a_call_between_mods_costs_natively; untested the browser cost of a call through a trait -->
+  measured natively. The bench page is canary-web with the mods baked. <!-- proof: test e2e/manifold/tests/call_costs.rs::what_a_call_between_mods_costs_natively; test e2e/manifold/tests/proofs_r7_e_browser_calls.rs::what_a_call_through_a_trait_costs_in_the_browser -->
 
 ## Still open
 
@@ -4465,7 +4479,7 @@ Decided by the owner, 2026-11-22 (item 683), the one item left:
   so an offerer writes `fn power(on state: bool)` (P0225); and this compiler gave a
   trait's event no values on the component offering it, so `power_changed(on:)` couldn't
   be raised with its value (a compiler fix, not a change of shape; fixed 2026-12-04 on
-  `lang/traits`: a trait's event carries the values the trait declares, above). <!-- proof: test e2e/manifold/tests/base_traits.rs::a_game_lights_and_puts_out_what_any_mod_says_can_burn; test e2e/manifold/tests/base_traits.rs::a_game_switches_what_any_mod_says_runs_on_power; test crates/patina-db/tests/freeze.rs::a_traits_event_is_the_offerers_to_raise; error P0225; untested Freezable thaw from a game -->
+  `lang/traits`: a trait's event carries the values the trait declares, above). <!-- proof: test e2e/manifold/tests/base_traits.rs::a_game_lights_and_puts_out_what_any_mod_says_can_burn; test e2e/manifold/tests/base_traits.rs::a_game_switches_what_any_mod_says_runs_on_power; test crates/patina-db/tests/freeze.rs::a_traits_event_is_the_offerers_to_raise; error P0225; test e2e/manifold/tests/proofs_r7_e_thaw.rs::a_game_thaws_what_any_mod_says_can_freeze -->
 
 Where this record and the compiler disagreed, found writing the language reference
 (reference-1, 2026-11-20, against `a66a36c`; rechecked at batch G): the stale lines here

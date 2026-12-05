@@ -51,6 +51,15 @@
 //!   player's nugget is left, another's taken; a gift sets the magpie's style
 //!   (`brain.style = @patina-magpie:tame`) and remembers a tag, and a later run reads
 //!   both back by their keys.
+//! - `a_despawned_magpies_stop_drops_its_own_writes_and_others_apply` (r7/proofs-4):
+//!   the hide's `defer`, run as the despawned magpie's task stops, counts on the
+//!   magpie's own var (dropped) and on a world component (applied), and lets go.
+//! - `a_despawned_magpies_placement_where_no_chunk_is_loaded_is_refused` (r7/proofs-4):
+//!   the stop's `world.drop` where no chunk is loaded fails the run at its line, and
+//!   the nugget stays as it was carried, once.
+//! - `the_profiler_shows_each_hooks_cost` (r7/proofs-4): a player watching the mod's
+//!   scripts is sent the debug stream's `Scripts` cost frames, whose hook rows name
+//!   `shininess` with its calls and work units.
 //!
 //! A gift is a use of the magpie's receiving volume with the stack in the giver's
 //! main hand (`interaction::use_entity`, as the engine's own receiver test gives).
@@ -2246,5 +2255,232 @@ fn a_hook_another_mod_offers_runs_as_its_own_mod() {
         r.shininess_of(magpie, pebble).contains(&ONE),
         "the other mod's hook weighed it 1"
     );
+    r.no_problems();
+}
+
+/// The default world's carrier: the entity carrying the mod's world components.
+fn world_carrier(server: &mut Server) -> u64 {
+    server
+        .with_world(|world| {
+            world
+                .hecs_ref()
+                .query::<(
+                    &manifold_ecs::Tracked<manifold_engine::scope_carrier::ScopeCarrier>,
+                    &manifold_engine::InWorldSpace,
+                )>()
+                .iter()
+                .find(|(_, (c, space))| {
+                    c.get().0 == manifold_engine::scope_carrier::Scope::World
+                        && space.0 == manifold_world::WorldSpaceId::DEFAULT
+                })
+                .map(|(e, _)| Entity(e).to_bits())
+        })
+        .unwrap()
+        .expect("the default world has a carrier")
+}
+
+/// Despawn `magpie` as the console does, mid-hide (its task waiting with the nugget
+/// in its beak): where it stood.
+fn despawn_mid_hide(r: &mut Rig, magpie: u64) -> glam::Vec3 {
+    r.until(1_200, "the hide waits", |r| {
+        r.hide_event(magpie, |e| *e == TaskEvent::Enter)
+    });
+    r.step(4);
+    assert!(r.carried(magpie).is_some(), "it carries the nugget");
+    let stood = support::position(&mut r.server, magpie);
+    r.server
+        .with_world(move |world| {
+            world
+                .despawn_with(
+                    Entity::from_bits(magpie).unwrap(),
+                    manifold_ecs::DespawnReason::Destroyed,
+                    manifold_ecs::Cause::Console,
+                )
+                .expect("despawned");
+            world.flush(manifold_ecs::Cause::Console);
+        })
+        .unwrap();
+    r.step(3);
+    assert!(!support::alive(&mut r.server, magpie), "the magpie is gone");
+    stood
+}
+
+/// [decided under the owner's delegation, 2026-11-16] A despawned creature's task
+/// stop sees the creature as it was, and its writes to the gone creature are
+/// dropped while its writes to others apply: the hide's `defer` counts on the
+/// magpie's own var and on a world component, and lets the nugget go. Nothing
+/// fails; the world's count is there; the nugget lies where the magpie stood.
+#[test]
+fn a_despawned_magpies_stop_drops_its_own_writes_and_others_apply() {
+    support::home();
+    let mut r = rig_with(|dir| {
+        let path = dir.join("scripts/magpie.pta");
+        let text = std::fs::read_to_string(&path).unwrap();
+        let text = text
+            .replace(
+                "    let liked: [Item] = [@base:copper_coin, @base:diamond, @base:glass_bead]\n",
+                "    let liked: [Item] = [@base:copper_coin, @base:diamond, @base:glass_bead]\n    var stops = 0\n",
+            )
+            .replace(
+                "defer { beak.drop_here() }",
+                "defer {\n            stops = stops + 1\n            world.Tally.count()\n            beak.drop_here()\n        }",
+            );
+        assert!(text.contains("world.Tally.count()") && text.contains("var stops"));
+        std::fs::write(&path, text).unwrap();
+        support::write(
+            dir,
+            "scripts/tally.pta",
+            "// Test-only: a world component the hide's stop counts on.\ncomponent Tally {\n    var stops = 0\n\n    pub fn count() {\n        stops = stops + 1\n    }\n}\n",
+        );
+        support::write(
+            dir,
+            "data/scope_components/world.ron",
+            "ScopeComponents(\n    id: \"patina-magpie:world\",\n    scope: World,\n    components: [\"patina-magpie:tally\"],\n)\n",
+        );
+    });
+    let (magpie, nest) = r.place(v(4.0, 0.0), v(4.0, 8.0));
+    let _nugget = r.drop_at(NUGGET, 1, v(7.0, 0.0), None);
+    let carrier = world_carrier(&mut r.server);
+    assert_eq!(
+        support::ints(&support::part(
+            &mut r.server,
+            carrier,
+            "patina-magpie:tally"
+        )),
+        [0]
+    );
+    let stood = despawn_mid_hide(&mut r, magpie);
+    r.no_problems();
+    assert_eq!(
+        support::ints(&support::part(
+            &mut r.server,
+            carrier,
+            "patina-magpie:tally"
+        )),
+        [1],
+        "the stop's write to the world applied"
+    );
+    let lies = r
+        .drops()
+        .into_iter()
+        .find(|d| d.1 == NUGGET)
+        .expect("the nugget is on the ground");
+    assert!(
+        lies.3.distance(stood) < 1.5,
+        "where it stood: {} from {stood}",
+        lies.3
+    );
+    assert_eq!(r.holds(nest, NUGGET), 0);
+    assert!(
+        !support::alive(&mut r.server, magpie),
+        "nothing brought it back"
+    );
+}
+
+/// [decided under the owner's delegation, 2026-11-16] A despawned creature's stop
+/// that places what it carried on the ground where no chunk is loaded is refused
+/// (the run fails at the call, so it is undone), and what the creature carried
+/// stays carried: the nugget still exists, once, where it was, never in the nest.
+#[test]
+fn a_despawned_magpies_placement_where_no_chunk_is_loaded_is_refused() {
+    support::home();
+    let mut line = 0;
+    let mut r = rig_with(|dir| {
+        let path = dir.join("scripts/magpie.pta");
+        let text = std::fs::read_to_string(&path).unwrap().replace(
+            "defer { beak.drop_here() }",
+            "defer {\n            if beak.held != none {\n                world.drop(beak.take(), at: BlockPos(x: 4000, y: 0, z: 4000))\n            }\n        }",
+        );
+        assert!(text.contains("world.drop"));
+        line = support::line_of(&text, "world.drop(");
+        std::fs::write(&path, text).unwrap();
+        // A ground placement is an item give (the crops' world.drop is too).
+        let toml = dir.join("mod.toml");
+        let text = std::fs::read_to_string(&toml).unwrap().replace(
+            "uses = [\"item.edit\",",
+            "uses = [\"item.give\", \"item.edit\",",
+        );
+        std::fs::write(&toml, text).unwrap();
+    });
+    let (magpie, nest) = r.place(v(4.0, 0.0), v(4.0, 8.0));
+    let nugget = r.drop_at(NUGGET, 1, v(7.0, 0.0), None);
+    let stood = despawn_mid_hide(&mut r, magpie);
+    r.step(20);
+    let problems = support::notices(&mut r.server);
+    eprintln!("{problems:#?}");
+    assert!(
+        problems
+            .iter()
+            .any(|p| p.contains(&format!("magpie.pta:{line}"))),
+        "the stop's run failed at the placement (line {line}): {problems:#?}"
+    );
+    let nuggets: Vec<_> = r.drops().into_iter().filter(|d| d.1 == NUGGET).collect();
+    assert_eq!(nuggets.len(), 1, "the nugget exists once: {nuggets:?}");
+    assert_eq!(nuggets[0].0, nugget, "the drop it carried, kept");
+    assert!(
+        nuggets[0].3.distance(stood) < 2.5,
+        "where it was when its carrier left: {} from {stood}",
+        nuggets[0].3
+    );
+    assert_eq!(r.holds(nest, NUGGET), 0);
+}
+
+/// [H7] The profiler shows each hook's cost, per hook: a player watching the mod's
+/// scripts (`/scripts watch on`, which subscribes the debug stream's `Scripts`
+/// domain, the data of any cost column or profiler) is sent cost frames whose hook
+/// rows name `shininess` by its module and hook, with its calls and work units.
+#[test]
+fn the_profiler_shows_each_hooks_cost() {
+    use manifold_net_protocol::protocol::debug::{DebugDomain, decode_payload};
+    use manifold_net_protocol::protocol::script_feed::ScriptsCostFrame;
+    support::home();
+    let mut r = rig();
+    let peer = r.ada.peer;
+    r.server
+        .with_world(move |w| {
+            w.resource_mut::<manifold_server_state::ConnectionPermission>()
+                .set_overrides(peer, vec!["dev.scripts".into()], Vec::new())
+        })
+        .unwrap();
+    r.step(2);
+    r.ada
+        .client
+        .send_console(&format!("/scripts watch on {MAGPIE}"));
+    r.step(5);
+    eprintln!("console: {:?}", r.ada.client.console());
+    let (_magpie, _nest) = r.place(v(4.0, 0.0), v(4.0, 8.0));
+    let _pebble = r.drop_at(PEBBLE, 1, v(7.0, 0.0), None);
+    let mut rows = Vec::new();
+    for _ in 0..60 {
+        r.step(10);
+        rows = r
+            .ada
+            .client
+            .debug_frames()
+            .iter()
+            .filter(|(d, _)| *d == DebugDomain::Scripts)
+            .filter_map(|(_, p)| decode_payload::<ScriptsCostFrame>(p))
+            .flat_map(|f| f.hooks)
+            .filter(|h| h.hook.contains("shininess"))
+            .collect::<Vec<_>>();
+        if !rows.is_empty() {
+            break;
+        }
+    }
+    let frames = r
+        .ada
+        .client
+        .debug_frames()
+        .iter()
+        .filter(|(d, _)| *d == DebugDomain::Scripts)
+        .count();
+    eprintln!("{frames} cost frames; shininess rows: {rows:#?}");
+    assert!(frames > 0, "the watcher is sent cost frames");
+    assert!(!rows.is_empty(), "a frame's hook rows name shininess");
+    for row in &rows {
+        assert_eq!(row.module.as_str(), MAGPIE, "{row:?}");
+        assert!(row.calls >= 1, "its calls: {row:?}");
+        assert!(row.units >= 2 * row.calls, "its work units: {row:?}");
+    }
     r.no_problems();
 }

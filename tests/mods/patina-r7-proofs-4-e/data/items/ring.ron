@@ -1,0 +1,4 @@
+ItemKind(id: "patina-r7-proofs-4-e:ring", components: {
+    "manifold:identity": Unique,
+    "manifold:equippable": (slots: ["patina-r7-proofs-4-e:ring"]),
+})

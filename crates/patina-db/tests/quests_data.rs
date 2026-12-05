@@ -990,3 +990,44 @@ fn a_made_id_is_none_of_its_siblings_and_a_task_is_named_by_its_kind() {
         )]
     );
 }
+
+/// [Q6] A quest that can never open is refused at build. Every `ref` resolves (a missing
+/// one is P0618), so a quest can never open only when it waits on a circle: on one itself
+/// (one requiring itself included), or on a quest that does. The build stops at the
+/// circle, and a chapter with none, however long its chains, builds: each of its quests
+/// opens once those before it are done.
+#[test]
+fn a_quest_that_can_never_open_stops_the_build() {
+    // Waits on itself.
+    let own = "(id: \"b\", title: \"B\", at: (x: 1, y: 0), tasks: [], requires: [\"b\"]),";
+    let Some(o) = build(&[("quests/one.ron", &with(own))]) else {
+        return;
+    };
+    let e = o.only();
+    assert_eq!((e.code, e.message.as_str()), ("P0619", "b requires b."));
+    // Waits on a circle it isn't part of: `e` needs `c`, which `c` and `d` hold in a
+    // circle; the build is refused at the circle that keeps all three shut.
+    let waits = "(id: \"c\", title: \"C\", at: (x: 1, y: 0), tasks: [], requires: [\"d\"]),
+        (id: \"d\", title: \"D\", at: (x: 2, y: 0), tasks: [], requires: [\"c\"]),
+        (id: \"e\", title: \"E\", at: (x: 3, y: 0), tasks: [], requires_any: [\"c\"]),";
+    let Some(o) = build(&[("quests/one.ron", &with(waits))]) else {
+        return;
+    };
+    let e = o.only();
+    assert_eq!(
+        (e.code, e.message.as_str()),
+        ("P0619", "c requires d, which requires c.")
+    );
+    // No circle: a chain through `requires` and `requires_any`, across two chapters,
+    // builds with nothing said.
+    let chain = "(id: \"c\", title: \"C\", at: (x: 1, y: 0), tasks: [], requires: [\"a\"]),
+        (id: \"d\", title: \"D\", at: (x: 2, y: 0), tasks: [], requires_any: [\"a\", \"c\"]),
+        (id: \"e\", title: \"E\", at: (x: 3, y: 0), tasks: [], requires: [\"c\", \"game:two/z\"]),";
+    let two = "Chapter(id: \"game:two\", title: \"Two\", icon: \"game:wheat\", quests: [
+        (id: \"z\", title: \"Z\", at: (x: 0, y: 0), tasks: [], requires: [\"game:one/d\"]),
+    ])";
+    let Some(o) = build(&[("quests/one.ron", &with(chain)), ("quests/two.ron", two)]) else {
+        return;
+    };
+    assert!(o.errors().is_empty(), "{:#?}", o.errors());
+}
