@@ -271,22 +271,95 @@ pub fn component_strings(toks: &[Token]) -> Vec<(&str, Vec<(&str, &Token)>)> {
 /// step after `"components"` (`Remove(path: ["components", "game:crow"])`). The
 /// archetype's own id and the keys its components' fields hold are values, not these.
 pub fn component_keys(toks: &[Token]) -> Vec<&Token> {
-    let mut out = Vec::new();
-    for (i, t) in toks.iter().enumerate() {
-        let Some(key) = t.text() else { continue };
+    component_key_at(toks).map(|i| &toks[i]).collect()
+}
+
+/// Where [`component_keys`] are, by index into `toks`.
+fn component_key_at(toks: &[Token]) -> impl Iterator<Item = usize> + '_ {
+    toks.iter().enumerate().filter_map(|(i, t)| {
+        let key = t.text()?;
         if !key.contains(':') {
-            continue;
+            return None;
         }
         let map_key = toks.get(i + 1).is_some_and(|n| n.punct(':'));
         let path_step = i >= 2
             && toks[i - 1].punct(',')
             && toks[i - 2].text() == Some("components")
             && toks[i - 2].depth == t.depth;
-        if map_key || path_step {
-            out.push(t);
+        (map_key || path_step).then_some(i)
+    })
+}
+
+/// Every field name an archetype or a patch of one writes in a component's value,
+/// with the component's key: a field directly in a value written `"<key>": (field:
+/// …)` (a `components` map, a `Merge`'s map), directly in an op's value whose path
+/// ends at a component (`Set(path: ["components", "<key>"], value: (field: …))`), or
+/// a path's step after the component (`Set(path: ["components", "<key>", "field"],
+/// …)`). Each is the field's token: a name, or the path's string. What a renamed
+/// var's field follows into [the owner's decision, 2026-12-05].
+pub fn component_fields(toks: &[Token]) -> Vec<(&str, &Token)> {
+    // The names directly in the value that opens at `open`, a `(`.
+    fn fields_in<'k>(toks: &[Token], open: usize, key: &'k str, out: &mut Vec<(&'k str, usize)>) {
+        let depth = toks[open].depth;
+        let mut j = open + 1;
+        while j < toks.len() && !(toks[j].depth == depth && toks[j].punct(')')) {
+            if matches!(toks[j].tok, Tok::Ident(_))
+                && toks[j].depth == depth + 1
+                && toks.get(j + 1).is_some_and(|c| c.punct(':'))
+                && (j == open + 1 || toks[j - 1].punct(','))
+            {
+                out.push((key, j));
+            }
+            j += 1;
         }
     }
-    out
+    let mut out = Vec::new();
+    for i in component_key_at(toks) {
+        let t = &toks[i];
+        let key = t.text().unwrap_or_default();
+        if toks.get(i + 1).is_some_and(|n| n.punct(':')) {
+            // A map's key: its value, when it is written `(…)`.
+            if toks.get(i + 2).is_some_and(|n| n.punct('(')) {
+                fields_in(toks, i + 2, key, &mut out);
+            }
+            continue;
+        }
+        match toks.get(i + 1) {
+            // A path's step: the field after it.
+            Some(comma) if comma.punct(',') => {
+                if toks
+                    .get(i + 2)
+                    .is_some_and(|f| f.text().is_some() && f.depth == t.depth)
+                {
+                    out.push((key, i + 2));
+                }
+            }
+            // A path that ends at the component: the op's `value: (…)` beside it.
+            Some(close) if close.punct(']') => {
+                let depth = close.depth;
+                let Some(open) = (0..i)
+                    .rev()
+                    .find(|&j| toks[j].depth + 1 == depth && toks[j].punct('('))
+                else {
+                    continue;
+                };
+                let mut j = open + 1;
+                while j + 2 < toks.len() && !(toks[j].depth + 1 == depth && toks[j].punct(')')) {
+                    if toks[j].depth == depth
+                        && toks[j].ident("value")
+                        && toks[j + 1].punct(':')
+                        && toks[j + 2].punct('(')
+                    {
+                        fields_in(toks, j + 2, key, &mut out);
+                        break;
+                    }
+                    j += 1;
+                }
+            }
+            _ => {}
+        }
+    }
+    out.into_iter().map(|(k, j)| (k, &toks[j])).collect()
 }
 
 /// Whether a token stands directly in an entry of the file: inside the file's one

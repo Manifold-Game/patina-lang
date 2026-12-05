@@ -3838,7 +3838,8 @@ except where marked]:
   before publishing [O5]. <!-- proof: test e2e/manifold/tests/fields.rs::a_var_renamed_with_was; test e2e/manifold/tests/fields.rs::a_var_renamed_without_was_starts_again; test e2e/manifold/tests/fields.rs::a_type_changed_with_an_upgrade; test crates/patina-db/tests/fields.rs::upgrade_mistakes_give_their_diagnostics; test crates/patina-db/tests/fields.rs::a_was_name_must_be_free; test crates/patina/tests/lsp_rename.rs::a_var_and_a_component_renamed_follow_into_scripts_and_screens; error P0966; test crates/patina-db/tests/audit_upgrades.rs::an_upgrade_cant_read_the_world_or_its_seed; error P0971 -->
 - **The language server's rename** (C5's "renaming a var updates the screens"; built
   2026-12-04, compiler-fixes) renames a component or a component's var or function, from
-  a script, a screen's binding, a brain file's `Script("…")` or an archetype's key. A var always gets `was <old>` at the head of its list, released or
+  a script, a screen's binding, a brain file's or a data file's `Script("…")`, or an
+  archetype's key or field. A var always gets `was <old>` at the head of its list, released or
   not (a rename back takes its name out of the list, and an empty list goes), since the
   server can't know which builds a game saved. A component gets no `was`: the language
   has none for a component, and its saved values don't follow (the engine's D10); the
@@ -3857,6 +3858,21 @@ except where marked]:
   editor's other rename notes do (a warning message), that creatures and things a game
   already saved keep the old key; a rename can start from such a key too [the owner's
   decision, 2026-12-05]. <!-- proof: test crates/patina/tests/lsp_rename.rs::a_var_and_a_component_renamed_follow_into_scripts_and_screens; test crates/patina/tests/lsp_rename.rs::a_function_renamed_follows_into_the_brain_files_that_name_it; test crates/patina-manifold/tests/src/assets_test.rs::an_archetypes_component_keys_are_its_maps_keys_and_a_patchs_path -->
+- **A renamed var's archetype fields follow**: where the mod's archetype files and
+  patches of archetypes set the var, in a value of the part that holds it
+  (`"game:sign--public": (label: "…")`, a `Set`'s or `Merge`'s value whose path ends at
+  the part) or a patch's path step after the part (`["components", "game:sign--public",
+  "label"]`), the field takes the new name, so the value still lands. Another part's
+  field of the same name (another component's var) stays. A creature or thing a game
+  already saved keeps its value through the var's `was`, which the rename writes, so
+  this rename has no warning of its own; a rename can start from such a field. A
+  setting (`--settings`) can't be renamed yet, so its fields don't arise [the owner's
+  decision, 2026-12-05]. <!-- proof: test crates/patina/tests/lsp_rename.rs::a_var_renamed_follows_into_the_archetype_values_that_set_it; test crates/patina-manifold/tests/src/assets_test.rs::an_archetypes_component_fields_are_its_values_names_and_a_patchs_path -->
+- **A function a data file's `Script("…")` names follows a rename**, as a brain file's
+  names do: a quest's `Check(Script("world.Homes.has_bed"))`, or any data kind's
+  `Script` field, takes the function's new name, and a renamed component's name where
+  it writes it (`world.Houses.has_bed`); a rename can start from either name in the
+  data file [Q1; the owner's decision, 2026-12-05]. <!-- proof: test crates/patina/tests/lsp_rename.rs::a_function_renamed_follows_into_the_data_files_scripts -->
 - Changing who sees a var (`var` to `sync var`, or `sync` to `sync(owner)`) resets it to
   its starting value, because each audience is saved separately, unless an `upgrade`
   sets it from the copy the other audience saved; the studio warns on the edit and the
