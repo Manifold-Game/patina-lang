@@ -435,6 +435,16 @@ impl Glue<'_> {
     /// and searching are), for the subject, at the site mixed with the run's
     /// count of draws, brought into the range: the low end plus what was drawn
     /// modulo the range's size, or what was drawn when the range is every `i64`.
+    ///
+    /// In a predicted run outside `server { }` (the handler's own code and every
+    /// function it calls) the draw is the run's instead, the same on the
+    /// presser's machine and the server: the call's seed (a hash of the world's
+    /// prediction salt, the player, the input tick and the handler's slot, which
+    /// the engine hands the run) mixed with the site and the run's own count of
+    /// such draws, through SplitMix64's finaliser, in the module; no host is
+    /// asked [P7]. A draw in `server { }` is the world's, as in server code, and
+    /// counts apart, so the presser's machine, which skips the block, counts the
+    /// run's draws as the server does.
     pub fn random_fn(&self, m: &mut Module) -> Result<Function, String> {
         let iface = format!("manifold:world/world-time@{}", self.resolved.version);
         let (callee, sig) = self.import(m, &iface, "random")?;
@@ -445,26 +455,79 @@ impl Glue<'_> {
             vec![ValTy::I64],
         );
         let (site, lo, hi, subject) = (b.param(0), b.param(1), b.param(2), b.param(3));
-        let n = b.set(ValTy::I32, Expr::Op(Operand::Global(g)));
-        let next = b.bin32(BinOp::Add, l(n), i32c(1));
-        b.emit(Inst::SetGlobal(g, l(next)));
-        let wide = b.un(UnOp::ExtendU, ValTy::I32, l(n));
-        let mixed = b.set(
-            ValTy::I64,
-            Expr::Bin(
-                BinOp::Mul,
-                ValTy::I64,
-                l(wide),
-                i64c(0x9E37_79B9_7F4A_7C15_u64 as i64),
-            ),
+        let r = b.set(ValTy::I64, Expr::Op(i64c(0)));
+        let golden = || i64c(0x9E37_79B9_7F4A_7C15_u64 as i64);
+        // A predicted run's own code: the run's state block is open and no
+        // `server { }` block is.
+        let s = b.set(ValTy::I32, Expr::Op(Operand::Global(self.pred_global)));
+        let predicting = b.set(ValTy::I32, Expr::Op(i32c(0)));
+        b.if_(l(s), |b| {
+            let depth = b.load(MemTy::I32, l(s), crate::predicted::BLOCK_DEPTH);
+            let none_open = b.un(UnOp::Eqz, ValTy::I32, l(depth));
+            b.assign(predicting, Expr::Op(l(none_open)));
+        });
+        let mut failure = Ok(());
+        b.if_else(
+            l(predicting),
+            |b| {
+                let n = b.load(MemTy::I32, l(s), crate::predicted::DRAWS);
+                let next = b.bin32(BinOp::Add, l(n), i32c(1));
+                b.store(MemTy::I32, l(s), crate::predicted::DRAWS, l(next));
+                let seed = b.load(MemTy::I64, l(s), crate::predicted::SEED);
+                let wide = b.un(UnOp::ExtendU, ValTy::I32, l(next));
+                let count = b.set(
+                    ValTy::I64,
+                    Expr::Bin(BinOp::Mul, ValTy::I64, l(wide), golden()),
+                );
+                let x = b.set(
+                    ValTy::I64,
+                    Expr::Bin(BinOp::Xor, ValTy::I64, l(seed), l(site)),
+                );
+                b.assign(x, Expr::Bin(BinOp::Add, ValTy::I64, l(x), l(count)));
+                // SplitMix64's finaliser.
+                for (shift, times) in [
+                    (30, 0xBF58_476D_1CE4_E5B9_u64),
+                    (27, 0x94D0_49BB_1331_11EB_u64),
+                ] {
+                    let shifted = b.set(
+                        ValTy::I64,
+                        Expr::Bin(BinOp::ShrU, ValTy::I64, l(x), i64c(shift)),
+                    );
+                    b.assign(x, Expr::Bin(BinOp::Xor, ValTy::I64, l(x), l(shifted)));
+                    b.assign(
+                        x,
+                        Expr::Bin(BinOp::Mul, ValTy::I64, l(x), i64c(times as i64)),
+                    );
+                }
+                let shifted = b.set(
+                    ValTy::I64,
+                    Expr::Bin(BinOp::ShrU, ValTy::I64, l(x), i64c(31)),
+                );
+                b.assign(r, Expr::Bin(BinOp::Xor, ValTy::I64, l(x), l(shifted)));
+            },
+            |b| {
+                let n = b.set(ValTy::I32, Expr::Op(Operand::Global(g)));
+                let next = b.bin32(BinOp::Add, l(n), i32c(1));
+                b.emit(Inst::SetGlobal(g, l(next)));
+                let wide = b.un(UnOp::ExtendU, ValTy::I32, l(n));
+                let mixed = b.set(
+                    ValTy::I64,
+                    Expr::Bin(BinOp::Mul, ValTy::I64, l(wide), golden()),
+                );
+                let at = b.set(
+                    ValTy::I64,
+                    Expr::Bin(BinOp::Xor, ValTy::I64, l(site), l(mixed)),
+                );
+                let args = vec![i64c(0), i64c(0), l(subject), l(at)];
+                if let Err(e) = self.checked(&sig, &args, b) {
+                    failure = Err(e);
+                    return;
+                }
+                let drawn = b.call(callee.clone(), args, &[ValTy::I64])[0];
+                b.assign(r, Expr::Op(l(drawn)));
+            },
         );
-        let at = b.set(
-            ValTy::I64,
-            Expr::Bin(BinOp::Xor, ValTy::I64, l(site), l(mixed)),
-        );
-        let args = vec![i64c(0), i64c(0), l(subject), l(at)];
-        self.checked(&sig, &args, &b)?;
-        let r = b.call(callee, args, &[ValTy::I64])[0];
+        failure?;
         let diff = b.set(ValTy::I64, Expr::Bin(BinOp::Sub, ValTy::I64, l(hi), l(lo)));
         let span = b.set(
             ValTy::I64,

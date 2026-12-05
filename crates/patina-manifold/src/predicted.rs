@@ -71,10 +71,19 @@ pub const SERVER_SIDE: &str = "patina.predicted.server_side";
 /// Where a predicted run's state block says whether it is the server's run.
 pub(crate) const SERVER_RUN: u32 = 48;
 /// Where a predicted run's state block keeps how many `server { }` blocks are open.
-const BLOCK_DEPTH: u32 = 52;
+pub(crate) const BLOCK_DEPTH: u32 = 52;
 /// Where a predicted run's state block keeps its frame table, once the frames are
 /// open: what the outermost `server { }` block's opening works on.
 const FRAMES: u32 = 56;
+/// Where a predicted run's state block counts its own draws (`random` outside
+/// `server { }`), from 0 at the run's start [P7].
+pub(crate) const DRAWS: u32 = 60;
+/// Where a predicted run's state block keeps the call's seed, which its draws
+/// mix with their site and count [P7].
+pub(crate) const SEED: u32 = 64;
+/// A predicted run's state block: the body's position and velocity, then the four
+/// words above, then the seed.
+const STATE_BYTES: u32 = 72;
 
 /// A predicted handler, ready to link.
 pub struct Handler<'a> {
@@ -834,7 +843,7 @@ impl Glue<'_> {
             vec![],
         );
         let (bundle, args) = (b.param(0), b.param(1));
-        let s = Self::alloc(&mut b, 64, 8);
+        let s = Self::alloc(&mut b, STATE_BYTES, 8);
         let p = b.set(ValTy::I32, Expr::Op(l(args)));
         // ReactionCallWire { input_tick, seq, server, player, entity, item, trigger,
         // seed, position, velocity, on_ground, yaw, pitch, eye, dir }.
@@ -890,7 +899,8 @@ impl Glue<'_> {
                 )
             });
         });
-        read_varint(&mut b, p);
+        // The call's seed, which `random` in the run draws from [P7].
+        let seed = read_varint(&mut b, p);
         // position [f64; 3], velocity [f32; 3], on_ground, yaw f32, pitch f32.
         b.assign(
             p,
@@ -908,6 +918,8 @@ impl Glue<'_> {
         b.store(MemTy::I32, l(s), SERVER_RUN, l(server));
         b.store(MemTy::I32, l(s), BLOCK_DEPTH, i32c(0));
         b.store(MemTy::I32, l(s), FRAMES, i32c(0));
+        b.store(MemTy::I32, l(s), DRAWS, i32c(0));
+        b.store(MemTy::I64, l(s), SEED, l(seed));
         b.emit(Inst::SetGlobal(pred, l(s)));
         b.emit(Inst::SetGlobal(self.bundle_global, l(bundle)));
         self.no_timer_runs(&mut b);

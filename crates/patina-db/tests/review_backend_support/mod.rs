@@ -147,6 +147,11 @@ pub enum Trigger {
 
 /// A postcard `ReactionCallWire` for body `entity`.
 pub fn reaction(server: bool, entity: u64, trigger: Trigger) -> Vec<u8> {
+    reaction_seeded(server, entity, trigger, 9)
+}
+
+/// [`reaction`] with the call's `seed`, which `random` in the run draws from (P7).
+pub fn reaction_seeded(server: bool, entity: u64, trigger: Trigger, seed: u64) -> Vec<u8> {
     let mut out = Vec::new();
     varint(100, &mut out); // input_tick
     varint(0, &mut out); // seq
@@ -165,7 +170,7 @@ pub fn reaction(server: bool, entity: u64, trigger: Trigger) -> Vec<u8> {
             varint(u64::from(reason), &mut out);
         }
     }
-    varint(9, &mut out); // seed
+    varint(seed, &mut out);
     for x in [0.0f64, 64.0, 0.0] {
         out.extend_from_slice(&x.to_le_bytes());
     }
@@ -217,8 +222,19 @@ impl<'m> Run<'m> {
         entity: u64,
         trigger: Trigger,
     ) -> Result<(), Trap> {
+        self.predicted_seeded(qualified, entity, trigger, 9)
+    }
+
+    /// [`Self::predicted`], the call carrying `seed`.
+    pub fn predicted_seeded(
+        &mut self,
+        qualified: &str,
+        entity: u64,
+        trigger: Trigger,
+        seed: u64,
+    ) -> Result<(), Trap> {
         let server = self.m.host.server;
-        let bytes = reaction(server, entity, trigger);
+        let bytes = reaction_seeded(server, entity, trigger, seed);
         self.m.mem.ensure(INPUT + bytes.len() as u32 + 8);
         self.m.mem.write(INPUT, &bytes).unwrap();
         self.m.host.predicted = true;

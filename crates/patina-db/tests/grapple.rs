@@ -438,9 +438,12 @@ fn the_cost_of_a_motion_in_code() {
     // hits-spawns (the owner's decision 6, 2026-12-04): the trace's hit carries the region
     // of the rig it hit, by its key: its tag and text read from the answer, three values
     // wider, 92 bytes, all of it core. (26,702 and 15,616 before both.)
+    // r7/predicted (P7, 2026-12-05; 26,749 and 15,663 before): the predicted entry keeps
+    // the call's seed and a count of the run's draws in its state block, for `random`
+    // there: 28 bytes, all of it core.
     assert_eq!(
         (one.component.len(), one.core.len()),
-        (26_749, 15_663),
+        (26_777, 15_691),
         "the grapple"
     );
     let s1 = sizes(&one.core);
