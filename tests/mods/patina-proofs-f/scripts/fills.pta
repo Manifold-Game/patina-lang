@@ -42,6 +42,13 @@ component Mason {
         start pave(aim)
     }
 
+    // A request's own edit: as the player who asked, the mod may not make it.
+    on request place(player: Player) {
+        let h = entity.position.block
+        world.set_block(BlockPos(x: h.x, y: h.y + 5, z: h.z), to: @patina-proofs-f:slab) ?? return
+        count = 9
+    }
+
     // As the mod: the timer's run, nobody's.
     on request arm(player: Player, aim: int) {
         outcome = 0

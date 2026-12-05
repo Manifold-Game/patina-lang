@@ -232,3 +232,24 @@ fn a_refusals_words_are_the_protections_own_case_and_code_or_the_cases_name() {
     r.no_problems();
     r.server.shutdown().unwrap();
 }
+
+/// A request's run is a run a player caused; its own `set_block` (not in a started
+/// call) shows whom it acts as: as the player, the mod (which may not act as a player)
+/// would be refused and the block not set.
+#[test]
+fn a_requests_own_edit_acts_as_the_mod() {
+    let mut r = rig();
+    let m = r.spawn("mason", 1.0);
+    r.ticks(4);
+    let h = support::position(&mut r.server, m);
+    let at = [h.x.floor() as i32, h.y.floor() as i32 + 5, h.z.floor() as i32];
+    let ada = r.ada();
+    r.request(ada, m, "mason", "place", vec![], false).unwrap();
+    r.ticks(6);
+    let placed = r.server.block_at(at).unwrap();
+    eprintln!("placed {placed:?}, mason {:?}", r.ints(m, "mason--public"));
+    assert_eq!(placed.as_deref(), Some(SLAB), "set as the mod");
+    assert_eq!(r.ints(m, "mason--public")[1], 9);
+    r.no_problems();
+    r.server.shutdown().unwrap();
+}
