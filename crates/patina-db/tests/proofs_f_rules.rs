@@ -177,6 +177,39 @@ fn a_stack_in_a_maps_row_shows_its_kind_and_count() {
     );
 }
 
+/// An amount reaches a screen as its number: a synced amount var is declared as the
+/// whole number it counts, the screen's to show as it shows any number. An enum whose
+/// cases carry values can't be a component's var yet (P0407), so no screen shows one.
+#[test]
+fn an_amount_is_shown_as_its_number() {
+    let backend = backend().expect("an engine");
+    let src = "pub amount Coins
+
+component Till {
+    sync var gold: Coins = Coins.zero
+}
+";
+    let linked = linked(build(&backend, &[("till.pta", src)]));
+    let decls = declared(&backend, &linked);
+    let schema = schema_of(&decls, "till--public");
+    let gold = &schema.iter().find(|(n, _)| n == "gold").unwrap().1;
+    assert_eq!(kind(gold), "U64");
+
+    let src = "enum Why { ok, too_poor(need: int) }
+
+component Till {
+    sync var why: Why = .ok
+}
+";
+    let errors: Vec<&str> = build(&backend, &[("till.pta", src)])
+        .diagnostics
+        .iter()
+        .filter(|d| d.is_error())
+        .map(|d| d.code)
+        .collect();
+    assert_eq!(errors, ["P0407"]);
+}
+
 /// A field kind as the engine's schema writes it, shortly.
 fn kind(v: &patina_host::Value) -> String {
     use patina_host::Value;
