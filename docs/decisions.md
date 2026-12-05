@@ -843,7 +843,7 @@ decided within the rules, owner to confirm, with its alternative]:
   (P0860 in server code). `in` is a member name like any other: the parser reads a
   word after `.` as a name, as `Ease.in` already is. They act on this machine's input
   whichever entity's `input` they are called on. The alternatives: `active` for `in`;
-  refusing them on anything but `me`. <!-- proof: test crates/patina-db/tests/reach_input.rs::a_press_switches_the_context_by_its_key; test crates/patina-db/tests/reach_input.rs::server_code_switches_no_context; error P0860; untested enter or leave called on another entity's input acting on this machine's -->
+  refusing them on anything but `me`. <!-- proof: test crates/patina-db/tests/reach_input.rs::a_press_switches_the_context_by_its_key; test crates/patina-db/tests/reach_input.rs::server_code_switches_no_context; error P0860; test crates/patina-db/tests/reach_input.rs::another_entitys_input_switches_this_machines_context -->
 - **A refused `enter` is reported and ends the handler**: the engine's reason, our
   words for it and the context's key are a problem in this machine's script log with
   the line (`diagnostics.report`, as a client fault is), and the handler or frame
@@ -970,14 +970,14 @@ call below decided within the rules, owner to confirm, with its alternative]:
   is no view, not on a change of pad alone, and not across a reload (the global starts
   over). It can't draw, as a press handler can't. The alternatives: the engine's own
   input events (`input.take-events`, its device change), which are not on the script
-  list; or no event, an author comparing `me.device` with a var of their own each frame. <!-- proof: test crates/patina-db/tests/reach_input.rs::the_device_is_read_and_its_change_heard_once; test crates/patina-db/tests/reach_input.rs::server_code_reads_no_use_and_no_device; error P0852; test crates/patina-db/tests/proofs_a_rules.rs::a_press_handler_and_a_device_change_cant_draw; untested not heard across a reload -->
+  list; or no event, an author comparing `me.device` with a var of their own each frame. <!-- proof: test crates/patina-db/tests/reach_input.rs::the_device_is_read_and_its_change_heard_once; test crates/patina-db/tests/reach_input.rs::server_code_reads_no_use_and_no_device; error P0852; test crates/patina-db/tests/proofs_a_rules.rs::a_press_handler_and_a_device_change_cant_draw; test crates/patina-db/tests/reach_input.rs::a_device_change_is_not_heard_across_a_reload -->
 
 - **A notice is client code's** (TIER-2 A3): `me.notify(text, level:)`, over the
   engine's `client-ui.notify-bytes` (a `text` is the engine's message already, so a
   notice is translated as a `tell` is). Server code keeps `tell(as: .hint)`; a notice is
   for what only the player's machine knows. The interface's other calls open UIs written
   as code, which Patina doesn't make, and are left out [decided under the owner's
-  delegation, 2026-12-02]. <!-- proof: test e2e/manifold/tests/perms.rs::a_player_may_or_may_not_and_an_admin_may; test crates/patina-db/tests/proofs_a_rules.rs::server_code_is_refused_a_notice; untested the notice translated as a tell is -->
+  delegation, 2026-12-02]. <!-- proof: test e2e/manifold/tests/perms.rs::a_player_may_or_may_not_and_an_admin_may; test crates/patina-db/tests/proofs_a_rules.rs::server_code_is_refused_a_notice; test crates/patina-db/tests/reach_input.rs::a_notice_is_the_message_a_tell_of_its_text_is -->
 
 - **Protected areas** (TIER-2 A7): `world.protect` and `unprotect` read the mod's
   whole set from the engine and set it again, since the engine replaces a mod's set
@@ -1421,7 +1421,7 @@ call below decided within the rules, owner to confirm, with its alternative]:
 - Anything that might not be there gives a `?` rather than crashing: `first`, `last`,
   `queue[2]`, `max_by`. <!-- proof: test crates/patina-db/tests/tower_backend.rs::what_a_list_is_asked_runs; test crates/patina-ir/tests/lists_values.rs::a_copy_keeps_its_own_items -->
 - Lists are values. Copying a list copies it (cheaply, copy-on-write), so two names never
-  share one list, and a synced list is sent as its value. <!-- proof: test crates/patina-ir/tests/lists_values.rs::a_copy_keeps_its_own_items; test crates/patina-db/tests/screen_rows.rs::a_synced_list_of_structs_is_declared_as_records_by_field_name; untested that a copy is cheap (copy-on-write) -->
+  share one list, and a synced list is sent as its value. <!-- proof: test crates/patina-ir/tests/lists_values.rs::a_copy_keeps_its_own_items; test crates/patina-db/tests/screen_rows.rs::a_synced_list_of_structs_is_declared_as_records_by_field_name; test crates/patina-ir/tests/lists_values.rs::a_copy_shares_its_rows_until_it_changes -->
 - A despawned entity drops out of any list that holds it. A `let` list is an inspector
   setting. <!-- proof: test crates/patina-db/tests/lang_core_2.rs::a_gone_entity_drops_out_of_a_kept_list; test crates/patina-db/tests/list_settings.rs::a_list_setting_is_declared_as_a_list_of_its_items -->
 - A `let` may be a list of written-out values (asset keys, numbers, bools, enum cases). It
@@ -1767,7 +1767,7 @@ owner, 2026-11-20, accepting the provisional call]:
   the sender's view (`resolve-id`). So a client can name only what it was sent, and
   only while it still sees it. One it no longer sees is a race, not a broken client:
   the request is let go without a word. Client code holding an entity the server never
-  sent sends nothing. A `with` on the value is checked as the sender's is. <!-- proof: test crates/patina-db/tests/request_places.rs::a_request_carries_a_place_and_a_thing_found_again; test crates/patina-db/tests/request_places.rs::client_code_sends_a_place_and_its_entitys_id; untested a with on the entity value checked as the sender's is -->
+  sent sends nothing. A `with` on the value is checked as the sender's is. <!-- proof: test crates/patina-db/tests/request_places.rs::a_request_carries_a_place_and_a_thing_found_again; test crates/patina-db/tests/request_places.rs::client_code_sends_a_place_and_its_entitys_id; test crates/patina-db/tests/request_places.rs::a_with_on_the_entity_is_checked_as_the_senders_is -->
 - None of the three is optional or has a default yet, and a screen sends none: its
   bindings carry no place or entity. <!-- proof: test crates/patina-db/tests/request_values.rs::a_screen_sends_no_place_or_thing; test crates/patina-db/tests/proofs_b_refusals.rs::an_optional_or_defaulted_place_or_entity_in_a_request_is_refused -->
 
