@@ -88,6 +88,21 @@ pub fn built_enki() -> PathBuf {
     BUILT
         .get_or_init(|| {
             let enki = enki();
+            // Without the patch Enki's component is built against the engine its
+            // manifests pin, and this engine refuses it when a payload's shape
+            // differs between the two (`trace-hits` did on 2026-12-04).
+            let config =
+                std::fs::read_to_string(enki.join(".cargo/config.toml")).unwrap_or_default();
+            assert!(
+                config
+                    .lines()
+                    .any(|l| l.trim() == "[patch.\"https://github.com/Manifold-Game/manifold\"]"),
+                "Enki's .cargo/config.toml at {} doesn't point its engine dependencies at a \
+                 checkout, so its component would be built against its pinned engine: in Enki's \
+                 checkout run `python3 scripts/engine-local-patch.py --engine <the linked \
+                 engine> --write` (rung 16)",
+                enki.display()
+            );
             let cargo_mod = cargo_mod();
             let out = Command::new(&cargo_mod)
                 .args(["mod", "build", "--profile", "local-release", "--manifest"])
