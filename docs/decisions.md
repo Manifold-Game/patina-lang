@@ -1989,9 +1989,11 @@ the provisional call, with its alternative]:
   (the smallest box that holds it, its smaller corner first), worked out by the
   compiled code. Any code makes a `BlockPos` from its numbers, `BlockPos(x: 4, y: 64,
   z: -2)`, labelled as a struct's fields are (the spelling Circuit's tier 2 proposal A1
-  suggested, confirmed when the owner approved TIER-2 part A, A1 to A7, on 2026-12-02). Not built: sending one (an event's or
-  another mod's call); a selection's or a stroke's `area` (below). A zone's `area` is built
-  (text-areas, below). <!-- proof: test crates/patina-db/tests/areas.rs::an_area_and_a_place_are_kept_in_vars; test crates/patina-db/tests/areas.rs::another_enum_with_values_is_kept_too; test e2e/manifold/tests/areas.rs::an_area_and_a_place_kept_in_vars_survive_a_restart; test crates/patina-db/tests/areas.rs::two_areas_are_equal_when_they_hold_the_same_cells; test crates/patina-db/tests/areas.rs::an_area_says_what_it_holds_its_cells_and_its_bounds; test crates/patina-db/tests/areas.rs::an_area_of_more_cells_than_a_fill_takes_fails_the_run_that_lists_them; test crates/patina-db/tests/areas.rs::an_entitys_code_makes_a_place_from_its_numbers; not-built sending an area or a place (an event's value or another mod's call), and a selection's or a stroke's area -->
+  suggested, confirmed when the owner approved TIER-2 part A, A1 to A7, on 2026-12-02). An event's values and another mod's
+  call carry them too, a `BlockPos` as its three whole numbers and an `Area` as its case
+  then that case's values [built 2026-12-04, gaps/engine-backed]. Not built: a
+  selection's or a stroke's `area` (below). A zone's `area` is built
+  (text-areas, below). <!-- proof: test crates/patina-db/tests/areas.rs::an_area_and_a_place_are_kept_in_vars; test crates/patina-db/tests/areas.rs::another_enum_with_values_is_kept_too; test e2e/manifold/tests/areas.rs::an_area_and_a_place_kept_in_vars_survive_a_restart; test crates/patina-db/tests/areas.rs::two_areas_are_equal_when_they_hold_the_same_cells; test crates/patina-db/tests/areas.rs::an_area_says_what_it_holds_its_cells_and_its_bounds; test crates/patina-db/tests/areas.rs::an_area_of_more_cells_than_a_fill_takes_fails_the_run_that_lists_them; test crates/patina-db/tests/areas.rs::an_entitys_code_makes_a_place_from_its_numbers; test crates/patina-db/tests/areas_sent.rs::an_event_carries_an_area_and_a_place; test crates/patina-db/tests/areas_sent.rs::the_caller_sends_an_area_and_a_place_as_their_numbers; test crates/patina-db/tests/areas_sent.rs::the_callee_reads_an_area_and_a_place; test e2e/manifold/tests/gaps_engine.rs::an_area_crosses_in_an_event_and_another_mods_call; not-built a selection's or a stroke's area -->
 
 Text shown to players and a zone's area [built 2026-12-04, text-areas: Patina
 `lang/text-areas`, the engine's `l10n/text-areas`]:

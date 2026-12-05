@@ -8,7 +8,8 @@
 //! bool one byte, an enum's case a varint (followed, for a case with values, by
 //! that case's values and no other's), a string its length and bytes (a `text` too:
 //! its message's bytes, a `pub fn`'s argument or result; rung 18, V), a struct its
-//! fields in order, a place three floats, and an entity its handle and its lasting
+//! fields in order, a place three floats, a block's place three whole numbers (an
+//! `Area` is an enum of them), and an entity its handle and its lasting
 //! id as two varints. A unique value, an amount or an item stack, is the handle the
 //! run holds it by, which the callee holds from then on; a stack then its kind's key
 //! and its count. A list is postcard's sequence (its length, then each item) and
@@ -119,6 +120,11 @@ pub fn room(ty: Ty, vals: &[Local], k: &mut usize, texts: &mut Vec<Local>) -> i3
         Ty::Host(h) if h.repr == Repr::Point => {
             *k += 3;
             24
+        }
+        // A block's place: three whole numbers [areas].
+        Ty::Host(h) if h.repr == Repr::BlockPos => {
+            *k += 3;
+            30
         }
         // A placed thing or a team, by its lasting id; `none` of one is 0 [K2g]. An
         // item's id (the one handle that crosses) by its value [O6].
@@ -259,6 +265,11 @@ pub fn encode(b: &mut FnBuilder, ty: Ty, vals: &[Local], k: &mut usize, p: Local
             }
             advance(b, p, 24);
             *k += 3;
+        }
+        Ty::Host(h) if h.repr == Repr::BlockPos => {
+            for _ in 0..3 {
+                encode(b, Ty::Int, vals, k, p);
+            }
         }
         // A unique value: the handle the run holds it by, a varint, which the
         // callee holds from then on [X4; rung 13].
@@ -437,6 +448,11 @@ pub fn decode(b: &mut FnBuilder, ty: Ty, outs: &[Local], k: &mut usize, p: Local
             }
             advance(b, p, 24);
             *k += 3;
+        }
+        Ty::Host(h) if h.repr == Repr::BlockPos => {
+            for _ in 0..3 {
+                decode(b, Ty::Int, outs, k, p);
+            }
         }
         Ty::Amount(_) => {
             let v = read_varint(b, p);
