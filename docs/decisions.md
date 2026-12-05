@@ -2895,7 +2895,9 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
   the body after that step; an end decided before the step (the motion's time ran out)
   sees the body the step began from; an end decided by input (a stop, a replacement)
   sees the body of its input frame, as a press does
-  [decided under the owner's delegation, 2026-11-13]. <!-- proof: untested which body an end's handler sees for a wall, a timeout and an input end -->
+  [decided under the owner's delegation, 2026-11-13]. (Not built: an end the step
+  decides at a wall or a ledge seeing the body after that step; the engine hands it the
+  body the step began from, as it does a timeout.) <!-- proof: test e2e/manifold/tests/proofs_r7_a_ends.rs::an_end_by_time_sees_the_body_its_step_began_from; test e2e/manifold/tests/proofs_r7_a_ends.rs::an_end_by_input_sees_the_body_of_its_input_frame; not-built an end the step decides seeing the body after that step (the engine gives the body the step began from: proofs_r7_a_ends.rs::an_end_a_step_decides_sees_the_body_that_step_began_from) -->
 - Every component on the body with a `predicted on entity.motion.ended` handler hears
   the end of a predicted motion, not only the component whose code started it. Each
   hearer is its own reaction: predicted, answered and undone by itself, and all of them
@@ -2903,7 +2905,10 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
   which motion ended, so it hears every predicted motion's end on its body
   [decided by the owner, 2026-11-13; built in the second engine wave, 2026-11-14]. An
   item component whose reaction started the motion hears the end for that item alone.
-  A motion started before a code reload has its end handled after it by the same rule. <!-- proof: test e2e/manifold/tests/grapple.rs::another_component_hears_the_motions_end; untested an item component hearing the end for its item alone; untested a motion started before a reload handled after it -->
+  A motion started before a code reload has its end handled after it by the same rule.
+  (Not built: an item component hearing the end, since an item's handlers can't name
+  `entity.motion.ended` (P0873); the engine already sends the end to the item that
+  started the motion.) <!-- proof: test e2e/manifold/tests/grapple.rs::another_component_hears_the_motions_end; not-built an item component hearing the end for its item alone (P0873 refuses the handler on an item); test e2e/manifold/tests/proofs_r7_a_reload.rs::a_motion_started_before_a_reload_is_handled_after_it_by_the_same_rule -->
 - Places and speeds: `Vec3` (the place type, `hit.point`'s) has `x`, `y`, `z`
   (distances), `length` and `normal`, adds and takes away, and scales by a number or a
   quantity; `18m/s` is a `speed`, a speed for a time is a distance and a distance over a
