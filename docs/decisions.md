@@ -18,8 +18,12 @@ not listed here is still open.
   says "the engine's `Aim`". The language's own words stay reserved. This replaces the
   rule of 2026-11-13 (a mod's type could not take an engine type's name), under which
   any name the engine gains could break a mod that was fine the day before
-  [decided under the owner's delegation, 2026-11-14]. (Not built yet: the name of an
-  engine enum whose cases carry values, such as `Step`, P0404.) <!-- proof: test crates/patina-db/tests/review_sema_names.rs::s11_a_mod_s_type_takes_a_name_the_engine_has; test crates/patina-db/tests/review_sema_names.rs::s11_the_words_of_the_language_stay_reserved; error P0404; not-built a mod type named like an engine enum whose cases carry values such as Step (P0404) -->
+  [decided under the owner's delegation, 2026-11-14]. The engine's type the mod's own
+  hides is reached with an `engine.` qualifier: `engine.Loot.roll(table)` under the
+  mod's `struct Loot`, `engine.Style.hint`, a field `style: engine.Style`; a message that
+  already says "the engine's `Aim`" stays as it is [the owner's decision, 2026-12-04].
+  (Not built yet: the name of an engine enum whose cases carry values, such as `Step`,
+  P0404.) <!-- proof: test crates/patina-db/tests/qualified_names.rs::engine_reaches_the_type_the_mods_own_hides; test crates/patina-db/tests/qualified_names.rs::the_bare_name_is_the_mods_own_and_the_error_offers_engine; test crates/patina-db/tests/qualified_names.rs::engine_names_the_engines_type_where_a_type_is_written_and_its_cases; test crates/patina-db/tests/qualified_names.rs::engine_names_no_type_the_engine_does_not_have; ladder conformance/Q5; test crates/patina-db/tests/review_sema_names.rs::s11_a_mod_s_type_takes_a_name_the_engine_has; test crates/patina-db/tests/review_sema_names.rs::s11_the_words_of_the_language_stay_reserved; error P0404; not-built a mod type named like an engine enum whose cases carry values such as Step (P0404) -->
 - A function cannot be named like an event its component handles
   [decided under the owner's delegation, 2026-11-13]. <!-- proof: test crates/patina-db/tests/review_sema_rules.rs::bk1_a_function_is_not_named_like_an_event_its_component_handles; test crates/patina-db/tests/review_backend_link.rs::bk1_a_function_named_like_a_handled_event_links_nothing; error P0416 -->
 - A name that code reads bare (a local, a setting, a var, a function, a `needs` name, an
@@ -58,10 +62,27 @@ not listed here is still open.
   fixed by qualifying (`beltworks.Conveyor`) or renaming (`import beltworks.Conveyor as
   Belt`). A mod you don't depend on is unknown to the compiler. Engine built-ins are
   always visible; mod names are reserved; hover shows each name's mod and version [X1].
-  (Built: qualifying a dependency's component or type, `import` and `import … as`, and
-  the error where a component two dependencies share is used bare: in a `needs`, a
-  `with`, a query and a member. Not built yet: naming a type, an enum, a struct or a
-  trait, that two dependencies share, by its mod or an `import`.) <!-- proof: test crates/patina-db/tests/freeze.rs::own_names_win_and_a_name_two_dependencies_share_is_an_error_where_used; test crates/patina-db/tests/surface.rs::a_component_two_dependencies_share_is_an_error_where_used; test crates/patina-db/tests/surface.rs::the_mods_own_component_wins_over_a_dependencys; test crates/patina-db/tests/surface.rs::an_import_names_a_dependencys_component_in_its_file; test crates/patina-db/tests/freeze.rs::a_mod_that_is_no_dependency_is_unknown_wherever_a_type_is_written; test crates/patina-db/tests/freeze.rs::a_dependencys_type_may_be_named_by_its_mod; error P0609; error P0608; ladder examples/scripts/11-questbook; not-built naming a type two dependencies share by its mod or an import (P0609); untested mod names reserved and hover showing a name's mod and version -->
+  A mod whose id has a `-` is named in code with `_` there: `import base_logic.Zone`,
+  `if mod base_logic { … }`, `base_logic.Zone`. An id with `_` and one with `-` that
+  code writes alike are an error where named, naming both (P0609) [the owner's
+  decision, 2026-12-04]. After a qualified query (`for belt in
+  world.all(beltworks.Conveyor)`) the value carries the qualification: `belt.Conveyor`
+  is beltworks', where the value is known to carry exactly one component of that name
+  [the owner's decision, 2026-12-04]. A type (an enum, a struct or a trait) two
+  dependencies share is the same: written bare it is an error where used (P0609), and
+  qualifying it (`beltworks.Speed`, `beltworks.Speed.fast`, `beltworks.Pos(x: 1)`) or
+  importing it says which. The mod keeps a table of its dependencies' types for it:
+  one whose name another dependency or the mod itself also has is held under its mod's
+  name, and each dependency's surface names its own types bare, whatever the mod calls
+  its own (its `pub type` aliases too); a call between the mods spells the type as its
+  own mod does [decided, 2026-12-04]. A data file names a struct by its own name, as
+  the engine reads the file as written: the kind's mod's struct of the name first, then
+  the writing mod's and the trait's; a qualified name there is P0610. The release
+  grader names a qualifying mod by its id, so `base_logic.Zone` and `base-logic.Zone`
+  are one type [decided, 2026-12-04]. (Built: qualifying a dependency's component or type, `import` and
+  `import … as`, and the error where a component or a type two dependencies share is
+  used bare: in a `needs`, a `with`, a query, a member, a type, a case and a struct's
+  build.) <!-- proof: test crates/patina-db/tests/qualified_names.rs::a_type_two_dependencies_share_is_named_by_its_mod_or_an_import; test crates/patina-db/tests/qualified_names.rs::a_type_two_dependencies_share_written_bare_is_p0609_where_used; test crates/patina-db/tests/qualified_names.rs::a_dependencys_surface_names_its_own_types_whatever_the_mod_calls_its_own; test crates/patina-db/tests/qualified_names.rs::a_held_type_is_spelled_as_its_own_mod_spells_it; test crates/patina-db/tests/qualified_names.rs::a_data_file_names_a_held_struct_by_its_own_name; test crates/patina-db/tests/qualified_names.rs::a_data_file_cant_qualify_a_struct_by_its_mod; test crates/patina-db/tests/qualified_names.rs::in_the_mods_own_kind_its_own_struct_of_the_name_is_the_one_named; test crates/patina-db/tests/qualified_names.rs::a_dependencys_alias_names_its_own_held_type; test crates/patina-sema/tests/src/grade_test.rs::a_qualifier_is_graded_by_the_mods_id; test e2e/manifold/tests/qualified_names.rs::a_type_two_dependencies_share_is_named_by_its_mod_and_crosses_a_call; test crates/patina-db/tests/qualified_names.rs::a_hyphenated_dependency_is_named_with_an_underscore; test crates/patina-db/tests/qualified_names.rs::if_mod_names_an_optional_hyphenated_dependency_with_an_underscore; test crates/patina-db/tests/qualified_names.rs::an_underscore_id_and_a_hyphen_id_that_meet_are_one_error_naming_both; test crates/patina-db/tests/qualified_names.rs::after_a_qualified_query_the_bare_name_is_the_one_queried; test crates/patina-db/tests/qualified_names.rs::a_value_that_carries_no_qualification_is_still_the_clash; ladder conformance/X1; test crates/patina-db/tests/freeze.rs::own_names_win_and_a_name_two_dependencies_share_is_an_error_where_used; test crates/patina-db/tests/surface.rs::a_component_two_dependencies_share_is_an_error_where_used; test crates/patina-db/tests/surface.rs::the_mods_own_component_wins_over_a_dependencys; test crates/patina-db/tests/surface.rs::an_import_names_a_dependencys_component_in_its_file; test crates/patina-db/tests/freeze.rs::a_mod_that_is_no_dependency_is_unknown_wherever_a_type_is_written; test crates/patina-db/tests/freeze.rs::a_dependencys_type_may_be_named_by_its_mod; error P0609; error P0608; ladder examples/scripts/11-questbook; untested mod names reserved and hover showing a name's mod and version -->
 - A script names its own mod's assets and its dependencies'. An asset that only a mod
   it does not list under `[deps]` declares is an error where it is named, by which
   mod's data declared it, never by the key's namespace. What `assets.txt` lists by hand
@@ -1215,9 +1236,10 @@ call below decided within the rules, owner to confirm, with its alternative]:
 
 ## Records
 
-- `struct Listing { seller: Player … }` is plain data attached to nothing. Fields go one
-  per line and may have defaults [A4]. A default is a value written out (P0409)
-  [lang-core-1; decided by the owner, 2026-11-20, accepting the provisional call]. <!-- proof: test crates/patina-sema/tests/review_items.rs::s4_a_field_s_default_is_checked_where_it_is_written; error P0409; test crates/patina-db/tests/lang_core_1.rs::struct_defaults_are_the_records_element_defaults; test e2e/manifold/tests/lang_core_1.rs::optional_vars_and_struct_defaults_through_a_save_and_a_load -->
+- `struct Listing { seller: Player … }` is plain data attached to nothing. A `,` or the end
+  of the line parts fields, as it parts enum cases: `struct Pos { x: int, y: int }` [A4;
+  the owner's decision, 2026-12-04]. Fields may have defaults [A4]. A default is a value written out (P0409)
+  [lang-core-1; decided by the owner, 2026-11-20, accepting the provisional call]. <!-- proof: test crates/patina-syntax/tests/names_syntax.rs::struct_fields_on_one_line_are_parted_by_commas; ladder conformance/Q2; test crates/patina-sema/tests/review_items.rs::s4_a_field_s_default_is_checked_where_it_is_written; error P0409; test crates/patina-db/tests/lang_core_1.rs::struct_defaults_are_the_records_element_defaults; test e2e/manifold/tests/lang_core_1.rs::optional_vars_and_struct_defaults_through_a_save_and_a_load -->
 - A struct is built by labelling every field: `Listing(seller: player, item, price, …)`. A
   variable with the field's name is written once. This is a deliberate exception to the label
   rule, because look-alike fields would otherwise swap silently. <!-- proof: test crates/patina-db/tests/review_sema_rules.rs::s12_a_struct_value_that_names_no_field_is_one_error; error P0430; ladder examples/scripts/05-auction-house/auction_house.pta -->

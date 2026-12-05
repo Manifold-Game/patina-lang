@@ -74,9 +74,38 @@ fn words(n: &SyntaxNode) -> String {
     n.text().split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// The surface's declarations by name (`Short`, `Ledger`).
+/// `text` with each mod a type is qualified by named by its id, however written:
+/// `base_logic.Zone` and `base-logic.Zone` are one type of `base-logic`, code
+/// writing a `-` of an id as `_` [X1; the owner's decision, 2026-12-04]. A
+/// qualifier is a name run straight up to a `.` and a type's capital.
+fn by_id(text: &str) -> String {
+    let b = text.as_bytes();
+    let mut out = String::with_capacity(text.len());
+    let mut run = 0;
+    for (i, c) in text.char_indices() {
+        let name = c.is_ascii_alphanumeric() || c == '_' || c == '-';
+        if !name {
+            let word = &text[run..i];
+            let qualifier = c == '.'
+                && word.contains('-')
+                && word.starts_with(|c: char| c.is_ascii_alphabetic())
+                && b.get(i + 1).is_some_and(u8::is_ascii_uppercase);
+            match qualifier {
+                true => out.push_str(&word.replace('-', "_")),
+                false => out.push_str(word),
+            }
+            out.push(c);
+            run = i + c.len_utf8();
+        }
+    }
+    out.push_str(&text[run..]);
+    out
+}
+
+/// The surface's declarations by name (`Short`, `Ledger`), each mod a type is
+/// qualified by named by its id ([`by_id`]).
 fn items(text: &str) -> BTreeMap<String, Item> {
-    let parse = parse_file(text);
+    let parse = parse_file(&by_id(text));
     let mut out = BTreeMap::new();
     let Some(sf) = ast::SourceFile::cast(&parse.tree) else {
         return out;

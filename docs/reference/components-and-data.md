@@ -565,7 +565,9 @@ each file against it, with errors at line and column; code reads them with
 - A record is the struct's fields in brackets: `(id: "a", count: 3)`. A field with a
   default may be left out.
 - Where a field's type is a trait, the data names the struct it builds:
-  `kind: Collect(item: "base:wheat_seeds", count: 16)`.
+  `kind: Collect(item: "base:wheat_seeds", count: 16)`. It names it by its own name,
+  never by its mod, even where code names it `base_quests.Collect`: the struct of the
+  name in the kind's mod comes first (P0610 on a qualified name).
 - An asset is its key as a string (`icon: "game:wheat"`), an enum case its name.
 - A `ref T` field names a record of the same kind by its `id`; a reference to nothing, a
   duplicate id, or a circle of references is an error at the reference.

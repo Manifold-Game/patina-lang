@@ -1,14 +1,11 @@
 // X1: a clash between two dependencies (beltworks' and minecarts' `Conveyor`): qualify it. Written out whole from examples/decisions/X1/01-bare-names-from-your-mod-and-its-dependencies-qu.decided.pta.
-// Qualified where a type is written (a `needs`) and in a query. On another entity
-// the bare `.Conveyor` would be the clash again (X1: an error where used), so this
-// program reaches beltworks' through its `needs`; belt_rename.pta renames it.
+// The query's qualification carries: `belt.Conveyor` is beltworks' [the owner's
+// decision, 2026-12-04].
 
 component BeltChill {
-    needs belt: beltworks.Conveyor                    // a clash between two dependencies: qualify
-    sync var belts = 0
-
     on use(player: Player) {
-        belt.slow()
-        belts = world.count(beltworks.Conveyor)       // in a query too
+        for belt in world.all(beltworks.Conveyor) {   // a clash between two dependencies: qualify
+            belt.Conveyor.slow()
+        }
     }
 }

@@ -29,12 +29,13 @@ pub struct Choice: QuestReward {
     }
 }
 
-// A roll of a loot table.
+// A roll of a loot table. This struct hides the engine's `Loot` in this mod's code:
+// `engine.Loot` is the engine's [the owner's decision, 2026-12-04].
 pub struct Loot: QuestReward {
     table: LootTable
 
     fn give(to: Player, choice: int?) acts {
-        for stack in Loot.roll(table) { to.receive(stack) }
+        for stack in engine.Loot.roll(table) { to.receive(stack) }
     }
 }
 
