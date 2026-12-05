@@ -633,6 +633,64 @@ impl HostPrelude {
             .map_or(module, String::as_str)
     }
 
+    /// The mods code may name: the mod being built and each it depends on, by id
+    /// [X1, X5].
+    fn nameable_mods(&self) -> impl Iterator<Item = &str> {
+        std::iter::once(self.module.as_str())
+            .filter(|m| !m.is_empty())
+            .chain(self.deps.iter().map(String::as_str))
+    }
+
+    /// The mods a name written in code (`base_logic` in `import base_logic.Zone`,
+    /// `if mod base_logic`, `base_logic.Zone`) means: the mod being built or one it
+    /// depends on, by its id, where code writes a `-` of the id as `_`
+    /// [the owner's decision, 2026-12-04]. Usually one or none; two when an id
+    /// with `_` and one with `-` there are both nameable (`base_logic` and
+    /// `base-logic`), and code can't say which.
+    pub fn mods_written(&self, written: &str) -> Vec<&str> {
+        let mut out: Vec<&str> = self
+            .nameable_mods()
+            .filter(|m| *m == written || m.replace('-', "_") == written)
+            .collect();
+        out.dedup();
+        out
+    }
+
+    /// The id of the mod `written` names ([`Self::mods_written`]) where it names
+    /// exactly one; else `written` as it is, which names no mod (or two, reported
+    /// where the name is checked: [`Self::mod_named`]).
+    pub fn mod_id<'a>(&'a self, written: &'a str) -> &'a str {
+        match self.mods_written(written)[..] {
+            [one] => one,
+            _ => written,
+        }
+    }
+
+    /// The mod `q` names, by id, or why it names none: P0608 when it names no mod
+    /// this one depends on, P0609 when it names two ([`Self::mods_written`]).
+    pub fn mod_named(&self, q: &patina_syntax::SyntaxToken) -> Result<&str, Box<Diagnostic>> {
+        match self.mods_written(&q.text)[..] {
+            [one] => Ok(one),
+            [] => Err(Box::new(crate::items::no_dependency(self, q))),
+            [a, b, ..] => Err(Box::new(Diagnostic::error(
+                "P0609",
+                q.range,
+                format!("`{}` names both `{a}` and `{b}`, so this can't say which.", q.text),
+            )
+            .help(format!(
+                "Code writes a `-` in a mod's id as `_`, so `{a}` and `{b}` are both `{}` here. One of the two has to be renamed for this mod to name either.",
+                q.text
+            )))),
+        }
+    }
+
+    /// Whether a written type names the engine's own (`engine.Loot`), which the
+    /// mod's type of the name hides [the owner's decision, 2026-12-04]. A mod the
+    /// mod depends on called `engine` would be that mod.
+    pub fn engine_qualified(&self, t: ast::TypeRef<'_>) -> bool {
+        t.qualifier().is_some_and(|q| q.text == ENGINE) && self.mods_written(ENGINE).is_empty()
+    }
+
     /// Whether the type named `name` came from a dependency.
     pub fn is_foreign(&self, name: &str) -> bool {
         self.origins.contains_key(name)
@@ -650,7 +708,7 @@ impl HostPrelude {
     /// qualified by its mod (`beltworks.Conveyor`) [X1]. A name two dependencies
     /// share, written bare, is held by neither: no component has it.
     pub fn component_name(&self, file: &str, module: Option<&str>, written: &str) -> String {
-        match module {
+        match module.map(|m| self.mod_id(m)) {
             Some(m) if m == self.module => written.to_string(),
             Some(m) => self
                 .dep_components
@@ -926,6 +984,11 @@ impl HostPrelude {
         )
     }
 }
+
+/// The qualifier that names the engine's own type where the mod's type of the name
+/// hides it: `engine.Loot.roll(…)` under the mod's `struct Loot` [the owner's
+/// decision, 2026-12-04].
+pub const ENGINE: &str = "engine";
 
 /// What a `pub` trait's function may take and give, said where P0443 refuses one.
 pub(crate) const TRAIT_CARRIES: &str = "A `pub` trait's functions take and give plain values, places, entities, players, assets, texts, enums, structs of those, lists and maps of them, things, a struct's trait value, and any of them that may be missing; not an amount or an item stack, which is in one place at a time.";
@@ -1625,6 +1688,11 @@ pub fn declare_types_from(
         if script && n.text == SCRIPT && p.ty(SCRIPT).is_none() {
             return Some((wrap(Ty::Str), None, true));
         }
+        // `engine.Aim`: the engine's type the mod's own of the name hides [the
+        // owner's decision, 2026-12-04].
+        if p.engine_qualified(t) {
+            return Some((wrap(p.host_ty(&n.text)?), None, false));
+        }
         // A conserved amount (`price: Coins`): a struct holding one is unique
         // [A6; lang-core-4].
         if p.ty(&n.text).is_none()
@@ -1656,7 +1724,12 @@ pub fn declare_types_from(
             let ty = resolve(p, aliases, depth + 1, Some(at))?;
             return Some(if t.optional() { Ty::opt(ty) } else { ty });
         }
-        match p.ty(&n.text)? {
+        let found = if p.engine_qualified(t) {
+            p.host_ty(&n.text)
+        } else {
+            p.ty(&n.text)
+        };
+        match found? {
             Ty::Trait(_) => None,
             ty if t.optional() => Some(Ty::opt(ty)),
             ty => Some(ty),

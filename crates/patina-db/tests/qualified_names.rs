@@ -1,0 +1,390 @@
+//! Round 3, names: how code names another mod's things and the engine's, as the owner
+//! decided on 2026-12-04 (docs/verification-2026-12-04.md, questions 5-7, and the
+//! type two dependencies share).
+//!
+//! - A mod id with `-` is written with `_` in code (`import base_logic.Zone`,
+//!   `if mod base_logic`, `base_logic.Zone`); an id with `_` and one with `-` that
+//!   meet are P0609, naming both.
+//! - `engine.Loot` is the engine's type the mod's own `Loot` hides.
+//! - After a qualified query the value carries the qualification: `belt.Conveyor`.
+//! - A type two dependencies share, written bare, is P0609 where used; qualifying it
+//!   or importing it says which.
+//!
+//! Without an engine each test passes without building
+//! (`review_driver_support/engine.rs`).
+
+mod review_backend_support;
+
+use std::collections::BTreeSet;
+use std::sync::Arc;
+
+use patina_db::{Build, Db};
+use patina_manifold::Backend;
+use review_backend_support::*;
+
+/// Build mod `id` (in `namespace`, if any) from `files` against `deps`, and give its
+/// surface.
+fn provider(
+    backend: &Arc<Backend>,
+    id: &str,
+    namespace: Option<&str>,
+    files: &[(&str, &str)],
+    deps: Vec<patina_sema::Interface>,
+) -> patina_sema::Interface {
+    let mut db = Db::new(Arc::clone(backend));
+    db.set_assets(assets());
+    db.set_namespace(namespace.map(str::to_string));
+    for (path, text) in files {
+        db.set_file(&format!("scripts/{path}"), text.to_string());
+    }
+    db.set_interfaces(deps);
+    let b = db.build(id, &Default::default());
+    let errors: Vec<_> = b.diagnostics.iter().filter(|d| d.is_error()).collect();
+    assert!(errors.is_empty(), "{id} builds: {errors:#?}");
+    db.interface(id)
+}
+
+/// Build the dependent `game` from `text`, against `surfaces`, `optional` among them.
+fn dependent(
+    backend: &Arc<Backend>,
+    text: &str,
+    surfaces: Vec<patina_sema::Interface>,
+    optional: &[&str],
+) -> Build {
+    let mut db = Db::new(Arc::clone(backend));
+    db.set_assets(assets());
+    db.set_file("scripts/game.pta", text.to_string());
+    db.set_interfaces(surfaces);
+    db.set_optional_deps(
+        optional
+            .iter()
+            .map(|s| s.to_string())
+            .collect::<BTreeSet<_>>(),
+    );
+    db.build(MOD, &Default::default())
+}
+
+fn errors(b: &Build) -> Vec<(&'static str, String)> {
+    b.diagnostics
+        .iter()
+        .filter(|d| d.is_error())
+        .map(|d| (d.code, d.message.clone()))
+        .collect()
+}
+
+fn diagnostics(b: &Build) -> Vec<(&'static str, String)> {
+    b.diagnostics
+        .iter()
+        .map(|d| (d.code, d.message.clone()))
+        .collect()
+}
+
+/// base-logic, the base library's, built from its own `Zone` as the base checkout
+/// has it: a real dependency whose id has a `-`.
+fn base_logic(backend: &Arc<Backend>) -> patina_sema::Interface {
+    let zone = read_base("base-logic/scripts/zone.pta");
+    provider(
+        backend,
+        "base-logic",
+        Some("base"),
+        &[("zone.pta", &zone)],
+        Vec::new(),
+    )
+}
+
+// ---- 5: a mod id with `-` is written with `_` -------------------------------------
+
+#[test]
+fn a_hyphenated_dependency_is_named_with_an_underscore() {
+    let Some(backend) = backend() else { return };
+    let logic = base_logic(&backend);
+    let b = dependent(
+        &backend,
+        "import base_logic.Zone as Hill
+
+component Referee {
+    needs zone: base_logic.Zone
+    sync var held = 0
+
+    on use(by: Player) {
+        if zone.holds(by) { held += 1 }
+        held += world.count(base_logic.Zone)
+        for hill in world.all(Hill) {
+            if hill.Hill.holds(by) { held += 1 }
+        }
+    }
+}
+",
+        vec![logic],
+        &[],
+    );
+    assert_eq!(errors(&b), vec![]);
+}
+
+#[test]
+fn if_mod_names_an_optional_hyphenated_dependency_with_an_underscore() {
+    let Some(backend) = backend() else { return };
+    let logic = base_logic(&backend);
+    let b = dependent(
+        &backend,
+        "component Referee {
+    sync var zones = 0
+
+    on use(by: Player) {
+        if mod base_logic {
+            zones = world.count(base_logic.Zone)
+        }
+    }
+}
+",
+        vec![logic],
+        &["base-logic"],
+    );
+    assert_eq!(diagnostics(&b), vec![]);
+}
+
+#[test]
+fn the_hyphen_itself_is_no_name_in_code() {
+    let Some(backend) = backend() else { return };
+    let logic = base_logic(&backend);
+    // `base-logic.Zone` reads as a subtraction: the id is written `base_logic`.
+    let b = dependent(
+        &backend,
+        "component Referee {
+    needs zone: base_logic.Zone
+    sync var n = 0
+
+    on use(by: Player) {
+        n = world.count(base_logic.Zone)
+    }
+}
+",
+        vec![logic],
+        &[],
+    );
+    assert_eq!(errors(&b), vec![]);
+}
+
+#[test]
+fn an_underscore_id_and_a_hyphen_id_that_meet_are_one_error_naming_both() {
+    let Some(backend) = backend() else { return };
+    let logic = base_logic(&backend);
+    let other = provider(
+        &backend,
+        "base_logic",
+        None,
+        &[(
+            "gate.pta",
+            "pub component Gate {\n    pub var open = false\n}\n",
+        )],
+        Vec::new(),
+    );
+    let b = dependent(
+        &backend,
+        "component Referee {
+    needs zone: base_logic.Zone
+}
+",
+        vec![logic, other],
+        &[],
+    );
+    let errs = errors(&b);
+    assert_eq!(errs.len(), 1, "{errs:#?}");
+    assert_eq!(errs[0].0, "P0609");
+    assert!(
+        errs[0].1.contains("`base-logic`") && errs[0].1.contains("`base_logic`"),
+        "{errs:#?}"
+    );
+    // So is an `import` and an `if mod` naming it.
+    let b = dependent(
+        &backend,
+        "import base_logic.Gate
+
+component Referee {
+    on use(by: Player) {
+        if mod base_logic { }
+    }
+}
+",
+        vec![base_logic(&backend), {
+            provider(
+                &backend,
+                "base_logic",
+                None,
+                &[(
+                    "gate.pta",
+                    "pub component Gate {\n    pub var open = false\n}\n",
+                )],
+                Vec::new(),
+            )
+        }],
+        &["base_logic"],
+    );
+    let codes: Vec<_> = errors(&b).into_iter().map(|(c, _)| c).collect();
+    assert_eq!(codes, vec!["P0609", "P0609"], "{:#?}", errors(&b));
+}
+
+// ---- 6: `engine.` reaches the engine's type the mod's own hides ---------------------
+
+const LOOT: &str = "struct Loot {
+    table: LootTable
+}
+
+component Chest {
+    let table: LootTable = @game:nightbloom_ripe
+
+    on use(by: Player) {
+        let reward = Loot(table)
+        for stack in engine.Loot.roll(reward.table) { by.receive(stack) }
+    }
+}
+";
+
+#[test]
+fn engine_reaches_the_type_the_mods_own_hides() {
+    let Some(backend) = backend() else { return };
+    let b = build(&backend, &[("chest.pta", LOOT)]);
+    assert_eq!(errors(&b), vec![]);
+}
+
+#[test]
+fn the_bare_name_is_the_mods_own_and_the_error_offers_engine() {
+    let Some(backend) = backend() else { return };
+    let src = LOOT.replace("engine.Loot.roll", "Loot.roll");
+    let b = build(&backend, &[("chest.pta", &src)]);
+    let errs: Vec<_> = b.diagnostics.iter().filter(|d| d.is_error()).collect();
+    assert_eq!(errs.len(), 1, "{errs:#?}");
+    assert_eq!(errs[0].code, "P0205");
+    assert!(
+        errs[0].help.iter().any(|h| h.contains("engine.Loot.roll")),
+        "{errs:#?}"
+    );
+}
+
+#[test]
+fn engine_names_the_engines_type_where_a_type_is_written_and_its_cases() {
+    let Some(backend) = backend() else { return };
+    let b = build(
+        &backend,
+        &[(
+            "herald.pta",
+            "enum Style { loud, quiet }
+
+struct Notice {
+    style: engine.Style = .hint
+    mine: Style = .quiet
+}
+
+component Herald {
+    on use(by: Player) {
+        let n = Notice()
+        let s: engine.Style = engine.Style.title
+        by.tell(\"Hear ye\", as: s)
+        by.tell(\"Hear ye\", as: n.style)
+        if n.mine == Style.quiet { by.tell(\"psst\", as: engine.Style.hint) }
+    }
+}
+",
+        )],
+    );
+    assert_eq!(errors(&b), vec![]);
+}
+
+#[test]
+fn engine_names_no_type_the_engine_does_not_have() {
+    let Some(backend) = backend() else { return };
+    let b = build(
+        &backend,
+        &[(
+            "x.pta",
+            "component X {\n    fn f(a: engine.Nothing) { }\n}\n",
+        )],
+    );
+    let errs = errors(&b);
+    assert_eq!(errs.len(), 1, "{errs:#?}");
+    assert_eq!(errs[0].0, "P0201");
+    assert!(
+        errs[0].1.contains("the engine has no type `Nothing`"),
+        "{errs:#?}"
+    );
+}
+
+// ---- 7: a qualified query's value carries the qualification -----------------------
+
+const BELTS: &str = "pub component Conveyor {
+    pub var speed = 2
+
+    pub fn slow() {
+        if speed > 0 { speed -= 1 }
+    }
+}
+";
+
+const CARTS: &str = "pub component Conveyor {
+    pub var carts = 0
+
+    pub fn slow() {
+        carts = 0
+    }
+}
+";
+
+fn two_conveyors(backend: &Arc<Backend>) -> Vec<patina_sema::Interface> {
+    vec![
+        provider(
+            backend,
+            "beltworks",
+            None,
+            &[("conveyor.pta", BELTS)],
+            Vec::new(),
+        ),
+        provider(
+            backend,
+            "minecarts",
+            None,
+            &[("conveyor.pta", CARTS)],
+            Vec::new(),
+        ),
+    ]
+}
+
+#[test]
+fn after_a_qualified_query_the_bare_name_is_the_one_queried() {
+    let Some(backend) = backend() else { return };
+    let b = dependent(
+        &backend,
+        "component BeltChill {
+    on use(player: Player) {
+        for belt in world.all(beltworks.Conveyor) {
+            belt.Conveyor.slow()
+        }
+        for cart in world.all(minecarts.Conveyor) {
+            cart.Conveyor.slow()
+        }
+    }
+}
+",
+        two_conveyors(&backend),
+        &[],
+    );
+    assert_eq!(errors(&b), vec![]);
+}
+
+#[test]
+fn a_value_that_carries_no_qualification_is_still_the_clash() {
+    let Some(backend) = backend() else { return };
+    let b = dependent(
+        &backend,
+        "component BeltChill {
+    on use(player: Player) {
+        player.Conveyor.slow()
+    }
+}
+",
+        two_conveyors(&backend),
+        &[],
+    );
+    let errs = errors(&b);
+    assert_eq!(errs.len(), 1, "{errs:#?}");
+    assert_eq!(errs[0].0, "P0609");
+}

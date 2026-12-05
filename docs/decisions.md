@@ -18,8 +18,12 @@ not listed here is still open.
   says "the engine's `Aim`". The language's own words stay reserved. This replaces the
   rule of 2026-11-13 (a mod's type could not take an engine type's name), under which
   any name the engine gains could break a mod that was fine the day before
-  [decided under the owner's delegation, 2026-11-14]. (Not built yet: the name of an
-  engine enum whose cases carry values, such as `Step`, P0404.) <!-- proof: test crates/patina-db/tests/review_sema_names.rs::s11_a_mod_s_type_takes_a_name_the_engine_has; test crates/patina-db/tests/review_sema_names.rs::s11_the_words_of_the_language_stay_reserved; error P0404; not-built a mod type named like an engine enum whose cases carry values such as Step (P0404) -->
+  [decided under the owner's delegation, 2026-11-14]. The engine's type the mod's own
+  hides is reached with an `engine.` qualifier: `engine.Loot.roll(table)` under the
+  mod's `struct Loot`, `engine.Style.hint`, a field `style: engine.Style`; a message that
+  already says "the engine's `Aim`" stays as it is [the owner's decision, 2026-12-04].
+  (Not built yet: the name of an engine enum whose cases carry values, such as `Step`,
+  P0404.) <!-- proof: test crates/patina-db/tests/qualified_names.rs::engine_reaches_the_type_the_mods_own_hides; test crates/patina-db/tests/qualified_names.rs::the_bare_name_is_the_mods_own_and_the_error_offers_engine; test crates/patina-db/tests/qualified_names.rs::engine_names_the_engines_type_where_a_type_is_written_and_its_cases; test crates/patina-db/tests/qualified_names.rs::engine_names_no_type_the_engine_does_not_have; ladder conformance/Q5; test crates/patina-db/tests/review_sema_names.rs::s11_a_mod_s_type_takes_a_name_the_engine_has; test crates/patina-db/tests/review_sema_names.rs::s11_the_words_of_the_language_stay_reserved; error P0404; not-built a mod type named like an engine enum whose cases carry values such as Step (P0404) -->
 - A function cannot be named like an event its component handles
   [decided under the owner's delegation, 2026-11-13]. <!-- proof: test crates/patina-db/tests/review_sema_rules.rs::bk1_a_function_is_not_named_like_an_event_its_component_handles; test crates/patina-db/tests/review_backend_link.rs::bk1_a_function_named_like_a_handled_event_links_nothing; error P0416 -->
 - A name that code reads bare (a local, a setting, a var, a function, a `needs` name, an
@@ -58,10 +62,16 @@ not listed here is still open.
   fixed by qualifying (`beltworks.Conveyor`) or renaming (`import beltworks.Conveyor as
   Belt`). A mod you don't depend on is unknown to the compiler. Engine built-ins are
   always visible; mod names are reserved; hover shows each name's mod and version [X1].
-  (Built: qualifying a dependency's component or type, `import` and `import … as`, and
+  A mod whose id has a `-` is named in code with `_` there: `import base_logic.Zone`,
+  `if mod base_logic { … }`, `base_logic.Zone`. An id with `_` and one with `-` that
+  code writes alike are an error where named, naming both (P0609) [the owner's
+  decision, 2026-12-04]. After a qualified query (`for belt in
+  world.all(beltworks.Conveyor)`) the value carries the qualification: `belt.Conveyor`
+  is beltworks', where the value is known to carry exactly one component of that name
+  [the owner's decision, 2026-12-04]. (Built: qualifying a dependency's component or type, `import` and `import … as`, and
   the error where a component two dependencies share is used bare: in a `needs`, a
   `with`, a query and a member. Not built yet: naming a type, an enum, a struct or a
-  trait, that two dependencies share, by its mod or an `import`.) <!-- proof: test crates/patina-db/tests/freeze.rs::own_names_win_and_a_name_two_dependencies_share_is_an_error_where_used; test crates/patina-db/tests/surface.rs::a_component_two_dependencies_share_is_an_error_where_used; test crates/patina-db/tests/surface.rs::the_mods_own_component_wins_over_a_dependencys; test crates/patina-db/tests/surface.rs::an_import_names_a_dependencys_component_in_its_file; test crates/patina-db/tests/freeze.rs::a_mod_that_is_no_dependency_is_unknown_wherever_a_type_is_written; test crates/patina-db/tests/freeze.rs::a_dependencys_type_may_be_named_by_its_mod; error P0609; error P0608; ladder examples/scripts/11-questbook; not-built naming a type two dependencies share by its mod or an import (P0609); untested mod names reserved and hover showing a name's mod and version -->
+  trait, that two dependencies share, by its mod or an `import`.) <!-- proof: test crates/patina-db/tests/qualified_names.rs::a_hyphenated_dependency_is_named_with_an_underscore; test crates/patina-db/tests/qualified_names.rs::if_mod_names_an_optional_hyphenated_dependency_with_an_underscore; test crates/patina-db/tests/qualified_names.rs::an_underscore_id_and_a_hyphen_id_that_meet_are_one_error_naming_both; test crates/patina-db/tests/qualified_names.rs::after_a_qualified_query_the_bare_name_is_the_one_queried; test crates/patina-db/tests/qualified_names.rs::a_value_that_carries_no_qualification_is_still_the_clash; ladder conformance/X1; test crates/patina-db/tests/freeze.rs::own_names_win_and_a_name_two_dependencies_share_is_an_error_where_used; test crates/patina-db/tests/surface.rs::a_component_two_dependencies_share_is_an_error_where_used; test crates/patina-db/tests/surface.rs::the_mods_own_component_wins_over_a_dependencys; test crates/patina-db/tests/surface.rs::an_import_names_a_dependencys_component_in_its_file; test crates/patina-db/tests/freeze.rs::a_mod_that_is_no_dependency_is_unknown_wherever_a_type_is_written; test crates/patina-db/tests/freeze.rs::a_dependencys_type_may_be_named_by_its_mod; error P0609; error P0608; ladder examples/scripts/11-questbook; not-built naming a type two dependencies share by its mod or an import (P0609); untested mod names reserved and hover showing a name's mod and version -->
 - A script names its own mod's assets and its dependencies'. An asset that only a mod
   it does not list under `[deps]` declares is an error where it is named, by which
   mod's data declared it, never by the key's namespace. What `assets.txt` lists by hand

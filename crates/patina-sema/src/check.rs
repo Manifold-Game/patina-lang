@@ -2675,12 +2675,18 @@ impl Cx<'_> {
     /// always runs (P0623).
     fn if_mod_stmt(&mut self, i: ast::IfStmt<'_>, m: &SyntaxToken, range: TextRange) -> Stmt {
         let prelude = self.cx.prelude;
-        let dep = prelude
-            .deps
-            .iter()
-            .find(|d| **d == m.text || d.replace('-', "_") == m.text)
-            .cloned();
+        // Its id, a `-` written `_` (`if mod base_logic`) [the owner's decision,
+        // 2026-12-04]; two ids it could be are an error.
+        let (dep, clashed) = match prelude.mod_named(m) {
+            Ok(id) => (prelude.deps.iter().find(|d| *d == id).cloned(), false),
+            Err(d) if d.code == "P0609" => {
+                self.report(d);
+                (None, true)
+            }
+            Err(_) => (None, false),
+        };
         let cond = match dep {
+            None if clashed => ExprKind::Bool(false),
             None => {
                 self.report(diag(|| {
                     Diagnostic::error(
@@ -4092,6 +4098,11 @@ impl Cx<'_> {
             && self.lookup(&t.text).is_none()
             && let Some(Ty::Enum(id)) = self.cx.prelude.ty(&t.text)
         {
+            return self.enum_case(id, n, range);
+        }
+        // `engine.Axis.yaw`: a case of the engine's enum the mod's own type of the
+        // name hides [the owner's decision, 2026-12-04].
+        if let Some(Ty::Enum(id)) = self.engine_type(b) {
             return self.enum_case(id, n, range);
         }
         // `MotionEnd.arrived` of an enum whose cases carry values.
@@ -7144,12 +7155,17 @@ impl Cx<'_> {
                     return None;
                 };
                 let prelude = self.cx.prelude;
-                if !prelude.deps.contains(&q.text) && q.text != prelude.module {
-                    self.report(diag(|| crate::items::no_dependency(prelude, q)));
-                    return None;
-                }
+                // `base_logic.Zone`: the mod's id, its `-`s written `_` [the owner's
+                // decision, 2026-12-04].
+                let id = match prelude.mod_named(q) {
+                    Ok(id) => id,
+                    Err(d) => {
+                        self.report(d);
+                        return None;
+                    }
+                };
                 // A dependency's component, as the mod holds it [X1].
-                let held = prelude.component_name("", Some(&q.text), &name.text);
+                let held = prelude.component_name("", Some(id), &name.text);
                 if let Some(c) = self
                     .cx
                     .components
@@ -7162,7 +7178,7 @@ impl Cx<'_> {
                     .traits
                     .iter()
                     .position(|x| x.name == name.text)
-                    .filter(|_| prelude.mod_of(&name.text) == q.text)
+                    .filter(|_| prelude.mod_of(&name.text) == id)
                 {
                     return Some(QueryOf::Trait(t as u16));
                 }
@@ -9100,6 +9116,16 @@ impl Cx<'_> {
             self.require_with(receiver, &held);
             return MemberOf::EntityComponent(ci as u16);
         }
+        // After a qualified query (`for belt in world.all(beltworks.Conveyor)`) the
+        // value carries the qualification: `belt.Conveyor` is beltworks', where the
+        // value is known to carry exactly one component of that name [X1; the
+        // owner's decision, 2026-12-04].
+        if matches!(receiver.ty, Ty::Entity | Ty::Player)
+            && !called
+            && let Some(ci) = self.carried_qualified(receiver, &n.text)
+        {
+            return MemberOf::EntityComponent(ci as u16);
+        }
         // A component's name two dependencies share: which is meant? [X1]
         if matches!(receiver.ty, Ty::Entity | Ty::Player)
             && !called
@@ -10261,6 +10287,22 @@ impl Cx<'_> {
             n.range,
             format!("`{}` has no field or function `{}`", s.name, n.text),
         );
+        // The engine's type of the name has it: the mod's own hides it, and
+        // `engine.` reaches it [the owner's decision, 2026-12-04].
+        let prelude = self.cx.prelude;
+        if prelude.shadowed.contains(&s.name)
+            && prelude
+                .host_ty(&s.name)
+                .is_some_and(|h| prelude.member(h, &n.text).is_some())
+        {
+            self.diags.push(d.help(format!(
+                "`{0}` here is this mod's own struct, which hides the engine's: write `{1}.{0}.{2}` for the engine's",
+                s.name,
+                crate::prelude::ENGINE,
+                n.text
+            )));
+            return;
+        }
         if let Some(c) = closest(&n.text, known.into_iter()) {
             d = d.help(format!("did you mean `{c}`?")).fix(
                 format!("change it to `{c}`"),
@@ -10815,6 +10857,52 @@ impl Cx<'_> {
             }
             _ => known(self.carried(e)),
         }
+    }
+
+    /// What value `e` is known to carry, by the names the mod holds components
+    /// under: a local's `with` (a query's, a filter's, an `if let`'s, a
+    /// parameter's), or what the expression itself found. Empty when nothing is
+    /// known.
+    fn carried_by(&self, e: &Expr) -> Vec<String> {
+        match &e.kind {
+            ExprKind::Local(id) => {
+                let mut id = *id;
+                // A copy of a parameter is the parameter.
+                while let Some((_, of)) = self.copies.iter().find(|(copy, _)| *copy == id) {
+                    id = *of;
+                }
+                if let Some((_, with, _)) = self.withs.iter().find(|(x, _, _)| *x == id) {
+                    return with.clone();
+                }
+                match self.inits.get(id.0 as usize) {
+                    Some(Some(init)) => self.carried(init),
+                    _ => Vec::new(),
+                }
+            }
+            _ => self.carried(e),
+        }
+    }
+
+    /// The dependency's component `e.bare` is, where `e` is known to carry exactly
+    /// one component of that name and it is held qualified (`beltworks.Conveyor`,
+    /// two dependencies having a `Conveyor`): the qualification its query or `with`
+    /// wrote carries to the value [X1; the owner's decision, 2026-12-04].
+    fn carried_qualified(&self, e: &Expr, bare: &str) -> Option<usize> {
+        let carried = self.carried_by(e);
+        let mut of = self
+            .cx
+            .prelude
+            .dep_components
+            .iter()
+            .filter(|(_, n, held)| n == bare && held != n && carried.contains(held));
+        let (_, _, held) = of.next()?;
+        if of.next().is_some() {
+            return None;
+        }
+        self.cx
+            .components
+            .iter()
+            .position(|c| c.is_component() && c.name == *held)
     }
 
     /// `entity.Component` where the entity may lack it: an error at the parameter
@@ -12233,6 +12321,12 @@ impl Cx<'_> {
             {
                 Callee::TypeFn(base, m)
             }
+            // `engine.Loot.roll(…)`: the engine's type, which the mod's own of the
+            // name hides [the owner's decision, 2026-12-04].
+            AK::Field {
+                base: Some(base),
+                name: Some(m),
+            } if self.engine_type(base).is_some() => Callee::TypeFn(base, m),
             AK::Field {
                 base: Some(base),
                 name: Some(name),
@@ -13557,10 +13651,12 @@ impl Cx<'_> {
         range: TextRange,
         how: How,
     ) -> Expr {
-        let AK::Name(t) = base.kind() else {
-            return error_expr(range);
+        // `ItemStack`, or `engine.Loot` for the engine's type the mod's own hides.
+        let (ty, at) = match base.kind() {
+            AK::Name(t) => (self.cx.prelude.ty(&t.text), t.range),
+            _ => (self.engine_type(base), base.range()),
         };
-        let Some(ty) = self.cx.prelude.ty(&t.text) else {
+        let Some(ty) = ty else {
             return error_expr(range);
         };
         if m.text == "mint" {
@@ -13584,7 +13680,7 @@ impl Cx<'_> {
         let receiver = Box::new(Expr {
             kind: ExprKind::Error,
             ty,
-            range: t.range,
+            range: at,
         });
         let mut out = self.member(receiver, m, Some(args), range, how);
         // Called on the type, it is given no value of it: nothing goes first.
@@ -13592,10 +13688,34 @@ impl Cx<'_> {
             **receiver = Expr {
                 kind: ExprKind::Error,
                 ty: Ty::Unit,
-                range: t.range,
+                range: at,
             };
         }
         out
+    }
+
+    /// `engine.Loot` (`e`): the engine's type of the name, which the mod's own type
+    /// of the name hides in its code (`struct Loot`) [the owner's decision,
+    /// 2026-12-04]. `engine` is no keyword: a local or member so named is that.
+    fn engine_type(&self, e: ast::Expr<'_>) -> Option<Ty> {
+        let AK::Field {
+            base: Some(b),
+            name: Some(n),
+        } = e.kind()
+        else {
+            return None;
+        };
+        let AK::Name(q) = b.kind() else {
+            return None;
+        };
+        let named_otherwise = self.lookup(&q.text).is_some()
+            || self.component.var(&q.text).is_some()
+            || self.component.setting(&q.text).is_some()
+            || self.component.need(&q.text).is_some();
+        if q.text != crate::prelude::ENGINE || named_otherwise {
+            return None;
+        }
+        self.cx.prelude.host_ty(&n.text)
     }
 
     /// Whether `v` is fixed text: a string literal with nothing worked into it, or

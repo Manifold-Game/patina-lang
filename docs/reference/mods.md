@@ -22,9 +22,16 @@ the `pub` surface of each, and nothing else of them: a mod it doesn't list is un
 
 - A dependency's `pub` names are visible bare. The mod's own names win, so adding a
   dependency never changes code that worked.
+- Code writes a mod's id with `_` for each `-` in it: base-logic is `base_logic`
+  (`import base_logic.Zone`, `base_logic.Zone`, `if mod base_logic`), since `-` is
+  subtraction in code. Two mods it could be, one with `_` there and one with `-`, are an
+  error where named (P0609).
 - A name two dependencies share is in scope from neither, and using it bare is an error
   where it is used (P0609). Say which by its mod (`needs belt: beltworks.Conveyor`,
-  `world.all(minecarts.Conveyor)`), or rename one for a file.
+  `world.all(minecarts.Conveyor)`), or rename one for a file. A value a qualified query
+  found carries the qualification: in `for belt in world.all(beltworks.Conveyor)`,
+  `belt.Conveyor` is beltworks', as long as the value is known to carry only one
+  `Conveyor`.
 - `import beltworks.Conveyor` at the top of a file names a dependency's `pub` component
   or type bare in that file, and `import beltworks.Conveyor as Belt` names it `Belt`
   there instead. An import names only a dependency's `pub` name, never takes one of the

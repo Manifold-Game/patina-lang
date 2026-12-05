@@ -212,7 +212,7 @@ under.
 | [P0605](p06.md#p0605-a-screen-counts-down-to-something-that-isnt-a-moment) | error | A screen counts down to something that isn't a `Moment` | `patina-manifold/screens.rs` |
 | [P0606](p06.md#p0606-an-asset-is-declared-only-by-a-mod-this-one-doesnt-depend-on) | error | An asset is declared only by a mod this one doesn't depend on | `patina-sema/items.rs` |
 | [P0608](p06.md#p0608-a-type-is-named-from-a-mod-this-one-doesnt-depend-on) | error | A type is named from a mod this one doesn't depend on | `patina-sema/items.rs` |
-| [P0609](p06.md#p0609-two-dependencies-both-have-a-type-by-that-name) | error | Two dependencies both have a type by that name | `patina-sema/items.rs` |
+| [P0609](p06.md#p0609-two-dependencies-both-have-a-type-by-that-name) | error | Two dependencies both have a type by that name | `patina-sema/check.rs`, `patina-sema/items.rs`, `patina-sema/prelude.rs` |
 | [P0610](p06.md#p0610-a-data-file-cant-be-read) | error | A data file can't be read | `patina-sema/data.rs` |
 | [P0611](p06.md#p0611-a-data-files-value-is-not-of-the-fields-type) | error | A data file's value is not of the field's type | `patina-sema/data.rs` |
 | [P0612](p06.md#p0612-a-data-file-writes-a-field-the-struct-doesnt-have) | error | A data file writes a field the struct doesn't have | `patina-sema/data.rs` |

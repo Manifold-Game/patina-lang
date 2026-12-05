@@ -6784,12 +6784,17 @@ pub fn written_type_in(
         Some(_) => tn.text.as_str(),
         None => prelude.type_name_in(file, &tn.text),
     };
-    let found = prelude.ty(named).or_else(|| {
-        amounts
-            .iter()
-            .position(|a| *a == named)
-            .map(|i| Ty::Amount(i as u16))
-    });
+    let found = if prelude.engine_qualified(t) {
+        // `engine.Aim` [the owner's decision, 2026-12-04].
+        prelude.host_ty(named)
+    } else {
+        prelude.ty(named).or_else(|| {
+            amounts
+                .iter()
+                .position(|a| *a == named)
+                .map(|i| Ty::Amount(i as u16))
+        })
+    };
     Some(match found {
         // A trait some struct offers is a value of any struct offering it: a
         // function taking one is the mod's own generic function [X3; lang-core-4].
@@ -6833,7 +6838,16 @@ pub fn imports_of(
         let (Some(m), Some(n), Some(called)) = (i.module(), i.name(), i.called()) else {
             continue;
         };
-        if m.text == prelude.module {
+        // The mod's id, its `-`s written `_` (`import base_logic.Zone`) [the
+        // owner's decision, 2026-12-04].
+        let id = match prelude.mod_named(m) {
+            Ok(id) => id.to_string(),
+            Err(d) => {
+                out.diagnostics.push(*d);
+                continue;
+            }
+        };
+        if id == prelude.module {
             out.diagnostics.push(
                 Diagnostic::error(
                     "P0608",
@@ -6844,16 +6858,12 @@ pub fn imports_of(
             );
             continue;
         }
-        if !prelude.deps.contains(&m.text) {
-            out.diagnostics.push(no_dependency(prelude, m));
-            continue;
-        }
-        let names = surfaces.get(&m.text);
+        let names = surfaces.get(&id);
         if !names.is_some_and(|ns| ns.contains(&n.text)) {
             let mut d = Diagnostic::error(
                 "P0201",
                 n.range,
-                format!("`{}` has nothing `pub` named `{}`", m.text, n.text),
+                format!("`{id}` has nothing `pub` named `{}`", n.text),
             );
             if let Some(c) = names.and_then(|ns| closest(&n.text, ns.iter().map(String::as_str))) {
                 d = d.help(format!("did you mean `{c}`?"));
@@ -6890,8 +6900,8 @@ pub fn imports_of(
         let component = prelude
             .dep_components
             .iter()
-            .any(|(dm, dn, _)| *dm == m.text && *dn == n.text);
-        let ty = prelude.ty(&n.text).is_some() && prelude.mod_of(&n.text) == m.text;
+            .any(|(dm, dn, _)| *dm == id && *dn == n.text);
+        let ty = prelude.ty(&n.text).is_some() && prelude.mod_of(&n.text) == id;
         if !component && !ty {
             // A type of its that the mod's own, the engine's or another dependency's
             // name keeps out of scope, or a block or an amount.
@@ -6902,8 +6912,8 @@ pub fn imports_of(
                     "P0609",
                     called.range,
                     format!(
-                        "renaming `{}`'s `{}` isn't built in this compiler yet: only a dependency's components and the types in scope are renamed",
-                        m.text, n.text
+                        "renaming `{id}`'s `{}` isn't built in this compiler yet: only a dependency's components and the types in scope are renamed",
+                        n.text
                     ),
                 ))
             };
@@ -6913,7 +6923,7 @@ pub fn imports_of(
         out.imports.push(crate::prelude::Import {
             file: file.to_string(),
             called: called.text.clone(),
-            module: m.text.clone(),
+            module: id,
             name: n.text.clone(),
         });
     }
@@ -6959,13 +6969,33 @@ pub fn no_type(prelude: &HostPrelude, name: &SyntaxToken) -> Diagnostic {
 /// one error at the mod's name, and the type is read no further.
 pub fn mod_known(prelude: &HostPrelude, t: ast::TypeRef<'_>, diags: &mut Vec<Diagnostic>) -> bool {
     let Some(q) = t.qualifier() else { return true };
-    if !prelude.deps.contains(&q.text) && q.text != prelude.module {
-        diags.push(no_dependency(prelude, q));
-        return false;
+    // `engine.Loot`: the engine's type the mod's own of the name hides [the owner's
+    // decision, 2026-12-04].
+    if prelude.engine_qualified(t) {
+        if let Some(n) = t.name()
+            && prelude.host_ty(&n.text).is_none()
+        {
+            diags.push(Diagnostic::error(
+                "P0201",
+                n.range,
+                format!("the engine has no type `{}`", n.text),
+            ));
+            return false;
+        }
+        return true;
     }
+    // `base_logic.Zone`: the mod's id, its `-`s written `_` [the owner's decision,
+    // 2026-12-04].
+    let id = match prelude.mod_named(q) {
+        Ok(id) => id,
+        Err(d) => {
+            diags.push(*d);
+            return false;
+        }
+    };
     if let Some(n) = t.name()
         && prelude.ty(&n.text).is_some()
-        && prelude.mod_of(&n.text) != q.text
+        && prelude.mod_of(&n.text) != id
     {
         diags.push(Diagnostic::error(
             "P0201",
