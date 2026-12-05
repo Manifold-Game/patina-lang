@@ -30,10 +30,18 @@ the `pub` surface of each, and nothing else of them: a mod it doesn't list is un
   and using it bare is an error where it is used (P0609). Say which by its mod (`needs
   belt: beltworks.Conveyor`, `world.all(minecarts.Conveyor)`, `beltworks.Speed.fast`,
   `beltworks.Pos(x: 1)`), or rename one for a file. Each dependency's own surface still
-  names its types bare: `beltworks`' `fn set(s: Speed)` takes beltworks' `Speed`. A value a qualified query
+  names its types bare: `beltworks`' `fn set(s: Speed)` takes beltworks' `Speed`, and its
+  `pub type Pace = Speed` is beltworks' `Speed` too. A value a qualified query
   found carries the qualification: in `for belt in world.all(beltworks.Conveyor)`,
   `belt.Conveyor` is beltworks', as long as the value is known to carry only one
   `Conveyor`.
+- A dependency's type that the mod's own type of the name hides is held under its mod's
+  name too: with the mod's own `struct Pos`, beltworks' is `beltworks.Pos` in the mod's
+  code (or imported under another name), and bare `Pos` is always the mod's own.
+- A data file names a struct by its own name, never by its mod: the engine reads the
+  file as written and finds the struct of that name in the kind's mod first, then in
+  the mod writing the file and the trait's mod. `beltworks.Pos(…)` in a data file is an
+  error that says to write `Pos(…)` (P0610).
 - `import beltworks.Conveyor` at the top of a file names a dependency's `pub` component
   or type bare in that file, and `import beltworks.Conveyor as Belt` names it `Belt`
   there instead. An import names only a dependency's `pub` name, never takes one of the
@@ -222,6 +230,9 @@ keeps in `.patina/interface.pta` with the version it went out as:
   names written out);
 - **internal:** the interface is the same (an `internal fn` added or changed is).
 
+A type qualified by a mod is graded by the mod's id, so `base_logic.Zone` and
+`base-logic.Zone` are one type.
+
 A version that understates the grade is refused before anything is packed: breaking
 needs a new major version, compatible a new minor one (below 1.0, a new minor and a new
 patch). The same version packed again is the same release only if its interface is.
@@ -262,8 +273,7 @@ pub component Bank {
 }
 ```
 
-**Not built yet:** naming a type (an enum, a struct or a trait) two dependencies share,
-by its mod or an `import`; running an `if mod` block,
+**Not built yet:** running an `if mod` block,
 which waits for the engine;
 aliases for renamed data keys, which the engine's data registry keeps; hearing a trait's
 events from a mod this one doesn't depend on, which waits for the engine. Still open: naming other mods an `internal fn` admits besides its own (after 1.0; the

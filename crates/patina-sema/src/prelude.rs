@@ -1628,7 +1628,7 @@ pub fn declare_types_from(
     let alias_decls = kept_aliases(prelude, all, &taken, &mut diags);
     let alias_types: AliasTypes<'_> = alias_decls
         .iter()
-        .filter_map(|(_, _, a)| Some((a.name()?.text.clone(), a.ty()?)))
+        .filter_map(|(file, _, a)| Some((a.name()?.text.clone(), (*file, a.ty()?))))
         .collect();
     // One name, one case or field: the second is an error and is left out.
     let twice = |n: &patina_syntax::SyntaxToken, owner: &str| {
@@ -1785,12 +1785,12 @@ pub fn declare_types_from(
         }
         // A type alias, spelled out [F12, F16]; one that names itself, through
         // others or not, never is.
-        if let Some(at) = alias_named(p, aliases, t) {
+        if let Some((at_file, at)) = alias_named(p, aliases, t) {
             if depth >= aliases.len() {
                 return None;
             }
             let (ty, r, sc) =
-                resolve_field(p, file, offered, script, aliases, depth + 1, Some(at))?;
+                resolve_field(p, at_file, offered, script, aliases, depth + 1, Some(at))?;
             if t.optional() && matches!(ty, Ty::Trait(_)) {
                 return None;
             }
@@ -1834,11 +1834,11 @@ pub fn declare_types_from(
         let t = t?;
         let n = t.name()?;
         // A type alias, spelled out [F12, F16].
-        if let Some(at) = alias_named(p, aliases, t) {
+        if let Some((at_file, at)) = alias_named(p, aliases, t) {
             if depth >= aliases.len() {
                 return None;
             }
-            let ty = resolve(p, file, aliases, depth + 1, Some(at))?;
+            let ty = resolve(p, at_file, aliases, depth + 1, Some(at))?;
             return Some(if t.optional() { Ty::opt(ty) } else { ty });
         }
         let found = if p.engine_qualified(t) {
@@ -2126,7 +2126,7 @@ pub fn declare_types_from(
                                 "a case's value"
                             },
                             n.text,
-                            at.syntax().text().trim(),
+                            at.1.syntax().text().trim(),
                         ),
                     ),
                 ));
@@ -2425,8 +2425,9 @@ pub fn declare_types_from(
 /// mod's own), and its syntax.
 type AliasDecl<'a> = (&'a str, Option<&'a str>, ast::TypeAlias<'a>);
 
-/// Each type alias kept, by name, and the type it names as written.
-type AliasTypes<'a> = std::collections::BTreeMap<String, ast::TypeRef<'a>>;
+/// Each type alias kept, by name: its file, whose names it uses (a dependency's
+/// surface names its own types bare [X1]), and the type it names as written.
+type AliasTypes<'a> = std::collections::BTreeMap<String, (&'a str, ast::TypeRef<'a>)>;
 
 /// The type alias a written type names, as it is written: none where the name is a
 /// type's (an alias never takes one) or the type is another mod's (`beltworks.X`).
@@ -2434,7 +2435,7 @@ fn alias_named<'a>(
     p: &HostPrelude,
     aliases: &AliasTypes<'a>,
     t: ast::TypeRef<'_>,
-) -> Option<ast::TypeRef<'a>> {
+) -> Option<(&'a str, ast::TypeRef<'a>)> {
     let n = t.name().filter(|_| t.qualifier().is_none())?;
     if p.ty(&n.text).is_some() {
         return None;
@@ -2448,13 +2449,16 @@ fn alias_named<'a>(
 fn alias_broken(
     p: &HostPrelude,
     aliases: &AliasTypes<'_>,
-    t: ast::TypeRef<'_>,
+    (file, t): (&str, ast::TypeRef<'_>),
     depth: usize,
 ) -> bool {
     let mut names = Vec::new();
     type_names(Some(t), &mut names);
     names.into_iter().any(|n| {
-        if p.ty(&n.text).is_some() || p.amount_names.contains(&n.text) || n.text == SCRIPT {
+        if p.ty(p.type_name_in(file, &n.text)).is_some()
+            || p.amount_names.contains(&n.text)
+            || n.text == SCRIPT
+        {
             return false;
         }
         match aliases.get(&n.text) {
@@ -2634,7 +2638,10 @@ fn resolve_alias(
         }
     }
     let mut found = Vec::new();
-    let ty = crate::items::written_type(prelude, &prelude.amount_names.clone(), t, &mut found);
+    // Its names as its own file names them: a dependency's surface its own types
+    // bare, though the mod holds one as `mod.Name` [X1].
+    let ty =
+        crate::items::written_type_in(prelude, file, &prelude.amount_names.clone(), t, &mut found);
     if origin.is_none() {
         diags.extend(found.into_iter().map(|d| (file.to_string(), d)));
     }
@@ -2647,7 +2654,10 @@ fn resolve_alias(
     let (base, mut with) = match t.name().and_then(|n| prelude.alias(&n.text)) {
         Some(inner) => (inner.base.clone(), inner.with.clone()),
         None => (
-            t.name().map(|n| n.text.clone()).unwrap_or_default(),
+            prelude
+                .type_written(file, t)
+                .map(str::to_string)
+                .unwrap_or_default(),
             Vec::new(),
         ),
     };

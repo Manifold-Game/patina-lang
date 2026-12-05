@@ -382,3 +382,25 @@ fn a_pub_type_naming_another_type_breaks_and_one_written_another_way_does_not() 
         );
     }
 }
+
+/// A mod a type is qualified by is graded by its id: `base_logic.Zone` and
+/// `base-logic.Zone` are one type of `base-logic` [X1; the owner's decision,
+/// 2026-12-04].
+#[test]
+fn a_qualifier_is_graded_by_the_mods_id() {
+    let old = "pub struct Hold {
+    zone: base-logic.Zone
+}
+
+pub type Hill = base-logic.Zone
+
+pub component Keeper {
+    pub fn at(z: base-logic.Zone) -> int
+}
+";
+    let new = old.replace("base-logic.", "base_logic.");
+    assert_eq!(grade(old, &new).grade, Grade::Internal);
+    // Another mod's type is still another type.
+    let other = old.replace("base-logic.", "base_items.");
+    assert_eq!(grade(old, &other).grade, Grade::Breaking);
+}

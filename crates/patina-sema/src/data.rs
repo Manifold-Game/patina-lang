@@ -224,7 +224,14 @@ fn tokens(text: &str) -> Result<Vec<Token>, ReadError> {
             continue;
         }
         if c.is_ascii_alphabetic() || c == b'_' {
-            while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'_') {
+            // A name, qualified by its mod or not: `Pos`, `one.Pos` [X1].
+            while i < b.len()
+                && (b[i].is_ascii_alphanumeric()
+                    || b[i] == b'_'
+                    || (b[i] == b'.'
+                        && b.get(i + 1)
+                            .is_some_and(|n| n.is_ascii_alphabetic() || *n == b'_')))
+            {
                 i += 1;
             }
             out.push(Token {
@@ -827,19 +834,24 @@ impl Cx<'_> {
             self.err(
                 "P0611",
                 node.range,
-                format!("a file in this folder is one `{}(…)`", root.name),
+                format!(
+                    "a file in this folder is one `{}(…)`",
+                    HostPrelude::bare(&root.name)
+                ),
             );
             return None;
         };
+        // Named by its own name, as the engine's schema names it, though the mod
+        // holds it as `mod.Name` [X1].
         if let Some((n, r)) = name
-            && *n != root.name
+            && *n != HostPrelude::bare(&root.name)
         {
             self.err(
                 "P0611",
                 *r,
                 format!(
                     "a file in this folder is one `{}(…)`, and this is `{n}`",
-                    root.name
+                    HostPrelude::bare(&root.name)
                 ),
             );
             return None;
@@ -851,7 +863,10 @@ impl Cx<'_> {
                 self.err(
                     "P0613",
                     at,
-                    format!("`{}` needs its `id`: `\"{module}:<name>\"`", root.name),
+                    format!(
+                        "`{}` needs its `id`: `\"{module}:<name>\"`",
+                        HostPrelude::bare(&root.name)
+                    ),
                 );
                 None
             }
@@ -898,8 +913,8 @@ impl Cx<'_> {
         let one: Vec<(String, TextRange, Node)>;
         let fields: &[(String, TextRange, Node)] = match &node.value {
             Value::Record { fields, .. } => fields,
-            Value::Ident(n) if *n == sig.name => &[],
-            Value::Call { name, items } if name.0 == sig.name => {
+            Value::Ident(n) if *n == HostPrelude::bare(&sig.name) => &[],
+            Value::Call { name, items } if name.0 == HostPrelude::bare(&sig.name) => {
                 let shape = sig.shape();
                 match (shape.fields.as_slice(), items.as_slice()) {
                     ([(field, _)], [value]) if !(root && field == "id") => {
@@ -907,7 +922,7 @@ impl Cx<'_> {
                         &one
                     }
                     _ => {
-                        let want = sig.name.clone();
+                        let want = HostPrelude::bare(&sig.name).to_string();
                         let named: Vec<String> = shape
                             .fields
                             .iter()
@@ -930,7 +945,7 @@ impl Cx<'_> {
                 }
             }
             _ => {
-                let want = sig.name.clone();
+                let want = HostPrelude::bare(&sig.name).to_string();
                 self.err(
                     "P0611",
                     node.range,
@@ -957,7 +972,7 @@ impl Cx<'_> {
             let Some((i, ty)) = shape.field(fname) else {
                 let near = closest(fname, shape.fields.iter().map(|(f, _)| f.as_str()))
                     .map(str::to_string);
-                let sname = sig.name.clone();
+                let sname = HostPrelude::bare(&sig.name).to_string();
                 let d = self.err(
                     "P0612",
                     *frange,
@@ -1014,7 +1029,7 @@ impl Cx<'_> {
                 } => *r,
                 _ => TextRange::new(node.range.start, node.range.start + 1),
             };
-            let sname = sig.name.clone();
+            let sname = HostPrelude::bare(&sig.name).to_string();
             self.err("P0613", at, format!("`{sname}` needs `{fname}`"));
         }
         self.depth -= 1;
@@ -1029,7 +1044,8 @@ impl Cx<'_> {
         }
         if let Some((id, range)) = id {
             self.recs.push(Rec {
-                ty: sig.name.clone(),
+                // By its own name, as a `ref` to it is written [X1].
+                ty: HostPrelude::bare(&sig.name).to_string(),
                 id: id.clone(),
                 was,
                 range,
@@ -1039,7 +1055,7 @@ impl Cx<'_> {
             for r in self
                 .refs
                 .iter_mut()
-                .filter(|r| r.from_ty == sig.name && r.from_id.is_none())
+                .filter(|r| r.from_ty == HostPrelude::bare(&sig.name) && r.from_id.is_none())
             {
                 r.from_id = Some(id.clone());
             }
@@ -1095,7 +1111,7 @@ impl Cx<'_> {
                             file: self.file.clone(),
                             entry: self.entry.clone(),
                             root: self.root.clone(),
-                            from_ty: owner.name.clone(),
+                            from_ty: HostPrelude::bare(&owner.name).to_string(),
                             from_id: None,
                             field: field.to_string(),
                             target: t.to_string(),
@@ -1291,11 +1307,56 @@ impl Cx<'_> {
                 };
                 let prelude = self.prelude;
                 let offering: Vec<&StructSig> = offering(prelude, self.origin.as_deref(), t);
-                match prelude
+                // A data file names a struct by its own name: the engine reads the
+                // file as it is, its reader has no name qualified by a mod, and it
+                // takes the struct of the name in the kind's mod's schema first,
+                // then the others the field takes [X1; K5].
+                if let Some((q, bare)) = n.split_once('.') {
+                    let d = self.err(
+                        "P0610",
+                        r,
+                        format!("a data file names a struct by its own name: `{bare}`, not `{n}`"),
+                    );
+                    *d = d.clone().help(format!(
+                        "the engine reads `{bare}` in the schema of the kind's mod first, then in this mod's and the trait's; `{q}.` is no name to it"
+                    ));
+                    return;
+                }
+                let schemas = |s: &StructSig| match self.origin.as_deref() {
+                    Some(kind) => prelude.is_foreign(&s.name) && prelude.mod_of(&s.name) == kind,
+                    None => !prelude.is_foreign(&s.name),
+                };
+                let named: Vec<&StructSig> = prelude
                     .structs
                     .iter()
-                    .find(|x| x.name == n && !x.file.is_empty())
-                {
+                    .filter(|x| !x.file.is_empty() && HostPrelude::bare(&x.name) == n)
+                    .collect();
+                let taken: Vec<&StructSig> = named
+                    .iter()
+                    .copied()
+                    .filter(|x| offering.iter().any(|o| o.name == x.name))
+                    .collect();
+                // Two the field takes, neither the kind's mod's: the engine can't say
+                // which, and neither can this [X1].
+                if taken.len() > 1 && !taken.iter().any(|x| schemas(x)) {
+                    let d = crate::items::clash_error(
+                        &n,
+                        "struct",
+                        prelude.mod_of(&taken[0].name),
+                        prelude.mod_of(&taken[1].name),
+                        r,
+                    )
+                    .help("a data file has no way to say which: one of the two has to be renamed");
+                    self.diags.push(d);
+                    return;
+                }
+                let pick = taken
+                    .iter()
+                    .find(|x| schemas(x))
+                    .or(taken.first())
+                    .or(named.first())
+                    .copied();
+                match pick {
                     Some(sig) if offering.iter().any(|o| o.name == sig.name) => {
                         // The mod's own struct is read in the mod's own schema, and
                         // what it holds is the mod's [K5]; a dependency's in the mod's
@@ -1313,9 +1374,11 @@ impl Cx<'_> {
                         }
                     }
                     found => {
-                        let names: Vec<String> =
-                            offering.iter().map(|s| format!("`{}`", s.name)).collect();
-                        let near = closest(&n, offering.iter().map(|s| s.name.as_str()))
+                        let names: Vec<String> = offering
+                            .iter()
+                            .map(|s| format!("`{}`", HostPrelude::bare(&s.name)))
+                            .collect();
+                        let near = closest(&n, offering.iter().map(|s| HostPrelude::bare(&s.name)))
                             .map(str::to_string);
                         let msg = match found {
                             // Another mod's: the engine reads this field in the
@@ -1324,18 +1387,18 @@ impl Cx<'_> {
                             Some(sig) if sig.traits.contains(&t) => match self.origin.as_deref() {
                                 Some(kind) => format!(
                                     "`{n}` is `{}`'s: here `{tname}` is a struct of `{kind}`'s or of this mod's",
-                                    prelude.mod_of(&n)
+                                    prelude.mod_of(&sig.name)
                                 ),
                                 // A struct of a third mod: the engine reads the
                                 // field in this mod's schema and the trait's mod's.
                                 None if prelude.is_foreign(&tname) => format!(
                                     "`{n}` is `{}`'s: here `{tname}` is a struct of this mod's or of `{}`'s",
-                                    prelude.mod_of(&n),
+                                    prelude.mod_of(&sig.name),
                                     prelude.mod_of(&tname)
                                 ),
                                 None => format!(
                                     "`{n}` is `{}`'s: here `{tname}` is a struct of this mod's",
-                                    prelude.mod_of(&n)
+                                    prelude.mod_of(&sig.name)
                                 ),
                             },
                             Some(_) => format!("`{n}` doesn't offer `{tname}`"),

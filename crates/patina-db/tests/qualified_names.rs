@@ -9,6 +9,9 @@
 //! - After a qualified query the value carries the qualification: `belt.Conveyor`.
 //! - A type two dependencies share, written bare, is P0609 where used; qualifying it
 //!   or importing it says which.
+//! - A data file names a struct by its own name, as the engine reads it: the kind's
+//!   mod's first, then the others the field takes. A dependency's `pub type` names
+//!   its own types, whatever the mod holds them as.
 //!
 //! Without an engine each test passes without building
 //! (`review_driver_support/engine.rs`).
@@ -654,4 +657,176 @@ component Moody {
     );
     assert_eq!(errors(&b), vec![]);
     linked(b);
+}
+
+// ---- the type table in data files and a dependency's aliases ---------------------
+
+/// `one` with a trait its `Pos` offers, and an alias of its `Pos`.
+const SPOTS: &str = "pub trait Spot {
+    fn n() -> int => 0
+}
+
+pub struct Pos: Spot {
+    x: int
+    y: int
+}
+
+pub type Place = Pos
+
+pub component Lamp {
+    pub var lit = 0
+}
+";
+
+/// `two`, with a `Pos` of its own that offers nothing.
+const PLAIN: &str = "pub struct Pos { x: int, y: int, z: int }
+
+pub component Post {
+    pub var n = 0
+}
+";
+
+fn spots(backend: &Arc<Backend>) -> Vec<patina_sema::Interface> {
+    vec![
+        provider(backend, "one", None, &[("one.pta", SPOTS)], Vec::new()),
+        provider(backend, "two", None, &[("two.pta", PLAIN)], Vec::new()),
+    ]
+}
+
+/// The game's own kind, `Map`, whose `at` is any struct offering `one`'s `Spot`.
+const MAPS: &str = "pub data Map in \"maps/\"
+
+pub struct Map {
+    id: string
+    at: Spot
+}
+
+component Game {
+    var n = 0
+}
+";
+
+/// The game of `text` with data `data` (paths under `data/`), against `surfaces`.
+fn with_data(
+    backend: &Arc<Backend>,
+    text: &str,
+    data: &[(&str, &str)],
+    surfaces: Vec<patina_sema::Interface>,
+) -> Build {
+    let mut db = Db::new(Arc::clone(backend));
+    db.set_assets(assets());
+    db.set_file("scripts/game.pta", text.to_string());
+    for (path, text) in data {
+        db.set_data(path, text.to_string());
+    }
+    db.set_interfaces(surfaces);
+    db.build(MOD, &Default::default())
+}
+
+/// The mod holds `one`'s `Pos` as `one.Pos` (`two` has one too), and its data file
+/// names it `Pos`, as the engine's schema does: the field takes only `one`'s.
+#[test]
+fn a_data_file_names_a_held_struct_by_its_own_name() {
+    let Some(backend) = backend() else { return };
+    let b = with_data(
+        &backend,
+        MAPS,
+        &[("maps/a.ron", "Map(id: \"game:a\", at: Pos(x: 1, y: 2))")],
+        spots(&backend),
+    );
+    assert_eq!(errors(&b), vec![]);
+    // And it is checked as `one`'s: `two`'s `z` is no field of it.
+    let b = with_data(
+        &backend,
+        MAPS,
+        &[(
+            "maps/a.ron",
+            "Map(id: \"game:a\", at: Pos(x: 1, y: 2, z: 3))",
+        )],
+        spots(&backend),
+    );
+    let errs = errors(&b);
+    assert_eq!(errs.len(), 1, "{errs:#?}");
+    assert!(errs[0].1.contains("`z`"), "{errs:#?}");
+}
+
+/// The engine reads a data file as it is, and its reader has no name qualified by a
+/// mod: `one.Pos(…)` is an error that says the name to write.
+#[test]
+fn a_data_file_cant_qualify_a_struct_by_its_mod() {
+    let Some(backend) = backend() else { return };
+    let b = with_data(
+        &backend,
+        MAPS,
+        &[("maps/a.ron", "Map(id: \"game:a\", at: one.Pos(x: 1, y: 2))")],
+        spots(&backend),
+    );
+    assert_eq!(
+        errors(&b),
+        vec![(
+            "P0610",
+            "a data file names a struct by its own name: `Pos`, not `one.Pos`".to_string()
+        )]
+    );
+}
+
+/// The mod's own `Pos` hides `one`'s, which the mod holds as `one.Pos`: in the
+/// mod's own kind the bare name is the mod's, as the engine reads the mod's schema
+/// first.
+#[test]
+fn in_the_mods_own_kind_its_own_struct_of_the_name_is_the_one_named() {
+    let Some(backend) = backend() else { return };
+    let own = MAPS.replace(
+        "component Game",
+        "struct Pos: Spot {
+    x: int
+    w: int
+}
+
+component Game",
+    );
+    let b = with_data(
+        &backend,
+        &own,
+        &[("maps/a.ron", "Map(id: \"game:a\", at: Pos(x: 1, w: 2))")],
+        spots(&backend),
+    );
+    assert_eq!(errors(&b), vec![]);
+}
+
+/// A dependency's `pub type` names its own `Pos`, though the mod holds it as
+/// `one.Pos`: `Place` is `one`'s `Pos`, not `two`'s, and not the clash.
+#[test]
+fn a_dependencys_alias_names_its_own_held_type() {
+    let Some(backend) = backend() else { return };
+    let b = dependent(
+        &backend,
+        "component Game {
+    sync var n = 0
+
+    fn sum(p: Place) -> int => p.x + p.y
+
+    on use(by: Player) {
+        n = sum(one.Pos(x: 1, y: 2))
+    }
+}
+",
+        spots(&backend),
+        &[],
+    );
+    assert_eq!(errors(&b), vec![]);
+    let b = dependent(
+        &backend,
+        "component Game {
+    sync var n = 0
+
+    fn deep(p: Place) -> int => p.z
+}
+",
+        spots(&backend),
+        &[],
+    );
+    let errs = errors(&b);
+    assert_eq!(errs.len(), 1, "{errs:#?}");
+    assert_eq!(errs[0].0, "P0205", "{errs:#?}");
 }
