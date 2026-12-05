@@ -1216,8 +1216,10 @@ fn a_loops_filter_runs_for_the_items_that_offer_its_trait() {
     a_mod(
         &poker,
         POKER,
-        &format!("{VAULT} = \"^0.1\"
-"),
+        &format!(
+            "{VAULT} = \"^0.1\"
+"
+        ),
         "component Poker {
     sync var looped = 0
     sync var filtered = 0
@@ -2660,6 +2662,8 @@ component Finder {
         }
         server.step_with(&mut [&mut ada], 1).unwrap();
     }
+    // The chunks around the body load before a block is set in them.
+    server.step_with(&mut [&mut ada], 60).unwrap();
     let body = body.expect("ada's body");
     let at = support::position(&mut server, body);
     let near = [
@@ -2865,6 +2869,8 @@ memory = \"scratch\"
         }
         server.step_with(&mut [&mut ada], 1).unwrap();
     }
+    // The chunks around the body load before a block is set in them.
+    server.step_with(&mut [&mut ada], 60).unwrap();
     let body = body.expect("ada's body");
     let at = support::position(&mut server, body);
     let near = [
@@ -2876,6 +2882,10 @@ memory = \"scratch\"
     server.set_block(near, &rail).unwrap();
     let rig = support::spawn(&mut server, &format!("{PACK}:rig"), at);
     server.step_with(&mut [&mut ada], 2).unwrap();
+    assert_eq!(
+        server.block_at(near).unwrap().as_deref(),
+        Some(rail.as_str())
+    );
     let heard_before = ada
         .sound_events()
         .iter()

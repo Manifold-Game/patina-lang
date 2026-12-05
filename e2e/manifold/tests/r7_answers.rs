@@ -286,6 +286,20 @@ fn a_game_opens_a_screen_for_each_player_a_zone_holds() {
     let ada = r.ada.player_id().unwrap();
     let bo = r.bo.player_id().unwrap();
     let (ada, bo) = (r.uuid(ada), r.uuid(bo));
+    let opened = support::ints(&support::part(
+        &mut r.server,
+        hill,
+        "patina-r7-answers:hill--public",
+    ));
+    let (ada_at, bo_at, hill_at) = (
+        support::position(&mut r.server, ada_body),
+        support::position(&mut r.server, bo_body),
+        support::position(&mut r.server, hill),
+    );
+    let problems = support::notices(&mut r.server);
+    eprintln!(
+        "opened {opened:?}; ada at {ada_at}, bo at {bo_at}, the hill at {hill_at}; {problems:#?}"
+    );
     assert!(r.screen_open(ada, "score"), "ada stands in the zone");
     assert!(!r.screen_open(bo, "score"), "bo is far off");
     assert_eq!(
