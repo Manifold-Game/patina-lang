@@ -1,0 +1,5 @@
+Archetype(id: "patina-proofs-f:hatch", persistence: Saved,
+    components: {
+        "manifold-sim:position": (),
+        "patina-proofs-f:hatch": (),
+    })

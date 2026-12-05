@@ -1,0 +1,26 @@
+# Test-only: decided rules only a running engine shows (decision-proofs, unit
+# r6/proofs-1; its e2e tests are e2e/manifold/tests/proofs_f_*.rs). One component per
+# rule, each spawned by the test that needs it.
+[package]
+id = "patina-proofs-f"
+name = "patina-proofs-f"
+display_name = "Patina Proofs F"
+version = "0.1.0"
+sdk = "0.2"
+side = "both"
+kind = "game-module"
+wasm = "patina_proofs_f.component.wasm"
+data_format = 1
+
+# Patina modules keep nothing in their own memory between calls.
+[runtime]
+memory = "scratch"
+
+# The keeper and the hatch spawn; the mover moves a player.
+[permissions]
+uses = ["entity.others", "entity.spawn", "entity.teleport"]
+
+# The node a protection lets through: admins hold it.
+[[permissions.declare]]
+name = "patina-proofs-f.build"
+default = "admin"
