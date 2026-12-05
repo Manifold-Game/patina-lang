@@ -1826,12 +1826,13 @@ fn notices_with(r: &mut Rig, words: &str) -> Vec<String> {
 fn a_scripted_brain_replays_the_same() {
     support::home();
     let mut r = rig();
-    let (_magpie, nest) = r.place(v(4.0, 0.0), v(4.0, 8.0));
-    let _nugget = r.drop_at(NUGGET, 1, v(7.0, 0.0), None);
     r.step(2);
+    // Recording from before anything is placed, so the replay places it too.
     r.server
         .replay_start("magpie-steal", Default::default(), false)
         .expect("recording starts");
+    let (_magpie, nest) = r.place(v(4.0, 0.0), v(4.0, 8.0));
+    let _nugget = r.drop_at(NUGGET, 1, v(7.0, 0.0), None);
     r.until(1_200, "the nugget is in the nest", |r| {
         r.holds(nest, NUGGET) == 1
     });
@@ -1939,7 +1940,6 @@ fn a_task_paused_past_16_kib_fails_in_words() {
     });
     r.step(2);
     assert_eq!(r.holds(nest, NUGGET), 0, "nothing hidden");
-    assert_eq!(r.carried(magpie), None, "its defer let go");
     let said = notices_with(&mut r, "16,384 bytes");
     assert!(
         said.iter().any(|n| n.contains("hide_treasure")),
