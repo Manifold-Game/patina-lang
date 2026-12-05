@@ -28,7 +28,8 @@ const LATENCY: u32 = 6;
 
 /// The census: what it found, how many were blocks and conveyors, and the
 /// conveyor's centre, doubled to whole numbers.
-const CENSUS_SCRIPT: &str = "// Test-only: asks each `Freezable` thing near the body what block it is.
+const CENSUS_SCRIPT: &str =
+    "// Test-only: asks each `Freezable` thing near the body what block it is.
 
 component Census {
     let radius = 6m
