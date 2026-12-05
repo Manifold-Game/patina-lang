@@ -102,15 +102,22 @@ browser.
 `on draw(selected: bool)` runs each editor tick, and draws:
 
 - `handle.arc(around:, axis:, from:, to:, radius:)` is a handle; `.drag(sets: setting,
-  snap:)` ties it to a setting of the component, so dragging it is typing in the
+  snap:)` ties it to an angle setting of the component, so dragging it is typing in the
   inspector (undoable, saved, live in a development session). `snap: 0` snaps to the
-  setting's step, or not at all. An arc's angles are in the entity's frame.
+  setting's step, or not at all. An arc's angles are in the entity's frame: 0 is its
+  facing about the axis, so an arc follows a thing placed turned.
+- `handle.arrow(from:, along:, length:)` is an arrow from a place along a direction,
+  `length` long; `.drag(sets: setting, snap:)` ties it to a distance setting, which
+  dragging its tip along the direction sets.
 - `draw.label(text, at:)` puts words in the world for the frame.
 
 A gizmo reads its component's settings, never its vars (the running game's state isn't
 on the editor's machine), and not a setting that names an asset. A handle is tied where
-it is drawn. Only `handle.arc` is built, and nothing calls a gizmo yet: gizmos wait for
-the studio that will host them. The game never runs one.
+it is drawn. Each drawing is worked out from what the editor hands it that tick, a
+handle being dragged at its dragged value. `handle.arc` and `handle.arrow` are built;
+`handle.point` and `handle.box`, which set a place or a size, are not, since a setting
+can't hold a place yet. Nothing calls a gizmo yet: gizmos wait for the studio that will
+host them. The game never runs one.
 
 ```patina
 component Hinge {
@@ -131,6 +138,23 @@ gizmo for Hinge {
         if selected {
             draw.label("{open_angle}", at: at + 1.2m * .up)
         }
+    }
+}
+```
+
+An arrow sets a distance: here a lamp's reach, dragged down from its bulb in half
+metres, the setting's step.
+
+```patina
+component Lamp {
+    let bulb = entity.model.part("bulb")
+    let reach: 1m..10m step 0.5m = 4m   // how far down its light reaches
+}
+
+gizmo for Lamp {
+    on draw(selected: bool) {
+        handle.arrow(from: bulb.position, along: .down, length: reach)
+            .drag(sets: reach, snap: 0)
     }
 }
 ```

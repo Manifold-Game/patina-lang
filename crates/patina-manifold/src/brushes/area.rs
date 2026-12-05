@@ -89,6 +89,7 @@ pub fn name_of(member: EditorMember) -> &'static str {
         // A gizmo's members are never a brush's (the checker holds them apart).
         EditorMember::Handle
         | EditorMember::Arc
+        | EditorMember::Arrow
         | EditorMember::Drag
         | EditorMember::PartPosition
         | EditorMember::Label => unreachable!("a gizmo's member in a brush's code"),
@@ -113,6 +114,7 @@ fn sig(member: EditorMember) -> (Vec<ValTy>, Vec<ValTy>) {
         EditorMember::Place => (vec![I32, I32, I64, I64, I64, I64], vec![]),
         EditorMember::Handle
         | EditorMember::Arc
+        | EditorMember::Arrow
         | EditorMember::Drag
         | EditorMember::PartPosition
         | EditorMember::Label => unreachable!("a gizmo's member in a brush's code"),

@@ -1624,3 +1624,13 @@ host let ThisBlock.Inventory: Inventory = "guest:block.inventory"
 // chest does. Bags in it stay. Only a block's container drops so: an entity's
 // inventory fails the run.
 host fn Inventory.drop_all() needs "item.edit" = "guest:inventory.drop_all"
+
+// ---- A gizmo's arrow [E5; r6/editor] ----
+// (Last, so every binding above keeps its place.)
+host type ArrowHandle: unit
+// An arrow from a place along a direction, `length` long: its tip is dragged along
+// the direction.
+host fn Handles.arrow(from: Vec3, along: Vec3, length: distance) -> ArrowHandle = "guest:handle.arrow"
+// Tie the arrow to a distance setting of the gizmo's component: dragging its tip
+// sets it, snapping to `snap`. Undoable and saved, as typing it in the inspector is.
+host fn ArrowHandle.drag(sets: distance, snap: distance = 0m) = "guest:handle.drag"

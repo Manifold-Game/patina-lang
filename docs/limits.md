@@ -1982,7 +1982,8 @@ listing a larger area fails the run. Any code makes a `BlockPos` from its number
 - **Gizmos compile, and no editor calls them yet.** A `gizmo for` compiles to a kernel
   the editor calls on the editing player's machine (`enki:gizmo`, a provisional name).
   It is given the component's settings, the poses of the parts it reads and whether the
-  entity is selected, and answers labels and arcs, each arc with the setting it ties.
+  entity is selected, and answers labels and handles (arcs and arrows), each with the
+  setting it ties.
   Gizmos wait for the Manifold Studio, which will host them (the owner's call): until
   then nothing calls the kernel, `patina build` writes no `[[extends]]` for it, and a
   drag sets nothing. The engine's half is built (a mod's settings edits for a player,
@@ -1991,8 +1992,10 @@ listing a larger area fails the run. Any code makes a `BlockPos` from its number
 - **A gizmo reads its component's settings, not its vars** (P0959): the editor's machine
   has what a designer types in the inspector, not the running game's state. Nor does it
   read a setting that names an asset (P0969): the editor's sandbox can't look a key up.
-- **A handle is tied where it is drawn**: `handle.arc(…).drag(sets: …)` (P0968). Only
-  `handle.arc` is built: `point`, `arrow` and `box` aren't in this compiler yet.
+- **A handle is tied where it is drawn**: `handle.arc(…).drag(sets: …)` (P0968). An arc
+  sets an angle and an arrow (`handle.arrow(from:, along:, length:)`) a distance;
+  `point` and `box` aren't in this compiler yet: they would set a place or a size, and
+  a setting can't hold one.
 - **A gizmo draws each editor tick**, not each frame: the editor drags a handle at frame
   rate, and a label follows the drag a tick late. The game sees a drag's value on
   release (one edit, one undo step), not while dragging.
