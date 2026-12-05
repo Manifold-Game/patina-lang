@@ -66,6 +66,7 @@ component Clock {
 const SCORE: &str = "// The score, about the player reading it.
 UiDocument(format_version: 1, root: Screen(
     title: Literal(\"Score\"),
+    subject: Me,
     root: Label(text: Literal(\"The score\")),
 ))
 ";
