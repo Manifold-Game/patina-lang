@@ -628,13 +628,15 @@ confirm, with its alternative]:
   `on:` is needed when the screen's subject is an entity, and must be one with what the
   screen needs (`Entity with AuctionHouse`). `player.close_screen(@…)` and
   `player.has_screen_open(@…)` complete the set. Like `tell`, `open_screen` works on
-  anything that has players: a team, the world, a zone. Opening waits for the run to
+  anything that has players: a team, the world. Opening waits for the run to
   succeed and is dropped if it fails (A2). A mod opens its own screens and any of its
   dependencies': a screen has no `pub` (items-screens-1, below). The build checks that
   `on:` carries what the screen's document says it is about (`subject: Entity(with:
   "game:auction_house")`), as a parameter's `with` is checked: P0212 where the value is
-  known not to (built 2026-12-05, r6/client). (Not built yet: a zone has no
-  `open_screen`.) <!-- proof: test crates/patina-db/tests/items_screens.rs::a_player_is_shown_a_screen_about_an_entity_and_about_them; test crates/patina-db/tests/items_screens.rs::a_screen_opened_is_written_out_and_takes_what_it_is_about; test e2e/manifold/tests/base_questbook.rs::the_questbook_screen_opens_and_its_claim_gives_the_reward; error P0866; test crates/patina-db/tests/client_time_screens.rs::on_carries_what_the_screen_needs; error P0212; not-built a zone's open_screen: none in the prelude, and base-logic's `Zone` would take the screen as a value, which P0870 refuses; test e2e/manifold/tests/proofs_e_screens.rs::the_worlds_screen_opens_for_everyone_and_its_close_is_heard_on_the_world; test e2e/manifold/tests/proofs_e_teams.rs::a_teams_screen_opens_for_its_members_and_its_close_is_heard_on_the_team -->
+  known not to (built 2026-12-05, r6/client). There is no zone `open_screen`: a game
+  opens a screen for the players in a zone by opening it for each, `for p in
+  hill.players() { p.open_screen(@game:score) }`, with base-logic's `Zone.players()`
+  [A4; decided by the owner, 2026-12-05]. <!-- proof: test crates/patina-db/tests/items_screens.rs::a_player_is_shown_a_screen_about_an_entity_and_about_them; test crates/patina-db/tests/items_screens.rs::a_screen_opened_is_written_out_and_takes_what_it_is_about; test e2e/manifold/tests/base_questbook.rs::the_questbook_screen_opens_and_its_claim_gives_the_reward; error P0866; test crates/patina-db/tests/client_time_screens.rs::on_carries_what_the_screen_needs; error P0212; test e2e/manifold/tests/r7_answers.rs::a_game_opens_a_screen_for_each_player_a_zone_holds; test e2e/manifold/tests/proofs_e_screens.rs::the_worlds_screen_opens_for_everyone_and_its_close_is_heard_on_the_world; test e2e/manifold/tests/proofs_e_teams.rs::a_teams_screen_opens_for_its_members_and_its_close_is_heard_on_the_team -->
 - `on screen_closed(player: Player, screen: Screen)` runs on the subject's components (the
   entity's; the world's or realm's components for their screens; the team's; the player's
   for `me` screens and the experience's) whenever a screen the server opened closes, for
@@ -2698,9 +2700,10 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
   which this machine may not have; a screen about an entity that shows only what this
   machine has opens. The build reads each screen's bindings: client code opening one that
   shows a `sync(viewers)` var of the mod's components is P0891 at the screen, whose help
-  is to open it from server code [the owner's decision, 2026-12-05]. (Not built yet: a
-  dependency's screen showing its own components' vars is opened unchecked, since a
-  surface names no vars.) <!-- proof: test crates/patina-db/tests/items_screens.rs::client_code_asks_whether_this_machine_has_a_screen_open; test e2e/manifold/tests/screens_text.rs::client_code_asks_whether_its_machine_has_a_screen_open; test crates/patina-db/tests/client_time_screens.rs::client_code_opens_no_screen_that_shows_viewers_state; error P0891; not-built a dependency's screen checked for its own components' sync(viewers) vars: a surface names no vars -->
+  is to open it from server code [the owner's decision, 2026-12-05]. A mod's surface marks
+  each `sync(viewers)` var of its components, `pub` or not (`// viewers Stall.bids`), so
+  client code opening a dependency's screen that shows one is P0891 too [A5; the owner's
+  decision, 2026-12-05]. <!-- proof: test crates/patina-db/tests/items_screens.rs::client_code_asks_whether_this_machine_has_a_screen_open; test e2e/manifold/tests/screens_text.rs::client_code_asks_whether_its_machine_has_a_screen_open; test crates/patina-db/tests/client_time_screens.rs::client_code_opens_no_screen_that_shows_viewers_state; error P0891; test crates/patina-db/tests/client_time_screens.rs::client_code_opens_no_dependencys_screen_that_shows_its_viewers_state -->
 - Determinism is enforced. In predicted code `random` is seeded from the world's
   prediction salt (a per-world value every player receives; never the terrain seed), the
   player, the press's input tick and the handler, and then counts its calls; `now()` is
@@ -3466,8 +3469,9 @@ PROVISIONAL, owner to confirm, with its alternative]:
   the owner's L2): `Hinge` (with its gizmo), `Button` and `Cooldown` in `base-logic`;
   `Health` in `base-vitals`, on the damage pipeline; `Scoreboard` in a new `base-teams`
   pack; with base-lib-1's `CoinPurse`, `Coins` and `Freezable`. A cooldown a base pack
-  starts for a game counts against that pack's 32 per body, shared by every game that
-  uses it (engine ask E12, open). <!-- proof: test e2e/manifold/tests/base_logic.rs::a_game_uses_base_logics_hinge_button_and_cooldown; test e2e/manifold/tests/base_vitals.rs::a_game_hurts_and_hears_base_vitals_health; test e2e/manifold/tests/base_teams.rs::a_game_scores_its_teams_on_base_teams_scoreboard; test e2e/manifold/tests/base_coins.rs::a_game_pays_into_the_base_librarys_purse; test e2e/manifold/tests/freeze.rs::the_base_librarys_freezable_is_the_trait_both_mods_share; untested a base pack's cooldowns counted against its 32 per body (engine ask E12, open) -->
+  starts for a game counts against the calling game's 32 per body, scoped by the game
+  (the engine keys it by the call chain's first mod) [A8; decided by the owner,
+  2026-12-05]. <!-- proof: test e2e/manifold/tests/base_logic.rs::a_game_uses_base_logics_hinge_button_and_cooldown; test e2e/manifold/tests/base_vitals.rs::a_game_hurts_and_hears_base_vitals_health; test e2e/manifold/tests/base_teams.rs::a_game_scores_its_teams_on_base_teams_scoreboard; test e2e/manifold/tests/base_coins.rs::a_game_pays_into_the_base_librarys_purse; test e2e/manifold/tests/freeze.rs::the_base_librarys_freezable_is_the_trait_both_mods_share; test e2e/manifold/tests/r7_answers.rs::a_base_packs_cooldown_counts_against_the_game_that_calls_it -->
 
 How base-lib-3 built the base library's next behaviour [built 2026-11-20; each call below
 decided by the owner, 2026-11-20, accepting the provisional call, with its alternative]:

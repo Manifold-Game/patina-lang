@@ -812,6 +812,8 @@ the server only through [requests](events.md#requests).
 
 A script opens a screen for a player with `player.open_screen(@game:board)`, for each
 player on a team with `team.open_screen`, or for every player with `world.open_screen`;
+a zone has none, so a game opens one for each player standing in it (`for p in
+hill.players() { p.open_screen(@game:score) }`, base-logic's `Zone.players()`);
 `close_screen` and `has_screen_open` complete the set. The screen is written out, and its
 file's `subject:` says what it is about: a screen about an entity is opened `on:` that
 entity, one about a team only on the team, and one about the player, the world, the realm

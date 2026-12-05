@@ -43,6 +43,24 @@ pub const INTERNAL: &str = "// internal fn ";
 /// release that changes it is graded breaking ([`crate::grade`]).
 pub const BLOCK_KEY: &str = "// key ";
 
+/// How the surface marks a `sync(viewers)` var of any of the mod's components, `pub`
+/// or not, on a line of its own after the declarations: `// viewers Auction.bids`.
+/// Only the players the server opened a screen for have one, so a dependent's client
+/// code opening a screen that shows it is refused (P0891) [A5; the owner's decision,
+/// 2026-12-05]. A comment: it names a var, never declares one.
+pub const VIEWERS: &str = "// viewers ";
+
+/// The `sync(viewers)` vars a surface marks ([`VIEWERS`]), by component and var name.
+pub fn viewers_vars(text: &str) -> BTreeSet<(String, String)> {
+    text.lines()
+        .filter_map(|l| l.trim().strip_prefix(VIEWERS))
+        .filter_map(|rest| {
+            let (c, v) = rest.trim().split_once('.')?;
+            Some((c.to_string(), v.to_string()))
+        })
+        .collect()
+}
+
 /// The name of the `pub block` whose head is `line` (`pub block Conveyor: Freezable {`,
 /// maybe after `deprecated("…") `), at the start of a line of the surface.
 fn block_head(line: &str) -> Option<&str> {
@@ -463,6 +481,30 @@ impl Interface {
                 text.push_str(&item);
                 text.push_str("\n\n");
             }
+        }
+        // Each component's `sync(viewers)` vars, `pub` or not: a dependent's client
+        // code opens no screen that shows one [A5].
+        let mut viewers: Vec<String> = Vec::new();
+        for (_, _, tree) in files {
+            let Some(sf) = ast::SourceFile::cast(tree) else {
+                continue;
+            };
+            for c in sf.components().filter(|c| c.client().is_none()) {
+                let Some(name) = c.name() else { continue };
+                for m in c.members() {
+                    if let ast::Member::Var(v) = m
+                        && v.sync().and_then(|s| s.audience).as_deref() == Some("viewers")
+                        && let Some(vn) = v.name()
+                    {
+                        viewers.push(format!("{VIEWERS}{}.{}\n", name.text, vn.text));
+                    }
+                }
+            }
+        }
+        viewers.sort();
+        viewers.dedup();
+        for line in viewers {
+            text.push_str(&line);
         }
         Interface {
             module: module.to_string(),

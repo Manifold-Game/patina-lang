@@ -525,7 +525,7 @@ engine to say whether an entity has it, and says so.
   `Style` (`.chat`, the default, `.title`, `.subtitle` or `.hint`) and `for:` how long a
   title, subtitle or hint stays up (`for: 3s`). Messages are sent when the run succeeds;
   a failed run sends none. The base library's `Zone.tell` tells the players in a zone
-  the same way.
+  the same way, and `Zone.players()` lists them.
 
 ```patina
 component Counter {

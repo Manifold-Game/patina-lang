@@ -10659,8 +10659,9 @@ impl Cx<'_> {
     }
 
     /// The first `sync(viewers)` var screen `key` shows, by its component's name and
-    /// the var's: what the build read of the screen's bindings, against the mod's own
-    /// components (a dependency's surface names no vars) [P6].
+    /// the var's: what the build read of the screen's bindings (its own screens' and
+    /// its dependencies'), against the mod's own components and the vars its
+    /// dependencies' surfaces mark [P6; A5].
     fn screen_shows_viewers(&self, key: &str) -> Option<(String, String)> {
         let prefix = format!("{key}#");
         let mut paths: Vec<&str> = self
@@ -10678,7 +10679,17 @@ impl Cx<'_> {
             }
             let bound = path.rsplit('/').next().unwrap_or(path);
             let mut chain = bound.split('.');
-            let comp = self.component_keyed(chain.next()?)?;
+            let comp_key = chain.next()?;
+            if let Some(var) = bound.split('.').nth(1)
+                && self
+                    .cx
+                    .prelude
+                    .dep_viewers
+                    .contains(&format!("{comp_key}.{var}"))
+            {
+                return Some((comp_key.to_string(), var.to_string()));
+            }
+            let comp = self.component_keyed(comp_key)?;
             let var = chain.next()?;
             let c = self
                 .cx
