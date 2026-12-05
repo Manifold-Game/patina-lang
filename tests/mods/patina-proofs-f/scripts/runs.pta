@@ -32,7 +32,7 @@ component Mover {
 
     on request go(player: Player) {
         tried = 1
-        let feet = try player.teleport(to: entity.position + 6m * .east)
+        let feet = player.teleport(to: entity.position + 6m * .east) ?? return
         tried = 2
         let n = 1 div zero
         tried = 3
