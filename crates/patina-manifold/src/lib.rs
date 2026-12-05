@@ -4002,7 +4002,10 @@ impl Backend {
                     function: id,
                     target: format!("{}:{}", input.key_ns, decls::snake(&p.comp.name)),
                     release: Some(p.sig.event_id) == self.resolved.release_event,
-                    motion_ended: false,
+                    // The end of a motion the item's own reaction started: the
+                    // engine hands it to that item alone (Q42).
+                    motion_ended: !p.server_only
+                        && Some(p.sig.event_id) == self.resolved.motion_ended_event,
                     action: p.sig.action.clone().unwrap_or_default(),
                     writes: Vec::new(),
                     name: p.sig.display_name(&p.comp.name),
