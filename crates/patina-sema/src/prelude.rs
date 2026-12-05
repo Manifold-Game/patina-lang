@@ -716,6 +716,7 @@ impl HostPrelude {
             | Ty::Distance
             | Ty::Speed
             | Ty::Acceleration
+            | Ty::Spin
             | Ty::Rate
             | Ty::Entity
             | Ty::Enum(_)
@@ -1073,7 +1074,8 @@ pub fn read(src: &str) -> (HostPrelude, Vec<Diagnostic>) {
                     | Ty::Time
                     | Ty::Distance
                     | Ty::Speed
-                    | Ty::Acceleration,
+                    | Ty::Acceleration
+                    | Ty::Spin,
                 ) => field_default(d, &pn.text, ty, &p, &mut diags),
                 _ => None,
             });

@@ -191,7 +191,9 @@ not listed here is still open.
   the owner, 2026-11-20, accepting the provisional call]. A mod's own function's
   parameter takes a default (`group named: string = ""`), a value written out, filled in
   at the call in the mod and in a dependent [built 2026-11-20, base-lib-3, below]; so do
-  the host's functions, struct fields and enum cases' values. <!-- proof: ladder examples/scripts/12-frost-staff/mistakes/f2.pta; ladder examples/scripts/08-grapple/grapple.pta; test crates/patina-db/tests/review_sema_rules.rs::s12_labels_out_of_order_are_one_error_that_says_so; test crates/patina-db/tests/review_sema_rules.rs::d61_a_labelled_argument_skips_the_defaults_before_it; test crates/patina-db/tests/review_sema_rules.rs::d61_a_default_fills_the_call_that_leaves_it_out; test crates/patina-db/tests/lang_core_1.rs::values_given_bare_run_compiled; test crates/patina-db/tests/x4_calls.rs::a_dependencys_default_fills_the_call; test crates/patina-syntax/tests/review_names.rs::sy12_labels_fields_and_cases_may_be_any_word; test crates/patina-db/tests/reference.rs::every_example_in_the_reference_compiles -->
+  the host's functions, struct fields and enum cases' values. `Part.turn(axis, to:,
+  over:)` turns evenly when no `ease` is given: the prelude's `ease` defaults to
+  `.linear` [the owner's decision, 2026-12-04]. <!-- proof: test crates/patina-db/tests/part_turn.rs::a_turn_without_its_ease_turns_evenly; ladder conformance/D16; ladder examples/scripts/12-frost-staff/mistakes/f2.pta; ladder examples/scripts/08-grapple/grapple.pta; test crates/patina-db/tests/review_sema_rules.rs::s12_labels_out_of_order_are_one_error_that_says_so; test crates/patina-db/tests/review_sema_rules.rs::d61_a_labelled_argument_skips_the_defaults_before_it; test crates/patina-db/tests/review_sema_rules.rs::d61_a_default_fills_the_call_that_leaves_it_out; test crates/patina-db/tests/lang_core_1.rs::values_given_bare_run_compiled; test crates/patina-db/tests/x4_calls.rs::a_dependencys_default_fills_the_call; test crates/patina-syntax/tests/review_names.rs::sy12_labels_fields_and_cases_may_be_any_word; test crates/patina-db/tests/reference.rs::every_example_in_the_reference_compiles -->
 - A call with three or more labelled arguments keeps the form its author wrote, on one
   line or one argument per line, up to the line width (100 characters of code). Past the
   width it always goes one per line. Labels are dimmed [decided by the owner,
@@ -226,11 +228,13 @@ not listed here is still open.
   set in code [recorded to match the compiler, 2026-11-20]. <!-- proof: test crates/patina-sema/tests/review_items.rs::s4_a_field_s_default_is_checked_where_it_is_written; test crates/patina-db/tests/review_sema_rules.rs::s12_a_member_whose_declaration_failed_is_one_error; error P0409; ladder examples/scripts/01-door/hinge.pta -->
 - Operators are symbols: `!`, `&&`, `||`. <!-- proof: test crates/patina-syntax/tests/tower_syntax.rs::arithmetic_and_comparisons_read_as_before; ladder examples/scripts/04-tower-defense/waves.pta -->
 - Units are part of numbers: time `ms s min h d` and `t` (ticks), angle `deg rad turn`,
-  distance `m cm`, and rates by division (`m/s`). A bare `0` works for any unit. Game time
+  distance `m cm`, and rates by division (`m/s`; an angle over a time, `180deg/s` or
+  `0.5turn/s`, is a spin, kept in radians a second, built 2026-12-04: it has no type
+  name to write yet). A bare `0` works for any unit. Game time
   is an API, not a unit (`on dawn`, `world.clock.now > 20:00`) [`h` and `d` listed to
   match the compiler, 2026-11-20]. A block timer's interval counts in ticks (`on every
   20t`, blocks-1b, below). (Not built yet: a time or a rate counted in ticks anywhere else,
-  `wait 20t` or `2/t`, P0902: how long a tick lasts is the world's.) <!-- proof: test crates/patina-db/tests/blocks_1b.rs::a_block_timer_in_ticks_is_the_engines_count_of_ticks; test crates/patina-db/tests/review_sema_numbers.rs::s9_a_plain_number_where_a_quantity_is_wanted_is_offered_its_own_unit; test crates/patina-syntax/tests/src/lex_test.rs::quantities_and_errors; ladder examples/scripts/03-minigame/mistakes/m2.pta; not-built a time or rate counted in ticks outside a block timer (P0902) -->
+  `wait 20t` or `2/t`, P0902: how long a tick lasts is the world's.) <!-- proof: test crates/patina-db/tests/blocks_1b.rs::a_block_timer_in_ticks_is_the_engines_count_of_ticks; test crates/patina-db/tests/spin.rs::a_spin_is_kept_in_radians_a_second; test crates/patina-db/tests/spin.rs::a_spin_for_a_time_is_an_angle; test crates/patina-db/tests/spin.rs::a_spin_and_an_angle_do_not_add; ladder conformance/D10; test crates/patina-db/tests/review_sema_numbers.rs::s9_a_plain_number_where_a_quantity_is_wanted_is_offered_its_own_unit; test crates/patina-syntax/tests/src/lex_test.rs::quantities_and_errors; ladder examples/scripts/03-minigame/mistakes/m2.pta; not-built a time or rate counted in ticks outside a block timer (P0902) -->
 - `2/s` is a rate: a number over a time is a rate, a number over a rate is a time, and a
   rate times a time is a number [decided under the owner's delegation, 2026-11-14]. <!-- proof: test crates/patina-db/tests/tower_defense.rs::a_rate_and_a_time; ladder examples/scripts/04-tower-defense/mistakes/t1.pta -->
 - `+=`, `-=`, `*=` and `/=` exist; `++` and `--` don't [C6]. <!-- proof: test crates/patina-sema/tests/check.rs::the_counter_checks; test crates/patina-db/tests/review_sema_numbers.rs::s9_a_quantity_is_scaled_by_a_plain_number; test crates/patina-syntax/tests/src/lib_test.rs::rejected_syntax_is_refused -->
@@ -244,7 +248,7 @@ not listed here is still open.
   float never quietly becomes an int: the checker offers `div`, `round`, `floor` or `ceil`,
   and `x /= 2` on an int is the same error. Units carry through (`8min / 2` is `4min`,
   `10m / 2s` is `5 m/s`, `30s / 10s` is `3.0`). There is no percent unit: fractions are
-  plain decimals (`let fee = 0.05`) [B8]. <!-- proof: test crates/patina-db/tests/review_sema_numbers.rs::s9_slash_divides_exactly; test crates/patina-db/tests/review_sema_numbers.rs::s9_a_float_from_slash_does_not_become_an_int; test crates/patina-sema/tests/check.rs::exact_division_is_not_whole_number_division; test crates/patina-ir/tests/opt.rs::a_power_of_two_is_a_shift_and_a_mask; error P0304 -->
+  plain decimals (`let fee = 0.05`) [B8]. <!-- proof: test crates/patina-db/tests/float_to_int.rs::a_float_given_to_an_int_is_offered_a_whole_number; ladder conformance/D17; test crates/patina-db/tests/review_sema_numbers.rs::s9_slash_divides_exactly; test crates/patina-db/tests/review_sema_numbers.rs::s9_a_float_from_slash_does_not_become_an_int; test crates/patina-sema/tests/check.rs::exact_division_is_not_whole_number_division; test crates/patina-ir/tests/opt.rs::a_power_of_two_is_a_shift_and_a_mask; error P0304 -->
 - Numbers follow B8 as written. An int used where a float is wanted in arithmetic becomes
   that float. A quantity over or times a plain number keeps its unit (`8min / 2`,
   `t *= 2`, `t *= 2.0`); `x /= 2.0` on a float is fine; `t *= 2s` is an error. A bare
@@ -634,7 +638,7 @@ each call below PROVISIONAL, owner to confirm, with its alternative]:
   request is the mod's own component's (P0863) and handler's (P0864), named written out
   (P0862); its values go by their names, and `on:` is the entity it is about, this
   component's own when left out. A record of a kind of data isn't sent from client code
-  yet (P0865). The alternative: the request named by a string. <!-- proof: test crates/patina-db/tests/items_screens.rs::client_code_sends_a_request_its_handler_reads; test crates/patina-db/tests/items_screens.rs::a_request_sent_is_named_written_out_and_is_the_mods_own; test e2e/manifold/tests/client_team.rs::client_code_s_request_reaches_the_server_s_handler; error P0862; error P0863; error P0864; test crates/patina-db/tests/reference.rs::every_example_in_the_reference_compiles; untested on: naming another entity -->
+  yet (P0865). The alternative: the request named by a string. <!-- proof: test crates/patina-db/tests/items_screens.rs::client_code_sends_a_request_its_handler_reads; test crates/patina-db/tests/items_screens.rs::a_request_sent_is_named_written_out_and_is_the_mods_own; test e2e/manifold/tests/client_team.rs::client_code_s_request_reaches_the_server_s_handler; error P0862; error P0863; error P0864; test crates/patina-db/tests/error_codes.rs::p0865_client_code_sends_a_record; error P0865; untested on: naming another entity -->
 - **A dropped request** is said in the mod's script log, one warning text at its handler,
   not a reported problem. The alternative: a `report`ed problem. <!-- proof: test crates/patina-db/tests/items_screens.rs::a_request_whose_values_are_not_its_handlers_is_dropped_in_words -->
 - **A server `on release`'s `held`** comes through the press's relay, a tick after the
@@ -1573,7 +1577,7 @@ owner, 2026-11-20, accepting the provisional call]:
   This refusal is O4's last part for 1.0: `wait` on another mod's `pub` event or a placed
   thing's event stays refused with P0820's words, and O4 is closed [the owner's decision,
   2026-12-04]. Handlers hear both (`on hinge.opened`, `on listing.bought`); a task that
-  needs one sets a var there and waits `until` it. <!-- proof: untested every P0820 refusal (another mod's component's event, a host event other than PathFollower.arrived, from a block's code, a placed thing's event) and a brain's task waiting for an event: no test or expected mistake names P0820 -->
+  needs one sets a var there and waits `until` it. <!-- proof: test crates/patina-db/tests/error_codes.rs::p0820_a_wait_for_a_dependencys_event; test crates/patina-db/tests/error_codes.rs::p0820_a_wait_for_a_host_event_other_than_arrived; test crates/patina-db/tests/error_codes.rs::p0820_a_wait_in_a_blocks_code; test crates/patina-db/tests/error_codes.rs::p0820_a_wait_for_a_placed_things_event; test crates/patina-db/tests/error_codes.rs::p0492_a_brains_task_waiting_for_an_event; error P0820; error P0492; ladder conformance/T6 -->
 - **An event raised before the wait began is not seen**, and a wait matches its event by
   the event's key, two arms on one event told apart by the raise's entity: none is kept
   for a wait that comes after it. <!-- proof: untested that an event raised before the wait began is not seen, and that two arms on one event are told apart by the raise's entity -->
@@ -2209,8 +2213,8 @@ in bulk-12; each call below decided under the owner's delegation, with its alter
   condition a compute-only function returning `bool`, an impulse an `event` [H2]. <!-- proof: test crates/patina-db/tests/creatures_check.rs::a_name_two_components_have_is_written_with_its_component; test crates/patina-db/tests/creatures_check.rs::each_place_takes_its_shape; test crates/patina-db/tests/creatures_check.rs::a_hooks_signature_is_the_scripts_error; test crates/patina-db/tests/creatures_check.rs::an_event_is_heard; error P0481; error P0482; test crates/patina-db/tests/creatures_check.rs::a_world_components_function_is_a_hook; test crates/patina-db/tests/creatures_check.rs::a_world_hook_is_checked_both_ways; test crates/patina-db/tests/creatures_backend.rs::a_world_components_function_is_a_hook_on_no_component; ladder conformance/H2; untested a world hook running in the engine (its call on the world's carrier) -->
 - The compiler reads brain files and checks both ways: wrong names and shapes are errors
   in the brain file, deleting a used function is an error in the script, renaming a var,
-  a function or a component updates both (the language server's rename). Shared and parent brains are checked per creature. Data passes no arguments;
-  reuse comes from components. No global keys: hook names are kept per mod, so a brain
+  a function or a component updates both (the language server's rename). Shared and
+  parent brains are checked per creature (not built yet). Data passes no arguments; reuse comes from components. No global keys: hook names are kept per mod, so a brain
   file names its own mod's code as above and another mod's with that mod's name
   (`Script("base-logic:flee_score")`). Code in the brain's own mod needs no `pub`; a hook
   another mod's brain names must be `pub` (X4), and it runs as its own mod [H2; hooks
@@ -2507,7 +2511,8 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
   prediction salt (a per-world value every player receives; never the terrain seed), the
   player, the press's input tick and the handler, and then counts its calls; `now()` is
   an error. Maths functions compile to the engine's deterministic versions (bit-identical
-  on native and browser); every collection and query has a fixed order. The studio
+  on native and browser): `sin(angle)` is libm's `sin`, as `manifold-det` routes it,
+  ported into the module, so no host's own `sin` is asked; every collection and query has a fixed order. The studio
   compares predicted runs on both sides and shows where they diverged: the first effect
   that differs, in the engine's journal order, not the source's. A run's synced writes
   come first (component by component in type-id order, each component's changed vars in
@@ -2520,7 +2525,7 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
   pinned by the compiler's `e2e/manifold/tests/frost.rs`, where `casts += 1` is effect
   0 below the cooldown it started]. The same rules
   keep server code repeatable for replays; only `now()` and client code may differ per
-  machine [P7; the salt agreed with the script-host-predicted engine spec, 2026-11-09]. <!-- proof: test e2e/manifold/tests/frost.rs::a_cast_the_server_refuses_is_undone; test e2e/manifold/tests/publish.rs::every_case_of_the_examples_is_compared_and_runs; untested random in predicted code seeded from the prediction salt; untested now() refused in predicted code; untested maths compiling to the engine's deterministic versions -->
+  machine [P7; the salt agreed with the script-host-predicted engine spec, 2026-11-09]. <!-- proof: test e2e/manifold/tests/frost.rs::a_cast_the_server_refuses_is_undone; test e2e/manifold/tests/publish.rs::every_case_of_the_examples_is_compared_and_runs; untested random in predicted code seeded from the prediction salt; test crates/patina-ir/tests/maths.rs::sin_is_the_engines_to_the_bit; test crates/patina-db/tests/maths.rs::sin_runs_in_predicted_code; test crates/patina-db/tests/maths.rs::sin_of_an_angle_is_a_number; ladder conformance/P7 -->
 
 - Predicted code is checked where it is written (P3), at the line, outside `server
   { }`: reading a plain `var`, changing one, calling the host for what only the server
@@ -2542,9 +2547,9 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
   other entities, it acts on the body's own lasting identity (`emit`, `start`, amounts),
   and a host call there is the server's. Outside a block, predicted code makes only calls
   both machines answer, and the engine fails a predicted run that makes a server-only
-  call there [decided by the owner, 2026-11-11; the engine's check, 2026-11-13]. (Not
-  built yet: a call through a trait inside `server { }` is refused, P0849; the compiler
-  is to allow it [the owner's decision, 2026-12-04].) <!-- proof: test e2e/manifold/tests/probes_predicted.rs::a_server_block_emits_and_starts_on_the_pressers_body; test crates/patina-db/tests/review_backend_predicted.rs::p2_a_server_block_emits_and_starts_on_the_pressers_body; test e2e/manifold/tests/probes_predicted.rs::a_server_block_may_despawn_what_the_aim_hit; test crates/patina-db/tests/review_backend_predicted.rs::predicted_code_outside_a_block_calls_only_what_both_machines_answer; test e2e/manifold/tests/frost.rs::a_cast_slows_the_one_it_hits_on_both_machines; untested the engine failing a predicted run that makes a server-only call outside a block; not-built a call through a trait in a server block (P0849) -->
+  call there [decided by the owner, 2026-11-11; the engine's check, 2026-11-13]. A call
+  through a trait inside `server { }` is the server's too [the owner's decision,
+  2026-12-04; built the same day]. <!-- proof: test crates/patina-db/tests/freeze.rs::a_call_through_a_trait_inside_server_is_the_servers; test e2e/manifold/tests/probes_predicted.rs::a_server_block_calls_through_a_trait; test e2e/manifold/tests/probes_predicted.rs::a_server_block_emits_and_starts_on_the_pressers_body; test crates/patina-db/tests/review_backend_predicted.rs::p2_a_server_block_emits_and_starts_on_the_pressers_body; test e2e/manifold/tests/probes_predicted.rs::a_server_block_may_despawn_what_the_aim_hit; test crates/patina-db/tests/review_backend_predicted.rs::predicted_code_outside_a_block_calls_only_what_both_machines_answer; test e2e/manifold/tests/frost.rs::a_cast_slows_the_one_it_hits_on_both_machines; untested the engine failing a predicted run that makes a server-only call outside a block -->
 - Predicted code may change synced vars of components it `needs` on the same body,
   through their functions: the engine lets the player's machine write exactly the synced
   parts of the handler's component and of the components it needs on that body. Changes
@@ -2834,13 +2839,16 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
   refuses a version number that understates them. Servers check dependents at load and
   refuse with a clear message (an optional dependency counts as absent), never failing
   mid-game. `deprecated("…")` keeps old items working with a warning until the next
-  major version; renamed data keys can carry an alias [X6]. (Built since crossmod-1:
+  major version; renamed data keys can carry an alias [X6]. There is no overloading by
+  label: a name is one function, so a new form of it is a parameter with a default
+  (`fn reset(hard: bool = false)`), and a second function of the name is P0402 [the
+  owner's decision, 2026-12-04]. (Built since crossmod-1:
   `patina publish` grades the release against the last one's interface and refuses a
   version that understates it; `deprecated("…")` warns a dependent's use, P0449; public
   data keys are in the graded interface, 2026-11-22; renamed data keys keep their old keys
   as aliases (`was`, the engine's data stage, batch V); `deprecated` on a struct's field and
   a trait's function, warned where a dependent reads or gives the field or calls the
-  function, 2026-12-01.) <!-- proof: test crates/patina/tests/publish_driver.rs::x6_a_release_whose_version_understates_its_change_is_refused; test crates/patina-sema/tests/src/grade_test.rs::a_version_that_understates_its_grade_is_refused; test crates/patina-db/tests/crossmod.rs::i_what_a_dependency_deprecates_is_on_its_surface_and_warned_where_used; error P0449; test crates/patina/tests/publish_driver.rs::x6_a_public_data_key_gone_is_graded_breaking; test crates/patina-db/tests/creatures_asks.rs::a_renamed_style_named_by_its_old_key_is_warned_and_built_as_its_key_now; test crates/patina-db/tests/crossmod.rs::x6_a_deprecated_field_and_trait_function_are_warned_where_used; untested servers checking dependents at load and refusing a breaking provider with a clear message, and the studio's grading -->
+  function, 2026-12-01.) <!-- proof: test crates/patina/tests/publish_driver.rs::x6_a_release_whose_version_understates_its_change_is_refused; test crates/patina-sema/tests/src/grade_test.rs::a_version_that_understates_its_grade_is_refused; test crates/patina-db/tests/crossmod.rs::i_what_a_dependency_deprecates_is_on_its_surface_and_warned_where_used; error P0449; test crates/patina/tests/publish_driver.rs::x6_a_public_data_key_gone_is_graded_breaking; test crates/patina-db/tests/creatures_asks.rs::a_renamed_style_named_by_its_old_key_is_warned_and_built_as_its_key_now; test crates/patina-db/tests/crossmod.rs::x6_a_deprecated_field_and_trait_function_are_warned_where_used; test crates/patina-db/tests/no_overloading.rs::a_function_declared_twice_is_an_error; test crates/patina-db/tests/no_overloading.rs::a_new_form_is_a_parameter_with_a_default; ladder conformance/X6; untested servers checking dependents at load and refusing a breaking provider with a clear message, and the studio's grading -->
 - `internal fn` is one level between a component's own `fn` and `pub fn`: every
   component of its mod calls it, and the engine, and no other mod. Its mod's surface
   names it in a comment and doesn't declare it, so a dependent naming it is told why
@@ -2971,7 +2979,9 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
   2026-11-14]. <!-- proof: test crates/patina-db/tests/freeze.rs::a_mod_that_is_no_dependency_is_unknown_wherever_a_type_is_written; error P0608; ladder examples/scripts/09-freeze-spell/mistakes/r1.pta; test crates/patina/tests/crossmod_driver.rs::p_a_dependency_with_no_scripts_is_read_from_its_component; test crates/patina/tests/crossmod_driver.rs::p_a_dependency_given_as_its_published_package_is_built_against; test crates/patina-db/tests/freeze.rs::a_dependencys_type_may_be_named_by_its_mod; test crates/patina-db/tests/freeze.rs::own_names_win_and_a_name_two_dependencies_share_is_an_error_where_used; error P0609; test crates/patina-db/tests/freeze.rs::a_match_on_another_mods_enum_needs_else; error P0715; test crates/patina-db/tests/freeze.rs::a_dependencys_type_may_be_named_by_its_mod; untested a data pack's declaring-only script read for its surface -->
 - Predicted code may not ask the world (`world.all` goes in `server { }`) or call
   through a trait, a call the mod's own switch would settle included, in this compiler
-  [decided under the owner's delegation, 2026-11-14]. <!-- proof: test crates/patina-db/tests/freeze.rs::predicted_code_and_the_world; error P0848; error P0849 -->
+  [decided under the owner's delegation, 2026-11-14]. Inside `server { }` both are the
+  server's, as in a server handler (the entry "Inside `server { }`" above; the trait
+  call allowed by the owner's decision, 2026-12-04). <!-- proof: test crates/patina-db/tests/freeze.rs::predicted_code_and_the_world; test crates/patina-db/tests/freeze.rs::a_call_through_a_trait_outside_server_is_p0849; test crates/patina-db/tests/freeze.rs::a_call_through_a_trait_inside_server_is_the_servers; error P0848; error P0849 -->
 
 How crossmod-1 built mods working together [built 2026-11-20 and 21, against the slice;
 each call below decided under the owner's delegation, with its alternative; the engine
@@ -3157,7 +3167,7 @@ with its alternative]:
   `pub fn` on the same entity through the host, with a mod call's checks; `on
   hinge.opened` hears its `pub event`. Client code and a block can't yet (P0223), nor can
   a wait for such an event (P0820). The alternative: a dependency's component reached
-  only on an entity value, as before (`entity.Hinge.toggle()`). <!-- proof: test crates/patina-db/tests/x4_calls.rs::a_component_needs_a_dependencys_and_hears_its_event; test e2e/manifold/tests/needs_across_mods.rs::a_component_needs_another_mods_and_hears_its_event; test crates/patina-db/tests/x4_calls.rs::client_code_needs_only_its_own_mods; error P0223; untested a block refused a dependency's component, and a wait for a needed dependency's event (P0820, which no test names) -->
+  only on an entity value, as before (`entity.Hinge.toggle()`). <!-- proof: test crates/patina-db/tests/x4_calls.rs::a_component_needs_a_dependencys_and_hears_its_event; test e2e/manifold/tests/needs_across_mods.rs::a_component_needs_another_mods_and_hears_its_event; test crates/patina-db/tests/x4_calls.rs::client_code_needs_only_its_own_mods; error P0223; test crates/patina-db/tests/error_codes.rs::p0820_a_wait_for_a_dependencys_event; error P0820; untested a block refused a dependency's component -->
 - **A `pub component` is on its mod's surface with its `pub event`s**, even with no
   `pub fn`, so `with Hinge` names it. <!-- proof: test crates/patina-db/tests/x4_calls.rs::a_pub_component_and_its_pub_events_are_on_the_surface -->
 - **The base library's packs are what the examples build on**: the ladder and the
@@ -3216,7 +3226,9 @@ decided by the owner, 2026-11-20, accepting the provisional call, with its alter
   dependency's component's calls do. The alternative: the mod's own only. <!-- proof: test e2e/manifold/tests/base_mail.rs::a_game_withdraws_and_mails_coins_through_base_items -->
 - **A build learns sockets from a dependency's models** (`assets/**/*.model.ron`), and the
   ladder from the base packs', so `@base:hand_r` is base-humanoid's socket and the
-  examples' stand-in socket line is gone. The alternative: sockets only from the catalog. <!-- proof: test crates/patina-manifold/tests/src/assets_test.rs::a_models_sockets_are_sockets; ladder examples/scripts/08-grapple/grapple_rope.pta; untested a build reading a dependency's models (the examples' socket line is still in examples/assets.txt) -->
+  examples' stand-in socket line is gone (removed from `examples/assets.txt` 2026-12-04;
+  the compiler's own tests read a stand-in of base-humanoid's model as a build reads the
+  model). The alternative: sockets only from the catalog. <!-- proof: test crates/patina-manifold/tests/src/assets_test.rs::a_models_sockets_are_sockets; ladder examples/scripts/08-grapple/grapple_rope.pta; test crates/patina/tests/sockets_driver.rs::a_socket_is_a_dependencys_models -->
 - **Base `c9614c4`** adds the team kinds `base:party`, `base:guild` and `base:side` (with
   `Party`, `Guild` and `Side`), `Effects.apply(effect, for length: time)` in base-vitals,
   `Mail` in base-items (a world component a game names), `Coins.withdraw` across mods, a
@@ -3395,7 +3407,8 @@ except where marked]:
 - **Brush code.** `random(from: list)` gives `T` and fails the run on an empty list; a
   failed stroke is refused with its line. List indexing was built in brush code first, and
   is built everywhere since. `fn mask` is built in a cell brush; Enki's own masks are not
-  built in Patina yet and stay Lua for now (a brush of only a mask is refused). <!-- proof: test crates/patina-db/tests/brushes_stroke.rs::a_stroke_that_fails_says_its_line; test crates/patina-db/tests/brushes_check.rs::a_brushs_lists_are_read_by_index_and_drawn_from; test crates/patina-db/tests/brushes_build.rs::a_brushs_own_mask_narrows_where_it_paints; test e2e/manifold/tests/crossmod.rs::a_trait_call_and_its_event_carry_lists_maps_and_things; not-built a mask of its own for Enki's masks, which stay Lua -->
+  built in Patina yet and stay Lua for now (a brush of only a mask is refused, P0953, at
+  its mask). <!-- proof: test crates/patina-db/tests/brushes_check.rs::a_brush_of_only_a_mask_is_refused_at_its_mask; ladder conformance/E3; error P0953; test crates/patina-db/tests/brushes_stroke.rs::a_stroke_that_fails_says_its_line; test crates/patina-db/tests/brushes_check.rs::a_brushs_lists_are_read_by_index_and_drawn_from; test crates/patina-db/tests/brushes_build.rs::a_brushs_own_mask_narrows_where_it_paints; test e2e/manifold/tests/crossmod.rs::a_trait_call_and_its_event_carry_lists_maps_and_things; not-built a mask of its own for Enki's masks, which stay Lua -->
 - **Gizmos were left out** (P0956) until rung 18, below. `hinge_gizmo.pta` stays as
   written, its five labelled arguments on one line: R1 keeps the author's form within the
   width (the owner, 2026-11-21), so the formatter's corpus test lists no example. <!-- proof: test crates/patina-db/tests/gizmos_check.rs::the_ladders_gizmo_builds; ladder examples/scripts/10-scatter-brush/hinge_gizmo.pta; test crates/patina-syntax/tests/format_rules.rs::a_gizmos_handle_and_directions_format -->

@@ -302,7 +302,7 @@ under.
 | [P0846](p08.md#p0846-predicted-code-reads-a-setting-only-the-server-can-resolve) | error | Predicted code reads a setting only the server can resolve | `patina-sema/predict.rs` |
 | [P0847](p08.md#p0847-predicted-code-passes-on-the-entity-the-aim-hit) | error | Predicted code passes on the entity the aim hit | `patina-sema/predict.rs` |
 | [P0848](p08.md#p0848-predicted-code-asks-worldall) | error | Predicted code asks `world.all` | `patina-sema/predict.rs` |
-| [P0849](p08.md#p0849-a-call-through-a-trait-in-a-predicted-handler) | error | A call through a trait in a predicted handler | `patina-sema/predict.rs` |
+| [P0849](p08.md#p0849-a-call-through-a-trait-outside-server---in-a-predicted-handler) | error | A call through a trait outside `server { }` in a predicted handler | `patina-sema/predict.rs` |
 | [P0850](p08.md#p0850-client-code-changes-a-needed-components-var) | error | Client code changes a needed component's var | `patina-sema/check.rs` |
 | [P0851](p08.md#p0851-a-motions-values-are-too-large-for-the-engine) | error | A motion's values are too large for the engine | `patina-sema/items.rs` |
 | [P0852](p08.md#p0852-on-frame-in-a-server-component) | error | `on frame` in a server component | `patina-sema/items.rs` |
@@ -380,7 +380,7 @@ under.
 | [P0950](p09.md#p0950-a-gizmo-changes-something) | error | A gizmo changes something | `patina-sema/editor.rs` |
 | [P0951](p09.md#p0951-editor-code-waits-starts-a-task-or-emits) | error | Editor code waits, starts a task or emits | `patina-sema/editor.rs` |
 | [P0952](p09.md#p0952-sets-doesnt-name-a-setting) | error | `sets:` doesn't name a setting | `patina-sema/check.rs` |
-| [P0953](p09.md#p0953-an-on-stroke-brush-has-a-fn-mask) | error | An `on stroke` brush has a `fn mask` | `patina-sema/editor.rs` |
+| [P0953](p09.md#p0953-a-brushs-fn-mask-has-no-cell-to-narrow) | error | A brush's `fn mask` has no `cell` to narrow | `patina-sema/editor.rs` |
 | [P0954](p09.md#p0954-a-brushs-cell-reads-the-world-around-it) | error | A brush's `cell` reads the world around it | `patina-sema/editor.rs` |
 | [P0955](p09.md#p0955-randomfrom-isnt-given-a-list-by-its-name) | error | `random(from:)` isn't given a list by its name | `patina-sema/check.rs` |
 | [P0958](p09.md#p0958-editor-code-calls-what-its-sandbox-doesnt-have) | error | Editor code calls what its sandbox doesn't have | `patina-sema/editor.rs` |

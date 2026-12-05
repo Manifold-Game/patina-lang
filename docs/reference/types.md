@@ -57,6 +57,10 @@ carry through arithmetic:
 - a quantity over the same kind is a plain `float` (`30s / 10s` is `3.0`);
 - a distance over a time is a `speed`, and a speed for a time is a `distance`;
 - a speed over a time is an `acceleration`, and an acceleration for a time is a `speed`;
+- an angle over a time is a spin (`180deg/s`), a spin for a time is an `angle`, and an
+  angle over a spin is a `time`. A spin has no type name to write yet: a value gives
+  it, as `let spin = 180deg/s` does, and text shows it once it is a plain number
+  (`{round(s / 1deg/s)}`);
 - a number over a time is a `rate` (`2/s`), a number over a rate is a `time`, and a rate
   times a time is a plain number;
 - adding or comparing two quantities needs the same kind, and a plain number is not a
@@ -64,6 +68,11 @@ carry through arithmetic:
 
 A quantity becomes plain by dividing by its unit: `round(t / 1s)` is the whole seconds
 in `t`.
+
+`sin(a)` is the sine of an angle, a plain `float`: `sin(30deg)` is `0.5`. It takes an
+angle, not a plain number (`sin(x * 1rad)` reads a number as radians). It is the
+engine's deterministic sine, the same bits on every machine, so predicted code may use
+it ([Predicted handlers](events.md#predicted-handlers)). `sin` is the language's only maths function yet.
 
 ```patina
 component Runner {

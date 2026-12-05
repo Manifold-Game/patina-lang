@@ -443,6 +443,7 @@ pub fn flat(ty: Ty) -> Vec<ValTy> {
         | Ty::Distance
         | Ty::Speed
         | Ty::Acceleration
+        | Ty::Spin
         | Ty::Rate => vec![ValTy::F64],
         Ty::Bool | Ty::Enum(_) => vec![ValTy::I32],
         // A block read as a type: the cell's value [B6; blocks-1].
@@ -2997,6 +2998,7 @@ impl Lw<'_> {
             // An int as the float of the same value (`total / among`) [B8].
             TK::ToFloat(..) => self.expr_to_float(e),
             TK::ToInt(..) => self.expr_to_int(e),
+            TK::Maths(..) => self.expr_maths(e),
             TK::Int(..) | TK::Float(..) | TK::Bool(..) => self.expr_leaf(e),
             TK::ModLoaded(..) => self.expr_mod_loaded(e),
             TK::Str(..) | TK::Asset(..) => self.expr_str(e),
@@ -3625,6 +3627,7 @@ impl Lw<'_> {
                 | TK::Field { .. }
                 | TK::If { .. }
                 | TK::ToInt { .. }
+                | TK::Maths { .. }
                 | TK::ToFloat { .. }
                 | TK::Some { .. }
                 | TK::None
@@ -5334,6 +5337,25 @@ impl Lw<'_> {
                 outs.into_iter().map(Operand::Local).collect()
             }
         }
+    }
+
+    /// `sin(angle)`: a call of the maths runtime's function, the engine's
+    /// deterministic version [P7].
+    fn expr_maths(&mut self, e: &TE) -> Vec<Operand> {
+        let TK::Maths(f, x) = &e.kind else {
+            unreachable!("`expr_maths` lowers its own kind")
+        };
+        let v = self.expr(x);
+        let name = match f {
+            patina_sema::thir::Maths::Sin => crate::maths::SIN,
+        };
+        let out = self.temp(ValTy::F64);
+        self.emit(Inst::Call {
+            callee: Callee::Func(name.into()),
+            args: vec![v[0].clone()],
+            results: vec![out],
+        });
+        vec![Operand::Local(out)]
     }
 
     fn expr_vec_op(&mut self, e: &TE) -> Vec<Operand> {
@@ -9209,6 +9231,7 @@ impl Lw<'_> {
             | Ty::Distance
             | Ty::Speed
             | Ty::Acceleration
+            | Ty::Spin
             | Ty::Rate => {
                 vec![Piece::Float]
             }

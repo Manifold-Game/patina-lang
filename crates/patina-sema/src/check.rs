@@ -1010,6 +1010,7 @@ fn patina_ir_flat(t: Ty) -> Option<char> {
         | Ty::Distance
         | Ty::Speed
         | Ty::Acceleration
+        | Ty::Spin
         | Ty::Rate => Some('f'),
         _ => None,
     }
@@ -3509,6 +3510,7 @@ impl Cx<'_> {
                         Ty::Distance => "a distance",
                         Ty::Speed => "a speed",
                         Ty::Acceleration => "an acceleration",
+                        Ty::Spin => "a spin",
                         Ty::Rate => "a rate",
                         _ => "a time",
                     };
@@ -3557,11 +3559,29 @@ impl Cx<'_> {
             }
         }
         let (w, h) = (self.a(want), self.a(e.ty));
+        // A float never quietly becomes an int: the checker offers `div`, `round`,
+        // `floor` or `ceil` [B8].
+        let whole = want == Ty::Int && e.ty == Ty::Float;
         self.report(diag(|| {
-            Diagnostic::error(
+            let d = Diagnostic::error(
                 "P0301",
                 e.range,
                 format!("{what} must be {w}, but this is {h}"),
+            );
+            if !whole {
+                return d;
+            }
+            let edit = |at: u32, insert: &str| crate::diag::Edit {
+                range: TextRange::empty(at),
+                insert: insert.to_string(),
+                file: None,
+            };
+            d.help(
+                "a float never quietly becomes an int: make it a whole number with `round(x)`, `floor(x)` or `ceil(x)`, or divide whole numbers with `div`",
+            )
+            .fix_edits(
+                "Round it to a whole number",
+                vec![edit(e.range.start, "round("), edit(e.range.end, ")")],
             )
         }));
     }
@@ -12276,6 +12296,10 @@ impl Cx<'_> {
         if matches!(t.text.as_str(), "max" | "min") {
             return Some(self.min_max(t, args, range));
         }
+        // `sin(angle)`: the engine's deterministic maths on every host [P7].
+        if t.text == "sin" {
+            return Some(self.maths_call(t, args, range));
+        }
         // `random(in: 2..4)`: a whole number in a range, drawn from the world's seed
         // [T4].
         if t.text == "random" {
@@ -14190,6 +14214,32 @@ impl Cx<'_> {
         }
     }
 
+    /// `sin(angle)`: the sine of an angle, a plain number [P7]. A plain number is no
+    /// angle: it is offered its unit, as anywhere an angle is wanted (a bare `0` is
+    /// one).
+    fn maths_call(&mut self, t: &SyntaxToken, args: &[ast::Arg<'_>], range: TextRange) -> Expr {
+        let [arg] = args else {
+            self.report(diag(|| {
+                Diagnostic::error("P0216", range, format!("`{}` takes one angle", t.text))
+            }));
+            return error_expr(range);
+        };
+        let Some(v) = arg.value() else {
+            return error_expr(range);
+        };
+        let x = self.expr(v, Some(Ty::Angle));
+        let x = self.coerce(x, Ty::Angle);
+        if !x.ty.fits(Ty::Angle) {
+            self.expect(&x, Ty::Angle, &format!("`{}`'s value", t.text));
+            return error_expr(range);
+        }
+        Expr {
+            kind: ExprKind::Maths(crate::thir::Maths::Sin, Box::new(x)),
+            ty: Ty::Float,
+            range,
+        }
+    }
+
     /// `round(x)`, `floor(x)`, `ceil(x)` [B8].
     #[allow(clippy::wrong_self_convention)]
     fn to_int(&mut self, t: &SyntaxToken, args: &[ast::Arg<'_>], range: TextRange) -> Expr {
@@ -14877,6 +14927,10 @@ impl Cx<'_> {
             }
             (Ty::Speed, Ty::Time, BinOp::FDiv) => Some(Ty::Acceleration),
             (Ty::Speed, Ty::Acceleration, BinOp::FDiv) => Some(Ty::Time),
+            // A spin: an angle over a time, so for a time it is an angle [D10].
+            (Ty::Spin, Ty::Time, BinOp::Mul) | (Ty::Time, Ty::Spin, BinOp::Mul) => Some(Ty::Angle),
+            (Ty::Angle, Ty::Time, BinOp::FDiv) => Some(Ty::Spin),
+            (Ty::Angle, Ty::Spin, BinOp::FDiv) => Some(Ty::Time),
             // How often [T5]: one over a rate is the time between, a number over a
             // time is a rate, and a rate for a time is how many.
             (Ty::Float, Ty::Rate, BinOp::FDiv) => Some(Ty::Time),
@@ -15545,6 +15599,30 @@ impl Cx<'_> {
                     }
                     _ => None,
                 };
+                // A placed thing's event (`wait listing.bought`, `let listing:
+                // Listing`): a handler hears it (`on listing.bought`), a wait isn't
+                // built [O4 closed, the owner's decision 2026-12-04].
+                if need.is_none()
+                    && let AK::Name(t) = b.kind()
+                    && self.lookup(&t.text).is_none()
+                    && let Some(s) = me.settings.iter().find(|s| s.name == t.text && s.carries)
+                    && let Some((cn, _)) = &s.named
+                    && comps
+                        .iter()
+                        .find(|c| &c.name == cn)
+                        .is_some_and(|c| c.events.iter().any(|ev| ev.name == n.text))
+                {
+                    let (thing, event) = (t.text.clone(), n.text.clone());
+                    self.report(diag(|| {
+                        Diagnostic::error(
+                            "P0820",
+                            range,
+                            format!("waiting for an event of `{thing}`, a placed thing, isn't built in this compiler"),
+                        )
+                        .help(format!("hear it with a handler instead: `on {thing}.{event}`, and wait `until` a var it sets"))
+                    }));
+                    return Some(Err(()));
+                }
                 match need {
                     // A host part's event (`mover.arrived`): only `arrived` is
                     // waited on in this compiler.
@@ -16051,6 +16129,9 @@ impl Cx<'_> {
                     Ty::Acceleration => {
                         "make it a whole number of metres a second squared first: `{round(x / 1m/s/s)}`"
                     }
+                    Ty::Spin => {
+                        "make it a whole number of degrees a second first: `{round(x / 1deg/s)}`"
+                    }
                     Ty::Rate => "make it a whole number a second first: `{round(x * 1s)}`",
                     _ => "show the parts of it that text takes",
                 };
@@ -16277,6 +16358,7 @@ fn unit_of(want: Ty) -> &'static str {
         Ty::Distance => "m",
         Ty::Speed => "m/s",
         Ty::Acceleration => "m/s/s",
+        Ty::Spin => "deg/s",
         Ty::Rate => "/s",
         _ => "s",
     }

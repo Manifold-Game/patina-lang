@@ -261,8 +261,9 @@ result at once; if the server's answer differs, the presser's copy is undone. Pr
 code reads only what the player's machine has (its own body and aim, settings, synced
 vars, loaded blocks) and changes only what the engine can predict and undo (its
 component's synced vars, cooldowns, motions, cues and tags on its own body). Anything else
-goes in `server { … }`, which the player's machine skips. Predicted code can't wait, and
-`random` in it is seeded the same on both machines.
+goes in `server { … }`, which the player's machine skips. Predicted code can't wait,
+`random` in it is seeded the same on both machines, and maths (`sin`) is the engine's
+deterministic version, the same bits on both.
 
 An entity's gameplay tags read like a list: `entity.tags.contains(@t)`,
 `entity.tags.add(@t)` and `entity.tags.remove(@t)`. Predicted code reads and changes its

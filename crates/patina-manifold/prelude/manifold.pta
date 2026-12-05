@@ -73,9 +73,9 @@ host let Entity.model: Model = "guest:model"
 // A part of the model, by its name in the model.
 host fn Model.part(name: string) -> Part = "guest:part"
 
-// Turn the part about its own `axis` to angle `to`, over a time, eased. Every
-// machine sees the same turn; a failed run turns nothing.
-host fn Part.turn(axis: Axis, to: angle, over: time, ease: Ease) = "guest:part.turn"
+// Turn the part about its own `axis` to angle `to`, over a time, eased (evenly when no
+// `ease` is given). Every machine sees the same turn; a failed run turns nothing.
+host fn Part.turn(axis: Axis, to: angle, over: time, ease: Ease = .linear) = "guest:part.turn"
 
 // Play a sound at the entity, for the players in its range. Sent when the run
 // succeeds.

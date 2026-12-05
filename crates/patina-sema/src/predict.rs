@@ -76,7 +76,7 @@ struct Unsafe {
 struct Summary {
     unsafe_: Option<Unsafe>,
     /// The first call it makes through a trait, itself or through what it calls:
-    /// not built in a predicted handler, inside `server { }` or out.
+    /// the server's, so another mod's predicted code doesn't call it.
     through_trait: Option<Unsafe>,
     /// The first synced var its code changes, itself or through what it calls:
     /// fine in predicted code, a disagreement inside `server { }` (which only the
@@ -1318,18 +1318,19 @@ pub fn check(
                         .help("The player's machine has only what it can see."),
                     )),
                     // A thing may be another mod's, and the engine gives a predicted
-                    // run only the presser's own components: not built in either
-                    // half of a predicted handler in this compiler.
-                    Op::Trait(f) => out.push(
+                    // run only the presser's own components: outside `server { }`
+                    // it is the server's to call. Inside, code has a server
+                    // handler's powers [P3; the owner's decision, 2026-12-04].
+                    Op::Trait(f) if !in_server => out.push(wrap_fix(
                         Diagnostic::error(
                             "P0849",
                             at,
                             format!(
-                                "`{f}` is called through a trait, which isn't built in a `predicted` handler in this compiler yet."
+                                "`{f}` is called through a trait, and the thing may be another mod's, which only the server has: in predicted code it goes in `server {{ }}`"
                             ),
                         )
-                        .help("Make the call from a handler that isn't predicted: `emit` an event in `server { }` and call from its handler."),
-                    ),
+                        .help("The player's machine predicts only its own body's components; inside `server { }` the call is the server's."),
+                    )),
                     Op::Amount if !in_server => out.push(wrap_fix(Diagnostic::error(
                         "P0837",
                         at,
@@ -1389,24 +1390,8 @@ pub fn check(
                     // itself would.
                     Op::Call(c, f, _) => {
                         let callee = &components[c as usize].fns[f];
-                        // A call through a trait is not built in either half.
-                        if let Some(u) = summaries
-                            .get(&(c as usize, f))
-                            .and_then(|s| s.through_trait.as_ref())
-                        {
-                            let line = line_of(&u.file, u.range);
-                            out.push(
-                                Diagnostic::error(
-                                    "P0849",
-                                    at,
-                                    format!(
-                                        "`{}` {} ({} line {line}), which isn't built in a `predicted` handler in this compiler yet.",
-                                        callee.name, u.what, u.file
-                                    ),
-                                )
-                                .help("Make the call from a handler that isn't predicted: `emit` an event in `server { }` and call from its handler."),
-                            );
-                        }
+                        // A call through a trait is the server's here, as in a
+                        // server handler [the owner's decision, 2026-12-04].
                         if let Some(u) = summaries
                             .get(&(c as usize, f))
                             .and_then(|s| s.synced.as_ref())

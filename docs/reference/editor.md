@@ -75,7 +75,8 @@ narrows where it paints: for each position the editor asks the mask first, with 
 `cell`'s rules: it reads `at` and `now` only and changes nothing. It draws `random` from a
 stream of its own, so adding one doesn't change what `cell` draws. The player's tool mask
 applies before the brush sees a position, so both hold where it paints. An `on stroke`
-brush decides where it writes in its own code and has no mask (P0953).
+brush decides where it writes in its own code and has no mask (P0953), and a brush of
+only a mask is refused too (P0953): Enki's own masks aren't written in Patina yet.
 
 ```patina
 brush Glaze {

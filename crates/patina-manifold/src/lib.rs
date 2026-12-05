@@ -5073,6 +5073,9 @@ impl Backend {
         // The string functions the code calls, and no others [C02].
         let strings = patina_ir::strings::used(&m.functions);
         m.functions.extend(strings);
+        // The maths functions the code calls [P7].
+        let maths = patina_ir::maths::used(&m.functions);
+        m.functions.extend(maths);
         // The map functions the code calls, and no others.
         let maps = patina_ir::maps::used(&m.functions);
         m.functions.extend(maps);

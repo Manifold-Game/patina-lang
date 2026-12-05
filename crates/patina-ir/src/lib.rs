@@ -17,6 +17,7 @@ pub mod frame;
 pub mod lists;
 pub mod lower;
 pub mod maps;
+pub mod maths;
 pub mod opt;
 pub mod print;
 pub mod runtime;

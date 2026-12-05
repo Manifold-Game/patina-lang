@@ -729,6 +729,7 @@ fn does(b: &BodyIn<'_>, components: &[ComponentSig], prelude: &HostPrelude) -> V
                     | ExprKind::Match { .. }
                     | ExprKind::If { .. }
                     | ExprKind::ToInt(..)
+                    | ExprKind::Maths(..)
                     | ExprKind::ToFloat(_)
                     | ExprKind::Some(_)
                     | ExprKind::OptOr { .. }
