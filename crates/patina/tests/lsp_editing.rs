@@ -161,7 +161,7 @@ fn signature_help_shows_the_call_and_the_argument_being_written() {
     let s = c.signature(&hinge, after(&c, &hinge, "            to: "));
     let label = s["signatures"][0]["label"].as_str().unwrap();
     assert_eq!(
-        label, "fn Part.turn(axis: Axis, to: angle, over: time, ease: Ease)",
+        label, "fn Part.turn(axis: Axis, to: angle, over: time, ease: Ease = .linear)",
         "{s:#}"
     );
     assert_eq!(s["activeParameter"], 1, "{s:#}");
