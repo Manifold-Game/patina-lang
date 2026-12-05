@@ -264,10 +264,8 @@ fn finding_a_place_setting_in_the_world_is_server_codes() {
 
 client component Look {
     needs spawner: Spawner
-    var seen = 0.0
-
     on frame {
-        seen = entity.world_place(of: spawner.spawn_at).y / 1m
+        let seen = entity.world_place(of: spawner.spawn_at).y / 1m
     }
 }
 ";
@@ -275,7 +273,7 @@ client component Look {
     eprintln!("{got:?}");
     assert_eq!(
         got.iter().map(|e| e.0).collect::<Vec<_>>(),
-        ["P0858"],
+        ["P0854"],
         "{got:?}"
     );
 }

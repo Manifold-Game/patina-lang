@@ -1154,7 +1154,7 @@ call below decided within the rules, owner to confirm, with its alternative]:
   numbers only (a script's numbers reach a screen as `F32`); any other pair is false,
   not ordered as text. A side with no value makes any comparison false, `Ne` included,
   so a value not yet received never shows a "differs" row [decided under the owner's
-  delegation, 2026-12-04]. <!-- proof: test e2e/manifold/tests/screen_rows.rs::a_rows_button_is_greyed_by_a_comparison; test e2e/manifold/tests/screen_rows.rs::a_rows_press_asks_for_its_own_value; test e2e/manifold/tests/proofs_r7_3_screens.rs::ne_le_and_gt_compare_and_a_non_number_pair_or_a_side_with_no_value_is_false; untested Ne with a side with no value comparing false (the engine reads a missing side as a placeholder in RenderContext::read_field, so Ne holds: the ignored e2e/manifold/tests/proofs_r7_3_screens.rs::ne_with_a_side_with_no_value_is_false) -->
+  delegation, 2026-12-04]. <!-- proof: test e2e/manifold/tests/screen_rows.rs::a_rows_button_is_greyed_by_a_comparison; test e2e/manifold/tests/screen_rows.rs::a_rows_press_asks_for_its_own_value; test e2e/manifold/tests/proofs_r7_3_screens.rs::ne_le_and_gt_compare_and_a_non_number_pair_or_a_side_with_no_value_is_false; test e2e/manifold/tests/proofs_r7_3_screens.rs::ne_with_a_side_with_no_value_is_false -->
 
 - **A screen repeats a row over a synced list of structs** (TIER-2 D8): no new
   mechanism. The engine's `ForEach` already stamps a row per element of a list a
@@ -3159,14 +3159,18 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
   (`fn reset(hard: bool = false)`), and a second function of the name is P0402 [the
   owner's decision, 2026-12-04]. Adding a parameter with a default grades as breaking,
   since a dependent's compiled call passes every argument, until the compiler keeps an
-  entry of the old arity [the owner's decision, 2026-12-04]. (Built since crossmod-1:
+  entry of the old arity [the owner's decision, 2026-12-04]. Below 1.0 each grade moves
+  down one place, as Cargo reads versions: a removal or a change needs a new minor
+  version, and an addition a new patch (`0.4.1` with a function added is `0.4.2`, with
+  one removed `0.5.0`); `patina publish` refuses a version that says less and names the
+  least one that says it [Q44; the owner's decision, 2026-12-05]. (Built since crossmod-1:
   `patina publish` grades the release against the last one's interface and refuses a
   version that understates it; `deprecated("…")` warns a dependent's use, P0449; public
   data keys are in the graded interface, 2026-11-22; renamed data keys keep their old keys
   as aliases (`was`, the engine's data stage, batch V); `deprecated` on a struct's field and
   a trait's function, warned where a dependent reads or gives the field or calls the
   function, 2026-12-01; a `pub type` alias graded by the type it spells out,
-  2026-12-04. The studio's grading is not built.) <!-- proof: test crates/patina/tests/publish_driver.rs::x6_a_release_whose_version_understates_its_change_is_refused; test crates/patina-sema/tests/src/grade_test.rs::a_version_that_understates_its_grade_is_refused; test crates/patina-db/tests/crossmod.rs::i_what_a_dependency_deprecates_is_on_its_surface_and_warned_where_used; error P0449; test crates/patina/tests/publish_driver.rs::x6_a_public_data_key_gone_is_graded_breaking; test crates/patina-db/tests/creatures_asks.rs::a_renamed_style_named_by_its_old_key_is_warned_and_built_as_its_key_now; test crates/patina-db/tests/crossmod.rs::x6_a_deprecated_field_and_trait_function_are_warned_where_used; test crates/patina-db/tests/no_overloading.rs::a_function_declared_twice_is_an_error; test crates/patina-db/tests/no_overloading.rs::a_new_form_is_a_parameter_with_a_default; test crates/patina-sema/tests/src/grade_test.rs::a_pub_type_added_is_compatible_and_one_gone_breaks; test crates/patina-sema/tests/src/grade_test.rs::a_pub_type_naming_another_type_breaks_and_one_written_another_way_does_not; ladder conformance/X6; test e2e/manifold/tests/proofs_r7_c_load.rs::a_dependent_is_checked_at_load_by_exactly_what_it_uses; test e2e/manifold/tests/proofs_r7_c_load.rs::a_dependent_of_an_absent_optional_dependency_loads; not-built the studio's grading -->
+  2026-12-04. The studio's grading is not built.) <!-- proof: test crates/patina/tests/publish_driver.rs::x6_a_release_whose_version_understates_its_change_is_refused; test crates/patina-sema/tests/src/grade_test.rs::a_version_that_understates_its_grade_is_refused; test crates/patina-sema/tests/src/grade_test.rs::below_one_an_addition_is_a_patch_and_a_break_a_minor_and_the_refusal_names_the_version; test crates/patina/tests/publish_driver.rs::q40_q44_a_release_says_what_each_fn_reads_and_changes_and_an_addition_is_a_patch; test crates/patina-db/tests/crossmod.rs::i_what_a_dependency_deprecates_is_on_its_surface_and_warned_where_used; error P0449; test crates/patina/tests/publish_driver.rs::x6_a_public_data_key_gone_is_graded_breaking; test crates/patina-db/tests/creatures_asks.rs::a_renamed_style_named_by_its_old_key_is_warned_and_built_as_its_key_now; test crates/patina-db/tests/crossmod.rs::x6_a_deprecated_field_and_trait_function_are_warned_where_used; test crates/patina-db/tests/no_overloading.rs::a_function_declared_twice_is_an_error; test crates/patina-db/tests/no_overloading.rs::a_new_form_is_a_parameter_with_a_default; test crates/patina-sema/tests/src/grade_test.rs::a_pub_type_added_is_compatible_and_one_gone_breaks; test crates/patina-sema/tests/src/grade_test.rs::a_pub_type_naming_another_type_breaks_and_one_written_another_way_does_not; ladder conformance/X6; test e2e/manifold/tests/proofs_r7_c_load.rs::a_dependent_is_checked_at_load_by_exactly_what_it_uses; test e2e/manifold/tests/proofs_r7_c_load.rs::a_dependent_of_an_absent_optional_dependency_loads; not-built the studio's grading -->
 - `internal fn` is one level between a component's own `fn` and `pub fn`: every
   component of its mod calls it, and the engine, and no other mod. Its mod's surface
   names it in a comment and doesn't declare it, so a dependent naming it is told why
@@ -3185,10 +3189,26 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
   them together at one tick, or is refused with the errors at their call sites while the
   world keeps the last version that compiled; a dependent installed from the registry
   refuses the edit, naming what it uses [X6; agreed with the mod-calls engine spec,
-  2026-11-09]. (Not built: the interface's reads and changes of each `pub fn`, and a
-  session recompiling a provider's dependents, refusing with their errors at their call
-  sites, and a registry dependent refusing the edit; the engine's exact load check and its
-  swap of a provider and dependents saved together are built.) <!-- proof: test crates/patina-db/tests/crossmod.rs::d0_the_surface_marks_what_waits_and_says_what_a_component_offers; test crates/patina-sema/tests/src/grade_test.rs::a_function_gaining_a_mark_is_what_dependents_used; test crates/patina-db/tests/creatures_check.rs::a_surface_lists_its_pub_functions_and_which_compute_only; test e2e/manifold/tests/proofs_r7_c_load.rs::a_dependent_is_checked_at_load_by_exactly_what_it_uses; test e2e/manifold/tests/proofs_r7_c_load.rs::a_provider_edit_swaps_alone_or_with_its_dependents_or_is_refused; not-built the interface saying what each pub fn reads and changes; not-built the session recompiling a provider's dependents, their errors at their call sites, and a registry dependent's refusal -->
+  2026-11-09]. The published interface (`.patina/interface.pta`) says it on a comment line
+  just above each `pub fn`, worked out by the compiler from the body and everything of
+  its own mod it calls: `// reads level, Entity.position; changes event filled, level`,
+  each side sorted, `nothing` when empty; a var or setting of its own component by name,
+  another component's with it, a host member by its type (reading when the host admits
+  it in `read` mode), `event e`, `adds C`, `Amount.mint`, `random`, `block`, and another
+  mod's function by that mod (reading when its surface says it computes only). The line
+  is for the people who read the release: a dependent builds without it and grading
+  ignores it, so a function that comes to read or change something else is internal,
+  unless it loses `// computes only`. `patina build` writes no `.patina/interface.pta`:
+  it is the last release's record; a dependent beside the mod reads the surface from its
+  scripts or its component's `patina:interface` section [Q40; the owner's decision,
+  2026-12-05]. `patina watch <provider> --dependent <folder>` is the session: each
+  provider edit is checked against each dependent, refused with the dependent's errors
+  at its call sites and nothing written, or written with the dependents it changed.
+  (Not built: a registry dependent refusing the edit, which needs the platform to say
+  which installed mods came from the registry; the Studio's session, which will hold
+  the same check. The engine's exact load check, its swap of a provider and dependents
+  saved together, and its check of a dependent reloaded alone against the providers it
+  keeps are built.) <!-- proof: test crates/patina-db/tests/crossmod.rs::d0_the_surface_marks_what_waits_and_says_what_a_component_offers; test crates/patina-sema/tests/src/grade_test.rs::a_function_gaining_a_mark_is_what_dependents_used; test crates/patina-db/tests/creatures_check.rs::a_surface_lists_its_pub_functions_and_which_compute_only; test e2e/manifold/tests/proofs_r7_c_load.rs::a_dependent_is_checked_at_load_by_exactly_what_it_uses; test e2e/manifold/tests/proofs_r7_c_load.rs::a_provider_edit_swaps_alone_or_with_its_dependents_or_is_refused; test crates/patina-db/tests/published_effects.rs::each_pub_fn_is_said_to_read_and_change_what_its_body_and_its_calls_do; test crates/patina-db/tests/published_effects.rs::a_dependent_builds_against_the_surface_without_the_lines; test crates/patina-sema/tests/src/grade_test.rs::what_a_function_reads_and_changes_grades_internal; test crates/patina/tests/publish_driver.rs::q40_q44_a_release_says_what_each_fn_reads_and_changes_and_an_addition_is_a_patch; test crates/patina/tests/dev_dependents.rs::a_provider_edit_is_checked_against_its_dependents_and_refused_at_their_call_sites; not-built a registry dependent's refusal (needs the platform) -->
 - When a mod is removed, its things stay offline and untouched: blocks as the unknown
   placeholder with their data (they can't be broken or overwritten), its components on
   entities as offline records, its items in inventories as unusable placeholders. Other
@@ -3825,7 +3845,7 @@ except where marked]:
   entity's yaw as the engine keeps it (a positive yaw turns left, as the camera's does)
   and moved to its feet, with the language's own sine and cosine [r8/lang, building A2;
   named as the prelude names an entity's place, `position`, and its `socket`].
-  <!-- proof: test crates/patina-db/tests/place_settings.rs::a_place_setting_is_declared_as_three_distances_with_its_written_default; test crates/patina-db/tests/place_settings.rs::a_place_setting_the_entity_lacks_reads_its_declared_default; test crates/patina-db/tests/place_settings.rs::a_place_setting_reads_what_the_entity_holds; test crates/patina-db/tests/place_settings.rs::a_place_settings_default_writes_each_axis_as_a_distance; error P0433; test crates/patina-db/tests/place_settings.rs::a_place_setting_is_found_in_the_world_turned_by_the_entitys_facing; test e2e/manifold/tests/r8_lang.rs::a_place_setting_is_found_in_the_world_by_the_entitys_facing -->
+  <!-- proof: test crates/patina-db/tests/place_settings.rs::a_place_setting_is_declared_as_three_distances_with_its_written_default; test crates/patina-db/tests/place_settings.rs::a_place_setting_the_entity_lacks_reads_its_declared_default; test crates/patina-db/tests/place_settings.rs::a_place_setting_reads_what_the_entity_holds; test crates/patina-db/tests/place_settings.rs::a_place_settings_default_writes_each_axis_as_a_distance; error P0433; test crates/patina-db/tests/place_settings.rs::a_place_setting_is_found_in_the_world_turned_by_the_entitys_facing; test crates/patina-db/tests/place_settings.rs::finding_a_place_setting_in_the_world_is_server_codes; test e2e/manifold/tests/r8_lang.rs::a_place_setting_is_found_in_the_world_by_the_entitys_facing -->
 - **`handle.point(at:)` and `handle.box(at:, size:)`** each `.drag(sets: place, snap:)`:
   a point sets a place, a box its size, centred on its place; another kind is a type
   error at `sets:`. A snap is a distance, for each axis. <!-- proof: test crates/patina-db/tests/gizmos_build.rs::a_point_and_a_box_are_drawn_at_their_settings_in_the_entitys_frame; test crates/patina-db/tests/gizmos_check.rs::a_point_or_a_box_sets_a_place_not_an_angle -->
