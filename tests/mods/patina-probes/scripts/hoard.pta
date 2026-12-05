@@ -21,10 +21,8 @@ component Hoard {
         stage = 2
         wait 1s
         var text = "0123456789abcdef"
-        var left = times
-        while left > 0 {
+        for _ in 1..times {
             text = "{text}{text}"
-            left -= 1
         }
         stage = 3
         wait 2s

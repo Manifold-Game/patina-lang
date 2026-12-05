@@ -31,8 +31,9 @@ fn bytes_at(b: &[u8], at: &mut usize) -> Vec<u8> {
 }
 
 /// A chapter's title and its quests' titles, from its canonical bytes in base's
-/// schema (`Chapter`: `title: Words`, `icon: Key`, `order: Int`, `quests: [Quest]`;
-/// each `Quest` its `id`, `was`, `title: Words`, then fields this reads past).
+/// schema (`Chapter`: `title: Words`, `icon: Key`, `order: Int`, `version: Int`,
+/// `quests: [Quest]`; each `Quest` its `id`, `was`, `title: Words`, then fields this
+/// reads past).
 fn titles(entry: &[u8]) -> (LocalizedText, Vec<LocalizedText>) {
     let message = |b: Vec<u8>| -> LocalizedText {
         postcard::from_bytes(&b).expect("a Words field is a postcard LocalizedText")
@@ -41,6 +42,7 @@ fn titles(entry: &[u8]) -> (LocalizedText, Vec<LocalizedText>) {
     let title = message(bytes_at(entry, &mut at));
     bytes_at(entry, &mut at); // icon
     varint(entry, &mut at); // order
+    varint(entry, &mut at); // version
     let mut quests = Vec::new();
     // One quest a chapter in this test: its id, its `was`, then its title.
     if varint(entry, &mut at) > 0 {

@@ -188,10 +188,58 @@ fn every_option_of_a_quest_checks_and_builds() {
         "Struct(name: \"Choice\", offers: [\"QuestReward\"], fields: [",
         "(name: \"of\", ty: List(Trait(\"QuestReward\"))),",
         "Struct(name: \"Loot\", offers: [\"QuestReward\"], fields: [",
-        "(name: \"table\", ty: Key(\"manifold:loot-table\")),",
+        // Only servers load loot tables, and clients load the chapter: the key as a
+        // string, which the build checked and the server resolves at the roll.
+        "(name: \"table\", ty: String),",
     ] {
         assert!(schema.contains(line), "{line}\n---\n{schema}");
     }
+}
+
+/// A chapter reaches clients (the questbook screen reads it), and the engine refuses a
+/// kind clients load that names an entry of a registry only servers load. So a field
+/// of a loot table or a team kind is its key as a string in the schema, which the build
+/// still checks (P0615), and an item stays a `Key` the engine checks at load.
+#[test]
+fn a_server_only_assets_field_is_its_key_as_a_string() {
+    let types = TYPES.replace(
+        "pub struct Items: QuestReward {",
+        "pub struct TeamLoot: QuestReward {
+    team: TeamKind
+    tables: [LootTable] = []
+}
+
+pub struct Items: QuestReward {",
+    );
+    let Some(o) = build_types(
+        &types,
+        &with(
+            "(id: \"b\", title: \"B\", at: (x: 1, y: 0), rewards: [(id: \"r\", kind: TeamLoot(team: \"game:nope\"))]),",
+        ),
+    ) else {
+        return;
+    };
+    // The build still checks the key.
+    assert_eq!(
+        errors(&o).first().map(|(l, t, c, _)| (*l, t.as_str(), *c)),
+        Some((6, "game:nope", "P0615")),
+        "{:#?}",
+        errors(&o)
+    );
+    let Some(o) = build_types(&types, &with("")) else {
+        return;
+    };
+    o.clean();
+    let schema = schema(&o);
+    for line in [
+        "(name: \"team\", ty: String),",
+        "(name: \"tables\", ty: List(String), default: Some(\"[]\")),",
+        "(name: \"item\", ty: Key(\"manifold:item-kind\")),",
+    ] {
+        assert!(schema.contains(line), "{line}\n---\n{schema}");
+    }
+    assert!(!schema.contains("manifold:loot-table"), "{schema}");
+    assert!(!schema.contains("manifold:team-kind"), "{schema}");
 }
 
 #[test]

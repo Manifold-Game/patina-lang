@@ -33,6 +33,16 @@ fn registry_of(kind: &str) -> Option<&'static str> {
     })
 }
 
+/// Whether only servers load the registry (the engine's `Sides::Server`). A kind
+/// every host loads, as a mod's kinds are, can't name one of its entries with a
+/// `Key`: the engine refuses that at load, on clients too, though the entry's bytes
+/// hold only its key. So such a field is a `String`, the key itself: the build checks
+/// that it names an entry (P0615), and the server resolves it where the code uses it
+/// (`Loot.roll(table)` for a quest's loot reward at its claim).
+fn server_only(registry: &str) -> bool {
+    matches!(registry, "manifold:loot-table" | "manifold:team-kind")
+}
+
 /// Text for a RON string.
 fn quoted(s: &str) -> String {
     format!("{s:?}")
@@ -394,8 +404,8 @@ fn data_type(prelude: &HostPrelude, ty: Ty, words: bool) -> String {
                 .and_then(|t| t.asset_kind.as_deref())
                 .unwrap_or_default();
             match registry_of(kind) {
-                Some(r) => format!("Key({})", quoted(r)),
-                None => "String".into(),
+                Some(r) if !server_only(r) => format!("Key({})", quoted(r)),
+                _ => "String".into(),
             }
         }
         Ty::Enum(i) => format!(
