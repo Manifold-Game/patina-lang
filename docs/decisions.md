@@ -321,7 +321,7 @@ not listed here is still open.
   wrapping would corrupt game state quietly, and behaviour that differed between dev
   and release would break replays and determinism, which depend on every machine
   running the same code the same way [decided under the owner's delegation,
-  2026-11-10]. <!-- proof: test e2e/manifold/tests/probes_server.rs::each_int_operator_overflows_as_a_fault; test crates/patina-ir/tests/overflow.rs::addition_faults_past_either_end; test crates/patina-ir/tests/overflow.rs::compound_assignment_and_negation_fault_too; test e2e/manifold/tests/counter.rs::the_click_counter_end_to_end; test e2e/manifold/tests/proofs_r8_harness_browser_overflow.rs::an_int_overflow_fails_the_run_on_the_browser_host -->
+  2026-11-10]. <!-- proof: test e2e/manifold/tests/probes_server.rs::each_int_operator_overflows_as_a_fault; test crates/patina-ir/tests/overflow.rs::addition_faults_past_either_end; test crates/patina-ir/tests/overflow.rs::compound_assignment_and_negation_fault_too; test e2e/manifold/tests/counter.rs::the_click_counter_end_to_end; untested the same fault on the browser host (the browser backend cannot recover a failed instance: the overflow traps, the mod is disabled and the session halts, as e2e/browser/overflow shows) -->
 - Assets are literals: `@base:door_creak`. <!-- proof: ladder examples/scripts/01-door/mistakes/k1.pta; test e2e/manifold/tests/door.rs::the_locked_door_end_to_end -->
 - `text` is for player-facing words: it is collected for translation automatically, and
   `{count}` becomes a variable. `string` is internal and never translated [C11]. (Built
