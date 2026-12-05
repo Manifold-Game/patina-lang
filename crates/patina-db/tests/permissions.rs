@@ -319,7 +319,7 @@ fn an_edit_a_players_run_reaches_asks_to_act_as_them() {
     };
     // Each node once for the file, at the first edit a player's run reaches: the
     // request's own. The started call's needs the same nodes; the timer's none.
-    let acting = "`World.set_block` in a run a player caused (a use or a request, or a call one starts) acts as that player, so it needs";
+    let acting = "`World.set_block` in a run a player caused (a use, a touch, a gift, a press or a request, a call one starts, or a call from another mod's) acts as that player, so it needs";
     assert_eq!(
         said(&o),
         [

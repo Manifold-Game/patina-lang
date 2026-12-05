@@ -97,6 +97,11 @@ pub(crate) const MAX_FRAMES: i32 = 32;
 /// and names a task by its innermost frame, never this one.
 pub const PLAYER_FRAME: &str = "patina.run.player";
 
+/// The shape ledger's row that says a release declared [`PLAYER_FRAME`]'s wait
+/// site: no part's name (a part's is a component's in snake case), so no part's
+/// row [Q36].
+pub const PLAYER_FRAME_ROW: &str = "-patina-run-player";
+
 /// [`PLAYER_FRAME`]'s function number.
 pub fn player_frame_fn() -> u32 {
     patina_ir::suspend::function_id(PLAYER_FRAME)

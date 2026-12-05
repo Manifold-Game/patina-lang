@@ -316,6 +316,14 @@ impl Scripted {
             }
             "manifold:core/diagnostics#enter" | "manifold:core/diagnostics#leave" => vec![],
             "manifold:world/world-time#tick-rate" => vec![Val::I32(self.tick_rate)],
+            // No other mod's call is being answered: no player carried into it; and
+            // a carry to the next call is taken (a test that calls across mods
+            // answers itself) [Q34].
+            "manifold:interop/calls#run-player" => {
+                cx.u8(args[0].i32() as u32, 0);
+                vec![]
+            }
+            "manifold:interop/calls#carry-player" => vec![],
             // The world an entity is in: none named, so the code's `world` is the
             // default world, as before O8 (a test that moves things answers itself).
             "manifold:world/world-spaces#space-of" => {

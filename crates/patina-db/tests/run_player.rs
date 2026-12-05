@@ -429,3 +429,328 @@ fn a_players_task_keeps_them_as_one_of_the_engines_32_frames() {
         "{failing:#?}"
     );
 }
+
+// ---- the owner's Q33 to Q36 (2026-12-05) ------------------------------------------
+
+/// A mason whose touch, gift and plain press each edit, and a `pub fn` another mod
+/// calls that edits.
+const HANDS: &str = "component Mason {
+    sync var count = 0
+
+    on touch(other: Player) {
+        world.set_block(BlockPos(x: 1, y: 2, z: 3), to: @base:stone) ?? return
+        count = 1
+    }
+
+    on given(stack: ItemStack, by: Player) {
+        world.set_block(BlockPos(x: 1, y: 2, z: 3), to: @base:stone) ?? return
+        count = 2
+    }
+
+    on press(@game:cast) {
+        world.set_block(BlockPos(x: 1, y: 2, z: 3), to: @base:stone) ?? return
+        count = 3
+    }
+
+    pub fn place() {
+        world.set_block(BlockPos(x: 1, y: 2, z: 3), to: @base:stone) ?? return
+        count = 4
+    }
+}
+";
+
+#[test]
+fn q35_a_touchs_edit_acts_as_the_player_who_touched() {
+    let Some(backend) = backend() else { return };
+    let linked = linked(build(&backend, &[("mason.pta", HANDS)]));
+    let (h, actors) = host(&backend, Some(9));
+    let mut run = Run::new(&linked, h);
+    run.dispatch("Mason", "touch", POST, USER).expect("runs");
+    assert_eq!(count(&mut run), Bytes::default().int(1).done());
+    assert_eq!(
+        actors.borrow().as_slice(),
+        [(0, 9, ID.0 as i64, ID.1 as i64)],
+        "as the player who touched, not the mod"
+    );
+}
+
+#[test]
+fn q35_a_gifts_edit_acts_as_the_player_who_gave() {
+    let Some(backend) = backend() else { return };
+    let linked = linked(build(&backend, &[("mason.pta", HANDS)]));
+    let (mut h, actors) = host(&backend, Some(9));
+    // The stack lifted from where the gift is: whatever it holds, the edit's actor
+    // is what is read.
+    h.on("manifold:item/items#lift", ok);
+    h.on("manifold:item/inventory#lift", ok);
+    let mut run = Run::new(&linked, h);
+    let out = run.call(
+        "patina.dispatch.Mason.given",
+        &[
+            Val::I32(1),
+            Val::I64(POST.0 as i64),
+            Val::I64(POST.1 as i64),
+            Val::I64(USER.0 as i64),
+            Val::I64(USER.1 as i64),
+            Val::I32(0),
+            Val::I32(0),
+            Val::I32(1),
+            Val::I32(0),
+            Val::I32(0),
+            Val::I32(0),
+        ],
+    );
+    let failing = run.host().failing.clone();
+    let asked: Vec<String> = run.host().log.iter().map(|a| a.name.clone()).collect();
+    out.unwrap_or_else(|e| panic!("{e:?}; {failing:#?}; {asked:#?}"));
+    assert_eq!(
+        actors.borrow().as_slice(),
+        [(0, 9, ID.0 as i64, ID.1 as i64)],
+        "as the player who gave, not the mod"
+    );
+}
+
+#[test]
+fn q35_a_plain_presss_edit_acts_as_the_presser() {
+    let Some(backend) = backend() else { return };
+    let linked = linked(build(&backend, &[("mason.pta", HANDS)]));
+    // The relay's event is raised on the presser's body: its handler's run is theirs.
+    let relay = linked
+        .pir
+        .functions
+        .iter()
+        .map(|f| f.name.clone())
+        .find(|n| n.starts_with("patina.dispatch.Mason.on.") && n.contains(".press."))
+        .expect("the press's relay is heard");
+    let (mut h, actors) = host(&backend, Some(9));
+    h.parts.insert((USER.0, part("mason")), vec![]);
+    h.parts.insert(
+        (USER.0, part("mason--public")),
+        Bytes::default().int(0).done(),
+    );
+    let mut run = Run::new(&linked, h);
+    run.call(
+        &relay,
+        &[
+            Val::I32(1),
+            Val::I64(USER.0 as i64),
+            Val::I64(USER.1 as i64),
+            Val::I64(USER.0 as i64),
+            Val::I64(USER.1 as i64),
+        ],
+    )
+    .expect("runs");
+    assert_eq!(
+        actors.borrow().as_slice(),
+        [(0, 9, ID.0 as i64, ID.1 as i64)],
+        "as the player who pressed, not the mod"
+    );
+}
+
+/// The engine's `plugin-calls#call` of `game::Mason.place` on [`POST`], another
+/// mod's call, with `run-player` answering `carried`.
+fn called(
+    backend: &std::sync::Arc<patina_manifold::Backend>,
+    carried: Option<u64>,
+) -> Vec<Actor> {
+    let linked = linked(build(backend, &[("mason.pta", HANDS)]));
+    let (mut h, actors) = host(backend, Some(9));
+    let t = patina_wasm::abi::Types::new(&backend.resolve);
+    let iface = format!("manifold:interop/calls@{}", backend.resolved.version);
+    let ret = t.result_of(&iface, "run-player").unwrap();
+    let (po, pref) = t.option_payload(&ret).unwrap();
+    let (peer_off, _) = t.field(&pref, "peer").unwrap();
+    let (id_off, pid) = t.field(&pref, "id").unwrap();
+    let (hi_off, _) = t.field(&pid, "high").unwrap();
+    let (lo_off, _) = t.field(&pid, "low").unwrap();
+    h.on("manifold:interop/calls#run-player", move |cx, args| {
+        let rp = args[0].i32() as u32;
+        cx.u8(rp, u8::from(carried.is_some()));
+        if let Some(peer) = carried {
+            cx.u64(rp + po + peer_off, peer);
+            cx.u64(rp + po + id_off + hi_off, ID.0);
+            cx.u64(rp + po + id_off + lo_off, ID.1);
+        }
+        Ok(vec![])
+    });
+    let mut run = Run::new(&linked, h);
+    let rp = run
+        .call(
+            "patina.export.call",
+            &[
+                Val::I32(1),
+                // caller: its module's name and how deep the call is.
+                Val::I32(0),
+                Val::I32(0),
+                Val::I32(1),
+                // target: component(entity, component type).
+                Val::I32(1),
+                Val::I64(POST.0 as i64),
+                Val::I64(patina_manifold::decls::type_id("game:mason") as i64),
+                Val::I64(patina_manifold::decls::type_id("game::Mason.place") as i64),
+                Val::I32(0),
+                Val::I32(0),
+            ],
+        )
+        .expect("runs")[0]
+        .i32() as u32;
+    assert_eq!(run.m.mem.read(rp, 1).unwrap()[0], 0, "returned");
+    assert_eq!(count(&mut run), Bytes::default().int(4).done());
+    actors.borrow().clone()
+}
+
+#[test]
+fn q34_a_function_another_mod_calls_edits_as_the_player_the_call_carries() {
+    let Some(backend) = backend() else { return };
+    assert_eq!(
+        called(&backend, Some(9)),
+        [(0, 9, ID.0 as i64, ID.1 as i64)],
+        "as the caller's player, under the callee's own permissions"
+    );
+    assert_eq!(
+        called(&backend, None)[0].0,
+        1,
+        "a call no player's run made edits as the callee mod"
+    );
+    // Q33: the carried player has left (no connection): asked as them, which the
+    // engine refuses, never as the mod.
+    assert_eq!(called(&backend, Some(0)), [(0, 0, ID.0 as i64, ID.1 as i64)]);
+}
+
+#[test]
+fn q34_a_call_into_another_mod_carries_the_run_player_before_it() {
+    let Some(backend) = backend() else { return };
+    let mut db = patina_db::Db::new(std::sync::Arc::clone(&backend));
+    db.set_assets(assets());
+    db.set_file(
+        "scripts/belts.pta",
+        "pub component Ledger {
+    var n = 0
+    pub fn bump() {
+        n += 1
+    }
+}
+"
+        .to_string(),
+    );
+    let b = db.build("belts", &Default::default());
+    assert!(b.diagnostics.iter().all(|d| !d.is_error()), "{:#?}", b.diagnostics);
+    let belts = db.interface("belts");
+    let mut db = patina_db::Db::new(std::sync::Arc::clone(&backend));
+    db.set_assets(assets());
+    db.set_file(
+        "scripts/clerk.pta",
+        "component Clerk {
+    needs ledger: Ledger
+    on use(by: Player) {
+        ledger.bump()
+    }
+}
+"
+        .to_string(),
+    );
+    db.set_interfaces(vec![belts]);
+    let linked = linked(db.build(MOD, &Default::default()));
+    // Every call of `calls` that enters another mod is given the carry just
+    // before it; the carry hands the engine the run's player when it has one.
+    let carry = patina_manifold::carry::CARRY;
+    let mut calls = 0;
+    for f in &linked.pir.functions {
+        let text = patina_ir::print::function(f);
+        let lines: Vec<&str> = text.lines().collect();
+        for (k, line) in lines.iter().enumerate() {
+            if line.contains("manifold:interop/calls@") && line.contains("#call") {
+                calls += 1;
+                assert!(
+                    k > 0 && lines[k - 1].contains(carry),
+                    "{} calls another mod without its player:\n{text}",
+                    f.name
+                );
+            }
+        }
+    }
+    assert!(calls > 0, "the clerk calls the ledger through the engine");
+    let text = patina_ir::print::function(linked.pir.function(carry).expect("the carry"));
+    assert!(text.contains("carry-player"), "{text}");
+}
+
+/// The mason of [`MASON`] in a release that dropped its edits: its use still starts
+/// `later`, which waits, and nothing it does edits.
+const MASON_NO_EDITS: &str = "component Mason {
+    sync var count = 0
+
+    fn later() {
+        wait 1s
+        count += 10
+        wait 1s
+        count += 100
+    }
+
+    on use(player: Player) {
+        start later()
+    }
+}
+";
+
+#[test]
+fn q36_a_release_that_drops_its_edits_keeps_declaring_the_player_frame() {
+    let Some(backend) = backend() else { return };
+    // A release with edits declares the player's frame, and its publish records it.
+    let mut db = patina_db::Db::new(std::sync::Arc::clone(&backend));
+    db.set_assets(assets());
+    db.set_file("scripts/mason.pta", MASON.to_string());
+    let first = db.build(MOD, &Default::default());
+    let recorded = first.ledger.clone();
+    let first = linked(first);
+    assert!(first.player_frame);
+    let row = patina_manifold::tasks::PLAYER_FRAME_ROW;
+    assert!(recorded.newest(row).is_some(), "the publish records it");
+
+    // The next release dropped its edits. Built with no release before it, it
+    // declares no frame of a player; after the first release, it keeps it.
+    let fresh = linked(build(&backend, &[("mason.pta", MASON_NO_EDITS)]));
+    assert!(!fresh.player_frame, "no release before: nothing kept");
+    let mut db = patina_db::Db::new(std::sync::Arc::clone(&backend));
+    db.set_assets(assets());
+    db.set_file("scripts/mason.pta", MASON_NO_EDITS.to_string());
+    let later = db.build(MOD, &recorded);
+    assert!(later.ledger.newest(row).is_some(), "and still records it");
+    let later = linked(later);
+    assert!(later.player_frame, "a later release keeps declaring it");
+    let again = patina_ir::lower::task_rt::PLAYER_AGAIN;
+    assert!(
+        later
+            .pir
+            .functions
+            .iter()
+            .any(|f| patina_ir::print::function(f).contains(again)),
+        "the frame is read again"
+    );
+
+    // A task the first release paused, the player at its bottom, goes on in the
+    // later one: the frame is read off, and the call runs.
+    let (mut h, _) = host(&backend, Some(9));
+    let spawn = capture_start(&mut h);
+    let mut run = Run::new(&first, h);
+    run.dispatch("Mason", "use", POST, USER).expect("runs");
+    let (owner, stack) = split_spawn(&spawn.borrow());
+    let (got, _) = frames(&stack, 0);
+    assert_eq!(got[0], player_frame());
+    let (mut h, _) = host(&backend, Some(9));
+    due(&mut h, &owner, &stack, &[0]);
+    let paused = capture_pause(&mut h);
+    let mut run = Run::new(&first, h);
+    run_tasks(&mut run).expect("runs");
+    let pause = paused.borrow().clone();
+    let (_, end) = frames(&pause, 0);
+    let mut woke = vec![1];
+    woke.extend([0xD0, 0x07]);
+    let (mut h, _) = host(&backend, Some(9));
+    due(&mut h, &owner, &pause[..end], &woke);
+    let paused = capture_pause(&mut h);
+    let mut run = Run::new(&later, h);
+    run_tasks(&mut run).expect("the later release runs the task");
+    assert_eq!(count(&mut run), Bytes::default().int(10).done());
+    let (kept, _) = frames(&paused.borrow(), 0);
+    assert_eq!(kept[0], player_frame(), "and keeps the player again");
+}

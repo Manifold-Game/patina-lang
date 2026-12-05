@@ -969,6 +969,27 @@ impl Glue<'_> {
             b.call_fn(SERVER_END, vec![], &[]);
         });
 
+        // A press is its presser's run: on the server, its edits act as them, and on
+        // the player's machine nothing edits [B6; the owner's Q35, 2026-12-05].
+        let acting = match self.acts {
+            true => {
+                let g = self.actor_global(m);
+                let before = b.set(ValTy::I32, Expr::Op(Operand::Global(g)));
+                let on_server = b.call_fn(SERVER_BEGIN, vec![], &[ValTy::I32])[0];
+                b.if_(l(on_server), |b| {
+                    let r = b.call_fn(
+                        crate::glue::FIND_PLAYER,
+                        vec![l(entity)],
+                        &[ValTy::I32, ValTy::I64, ValTy::I64, ValTy::I64],
+                    );
+                    Self::run_player_to(g, b, l(r[0]), [l(r[1]), l(r[2]), l(r[3])]);
+                    b.call_fn(SERVER_END, vec![], &[]);
+                });
+                Some((g, before))
+            }
+            false => None,
+        };
+
         // An item's plain press: on the server alone, the whole handler in one server
         // block, its stack read and written as the server's [items-1, R8].
         if h.server_only {
@@ -1009,6 +1030,9 @@ impl Glue<'_> {
                 b.call_fn(SERVER_END, vec![], &[]);
             });
             failure?;
+            if let Some((g, before)) = acting {
+                b.emit(Inst::SetGlobal(g, l(before)));
+            }
             b.emit(Inst::SetGlobal(pred, i32c(0)));
             b.ret(vec![]);
             return Ok(b.finish());
@@ -1062,6 +1086,9 @@ impl Glue<'_> {
                 crate::item_kinds::ReadVia::Predicted,
             )?,
             None => Self::flush_frames(&mut b, ctx),
+        }
+        if let Some((g, before)) = acting {
+            b.emit(Inst::SetGlobal(g, l(before)));
         }
         b.emit(Inst::SetGlobal(pred, i32c(0)));
         b.ret(vec![]);

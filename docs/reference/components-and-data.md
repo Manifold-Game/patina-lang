@@ -268,9 +268,11 @@ that has no `name:` at its top, is a warning, and the block's script has no defi
   `world.can_edit(pos, by: Player? = none)` asks without editing: `false` for any
   refusal, a place not loaded included. Asking `by:` a player needs
   `build.act-as-player` in `mod.toml`'s `uses`. An edit in a run a player caused (a
-  use, a request, and every call either makes or `start`s) acts as that player: the
-  mod needs `build.act-as-player`, and `build.edit` to lend them, and the build says
-  so (P0445). `world.drop(stack, at: pos)` puts items on the
+  use, a touch, a gift, a press, a request, and every call those make or `start`)
+  acts as that player: the mod needs `build.act-as-player`, and `build.edit` to lend
+  them, and the build says so (P0445). A call into another mod's function runs under
+  that mod's permissions, and the player follows it: the callee's edits act as the
+  player too, so a function another mod can call that edits needs the same nodes. `world.drop(stack, at: pos)` puts items on the
   ground at the place's middle; ground that can't take them fails the run, which is
   undone. A run's edits are drafts that every later run this tick sees,
   and apply together when it succeeds.

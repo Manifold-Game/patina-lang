@@ -23,7 +23,7 @@ use crate::codec::{self, Skips, read_varint, read_varint32};
 use crate::decls::Part;
 
 pub const SYSTEM_ENTITY: &str = "entity_events";
-const FIND_PLAYER: &str = "patina.host.find_player";
+pub(crate) const FIND_PLAYER: &str = "patina.host.find_player";
 /// `given_lift(handle, id, section, section_len, slot) -> held`: a gift's stack,
 /// lifted from where it landed [H6].
 const GIVEN_LIFT: &str = "patina.host.given.lift";
@@ -331,6 +331,9 @@ pub struct UseDispatch<'a> {
     pub player: Option<(&'a HandlerSig, u32)>,
     pub other: Option<(&'a HandlerSig, u32)>,
     pub reach: Vec<usize>,
+    /// A plain press's relay: the presser's body raised it, and its run is theirs
+    /// [B6; the owner's Q35, 2026-12-05].
+    pub pressed: bool,
 }
 
 fn zero(t: ValTy) -> Operand {
@@ -5074,14 +5077,21 @@ impl<'a> Glue<'a> {
                 vec![l(b.param(5)), l(b.param(6)), l(count)],
             )
         });
-        // A use is a run its user caused, when they are a player: its edits act as
-        // them [B6].
-        let used_by = match (d.event == DispatchEvent::Use, self.acts) {
-            (true, true) => {
+        // A use, a touch or a gift is a run its user (the toucher, the giver) caused,
+        // when they are a player, and a plain press's relay is its presser's (the
+        // body it is raised on): its edits act as them [B6; the owner's Q35,
+        // 2026-12-05].
+        let caused_by = match &d.event {
+            DispatchEvent::Use | DispatchEvent::Touch | DispatchEvent::Given => Some(user),
+            DispatchEvent::Script(_) if d.pressed => Some(target),
+            _ => None,
+        };
+        let used_by = match (caused_by, self.acts) {
+            (Some(who), true) => {
                 let g = self.actor_global(m);
                 let r = b.call_fn(
                     FIND_PLAYER,
-                    vec![l(user)],
+                    vec![l(who)],
                     &[ValTy::I32, ValTy::I64, ValTy::I64, ValTy::I64],
                 );
                 Some((g, [r[0], r[1], r[2], r[3]]))

@@ -2813,9 +2813,18 @@ impl Db {
             memory_types: self.assets.memory_types(),
             data_texts: &data_texts,
             data: &self.data,
+            player_frame_kept: ledger_before
+                .newest(patina_manifold::tasks::PLAYER_FRAME_ROW)
+                .is_some(),
         };
         match self.backend.link(&input) {
             Ok(mut linked) => {
+                // A release that keeps the run's player at a paused task's bottom
+                // says so in the ledger: every later release keeps reading it
+                // there [B6; the owner's Q36, 2026-12-05].
+                if linked.player_frame {
+                    let _ = ledger.record(patina_manifold::tasks::PLAYER_FRAME_ROW, "frame", "-");
+                }
                 // What the save does to the running game [O5].
                 let names = CheckCx {
                     components: &components,

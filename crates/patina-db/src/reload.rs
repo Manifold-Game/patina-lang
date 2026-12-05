@@ -299,6 +299,10 @@ impl ReloadShape {
     pub fn from_ledger(ledger: &ShapeLedger) -> Self {
         let mut out = ReloadShape::default();
         for part in ledger.parts() {
+            // A row that is no part's [Q36].
+            if part == patina_manifold::tasks::PLAYER_FRAME_ROW {
+                continue;
+            }
             let Some(row) = ledger.newest(&part) else {
                 continue;
             };

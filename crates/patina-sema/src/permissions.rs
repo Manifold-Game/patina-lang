@@ -55,25 +55,61 @@ pub const BUILD_EDIT: &str = "build.edit";
 /// which name the player who did it [B6; blocks-1].
 pub fn caused_by_a_player(c: &ComponentSig, h: &crate::items::HandlerSig) -> bool {
     h.request.is_some()
-        || (h.script.is_none() && h.event == "use")
+        || (h.script.is_none()
+            && matches!(
+                h.event.as_str(),
+                "use" | "touch" | "given" | "press" | "release"
+            ))
         || (c.is_block()
             && h.script.is_none()
             && matches!(h.event.as_str(), "placed" | "broken" | "neighbour_changed"))
 }
 
+/// Whether another mod can call function `f` of `c`, and so a run a player caused
+/// there can reach it: the player follows the call [B6; the owner's Q34 and Q38,
+/// 2026-12-05]. A `pub fn` that isn't `internal`, a struct's `acts` function, and
+/// a function of a trait another mod may call through (its own `pub` one or a
+/// dependency's), written or a default.
+pub fn called_by_other_mods(
+    prelude: &HostPrelude,
+    c: &ComponentSig,
+    f: &crate::items::FnSig,
+) -> bool {
+    (f.public && !f.internal)
+        || f.acts
+        || f.default_of.is_some()
+        || c.offers.iter().any(|(t, _)| {
+            prelude.traits.get(usize::from(*t)).is_some_and(|t| {
+                (t.public || prelude.is_foreign(&t.name)) && t.fns.iter().any(|g| g.name == f.name)
+            })
+        })
+}
+
 /// For each of `bodies`, whether a run a player caused can reach it: a handler
-/// [`caused_by_a_player`], and every function such a body calls or starts, so on.
-pub fn player_runs(components: &[ComponentSig], bodies: &[BodyIn<'_>]) -> Vec<bool> {
+/// [`caused_by_a_player`], a function another mod can call
+/// ([`called_by_other_mods`]), and every function such a body calls or starts, so
+/// on.
+pub fn player_runs(
+    prelude: &HostPrelude,
+    components: &[ComponentSig],
+    bodies: &[BodyIn<'_>],
+) -> Vec<bool> {
     let mut reached: BTreeSet<(usize, usize)> = BTreeSet::new();
     let mut todo: Vec<usize> = bodies
         .iter()
         .enumerate()
         .filter(|(_, b)| {
-            let Of::Handler(hi) = b.of else { return false };
-            components
-                .get(b.component)
-                .and_then(|c| c.handlers.get(hi).map(|h| caused_by_a_player(c, h)))
-                .unwrap_or(false)
+            let Some(c) = components.get(b.component) else {
+                return false;
+            };
+            match b.of {
+                Of::Handler(hi) => c.handlers.get(hi).is_some_and(|h| caused_by_a_player(c, h)),
+                Of::Fn(fi) => c
+                    .fns
+                    .get(fi)
+                    .is_some_and(|f| c.foreign.is_none() && called_by_other_mods(prelude, c, f)),
+                Of::Other => false,
+            }
         })
         .map(|(i, _)| i)
         .collect();
@@ -148,7 +184,7 @@ pub fn check(
     let mut first: Vec<(&str, String, TextRange, String)> = Vec::new();
     // (a limit, its name, where, the file) for each node or limit named by its text.
     let mut named: Vec<(bool, String, TextRange, &str)> = Vec::new();
-    let players = player_runs(components, bodies);
+    let players = player_runs(prelude, components, bodies);
     for (b, player) in bodies.iter().zip(players) {
         let mut found: Vec<(String, TextRange, String)> = Vec::new();
         walk(&b.body.stmts, &mut |n| {
@@ -177,7 +213,7 @@ pub fn check(
                                 ACTING.iter().find(|(t, _)| m.target.as_deref() == Some(*t))
                         {
                             let what = format!(
-                                "`{}` in a run a player caused (a use or a request, or a call one starts) acts as that player, so it",
+                                "`{}` in a run a player caused (a use, a touch, a gift, a press or a request, a call one starts, or a call from another mod's) acts as that player, so it",
                                 call_name(prelude, m)
                             );
                             found.push((ACT_AS_PLAYER.to_string(), e.range, what.clone()));
