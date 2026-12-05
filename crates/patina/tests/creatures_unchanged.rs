@@ -379,13 +379,25 @@ fn mods_without_creatures_are_what_main_builds() {
 /// r7/proofs-4 (2026-12-05): a take from a player with no reachable bag says "this mod"
 /// where it said "the auction house", for any mod: the auction 9 bytes fewer (9
 /// shipped; 46,913 / 36,405 before). Every other mod is byte for byte as it was.
+///
+/// r8/run-actor (2026-12-05, engine `r8/run-actor-engine`): a run's player is a
+/// press's, a touch's and a gift's as well as a use's (Q35), and follows a call into
+/// another mod, whose callable entries take the player carried to them (Q34), so a mod
+/// with those handlers or entries finds the player's body (`player-of`) and carries it
+/// (`carry-player`, `run-player`). By what each mod has, not measured apart: the nova
+/// (presses) 1,283 bytes more (980 shipped; 39,330 / 30,028 before), the grapple
+/// (predicted presses) 1,683 (1,193; 25,994 / 19,773), the towers (uses, `pub fn`s)
+/// 992 (889; 71,505 / 58,250), the coin (a touch, `pub fn`s) 147 (147; 33,697 /
+/// 25,166), the auction (a `pub fn`) 422 (319; 46,904 / 36,396). No compiler change
+/// came between r7/proofs-4's pin and this one. The belt and the beltworks are byte
+/// for byte as they were.
 const MAIN: [(&str, (usize, usize)); 7] = [
-    ("patina-nova", (39_330, 30_028)),
+    ("patina-nova", (40_613, 31_008)),
     ("patina-belt", (29_351, 21_719)),
-    ("patina-grapple", (25_994, 19_773)),
-    ("patina-towers", (71_505, 58_250)),
-    ("patina-coin", (33_697, 25_166)),
-    ("patina-auction", (46_904, 36_396)),
+    ("patina-grapple", (27_677, 20_966)),
+    ("patina-towers", (72_497, 59_139)),
+    ("patina-coin", (33_844, 25_313)),
+    ("patina-auction", (47_326, 36_715)),
     ("patina-beltworks", (35_528, 27_019)),
 ];
 
