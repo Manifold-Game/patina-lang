@@ -457,6 +457,11 @@ impl Ty {
         }
     }
 
+    /// An item stack (`ItemStack`) [A6].
+    pub fn is_stack(self) -> bool {
+        matches!(self, Ty::Host(h) if h.repr == Repr::Stack)
+    }
+
     /// Whether a value of this type can't be copied, only handed over, and can't
     /// vanish [A6, A9]: an amount, an item stack, and a struct, an optional or a
     /// list holding one [B7].

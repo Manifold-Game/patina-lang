@@ -147,7 +147,10 @@ impl Glue<'_> {
                 // The world the code's entity is in [O8; reach]: its id's low half
                 // plus one (the save's own world, `(0, 0)`, is 1).
                 let (_, lo) = self.run_space(m, &mut b);
-                let v = b.set(ValTy::I64, Expr::Bin(BinOp::Add, ValTy::I64, l(lo), i64c(1)));
+                let v = b.set(
+                    ValTy::I64,
+                    Expr::Bin(BinOp::Add, ValTy::I64, l(lo), i64c(1)),
+                );
                 b.ret(vec![l(v)]);
                 Ok(b.finish())
             }

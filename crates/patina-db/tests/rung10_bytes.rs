@@ -148,7 +148,11 @@ fn the_coin_mod_and_the_towers_are_as_they_were() {
     // the entity each run keeps, and a spawn writes that world's id: 875 bytes more
     // (the `world-spaces` import, the lookup, and each world read's call); the coin
     // reads no world. Re-pinned under the owner's delegation.
-    assert_eq!((coin, towers), (33_557, 70_956));
+    // gaps/engine-backed M7 (2026-12-04; 33,557 and 70,956 before): a player's `tell`
+    // takes a style (`as:`) and a time (`for:`, turned into the engine's
+    // milliseconds) as the world's and a team's do, its glue built the same way: the
+    // coin 234 bytes more, the towers 100.
+    assert_eq!((coin, towers), (33_791, 71_056));
 }
 
 /// E13 (feature `player_lookup`): a mod built against an engine that finds one

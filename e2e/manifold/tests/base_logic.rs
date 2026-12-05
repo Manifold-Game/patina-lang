@@ -49,7 +49,7 @@ wasm = \"castle.component.wasm\"
 data_format = 1
 
 [deps]
-base-logic = \"^0.4\"
+base-logic = \"^0.5\"
 
 [runtime]
 memory = \"scratch\"
@@ -286,7 +286,7 @@ wasm = \"levers.component.wasm\"
 data_format = 1
 
 [deps]
-base-logic = \"^0.4\"
+base-logic = \"^0.5\"
 
 [runtime]
 memory = \"scratch\"

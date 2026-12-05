@@ -27,7 +27,6 @@ const FIND_PLAYER: &str = "patina.host.find_player";
 /// `given_lift(handle, id, section, section_len, slot) -> held`: a gift's stack,
 /// lifted from where it landed [H6].
 const GIVEN_LIFT: &str = "patina.host.given.lift";
-const TELL: &str = "patina.host.player.tell";
 pub(crate) const FAULT: &str = "patina.host.fault";
 /// `patina.host.report(reason, len, site, subject)`: a problem the run reports and
 /// goes on (`diagnostics.report`, E8): client code's faults [rung 14].
@@ -876,7 +875,12 @@ impl<'a> Glue<'a> {
         }
         for binding in needed {
             let f = match &self.resolved.lowerings[&binding] {
-                Lowering::Tell { iface, func } => self.tell(m, iface, func)?,
+                Lowering::Tell {
+                    iface,
+                    func,
+                    styles,
+                    to,
+                } => self.tell_to(m, iface, func, styles, *to)?,
                 Lowering::InventoryHas {
                     containers_of,
                     count,
@@ -945,11 +949,6 @@ impl<'a> Glue<'a> {
                     used.fail = true;
                     self.position_fn(m)?
                 }
-                Lowering::WorldTell {
-                    iface,
-                    func,
-                    styles,
-                } => self.world_tell(m, iface, func, styles)?,
                 Lowering::TaskCancel => self.task_cancel(m)?,
                 Lowering::TimerRuns => self.timer_runs_fn()?,
                 Lowering::TimerStarts => self.timer_starts_fn()?,
@@ -1435,12 +1434,20 @@ impl<'a> Glue<'a> {
                                 .insert((*member, shape.to_string()));
                             out.push(call(&member.name(&shape), args, results));
                         }
-                        // A player: peer, durable id, body; then the text.
-                        Lowering::Tell { .. } => {
+                        // A player: peer, durable id, body; then the text, the
+                        // style and `for:`. The world is nothing, a team its id
+                        // [M7].
+                        Lowering::Tell { to, .. } => {
                             needed.insert(binding);
-                            let mut a = args[0..3].to_vec();
-                            a.extend_from_slice(&args[5..7]);
-                            out.push(call(TELL, a, results));
+                            let a = match to {
+                                crate::tasks::TellTo::Player => {
+                                    let mut a = args[0..3].to_vec();
+                                    a.extend_from_slice(&args[5..]);
+                                    a
+                                }
+                                _ => args.clone(),
+                            };
+                            out.push(call(to.glue(), a, results));
                         }
                         Lowering::Inventory => copy(out, &args[3..5], &results),
                         Lowering::Model | Lowering::Part => copy(out, &args, &results),
@@ -1568,10 +1575,6 @@ impl<'a> Glue<'a> {
                                 vec![args[0].clone()],
                                 results,
                             ));
-                        }
-                        Lowering::WorldTell { .. } => {
-                            needed.insert(binding);
-                            out.push(call(crate::tasks::WORLD_TELL, args, results));
                         }
                         Lowering::TaskCancel => {
                             needed.insert(binding);
@@ -2396,42 +2399,6 @@ impl<'a> Glue<'a> {
             }
         }
         Ok(())
-    }
-
-    /// `patina.host.player.tell(peer, hi, lo, text, len)`: one chat line for one player,
-    /// the text the engine's message as it is (a key and its arguments, translated
-    /// on the player's machine) [M7; C11, screens-text-1].
-    fn tell(&self, m: &mut Module, iface: &str, func: &str) -> Result<Function, String> {
-        let (callee, sig) = self.import(m, iface, func)?;
-        let to = self.types.param_of(iface, func, "to")?;
-        let player_case = self.types.case(&to, "player")?;
-        let ret = self.types.result_of(iface, func)?;
-
-        let mut b = FnBuilder::new(
-            TELL,
-            vec![ValTy::I64, ValTy::I64, ValTy::I64, ValTy::I32, ValTy::I32],
-            vec![],
-        );
-        let (hi, lo, buf, n) = (b.param(1), b.param(2), b.param(3), b.param(4));
-        let rp = Self::alloc(&mut b, self.types.size(&ret).max(16), 8);
-        // to: player(id), text, style: none, lifetime: none, the return area.
-        let mut args = vec![i32c(player_case as i32), l(hi), l(lo), l(buf), l(n)];
-        let rest = sig.params.len().saturating_sub(args.len() + 1);
-        args.extend(
-            sig.params[args.len()..args.len() + rest]
-                .iter()
-                .map(|t| zero(*t)),
-        );
-        args.push(l(rp));
-        self.checked_read(&sig, &args, &b)?;
-        b.emit(Inst::Call {
-            callee,
-            args,
-            results: vec![],
-        });
-        self.refuse_unless_ok(&mut b, m, &ret, rp, "the message was not sent")?;
-        b.ret(vec![]);
-        Ok(b.finish())
     }
 
     /// `patina.host.fault(reason, len, site, subject)`: say why the run is about to

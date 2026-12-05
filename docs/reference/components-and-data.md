@@ -71,10 +71,15 @@ component Spawner {
 
 A `var` stays on the server. `sync var` is sent to every player who can see the entity,
 `sync(owner)` only to the player who owns it, and `sync(viewers)` only to players with a
-screen open on it. A synced value notifies players' machines when it changes; screens bind
-to synced vars only. [Client code](events.md#client-code) reads the `sync` vars and the
-settings of what it needs on every machine, and the `sync(owner)` vars on the owner's
-machine; it reads them too on an entity it holds (`tower.Part.reach`) and on its world's,
+screen open on it (on a block, its cell). `sync(Party)`, where `Party` is a [team
+kind](types.md#entities-players-and-teams), is sent to the owner and to the players who
+share a team of that kind with them; on a team's own entity, to its members. Each
+audience is a part of its own (`hall--viewers`, `hall--team-…`). An item's vars are
+`sync` or `sync(owner)`, and a block's cell has no owner and no team (P0406, P0456). A
+synced value notifies players' machines when it changes; screens bind to synced vars
+only. [Client code](events.md#client-code) reads the `sync` vars and the settings of
+what it needs on every machine, and the `sync(owner)` vars on the owner's machine (not
+the `sync(viewers)` or `sync(Party)` ones, P0856); it reads them too on an entity it holds (`tower.Part.reach`) and on its world's,
 realm's and experience's carriers (`world.Board.wave`).
 
 A var's starting value is a literal. A var of an entity, player or thing type is kept by
@@ -520,7 +525,11 @@ amount). A run's amount and item moves are drafted and apply together when it su
 Items: `ItemStack.mint(kind, count:, reason:)` makes a stack under a fixed reason,
 `player.receive(stack)` puts it in the player's bag (the rest at their feet, or kept for
 them if the ground refuses), `inventory.give(stack)` fails `BagFull` when it doesn't fit,
-and `stack.burn(reason)` ends one.
+and `stack.burn(reason)` ends one. A stack splits and merges as an amount does, and keeps
+its count: `stack.split(n)` gives a new stack of `n` of its kind and leaves the stack `n`
+fewer (asking for all it holds, or more, fails the run), and `stack.merge(other)` hands
+`other` over into it, which must be the same kind of item (a stack kept in a `var` is
+taken out first).
 
 ```patina
 pub amount Coins

@@ -7141,6 +7141,20 @@ impl Lw<'_> {
         }
     }
 
+    /// A stack local's count after a split or a merge: its kept count, the last of
+    /// its values, changed by `n` [A6]. A stack that is no local is a value used
+    /// once, whose count nothing reads again.
+    fn stack_count_by(&mut self, target: &TE, op: BinOp, n: Operand) {
+        if let TK::Local(id) = &target.kind
+            && let Some(&count) = self.slots[id.0 as usize].get(3)
+        {
+            self.emit(Inst::Set(
+                count,
+                Expr::Bin(op, ValTy::I64, Operand::Local(count), n),
+            ));
+        }
+    }
+
     fn expr_amount_held(&mut self, e: &TE) -> Vec<Operand> {
         let TK::AmountHeld { op, target, args } = &e.kind else {
             unreachable!("`expr_amount_held` lowers its own kind")
@@ -7154,6 +7168,11 @@ impl Lw<'_> {
                     args: vec![t[0].clone(), vals[0][0].clone()],
                     results: vec![],
                 });
+                // A stack keeps its count beside its held value: the one merged
+                // into holds both counts now [A6].
+                if target.ty.is_stack() {
+                    self.stack_count_by(target, BinOp::Add, vals[0][3].clone());
+                }
                 vec![]
             }
             AmountOp::Split => {
@@ -7184,7 +7203,8 @@ impl Lw<'_> {
                     _ => "it".to_string(),
                 };
                 let units = match e.ty {
-                    Ty::Amount(a) => self.names.amounts.get(a as usize),
+                    Ty::Amount(a) => self.names.amounts.get(a as usize).cloned(),
+                    t if t.is_stack() => Some("items".to_string()),
                     _ => None,
                 }
                 .map_or(String::new(), |n| n.to_lowercase());
@@ -7192,7 +7212,7 @@ impl Lw<'_> {
                     self.words(&format!("{who} holds ")),
                     self.int_text(Operand::Local(have)),
                     self.words(&format!(" {units} and can't give ")),
-                    self.int_text(n),
+                    self.int_text(n.clone()),
                     self.words("."),
                 ];
                 let text = self.text_of(pieces);
@@ -7207,6 +7227,12 @@ impl Lw<'_> {
                 });
                 let short = self.out.pop().expect("the branch");
                 self.emit_if(failed, short, vec![]);
+                // A stack's new value is the held one, its kind and the count
+                // split off; the stack it came from holds that many fewer [A6].
+                if target.ty.is_stack() {
+                    self.stack_count_by(target, BinOp::Sub, n.clone());
+                    return vec![Operand::Local(h), t[1].clone(), t[2].clone(), n];
+                }
                 vec![Operand::Local(h)]
             }
             AmountOp::Burn => {

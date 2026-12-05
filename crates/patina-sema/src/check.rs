@@ -9112,6 +9112,10 @@ impl Cx<'_> {
         if let Ty::Amount(_) = receiver.ty {
             return MemberOf::Amount;
         }
+        // A stack splits and merges as an amount does, keeping its count [A6].
+        if receiver.ty.is_stack() && called && matches!(n.text.as_str(), "split" | "merge") {
+            return MemberOf::Amount;
+        }
         // An enum value's case name, as players read it: `winner.name`.
         if let Ty::Enum(_) = receiver.ty
             && n.text == "name"
@@ -11082,9 +11086,29 @@ impl Cx<'_> {
         range: TextRange,
         how: How,
     ) -> Expr {
-        let Ty::Amount(am) = receiver.ty else {
-            return error_expr(range);
+        // A stack has `split` and `merge`, whose count is its items [A6].
+        let am = match receiver.ty {
+            Ty::Amount(am) => Some(am),
+            t if t.is_stack() => None,
+            _ => return error_expr(range),
         };
+        let units = match am {
+            Some(am) => self.cx.amounts[am as usize].to_lowercase(),
+            None => "items".to_string(),
+        };
+        if am.is_none()
+            && let ExprKind::Var(_) = receiver.kind
+        {
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0206",
+                    n.range,
+                    format!("a stack kept in a var can't `{}` where it is kept", n.text),
+                )
+                .help("take it out of the var first (`let s = stack ?? return`), then split or merge it")
+            }));
+            return error_expr(range);
+        }
         let amount_err = self.cx.prelude.host_ty("AmountError");
         let (op, params, ty, fails): (AmountOp, Vec<(String, Ty)>, Ty, Option<Ty>) =
             match (n.text.as_str(), call.is_some()) {
@@ -11106,9 +11130,11 @@ impl Cx<'_> {
                     Ty::Unit,
                     None,
                 ),
-                ("value", false) => (AmountOp::Value, vec![], Ty::Int, None),
+                ("value", false) if am.is_some() => (AmountOp::Value, vec![], Ty::Int, None),
                 _ => {
-                    let name = self.cx.amounts[am as usize].clone();
+                    let name = am.map_or("an ItemStack".to_string(), |am| {
+                        self.cx.amounts[am as usize].clone()
+                    });
                     self.report(diag(|| {
                         Diagnostic::error("P0206", n.range, format!("{name} has no `{}`", n.text))
                             .help("an amount can `merge`, `split`, `burn` and read its `value`")
@@ -11134,11 +11160,10 @@ impl Cx<'_> {
             Some(a) => {
                 let before = self.counting.take();
                 if op == AmountOp::Split {
-                    let units = self.cx.amounts[am as usize].to_lowercase();
                     self.counting = a
                         .first()
                         .and_then(|x| x.value())
-                        .map(|v| (v.range(), units, true));
+                        .map(|v| (v.range(), units.clone(), true));
                 }
                 let out = self.args(&n.text, &params, a, range);
                 self.counting = before;
@@ -11407,6 +11432,27 @@ impl Cx<'_> {
                         kind: ExprKind::NeedVar { component: ci, var },
                         ty: v.ty,
                         range,
+                    }));
+                }
+                // Only the players with a screen open on it have it [C4], and only
+                // those who share the team its kind names [M6]: client code reads
+                // what every machine that sees the entity has, or its owner's.
+                crate::items::Audience::Viewers | crate::items::Audience::Team(_) => {
+                    let who = if v.audience == crate::items::Audience::Viewers {
+                        "the players with a screen open on it"
+                    } else {
+                        "the players who share its team"
+                    };
+                    self.report(diag(|| {
+                        Diagnostic::error(
+                            "P0856",
+                            n.range,
+                            format!("`{}` is shown to {who}: client code can't read it", n.text),
+                        )
+                        .help(format!(
+                            "client code reads a `sync var` or a `sync(owner) var`; a screen shows `{}` to {who}",
+                            n.text
+                        ))
                     }));
                 }
                 crate::items::Audience::Server => {

@@ -670,7 +670,8 @@ impl Glue<'_> {
                     ValTy::I64,
                     ValTy::I64,
                 ],
-            ),            Gameplay::RemoveEffect => (
+            ),
+            Gameplay::RemoveEffect => (
                 REMOVE_EFFECT,
                 vec![ValTy::I64, ValTy::I64, ValTy::I32, ValTy::I32],
             ),

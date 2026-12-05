@@ -1146,11 +1146,16 @@ pub fn needed_by_block(
         .iter()
         .filter(|v| !matches!(v.ty, crate::ty::Ty::Amount(_)))
         .map(|v| v.audience);
+    // A cell has no owner's machine and no team: its record is the server's, every
+    // player's with its chunk, or its viewers' [C4].
     if let Some(first) = audiences.next()
-        && (first == crate::items::Audience::Owner || audiences.any(|a| a != first))
+        && (matches!(
+            first,
+            crate::items::Audience::Owner | crate::items::Audience::Team(_)
+        ) || audiences.any(|a| a != first))
     {
         why.push(format!(
-            "`{name}`'s vars are all `sync var` or all `var` on a block's cell: one record has one audience"
+            "`{name}`'s vars are all `sync var`, all `sync(viewers) var` or all `var` on a block's cell: one record has one audience"
         ));
     }
     if !block.offers.is_empty() {

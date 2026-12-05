@@ -144,10 +144,7 @@ impl Glue<'_> {
     /// The globals that hold the entity `world` and `realm` were last used of
     /// ([`Glue::here`]), its handle's low and high halves, made the first time it
     /// is set or read [O8; reach].
-    pub(crate) fn here_global(
-        &self,
-        m: &mut Module,
-    ) -> (patina_ir::GlobalId, patina_ir::GlobalId) {
+    pub(crate) fn here_global(&self, m: &mut Module) -> (patina_ir::GlobalId, patina_ir::GlobalId) {
         *self
             .here
             .borrow_mut()

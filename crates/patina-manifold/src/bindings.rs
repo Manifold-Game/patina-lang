@@ -266,10 +266,14 @@ pub enum Lowering {
     /// A brush's own members [rung 16]: lowered in its code only, before the host's
     /// ([`crate::brushes::lower_members`]).
     Editor(EditorMember),
-    /// `messages.tell` to one player, the text as a `LocalizedText`.
+    /// `messages.tell` to a player, the world or a team, the text as a
+    /// `LocalizedText`, in a style and for a time [M7].
     Tell {
         iface: String,
         func: String,
+        /// The `Style` cases, by index.
+        styles: Vec<String>,
+        to: crate::tasks::TellTo,
     },
     /// A player's inventory: the containers its body carries (the body).
     Inventory,
@@ -385,13 +389,6 @@ pub enum Lowering {
     /// `world.players`: the world's players as a list, from `entity.players-in` for
     /// the world [FL C01; ladder-on-base 2].
     WorldPlayers,
-    /// `world.tell(text, as:)`: `messages.tell` to the world's space, in a style.
-    WorldTell {
-        iface: String,
-        func: String,
-        /// The `Style` cases, by index.
-        styles: Vec<String>,
-    },
     /// `task.cancel()`: `tasks.cancel` [M3].
     TaskCancel,
     /// `entity.timer_runs(interval)`: a timer's interval, read before its code,
@@ -1363,7 +1360,7 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
                 crate::worlds::WorldsCall::of_target(t).expect("one of the worlds' calls"),
             ),
             Some("guest:world.players") => Lowering::WorldPlayers,
-            Some("guest:world.tell") => {
+            Some(t @ ("guest:world.tell" | "guest:team.tell" | "Player.tell")) => {
                 let (iface, func) = member_fn("Player", "tell")?;
                 let styles = prelude
                     .enums
@@ -1372,10 +1369,16 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
                     .ok_or("the prelude has no `Style`")?
                     .cases
                     .clone();
-                Lowering::WorldTell {
+                let to = match t {
+                    "guest:world.tell" => crate::tasks::TellTo::World,
+                    "guest:team.tell" => crate::tasks::TellTo::Team,
+                    _ => crate::tasks::TellTo::Player,
+                };
+                Lowering::Tell {
                     iface,
                     func,
                     styles,
+                    to,
                 }
             }
             Some("guest:position") => Lowering::Position,
@@ -1482,10 +1485,6 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
             Some("guest:player.sneak_speed") => Lowering::PlayerSpeeds(2),
             Some("guest:entity.path") => Lowering::EntityPath,
             Some("guest:path.points") => Lowering::PathPoints,
-            Some("Player.tell") => {
-                let (iface, func) = member_fn("Player", "tell")?;
-                Lowering::Tell { iface, func }
-            }
             Some("guest:inventory") => Lowering::Inventory,
             Some(t) if patina_ir::lower::Pure::of_target(t).is_some() => Lowering::Lowered,
             Some("guest:block.position") => Lowering::BlockPosition,

@@ -732,8 +732,10 @@ impl HostPrelude {
             // A placed thing or a team, by its lasting id [K2g; base-lib-2]; an
             // item's id, by its value, which the callee's run means the same item by
             // [O6]. Another handle is one machine's or the server's own.
+            // A block's place too, as its three whole numbers, and with it an `Area`,
+            // an enum whose cases hold them [areas; gaps/engine-backed].
             Ty::Host(h) => {
-                matches!(h.repr, Repr::Point | Repr::Placed)
+                matches!(h.repr, Repr::Point | Repr::Placed | Repr::BlockPos)
                     || (h.repr == Repr::Handle && self.type_name(h.id) == "ItemId")
             }
             // An optional of what crosses: whether it is there, then its value

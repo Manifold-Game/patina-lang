@@ -49,9 +49,10 @@ host event use(user: Entity) = "Entity.interacted"
 // boxes (`manifold-gameplay:touch`).
 host event touch(other: Entity) = "Entity.touch"
 
-// Show the player a chat line. Sent when the run succeeds; a failed run sends
-// nothing.
-host fn Player.tell(message: text) = "Player.tell"
+// Show the player a message, in a style (`as:`, chat when left out), for a time
+// (`for:`, the style's own when left out). Sent when the run succeeds; a failed run
+// sends nothing [M7].
+host fn Player.tell(message: text, as: Style = .chat, for: time? = none) = "Player.tell"
 
 // The player's inventory: the containers its body carries.
 host let Player.inventory: Inventory = "guest:inventory"
@@ -142,9 +143,9 @@ host let World.players: [Player] = "guest:world.players"
 // as the line under a title, or as a hint [M7].
 enum Style { chat, title, subtitle, hint }
 
-// Show everyone in the world a message, in a style. Sent when the run succeeds; a
-// failed run sends nothing.
-host fn World.tell(message: text, as: Style = .chat) = "guest:world.tell"
+// Show everyone in the world a message, in a style, for a time (as `Player.tell`).
+// Sent when the run succeeds; a failed run sends nothing.
+host fn World.tell(message: text, as: Style = .chat, for: time? = none) = "guest:world.tell"
 
 // A player came into the world: they joined, arrived from another world, or came
 // back after dying.
@@ -1599,3 +1600,10 @@ host fn Entity.item_cooldown_ready(key: string, item: ItemId) -> bool = "Reactio
 // Start item `item`'s own cooldown `key`, for a time: kept on the item, and on
 // this entity, the body it is active on, which sees it at once in predicted code.
 host fn Entity.start_item_cooldown(key: string, item: ItemId, for: time) = "Reaction.start_item_cooldown_of"
+
+// ---- A team's messages [M7; decisions 542, 583] ----
+// (Last, so every binding above keeps its place.)
+// Show every player of the team a message, in a style, for a time (as `Player.tell`):
+// its members, online or not, by the engine's team list. Sent when the run succeeds;
+// a failed run sends nothing.
+host fn Team.tell(message: text, as: Style = .chat, for: time? = none) = "guest:team.tell"

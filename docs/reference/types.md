@@ -455,6 +455,12 @@ engine to say whether an entity has it, and says so.
   `.one_per_player`, `.too_many_teams`); `team.leave(player)` and `team.disband()` do
   nothing to a team that is gone. Each change is drafted: the run reads it back at once,
   and a failed run undoes it.
+- `player.tell(message)`, `team.tell(message)` and `world.tell(message)` show a message
+  to the player, to the team's members or to everyone in the world. `as:` is its
+  `Style` (`.chat`, the default, `.title`, `.subtitle` or `.hint`) and `for:` how long a
+  title, subtitle or hint stays up (`for: 3s`). Messages are sent when the run succeeds;
+  a failed run sends none. The base library's `Zone.tell` tells the players in a zone
+  the same way.
 
 ```patina
 component Counter {
@@ -498,7 +504,8 @@ places a metre that way from the origin. `BlockPos` is a block's cell, with `abo
 from the smaller to the larger of each coordinate, both ends in, whichever corner comes
 first. Other shapes will come as cases of their own, so a `match` over an area has
 `else` (P0715). An area is made, handed to functions and matched, and a var keeps one
-that may be missing (`var zone: Area? = none`), as it keeps a `BlockPos?`. Two areas
+that may be missing (`var zone: Area? = none`), as it keeps a `BlockPos?`. An event
+carries an area or a `BlockPos`, and another mod's function takes and gives them. Two areas
 are `==` when they hold the same cells, so a box written either corner first is the
 same box; two `BlockPos` are `==` axis by axis. `area.contains(pos)` says whether it
 holds a place, `area.cells` lists every cell it holds (from its smaller corner, along
