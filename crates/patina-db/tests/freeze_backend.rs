@@ -1972,9 +1972,12 @@ fn what_a_mods_bytes_are() {
     // r3/types-fix (40,497 and 30,876 before): a wide thing's handle is the search's
     // for the tick, so its entity is found again by its lasting id
     // (`patina.var.entity.found`): 311 bytes, 212 shipped.
+    // r7/predicted (P7, 2026-12-05; 40,808 and 31,088 before): a predicted entry keeps
+    // the call's seed and a count of the run's draws in its state block, for `random`
+    // there: 42 bytes, the same shipped.
     assert_eq!(
         (nova.component.len(), shipped(&nova)),
-        (40_808, 31_088),
+        (40_850, 31_130),
         "patina-nova"
     );
     // The belt likewise (31,034 and 23,484 before).

@@ -5,14 +5,14 @@
 //!
 //! - `at_most_32_predicted_handlers_run_for_one_press`: 33 components hear one
 //!   press; 32 run, on both machines alike.
-//! - `a_server_block_has_an_allowance_of_its_own`: a block counts a million on the
-//!   server, past the predicted part's fuel, and the run keeps.
-//! - `a_predicted_part_runs_out_of_its_own_fuel_on_the_pressers_machine`: the same
-//!   count in the predicted part runs out on the presser's machine; the server, which
-//!   grants the predicted part's fuel and a block's together, keeps it.
-//! - `a_predicted_cooldown_start_past_32_fails_on_both_machines` (ignored: the server
-//!   lets the 33rd through): 32 cooldowns start; a 33rd start fails the run on both
-//!   machines.
+//! - `a_server_blocks_work_spends_the_runs_own_fuel_on_the_server`: a block counts a
+//!   million on the server, past the run's fuel: the server's run runs out, and the
+//!   presser's machine, which skipped the block, takes the server's answer.
+//! - `a_predicted_part_runs_out_of_fuel_on_both_machines`: the same count in the
+//!   predicted part runs out on the presser's machine and on the server alike, which
+//!   grants the run the same fuel (the owner's decision, 2026-12-05).
+//! - `a_predicted_cooldown_start_past_32_fails_on_both_machines`: 32 cooldowns start;
+//!   a 33rd start fails the run on both machines, nothing it wrote kept on either.
 //! - `a_cooldown_server_code_starts_is_predicted_against`: the server's own timer
 //!   starts a cooldown; the player's machine learns of it and predicts against it.
 //! - `on_frame_is_held_to_its_fuel_per_frame`: a frame system counting past the
@@ -152,11 +152,14 @@ fn at_most_32_predicted_handlers_run_for_one_press() {
     server.shutdown().unwrap();
 }
 
-/// A predicted handler's `server { }` block has an allowance of its own on top of the
-/// predicted part's fuel: a million turns of a loop, far past what the predicted part
-/// may spend, run on the server and the run keeps [P2].
+/// A predicted run has one grant of fuel on both machines, and on the server its
+/// `server { }` blocks spend from it too: neither executor can refill a guest's fuel
+/// inside an import, and the server gives no allowance on top (the owner's decision,
+/// 2026-12-05; until then it added a block's allowance, and the run kept). A block that
+/// counts a million runs the server's run out: the presser's machine, which skipped
+/// the block, showed its cast at once and takes the server's answer, undoing it.
 #[test]
-fn a_server_block_has_an_allowance_of_its_own() {
+fn a_server_blocks_work_spends_the_runs_own_fuel_on_the_server() {
     let Rig {
         mut server,
         mut presser,
@@ -167,27 +170,43 @@ fn a_server_block_has_an_allowance_of_its_own() {
     presser.press("patina-proofs-g:burn").unwrap();
     assert_eq!(shown(&presser, "burner"), [1], "the cast, at once");
     support::until_answered(&mut server, &mut presser, &mut []);
-    assert_eq!(held(&mut server, me, "burner"), [1], "the server kept it");
+    server
+        .step_with_pressers(&mut [], &mut [&mut presser], 2 * LATENCY + 4)
+        .unwrap();
+    assert_eq!(
+        held(&mut server, me, "burner"),
+        [0],
+        "the server's run ran out"
+    );
     assert_eq!(
         ints(&support::part(&mut server, me, &format!("{MOD_ID}:burner"))),
-        [1_000_000],
-        "and its block counted to the end"
+        [0],
+        "and its block's count is not kept"
     );
-    support::quiet(&mut presser);
+    let undone = presser.take_undone();
+    eprintln!("undone {undone:?}");
+    assert!(!undone.is_empty(), "the presser's cast is undone");
+    assert_eq!(
+        shown(&presser, "burner"),
+        [0],
+        "and the server's answer shown"
+    );
+    let notices = support::notices(&mut server);
+    eprintln!("{notices:#?}");
     assert!(
-        support::notices(&mut server).is_empty(),
-        "{:#?}",
-        support::notices(&mut server)
+        notices.iter().any(|n| n.contains("fuel")),
+        "the server says its run ran out of fuel: {notices:#?}"
     );
     server.shutdown().unwrap();
 }
 
-/// A predicted handler has its own fuel: the same million turns in the predicted part
-/// run out on the presser's machine, and nothing that run did shows [P2]. The server
-/// grants a run the predicted part's fuel and a block's together (it can't tell them
-/// apart mid-call), so its run keeps, and the presser takes the server's answer.
+/// A predicted part that runs out of fuel on the presser's machine runs out on the
+/// server too: both machines give the run the same fuel, so both fail it alike and
+/// nothing that run did shows on either (the owner's decision, 2026-12-05; until then
+/// the server's grant held a block's allowance too, and it kept the run the presser's
+/// machine had failed).
 #[test]
-fn a_predicted_part_runs_out_of_its_own_fuel_on_the_pressers_machine() {
+fn a_predicted_part_runs_out_of_fuel_on_both_machines() {
     let Rig {
         mut server,
         mut presser,
@@ -203,29 +222,39 @@ fn a_predicted_part_runs_out_of_its_own_fuel_on_the_pressers_machine() {
     );
     let local = presser.local_problems();
     eprintln!("presser {local:#?}");
-    assert!(!local.is_empty(), "the presser's own run failed");
+    assert!(
+        local.iter().any(|p| p.reason.contains("fuel")),
+        "the presser's own run ran out of fuel: {local:#?}"
+    );
     support::until_answered(&mut server, &mut presser, &mut []);
     server
         .step_with_pressers(&mut [], &mut [&mut presser], 2 * LATENCY + 4)
         .unwrap();
     assert_eq!(
         held(&mut server, me, "spinner"),
-        [1, 1_000_000],
-        "the server's grant covers it"
+        [0, 0],
+        "the server's run ran out at the same grant"
     );
-    eprintln!("undone {:?}", presser.take_undone());
-    assert_eq!(
-        shown(&presser, "spinner"),
-        [1, 1_000_000],
-        "and the server's answer shown"
+    assert_eq!(shown(&presser, "spinner"), [0, 0]);
+    let notices = support::notices(&mut server);
+    eprintln!("{notices:#?}");
+    assert!(
+        notices.iter().any(|n| n.contains("fuel")),
+        "the server says its run ran out of fuel: {notices:#?}"
+    );
+    assert!(
+        presser.divergences().is_empty(),
+        "both machines failed it alike: {:#?}",
+        presser.divergences()
     );
     server.shutdown().unwrap();
 }
 
 /// One mod holds at most 32 running cooldowns on one entity; a predicted start past
-/// that fails the run on both machines [second engine wave, 2026-11-14].
+/// that fails the run on both machines [second engine wave, 2026-11-14]. The server
+/// checks it before the run's writes, so the 33rd's `more += 1` is kept on neither
+/// (until r7/predicted it checked after them, and kept the server's).
 #[test]
-#[ignore = "the server lets a predicted 33rd cooldown start through: the presser refuses it"]
 fn a_predicted_cooldown_start_past_32_fails_on_both_machines() {
     let Rig {
         mut server,

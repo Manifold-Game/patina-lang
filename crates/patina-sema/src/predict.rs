@@ -678,18 +678,9 @@ impl Pass<'_> {
                 (w.found)(Op::Amount, at, w.in_server, w.stmt)
             }
             ExprKind::Wait(_) => (w.found)(Op::Wait, at, w.in_server, w.stmt),
-            // A draw from the world's seed is the server's [T4].
-            ExprKind::Random { .. } => (w.found)(
-                Op::Host {
-                    name: "random".to_string(),
-                    class: crate::prelude::Predicted::Server,
-                    target: None,
-                    key: None,
-                },
-                at,
-                w.in_server,
-                w.stmt,
-            ),
+            // A draw in predicted code is the run's, seeded from the call's seed (the
+            // world's prediction salt, the player, the input tick and the handler),
+            // the same on both machines: nothing to refuse [P7].
             ExprKind::Call {
                 component,
                 func,

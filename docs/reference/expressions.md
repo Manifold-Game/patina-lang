@@ -189,8 +189,23 @@ component Scores {
 
 `random(in: a..b)` gives a whole number (both ends in) or a quantity in a range, and
 `random(from: list)` an item. Draws are seeded by the world, the run and the call's place,
-so replays match. Code that computes only (a score, a closure, a struct's function) can't
-draw.
+so replays match. In predicted code (a `predicted` handler and the functions it calls) a
+draw is the press's instead: seeded from the world's prediction salt, the player, the
+press's input tick and the handler, so the player's machine and the server draw the same
+and the prediction stands. A draw inside its `server { }` is the world's, as in server
+code. Code that computes only (a score, a closure, a struct's function) can't draw.
+
+```patina
+component Staff {
+    sync var power = 1.0
+    sync var crit = false
+
+    predicted on press(@game:cast) {
+        power = random(in: 0.9..1.1)     // the same on both machines
+        crit = random(in: 1..20) == 20
+    }
+}
+```
 
 ## Expressions that can't be used as values
 
