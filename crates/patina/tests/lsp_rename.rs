@@ -247,6 +247,24 @@ fn a_function_renamed_follows_into_the_brain_files_that_name_it() {
 "
     ));
     no_errors(&mut c, &script);
+    // The archetype still carries the component by its old key, and a brain's names
+    // are checked against each creature that runs it [H2; the owner's decision,
+    // 2026-12-04]: the brain file says so until the archetype carries the new key.
+    let lacks = |d: &[Value]| {
+        errors(d).iter().any(|e| {
+            e["message"].as_str().is_some_and(|m| {
+                m.contains("`patina-magpie:magpie` runs this brain and doesn't carry `Pie`")
+            })
+        })
+    };
+    let d = c.diagnostics_until(&brain, lacks);
+    assert!(lacks(&d), "{d:#?}");
+    let archetype = c.open(&m.join("data/archetypes/magpie.ron"));
+    let carried = c.text(&archetype).replace(
+        "\"patina-magpie:magpie\": (),",
+        "\"patina-magpie:pie\": (),",
+    );
+    c.change(&archetype, &carried);
     no_errors(&mut c, &brain);
 
     // A name of the wrong case, or one the component has, is refused.

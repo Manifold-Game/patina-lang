@@ -9935,9 +9935,11 @@ impl Cx<'_> {
             .filter(|b| component.brains.contains(&b.key))
             .collect();
         if let Some(b) = brains.first()
-            && !brains
-                .iter()
-                .any(|b| b.memories.iter().any(|(m, _)| m == key))
+            && !brains.iter().any(|b| {
+                crate::brains::memories_of(assets, &b.key)
+                    .iter()
+                    .any(|m| m == key)
+            })
         {
             let creature = b.key.rsplit(':').next().unwrap_or(&b.key).replace('_', " ");
             let (file, at) = (b.file_name().to_string(), t.range);

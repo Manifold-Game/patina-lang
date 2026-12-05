@@ -897,6 +897,16 @@ or `Magpie.shininess` when two have it), another mod's `pub` function
 the hook calls on the world's carrier, as `world.Seasons.grazing_factor()` in a score
 would. A world component's task, setting or var isn't built yet (P0484).
 
+A brain is checked per creature. It runs on each archetype that names it
+(`"manifold-ai:brain": (def: "game:owl")`, or a patch of the archetype that changes it),
+and on each archetype running a brain that extends it (`parent: "game:bird"`): the child
+is its parent merged with what the child changes, as the engine merges it (an activity
+the child writes again patches the parent's field by field, `"-game:rest"` drops one,
+memories add up). A name in the brain, or in the state tree one of its activities runs,
+must be on a component every such archetype carries (P0628); an `abstract` brain runs
+only through the brains that extend it. A brain no archetype runs yet is checked against
+all the mod's components.
+
 Code that **computes only** may read anything (settings, vars, the target, memories,
 world queries) and change nothing: no `wait`, var changes, `emit`, edits, items, `tell`,
 `start` or `random`. The compiler follows this through every function called. A step
