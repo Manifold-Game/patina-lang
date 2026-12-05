@@ -317,6 +317,16 @@ fn a_ring_is_active_only_in_the_slot_its_data_lists() {
     r.ticks(20);
     let off = r.stacks(RING);
     eprintln!("the ring's log: {:?}", r.script_log());
+    eprintln!("notices: {:?}", r.notices());
+    eprintln!(
+        "equips: {:#?}",
+        r.server
+            .log()
+            .into_iter()
+            .filter(|l| l.message.contains("items: holder") || l.message.contains("ring"))
+            .map(|l| l.message)
+            .collect::<Vec<_>>()
+    );
     assert_eq!((off[0].0, off[0].1), (0, 2));
     assert_eq!(
         off[0].3,

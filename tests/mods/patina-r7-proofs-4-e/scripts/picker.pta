@@ -10,7 +10,14 @@ component Picker {
 
     // Makes a gem and puts it in the bag.
     on request give_one(player: Player) {
-        gave += make(player) ?? 0
+        match make(player) {
+            n: int => {
+                gave += n
+            }
+            .full => {
+                print("the bag is full")
+            }
+        }
     }
 
     // Tells the player a gem's name, as text each reader reads in their language.
