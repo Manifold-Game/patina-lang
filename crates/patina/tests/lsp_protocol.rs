@@ -428,7 +428,7 @@ fn a_mod_with_no_host_bundle_says_so_once_and_gives_syntax_errors() {
 fn the_protocol_rules_hold() {
     let mut c = Client::start(None, json!({}));
     // An unknown method.
-    let r = c.request("textDocument/semanticTokens/full", json!({}));
+    let r = c.request("textDocument/documentColor", json!({}));
     assert_eq!(r["error"]["code"], -32601, "{r:#}");
     // A request cancelled before it is worked is answered as cancelled.
     c.send(&json!({ "jsonrpc": "2.0", "method": "$/cancelRequest", "params": { "id": 99 } }));

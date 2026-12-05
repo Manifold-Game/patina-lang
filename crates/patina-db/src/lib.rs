@@ -1660,7 +1660,15 @@ impl Db {
                             .map(|(_, kind)| patina_manifold::package::kind_text(kind))
                             .collect(),
                     );
-                    let v = match ledger_before.version(&part.local_id, &shape.join(","), &kinds) {
+                    // A struct renamed with `was` is the struct a row names by an old
+                    // name: the rename changes no version [Q7].
+                    let renamed = &prelude.struct_were;
+                    let v = match ledger_before.version_as(
+                        &part.local_id,
+                        &shape.join(","),
+                        &kinds,
+                        renamed,
+                    ) {
                         Ok(p) => {
                             if p.draft {
                                 drafts.push(part.local_id.clone());
@@ -1672,7 +1680,8 @@ impl Db {
                                     .insert(part.local_id.clone(), (p.version, kinds.clone()));
                             }
                             // It is the version the lookup gave.
-                            let _ = ledger.record(&part.local_id, &shape.join(","), &kinds);
+                            let _ =
+                                ledger.record_as(&part.local_id, &shape.join(","), &kinds, renamed);
                             p.version
                         }
                         Err(why) => {

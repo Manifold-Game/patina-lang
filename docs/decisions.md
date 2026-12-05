@@ -225,7 +225,7 @@ not listed here is still open.
   width it always goes one per line. Labels are dimmed [decided by the owner,
   2026-11-21, replacing "the formatter puts one per line"]. The formatter reads one
   argument per line when any argument or the `)` starts a line (a line break after the
-  `(` included). (Not built yet: labels dimmed: the language server gives no semantic tokens.) <!-- proof: test crates/patina-syntax/tests/format_rules.rs::r1_three_labels_on_one_line_stay_there; test crates/patina-syntax/tests/format_rules.rs::r1_past_the_width_goes_one_per_line; test crates/patina-syntax/tests/format_rules.rs::r1_a_line_break_after_the_paren_means_one_per_line; not-built labels dimmed in the editor (the language server gives no semantic tokens) -->
+  `(` included). The language server gives labels as their own semantic tokens (`label`), which the editor dims [built 2026-12-05]. <!-- proof: test crates/patina-syntax/tests/format_rules.rs::r1_three_labels_on_one_line_stay_there; test crates/patina-syntax/tests/format_rules.rs::r1_past_the_width_goes_one_per_line; test crates/patina-syntax/tests/format_rules.rs::r1_a_line_break_after_the_paren_means_one_per_line; test crates/patina/tests/lsp_tokens.rs::labels_and_enum_values_are_their_own_tokens; test crates/patina/tests/lsp_tokens.rs::a_file_in_no_mod_is_coloured_from_its_tree -->
 - Calls default sensibly (`play_sound` plays from the entity). <!-- proof: test e2e/manifold/tests/door.rs::the_locked_door_end_to_end -->
 - Early exit is `if … { return }`. There is no `guard`. <!-- proof: ladder examples/scripts/06-crops/nightbloom.pta; no-code there is no guard keyword to build -->
 - The two arrows have one meaning each. `->` points at a type: `fn spend(amount: int) -> bool`.
@@ -347,7 +347,7 @@ not listed here is still open.
   type aliases. <!-- proof: test crates/patina-ir/tests/match_full.rs::a_where_on_a_success_arm_is_read; test crates/patina-ir/tests/match_full.rs::none_is_an_arm_of_a_value_that_may_be_none; test crates/patina-syntax/tests/gaps_parser.rs::where_is_never_part_of_a_type_alias -->
 - Enum values are lowercase. `.countdown` is enough wherever the type is already known;
   the full name (`Phase.waiting`) is needed only where nothing says which enum. Enum
-  values have their own colour in the editor [M5]. (Not built yet: their own colour: the language server gives no semantic tokens.) <!-- proof: test crates/patina-db/tests/review_sema_names.rs::s11_types_are_capitalized_and_values_lowercase_wherever_declared; ladder examples/scripts/03-minigame/mistakes/m1.pta; test crates/patina-db/tests/day.rs::the_day_reads_and_a_named_time_of_day; error P0209; not-built enum values coloured in the editor (no semantic tokens) -->
+  values have their own colour in the editor [M5]: the language server gives them as their own semantic tokens (`enumMember`) [built 2026-12-05]. <!-- proof: test crates/patina-db/tests/review_sema_names.rs::s11_types_are_capitalized_and_values_lowercase_wherever_declared; ladder examples/scripts/03-minigame/mistakes/m1.pta; test crates/patina-db/tests/day.rs::the_day_reads_and_a_named_time_of_day; error P0209; test crates/patina/tests/lsp_tokens.rs::labels_and_enum_values_are_their_own_tokens; test crates/patina/tests/lsp_tokens.rs::a_file_in_no_mod_is_coloured_from_its_tree -->
 - Enum cases can carry named values: `too_poor(need: int)`, `item(kind: Item, count: int)`.
   You make one like a function call, with the first value bare and the rest labelled:
   `.item(@base:iron_sword, count: 3)`. A match gives the values in order, under names you
@@ -1454,8 +1454,8 @@ call below decided within the rules, owner to confirm, with its alternative]:
   coins); the 257th put fails the run at the line, in words that name map entries
   [decided under the owner's delegation, 2026-11-15]. <!-- proof: test crates/patina-ir/tests/auction_lower.rs::an_entrys_coins_are_in_its_cell; test crates/patina-ir/tests/lang_core_4_maps.rs::each_amount_of_an_entry_is_in_its_own_cell; test crates/patina-ir/tests/auction_lower.rs::putting_an_entry_where_one_holds_coins_fails_the_run; test e2e/manifold/tests/auction.rs::the_house_under_load_and_its_257th_listing; test crates/patina-db/tests/proofs_b_cells.rs::a_map_entrys_row_shows_coins_as_0; untested the row showing a stack's kind and count; test crates/patina-db/tests/proofs_b_cells.rs::an_entry_whose_cell_holds_less_fails_the_run_that_takes_it_out; test crates/patina-db/tests/proofs_b_cells.rs::the_257th_puts_words_name_map_entries -->
 - `remove(k)` may stand alone as a statement. A run that runs out of memory over its
-  maps says so in words (not built yet: the allocator traps without words); a mod with no maps pays nothing for that
-  [decided under the owner's delegation, 2026-11-15]. <!-- proof: test crates/patina-ir/tests/maps.rs::a_loop_reads_the_map_it_began_with; test crates/patina-db/tests/auction_backend.rs::a_map_written_back_keeps_the_rows_a_run_did_not_change; not-built a run out of memory over its maps saying so in words (the allocator traps without words); test crates/patina-db/tests/proofs_b_maps.rs::only_a_mod_with_maps_carries_the_map_functions; test crates/patina-db/tests/proofs_b_maps.rs::only_a_mod_with_maps_carries_the_faster_map_part_reader -->
+  maps says so in words, at the line the run was on; a mod with no maps pays nothing for that
+  [decided under the owner's delegation, 2026-11-15]. <!-- proof: test crates/patina-ir/tests/maps.rs::a_loop_reads_the_map_it_began_with; test crates/patina-db/tests/auction_backend.rs::a_map_written_back_keeps_the_rows_a_run_did_not_change; test crates/patina-db/tests/maps_out_of_memory.rs::a_run_out_of_memory_over_its_maps_says_so_in_words; test crates/patina-db/tests/maps_out_of_memory.rs::a_run_out_of_memory_without_maps_says_so_without_them; test crates/patina-db/tests/maps_out_of_memory.rs::the_maps_words_are_in_the_allocator_and_not_in_cabi_realloc; test crates/patina-db/tests/proofs_b_maps.rs::only_a_mod_with_maps_carries_the_map_functions; test crates/patina-db/tests/proofs_b_maps.rs::only_a_mod_with_maps_carries_the_faster_map_part_reader -->
 - A run writes back only what it changed: a part none of whose vars the run wrote is
   left as it is, and a map is written back from its first changed row. Map parts are
   read with a faster reader, and only a mod with maps carries it [built at the owner's
@@ -1549,7 +1549,7 @@ the owner's decision of 2026-11-20; each other call below decided by the owner,
   gives `a` [lang-core-1, built 2026-11-19; decided by the owner, 2026-11-20, accepting
   the provisional call]. <!-- proof: test crates/patina-ir/tests/ranges.rs::a_range_is_kept_across_a_wait; test crates/patina-ir/tests/ranges.rs::what_a_range_refuses; test crates/patina-ir/tests/ranges.rs::a_for_over_every_range_counts_what_it_holds; test crates/patina-ir/tests/ranges.rs::random_draws_from_every_range; error P0921; test crates/patina-ir/tests/proofs_b_time.rs::a_step_worked_out_below_1_fails_the_run_at_the_line; test crates/patina-db/tests/proofs_b_refusals.rs::a_range_is_no_var_field_or_parameter -->
 - The hover always says whether the end is included, and the studio warns about
-  `0..list.count` (not built yet: no such warning), which Rust developers write expecting the end to be left out. <!-- proof: test crates/patina/tests/lsp_protocol.rs::the_core_1_syntax_hovers_goes_to_its_cases_and_formats; not-built the warning about 0..list.count (no such warning exists in the checker or the language server) -->
+  `0..list.count`, which Rust developers write expecting the end to be left out: the checker's warning P0922, which the editor shows, with `0 until list.count` as its fix [built 2026-12-05]. <!-- proof: test crates/patina/tests/lsp_protocol.rs::the_core_1_syntax_hovers_goes_to_its_cases_and_formats; test crates/patina-db/tests/warnings_loops.rs::zero_to_a_lists_count_is_warned_about_with_until_as_its_fix; test crates/patina-db/tests/warnings_loops.rs::other_ranges_to_a_count_are_left_alone; error P0922 -->
 - `..` before a type means "any number of these" (C12). `..` between two values is a range. <!-- proof: test crates/patina-ir/tests/variadics.rs::values_given_bare_are_the_list_inside; test crates/patina-ir/tests/variadics.rs::what_a_parameter_of_any_number_refuses; test crates/patina-ir/tests/ranges.rs::a_for_over_every_range_counts_what_it_holds -->
 
 ## Loops
@@ -1574,8 +1574,8 @@ the owner's decision of 2026-11-20; each other call below decided by the owner,
   that nothing in the loop changes what its condition reads; nothing is said of any
   other loop. The studio's warning below stands beside it
   [decided under the owner's delegation, 2026-11-14]. <!-- proof: test crates/patina-db/tests/tower_defense.rs::a_loop_that_cannot_end_is_an_error; test crates/patina-db/tests/tower_defense.rs::a_loop_that_can_end_is_left_alone; error P0821; ladder examples/scripts/04-tower-defense/mistakes/t4.pta -->
-- The studio warns about a `while` that never waits (not built yet: no such warning). Fuel metering stops any loop that
-  slips through, and the rest of the world keeps running. <!-- proof: test e2e/manifold/tests/freeze.rs::a_shipped_build_fails_with_its_lines; not-built the studio's warning about a while that never waits (only P0821 for a loop that can't end exists) -->
+- The studio warns about a `while` that never waits: the checker's warning P0890, which the editor shows, where a wait could stand [built 2026-12-05]. Fuel metering stops any loop that
+  slips through, and the rest of the world keeps running. <!-- proof: test e2e/manifold/tests/freeze.rs::a_shipped_build_fails_with_its_lines; test crates/patina-db/tests/warnings_loops.rs::a_while_that_never_waits_is_warned_about; test crates/patina-db/tests/warnings_loops.rs::a_while_where_nothing_could_wait_is_left_alone; error P0890 -->
 
 How lang-core-3 built time and events [built 2026-11-20; each call below decided by the
 owner, 2026-11-20, accepting the provisional call]:
@@ -3869,8 +3869,10 @@ except where marked]:
   value saved under an old name as the renamed struct, has nothing to read until a var
   may hold a trait value: it is the shape to build then. A rename changes no persist
   version: a part's shape names no struct [Q7; decided under the owner's delegation,
-  2026-11-21, versioning-1]. Not built: the ledger's shape column spells a var's type as
-  written, so a var holding the renamed struct (`last: Collect?`) drafts its part. <!-- proof: test crates/patina-db/tests/versioning.rs::names_lists_a_structs_names_todays_first; test crates/patina-db/tests/versioning.rs::an_old_struct_name_is_no_struct_now_and_is_given_once; test crates/patina-db/tests/surface.rs::a_was_name_may_be_a_dependencys_struct; test crates/patina-db/tests/questbook_run.rs::a_task_struct_renamed_with_was_keeps_every_count; error P0976; error P0977; not-built a struct rename changing no persist version (the ledger's shape column names a struct-typed var's struct) -->
+  2026-11-21, versioning-1]. The ledger's shape column spells a var's type as written
+  (`last:Collect?`), so a build reads a struct a row names by an old name as the struct
+  now: a ledger written before the rename keeps reading, and its rows keep the old
+  spelling [built 2026-12-05]. <!-- proof: test crates/patina-db/tests/versioning.rs::names_lists_a_structs_names_todays_first; test crates/patina-db/tests/versioning.rs::an_old_struct_name_is_no_struct_now_and_is_given_once; test crates/patina-db/tests/surface.rs::a_was_name_may_be_a_dependencys_struct; test crates/patina-db/tests/questbook_run.rs::a_task_struct_renamed_with_was_keeps_every_count; error P0976; error P0977; test crates/patina-db/tests/versions_struct_rename.rs::a_struct_renamed_with_was_keeps_its_parts_version; test crates/patina-db/tests/versions_struct_rename.rs::a_ledger_written_before_the_rename_keeps_reading; test crates/patina-db/tests/versions_struct_rename.rs::a_struct_renamed_without_was_is_a_draft; test crates/patina-db/tests/versions_struct_rename.rs::a_shape_reads_old_struct_names_as_todays -->
 - Old names are not aliases in data files: the engine checks data against today's
   names and cases. An old case or struct name in data is an error (P0611, P0614) that
   names it now, with a fix. The alternative, the engine's data stage reading old names,

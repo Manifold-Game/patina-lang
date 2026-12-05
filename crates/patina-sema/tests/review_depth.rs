@@ -106,7 +106,7 @@ fn check(src: &str) -> usize {
             file: "",
         },
     );
-    let mut errors = items.diagnostics.len();
+    let mut errors = items.diagnostics.iter().filter(|d| d.is_error()).count();
     let sf = ast::SourceFile::cast(&parse.tree).unwrap();
     let cx = CheckCx {
         components: &items.components,
@@ -122,7 +122,7 @@ fn check(src: &str) -> usize {
                 panic!()
             };
             let checked = check_body(cx, ci, BodySyntax::Handler(hi, syntax));
-            errors += checked.diagnostics.len();
+            errors += checked.diagnostics.iter().filter(|d| d.is_error()).count();
             bodies.push((ci, Which::Handler(hi), checked.body));
         }
         for (fi, f) in sig.fns.iter().enumerate() {
@@ -130,7 +130,7 @@ fn check(src: &str) -> usize {
                 continue;
             };
             let checked = check_body(cx, ci, BodySyntax::Fn(fi, syntax));
-            errors += checked.diagnostics.len();
+            errors += checked.diagnostics.iter().filter(|d| d.is_error()).count();
             bodies.push((ci, Which::Fn(fi), checked.body));
         }
     }

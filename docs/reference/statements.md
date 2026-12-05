@@ -128,12 +128,14 @@ thing on each that does, and `for e: Entity with Freezable in found` the same wi
 `e.Freezable` the thing.
 
 `while condition { … }` runs while the condition holds. A `while` that nothing in it can
-end (nothing inside changes what its condition reads) is an error. `break` leaves the
-innermost loop and `continue` goes to its next turn. There is no `loop`, C-style `for`
-or `repeat`; fuel metering stops any loop that runs too long, and the rest of the world
-keeps running.
+end (nothing inside changes what its condition reads) is an error (P0821). One none of
+whose turns waits is a warning (P0890), where a wait could stand: all its turns run in
+one tick, so a loop that waits for something should pause, and one that counts reads
+better as a `for`. `break` leaves the innermost loop and `continue` goes to its next
+turn. There is no `loop`, C-style `for` or `repeat`; fuel metering stops any loop that
+runs too long, and the rest of the world keeps running.
 
-```patina
+```patina warns=P0890
 component Countdown {
     var shown: [int] = []
 
