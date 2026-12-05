@@ -1499,6 +1499,63 @@ fn followed(dir: &Path) {
     );
 }
 
+/// A world component for the tests alone, `Seasons`, whose function the steal's
+/// considerations name with `world.` [H2]: the brain's hook runs on the magpie and
+/// calls it on the world's carrier.
+fn seasons(dir: &Path) {
+    support::write(
+        dir,
+        "scripts/seasons.pta",
+        "// For the tests alone: a world component a brain's consideration reads [H2].
+component Seasons {
+    sync var plenty = 1.0
+
+    fn plenty_now() -> float {
+        return plenty
+    }
+}
+",
+    );
+    support::write(
+        dir,
+        "data/scope_components/world.ron",
+        "ScopeComponents(
+    id: \"patina-magpie:world\",
+    scope: World,
+    components: [\"patina-magpie:seasons\"],
+)
+",
+    );
+    let p = dir.join("data/brains/magpie.ron");
+    let text = std::fs::read_to_string(&p).unwrap();
+    let shininess = r#"(input: Script("shininess"), max: 1.0, curve: Preset("manifold:linear")),"#;
+    let plenty = r#"(input: Script("world.Seasons.plenty_now"), max: 1.0, curve: Preset("manifold:linear")),"#;
+    assert!(text.contains(shininess));
+    let text = text.replacen(shininess, &format!("{shininess}\n             {plenty}"), 1);
+    std::fs::write(&p, text).unwrap();
+}
+
+/// A world component's function as a consideration (H2, dec:2194): the steal is
+/// weighed with it, the hook runs as the magpie's and calls the world's carrier, and
+/// the nugget is carried with no hook falling back.
+#[test]
+fn a_world_components_function_weighs_a_steal() {
+    support::home();
+    let mut r = rig_with(seasons);
+    let (magpie, _nest) = r.place(v(4.0, 0.0), v(4.0, 8.0));
+    let nugget = r.drop_at(NUGGET, 1, v(7.0, 0.0), None);
+    r.until(400, "the nugget is carried", |r| {
+        r.carried(magpie) == Some(nugget)
+    });
+    let fell_back = r
+        .trace(magpie)
+        .into_iter()
+        .filter(|(_, rec)| matches!(rec, TraceRecord::HookFallback { .. }))
+        .count();
+    assert_eq!(fell_back, 0, "every hook gave its value");
+    r.no_problems();
+}
+
 #[test]
 fn a_magpie_is_followed_along() {
     support::home();
