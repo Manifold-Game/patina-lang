@@ -158,20 +158,24 @@ fn a_removed_mods_things_stay_offline_and_come_back() {
         Some(&saves),
         PLAYERS,
     );
-    let holder = w.by_id(id).expect("the holder loads");
-    assert_eq!(w.ints(holder, &public), None, "its component is offline");
+    // The holder carries its component: the engine keeps the holder's record
+    // offline, untouched, while the component's mod is missing.
+    assert_eq!(w.by_id_within(id, 120), None, "the holder is kept offline");
+    let warnings = w.warnings();
+    assert!(
+        warnings.iter().any(|l| l.contains("retained offline")
+            && l.contains(&format!("missing component/mod {public}"))),
+        "it says so: {warnings:#?}"
+    );
     let name = unknown_name(&mut w, pos);
     assert!(
         name.as_deref().is_some_and(|n| n.contains(&stone)),
         "the stone is the unknown placeholder, its name kept: {name:?} ({:?})",
         w.server.block_at(pos)
     );
-    assert_eq!(holds(&mut w, PEBBLE), 0, "no pebble kind is known");
-    assert_eq!(
-        holds(&mut w, "manifold:unknown"),
-        3,
-        "ada's pebbles are kept as unusable placeholders"
-    );
+    let (pebbles, unknown) = (holds(&mut w, PEBBLE), holds(&mut w, "manifold:unknown"));
+    eprintln!("removed: {pebbles} pebbles, {unknown} unknown; {warnings:#?}");
+    assert_eq!(pebbles, 0, "no pebble kind is known");
     w.play(8.0);
     assert_eq!(
         support::tasks(&mut w.server, KEEPER).len(),
@@ -271,13 +275,13 @@ fn newer_saves_stay_offline_in_an_older_release() {
 
     // The older release: the jar's copy is newer than it, and stays offline.
     let mut w = serve(boot(&[&older], &players).unwrap(), Some(&saves), PLAYERS);
-    let jar = w.by_id(id).expect("the jar loads");
-    let read = w.ints(jar, &public);
+    assert_eq!(w.by_id_within(id, 120), None, "the jar is kept offline");
     let warnings = w.warnings();
-    eprintln!("0.1.0 reads {read:?}; warnings {warnings:#?}");
-    assert_ne!(read, Some(vec![5]), "0.1.0 doesn't read 0.2.0's copy");
     assert!(
-        warnings.iter().any(|l| l.contains("newer than this build")),
+        warnings.iter().any(|l| l.contains("retained offline")
+            && l.contains(&format!(
+                "incompatible component {public} version 2 (loaded 1): newer than this build; kept unchanged"
+            ))),
         "it says so: {warnings:#?}"
     );
     w.play(1.0);

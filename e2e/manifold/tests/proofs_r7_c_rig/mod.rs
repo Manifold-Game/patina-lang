@@ -217,7 +217,12 @@ impl World {
 
     /// The entity whose lasting id is `id`, once its chunk has loaded it.
     pub fn by_id(&mut self, id: u64) -> Option<u64> {
-        for _ in 0..400 {
+        self.by_id_within(id, 400)
+    }
+
+    /// [`Self::by_id`], waiting at most `ticks`.
+    pub fn by_id_within(&mut self, id: u64, ticks: u32) -> Option<u64> {
+        for _ in 0..ticks {
             let found = self
                 .server
                 .with_world(move |world| {
