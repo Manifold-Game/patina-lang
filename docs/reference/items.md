@@ -126,6 +126,12 @@ players' machines. See [Events](events.md).
   body reads: `fn hold(for length: time)` is called `hold(for: 2s)`, and its body reads
   `length`.
 - `name: ..T` takes any number of `T`s, given bare, as a list: `fn min(values: ..int)`.
+- A parameter's type may be one of the mod's own components, `fn take(d: Door)` or `d:
+  Door?`: it takes the component on an entity (`take(by.Door)`, `take(self)`, a `var
+  kept: Door?`), and the body uses it as `entity.Door` is used: its `pub fn`s called, its
+  vars read, its `pub var`s changed, and handed on where a trait it offers is wanted, as
+  the thing of it. A dependency's component isn't one (P0201): take the entity that
+  carries it, `e: Entity with Gauge`, and reach it as `e.Gauge`.
 - `-> T` gives a value: every way out of the body is a `return` of one, or a `fail`.
 - `fails E` says the function can fail with a case of the enum `E`
   ([Statements](statements.md#fail)).

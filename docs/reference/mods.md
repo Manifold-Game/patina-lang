@@ -33,8 +33,10 @@ the `pub` surface of each, and nothing else of them: a mod it doesn't list is un
 - A name two dependencies share, a component's or a type's, is in scope from neither,
   and using it bare is an error where it is used (P0609). Say which by its mod (`needs
   belt: beltworks.Conveyor`, `world.all(minecarts.Conveyor)`, `beltworks.Speed.fast`,
-  `beltworks.Pos(x: 1)`, a found block's `thing.block?.beltworks.Conveyor`), or rename
-  one for a file. Each dependency's own surface still
+  `beltworks.Pos(x: 1)`, a found block's `thing.block?.beltworks.Conveyor`, an entity's
+  component `by.belta.Gauge`, `by.belta.Gauge?`, a var's `var kept: belta.Gauge? =
+  none`), or rename one for a file. A mod named there with no such `pub component` is
+  P0438. Each dependency's own surface still
   names its types bare: `beltworks`' `fn set(s: Speed)` takes beltworks' `Speed`, and its
   `pub type Pace = Speed` is beltworks' `Speed` too. A value a qualified query
   found carries the qualification: in `for belt in world.all(beltworks.Conveyor)`,
@@ -189,9 +191,39 @@ stays its own mod's. The glue holds nothing on the entity. It writes every funct
 trait it offers that has no default, as a component does (P0425). The trait's events are
 the component's own to raise, so a glue doesn't raise them.
 
-A name no dependency gives a `pub component` is P0424, and a mod's own component offers
-its traits where it is declared. When two mods offer one trait for one component type, the
-engine keeps the first and says so.
+A glue mod extends a dependency's `pub block` the same way: `extend belta.Conveyor: Shiny
+{ … }` offers the trait for that block type, under the type's key the dependency's surface
+names, so a search by the trait finds its blocks and a call runs the glue's function on
+one of them. Inside, `self` is that block as a search finds it: asked where it is
+(`self.position`, its cell's centre) and what type it is. Its state, the block's
+properties, stays its own mod's.
+
+```ron mod=belta id=belta file=assets/blocks/conveyor.block.ron
+Block(
+    name: "belta:conveyor",
+    properties: [(name: "running", kind: Bool, default: true)],
+)
+```
+
+```patina mod=belta id=belta file=scripts/belta.pta
+pub trait Shiny {
+    fn shine() -> int
+}
+
+pub block Conveyor {
+}
+```
+
+```patina mod=glue deps=belta file=scripts/glue.pta
+extend belta.Conveyor: Shiny {
+    fn shine() -> int => round(self.position.y / 1m)
+}
+```
+
+A name no dependency gives a `pub component` or a `pub block` is P0424, and a mod's own
+component or block type offers its traits where it is declared. Each type offers a trait
+once per server: when two mods offer one trait for one component or block type, the engine
+keeps the mod loaded first and refuses the later one, naming both.
 
 ## Permissions
 

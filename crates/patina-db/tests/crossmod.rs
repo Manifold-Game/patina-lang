@@ -1647,3 +1647,273 @@ fn x5_a_shared_block_name_is_said_by_its_mod() {
     assert!(errors(&b).is_empty(), "{:#?}", b.diagnostics);
     assert!(compares_with(&b, "yard:belt_segment"));
 }
+
+/// A provider of a `pub component Gauge`, its `level` starting at `level`.
+fn gauges(level: i64) -> String {
+    format!(
+        "pub component Gauge {{
+    pub var level = {level}
+
+    pub fn bump() {{
+        level += 1
+    }}
+}}
+"
+    )
+}
+
+/// The names of what `b` calls of other mods (its `calls.uses`).
+fn uses(backend: &Arc<Backend>, b: Build) -> Vec<String> {
+    let linked = b.linked.expect("it links");
+    let decls = declared(backend, &linked);
+    items(at(&decls, "calls.uses"))
+        .iter()
+        .map(|u| text(at(u, "name")).to_string())
+        .collect()
+}
+
+/// A component two dependencies share, named by its mod on an entity
+/// (`by.belta.Gauge`), as P0609's fix says: that mod's, read, called and asked for
+/// (`by.rollers.Gauge?`) [X1; the owner's decision, 2026-12-05].
+#[test]
+fn x1_a_component_two_dependencies_share_is_named_by_its_mod_on_an_entity() {
+    let Some(backend) = backend() else { return };
+    let two = || {
+        vec![
+            provider(&backend, "belta", &gauges(3)),
+            provider(&backend, "rollers", &gauges(5)),
+        ]
+    };
+    let b = dependent(
+        &backend,
+        "component Reader {
+    var got = 0
+    var kept: rollers.Gauge? = none
+
+    on use(by: Entity with belta.Gauge) {
+        got = by.belta.Gauge.level
+        by.belta.Gauge.bump()
+        if let g = by.rollers.Gauge? {
+            got += g.level
+            kept = g
+        }
+    }
+}
+",
+        two(),
+    );
+    assert!(errors(&b).is_empty(), "{:#?}", errors(&b));
+    let used = uses(&backend, b);
+    assert!(
+        used.iter().any(|u| u == "belta::Gauge.bump"),
+        "belta's bump: {used:?}"
+    );
+    assert!(
+        !used.iter().any(|u| u == "rollers::Gauge.bump"),
+        "not rollers': {used:?}"
+    );
+    assert!(
+        used.iter().any(|u| u.starts_with("belta::Gauge."))
+            && used
+                .iter()
+                .any(|u| u.starts_with("rollers::Gauge.") && u != "rollers::Gauge.bump"),
+        "each mod's level read through its own function: {used:?}"
+    );
+    // Written bare, it is still the clash.
+    let b = dependent(
+        &backend,
+        "component Reader {
+    var got = 0
+
+    on use(by: Entity) {
+        if let g = by.Gauge? {
+            got = 1
+        }
+    }
+}
+",
+        two(),
+    );
+    assert_eq!(
+        errors(&b).into_iter().map(|(c, _)| c).collect::<Vec<_>>(),
+        vec!["P0229"],
+        "{:#?}",
+        b.diagnostics
+    );
+}
+
+/// A mod named on an entity with no `pub component` of that name is P0438, read or
+/// asked for; a mod's own component is named by its own name too.
+#[test]
+fn x1_a_mod_named_on_an_entity_with_no_such_component_is_p0438() {
+    let Some(backend) = backend() else { return };
+    let b = dependent(
+        &backend,
+        "component Reader {
+    var got = 0
+
+    on use(by: Entity) {
+        got = by.belta.Gage.level
+        if let g = by.belta.Gage? {
+            got = 2
+        }
+    }
+}
+",
+        vec![provider(&backend, "belta", &gauges(3))],
+    );
+    assert_eq!(
+        errors(&b),
+        vec![
+            ("P0438", "`belta` has no component `Gage`.".to_string()),
+            ("P0438", "`belta` has no component `Gage`.".to_string()),
+        ],
+    );
+    let b = dependent(
+        &backend,
+        "component Reader {
+    var got = 0
+
+    on use(by: Entity with Reader) {
+        got = by.game.Reader.got
+    }
+}
+",
+        vec![provider(&backend, "belta", &gauges(3))],
+    );
+    assert!(errors(&b).is_empty(), "{:#?}", errors(&b));
+}
+
+/// A trait's provider: `Shiny`, whose function gives a number.
+const SHINE: &str = "pub trait Shiny {
+    fn shine() -> int
+}
+";
+
+/// A glue mod offers a trait for a dependency's `pub block` (`extend
+/// beltworks.Conveyor: Shiny`), as for a dependency's component: under the block
+/// type's offer id, the key its surface names, called through the mod's block export,
+/// `self` the block as a search finds it [X3; the owner's decision, 2026-12-05].
+#[test]
+fn g_a_glue_mod_offers_a_trait_for_a_dependencys_block_type() {
+    let Some(backend) = backend() else { return };
+    let surfaces = || vec![beltworks_surface(), provider(&backend, "sheen", SHINE)];
+    for written in ["Conveyor", "beltworks.Conveyor"] {
+        let b = dependent(
+            &backend,
+            &format!(
+                "extend {written}: Shiny {{
+    fn shine() -> int {{
+        if let belt = self.beltworks.Conveyor {{
+            return round(belt.position.y / 1m)
+        }}
+        return 0
+    }}
+}}
+"
+            ),
+            surfaces(),
+        );
+        assert!(errors(&b).is_empty(), "{written}: {:#?}", errors(&b));
+        let linked = b.linked.expect("it links");
+        // The offer is the block type's, by the key beltworks' surface names.
+        let decls = declared(&backend, &linked);
+        let offers = items(at(&decls, "calls.offers"));
+        let conveyor = patina_manifold::blocks::block_offer_id("yard:belt_segment");
+        assert!(
+            offers.iter().any(|o| uint(at(o, "component")) == conveyor),
+            "{written}: {offers:?}"
+        );
+        let functions = items(at(&decls, "calls.functions"));
+        let shine = functions
+            .iter()
+            .find(|f| text(at(f, "name")) == "game::Conveyor.shine")
+            .unwrap_or_else(|| panic!("{written}: {functions:?}"));
+        // It holds nothing of its own on the block.
+        assert!(items(at(shine, "access.writes")).is_empty(), "{shine:?}");
+        // Called on a cell, through the mod's block export.
+        let pir = format!("{:?}", linked.pir);
+        assert!(pir.contains("patina.export.block_call"), "{written}");
+        assert!(
+            pir.contains("patina.block_offer.Conveyor.shine"),
+            "{written}"
+        );
+    }
+}
+
+/// What a glue mod's `extend` of a dependency's block names and writes: a block no
+/// dependency gives (P0424), one whose surface names no key (P0424), the trait's
+/// function (P0425), and the block's state, which stays its own mod's (P0438).
+#[test]
+fn g_a_glue_mod_names_a_dependencys_pub_block_and_writes_the_trait() {
+    let Some(backend) = backend() else { return };
+    let codes = |text: &str, surface: patina_sema::Interface| -> Vec<(&'static str, String)> {
+        errors(&dependent(
+            &backend,
+            text,
+            vec![surface, provider(&backend, "sheen", SHINE)],
+        ))
+    };
+    let shine = |name: &str, body: &str| {
+        format!("extend {name}: Shiny {{\n    fn shine() -> int {{\n        {body}\n    }}\n}}\n")
+    };
+    assert_eq!(
+        codes(&shine("beltworks.Belt", "return 1"), beltworks_surface()),
+        vec![(
+            "P0424",
+            "`beltworks` gives no `pub component Belt` or `pub block Belt`".to_string()
+        )],
+    );
+    let got = codes(
+        &shine("Conveyor", "return 1"),
+        keyed_surface("beltworks", None),
+    );
+    assert_eq!(got.len(), 1, "{got:#?}");
+    assert_eq!(got[0].0, "P0424", "{got:#?}");
+    assert!(got[0].1.contains("key"), "{got:#?}");
+    assert_eq!(
+        codes("extend Conveyor: Shiny {\n}\n", beltworks_surface())
+            .into_iter()
+            .map(|(c, _)| c)
+            .collect::<Vec<_>>(),
+        vec!["P0425"],
+    );
+    assert_eq!(
+        codes(
+            &shine("Conveyor", "if self.frozen { return 1 }\n        return 0"),
+            beltworks_surface()
+        )
+        .into_iter()
+        .map(|(c, _)| c)
+        .collect::<Vec<_>>(),
+        vec!["P0438"],
+    );
+}
+
+/// A dependency's component is no parameter's type: the parameter takes the entity
+/// that carries it [the owner's decision, 2026-12-05].
+#[test]
+fn a_dependencys_component_is_no_parameters_type() {
+    let Some(backend) = backend() else { return };
+    let b = dependent(
+        &backend,
+        "fn level(g: Gauge) -> int => 1
+
+component Reader {
+    var got = 0
+}
+",
+        vec![provider(&backend, "belta", &gauges(3))],
+    );
+    let got = errors(&b);
+    assert_eq!(got.len(), 1, "{got:#?}");
+    assert_eq!(got[0].0, "P0201");
+    assert!(got[0].1.contains("`belta`'s component"), "{got:#?}");
+    let help = b
+        .diagnostics
+        .iter()
+        .find(|d| d.is_error())
+        .and_then(|d| d.help.clone())
+        .unwrap_or_default();
+    assert!(help.contains("Entity with Gauge"), "{help}");
+}

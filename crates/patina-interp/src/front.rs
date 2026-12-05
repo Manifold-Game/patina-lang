@@ -248,6 +248,9 @@ pub fn typed(src: &str, assets: &Assets) -> Typed {
         .map(|a| (a.name.clone(), a.name_range, FILE.to_string()))
         .collect();
     let mut components: Vec<ComponentSig> = items.components.clone();
+    for (_, d) in patina_sema::items::component_params(&prelude, &mut components) {
+        diagnostics.push(d);
+    }
     for (_, d) in patina_sema::items::check_mod(&prelude, &components, &amount_ranges) {
         diagnostics.push(d);
     }
