@@ -95,7 +95,12 @@ fn a_shown_var_made_unsynced_is_an_error_at_the_var() {
     assert_eq!(screen[0].file, HUD);
     // It stays the script's error at the next build, until `sync` is back.
     let again = build(&mut db);
-    assert_eq!(with_code(&again, "P0630").len(), 1, "{:#?}", again.diagnostics);
+    assert_eq!(
+        with_code(&again, "P0630").len(),
+        1,
+        "{:#?}",
+        again.diagnostics
+    );
     db.set_file(SCRIPT, SRC.to_string());
     let fixed = build(&mut db);
     assert!(!fixed.has_errors(), "{:#?}", fixed.diagnostics);

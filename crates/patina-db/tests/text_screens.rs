@@ -104,6 +104,9 @@ fn catalog_line(l: &Linked, key: &str) -> String {
         .to_string()
 }
 
+/// A line printed: its level and its message's bytes.
+type Printed = (i32, Vec<u8>);
+
 const SIGN: &str = "component Sign {
     sync var words: text = \"hello\"
     var said = 0
@@ -134,7 +137,7 @@ fn a_printed_text_shows_its_key_and_arguments() {
         (4, part("sign--public")),
         default_of(&decls, "sign--public"),
     );
-    let printed: Rc<RefCell<Vec<(i32, Vec<u8>)>>> = Rc::default();
+    let printed: Rc<RefCell<Vec<Printed>>> = Rc::default();
     let seen = Rc::clone(&printed);
     h.on("manifold:core/diagnostics#log-text", move |cx, args| {
         seen.borrow_mut()
