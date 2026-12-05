@@ -18180,9 +18180,17 @@ fn const_expr(c: &Const, ty: Ty, range: TextRange) -> Expr {
         Const::Float(b) => ExprKind::Float(*b),
         Const::Asset(s) => ExprKind::Asset(s.clone()),
         Const::Enum(e, i) => ExprKind::EnumCase(*e, *i),
-        Const::Case(i) => ExprKind::CaseValue {
+        // A case with its values, each in the case's order [Q45].
+        Const::Case(i, values) => ExprKind::CaseValue {
             case: *i,
-            args: Vec::new(),
+            args: match ty.inner().unwrap_or(ty) {
+                Ty::Payload(p) => values
+                    .iter()
+                    .zip(p.cases.get(usize::from(*i)).map_or(&[][..], |c| &c.1[..]))
+                    .map(|(v, (_, t))| const_expr(v, *t, range))
+                    .collect(),
+                _ => Vec::new(),
+            },
         },
         // (No parameter's default is a map, a list or a struct.)
         Const::Part(_) | Const::None | Const::Empty | Const::List(_) | Const::Struct(_) => {

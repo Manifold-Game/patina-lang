@@ -648,14 +648,27 @@ pub fn understated(old: &str, new: &str, graded: &Graded) -> Option<String> {
         (n.0 > o.0, n.1 > o.1 || n.0 > o.0)
     };
     let why = graded.why.clone().unwrap_or_default();
+    // The least version that says it: below 1.0 a break is a minor bump and an
+    // addition a patch one [Q44; the owner's decision, 2026-12-05].
+    let (o0, o1, o2) = o;
     match graded.grade {
         Grade::Breaking if !big => Some(format!(
-            "the interface changed in a way that breaks dependents ({why}), which needs a new {} version",
-            if o.0 == 0 { "minor" } else { "major" }
+            "the interface changed in a way that breaks dependents ({why}), which needs a new {} version: {} at least",
+            if o0 == 0 { "minor" } else { "major" },
+            if o0 == 0 {
+                format!("0.{}.0", o1 + 1)
+            } else {
+                format!("{}.0.0", o0 + 1)
+            }
         )),
         Grade::Compatible if !small => Some(format!(
-            "the interface grew ({why}), which needs a new {} version",
-            if o.0 == 0 { "patch" } else { "minor" }
+            "the interface grew ({why}), which needs a new {} version: {} at least",
+            if o0 == 0 { "patch" } else { "minor" },
+            if o0 == 0 {
+                format!("0.{o1}.{}", o2 + 1)
+            } else {
+                format!("{o0}.{}.0", o1 + 1)
+            }
         )),
         _ => None,
     }

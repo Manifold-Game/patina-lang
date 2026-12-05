@@ -450,8 +450,24 @@ fn const_ron(prelude: &HostPrelude, c: &patina_sema::items::Const, ty: Ty) -> St
         Const::Str(s) | Const::Asset(s) | Const::Part(s) => quoted(s),
         Const::Float(bits) => format!("{:?}", f64::from_bits(*bits)),
         Const::Enum(e, c) => prelude.enums[*e as usize].cases[*c as usize].clone(),
-        Const::Case(c) => match inner {
-            Ty::Payload(p) => p.cases[*c as usize].0.clone(),
+        // A case, with its values when it carries some: `running(left: 3)` [Q45].
+        Const::Case(c, values) => match inner {
+            Ty::Payload(p) => {
+                let (name, fields) = &p.cases[*c as usize];
+                if values.is_empty() {
+                    name.clone()
+                } else {
+                    format!(
+                        "{name}({})",
+                        values
+                            .iter()
+                            .zip(fields)
+                            .map(|(v, (n, t))| format!("{n}: {}", const_ron(prelude, v, *t)))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    )
+                }
+            }
             _ => String::new(),
         },
         Const::None => "None".into(),

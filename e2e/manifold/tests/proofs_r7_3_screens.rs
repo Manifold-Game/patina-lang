@@ -208,10 +208,9 @@ fn ne_le_and_gt_compare_and_a_non_number_pair_or_a_side_with_no_value_is_false()
 }
 
 /// D7: `Ne` with a side that has no value (an optional var holding none, a team the
-/// player isn't in) is false too. The engine's screen read gives a missing side a
-/// placeholder (`??`), which differs from any number, so it holds.
+/// player isn't in) is false too: the engine's screen read gives a missing side no
+/// value, not a placeholder that differs from any number.
 #[test]
-#[ignore = "engine: a missing side reads as a placeholder (`RenderContext::read_field`), so `Ne` holds"]
 fn ne_with_a_side_with_no_value_is_false() {
     let mut r = rig();
     r.open("dial");

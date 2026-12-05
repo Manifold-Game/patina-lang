@@ -212,6 +212,76 @@ fn a_version_that_understates_its_grade_is_refused() {
     assert!(understated("1.2.0", "one", &internal).is_some());
 }
 
+/// Q44: below 1.0 an addition is a patch bump and a removal or a change a minor one,
+/// and a release that says less is told the least version that says it.
+#[test]
+fn below_one_an_addition_is_a_patch_and_a_break_a_minor_and_the_refusal_names_the_version() {
+    let breaking = grade(V1, &V1.replace("empty, few(left: int) }", "empty }"));
+    let compatible = grade(
+        V1,
+        &V1.replace(
+            "    event changed()
+",
+            "    event changed()
+    event moved()
+",
+        ),
+    );
+    // Below 1.0: a patch says an addition, a minor a break.
+    assert!(understated("0.4.1", "0.4.2", &compatible).is_none());
+    assert!(understated("0.4.1", "0.5.0", &compatible).is_none());
+    assert!(understated("0.4.1", "0.5.0", &breaking).is_none());
+    let short = understated("0.4.1", "0.4.1", &compatible).expect("an addition needs a patch");
+    assert!(
+        short.ends_with("which needs a new patch version: 0.4.2 at least"),
+        "{short}"
+    );
+    let short = understated("0.4.1", "0.4.2", &breaking).expect("a break needs a minor");
+    assert!(
+        short.ends_with("which needs a new minor version: 0.5.0 at least"),
+        "{short}"
+    );
+    // From 1.0: a minor says an addition, a major a break.
+    let short = understated("1.4.1", "1.4.2", &compatible).expect("an addition needs a minor");
+    assert!(
+        short.ends_with("which needs a new minor version: 1.5.0 at least"),
+        "{short}"
+    );
+    let short = understated("1.4.1", "1.5.0", &breaking).expect("a break needs a major");
+    assert!(
+        short.ends_with("which needs a new major version: 2.0.0 at least"),
+        "{short}"
+    );
+}
+
+/// Q40: the line a published interface says what each `pub fn` reads and changes on
+/// is a comment, so a function that comes to read or change something else grades
+/// internal, and one gone with its line still breaks.
+#[test]
+fn what_a_function_reads_and_changes_grades_internal() {
+    let said = |line: &str| {
+        V1.replace(
+            "    pub fn take(n: int) -> int fails Short
+",
+            &format!(
+                "    {line}
+    pub fn take(n: int) -> int fails Short
+"
+            ),
+        )
+    };
+    let old = said("// reads stock; changes stock");
+    let new = said("// reads stock, Entity.position; changes stock, event changed");
+    assert_eq!(grade(&old, &new).grade, Grade::Internal);
+    assert_eq!(grade(V1, &new).grade, Grade::Internal);
+    let gone = new.replace(
+        "    pub fn take(n: int) -> int fails Short
+",
+        "",
+    );
+    assert_eq!(grade(&new, &gone).grade, Grade::Breaking);
+}
+
 /// X6's "public data keys": a release's record lists them, and a key gone is
 /// breaking unless its entry keeps it as an alias; one added is compatible.
 #[test]

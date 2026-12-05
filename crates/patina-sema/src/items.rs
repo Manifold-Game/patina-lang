@@ -69,9 +69,11 @@ pub enum Const {
     Asset(String),
     /// A case of a prelude enum.
     Enum(u16, u16),
-    /// A case with no values of an enum whose other cases carry some
-    /// (`until: Until = .arrived`) [A3].
-    Case(u16),
+    /// A case of an enum whose cases carry values, with its values in the case's
+    /// order (none for a case that carries nothing: `until: Until = .arrived`)
+    /// [A3]; a var may start at a case with its values written out
+    /// (`var phase: Phase = .running(3)`) [Q45; the owner's decision, 2026-12-05].
+    Case(u16, Vec<Const>),
     /// A part of the entity's model, by name.
     Part(String),
     /// `none`: an optional var that starts empty [F1].
@@ -5503,12 +5505,14 @@ fn var_sig_in(
         },
         (Some((ty, _)), None) => {
             // An enum whose cases carry values starts at its first case, when that
-            // one carries nothing: no value is made up for one [A9].
+            // one carries nothing: no value is made up for one [A9]. Otherwise the
+            // case it starts at is written out, with its values [Q45].
             if let Ty::Payload(p) = ty
                 && let Some((first, values)) = p.cases.first()
                 && !values.is_empty()
             {
                 let empty = p.cases.iter().find(|(_, fs)| fs.is_empty());
+                let ty_name = HostPrelude::bare(&p.name);
                 diags.push(
                     Diagnostic::error(
                         "P0434",
@@ -5520,10 +5524,13 @@ fn var_sig_in(
                     )
                     .help(match empty {
                         Some((c, _)) => format!(
-                            "a var starts at a case that carries nothing: `var {}: … = .{c}`",
+                            "write the case it starts at, with its values if it carries some: `var {}: {ty_name} = .{c}` or `= .{first}(…)`",
                             name.text
                         ),
-                        None => "every case carries values: keep it as one that may be missing (`?`), starting at `none`".to_string(),
+                        None => format!(
+                            "write the case it starts at, with its values: `var {}: {ty_name} = .{first}(…)`",
+                            name.text
+                        ),
                     }),
                 );
                 return None;
@@ -6091,34 +6098,9 @@ pub(crate) fn written(
             base: Some(base),
             name: Some(case),
         } => {
-            // `Style.loud`, `engine.Style.hint` and `beltworks.Speed.fast`: the enum
-            // named bare or by its mod [X1; the owner's decision, 2026-12-04].
-            let (en, found) = match base.kind() {
-                ExprKind::Name(en) => (en, prelude.ty(&en.text)),
-                ExprKind::Field {
-                    base: Some(q),
-                    name: Some(en),
-                } => {
-                    let ExprKind::Name(q) = q.kind() else {
-                        return Written::Not;
-                    };
-                    if q.text == crate::prelude::ENGINE && prelude.mods_written(&q.text).is_empty()
-                    {
-                        (en, prelude.host_ty(&en.text))
-                    } else {
-                        match prelude.mod_named(q) {
-                            Ok(id) => {
-                                let held = prelude.type_of_mod(id, &en.text);
-                                (en, prelude.ty(held).filter(|_| prelude.mod_of(held) == id))
-                            }
-                            Err(d) => {
-                                diags.push(*d);
-                                return Written::Reported;
-                            }
-                        }
-                    }
-                }
-                _ => return Written::Not,
+            let (en, found) = match enum_named(base, prelude, diags) {
+                Ok(found) => found,
+                Err(w) => return w,
             };
             match found {
                 Some(Ty::Enum(id)) => {
@@ -6135,13 +6117,19 @@ pub(crate) fn written(
                 }
                 Some(ty @ Ty::Payload(p)) => match p.case(&case.text) {
                     Some(i) if p.cases[i].1.is_empty() => {
-                        Written::Value(Const::Case(i as u16), ty, e.range())
+                        Written::Value(Const::Case(i as u16, Vec::new()), ty, e.range())
                     }
                     _ => Written::Not,
                 },
                 _ => Written::Not,
             }
         }
+        // `Phase.running(3)`, `.running(3, at: …)`: a case with its values written
+        // out [A3; Q45, the owner's decision, 2026-12-05].
+        ExprKind::Call {
+            callee: Some(callee),
+            args,
+        } => written_case(callee, &args, e.range(), want, prelude, diags),
         ExprKind::DotCase(Some(case)) => match want.map(|t| t.inner().unwrap_or(t)) {
             Some(Ty::Enum(id)) => {
                 let en = &prelude.enums[id as usize];
@@ -6155,13 +6143,285 @@ pub(crate) fn written(
             }
             Some(ty @ Ty::Payload(p)) => match p.case(&case.text) {
                 Some(i) if p.cases[i].1.is_empty() => {
-                    Written::Value(Const::Case(i as u16), ty, e.range())
+                    Written::Value(Const::Case(i as u16, Vec::new()), ty, e.range())
                 }
                 _ => Written::Not,
             },
             _ => Written::BareCase(case.text.clone(), case.range),
         },
         _ => Written::Not,
+    }
+}
+
+/// The type an enum's name written before a case names: `Style`, `engine.Style` or
+/// `beltworks.Speed`, the enum named bare or by its mod [X1; the owner's decision,
+/// 2026-12-04]: its name, and its type when there is one. `Err` is what the value
+/// written is when it names none.
+fn enum_named<'a>(
+    base: ast::Expr<'a>,
+    prelude: &HostPrelude,
+    diags: &mut Vec<Diagnostic>,
+) -> Result<(&'a SyntaxToken, Option<Ty>), Written> {
+    match base.kind() {
+        ExprKind::Name(en) => Ok((en, prelude.ty(&en.text))),
+        ExprKind::Field {
+            base: Some(q),
+            name: Some(en),
+        } => {
+            let ExprKind::Name(q) = q.kind() else {
+                return Err(Written::Not);
+            };
+            if q.text == crate::prelude::ENGINE && prelude.mods_written(&q.text).is_empty() {
+                Ok((en, prelude.host_ty(&en.text)))
+            } else {
+                match prelude.mod_named(q) {
+                    Ok(id) => {
+                        let held = prelude.type_of_mod(id, &en.text);
+                        Ok((en, prelude.ty(held).filter(|_| prelude.mod_of(held) == id)))
+                    }
+                    Err(d) => {
+                        diags.push(*d);
+                        Err(Written::Reported)
+                    }
+                }
+            }
+        }
+        _ => Err(Written::Not),
+    }
+}
+
+/// A case of an enum whose cases carry values, written with its values
+/// (`Phase.running(3, at: Vec3(x: 0m, y: 2m, z: 0m))`, or `.running(3)` where the
+/// enum is wanted): the first value bare or labelled, the rest labelled, each a
+/// value written out, and one left out at the default its case gives it [A3, H4].
+/// A var starts there, saved and synced as that case and its values [Q45; the
+/// owner's decision, 2026-12-05].
+fn written_case(
+    callee: ast::Expr<'_>,
+    args: &[ast::Arg<'_>],
+    range: TextRange,
+    want: Option<Ty>,
+    prelude: &HostPrelude,
+    diags: &mut Vec<Diagnostic>,
+) -> Written {
+    let (ty, case) = match callee.kind() {
+        ExprKind::DotCase(Some(case)) => match want.map(|t| t.inner().unwrap_or(t)) {
+            Some(ty @ Ty::Payload(_)) => (ty, case),
+            _ => return Written::Not,
+        },
+        ExprKind::Field {
+            base: Some(base),
+            name: Some(case),
+        } => match enum_named(base, prelude, diags) {
+            Ok((_, Some(ty @ Ty::Payload(_)))) => (ty, case),
+            Ok(_) => return Written::Not,
+            Err(w) => return w,
+        },
+        _ => return Written::Not,
+    };
+    let Ty::Payload(p) = ty else {
+        return Written::Not;
+    };
+    let Some(i) = p.case(&case.text) else {
+        let mut d = Diagnostic::error(
+            "P0207",
+            case.range,
+            format!("`{}` has no case `{}`", p.name, case.text),
+        );
+        if let Some(c) = closest(&case.text, p.cases.iter().map(|(c, _)| c.as_str())) {
+            d = d.help(format!("did you mean `{c}`?")).fix(
+                format!("change it to `{c}`"),
+                case.range,
+                c.to_string(),
+            );
+        }
+        diags.push(d);
+        return Written::Reported;
+    };
+    let fields = &p.cases[i].1;
+    let defaults = prelude.case_defaults(ty, i);
+    let mut given: Vec<Option<Const>> = vec![None; fields.len()];
+    let mut ok = true;
+    for (k, a) in args.iter().enumerate() {
+        // The first by its place when it has no label; the rest by their labels.
+        let at = match a.label() {
+            Some(l) => match fields.iter().position(|(f, _)| *f == l.text) {
+                Some(at) => at,
+                None => {
+                    let mut d = Diagnostic::error(
+                        "P0316",
+                        l.range,
+                        format!("`.{}` has no value `{}`", case.text, l.text),
+                    );
+                    if let Some(c) = closest(&l.text, fields.iter().map(|(f, _)| f.as_str())) {
+                        d = d.help(format!("did you mean `{c}`?"));
+                    }
+                    diags.push(d);
+                    ok = false;
+                    continue;
+                }
+            },
+            None if k == 0 => 0,
+            None => {
+                diags.push(
+                    Diagnostic::error(
+                        "P0315",
+                        a.range(),
+                        "after the first, each value says which it is",
+                    )
+                    .help(match fields.get(k) {
+                        Some((f, _)) => format!("write `{f}: …`"),
+                        None => format!("`.{}` carries {} values", case.text, fields.len()),
+                    }),
+                );
+                ok = false;
+                continue;
+            }
+        };
+        let Some((field, fty)) = fields.get(at) else {
+            diags.push(Diagnostic::error(
+                "P0316",
+                a.range(),
+                format!("`.{}` carries no values", case.text),
+            ));
+            ok = false;
+            continue;
+        };
+        if given[at].is_some() {
+            diags.push(Diagnostic::error(
+                "P0432",
+                a.range(),
+                format!("`{field}` is given twice"),
+            ));
+            ok = false;
+            continue;
+        }
+        let Some(v) = a.value() else {
+            ok = false;
+            continue;
+        };
+        match case_value_written(v, *fty, field, prelude, diags) {
+            Some(c) => given[at] = Some(c),
+            None => ok = false,
+        }
+    }
+    if !ok {
+        return Written::Reported;
+    }
+    let mut values = Vec::with_capacity(fields.len());
+    for (k, c) in given.into_iter().enumerate() {
+        match c.or_else(|| defaults.get(k).cloned().flatten()) {
+            Some(c) => values.push(c),
+            None => {
+                diags.push(
+                    Diagnostic::error(
+                        "P0433",
+                        range,
+                        format!("this `.{}` needs its `{}`", case.text, fields[k].0),
+                    )
+                    .help("a case written out gives each value it carries"),
+                );
+                return Written::Reported;
+            }
+        }
+    }
+    Written::Value(Const::Case(i as u16, values), ty, range)
+}
+
+/// One value a case written out carries, as a value of `want`: a value written out
+/// ([`written`]), or a place as `Vec3(x: 0m, y: 2m, z: 0m)`, every axis labelled
+/// [Q45].
+fn case_value_written(
+    v: ast::Expr<'_>,
+    want: Ty,
+    field: &str,
+    prelude: &HostPrelude,
+    diags: &mut Vec<Diagnostic>,
+) -> Option<Const> {
+    if matches!(want, Ty::Host(h) if h.repr == crate::ty::Repr::Point)
+        && let ExprKind::Call {
+            callee: Some(c),
+            args,
+        } = v.kind()
+        && matches!(c.kind(), ExprKind::Name(t) if prelude.host_ty(&t.text) == Some(want))
+    {
+        let mut axes: [Option<Const>; 3] = [None, None, None];
+        for a in &args {
+            let at = a
+                .label()
+                .and_then(|l| PLACE_AXES.iter().position(|x| *x == l.text));
+            let (Some(at), Some(x)) = (at, a.value()) else {
+                diags.push(
+                    Diagnostic::error(
+                        "P0430",
+                        a.range(),
+                        "each value of a `Vec3` says which axis it is",
+                    )
+                    .help("write `x: 1m`, `y: 1m` or `z: 1m`"),
+                );
+                return None;
+            };
+            axes[at] = Some(case_value_written(
+                x,
+                Ty::Distance,
+                PLACE_AXES[at],
+                prelude,
+                diags,
+            )?);
+        }
+        let mut out = Vec::with_capacity(3);
+        for (axis, c) in PLACE_AXES.iter().zip(axes) {
+            let Some(c) = c else {
+                diags.push(Diagnostic::error(
+                    "P0433",
+                    v.range(),
+                    format!("this `Vec3` needs its `{axis}`"),
+                ));
+                return None;
+            };
+            out.push(c);
+        }
+        return Some(Const::Struct(out));
+    }
+    match written(v, Some(want), prelude, diags) {
+        Written::Value(c, vty, range) => match fit(c, vty, want) {
+            Some((c, _)) => Some(c),
+            None => {
+                diags.push(Diagnostic::error(
+                    "P0301",
+                    range,
+                    format!(
+                        "`{field}` is {}, and this is {}",
+                        a_type(prelude, want),
+                        a_type(prelude, vty)
+                    ),
+                ));
+                None
+            }
+        },
+        Written::Reported => None,
+        Written::BareCase(case, range) => {
+            diags.push(
+                Diagnostic::error(
+                    "P0209",
+                    range,
+                    format!("`.{case}` doesn't say which enum it comes from."),
+                )
+                .help("write the enum's name before it: `Phase.waiting`"),
+            );
+            None
+        }
+        Written::Not => {
+            diags.push(
+                Diagnostic::error(
+                    "P0409",
+                    v.range(),
+                    format!("`{field}` is a value written out here"),
+                )
+                .help("write the value itself: a number with its unit, a bool, an enum case or a string"),
+            );
+            None
+        }
     }
 }
 
@@ -6214,7 +6474,7 @@ fn default_of(ty: Ty) -> Const {
         Ty::Enum(id) => Const::Enum(id, 0),
         // The first case of an enum whose cases carry values, when it carries none
         // (the var's check says so otherwise) [A9].
-        Ty::Payload(_) => Const::Case(0),
+        Ty::Payload(_) => Const::Case(0, Vec::new()),
         _ => Const::Int(0),
     }
 }

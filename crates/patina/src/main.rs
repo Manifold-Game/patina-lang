@@ -49,7 +49,7 @@ use patina::publish::CargoMod;
 
 fn usage() -> ! {
     eprintln!(
-        "usage: patina build|check|watch|publish <mod folder> [--engine <engine checkout>] [--with <mod folder>]... [--emit pir] [--ship] [--cargo-mod <path>] [--allow-uncompared] [--strip-debug]\n       patina fmt [--check] [paths]\n       patina lsp [--engine <engine checkout>] [--with <mod folder>]...\n       patina --version"
+        "usage: patina build|check|watch|publish <mod folder> [--engine <engine checkout>] [--with <mod folder>]... [--dependent <mod folder>]... [--emit pir] [--ship] [--cargo-mod <path>] [--allow-uncompared] [--strip-debug]\n       patina fmt [--check] [paths]\n       patina lsp [--engine <engine checkout>] [--with <mod folder>]...\n       patina --version"
     );
     std::process::exit(2)
 }
@@ -98,12 +98,16 @@ fn run() -> Result<i32, String> {
     let mut allow_uncompared = false;
     let mut strip_debug = false;
     let mut with: Vec<PathBuf> = Vec::new();
+    let mut dependents: Vec<PathBuf> = Vec::new();
     let mut it = args.iter().skip(1);
     while let Some(a) = it.next() {
         match a.as_str() {
             "--engine" => engine = it.next().map(PathBuf::from),
             "--emit" => emit_pir = it.next().is_some_and(|x| x == "pir"),
             "--with" => with.extend(it.next().map(PathBuf::from)),
+            // A mod of the session that depends on this one: built again with it,
+            // and an edit that breaks it is refused at its call sites [X6; Q40].
+            "--dependent" if cmd == "watch" => dependents.extend(it.next().map(PathBuf::from)),
             // The component as it is shipped: without its names. A build's alone:
             // a watched mod keeps them, for the traps in its log.
             "--ship" if cmd == "build" => ship = true,
@@ -178,9 +182,21 @@ fn run() -> Result<i32, String> {
             }
         }
         "watch" => {
-            report(&session.build(true, emit_pir)?);
+            let mut opened = Vec::new();
+            for d in &dependents {
+                let mut its_with = vec![dir.clone()];
+                its_with.extend(with.iter().cloned());
+                opened.push(Session::open(
+                    Rc::new(RealDisk),
+                    Rc::new(EngineCheckout(engine.clone())),
+                    d,
+                    &its_with,
+                )?);
+            }
+            report(&session.build_with_dependents(&mut opened)?);
             println!("patina: watching {} (Ctrl+C to stop)", dir.display());
             let mut watcher = Watcher::new(session);
+            watcher.dependents = opened;
             let started = Instant::now();
             loop {
                 std::thread::sleep(Duration::from_millis(100));

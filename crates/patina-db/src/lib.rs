@@ -694,6 +694,10 @@ pub struct Db {
     /// The last build's functions that compute only, by component and function
     /// name [H3]: what the mod's surface marks ([`Db::interface`]).
     computes_only: BTreeSet<(String, String)>,
+    /// What each of the last build's functions reads and changes, as its published
+    /// interface says it, by component and function name [X6; Q40]
+    /// ([`Db::published_interface`]).
+    effects: BTreeMap<(String, String), String>,
     /// The last build's functions predicted code in another mod may call, by
     /// holder and function name [K3; base-lib-4]: what the surface marks.
     predictable: BTreeMap<(String, String), patina_sema::items::Predictable>,
@@ -761,6 +765,7 @@ impl Db {
             verify: std::env::var_os("PATINA_VERIFY_REUSE").is_some_and(|v| v == "1"),
             interfaces: BTreeMap::new(),
             computes_only: BTreeSet::new(),
+            effects: BTreeMap::new(),
             predictable: BTreeMap::new(),
             waiting: BTreeSet::new(),
             optional_deps: BTreeSet::new(),
@@ -829,6 +834,17 @@ impl Db {
     /// word, its surface is empty, and [`Db::interface`]'s check is not needed.
     pub fn may_be_public(&self) -> bool {
         self.files.values().any(|t| t.contains("pub "))
+    }
+
+    /// The mod's surface as a release publishes it (`.patina/interface.pta`): its
+    /// [`Db::interface`], each `pub fn` with the line that says what it reads and
+    /// changes just above it [X6; Q40]. A dependent builds against the surface without
+    /// them; the line is for the people who read the release.
+    pub fn published_interface(&mut self, mod_id: &str) -> Interface {
+        let mut surface = self.interface(mod_id);
+        let effects = std::mem::take(&mut self.effects);
+        surface.text = patina_sema::effects::mark(&surface.text, &effects);
+        surface
     }
 
     pub fn interface(&mut self, mod_id: &str) -> Interface {
@@ -2321,6 +2337,7 @@ impl Db {
                 deps: &dep_fns,
                 in_read: self.backend.resolved.calls_in_read,
             };
+            self.effects = patina_sema::effects::lines(&components, &prelude, &ins, remote);
             patina_sema::hooks::check(&components, &prelude, &ins, &texts, remote)
         };
         diagnostics.extend(hooks.diagnostics);

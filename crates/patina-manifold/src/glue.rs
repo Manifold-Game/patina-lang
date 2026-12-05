@@ -1010,6 +1010,10 @@ impl<'a> Glue<'a> {
                     used.fail = true;
                     self.position_fn(m)?
                 }
+                Lowering::WorldPlace => {
+                    used.fail = true;
+                    self.world_place_fn(m)?
+                }
                 Lowering::TaskCancel => self.task_cancel(m)?,
                 Lowering::TimerRuns => self.timer_runs_fn()?,
                 Lowering::TimerStarts => self.timer_starts_fn()?,
@@ -1669,6 +1673,13 @@ impl<'a> Glue<'a> {
                         // In client code: where it is drawn this frame [D2].
                         Lowering::Position if self.in_client.get() => {
                             out.push(call(crate::client::DRAWN, vec![args[0].clone()], results));
+                        }
+                        // The entity's handle, then the place's three axes.
+                        Lowering::WorldPlace => {
+                            needed.insert(binding);
+                            let mut with = vec![args[0].clone()];
+                            with.extend(args.iter().skip(2).cloned());
+                            out.push(call(crate::calling::WORLD_PLACE, with, results));
                         }
                         // An entity is its handle and its lasting id.
                         Lowering::Position => {

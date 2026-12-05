@@ -62,8 +62,10 @@ comes with the Studio.
 A setting may be a place: `let spawn_at = Vec3(x: 0m, y: 1m, z: 2m)`, each axis
 labelled and a distance, all three given (P0433). It is in the entity's frame: x east, y
 up and z south of the entity as it was placed, turned with it. Code reads it as written,
-an offset from the entity. The engine keeps it as a record of three distances in metres;
-a gizmo's `handle.point` and `handle.box` drag one ([The editor](editor.md#gizmos)).
+an offset from the entity; `entity.world_place(of: spawn_at)` is where it is in the world
+now, turned about the up axis by the way the entity faces and moved to its feet (server
+code's). The engine keeps it as a record of three distances in metres; a gizmo's
+`handle.point` and `handle.box` drag one ([The editor](editor.md#gizmos)).
 
 ```patina
 struct Wave {
@@ -75,10 +77,12 @@ struct Wave {
 component Gate {
     let first: Wave = Wave(count: 3)
     let last = Wave(count: 10, boss: true)
+    let spawn_at = Vec3(x: 0m, y: 1m, z: 2m)
     var sent = 0
 
     on use(by: Player) {
         sent += first.count + last.count
+        by.look_at(at: entity.world_place(of: spawn_at))
     }
 }
 ```

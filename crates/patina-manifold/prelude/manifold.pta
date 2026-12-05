@@ -1680,3 +1680,11 @@ host let Movement.gravity: float? = "Entity.movement_gravity"
 // 0 to 4, or a body no player controls, fails the run. The mod lists
 // `entity.movement` under `[permissions] uses` (setting it back to 1 needs nothing).
 host set Movement.gravity: float needs "entity.movement" = "Entity.set_movement_gravity"
+
+// ---- A place in the entity's frame, in the world [A2; r8/lang] ----
+// (Last, so every binding above keeps its place.)
+// Where a place written in the entity's frame (a place setting: x east, y up, z
+// south of the entity as it was placed) is in the world now: turned about the up axis
+// by the way the entity faces, and moved to its feet. `entity.world_place(of:
+// spawn_at)` is where the `spawn_at` setting points. Server code's.
+host fn Entity.world_place(of: Vec3) -> Vec3 = "guest:entity.world_place"

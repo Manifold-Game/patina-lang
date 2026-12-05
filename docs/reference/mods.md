@@ -276,9 +276,48 @@ keeps in `.patina/interface.pta` with the version it went out as:
 A type qualified by a mod is graded by the mod's id, so `base_logic.Zone` and
 `base-logic.Zone` are one type.
 
-A version that understates the grade is refused before anything is packed: breaking
-needs a new major version, compatible a new minor one (below 1.0, a new minor and a new
-patch). The same version packed again is the same release only if its interface is.
+A version that understates the grade is refused before anything is packed, and the
+refusal names the least version that says it. From 1.0, breaking needs a new major
+version and compatible a new minor one. Below 1.0 each moves down one place, as Cargo
+reads versions: breaking (a removal or a change) needs a new minor version, and
+compatible (an addition) a new patch, so `0.4.1` with a function added goes out as
+`0.4.2`, and with one removed as `0.5.0`. The same version packed again is the same
+release only if its interface is.
+
+The recorded interface says what each `pub fn` reads and changes, on a comment line
+just above it, worked out from its body and everything of its own mod it calls:
+
+```text
+pub component Gauge {
+    // reads level; changes nothing
+    pub fn level_now() -> int // computes only
+    // reads level, peak; changes event filled, level, peak
+    pub fn fill(n: int)
+}
+```
+
+A var or a setting of the function's own component is named alone (`level`), one of
+another of the mod's components with it (`Meter.peak`); a host member by its type
+(`Entity.position`), reading when the host admits it in `read` mode and changing
+otherwise; `event filled` for an event it emits, `adds Frozen` for a component it adds,
+`Coins.mint` for an amount it makes, `random`, `block` for a block's properties; another
+mod's function by that mod (`belts.Belt.push`), reading when its surface says it
+computes only. Each side is sorted, `nothing` when empty. The line is for the people
+who read the release: a dependent builds without it, and grading ignores it, so a
+function that comes to read or change something else is internal, unless that costs it
+its `// computes only`, which is breaking.
+
+`patina build` and `patina watch` don't write `.patina/interface.pta`: it is the
+record of the last release, what the next publish is graded against, and a build is no
+release. A dependent beside the mod (`--with`) reads its surface from its scripts, or
+from the `patina:interface` section of a built component, whichever the folder has.
+
+In a development session, `patina watch <provider> --dependent <folder>` builds each
+dependent again whenever the provider changes. An edit that breaks a dependent is
+refused: the dependent's errors are reported at its own call sites, and nothing is
+written, so the game keeps the last provider and dependents that compiled. An edit that
+changes nothing a dependent uses writes the provider alone; one that changes what a
+dependent is built with writes both, and the engine swaps them in together.
 
 The interface includes the mod's public data keys: every key its own data and assets
 declare in its namespace (`@pumps:pump` as an item, `@pumps:pipe` as a block), with its

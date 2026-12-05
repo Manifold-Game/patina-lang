@@ -1220,6 +1220,65 @@ impl Session {
         result
     }
 
+    /// Build a provider in a development session with the dependents the session
+    /// has, each opened with this mod's folder among its `--with` [X6; Q40]. The
+    /// provider is checked, then each dependent against what it has now: one that no
+    /// longer compiles refuses the edit, its errors at its own call sites, and
+    /// nothing is written, so the game keeps the last provider and dependents that
+    /// compiled. Otherwise the provider is written, then each dependent: one whose
+    /// component comes out the same is not touched ([`Session::write`]), so an edit
+    /// that changes nothing a dependent uses swaps the provider in alone, and one
+    /// that does swaps it with the dependents it changed, which the engine takes
+    /// together.
+    pub fn build_with_dependents(&mut self, dependents: &mut [Session]) -> Result<Outcome, String> {
+        if dependents.is_empty() {
+            return self.build(true, false);
+        }
+        let mut out = self.check_for_editor(EditorCheck::Full)?;
+        if !out.built {
+            return Ok(out);
+        }
+        let mut broken = Vec::new();
+        for d in dependents.iter_mut() {
+            let checked = d.check_for_editor(EditorCheck::Full)?;
+            if !checked.built {
+                out.notes.push(format!(
+                    "patina: {} uses {} and no longer compiles against it ({} error(s), at its call sites below)",
+                    d.m.id,
+                    self.m.id,
+                    checked.errors()
+                ));
+                out.raw.extend(checked.raw);
+                out.diagnostics.extend(checked.diagnostics);
+                broken.push(d.m.id.clone());
+            }
+        }
+        if !broken.is_empty() {
+            out.built = false;
+            out.component = None;
+            out.summary = format!(
+                "patina: this {} breaks {}, which use it; nothing written, so the game keeps the last {} and its dependents that compiled",
+                self.m.id,
+                broken.join(", "),
+                self.m.id
+            );
+            return Ok(out);
+        }
+        let mut out = self.build(true, false)?;
+        for d in dependents.iter_mut() {
+            let before = d.disk.read(&d.component_path()).ok();
+            let built = d.build(true, false)?;
+            let after = d.disk.read(&d.component_path()).ok();
+            if before != after {
+                out.notes.push(format!(
+                    "patina: {} built again against it, to swap in with it: {}",
+                    d.m.id, built.summary
+                ));
+            }
+        }
+        Ok(out)
+    }
+
     /// Check the mod as an editor does, writing nothing: the front end on every edit,
     /// or what `patina check` does on a save ([`EditorCheck`]). The disk is read as
     /// [`Session::build`] reads it, so a disk that lays the editor's open buffers
@@ -1358,7 +1417,7 @@ impl Session {
         }
         // The interface graded against the last release's: a version that
         // understates the change is refused [X6; crossmod-1].
-        let surface = self.db.interface(&id);
+        let surface = self.db.published_interface(&id);
         let graded_text = self.graded_interface(&surface.text);
         let released = self.mod_version();
         if let Some((last, text)) = self.last_interface()
@@ -1459,7 +1518,7 @@ impl Session {
                 archive: None,
             });
         }
-        let surface = self.db.interface(&id);
+        let surface = self.db.published_interface(&id);
         let graded_text = self.graded_interface(&surface.text);
         let released = self.mod_version();
         if let Some((last, text)) = self.last_interface()
@@ -1820,6 +1879,9 @@ fn half_saved(built: &Record, now: &Record) -> bool {
 /// whole. A save in which a script is empty or gone waits [`HALF_SAVED_WAIT`].
 pub struct Watcher {
     pub session: Session,
+    /// The session's mods that depend on this one, built again with it
+    /// ([`Session::build_with_dependents`]).
+    pub dependents: Vec<Session>,
     host_looked: Duration,
     /// The change the last poll saw, and when it was first seen.
     seen: Option<(Record, Duration)>,
@@ -1832,6 +1894,7 @@ impl Watcher {
     pub fn new(session: Session) -> Self {
         Watcher {
             session,
+            dependents: Vec::new(),
             host_looked: Duration::ZERO,
             seen: None,
             failed: None,
@@ -1846,7 +1909,7 @@ impl Watcher {
             return None;
         }
         self.seen = None;
-        match self.session.build(true, false) {
+        match self.session.build_with_dependents(&mut self.dependents) {
             Ok(out) => {
                 self.failed = None;
                 Some(Ok(out))

@@ -73,8 +73,8 @@ under.
 | [P0312](p03.md#p0312-a-comparisons-sides-are-of-different-types) | error | A comparison's sides are of different types | `patina-sema/check.rs` |
 | [P0313](p03.md#p0313-a-call-leaves-out-an-argument) | error | A call leaves out an argument | `patina-sema/check.rs` |
 | [P0314](p03.md#p0314-the-first-argument-has-a-label-it-doesnt-take) | error | The first argument has a label it doesn't take | `patina-sema/check.rs` |
-| [P0315](p03.md#p0315-an-argument-after-the-first-has-no-label) | error | An argument after the first has no label | `patina-sema/check.rs` |
-| [P0316](p03.md#p0316-an-arguments-label-is-not-the-parameters) | error | An argument's label is not the parameter's | `patina-sema/check.rs` |
+| [P0315](p03.md#p0315-an-argument-after-the-first-has-no-label) | error | An argument after the first has no label | `patina-sema/check.rs`, `patina-sema/items.rs` |
+| [P0316](p03.md#p0316-an-arguments-label-is-not-the-parameters) | error | An argument's label is not the parameter's | `patina-sema/check.rs`, `patina-sema/items.rs` |
 | [P0317](p03.md#p0317-a-string-is-given-where-players-read-text) | error | A string is given where players read text | `patina-sema/check.rs` |
 | [P0318](p03.md#p0318-a-call-gives-more-arguments-than-the-function-takes) | error | A call gives more arguments than the function takes | `patina-sema/check.rs` |
 | [P0319](p03.md#p0319-a-function-that-gives-a-value-can-end-without-one) | error | A function that gives a value can end without one | `patina-sema/check.rs`, `patina-sema/items.rs` |

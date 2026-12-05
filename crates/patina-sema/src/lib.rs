@@ -10,6 +10,7 @@ pub mod client;
 pub mod data;
 pub mod diag;
 pub mod editor;
+pub mod effects;
 pub mod grade;
 pub mod hooks;
 pub mod instances;
