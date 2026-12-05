@@ -40,7 +40,8 @@ fn hook_of(b: &[u8]) -> (i64, Option<[f64; 3]>, Option<i64>) {
 }
 
 /// The input tick whose step left the body where the handler's aim says it stood:
-/// the aim met the floor `EYE / tan(-PITCH)` east of the body's feet.
+/// the aim met the floor `EYE / tan(-PITCH)` east of the body's feet. The body stands
+/// there from that tick on (the motion has ended), so it is the first tick there.
 fn seen_at(r: &Rig, met: [f64; 3], from: u64, to: u64) -> u64 {
     let ahead = f64::from(EYE) / f64::from(-PITCH).tan();
     let x = met[0] - ahead;
@@ -51,13 +52,16 @@ fn seen_at(r: &Rig, met: [f64; 3], from: u64, to: u64) -> u64 {
                 .is_some_and(|p| (f64::from(p.x) - x).abs() < 0.01)
         })
         .collect();
-    assert_eq!(
-        found.len(),
-        1,
-        "one input tick left the body at x {x}: {found:?} of {:?}",
-        (from..=to)
-            .map(|t| (t, r.presser.predicted_at(t).map(|p| p.x)))
-            .collect::<Vec<_>>()
+    let seen = (from..=to)
+        .map(|t| (t, r.presser.predicted_at(t).map(|p| p.x)))
+        .collect::<Vec<_>>();
+    assert!(
+        !found.is_empty(),
+        "no input tick left the body at x {x}: {seen:?}"
+    );
+    assert!(
+        found.windows(2).all(|w| w[1] == w[0] + 1) && found.last() == Some(&to),
+        "the body stayed at x {x} from the tick it got there: {found:?} of {seen:?}"
     );
     found[0]
 }
