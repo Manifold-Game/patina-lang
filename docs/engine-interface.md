@@ -41,6 +41,7 @@ as left out on purpose.
 | `manifold:perms/permissions` | `has`, `level`, `limit`, `own-has`, `own-level`, `own-limit` | `player.may`, `player.is_admin` and `player.limit`, from the server and of `me` from client code (TIER-2 A2). |
 | `manifold:ui/client-ui` | `notify-bytes` | `me.notify` (TIER-2 A3). |
 | `manifold:core/analytics` | `emit` | `analytics.emit` (TIER-2 A4). |
+| `manifold:core/diagnostics` | `log-text` | `print` of a `text`: the log shows its key and arguments (screens-text-1 E5). |
 | `manifold:world/protections` | `protections-of-bytes`, `set-protections-bytes` | `world.protect` and `world.unprotect`: the mod's set read, changed by one area and set again (TIER-2 A7). |
 | `manifold:world/world-edit` | `broken-component-at` | A component a block needs, read in the `on broken` of the block that stood there as it was when the block broke (B3). |
 | `manifold:ecs/plugin-block-calls` | `call-on-block` | A trait a block type offers. |

@@ -364,9 +364,14 @@ impl Host for Stub {
                 self.event(name.clone(), args);
                 vals(vec![])
             }
-            // `print(…)`: the line, at its level.
-            n if n.starts_with(patina_ir::PRINT) => {
-                let level = n[patina_ir::PRINT.len()..].parse().unwrap_or(0);
+            // `print(…)`: the line, at its level; text for each reader as its
+            // message's bytes.
+            n if n.starts_with(patina_ir::PRINT) || n.starts_with(patina_ir::PRINT_TEXT) => {
+                let level = n
+                    .rsplit('.')
+                    .next()
+                    .and_then(|l| l.parse().ok())
+                    .unwrap_or(0);
                 let text = mem.read(args[0].i32() as u32, args[1].i32() as u32)?;
                 self.printed
                     .push((level, String::from_utf8_lossy(text).into_owned()));

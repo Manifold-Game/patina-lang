@@ -1567,23 +1567,35 @@ impl Backend {
                             .iter()
                             .any(|f| f.public || (f.internal && self.reads_callers())))
             });
-        // `print`, at each level code writes at.
-        let mut levels: std::collections::BTreeSet<u8> = Default::default();
+        // `print`, at each level code writes at, of words and of text for each
+        // reader (screens-text-1 E5).
+        let mut levels: std::collections::BTreeSet<(bool, u8)> = Default::default();
         for f in &m.functions {
             each_inst(&f.body, &mut |i| {
                 if let patina_ir::Inst::Call {
                     callee: patina_ir::Callee::Func(n),
                     ..
                 } = i
-                    && let Some(level) = n.strip_prefix(patina_ir::PRINT)
-                    && let Ok(level) = level.parse::<u8>()
                 {
-                    levels.insert(level);
+                    let (text, level) = match n.strip_prefix(patina_ir::PRINT_TEXT) {
+                        Some(level) => (true, level),
+                        None => match n.strip_prefix(patina_ir::PRINT) {
+                            Some(level) => (false, level),
+                            None => return,
+                        },
+                    };
+                    if let Ok(level) = level.parse::<u8>() {
+                        levels.insert((text, level));
+                    }
                 }
             });
         }
-        for level in levels {
-            let f = glue.print_fn(&mut m, level)?;
+        for (text, level) in levels {
+            let f = if text {
+                glue.print_text_fn(&mut m, level)?
+            } else {
+                glue.print_fn(&mut m, level)?
+            };
             m.functions.push(f);
         }
         // Components code adds: each one's parts, inserted with their starting

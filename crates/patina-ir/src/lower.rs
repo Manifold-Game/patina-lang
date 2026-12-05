@@ -5730,22 +5730,18 @@ impl Lw<'_> {
     #[inline(never)]
     fn expr_print(&mut self, level: u8, text: &TE, at: TextRange) -> Vec<Operand> {
         let mut args = self.expr(text);
-        // Text for each reader is a message: its key is what the log can show
-        // until the log takes text (screens-text-1 ask E5).
-        if text.ty == Ty::Text && self.names.text.is_some() && args.len() == 2 {
-            let (ptr, len) = (self.temp(ValTy::I32), self.temp(ValTy::I32));
-            self.emit(Inst::Call {
-                callee: Callee::Func(crate::text::KEY.into()),
-                args: std::mem::take(&mut args),
-                results: vec![ptr, len],
-            });
-            args = vec![Operand::Local(ptr), Operand::Local(len)];
-        }
+        // Text for each reader is a message: the log shows its key and arguments,
+        // which the host backend writes as the host takes them (screens-text-1 E5).
+        let print = if text.ty == Ty::Text && self.names.text.is_some() && args.len() == 2 {
+            crate::PRINT_TEXT
+        } else {
+            crate::PRINT
+        };
         let pos = self.pos(at);
         self.sites.push(pos);
         args.push(Operand::I32(self.sites.len() as i32 - 1));
         self.emit(Inst::Call {
-            callee: Callee::Func(format!("{}{level}", crate::PRINT)),
+            callee: Callee::Func(format!("{print}{level}")),
             args,
             results: vec![],
         });

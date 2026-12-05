@@ -3,7 +3,9 @@
 //! without an engine.
 //!
 //! - a text var's kind is the engine's `List(U8)` with the role `Text`;
-//! - a text printed is written to the script log as its message's key;
+//! - a text printed on an engine whose log takes words only (no `log-text`, E5) is
+//!   written to the script log as its message's key (on one that has it, its key and
+//!   arguments: `text_screens.rs`);
 //! - a block's `on screen_closed` on an engine without `block_screen_closed` isn't
 //!   built, and the build says which feature it lacks.
 
@@ -65,11 +67,12 @@ fn a_text_var_is_declared_as_bytes_with_the_role_text() {
     );
 }
 
-/// `print` of a text writes the message's key to the script log, as the log takes
-/// no text yet (E5): the words aren't carried in the module.
+/// `print` of a text writes the message's key to the script log on an engine whose
+/// log takes words only (one built before `diagnostics.log-text`, E5): the words
+/// aren't carried in the module.
 #[test]
 fn a_printed_text_writes_its_key() {
-    let backend = backend().expect("an engine");
+    let backend = backend_without_log_text();
     let l = linked(build(&backend, &[("sign.pta", SIGN)]));
     let decls = declared(&backend, &l);
     let mut h = Scripted::new();
@@ -96,6 +99,27 @@ fn a_printed_text_writes_its_key() {
         assert!(!line.contains("words") && !line.contains("hello"), "{line}");
     }
     assert_ne!(lines[0], lines[1], "each text its own key");
+}
+
+/// The engine's bundle without `diagnostics.log-text`, as an engine built before it.
+fn backend_without_log_text() -> Arc<Backend> {
+    let mut bundle =
+        HostBundle::read_manifold_checkout(&engine().expect("an engine")).expect("the host bundle");
+    for (_, files) in &mut bundle.wit.packages {
+        for (_, text) in files.iter_mut() {
+            *text = text
+                .lines()
+                .filter(|l| !l.trim_start().starts_with("log-text:"))
+                .map(|l| {
+                    format!(
+                        "{l}
+"
+                    )
+                })
+                .collect();
+        }
+    }
+    Arc::new(Backend::new(bundle).expect("the backend"))
 }
 
 /// The engine's bundle with `features` off, as an engine built before them says.

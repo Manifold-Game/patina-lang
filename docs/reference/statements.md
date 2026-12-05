@@ -245,4 +245,5 @@ component Forge {
 
 `wait …` and `start f()` are covered in [Waits and tasks](waits-and-tasks.md). Any
 expression may stand as a statement (a call). `print(…)`, `print.warn(…)` and
-`print.error(…)` write a line to the script log with the file and line.
+`print.error(…)` write a line to the script log with the file and line; text printed
+shows its key and its arguments.
