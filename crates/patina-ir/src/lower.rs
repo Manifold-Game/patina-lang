@@ -4989,18 +4989,21 @@ impl Lw<'_> {
         let TK::ToFloat(x) = &e.kind else {
             unreachable!("`expr_to_float` lowers its own kind")
         };
-        let v = self.expr(x);
-        vec![self.set(
-            ValTy::F64,
-            Expr::Un(UnOp::I64ToF64, ValTy::I64, v[0].clone()),
-        )]
+        // A value of no type (code with errors, lowered anyway) has no operand.
+        let Some(v) = self.expr(x).first().cloned() else {
+            return flat(e.ty).into_iter().map(zero_of).collect();
+        };
+        vec![self.set(ValTy::F64, Expr::Un(UnOp::I64ToF64, ValTy::I64, v))]
     }
 
     fn expr_to_int(&mut self, e: &TE) -> Vec<Operand> {
         let TK::ToInt(mode, x) = &e.kind else {
             unreachable!("`expr_to_int` lowers its own kind")
         };
-        let v = self.expr(x)[0].clone();
+        // A value of no type (code with errors, lowered anyway) has no operand.
+        let Some(v) = self.expr(x).first().cloned() else {
+            return flat(e.ty).into_iter().map(zero_of).collect();
+        };
         let r = match mode {
             RoundMode::Floor => self.set(ValTy::F64, Expr::Un(UnOp::FFloor, ValTy::F64, v)),
             RoundMode::Ceil => self.set(ValTy::F64, Expr::Un(UnOp::FCeil, ValTy::F64, v)),
