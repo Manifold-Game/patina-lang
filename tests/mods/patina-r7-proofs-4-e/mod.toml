@@ -1,0 +1,21 @@
+# Test-only: decided rules of items only a running engine shows (decision-proofs, unit
+# r7/proofs-4, fork E; its e2e tests are e2e/manifold/tests/proofs_r7_e_*.rs).
+[package]
+id = "patina-r7-proofs-4-e"
+name = "patina-r7-proofs-4-e"
+display_name = "Patina r7 Proofs 4 E"
+version = "0.1.0"
+sdk = "0.2"
+side = "both"
+kind = "game-module"
+wasm = "patina_r7_proofs_4_e.component.wasm"
+data_format = 1
+default_locale = "en"
+
+# The picker takes from, and gives into, its player's bag as the mod; it makes a gem
+# to give, and tells its player a name.
+[permissions]
+uses = ["container.access", "item.edit", "item.give", "message.send"]
+
+[runtime]
+memory = "scratch"
