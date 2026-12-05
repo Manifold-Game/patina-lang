@@ -125,7 +125,7 @@ Each with what of it isn't built.
 - Optional dependencies are marked `optional = true` in `mod.toml` and used inside `if mod…: an incompatible installed version reported and skipped (the engine refuses the whole load)
 - Each release publishes its interface (everything `pub` with its types, trait contracts,…: the studio's grading
 - The interface also says what each `pub fn` does: what it reads and changes, whether it…: the interface saying what each pub fn reads and changes; the session recompiling a provider's dependents, their errors at their call sites, and a registry dependent's refusal
-- When a mod is removed, its things stay offline and untouched: blocks as the unknown…: /mods purge (when a purge reaches what is not loaded is the owner's question)
+- When a mod is removed, its things stay offline and untouched: blocks as the unknown…: /mods purge in the browser host (its save has no sweep, so the command is native-only); a purge reaching assembly grids, the LOD cache and chunk prop layers
 
 **Editor code**
 
