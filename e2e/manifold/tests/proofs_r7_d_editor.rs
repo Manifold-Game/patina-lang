@@ -330,8 +330,8 @@ fn a_protection_refuses_a_stroke_and_a_commit_is_in_the_change_log() {
         .read_world(move |w| {
             use manifold_world::change_log::{ChangeItem, WorldChange};
             let edge = manifold_world::chunk::CHUNK_SIZE as i32;
-            let space = w
-                .resource::<manifold_world::WorldSpaces>()
+            let spaces = w.resource::<manifold_world::WorldSpaces>();
+            let space = spaces
                 .space(manifold_world::WorldSpaceId::DEFAULT)
                 .expect("the default space");
             let mut cursor = cursor;
