@@ -188,7 +188,22 @@ impl World {
 /// exists [D6], and its vars are as before; the same run ending well does all of them.
 #[test]
 fn a_failed_run_raises_spawns_and_tells_nothing() {
-    let mut files = vec![("scripts/fumble.pta".to_string(), FUMBLE.to_string())];
+    // A player's run spawns only for a mod that asks for `entity.spawn`: the engine
+    // refuses it at run time, as a node that depends on who caused the run [P0445].
+    let toml = std::fs::read_to_string(repo().join("tests/mods/patina-probes/mod.toml"))
+        .unwrap()
+        .replace(
+            "uses = [\"entity.others\", \"build.state\"]",
+            "uses = [\"entity.others\", \"build.state\", \"entity.spawn\"]",
+        );
+    assert!(
+        toml.contains("\"entity.spawn\""),
+        "the probes ask for spawning"
+    );
+    let mut files = vec![
+        ("mod.toml".to_string(), toml),
+        ("scripts/fumble.pta".to_string(), FUMBLE.to_string()),
+    ];
     files.push(post_of("steady"));
     files.push(post_of("fumble"));
     let mut w = world_with(&files);
@@ -206,7 +221,8 @@ fn a_failed_run_raises_spawns_and_tells_nothing() {
             "patina-probes:steady--public"
         )),
         [1, 1],
-        "heard, tries"
+        "heard, tries: {:#?}",
+        support::notices(&mut w.server)
     );
     assert_eq!(w.told("Steadied"), 1);
     assert_eq!(w.pebbles(), before + 1);

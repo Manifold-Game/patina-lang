@@ -1243,11 +1243,24 @@ pub struct FunctionDecl {
     /// The other mods that may call it (`FunctionDecl::callers`, declarations v18):
     /// none, any dependent; an empty list, its own mod alone (`internal fn`).
     pub callers: Option<Vec<String>>,
-    /// It runs with the platform domains a system of the mod has ([`domains`]): a
-    /// predicted handler, whose `server { }` blocks have an ordinary handler's
-    /// powers. A function the engine calls compute-only (an upgrade, a motion's
-    /// step) declares none.
-    pub domains: bool,
+    /// The platform domains it runs with ([`domains`]).
+    pub domains: FnDomains,
+}
+
+/// The platform domains a function the engine or another mod calls runs with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FnDomains {
+    /// None: a function the engine calls compute-only (an upgrade, a motion's
+    /// step), which reaches nothing through the host.
+    None,
+    /// A system's domains, to read only: a function that computes only but may
+    /// look at the world (a `Script` a data entry names [Q1]), and the calls of
+    /// the mod's own code.
+    Read,
+    /// The domains a system of the mod has: a predicted handler, whose
+    /// `server { }` blocks have an ordinary handler's powers, a function another
+    /// mod calls, a creature's hook.
+    System,
 }
 
 /// The platform domains the mod's code runs with (`DomainAccess`), for a system and
@@ -1256,13 +1269,18 @@ pub struct FunctionDecl {
 ///
 /// `brains`: the mod's code tells an entity's brain something (the path
 /// follower), which is the engine's `Ai` domain; a mod that does not declares the
-/// one domain it always did.
+/// one domain it always did. `write`: each domain is written as well as read.
 fn domains(brains: bool) -> Value {
+    domains_to(brains, true)
+}
+
+/// [`domains`], written too or read only.
+fn domains_to(brains: bool, write: bool) -> Value {
     let domain = |name: &str| {
         Value::record([
             ("domain", Value::unit(name)),
             ("read", Value::Bool(true)),
-            ("write", Value::Bool(true)),
+            ("write", Value::Bool(write)),
         ])
     };
     let mut all = vec![domain("Entity")];
@@ -2066,12 +2084,19 @@ pub fn encode(bundle: &HostBundle, input: &DeclInput<'_>) -> Result<Vec<u8>, Str
                     ),
                     (
                         "function_domains",
-                        Value::list(input.functions.iter().filter(|f| f.domains).map(|f| {
-                            Value::record([
-                                ("function", Value::Uint(f.id)),
-                                ("domains", domains(input.brains)),
-                            ])
-                        })),
+                        Value::list(
+                            input
+                                .functions
+                                .iter()
+                                .filter(|f| f.domains != FnDomains::None)
+                                .map(|f| {
+                                    let write = f.domains == FnDomains::System;
+                                    Value::record([
+                                        ("function", Value::Uint(f.id)),
+                                        ("domains", domains_to(input.brains, write)),
+                                    ])
+                                }),
+                        ),
                     ),
                     (
                         "brain_hooks",
@@ -2213,7 +2238,7 @@ pub fn encode(bundle: &HostBundle, input: &DeclInput<'_>) -> Result<Vec<u8>, Str
                                 // what that code calls.
                                 (
                                     "calls",
-                                    if f.domains {
+                                    if f.domains != FnDomains::None {
                                         methods()
                                     } else {
                                         Value::List(vec![])
