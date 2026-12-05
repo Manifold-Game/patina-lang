@@ -14,7 +14,9 @@ mod support;
 use manifold_mod_test::{ModTest, ServeOptions};
 use support::{Session, home, ints, player_pack, write};
 
-const BELTS: &str = "patina-e2e-belts";
+// A plain id: code names the mod (`import beltbelts.Conveyor`), and nothing decides
+// yet how it names one whose id has a `-`.
+const BELTS: &str = "beltbelts";
 const WATCH: &str = "patina-e2e-belt-watch";
 const PACK: &str = "patina-e2e-belt-holders";
 
