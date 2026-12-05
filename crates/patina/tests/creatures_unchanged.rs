@@ -398,12 +398,15 @@ fn mods_without_creatures_are_what_main_builds() {
 /// came between r7/proofs-4's pin and this one. The belt and the beltworks are byte
 /// for byte as they were.
 ///
-/// The r8 integration (2026-12-05): r8/quests and r8/run-actor merged; each mod's
-/// growth is the sum of the two above (COMBINED-NOTE).
+/// The r8 integration (2026-12-05): r8/quests and r8/run-actor merged (r8/lang,
+/// r8/motions-items and r8/harness change none of these mods). Each mod's growth is the
+/// sum of the two above, byte for byte, but for the grapple's source, one byte under
+/// the sum (27,906, not 27,907; not traced: the two changes' source bytes are not
+/// strictly additive); shipped, the sum exactly (21,174).
 const MAIN: [(&str, (usize, usize)); 7] = [
     ("patina-nova", (40_842, 31_216)),
     ("patina-belt", (29_351, 21_719)),
-    ("patina-grapple", (27_907, 21_174)),
+    ("patina-grapple", (27_906, 21_174)),
     ("patina-towers", (72_678, 59_320)),
     ("patina-coin", (33_844, 25_313)),
     ("patina-auction", (47_721, 37_069)),

@@ -579,7 +579,12 @@ fn what_a_call_between_mods_costs_in_bytes() {
     );
     // Measured 1,110, 186 and 2,716 (2026-11-17, engine 13a6cd5f48).
     for (what, measured, gate) in [
-        ("the caller's first call between mods", first, 1_221),
+        // The r8 integration (2026-12-05): 1,366 measured, 905 at c66b1064 plus
+        // r8/run-actor's 271 (the use keeps its player, `player-of`, and the call
+        // carries them, `calls.carry-player`; 1,176 on its own) and r8/quests' 190 (the
+        // has-check before the call, `patina.has.<C>`; 1,095 on its own), gated at
+        // that and a tenth.
+        ("the caller's first call between mods", first, 1_503),
         // r8/quests (Q37): each call asks first whether the entity carries the
         // component, 6 bytes more a function (210), gated at that and a tenth.
         ("a second function called", second, 231),

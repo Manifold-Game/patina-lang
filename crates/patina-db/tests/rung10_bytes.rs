@@ -166,8 +166,8 @@ fn the_coin_mod_and_the_towers_are_as_they_were() {
     // call carries them (`calls.carry-player`), and the entries other mods call take
     // the player they carry (`calls.run-player`): the coin 147 bytes more, the towers
     // 992.
-    // The r8 integration (2026-12-05): both merged, the towers' growth the sum of the
-    // two (COMBINED-NOTE).
+    // The r8 integration (2026-12-05): both merged, each mod's growth the sum of the
+    // two, measured: the coin 147 (run-actor's alone), the towers 181 + 992.
     assert_eq!((coin, towers), (33_938, 72_599));
 }
 
