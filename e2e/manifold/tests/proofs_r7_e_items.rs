@@ -113,6 +113,10 @@ fn rig_with(layout: &str, more: &[(&str, &[(&str, &str)])]) -> Rig {
     }
 }
 
+fn log_level() -> manifold_mod_test::Level {
+    manifold_mod_test::Level::Info
+}
+
 fn rig(layout: &str) -> Rig {
     rig_with(layout, &[])
 }
@@ -257,6 +261,20 @@ impl Rig {
         ))
     }
 
+    /// The mod's script log: each line's words.
+    fn script_log(&mut self) -> Vec<String> {
+        self.server
+            .with_world(|world| {
+                world
+                    .resource::<manifold_wasm_host_core::diagnostics::ScriptFeedLog>()
+                    .logs()
+                    .filter(|l| l.module.as_str() == MOD)
+                    .map(|l| l.message.clone())
+                    .collect()
+            })
+            .unwrap()
+    }
+
     fn notices(&mut self) -> Vec<String> {
         support::notices(&mut self.server)
     }
@@ -296,7 +314,9 @@ fn a_ring_is_active_only_in_the_slot_its_data_lists() {
 
     // Out again: unequipped.
     r.move_within((1, 0), (0, 2));
+    r.ticks(20);
     let off = r.stacks(RING);
+    eprintln!("the ring's log: {:?}", r.script_log());
     assert_eq!((off[0].0, off[0].1), (0, 2));
     assert_eq!(
         off[0].3,
@@ -411,6 +431,17 @@ fn a_bag_that_refuses_the_mod_fails_the_run_in_words() {
     );
     r.ask("give_one");
     let gave = r.notices();
+    eprintln!(
+        "after the give: picker {:?}, gems {:?}, log {:#?}",
+        r.picker(),
+        r.stacks(GEM),
+        r.server
+            .log()
+            .iter()
+            .filter(|l| l.level <= log_level())
+            .map(|l| l.message.clone())
+            .collect::<Vec<_>>()
+    );
     assert_eq!(gave.len(), 2, "the give failed its run too: {gave:#?}");
     eprintln!("give: {}", gave[1]);
     assert!(
@@ -465,6 +496,7 @@ fn an_items_name_reads_in_each_readers_language() {
         "the engine's plain text, the name an argument: {:?}",
         told[0]
     );
+    eprintln!("told: {:?}", told[0]);
     let dir = r.tmp.path().join(MOD);
     let en = plain(reader(&dir, "en").format(&told[0]));
     let fr = plain(reader(&dir, "fr").format(&told[0]));

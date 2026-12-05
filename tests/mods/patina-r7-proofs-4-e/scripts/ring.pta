@@ -8,6 +8,7 @@ item Ring {
 
     on equipped(slot: Slot) {
         worn += 1
+        print("ring on")
         match slot {
             .equipment(key) => {
                 at = if key == "patina-r7-proofs-4-e:ring" { 1 } else { 2 }
@@ -19,5 +20,6 @@ item Ring {
     }
     on unequipped {
         off += 1
+        print("ring off")
     }
 }
