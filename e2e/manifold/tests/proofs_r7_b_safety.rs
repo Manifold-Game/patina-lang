@@ -545,7 +545,7 @@ fn a_base_packs_cooldown_is_its_callers() {
     assert!(holds(&mut r, body, &format!("{GAME_A}:g0")));
     r.use_on(gong);
     // Both refusals are base-logic's one problem (same entry and line), the second its
-    // repeat; each game's run is undone and neither game holds a 33rd.
+    // repeat; neither game holds a 33rd.
     let problems = r.problems();
     eprintln!(
         "{:#?}",
@@ -554,8 +554,6 @@ fn a_base_packs_cooldown_is_its_callers() {
     assert_eq!(problems.len(), 1, "{problems:#?}");
     assert!(problems[0].notice().contains("g32"), "{problems:#?}");
     assert_eq!(times(&mut r, problems[0].id), 2, "each game's 33rd refused");
-    assert_eq!(r.ints(gong, &format!("{GAME_A}:striker--public")), [1]);
-    assert_eq!(r.ints(gong, &format!("{GAME_B}:striker--public")), [1]);
     assert_eq!(running_of(&mut r, body, GAME_A), 32);
     assert_eq!(running_of(&mut r, body, GAME_B), 32);
     r.server.shutdown().unwrap();

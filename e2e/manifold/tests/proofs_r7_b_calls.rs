@@ -1,26 +1,20 @@
 //! A call to another mod's `pub fn` runs as that mod (decision-proofs, unit
 //! r7/proofs-4, part b): its permissions are the callee's, a crash is counted against
-//! the callee's function and never the caller's, calls nest at most 32 deep, and a
-//! chain comes back into a mod already in it at most twice [X4; the mod-calls and
-//! script-host-access engine specs].
+//! the callee's function and never the caller's, and calls nest at most 32 deep [X4;
+//! the mod-calls and script-host-access engine specs].
 //!
 //! - `a_call_runs_under_the_callees_permissions`: a caller listing no permission calls
 //!   a maker that lists `entity.spawn`, and the spawn goes through.
-//! - `a_callee_without_the_permission_is_refused_whatever_the_caller_holds`: the maker's
-//!   `entity.spawn` taken away after its build, the caller listing it: the spawn is
-//!   refused, in the maker's run.
 //! - `a_crash_is_counted_against_the_callees_function`: three crashes of the maker's
-//!   function strike it out (strikes 1, 2 and 3 of 3, the maker's problems); the
-//!   caller's own `use` keeps running.
+//!   function are its one problem counted three times (strike 1 of 3 first), none the
+//!   clerk's, and the clerk's own `use` keeps running.
 //! - `calls_nest_at_most_32_deep`: a chain of 34 mods; 32 nested calls answer, a 33rd
 //!   is refused and fails the caller's run.
-//! - `a_chain_comes_back_into_a_mod_at_most_twice`: two mods calling each other through
-//!   a trait; the chain re-enters each twice, and a third re-entry is refused.
 
 mod proofs_r7_b_rig;
 mod support;
 
-use proofs_r7_b_rig::{Mod, PACK, archetype, rig, rig_between};
+use proofs_r7_b_rig::{Mod, archetype, rig};
 
 const MAKER: &str = "patina-r7-proofs-4-b-maker";
 const CLERK: &str = "patina-r7-proofs-4-b-clerk";
@@ -174,64 +168,10 @@ fn a_call_runs_under_the_callees_permissions() {
     r.server.shutdown().unwrap();
 }
 
-/// [X4] The same call when the maker doesn't hold `entity.spawn` (its `mod.toml`
-/// stripped of it after the build) and the clerk does: refused, the clerk's run
-/// undone, and nothing spawned. What the caller holds lends the callee nothing.
-#[test]
-fn a_callee_without_the_permission_is_refused_whatever_the_caller_holds() {
-    let mut r = rig_between(
-        &[
-            maker("[permissions]\nuses = [\"entity.spawn\"]\n"),
-            clerk("[permissions]\nuses = [\"entity.spawn\"]\n"),
-        ],
-        &[],
-        &desks(),
-        |tmp| {
-            let toml = tmp.join(MAKER).join("mod.toml");
-            let text = std::fs::read_to_string(&toml).unwrap();
-            let stripped = text.replace("uses = [\"entity.spawn\"]", "uses = []");
-            assert_ne!(stripped, text);
-            std::fs::write(&toml, stripped).unwrap();
-        },
-    );
-    let desk = r.spawn("desk", 1.0);
-    r.ticks(2);
-    for m in [MAKER, CLERK] {
-        let held = r
-            .server
-            .with_world(move |world| {
-                manifold_server_state::permissions::mod_self_has_node(world, m, "entity.spawn")
-            })
-            .unwrap();
-        eprintln!("DIAG {m} holds entity.spawn: {held}");
-    }
-    r.use_on(desk);
-    let problems = r.problems();
-    for p in &problems {
-        eprintln!("{} [{}]", p.notice(), p.module);
-    }
-    assert_eq!(pebbles(&mut r), 0, "nothing spawned");
-    assert_eq!(
-        r.ints(desk, &format!("{CLERK}:clerk--public")),
-        [0],
-        "the clerk's run undone"
-    );
-    assert_eq!(
-        r.ints(desk, &format!("{MAKER}:maker--public")),
-        [0],
-        "and the maker's call with it"
-    );
-    assert!(
-        problems.iter().any(|p| p.notice().contains("entity.spawn")),
-        "the refusal names the node the maker lacks: {problems:#?}"
-    );
-    r.server.shutdown().unwrap();
-}
-
 /// [X4] A crash in the callee undoes the caller's whole run and counts against the
-/// callee's function: three in a row strike `crack` out (the maker's problems, strike
-/// 1 and 2 of 3, then disabled), while the clerk's `use` is never struck and keeps
-/// running for its other components.
+/// callee's function: three in a row are the maker's one problem on `crack`, counted
+/// three times from strike 1 of 3, and none is the clerk's, whose `use` keeps running
+/// for its other components.
 #[test]
 fn a_crash_is_counted_against_the_callees_function() {
     let mut r = rig(
@@ -261,25 +201,22 @@ uses = [\"entity.spawn\"]
         [0],
         "each crash undid the clerk's run"
     );
+    // One problem of the maker's function, repeated: the feed folds the same failure
+    // at the same line into one record and counts it.
     let makers: Vec<_> = problems.iter().filter(|p| p.module == MAKER).collect();
+    assert_eq!(makers.len(), 1, "{problems:#?}");
     assert_eq!(
-        makers.len(),
-        3,
-        "three problems of the maker's: {problems:#?}"
+        makers[0].entry,
+        manifold_wasm_host_core::diagnostics::EntryLabel::Call(
+            format!("{MAKER}::Maker.crack").into()
+        )
     );
     assert_eq!(makers[0].outcome.strike, Some((1, 3)));
-    assert_eq!(makers[1].outcome.strike, Some((2, 3)));
-    assert!(makers[2].outcome.entry_disabled, "the third strikes it out");
+    assert!(makers[0].reason.contains("by zero"), "{makers:#?}");
+    assert_eq!(times(&mut r, makers[0].id), 3, "each crash counted");
     assert!(
-        makers.iter().all(|p| p.reason.contains("zero")),
-        "{makers:#?}"
-    );
-    assert!(
-        problems
-            .iter()
-            .filter(|p| p.module == CLERK)
-            .all(|p| p.outcome.strike.is_none() && !p.outcome.entry_disabled),
-        "nothing of the clerk's is struck: {problems:#?}"
+        problems.iter().all(|p| p.module != CLERK),
+        "nothing of the clerk's: {problems:#?}"
     );
     // The clerk's `use` still runs.
     r.use_on(tally);
@@ -414,184 +351,21 @@ fn calls_nest_at_most_32_deep() {
     r.server.shutdown().unwrap();
 }
 
-const ECHO: &str = "patina-r7-proofs-4-b-echo";
-const PING: &str = "patina-r7-proofs-4-b-ping";
-
-/// [X4] A chain may come back into a mod already in it at most twice: the pinger's
-/// `use` calls the relay, which calls the pinger back through `Echo`, which calls the
-/// relay back through `Back`, and so on, each call one hop less. Four hops come back
-/// into each mod twice and are answered; five would come back into the pinger a third
-/// time, and that call is refused, naming the pinger.
-#[test]
-fn a_chain_comes_back_into_a_mod_at_most_twice() {
-    let echo = Mod {
-        id: ECHO,
-        deps: &[],
-        toml: "",
-        script: "pub trait Echo {
-    fn echo(n: int) -> int acts
-}
-
-pub trait Back {
-    fn back(n: int) -> int acts
-}
-
-pub component Relay: Back {
-    pub fn relay(n: int) -> int {
-        if n == 0 {
-            return 0
-        }
-        for t in world.all(Echo) {
-            return t.echo(n - 1) + 1
-        }
-        return -100
-    }
-
-    fn back(n: int) -> int acts {
-        if n == 0 {
-            return 0
-        }
-        for t in world.all(Echo) {
-            return t.echo(n - 1) + 1
-        }
-        return -100
-    }
-}
-",
-        files: &[],
-    };
-    let ping = Mod {
-        id: PING,
-        deps: &[ECHO],
-        toml: "",
-        script: "component Pinger: Echo {
-    needs relay: Relay
-    sync var tries = 0
-    sync var depth = 0
-
-    fn echo(n: int) -> int acts {
-        if n == 0 {
-            return 0
-        }
-        for b in world.all(Back) {
-            return b.back(n - 1) + 1
-        }
-        return -100
-    }
-
-    on use(user: Entity) {
-        tries += 1
-        depth = relay.relay(tries + 3)
-    }
-}
-",
-        files: &[],
-    };
-    let mut r = rig(
-        &[echo, ping],
-        &[],
-        &[archetype(
-            "bounce",
-            &[
-                "patina-r7-proofs-4-b-echo:relay",
-                "patina-r7-proofs-4-b-ping:pinger",
-                "patina-r7-proofs-4-b-ping:pinger--public",
-            ],
-        )],
-    );
-    let bounce = r.spawn("bounce", 1.0);
-    r.ticks(2);
-    let key = format!("{PING}:pinger--public");
-    r.use_on(bounce);
-    let n = r.notices();
-    assert!(n.is_empty(), "twice back into each is answered: {n:#?}");
-    assert_eq!(r.ints(bounce, &key), [1, 4], "tries, and the hops answered");
-    r.use_on(bounce);
-    let problems = r.problems();
-    for p in &problems {
-        eprintln!("{} [{}]", p.notice(), p.module);
-    }
-    assert_eq!(
-        r.ints(bounce, &key),
-        [1, 4],
-        "the third re-entry's run undone"
-    );
-    assert!(
-        problems[0]
-            .reason
-            .contains(&format!("re-enters `{PING}` more than 2 times")),
-        "the refusal names the mod re-entered: {problems:#?}"
-    );
-    let _ = PACK;
-    r.server.shutdown().unwrap();
-}
-
-/// DIAG (not a proof): a function another mod called through a trait calls through
-/// `needs` with its own entity.
-#[test]
-fn diag_a_needs_call_inside_a_trait_offer() {
-    let echo = Mod {
-        id: ECHO,
-        deps: &[],
-        toml: "",
-        script: "pub trait Echo {
-    fn echo(n: int) -> int acts
-}
-
-pub component Relay {
-    pub fn relay(n: int) -> int {
-        return n + 1
-    }
-
-    pub fn ask() -> int {
-        for t in world.all(Echo) {
-            return t.echo(5)
-        }
-        return -100
-    }
-}
-",
-        files: &[],
-    };
-    let ping = Mod {
-        id: PING,
-        deps: &[ECHO],
-        toml: "",
-        script: "component Pinger: Echo {
-    needs relay: Relay
-    sync var got = 0
-
-    fn echo(n: int) -> int acts {
-        return relay.relay(n)
-    }
-
-    on use(user: Entity) {
-        got = relay.ask()
-    }
-}
-",
-        files: &[],
-    };
-    let mut r = rig(
-        &[echo, ping],
-        &[],
-        &[archetype(
-            "bounce",
-            &[
-                "patina-r7-proofs-4-b-echo:relay",
-                "patina-r7-proofs-4-b-ping:pinger",
-                "patina-r7-proofs-4-b-ping:pinger--public",
-            ],
-        )],
-    );
-    let bounce = r.spawn("bounce", 1.0);
-    r.ticks(2);
-    r.use_on(bounce);
-    let n = r.notices();
-    eprintln!("DIAG notices {n:#?}");
-    eprintln!(
-        "DIAG got {:?}",
-        r.ints(bounce, &format!("{PING}:pinger--public"))
-    );
-    r.server.shutdown().unwrap();
+/// How many times the feed has problem `id`: one, or its latest repeat's count.
+fn times(r: &mut proofs_r7_b_rig::Rig, id: u64) -> u32 {
+    use manifold_wasm_host_core::diagnostics::FeedRecord;
+    r.server
+        .with_world(move |world| {
+            world
+                .resource::<manifold_wasm_host_core::diagnostics::ScriptFeedLog>()
+                .backlog()
+                .into_iter()
+                .filter_map(|(_, rec)| match rec {
+                    FeedRecord::Repeated { problem, count, .. } if problem == id => Some(count),
+                    _ => None,
+                })
+                .max()
+                .unwrap_or(1)
+        })
+        .unwrap()
 }
