@@ -1157,3 +1157,43 @@ fn a_drop_read_before_a_wait_is_the_one_read_after_it() {
         "`hid` raised"
     );
 }
+
+/// [H2, X4] A `pub` component's `pub` function another mod's brain may name is
+/// declared as a hook by its own name: one taking the drop a brain noticed (an
+/// `ItemDrop`, as the brain check takes it) is offered as a score, so the engine
+/// links `Script("taste:keen")` to it; one taking any other value is no hook.
+#[test]
+fn a_pub_score_taking_a_drop_is_offered_to_other_mods() {
+    let Some(backend) = backend() else { return };
+    let linked = linked(build(
+        &backend,
+        &[(
+            "taste.pta",
+            "pub component Taste {
+    let liking = 1.0
+
+    pub fn keen(drop: ItemDrop) -> float {
+        return liking
+    }
+
+    pub fn near(thing: Entity) -> float {
+        return liking
+    }
+
+    pub fn of(team: Team) -> float {
+        return liking
+    }
+}
+",
+        )],
+    ));
+    let decls = declared(&backend, &linked);
+    let names: Vec<String> = items(at(&decls, "script.brain_hooks"))
+        .iter()
+        .map(|r| text(at(r, "name")))
+        .collect();
+    for offered in ["keen", "Taste.keen", "near", "Taste.near"] {
+        assert!(names.iter().any(|n| n == offered), "{offered}: {names:?}");
+    }
+    assert!(!names.iter().any(|n| n == "of"), "{names:?}");
+}

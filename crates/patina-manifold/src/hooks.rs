@@ -161,6 +161,7 @@ pub fn hooks<'a>(
 ) -> Vec<Hook<'a>> {
     let mut out: Vec<Hook<'a>> = Vec::new();
     let getters = patina_sema::brains::target_getters(prelude, components);
+    let drop = prelude.host_ty("ItemDrop");
     let mut add = |h: Hook<'a>, names: &[String]| {
         if let Some(had) = out
             .iter_mut()
@@ -263,8 +264,12 @@ pub fn hooks<'a>(
             }
             // A brain hands a hook the entity it is about, and nothing else: a
             // function whose one value is anything else (`of(team: Team)`) is no hook
-            // [base-lib-2].
-            if f.params.first().is_some_and(|p| p.ty != Ty::Entity) {
+            // [base-lib-2]. A drop is an entity too: an `ItemDrop`, as the brain
+            // check takes it for a drop the brain noticed.
+            if f.params
+                .first()
+                .is_some_and(|p| p.ty != Ty::Entity && Some(p.ty) != drop)
+            {
                 continue;
             }
             let Some(shape) = shape_of(prelude, f.ret) else {
