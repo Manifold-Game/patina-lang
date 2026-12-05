@@ -14,6 +14,10 @@
 //! The last three (Q5, Q7) give base's other kinds of reward at a claim (`Choice`,
 //! `LootReward`, `TeamUnlock`), a quest's rewards at once (`auto_claim`), and reopen a
 //! done quest for a release (`reopen`, the chapter's `version`), across restarts.
+//! The questbook screen's picker claims a `Choice` by the option pressed (base-quests
+//! 0.4.3), and a data pack whose chapter names no loot table fails the server's load,
+//! at its file and field (Patina question 25: a kind clients load names a server-only
+//! registry's entry, checked on the server).
 
 mod prey;
 mod support;
@@ -75,6 +79,9 @@ struct Book {
     done: Vec<String>,
     eligible: Vec<String>,
     claimed: Vec<String>,
+    /// The picker's rows (base-quests 0.4.3): each done quest's `Choice` options, its
+    /// full id, the option's place and its label.
+    options: Vec<(String, i64, String)>,
 }
 
 /// [`book`], and then who has claimed (`claimed: [string: Moment]`, keyed
@@ -94,12 +101,20 @@ fn whole_book(bytes: &[u8]) -> Book {
     let done = moment_keys(bytes, &mut at);
     let eligible = moment_keys(bytes, &mut at);
     let claimed = moment_keys(bytes, &mut at);
+    let options = (0..varint(bytes, &mut at))
+        .map(|_| {
+            let quest = text_at(bytes, &mut at);
+            let choice = int_at(bytes, &mut at);
+            (quest, choice, text_at(bytes, &mut at))
+        })
+        .collect();
     Book {
         open,
         counts,
         done,
         eligible,
         claimed,
+        options,
     }
 }
 
@@ -919,4 +934,242 @@ fn a_release_reopens_a_quest_once_and_its_claim_stays() {
     assert!(problems.is_empty(), "no problem: {problems:#?}");
     drop(r.ada);
     r.server.shutdown().unwrap();
+}
+
+/// The questbook screen's picker (base-quests 0.4.3): a done quest whose rewards hold a
+/// `Choice` lists its options in the book (`options`), and the screen shows a button for
+/// each. Pressing "2. Medal" claims the quest with that option (`choice: 1`): the medal
+/// worth 5, and the options go, ada having claimed. The quest's plain Claim, without a
+/// choice, was refused first.
+#[test]
+fn the_questbook_screens_picker_claims_the_option_pressed() {
+    let chapter = format!(
+        "Chapter(
+    id: \"{GAME}:hunt\",
+    title: \"The Hunt\",
+    icon: \"base:leather\",
+    quests: [
+        (id: \"first\", title: \"First Blood\", at: (x: 0, y: 0),
+         tasks: [(id: \"one\", kind: Kill(creature: \"{GAME}:prey\", count: 1))],
+         rewards: [(id: \"pick\", kind: Choice(of: [Medal(worth: 2), Medal(worth: 5)]))]),
+    ],
+)
+"
+    );
+    let (mut server, _tmp) = serve(
+        "hunt",
+        &chapter,
+        &format!(
+            "{KINDS}
+// Opens base's questbook for the user.
+component Caller {{
+    on use(user: Player) {{
+        user.open_screen(@base:questbook)
+    }}
+}}
+"
+        ),
+        &[&format!("{GAME}:medals")],
+    );
+    const DT: f32 = 1.0 / 60.0;
+    let mut ada = server
+        .join_viewer(
+            "ada",
+            manifold_mod_test::ViewerOptions { player_model: None },
+        )
+        .expect("ada joins");
+    fn run(server: &mut Server, ada: &mut manifold_mod_test::Viewer, n: u32) {
+        for _ in 0..n {
+            server
+                .step_with_viewers(&mut [], &mut [&mut *ada], 1)
+                .unwrap();
+            ada.frame(DT);
+        }
+    }
+    run(&mut server, &mut ada, 60);
+    let peer = ada.player_id().expect("joined");
+    let body = support::body_of(&mut server, peer).expect("ada's body");
+    let quest = format!("{GAME}:hunt/first");
+    let won = format!("{GAME}:medals--public");
+    let at = support::position(&mut server, body);
+    let caller = support::spawn(&mut server, &format!("{PACK}:caller"), at);
+    run(&mut server, &mut ada, 2);
+    prey::kill(&mut server, ada.client(), body, GAME);
+    support::use_entity(&mut server, body, caller);
+    let mut screen = None;
+    for _ in 0..60 {
+        run(&mut server, &mut ada, 1);
+        screen = questbook(&ada);
+        if screen.is_some() {
+            break;
+        }
+    }
+    let problems = support::notices(&mut server);
+    assert!(screen.is_some(), "the questbook opened for ada: {problems:#?}");
+    run(&mut server, &mut ada, 10);
+    let book = whole_book(&support::part(
+        &mut server,
+        body,
+        "base:quest_progress--owner",
+    ));
+    let problems = support::notices(&mut server);
+    assert_eq!(book.done, vec![quest.clone()], "{problems:#?}");
+    assert_eq!(
+        book.options,
+        [
+            (quest.clone(), 0, "1. Medal".to_string()),
+            (quest.clone(), 1, "2. Medal".to_string()),
+        ],
+        "the picker's rows: {book:?}"
+    );
+    let shown = manifold_client_state::screens::shown_parts(ada.world());
+    let buttons: Vec<String> = shown
+        .iter()
+        .filter(|(key, _)| key == "base:questbook")
+        .flat_map(|(_, parts)| parts.iter())
+        .filter_map(|p| match p {
+            manifold_client_state::screens::ScreenPart::Button { label, .. } => {
+                Some(label.to_string())
+            }
+            _ => None,
+        })
+        .collect();
+    assert!(
+        buttons.iter().any(|b| b == "1. Medal") && buttons.iter().any(|b| b == "2. Medal"),
+        "a button for each option: {buttons:?}"
+    );
+
+    // The plain Claim sends no choice: refused, nothing marked.
+    assert!(manifold_client_state::screens::press(
+        ada.world(),
+        "base:questbook",
+        "Claim"
+    ));
+    run(&mut server, &mut ada, 10);
+    assert_eq!(support::first_int(&mut server, body, &won), 0, "refused");
+
+    assert!(
+        manifold_client_state::screens::press(ada.world(), "base:questbook", "2. Medal"),
+        "the second option's button shows and is enabled"
+    );
+    run(&mut server, &mut ada, 10);
+    let after = whole_book(&support::part(
+        &mut server,
+        body,
+        "base:quest_progress--owner",
+    ));
+    let problems = support::notices(&mut server);
+    assert_eq!(
+        support::first_int(&mut server, body, &won),
+        5,
+        "the option pressed: {after:?}; {problems:#?}"
+    );
+    assert_eq!(after.claimed.len(), 1, "{after:?}");
+    assert!(after.options.is_empty(), "claimed, its options go: {after:?}");
+    assert!(problems.is_empty(), "no problem: {problems:#?}");
+    server.shutdown().unwrap();
+}
+
+/// Patina question 25 (the owner's decision of 2026-12-05): a chapter reaches clients,
+/// and its loot reward names a loot table, which only servers load. The server checks
+/// the table's key at load: a data pack whose chapter names no table (`<game>:nope`,
+/// which no build checked) fails the server's load, in words naming the pack's file
+/// and the field.
+#[test]
+fn a_data_packs_chapter_naming_no_loot_table_fails_the_servers_load() {
+    home();
+    let tmp = tempfile::tempdir().unwrap();
+    let chapter = format!(
+        "Chapter(
+    id: \"{GAME}:hunt\",
+    title: \"The Hunt\",
+    icon: \"base:leather\",
+    quests: [
+        (id: \"first\", title: \"First Blood\", at: (x: 0, y: 0),
+         tasks: [(id: \"one\", kind: Kill(creature: \"{GAME}:prey\", count: 1))],
+         rewards: [(id: \"roll\", kind: LootReward(table: \"{GAME}:chest\"))]),
+    ],
+)
+"
+    );
+    let parts = [format!("{GAME}:medals")];
+    let parts: Vec<&str> = parts.iter().map(String::as_str).collect();
+    let mods = write_game(tmp.path(), "hunt", &chapter, KINDS, &parts);
+    const EXTRA: &str = "patina-e2e-quests-extra";
+    let pack = |table: &str| -> PathBuf {
+        let dir = tmp.path().join(EXTRA);
+        write(
+            &dir,
+            "mod.toml",
+            &format!(
+                "[package]
+id = \"{EXTRA}\"
+name = \"{EXTRA}\"
+display_name = \"{EXTRA}\"
+version = \"0.1.0\"
+sdk = \"0.2\"
+side = \"both\"
+kind = \"data-pack\"
+data_format = 1
+
+[deps]
+base-quests = \"^0.4\"
+{GAME} = \"^0.1\"
+"
+            ),
+        );
+        write(
+            &dir,
+            "data/quests/extra.ron",
+            &format!(
+                "Chapter(
+    id: \"{EXTRA}:extra\",
+    title: \"Extra\",
+    icon: \"base:leather\",
+    quests: [
+        (id: \"more\", title: \"More\", at: (x: 0, y: 0),
+         tasks: [(id: \"one\", kind: Kill(creature: \"{GAME}:prey\", count: 1))],
+         rewards: [(id: \"roll\", kind: LootReward(table: \"{table}\"))]),
+    ],
+)
+"
+            ),
+        );
+        dir
+    };
+    let outcome = |extra: &Path| -> Result<(), String> {
+        let mut test = ModTest::at(&mods.game);
+        for dir in &mods.base {
+            test = test.with_dev_mod(dir);
+        }
+        let booted = test
+            .with_dev_mod(&mods.players)
+            .with_dev_mod(extra)
+            .boot()
+            .map_err(|e| format!("boot: {e}"))?;
+        let server = booted
+            .serve_with(
+                ServeOptions::default()
+                    .development()
+                    .fill_block(format!("{PACK}:floor")),
+            )
+            .map_err(|e| format!("serve: {e}"))?;
+        server.shutdown().unwrap();
+        Ok(())
+    };
+
+    // A table the game has: the pack loads.
+    let good = pack(&format!("{GAME}:chest"));
+    assert_eq!(outcome(&good), Ok(()), "a table the game has loads");
+
+    let bad = pack(&format!("{GAME}:nope"));
+    let said = outcome(&bad).expect_err("a table no one has fails the server's load");
+    for words in [
+        format!("\"{GAME}:nope\" is not a manifold:loot-table entry"),
+        "quests/extra.ron".to_string(),
+        EXTRA.to_string(),
+        "rewards[0].kind.table".to_string(),
+    ] {
+        assert!(said.contains(&words), "{words:?} in {said}");
+    }
 }

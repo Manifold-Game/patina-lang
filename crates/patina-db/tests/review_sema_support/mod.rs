@@ -10,7 +10,7 @@ use patina_syntax::LineIndex;
 #[path = "../review_driver_support/engine.rs"]
 mod engine;
 #[allow(unused_imports)]
-pub use engine::{backend, root};
+pub use engine::{backend, engine, root};
 
 pub fn read(rel: &str) -> String {
     std::fs::read_to_string(root().join(rel)).unwrap()

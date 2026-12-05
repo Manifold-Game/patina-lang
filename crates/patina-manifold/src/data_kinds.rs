@@ -33,14 +33,34 @@ fn registry_of(kind: &str) -> Option<&'static str> {
     })
 }
 
-/// Whether only servers load the registry (the engine's `Sides::Server`). A kind
-/// every host loads, as a mod's kinds are, can't name one of its entries with a
-/// `Key`: the engine refuses that at load, on clients too, though the entry's bytes
-/// hold only its key. So such a field is a `String`, the key itself: the build checks
-/// that it names an entry (P0615), and the server resolves it where the code uses it
+/// Whether only servers load the registry (the engine's `Sides::Server`). Clients
+/// load every kind of a mod's data, and an engine with `data_server_keys` checks a
+/// `Key` field naming one of its entries on the server at load and leaves it
+/// unchecked on a client: the entry's bytes are the key either way (Patina question
+/// 25, the owner's decision of 2026-12-05). An engine without it refuses such a
+/// field, so there it is a `String`, the key itself: the build checks that it names
+/// an entry (P0615), and the server resolves it where the code uses it
 /// (`Loot.roll(table)` for a quest's loot reward at its claim).
 fn server_only(registry: &str) -> bool {
     matches!(registry, "manifold:loot-table" | "manifold:team-kind")
+}
+
+/// What the engine's data stage takes, from its `features`.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Takes {
+    /// `data_words`: a data file's words are a message at load, keyed as their
+    /// writer's (data-text-keys E1), so a `text` field is `Words`; else it is
+    /// `String`, words the reading code shows as written.
+    pub words: bool,
+    /// `script_calls`: a data type for a function its writer names, which it keys
+    /// by its writer when that is not the kind's mod, so a `Script` field is
+    /// `Script`; else it is a struct of its name alone, which the mod's own code
+    /// alone can call [Q1; the owner's decision, 2026-12-05].
+    pub scripts: bool,
+    /// `data_server_keys`: a kind clients load may name an entry of a registry only
+    /// servers load, checked on the server ([`server_only`]); else such a field is
+    /// its key as a `String`.
+    pub server_keys: bool,
 }
 
 /// Text for a RON string.
@@ -57,15 +77,8 @@ fn quoted(s: &str) -> String {
 /// mod's files of the dependency's kind in the dependency's schema, and such a
 /// struct in the mod's own, with the types its fields reach [K5; base-lib-4 E5].
 ///
-/// `words`: the engine makes a data file's words a message at load, keyed as their
-/// writer's (`data_words`, data-text-keys E1), so a `text` field is `Words`; else
-/// it is `String`, words the reading code shows as written.
-///
-/// `scripts`: the engine has a data type for a function its writer names
-/// (`script_calls`), which it keys by its writer when that is not the kind's mod, so
-/// a `Script` field is `Script`; else it is a struct of its name alone, which the
-/// mod's own code alone can call [Q1; the owner's decision, 2026-12-05].
-pub fn file(prelude: &HostPrelude, words: bool, scripts: bool) -> Option<(String, String)> {
+/// `takes`: what the engine's data stage takes ([`Takes`]).
+pub fn file(prelude: &HostPrelude, takes: Takes) -> Option<(String, String)> {
     let Schema {
         structs,
         enums,
@@ -90,19 +103,12 @@ pub fn file(prelude: &HostPrelude, words: bool, scripts: bool) -> Option<(String
     for &i in &structs {
         let s = &prelude.structs[i];
         let offered = offers(prelude, s, &traits, &dependency);
-        struct_decl(
-            &mut out,
-            prelude,
-            s,
-            &offered,
-            roots.contains(&i),
-            (words, scripts),
-        );
+        struct_decl(&mut out, prelude, s, &offered, roots.contains(&i), takes);
     }
     // A world component's function data names, `Script("world.Homes.has_bed")`: a
     // struct of its name alone, written with its value alone [Q1, Q6], on an engine
     // without the data type for one.
-    if !scripts
+    if !takes.scripts
         && structs
             .iter()
             .any(|&i| prelude.structs[i].scripts.iter().any(|s| *s))
@@ -116,7 +122,7 @@ pub fn file(prelude: &HostPrelude, words: bool, scripts: bool) -> Option<(String
         );
     }
     for e in enums {
-        enum_decl(&mut out, prelude, e, words);
+        enum_decl(&mut out, prelude, e, takes);
     }
     // A dependency's trait is named by its namespace and declared in its own
     // schema.
@@ -300,7 +306,7 @@ fn struct_decl(
     s: &StructSig,
     offers: &[String],
     root: bool,
-    (words, scripts): (bool, bool),
+    takes: Takes,
 ) {
     let offers: Vec<String> = offers.iter().map(|o| quoted(o)).collect();
     // By its own name, as a data file writes it, though the mod holds a dependency's
@@ -320,9 +326,9 @@ fn struct_decl(
             continue;
         }
         let ty_text = if s.scripts.get(i).copied().unwrap_or(false) {
-            script_type(*ty, scripts)
+            script_type(*ty, takes.scripts)
         } else {
-            data_type(prelude, *ty, words)
+            data_type(prelude, *ty, takes)
         };
         let _ = write!(out, "            (name: {}, ty: {ty_text}", quoted(name),);
         if let Some(Some(d)) = s.defaults.get(i) {
@@ -337,7 +343,7 @@ fn struct_decl(
     out.push_str("        ]),\n");
 }
 
-fn enum_decl(out: &mut String, prelude: &HostPrelude, e: Ty, words: bool) {
+fn enum_decl(out: &mut String, prelude: &HostPrelude, e: Ty, takes: Takes) {
     match e {
         Ty::Enum(i) => {
             let en = &prelude.enums[i as usize];
@@ -362,7 +368,7 @@ fn enum_decl(out: &mut String, prelude: &HostPrelude, e: Ty, words: bool) {
                         format!(
                             "(name: {}, ty: {})",
                             quoted(n),
-                            data_type(prelude, *t, words)
+                            data_type(prelude, *t, takes)
                         )
                     })
                     .collect();
@@ -383,17 +389,17 @@ fn enum_decl(out: &mut String, prelude: &HostPrelude, e: Ty, words: bool) {
     }
 }
 
-/// A field's type as the schema writes it. `words`: a `text` field is the engine's
-/// `Words`, a message it makes at load ([`file`]).
-fn data_type(prelude: &HostPrelude, ty: Ty, words: bool) -> String {
+/// A field's type as the schema writes it, for an engine that takes `takes`
+/// ([`file`]).
+fn data_type(prelude: &HostPrelude, ty: Ty, takes: Takes) -> String {
     match ty {
-        Ty::Opt(t) => format!("Option({})", data_type(prelude, *t, words)),
-        Ty::List(t) => format!("List({})", data_type(prelude, *t, words)),
+        Ty::Opt(t) => format!("Option({})", data_type(prelude, *t, takes)),
+        Ty::List(t) => format!("List({})", data_type(prelude, *t, takes)),
         Ty::Int => "Int".into(),
         Ty::Float => "Float".into(),
         Ty::Bool => "Bool".into(),
         // Words for players, keyed at load as their writer's [data-text-keys E1].
-        Ty::Text if words => "Words".into(),
+        Ty::Text if takes.words => "Words".into(),
         // Words the reading code shows as written, on an engine without
         // `data_words` [rung 13, question 9; C11].
         Ty::Str | Ty::Text => "String".into(),
@@ -404,7 +410,7 @@ fn data_type(prelude: &HostPrelude, ty: Ty, words: bool) -> String {
                 .and_then(|t| t.asset_kind.as_deref())
                 .unwrap_or_default();
             match registry_of(kind) {
-                Some(r) if !server_only(r) => format!("Key({})", quoted(r)),
+                Some(r) if takes.server_keys || !server_only(r) => format!("Key({})", quoted(r)),
                 _ => "String".into(),
             }
         }

@@ -39,6 +39,15 @@ pub fn data_words(bundle: &HostBundle) -> bool {
     bundle.description.features.get("data_words") == Some(&true)
 }
 
+/// Whether a data kind clients load may name an entry of a registry only servers
+/// load (a loot table, a team kind), checked on the server at load and kept
+/// unchecked on a client (`data_server_keys`; Patina question 25, the owner's
+/// decision of 2026-12-05): such a field is then a `Key` in the mod's schema, else
+/// its key as a `String`.
+pub fn data_server_keys(bundle: &HostBundle) -> bool {
+    bundle.description.features.get("data_server_keys") == Some(&true)
+}
+
 /// Whether the engine makes words written in data for a component field with the
 /// role `Text` a message at load, keyed as their writer's (`component_words`,
 /// data-text-keys E2): a text setting is then the engine's message, as a text var
