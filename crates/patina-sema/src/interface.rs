@@ -707,6 +707,8 @@ pub fn optional_uses(
         f: &mut dyn FnMut(&'a SyntaxToken, bool, &[String]),
     ) {
         use patina_syntax::{SyntaxElement as E, SyntaxKind as K};
+        // A name declares, except one a `with` lists: that names a component
+        // (`Player with Purse`).
         let inside = inside || node.kind == K::Name;
         // `if mod x { … }`: its block, and nothing after it, is x's.
         let opened = (node.kind == K::IfStmt)
@@ -723,6 +725,16 @@ pub fn optional_uses(
                     }
                     if opens {
                         scope.push(opened.clone().unwrap_or_default());
+                    }
+                    if node.kind == K::WithClause && n.kind == K::Name {
+                        for c in &n.children {
+                            match c {
+                                E::Token(t) if t.kind == K::Ident => f(t, inside, scope),
+                                E::Node(m) => walk(m, inside, scope, f),
+                                E::Token(_) => {}
+                            }
+                        }
+                        continue;
                     }
                     walk(n, inside, scope, f);
                     if opens {

@@ -16,7 +16,7 @@ fn seen(o: &Out) -> Vec<(&'static str, u32, String, String)> {
         .collect()
 }
 
-const CRITTERS: &str = "enum Element { stone, fire }
+const CRITTERS: &str = "pub enum Element { stone, fire }
 
 pub type Critter = Entity with Stats, Mood
 type StoneCritter = Critter with Stone

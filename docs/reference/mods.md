@@ -104,8 +104,8 @@ built while it was `pub` can't call it either. Its mod's surface names it in a c
   places, `Entity`, a `Team` or another placed thing (by its lasting id), a `T?` of any
   of these, and `pub` enums and structs of those, a `text` inside them too. A call to a
   `pub fn` also carries lists and maps of those, each side building its own, of entities
-  and players too, in an optional or an enum's case too, and things and trait values. Not
-  yet: lists in an event or a trait's call.
+  and players too, in an optional or an enum's case too, and things and trait values. A
+  trait's call and an event carry the same: lists, maps, things and trait values.
 - **Waiting.** A dependency's function that waits (its surface marks it `// waits`) is
   called where the caller may wait, and the caller waits with it as one task: the
   callee's body runs in a task of its own mod, from the next tick, and the caller resumes

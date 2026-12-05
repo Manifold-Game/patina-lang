@@ -135,6 +135,21 @@ the type and costs nothing until something happens to one. Inside, `block` is th
 the run is about (`block.position`). `pub block` puts it on the mod's surface with the
 traits it offers and its type's key, for mods that depend on it.
 
+A block type's definition is a file under the mod's `assets/` (`assets/blocks/lantern.block.ron`),
+listed in the mod's `data/declarations/blocks.ron`, a list of paths under `assets/`:
+
+```ron
+["blocks/lantern.block.ron", "blocks/crop.block.ron"]
+```
+
+The definition is the engine's block RON, `Block(name: "game:lantern", properties: [ … ],
+settings: { … }, traits: { … }, states: [ … ], …)`. The script is matched to it by its name
+in snake case (`block Lantern` is `…:lantern`). The compiler reads `name`, `properties`,
+`settings` and `traits`, and of `states` and the model's parts each `when` and a state's
+loot table; every other field is the engine's to check. A listed file that isn't there, or
+that has no `name:` at its top, is a warning, and the block's script has no definition
+(P0453).
+
 - **State** is the block's **properties**, declared in its definition (the `.block.ron`
   file), where its models, collision and light switch on them. Code reads and changes a
   property as `block.stage`, typed from the definition (`0..4`), and the compiler keeps
@@ -769,7 +784,7 @@ component Stall {
 }
 ```
 
-```ron mod=stall file=ui/screens/stall.ui.ron
+```ron mod=stall file=assets/ui/screens/stall.ui.ron
 UiDocument(format_version: 1, root: Screen(
     title: Literal("Stall"),
     subject: Entity(with: "game:stall"),

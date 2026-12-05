@@ -215,6 +215,10 @@ fn events(
                         name = Some(f.name.clone());
                         match &c.foreign {
                             None => Some(Act::Call(*component as usize, *func)),
+                            // Reading another mod's `pub var` or `pub let`: the
+                            // function its mod makes for it reads and changes
+                            // nothing [K2b, X4].
+                            Some(_) if remote.in_read && f.getter.is_some() => None,
                             Some(module)
                                 if remote.in_read
                                     && remote.deps.iter().any(|d| {

@@ -729,12 +729,30 @@ impl Session {
         if let Ok(Text::Utf8(list)) =
             reads.text(&dir.join("data").join("declarations").join("blocks.ron"))
         {
-            for file in patina_manifold::block_defs::declared(&list) {
+            let files = patina_manifold::block_defs::declared(&list);
+            // A list that names no file isn't said silently: its blocks would have
+            // no definitions (independent audit, 2026-12-05, finding 18).
+            let empty = list
+                .chars()
+                .all(|c| c.is_whitespace() || c == '[' || c == ']');
+            if k == 0 && files.is_empty() && !empty {
+                notes.push(format!(
+                    "patina: warning: {} names no file: it is a list of paths under `assets/` (`[\"blocks/lantern.block.ron\"]`)",
+                    shown(&dir.join("data/declarations/blocks.ron"))
+                ));
+            }
+            for file in files {
                 let p = dir.join(&file);
                 match reads.text(&p) {
                     Ok(Text::Utf8(text)) => {
                         let Some(def) = patina_manifold::block_defs::read(&file, &text)
                         else {
+                            if k == 0 {
+                                notes.push(format!(
+                                    "patina: warning: {} has no `name:` at its top: its block's script has no definition",
+                                    shown(&p)
+                                ));
+                            }
                             continue;
                         };
                         if k == 0 {

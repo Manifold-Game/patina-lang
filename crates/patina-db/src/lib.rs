@@ -1327,7 +1327,14 @@ impl Db {
                 }
             }
             let items = self.file_items(path, &text, &parse, &amounts, &prelude, types_shape);
-            diagnostics.extend(items.diagnostics.iter().cloned().map(|d| d.or_file(path)));
+            diagnostics.extend(
+                items
+                    .diagnostics
+                    .iter()
+                    .filter(|d| !broken_by_syntax(&text, &parse.errors, d))
+                    .cloned()
+                    .map(|d| d.or_file(path)),
+            );
             for a in &items.amounts {
                 amount_ranges.push((a.name.clone(), a.name_range, path.clone()));
             }
@@ -2012,6 +2019,52 @@ impl Db {
             }
         }
         diagnostics.append(&mut stale);
+        // A trait's defaults that nothing of the mod offers yet: checked as an
+        // offering component's are, and never built [X3].
+        for holder in patina_sema::items::unoffered_trait_holders(&prelude, &components) {
+            let mut all = components.clone();
+            all.push(holder);
+            let hi = all.len() - 1;
+            let h = &all[hi];
+            for (fi, f) in h.fns.iter().enumerate() {
+                let Some(d) = &f.default_of else { continue };
+                let Some(fs) =
+                    parsed
+                        .iter()
+                        .find(|(p, ..)| *p == d.file)
+                        .and_then(|(_, _, parse)| {
+                            ast::SourceFile::cast(&parse.tree)?
+                                .traits()
+                                .find(|t| t.name().is_some_and(|n| n.text == d.trait_name))?
+                                .fns()
+                                .find(|x| x.name().is_some_and(|n| n.text == f.name))
+                        })
+                else {
+                    continue;
+                };
+                // A default already refused for what it reads (P0435) is said once.
+                let span = fs.syntax().range;
+                if diagnostics.iter().any(|x| {
+                    x.is_error()
+                        && x.file == d.file
+                        && span.start <= x.range.start
+                        && x.range.end <= span.end
+                }) {
+                    continue;
+                }
+                let checked = check_body(
+                    CheckCx {
+                        components: &all,
+                        prelude: &prelude,
+                        assets: &self.assets,
+                        amounts: &amounts,
+                    },
+                    hi,
+                    BodySyntax::Fn(fi, fs),
+                );
+                diagnostics.extend(checked.diagnostics.into_iter().map(|d| d.in_file(&h.file)));
+            }
+        }
         // What the compiler makes for a target a brain names that is a setting or
         // a `var` [H2]: a body of its component, lowered with the others.
         for (k, (ci, body)) in patina_sema::brains::target_getters(&prelude, &components)
@@ -2767,3 +2820,23 @@ impl Db {
 #[cfg(test)]
 #[path = "../tests/src/lib_test.rs"]
 mod tests;
+
+/// Whether `d`, a value that isn't written out (P0408, P0409, P0419), is about a value
+/// a syntax error cut short: one between the value and the first word of the line
+/// after it (`let fee = 5%`, `var f = 5.`). The syntax error is said; the value it
+/// broke isn't said again (independent audit, 2026-12-05, finding 12).
+fn broken_by_syntax(text: &str, errors: &[patina_syntax::TreeSyntaxError], d: &Diagnostic) -> bool {
+    if !matches!(d.code, "P0408" | "P0409" | "P0419") {
+        return false;
+    }
+    let from = d.range.end as usize;
+    let rest = text.get(from..).unwrap_or("");
+    let line_end = rest.find('\n').map_or(text.len(), |i| from + i + 1);
+    let next = text
+        .get(line_end..)
+        .and_then(|r| r.find(|c: char| !c.is_whitespace()))
+        .map_or(text.len(), |i| line_end + i);
+    errors
+        .iter()
+        .any(|e| d.range.start <= e.range.start && e.range.start as usize <= next)
+}
