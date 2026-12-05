@@ -105,14 +105,24 @@ fn rig_holding(grant: &[&str]) -> Rig {
     }
 }
 
-/// Give `player` exactly the nodes `grant`, denying `enki.editor`.
+/// Make `player` an ordinary player (not the local host, not an admin, who hold every
+/// node and pass every protection) holding the nodes `grant` beyond a player's
+/// defaults, `enki.editor` denied; and check it holds `enki.use` exactly when granted.
 fn set_nodes(server: &mut manifold_mod_test::Server, player: u64, grant: Vec<String>) {
-    server
+    let granted = grant.iter().any(|g| g == "enki.use");
+    let holds = server
         .with_world(move |w| {
-            w.resource_mut::<manifold_server_state::ConnectionPermission>()
-                .set_overrides(player, grant, vec!["enki.editor".to_string()])
+            let cp = w.resource_mut::<manifold_server_state::ConnectionPermission>();
+            let mut g = cp.grant_of(player).cloned().expect("the player is connected");
+            g.level = manifold_engine::PermissionLevel::Player;
+            g.local_host = false;
+            g.grant = grant;
+            g.deny = vec!["enki.editor".to_string()];
+            cp.insert_connection(player, g);
+            (cp.has_node(player, "enki.use"), cp.has_node(player, "enki.editor"))
         })
         .unwrap();
+    assert_eq!(holds, (granted, false), "the player's nodes are as given");
 }
 
 /// Send a stroke of one sphere dab of `brush` at `at` and step `ticks`: Enki's last
