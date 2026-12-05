@@ -353,14 +353,30 @@ fn mods_without_creatures_are_what_main_builds() {
 /// block and is seven values wider, and the call takes the trace's shape: the grapple,
 /// which traces, 296 bytes more (296 shipped; 25,567 / 19,346 before). Every other mod is
 /// byte for byte as it was. Measured in the night's final run against engine `a925bc5826`.
+///
+/// The gaps round (2026-12-04, `gaps/all` at `51150629`, engine `combined/patina-tonight`,
+/// base `base-combined-r2`): this test failed through the round for the pins below, and
+/// its re-pin was left to r4/lang-small, which measured it unchanged by its own work
+/// (2026-12-05). The patina-db pins measuring the same changes were re-pinned as each
+/// landed: O8's reach, where `world` is the world the code's entity is in
+/// (`world-spaces`, `space-of`; `tower_costs`, `rung10_bytes`, `freeze_backend`'s nova
+/// 125 / 101), X3 and X5's wide things (the nova's census, 2,047 / 1,670, and its
+/// entity found again by its lasting id, 311 / 212), a trait's raise taking its values'
+/// bytes (the belt 10), and the rest of the round's language and engine work, not
+/// attributed here byte by byte. None is a creature's: no mod here imports
+/// a brain call, a hook or a creature's glue (the grapple's `make-noise` is its own
+/// `make_noise`, since rung 7). Measured from the test's own output: nova 2,729 bytes
+/// more (2,094 shipped; 36,601 / 27,934 before), belt 10 (10; 29,341 / 21,709), grapple
+/// 131 (131; 25,863 / 19,642), towers 975 (766; 70,160 / 57,114), coin 234 (234; 33,463 /
+/// 24,932), auction 859 (652; 46,054 / 35,753), beltworks 7 (7; 35,521 / 27,012).
 const MAIN: [(&str, (usize, usize)); 7] = [
-    ("patina-nova", (36_601, 27_934)),
-    ("patina-belt", (29_341, 21_709)),
-    ("patina-grapple", (25_863, 19_642)),
-    ("patina-towers", (70_160, 57_114)),
-    ("patina-coin", (33_463, 24_932)),
-    ("patina-auction", (46_054, 35_753)),
-    ("patina-beltworks", (35_521, 27_012)),
+    ("patina-nova", (39_330, 30_028)),
+    ("patina-belt", (29_351, 21_719)),
+    ("patina-grapple", (25_994, 19_773)),
+    ("patina-towers", (71_135, 57_880)),
+    ("patina-coin", (33_697, 25_166)),
+    ("patina-auction", (46_913, 36_405)),
+    ("patina-beltworks", (35_528, 27_019)),
 ];
 
 /// The mods gated rather than pinned: at most these bytes (component, shipped). Batch
@@ -379,5 +395,11 @@ const MAIN: [(&str, (usize, usize)); 7] = [
 /// (2026-11-20, engine merge-bulk `39fc9853c4`) grew the crops to 73,947 / 61,700
 /// (+16,363 / +14,315 shipped): its test-only mason waits for a fill, which brings
 /// the task runtime, the event waits and the fill's glue into a mod that had none.
-/// The gate is that, plus 10%; its re-set is the orchestrator's.
-const GATED: [(&str, (usize, usize)); 1] = [("patina-crops", (81_341, 67_870))];
+/// The gate is that, plus 10%; its re-set is the orchestrator's. The gaps round
+/// (2026-12-04) grew the crops to 109,213 / 92,158 (+35,266 / +30,458 shipped over
+/// world-fill's measure): its test-only blocks hold a container and keep coins and
+/// maps of items in their cells (B3), read what they kept in `on broken` (B3), and its
+/// mason fills spheres and columns, undoably, and replaces and reverts (TIER-2 A6). The
+/// gate is that, plus 10%, re-set by r4/lang-small on the orchestrator's brief
+/// (2026-12-05).
+const GATED: [(&str, (usize, usize)); 1] = [("patina-crops", (120_134, 101_373))];
