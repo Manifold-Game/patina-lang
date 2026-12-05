@@ -160,7 +160,12 @@ fn a_mod_plays_its_own_and_its_dependencies_sounds_and_no_others() {
     assert_eq!(heard(&ada, cast), 1, "and no one heard it");
     let problems = support::notices(&mut server);
     eprintln!("{problems:#?}");
-    assert!(!problems.is_empty(), "the refusal is the loner's problem");
+    assert!(
+        problems
+            .iter()
+            .any(|p| p.contains(LONER) && p.contains("not-a-dependency")),
+        "the refusal is the loner's problem: {problems:#?}"
+    );
 
     // The friend's again, to show the loner's refusal stopped nothing else.
     support::use_entity(&mut server, body, friends);

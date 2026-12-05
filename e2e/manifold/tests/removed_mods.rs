@@ -202,6 +202,22 @@ fn waiter(server: &mut Server) -> Option<u64> {
         .unwrap()
 }
 
+/// Every entity carrying the waiter.
+fn waiters(server: &mut Server) -> Vec<u64> {
+    server
+        .with_world(|world| {
+            let id = patina_manifold::decls::type_id(WAITER);
+            world
+                .hecs_ref()
+                .query::<&manifold_engine::DynComponents>()
+                .iter()
+                .filter(|(_, c)| c.get_bytes(id).is_some())
+                .map(|(e, _)| manifold_ecs::Entity(e).to_bits())
+                .collect()
+        })
+        .unwrap()
+}
+
 /// The ids of the game's paused calls.
 fn calls(server: &mut Server) -> Vec<u64> {
     support::tasks(server, GAME)
@@ -237,6 +253,7 @@ fn a_removed_mods_things_are_kept_offline_reported_and_restored() {
     assert_eq!(server.block_at(AT).unwrap().as_deref(), Some(WIDGET));
     assert_eq!(bags(&mut server), [(TOKEN.to_string(), 2)]);
     let carrier = waiter(&mut server).expect("the world's waiter");
+    let first = (carrier, support::durable(&mut server, carrier));
     assert_eq!(
         ints(&support::part(&mut server, carrier, WAITER_PUBLIC)),
         [1, 0]
@@ -294,6 +311,18 @@ fn a_removed_mods_things_are_kept_offline_reported_and_restored() {
     let ada = join(&mut server);
     assert_eq!(server.block_at(AT).unwrap().as_deref(), Some(WIDGET));
     assert_eq!(bags(&mut server), [(TOKEN.to_string(), 2)]);
+    let all = waiters(&mut server);
+    let seen: Vec<(u64, u64, Vec<i64>)> = all
+        .iter()
+        .map(|e| {
+            (
+                *e,
+                support::durable(&mut server, *e),
+                ints(&support::part(&mut server, *e, WAITER_PUBLIC)),
+            )
+        })
+        .collect();
+    eprintln!("waiters (entity, lasting id, vars): {seen:?}; first session's {first:?}");
     let carrier = waiter(&mut server).expect("the world's waiter is back");
     assert_eq!(
         ints(&support::part(&mut server, carrier, WAITER_PUBLIC)),

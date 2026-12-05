@@ -317,12 +317,13 @@ fn a_gravity_set_in_a_server_block_applies_from_the_input_after_the_predicted_pr
     let rate = r.rate;
     r.step(rate);
     assert_eq!(r.scale(), 0.25, "the server set the quarter");
-    // The throw is predicted at once and the two machines agree through the press's
-    // own input tick. The server integrates every input after it with the quarter,
-    // the boundary its change is stamped at (the press's tick), so an owner replays
+    // The throw is predicted at once and the two machines agree through its first
+    // step. The server integrates every input after that with the quarter, the
+    // boundary its change is stamped at (its first real input after the run), so an
+    // owner replays
     // from exactly there (`replay_for_movement_params`, the engine's, with its own
     // test). The presser models no replay (it applies none of the server's
-    // corrections), so after the press it keeps flying under the world's gravity.
+    // corrections), so after that step it keeps flying under the world's gravity.
     let ticks: Vec<u64> = (press.saturating_sub(2)..press + u64::from(rate / 2)).collect();
     let pairs: Vec<(u64, glam::Vec3, glam::Vec3)> = ticks
         .iter()
@@ -333,7 +334,7 @@ fn a_gravity_set_in_a_server_block_applies_from_the_input_after_the_predicted_pr
         "both machines' positions for the flight: {}",
         pairs.len()
     );
-    for (t, p, s) in pairs.iter().filter(|(t, _, _)| *t <= press) {
+    for (t, p, s) in pairs.iter().filter(|(t, _, _)| *t <= press + 1) {
         assert!(
             (*p - *s).length() < 1e-4,
             "input tick {t}: the presser predicted {p:?}, the server played {s:?}"
@@ -341,22 +342,23 @@ fn a_gravity_set_in_a_server_block_applies_from_the_input_after_the_predicted_pr
     }
     let (_, thrown, _) = pairs
         .iter()
-        .find(|(t, _, _)| *t == press)
-        .expect("the press's tick");
+        .find(|(t, _, _)| *t == press + 1)
+        .expect("the throw's first step");
     assert!(
         thrown.y > start.y + 0.05,
         "the throw was predicted at once: {thrown:?}"
     );
     let (t, p, s) = pairs
         .iter()
-        .find(|(t, _, _)| *t == press + 1)
-        .expect("the tick after the press");
+        .find(|(t, _, _)| *t == press + 2)
+        .expect("the step after the throw's first");
     assert!(
         s.y > p.y + 1e-3,
-        "input tick {t}: the server's quarter gravity starts at the input after the          press ({s:?}, against the world's {p:?})"
+        "input tick {t}: the server's quarter gravity starts after the throw's first step \
+         ({s:?}, against the world's {p:?})"
     );
     // Higher than a throw at 6 m/s goes under the world's gravity at that time: the
-    // quarter is what both machines flew with.
+    // quarter is what the server flew her with.
     let (t, _, s) = pairs[pairs.len() - 1];
     let secs = (t - press) as f32 / rate as f32;
     let g = 9.81f32;
