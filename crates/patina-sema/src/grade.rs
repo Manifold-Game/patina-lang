@@ -13,6 +13,12 @@
 //!   default, a `pub var`;
 //! - **internal:** the surface is the same.
 //!
+//! A `pub type` alias is graded by the type it spells out, every alias it names
+//! spelled out and its components a set [F12, F16]: one gone (or no longer `pub`) or
+//! naming another type is breaking, one added compatible, and one written another way
+//! that spells out the same type (`Entity with Mood, Stats` for `Entity with Stats,
+//! Mood`) compatible.
+//!
 //! A release's public data keys are graded too (decisions.md X6, "public data keys"):
 //! the record of a release ([`data_keys_block`]) lists each key its own data declares,
 //! with its kind. A key gone is breaking, unless the entry that took its place lists it
@@ -56,8 +62,12 @@ struct Item {
     /// events, a component's functions, events and vars. A part's text is what is
     /// compared; whether it has a default says whether adding it breaks.
     parts: BTreeMap<String, (String, bool)>,
-    /// The rest of its head (what a component offers, an amount's line).
+    /// The rest of its head (what a component offers, an amount's line, the type an
+    /// alias spells out).
     head: String,
+    /// A type alias as written, spaces collapsed: written another way, with the same
+    /// head, it is compatible.
+    written: String,
 }
 
 fn words(n: &SyntaxNode) -> String {
@@ -131,6 +141,23 @@ fn items(text: &str) -> BTreeMap<String, Item> {
             }
         }
         out.insert(name.text.clone(), item);
+    }
+    // A type alias, by the type it spells out [F12, F16].
+    let aliases: BTreeMap<String, ast::TypeRef<'_>> = sf
+        .type_aliases()
+        .filter_map(|a| Some((a.name()?.text.clone(), a.ty()?)))
+        .collect();
+    for a in sf.type_aliases() {
+        let Some(name) = a.name() else { continue };
+        out.insert(
+            name.text.clone(),
+            Item {
+                kind: "type alias",
+                head: a.ty().map(|t| spelled(&aliases, t, 0)).unwrap_or_default(),
+                written: words(a.syntax()),
+                ..Item::default()
+            },
+        );
     }
     for a in sf.amounts() {
         let Some(name) = a.name() else { continue };
@@ -218,6 +245,54 @@ fn items(text: &str) -> BTreeMap<String, Item> {
                 ..Item::default()
             },
         );
+    }
+    out
+}
+
+/// Written type `t` spelled out: each alias of `aliases` it names replaced by the
+/// type that alias names, its components and theirs a set, sorted (`Critter with
+/// Stone` is `Entity with Mood, Stats, Stone`). An alias naming itself stays a name.
+fn spelled(
+    aliases: &BTreeMap<String, ast::TypeRef<'_>>,
+    t: ast::TypeRef<'_>,
+    depth: usize,
+) -> String {
+    fn parts(
+        aliases: &BTreeMap<String, ast::TypeRef<'_>>,
+        t: ast::TypeRef<'_>,
+        depth: usize,
+    ) -> (String, std::collections::BTreeSet<String>, bool) {
+        let mut with: std::collections::BTreeSet<String> =
+            t.with().iter().map(|w| w.text.clone()).collect();
+        let inner =
+            |t: Option<ast::TypeRef<'_>>| t.map(|t| spelled(aliases, t, depth)).unwrap_or_default();
+        let base = if t.is_map() {
+            format!("[{}: {}]", inner(t.item()), inner(t.map_value()))
+        } else if t.is_list() {
+            format!("[{}]", inner(t.item()))
+        } else if let Some(n) = t.name().filter(|_| t.range_type().is_none()) {
+            match (t.qualifier(), aliases.get(&n.text)) {
+                (Some(q), _) => format!("{}.{}", q.text, n.text),
+                (None, Some(at)) if depth < aliases.len() => {
+                    let (base, named, optional) = parts(aliases, *at, depth + 1);
+                    with.extend(named);
+                    return (base, with, optional || t.optional());
+                }
+                (None, _) => n.text.clone(),
+            }
+        } else {
+            words(t.syntax())
+        };
+        (base, with, t.optional())
+    }
+    let (base, with, optional) = parts(aliases, t, depth);
+    let mut out = base;
+    if !with.is_empty() {
+        out.push_str(" with ");
+        out.push_str(&with.into_iter().collect::<Vec<_>>().join(", "));
+    }
+    if optional {
+        out.push('?');
     }
     out
 }
@@ -396,6 +471,14 @@ pub fn grade(old: &str, new: &str) -> Graded {
                 &mut grade,
             );
             continue;
+        }
+        // An alias written another way that spells out the same type.
+        if n.written != o.written {
+            note(
+                Grade::Compatible,
+                format!("the {} `{name}` is written another way", o.kind),
+                &mut grade,
+            );
         }
         for (part, (text, _)) in &o.parts {
             match n.parts.get(part) {
