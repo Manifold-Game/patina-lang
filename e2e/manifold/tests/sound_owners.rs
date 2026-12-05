@@ -131,6 +131,7 @@ fn a_mod_plays_its_own_and_its_dependencies_sounds_and_no_others() {
     step(&mut server, &mut ada, 4);
     let cast = server
         .sound_event_id(CAST)
+        .unwrap()
         .expect("the cast is a sound event");
     assert_eq!(heard(&ada, cast), 0);
 
