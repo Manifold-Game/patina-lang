@@ -1,11 +1,11 @@
-// X3: a glue mod depending on base and rails offers base's trait for rails' block type, as for a dependency's component; `self` is one of its blocks, found where it is [the owner's decision, 2026-12-05].
+// X3: a glue mod depending on base and rails offers base's trait for rails' block type, as for a dependency's component; `self` is one of its blocks, found where it is, and its properties stay rails' own [the owner's decision, 2026-12-05].
 
 extend rails.Conveyor: Burnable {
     fn ignite(duration: time) acts {
-        play_cue(@emberrails:crackle, at: self.position)
+        world.tell("A conveyor {round(self.position.y / 1m)} m up catches fire.")
     }
 
     fn extinguish() acts {
-        play_cue(@emberrails:hiss, at: self.position)
+        world.tell("The conveyor {round(self.position.y / 1m)} m up is out.")
     }
 }
