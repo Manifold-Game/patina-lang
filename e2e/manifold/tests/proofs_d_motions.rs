@@ -247,6 +247,13 @@ impl Rig {
 
     /// The body's motion, as the engine holds it, for a failure's words.
     fn motion(&mut self) -> String {
+        format!("{:?}", self.active_motion())
+    }
+
+    /// The body's motion as the engine holds it, if it has one.
+    fn active_motion(
+        &mut self,
+    ) -> Option<manifold_player::components::active_motion::ActiveMotion> {
         let body = self.body;
         self.server
             .with_world(move |world| {
@@ -256,8 +263,8 @@ impl Rig {
                     .get::<&manifold_ecs::Tracked<
                         manifold_player::components::active_motion::ActiveMotion,
                     >>(e)
-                    .map(|m| format!("{:?}", m.get()))
-                    .unwrap_or_else(|_| "no ActiveMotion".to_string())
+                    .ok()
+                    .map(|m| m.get().clone())
             })
             .unwrap()
     }
@@ -317,10 +324,18 @@ fn a_game_tethers_a_player_through_base_players_shortcut() {
     r.use_launcher();
     let rate = r.rate;
     r.step(rate / 2);
-    let motion = r.motion();
-    assert!(
-        motion.to_lowercase().contains("tether"),
-        "base-player's tether runs: {motion}"
+    // The engine knows a motion by its kind's id, the hash of its key: base-player's
+    // `Tether` is `base-player:tether`.
+    let tether = manifold_player::motion::MotionKindId::of("base-player:tether");
+    let motion = r.active_motion();
+    let running = motion
+        .as_ref()
+        .filter(|m| m.end().is_none())
+        .and_then(|m| m.instance());
+    assert_eq!(
+        running.map(|m| m.kind),
+        Some(tether),
+        "base-player's tether runs: {motion:?}"
     );
     let after = r.position();
     assert!(

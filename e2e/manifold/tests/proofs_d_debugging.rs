@@ -3,7 +3,7 @@
 //! marked undone (A2), and a fault reports the entity the run was about.
 //!
 //! One mod (`patina-e2e-printer`): a `Printer` that prints each use and fails its
-//! second use with a division by zero, after printing.
+//! second use with a division by zero, after printing (its first divides by one).
 
 mod support;
 
@@ -15,12 +15,13 @@ const PACK: &str = "patina-e2e-printer-holders";
 
 const SCRIPT: &str = "component Printer {
     sync var uses = 0
+    sync var share = 0
 
     on use(by: Entity) {
         uses += 1
         print(\"use {uses}\")
         let left = 2 - uses
-        uses = uses + 10 div left
+        share = 10 div left
     }
 }
 ";

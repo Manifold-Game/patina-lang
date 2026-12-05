@@ -151,6 +151,21 @@ impl Rig {
     }
 }
 
+/// The engine's real time, which `now()` reads.
+fn real_time(server: &mut Server) -> manifold_engine::world::real_time::RealTime {
+    server
+        .with_world(|world| *world.resource::<manifold_engine::world::real_time::RealTime>())
+        .unwrap()
+}
+
+/// The machine's clock, in seconds since 1970.
+fn machine_secs() -> f64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs_f64()
+}
+
 /// The clock's synced part: its starts, the seconds since its start by `now()`, and
 /// whether its 20s wait finished.
 #[derive(Debug)]
@@ -183,22 +198,32 @@ fn now_runs_on_while_the_server_is_off_and_play_time_does_not() {
     let id = support::durable(&mut r.server, c);
     r.no_problems();
 
-    let off = std::time::Duration::from_secs(8);
+    // These ticks are stepped faster than real time, so the world's real time is
+    // ahead of the machine's clock, and real time never goes backwards: the server
+    // stays off that long and 8 seconds more, the 8 seconds `now()` must count.
+    let ahead = real_time(&mut r.server).now_ms() as f64 / 1000.0 - machine_secs();
+    let off = std::time::Duration::from_secs_f64(ahead.max(0.0) + 8.0);
     let mut r = r.restart_after(off);
     let c = r.by_id(id).expect("the clock was saved");
+    let downtime = real_time(&mut r.server).downtime_ms() as f64 / 1000.0;
+    assert!(
+        downtime >= off.as_secs_f64(),
+        "the engine counts the time the server was off: {downtime} s of {off:?}"
+    );
     // Play time so far: about 3s, then 12 more: 15 of the wait's 20.
     r.play(12.0);
     let back = clock(&mut r, c);
-    eprintln!("before {before:?}, back {back:?}");
+    eprintln!("before {before:?}, ahead {ahead} s, off {off:?}, back {back:?}");
     assert_eq!(
         back.starts, 1,
         "a restored copy doesn't start again: {back:?}"
     );
+    // `since` is written once a second, so it may be up to a second behind.
+    let least = before.since + 12.0 + (off.as_secs_f64() - ahead) - 1.0;
     assert!(
-        back.since >= 12.0 + off.as_secs_f64(),
-        "now() ran on while the server was off: {back:?}"
+        back.since >= least,
+        "now() ran on while the server was off: {back:?}, at least {least} s"
     );
-    assert!(back.since >= 20.0, "more than 20 real seconds: {back:?}");
     assert_eq!(
         back.waited, 0,
         "play time stopped while it was off: {back:?}"
