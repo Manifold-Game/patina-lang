@@ -154,6 +154,10 @@ fn a_mod_not_granted_the_nodes_is_refused_them() {
 const BELL: &str = "patina-r7-proofs-4-b-bell";
 const EAR: &str = "patina-r7-proofs-4-b-ear";
 
+fn as_strs(v: &[String]) -> Vec<&str> {
+    v.iter().map(String::as_str).collect()
+}
+
 fn bells() -> Rig {
     let bell = Mod {
         id: BELL,
@@ -231,7 +235,6 @@ component Deaf {
     };
     let ringer = bell_parts("ringer");
     let chimer = bell_parts("chimer");
-    let as_strs = |v: &Vec<String>| v.iter().map(String::as_str).collect::<Vec<_>>();
     rig(
         &[bell, ear],
         &[],

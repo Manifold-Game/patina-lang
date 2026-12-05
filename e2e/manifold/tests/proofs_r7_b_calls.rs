@@ -36,7 +36,7 @@ const MAKER_SCRIPT: &str = "pub component Maker {
 
     pub fn crack() -> int {
         var zero = made
-        return 1 / zero
+        return 1 div zero
     }
 }
 ";

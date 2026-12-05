@@ -475,10 +475,14 @@ host fn Experience.worlds(kind: WorldKind) -> [WorldSpace] = "World.of_kind"
 host type Realm: unit
 host let realm: Realm = "guest:realm"
 
+// Opening, closing and sending between worlds take the engine's `world.manage`, which
+// every game module holds without asking (another mod is granted it by the operator),
+// so the build holds no call of them to `uses`: the engine refuses one it must.
+//
 // Open a world of `kind`: it joins its kind's realm. Its id is given now, and it opens
 // once the run succeeds, at the end of the tick; a failed run opens nothing. A kind
 // the engine doesn't know, or one that can't be opened by code, fails the run.
-host fn Realm.open_world(kind: WorldKind) -> WorldSpace needs "world.manage" = "World.open"
+host fn Realm.open_world(kind: WorldKind) -> WorldSpace = "World.open"
 
 // Whether the world is open now (not opening, closing or closed).
 host let WorldSpace.is_open: bool = "World.info"
@@ -488,11 +492,11 @@ host let WorldSpace.is_open: bool = "World.info"
 // permanent world can be opened again with `reopen`; an instance is gone. Closing the
 // save's own world, or a home world with players, is refused when it applies, after
 // the run.
-host fn WorldSpace.close() needs "world.manage" = "World.close"
-host fn WorldSpace.reopen() needs "world.manage" = "World.reopen"
+host fn WorldSpace.close() = "World.close"
+host fn WorldSpace.reopen() = "World.reopen"
 
 // Send the player, with their body, to an open world, where its kind says they arrive.
-host fn Player.send_to(world: WorldSpace) needs "world.manage" = "World.send_player"
+host fn Player.send_to(world: WorldSpace) = "World.send_player"
 
 // The world opened, or started closing (still readable): heard by its own world
 // components, on its carrier.
