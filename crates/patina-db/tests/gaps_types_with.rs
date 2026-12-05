@@ -176,9 +176,8 @@ component Uses {
 
 #[test]
 fn an_engine_part_is_a_with_the_checker_takes() {
-    // `Brain` is the engine's part a creature carries: `with Brain` checks. The
-    // engine has no question that says whether an entity has one, so the build says
-    // so in words rather than linking a test that can't be made.
+    // `Brain` is the engine's part a creature carries: `with Brain` checks, and the
+    // build asks the engine whether an entity has one (`brain.has-brain`) [F12, F13].
     let Some(o) = probe(
         "type Creature = Entity with Brain
 
@@ -194,14 +193,7 @@ component Tamer {
         return;
     };
     let e = seen(&o);
-    assert_eq!(e.len(), 1, "{e:#?}");
-    assert_eq!(e[0].0, "P0990");
-    assert!(
-        e[0].3.ends_with(
-            "this engine gives a mod no way to ask whether an entity has a `Brain`: `with Brain` isn't built against it"
-        ),
-        "{e:#?}"
-    );
+    assert!(e.is_empty(), "{e:#?}");
 }
 
 #[test]

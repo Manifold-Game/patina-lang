@@ -594,6 +594,37 @@ impl Glue<'_> {
         Ok(b.finish())
     }
 
+    /// `patina.has.<Part>(entity) -> bool` for a part of the engine's an entity may
+    /// have (`with Brain`), asked of the engine [F12, F13]. A part the engine has no
+    /// question for is a build error naming it.
+    pub fn host_has_fn(&self, m: &mut Module, part: &str) -> Result<Function, String> {
+        let (iface, func) = match part {
+            "Brain" => ("manifold:entity/brain", "has-brain"),
+            _ => {
+                return Err(format!(
+                    "this engine gives a mod no way to ask whether an entity has a `{part}`: `with {part}` isn't built against it"
+                ));
+            }
+        };
+        let iface = self.iface(iface);
+        let (callee, sig) = self.import(m, &iface, func)?;
+        let mut b = FnBuilder::new(
+            patina_ir::lower::has_component(part),
+            vec![ValTy::I64],
+            vec![ValTy::I32],
+        );
+        let args = vec![l(b.param(0))];
+        self.checked(&sig, &args, &b)?;
+        let has = b.local(ValTy::I32);
+        b.emit(Inst::Call {
+            callee,
+            args,
+            results: vec![has],
+        });
+        b.ret(vec![l(has)]);
+        Ok(b.finish())
+    }
+
     /// `patina.offer.<Component>.<fn>(bundle, entity, args, len) -> (bytes, len)`:
     /// a `pub fn` of one of the mod's `pub` components, as the host runs it for a
     /// dependent's call on `entity`. As a trait's offered function is

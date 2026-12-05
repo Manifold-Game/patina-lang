@@ -49,6 +49,7 @@ as left out on purpose.
 | `manifold:interop/plugin-extensions` | `describe`, `invoke` | A `brush`, compiled as an extender of the editor's point. |
 | `manifold:entity/entity` | `archetype-id`, `players`, `submit`, `take-results`, `take-events` | Entity ops as a run's batch, their results, and the engine's events. |
 | `manifold:entity/teams` | `create` | `world.create_team`. |
+| `manifold:entity/brain` | `has-brain` | `Entity with Brain`: whether an entity has a brain (F12, F13). |
 | `manifold:item/containers` | `submit`, `take-results` | Item ops as a run's batch. |
 
 ## Not for a game's script
@@ -71,7 +72,6 @@ as left out on purpose.
 |---|---|---|---|
 | `manifold:input/input` | `set-base-context`, `set-context-cursor`, `cursor-grabbed`, `submit-command`, `take-events` | 1 | A game's base context and a context's cursor set from code, whether the cursor is grabbed, commands, and the input events (a context suspended or resumed, the device changed). |
 | `manifold:render/camera` | `set-camera-bindings` | 1 | Drags of the detached camera (look, orbit, pan, dolly) on the mod's own actions. |
-| `manifold:entity/brain` | `has-brain` | 1 | Whether an entity has a brain, for `Entity with Brain` (F12, F13): added on the engine for it, and the compiler's half is built on its own branch. |
 | `manifold:render/world-overlay` | `apply`, `take-events`, `supports-op` | 1 | Shapes that stay, and clicks and hovers on them. |
 | `manifold:entity/settings` | `submit`, `take-results` | 2 | Changing another entity's settings from code. |
 | `manifold:perms/permissions` | `actor-has`, `declared` | 2 | Whether the player behind a run may do something, and the permissions every mod declares. |

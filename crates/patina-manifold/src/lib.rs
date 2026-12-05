@@ -4076,18 +4076,15 @@ impl Backend {
             }
         }
         // `with Brain`: a part of the engine's an entity may have, which the checker
-        // takes as a component [F12]. The engine has no question that says whether
-        // an entity has one, so a mod that asks isn't built against it.
+        // takes as a component [F12]: asked of the engine (`brain.has-brain`).
         for t in &input.prelude.types {
             let name = patina_ir::lower::has_component(&t.name);
             if m.function(&name).is_none()
                 && patina_sema::items::host_part(input.prelude, &t.name)
                 && m.functions.iter().any(|f| calls(&f.body, &name))
             {
-                return Err(format!(
-                    "this engine gives a mod no way to ask whether an entity has a `{0}`: `with {0}` isn't built against it",
-                    t.name
-                ));
+                let f = glue.host_has_fn(&mut m, &t.name)?;
+                m.functions.push(f);
             }
         }
         // What the mod's components offer to other mods [X3]: each function a

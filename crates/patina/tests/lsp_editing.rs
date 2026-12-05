@@ -50,14 +50,14 @@ fn completion_offers_members_cases_keys_events_and_names() {
         tell["detail"]
             .as_str()
             .unwrap()
-            .contains("fn Player.tell(message: text)"),
+            .contains("fn Player.tell(message: text, as: Style = .chat, for: time? = none)"),
         "{tell:#}"
     );
     assert!(
         tell["documentation"]["value"]
             .as_str()
             .unwrap()
-            .contains("chat line"),
+            .contains("Show the player a message"),
         "{tell:#}"
     );
 
