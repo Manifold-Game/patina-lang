@@ -1810,7 +1810,7 @@ owner, 2026-11-20, accepting the provisional call]:
   quick fix adds the property to the definition. The engine allows 256 values per property
   and 4,096 combinations per block type [B2]. A state's model, light and loot table switch
   on its properties too, in the definition (the engine's E6, in bulk-12; the compiler
-  checks their `when`s since blocks-e6, below). <!-- proof: test crates/patina-db/tests/blocks_check.rs::a_var_in_a_block_belongs_in_its_definition; error P0455; ladder examples/scripts/06-crops/mistakes/b2.pta; test crates/patina-db/tests/blocks_backend.rs::a_property_is_read_and_set_through_its_slot; test crates/patina-db/tests/blocks_check.rs::a_write_that_could_leave_the_range_is_said_there; untested the engine's 256 values per property and 4,096 combinations per type -->
+  checks their `when`s since blocks-e6, below). <!-- proof: test crates/patina-db/tests/blocks_check.rs::a_var_in_a_block_belongs_in_its_definition; error P0455; ladder examples/scripts/06-crops/mistakes/b2.pta; test crates/patina-db/tests/blocks_backend.rs::a_property_is_read_and_set_through_its_slot; test crates/patina-db/tests/blocks_check.rs::a_write_that_could_leave_the_range_is_said_there; test e2e/manifold/tests/proofs_f_blocks.rs::a_property_takes_256_values_at_most; test e2e/manifold/tests/proofs_f_blocks.rs::a_type_takes_4096_combinations_at_most -->
 - The compiler reads four fields of a block's definition: `name`, `properties`,
   `settings` and `traits`, and of `states` and the model's parts only each `when` and a
   state's loot table (blocks-e6). Every other field is the engine's to check. The definition is
