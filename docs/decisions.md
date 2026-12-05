@@ -1287,7 +1287,15 @@ call below decided within the rules, owner to confirm, with its alternative]:
   rule, because look-alike fields would otherwise swap silently. <!-- proof: test crates/patina-db/tests/review_sema_rules.rs::s12_a_struct_value_that_names_no_field_is_one_error; error P0430; ladder examples/scripts/05-auction-house/auction_house.pta -->
 - Structs are values. A struct holding something unique is unique too. `==` compares every
   field. A struct is saved and synced as part of whatever holds it, and a struct setting is
-  a small form in the inspector (not built yet: a struct setting, and the inspector). <!-- proof: test crates/patina-db/tests/equality.rs::two_structs_are_equal_when_every_field_is; test crates/patina-ir/tests/lang_core_4_maps.rs::a_struct_s_amounts_are_held_as_coins_are; test e2e/manifold/tests/lang_core_1.rs::optional_vars_and_struct_defaults_through_a_save_and_a_load; test crates/patina-db/tests/proofs_b_records.rs::a_struct_is_synced_as_a_record_of_its_fields_in_its_holders_part; not-built a struct setting (a setting's default must be written out) and the inspector's form for one -->
+  a small form in the inspector. A struct setting's default is written out:
+  `let rule: Rule = Rule(count: 3, delay: 2s)` (or `let rule = Rule(…)`), each field
+  labelled and a value written out, a field left out at the struct's default and one
+  with no default given (P0433). Its struct's fields hold numbers, bools, enum cases,
+  strings, those that may be `none`, and structs of those (else P0418); it is never `none`
+  (P0414). It is declared to the engine as settings are: a record of its fields in the
+  component's settings part, its default bytes the value written out, read into the run
+  as the entity holds it [the owner's decision, 2026-12-05]. (Not built yet: the
+  inspector's form for one, which is the Studio's.) <!-- proof: test crates/patina-db/tests/equality.rs::two_structs_are_equal_when_every_field_is; test crates/patina-ir/tests/lang_core_4_maps.rs::a_struct_s_amounts_are_held_as_coins_are; test e2e/manifold/tests/lang_core_1.rs::optional_vars_and_struct_defaults_through_a_save_and_a_load; test crates/patina-db/tests/proofs_b_records.rs::a_struct_is_synced_as_a_record_of_its_fields_in_its_holders_part; test crates/patina-db/tests/struct_settings.rs::a_struct_setting_is_declared_as_a_record_with_its_written_default; test crates/patina-db/tests/struct_settings.rs::a_struct_setting_the_entity_lacks_reads_its_declared_default; test crates/patina-db/tests/struct_settings.rs::a_struct_setting_reads_what_the_entity_holds; test crates/patina-db/tests/struct_settings.rs::a_struct_settings_default_is_the_struct_written_out; test crates/patina-db/tests/struct_settings.rs::a_struct_of_anything_but_values_written_out_is_no_setting; error P0418; not-built the inspector's form for a struct setting -->
 - A struct may have functions that compute from its fields, never ones that change it: if it
   acts, it's a component. The one exception is a trait function declared `acts`
   (`fn give(to: Player, choice: int?) acts`), which may change the world. It runs inside the
@@ -1401,8 +1409,11 @@ call below decided within the rules, owner to confirm, with its alternative]:
   when it doesn't apply), `first(n)` and `last(n)` (clamped), and `split(by:)` into a list.
   Counts are in Unicode scalar values, the same on every host; nothing traps at run time.
   `split` keeps empty pieces [built 2026-11-19, C02; the names, the unit and these rules
-  decided by the owner, 2026-11-20, accepting the provisional call]. Indexing a string
-  (`s[i]`) is not built. <!-- proof: test crates/patina-ir/tests/strings.rs::every_operation_agrees_with_rusts_strings; test crates/patina-ir/tests/strings.rs::any_bytes_are_read_inside_and_never_trap; test crates/patina-ir/tests/strings.rs::a_string_is_asked_in_its_own_words; not-built indexing a string (s[i]) -->
+  decided by the owner, 2026-11-20, accepting the provisional call]. `s[i]` is a
+  `string?`: the one-character string at scalar (character) index `i`, counting from 0,
+  and `none` outside the string, so `"Zoë"[2]` is `"ë"` and `s[-1]` is `none`; the same
+  on every host, in the interpreter and the wasm alike [the owner's decision,
+  2026-12-05]. A string isn't sliced by place: `first(n)` and `last(n)` take its ends. <!-- proof: test crates/patina-ir/tests/strings.rs::every_operation_agrees_with_rusts_strings; test crates/patina-ir/tests/strings.rs::any_bytes_are_read_inside_and_never_trap; test crates/patina-ir/tests/strings.rs::a_string_is_asked_in_its_own_words; test crates/patina-ir/tests/strings.rs::each_operation_on_cases_picked_by_hand; test crates/patina-fuzz/tests/regressions.rs::a_string_is_indexed_by_character_on_every_path; error P0918 -->
 - A list is written out anywhere (`[5, 8, 12]`; `[]` where its type is written) and is
   kept: in a `var` (a local's or a component's, synced too: the engine's `List`, sent
   whole when it changes), across a `wait`, and handed to a task. An entity in a kept list
@@ -2266,7 +2277,10 @@ How B3 built a block's container [built 2026-12-04, Patina `r3/b3` on the engine
   `not-enough(0)`). A block's container is in the run's world space, as its cells are.
   Additive contract, no protocol bump: `block-container-ref` and five `amounts`
   functions (`block-count`, `block-room-for`, `lift-from-block`, `place-into-block`,
-  `drop-all-from-block`), the feature `block_containers`. <!-- proof: test crates/patina-db/tests/blocks_backend.rs::a_blocks_inventory_is_the_container_its_cell_holds; test crates/patina-db/tests/proofs_c_blocks.rs::a_slot_past_the_last_is_taken_as_none; untested a build against an engine without block_containers -->
+  `drop-all-from-block`), the feature `block_containers`. A build against an engine
+  whose surface has no `block_containers` refuses, in words, a mod whose block names its
+  container (`needs storage: Inventory`) or calls `drop_all()`, as one naming a brain's
+  style is refused without `brain_style` [the owner's decision, 2026-12-05]. <!-- proof: test crates/patina-db/tests/blocks_backend.rs::a_blocks_inventory_is_the_container_its_cell_holds; test crates/patina-db/tests/proofs_c_blocks.rs::a_slot_past_the_last_is_taken_as_none; test crates/patina-db/tests/proofs_c_blocks.rs::a_block_container_against_an_engine_without_block_containers_is_not_built -->
 
 How blocks-e6 built per-state looks, light and loot [built 2026-11-20 on the engine's E6,
 in bulk-12; each call below decided under the owner's delegation, with its alternative]:
@@ -2648,6 +2662,10 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
   its code calls it: `cos(angle)` and `tan(angle)` give a `float`; `asin`, `acos` and `atan` of a `float` and `atan2(y, x)` of two give an angle;
   `exp`, `ln` (libm's `log`), `pow(x, y)` and `sqrt` are of plain floats, and a quantity
   is made plain first by dividing by its unit [the owner's decision, 2026-12-04].
+  `max` and `min` of floats never give a NaN beside a number: the number wins in either
+  order (IEEE maxNum and minNum), and only two NaNs give NaN, on every backend [the
+  owner's decision, 2026-12-05; until then `max(NaN, x)` was `x` and `max(x, NaN)`
+  NaN].
   Quantities go through two of them: `atan2(y, x)` takes two values of the same unit
   (any unit, or both plain) and gives an angle, and `sqrt` takes a squared unit (m², a
   distance times a distance) and gives the unit; the others stay of plain numbers [the
@@ -2670,7 +2688,7 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
   pinned by the compiler's `e2e/manifold/tests/frost.rs`, where `casts += 1` is effect
   0 below the cooldown it started]. The same rules
   keep server code repeatable for replays; only `now()` and client code may differ per
-  machine [P7; the salt agreed with the script-host-predicted engine spec, 2026-11-09]. <!-- proof: test e2e/manifold/tests/frost.rs::a_cast_the_server_refuses_is_undone; test e2e/manifold/tests/publish.rs::every_case_of_the_examples_is_compared_and_runs; untested random in predicted code seeded from the prediction salt; test crates/patina-ir/tests/maths.rs::sin_is_the_engines_to_the_bit; test crates/patina-db/tests/maths.rs::sin_runs_in_predicted_code; test crates/patina-db/tests/maths.rs::sin_of_an_angle_is_a_number; test crates/patina-ir/tests/maths.rs::cos_and_tan_are_the_engines_to_the_bit; test crates/patina-ir/tests/maths.rs::a_huge_angle_is_the_engines_to_the_bit; test crates/patina-fuzz/tests/maths.rs::a_huge_angle_still_has_a_sine; test crates/patina-ir/tests/maths.rs::a_module_carries_only_the_maths_it_calls; test crates/patina-ir/tests/maths.rs::the_inverse_trig_is_the_engines_to_the_bit; test crates/patina-ir/tests/maths.rs::atan2_is_the_engines_to_the_bit; test crates/patina-ir/tests/maths.rs::exp_ln_and_sqrt_are_the_engines_to_the_bit; test crates/patina-ir/tests/maths.rs::pow_is_the_engines_to_the_bit; test crates/patina-ir/tests/maths.rs::each_function_brings_only_what_it_calls; test crates/patina-db/tests/maths.rs::each_maths_function_runs_with_its_units; test crates/patina-db/tests/maths.rs::the_maths_runs_in_predicted_code; test crates/patina-db/tests/maths.rs::a_quantity_is_made_plain_first; test crates/patina-db/tests/maths.rs::atan2_takes_two_values_of_one_unit; test crates/patina-db/tests/maths.rs::sqrt_of_a_squared_quantity_is_its_kind; test crates/patina-db/tests/maths.rs::quantities_go_through_the_maths_in_predicted_code; test crates/patina-db/tests/maths.rs::atan2_of_two_units_or_sqrt_of_one_unsquared_is_refused; test crates/patina-sema/tests/check.rs::a_quantity_times_its_kind_is_squared_and_sqrt_gives_it_back; test crates/patina-sema/tests/check.rs::atan2_takes_two_values_of_one_unit; error P0311; error P0217; ladder conformance/P7 -->
+  machine [P7; the salt agreed with the script-host-predicted engine spec, 2026-11-09]. <!-- proof: test e2e/manifold/tests/frost.rs::a_cast_the_server_refuses_is_undone; test e2e/manifold/tests/publish.rs::every_case_of_the_examples_is_compared_and_runs; untested random in predicted code seeded from the prediction salt; test crates/patina-ir/tests/maths.rs::sin_is_the_engines_to_the_bit; test crates/patina-db/tests/maths.rs::sin_runs_in_predicted_code; test crates/patina-db/tests/maths.rs::sin_of_an_angle_is_a_number; test crates/patina-ir/tests/maths.rs::cos_and_tan_are_the_engines_to_the_bit; test crates/patina-ir/tests/maths.rs::a_huge_angle_is_the_engines_to_the_bit; test crates/patina-fuzz/tests/maths.rs::a_huge_angle_still_has_a_sine; test crates/patina-ir/tests/maths.rs::a_module_carries_only_the_maths_it_calls; test crates/patina-ir/tests/maths.rs::the_inverse_trig_is_the_engines_to_the_bit; test crates/patina-ir/tests/maths.rs::atan2_is_the_engines_to_the_bit; test crates/patina-ir/tests/maths.rs::exp_ln_and_sqrt_are_the_engines_to_the_bit; test crates/patina-ir/tests/maths.rs::pow_is_the_engines_to_the_bit; test crates/patina-ir/tests/maths.rs::each_function_brings_only_what_it_calls; test crates/patina-db/tests/maths.rs::each_maths_function_runs_with_its_units; test crates/patina-db/tests/maths.rs::the_maths_runs_in_predicted_code; test crates/patina-db/tests/maths.rs::a_quantity_is_made_plain_first; test crates/patina-db/tests/maths.rs::atan2_takes_two_values_of_one_unit; test crates/patina-db/tests/maths.rs::sqrt_of_a_squared_quantity_is_its_kind; test crates/patina-db/tests/maths.rs::quantities_go_through_the_maths_in_predicted_code; test crates/patina-db/tests/maths.rs::atan2_of_two_units_or_sqrt_of_one_unsquared_is_refused; test crates/patina-sema/tests/check.rs::a_quantity_times_its_kind_is_squared_and_sqrt_gives_it_back; test crates/patina-sema/tests/check.rs::atan2_takes_two_values_of_one_unit; error P0311; error P0217; ladder conformance/P7; test crates/patina-fuzz/tests/regressions.rs::a_nan_never_wins_max_or_min -->
 
 - Predicted code is checked where it is written (P3), at the line, outside `server
   { }`: reading a plain `var`, changing one, calling the host for what only the server
@@ -2971,14 +2989,15 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
   criterion-5; each call below decided by the owner, 2026-11-20, accepting the
   provisional call, with its alternative]. The host's prelude marks the calls that always
   need a node (`ItemStack.mint`: `item.give`; `Inventory.take` and a carrier's `take`:
-  `item.edit`; `play_animation`: `gameplay.presentation`; `world.spawn` with an `owner:`:
-  `entity.others`), and a write to a block's property needs `build.state`. The build
+  `item.edit`; `play_animation`: `gameplay.presentation`; `world.spawn`: `entity.spawn`,
+  as the engine asks of every spawn [the owner's decision, 2026-12-05], and with an
+  `owner:` `entity.others` too), and a write to a block's property needs `build.state`. The build
   says so at the first such call in each file, as an error, with a quick fix that adds
   the node to `mod.toml`. It checks only when it has the mod's `mod.toml`. A node needed
   only on some runs (who caused the run, whose creature it is, a bag's layout) and those
   a game module holds without asking (`message.send`) stay the engine's to refuse. The
   alternatives: every such call reported; a warning; per-call data from the engine
-  (`host.json` names permissions only in prose). <!-- proof: test crates/patina-db/tests/permissions.rs::a_mint_without_item_give_is_an_error_whose_fix_asks_for_it; error P0445; test crates/patina-db/tests/permissions.rs::a_script_with_no_mod_toml_is_held_to_nothing; test crates/patina-db/tests/permissions.rs::spawning_needs_entity_others_only_with_an_owner; test crates/patina-db/tests/permissions.rs::a_block_write_needs_build_state; test crates/patina-db/tests/permissions.rs::taking_and_playing_name_their_nodes -->
+  (`host.json` names permissions only in prose). <!-- proof: test crates/patina-db/tests/permissions.rs::a_mint_without_item_give_is_an_error_whose_fix_asks_for_it; error P0445; test crates/patina-db/tests/permissions.rs::a_script_with_no_mod_toml_is_held_to_nothing; test crates/patina-db/tests/permissions.rs::spawning_needs_entity_others_only_with_an_owner; test crates/patina-db/tests/permissions.rs::spawning_needs_entity_spawn_whose_fix_asks_for_it; test crates/patina-db/tests/permissions.rs::a_block_write_needs_build_state; test crates/patina-db/tests/permissions.rs::taking_and_playing_name_their_nodes -->
 - Optional dependencies are marked `optional = true` in `mod.toml` and used inside
   `if mod beltworks { … }`, where their pub names work and are checked against their
   published surface; outside the block they don't exist. When the mod is missing, or

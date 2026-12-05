@@ -621,16 +621,22 @@ impl<'a> HostItem<'a> {
             .node(K::FailsClause)
             .and_then(|r| r.nodes().find_map(TypeRef::cast))
     }
-    /// The permission node a call needs (`needs "item.give"`), and the parameter
-    /// whose argument, when given, is what needs it (`when owner`) [FL C09].
-    pub fn needs(self) -> Option<(String, Option<&'a SyntaxToken>)> {
-        let clause = self.0.node(K::NeedsClause)?;
-        let node = clause
-            .node(K::Literal)
-            .and_then(|l| l.token_kind(K::Str))
-            .map(string_value)?;
-        let when = clause.node(K::Name).and_then(|n| n.token_kind(K::Ident));
-        Some((node, when))
+    /// Each permission node a call needs (`needs "item.give"`), and the parameter
+    /// whose argument, when given, is what needs it (`when owner`) [FL C09], in
+    /// the order written.
+    pub fn needs(self) -> Vec<(String, Option<&'a SyntaxToken>)> {
+        self.0
+            .nodes()
+            .filter(|n| n.kind == K::NeedsClause)
+            .filter_map(|clause| {
+                let node = clause
+                    .node(K::Literal)
+                    .and_then(|l| l.token_kind(K::Str))
+                    .map(string_value)?;
+                let when = clause.node(K::Name).and_then(|n| n.token_kind(K::Ident));
+                Some((node, when))
+            })
+            .collect()
     }
     /// The host target, as written in its string.
     pub fn target(self) -> Option<String> {

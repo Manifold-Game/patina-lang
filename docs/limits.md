@@ -927,12 +927,15 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
     looped over, counted, asked `first`, `last`, `contains` and the closure functions,
     kept in a `let` and returned, but not indexed, kept across a `wait`, handed to a
     task, or kept in a `var`.
+- **Indexed:** `s[i]` is a `string?`, the one character at place `i` counted from 0, and
+  `none` when `i` is below 0 or past the last (`"Zoë"[2]` is `"ë"`). It is read, never
+  set, and walks the string up to `i`.
 - **Characters are Unicode scalar values** (`"Zoë".length` is 3, `"😀".length` is 1),
   not bytes and not what a reader sees as one letter: `"é"` written as `e` and a
   combining accent is 2. No count or slice ever cuts a character in half. Searches
   (`contains`, `split`, the prefixes and suffixes) compare the bytes.
-- **Nothing here fails a run.** No operation takes a position, a count clamps, and what
-  may not be there is a `?`. Every string a script holds is UTF-8: a request's, the one
+- **Nothing here fails a run.** A count clamps, a place outside the string gives
+  `none`, and what may not be there is a `?`. Every string a script holds is UTF-8: a request's, the one
   kind that comes from a client's bytes, is checked before its handler runs (see
   Requests). Each operation would still read bytes that aren't UTF-8 without failing.
 - **Costs**, in fuel per operation, measured at release

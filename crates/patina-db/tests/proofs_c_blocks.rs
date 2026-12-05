@@ -746,3 +746,68 @@ fn a_slot_past_the_last_is_taken_as_none() {
     assert_eq!(out.unwrap()[0], Val::I32(0), "none");
     assert_eq!(asked(&run, "lift-from-block").len(), 1);
 }
+
+/// Against an engine without `block_containers`, a mod whose block names its
+/// container isn't built, and says why, as one naming a brain's style isn't
+/// against an engine without `brain_style` [B3; the owner's decision, 2026-12-05].
+/// `drop_all()` is a block's container's too. A block that names none builds.
+#[test]
+fn a_block_container_against_an_engine_without_block_containers_is_not_built() {
+    let older = without(&["block_containers"]).expect("an engine");
+    let def = BLOOM_DEF.replace(
+        "\"manifold:usable\": true",
+        "\"manifold:usable\": true, \"manifold:container_layout\": \"base:chest\"",
+    );
+    let build = |src: &str| {
+        let mut db = Db::new(Arc::clone(&older));
+        let mut assets = Assets::parse(
+            "block m:water
+item m:petal
+",
+        );
+        assets.add_block(patina_manifold::block_defs::read("bloom.ron", &def).unwrap());
+        db.set_assets(assets);
+        db.set_file("scripts/bloom.pta", src.to_string());
+        db.build("m", &Default::default())
+    };
+    for src in [
+        "block Bloom {
+    needs storage: Inventory
+
+    on use(player: Player) {
+        let s = storage.take(0) ?? return
+        player.receive(s)
+    }
+}
+",
+        "block Bloom {
+    needs storage: Inventory
+
+    on broken {
+        storage.drop_all()
+    }
+}
+",
+    ] {
+        let b = build(src);
+        assert!(
+            b.linked.is_none(),
+            "it isn't built:
+{src}"
+        );
+        let words: Vec<&str> = b.diagnostics.iter().map(|d| d.message.as_str()).collect();
+        assert!(
+            words.iter().any(|w| w.contains("block_containers")),
+            "{words:#?}"
+        );
+    }
+    // A block that names no container builds against it.
+    let _ = linked(build(
+        "block Bloom {
+    on use(player: Player) {
+        block.stage = 1
+    }
+}
+",
+    ));
+}

@@ -1405,8 +1405,9 @@ impl Parser {
                     self.finish();
                 }
                 // `needs "item.give"`, `needs "entity.others" when owner`: the
-                // permission node the call needs [FL C09].
-                if self.at("needs") {
+                // permission node the call needs [FL C09]; one clause for each
+                // (`needs "entity.spawn" needs "entity.others" when owner`).
+                while self.at("needs") {
                     self.start(K::NeedsClause);
                     self.bump();
                     if self.at_kind(K::Str) {

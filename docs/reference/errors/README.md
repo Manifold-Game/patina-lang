@@ -109,7 +109,7 @@ under.
 | [P0415](p04.md#p0415-two-names-are-one-key-to-the-engine) | error | Two names are one key to the engine | `patina-sema/items.rs` |
 | [P0416](p04.md#p0416-a-function-is-named-like-an-event-its-component-handles) | error | A function is named like an event its component handles | `patina-sema/items.rs` |
 | [P0417](p04.md#p0417-a-pub-declaration-names-a-type-that-isnt-pub) | error | A `pub` declaration names a type that isn't `pub` | `patina-sema/prelude.rs` |
-| [P0418](p04.md#p0418-a-list-setting-holds-what-cant-be-written-out) | error | A list setting holds what can't be written out | `patina-sema/items.rs` |
+| [P0418](p04.md#p0418-a-list-or-struct-setting-holds-what-cant-be-written-out) | error | A list or struct setting holds what can't be written out | `patina-sema/items.rs` |
 | [P0419](p04.md#p0419-a-function-or-constant-at-the-top-of-a-file-is-one-that-isnt-built-there) | error | A function or constant at the top of a file is one that isn't built there | `patina-db/lib.rs`, `patina-sema/items.rs` |
 | [P0420](p04.md#p0420-a-name-at-the-top-of-a-file-is-taken) | error | A name at the top of a file is taken | `patina-sema/items.rs` |
 | [P0421](p04.md#p0421-a-component-or-struct-offers-a-trait-that-doesnt-exist) | error | A component or struct offers a trait that doesn't exist | `patina-sema/items.rs`, `patina-sema/prelude.rs` |
@@ -121,10 +121,10 @@ under.
 | [P0427](p04.md#p0427-a-struct-offering-an-engine-trait-holds-what-the-engine-cant-carry) | error | A struct offering an engine trait holds what the engine can't carry | `patina-sema/items.rs` |
 | [P0428](p04.md#p0428-an-offered-function-returns-another-type-than-its-traits) | error | An offered function returns another type than its trait's | `patina-sema/items.rs` |
 | [P0429](p04.md#p0429-a-traits-function-is-marked-internal) | error | A trait's function is marked `internal` | `patina-sema/items.rs` |
-| [P0430](p04.md#p0430-a-struct-values-argument-doesnt-name-its-field) | error | A struct value's argument doesn't name its field | `patina-sema/check.rs` |
-| [P0431](p04.md#p0431-a-struct-value-names-a-field-the-struct-doesnt-have) | error | A struct value names a field the struct doesn't have | `patina-sema/check.rs` |
-| [P0432](p04.md#p0432-a-struct-value-gives-one-field-twice) | error | A struct value gives one field twice | `patina-sema/check.rs` |
-| [P0433](p04.md#p0433-a-struct-value-leaves-out-a-field-that-has-no-default) | error | A struct value leaves out a field that has no default | `patina-sema/check.rs` |
+| [P0430](p04.md#p0430-a-struct-values-argument-doesnt-name-its-field) | error | A struct value's argument doesn't name its field | `patina-sema/check.rs`, `patina-sema/items.rs` |
+| [P0431](p04.md#p0431-a-struct-value-names-a-field-the-struct-doesnt-have) | error | A struct value names a field the struct doesn't have | `patina-sema/check.rs`, `patina-sema/items.rs` |
+| [P0432](p04.md#p0432-a-struct-value-gives-one-field-twice) | error | A struct value gives one field twice | `patina-sema/check.rs`, `patina-sema/items.rs` |
+| [P0433](p04.md#p0433-a-struct-value-leaves-out-a-field-that-has-no-default) | error | A struct value leaves out a field that has no default | `patina-sema/check.rs`, `patina-sema/items.rs` |
 | [P0434](p04.md#p0434-an-enum-case-that-carries-values-is-written-without-them) | error | An enum case that carries values is written without them | `patina-sema/check.rs` |
 | [P0435](p04.md#p0435-a-traits-default-uses-what-the-trait-doesnt-promise) | error | A trait's default uses what the trait doesn't promise | `patina-sema/prelude.rs` |
 | [P0437](p04.md#p0437-a-struct-is-passed-where-a-thing-found-in-the-world-is-wanted) | error | A struct is passed where a thing found in the world is wanted | `patina-sema/check.rs` |
@@ -359,7 +359,7 @@ under.
 | [P0914](p09.md#p0914-a-closure-stands-where-a-value-goes) | error | A closure stands where a value goes | `patina-sema/check.rs` |
 | [P0916](p09.md#p0916-a-list-function-is-given-the-wrong-arguments) | error | A list function is given the wrong arguments | `patina-sema/check.rs` |
 | [P0917](p09.md#p0917-a-list-is-ordered-by-something-with-no-order) | error | A list is ordered by something with no order | `patina-sema/check.rs` |
-| [P0918](p09.md#p0918-a-lists-index-isnt-one-bare-value-or-a-parameter-is-written-look) | error | A list's index isn't one bare value, or a parameter is written `look` | `patina-sema/check.rs`, `patina-sema/items.rs` |
+| [P0918](p09.md#p0918-a-lists-or-a-strings-index-isnt-one-bare-value-or-a-parameter-is-written-look) | error | A list's or a string's index isn't one bare value, or a parameter is written `look` | `patina-sema/check.rs`, `patina-sema/items.rs` |
 | [P0919](p09.md#p0919-break-or-continue-isnt-inside-a-loop-it-can-leave) | error | `break` or `continue` isn't inside a loop it can leave | `patina-sema/check.rs` |
 | [P0920](p09.md#p0920-a-map-is-written-or-used-in-a-way-that-isnt-built) | error | A map is written or used in a way that isn't built | `patina-sema/check.rs`, `patina-sema/items.rs` |
 | [P0921](p09.md#p0921-a-range-is-written-or-used-in-a-way-it-cant-be) | error | A range is written or used in a way it can't be | `patina-sema/check.rs` |

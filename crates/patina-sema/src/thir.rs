@@ -631,6 +631,10 @@ pub enum StrOp {
     /// Not written: a text's key, where only words can go (client code's label,
     /// screens-text-1 ask E6) [C11].
     TextKey,
+    /// `s[i]` (written in brackets, not by name): the character at place `i`, from
+    /// 0, as a one-character string; `none` outside the string [the owner's
+    /// decision, 2026-12-05].
+    At,
 }
 
 impl StrOp {
@@ -665,7 +669,7 @@ impl StrOp {
             StrOp::Split => "split",
             StrOp::Lowercased => "lowercased",
             StrOp::Uppercased => "uppercased",
-            StrOp::MomentText | StrOp::ClockText | StrOp::TextKey => "",
+            StrOp::MomentText | StrOp::ClockText | StrOp::TextKey | StrOp::At => "",
         }
     }
 
@@ -689,6 +693,7 @@ impl StrOp {
             StrOp::First => "fn string.first(n: int) -> string",
             StrOp::Last => "fn string.last(n: int) -> string",
             StrOp::Split => "fn string.split(by: string) -> [string]",
+            StrOp::At => "string[i: int] -> string?",
             StrOp::MomentText | StrOp::ClockText | StrOp::TextKey => "",
         }
     }
@@ -730,6 +735,11 @@ impl StrOp {
                  `[\"a\", \"\", \"b\"]`. Each character on its own when `by` is `\"\"`. A list as \
                  a query's: looped over, counted, kept in a `let`; not kept in a `var` or across \
                  a `wait`."
+            }
+            StrOp::At => {
+                "The character at place `i`, counted from 0 in characters (Unicode scalar \
+                 values), as a string of that one character: `\"Zoë\"[2]` is `\"ë\"`. `none` \
+                 when `i` is outside the string."
             }
             StrOp::MomentText | StrOp::ClockText | StrOp::TextKey => "",
         }

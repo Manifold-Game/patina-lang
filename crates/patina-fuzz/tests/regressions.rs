@@ -134,3 +134,80 @@ fn a_long_run_as_wasm() {
         ],
     );
 }
+
+/// `max(x, NaN)` was NaN while `max(NaN, x)` was `x`: the comparison picked the second
+/// whenever it failed. A NaN never wins now (IEEE maxNum, minNum), in either order, on
+/// every path; two NaNs give NaN [the owner's decision, 2026-12-05].
+#[test]
+fn a_nan_never_wins_max_or_min() {
+    runs_to(
+        "component L {
+    var of0 = 0.0
+    var of1 = 0.0
+    var of2 = 0.0
+    var of3 = 0.0
+    var of4 = 0.0
+    var of5 = 0.0
+    var ob0 = false
+
+    pub fn go() {
+        let zero = 0.0
+        let nan = zero / zero
+        let x = 2.5
+        of0 = max(nan, x)
+        of1 = max(x, nan)
+        of2 = min(nan, x)
+        of3 = min(x, nan)
+        of4 = max(x, nan, -1.0)
+        of5 = min(-1.0, nan, x)
+        let both = max(nan, nan)
+        ob0 = both != both
+    }
+}
+",
+        &[
+            ("of0", 2.5f64.to_bits()),
+            ("of1", 2.5f64.to_bits()),
+            ("of2", 2.5f64.to_bits()),
+            ("of3", 2.5f64.to_bits()),
+            ("of4", 2.5f64.to_bits()),
+            ("of5", (-1.0f64).to_bits()),
+            ("ob0", 1),
+        ],
+    );
+}
+
+/// `s[i]` is the one-character string at character `i` from 0, `none` outside the
+/// string: the same on every path [the owner's decision, 2026-12-05].
+#[test]
+fn a_string_is_indexed_by_character_on_every_path() {
+    runs_to(
+        "component L {
+    var ob0 = false
+    var ob1 = false
+    var ob2 = false
+    var ob3 = false
+    var ob4 = false
+    var oi0 = 0
+
+    pub fn go() {
+        let s = \"Zo\u{eb}\u{1d11e}!\"
+        ob0 = (s[0] ?? \"-\") == \"Z\"
+        ob1 = (s[2] ?? \"-\") == \"\u{eb}\"
+        ob2 = (s[3] ?? \"-\") == \"\u{1d11e}\"
+        ob3 = (s[5] ?? \"-\") == \"-\" && (s[-1] ?? \"-\") == \"-\"
+        ob4 = (s[4] ?? \"-\") == \"!\"
+        oi0 = (s[3] ?? \"\").length
+    }
+}
+",
+        &[
+            ("ob0", 1),
+            ("ob1", 1),
+            ("ob2", 1),
+            ("ob3", 1),
+            ("ob4", 1),
+            ("oi0", 1),
+        ],
+    );
+}

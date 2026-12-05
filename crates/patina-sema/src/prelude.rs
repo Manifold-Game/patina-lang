@@ -101,9 +101,9 @@ pub struct HostMember {
     /// Said by the backend; false until then, so a member no host describes is the
     /// server's [P6; rung 14].
     pub client: bool,
-    /// The permission node a mod lists in its `[permissions] uses` for this call:
-    /// `needs "item.give"` in the prelude [FL C09].
-    pub needs: Option<HostNeeds>,
+    /// The permission nodes a mod lists in its `[permissions] uses` for this call:
+    /// `needs "item.give"` in the prelude, one clause each [FL C09].
+    pub needs: Vec<HostNeeds>,
 }
 
 /// What a host function needs of the mod that calls it [FL C09].
@@ -1335,7 +1335,7 @@ pub fn read(src: &str) -> (HostPrelude, Vec<Diagnostic>) {
                 reads: false,
                 pending: false,
                 client: false,
-                needs: None,
+                needs: Vec::new(),
             });
             continue;
         }
@@ -1370,7 +1370,7 @@ pub fn read(src: &str) -> (HostPrelude, Vec<Diagnostic>) {
             result = Ty::Unit;
         }
         let fails = item.fails().map(|t| ty_of(Some(t), &mut diags));
-        let needs = item.needs().and_then(|(node, when)| {
+        let needs = item.needs().into_iter().filter_map(|(node, when)| {
             let when = match when {
                 None => None,
                 Some(w) => match params.iter().position(|p| p.name == w.text) {
@@ -1390,6 +1390,7 @@ pub fn read(src: &str) -> (HostPrelude, Vec<Diagnostic>) {
             };
             Some(HostNeeds { node, when })
         });
+        let needs: Vec<HostNeeds> = needs.collect();
         p.members.push(HostMember {
             receiver: receiver_ty,
             name: name.text.clone(),
