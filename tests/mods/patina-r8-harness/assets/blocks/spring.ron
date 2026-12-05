@@ -1,0 +1,8 @@
+// Puts water above it at a use, saying in the log when that is busy.
+Block(
+    name: "patina-r8-harness:spring",
+    is_solid: true,
+    render_pass: Opaque,
+    textures: All("patina-r8-harness:block/plain"),
+    traits: { "manifold:usable": true },
+)

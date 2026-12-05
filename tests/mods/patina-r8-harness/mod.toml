@@ -1,0 +1,26 @@
+# Test-only: decided rules whose case only the engine's test hooks set up (unit
+# r8/harness; its e2e tests are e2e/manifold/tests/proofs_r8_harness_*.rs): a chunk
+# that leaves, a full water queue, a held cell, two breaks before one step, a block's
+# container in another world space. One block per rule, each placed by the test that
+# needs it.
+[package]
+id = "patina-r8-harness"
+name = "patina-r8-harness"
+display_name = "Patina R8 Harness"
+version = "0.1.0"
+sdk = "0.2"
+side = "both"
+kind = "game-module"
+wasm = "patina_r8_harness.component.wasm"
+data_format = 1
+
+[assets]
+dir = "assets"
+
+# Patina modules keep nothing in their own memory between calls.
+[runtime]
+memory = "scratch"
+
+# Blocks set blocks and their states as the mod; cells and containers mint and give.
+[permissions]
+uses = ["build.edit", "build.state", "item.give", "item.edit"]

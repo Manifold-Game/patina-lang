@@ -1,0 +1,17 @@
+# Test-only: a second mod raising events beside patina-r8-harness in the same tick,
+# so its tests show the host's raise caps are per mod (unit r8/harness;
+# e2e/manifold/tests/proofs_r8_harness_raises.rs).
+[package]
+id = "patina-r8-harness-b"
+name = "patina-r8-harness-b"
+display_name = "Patina R8 Harness B"
+version = "0.1.0"
+sdk = "0.2"
+side = "both"
+kind = "game-module"
+wasm = "patina_r8_harness_b.component.wasm"
+data_format = 1
+
+# Patina modules keep nothing in their own memory between calls.
+[runtime]
+memory = "scratch"

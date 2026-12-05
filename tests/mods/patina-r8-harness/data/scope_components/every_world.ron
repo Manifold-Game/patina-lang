@@ -1,0 +1,6 @@
+// On every world's own carrier: the tests' log.
+ScopeComponents(
+    id: "patina-r8-harness:every-world",
+    scope: World,
+    components: ["patina-r8-harness:log"],
+)
