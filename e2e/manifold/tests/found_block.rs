@@ -1,6 +1,8 @@
 //! A thing a query found asked the block it is (`thing.block`), that block asked
 //! whether it is a dependency's block type (`?.Conveyor`) and where it is
-//! (`.position`, its cell's centre) [X3, X5].
+//! (`.position`, its cell's centre), and the thing itself asked where it is
+//! (`thing.position`: a block thing's cell centre, not the entity its found handle
+//! would name) [X3, X5].
 //!
 //! Two mods, built from rung 11's (`beltworks.rs`): `tests/mods/patina-beltworks`
 //! with its conveyor `pub block`, and `tests/mods/patina-nova`, which depends on
@@ -9,7 +11,7 @@
 //!
 //! - `a_found_conveyor_is_asked_its_type_and_where_it_is`: a conveyor two blocks
 //!   from the caster is found, is a block and a conveyor, and its centre is its
-//!   cell's plus a half on each axis.
+//!   cell's plus a half on each axis, asked of the block and of the thing.
 
 mod support;
 
@@ -26,8 +28,9 @@ const CENSUS_PUBLIC: &str = "patina-nova:census--public";
 const CONVEYOR: &str = "beltworks:conveyor";
 const LATENCY: u32 = 6;
 
-/// The census: what it found, how many were blocks and conveyors, and the
-/// conveyor's centre, doubled to whole numbers.
+/// The census: what it found, how many were blocks and conveyors, the
+/// conveyor's centre, and where the thing that is a block is, doubled to whole
+/// numbers.
 const CENSUS_SCRIPT: &str =
     "// Test-only: asks each `Freezable` thing near the body what block it is.
 
@@ -39,6 +42,9 @@ component Census {
     sync var x = 0
     sync var y = 0
     sync var z = 0
+    sync var tx = 0
+    sync var ty = 0
+    sync var tz = 0
 
     on press(@patina-nova:census) {
         seen = 0
@@ -48,6 +54,9 @@ component Census {
             seen += 1
             if let cell = thing.block {
                 blocks += 1
+                tx = round(thing.position.x / 1m * 2)
+                ty = round(thing.position.y / 1m * 2)
+                tz = round(thing.position.z / 1m * 2)
             }
             if let belt = thing.block?.Conveyor {
                 belts += 1
@@ -172,8 +181,10 @@ fn a_found_conveyor_is_asked_its_type_and_where_it_is() {
     let centre = near.map(|c| i64::from(c) * 2 + 1);
     assert_eq!(
         census,
-        [1, 1, 1, centre[0], centre[1], centre[2]],
-        "seen, blocks, conveyors, the conveyor's centre doubled; {problems:#?}"
+        [
+            1, 1, 1, centre[0], centre[1], centre[2], centre[0], centre[1], centre[2]
+        ],
+        "seen, blocks, conveyors, the conveyor's centre and the thing's position doubled; {problems:#?}"
     );
     assert!(problems.is_empty(), "no problem: {problems:#?}");
     support::quiet(&mut presser);

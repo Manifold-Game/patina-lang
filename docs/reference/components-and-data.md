@@ -99,8 +99,8 @@ that offers it. A thing can be asked what the trait promises, plus `.entity`,
 `.position` (an entity's position, or a block's cell centre) and `.block`: the block it
 is, `none` when it is an entity's component. A
 block is asked whether it is a block type by the type's name, the mod's own or a
-dependency's `pub block` (two dependencies' blocks of one name are told apart with an
-`import`), giving the same block or `none` (`thing.block?.Conveyor`),
+dependency's `pub block` (two dependencies' blocks of one name are told apart by the
+mod's name, `thing.block?.rollers.Conveyor`, or an `import`), giving the same block or `none` (`thing.block?.Conveyor`),
 and where it is (`.position`, its cell's centre). `world.all(Trait)` finds every thing that offers it in loaded mods, nearest
 first with `within:` and `of:`; a thing may be kept in a `var`, a list or across a wait,
 and reads `none` once its entity is gone.

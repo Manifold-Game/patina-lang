@@ -1606,3 +1606,44 @@ fn x5_a_block_name_two_dependencies_share_says_which() {
     assert!(compares_with(&b, "rollers:conveyor"), "the one imported");
     assert!(!compares_with(&b, "yard:belt_segment"), "not the other");
 }
+
+/// A block type two dependencies share, named by its mod in the found block's
+/// question (`thing.block?.rollers.Conveyor`), as P0609's fix says: that mod's,
+/// asked by its key. A mod with no such block, or a name that is no mod's, says so
+/// [X1, X5; the owner's decision, 2026-12-04].
+#[test]
+fn x5_a_shared_block_name_is_said_by_its_mod() {
+    let Some(backend) = backend() else { return };
+    let two = || {
+        vec![beltworks_surface(), {
+            let mut s = keyed_surface("rollers", Some("rollers:conveyor"));
+            s.text = s.text.replace("Freezable", "Rollable");
+            s
+        }]
+    };
+    let b = dependent(&backend, &nova("", "rollers.Conveyor"), two());
+    assert!(errors(&b).is_empty(), "{:#?}", b.diagnostics);
+    assert!(
+        compares_with(&b, "rollers:conveyor"),
+        "the one its mod names"
+    );
+    assert!(!compares_with(&b, "yard:belt_segment"), "not the other");
+    let b = dependent(&backend, &nova("", "beltworks.Conveyor"), two());
+    assert!(errors(&b).is_empty(), "{:#?}", b.diagnostics);
+    assert!(compares_with(&b, "yard:belt_segment"), "beltworks' own key");
+    assert!(!compares_with(&b, "rollers:conveyor"), "not the other");
+    // Its mod's name with no `pub block` of that name.
+    let b = dependent(&backend, &nova("", "rollers.Belt"), two());
+    assert_eq!(
+        errors(&b),
+        vec![("P0438", "`rollers` has no block type `Belt`.".to_string())],
+    );
+    // A dependency named by its mod where only one has the block: the same.
+    let b = dependent(
+        &backend,
+        &nova("", "beltworks.Conveyor"),
+        vec![beltworks_surface()],
+    );
+    assert!(errors(&b).is_empty(), "{:#?}", b.diagnostics);
+    assert!(compares_with(&b, "yard:belt_segment"));
+}
