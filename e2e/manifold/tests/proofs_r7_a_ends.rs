@@ -16,9 +16,8 @@
 //!   `step` returns `.end(.hit_wall)` (on `stamp`) or `.end(.ledge)` (on `spot`) at its
 //!   ninth step, having lifted the body up and east, so the body is in the air and
 //!   keeps moving after: the handler saw the body that ending step began from (as a
-//!   timeout's does), not the body after it, on both machines alike. This is the
-//!   engine as built; the decision (2026-11-13) says such an end sees the body after
-//!   that step.
+//!   timeout's does), not the body after it, on both machines alike: an ending step
+//!   moves the body no further by its own say (owner, 2026-12-05, Q43).
 
 mod proofs_r7_a_rig;
 mod support;
