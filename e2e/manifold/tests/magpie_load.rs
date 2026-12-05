@@ -284,6 +284,13 @@ impl Rig {
                 };
                 let n = spawn(world, NEST, nest);
                 let nest_id = manifold_engine::entity_identity::durable_id(world, n);
+                // A placed thing, by the engine's entity reference.
+                let nest_ref = support::placed_reference(
+                    world,
+                    SETTINGS,
+                    0,
+                    manifold_engine::dyn_value::DynScalar::I64(nest_id as i64),
+                );
                 let mut edits = Vec::new();
                 let mut out = Vec::new();
                 for p in at {
@@ -293,7 +300,7 @@ impl Rig {
                         component: SETTINGS.into(),
                         field: 0,
                         change: manifold_server_state::settings::SettingChange::Set(
-                            manifold_engine::dyn_value::DynScalar::I64(nest_id as i64),
+                            nest_ref.clone(),
                         ),
                         expect: None,
                     });
@@ -341,15 +348,20 @@ impl Rig {
                 for p in at {
                     let n = spawn(world, NEST, p + nest);
                     let m = spawn(world, ARCHETYPE, p);
+                    // A placed thing, by the engine's entity reference.
+                    let nest_ref = support::placed_reference(
+                        world,
+                        SETTINGS,
+                        0,
+                        manifold_engine::dyn_value::DynScalar::I64(
+                            manifold_engine::entity_identity::durable_id(world, n) as i64,
+                        ),
+                    );
                     edits.push(manifold_server_state::settings::SettingEdit {
                         entity: manifold_engine::entity_identity::durable_id(world, m),
                         component: SETTINGS.into(),
                         field: 0,
-                        change: manifold_server_state::settings::SettingChange::Set(
-                            manifold_engine::dyn_value::DynScalar::I64(
-                                manifold_engine::entity_identity::durable_id(world, n) as i64,
-                            ),
-                        ),
+                        change: manifold_server_state::settings::SettingChange::Set(nest_ref),
                         expect: None,
                     });
                     out.push((m.to_bits(), n.to_bits()));

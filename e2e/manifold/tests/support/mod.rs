@@ -948,7 +948,9 @@ pub fn tick_rate(server: &mut Server) -> u32 {
 }
 
 /// Set field `field` of the settings part `component` on `entity`, as an editor
-/// does. The engine applies it.
+/// does. The engine applies it. A setting pointing at a placed thing is given the
+/// thing's lasting id (`DynScalar::I64`): the thing is placed, as an editor places
+/// it in the viewport, and the setting names it by the engine's entity reference.
 pub fn set_setting(
     server: &mut Server,
     entity: u64,
@@ -963,6 +965,7 @@ pub fn set_setting(
                 world,
                 Entity::from_bits(entity).unwrap(),
             );
+            let value = placed_reference(world, &component, field, value);
             let batch = manifold_server_state::settings::SettingsBatch {
                 editor: manifold_server_state::settings::Editor::Host,
                 edits: vec![manifold_server_state::settings::SettingEdit {
@@ -983,6 +986,40 @@ pub fn set_setting(
         result.starts_with("Applied"),
         "the setting is applied: {result}"
     );
+}
+
+/// `value` for field `field` of the settings part `component`: when the field is an
+/// entity reference (a placed thing) and `value` a lasting id, the thing it names,
+/// placed, by reference. Any other value as it is.
+pub fn placed_reference(
+    world: &mut manifold_ecs::VoxelWorld,
+    component: &str,
+    field: u16,
+    value: manifold_engine::dyn_value::DynScalar,
+) -> manifold_engine::dyn_value::DynScalar {
+    use manifold_engine::dyn_value::DynScalar;
+    let DynScalar::I64(id) = value else {
+        return value;
+    };
+    let reference = world
+        .resource::<manifold_engine::ComponentMetaRegistry>()
+        .get_str(component)
+        .and_then(|meta| meta.schema.fields.get(field as usize))
+        .is_some_and(|f| matches!(f.kind, manifold_engine::FieldKind::EntityRef));
+    if !reference || id == 0 {
+        return if reference {
+            DynScalar::EntityRef { entity: 0, id: 0 }
+        } else {
+            value
+        };
+    }
+    let thing = manifold_engine::entity_identity::resolve(world, id as u64)
+        .expect("the placed thing is loaded");
+    manifold_server_state::settings::place(world, thing).expect("the thing is placed");
+    DynScalar::EntityRef {
+        entity: thing.to_bits(),
+        id: id as u64,
+    }
 }
 
 /// The default realm's carrier.

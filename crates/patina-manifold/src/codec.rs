@@ -417,6 +417,14 @@ pub fn part_decoder(
         within(&mut b, p);
         let slot = frame.slots[part.slot(c, i)];
         let (_, ty, _) = part.member(c, i);
+        // A placed thing a setting points at: the engine's entity reference, this
+        // session's handle and then the lasting id; code keeps the id [M1].
+        if part.settings && c.settings[i].placed {
+            read_varint(&mut b, p);
+            let id = read_varint(&mut b, p);
+            b.store(MemTy::I64, l(f), slot.offset, l(id));
+            continue;
+        }
         // An asset setting holds a dense id: its key comes from the host, when code
         // reads it (`keep_ids`) or now.
         if let Some(glue) = asset_glue(ty) {

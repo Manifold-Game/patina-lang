@@ -420,6 +420,11 @@ pub fn part_schema(
             } else {
                 ty
             };
+            // A placed thing a setting points at: the engine's entity reference, which
+            // its `Reference` control needs [M1].
+            if part.settings && c.settings[i].placed {
+                return (name.to_string(), Value::unit("EntityRef"));
+            }
             (name.to_string(), field_kind(ty, prelude, registries))
         })
         .collect()
@@ -453,6 +458,12 @@ pub fn default_bytes(
     };
     for &i in &part.vars {
         let (name, ty, init) = part.member(c, i);
+        // A placed thing a setting points at: unset, an entity reference to nothing
+        // (its handle and its lasting id, both 0) [M1].
+        if part.settings && c.settings[i].placed {
+            out.extend([0, 0]);
+            continue;
+        }
         // An asset, or a list of them: no reference (a dense id of 0, a list of
         // none), with the keys in [`default_data`].
         if asset_registry(ty, prelude, registries).is_some()
@@ -692,7 +703,42 @@ pub fn default_data(
 fn setting_meta(c: &ComponentSig, i: usize, input: &DeclInput<'_>) -> Value {
     let (prelude, registries) = (input.prelude, input.asset_registries);
     let s = &c.settings[i];
+    // A component (the mod's or a dependency's) by its key, in its mod's namespace
+    // (`base:zone`) [M1].
+    let key_of = |name: &str| {
+        let c = input
+            .components
+            .iter()
+            .chain(input.foreign)
+            .find(|c| c.is_component() && c.name == name)?;
+        let ns = input
+            .prelude
+            .key_ns(c.foreign.as_deref().unwrap_or(input.mod_id));
+        Some(Value::str(format!("{ns}:{}", snake(name))))
+    };
     let control = match s.ty {
+        // A placed thing an editor picks in the viewport (`let hill: Zone`): the
+        // engine's reference, to a placed thing in the same world carrying what the
+        // type names (`Zone`, or a `with` list). The engine refuses code's despawn of
+        // the thing while the setting points at it, and clears the setting when the
+        // thing is destroyed (`on settings_changed(.cleared)`). It is not `required`:
+        // the engine would fail every read of the settings while it is unset, and
+        // only a read of this one fails, naming it [M1].
+        _ if s.placed => {
+            let mut with: Vec<Value> = Vec::new();
+            let named = s.named.as_ref().map(|(n, _)| n.as_str());
+            for name in named
+                .into_iter()
+                .chain(s.with.iter().map(|(n, _)| n.as_str()))
+            {
+                if let Some(key) = key_of(name)
+                    && !with.contains(&key)
+                {
+                    with.push(key);
+                }
+            }
+            Value::variant("Reference", Value::record([("with", Value::List(with))]))
+        }
         // A picker of the registry's assets, in the inspector. `Prefab with Enemy`
         // names the mod's `Enemy`: the picker offers the prefabs that carry it, and
         // the engine refuses one that does not, at start-up (the setting's default)
@@ -701,21 +747,7 @@ fn setting_meta(c: &ComponentSig, i: usize, input: &DeclInput<'_>) -> Value {
         t if asset_registry(t, prelude, registries).is_some() => {
             // A dependency's component (`Prefab with Zone`) is keyed in its mod's
             // namespace (`base:zone`) [M1].
-            let with = s
-                .with
-                .iter()
-                .filter_map(|(name, _)| {
-                    let c = input
-                        .components
-                        .iter()
-                        .chain(input.foreign)
-                        .find(|c| c.is_component() && c.name == *name)?;
-                    let ns = input
-                        .prelude
-                        .key_ns(c.foreign.as_deref().unwrap_or(input.mod_id));
-                    Some(Value::str(format!("{ns}:{}", snake(name))))
-                })
-                .collect();
+            let with = s.with.iter().filter_map(|(name, _)| key_of(name)).collect();
             Value::variant("Asset", Value::record([("with", Value::List(with))]))
         }
         // How often, a second [T5]: the engine's `Rate(Plain)`.

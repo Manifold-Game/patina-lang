@@ -1123,10 +1123,11 @@ fn a_setting_typed_by_a_dependencys_component() {
     h.parts
         .insert((2, part("gate")), default_of(&decls, "gate"));
     // The lever is the placed thing 9 and the hill 11: the settings part's fields,
-    // zigzag 18 and 22.
+    // each the engine's entity reference (a handle, none here, then the lasting id).
     let mut settings = default_of(&decls, "gate--settings");
-    settings[0] = 18;
-    settings[1] = 22;
+    assert_eq!(settings, [0, 0, 0, 0], "two references to nothing");
+    settings[1] = 9;
+    settings[3] = 11;
     h.parts.insert((2, part("gate--settings")), settings);
     h.parts.insert((9, lever), Vec::new());
     h.parts.insert((11, zone), Vec::new());

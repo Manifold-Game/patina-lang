@@ -338,8 +338,14 @@ impl Rig {
                         entity: magpie_id,
                         component: SETTINGS.into(),
                         field: 0,
+                        // A placed thing, by the engine's entity reference.
                         change: manifold_server_state::settings::SettingChange::Set(
-                            manifold_engine::dyn_value::DynScalar::I64(nest_id as i64),
+                            support::placed_reference(
+                                world,
+                                SETTINGS,
+                                0,
+                                manifold_engine::dyn_value::DynScalar::I64(nest_id as i64),
+                            ),
                         ),
                         expect: None,
                     }],
