@@ -20,7 +20,9 @@
 mod enki_support;
 mod support;
 
-use enki::protocol::{BrushBegin, BrushMsg, EditMsg, PROTOCOL, Rejection, ScriptReject, ScriptReply};
+use enki::protocol::{
+    BrushBegin, BrushMsg, EditMsg, PROTOCOL, Rejection, ScriptReject, ScriptReply,
+};
 use enki_brush_api::OptionValues;
 use enki_support::{BLOCKS, MOD, PLAYERS, Rig, TREES};
 use manifold_mod_test::{ModTest, ServeOptions};
@@ -40,7 +42,11 @@ fn rig_holding(grant: &[&str]) -> Rig {
     let brushes = tmp.path().join(MOD);
     enki_support::brush_mod(&brushes, &blocks);
     let assets = std::fs::read_to_string(brushes.join("assets.txt")).unwrap();
-    support::write(&brushes, "assets.txt", &format!("{assets}block base:granite\n"));
+    support::write(
+        &brushes,
+        "assets.txt",
+        &format!("{assets}block base:granite\n"),
+    );
     support::write(
         &brushes,
         "scripts/granite.pta",
@@ -113,13 +119,19 @@ fn set_nodes(server: &mut manifold_mod_test::Server, player: u64, grant: Vec<Str
     let holds = server
         .with_world(move |w| {
             let cp = w.resource_mut::<manifold_server_state::ConnectionPermission>();
-            let mut g = cp.grant_of(player).cloned().expect("the player is connected");
+            let mut g = cp
+                .grant_of(player)
+                .cloned()
+                .expect("the player is connected");
             g.level = manifold_engine::PermissionLevel::Player;
             g.local_host = false;
             g.grant = grant;
             g.deny = vec!["enki.editor".to_string()];
             cp.insert_connection(player, g);
-            (cp.has_node(player, "enki.use"), cp.has_node(player, "enki.editor"))
+            (
+                cp.has_node(player, "enki.use"),
+                cp.has_node(player, "enki.editor"),
+            )
         })
         .unwrap();
     assert_eq!(holds, (granted, false), "the player's nodes are as given");
@@ -322,10 +334,7 @@ fn a_protection_refuses_a_stroke_and_a_commit_is_in_the_change_log() {
         .read_world(|w| {
             let log = w.resource::<manifold_server_state::transaction::TxnCommitLog>();
             let all: Vec<_> = log.since(0).collect();
-            (
-                all.last().map(|c| c.actor.clone()),
-                all.len(),
-            )
+            (all.last().map(|c| c.actor.clone()), all.len())
         })
         .unwrap();
     assert_eq!(n, commits + 1, "one transaction");

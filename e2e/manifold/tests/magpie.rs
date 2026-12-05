@@ -2302,13 +2302,21 @@ fn a_despawned_magpies_stop_drops_its_own_writes_and_others_apply() {
     let _nugget = r.drop_at(NUGGET, 1, v(7.0, 0.0), None);
     let carrier = world_carrier(&mut r.server);
     assert_eq!(
-        support::ints(&support::part(&mut r.server, carrier, "patina-magpie:tally")),
+        support::ints(&support::part(
+            &mut r.server,
+            carrier,
+            "patina-magpie:tally"
+        )),
         [0]
     );
     let stood = despawn_mid_hide(&mut r, magpie);
     r.no_problems();
     assert_eq!(
-        support::ints(&support::part(&mut r.server, carrier, "patina-magpie:tally")),
+        support::ints(&support::part(
+            &mut r.server,
+            carrier,
+            "patina-magpie:tally"
+        )),
         [1],
         "the stop's write to the world applied"
     );
@@ -2317,9 +2325,16 @@ fn a_despawned_magpies_stop_drops_its_own_writes_and_others_apply() {
         .into_iter()
         .find(|d| d.1 == NUGGET)
         .expect("the nugget is on the ground");
-    assert!(lies.3.distance(stood) < 1.5, "where it stood: {} from {stood}", lies.3);
+    assert!(
+        lies.3.distance(stood) < 1.5,
+        "where it stood: {} from {stood}",
+        lies.3
+    );
     assert_eq!(r.holds(nest, NUGGET), 0);
-    assert!(!support::alive(&mut r.server, magpie), "nothing brought it back");
+    assert!(
+        !support::alive(&mut r.server, magpie),
+        "nothing brought it back"
+    );
 }
 
 /// [decided under the owner's delegation, 2026-11-16] A despawned creature's stop
@@ -2388,7 +2403,9 @@ fn the_profiler_shows_each_hooks_cost() {
         })
         .unwrap();
     r.step(2);
-    r.ada.client.send_console(&format!("/scripts watch on {MAGPIE}"));
+    r.ada
+        .client
+        .send_console(&format!("/scripts watch on {MAGPIE}"));
     r.step(5);
     eprintln!("console: {:?}", r.ada.client.console());
     let (_magpie, _nest) = r.place(v(4.0, 0.0), v(4.0, 8.0));
