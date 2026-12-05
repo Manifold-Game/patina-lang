@@ -1403,6 +1403,17 @@ impl Db {
                     .collect();
                 let holder = c.name.clone();
                 for f in &mut c.fns {
+                    // Its surface names its own mod's components bare: each `with`
+                    // is the one the mod holds as that mod's [X1].
+                    for w in f.params.iter_mut().flat_map(|p| p.with.iter_mut()) {
+                        if let Some((.., held)) = prelude
+                            .dep_components
+                            .iter()
+                            .find(|(m, n, _)| m == module && n == w)
+                        {
+                            *w = held.clone();
+                        }
+                    }
                     f.qualified = format!("{module}::{}", f.qualified);
                     // As its own wait: what `mark_waits` starts from.
                     f.waits_itself = waits.contains(&(holder.clone(), f.name.clone()));

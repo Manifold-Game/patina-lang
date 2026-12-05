@@ -830,3 +830,141 @@ fn a_dependencys_alias_names_its_own_held_type() {
     assert_eq!(errs.len(), 1, "{errs:#?}");
     assert_eq!(errs[0].0, "P0205", "{errs:#?}");
 }
+
+/// A motion `Tether` of the mod's own and one of a dependency's: the mod holds the
+/// dependency's as `ropes.Tether`, and declares only its own. The dependency's is
+/// that mod's to declare, under its own key [P4; X1].
+#[test]
+fn a_mods_own_motion_named_like_a_dependencys_is_the_only_one_it_declares() {
+    let Some(backend) = backend() else { return };
+    let tether = |field: &str| {
+        format!(
+            "pub struct Tether: Motion {{
+    anchor: Vec3
+    {field}: distance
+
+    fn step(body: Body, input: StepInput) -> Step {{
+        let to = anchor - body.position
+        if to.length <= {field} {{ return .keep(body.velocity) }}
+        return .keep(body.velocity.without(along: to))
+    }}
+}}
+"
+        )
+    };
+    let ropes = provider(
+        &backend,
+        "ropes",
+        None,
+        &[("ropes.pta", &tether("reach"))],
+        Vec::new(),
+    );
+    let b = dependent(
+        &backend,
+        &format!(
+            "{}
+component Grapple {{
+    on use(user: Entity) {{
+        entity.motion.start(Tether(anchor: .up, length: 12m))
+    }}
+}}
+",
+            tether("length")
+        ),
+        vec![ropes],
+        &[],
+    );
+    assert_eq!(errors(&b), vec![]);
+    let linked = b
+        .linked
+        .unwrap_or_else(|| panic!("the game links: {:?}", b.diagnostics));
+    let text = format!("{:?}", declared(&backend, &linked));
+    let kinds = text
+        .split_once("(\"motion_kinds\", List([")
+        .and_then(|(_, rest)| rest.split_once("]))"))
+        .map(|(kinds, _)| kinds)
+        .unwrap_or_else(|| panic!("no motion kinds: {text}"));
+    // One kind, the mod's own `tether` (the engine keys it `game:tether`).
+    assert_eq!(kinds.matches("(\"name\", ").count(), 1, "{kinds}");
+    assert!(kinds.contains("(\"name\", Str(\"tether\"))"), "{kinds}");
+    assert!(!text.contains("ropes"), "{text}");
+}
+
+/// A component of one name in a dependency and in another that depends on it (as
+/// the questbook's `QuestProgress` and base-quests'), each surface naming its own
+/// bare (`party: Entity with QuestProgress`). A third mod depending on both builds:
+/// each surface's name is its own mod's. The clash is only where the mod's own
+/// code writes the name bare [X1].
+#[test]
+fn surfaces_sharing_a_component_name_each_name_their_own() {
+    let Some(backend) = backend() else { return };
+    let progress = "pub component QuestProgress {
+    pub var seen = 0
+
+    pub fn arrive() {
+        seen += 1
+    }
+
+    pub fn share_with(party: Entity with QuestProgress) {
+        party.QuestProgress.arrive()
+    }
+}
+";
+    let quests = provider(
+        &backend,
+        "quests",
+        None,
+        &[("progress.pta", progress)],
+        Vec::new(),
+    );
+    let book = provider(
+        &backend,
+        "book",
+        None,
+        &[("progress.pta", progress)],
+        vec![quests.clone()],
+    );
+    let b = dependent(
+        &backend,
+        "component Reporter {
+    var pings = 0
+
+    on use(by: Player) {
+        pings += 1
+    }
+}
+",
+        vec![quests.clone(), book.clone()],
+        &[],
+    );
+    assert_eq!(errors(&b), vec![]);
+    // `book`'s `share_with` takes an entity with `book`'s `QuestProgress`.
+    let b = dependent(
+        &backend,
+        "import book.QuestProgress as Progress
+
+component Reporter {
+    needs q: book.QuestProgress
+
+    fn pass(e: Entity with Progress) {
+        q.share_with(e)
+    }
+}
+",
+        vec![quests.clone(), book.clone()],
+        &[],
+    );
+    assert_eq!(errors(&b), vec![]);
+    let b = dependent(
+        &backend,
+        "component Reporter {
+    fn f(e: Entity with QuestProgress) { }
+}
+",
+        vec![quests, book],
+        &[],
+    );
+    let errs = errors(&b);
+    assert_eq!(errs.len(), 1, "{errs:#?}");
+    assert_eq!(errs[0].0, "P0609", "{errs:#?}");
+}

@@ -127,7 +127,10 @@ pub fn text_defaults(prelude: &HostPrelude) -> Vec<(String, String)> {
             if let Some(Some(patina_sema::items::Const::Str(words))) = s.defaults.get(f)
                 && !words.is_empty()
             {
-                out.push((format!("{}.{name}", s.name), words.clone()));
+                out.push((
+                    format!("{}.{name}", HostPrelude::bare(&s.name)),
+                    words.clone(),
+                ));
             }
         }
     }
@@ -276,7 +279,13 @@ fn struct_decl(
     words: bool,
 ) {
     let offers: Vec<String> = offers.iter().map(|o| quoted(o)).collect();
-    let _ = write!(out, "        Struct(name: {}", quoted(&s.name));
+    // By its own name, as a data file writes it, though the mod holds a dependency's
+    // as `mod.Name` [X1].
+    let _ = write!(
+        out,
+        "        Struct(name: {}",
+        quoted(HostPrelude::bare(&s.name))
+    );
     if !offers.is_empty() {
         let _ = write!(out, ", offers: [{}]", offers.join(", "));
     }
@@ -316,7 +325,7 @@ fn enum_decl(out: &mut String, prelude: &HostPrelude, e: Ty, words: bool) {
             let _ = writeln!(
                 out,
                 "        Enum(name: {}, cases: [{}]),",
-                quoted(&en.name),
+                quoted(HostPrelude::bare(&en.name)),
                 cases.join(", ")
             );
         }
@@ -342,7 +351,7 @@ fn enum_decl(out: &mut String, prelude: &HostPrelude, e: Ty, words: bool) {
             let _ = writeln!(
                 out,
                 "        Enum(name: {}, cases: [{}]),",
-                quoted(&p.name),
+                quoted(HostPrelude::bare(&p.name)),
                 cases.join(", ")
             );
         }
@@ -375,9 +384,12 @@ fn data_type(prelude: &HostPrelude, ty: Ty, words: bool) -> String {
                 None => "String".into(),
             }
         }
-        Ty::Enum(i) => format!("Named({})", quoted(&prelude.enums[i as usize].name)),
-        Ty::Payload(p) => format!("Named({})", quoted(&p.name)),
-        Ty::Struct(s) => format!("Named({})", quoted(&s.name)),
+        Ty::Enum(i) => format!(
+            "Named({})",
+            quoted(HostPrelude::bare(&prelude.enums[i as usize].name))
+        ),
+        Ty::Payload(p) => format!("Named({})", quoted(HostPrelude::bare(&p.name))),
+        Ty::Struct(s) => format!("Named({})", quoted(HostPrelude::bare(&s.name))),
         Ty::Trait(t) => format!("Trait({})", quoted(&trait_name(prelude, t))),
         // The checker refuses every other type in a data struct.
         _ => "String".into(),

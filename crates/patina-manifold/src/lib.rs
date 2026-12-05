@@ -905,7 +905,11 @@ impl Backend {
                     .prelude
                     .structs
                     .iter()
-                    .filter(|s| s.traits.contains(&(t as u16)))
+                    // A dependency's motion is its own to declare, whatever the mod
+                    // holds it as (`base_player.Tether`) [P4; X1].
+                    .filter(|s| {
+                        s.traits.contains(&(t as u16)) && !input.prelude.is_foreign(&s.name)
+                    })
                     .map(|s| s.name.clone())
                     .collect()
             })
@@ -3998,7 +4002,8 @@ impl Backend {
                 .prelude
                 .structs
                 .iter()
-                .filter(|s| s.traits.contains(&(t as u16)))
+                // The mod's own: a dependency's motion is that mod's kind [P4; X1].
+                .filter(|s| s.traits.contains(&(t as u16)) && !input.prelude.is_foreign(&s.name))
             {
                 let Some(ci) = input
                     .components

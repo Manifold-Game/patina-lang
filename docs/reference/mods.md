@@ -37,7 +37,9 @@ the `pub` surface of each, and nothing else of them: a mod it doesn't list is un
   `Conveyor`.
 - A dependency's type that the mod's own type of the name hides is held under its mod's
   name too: with the mod's own `struct Pos`, beltworks' is `beltworks.Pos` in the mod's
-  code (or imported under another name), and bare `Pos` is always the mod's own.
+  code (or imported under another name), and bare `Pos` is always the mod's own. What
+  the dependency's type is to the engine (a motion's kind, what a struct offers) stays
+  that mod's to declare: the mod declares only its own.
 - A data file names a struct by its own name, never by its mod: the engine reads the
   file as written and finds the struct of that name in the kind's mod first, then in
   the mod writing the file and the trait's mod. `beltworks.Pos(…)` in a data file is an
