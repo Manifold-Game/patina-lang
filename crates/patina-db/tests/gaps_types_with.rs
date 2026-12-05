@@ -317,6 +317,11 @@ fn a_pub_alias_is_on_the_surface_and_a_dependent_names_it() {
         "pub type Critter = Entity with Stats
 type Private = Entity with Stats
 
+pub struct Pair {
+    who: Critter
+    n: int
+}
+
 pub component Stats {
     pub var health = 100
 
@@ -340,9 +345,12 @@ pub component Stats {
     let (_, b) = build_in(
         "game",
         "component Trainer {
+    fn weigh(p: Pair) -> int => p.n
+
     on use(user: Player) {
         if let foe: Critter = user.entity_within(8m) {
             foe.Stats.hurt()
+            let n = weigh(Pair(who: foe, n: 2))
         }
     }
 }
@@ -350,4 +358,170 @@ pub component Stats {
         vec![surface],
     );
     assert!(!b.has_errors(), "{:#?}", b.diagnostics);
+}
+
+/// A struct whose field names an alias, written before or after the alias.
+const PAIR: &str = "struct Pair {
+    who: Critter
+    n: int
+}
+";
+const PAIR_REST: &str = "type Critter = Entity with Stats
+
+component Stats {
+    pub var health = 100
+}
+
+component Keeper {
+    var count = 0
+
+    fn weigh(p: Pair) -> int => p.n + p.who.Stats.health
+
+    on use(user: Player) {
+        if let foe: Critter = user.entity_within(8m) {
+            count += weigh(Pair(who: foe, n: 1))
+        }
+    }
+}
+";
+
+#[test]
+fn a_structs_field_may_name_an_alias() {
+    // The struct before the alias and after it: an alias is known by name before any
+    // struct's field is read [F12, F16].
+    for src in [
+        format!(
+            "{PAIR}
+{PAIR_REST}"
+        ),
+        format!(
+            "{PAIR_REST}
+{PAIR}"
+        ),
+    ] {
+        let Some(o) = probe(&src) else { return };
+        let e = seen(&o);
+        assert!(
+            e.is_empty(),
+            "{e:#?}
+{src}"
+        );
+    }
+}
+
+#[test]
+fn a_struct_holding_an_alias_builds() {
+    let Some(o) = probe(&format!(
+        "{PAIR}
+{PAIR_REST}"
+    )) else {
+        return;
+    };
+    o.clean();
+    let weigh = o.pir("Keeper.weigh");
+    assert!(weigh.contains("Stats"), "{weigh}");
+}
+
+#[test]
+fn an_alias_may_name_a_struct_whose_field_names_another_alias() {
+    // `Best` names a struct, `Score`, whose fields name `Points` and `Label`, aliases
+    // declared after both; an enum's case may carry an alias too.
+    let Some(o) = probe(
+        "type Best = Score?
+
+struct Score {
+    points: Points
+    label: Label
+}
+
+enum Call {
+    scored(by: Best)
+    none_left
+}
+
+type Points = int
+type Label = string
+
+component Board {
+    var total = 0
+
+    fn worth(c: Call) -> int {
+        match c {
+            .scored(by) => {
+                if let s = by {
+                    return s.points
+                }
+                return 0
+            }
+            .none_left => return 0
+        }
+    }
+
+    on use(user: Player) {
+        let best: Best = Score(points: 4, label: \"first\")
+        if let s = best {
+            total = s.points
+        }
+        total += worth(Call.scored(by: best))
+    }
+}
+",
+    ) else {
+        return;
+    };
+    o.clean();
+}
+
+#[test]
+fn an_alias_that_names_itself_through_a_struct_is_refused() {
+    let Some(o) = probe(
+        "type Chain = Link
+
+struct Link {
+    next: Chain?
+    n: int
+}
+
+type Row = [Row]
+
+type Pairs = [Nums]
+type Nums = [int]
+
+struct Grid {
+    rows: Pairs
+}
+
+component Uses {
+    var n = 0
+}
+",
+    ) else {
+        return;
+    };
+    let mut e = seen(&o);
+    e.sort_by_key(|x| x.1);
+    assert_eq!(
+        e,
+        [
+            (
+                "P0201",
+                1,
+                "Chain".to_string(),
+                "`Chain` names itself, so it names no type".to_string()
+            ),
+            (
+                "P0201",
+                8,
+                "Row".to_string(),
+                "`Row` names itself, so it names no type".to_string()
+            ),
+            (
+                "P0201",
+                14,
+                "Pairs".to_string(),
+                "a struct's field can't be `Pairs` in this compiler: `Pairs` is `[Nums]`"
+                    .to_string()
+            ),
+        ]
+    );
 }
