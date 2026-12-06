@@ -2904,7 +2904,7 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
   that body's box at its feet (not rewound: a box keeps no history). So a predicted
   trace decides alike wherever the two machines agree on where things stand, and the
   server's answer wins where they don't. (Replaces slice 6's "aim predicted code at
-  `.blocks`".) [decided under the owner's delegation, 2026-11-11] <!-- proof: test e2e/manifold/tests/grapple.rs::a_spotters_entity_trace_agrees_on_both_machines -->
+  `.blocks`".) [decided under the owner's delegation, 2026-11-11] <!-- proof: test e2e/manifold/tests/grapple.rs::a_spotters_entity_trace_agrees_on_both_machines; test e2e/manifold/tests/proofs_r9_presser.rs::a_characters_hit_volumes_are_traced_alike_on_both_machines -->
 - A ray does not hit a body box it starts inside, on either machine
   [decided under the owner's delegation, 2026-11-13]. <!-- proof: test e2e/manifold/tests/proofs_r7_a_traces.rs::a_ray_doesnt_hit_a_body_box_it_starts_inside -->
 - Entity traces agree exactly, by rewinding everything: every traceable body keeps a
@@ -2916,10 +2916,7 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
   a path or between snapshots are traced to the bit alike on both machines when the
   server tested the instant the input frame claimed and the player's machine held the
   data either side of it; outside those conditions the ordinary undo settles it. Not
-  covered: an agent riding a frame, and a body with no yaw. (Not built: a test of a
-  character's hit volumes and an agent on a path through Patina, which needs the test
-  harness's predicting player to mirror agents and hit volumes as a real client does; the
-  engine's own trace-parity tests hold them.) <!-- proof: test e2e/manifold/tests/grapple.rs::a_spotters_entity_trace_agrees_on_both_machines; not-built a character's hit volumes and an agent on a path traced alike to the bit through Patina (the harness's predicting player mirrors only players) -->
+  covered: an agent riding a frame, and a body with no yaw. <!-- proof: test e2e/manifold/tests/grapple.rs::a_spotters_entity_trace_agrees_on_both_machines; test e2e/manifold/tests/proofs_r9_presser.rs::a_characters_hit_volumes_are_traced_alike_on_both_machines; test e2e/manifold/tests/proofs_r9_presser.rs::an_agent_on_a_path_is_traced_alike_on_both_machines -->
 - Motions [P4]: the host's surface declares `trait Motion { fn step(body: Body, input:
   StepInput) -> Step }`, `Body` (position, velocity, on the ground), `StepInput` (the
   step's length and how many steps ran), `Step`, `MotionEnd` and `Until`; a motion kind
