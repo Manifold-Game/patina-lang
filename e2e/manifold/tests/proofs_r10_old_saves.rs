@@ -4,21 +4,28 @@
 //! alone, the engine's `I64`, none being 0. Since R9-4 the part a screen reads
 //! declares it as the engine's `Option(I64)`, the next version of the part, and the
 //! engine carries a saved copy into it by its own rule (a value becomes `Some` of
-//! it). These tests save a world under the old encoding, load it under the new one,
-//! and read each optional three ways: the part's bytes on the server, a player's
-//! screen (`Ne`, `Lt`, `Present`, as `proofs_r10_lang_screens.rs` reads them), and
-//! the mod's own code (`== none`). A saved none stays none (it must not become "some
-//! 0", which a screen would read as 0) and a saved value stays that value.
+//! it), so a saved none would be "some 0", which a screen reads as 0. The compiler
+//! gives such a part's component an upgrade that answers a saved 0 with `None`, from
+//! its shape ledger (a release that saved the field by its value); the engine takes an
+//! optional from an upgrade's answer. These tests save a world under the old
+//! encoding, load it under the new one, and read each optional three ways: the
+//! part's bytes on the server before any code runs, a player's screen (`Ne`, `Lt`,
+//! `Present`, as `proofs_r10_lang_screens.rs` reads them), and the mod's own code
+//! (`== none`). A saved none stays none and a saved value stays that value.
+//!
+//! A development session's records are saved under drafts, which the engine migrates
+//! by name only, with no upgrade (final list D09's E1): there a saved none is carried
+//! as "some 0" until the part is next written. The mod's code reads it as none
+//! throughout, and the part's next write sends `None`.
 //!
 //! The old encoding is written by this compiler: a `sync var task: int` is saved as
 //! the `Task?` of a compiler before R9-4 was (an `I64`, by its value, 0 for none: the
 //! same bytes and the same engine schema), so the engine carries exactly what it
 //! would carry from such a save.
 //!
-//! - `a_save_from_before_r9_4_keeps_none_as_none` (a development session's drafts)
-//! - `a_save_from_before_r9_4_keeps_a_value_as_the_value` (a development session)
-//! - `a_released_save_from_before_r9_4_loads_under_the_next_release` (a release's
-//!   version, then the next release's)
+//! - `a_released_save_from_before_r9_4_keeps_none_as_none`
+//! - `a_released_save_from_before_r9_4_keeps_a_value_as_the_value`
+//! - `a_development_save_from_before_r9_4_reads_none_and_is_none_once_written`
 
 mod support;
 
@@ -52,7 +59,7 @@ fn old_keeper(task: i64, space: i64) -> String {
 
 /// The keeper as R9-4 builds it. `seen` is what the mod's code reads when a player
 /// joins: 1 when the task is none, 2 the team, 4 the marker, 8 the space; 16 that
-/// it ran.
+/// it ran. It writes nothing a screen reads.
 const NEW_KEEPER: &str = "component Keeper {
     sync var level = 5
     sync var task: Task? = none
@@ -71,6 +78,15 @@ const NEW_KEEPER: &str = "component Keeper {
     }
 }
 ";
+
+/// [`NEW_KEEPER`], which writes `level` too when a player joins, so its synced part
+/// is sent again.
+fn new_keeper_writing() -> String {
+    NEW_KEEPER.replace("        seen = s
+", "        seen = s
+        level = 6
+")
+}
 
 /// A label for each optional's comparison and presence, as `keeper.ui.ron` of
 /// `tests/mods/patina-r10-lang` has, about the world that carries the keeper.
@@ -194,7 +210,7 @@ fn public(server: &mut Server, at: u64, tagged: bool) -> (i64, Vec<Option<i64>>)
 /// Save a world under the old encoding holding `task` and `space`, then load it
 /// under R9-4 (`release`: each a release, else a development session's drafts).
 /// Gives the server, a player on it, and the keeper's carrier.
-fn saved_then_loaded(task: i64, space: i64, release: bool) -> Loaded {
+fn saved_then_loaded(task: i64, space: i64, release: bool, keeper: &str) -> Loaded {
     let tmp = tempfile::tempdir().unwrap();
     let saves = tmp.path().join("saves");
     std::fs::create_dir_all(&saves).unwrap();
@@ -217,7 +233,7 @@ fn saved_then_loaded(task: i64, space: i64, release: bool) -> Loaded {
     server.shutdown().expect("a clean shutdown saves the world");
 
     let saved = session
-        .save("keeper.pta", NEW_KEEPER)
+        .save("keeper.pta", keeper)
         .unwrap_or_else(|e| panic!("the keeper compiles under R9-4: {e:#?}"));
     eprintln!("the build's warnings: {:?}", saved.warnings);
     if release {
@@ -313,12 +329,12 @@ fn assert_shown(shown: &[String], there: &[&str]) {
     assert_eq!(got, want, "{shown:?}");
 }
 
-/// [R9-4; round 10's integration] A save holding none in each optional, made before
-/// R9-4, loads with none in each: the part holds `None`, a screen reads nothing, and
-/// the mod's code reads none.
+/// [R9-4; round 10's integration] A release's save holding none in each optional,
+/// made before R9-4, loads under the next release with none in each: the part holds
+/// `None` before any code runs, a screen reads nothing, and the mod's code reads none.
 #[test]
-fn a_save_from_before_r9_4_keeps_none_as_none() {
-    let mut l = saved_then_loaded(0, 0, false);
+fn a_released_save_from_before_r9_4_keeps_none_as_none() {
+    let mut l = saved_then_loaded(0, 0, true, NEW_KEEPER);
     assert_eq!(
         l.carried,
         (5, vec![None, None, None, None]),
@@ -331,12 +347,12 @@ fn a_save_from_before_r9_4_keeps_none_as_none() {
     l.server.shutdown().unwrap();
 }
 
-/// [R9-4; round 10's integration] A save holding a task and a space, made before
-/// R9-4, loads with each as its value: present on the screen, unlike 100, and not
-/// none in the code; the team and the marker stay none.
+/// [R9-4; round 10's integration] A release's save holding a task and a space, made
+/// before R9-4, loads with each as its value: present on the screen, unlike 100, and
+/// not none in the code; the team and the marker stay none.
 #[test]
-fn a_save_from_before_r9_4_keeps_a_value_as_the_value() {
-    let mut l = saved_then_loaded(7, 3, false);
+fn a_released_save_from_before_r9_4_keeps_a_value_as_the_value() {
+    let mut l = saved_then_loaded(7, 3, true, NEW_KEEPER);
     assert_eq!(
         l.carried,
         (5, vec![Some(7), None, None, Some(3)]),
@@ -349,16 +365,28 @@ fn a_save_from_before_r9_4_keeps_a_value_as_the_value() {
     l.server.shutdown().unwrap();
 }
 
-/// [R9-4; round 10's integration] A release's save from before R9-4 (a task, no
-/// space) loads under the next release: the space's none is none and the task its
-/// value, on the server, on the screen and in the code.
+/// [R9-4; round 10's integration; D09's E1] A development session's save from before
+/// R9-4 (a task, no space): its drafts migrate by name only, so the engine carries
+/// each saved value as `Some` of it, 0 too; the mod's code reads a saved 0 as none,
+/// and once it writes the part (`level`) the screen reads none as nothing and the
+/// task as its value.
 #[test]
-fn a_released_save_from_before_r9_4_loads_under_the_next_release() {
-    let mut l = saved_then_loaded(7, 0, true);
-    assert_eq!(l.carried, (5, vec![Some(7), None, None, None]));
+fn a_development_save_from_before_r9_4_reads_none_and_is_none_once_written() {
+    let mut l = saved_then_loaded(7, 0, false, &new_keeper_writing());
+    assert_eq!(
+        l.carried,
+        (5, vec![Some(7), Some(0), Some(0), Some(0)]),
+        "a draft migrates by name only"
+    );
+    assert_eq!(l.seen(), 16 + 2 + 4 + 8, "the code reads a saved 0 as none");
+    let at = l.at;
+    assert_eq!(
+        public(&mut l.server, at, true),
+        (6, vec![Some(7), None, None, None]),
+        "written again: none is None"
+    );
     let shown = l.shown();
     assert_shown(&shown, &["task"]);
-    assert_eq!(l.seen(), 16 + 2 + 4 + 8);
     l.no_problems();
     l.server.shutdown().unwrap();
 }

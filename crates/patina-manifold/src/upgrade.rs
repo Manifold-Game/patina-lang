@@ -48,12 +48,22 @@ const W_OPTION: i32 = 6;
 const W_RECORD: i32 = 7;
 const W_VARIANT: i32 = 9;
 
-/// A component with an `upgrade`, ready to link.
+/// A component with an `upgrade`, or whose older releases saved an optional of a
+/// niche by its value alone ([`Self::carries`]), ready to link.
 pub struct Upgrade<'a> {
     pub component: usize,
     pub sig: &'a ComponentSig,
     /// The build's prelude: an enum's cases, a released one's too [versioning-2].
     pub prelude: &'a patina_sema::HostPrelude,
+    /// Whether the component writes `upgrade(old)`, whose body runs.
+    pub written: bool,
+    /// Each optional of a niche a screen reads ([`crate::decls::tagged_niche`]),
+    /// which this build declares as the engine's `Option` where an older release
+    /// saved it by its value, 0 for none: the saved field's name and the var's
+    /// index. The engine carries a saved value as `Some` of it, so the upgrade
+    /// answers a saved 0 with `None`; a value it leaves as the engine carried it
+    /// [R9-4; round 10's integration].
+    pub carries: &'a [(String, usize)],
 }
 
 impl Upgrade<'_> {
@@ -61,7 +71,8 @@ impl Upgrade<'_> {
     /// `Variant` (`UpgradeDecl.wire`, the engine's E2). Any other is declared as
     /// before and given an enum as `Other`, which reads as missing [O5; versioning-2].
     pub fn reads_enums(&self) -> bool {
-        self.sig.upgrade.as_ref().is_some_and(|u| {
+        self.written
+            && self.sig.upgrade.as_ref().is_some_and(|u| {
             u.old_fields
                 .iter()
                 .any(|(n, t)| matches!(t, Ty::Enum(_)) && u.reads.contains(n))
@@ -88,6 +99,50 @@ pub fn upgrade_parts(c: &ComponentSig) -> Vec<Part> {
     } else {
         parts(c)
     }
+}
+
+/// The optionals of a niche part `part` of `c` declares as the engine's `Option`
+/// (a part a screen reads, [`crate::decls::Part::in_cells`]) that a release of the
+/// part older than `version` in `ledger` saved by its value alone (a kind that
+/// isn't an `Option`, or a row from before kinds were kept): each saved field's
+/// name (the var's, or an old name it was) and the var's index [R9-4].
+pub fn niche_carries(
+    c: &ComponentSig,
+    part: &Part,
+    ledger: &crate::package::ShapeLedger,
+    version: u16,
+) -> Vec<(String, usize)> {
+    let mut out: Vec<(String, usize)> = Vec::new();
+    if part.settings {
+        return out;
+    }
+    for &i in &part.vars {
+        let (name, ty, _) = part.member(c, i);
+        if !(part.in_cells(ty) && crate::decls::tagged_niche(ty)) {
+            continue;
+        }
+        let names: Vec<&str> = std::iter::once(name)
+            .chain(c.vars[i].was.iter().map(String::as_str))
+            .collect();
+        for (pv, shape) in ledger.rows(&part.local_id) {
+            if pv >= version {
+                continue;
+            }
+            let kinds = ledger.kinds_of(&part.local_id, pv);
+            for (k, field) in shape.split(',').filter(|f| !f.is_empty()).enumerate() {
+                let Some((n, _)) = field.split_once(':') else {
+                    continue;
+                };
+                let by_value = kinds
+                    .and_then(|ks| ks.split(';').nth(k))
+                    .is_none_or(|kind| !kind.starts_with("Option"));
+                if names.contains(&n) && by_value && !out.iter().any(|(o, _)| o == n) {
+                    out.push((n.to_string(), i));
+                }
+            }
+        }
+    }
+    out
 }
 
 pub fn function_id(mod_id: &str, component: &str) -> u64 {
@@ -144,8 +199,11 @@ impl Glue<'_> {
 
     /// `patina.upgrade.old.<C>.<name>() -> (there, value…)`.
     fn old_getters(&self, state: GlobalId, u: &Upgrade<'_>) -> Vec<Function> {
-        let olds = &u.sig.upgrade.as_ref().expect("an upgrade").old_fields;
         let mut out = Vec::new();
+        let Some(up) = u.sig.upgrade.as_ref().filter(|_| u.written) else {
+            return out;
+        };
+        let olds = &up.old_fields;
         for (k, (name, ty)) in olds.iter().enumerate() {
             let mut results = vec![ValTy::I32];
             results.extend(flat(*ty));
@@ -183,7 +241,11 @@ impl Glue<'_> {
         u: &Upgrade<'_>,
     ) -> Result<Function, String> {
         let c = u.sig;
-        let up = c.upgrade.as_ref().expect("an upgrade");
+        // The old fields the written upgrade reads; none for one that only carries.
+        let olds: &[(String, Ty)] = match c.upgrade.as_ref().filter(|_| u.written) {
+            Some(up) => &up.old_fields,
+            None => &[],
+        };
         let fr = &frames[u.component];
         let mut b = FnBuilder::new(
             entry_name(&c.name),
@@ -192,12 +254,15 @@ impl Glue<'_> {
         );
         let (args, _len) = (b.param(0), b.param(1));
         // The state block and the "set" flags.
-        let nold = up.old_fields.len() as u32;
+        let nold = olds.len() as u32;
         let s = Self::alloc(&mut b, 16 + 16 * nold, 8);
         zero(&mut b, s, 16 + 16 * nold);
         let nvars = c.vars.len() as u32;
         let marks = Self::alloc(&mut b, nvars.max(1).next_multiple_of(8), 8);
         zero(&mut b, marks, nvars.max(1).next_multiple_of(8));
+        // Which carried optionals were saved as 0, none [R9-4].
+        let nones = Self::alloc(&mut b, nvars.max(1).next_multiple_of(8), 8);
+        zero(&mut b, nones, nvars.max(1).next_multiple_of(8));
         b.store(MemTy::I32, l(s), 0, l(marks));
         b.emit(Inst::SetGlobal(state, l(s)));
 
@@ -209,19 +274,23 @@ impl Glue<'_> {
         read_varint(&mut b, p);
         read_varint(&mut b, p);
         let n = read_varint32(&mut b, p);
-        let names: Vec<(patina_ir::DataId, i32)> = up
-            .old_fields
+        let names: Vec<(patina_ir::DataId, i32)> = olds
             .iter()
             .map(|(name, _)| (m.data(name.as_bytes().to_vec()), name.len() as i32))
             .collect();
         // An old enum's cases, as the release saved them [versioning-2].
-        let old_cases: Vec<Option<Vec<(patina_ir::DataId, i32)>>> = up
-            .old_fields
+        let old_cases: Vec<Option<Vec<(patina_ir::DataId, i32)>>> = olds
             .iter()
             .map(|(_, ty)| match ty {
                 Ty::Enum(e) => Some(u.cases(m, *e)),
                 _ => None,
             })
+            .collect();
+        // Each carried optional's saved name, and its var [R9-4].
+        let carried: Vec<(patina_ir::DataId, i32, u32)> = u
+            .carries
+            .iter()
+            .map(|(old, vi)| (m.data(old.as_bytes().to_vec()), old.len() as i32, *vi as u32))
             .collect();
         let i = b.set(ValTy::I32, Expr::Op(i32c(0)));
         b.loop_(|b| {
@@ -233,7 +302,26 @@ impl Glue<'_> {
             b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), l(nlen)));
             let tag = read_varint32(b, p);
             let taken = b.set(ValTy::I32, Expr::Op(i32c(0)));
-            for (k, (_, ty)) in up.old_fields.iter().enumerate() {
+            // An optional of a niche saved by its value: a 0 is none. Read ahead
+            // of the field, which the written upgrade may read too or is passed over.
+            for &(d, dlen, vi) in &carried {
+                let same = b.call_fn(
+                    runtime::STR_EQ,
+                    vec![l(nptr), l(nlen), Operand::Data(d), i32c(dlen)],
+                    &[ValTy::I32],
+                )[0];
+                let a = b.bin32(BinOp::Eq, l(tag), i32c(W_I64));
+                let z = b.bin32(BinOp::Eq, l(tag), i32c(W_U64));
+                let int = b.bin32(BinOp::Or, l(a), l(z));
+                let both = b.bin32(BinOp::And, l(same), l(int));
+                b.if_(l(both), |b| {
+                    let ahead = b.set(ValTy::I32, Expr::Op(l(p)));
+                    let v = read_varint(b, ahead);
+                    let none = b.un(UnOp::Eqz, ValTy::I64, l(v));
+                    b.store(MemTy::U8, l(nones), vi, l(none));
+                });
+            }
+            for (k, (_, ty)) in olds.iter().enumerate() {
                 // An enum: its case by name (`Variant`, or `Str` for a case with no
                 // values), then the case's values, passed over; a case the release
                 // didn't have reads as missing [O5; versioning-2].
@@ -376,11 +464,13 @@ impl Glue<'_> {
             )?;
         }
         b.store(MemTy::I32, l(ctx), ctx_offset(u.component as u16), l(frame));
-        b.call_fn(
-            &format!("{}.upgrade", c.name),
-            vec![l(ctx), i64c(0), i64c(0)],
-            &[],
-        );
+        if u.written {
+            b.call_fn(
+                &format!("{}.upgrade", c.name),
+                vec![l(ctx), i64c(0), i64c(0)],
+                &[],
+            );
+        }
 
         // UpgradeAnswer::Set([(name, wire)]): the vars of the part the call names
         // that the upgrade set.
@@ -430,6 +520,28 @@ impl Glue<'_> {
             b.if_(l(is), |b| {
                 for &vi in &part.vars {
                     let v = &c.vars[vi];
+                    // A carried optional saved as 0: `None` [R9-4].
+                    if u.carries.iter().any(|(_, i)| *i == vi) {
+                        let none = b.load(MemTy::U8, l(nones), vi as u32);
+                        let nd = m.data(v.name.as_bytes().to_vec());
+                        b.if_(l(none), |b| {
+                            b.assign(count, Expr::Bin(BinOp::Add, ValTy::I32, l(count), i32c(1)));
+                            w(b, i64c(v.name.len() as i64));
+                            b.emit(Inst::Copy {
+                                dst: l(q),
+                                src: Operand::Data(nd),
+                                len: i32c(v.name.len() as i32),
+                            });
+                            b.assign(
+                                q,
+                                Expr::Bin(BinOp::Add, ValTy::I32, l(q), i32c(v.name.len() as i32)),
+                            );
+                            w(b, i64c(i64::from(W_OPTION)));
+                            b.store(MemTy::U8, l(q), 0, i32c(0));
+                            b.assign(q, Expr::Bin(BinOp::Add, ValTy::I32, l(q), i32c(1)));
+                        });
+                        continue;
+                    }
                     // An enum: the case's name, as a `Str` (the engine sets a case
                     // with no values by its name) [O5; versioning-2].
                     if let Ty::Enum(e) = v.ty {

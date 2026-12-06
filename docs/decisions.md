@@ -1177,7 +1177,13 @@ call below decided within the rules, owner to confirm, with its alternative]:
   own part keeps the value alone. Declaring one so changes its part's shape: the ledger
   makes the part's next version a draft, as for any change of shape, and a row written
   before the ledger kept shapes' kinds isn't adopted for it [R9-4; decided (owner,
-  2026-12-05)]. <!-- proof: test crates/patina-db/tests/screen_niche_optionals.rs::a_synced_optional_of_a_niche_is_declared_an_option; test crates/patina-db/tests/screen_niche_optionals.rs::a_synced_optional_of_a_niche_travels_as_a_tag_and_its_value; test crates/patina-db/tests/review_driver_versions.rs::a_synced_optional_of_a_niche_declared_by_its_value_before_raises_its_version; test crates/patina-db/tests/review_driver_versions.rs::a_row_from_when_a_synced_optional_of_a_niche_was_its_value_is_not_adopted; test e2e/manifold/tests/proofs_r10_lang_screens.rs::a_niche_optional_holding_none_reads_as_nothing_on_a_screen; test e2e/manifold/tests/proofs_r10_lang_screens.rs::a_niche_optional_holding_a_value_reads_as_it_on_a_screen -->
+  2026-12-05)]. A copy a release saved before, by the value alone, loads as it was: the
+  engine carries a saved value into the `Option` as that value, and the component's
+  upgrade, which the compiler gives it from the ledger's rows that saved the field by its
+  value, answers a saved 0 with none (the engine takes an optional from an upgrade's
+  answer). A development session's drafts migrate by name only, with no upgrade (D09's
+  E1): there a saved 0 is carried as a value, which the mod's code reads as none and the
+  part's next write sends as none [round 10's integration, 2026-12-05]. <!-- proof: test e2e/manifold/tests/proofs_r10_old_saves.rs::a_released_save_from_before_r9_4_keeps_none_as_none; test e2e/manifold/tests/proofs_r10_old_saves.rs::a_released_save_from_before_r9_4_keeps_a_value_as_the_value; test e2e/manifold/tests/proofs_r10_old_saves.rs::a_development_save_from_before_r9_4_reads_none_and_is_none_once_written; test crates/patina-db/tests/screen_niche_optionals.rs::a_synced_optional_of_a_niche_is_declared_an_option; test crates/patina-db/tests/screen_niche_optionals.rs::a_synced_optional_of_a_niche_travels_as_a_tag_and_its_value; test crates/patina-db/tests/review_driver_versions.rs::a_synced_optional_of_a_niche_declared_by_its_value_before_raises_its_version; test crates/patina-db/tests/review_driver_versions.rs::a_row_from_when_a_synced_optional_of_a_niche_was_its_value_is_not_adopted; test e2e/manifold/tests/proofs_r10_lang_screens.rs::a_niche_optional_holding_none_reads_as_nothing_on_a_screen; test e2e/manifold/tests/proofs_r10_lang_screens.rs::a_niche_optional_holding_a_value_reads_as_it_on_a_screen -->
 
 - **A screen repeats a row over a synced list of structs** (TIER-2 D8): no new
   mechanism. The engine's `ForEach` already stamps a row per element of a list a

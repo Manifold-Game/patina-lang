@@ -1647,6 +1647,9 @@ impl Db {
         // Each part's declared kinds, a field each, by local id.
         let mut part_kinds: BTreeMap<String, Vec<String>> = BTreeMap::new();
         let mut olds: Vec<Vec<(String, patina_sema::Ty)>> = Vec::new();
+        // By component, each synced optional of a niche an older release saved by
+        // its value, which the upgrade carries as `None` when it was 0 [R9-4].
+        let mut niche_carries: BTreeMap<usize, Vec<(String, usize)>> = BTreeMap::new();
         // The enums an upgrade reads as a release saved them, where their cases have
         // changed since: each a type of its own, after the prelude's [O5; versioning-2].
         let mut saved_enums: Vec<(String, Vec<String>)> = Vec::new();
@@ -1746,6 +1749,13 @@ impl Db {
                         }
                     };
                     versions.insert(part.local_id.clone(), v);
+                    if retagged && c.foreign.is_none() {
+                        let carried =
+                            patina_manifold::upgrade::niche_carries(c, &part, ledger_before, v);
+                        if !carried.is_empty() {
+                            niche_carries.entry(olds.len()).or_default().extend(carried);
+                        }
+                    }
                     if part.settings {
                         continue;
                     }
@@ -2869,6 +2879,7 @@ impl Db {
             player_frame_kept: ledger_before
                 .newest(patina_manifold::tasks::PLAYER_FRAME_ROW)
                 .is_some(),
+            niche_carries,
         };
         match self.backend.link(&input) {
             Ok(mut linked) => {

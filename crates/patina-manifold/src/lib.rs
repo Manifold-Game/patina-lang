@@ -244,6 +244,11 @@ pub struct LinkInput<'a> {
     /// and keeps reading it off a paused task's stack, so no task a release paused
     /// is lost [B6; the owner's Q36, 2026-12-05].
     pub player_frame_kept: bool,
+    /// By component index, each synced optional of a niche an older release saved
+    /// by its value alone, which this build declares as the engine's `Option`: the
+    /// saved field's name and the var's index. The component's upgrade answers a
+    /// saved 0 with `None` ([`upgrade::Upgrade::carries`]) [R9-4].
+    pub niche_carries: std::collections::BTreeMap<usize, Vec<(String, usize)>>,
 }
 
 /// A linked module: the component and what goes with it.
@@ -3742,15 +3747,26 @@ impl Backend {
         }
         // Upgrades: one function per component with `upgrade(old)`, which the
         // engine calls through `plugin-calls` [O5].
+        // A component whose older releases saved an optional of a niche by its value
+        // has one too, which carries a saved none as `None` [R9-4].
         let ups: Vec<upgrade::Upgrade<'_>> = input
             .components
             .iter()
             .enumerate()
-            .filter(|(ci, c)| c.upgrade.is_some() && labels.contains_key(&(*ci, BodyRef::Upgrade)))
-            .map(|(component, sig)| upgrade::Upgrade {
-                component,
-                sig,
-                prelude: input.prelude,
+            .filter_map(|(component, sig)| {
+                let written =
+                    sig.upgrade.is_some() && labels.contains_key(&(component, BodyRef::Upgrade));
+                let carries = input
+                    .niche_carries
+                    .get(&component)
+                    .map_or(&[][..], Vec::as_slice);
+                (written || !carries.is_empty()).then_some(upgrade::Upgrade {
+                    component,
+                    sig,
+                    prelude: input.prelude,
+                    written,
+                    carries,
+                })
             })
             .collect();
         if !ups.is_empty() {
