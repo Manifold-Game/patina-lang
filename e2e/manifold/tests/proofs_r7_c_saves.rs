@@ -5,12 +5,13 @@
 //! - `a_removed_mods_things_stay_offline_and_come_back` [X7]: the keeper's mod adds
 //!   its component to the players' pack's saved holder and has a block in the world
 //!   and a paused call, and ada holds three of its pebbles. Removed, the world loads
-//!   without it: the block is the unknown placeholder keeping its name; the holder,
-//!   which carries its component, is kept offline whole with the paused call (the
-//!   engine retains an entity's record offline while a component of it is missing);
-//!   ada's pebbles are placeholders, none of them a pebble. Put back, the block, the
-//!   holder with its component's values, the pebbles and the paused call are as they
-//!   were, and the call carries on.
+//!   without it: the block is the unknown placeholder keeping its name; the holder
+//!   loads without the keeper's component, which stays an offline record beside it
+//!   (owner, 2026-12-05: only the removed mod's component is kept offline, never the
+//!   whole entity), and the start report names it under the mod; the paused call is
+//!   kept and nothing runs it; ada's pebbles are placeholders, none of them a pebble.
+//!   Put back, the block, the same holder with its component's values, the pebbles
+//!   and the paused call are as they were, and the call carries on.
 //! - `newer_saves_stay_offline_in_an_older_release` [O5]: a world saved by release
 //!   0.2.0, whose jar has a var more, opened by release 0.1.0: the jar's copy is
 //!   newer than that release, so the jar stays offline, unchanged, and the engine
@@ -65,6 +66,24 @@ fn holds(w: &mut proofs_r7_c_rig::World, kind: &'static str) -> u64 {
         })
         .unwrap()
         .unwrap_or(0)
+}
+
+/// What the server reported offline when it started.
+fn offline_report(
+    w: &mut proofs_r7_c_rig::World,
+) -> manifold_server_state::offline_report::OfflineReport {
+    w.server
+        .with_world(|world| {
+            world
+                .contains_resource::<manifold_server_state::offline_report::OfflineReport>()
+                .then(|| {
+                    world
+                        .resource::<manifold_server_state::offline_report::OfflineReport>()
+                        .clone()
+                })
+        })
+        .unwrap()
+        .expect("the start report")
 }
 
 /// The original name the unknown placeholder at `pos` keeps, if it is one.
@@ -151,11 +170,11 @@ fn a_removed_mods_things_stay_offline_and_come_back() {
         w.server.block_at(pos).unwrap().as_deref(),
         Some(stone.as_str())
     );
-    assert_eq!(
-        support::tasks(&mut w.server, KEEPER).len(),
-        1,
-        "its call waits"
-    );
+    let paused: Vec<u64> = support::tasks(&mut w.server, KEEPER)
+        .into_iter()
+        .map(|(_, r)| r.id)
+        .collect();
+    assert_eq!(paused.len(), 1, "its call waits");
     w.server
         .with_world(move |world| manifold_server_state::items::probe::give(world, "ada", PEBBLE, 3))
         .unwrap()
@@ -171,15 +190,22 @@ fn a_removed_mods_things_stay_offline_and_come_back() {
         Some(&saves),
         PLAYERS,
     );
-    // The holder carries its component: the engine keeps the holder's record
-    // offline, untouched, while the component's mod is missing.
-    assert_eq!(w.by_id_within(id, 120), None, "the holder is kept offline");
-    let warnings = w.warnings();
+    // The holder loads without the keeper's component, which stays an offline
+    // record beside it [X7], and the start report names it under the mod.
+    let away = w
+        .by_id(id)
+        .expect("the holder loads without the removed mod's component");
+    assert_eq!(w.ints(away, &public), None, "its component is kept offline");
+    let report = offline_report(&mut w);
+    let things = report
+        .mods
+        .get(KEEPER)
+        .unwrap_or_else(|| panic!("the keeper's things are reported: {report:#?}"));
     assert!(
-        warnings.iter().any(|l| l.contains("retained offline")
-            && l.contains(&format!("missing component/mod {public}"))),
-        "it says so: {warnings:#?}"
+        things.components.contains_key(&format!("{KEEPER}:keeper")),
+        "{report:#?}"
     );
+    assert_eq!(things.paused_calls, 1, "{report:#?}");
     let name = unknown_name(&mut w, pos);
     assert!(
         name.as_deref().is_some_and(|n| n.contains(&stone)),
@@ -189,9 +215,14 @@ fn a_removed_mods_things_stay_offline_and_come_back() {
     // Ada's pebbles are of a kind no loaded mod declares: placeholders, none of
     // them a pebble.
     assert_eq!(holds(&mut w, PEBBLE), 0, "no pebble kind is known");
-    // Its paused call is kept with the holder's record, and nothing runs it.
+    // Its paused call is kept, and nothing runs it: the holder stays as it is.
     w.play(8.0);
-    assert!(support::tasks(&mut w.server, KEEPER).is_empty());
+    let kept: Vec<u64> = support::tasks(&mut w.server, KEEPER)
+        .into_iter()
+        .map(|(_, r)| r.id)
+        .collect();
+    assert_eq!(kept, paused, "the call is kept, not run");
+    assert_eq!(w.ints(away, &public), None);
     w.stop();
 
     // Put back: everything as it was, and the call carries on.
@@ -200,7 +231,7 @@ fn a_removed_mods_things_stay_offline_and_come_back() {
         Some(&saves),
         PLAYERS,
     );
-    let holder = w.by_id(id).expect("the holder loads");
+    let holder = w.by_id(id).expect("the same holder loads");
     assert_eq!(
         w.server.block_at(pos).unwrap().as_deref(),
         Some(stone.as_str())
