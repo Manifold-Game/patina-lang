@@ -403,13 +403,21 @@ fn mods_without_creatures_are_what_main_builds() {
 /// sum of the two above, byte for byte, but for the grapple's source, one byte under
 /// the sum (27,906, not 27,907; not traced: the two changes' source bytes are not
 /// strictly additive); shipped, the sum exactly (21,174).
+///
+/// r9/answers (R8-4, owner 2026-12-05): the engine refuses a call to a component the
+/// entity lacks whether or not the run read it, so r8/quests' has-check before the call
+/// is gone, and each mod that calls another mod's component is that check's bytes
+/// smaller: nova 229 bytes fewer (208 shipped; 40,842 / 31,216 before), grapple 229
+/// (208; 27,906 / 21,174: the source r8/run-actor's alone, so the integration's byte
+/// under the sum was the check's), towers 181 (181; 72,678 / 59,320), auction 395 (354;
+/// 47,721 / 37,069). The belt, the coin and the beltworks are byte for byte as they were.
 const MAIN: [(&str, (usize, usize)); 7] = [
-    ("patina-nova", (40_842, 31_216)),
+    ("patina-nova", (40_613, 31_008)),
     ("patina-belt", (29_351, 21_719)),
-    ("patina-grapple", (27_906, 21_174)),
-    ("patina-towers", (72_678, 59_320)),
+    ("patina-grapple", (27_677, 20_966)),
+    ("patina-towers", (72_497, 59_139)),
     ("patina-coin", (33_844, 25_313)),
-    ("patina-auction", (47_721, 37_069)),
+    ("patina-auction", (47_326, 36_715)),
     ("patina-beltworks", (35_528, 27_019)),
 ];
 

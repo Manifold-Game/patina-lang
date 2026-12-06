@@ -168,7 +168,10 @@ fn the_coin_mod_and_the_towers_are_as_they_were() {
     // 992.
     // The r8 integration (2026-12-05): both merged, each mod's growth the sum of the
     // two, measured: the coin 147 (run-actor's alone), the towers 181 + 992.
-    assert_eq!((coin, towers), (33_938, 72_599));
+    // r9/answers (R8-4, owner 2026-12-05; 72,599 before): the engine refuses a call to
+    // a component the entity lacks whether or not the run read it, so r8/quests'
+    // has-check before the call is gone: the towers 181 bytes fewer; the coin as it was.
+    assert_eq!((coin, towers), (33_938, 72_418));
 }
 
 /// E13 (feature `player_lookup`): a mod built against an engine that finds one

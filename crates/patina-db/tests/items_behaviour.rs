@@ -1293,14 +1293,6 @@ fn an_items_id_crosses_to_another_mods_function_as_its_value() {
         }
         Ok(vec![])
     });
-    // The holder (handle 4) carries the tracker, which the call asks first (Q37).
-    h.parts.insert(
-        (
-            4,
-            patina_manifold::xcalls::component_type("tracking", "Tracker"),
-        ),
-        Vec::new(),
-    );
     let calls: Rc<RefCell<Vec<Vec<u8>>>> = Rc::default();
     let seen = Rc::clone(&calls);
     h.on("manifold:interop/calls#call", move |cx, args| {
