@@ -95,7 +95,7 @@ wasm = \"titles.component.wasm\"
 data_format = 1
 
 [deps]
-base-quests = \"^0.4\"
+base-quests = \"^0.5\"
 base-items = \"^0.1\"
 base-player = \"^0.1\"
 
@@ -181,7 +181,7 @@ kind = \"data-pack\"
 data_format = 1
 
 [deps]
-base-quests = \"^0.4\"
+base-quests = \"^0.5\"
 "
         ),
     );

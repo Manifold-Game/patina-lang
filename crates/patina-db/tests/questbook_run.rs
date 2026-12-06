@@ -3078,6 +3078,8 @@ enum R {
     Unlock(&'static str),
     /// base's `CoinReward(amount:)`: coins earned into the player's purse.
     Coins(i64),
+    /// The test's `HolderNote(name:)`: given to the holder, it says so.
+    Note(&'static str),
 }
 
 fn reward_bytes(b: Bytes, r: &R) -> Bytes {
@@ -3093,6 +3095,7 @@ fn reward_bytes(b: Bytes, r: &R) -> Bytes {
         R::Loot(table) => b.text("LootReward").text(table),
         R::Unlock(name) => b.text("TeamUnlock").text(name),
         R::Coins(n) => b.text("CoinReward").int(*n),
+        R::Note(name) => b.text("HolderNote").text(name),
     }
 }
 
@@ -3179,6 +3182,9 @@ struct Book {
     /// Each chapter's count, after `shown`: its key, its done quests that count and how
     /// many count.
     chapters: Vec<(String, i64, i64)>,
+    /// A repeating quest's rounds a player hadn't claimed when it reset (Patina R8-5),
+    /// after `chapters`: the quest's full id, the player's id and how many rounds.
+    owed: Vec<(String, String, i64)>,
 }
 
 fn book_of(bytes: &[u8]) -> Book {
@@ -3250,6 +3256,14 @@ fn book_of(bytes: &[u8]) -> Book {
             chapters.push((chapter, done, int(bytes, &mut at)));
         }
     }
+    let mut owed = Vec::new();
+    if at < bytes.len() {
+        for _ in 0..uint(bytes, &mut at) {
+            let quest = text(bytes, &mut at);
+            let player = text(bytes, &mut at);
+            owed.push((quest, player, int(bytes, &mut at)));
+        }
+    }
     assert_eq!(at, bytes.len(), "the book read whole");
     Book {
         open,
@@ -3260,6 +3274,7 @@ fn book_of(bytes: &[u8]) -> Book {
         options,
         shown,
         chapters,
+        owed,
     }
 }
 
@@ -4169,7 +4184,11 @@ fn base_visible_quests_are_listed_and_optional_ones_not_counted() {
     let chapter = |done| vec![("game:harvest".to_string(), done, 4)];
     nudge(&mut r.run, &world);
     let book = r.book(ANNE.body);
-    assert_eq!(book.open, [id("a"), id("d"), id("e")]);
+    assert_eq!(
+        book.open,
+        [id("a"), id("e")],
+        "d is open, a secret kept off Anne's machine (R8-6)"
+    );
     assert_eq!(
         book.shown,
         [
@@ -4204,7 +4223,8 @@ fn base_visible_quests_are_listed_and_optional_ones_not_counted() {
 /// and claimed at 1 s, is still done a moment before its hour is up. At the hour the
 /// book's next look resets it: open again (listed so), who may claim it and who has
 /// gone with the round, so a claim gives nothing until Anne does it again, and then
-/// gives again. `odd`, whose period is no whole number and unit (`1x`), never resets.
+/// gives again. A period that is no time is the build's error now (R8-5,
+/// `quests_options`); `zero`, of no length, never resets.
 #[test]
 fn base_a_repeating_quest_resets_on_real_time_and_is_claimed_again() {
     let Some(backend) = backend() else { return };
@@ -4219,13 +4239,13 @@ fn base_a_repeating_quest_resets_on_real_time_and_is_claimed_again() {
     let mut r = base_rig(
         &backend,
         &linked,
-        base_chapter(0, &[quest("daily", "1h"), quest("odd", "1x")]),
+        base_chapter(0, &[quest("daily", "1h"), quest("zero", "0s")]),
         vec![ANNE],
         &[],
     );
     let world = Rc::clone(&r.world);
     let daily = "game:harvest/daily";
-    let odd = "game:harvest/odd";
+    let odd = "game:harvest/zero";
     let claim_key = format!("{daily}/{}", ANNE.id());
     happened(&mut r.run, &world, ANNE, Seen::Killed(PREY));
     claim(&mut r.run, ANNE, daily);
@@ -4244,7 +4264,7 @@ fn base_a_repeating_quest_resets_on_real_time_and_is_claimed_again() {
     nudge(&mut r.run, &world);
     let book = r.book(ANNE.body);
     assert_eq!(book.open, [daily]);
-    assert_eq!(book.done, [odd], "`1x` is no period: odd stays done");
+    assert_eq!(book.done, [odd], "a period of no length: zero stays done");
     assert!(book.claimed.is_empty(), "{book:?}");
     assert!(
         book.eligible.iter().all(|k| !k.starts_with(daily)),
@@ -4264,4 +4284,290 @@ fn base_a_repeating_quest_resets_on_real_time_and_is_claimed_again() {
     assert_eq!(book.done, [daily, odd]);
     assert_eq!(book.claimed, [claim_key]);
     assert_eq!(world.borrow().minted.len(), 2);
+}
+
+/// R8-5 (the owner's decision, 2026-12-05): a repeating quest's round a player hadn't
+/// claimed when it reset stays theirs, one claim a round. Anne does `daily` and claims
+/// nothing; it resets on the hour and she is owed that round, listed so; she does it
+/// again and lets it reset again, owed two; done a third time, her claims take the two
+/// rounds owed first, oldest first, then the round done now, each giving its bread, and
+/// a fourth gives nothing.
+#[test]
+fn base_a_rounds_unclaimed_rewards_stay_claimable_after_it_resets() {
+    let Some(backend) = backend() else { return };
+    let linked = base_questbook(&backend);
+    let quest = Bq {
+        id: "daily",
+        kills: vec![("kill", PREY, 1)],
+        rewards: vec![("bread", R::Items("base:bread", 1))],
+        repeat: Some("1h"),
+        ..Bq::default()
+    };
+    let mut r = base_rig(
+        &backend,
+        &linked,
+        base_chapter(0, &[quest]),
+        vec![ANNE],
+        &[],
+    );
+    let world = Rc::clone(&r.world);
+    let daily = "game:harvest/daily";
+    let owed = |n: i64| vec![(daily.to_string(), ANNE.id(), n)];
+    let hour = 3_600_000;
+    let at = |world: &Rc<RefCell<World>>, ms: u64| world.borrow_mut().now_ms = ms;
+
+    // Round 1, done at 1 s and not claimed; it resets at the hour, and is owed.
+    happened(&mut r.run, &world, ANNE, Seen::Killed(PREY));
+    assert_eq!(r.book(ANNE.body).done, [daily]);
+    at(&world, 1_000 + hour);
+    nudge(&mut r.run, &world);
+    let book = r.book(ANNE.body);
+    assert_eq!(book.open, [daily], "open again: {book:?}");
+    assert!(book.done.is_empty() && book.eligible.is_empty(), "{book:?}");
+    assert_eq!(book.owed, owed(1), "her round 1 stays hers");
+
+    // Round 2, done and left to reset too: two owed.
+    happened(&mut r.run, &world, ANNE, Seen::Killed(PREY));
+    at(&world, 1_000 + 3 * hour);
+    nudge(&mut r.run, &world);
+    assert_eq!(r.book(ANNE.body).owed, owed(2));
+
+    // Round 3, done now: the two owed first, then this one.
+    happened(&mut r.run, &world, ANNE, Seen::Killed(PREY));
+    assert_eq!(r.book(ANNE.body).done, [daily]);
+    claim(&mut r.run, ANNE, daily);
+    assert_eq!(world.borrow().minted.len(), 1);
+    let book = r.book(ANNE.body);
+    assert_eq!(book.owed, owed(1), "the oldest round's claim");
+    assert!(book.claimed.is_empty(), "round 3 still to claim: {book:?}");
+    claim(&mut r.run, ANNE, daily);
+    assert_eq!(world.borrow().minted.len(), 2);
+    assert!(r.book(ANNE.body).owed.is_empty(), "every round owed claimed");
+    claim(&mut r.run, ANNE, daily);
+    assert_eq!(world.borrow().minted.len(), 3, "round 3's own claim");
+    assert_eq!(
+        r.book(ANNE.body).claimed,
+        [format!("{daily}/{}", ANNE.id())]
+    );
+    claim(&mut r.run, ANNE, daily);
+    assert_eq!(world.borrow().minted.len(), 3, "nothing more");
+}
+
+/// A reward kind of the test's, beside base's: given to the holder, it says so
+/// (`print.warn`), so each giving is seen.
+const HOLDER_NOTE: &str = "pub struct HolderNote: QuestReward {
+    name: string
+
+    fn give(to: Player, choice: int?) acts {}
+
+    fn give_holder(holder: Holder) acts {
+        print.warn(\"holder given {name}\")
+    }
+}
+";
+
+/// R8-5: a round's rewards for the holder (`give_holder`) are given once a round, at
+/// its first claim, also when that claim comes after the quest reset. Anne and Cara's
+/// party does `daily`; Anne claims round 1 (its holder's reward given), Cara doesn't.
+/// It resets, Cara owing round 1, whose holder's reward a claim gave. Round 2: nobody
+/// claims, and it resets, Anne and Cara each owing it and its holder's reward owed
+/// too. Cara's two claims (round 1, then round 2) give it once; Anne's claim of round
+/// 2 gives it no more. Round 3's own claim from the party's book gives its own.
+#[test]
+fn base_a_rounds_holder_rewards_are_given_once_at_its_first_claim_after_a_reset() {
+    let Some(backend) = backend() else { return };
+    let mut db = Db::new(Arc::clone(&backend));
+    let mut a = questbook_assets();
+    a.add("loot_table", "game:chest");
+    a.add("item", "game:apple");
+    db.set_assets(a);
+    for (path, text) in base_scripts() {
+        db.set_file(&format!("scripts/{path}"), text);
+    }
+    db.set_file("scripts/note.pta", HOLDER_NOTE.to_string());
+    db.set_data("data/quests/harvest.ron", BASE_CHAPTER.to_string());
+    db.set_data(
+        "scope_components/realm.ron",
+        read("tests/mods/patina-quests/data/scope_components/realm.ron"),
+    );
+    let linked = linked(db.build(MOD, &Default::default()));
+    let quest = Bq {
+        id: "daily",
+        kills: vec![("kill", PREY, 1)],
+        rewards: vec![("note", R::Note("gate"))],
+        repeat: Some("1h"),
+        ..Bq::default()
+    };
+    let mut r = base_rig(
+        &backend,
+        &linked,
+        base_chapter(0, &[quest]),
+        vec![ANNE, CARA],
+        &[ANNE, CARA],
+    );
+    let world = Rc::clone(&r.world);
+    let daily = "game:harvest/daily";
+    let given = |world: &Rc<RefCell<World>>| {
+        world
+            .borrow()
+            .warnings
+            .iter()
+            .filter(|w| w.contains("holder given gate"))
+            .count()
+    };
+    let hour = 3_600_000;
+
+    // Round 1: Anne's claim gives the holder's reward; Cara leaves hers.
+    happened(&mut r.run, &world, ANNE, Seen::Killed(PREY));
+    claim(&mut r.run, ANNE, daily);
+    assert_eq!(given(&world), 1);
+    world.borrow_mut().now_ms = 1_000 + hour;
+    nudge(&mut r.run, &world);
+    assert_eq!(
+        r.book(PARTY.0).owed,
+        [(daily.to_string(), CARA.id(), 1)],
+        "Cara owes round 1"
+    );
+
+    // Round 2, claimed by nobody, resets: both owe it, and the holder's reward with it.
+    happened(&mut r.run, &world, ANNE, Seen::Killed(PREY));
+    world.borrow_mut().now_ms = 1_000 + 3 * hour;
+    nudge(&mut r.run, &world);
+    let mut owed = vec![
+        (daily.to_string(), ANNE.id(), 1),
+        (daily.to_string(), CARA.id(), 2),
+    ];
+    owed.sort();
+    let mut book_owed = r.book(PARTY.0).owed;
+    book_owed.sort();
+    assert_eq!(book_owed, owed);
+
+    claim(&mut r.run, CARA, daily);
+    claim(&mut r.run, CARA, daily);
+    assert_eq!(given(&world), 2, "round 2's holder's reward, once");
+    claim(&mut r.run, ANNE, daily);
+    assert_eq!(given(&world), 2, "not again for Anne's claim of round 2");
+    assert!(r.book(PARTY.0).owed.is_empty());
+
+    // Round 3, done now: Anne's claim of round 1, recorded in her own book too, doesn't
+    // refuse her this round's (the record counts where her own book made her
+    // eligible), and its first claim gives the holder's reward.
+    happened(&mut r.run, &world, ANNE, Seen::Killed(PREY));
+    claim(&mut r.run, ANNE, daily);
+    assert_eq!(given(&world), 3, "round 3's holder's reward");
+    assert_eq!(
+        r.book(PARTY.0).claimed,
+        [format!("{daily}/{}", ANNE.id())]
+    );
+}
+
+/// R8-6 (the owner's decision, 2026-12-05): a secret quest's id doesn't reach the
+/// player's machine until it is done. `s` (`when_done`) and `a` both open at once and
+/// each takes two kills: after one, Anne's synced book has `a` open and counted, and
+/// nothing of `s`, which the server counts all the same; the second completes both,
+/// and `s` is with the done, revealed. An edit that makes `s` shown (`always`) while it
+/// is open puts it, and its count, on her machine at the next look.
+#[test]
+fn base_a_secrets_id_stays_off_the_players_machine_until_it_is_done() {
+    let Some(backend) = backend() else { return };
+    let linked = base_questbook(&backend);
+    let q = |id, visible| Bq {
+        id,
+        kills: vec![("kill", PREY, 2)],
+        visible,
+        ..Bq::default()
+    };
+    let quests = [q("a", 0), q("s", 2)];
+    let mut r = base_rig(&backend, &linked, base_chapter(0, &quests), vec![ANNE], &[]);
+    let world = Rc::clone(&r.world);
+    let a = "game:harvest/a";
+    let secret = "game:harvest/s";
+    happened(&mut r.run, &world, ANNE, Seen::Killed(PREY));
+    let book = r.book(ANNE.body);
+    assert_eq!(book.open, [a]);
+    assert_eq!(book.counts, [format!("{a}/kill=1")]);
+    let synced = progress(&mut r.run, ANNE.body);
+    assert!(
+        !String::from_utf8_lossy(&synced).contains("harvest/s"),
+        "the secret's id is nowhere in what reaches Anne's machine"
+    );
+
+    // An edit shows `s` while it is open: its row and count reach her machine.
+    {
+        let mut w = world.borrow_mut();
+        w.chapters = vec![(
+            "game:harvest".into(),
+            base_chapter(0, &[q("a", 0), q("s", 0)]),
+        )];
+        w.revision += 1;
+    }
+    nudge(&mut r.run, &world);
+    let book = r.book(ANNE.body);
+    assert_eq!(book.open, [a, secret]);
+    assert_eq!(
+        book.counts,
+        [format!("{a}/kill=1"), format!("{secret}/kill=1")],
+        "counted while it was a secret"
+    );
+    // And a secret again: off her machine once more, still counted.
+    {
+        let mut w = world.borrow_mut();
+        w.chapters = vec![("game:harvest".into(), base_chapter(0, &quests))];
+        w.revision += 1;
+    }
+    nudge(&mut r.run, &world);
+    assert_eq!(r.book(ANNE.body).open, [a]);
+
+    // The second kill completes both: the secret is done, so revealed.
+    happened(&mut r.run, &world, ANNE, Seen::Killed(PREY));
+    let book = r.book(ANNE.body);
+    assert_eq!(book.done, [a, secret]);
+    assert!(book.open.is_empty() && book.counts.is_empty(), "{book:?}");
+}
+
+/// R8-5: a data file's time is checked at the build; a data pack no build checked can
+/// still hold one that is no time (`"1dd"`), and reading it fails the run in words,
+/// never a quest that silently can't repeat.
+#[test]
+fn base_a_time_no_build_checked_that_is_no_time_fails_the_read() {
+    let Some(backend) = backend() else { return };
+    let linked = base_questbook(&backend);
+    let quest = Bq {
+        id: "daily",
+        kills: vec![("kill", PREY, 1)],
+        repeat: Some("1dd"),
+        ..Bq::default()
+    };
+    let mut r = base_rig(
+        &backend,
+        &linked,
+        base_chapter(0, &[quest]),
+        vec![ANNE],
+        &[],
+    );
+    let b = Bytes::default()
+        .uint(ANNE.peer)
+        .uint(ANNE.high)
+        .uint(ANNE.low)
+        .uint(ANNE.body)
+        .uint(ANNE.body_id)
+        .uint(1)
+        .text(PREY)
+        .done();
+    const AT: u32 = 3 << 20;
+    r.run.m.mem.ensure(AT + b.len() as u32 + 8);
+    r.run.m.mem.write(AT, &b).unwrap();
+    let failed = r.run.call(
+        "patina.dispatch.Questbook.on.game:happenings.happened",
+        &[
+            Val::I32(1),
+            Val::I64(CARRIER.0 as i64),
+            Val::I64(CARRIER.1 as i64),
+            Val::I64(i64::from(AT)),
+            Val::I64(0),
+        ],
+    );
+    assert!(failed.is_err(), "{failed:?}");
+    let said = format!("{:?}", r.run.host().failing);
+    assert!(said.contains("is no time"), "{said}");
 }

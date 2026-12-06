@@ -21,8 +21,9 @@
 
 mod prey;
 mod support;
-// base-quests 0.4.4 at run time: a claim without a purse, what the screen lists, and
-// quests that repeat (Patina round 8: Q37, Q6).
+// base-quests at run time: a claim without a purse, what the screen lists, quests
+// that repeat, and secrets kept off the player's machine (Patina rounds 8 and 9: Q37,
+// Q6, R8-5, R8-6).
 #[path = "base_questbook/runtime.rs"]
 mod runtime;
 
@@ -92,6 +93,9 @@ struct Book {
     /// Each chapter's key, how many of its quests that count are done, and how many
     /// count (its optional ones not).
     chapters: Vec<(String, i64, i64)>,
+    /// A repeating quest's rounds a player hadn't claimed when it reset (base-quests
+    /// 0.5.0, Patina R8-5): the quest's full id, the player's id and how many rounds.
+    owed: Vec<(String, String, i64)>,
 }
 
 /// [`book`], and then who has claimed (`claimed: [string: Moment]`, keyed
@@ -132,6 +136,13 @@ fn whole_book(bytes: &[u8]) -> Book {
             (chapter, done, int_at(bytes, &mut at))
         })
         .collect();
+    let owed = (0..varint(bytes, &mut at))
+        .map(|_| {
+            let quest = text_at(bytes, &mut at);
+            let player = text_at(bytes, &mut at);
+            (quest, player, int_at(bytes, &mut at))
+        })
+        .collect();
     Book {
         open,
         counts,
@@ -141,6 +152,7 @@ fn whole_book(bytes: &[u8]) -> Book {
         options,
         shown,
         chapters,
+        owed,
     }
 }
 
@@ -193,7 +205,7 @@ wasm = \"{name}.component.wasm\"
 data_format = 1
 
 [deps]
-base-quests = \"^0.4\"
+base-quests = \"^0.5\"
 base-items = \"^0.1\"
 base-player = \"^0.1\"
 
@@ -1169,7 +1181,7 @@ kind = \"data-pack\"
 data_format = 1
 
 [deps]
-base-quests = \"^0.4\"
+base-quests = \"^0.5\"
 {GAME} = \"^0.1\"
 "
             ),
