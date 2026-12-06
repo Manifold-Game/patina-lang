@@ -335,6 +335,38 @@ Two guard tests land with the stages that make them true:
   It works like the engine's layer guard, with an exact allowlist that only shrinks.
 - **Stage 8:** no core crate depends on `patina-manifold` by any route.
 
+## Core words and host words (added 2026-12-06, before stage 4)
+
+Host-declared words are unusual. Most engines extend a fixed language with annotations,
+because they don't own the language. That makes word ownership a rule to settle now, while
+Manifold is the only host. Three questions need answers: which words the core may grow into,
+what happens when two sources declare one word, and how the core adds a keyword without
+breaking anyone's code.
+
+1. **Two lists the core owns.**
+   - *Core keywords:* the parser's `is_reserved` list, plus the words the core recognises by
+     position (`every`, `struct`, `enum`, `trait`, `with`, `upgrade`, `was`, `acts`, `host`
+     and the others stages 2–4 leave in core).
+   - *Future words:* a short list the core may want later, such as `async`, `await`, `yield`,
+     `const`, `static`, `type`, `impl`, `where`, `loop`, `macro`, `use`, `as` and `dyn`.
+     Stage 4 fixes the exact list from the grammar's plans.
+
+   A host profile may declare **no word on either list**. Loading a profile that does is an
+   error that names the word and the list.
+2. **Reserving a word is about profiles, not user names.** A future word stays a legal
+   identifier in scripts until the core actually takes it. Listing it only stops hosts from
+   claiming it, so the list costs existing code nothing.
+3. **The core takes a new keyword only in a new edition.** A manifest's `edition` key (default:
+   the edition the project was made with) decides whether a future word is a keyword. Old
+   projects keep compiling forever, and moving up an edition comes with a mechanical rewrite
+   (`patina fix --edition`).
+4. **Merging profiles.** A host may build its profile from several sources, for example
+   Bevy plug-ins that each declare words. Identical declarations of one word merge. Different
+   declarations are a load error that names both sources. No word is silently shadowed.
+5. **Tooling outside the language server.** Words are recognised by shape (stage 2), so a
+   generic editor grammar can highlight host words in their positions without knowing the
+   host.
+
 ## Risks
 
 - **Stack budget.** Hooks in `expr` and `name` would cost stack frames. Keep calls at leaves
