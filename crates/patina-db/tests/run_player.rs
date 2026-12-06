@@ -384,8 +384,12 @@ fn diver(depth: u32) -> String {
 /// The diver's task, started by a use and run to its wait: the stack it paused
 /// with (empty when it did not), and the reasons the run failed for.
 fn dive(backend: &std::sync::Arc<patina_manifold::Backend>, depth: u32) -> (usize, Vec<String>) {
-    let src = diver(depth);
-    let linked = linked(build(backend, &[("diver.pta", &src)]));
+    dive_of(backend, &diver(depth))
+}
+
+/// [`dive`] of a `Diver` written as `src`.
+fn dive_of(backend: &std::sync::Arc<patina_manifold::Backend>, src: &str) -> (usize, Vec<String>) {
+    let linked = linked(build(backend, &[("diver.pta", src)]));
     let parts = |h: &mut Scripted| {
         h.parts.insert((POST.0, part("diver")), vec![]);
         h.parts.insert(
@@ -426,6 +430,84 @@ fn a_players_task_keeps_them_as_one_of_the_engines_32_frames() {
         failing
             .iter()
             .any(|f| f.contains("at most 32, or 31 in a run a player caused")),
+        "{failing:#?}"
+    );
+}
+
+/// `Diver` again, but nothing it does edits, and the one call it makes on another
+/// entity is of its own mod's `Pinger`, which runs inside its run: it calls no other
+/// mod (`tests/mods/patina-probes`' `deep.pta` beside its `duel.pta`).
+fn own_caller(depth: u32) -> String {
+    format!(
+        "component Pinger {{
+    sync var pings = 0
+
+    pub fn ping() {{
+        pings += 1
+    }}
+}}
+
+component Diver {{
+    sync var stage = 0
+
+    on use(player: Player) {{
+        start dive({depth})
+    }}
+
+    fn poke(other: Entity with Pinger) {{
+        other.Pinger.ping()
+    }}
+
+    fn dive(n: int) {{
+        if n > 0 {{
+            dive(n - 1)
+            return
+        }}
+        stage = 2
+        wait 1s
+        stage = 3
+    }}
+}}
+"
+    )
+}
+
+/// The cause of round 8's `probes_server::a_call_that_waits_nested_too_deep_fails_at_the_call`:
+/// a call of the mod's own component on another entity was taken for a call into
+/// another mod, so a mod that calls none kept the run's player at its tasks' bottom,
+/// and its calls that wait could nest one frame less than the engine's 32 [Q34, B6].
+#[test]
+fn a_mod_that_calls_only_its_own_components_keeps_no_player_and_all_32_frames() {
+    let Some(backend) = backend() else { return };
+    let linked = linked(build(&backend, &[("diver.pta", &own_caller(31))]));
+    let text: String = linked
+        .pir
+        .functions
+        .iter()
+        .map(patina_ir::print::function)
+        .collect();
+    assert!(
+        text.contains("patina.remote.Pinger.ping"),
+        "the diver calls its own Pinger on another entity"
+    );
+    assert!(
+        linked.pir.function(patina_manifold::carry::CARRY).is_none(),
+        "nothing to carry"
+    );
+    assert!(!text.contains("carry-player"), "no player carried");
+    assert!(!linked.player_frame, "no player kept at a task's bottom");
+    // 31 deep is 32 frames of calls, all the engine's.
+    let (kept, failing) = dive_of(&backend, &own_caller(31));
+    assert_eq!(kept, 32, "{failing:#?}");
+    assert!(failing.is_empty(), "{failing:#?}");
+    // 32 deep would be 33: refused at the call, in the words of a mod that keeps no
+    // player.
+    let (kept, failing) = dive_of(&backend, &own_caller(32));
+    assert_eq!(kept, 0, "not paused");
+    assert!(
+        failing
+            .iter()
+            .any(|f| f.contains("nested too deep (at most 32)")),
         "{failing:#?}"
     );
 }

@@ -162,8 +162,10 @@ A call to a function that waits makes the caller wait with it, as one task: if t
 is stopped, every function in it stops. The function must be the component's own, or a
 `needs` component's on the same entity: a waiting function of a component on another
 entity, or of another mod, can't be called yet. Calls that wait nest at most 32 deep; the call
-that would make the 33rd fails the run at that call. In a mod that edits the world, a task a
-player caused keeps that player as one of the 32, so its calls nest at most 31 deep.
+that would make the 33rd fails the run at that call. In a mod that edits the world or calls
+another mod's functions, a task a player caused keeps that player as one of the 32, so its
+calls nest at most 31 deep. Calling the mod's own components on other entities is not
+calling another mod.
 
 ## `start` and `Task`
 

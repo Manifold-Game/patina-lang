@@ -48,17 +48,18 @@ pub const CALLED_ENTRIES: [&str; 3] = [
 ];
 
 /// The names a mod's code calls another mod's functions by, before the glue that
-/// makes the engine's calls of them is built: what tells, when the run's player is
-/// decided, that a mod may carry it to another.
-const CROSS_MOD_PREFIXES: [&str; 8] = [
+/// makes the engine's calls of them is built, when what follows the prefix is a
+/// dependency's function (`<mod>::<Component>.<fn>`, as [`LinkInput::foreign`]
+/// names them): what tells, when the run's player is decided, that a mod may carry
+/// it to another. The same prefixes name a call of the mod's own component on
+/// another entity (`patina.remote.Duel.strike`), which runs inside the caller's run
+/// and carries nothing.
+///
+/// [`LinkInput::foreign`]: crate::LinkInput::foreign
+const REMOTE_PREFIXES: [&str; 3] = [
     "patina.remote.",
     "patina.remote_wait.",
     "patina.guard.remote.",
-    "patina.each.",
-    "patina.trait.",
-    "patina.guard.trait.",
-    "patina.item_trait.",
-    patina_ir::DATA_CALL_STRUCT,
 ];
 
 /// Whether the engine carries the run's player into another mod's call.
@@ -75,19 +76,43 @@ const TRAIT_PREFIXES: [&str; 4] = [
 ];
 
 /// Whether a mod's code calls another mod's functions: then its runs' player is
-/// kept so it can follow the call [Q34]. A call through a trait only another mod
-/// could offer (its own `pub` one or a dependency's) counts; one through a trait
-/// only the mod can name stays in the mod.
-pub fn calls_other_mods(m: &Module, prelude: &patina_sema::HostPrelude) -> bool {
+/// kept so it can follow the call [Q34]. A call of a dependency's function
+/// (`foreign`'s) counts, and one through a trait only another mod could offer (its
+/// own `pub` one or a dependency's), directly or on a struct a data value holds; a
+/// call of the mod's own component on another entity, or through a trait only the
+/// mod can name, stays in the mod. A mod that calls no other mod keeps no player at
+/// a paused call's bottom, so its calls that wait may nest the engine's whole 32
+/// frames deep.
+pub fn calls_other_mods(
+    m: &Module,
+    prelude: &patina_sema::HostPrelude,
+    foreign: &[patina_sema::ComponentSig],
+) -> bool {
+    let offered_elsewhere =
+        |t: &patina_sema::prelude::TraitSig| t.public || prelude.is_foreign(&t.name);
     let crosses = |name: &str| {
         if let Some(rest) = TRAIT_PREFIXES.iter().find_map(|p| name.strip_prefix(p)) {
             let t = rest.split('.').next().unwrap_or(rest);
             return prelude
                 .traits
                 .iter()
-                .any(|x| x.name == t && (x.public || prelude.is_foreign(&x.name)));
+                .any(|x| x.name == t && offered_elsewhere(x));
         }
-        CROSS_MOD_PREFIXES.iter().any(|p| name.starts_with(p))
+        // `patina.data.call_struct.<trait index>.<fn>`.
+        if let Some(rest) = name.strip_prefix(patina_ir::DATA_CALL_STRUCT) {
+            let t = rest.split('.').next().and_then(|t| t.parse::<usize>().ok());
+            return t
+                .and_then(|t| prelude.traits.get(t))
+                .is_none_or(offered_elsewhere);
+        }
+        REMOTE_PREFIXES
+            .iter()
+            .find_map(|p| name.strip_prefix(p))
+            .is_some_and(|qualified| {
+                foreign
+                    .iter()
+                    .any(|c| c.fns.iter().any(|f| f.qualified == qualified))
+            })
     };
     m.functions.iter().any(|f| {
         let mut found = false;

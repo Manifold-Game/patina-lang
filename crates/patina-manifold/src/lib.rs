@@ -1795,7 +1795,7 @@ impl Backend {
         // paused task's bottom keeps reading it there [Q36].
         glue.acts = blocks::edits_as_player(glue.fills, &m)
             || (carry::engine_carries(&self.bundle.description.features)
-                && carry::calls_other_mods(&m, input.prelude))
+                && carry::calls_other_mods(&m, input.prelude, input.foreign))
             || input.player_frame_kept;
         // Whose world `world` is [O8; reach].
         if m.functions.iter().any(|f| calls(&f.body, blocks::HERE_SET)) {
