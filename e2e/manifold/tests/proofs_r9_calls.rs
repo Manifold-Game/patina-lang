@@ -22,9 +22,20 @@ const CALLS: &str = "patina-r9-calls";
 const SPADE: &str = "patina-r9-calls-spade";
 
 /// The calling mod: the trait, a kind of data whose field is it, and the foreman that
-/// calls each job's tool when Ada uses it.
+/// calls each job's tool when Ada uses it. Its own `Hands` offers the trait too, as
+/// base-quests' `CoinReward` offers `QuestReward`: a trait no struct of the mod or its
+/// dependencies offers is a thing found in the world, not a value a field holds
+/// (lang-core-4). No job holds `Hands`.
 const CALLS_SCRIPT: &str = "pub trait Tool {
     fn work(at: BlockPos) -> int acts
+}
+
+pub struct Hands: Tool {
+    strength: int = 0
+
+    fn work(at: BlockPos) -> int acts {
+        return strength
+    }
 }
 
 pub data Job in \"jobs/\"
