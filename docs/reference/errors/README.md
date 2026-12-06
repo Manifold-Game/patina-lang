@@ -288,28 +288,28 @@ under.
 | [P0822](p08.md#p0822-a-closure-waits) | error | A closure waits | `patina-sema/check.rs` |
 | [P0823](p08.md#p0823-the-hosts-prelude-says-a-call-needs-a-permission-when-a-parameter-it-lacks-is-given) | error | The host's prelude says a call needs a permission when a parameter it lacks is given | `patina-sema/prelude.rs` |
 | [P0824](p08.md#p0824-a-fill-isnt-waited-for) | error | A fill isn't waited for | `patina-sema/check.rs` |
-| [P0825](p08.md#p0825-a-tag-is-changed-outside-a-press-or-on-another-entity) | error | A tag is changed outside a press, or on another entity | `patina-manifold/predict.rs` |
-| [P0826](p08.md#p0826-a-tag-is-changed-inside-server--) | error | A tag is changed inside `server { }` | `patina-manifold/predict.rs` |
+| [P0825](p08.md#p0825-a-tag-is-changed-outside-a-press-or-on-another-entity) | error | A tag is changed outside a press, or on another entity | `patina-manifold/handlers.rs` |
+| [P0826](p08.md#p0826-a-tag-is-changed-inside-server--) | error | A tag is changed inside `server { }` | `patina-manifold/handlers.rs` |
 | [P0830](p08.md#p0830-only-a-press-a-release-or-a-motions-end-can-be-predicted) | error | Only a press, a release or a motion's end can be predicted | `patina-sema/items.rs` |
 | [P0831](p08.md#p0831-server---outside-a-predicted-handler) | error | `server { }` outside a predicted handler | `patina-sema/check.rs` |
-| [P0832](p08.md#p0832-predicted-code-reads-a-plain-var) | error | Predicted code reads a plain var | `patina-manifold/predict.rs` |
-| [P0833](p08.md#p0833-predicted-code-changes-a-plain-var) | error | Predicted code changes a plain var | `patina-manifold/predict.rs` |
-| [P0834](p08.md#p0834-a-synced-var-changed-inside-server--) | error | A synced var changed inside `server { }` | `patina-manifold/predict.rs` |
-| [P0835](p08.md#p0835-predicted-code-does-what-only-the-server-does) | error | Predicted code does what only the server does | `patina-manifold/predict.rs` |
-| [P0836](p08.md#p0836-predicted-code-calls-a-function-on-another-entity) | error | Predicted code calls a function on another entity | `patina-manifold/predict.rs` |
-| [P0837](p08.md#p0837-predicted-code-emits-an-event-starts-a-task-or-moves-amounts) | error | Predicted code emits an event, starts a task or moves amounts | `patina-manifold/predict.rs` |
+| [P0832](p08.md#p0832-predicted-code-reads-a-plain-var) | error | Predicted code reads a plain var | `patina-manifold/handlers.rs` |
+| [P0833](p08.md#p0833-predicted-code-changes-a-plain-var) | error | Predicted code changes a plain var | `patina-manifold/handlers.rs` |
+| [P0834](p08.md#p0834-a-synced-var-changed-inside-server--) | error | A synced var changed inside `server { }` | `patina-manifold/handlers.rs` |
+| [P0835](p08.md#p0835-predicted-code-does-what-only-the-server-does) | error | Predicted code does what only the server does | `patina-manifold/handlers.rs` |
+| [P0836](p08.md#p0836-predicted-code-calls-a-function-on-another-entity) | error | Predicted code calls a function on another entity | `patina-manifold/handlers.rs` |
+| [P0837](p08.md#p0837-predicted-code-emits-an-event-starts-a-task-or-moves-amounts) | error | Predicted code emits an event, starts a task or moves amounts | `patina-manifold/handlers.rs` |
 | [P0838](p08.md#p0838-predicted-code-waits) | error | Predicted code waits | `patina-sema/check.rs` |
 | [P0839](p08.md#p0839-on-entitymotionended-without-predicted) | error | `on entity.motion.ended` without `predicted` | `patina-sema/items.rs` |
 | [P0840](p08.md#p0840-server---inside-server--) | error | `server { }` inside `server { }` | `patina-sema/check.rs` |
-| [P0841](p08.md#p0841-predicted-code-calls-a-function-that-cant-run-there) | error | Predicted code calls a function that can't run there | `patina-manifold/predict.rs` |
-| [P0842](p08.md#p0842-aim-read-outside-a-press-or-not-on-the-presser) | error | `aim` read outside a press, or not on the presser | `patina-manifold/predict.rs` |
-| [P0843](p08.md#p0843-a-local-from-outside-server---set-inside-it) | error | A local from outside `server { }` set inside it | `patina-manifold/predict.rs` |
+| [P0841](p08.md#p0841-predicted-code-calls-a-function-that-cant-run-there) | error | Predicted code calls a function that can't run there | `patina-manifold/handlers.rs` |
+| [P0842](p08.md#p0842-aim-read-outside-a-press-or-not-on-the-presser) | error | `aim` read outside a press, or not on the presser | `patina-manifold/handlers.rs` |
+| [P0843](p08.md#p0843-a-local-from-outside-server---set-inside-it) | error | A local from outside `server { }` set inside it | `patina-manifold/handlers.rs` |
 | [P0844](p08.md#p0844-a-predicted-handlers-component-has-nothing-the-players-machine-has) | error | A predicted handler's component has nothing the player's machine has | `patina-sema/items.rs` |
-| [P0845](p08.md#p0845-predicted-code-acts-on-another-entity) | error | Predicted code acts on another entity | `patina-manifold/predict.rs` |
-| [P0846](p08.md#p0846-predicted-code-reads-a-setting-only-the-server-can-resolve) | error | Predicted code reads a setting only the server can resolve | `patina-manifold/predict.rs` |
-| [P0847](p08.md#p0847-predicted-code-passes-on-the-entity-the-aim-hit) | error | Predicted code passes on the entity the aim hit | `patina-manifold/predict.rs` |
-| [P0848](p08.md#p0848-predicted-code-asks-worldall) | error | Predicted code asks `world.all` | `patina-manifold/predict.rs` |
-| [P0849](p08.md#p0849-a-call-through-a-trait-outside-server---in-a-predicted-handler) | error | A call through a trait outside `server { }` in a predicted handler | `patina-manifold/predict.rs` |
+| [P0845](p08.md#p0845-predicted-code-acts-on-another-entity) | error | Predicted code acts on another entity | `patina-manifold/handlers.rs` |
+| [P0846](p08.md#p0846-predicted-code-reads-a-setting-only-the-server-can-resolve) | error | Predicted code reads a setting only the server can resolve | `patina-manifold/handlers.rs` |
+| [P0847](p08.md#p0847-predicted-code-passes-on-the-entity-the-aim-hit) | error | Predicted code passes on the entity the aim hit | `patina-manifold/handlers.rs` |
+| [P0848](p08.md#p0848-predicted-code-asks-worldall) | error | Predicted code asks `world.all` | `patina-manifold/handlers.rs` |
+| [P0849](p08.md#p0849-a-call-through-a-trait-outside-server---in-a-predicted-handler) | error | A call through a trait outside `server { }` in a predicted handler | `patina-manifold/handlers.rs` |
 | [P0850](p08.md#p0850-client-code-changes-a-needed-components-var) | error | Client code changes a needed component's var | `patina-sema/check.rs` |
 | [P0851](p08.md#p0851-a-motions-values-are-too-large-for-the-engine) | error | A motion's values are too large for the engine | `patina-sema/items.rs` |
 | [P0852](p08.md#p0852-on-frame-in-a-server-component) | error | `on frame` in a server component | `patina-sema/items.rs` |
