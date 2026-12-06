@@ -321,7 +321,11 @@ not listed here is still open.
   wrapping would corrupt game state quietly, and behaviour that differed between dev
   and release would break replays and determinism, which depend on every machine
   running the same code the same way [decided under the owner's delegation,
-  2026-11-10]. <!-- proof: test e2e/manifold/tests/probes_server.rs::each_int_operator_overflows_as_a_fault; test crates/patina-ir/tests/overflow.rs::addition_faults_past_either_end; test crates/patina-ir/tests/overflow.rs::compound_assignment_and_negation_fault_too; test e2e/manifold/tests/counter.rs::the_click_counter_end_to_end; untested the same fault on the browser host (the browser backend cannot recover a failed instance: the overflow traps, the mod is disabled and the session halts, as e2e/browser/overflow shows) -->
+  2026-11-10]. On the browser host an overflow in a mod is a reported problem as on a
+  native one: the browser's wasm backend recovers the failed run's instance, a fresh
+  instance of the same component set back to the image `start` left
+  (`memory = "scratch"`), so the mod and the session carry on [R8-1; decided (owner,
+  2026-12-05)]. <!-- proof: test e2e/manifold/tests/probes_server.rs::each_int_operator_overflows_as_a_fault; test crates/patina-ir/tests/overflow.rs::addition_faults_past_either_end; test crates/patina-ir/tests/overflow.rs::compound_assignment_and_negation_fault_too; test e2e/manifold/tests/counter.rs::the_click_counter_end_to_end; test e2e/manifold/tests/proofs_r8_harness_browser_overflow.rs::an_int_overflow_fails_the_run_on_the_browser_host -->
 - Assets are literals: `@base:door_creak`. <!-- proof: ladder examples/scripts/01-door/mistakes/k1.pta; test e2e/manifold/tests/door.rs::the_locked_door_end_to_end -->
 - `text` is for player-facing words: it is collected for translation automatically, and
   `{count}` becomes a variable. `string` is internal and never translated [C11]. (Built
@@ -3164,6 +3168,9 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
   installed at an incompatible version (reported in the log and studio), the block and
   anything needing it are skipped. Optional data patches apply only when it is present;
   an installed optional dependency loads first. Glue mods suit deep integration [X5].
+  A dependency installed outside the range is skipped as a missing one is: a
+  `Patch(optional: true)` aimed at its entries is skipped at the data stage, with a log
+  line, though its own data loads [R8-3; decided (owner, 2026-12-05)].
   (Built since crossmod-1, the compiler's half: `if mod x { … } else { … }` is checked
   against the dependency's surface, its names exist only inside (P0621); since
   crossmod-unignore it runs, asking the engine whether the mod loaded (`calls.is-loaded`,
@@ -3171,7 +3178,7 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
   with its test (re-audit 2026-12-01).) A dependency's `pub block` named on a found block
   (`thing.block?.Conveyor`) is one of its names; its surface names its type's key, and a
   name two dependencies' blocks share is P0609 written bare, as a component's is [the
-  owner's decision, 2026-12-04]. <!-- proof: test crates/patina-db/tests/crossmod.rs::o_an_optional_dependencys_names_exist_only_inside_if_mod; error P0621; test crates/patina-db/tests/crossmod.rs::x5_a_dependencys_block_is_asked_of_a_found_block; test crates/patina-db/tests/crossmod.rs::x5_a_block_name_two_dependencies_share_says_which; test crates/patina-db/tests/crossmod.rs::x5_a_block_its_surface_names_no_key_for_is_refused; test crates/patina-db/tests/blocks_check.rs::a_pub_block_is_on_the_surface; test crates/patina-sema/tests/src/grade_test.rs::a_blocks_key_is_graded; test e2e/manifold/tests/crossmod.rs::an_if_mod_block_runs_only_when_the_mod_is_there; test e2e/manifold/tests/crossmod.rs::x5_an_optional_dependency_installed_outside_its_range_is_skipped; test e2e/manifold/tests/proofs_r7_c_load.rs::an_optional_dependency_loads_first_and_its_data_patch_applies_only_when_there; test crates/patina-db/tests/audit_deps.rs::an_optional_dependencys_component_in_a_with_is_inside_if_mod_only -->
+  owner's decision, 2026-12-04]. <!-- proof: test crates/patina-db/tests/crossmod.rs::o_an_optional_dependencys_names_exist_only_inside_if_mod; error P0621; test crates/patina-db/tests/crossmod.rs::x5_a_dependencys_block_is_asked_of_a_found_block; test crates/patina-db/tests/crossmod.rs::x5_a_block_name_two_dependencies_share_says_which; test crates/patina-db/tests/crossmod.rs::x5_a_block_its_surface_names_no_key_for_is_refused; test crates/patina-db/tests/blocks_check.rs::a_pub_block_is_on_the_surface; test crates/patina-sema/tests/src/grade_test.rs::a_blocks_key_is_graded; test e2e/manifold/tests/crossmod.rs::an_if_mod_block_runs_only_when_the_mod_is_there; test e2e/manifold/tests/crossmod.rs::x5_an_optional_dependency_installed_outside_its_range_is_skipped; test e2e/manifold/tests/proofs_r7_c_load.rs::an_optional_dependency_loads_first_and_its_data_patch_applies_only_when_there; test e2e/manifold/tests/proofs_r9_answers.rs::an_optional_patch_of_a_dependency_outside_its_range_is_skipped; test crates/patina-db/tests/audit_deps.rs::an_optional_dependencys_component_in_a_with_is_inside_if_mod_only -->
 - Each release publishes its interface (everything `pub` with its types, trait contracts,
   event parameters and public data keys), written by the compiler. The studio grades
   changes against the last release as breaking, compatible or internal, and publishing
@@ -4048,10 +4055,11 @@ except where marked]:
   on the trait. Every player carries a purse because base-quests' patch to the player
   archetype adds `base:coin_purse`, so its `CoinReward` asks `to.CoinPurse` with no check
   (without the patch line it is P0212); a game whose player has no purse fails the claim
-  at that line, and nothing is given or marked [Q37; decided (owner, 2026-12-05)]. A call
-  to a dependency's component asks first whether the entity carries it and fails the run
-  in the engine's words when it doesn't, since the engine refuses such a call only once
-  the run has read that component. <!-- proof: test crates/patina/tests/quests_driver.rs::base_quests_patch_tells_its_code_every_player_carries_a_purse; test crates/patina-db/tests/x4_calls.rs::a_call_to_a_dependencys_component_asks_first_whether_the_entity_carries_it; test crates/patina-db/tests/questbook_run.rs::base_a_coin_reward_for_a_player_without_a_purse_fails_the_claim; test e2e/manifold/tests/base_questbook/runtime.rs::a_coin_reward_for_a_player_without_a_purse_fails_the_claim; test crates/patina-db/tests/questbook_run.rs::a_coins_reward_is_minted_into_the_players_purse; test e2e/manifold/tests/quests_x4.rs::a_dependents_mint_reaches_the_owners_purse; test crates/patina-db/tests/questbook_run.rs::a_coins_reward_for_a_player_without_a_purse_fails_the_claim; test e2e/manifold/tests/base_questbook.rs::a_games_own_task_and_reward_run_in_base_questbook_and_are_claimed_once -->
+  at that line, and nothing is given or marked [Q37; decided (owner, 2026-12-05)]. The
+  engine refuses a call to a component the entity lacks whether or not the caller's run
+  read that component, so a call to a dependency's component needs no check of its own:
+  the claim fails in the engine's words, and a run on the presser's machine, where the
+  component isn't staged, calls as before [R8-4; decided (owner, 2026-12-05)]. <!-- proof: test crates/patina/tests/quests_driver.rs::base_quests_patch_tells_its_code_every_player_carries_a_purse; test crates/patina-db/tests/x4_calls.rs::a_call_to_a_dependencys_component_leaves_whether_the_entity_carries_it_to_the_engine; test e2e/manifold/tests/grapple.rs::a_grapple_is_predicted_pulls_and_ends_in_agreement; test crates/patina-db/tests/questbook_run.rs::base_a_coin_reward_for_a_player_without_a_purse_fails_the_claim; test e2e/manifold/tests/base_questbook/runtime.rs::a_coin_reward_for_a_player_without_a_purse_fails_the_claim; test crates/patina-db/tests/questbook_run.rs::a_coins_reward_is_minted_into_the_players_purse; test e2e/manifold/tests/quests_x4.rs::a_dependents_mint_reaches_the_owners_purse; test crates/patina-db/tests/questbook_run.rs::a_coins_reward_for_a_player_without_a_purse_fails_the_claim; test e2e/manifold/tests/base_questbook.rs::a_games_own_task_and_reward_run_in_base_questbook_and_are_claimed_once -->
 - **The stream's zones and its report key** (Patina 1.0 item 657, batch V; PROVISIONAL
   under the owner's delegation, 2026-11-22):
   - **Zones.** A zone is watched by the engine's trigger volume (10 Hz, no search of
