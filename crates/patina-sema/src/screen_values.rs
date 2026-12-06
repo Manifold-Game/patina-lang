@@ -420,19 +420,18 @@ impl<'a> Pass<'a> {
 
     fn expr(&mut self, e: &Expr) {
         match &e.kind {
-            ExprKind::Binary(op, a, b)
-                if matches!(
-                    op,
-                    BinOp::Eq
-                        | BinOp::Ne
-                        | BinOp::Lt
-                        | BinOp::Le
-                        | BinOp::Gt
-                        | BinOp::Ge
-                        | BinOp::Min
-                        | BinOp::Max
-                ) =>
-            {
+            ExprKind::Binary(
+                BinOp::Eq
+                | BinOp::Ne
+                | BinOp::Lt
+                | BinOp::Le
+                | BinOp::Gt
+                | BinOp::Ge
+                | BinOp::Min
+                | BinOp::Max,
+                a,
+                b,
+            ) => {
                 self.expr(a);
                 self.expr(b);
                 self.compared(e);
