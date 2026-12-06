@@ -31,7 +31,7 @@ pub enum Visible { always, when_open, when_done }
 
 // Dailies, on real time.
 pub struct Every {
-    period: string
+    period: time
 }
 
 pub struct Quest {
@@ -192,6 +192,8 @@ fn every_option_of_a_quest_checks_and_builds() {
         "(name: \"repeat\", ty: Option(Named(\"Every\"))",
         "(name: \"auto_claim\", ty: Bool, default: Some(\"false\")),",
         "Struct(name: \"Every\", fields: [",
+        // A time is its text to the engine, as the file writes it [R8-5].
+        "(name: \"period\", ty: String),",
         "Struct(name: \"Choice\", offers: [\"QuestReward\"], fields: [",
         "(name: \"of\", ty: List(Trait(\"QuestReward\"))),",
         "Struct(name: \"Loot\", offers: [\"QuestReward\"], fields: [",
@@ -374,7 +376,7 @@ fn a_struct_of_one_field_is_written_with_its_value_alone() {
         // Its one value is checked as the field's.
         (
             "(id: \"b\", title: \"B\", at: (x: 1, y: 0), repeat: Every(1)),",
-            (6, "1", "P0611", "`period` is text, as a string".to_string()),
+            (6, "1", "P0611", "`period` is a time, as a string".to_string()),
         ),
         // A struct of two fields is written by name.
         (
@@ -742,5 +744,61 @@ fn the_e2e_rules_mod_builds() {
             .iter()
             .any(|f| f.contains("call patina.remote.Homes.has_pebble(")),
         "{badge:#?}"
+    );
+}
+
+/// A data file holds a time as code writes one, in a string, and a period that is no
+/// time is an error at the build, at its text: never a quest that the reading code
+/// finds can't repeat [R8-5; the owner's decision, 2026-12-05].
+#[test]
+fn a_period_that_is_no_time_is_an_error_at_the_build() {
+    for good in ["1d", "12h", "90min", "1.5s", "500ms", "3_600s", "0.5d"] {
+        let quest = format!("(id: \"b\", title: \"B\", at: (x: 1, y: 0), repeat: Every(\"{good}\")),");
+        let Some(o) = build(&with(&quest)) else { return };
+        assert!(errors(&o).is_empty(), "{good}: {:#?}", errors(&o));
+    }
+    for bad in ["1dd", "1x", "d", "1", "1t", "1.2.3h", "-1d", "1 d", "", ".5s", "1e3s"] {
+        let quest = format!("(id: \"b\", title: \"B\", at: (x: 1, y: 0), repeat: Every(\"{bad}\")),");
+        let Some(o) = build(&with(&quest)) else { return };
+        let e = errors(&o);
+        assert_eq!(
+            e.first().map(|(l, t, c, m)| (*l, t.as_str(), *c, m.clone())),
+            Some((
+                6,
+                bad,
+                "P0611",
+                format!("`period` is a time, and `{bad}` is no time")
+            )),
+            "{bad}
+{e:#?}"
+        );
+    }
+    // Written by name too, and its help says how a time is written.
+    let Some(o) = build(&with(
+        "(id: \"b\", title: \"B\", at: (x: 1, y: 0), repeat: Some(Every(period: \"1dd\"))),",
+    )) else {
+        return;
+    };
+    let e = o.errors();
+    assert_eq!(e.len(), 1, "{e:#?}");
+    assert_eq!((e[0].code, e[0].token.as_str()), ("P0611", "1dd"));
+    assert!(e[0].help.contains("as \"1d\""), "{}", e[0].help);
+}
+
+/// A time a struct holds by default is written to the engine's schema as a file would
+/// write it, its seconds in a string [R8-5].
+#[test]
+fn a_times_default_is_written_as_a_file_writes_one() {
+    let types = TYPES.replace("    period: time
+", "    period: time = 1d
+");
+    let Some(o) = build_types(&types, &with("(id: \"b\", title: \"B\", at: (x: 1, y: 0), repeat: Every),")) else {
+        return;
+    };
+    o.clean();
+    let schema = schema(&o);
+    assert!(
+        schema.contains("(name: \"period\", ty: String, default: Some(\"\\\"86400s\\\"\")),"),
+        "{schema}"
     );
 }

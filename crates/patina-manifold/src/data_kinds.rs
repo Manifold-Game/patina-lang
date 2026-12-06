@@ -403,6 +403,10 @@ fn data_type(prelude: &HostPrelude, ty: Ty, takes: Takes) -> String {
         // Words the reading code shows as written, on an engine without
         // `data_words` [rung 13, question 9; C11].
         Ty::Str | Ty::Text => "String".into(),
+        // A time, written as code writes one in a string (`"1d"`): the engine holds
+        // the text, the build checks its spelling (P0611) and the guest reads it as
+        // a time (`crate::data_time`) [R8-5].
+        Ty::Time => "String".into(),
         Ty::Host(h) if h.repr == Repr::Asset => {
             let kind = prelude
                 .types
@@ -447,6 +451,8 @@ fn const_ron(prelude: &HostPrelude, c: &patina_sema::items::Const, ty: Ty) -> St
     match c {
         Const::Int(n) => n.to_string(),
         Const::Bool(b) => b.to_string(),
+        // A time's default as a file writes one: its seconds, `"86400s"` [R8-5].
+        Const::Float(bits) if inner == Ty::Time => quoted(&format!("{}s", f64::from_bits(*bits))),
         Const::Str(s) | Const::Asset(s) | Const::Part(s) => quoted(s),
         Const::Float(bits) => format!("{:?}", f64::from_bits(*bits)),
         Const::Enum(e, c) => prelude.enums[*e as usize].cases[*c as usize].clone(),

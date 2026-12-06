@@ -22,6 +22,7 @@ pub mod client;
 pub mod codec;
 pub mod creature;
 pub mod data_kinds;
+pub mod data_time;
 pub mod decls;
 pub mod event_waits;
 pub mod fill;
@@ -295,6 +296,8 @@ fn data_fns(
                         || n.starts_with(codec::DATA_BYTES)
                         || n.starts_with(patina_ir::DATA_CALL_STRUCT)
                         || n == patina_ir::DATA_CALL_SCRIPT
+                        || n == data_time::READ
+                        || n == data_time::WRITE
                         || n.starts_with(patina_ir::TRAIT_NAMES))
                     && !have.contains(n)
                 {
@@ -306,7 +309,13 @@ fn data_fns(
             break;
         }
         for n in wanted {
-            if n == patina_ir::DATA_CALL_SCRIPT {
+            if n == data_time::READ {
+                // A data file's time, read from its text [R8-5].
+                let f = data_time::read_fn(m);
+                m.functions.push(f);
+            } else if n == data_time::WRITE {
+                m.functions.push(data_time::write_fn());
+            } else if n == patina_ir::DATA_CALL_SCRIPT {
                 // A `Script` another mod's data names, called through the host [Q1;
                 // the owner's decision, 2026-12-05].
                 let f = glue.data_call_script_fn(m)?;
