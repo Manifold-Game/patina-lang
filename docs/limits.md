@@ -426,8 +426,8 @@ Limits are for each mod, each tick:
   code is a level, so `a + b + c` is two. Deeper code is P0102 at the place it goes too
   deep; split it with a `let` or a function.
 - The compiler runs on 16 MiB of stack wherever it runs, and the deepest code the
-  language allows needs at most a quarter of that in any one stage. A wasm build of the
-  compiler must be linked with that stack (`-C link-arg=-zstack-size=16777216`).
+  language allows needs at most a quarter of that in any one stage. The compiler's wasm
+  build (`crates/patina-web`) is linked with that stack (`-zstack-size=16777216`).
 
 ## Names
 
