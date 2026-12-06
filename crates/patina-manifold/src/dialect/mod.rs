@@ -47,6 +47,7 @@ pub struct ManifoldDialect;
 static PROFILE: HostProfile = HostProfile {
     name: "manifold",
     codes: codes::CODES,
+    borrows: codes::BORROWED,
 };
 
 impl Dialect for ManifoldDialect {

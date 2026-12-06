@@ -21,6 +21,8 @@
 //!   catalogue's index (`docs/reference/errors/README.md`) is generated from both:
 //!   `PATINA_REGEN_REFERENCE=1` writes it, and without it the test fails when it is
 //!   stale.
+//! - **Every code has one owner.** The core's codes are `CORE_CODES`; the Manifold
+//!   host's are its dialect's `CODES`, and the core's it raises too its `BORROWED`.
 //!
 //! `PATINA_REFERENCE=<text>` checks only the pages whose path contains `<text>`, and
 //! every failure is listed, not the first. Fails without an engine
@@ -598,6 +600,56 @@ fn every_error_code_is_explained_and_the_index_is_current() {
         now.replace("\r\n", "\n") == index,
         "docs/reference/errors/README.md is stale: run with PATINA_REGEN_REFERENCE=1"
     );
+}
+
+/// Whether a source place (`patina-manifold/predict.rs`) is the Manifold host's.
+fn manifolds(place: &str) -> bool {
+    place.starts_with("patina-manifold/")
+}
+
+/// Each code has one owner: the core's are `CORE_CODES`, Manifold's its dialect's
+/// `CODES` (with their error-index titles), and a core code Manifold's source
+/// raises too is in its `BORROWED`.
+#[test]
+fn each_code_has_one_owner() {
+    let raised = raised();
+    let codes = |keep: &dyn Fn(&BTreeSet<String>) -> bool| -> Vec<&str> {
+        raised
+            .iter()
+            .filter(|(_, (_, places))| keep(places))
+            .map(|(code, _)| code.as_str())
+            .collect()
+    };
+    let core = codes(&|p| p.iter().any(|p| !manifolds(p)));
+    assert_eq!(
+        core,
+        patina_sema::dialect::CORE_CODES,
+        "CORE_CODES is the codes a core crate's source raises"
+    );
+    let own = codes(&|p| p.iter().all(|p| manifolds(p)));
+    let declared: Vec<&str> = patina_manifold::dialect::codes::CODES
+        .iter()
+        .map(|c| c.code)
+        .collect();
+    assert_eq!(
+        own, declared,
+        "Manifold's CODES is the codes only its source raises"
+    );
+    let borrowed = codes(&|p| p.iter().any(|p| manifolds(p)) && p.iter().any(|p| !manifolds(p)));
+    assert_eq!(
+        borrowed,
+        patina_manifold::dialect::codes::BORROWED,
+        "Manifold's BORROWED is the core's codes its source raises too"
+    );
+    let explained = explained();
+    for c in patina_manifold::dialect::codes::CODES {
+        assert_eq!(
+            Some(c.summary),
+            explained.get(c.code).map(|(_, title)| title.as_str()),
+            "{}'s summary is its error-index title",
+            c.code
+        );
+    }
 }
 
 #[test]

@@ -17,8 +17,8 @@ pub struct CodeInfo {
     pub summary: &'static str,
 }
 
-/// Whether `dialect` declares its codes as a host must: each once, and none the
-/// core owns. The error names every code that breaks the rule.
+/// Whether `dialect` declares its codes as a host must: each once, none the core
+/// owns, and each it borrows the core's. The error names every code that breaks the rule.
 pub fn check_codes(dialect: &dyn super::Dialect) -> Result<(), String> {
     let mut seen: Vec<&str> = Vec::new();
     let mut wrong: Vec<String> = Vec::new();
@@ -29,6 +29,11 @@ pub fn check_codes(dialect: &dyn super::Dialect) -> Result<(), String> {
             wrong.push(format!("{} is the core's", c.code));
         }
         seen.push(c.code);
+    }
+    for c in dialect.profile().borrows {
+        if CORE_CODES.binary_search(c).is_err() {
+            wrong.push(format!("{c} is borrowed but isn't the core's"));
+        }
     }
     if wrong.is_empty() {
         Ok(())
@@ -45,3 +50,7 @@ pub fn check_codes(dialect: &dyn super::Dialect) -> Result<(), String> {
 /// and tools), sorted. `patina-db`'s reference test keeps it exact: a code a core
 /// crate's source raises is here, and nothing else is.
 pub static CORE_CODES: &[&str] = &include!("core_codes.in");
+
+#[cfg(test)]
+#[path = "../../tests/src/dialect/codes_test.rs"]
+mod tests;

@@ -101,6 +101,10 @@ pub struct HostProfile {
     /// Every code the host's rules raise, with a line saying what it means. A code
     /// the core raises ([`CORE_CODES`]) is never one of them.
     pub codes: &'static [CodeInfo],
+    /// The core's codes the host's rules raise too: a host's case of a core rule
+    /// (Manifold's brain hook that must compute only is P0491, as a struct's
+    /// function is). The code stays the core's, and the error index explains both.
+    pub borrows: &'static [&'static str],
 }
 
 /// What a dialect keeps of one mod from one build to the next
@@ -219,6 +223,7 @@ pub struct DataOnlyDialect;
 static DATA_ONLY: HostProfile = HostProfile {
     name: "data-only",
     codes: &[],
+    borrows: &[],
 };
 
 impl Dialect for DataOnlyDialect {
