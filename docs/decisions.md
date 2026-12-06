@@ -3180,7 +3180,11 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
   an installed optional dependency loads first. Glue mods suit deep integration [X5].
   A dependency installed outside the range is skipped as a missing one is: a
   `Patch(optional: true)` aimed at its entries is skipped at the data stage, with a log
-  line, though its own data loads [R8-3; decided (owner, 2026-12-05)].
+  line, though its own data loads [R8-3; decided (owner, 2026-12-05)]. A patch without
+  `optional: true` aimed at a skipped dependency's entries is a missing target, as any
+  patch whose target doesn't exist: the load fails with an error at the patch's file and
+  line naming the target, the dependency, the range the mod takes and the version
+  installed [R9-2; decided (owner, 2026-12-05)].
   (Built since crossmod-1, the compiler's half: `if mod x { … } else { … }` is checked
   against the dependency's surface, its names exist only inside (P0621); since
   crossmod-unignore it runs, asking the engine whether the mod loaded (`calls.is-loaded`,
@@ -3188,7 +3192,7 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
   with its test (re-audit 2026-12-01).) A dependency's `pub block` named on a found block
   (`thing.block?.Conveyor`) is one of its names; its surface names its type's key, and a
   name two dependencies' blocks share is P0609 written bare, as a component's is [the
-  owner's decision, 2026-12-04]. <!-- proof: test crates/patina-db/tests/crossmod.rs::o_an_optional_dependencys_names_exist_only_inside_if_mod; error P0621; test crates/patina-db/tests/crossmod.rs::x5_a_dependencys_block_is_asked_of_a_found_block; test crates/patina-db/tests/crossmod.rs::x5_a_block_name_two_dependencies_share_says_which; test crates/patina-db/tests/crossmod.rs::x5_a_block_its_surface_names_no_key_for_is_refused; test crates/patina-db/tests/blocks_check.rs::a_pub_block_is_on_the_surface; test crates/patina-sema/tests/src/grade_test.rs::a_blocks_key_is_graded; test e2e/manifold/tests/crossmod.rs::an_if_mod_block_runs_only_when_the_mod_is_there; test e2e/manifold/tests/crossmod.rs::x5_an_optional_dependency_installed_outside_its_range_is_skipped; test e2e/manifold/tests/proofs_r7_c_load.rs::an_optional_dependency_loads_first_and_its_data_patch_applies_only_when_there; test e2e/manifold/tests/proofs_r9_answers.rs::an_optional_patch_of_a_dependency_outside_its_range_is_skipped; test crates/patina-db/tests/audit_deps.rs::an_optional_dependencys_component_in_a_with_is_inside_if_mod_only -->
+  owner's decision, 2026-12-04]. <!-- proof: test crates/patina-db/tests/crossmod.rs::o_an_optional_dependencys_names_exist_only_inside_if_mod; error P0621; test crates/patina-db/tests/crossmod.rs::x5_a_dependencys_block_is_asked_of_a_found_block; test crates/patina-db/tests/crossmod.rs::x5_a_block_name_two_dependencies_share_says_which; test crates/patina-db/tests/crossmod.rs::x5_a_block_its_surface_names_no_key_for_is_refused; test crates/patina-db/tests/blocks_check.rs::a_pub_block_is_on_the_surface; test crates/patina-sema/tests/src/grade_test.rs::a_blocks_key_is_graded; test e2e/manifold/tests/crossmod.rs::an_if_mod_block_runs_only_when_the_mod_is_there; test e2e/manifold/tests/crossmod.rs::x5_an_optional_dependency_installed_outside_its_range_is_skipped; test e2e/manifold/tests/proofs_r7_c_load.rs::an_optional_dependency_loads_first_and_its_data_patch_applies_only_when_there; test e2e/manifold/tests/proofs_r9_answers.rs::an_optional_patch_of_a_dependency_outside_its_range_is_skipped; test e2e/manifold/tests/proofs_r9_answers.rs::a_required_patch_of_a_dependency_outside_its_range_is_a_load_error; test crates/patina-db/tests/audit_deps.rs::an_optional_dependencys_component_in_a_with_is_inside_if_mod_only -->
 - Each release publishes its interface (everything `pub` with its types, trait contracts,
   event parameters and public data keys), written by the compiler. The studio grades
   changes against the last release as breaking, compatible or internal, and publishing
@@ -3273,8 +3277,8 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
   server console only; it first says what the purge drops and asks for `/mods purge <mod>
   confirm`, which records it; `/mods purge <mod> cancel` takes it back before the next
   start, and `/mods purge` lists the pending ones; only a mod the start report keeps
-  offline can be purged. The purge is saved with the world and applied at the next native
-  start, before anything loads, in one transaction over the whole save, unloaded chunks
+  offline can be purged. The purge is saved with the world and applied at the next start,
+  native or browser, before anything loads, in one transaction over the whole save, unloaded chunks
   and offline players' records included: the mod's blocks become air with their block
   components, its component records go from entities, players and blocks, an entity of
   its archetypes goes whole, its paused calls go, and every stack of its item kinds is
@@ -3286,8 +3290,13 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
   goes), and marks the LOD pages over swept blocks dirty (built in the engine, r8/engine-misc:
   manifold-saves `a_sweep_reaches_props_layers_and_grids_and_dirties_the_pages_over_swept_blocks`,
   manifold-server-state `a_purge_drops_its_layer_entries_and_props` and
-  `a_purge_drops_its_blocks_from_assembly_grids_and_an_emptied_assembly`). Not built: a
-  purge in the browser host, whose save has no sweep, so the command is native-only.) <!-- proof: test e2e/manifold/tests/removed_mods.rs::a_removed_mods_things_are_kept_offline_reported_and_restored; test e2e/manifold/tests/proofs_r7_c_saves.rs::a_removed_mods_things_stay_offline_and_come_back; test e2e/manifold/tests/removed_mods.rs::a_purged_mods_things_are_gone_for_good; not-built /mods purge in the browser host (its save has no sweep, so the command is native-only) -->
+  `a_purge_drops_its_blocks_from_assembly_grids_and_an_emptied_assembly`). The browser
+  host runs the same report and sweep over its save, the same reach, and `/mods purge`
+  works there (built in the engine, r10/loads-engine: manifold-host-web
+  `the_browser_store_sweeps_a_purge_over_its_plain_rows` and the browser gate
+  `assert-mod-purge.mjs`); a chunk row a native save compressed with its trained
+  dictionary is unreadable in the browser and left as it is, as an unreadable row is
+  natively.) <!-- proof: test e2e/manifold/tests/removed_mods.rs::a_removed_mods_things_are_kept_offline_reported_and_restored; test e2e/manifold/tests/proofs_r7_c_saves.rs::a_removed_mods_things_stay_offline_and_come_back; test e2e/manifold/tests/removed_mods.rs::a_purged_mods_things_are_gone_for_good -->
 - Safety is the host's to enforce, never the compiler's. The rule: scope by ownership
   first, ask consent only to reach beyond, and cap every size and rate a mod controls.
   Raised messages get size and rate caps like `emit`, and handlers declare the event
