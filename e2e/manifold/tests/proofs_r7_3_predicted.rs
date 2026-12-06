@@ -4,9 +4,12 @@
 //! `Presser`, its server's answers held back six ticks).
 //!
 //! - `a_run_failing_only_on_the_pressers_machine_shows_nothing_and_runs_no_defer` (A2,
-//!   P2): the caster's count runs out of the predicted part's fuel on the presser's
-//!   machine, not on the server; nothing it did shows there, its `defer` included,
-//!   until the server's answer, which is the server's run.
+//!   P2): `arm`, server code alone, sets the caster's share to 1, and `cast`, pressed
+//!   once the server has run it, divides by it. The server's run divides by 1; the
+//!   presser's machine, which holds the share only once the server's answer reaches
+//!   it, divides by 0, and its run alone fails. Nothing that run did shows there, its
+//!   `defer` included, until the server's answer, which is the server's run. (Fuel
+//!   can't fail one machine alone: both grant a predicted run the same fuel.)
 //! - `predicted_code_reads_the_pressers_own_body_input` (P2, items-screens-1 E3): a
 //!   press read with another key held shows at once on the presser's machine, and the
 //!   server agrees.
@@ -104,12 +107,31 @@ fn a_run_failing_only_on_the_pressers_machine_shows_nothing_and_runs_no_defer() 
         _tmp,
     } = rig(&["caster"]);
     support::watch(&mut server, &mut presser, &mut []);
+    presser.press("patina-r7-proofs-3:arm").unwrap();
+    // The server runs `arm`; its answer reaches the presser's machine `LATENCY` ticks
+    // later, so the share there is still 0 when `cast` is pressed.
+    let mut steps = 0;
+    while held(&mut server, me, "caster")[3] != 1 {
+        assert!(
+            steps < LATENCY,
+            "the server ran `arm` within {LATENCY} ticks"
+        );
+        server
+            .step_with_pressers(&mut [], &mut [&mut presser], 1)
+            .unwrap();
+        steps += 1;
+    }
+    assert_eq!(
+        shown(&presser, "caster")[3],
+        0,
+        "the presser's machine has not had the server's answer"
+    );
     presser.press("patina-r7-proofs-3:cast").unwrap();
-    // casts, spun, cleanups
+    // casts, spun, cleanups, share
     assert_eq!(
         shown(&presser, "caster"),
-        [0, 0, 0],
-        "the presser's run ran out: nothing shown, no defer"
+        [0, 0, 0, 0],
+        "the presser's run divided by its share of 0: nothing shown, no defer"
     );
     let local = presser.local_problems();
     eprintln!("presser {local:#?}");
@@ -120,7 +142,11 @@ fn a_run_failing_only_on_the_pressers_machine_shows_nothing_and_runs_no_defer() 
         .unwrap();
     let on_server = held(&mut server, me, "caster");
     eprintln!("server {on_server:?}");
-    assert_eq!(on_server[..2], [1, 1_000_000], "the server's run kept");
+    assert_eq!(
+        on_server,
+        [1, 1_000_000, 1, 1],
+        "the server's run kept, divided by its share of 1, its defer run"
+    );
     assert_eq!(
         shown(&presser, "caster"),
         on_server,
