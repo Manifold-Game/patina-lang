@@ -17,20 +17,36 @@
 //! - **a string literal that is the word** (`"block"`, `"items"`), or **one of
 //!   Manifold's host targets** (`"guest:spawn"`, any literal starting `guest:`,
 //!   counted under `guest:`);
-//! - **a segment of an identifier**: `is_block` and `block_property` (snake case),
-//!   `BlockSig` and `ThisBlock` (camel case), `BLOCK_STATES` (screaming case), each
-//!   split into its words, lowercased. A plural (`blocks`) counts as its word.
+//! - **a segment of an identifier** (`is_block`, `block_property`, `BlockSig`,
+//!   `ThisBlock`, `BLOCK_STATES`, each split at `_` and at case changes, lowercased;
+//!   a plural counts as its word), **unless the whole identifier is one of the core's
+//!   own senses of the word** ([`CORE_SENSES`]).
 //!
 //! A message that uses a word in its prose (`"a block's events stay on the
 //! server"`) is no literal that *is* the word, and doesn't count: a message's
 //! words are its rule's, and move with it.
 //!
-//! The rules are lexical, so a word the core also uses in a sense of its own counts
-//! in that sense too: `block` is also a code block (`Block` in the syntax tree),
-//! `item` a declaration or a list's element, `component` a wasm component, `server`
-//! and `request` the language server's. Those counts overstate the debt; new code
-//! of the core's own spells its sense distinctly (`body`, `decl`, `element`)
-//! rather than raise the list.
+//! # The core's own senses
+//!
+//! Four of Manifold's words are also the core's, in senses of its own: `block` (a
+//! block of code), `item` (a declaration, an element of a list, Rust's
+//! `Iterator::Item`), `component` (a wasm component) and `server` and `request`
+//! (the language server's). [`CORE_SENSES`] lists each identifier the core uses in
+//! such a sense, by crate, with the reason. An identifier is listed only where every
+//! use of it in that crate is the core's sense (checked by reading them, stage 4c);
+//! where a crate uses one identifier in both senses (`block` in the checker is a
+//! code block and a block's data), it is not listed and every use counts. New code of
+//! the core's own spells its sense distinctly (`body`, `decl`, `element`) rather than
+//! grow the list.
+//!
+//! # Old names
+//!
+//! `component` is also the core's unit under its old name: `UnitSig` was
+//! `ComponentSig`, and `CheckCx::components`, `TypedBody::component` and their kin
+//! still say so. That is no game rule but a name to change, so every identifier
+//! holding `component` (and not a wasm component's) counts apart, under
+//! `old:component` ([`OLD_NAMES`]): it shrinks as the names change, and the words
+//! that are game rules are the rest.
 //!
 //! # The words
 //!
@@ -92,6 +108,156 @@ const WORDS: &[&str] = &[
 /// What a literal that is one of Manifold's host targets counts under.
 const TARGET: &str = "guest:";
 
+/// Every core crate.
+const ALL: &[&str] = CRATES;
+
+/// Identifiers the core uses in a sense of its own (module docs): the crates where
+/// each holds, the identifiers, and why. Not counted.
+const CORE_SENSES: &[Sense] = &[
+    Sense {
+        crates: ALL,
+        idents: &["Item", "Sync"],
+        why: "Rust's own: `Iterator::Item` and the `Sync` marker trait (and the language \
+              server's completion `Item`)",
+    },
+    Sense {
+        crates: ALL,
+        idents: &[
+            "item",
+            "items",
+            "Items",
+            "KindItem",
+            "HostItem",
+            "EnumItem",
+            "ImportItem",
+            "StructItem",
+            "TraitItem",
+            "ExtendItem",
+            "ItemShape",
+            "MODIFIED_ITEMS",
+            "struct_item",
+            "trait_item",
+            "enum_item",
+            "extend_item",
+            "host_item",
+            "host_items",
+            "kind_item",
+            "kind_items",
+            "kind_item_shape",
+            "has_items",
+            "FileItems",
+            "file_items",
+            "ItemCx",
+            "ItemApi",
+            "ItemStep",
+            "SurfaceItem",
+            "item_sig",
+            "item_doc",
+        ],
+        why: "a declaration of the syntax tree (an item: `struct`, `enum`, `trait`, \
+              `extend`, `import`, a host kind's) and the checker's reading of one; a \
+              bare `item` or `items` is also an element of a list",
+    },
+    Sense {
+        crates: ALL,
+        idents: &[
+            "item_ty",
+            "ListItem",
+            "list_item_ok",
+            "list_item_written",
+            "expr_list_item",
+            "for_items",
+            "ForItem",
+            "for_item",
+            "for_item_tys",
+            "for_items_first",
+            "item_i",
+            "item_j",
+            "out_item",
+            "bulk_item",
+        ],
+        why: "an element of a list, or of a loop over one",
+    },
+    Sense {
+        crates: &["patina-lsp"],
+        idents: &["op_item", "items_json"],
+        why: "the language server's completion items",
+    },
+    Sense {
+        crates: &[
+            "patina-syntax",
+            "patina-sema",
+            "patina-ir",
+            "patina-wasm",
+            "patina-interp",
+        ],
+        idents: &[
+            "Block",
+            "BlockType",
+            "block_or_error",
+            "members_block",
+            "bare_block",
+            "then_block",
+            "skip_block",
+            "ContextBlock",
+            "at_context_block",
+            "value_block",
+            "arm_value_block",
+            "defer_blocks",
+            "open_block",
+            "close_block",
+            "sites_in_block",
+            "emit_block",
+            "clone_block",
+            "binary_blocks",
+        ],
+        why: "a block of code: the syntax tree's `{ }` (`ast::Block`, `Else::Block`), a \
+              context block (`ContextBlock`, the core's node for any host's), and the \
+              IR's and wasm's block instructions",
+    },
+    Sense {
+        crates: &["patina-syntax"],
+        idents: &["block"],
+        why: "a block of code: the parser has no other",
+    },
+    Sense {
+        crates: &["patina-wasm"],
+        idents: &[
+            "component",
+            "wit_component",
+            "ComponentEncoder",
+            "ComponentSection",
+            "embed_component_metadata",
+        ],
+        why: "a wasm component (the component model), which the core builds for every host",
+    },
+    Sense {
+        crates: &["patina-lsp"],
+        idents: &[
+            "server",
+            "Server",
+            "request",
+            "Request",
+            "INVALID_REQUEST",
+            "SERVER_NOT_INITIALIZED",
+            "REQUEST_CANCELLED",
+        ],
+        why: "the language server itself and the requests its client sends (LSP)",
+    },
+];
+
+/// Manifold's words the core still spells a concept of its own with (module docs):
+/// counted apart, under `old:<word>`.
+const OLD_NAMES: &[&str] = &["component"];
+
+/// One of [`CORE_SENSES`]: identifiers that are the core's own sense of a word in
+/// the crates named, and why.
+struct Sense {
+    crates: &'static [&'static str],
+    idents: &'static [&'static str],
+    why: &'static str,
+}
+
 /// The count of each word in each crate, as `crate.word`.
 type Counts = BTreeMap<String, usize>;
 
@@ -104,7 +270,7 @@ fn the_core_names_no_more_of_manifolds_words() {
         rust_files(&root.join(krate).join("src"), &mut files);
         for file in files {
             let text = std::fs::read_to_string(&file).expect("a source file reads");
-            for word in words_in(&text) {
+            for word in words_in(krate, &text) {
                 *found.entry(format!("{krate}.{word}")).or_default() += 1;
             }
         }
@@ -157,7 +323,7 @@ fn the_core_names_no_more_of_manifolds_words() {
 /// The rules on small pieces of code.
 #[test]
 fn what_counts_as_a_word() {
-    let found = |code: &str| words_in(code);
+    let found = |code: &str| words_in("patina-sema", code);
     assert_eq!(found(r#"let k = "block";"#), ["block"]);
     assert_eq!(found(r#"let k = "items";"#), ["item"]);
     assert_eq!(found(r#"let t = "guest:spawn";"#), ["guest:"]);
@@ -178,6 +344,42 @@ fn what_counts_as_a_word() {
     );
     assert_eq!(found(r##"let r = r#"block"#;"##), ["block"]);
     assert_eq!(found("fn f<'a>(x: &'a str) {}"), Vec::<String>::new());
+    // The core's own senses don't count; a game sense beside one does.
+    assert_eq!(found("fn f(b: ast::Block) {}"), Vec::<String>::new());
+    assert_eq!(found("impl Iterator<Item = BlockSig> {}"), ["block"]);
+    assert_eq!(found("let x = file_items(item_ty);"), Vec::<String>::new());
+    // A sense is the core's only in the crates it is listed for.
+    assert_eq!(
+        words_in("patina-wasm", "let component = 1;"),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        words_in("patina-db", "let component = 1;"),
+        ["old:component"]
+    );
+    // An old name counts apart.
+    assert_eq!(found("cx.components"), ["old:component"]);
+    assert_eq!(found("struct BlockComponent;"), ["block", "old:component"]);
+}
+
+/// Each sense says why, names only core crates, and lists an identifier once.
+#[test]
+fn each_core_sense_says_why() {
+    let mut seen = std::collections::BTreeSet::new();
+    for s in CORE_SENSES {
+        assert!(!s.why.is_empty());
+        for k in s.crates {
+            assert!(CRATES.contains(k), "{k} is no core crate");
+        }
+        for id in s.idents {
+            for k in s.crates {
+                assert!(seen.insert((*k, *id)), "{id} is listed twice for {k}");
+            }
+            let mut words = Vec::new();
+            identifier(id, &mut words);
+            assert!(!words.is_empty(), "{id} holds none of Manifold's words");
+        }
+    }
 }
 
 /// Every `.rs` file under `dir`.
@@ -196,8 +398,9 @@ fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// The words of [`WORDS`] (and [`TARGET`]) the code `text` names, in order.
-fn words_in(text: &str) -> Vec<String> {
+/// The words of [`WORDS`] (and [`TARGET`]) the code `text` of crate `krate` names,
+/// in order: an old name's as `old:<word>`.
+fn words_in(krate: &str, text: &str) -> Vec<String> {
     let b = text.as_bytes();
     let mut out = Vec::new();
     let mut i = 0;
@@ -238,7 +441,10 @@ fn words_in(text: &str) -> Vec<String> {
             while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'_') {
                 i += 1;
             }
-            identifier(&text[start..i], &mut out);
+            let id = &text[start..i];
+            if !core_sense(krate, id) {
+                identifier(id, &mut out);
+            }
         } else if c.is_ascii_digit() {
             while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'_') {
                 i += 1;
@@ -287,10 +493,20 @@ fn identifier(id: &str, out: &mut Vec<String>) {
         }
     }
     for p in parts {
-        if let Some(w) = word(&p) {
-            out.push(w.to_string());
+        match word(&p) {
+            Some(w) if OLD_NAMES.contains(&w) => out.push(format!("old:{w}")),
+            Some(w) => out.push(w.to_string()),
+            None => {}
         }
     }
+}
+
+/// Whether identifier `id` is one of the core's own senses in crate `krate`
+/// ([`CORE_SENSES`]).
+fn core_sense(krate: &str, id: &str) -> bool {
+    CORE_SENSES
+        .iter()
+        .any(|s| s.crates.contains(&krate) && s.idents.contains(&id))
 }
 
 /// The word of [`WORDS`] `s` is, or its plural.
@@ -324,7 +540,8 @@ fn write_list(counts: &Counts) -> String {
     for (k, n) in counts {
         let krate = k.split('.').next().unwrap_or("");
         if krate != last {
-            let _ = writeln!(out, "\n# {krate}: {}", total(counts, krate));
+            let (game, old) = total(counts, krate);
+            let _ = writeln!(out, "\n# {krate}: {game} game words, {old} old names");
             last = krate;
         }
         let _ = writeln!(out, "{k} = {n}");
@@ -332,11 +549,15 @@ fn write_list(counts: &Counts) -> String {
     out
 }
 
-/// A crate's count, every word together.
-fn total(counts: &Counts, krate: &str) -> usize {
-    counts
-        .iter()
-        .filter(|(k, _)| k.split('.').next() == Some(krate))
-        .map(|(_, n)| n)
-        .sum()
+/// A crate's counts, every word together: its game words, then its old names.
+fn total(counts: &Counts, krate: &str) -> (usize, usize) {
+    let mut out = (0, 0);
+    for (k, n) in counts {
+        match k.split_once('.') {
+            Some((c, w)) if c == krate && w.starts_with("old:") => out.1 += n,
+            Some((c, _)) if c == krate => out.0 += n,
+            _ => {}
+        }
+    }
+    out
 }
