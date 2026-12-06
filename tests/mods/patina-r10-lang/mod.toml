@@ -1,0 +1,20 @@
+# Test-only: round 10's lang unit (R9-4): optionals whose none is a value their type
+# never takes (`Task?`, a placed thing's, a handle's), synced, which a screen reads.
+# Its e2e tests are e2e/manifold/tests/proofs_r10_lang_screens.rs.
+[package]
+id = "patina-r10-lang"
+name = "patina-r10-lang"
+display_name = "Patina R10 Lang"
+version = "0.1.0"
+sdk = "0.2"
+side = "both"
+kind = "game-module"
+wasm = "patina_r10_lang.component.wasm"
+data_format = 1
+
+[assets]
+dir = "assets"
+
+# Patina modules keep nothing in their own memory between calls.
+[runtime]
+memory = "scratch"

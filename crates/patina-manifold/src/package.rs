@@ -562,10 +562,26 @@ impl ShapeLedger {
         kinds: &str,
         renamed: &[(String, Vec<String>)],
     ) -> Result<Persist, String> {
+        self.version_retagged(part, shape, kinds, renamed, false)
+    }
+
+    /// [`ShapeLedger::version_as`] for a part that declares an optional of a niche
+    /// as the engine's `Option` (`retagged`: a synced `Task?`, which a screen reads
+    /// [R9-4]), where the compiler that wrote rows without kinds declared it as its
+    /// value: such a row is not this part's release, and the part is a draft of the
+    /// next version, as any changed kind makes it.
+    pub fn version_retagged(
+        &self,
+        part: &str,
+        shape: &str,
+        kinds: &str,
+        renamed: &[(String, Vec<String>)],
+        retagged: bool,
+    ) -> Result<Persist, String> {
         // Rows are kept in rising order ([`ShapeLedger::parse`] refuses any other).
         let newest = self.newest(part);
         if let Some(row) = newest
-            && released_as(row, shape, kinds, renamed)
+            && released_as(row, shape, kinds, renamed, retagged)
         {
             return Ok(Persist {
                 version: row.version,
@@ -611,7 +627,20 @@ impl ShapeLedger {
         kinds: &str,
         renamed: &[(String, Vec<String>)],
     ) -> Result<u16, String> {
-        let persist = self.version_as(part, shape, kinds, renamed)?;
+        self.record_retagged(part, shape, kinds, renamed, false)
+    }
+
+    /// [`ShapeLedger::record_as`] for a part [`ShapeLedger::version_retagged`]'s
+    /// `retagged` describes.
+    pub fn record_retagged(
+        &mut self,
+        part: &str,
+        shape: &str,
+        kinds: &str,
+        renamed: &[(String, Vec<String>)],
+        retagged: bool,
+    ) -> Result<u16, String> {
+        let persist = self.version_retagged(part, shape, kinds, renamed, retagged)?;
         let versions = self.rows.entry(part.to_string()).or_default();
         if persist.draft {
             versions.push(Row {
@@ -630,11 +659,17 @@ impl ShapeLedger {
 
 /// Whether `row` is the release of a part with `shape` and `kinds`, a struct a
 /// row names by an old name being the struct `renamed` names it now.
-fn released_as(row: &Row, shape: &str, kinds: &str, renamed: &[(String, Vec<String>)]) -> bool {
+fn released_as(
+    row: &Row,
+    shape: &str,
+    kinds: &str,
+    renamed: &[(String, Vec<String>)],
+    retagged: bool,
+) -> bool {
     (row.shape == shape || shape_renamed(&row.shape, renamed) == shape_renamed(shape, renamed))
         && match &row.kinds {
             Some(k) => k == kinds,
-            None => !declared_otherwise_before(kinds),
+            None => !retagged && !declared_otherwise_before(kinds),
         }
 }
 

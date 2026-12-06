@@ -98,6 +98,8 @@ fn bk7_a_part_the_entity_lacks_reads_its_declared_values() {
             .float(7.0)
             .float(8.0)
             .float(9.0)
+            // `rounds`, a task, there: as an `Option` where a screen reads it (R9-4).
+            .byte(1)
             .int(55)
             .done(),
     );

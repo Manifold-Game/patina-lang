@@ -494,8 +494,8 @@ pub fn part_decoder(
             continue;
         }
         // A place, a struct, an optional that says whether it is there, an
-        // optional enum: the cell format.
-        if crate::start::in_cells(ty) {
+        // optional enum, an optional of a niche a screen reads: the cell format.
+        if part.in_cells(ty) {
             let mut k = 0;
             decode_cells(&mut b, ty, p, f, slot.offset, &mut k);
             continue;
@@ -583,7 +583,7 @@ pub fn part_encoder(
             // A tag or a value per cell, at most ten bytes each.
             Stored::Cells(n) => i32c(11 * n as i32 + 2),
             // An optional enum: its tag and its case.
-            _ if crate::start::in_cells(ty) => i32c(13),
+            _ if part.in_cells(ty) => i32c(13),
             Stored::I64 => i32c(10),
             Stored::F64 => i32c(8),
             Stored::I32 => i32c(5),
@@ -622,7 +622,7 @@ pub fn part_encoder(
             encode_rows(&mut b, *item, p, rows, n, words);
             continue;
         }
-        if crate::start::in_cells(ty) {
+        if part.in_cells(ty) {
             let mut k = 0;
             encode_cells(&mut b, ty, p, f, slot.offset, &mut k);
             continue;
@@ -1891,7 +1891,7 @@ pub fn decode_cells_as(
         // A moment is milliseconds, an `I64` [A8].
         // A team (a placed thing) is its lasting id, an int [lang-core-2]; a time of
         // day is coded as an int too [lang-core-3].
-        t if matches!(t, Ty::Int | Ty::Moment | Ty::TimeOfDay)
+        t if matches!(t, Ty::Int | Ty::Task | Ty::Moment | Ty::TimeOfDay)
             || matches!(t, Ty::Host(h) if matches!(h.repr, patina_sema::Repr::Placed | patina_sema::Repr::Handle)) =>
         {
             let u = read_varint(b, p);
@@ -2206,7 +2206,7 @@ pub fn encode_cells(b: &mut FnBuilder, ty: Ty, p: Local, f: Local, offset: u32, 
         }
         // A team (a placed thing) is its lasting id, an int [lang-core-2]; a time of
         // day is coded as an int too [lang-core-3].
-        t if matches!(t, Ty::Int | Ty::Moment | Ty::TimeOfDay)
+        t if matches!(t, Ty::Int | Ty::Task | Ty::Moment | Ty::TimeOfDay)
             || matches!(t, Ty::Host(h) if matches!(h.repr, patina_sema::Repr::Placed | patina_sema::Repr::Handle)) =>
         {
             let v = b.load(MemTy::I64, l(f), at(*k));

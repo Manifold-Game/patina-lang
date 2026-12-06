@@ -773,8 +773,9 @@ each checked against the pack's structs as the pack's own are, its id in the gam
 namespace (`"game:orchard"`). A field whose type is one of the pack's traits takes the
 pack's `pub` structs that offer it and the game's own structs that do; a field of the
 game's own kinds takes only the game's. The game offers such a struct's functions for
-the pack's code to call on the game's record; the pack's side of that call isn't built
-yet.
+the pack's code to call on the game's record, which the pack's code calls through the
+engine. Such a trait is a value even when no struct of the pack offers it: a `pub` trait
+a `pub data` kind's records hold is one any mod that depends on the pack may offer.
 
 ```patina mod=questbook id=questbook file=scripts/quests.pta
 pub data Chapter in "quests/"
@@ -835,7 +836,10 @@ to the var. A `sync(owner)` var reaches its owner only, so binding one under a s
 other than the reader (`me`, or a team of theirs, whose members own it) is a warning
 (P0626). A `client component`'s vars are each machine's own, kept on the entity there,
 so a HUD layer or a screen on that machine binds them too (`me/game:scope.zooms`): they
-show what client code counts on that machine and never reach the server. Scripts never push to a screen; the screen follows the state. A player's screen reaches
+show what client code counts on that machine and never reach the server. A synced
+optional that holds none is nothing on a screen, whatever it holds when it holds a value
+(a `Task?`, a `Team?` or a `WorldSpace?` as much as an `int?`): a comparison with it is
+false and `Present` is false. Scripts never push to a screen; the screen follows the state. A player's screen reaches
 the server only through [requests](events.md#requests).
 
 A script opens a screen for a player with `player.open_screen(@game:board)`, for each
