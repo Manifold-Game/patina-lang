@@ -39,6 +39,8 @@ use std::collections::BTreeMap;
 
 use serde_json::Value as Json;
 
+pub use crate::types::TypeSurface;
+
 /// The version of the profile format this compiler reads.
 pub const SURFACE_VERSION: u64 = 1;
 
@@ -460,23 +462,6 @@ pub enum VarClauseClass {
     Merge,
 }
 
-/// The words of a host's types.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct TypeSurface {
-    /// How a `host type X: <word>` of the prelude is carried: each word with the
-    /// core layout it names (`"blockpos": "block_pos"`).
-    pub reprs: BTreeMap<String, String>,
-    /// The host's built-in handle types, each with the core handle it is
-    /// (`"Player": "player"`, `"Entity": "entity"`).
-    pub handles: BTreeMap<String, String>,
-    /// The type of the clock literal (`20:00`), when the host has one.
-    pub clock: Option<String>,
-    /// Units the host adds to the core's (`ms s min h d t deg rad turn m cm`): each
-    /// word with the core dimension it measures (`"ft": "distance"`). The lexer's
-    /// own table stays the core's.
-    pub units: BTreeMap<String, String>,
-}
-
 impl SurfaceProfile {
     /// Whether the profile declares nothing: a host with no words of its own.
     pub fn is_empty(&self) -> bool {
@@ -620,12 +605,7 @@ impl SurfaceProfile {
             p.var_clauses.insert(word.clone(), VarClauseDecl { class });
         }
         if let Some(t) = j.get("types") {
-            p.types = TypeSurface {
-                reprs: string_map(t, "reprs", "types")?,
-                handles: string_map(t, "handles", "types")?,
-                clock: t.get("clock").and_then(Json::as_str).map(str::to_string),
-                units: string_map(t, "units", "types")?,
-            };
+            p.types = TypeSurface::from_json(t)?;
         }
         p.reserved = strings(root, "reserved", "surface")?;
         p.words = string_map(root, "words", "surface")?;
@@ -639,6 +619,7 @@ impl SurfaceProfile {
     /// one the core owns ([`crate::words`]).
     pub(crate) fn validate(&self) -> Result<(), String> {
         crate::words::declared_core_words(self)?;
+        self.types.validate()?;
         for (word, m) in &self.modifiers {
             if let Some(side) = &m.side
                 && !self.sides.contains_key(side)

@@ -97,8 +97,8 @@ fn the_counter_checks() {
     );
     let c = &items.components[0];
     assert_eq!(c.vars[0].ty, Ty::Int);
-    assert_eq!(c.handlers[0].params[0].ty, Ty::Player);
-    assert_eq!(c.handlers[0].params[0].filter, Some(Ty::Player));
+    assert_eq!(c.handlers[0].params[0].ty, p.narrowed());
+    assert_eq!(c.handlers[0].params[0].filter, Some(p.narrowed()));
 }
 
 #[test]

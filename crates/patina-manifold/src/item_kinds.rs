@@ -28,7 +28,7 @@ use std::collections::BTreeMap;
 use patina_sema::Audience;
 use patina_sema::items::{Const, MergeRule, UnitSig};
 use patina_sema::prelude::HostPrelude;
-use patina_sema::ty::{Repr, Ty};
+use patina_sema::ty::Ty;
 
 use crate::decls::{Part, snake};
 
@@ -91,12 +91,12 @@ pub fn field_type(
         Ok(format!("Record([{}])", out.join(", ")))
     };
     Ok(match ty {
-        Ty::Host(h) if h.repr == Repr::Point => record(&[
+        Ty::Host(h) if h.repr.is_layout("point") => record(&[
             ("x".into(), Ty::Float),
             ("y".into(), Ty::Float),
             ("z".into(), Ty::Float),
         ])?,
-        Ty::Host(h) if h.repr == Repr::BlockPos => record(&[
+        Ty::Host(h) if h.repr.is_layout("blockpos") => record(&[
             ("x".into(), Ty::Int),
             ("y".into(), Ty::Int),
             ("z".into(), Ty::Int),
@@ -123,7 +123,8 @@ pub fn field_type(
         Ty::Opt(t) if !t.has_niche() || matches!(*t, Ty::Enum(_)) => {
             format!("Option({})", field_type(*t, prelude, registries)?)
         }
-        Ty::Int | Ty::Moment | Ty::TimeOfDay | Ty::Opt(_) => "I64".into(),
+        Ty::Int | Ty::Moment | Ty::Opt(_) => "I64".into(),
+        t if t.is_clock() => "I64".into(),
         Ty::Bool => "Bool".into(),
         Ty::Float
         | Ty::Angle

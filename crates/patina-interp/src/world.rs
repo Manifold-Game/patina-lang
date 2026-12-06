@@ -712,11 +712,10 @@ impl<'m> World<'m> {
             }
             // A struct setting: each field's values in turn.
             // A place setting: its three axes [A2].
-            Const::Struct(axes) if matches!(inner, Ty::Host(h) if h.repr == patina_sema::Repr::Point) => {
-                axes.iter()
-                    .flat_map(|c| self.const_vals(Ty::Distance, c))
-                    .collect()
-            }
+            Const::Struct(axes) if inner.is_float_vector() => axes
+                .iter()
+                .flat_map(|c| self.const_vals(Ty::Distance, c))
+                .collect(),
             Const::Struct(fields) => {
                 let Ty::Struct(st) = inner else {
                     panic!("a struct's type: {ty:?}")
@@ -1119,10 +1118,8 @@ impl World<'_> {
             }
             Ty::Opt(t) => self.target_of(*t, v),
             // A player is their body.
-            Ty::Player => Target::Entity(v[3].i64()),
-            Ty::Host(h) if h.repr == Repr::Point => {
-                Target::Position([v[0].f64(), v[1].f64(), v[2].f64()])
-            }
+            t if t.is_narrowed() => Target::Entity(v[3].i64()),
+            t if t.is_float_vector() => Target::Position([v[0].f64(), v[1].f64(), v[2].f64()]),
             // A placed thing, by its lasting id: its entity now.
             Ty::Host(h) if h.repr == Repr::Placed => match v[0].i64() {
                 0 => Target::None,

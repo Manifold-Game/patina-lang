@@ -799,7 +799,7 @@ impl Pass<'_> {
                     )
                 };
                 let help = match self.local(id).ty {
-                    Ty::Amount(_) => {
+                    Ty::Conserved(_) => {
                         "Give it with a call that takes it, merge it into a var, or `burn(\"…\")` it on purpose."
                     }
                     Ty::List(_) => {
@@ -814,7 +814,7 @@ impl Pass<'_> {
                 // An item stack and a player in reach: give it to them [B7].
                 if held
                     && k.1.is_empty()
-                    && matches!(self.local(id).ty, Ty::Host(h) if h.repr == crate::ty::Repr::Stack)
+                    && self.local(id).ty.is_unique_host()
                     && let Some((_, stmt)) = after
                     && let Some(player) = self.player_before(stmt.start)
                 {
@@ -911,7 +911,7 @@ impl Pass<'_> {
         self.b
             .locals
             .iter()
-            .find(|l| l.ty == Ty::Player && l.range.start < at)
+            .find(|l| l.ty.is_narrowed() && l.range.start < at)
             .map(|l| l.name.clone())
     }
 
@@ -1464,7 +1464,7 @@ impl Pass<'_> {
             } => {
                 let rv = self.value(receiver);
                 // `stack.burn(reason)`: the stack is handed to the sink [B7].
-                let burns = matches!(receiver.ty, Ty::Host(h) if h.repr == crate::ty::Repr::Stack)
+                let burns = receiver.ty.is_unique_host()
                     && self
                         .cx
                         .prelude

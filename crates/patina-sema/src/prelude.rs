@@ -257,7 +257,7 @@ pub struct HostPrelude {
     /// [C5; items-screens-1].
     pub screens: Vec<(String, String)>,
     /// The mod's conserved amount types and its dependencies', by name, in the
-    /// order a `Ty::Amount` numbers them: a struct's field may be one
+    /// order a `Ty::Conserved` numbers them: a struct's field may be one
     /// [A6; lang-core-4]. Empty for a host's prelude alone.
     pub amount_names: Vec<String>,
     /// Each of the mod's enum cases written with `was`: the enum, the case and its
@@ -445,8 +445,8 @@ impl HostPrelude {
             .unwrap_or_default()
     }
 
-    /// The member `name` of `receiver`; a `Player` also has its body's (`Entity`)
-    /// members.
+    /// The member `name` of `receiver`; the narrowed carrier (a `Player`) also has
+    /// the carrier's (its body's, an `Entity`'s) members.
     pub fn member(&self, receiver: Ty, name: &str) -> Option<&HostMember> {
         self.members
             .iter()
@@ -454,12 +454,12 @@ impl HostPrelude {
             .or_else(|| {
                 // A player is an entity (its body), and a placed thing or a team
                 // is one by its lasting id [M1, M6]: what an entity has, they have.
-                (receiver == Ty::Player
+                (receiver.is_narrowed()
                     || matches!(receiver, Ty::Host(h) if h.repr == crate::ty::Repr::Placed))
                 .then(|| {
                     self.members
                         .iter()
-                        .find(|m| m.receiver == Ty::Entity && m.name == name)
+                        .find(|m| m.receiver.is_carrier() && m.name == name)
                 })
                 .flatten()
             })
@@ -467,8 +467,58 @@ impl HostPrelude {
 
     pub fn members_of(&self, receiver: Ty) -> impl Iterator<Item = &HostMember> {
         self.members.iter().filter(move |m| {
-            m.receiver == receiver || (receiver == Ty::Player && m.receiver == Ty::Entity)
+            m.receiver == receiver || (receiver.is_narrowed() && m.receiver.is_carrier())
         })
+    }
+
+    /// The host's carrier (its profile's `carrier` handle, Manifold's `Entity`):
+    /// the type of a unit's holder. An error type for a host that declares none,
+    /// which every check accepts.
+    pub fn carrier(&self) -> Ty {
+        self.role(|r| matches!(r, Repr::Carrier(_)))
+    }
+
+    /// The host's narrowed carrier (its profile's `narrowed` handle, Manifold's
+    /// `Player`); an error type for a host that declares none.
+    pub fn narrowed(&self) -> Ty {
+        self.role(|r| matches!(r, Repr::Narrowed(_)))
+    }
+
+    /// The type of the host's clock literal (`20:00`; Manifold's `TimeOfDay`), if
+    /// it has one.
+    pub fn clock(&self) -> Option<Ty> {
+        Some(self.role(|r| matches!(r, Repr::Clock(_)))).filter(|t| !t.is_error())
+    }
+
+    fn role(&self, is: impl Fn(Repr) -> bool) -> Ty {
+        self.types
+            .iter()
+            .position(|t| is(t.repr))
+            .map_or(Ty::Error, |i| {
+                Ty::Host(HostTy {
+                    id: i as u16,
+                    repr: self.types[i].repr,
+                })
+            })
+    }
+
+    /// The index in [`Self::types`] of the host type `name` names, an alias of a
+    /// handle (`Holder`) naming its handle.
+    fn type_index(&self, name: &str) -> Option<usize> {
+        let name = self
+            .surface
+            .types
+            .aliases
+            .get(name)
+            .map_or(name, String::as_str);
+        self.types.iter().position(|t| t.name == name)
+    }
+
+    /// Whether `name` is a type the host builds in (a handle, an alias of one, its
+    /// clock's type): a word of the language to scripts, which no type of theirs
+    /// may take.
+    pub fn is_built_in(&self, name: &str) -> bool {
+        self.surface.types.is_built_in(name)
     }
 
     pub fn binding(&self, id: BindingId) -> Option<&HostMember> {
@@ -528,7 +578,7 @@ impl HostPrelude {
     /// `name`, whatever the mod calls its own: for the compiler's own lookups
     /// (`Vec3`, `AmountError`, `Outcome`) and for `engine.Step`.
     pub fn host_ty(&self, name: &str) -> Option<Ty> {
-        if let Some(i) = self.types.iter().position(|t| t.name == name) {
+        if let Some(i) = self.type_index(name) {
             return Some(Ty::Host(HostTy {
                 id: i as u16,
                 repr: self.types[i].repr,
@@ -615,7 +665,7 @@ impl HostPrelude {
             }
             return self.trait_named(name).map(Ty::Trait);
         }
-        if let Some(i) = self.types.iter().position(|t| t.name == name) {
+        if let Some(i) = self.type_index(name) {
             return Some(Ty::Host(HostTy {
                 id: i as u16,
                 repr: self.types[i].repr,
@@ -948,7 +998,6 @@ impl HostPrelude {
             | Ty::Acceleration
             | Ty::Spin
             | Ty::Rate
-            | Ty::Entity
             | Ty::Enum(_)
             | Ty::Unit
             | Ty::Error => true,
@@ -965,7 +1014,9 @@ impl HostPrelude {
             // A block's place too, as its three whole numbers, and with it an `Area`,
             // an enum whose cases hold them [areas; gaps/engine-backed].
             Ty::Host(h) => {
-                matches!(h.repr, Repr::Point | Repr::Placed | Repr::BlockPos)
+                ty.is_carrier()
+                    || h.repr == Repr::Placed
+                    || h.repr.layout().is_some_and(|l| l.vector)
                     || (h.repr == Repr::Handle && self.type_name(h.id) == "ItemId")
             }
             // An optional of what crosses: whether it is there, then its value
@@ -1007,13 +1058,13 @@ impl HostPrelude {
         // optional [lists-seams S2].
         // And a struct's trait value, by its struct's name and bytes [lists-seams S3].
         let thing = |t: Ty| matches!(t, Ty::Thing(_) | Ty::Trait(_));
-        let in_rows = |t: Ty| self.crosses_as(t, text) || t == Ty::Player || thing(t);
+        let in_rows = |t: Ty| self.crosses_as(t, text) || t.is_narrowed() || thing(t);
         self.crosses_as(ty, text)
             || self.plain_carries_as(ty, text)
             || thing(ty)
             || matches!(ty, Ty::Opt(t) if matches!(*t, Ty::Thing(_)))
-            || matches!(ty, Ty::Amount(_))
-            || matches!(ty, Ty::Host(h) if h.repr == crate::ty::Repr::Stack)
+            || matches!(ty, Ty::Conserved(_))
+            || ty.is_unique_host()
             || matches!(ty, Ty::List(t) if in_rows(*t))
             || matches!(ty, Ty::Map(kv) if in_rows(kv.0) && in_rows(kv.1))
             // Such a list or map that may be missing (X4 batch).
@@ -1023,7 +1074,7 @@ impl HostPrelude {
     /// Whether `ty`, an `extend`'s type, is an entity's: the receiver of a call from
     /// another mod is then the entity the call is made on [K2c; base-lib-4].
     pub fn extends_entity(ty: Ty) -> bool {
-        matches!(ty, Ty::Entity) || matches!(ty, Ty::Host(h) if h.repr == Repr::Entity)
+        ty.is_carrier() || matches!(ty, Ty::Host(h) if h.repr == Repr::Entity)
     }
 
     /// Whether another mod may call the `pub fn`s of an `extend` of `ty`, its
@@ -1032,7 +1083,7 @@ impl HostPrelude {
     /// a number), as its bytes (X4 batch). A player isn't one yet: its `extend`
     /// would run on its body's parts, which the call doesn't lend.
     pub fn extend_receiver_crosses(&self, ty: Ty) -> bool {
-        Self::extends_entity(ty) || (ty != Ty::Player && !ty.is_unique() && self.travels(ty))
+        Self::extends_entity(ty) || (!ty.is_narrowed() && !ty.is_unique() && self.travels(ty))
     }
 
     /// Why another mod can't call `f`, a `pub fn` of a `pub` component, if it
@@ -1102,7 +1153,7 @@ impl HostPrelude {
             _ => {}
         }
         self.crosses_as(ty, text)
-            || ty == Ty::Player
+            || ty.is_narrowed()
             || matches!(ty, Ty::Host(h) if h.repr == Repr::Asset)
     }
 
@@ -1233,35 +1284,45 @@ pub fn read(src: &str, surface: &patina_host::SurfaceProfile) -> (HostPrelude, V
         // The host's word for a representation, as its profile maps it, or the
         // representation's own name.
         let word = names.get(1).map(|t| t.text.as_str());
-        let repr_name = word.map(|w| surface.types.reprs.get(w).map_or(w, String::as_str));
-        let (repr, asset_kind) = match repr_name {
-            Some("asset") => (Repr::Asset, names.get(2).map(|t| t.text.clone())),
-            Some("entity") => (Repr::Entity, None),
-            Some("entity_name") => (Repr::EntityName, None),
-            Some("unit") => (Repr::Unit, None),
-            Some("placed") => (Repr::Placed, None),
-            Some("point") => (Repr::Point, None),
-            Some("hit") => (Repr::Hit, None),
-            Some("stack") => (Repr::Stack, None),
-            Some("block_pos") => (Repr::BlockPos, None),
-            Some("handle") => (Repr::Handle, None),
-            _ => {
-                let other = word;
-                diags.push(Diagnostic::error(
-                    "P0801",
-                    item.range(),
-                    format!(
-                        "a host type is `asset(kind)`, `entity` or `part`, not {}",
-                        other.unwrap_or("nothing")
-                    ),
-                ));
-                continue;
-            }
+        let repr = word.and_then(|w| Repr::of(w, surface.types.reprs.get(w)));
+        let Some(repr) = repr else {
+            diags.push(Diagnostic::error(
+                "P0801",
+                item.range(),
+                format!(
+                    "a host type is `asset(kind)`, `entity` or `part`, not {}",
+                    word.unwrap_or("nothing")
+                ),
+            ));
+            continue;
         };
+        let asset_kind = (repr == Repr::Asset)
+            .then(|| names.get(2).map(|t| t.text.clone()))
+            .flatten();
         p.types.push(HostTypeSig {
             name: name.text.clone(),
             repr,
             asset_kind,
+        });
+    }
+    // The handles and the clock's type the host's profile builds in, after its
+    // prelude's types so theirs keep their numbers.
+    for (name, role) in &surface.types.handles {
+        let role = match role {
+            patina_host::types::HandleRole::Carrier => Repr::Carrier,
+            patina_host::types::HandleRole::Narrowed => Repr::Narrowed,
+        };
+        p.types.push(HostTypeSig {
+            name: name.clone(),
+            repr: Repr::named(role, name),
+            asset_kind: None,
+        });
+    }
+    if let Some(clock) = &surface.types.clock {
+        p.types.push(HostTypeSig {
+            name: clock.clone(),
+            repr: Repr::named(Repr::Clock, clock),
+            asset_kind: None,
         });
     }
     // Enums, structs and traits: shared with the mod's files.
@@ -1712,7 +1773,7 @@ pub fn declare_types_from(
             // Body`, `trait Motion`) by its own type, the host's being
             // `engine.Body` [the owner's decisions, 2026-11-14 and 2026-12-04].
             // Declared below, and noted.
-            let word = Ty::builtin(&n.text).is_some();
+            let word = Ty::builtin(&n.text).is_some() || prelude.is_built_in(&n.text);
             if !word && prelude.ty(&n.text).is_some() {
                 prelude.shadowed.insert(n.text.clone());
             }
@@ -1902,7 +1963,8 @@ pub fn declare_types_from(
         if t.is_map() {
             let (key, _, _) = field(t.item())?;
             let (value, r, sc) = field(t.map_value())?;
-            let key_ok = matches!(key, Ty::Int | Ty::Str | Ty::Player | Ty::Enum(_))
+            let key_ok = matches!(key, Ty::Int | Ty::Str | Ty::Enum(_))
+                || key.is_narrowed()
                 || matches!(key, Ty::Host(h) if h.repr == crate::ty::Repr::Placed);
             if !key_ok || value.is_unique() {
                 return None;
@@ -1948,7 +2010,7 @@ pub fn declare_types_from(
         if p.ty(&n.text).is_none()
             && let Some(i) = p.amount_names.iter().position(|a| *a == n.text)
         {
-            return Some((wrap(Ty::Amount(i as u16)), None, false));
+            return Some((wrap(Ty::Conserved(i as u16)), None, false));
         }
         // The type as the mod holds it: by its mod when qualified, a dependency's
         // own in its surface [X1].

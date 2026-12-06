@@ -13,6 +13,7 @@ pub mod binding;
 pub mod description;
 pub mod schema;
 pub mod surface;
+pub mod types;
 pub mod value;
 pub mod words;
 

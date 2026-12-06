@@ -396,11 +396,9 @@ impl Glue<'_> {
         let entity = b.load(MemTy::I64, l(args), 0);
         let id = b.load(MemTy::I64, l(args), 8);
         let p = b.bin32(BinOp::Add, l(args), i32c(16));
-        let player: Vec<patina_ir::Local> = flat(patina_sema::Ty::Player)
-            .into_iter()
-            .map(|t| b.local(t))
-            .collect();
-        wire::decode(&mut b, patina_sema::Ty::Player, &player, &mut 0, p);
+        let player: Vec<patina_ir::Local> =
+            flat(self.player).into_iter().map(|t| b.local(t)).collect();
+        wire::decode(&mut b, self.player, &player, &mut 0, p);
         // The function reads its component on the world's carrier, through the
         // host: none of the entity's frames is loaded.
         let touch = crate::frames::Touch::all(frames);

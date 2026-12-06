@@ -1727,7 +1727,7 @@ pub fn own_script_fn(f: &crate::items::FnSig) -> bool {
 /// Whether `f` is what code calls a `Script` as: given a `Player`, it gives a `bool`
 /// [Q1; the owner's decision, 2026-12-04].
 pub fn script_shaped(f: &crate::items::FnSig) -> bool {
-    f.ret == Ty::Bool && matches!(f.params.as_slice(), [p] if p.ty == Ty::Player)
+    f.ret == Ty::Bool && matches!(f.params.as_slice(), [p] if p.ty.is_narrowed())
 }
 
 /// The functions a `Script` value can be in a run of this build: each name the mod's
@@ -1796,7 +1796,7 @@ pub fn script_call(
     let mut out = expr(
         ExprKind::ScriptCall {
             name: Box::new(expr(ExprKind::Local(name), Ty::Str)),
-            player: Box::new(expr(ExprKind::Local(player), Ty::Player)),
+            player: Box::new(expr(ExprKind::Local(player), prelude.narrowed())),
         },
         Ty::Bool,
     );
@@ -1818,7 +1818,7 @@ pub fn script_call(
                 args: Vec::new(),
                 missing: None,
             },
-            Ty::Entity,
+            prelude.carrier(),
         );
         let call = expr(
             ExprKind::RemoteCall {
@@ -1826,7 +1826,7 @@ pub fn script_call(
                 component: *ci as u16,
                 func: *fi,
                 qualified: f.qualified.clone(),
-                args: vec![expr(ExprKind::Local(player), Ty::Player)],
+                args: vec![expr(ExprKind::Local(player), prelude.narrowed())],
                 fails: f.fails,
                 waits: None,
             },

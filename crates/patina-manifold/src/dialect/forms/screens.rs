@@ -272,7 +272,7 @@ fn block_screen(
     (about_block && on_block && here && member.target.as_deref() == Some("guest:screen.open"))
         .then(|| {
             api.prelude()
-                .member(Ty::Player, "open_block_screen")
+                .member(api.prelude().narrowed(), "open_block_screen")
                 .cloned()
         })
         .flatten()

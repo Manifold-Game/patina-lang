@@ -75,7 +75,17 @@ pub fn add(
                 .iter()
                 .position(|f| f.qualified == wrapper);
             let wi = found.unwrap_or_else(|| {
-                let (wi, made) = make(components, ci, &wrapper, dc, df, &dq, waits, range);
+                // The entity the call is made on: the host's carrier.
+                let carrier = entity.ty;
+                let (wi, made) = make(
+                    components,
+                    ci,
+                    &wrapper,
+                    (dc, df, &dq),
+                    carrier,
+                    waits,
+                    range,
+                );
                 out.push((ci, wi, made));
                 wi
             });
@@ -94,9 +104,8 @@ fn make(
     components: &mut [UnitSig],
     ci: usize,
     wrapper: &str,
-    dc: u16,
-    df: usize,
-    dq: &str,
+    (dc, df, dq): (u16, usize, &str),
+    carrier: Ty,
     waits: Option<String>,
     at: patina_syntax::TextRange,
 ) -> (usize, TypedBody) {
@@ -105,7 +114,7 @@ fn make(
         name: "target".into(),
         name_range: at,
         label: None,
-        ty: Ty::Entity,
+        ty: carrier,
         filter: None,
         with: Vec::new(),
         with_at: at.end,

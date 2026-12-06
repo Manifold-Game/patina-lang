@@ -264,7 +264,8 @@ pub fn type_text(names: &Names, ty: Ty) -> String {
         ),
         // A hit carries the region of the rig it hit (the owner's decision 6,
         // 2026-12-04): a frame kept before it had one is not one of these.
-        Ty::Host(h) if h.repr == patina_sema::Repr::Hit => format!(
+        // bridge(stage 5b): the layout's frame text moves to the host's backend.
+        Ty::Host(h) if h.repr.is_layout("hit") => format!(
             "{} as {:?} by id, with its region",
             named(&names.host_types, h.id, "host"),
             h.repr
@@ -281,16 +282,19 @@ pub fn type_text(names: &Names, ty: Ty) -> String {
                 h.repr
             )
         }
+        // An entity is kept by its lasting id alone (it was once its handle too:
+        // a frame of that shape is not one of these); a player likewise. The time
+        // of day says its own name.
+        Ty::Host(h) if h.repr.name().is_some() => match h.repr {
+            patina_sema::Repr::Clock(n) => n.to_string(),
+            _ => format!("{} by id", ty),
+        },
         // How a host type is carried is part of what its bytes mean.
         Ty::Host(h) => format!("{} as {:?}", named(&names.host_types, h.id, "host"), h.repr),
         Ty::Component(c) => named(&names.components, c, "component"),
-        Ty::Amount(a) => named(&names.amounts, a, "amount"),
+        Ty::Conserved(a) => named(&names.amounts, a, "amount"),
         Ty::Trait(t) => named(&names.traits, t, "trait"),
         Ty::Thing(t) => format!("{} found", named(&names.traits, t, "trait")),
-        // An entity is kept by its lasting id alone (it was once its handle too:
-        // a frame of that shape is not one of these).
-        Ty::Entity => "Entity by id".to_string(),
-        Ty::Player => "Player by id".to_string(),
         Ty::Remote(c) => format!(
             "{} by id",
             named(&names.components, c, "component on an entity")

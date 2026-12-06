@@ -262,9 +262,9 @@ fn field_kind(ty: Ty, prelude: &HostPrelude, registries: &BTreeMap<String, Strin
     }
     match ty {
         // A conserved amount's mirror: the host writes its cell's value here.
-        Ty::Amount(_) => Value::unit("U64"),
+        Ty::Conserved(_) => Value::unit("U64"),
         // A place, a struct, or one that may be missing: a record, an optional [A4].
-        Ty::Host(h) if h.repr == Repr::Point => record_kind(
+        Ty::Host(h) if h.repr.is_layout("point") => record_kind(
             ["x", "y", "z"]
                 .into_iter()
                 .map(|n| (n.to_string(), Ty::Float))
@@ -273,7 +273,7 @@ fn field_kind(ty: Ty, prelude: &HostPrelude, registries: &BTreeMap<String, Strin
             registries,
         ),
         // A block's place: three whole numbers [B6; areas].
-        Ty::Host(h) if h.repr == Repr::BlockPos => record_kind(
+        Ty::Host(h) if h.repr.is_layout("blockpos") => record_kind(
             ["x", "y", "z"]
                 .into_iter()
                 .map(|n| (n.to_string(), Ty::Int))
@@ -306,7 +306,7 @@ fn field_kind(ty: Ty, prelude: &HostPrelude, registries: &BTreeMap<String, Strin
         }
         // An entity a var holds: the engine's reference, which it sends to each
         // player's machine as that machine knows the entity.
-        Ty::Entity => Value::unit("EntityRef"),
+        t if t.is_carrier() => Value::unit("EntityRef"),
         // A thing found through a trait, by its lasting form: an entity's
         // component (its offer and the engine's reference to the entity) or a
         // block's cell (its offer, its world and where) [C19; lang-core-2].
@@ -344,7 +344,8 @@ fn field_kind(ty: Ty, prelude: &HostPrelude, registries: &BTreeMap<String, Strin
             )
         }
         // A moment: milliseconds since 1970, UTC (the engine's role says so).
-        Ty::Int | Ty::Task | Ty::Moment | Ty::TimeOfDay | Ty::Opt(_) => Value::unit("I64"),
+        Ty::Int | Ty::Task | Ty::Moment | Ty::Opt(_) => Value::unit("I64"),
+        t if t.is_clock() => Value::unit("I64"),
         // A placed thing, by its durable id: 0 until it is picked. A cue, by the id
         // its machine gave it [tags-and-cues].
         Ty::Host(h) if matches!(h.repr, Repr::Placed | Repr::Handle) => Value::unit("I64"),
@@ -371,7 +372,7 @@ fn field_kind(ty: Ty, prelude: &HostPrelude, registries: &BTreeMap<String, Strin
             ),
         ),
         // A player: their durable id, with the role `Player` at its path.
-        Ty::Player => {
+        t if t.is_narrowed() => {
             Value::variant(
                 "Record",
                 Value::list(["hi", "lo"].into_iter().map(|n| {
@@ -381,7 +382,7 @@ fn field_kind(ty: Ty, prelude: &HostPrelude, registries: &BTreeMap<String, Strin
         }
         // A stack in a row: what it shows, its kind's key and its count. The
         // stack is in the entry's cell [A5, A6].
-        Ty::Host(h) if h.repr == Repr::Stack => Value::variant(
+        Ty::Host(h) if h.repr.is_layout("stack") => Value::variant(
             "Record",
             Value::list(
                 [("kind", "String"), ("count", "I64")]
@@ -679,9 +680,9 @@ fn zero_bytes(ty: Ty, out: &mut Vec<u8>) {
         | Ty::Acceleration
         | Ty::Spin
         | Ty::Rate => out.extend_from_slice(&0f64.to_le_bytes()),
-        Ty::Host(h) if h.repr == Repr::Point => out.extend_from_slice(&[0; 24]),
+        Ty::Host(h) if h.repr.is_layout("point") => out.extend_from_slice(&[0; 24]),
         // A block's place: three varints of 0 [B6; areas].
-        Ty::Host(h) if h.repr == Repr::BlockPos => out.extend_from_slice(&[0; 3]),
+        Ty::Host(h) if h.repr.is_layout("blockpos") => out.extend_from_slice(&[0; 3]),
         Ty::Struct(s) => {
             for (_, t) in &s.fields {
                 zero_bytes(*t, out);
@@ -696,8 +697,8 @@ fn zero_bytes(ty: Ty, out: &mut Vec<u8>) {
         }
         // A player's id `{ hi, lo }`, a stack's `{ kind, count }`, an entity's
         // handle and id: two varints of 0.
-        Ty::Player | Ty::Entity => out.extend_from_slice(&[0, 0]),
-        Ty::Host(h) if h.repr == Repr::Stack => out.extend_from_slice(&[0, 0]),
+        t if t.is_a_carrier() => out.extend_from_slice(&[0, 0]),
+        Ty::Host(h) if h.repr.is_layout("stack") => out.extend_from_slice(&[0, 0]),
         // An int, a moment, a task, a placed thing, an amount, a bool, an enum's
         // first case, empty text, none, an empty list or map: one byte of 0.
         _ => out.push(0),
@@ -1413,7 +1414,7 @@ pub fn amount_kind_files(key_ns: &str, mod_id: &str, amounts: &[String]) -> Vec<
 /// schema declares the maps' rows as one opaque field, which the engine takes only
 /// last [B3].
 pub fn held_part(c: &UnitSig) -> Option<Part> {
-    let kept = |i: &usize| !matches!(c.vars[*i].ty, Ty::Amount(_));
+    let kept = |i: &usize| !matches!(c.vars[*i].ty, Ty::Conserved(_));
     let mut part = parts(c)
         .into_iter()
         .find(|p| !p.settings && p.vars.iter().any(kept))?;
@@ -1750,7 +1751,7 @@ pub fn encode(bundle: &HostBundle, input: &DeclInput<'_>) -> Result<Vec<u8>, Str
             // An amount var's field mirrors its cell (script-host-access §1.6).
             if !p.settings {
                 for &i in &p.vars {
-                    if let Ty::Amount(a) = c.vars[i].ty {
+                    if let Ty::Conserved(a) = c.vars[i].ty {
                         let owner = input
                             .amount_owners
                             .iter()
@@ -2421,7 +2422,8 @@ pub fn encode(bundle: &HostBundle, input: &DeclInput<'_>) -> Result<Vec<u8>, Str
 /// found through a trait, or a list, map, record or optional holding one.
 pub fn names_an_entity(ty: Ty) -> bool {
     match ty {
-        Ty::Entity | Ty::Thing(_) => true,
+        Ty::Thing(_) => true,
+        t if t.is_carrier() => true,
         Ty::Opt(t) | Ty::List(t) => names_an_entity(*t),
         Ty::Map(kv) => names_an_entity(kv.0) || names_an_entity(kv.1),
         Ty::Struct(s) => s.fields.iter().any(|(_, t)| names_an_entity(*t)),
@@ -2435,7 +2437,7 @@ pub fn names_an_entity(ty: Ty) -> bool {
 /// or an optional's element implicitly.
 fn role_paths(ty: Ty, path: String, out: &mut Vec<(String, &'static str)>) {
     match ty {
-        Ty::Player => out.push((path, "Player")),
+        t if t.is_narrowed() => out.push((path, "Player")),
         Ty::Moment => out.push((path, "Moment")),
         // Text: the engine's message [C11; screens-text-1].
         Ty::Text => out.push((path, "Text")),
@@ -2448,7 +2450,7 @@ fn role_paths(ty: Ty, path: String, out: &mut Vec<(String, &'static str)>) {
         // A map's key and value by their record's names: a player key is a
         // player's too [lang-core-2].
         Ty::Map(kv) => {
-            if matches!(kv.0, Ty::Player | Ty::Moment) {
+            if kv.0.is_narrowed() || kv.0 == Ty::Moment {
                 role_paths(kv.0, format!("{path}.key"), out);
             }
             role_paths(kv.1, format!("{path}.value"), out)

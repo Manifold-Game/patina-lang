@@ -678,7 +678,8 @@ fn fits(value: &str, ty: crate::ty::Ty) -> bool {
         | Ty::Rate => is_number,
         Ty::Bool => v == "true" || v == "false",
         Ty::Str | Ty::Text => is_string,
-        Ty::Host(_) => is_string || !is_number,
+        // A handle or a time of day as any other value is.
+        Ty::Host(h) if h.repr.name().is_none() => is_string || !is_number,
         _ => true,
     }
 }
@@ -1093,7 +1094,7 @@ fn setting_value(sig: &UnitSig, name: &str) -> Option<f64> {
 pub fn held_in_cells(ty: crate::ty::Ty) -> bool {
     use crate::ty::Ty;
     match ty {
-        Ty::Amount(_) => true,
+        Ty::Conserved(_) => true,
         Ty::Map(kv) => kv.1.is_unique(),
         _ => false,
     }
@@ -1108,7 +1109,8 @@ pub fn held_in_cells(ty: crate::ty::Ty) -> bool {
 pub fn block_schema_kind(ty: crate::ty::Ty) -> Option<String> {
     use crate::ty::Ty;
     Some(match ty {
-        Ty::Int | Ty::Moment | Ty::TimeOfDay => "I64".into(),
+        Ty::Int | Ty::Moment => "I64".into(),
+        t if t.is_clock() => "I64".into(),
         Ty::Float
         | Ty::Angle
         | Ty::Time
@@ -1122,7 +1124,7 @@ pub fn block_schema_kind(ty: crate::ty::Ty) -> Option<String> {
         // Text is its message's bytes, a key and its arguments [C11; screens-text-1].
         Ty::Text => "List(U8)".into(),
         Ty::Enum(_) => "U32".into(),
-        Ty::Entity => "EntityRef".into(),
+        t if t.is_carrier() => "EntityRef".into(),
         Ty::List(item) => format!("List({})", block_schema_kind(*item)?),
         _ => return None,
     })
@@ -1185,7 +1187,7 @@ pub fn needed_by_block(
     // Coins are kept in the engine's cells on the block, which are not sent: a
     // `sync var` of them would show players nothing [B3].
     if let Some(v) = held.vars.iter().find(|v| {
-        matches!(v.ty, crate::ty::Ty::Amount(_)) && v.audience != crate::items::Audience::Server
+        matches!(v.ty, crate::ty::Ty::Conserved(_)) && v.audience != crate::items::Audience::Server
     }) {
         why.push(format!(
             "`{name}.{}` keeps coins on a block's cell, which players' machines are not sent: write `var`",
@@ -1197,7 +1199,7 @@ pub fn needed_by_block(
     let mut audiences = held
         .vars
         .iter()
-        .filter(|v| !matches!(v.ty, crate::ty::Ty::Amount(_)))
+        .filter(|v| !matches!(v.ty, crate::ty::Ty::Conserved(_)))
         .map(|v| v.audience);
     // A cell has no owner's machine and no team: its record is the server's, every
     // player's with its chunk, or its viewers' [C4].

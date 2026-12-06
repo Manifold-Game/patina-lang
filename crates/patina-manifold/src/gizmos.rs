@@ -199,7 +199,7 @@ fn kind_of(ty: Ty) -> Option<u64> {
         Ty::Distance => Some(1),
         Ty::Float => Some(2),
         // A place, in the entity's frame [A2].
-        Ty::Host(h) if h.repr == patina_sema::Repr::Point => Some(3),
+        Ty::Host(h) if h.repr.is_layout("point") => Some(3),
         _ => None,
     }
 }

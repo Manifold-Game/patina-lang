@@ -91,7 +91,7 @@ pub fn shape_ty(ty: patina_sema::Ty, names: &dyn Names) -> String {
 fn holds(ty: patina_sema::Ty, amounts: &[String]) -> Option<String> {
     use patina_sema::Ty;
     match ty {
-        Ty::Amount(a) => Some(amounts.get(a as usize)?.to_lowercase()),
+        Ty::Conserved(a) => Some(amounts.get(a as usize)?.to_lowercase()),
         Ty::Map(kv) => holds(kv.1, amounts),
         Ty::Struct(s) => s.fields.iter().find_map(|(_, t)| holds(*t, amounts)),
         Ty::Opt(t) => holds(*t, amounts),

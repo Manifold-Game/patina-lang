@@ -891,6 +891,7 @@ impl Backend {
             input.amounts.to_vec(),
         );
         glue.pred_global = pred_global;
+        (glue.entity, glue.player) = (input.prelude.carrier(), input.prelude.narrowed());
         glue.key_ns = input.key_ns;
         glue.key_namespaces = input.prelude.key_namespaces.clone();
         glue.foreign_types = input
@@ -1155,7 +1156,7 @@ impl Backend {
                     DispatchEvent::Given => h.params.get(1).and_then(|p| p.filter),
                     _ => h.filter(),
                 };
-                if filter == Some(Ty::Player) {
+                if filter.is_some_and(Ty::is_narrowed) {
                     dispatches[at].player = Some((h, *label));
                 } else {
                     dispatches[at].other = Some((h, *label));

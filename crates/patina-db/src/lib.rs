@@ -172,7 +172,7 @@ fn held(
         Held::Host { part, func } => {
             let mut on = local(0);
             if let Some(part) = part {
-                let m = prelude.member(Ty::Entity, part)?;
+                let m = prelude.member(prelude.carrier(), part)?;
                 on = Expr {
                     kind: ExprKind::HostCall {
                         binding: m.id,
@@ -296,7 +296,7 @@ fn getter(ci: usize, comp: &UnitSig, fi: usize, got: patina_sema::Got) -> TypedB
     }
     let kind = match got {
         // An amount is read as how much its cell holds [O7].
-        patina_sema::Got::Var(i) if matches!(comp.vars[i].ty, patina_sema::Ty::Amount(_)) => {
+        patina_sema::Got::Var(i) if matches!(comp.vars[i].ty, patina_sema::Ty::Conserved(_)) => {
             ExprKind::AmountVar {
                 op: AmountOp::Value,
                 var: i,

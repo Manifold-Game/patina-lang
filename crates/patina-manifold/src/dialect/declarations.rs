@@ -317,10 +317,12 @@ pub fn item_keepable(ty: Ty) -> bool {
         | Ty::Spin
         | Ty::Rate
         | Ty::Moment
-        | Ty::TimeOfDay
         | Ty::Enum(_)
         | Ty::Error => true,
-        Ty::Host(h) => matches!(h.repr, Repr::Asset | Repr::Point | Repr::BlockPos),
+        t if t.is_clock() => true,
+        Ty::Host(h) => {
+            h.repr == Repr::Asset || h.repr.is_layout("point") || h.repr.is_layout("blockpos")
+        }
         Ty::Opt(inner) | Ty::List(inner) => item_keepable(*inner),
         Ty::Map(kv) => item_keepable(kv.0) && item_keepable(kv.1),
         Ty::Struct(st) => st.fields.iter().all(|(_, t)| item_keepable(*t)),
@@ -347,9 +349,8 @@ fn item_number(ty: Ty) -> bool {
             | Ty::Spin
             | Ty::Rate
             | Ty::Moment
-            | Ty::TimeOfDay
             | Ty::Error
-    )
+    ) || ty.is_clock()
 }
 
 /// An item var's merge rule, checked [items-1, R2], and its type checked as one a

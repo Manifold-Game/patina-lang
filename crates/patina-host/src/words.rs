@@ -123,6 +123,7 @@ pub fn merge<'s>(
     let mut forms = Table::new("handler form");
     let mut reprs = Table::new("type representation");
     let mut handles = Table::new("handle type");
+    let mut aliases = Table::new("handle alias");
     let mut units = Table::new("unit");
     let mut words = Table::new("message word");
     let mut clock: Option<(String, &str)> = None;
@@ -148,6 +149,7 @@ pub fn merge<'s>(
         let TypeSurface {
             reprs: rp,
             handles: hd,
+            aliases: al,
             clock: ck,
             units: un,
         } = types;
@@ -161,6 +163,7 @@ pub fn merge<'s>(
         forms.add(source, hf)?;
         reprs.add(source, rp)?;
         handles.add(source, hd)?;
+        aliases.add(source, al)?;
         units.add(source, un)?;
         words.add(source, w)?;
         if let Some(c) = ck {
@@ -201,6 +204,7 @@ pub fn merge<'s>(
     };
     out.types.reprs = reprs.done();
     out.types.handles = handles.done();
+    out.types.aliases = aliases.done();
     out.types.units = units.done();
     out.types.clock = clock.map(|(c, _)| c);
     out.validate()?;

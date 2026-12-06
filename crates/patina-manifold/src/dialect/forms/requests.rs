@@ -134,7 +134,7 @@ pub(super) fn request_send(api: &mut BodyApi<'_>, call: HostFormCall<'_>) -> Exp
         Some(a) => api
             .args(
                 "send",
-                &[("on".to_string(), Ty::Entity)],
+                &[("on".to_string(), api.prelude().carrier())],
                 &[None],
                 &[a],
                 range,
@@ -143,7 +143,7 @@ pub(super) fn request_send(api: &mut BodyApi<'_>, call: HostFormCall<'_>) -> Exp
             .unwrap_or_else(|| Expr::error(range)),
         None => Expr {
             kind: ExprKind::SelfEntity,
-            ty: Ty::Entity,
+            ty: api.prelude().carrier(),
             range,
         },
     };

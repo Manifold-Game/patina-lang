@@ -59,8 +59,9 @@
 //!   (`patina_sema::surface::NOUNS`), and `Holder` is the core's;
 //! - `data`, `unique`, `sum`, `any`: plain words the core uses for its own things
 //!   (data files, linear values, `any` of a list);
-//! - `player`: a handle type, which stage 5 makes the host's (`Ty::Host`) with
-//!   the rest of the profile's types.
+//! - `player`: a handle type, the host's since stage 5a (the profile's
+//!   `narrowed` handle, a `Ty::Host`); the core's own sense of it is the
+//!   narrowed carrier.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;

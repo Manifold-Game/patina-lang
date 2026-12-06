@@ -1249,7 +1249,7 @@ impl ItemCx<'_> {
             self.amounts
                 .iter()
                 .position(|a| a == name)
-                .map(|i| Ty::Amount(i as u16))
+                .map(|i| Ty::Conserved(i as u16))
         })
     }
 }
@@ -1400,10 +1400,10 @@ pub fn held_calls(
             Held::Host { part, func } => {
                 let receiver = match part {
                     Some(part) => prelude
-                        .member(Ty::Entity, part)
+                        .member(prelude.carrier(), part)
                         .filter(|_| host_part(prelude, part))
                         .map(|m| m.result),
-                    None => Some(Ty::Entity),
+                    None => Some(prelude.carrier()),
                 };
                 receiver
                     .and_then(|r| prelude.member(r, func))
@@ -1462,7 +1462,7 @@ pub fn held_calls(
             default: None,
             held: None,
         };
-        let mut all = vec![param("on#".to_string(), Ty::Entity)];
+        let mut all = vec![param("on#".to_string(), prelude.carrier())];
         all.extend(params.into_iter().map(|(n, ty, _)| param(n, ty)));
         let qualified = format!("{}.{name}", c.name);
         c.fns.push(FnSig {
@@ -1900,7 +1900,7 @@ pub fn remote_reads(files: &[&SyntaxNode], host: Words<'_>, components: &mut [Un
             // An amount read from another entity is how much it holds: reading it
             // moves nothing (`buyer.CoinPurse.balance < price`) [O7].
             let ty = match ty {
-                Ty::Amount(_) => Ty::Int,
+                Ty::Conserved(_) => Ty::Int,
                 other => other,
             };
             c.fns.push(FnSig {
@@ -1942,7 +1942,7 @@ pub fn remote_reads(files: &[&SyntaxNode], host: Words<'_>, components: &mut [Un
             .filter(|(component, ..)| *component == c.name)
         {
             let Some((i, v)) = c.var(var) else { continue };
-            if !v.public || v.ty.is_error() || matches!(v.ty, Ty::Amount(_)) {
+            if !v.public || v.ty.is_error() || matches!(v.ty, Ty::Conserved(_)) {
                 continue;
             }
             let name = setter_name(var, *op);
@@ -2159,13 +2159,13 @@ pub fn event_values(
                 // A trait's event's value narrows too: what its offerers raise is the
                 // trait's to say, and a hearer filters it as it would one of the
                 // mod's own [T7; P0503].
-                if p.ty == Ty::Player && *ty == Ty::Entity && !client {
-                    p.filter = Some(Ty::Player);
+                if p.ty.is_narrowed() && ty.is_carrier() && !client {
+                    p.filter = Some(p.ty);
                     continue;
                 }
                 p.filter = None;
                 if p.ty != Ty::None && p.ty != *ty && !p.ty.is_error() && !ty.is_error() {
-                    let narrowing = p.ty == Ty::Player && *ty == Ty::Entity;
+                    let narrowing = p.ty.is_narrowed() && ty.is_carrier();
                     let help = narrowing.then_some(
                         "client code takes a `sync` event's values as the event gives them: write `Entity`, and match the value for a player",
                     );
@@ -3321,9 +3321,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
             continue;
         };
         let holder = match cx.prelude.ty(&name.text) {
-            Some(ty @ (Ty::Host(_) | Ty::Struct(_) | Ty::Entity | Ty::Player)) => {
-                Holder::Extend(ty)
-            }
+            Some(ty @ (Ty::Host(_) | Ty::Struct(_))) => Holder::Extend(ty),
             // No type: a dependency's component, which a glue mod extends, found for
             // the whole mod by [`glue_targets`] [X3; crossmod-1 G]. Every block that
             // names one component is one holder.
@@ -3983,7 +3981,9 @@ pub fn check_mod(
     // [X1]: in the mod's code the name is the component.
     for c in components.iter().filter(|c| c.runs()) {
         if prelude.ty(&c.name).is_some()
-            && !(Ty::builtin(&c.name).is_none() && prelude.host_ty(&c.name) == prelude.ty(&c.name))
+            && !(Ty::builtin(&c.name).is_none()
+                && !prelude.is_built_in(&c.name)
+                && prelude.host_ty(&c.name) == prelude.ty(&c.name))
         {
             out.push((
                 c.file.clone(),
@@ -4120,7 +4120,7 @@ fn not_carried(ty: Ty) -> Option<Ty> {
     match ty {
         Ty::Int | Ty::Bool | Ty::Enum(_) | Ty::Error => None,
         t if t.is_floating() => None,
-        Ty::Host(h) if h.repr == crate::ty::Repr::Point => None,
+        Ty::Host(h) if h.repr.layout().is_some_and(|l| l.plain) => None,
         Ty::Opt(t) => not_carried(*t),
         Ty::Struct(s) => s.fields.iter().find_map(|(_, t)| not_carried(*t)),
         Ty::Payload(p) => p
@@ -5097,7 +5097,7 @@ pub fn type_name(prelude: &HostPrelude, ty: Ty) -> String {
         fn component_name(&self, _: u16) -> String {
             "?".into()
         }
-        fn amount_name(&self, _: u16) -> String {
+        fn conserved_name(&self, _: u16) -> String {
             "?".into()
         }
         fn trait_name(&self, id: u16) -> String {
@@ -5313,9 +5313,9 @@ fn var_sig_in(
         let at = t.name().map_or(t.range(), |n| n.range);
         if held.is_some() {
             let kept = if t.optional() {
-                Ty::opt(Ty::Entity)
+                Ty::opt(cx.prelude.carrier())
             } else {
-                Ty::Entity
+                cx.prelude.carrier()
             };
             return Some((kept, at));
         }
@@ -5410,7 +5410,7 @@ fn var_sig_in(
         return None;
     }
     // `Coins.zero`: an amount var starts with none [O7].
-    if let Some((Ty::Amount(a), _)) = declared {
+    if let Some((Ty::Conserved(a), _)) = declared {
         let zero = v.init().is_none_or(|e| match e.kind() {
             ExprKind::Field {
                 base: Some(base),
@@ -5440,7 +5440,7 @@ fn var_sig_in(
         return Some(VarSig {
             name: name.text.clone(),
             name_range: name.range,
-            ty: Ty::Amount(a),
+            ty: Ty::Conserved(a),
             audience,
             init: Const::Int(0),
             was: v.was().iter().map(|t| t.text.clone()).collect(),
@@ -5618,7 +5618,7 @@ fn var_type_ok(ty: Ty) -> bool {
         | Ty::Bool
         | Ty::Str
         | Ty::Text
-        | Ty::Amount(_)
+        | Ty::Conserved(_)
         | Ty::Enum(_)
         | Ty::Float
         | Ty::Angle
@@ -5629,8 +5629,8 @@ fn var_type_ok(ty: Ty) -> bool {
         | Ty::Spin
         | Ty::Rate
         | Ty::Moment
-        | Ty::TimeOfDay
         | Ty::Task => true,
+        t if t.is_clock() => true,
         // A map of ints to what a map's value may be [A5].
         // A map of ints, strings or players to what a map's value may be [A5;
         // rung 13].
@@ -5650,12 +5650,12 @@ fn var_type_ok(ty: Ty) -> bool {
             Ty::Task | Ty::Enum(_) => true,
             // An entity that may not be there: kept by its lasting id, and found
             // again each time the component's state is read [T6].
-            Ty::Entity => true,
-            // A block's place too, three whole numbers [B6].
-            Ty::Host(h) => matches!(
-                h.repr,
-                crate::ty::Repr::Point | crate::ty::Repr::Placed | crate::ty::Repr::BlockPos
-            ),
+            t if t.is_carrier() => true,
+            // A block's place too, three whole numbers [B6]. A time of day and a
+            // player as plain values (below).
+            Ty::Host(h) if !t.is_clock() && !t.is_narrowed() => {
+                h.repr == crate::ty::Repr::Placed || h.repr.layout().is_some_and(|l| l.vector)
+            }
             // An enum whose cases carry values (an `Area`): its case, then that
             // case's values, each what a saved record's field may be or a block's
             // place [B6; areas].
@@ -5680,10 +5680,9 @@ fn var_type_ok(ty: Ty) -> bool {
             | Ty::Spin
             | Ty::Rate
             | Ty::Moment
-            | Ty::TimeOfDay
             | Ty::Str
-            | Ty::Text
-            | Ty::Player => true,
+            | Ty::Text => true,
+            t if t.is_clock() || t.is_narrowed() => true,
             // A thing found through a trait: kept by its lasting form, `none` once
             // its entity is gone (dec:1446-1452) [C19; lang-core-2].
             Ty::Thing(_) => true,
@@ -5696,7 +5695,7 @@ fn var_type_ok(ty: Ty) -> bool {
 /// A value a case kept in a var may carry: what a saved record's field may be, or a
 /// block's place [B6; areas].
 fn case_value_ok(ty: Ty) -> bool {
-    record_field_ok(ty) || matches!(ty, Ty::Host(h) if h.repr == crate::ty::Repr::BlockPos)
+    record_field_ok(ty) || ty.is_whole_vector()
 }
 
 /// A value a `sync` event may carry to players' machines [C9]: what a saved
@@ -5712,8 +5711,8 @@ fn synced_value_ok(ty: Ty) -> bool {
 fn map_value_ok(ty: Ty) -> bool {
     let field_ok = |t: Ty| match t {
         // A string, in a map's value or a record kept in one [rung 13, after stage 6].
-        Ty::Player | Ty::Amount(_) | Ty::Str => true,
-        Ty::Host(h) if h.repr == crate::ty::Repr::Stack => true,
+        Ty::Conserved(_) | Ty::Str => true,
+        t if t.is_narrowed() || t.is_unique_host() => true,
         // A list or a map, of what a kept list holds [lang-core-2].
         Ty::List(_) | Ty::Map(_) => list_item_ok(t),
         // A thing found through a trait: an entry whose thing is gone drops out
@@ -5736,10 +5735,9 @@ fn map_value_ok(ty: Ty) -> bool {
 /// team (a placed thing, by its lasting id) or a handle (an item's id, by its value)
 /// [A5; rung 13; lang-core-2; O6].
 pub(crate) fn map_key_ok(ty: Ty) -> bool {
-    matches!(
-        ty,
-        Ty::Int | Ty::Str | Ty::Player | Ty::Entity | Ty::Enum(_)
-    ) || matches!(ty, Ty::Host(h) if matches!(h.repr, crate::ty::Repr::Placed | crate::ty::Repr::Handle))
+    matches!(ty, Ty::Int | Ty::Str | Ty::Enum(_))
+        || ty.is_a_carrier()
+        || matches!(ty, Ty::Host(h) if matches!(h.repr, crate::ty::Repr::Placed | crate::ty::Repr::Handle))
 }
 
 /// A key of a map a var keeps: what [`map_key_ok`] takes but a handle, which a
@@ -5756,12 +5754,14 @@ fn list_item_ok(ty: Ty) -> bool {
     match ty {
         // A thing, as an entity, drops out of the list when its entity is gone
         // [C19; lang-core-2].
-        Ty::Str | Ty::Text | Ty::Player | Ty::Entity | Ty::Thing(_) => true,
+        Ty::Str | Ty::Text | Ty::Thing(_) => true,
+        t if t.is_a_carrier() => true,
         Ty::List(t) => list_item_ok(*t),
         // A map of what a kept list may hold [A5; lang-core-2].
         Ty::Map(kv) => saved_map_key_ok(kv.0) && !kv.1.is_unique() && list_item_ok(kv.1),
         Ty::Struct(s) => s.fields.iter().all(|(_, f)| match f {
-            Ty::Str | Ty::Text | Ty::Player => true,
+            Ty::Str | Ty::Text => true,
+            t if t.is_narrowed() => true,
             Ty::List(t) => list_item_ok(**t),
             Ty::Map(_) => list_item_ok(*f),
             other => record_field_ok(*other),
@@ -5796,15 +5796,10 @@ pub fn composite_depth(ty: Ty) -> usize {
         }
         Ty::Opt(t) if t.has_niche() && !matches!(*t, Ty::Enum(_)) => composite_depth(*t),
         Ty::Opt(t) => 1 + composite_depth(*t),
-        Ty::Player | Ty::Enum(_) => 1,
-        Ty::Host(h)
-            if matches!(
-                h.repr,
-                crate::ty::Repr::Point | crate::ty::Repr::Stack | crate::ty::Repr::BlockPos
-            ) =>
-        {
-            1
-        }
+        Ty::Enum(_) => 1,
+        t if t.is_narrowed() => 1,
+        // A vector or a unique value of the host's layouts: a record.
+        Ty::Host(h) if h.repr.layout().is_some_and(|l| l.vector || l.unique) => 1,
         _ => 0,
     }
 }
@@ -5824,9 +5819,8 @@ fn record_field_ok(ty: Ty) -> bool {
         | Ty::Acceleration
         | Ty::Spin
         | Ty::Rate
-        | Ty::Moment
-        | Ty::TimeOfDay => true,
-        Ty::Host(h) => h.repr == crate::ty::Repr::Point,
+        | Ty::Moment => true,
+        t if t.is_clock() || t.is_float_vector() => true,
         Ty::Struct(s) => s.fields.iter().all(|(_, f)| record_field_ok(*f)),
         // A thing a kept record holds may be missing: it reads `none` once its entity
         // is gone [lang-core-4, PROVISIONAL].
@@ -5989,7 +5983,7 @@ pub(crate) fn written(
         }
         ExprKind::Literal(t) => {
             let before = diags.len();
-            match literal(t, diags) {
+            match literal(t, prelude, diags) {
                 Some((c, ty)) => Written::Value(c, ty, e.range()),
                 None if diags.len() > before => Written::Reported,
                 None => Written::Not,
@@ -6303,7 +6297,7 @@ fn case_value_written(
     prelude: &HostPrelude,
     diags: &mut Vec<Diagnostic>,
 ) -> Option<Const> {
-    if matches!(want, Ty::Host(h) if h.repr == crate::ty::Repr::Point)
+    if want.is_float_vector()
         && let ExprKind::Call {
             callee: Some(c),
             args,
@@ -6741,7 +6735,7 @@ fn setting_sig_in(
     // A place setting: `Vec3(x: 0m, y: 2m, z: 0m)`, in the entity's frame [A2; the
     // owner's decision, 2026-12-05].
     let as_place = match declared {
-        Some(d @ Ty::Host(h)) if h.repr == crate::ty::Repr::Point => Some(d),
+        Some(d) if d.is_float_vector() => Some(d),
         Some(_) => None,
         None => place_named(e, cx),
     };
@@ -7077,7 +7071,7 @@ fn setting_value(
                 return not_constant(e, diags);
             };
             let is_entity = matches!(ent.kind(), ExprKind::Name(t) if t.text == "entity");
-            let model_member = cx.prelude.member(Ty::Entity, &model_name.text);
+            let model_member = cx.prelude.member(cx.prelude.carrier(), &model_name.text);
             let part_member = model_member.and_then(|m| cx.prelude.member(m.result, &part.text));
             let arg = args.first().and_then(|a| a.value());
             match (is_entity, part_member, arg.map(|a| a.kind())) {
@@ -7205,7 +7199,7 @@ fn place_named(e: ast::Expr<'_>, cx: &ItemCx<'_>) -> Option<Ty> {
     };
     cx.prelude
         .host_ty(&t.text)
-        .filter(|ty| matches!(ty, Ty::Host(h) if h.repr == crate::ty::Repr::Point))
+        .filter(|ty| ty.is_float_vector())
 }
 
 /// The three axes of a place setting, in order.
@@ -7240,7 +7234,7 @@ fn place_setting(
         }
     };
     let named_vec3 = matches!(callee.kind(), ExprKind::Name(t)
-        if cx.prelude.host_ty(&t.text).is_some_and(|ty| matches!(ty, Ty::Host(h) if h.repr == crate::ty::Repr::Point)));
+        if cx.prelude.host_ty(&t.text).is_some_and(Ty::is_float_vector));
     if !named_vec3 {
         diags.push(Diagnostic::error(
             "P0301",
@@ -7794,11 +7788,22 @@ fn seconds_of(unit: &str) -> Option<f64> {
     })
 }
 
-/// Whether a quantity is counted in ticks (`20t`, `2/t`): how long a tick lasts is the
-/// world's, so no constant holds one.
-fn in_ticks(text: &str) -> bool {
+/// Whether a quantity is counted in the host's ticks (`20t`, `2/t`, a unit its
+/// profile declares `ticks`): how long a tick lasts is the host's, so no constant
+/// holds one.
+fn in_ticks(text: &str, prelude: &HostPrelude) -> bool {
     let unit = text.trim_start_matches(|c: char| c.is_ascii_digit() || c == '_' || c == '.');
-    unit == "t" || unit.ends_with("/t")
+    let per = unit.rsplit_once('/').map_or(unit, |(_, per)| per);
+    let types = &prelude.surface.types;
+    types.is_ticks(unit) || (per != unit && types.is_ticks(per))
+}
+
+/// The count of a whole quantity of the host's ticks (`20` of `20t`), if `text` is
+/// one: a number glued to a unit the host's profile declares `ticks`.
+pub(crate) fn ticks_count<'t>(text: &'t str, prelude: &HostPrelude) -> Option<&'t str> {
+    let split = text.find(|c: char| !(c.is_ascii_digit() || c == '_' || c == '.'))?;
+    let (n, unit) = text.split_at(split);
+    (!n.is_empty() && prelude.surface.types.is_ticks(unit)).then_some(n)
 }
 
 /// A literal token's value and type.
@@ -7831,7 +7836,11 @@ pub(crate) fn fixed_text(t: &SyntaxToken, diags: &mut Vec<Diagnostic>) -> bool {
     fixed
 }
 
-pub fn literal(t: &SyntaxToken, diags: &mut Vec<Diagnostic>) -> Option<(Const, Ty)> {
+pub fn literal(
+    t: &SyntaxToken,
+    prelude: &HostPrelude,
+    diags: &mut Vec<Diagnostic>,
+) -> Option<(Const, Ty)> {
     match t.kind {
         SyntaxKind::Int => {
             let digits: String = t.text.chars().filter(|c| *c != '_').collect();
@@ -7856,7 +7865,7 @@ pub fn literal(t: &SyntaxToken, diags: &mut Vec<Diagnostic>) -> Option<(Const, T
         }
         SyntaxKind::Quantity => match quantity(&t.text) {
             Some((x, ty)) => Some((Const::float(x), ty)),
-            None if in_ticks(&t.text) => {
+            None if in_ticks(&t.text, prelude) => {
                 diags.push(
                     Diagnostic::error(
                         "P0902",
@@ -7901,7 +7910,16 @@ pub fn literal(t: &SyntaxToken, diags: &mut Vec<Diagnostic>) -> Option<(Const, T
                 );
                 return None;
             }
-            Some((Const::Int(h * 3600 + m * 60), Ty::TimeOfDay))
+            // The host's clock type: a host with none has no clock literal.
+            let Some(clock) = prelude.clock() else {
+                diags.push(Diagnostic::error(
+                    "P0302",
+                    t.range,
+                    format!("`{}`: this host has no time of day", t.text),
+                ));
+                return None;
+            };
+            Some((Const::Int(h * 3600 + m * 60), clock))
         }
         SyntaxKind::Ident if t.text == "true" => Some((Const::Bool(true), Ty::Bool)),
         SyntaxKind::Ident if t.text == "false" => Some((Const::Bool(false), Ty::Bool)),
@@ -8012,7 +8030,7 @@ pub fn written_type_in(
             amounts
                 .iter()
                 .position(|a| *a == named)
-                .map(|i| Ty::Amount(i as u16))
+                .map(|i| Ty::Conserved(i as u16))
         })
     };
     Some(match found {
@@ -8378,9 +8396,9 @@ fn fn_sig(
         let written = match &held {
             Some(_) => p.ty().map(|t| {
                 if t.optional() {
-                    Ty::opt(Ty::Entity)
+                    Ty::opt(cx.prelude.carrier())
                 } else {
-                    Ty::Entity
+                    cx.prelude.carrier()
                 }
             }),
             None => param_type(p.ty(), cx, diags),
@@ -8518,7 +8536,7 @@ fn fn_sig(
 /// by its name (`foe.PathFollower`).
 pub fn host_part(prelude: &HostPrelude, name: &str) -> bool {
     matches!(prelude.host_ty(name), Some(Ty::Host(h)) if h.repr == crate::ty::Repr::Entity)
-        && prelude.member(Ty::Entity, name).is_some()
+        && prelude.member(prelude.carrier(), name).is_some()
 }
 
 /// Whether `name` is something of the host's that a block has on its own cell and
@@ -8856,7 +8874,7 @@ fn handler_sig(
                 name_range: pn.range,
                 label: None,
                 ty: written.unwrap_or(Ty::None),
-                filter: (written == Some(Ty::Player)).then_some(Ty::Player),
+                filter: written.filter(|t| t.is_narrowed()),
                 with: p
                     .ty()
                     .map(|t| cx.prelude.with_of(t).into_iter().map(|(w, _)| w).collect())
@@ -9052,7 +9070,7 @@ fn handler_sig(
                 .map(|x| if t.optional() { Ty::opt(x) } else { x })
             {
                 Some(t) if t == base => (base, None),
-                Some(Ty::Player) if base == Ty::Entity => (Ty::Player, Some(Ty::Player)),
+                Some(t) if t.is_narrowed() && base.is_carrier() => (t, Some(t)),
                 Some(t) => {
                     diags.push(crate::diag::common::value_is_not(
                         tn.range,
@@ -9152,8 +9170,8 @@ fn request_plain(ty: Ty) -> bool {
 /// optional nor with a default in this compiler.
 pub fn request_place(ty: Ty) -> bool {
     match ty {
-        Ty::Entity => true,
-        Ty::Host(h) => matches!(h.repr, crate::ty::Repr::Point | crate::ty::Repr::BlockPos),
+        t if t.is_carrier() => true,
+        Ty::Host(h) => h.repr.layout().is_some_and(|l| l.vector),
         _ => false,
     }
 }
@@ -9318,7 +9336,8 @@ fn request_sig(
         let ty = match (i, written) {
             (_, Some(t)) if t.is_error() => t,
             // Who sent it.
-            (0, None | Some(Ty::Player)) => Ty::Player,
+            (0, None) => cx.prelude.narrowed(),
+            (0, Some(t)) if t.is_narrowed() => t,
             (0, Some(_)) => {
                 diags.push(request_sender(&name.text, at));
                 Ty::Error

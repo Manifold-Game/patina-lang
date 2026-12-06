@@ -20,7 +20,8 @@ pub const ANALYTICS_KEY_CHARS: usize = 40;
 /// number in its base unit) [TIER-2 A4].
 fn patina_ir_flat(t: Ty) -> Option<char> {
     match t {
-        Ty::Int | Ty::Moment | Ty::TimeOfDay => Some('i'),
+        Ty::Int | Ty::Moment => Some('i'),
+        t if t.is_clock() => Some('i'),
         Ty::Float
         | Ty::Angle
         | Ty::Time

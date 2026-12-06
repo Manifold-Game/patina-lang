@@ -142,8 +142,10 @@ fn shape_of(prelude: &HostPrelude, ret: Ty) -> Option<SlotShape> {
         t => {
             let inner = t.inner().unwrap_or(t);
             let target = match inner {
-                Ty::Entity | Ty::Player => true,
-                Ty::Host(h) => matches!(h.repr, Repr::Entity | Repr::Placed | Repr::Point),
+                t if t.is_a_carrier() => true,
+                Ty::Host(h) => {
+                    matches!(h.repr, Repr::Entity | Repr::Placed) || h.repr.is_layout("point")
+                }
                 _ => false,
             };
             target.then_some(SlotShape::Target)
@@ -269,7 +271,7 @@ pub fn hooks<'a>(
             // check takes it for a drop the brain noticed.
             if f.params
                 .first()
-                .is_some_and(|p| p.ty != Ty::Entity && Some(p.ty) != drop)
+                .is_some_and(|p| !p.ty.is_carrier() && Some(p.ty) != drop)
             {
                 continue;
             }
@@ -552,11 +554,11 @@ impl Glue<'_> {
             }
             Ty::Opt(t) => self.target_wire(m, b, q, *t, v),
             // A player is their body.
-            Ty::Player => {
+            t if t.is_narrowed() => {
                 entity(b, v[3]);
                 Ok(())
             }
-            Ty::Host(h) if h.repr == Repr::Point => {
+            Ty::Host(h) if h.repr.is_layout("point") => {
                 put_u8(b, q, i32c(2));
                 for x in &v[..3] {
                     b.store(MemTy::F64, l(q), 0, l(*x));

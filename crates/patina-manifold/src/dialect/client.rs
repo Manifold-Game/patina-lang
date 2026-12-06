@@ -488,9 +488,8 @@ fn host_name(prelude: &HostPrelude, m: &patina_sema::prelude::HostMember) -> Str
         return format!("{}.{}", g.name, m.name);
     }
     match m.receiver {
+        // A host type by its name, the handles too (`Entity.position`).
         patina_sema::ty::Ty::Host(h) => format!("{}.{}", prelude.type_name(h.id), m.name),
-        patina_sema::ty::Ty::Entity => format!("Entity.{}", m.name),
-        patina_sema::ty::Ty::Player => format!("Player.{}", m.name),
         _ => m.name.clone(),
     }
 }

@@ -64,7 +64,7 @@ pub fn function_id(qualified: &str) -> u64 {
 /// `amount` gives an amount type's key (`cash:gold`).
 pub fn signature(prelude: &HostPrelude, f: &FnSig, amount: &dyn Fn(u16) -> String) -> u64 {
     let spell = |t: Ty| match t {
-        Ty::Amount(a) => format!("amount {}", amount(a)),
+        Ty::Conserved(a) => format!("amount {}", amount(a)),
         t => wire::spell(t, prelude),
     };
     let params: Vec<String> = f.params.iter().map(|p| spell(p.ty)).collect();
@@ -327,7 +327,7 @@ impl Glue<'_> {
     /// name none of the mod's functions is does in the mod's own data.
     pub fn data_call_script_fn(&self, m: &mut Module) -> Result<Function, String> {
         let mut params = vec![ValTy::I32, ValTy::I32, ValTy::I64, ValTy::I64];
-        params.extend(flat(Ty::Player));
+        params.extend(flat(self.player));
         let mut b = FnBuilder::new(patina_ir::DATA_CALL_SCRIPT, params, vec![ValTy::I32]);
         if !self.resolved.script_calls {
             b.ret(vec![i32c(0)]);
@@ -345,7 +345,7 @@ impl Glue<'_> {
         b.if_(l(bare), |b| b.ret(vec![i32c(0)]));
         // The run's entity, its handle then its lasting id; then the player.
         let mut texts = Vec::new();
-        let fixed = 16 + wire::sized(&mut b, Ty::Player, &player, &mut 0, &mut texts);
+        let fixed = 16 + wire::sized(&mut b, self.player, &player, &mut 0, &mut texts);
         let size = b.set(ValTy::I32, Expr::Op(i32c(fixed)));
         for text in texts {
             b.assign(size, Expr::Bin(BinOp::Add, ValTy::I32, l(size), l(text)));
@@ -358,7 +358,7 @@ impl Glue<'_> {
         b.store(MemTy::I64, l(buf), 0, l(entity));
         b.store(MemTy::I64, l(buf), 8, l(id));
         let q = b.bin32(BinOp::Add, l(buf), i32c(16));
-        wire::encode(&mut b, Ty::Player, &player, &mut 0, q);
+        wire::encode(&mut b, self.player, &player, &mut 0, q);
         let len = b.bin32(BinOp::Sub, l(q), l(buf));
         let rp = Self::alloc(&mut b, self.types.size(&ret).max(16), 8);
         let shape = crate::offers::script_shape();
@@ -492,10 +492,10 @@ impl Glue<'_> {
             if free { &f.params[1..] } else { &f.params };
         let recv = match c.holder {
             patina_sema::items::Holder::Extend(t) if free && !HostPrelude::extends_entity(t) => t,
-            _ => Ty::Entity,
+            _ => self.entity,
         };
         let mut params = match recv {
-            Ty::Entity => vec![ValTy::I64, ValTy::I64],
+            t if t.is_carrier() => vec![ValTy::I64, ValTy::I64],
             other => flat(other),
         };
         let width = params.len();
@@ -614,7 +614,7 @@ impl Glue<'_> {
         let mut call_args = Vec::new();
         if HostPrelude::extends_entity(ty) {
             let receiver = [b.local(ValTy::I64), b.local(ValTy::I64)];
-            wire::decode(&mut b, Ty::Entity, &receiver, &mut 0, p);
+            wire::decode(&mut b, self.entity, &receiver, &mut 0, p);
             call_args.extend([i32c(0), l(receiver[0]), l(receiver[1])]);
             call_args.extend(receiver.iter().map(|r| l(*r)));
         } else {

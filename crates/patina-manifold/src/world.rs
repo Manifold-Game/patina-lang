@@ -857,7 +857,7 @@ impl Glue<'_> {
             .list_element(&pok.ok_or("players-in gives nothing")?)?;
         let entry_size = self.types.size(&entry) as i32;
         let at = self.entry_at(&entry)?;
-        let row = patina_ir::lower::list_stride(patina_sema::Ty::Player) as i32;
+        let row = patina_ir::lower::list_stride(self.player) as i32;
 
         let mut b = FnBuilder::new(WORLD_PLAYERS, vec![], vec![ValTy::I32, ValTy::I32]);
         let pp = Self::alloc(&mut b, self.types.size(&pret).max(4), 8);
@@ -943,7 +943,7 @@ impl Glue<'_> {
         let (entity_off, _) = self.types.field(&entity_ref, "entity")?;
         let (eid_off, _) = self.types.field(&entity_ref, "id")?;
         // A player in a list: peer, id's halves, body's handle, body's lasting id.
-        let row = patina_ir::lower::list_stride(patina_sema::Ty::Player) as i32;
+        let row = patina_ir::lower::list_stride(self.player) as i32;
 
         let mut b = FnBuilder::new(
             ENTITY_PLAYERS,

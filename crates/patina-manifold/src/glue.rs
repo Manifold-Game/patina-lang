@@ -83,6 +83,10 @@ pub struct Glue<'a> {
     pub fills: bool,
     /// The prelude's `Area`'s flat values: what an area's read takes [TIER-2 A1].
     pub area: Vec<ValTy>,
+    /// Manifold's `Entity` and `Player`, the handles its profile declares (the
+    /// carrier and the carrier narrowed), as the prelude numbers them.
+    pub entity: Ty,
+    pub player: Ty,
     /// The mod's components its data lists for a realm's scope, by their snake
     /// names: they hear `player_joined` on the player's realm's carrier [O8].
     pub realm_listed: BTreeSet<String>,
@@ -426,6 +430,8 @@ impl<'a> Glue<'a> {
             serves_waits: false,
             fills: false,
             area: Vec::new(),
+            entity: Ty::Error,
+            player: Ty::Error,
             realm_listed: BTreeSet::new(),
             pred_global: bundle_global,
             part_states: false,
@@ -5160,7 +5166,7 @@ impl<'a> Glue<'a> {
             // A value of a trait's event that a `Player` filters, as of the mod's own
             // events: the handler runs when each such value is a player's body
             // [T7; P0503].
-            let (args, found) = Self::trait_values(&mut b, h, target, target_id, user);
+            let (args, found) = self.trait_values(&mut b, h, target, target_id, user);
             match found {
                 Some(found) => b.if_(l(found), |b| run(b, h, label, args)),
                 None => run(&mut b, h, label, args),
@@ -5255,7 +5261,7 @@ impl<'a> Glue<'a> {
                 DispatchEvent::Trait(_) if h.params.is_empty() => vec![],
                 // Then the event's values, read from their bytes in the handler's
                 // order, as many as it names [trait events, 2026-12-04].
-                DispatchEvent::Trait(_) => Self::trait_values(&mut b, h, target, target_id, user).0,
+                DispatchEvent::Trait(_) => self.trait_values(&mut b, h, target, target_id, user).0,
                 // As many as the handler names, by name: `away` the time, any other
                 // the missed runs, as a block's [B5].
                 DispatchEvent::CatchUp => h
@@ -5282,6 +5288,7 @@ impl<'a> Glue<'a> {
     /// with any such value, the local that says whether each was a player's body
     /// [T7; P0503].
     fn trait_values(
+        &self,
         b: &mut FnBuilder,
         h: &HandlerSig,
         target: Local,
@@ -5299,8 +5306,8 @@ impl<'a> Glue<'a> {
         }
         let p = b.un(UnOp::Wrap, ValTy::I64, l(b.param(5)));
         for param in values {
-            let filtered = param.filter == Some(Ty::Player);
-            let ty = if filtered { Ty::Entity } else { param.ty };
+            let filtered = param.filter.is_some_and(Ty::is_narrowed);
+            let ty = if filtered { self.entity } else { param.ty };
             let outs: Vec<Local> = patina_ir::lower::flat(ty)
                 .into_iter()
                 .map(|t| b.local(t))
@@ -5349,8 +5356,8 @@ impl<'a> Glue<'a> {
         }
         let p = b.un(UnOp::Wrap, ValTy::I64, l(user));
         for param in values {
-            let filtered = param.filter == Some(Ty::Player);
-            let ty = if filtered { Ty::Entity } else { param.ty };
+            let filtered = param.filter.is_some_and(Ty::is_narrowed);
+            let ty = if filtered { self.entity } else { param.ty };
             let outs: Vec<Local> = patina_ir::lower::flat(ty)
                 .into_iter()
                 .map(|t| b.local(t))

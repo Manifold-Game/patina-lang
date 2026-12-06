@@ -2330,7 +2330,7 @@ pub fn watched_reads(e: &Expr) -> Option<Watched> {
 /// conserved amount or an item stack, which are kept apart [A6, O7].
 fn kept_with_vars(t: Ty) -> bool {
     match t {
-        Ty::Amount(_) => false,
+        Ty::Conserved(_) => false,
         Ty::Opt(i) | Ty::List(i) => kept_with_vars(*i),
         Ty::Map(kv) => kept_with_vars(kv.0) && kept_with_vars(kv.1),
         Ty::Struct(s) => s.fields.iter().all(|(_, t)| kept_with_vars(*t)),

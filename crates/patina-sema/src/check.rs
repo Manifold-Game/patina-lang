@@ -61,7 +61,7 @@ impl Names for CheckCx<'_> {
             .get(id as usize)
             .map_or_else(|| "?".into(), |c| c.name.clone())
     }
-    fn amount_name(&self, id: u16) -> String {
+    fn conserved_name(&self, id: u16) -> String {
         self.amounts
             .get(id as usize)
             .cloned()
@@ -1278,6 +1278,16 @@ fn error_expr(range: TextRange) -> Expr {
 }
 
 impl Cx<'_> {
+    /// The host's carrier type (Manifold's `Entity`).
+    fn carrier(&self) -> Ty {
+        self.cx.prelude.carrier()
+    }
+
+    /// The host's narrowed carrier type (Manifold's `Player`).
+    fn narrowed(&self) -> Ty {
+        self.cx.prelude.narrowed()
+    }
+
     /// Report `d` (see [`diag`]).
     #[inline(never)]
     fn report(&mut self, d: Box<Diagnostic>) {
@@ -1847,7 +1857,7 @@ impl Cx<'_> {
             return None;
         }
         let (_, v) = comp.var(&var.text)?;
-        if !v.public || matches!(v.ty, Ty::Amount(_)) {
+        if !v.public || matches!(v.ty, Ty::Conserved(_)) {
             return None;
         }
         let ty = v.ty;
@@ -2336,7 +2346,7 @@ impl Cx<'_> {
                 }
                 // An entity or a thing gone while the loop waits drops out of the
                 // list it kept, which would move the items after it.
-                let drops = matches!(item, Ty::Entity | Ty::Thing(_));
+                let drops = item.is_carrier() || matches!(item, Ty::Thing(_));
                 self.list_loops.push((name.range, false, drops));
                 let traits_before = self.trait_withs.len();
                 let traits = self.loop_traits(f, name, local, item);
@@ -2444,7 +2454,7 @@ impl Cx<'_> {
         if with.is_empty() || item.is_error() {
             return Vec::new();
         }
-        if !matches!(item, Ty::Entity | Ty::Player) {
+        if !item.is_a_carrier() {
             let h = self.a(item);
             let at = t.range();
             self.report(diag(|| {
@@ -2490,7 +2500,7 @@ impl Cx<'_> {
     /// other filter (a trait over things of that trait is their own type).
     fn loop_thing(&self, f: ast::ForStmt<'_>, item: Ty) -> Option<u16> {
         let t = f.filter()?;
-        if !matches!(item, Ty::Entity | Ty::Player) {
+        if !item.is_a_carrier() {
             return None;
         }
         self.let_thing(t)
@@ -2539,7 +2549,7 @@ impl Cx<'_> {
         let Some(t) = f.filter() else {
             return Vec::new();
         };
-        if !matches!(item, Ty::Entity | Ty::Player) {
+        if !item.is_a_carrier() {
             return Vec::new();
         }
         let mut out = Vec::new();
@@ -3262,7 +3272,7 @@ impl Cx<'_> {
         let inner = match value.ty {
             Ty::Opt(t) => *t,
             Ty::Error => Ty::Error,
-            t @ (Ty::Player | Ty::Entity) if narrows => t,
+            t if narrows && t.is_a_carrier() => t,
             other => {
                 let what = self.a(other);
                 self.report(diag(|| {
@@ -3289,7 +3299,7 @@ impl Cx<'_> {
         let thing = i
             .let_type()
             .and_then(|t| self.let_thing(t))
-            .filter(|_| matches!(inner, Ty::Entity | Ty::Player));
+            .filter(|_| inner.is_a_carrier());
         if let Some(t) = i.let_type().filter(|_| thing.is_none()) {
             with_at = t.range().end;
             if let Some(declared) = self.type_ref(t)
@@ -3354,7 +3364,7 @@ impl Cx<'_> {
             }
             None => self.declare("_", inner, false, range, None),
         };
-        if matches!(inner, Ty::Entity | Ty::Player) {
+        if inner.is_a_carrier() {
             for tname in traits {
                 let Some(t) = self.with_trait(&tname) else {
                     continue;
@@ -3370,7 +3380,7 @@ impl Cx<'_> {
                 bound.push((local, inner, hidden, t));
             }
         }
-        if matches!(inner, Ty::Entity | Ty::Player) {
+        if inner.is_a_carrier() {
             // What the value is known to carry already (it came from a query for a
             // component) the name carries too.
             for c in self.carried(value) {
@@ -4052,7 +4062,7 @@ impl Cx<'_> {
                 kind: ExprKind::OwnThing {
                     entity: Box::new(Expr {
                         kind: out.kind,
-                        ty: Ty::Entity,
+                        ty: self.carrier(),
                         range,
                     }),
                     offer,
@@ -4367,11 +4377,7 @@ impl Cx<'_> {
         // which nothing in the code reads [blocks-1b].
         if self.ticks_ok
             && t.kind == SyntaxKind::Quantity
-            && t.text.strip_suffix('t').is_some_and(|n| {
-                !n.is_empty()
-                    && n.chars()
-                        .all(|c| c.is_ascii_digit() || c == '_' || c == '.')
-            })
+            && crate::items::ticks_count(&t.text, self.cx.prelude).is_some()
         {
             return Expr {
                 kind: ExprKind::Float(0f64.to_bits()),
@@ -4379,7 +4385,7 @@ impl Cx<'_> {
                 range,
             };
         }
-        match literal(t, &mut self.diags) {
+        match literal(t, self.cx.prelude, &mut self.diags) {
             // An int, or a time of day (`20:00`) [A8].
             Some((Const::Int(n), ty)) => Expr {
                 kind: ExprKind::Int(n),
@@ -4497,7 +4503,7 @@ impl Cx<'_> {
                 };
                 return Expr {
                     kind: ExprKind::ComponentOn(
-                        Box::new(body_of(*on, Ty::Entity)),
+                        Box::new(body_of(*on, self.carrier())),
                         self.cx.components[ci].name.clone(),
                     ),
                     ty: Ty::opt(Ty::Remote(ci as u16)),
@@ -4523,12 +4529,12 @@ impl Cx<'_> {
     #[inline(never)]
     fn asked_on(&mut self, on: Expr, name: &SyntaxToken, range: TextRange) -> Expr {
         let prelude = self.cx.prelude;
-        if matches!(on.ty, Ty::Entity | Ty::Player)
+        if on.ty.is_a_carrier()
             && let Some(ci) = self.component_named(&name.text)
         {
             return Expr {
                 kind: ExprKind::ComponentOn(
-                    Box::new(body_of(on, Ty::Entity)),
+                    Box::new(body_of(on, self.carrier())),
                     self.cx.components[ci].name.clone(),
                 ),
                 ty: Ty::opt(Ty::Remote(ci as u16)),
@@ -4537,8 +4543,9 @@ impl Cx<'_> {
         }
         let t = prelude.trait_named(&name.text);
         let what = match (on.ty, t) {
-            (Ty::Entity | Ty::Player, Some(t))
-                if prelude.is_foreign(&name.text) || prelude.publics.contains(&name.text) =>
+            (c, Some(t))
+                if c.is_a_carrier()
+                    && (prelude.is_foreign(&name.text) || prelude.publics.contains(&name.text)) =>
             {
                 return Expr {
                     kind: ExprKind::ThingOn(Box::new(on), t),
@@ -4546,11 +4553,11 @@ impl Cx<'_> {
                     range,
                 };
             }
-            (Ty::Entity | Ty::Player, Some(_)) => format!(
+            (c, Some(_)) if c.is_a_carrier() => format!(
                 "`{}` is a trait only this mod can name: ask for one with `world.all({})`",
                 name.text, name.text
             ),
-            (Ty::Entity | Ty::Player, None) => format!(
+            (c, None) if c.is_a_carrier() => format!(
                 "`{}?` asks an entity for a component or the thing of a trait on it, and `{}` is neither",
                 name.text, name.text
             ),
@@ -4685,7 +4692,7 @@ impl Cx<'_> {
     /// host gives it, or `id` has the component [X1; the owner's decision,
     /// 2026-12-05].
     fn by_its_mod(&self, on: Ty, m: &SyntaxToken, id: &str, n: &SyntaxToken) -> bool {
-        matches!(on, Ty::Entity | Ty::Player)
+        on.is_a_carrier()
             && (self.cx.prelude.member(on, &m.text).is_none()
                 || self.mod_component(id, &n.text).is_some())
     }
@@ -5055,9 +5062,9 @@ impl Cx<'_> {
             Some(Ty::Enum(id)) => self.enum_case(id, n, range),
             Some(ty @ Ty::Payload(_)) => self.case_value(ty, n, None, range),
             // `.noon`: a time of day by its name, where one is wanted [TIER-2 A5].
-            Some(Ty::TimeOfDay) if time_of_day_named(&n.text).is_some() => Expr {
+            Some(clock) if clock.is_clock() && time_of_day_named(&n.text).is_some() => Expr {
                 kind: ExprKind::Int(time_of_day_named(&n.text).unwrap_or_default()),
-                ty: Ty::TimeOfDay,
+                ty: clock,
                 range,
             },
             // `.up`: a direction, one metre long, where a place is wanted or nothing
@@ -5152,7 +5159,7 @@ impl Cx<'_> {
                 && self.cx.components[component as usize].fns[func].waits =>
             {
                 let f = &self.cx.components[component as usize].fns[func];
-                let params: Vec<Ty> = std::iter::once(Ty::Entity)
+                let params: Vec<Ty> = std::iter::once(self.carrier())
                     .chain(f.params.iter().map(|p| p.ty))
                     .collect();
                 let wrapper = crate::remote_starts::wrapper_name(&self.component.name, &qualified);
@@ -5535,7 +5542,7 @@ impl Cx<'_> {
             // A failure whose cases carry values: `.too_poor(need) =>` [A1, A3].
             (Some(Ty::Payload(p)), _) => (0, true, Over::Values(p)),
             (None, Ty::Payload(p)) => (0, false, Over::Values(p)),
-            (None, Ty::Entity) => (0, false, Over::Entity),
+            (None, t) if t.is_carrier() => (0, false, Over::Entity),
             (None, Ty::Bool) => (0, false, Over::Bool),
             (None, Ty::Int | Ty::Str) => (0, false, Over::Plain),
             _ => {
@@ -6022,7 +6029,7 @@ impl Cx<'_> {
                         }
                     }
                 } else {
-                    let (c, ty) = crate::items::literal(token, &mut self.diags)?;
+                    let (c, ty) = crate::items::literal(token, self.cx.prelude, &mut self.diags)?;
                     let interpolates = token.kind == SyntaxKind::Str
                         && patina_syntax::ast::string_parts(token)
                             .iter()
@@ -6178,9 +6185,10 @@ impl Cx<'_> {
             }));
             return None;
         };
-        let ty = match written {
-            "Player" => Ty::Player,
-            "Entity" => Ty::Entity,
+        // The host's carrier or its narrowing, by its own name (not an alias).
+        let handle = self.cx.prelude.surface.types.handles.contains_key(written);
+        let ty = match self.cx.prelude.host_ty(written) {
+            Some(t) if handle && t.is_a_carrier() => t,
             _ => {
                 self.entity_arm(at, arms);
                 return None;
@@ -6188,10 +6196,10 @@ impl Cx<'_> {
         };
         let known = self.known_components(with, at);
         // An arm that is any entity at all takes whatever is left, as `else` does.
-        let all = ty == Ty::Entity && with.is_empty();
+        let all = ty.is_carrier() && with.is_empty();
         let rest = arms.has_else || arms.inner_all;
-        if rest || (ty == Ty::Player && arms.ok_arm) {
-            let what = if ty == Ty::Player {
+        if rest || (ty.is_narrowed() && arms.ok_arm) {
+            let what = if ty.is_narrowed() {
                 "a player"
             } else {
                 "an entity"
@@ -6199,11 +6207,12 @@ impl Cx<'_> {
             self.never_runs(at, rest, what);
         }
         let unguarded = !guarded && with.is_empty();
-        match ty {
-            Ty::Player if unguarded => arms.ok_arm = true,
-            Ty::Entity if all && !guarded && arms.optional => arms.inner_all = true,
-            Ty::Entity if all && !guarded => arms.has_else = true,
-            _ => {}
+        if ty.is_narrowed() && unguarded {
+            arms.ok_arm = true;
+        } else if ty.is_carrier() && all && !guarded && arms.optional {
+            arms.inner_all = true;
+        } else if ty.is_carrier() && all && !guarded {
+            arms.has_else = true;
         }
         // Inside the arm the value is the arm's type: under the arm's own name, or
         // the name matched on ("matching on a name narrows it"). A `with` needs
@@ -6235,9 +6244,10 @@ impl Cx<'_> {
             // What it carries is reachable in the arm.
             self.withs.push((id, with.to_vec(), at.end));
         }
-        Some(match ty {
-            Ty::Player => Pat::Player(local),
-            _ => Pat::Bind(local),
+        Some(if ty.is_narrowed() {
+            Pat::Player(local)
+        } else {
+            Pat::Bind(local)
         })
     }
 
@@ -6457,7 +6467,7 @@ impl Cx<'_> {
         if let (false, Over::Entity | Over::Plain) = (has_else || inner_all, over) {
             let text = subject.0;
             let any = match subject.1 {
-                Ty::Entity => "any entity".to_string(),
+                t if t.is_carrier() => "any entity".to_string(),
                 other => format!("any {}", other.name(&self.cx)),
             };
             self.report(diag(|| {
@@ -6627,7 +6637,7 @@ impl Cx<'_> {
         }
         let me = Box::new(Expr {
             kind: ExprKind::SelfEntity,
-            ty: Ty::Entity,
+            ty: self.carrier(),
             range,
         });
         let want = expected.map(|w| w.inner().unwrap_or(w));
@@ -6644,7 +6654,7 @@ impl Cx<'_> {
                 range,
             };
         }
-        remote_of(me, self.comp_index, range)
+        remote_of(me, self.carrier(), self.comp_index, range)
     }
 
     /// `self.clicks`, read, changed or called: a member is used by its bare name,
@@ -6777,13 +6787,18 @@ impl Cx<'_> {
                 }
                 // Something of the host's the entity has: its own (`mover` is
                 // `entity.PathFollower`).
-                None => match self.cx.prelude.member(Ty::Entity, &n.component).cloned() {
+                None => match self
+                    .cx
+                    .prelude
+                    .member(self.carrier(), &n.component)
+                    .cloned()
+                {
                     Some(m) if crate::items::host_part(self.cx.prelude, &n.component) => Expr {
                         kind: ExprKind::HostCall {
                             binding: m.id,
                             receiver: Box::new(Expr {
                                 kind: ExprKind::SelfEntity,
-                                ty: Ty::Entity,
+                                ty: self.carrier(),
                                 range,
                             }),
                             args: Vec::new(),
@@ -6917,7 +6932,7 @@ impl Cx<'_> {
             // 2026-11-11: a component on an item is on the player holding it].
             Some(Receiver::Carrier) => Some(Expr {
                 kind: ExprKind::SelfEntity,
-                ty: Ty::Entity,
+                ty: self.carrier(),
                 range,
             }),
             // The host's global, found with the others.
@@ -6958,14 +6973,12 @@ impl Cx<'_> {
         let ExprKind::Local(id) = e.kind else {
             return None;
         };
-        (self.kind == BodyKind::Handler
-            && e.ty == Ty::Entity
-            && (id.0 as usize) < self.locals.len())
-        .then_some(id)
-        .filter(|id| {
-            self.locals[id.0 as usize].ty == Ty::Entity
-                && self.scopes[0].iter().any(|(_, x)| x == id)
-        })
+        (self.kind == BodyKind::Handler && e.ty.is_carrier() && (id.0 as usize) < self.locals.len())
+            .then_some(id)
+            .filter(|id| {
+                self.locals[id.0 as usize].ty.is_carrier()
+                    && self.scopes[0].iter().any(|(_, x)| x == id)
+            })
     }
 
     /// `receiver.name`, called with `args` when `call` is given. What the name is, is
@@ -6988,7 +7001,7 @@ impl Cx<'_> {
             MemberOf::Component(ci) if self.cx.components[ci as usize].foreign.is_some() => {
                 let me = Box::new(Expr {
                     kind: ExprKind::SelfEntity,
-                    ty: Ty::Entity,
+                    ty: self.carrier(),
                     range: receiver.range,
                 });
                 self.remote_call(me, ci, n, call, range, how)
@@ -7032,7 +7045,7 @@ impl Cx<'_> {
             MemberOf::Place => self.vec_member(receiver, n, range),
             MemberOf::VecCall => self.vec_call(receiver, n, call.unwrap_or_default(), range),
             MemberOf::Remote(ci) => self.remote_call(receiver, ci, n, call, range, how),
-            MemberOf::EntityComponent(ci) => remote_of(receiver, ci, range),
+            MemberOf::EntityComponent(ci) => remote_of(receiver, self.carrier(), ci, range),
             MemberOf::TraitWith(hidden, t) => Expr {
                 kind: ExprKind::Local(hidden),
                 ty: Ty::Thing(t),
@@ -7057,7 +7070,7 @@ impl Cx<'_> {
                 ty: Ty::list(Ty::Str),
                 range,
             },
-            MemberOf::ThingEntity => thing_entity(receiver, range),
+            MemberOf::ThingEntity => thing_entity(receiver, self.carrier(), range),
             MemberOf::ThingBlock => Expr {
                 kind: ExprKind::ThingBlock(receiver),
                 ty: Ty::opt(Ty::FoundBlock),
@@ -7348,7 +7361,7 @@ impl Cx<'_> {
         range: TextRange,
     ) -> Expr {
         let on_entity = self.host_value(
-            Box::new(thing_entity(thing.clone(), range)),
+            Box::new(thing_entity(thing.clone(), self.carrier(), range)),
             member,
             n,
             call,
@@ -7805,7 +7818,7 @@ impl Cx<'_> {
         if self.effect(crate::dialect::EffectAtom::AddUnit(ci), t.range) {
             return error_expr(range);
         }
-        let entity = body_of(*receiver, Ty::Entity);
+        let entity = body_of(*receiver, self.carrier());
         Expr {
             kind: ExprKind::AddComponent {
                 entity: Box::new(entity),
@@ -7935,7 +7948,7 @@ impl Cx<'_> {
         };
         let item = match of {
             QueryOf::Trait(t) => Ty::Thing(t),
-            QueryOf::Component(_) => Ty::Entity,
+            QueryOf::Component(_) => self.carrier(),
         };
         Expr {
             kind: ExprKind::Query { of, region },
@@ -8080,7 +8093,7 @@ impl Cx<'_> {
             Some(of) => {
                 let item = match of {
                     QueryOf::Trait(t) => Ty::Thing(t),
-                    QueryOf::Component(_) => Ty::Entity,
+                    QueryOf::Component(_) => self.carrier(),
                 };
                 count_of(
                     Box::new(Expr {
@@ -8348,12 +8361,12 @@ impl Cx<'_> {
             self.args_alone(Some(args));
             return error_expr(range);
         };
-        let player = self.expr(first, Some(Ty::Player));
+        let player = self.expr(first, Some(self.narrowed()));
         if player.ty.is_error() {
             self.args_alone(Some(args));
             return error_expr(range);
         }
-        if player.ty != Ty::Player {
+        if !player.ty.is_narrowed() {
             let what = self.a(player.ty);
             let name = n.text.clone();
             self.report(diag(|| {
@@ -8369,7 +8382,7 @@ impl Cx<'_> {
         let Some(realm) = self
             .cx
             .prelude
-            .member(Ty::Player, crate::items::REALM)
+            .member(self.narrowed(), crate::items::REALM)
             .cloned()
         else {
             self.report(diag(|| {
@@ -8390,7 +8403,7 @@ impl Cx<'_> {
                 args: Vec::new(),
                 missing,
             },
-            ty: Ty::Entity,
+            ty: self.carrier(),
             range: at,
         };
         self.remote_call(Box::new(carrier), ci as u16, n, Some(args), range, how)
@@ -8411,7 +8424,7 @@ impl Cx<'_> {
         let at = receiver.range;
         let entity = Box::new(Expr {
             kind: ExprKind::PlacedEntity(receiver),
-            ty: Ty::Entity,
+            ty: self.carrier(),
             range: at,
         });
         self.remote_call(entity, ci, n, call, range, how)
@@ -8747,7 +8760,7 @@ impl Cx<'_> {
         };
         // A component call's receiver is typed as that component on its entity
         // (`Remote`); a host call's is the entity itself.
-        if !matches!(on.ty, Ty::Entity | Ty::Remote(_))
+        if !(on.ty.is_carrier() || matches!(on.ty, Ty::Remote(_)))
             || !matches!(on.kind, ExprKind::Local(_) | ExprKind::Var(_))
         {
             return None;
@@ -8763,11 +8776,11 @@ impl Cx<'_> {
         {
             return None;
         }
-        let pending = self.cx.prelude.member(Ty::Entity, "pending")?;
+        let pending = self.cx.prelude.member(self.carrier(), "pending")?;
         let range = e.range;
         let entity = Expr {
             kind: on.kind.clone(),
-            ty: Ty::Entity,
+            ty: self.carrier(),
             range,
         };
         let mut handed = vec![entity.clone()];
@@ -8853,10 +8866,10 @@ impl Cx<'_> {
                 args: Vec::new(),
                 missing: None,
             },
-            ty: Ty::Entity,
+            ty: self.carrier(),
             range,
         };
-        remote_of(Box::new(on), ci, range)
+        remote_of(Box::new(on), self.carrier(), ci, range)
     }
 
     /// `crypt.Waves?.f()` as a statement: when the world is open and its carrier
@@ -8873,7 +8886,7 @@ impl Cx<'_> {
     ) -> Stmt {
         let world = self.expr(source, None);
         // `player.CoinPurse?.add(1)`: called when the entity carries one [C2].
-        if matches!(world.ty, Ty::Entity | Ty::Player) {
+        if world.ty.is_a_carrier() {
             let inner = world.ty;
             return self.carried_call_stmt(world, inner, component, ci, f, args, range);
         }
@@ -8909,19 +8922,20 @@ impl Cx<'_> {
                 args: Vec::new(),
                 missing: None,
             },
-            ty: Ty::opt(Ty::Entity),
+            ty: Ty::opt(self.carrier()),
             range,
         };
         self.scopes.push(Vec::new());
-        let local = self.declare("?", Ty::Entity, false, value.range, None);
+        let local = self.declare("?", self.carrier(), false, value.range, None);
         self.withs
             .push((local, vec![component.text.clone()], component.range.end));
         let receiver = remote_of(
             Box::new(Expr {
                 kind: ExprKind::Local(local),
-                ty: Ty::Entity,
+                ty: self.carrier(),
                 range: value.range,
             }),
+            self.carrier(),
             ci,
             range,
         );
@@ -8956,7 +8970,7 @@ impl Cx<'_> {
     ) -> Stmt {
         let value = self.expr(source, None);
         let inner = match value.ty {
-            Ty::Opt(t) if matches!(*t, Ty::Entity | Ty::Player) => *t,
+            Ty::Opt(t) if t.is_a_carrier() => *t,
             Ty::Error => Ty::Error,
             other => {
                 let what = self.a(other);
@@ -8998,6 +9012,7 @@ impl Cx<'_> {
                 ty: inner,
                 range: value.range,
             }),
+            self.carrier(),
             ci,
             range,
         );
@@ -9227,7 +9242,7 @@ impl Cx<'_> {
         self.scopes.push(Vec::new());
         self.local_name(p);
         let param = self.declare(&p.text, item, false, p.range, None);
-        if matches!(item, Ty::Entity | Ty::Player) {
+        if item.is_a_carrier() {
             let carried = self.carried(&list);
             self.withs.push((param, carried, p.range.end));
         }
@@ -9485,7 +9500,7 @@ impl Cx<'_> {
         // The entity is read twice (where it is, and which to leave out), so it is
         // a name: `entity`, or a local.
         let simple = matches!(receiver.kind, ExprKind::SelfEntity | ExprKind::Local(_));
-        let position = self.cx.prelude.member(Ty::Entity, "position").cloned();
+        let position = self.cx.prelude.member(self.carrier(), "position").cloned();
         let (Some(of), Some(within), Some(position), false, true) =
             (what, within, position, wrong, simple)
         else {
@@ -9501,12 +9516,12 @@ impl Cx<'_> {
         };
         let item = match of {
             QueryOf::Trait(t) => Ty::Thing(t),
-            QueryOf::Component(_) => Ty::Entity,
+            QueryOf::Component(_) => self.carrier(),
         };
         let who = match receiver.ty {
-            Ty::Player => Box::new(Expr {
+            t if t.is_narrowed() => Box::new(Expr {
                 kind: ExprKind::BodyOf(receiver),
-                ty: Ty::Entity,
+                ty: self.carrier(),
                 range,
             }),
             _ => receiver,
@@ -9545,7 +9560,7 @@ impl Cx<'_> {
     fn member_of(&mut self, receiver: &Expr, n: &SyntaxToken, called: bool) -> MemberOf {
         // `by.belta.Gauge`: the component of the mod named first [X1; the owner's
         // decision, 2026-12-05].
-        if matches!(receiver.ty, Ty::Entity | Ty::Player)
+        if receiver.ty.is_a_carrier()
             && let Some(m) = self.member_mod.take()
         {
             return self.component_by_its_mod(receiver, &m, n);
@@ -9592,7 +9607,7 @@ impl Cx<'_> {
         // `team.add(QuestProgress)`: a component of the mod's added [rung 13].
         if called
             && n.text == "add"
-            && (matches!(receiver.ty, Ty::Entity | Ty::Player)
+            && (receiver.ty.is_a_carrier()
                 || matches!(receiver.ty, Ty::Host(h) if h.repr == crate::ty::Repr::Placed))
         {
             return MemberOf::AddComponent;
@@ -9678,7 +9693,7 @@ impl Cx<'_> {
             return MemberOf::WorldComponent(ci as u16);
         }
         // What is near an entity: `entity.nearby(Enemy, within: 12m)` [T1].
-        if called && n.text == "nearby" && matches!(receiver.ty, Ty::Entity | Ty::Player) {
+        if called && n.text == "nearby" && receiver.ty.is_a_carrier() {
             return MemberOf::Nearby;
         }
         // A struct's field or function [A4].
@@ -9745,7 +9760,7 @@ impl Cx<'_> {
             return MemberOf::Remote(ci);
         }
         // An item of the mod the local player holds: `me.Wand` [items-1, R12.3].
-        if receiver.ty == Ty::Player
+        if receiver.ty.is_narrowed()
             && !called
             && let Some(ci) = self
                 .cx
@@ -9758,7 +9773,7 @@ impl Cx<'_> {
         // A trait a `with` names on the entity (`e.Freezable` after `if let e: Entity
         // with Freezable = x`): the thing on it that offers the trait, bound there
         // [X3; trait-remainders].
-        if matches!(receiver.ty, Ty::Entity | Ty::Player)
+        if receiver.ty.is_a_carrier()
             && !called
             && let ExprKind::Local(id) = receiver.kind
             && let Some(&(_, _, hidden, t)) = self
@@ -9770,7 +9785,7 @@ impl Cx<'_> {
             return MemberOf::TraitWith(hidden, t);
         }
         // Another entity's component: `player.CoinPurse` [C2].
-        if matches!(receiver.ty, Ty::Entity | Ty::Player)
+        if receiver.ty.is_a_carrier()
             && !called
             && let Some(ci) = self.component_named(&n.text)
         {
@@ -9782,14 +9797,14 @@ impl Cx<'_> {
         // value carries the qualification: `belt.Conveyor` is beltworks', where the
         // value is known to carry exactly one component of that name [X1; the
         // owner's decision, 2026-12-04].
-        if matches!(receiver.ty, Ty::Entity | Ty::Player)
+        if receiver.ty.is_a_carrier()
             && !called
             && let Some(ci) = self.carried_qualified(receiver, &n.text)
         {
             return MemberOf::EntityComponent(ci as u16);
         }
         // A component's name two dependencies share: which is meant? [X1]
-        if matches!(receiver.ty, Ty::Entity | Ty::Player)
+        if receiver.ty.is_a_carrier()
             && !called
             && let Some(d) = self.component_clash(&n.text, n.range)
         {
@@ -9797,11 +9812,11 @@ impl Cx<'_> {
             return MemberOf::Refused;
         }
         // An amount: `balance.merge(coins)`, `coins.value` [O7].
-        if let Ty::Amount(_) = receiver.ty {
+        if let Ty::Conserved(_) = receiver.ty {
             return MemberOf::Amount;
         }
         // A stack splits and merges as an amount does, keeping its count [A6].
-        if receiver.ty.is_stack() && called && matches!(n.text.as_str(), "split" | "merge") {
+        if receiver.ty.is_unique_host() && called && matches!(n.text.as_str(), "split" | "merge") {
             return MemberOf::Amount;
         }
         // An enum value's case name, as players read it: `winner.name`.
@@ -9903,7 +9918,7 @@ impl Cx<'_> {
             (None, false) if n.text == "entity" => return MemberOf::ThingEntity,
             (None, false) if n.text == "block" => return MemberOf::ThingBlock,
             (None, false) if n.text == "position" => {
-                if let Some(m) = self.host_member_of(Ty::Entity, "position") {
+                if let Some(m) = self.host_member_of(self.carrier(), "position") {
                     return MemberOf::OfThingEntity(m);
                 }
             }
@@ -10243,13 +10258,13 @@ impl Cx<'_> {
         // A tick is how long ago it was, on the play clock; a list of entities a
         // list [H6; creatures-1].
         let value = match &kind.value {
-            M::Entity => Some(Ty::Entity),
+            M::Entity => Some(self.carrier()),
             M::Position => self.cx.prelude.ty("Vec3"),
             M::Flag => Some(Ty::Bool),
             M::Int => Some(Ty::Int),
             M::Number => Some(Ty::Float),
             M::Tick => Some(Ty::Time),
-            M::EntityList(_) => Some(Ty::list(Ty::Entity)),
+            M::EntityList(_) => Some(Ty::list(self.carrier())),
             // A tag, by its key: the engine keeps its id [engine E2; creatures-1b].
             M::Tag => self.cx.prelude.host_ty("Tag"),
             M::Unknown(_) => None,
@@ -10542,14 +10557,14 @@ impl Cx<'_> {
         }
         self.extra_args(&n.text, 1, &args[1..]);
         let player = match first.value() {
-            Some(v) => self.expr(v, Some(Ty::Player)),
+            Some(v) => self.expr(v, Some(self.narrowed())),
             None => error_expr(range),
         };
-        self.expect(&player, Ty::Player, "a `Script`'s player");
+        self.expect(&player, self.narrowed(), "a `Script`'s player");
         let targets =
             crate::data::script_targets(&self.cx.prelude.data_scripts, self.cx.components);
         let name = self.declare("script#", Ty::Str, false, n.range, None);
-        let who = self.declare("player#", Ty::Player, false, n.range, None);
+        let who = self.declare("player#", self.narrowed(), false, n.range, None);
         let Some(pick) = crate::data::script_call(
             self.cx.prelude,
             self.cx.components,
@@ -10711,7 +10726,7 @@ impl Cx<'_> {
     }
 
     fn is_vec(&self, ty: Ty) -> bool {
-        matches!(ty, Ty::Host(h) if h.repr == crate::ty::Repr::Point)
+        ty.is_float_vector()
     }
 
     /// The index of the holder of a struct's or extended type's functions.
@@ -10821,7 +10836,7 @@ impl Cx<'_> {
     ) -> Expr {
         let module = self.cx.components[ci].foreign.clone().unwrap_or_default();
         let target = *target;
-        let on_entity = matches!(receiver.ty, Ty::Entity)
+        let on_entity = receiver.ty.is_carrier()
             || matches!(receiver.ty, Ty::Host(h) if h.repr == crate::ty::Repr::Entity);
         let f = &self.cx.components[ci].fns[target.func];
         let why = if f.fails.is_some() {
@@ -11212,7 +11227,7 @@ impl Cx<'_> {
     /// time when the entity has no such component.
     fn carries(&self, e: &Expr, component: &str) -> Option<bool> {
         let has = |w: &String| w == component || self.needs_it(w, component, 0);
-        if e.ty == Ty::Player && self.cx.assets.players_carry(component) {
+        if e.ty.is_narrowed() && self.cx.assets.players_carry(component) {
             return Some(true);
         }
         let known = |carried: Vec<String>| match carried.is_empty() {
@@ -11311,7 +11326,7 @@ impl Cx<'_> {
             if with.is_empty() || (target.rest && i == last) {
                 continue;
             }
-            if !matches!(ty, Ty::Entity | Ty::Player) {
+            if !ty.is_a_carrier() {
                 continue;
             }
             let Some(arg) = args.get(i) else { continue };
@@ -11387,7 +11402,7 @@ impl Cx<'_> {
         };
         if self.let_bound.contains(&id) {
             let ty = local.ty;
-            let typed = ty == Ty::Player;
+            let typed = ty.is_narrowed();
             let words = noun_words(component);
             let written = if typed {
                 format!(" with {component}")
@@ -11563,8 +11578,8 @@ impl Cx<'_> {
     ) -> Expr {
         // A stack has `split` and `merge`, whose count is its items [A6].
         let am = match receiver.ty {
-            Ty::Amount(am) => Some(am),
-            t if t.is_stack() => None,
+            Ty::Conserved(am) => Some(am),
+            t if t.is_unique_host() => None,
             _ => return error_expr(range),
         };
         let units = match am {
@@ -11710,7 +11725,7 @@ impl Cx<'_> {
         // Another mod's `pub var` is read, and changed only by its own mod [X4].
         if let Some(module) = comp.foreign.clone()
             && v.public
-            && !matches!(v.ty, Ty::Amount(_))
+            && !matches!(v.ty, Ty::Conserved(_))
         {
             let c = comp.name.clone();
             self.report(diag(|| {
@@ -11730,7 +11745,7 @@ impl Cx<'_> {
             return Some(None);
         }
         let mut d = match v.ty {
-            Ty::Amount(am) => {
+            Ty::Conserved(am) => {
                 let coins = self.cx.amounts[am as usize].to_ascii_lowercase();
                 Diagnostic::error(
                     "P0213",
@@ -11751,7 +11766,7 @@ impl Cx<'_> {
             ),
         };
         // The function that mints this amount, with the value as its first argument.
-        if let Ty::Amount(am) = v.ty
+        if let Ty::Conserved(am) = v.ty
             && let Some(f) = comp.fns.iter().find(|f| {
                 f.public && f.mints.as_deref() == Some(self.cx.amounts[am as usize].as_str())
             })
@@ -12709,7 +12724,7 @@ impl Cx<'_> {
                 base: Some(base),
                 name: Some(m),
             } if matches!(base.kind(), AK::Name(t) if self.lookup(&t.text).is_none()
-                && (matches!(self.cx.prelude.ty(&t.text), Some(Ty::Host(h)) if h.repr == crate::ty::Repr::Stack)
+                && (self.cx.prelude.ty(&t.text).is_some_and(Ty::is_unique_host)
                     // `Loot.roll(…)` [B7; blocks-1b].
                     || (t.text == "Loot" && self.cx.prelude.ty("Loot").is_some()))) =>
             {
@@ -12823,11 +12838,11 @@ impl Cx<'_> {
         // (`play_sound(…)` plays from the entity) [decisions: calls default
         // sensibly]. A block is no entity.
         if !self.component.is(KindClass::PerHandle)
-            && self.cx.prelude.member(Ty::Entity, &t.text).is_some()
+            && self.cx.prelude.member(self.carrier(), &t.text).is_some()
         {
             let receiver = Box::new(Expr {
                 kind: ExprKind::SelfEntity,
-                ty: Ty::Entity,
+                ty: self.carrier(),
                 range: t.range,
             });
             return self.member(receiver, t, Some(args), range, how);
@@ -12943,7 +12958,7 @@ impl Cx<'_> {
         known.extend(
             self.cx
                 .prelude
-                .members_of(Ty::Entity)
+                .members_of(self.carrier())
                 .filter(|m| m.kind == MemberKind::Fn)
                 .map(|m| m.name.as_str()),
         );
@@ -13023,14 +13038,14 @@ impl Cx<'_> {
         range: TextRange,
         how: How,
     ) -> Option<Expr> {
-        let member = self.cx.prelude.member(Ty::Entity, &t.text)?;
+        let member = self.cx.prelude.member(self.carrier(), &t.text)?;
         if !WORLD_REACHING.contains(&member.target.as_deref()?) {
             return None;
         }
         // The function reads no entity of it: the run's own stands in.
         let receiver = Box::new(Expr {
             kind: ExprKind::SelfEntity,
-            ty: Ty::Entity,
+            ty: self.carrier(),
             range: t.range,
         });
         Some(self.member(receiver, t, Some(args), range, how))
@@ -13206,7 +13221,7 @@ impl Cx<'_> {
         };
         self.scopes.push(Vec::new());
         // What the value is known to carry (a query's first) the name carries too.
-        let init = matches!(inner, Ty::Entity | Ty::Player).then(|| value.clone());
+        let init = inner.is_a_carrier().then(|| value.clone());
         let local = self.declare("?", inner, false, value.range, init);
         let receiver = Box::new(Expr {
             kind: ExprKind::Local(local),
@@ -13251,7 +13266,7 @@ impl Cx<'_> {
     #[inline(never)]
     fn asked_or_member(&mut self, src: ast::Expr<'_>, n: &SyntaxToken, range: TextRange) -> Expr {
         let on = self.receiver(src);
-        if matches!(on.ty, Ty::Entity | Ty::Player) {
+        if on.ty.is_a_carrier() {
             return self.asked_on(*on, n, range);
         }
         self.member(on, n, None, range, How::default())
@@ -14147,7 +14162,7 @@ impl Cx<'_> {
                 count: Box::new(count),
                 reason: Box::new(reason),
             },
-            ty: Ty::Amount(am),
+            ty: Ty::Conserved(am),
             range,
         }
     }
@@ -15329,7 +15344,7 @@ impl Cx<'_> {
             BinOp::Sub if left == Ty::Moment => None,
             _ if left == Ty::Moment => Some(Ty::Moment),
             // Two times of day compare [A8].
-            _ if left == Ty::TimeOfDay => Some(Ty::TimeOfDay),
+            _ if left.is_clock() => Some(left),
             _ if self.is_vec(left) => matches!(op, BinOp::Add | BinOp::Sub).then_some(left),
             _ if left.is_floating() => Some(left),
             _ => Some(Ty::Int),
@@ -15416,8 +15431,8 @@ impl Cx<'_> {
             // Two entities are the same entity by their lasting ids, and one that
             // may be missing is that entity only when it is there
             // (`drop.dropped_by == friend`) [H6].
-            || matches!(t, Ty::Entity)
-            || matches!(t, Ty::Opt(inner) if *inner == Ty::Entity)
+            || t.is_carrier()
+            || matches!(t, Ty::Opt(inner) if inner.is_carrier())
             // Two placed things or teams: the same by their lasting ids
             // (`party == team`) [M6; rung 13].
             || matches!(t, Ty::Host(h) if h.repr == crate::ty::Repr::Placed)
@@ -15426,7 +15441,7 @@ impl Cx<'_> {
             || matches!(t, Ty::Host(h) if h.repr == crate::ty::Repr::Handle)
             // Two block places, axis by axis, and two areas, the same when they hold
             // the same cells [B6; areas].
-            || matches!(t, Ty::Host(h) if h.repr == crate::ty::Repr::BlockPos)
+            || t.is_whole_vector()
             || t.is_area()
             // Two lists, item by item at each place, and two structs, field by field,
             // when their items' or fields' types compare [T3, dec:1001].
@@ -15446,11 +15461,11 @@ impl Cx<'_> {
                     | Ty::Distance
                     | Ty::Enum(_)
                     | Ty::Moment
-                    | Ty::TimeOfDay
-                    // Two players are the same player by their lasting ids.
-                    | Ty::Player
                     | Ty::Error
             )
+            // A time of day, and two players, the same player by their lasting ids.
+            || t.is_clock()
+            || t.is_narrowed()
     }
 
     /// Why `==` doesn't compare a list or a struct of `t`: the innermost struct
@@ -15578,7 +15593,7 @@ impl Cx<'_> {
     ) -> Expr {
         // A block's place and an offset [B6]: a place and an offset make a place,
         // and two offsets an offset; two places don't add.
-        let blockpos = |t: Ty| matches!(t, Ty::Host(h) if h.repr == crate::ty::Repr::BlockPos);
+        let blockpos = |t: Ty| t.is_whole_vector();
         if blockpos(a.ty) || blockpos(b.ty) {
             if a.ty.is_error() || b.ty.is_error() {
                 return error_expr(range);
@@ -15652,10 +15667,10 @@ impl Cx<'_> {
         let ordering = matches!(op, BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge);
         // An amount compares with a plain number: how much it holds [O7]. It is
         // never added to, taken from or scaled.
-        if ordering && matches!(a.ty, Ty::Amount(_)) && b.ty == Ty::Int {
+        if ordering && matches!(a.ty, Ty::Conserved(_)) && b.ty == Ty::Int {
             a = Box::new(self.amount_value(*a));
         }
-        if ordering && matches!(b.ty, Ty::Amount(_)) && a.ty == Ty::Int {
+        if ordering && matches!(b.ty, Ty::Conserved(_)) && a.ty == Ty::Int {
             b = Box::new(self.amount_value(*b));
         }
         // A moment and a time [A8]: a moment later or earlier, how long between two
@@ -15666,7 +15681,7 @@ impl Cx<'_> {
             (Ty::Moment, Ty::Moment, BinOp::Sub) => Some(Ty::Time),
             (Ty::Moment, Ty::Moment, _) if ordering => Some(Ty::Bool),
             // Two times of day: which comes first in the day [A8].
-            (Ty::TimeOfDay, Ty::TimeOfDay, _) if ordering => Some(Ty::Bool),
+            (a, b, _) if ordering && a.is_clock() && b.is_clock() => Some(Ty::Bool),
             _ => None,
         };
         if let Some(ty) = moment {
@@ -16689,7 +16704,7 @@ impl Cx<'_> {
             Ty::Angle => angle_shown(x, true),
             // A moment as its date and time in UTC, a time of day as `20:00`: the
             // same for every reader [A8; dec:1871]. Words, in text too.
-            Ty::Moment | Ty::TimeOfDay => {
+            t if t == Ty::Moment || t.is_clock() => {
                 let range = x.range;
                 let op = if x.ty == Ty::Moment {
                     StrOp::MomentText
@@ -17037,10 +17052,10 @@ fn count_of(list: Box<Expr>, range: TextRange) -> Expr {
 }
 
 /// The entity a thing is on: `thing.entity` [X3].
-fn thing_entity(thing: Box<Expr>, range: TextRange) -> Expr {
+fn thing_entity(thing: Box<Expr>, carrier: Ty, range: TextRange) -> Expr {
     Expr {
         kind: ExprKind::ThingEntity(thing),
-        ty: Ty::Entity,
+        ty: carrier,
         range,
     }
 }
@@ -17167,9 +17182,9 @@ fn chain_of(value: Expr, local: LocalId, then: Expr, range: TextRange) -> Expr {
     }
 }
 
-fn remote_of(receiver: Box<Expr>, ci: u16, range: TextRange) -> Expr {
+fn remote_of(receiver: Box<Expr>, carrier: Ty, ci: u16, range: TextRange) -> Expr {
     Expr {
-        kind: body_of(*receiver, Ty::Entity).kind,
+        kind: body_of(*receiver, carrier).kind,
         ty: Ty::Remote(ci),
         range,
     }
@@ -17221,19 +17236,19 @@ fn const_expr(c: &Const, ty: Ty, range: TextRange) -> Expr {
 /// A `Player` where an `Entity` is wanted is its body; a placed thing or a team, the
 /// entity its lasting id names.
 fn body_of(e: Expr, want: Ty) -> Expr {
-    if matches!(e.ty, Ty::Host(h) if h.repr == crate::ty::Repr::Placed) && want == Ty::Entity {
+    if matches!(e.ty, Ty::Host(h) if h.repr == crate::ty::Repr::Placed) && want.is_carrier() {
         let range = e.range;
         return Expr {
             kind: ExprKind::PlacedEntity(Box::new(e)),
-            ty: Ty::Entity,
+            ty: want,
             range,
         };
     }
-    if e.ty == Ty::Player && want == Ty::Entity {
+    if e.ty.is_narrowed() && want.is_carrier() {
         let range = e.range;
         return Expr {
             kind: ExprKind::BodyOf(Box::new(e)),
-            ty: Ty::Entity,
+            ty: want,
             range,
         };
     }

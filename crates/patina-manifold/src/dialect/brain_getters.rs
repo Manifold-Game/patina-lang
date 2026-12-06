@@ -197,7 +197,7 @@ fn world_call(
             args: Vec::new(),
             missing: None,
         },
-        ty: Ty::Entity,
+        ty: prelude.carrier(),
         range: at,
     };
     let f = &c.fns[fi];

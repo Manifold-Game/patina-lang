@@ -1,0 +1,255 @@
+//! The type section of a host's surface profile (`"types"` in `surface`): how the
+//! prelude's `host type`s are carried, the host's built-in handle types, the type of
+//! the clock literal and the units the host adds.
+//!
+//! ```json
+//! "types": {
+//!   "reprs": {
+//!     "thing": "entity",
+//!     "spot": { "flat": ["f64", "f64", "f64"], "vector": true, "plain": true },
+//!     "bag": { "flat": ["i32", "i64"], "unique": true }
+//!   },
+//!   "handles": { "Actor": "carrier", "Pilot": "narrowed" },
+//!   "aliases": { "Owner": "Actor" },
+//!   "clock": "Clock",
+//!   "units": { "t": "ticks" }
+//! }
+//! ```
+//!
+//! The checker reads the prelude's `host type Spot: spot` through `reprs`, makes each
+//! of `handles` a type scripts name without a declaration (as `int`), and types a clock
+//! literal (`20:00`) as `clock`. The words are the host's; each entry's value names the
+//! core semantics they get.
+
+use std::collections::BTreeMap;
+
+use serde_json::Value as Json;
+
+/// The words of a host's types.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TypeSurface {
+    /// How a `host type X: <word>` of the prelude is carried: each word with a core
+    /// carriage or a flat layout of the host's ([`ReprDecl`]). A word no entry names
+    /// is read as the core carriage of its own name (`asset`).
+    pub reprs: BTreeMap<String, ReprDecl>,
+    /// The host's built-in handle types, each with its role (`"Entity": "carrier"`,
+    /// `"Player": "narrowed"`). Scripts name them as they name `int`; a mod's own
+    /// type can't take one's name.
+    pub handles: BTreeMap<String, HandleRole>,
+    /// Other names of a handle type (`"Holder": "Entity"`): the same type.
+    pub aliases: BTreeMap<String, String>,
+    /// The type of the clock literal (`20:00`), when the host has one: a time of the
+    /// host's day in whole seconds from midnight, named so in scripts.
+    pub clock: Option<String>,
+    /// Units the host adds to the core's (`ms s min h d deg rad turn m cm`): each
+    /// word with what it measures ([`UnitDecl`]). The lexer glues every unit
+    /// spelling it knows to a number; what a host unit means is the profile's.
+    pub units: BTreeMap<String, UnitDecl>,
+}
+
+/// How a prelude's `host type` of a representation word is carried.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ReprDecl {
+    /// One of the core's carriages, by its name: `asset`, `entity` (something an
+    /// entity has), `entity_name`, `unit`, `placed` or `handle`.
+    Core(String),
+    /// A flat value of the host's own layout.
+    Flat(FlatDecl),
+}
+
+/// A flat layout a host declares for its own value type (`"point": { "flat":
+/// ["f64", "f64", "f64"], "vector": true }`): the machine values it is carried in,
+/// and what the core may do with it. The checker reads the flags; lowering reads the
+/// slots.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct FlatDecl {
+    /// The layout's name where the shape of a value kept across a wait is spelled
+    /// out (`"name": "BlockPos"`): part of what a kept frame's bytes mean, so it
+    /// stays as long as the layout does. The representation word by default.
+    pub name: Option<String>,
+    /// The machine values, in order.
+    pub slots: Vec<Slot>,
+    /// A value can't be copied, only handed over, and can't vanish (`"unique"`).
+    pub unique: bool,
+    /// A vector of three numbers (`"vector"`): it adds, subtracts and compares axis
+    /// by axis, as floats when its slots are floats and as whole numbers when they
+    /// are whole.
+    pub vector: bool,
+    /// Carried to the host as plain values (`"plain"`): it may stand in a struct a
+    /// host function takes by bytes, counted by its slots.
+    pub plain: bool,
+}
+
+/// One machine value of a flat layout.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Slot {
+    /// A 32-bit whole number (`"i32"`).
+    I32,
+    /// A 64-bit whole number (`"i64"`).
+    I64,
+    /// A 64-bit float (`"f64"`).
+    F64,
+}
+
+/// The role of a handle type the host declares.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum HandleRole {
+    /// What the host's units are on (`"carrier"`): the type of a unit's holder, which
+    /// a component of the mod on another one is carried as. At most one.
+    Carrier,
+    /// The carrier narrowed (`"narrowed"`): a value of it is a carrier too, and a
+    /// match on a carrier narrows to it (Manifold's `Player`, whose body is an
+    /// `Entity`). At most one, and only with a carrier.
+    Narrowed,
+}
+
+/// What a unit the host adds measures.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum UnitDecl {
+    /// A count of the host's ticks (`"ticks"`): a time whose length is the host's,
+    /// so no constant holds one. Code takes it where the host times it (a timer the
+    /// host's dialect runs); anywhere else it is refused.
+    Ticks,
+}
+
+impl TypeSurface {
+    /// The handle type `name` names, through an alias: its canonical name and role.
+    pub fn handle(&self, name: &str) -> Option<(&str, HandleRole)> {
+        let name = self.aliases.get(name).map_or(name, String::as_str);
+        self.handles
+            .get_key_value(name)
+            .map(|(n, r)| (n.as_str(), *r))
+    }
+
+    /// Whether `name` is a type the host builds in: a handle, an alias of one or the
+    /// clock's type. A mod's own type can't take its name.
+    pub fn is_built_in(&self, name: &str) -> bool {
+        self.handle(name).is_some() || self.clock.as_deref() == Some(name)
+    }
+
+    /// Whether `unit` is a host unit counting ticks.
+    pub fn is_ticks(&self, unit: &str) -> bool {
+        self.units.get(unit) == Some(&UnitDecl::Ticks)
+    }
+
+    /// Read the section's JSON.
+    pub(crate) fn from_json(t: &Json) -> Result<TypeSurface, String> {
+        let mut out = TypeSurface {
+            clock: t.get("clock").and_then(Json::as_str).map(str::to_string),
+            ..TypeSurface::default()
+        };
+        for (word, v) in object(t, "reprs")? {
+            out.reprs.insert(word.clone(), repr(&word, &v)?);
+        }
+        for (word, v) in object(t, "handles")? {
+            let role = match v.as_str() {
+                Some("carrier") => HandleRole::Carrier,
+                Some("narrowed") => HandleRole::Narrowed,
+                _ => {
+                    return Err(format!(
+                        "surface: handle `{word}` is `carrier` or `narrowed`, not {v}"
+                    ));
+                }
+            };
+            out.handles.insert(word, role);
+        }
+        for (word, v) in object(t, "aliases")? {
+            let to = v
+                .as_str()
+                .ok_or_else(|| format!("surface: alias `{word}` names no handle"))?;
+            out.aliases.insert(word, to.to_string());
+        }
+        for (word, v) in object(t, "units")? {
+            let unit = match v.as_str() {
+                Some("ticks") => UnitDecl::Ticks,
+                _ => return Err(format!("surface: unit `{word}` measures `ticks`, not {v}")),
+            };
+            out.units.insert(word, unit);
+        }
+        out.validate()?;
+        Ok(out)
+    }
+
+    /// One carrier at most, a narrowed handle only with one, aliases of declared
+    /// handles, and no name both a handle and the clock's type.
+    pub(crate) fn validate(&self) -> Result<(), String> {
+        let count = |role| self.handles.values().filter(|r| **r == role).count();
+        if count(HandleRole::Carrier) > 1 {
+            return Err("surface: a host declares one `carrier` handle at most".into());
+        }
+        if count(HandleRole::Narrowed) > 1 {
+            return Err("surface: a host declares one `narrowed` handle at most".into());
+        }
+        if count(HandleRole::Narrowed) == 1 && count(HandleRole::Carrier) == 0 {
+            return Err(
+                "surface: a `narrowed` handle narrows a `carrier` the host declares".into(),
+            );
+        }
+        for (alias, to) in &self.aliases {
+            if !self.handles.contains_key(to) {
+                return Err(format!(
+                    "surface: alias `{alias}` names a handle `{to}` the host doesn't declare"
+                ));
+            }
+            if self.handles.contains_key(alias) {
+                return Err(format!("surface: `{alias}` is both a handle and an alias"));
+            }
+        }
+        if let Some(clock) = &self.clock
+            && (self.handles.contains_key(clock) || self.aliases.contains_key(clock))
+        {
+            return Err(format!(
+                "surface: `{clock}` is both a handle and the clock's type"
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// A representation word's entry: a core carriage's name, or a flat layout.
+fn repr(word: &str, v: &Json) -> Result<ReprDecl, String> {
+    if let Some(core) = v.as_str() {
+        return Ok(ReprDecl::Core(core.to_string()));
+    }
+    let slots = v
+        .get("flat")
+        .and_then(Json::as_array)
+        .ok_or_else(|| format!("surface: representation `{word}` is a word or has `flat`"))?
+        .iter()
+        .map(|s| match s.as_str() {
+            Some("i32") => Ok(Slot::I32),
+            Some("i64") => Ok(Slot::I64),
+            Some("f64") => Ok(Slot::F64),
+            _ => Err(format!(
+                "surface: representation `{word}`: a slot is `i32`, `i64` or `f64`, not {s}"
+            )),
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let flag = |key: &str| v.get(key).and_then(Json::as_bool).unwrap_or(false);
+    let flat = FlatDecl {
+        name: v.get("name").and_then(Json::as_str).map(str::to_string),
+        slots,
+        unique: flag("unique"),
+        vector: flag("vector"),
+        plain: flag("plain"),
+    };
+    if flat.vector && (flat.slots.len() != 3 || flat.slots.windows(2).any(|w| w[0] != w[1])) {
+        return Err(format!(
+            "surface: representation `{word}` is a vector of three slots of one kind"
+        ));
+    }
+    Ok(ReprDecl::Flat(flat))
+}
+
+/// The object `key` of `t`, each word with its value (none: empty).
+fn object(t: &Json, key: &str) -> Result<Vec<(String, Json)>, String> {
+    match t.get(key) {
+        None | Some(Json::Null) => Ok(Vec::new()),
+        Some(Json::Object(m)) => Ok(m.iter().map(|(k, v)| (k.clone(), v.clone())).collect()),
+        Some(_) => Err(format!("surface: `types`: `{key}` is not an object")),
+    }
+}
+
+#[cfg(test)]
+#[path = "../tests/src/types_test.rs"]
+mod tests;

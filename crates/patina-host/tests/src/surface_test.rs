@@ -15,7 +15,7 @@ const TOY: &str = r#"{
   "trigger_families": { "call": { "class": "call" } },
   "trigger_options": { "odds": { "class": "chance" } },
   "var_clauses": { "join": { "class": "merge" } },
-  "types": { "reprs": { "thing": "entity" }, "handles": { "Actor": "entity" }, "clock": "Clock" },
+  "types": { "reprs": { "thing": "entity" }, "handles": { "Actor": "carrier" }, "clock": "Clock" },
   "reserved": ["actor"],
   "words": { "holder": "actor" }
 }"#;
@@ -41,7 +41,7 @@ fn a_profile_reads_every_table() {
     assert_eq!(p.trigger_families["call"].class, TriggerClass::Call);
     assert_eq!(p.trigger_options["odds"].class, TriggerOptionClass::Chance);
     assert_eq!(p.var_clauses["join"].class, VarClauseClass::Merge);
-    assert_eq!(p.types.handles["Actor"], "entity");
+    assert_eq!(p.types.handles["Actor"], crate::types::HandleRole::Carrier);
     assert_eq!(p.types.clock.as_deref(), Some("Clock"));
     assert!(p.is_reserved("actor") && !p.is_reserved("points"));
     assert_eq!(p.word("holder", "declaration"), "actor");

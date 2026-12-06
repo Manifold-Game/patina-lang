@@ -81,18 +81,27 @@
       "part": "entity_name",
       "unit": "unit",
       "placed": "placed",
-      "point": "point",
-      "hit": "hit",
-      "stack": "stack",
-      "blockpos": "block_pos",
+      "point": { "name": "Point", "flat": ["f64", "f64", "f64"], "vector": true, "plain": true },
+      "hit": {
+        "name": "Hit",
+        "flat": ["f64", "f64", "f64", "f64", "i32", "i64", "i64", "f64", "f64", "f64",
+                 "i32", "i64", "i64", "i64", "i32", "i32", "i32"]
+      },
+      "stack": { "name": "Stack", "flat": ["i32", "i32", "i32", "i64"], "unique": true },
+      "blockpos": { "name": "BlockPos", "flat": ["i64", "i64", "i64"], "vector": true },
       "handle": "handle"
     },
     "handles": {
-      "Entity": "entity",
-      "Holder": "entity",
-      "Player": "player"
+      "Entity": "carrier",
+      "Player": "narrowed"
     },
-    "clock": "TimeOfDay"
+    "aliases": {
+      "Holder": "Entity"
+    },
+    "clock": "TimeOfDay",
+    "units": {
+      "t": "ticks"
+    }
   },
   "reserved": ["component", "sync"],
   "host_forms": [

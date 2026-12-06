@@ -393,7 +393,7 @@ pub fn members(a: &Analysis, ty: Ty, class: Option<KindClass>) -> Vec<Item> {
     }
     // The host's members on the type, and on what it stands for: a player's body
     // and a placed thing are entities.
-    let host = |r: Ty| r == ty || (r == Ty::Entity && ty.fits(Ty::Entity));
+    let host = |r: Ty| r == ty || (r.is_carrier() && ty.fits(r));
     for m in a.prelude.members.iter().filter(|m| {
         host(m.receiver)
             && may_call(class, m)
@@ -409,7 +409,7 @@ pub fn members(a: &Analysis, ty: Ty, class: Option<KindClass>) -> Vec<Item> {
         out.push(Item::new(m.name.clone(), k, nav::host_sig(m, &cx)).doc(Some(m.doc.clone())));
     }
     // The components an entity can carry: `player.CoinPurse`.
-    if ty.fits(Ty::Entity) {
+    if ty.fits(a.prelude.carrier()) {
         for c in a.components.iter().filter(|c| c.is_attached()) {
             out.push(Item::new(
                 c.name.clone(),
@@ -424,7 +424,7 @@ pub fn members(a: &Analysis, ty: Ty, class: Option<KindClass>) -> Vec<Item> {
     }
     // The items the player at this machine holds, in client code: `me.Wand`
     // [items-1, R12.3].
-    if ty == Ty::Player {
+    if ty.is_narrowed() {
         for c in a
             .components
             .iter()
@@ -725,7 +725,7 @@ pub fn names(a: &Analysis, rel: &str, offset: u32) -> Vec<Item> {
         // (`play_sound(…)`).
         if c.is_attached() || c.is(KindClass::PerHandle) {
             for m in a.prelude.members.iter().filter(|m| {
-                m.receiver == Ty::Entity && m.kind == patina_sema::prelude::MemberKind::Fn
+                m.receiver.is_carrier() && m.kind == patina_sema::prelude::MemberKind::Fn
             }) {
                 out.push(
                     Item::new(m.name.clone(), kind::METHOD, nav::host_sig(m, &cx))
@@ -1063,7 +1063,7 @@ pub fn sig_on(a: &Analysis, ty: Ty, name: &str) -> Option<Sig> {
             f.doc.clone(),
         ));
     }
-    let host = |r: Ty| r == ty || (r == Ty::Entity && ty.fits(Ty::Entity));
+    let host = |r: Ty| r == ty || (r.is_carrier() && ty.fits(r));
     let m = a
         .prelude
         .members

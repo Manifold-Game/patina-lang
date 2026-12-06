@@ -80,13 +80,13 @@ pub fn room(ty: Ty, vals: &[Local], k: &mut usize, texts: &mut Vec<Local>) -> i3
             *k += 2;
             10
         }
-        Ty::Entity => {
+        t if t.is_carrier() => {
             *k += 2;
             20
         }
         // A player: their peer, lasting id (high, low), and body (handle, lasting
         // id), five varints. Only a component's event carries one [H2].
-        Ty::Player => {
+        t if t.is_narrowed() => {
             *k += 5;
             50
         }
@@ -118,12 +118,12 @@ pub fn room(ty: Ty, vals: &[Local], k: &mut usize, texts: &mut Vec<Local>) -> i3
                 })
                 .sum::<i32>()
         }
-        Ty::Host(h) if h.repr == Repr::Point => {
+        Ty::Host(h) if h.repr.is_layout("point") => {
             *k += 3;
             24
         }
         // A block's place: three whole numbers [areas].
-        Ty::Host(h) if h.repr == Repr::BlockPos => {
+        Ty::Host(h) if h.repr.is_layout("blockpos") => {
             *k += 3;
             30
         }
@@ -141,12 +141,12 @@ pub fn room(ty: Ty, vals: &[Local], k: &mut usize, texts: &mut Vec<Local>) -> i3
             1 + room(*t, vals, k, texts)
         }
         // A unique value: the handle the run holds it by [X4; rung 13].
-        Ty::Amount(_) => {
+        Ty::Conserved(_) => {
             *k += 1;
             5
         }
         // An item stack: its handle, then its kind's key and its count.
-        Ty::Host(h) if h.repr == Repr::Stack => {
+        Ty::Host(h) if h.repr.is_layout("stack") => {
             *k += 1;
             5 + room(Ty::Str, vals, k, texts) + room(Ty::Int, vals, k, texts)
         }
@@ -205,12 +205,12 @@ pub fn encode(b: &mut FnBuilder, ty: Ty, vals: &[Local], k: &mut usize, p: Local
             *k += 2;
         }
         Ty::Host(h) if h.repr == Repr::Asset => encode(b, Ty::Str, vals, k, p),
-        Ty::Entity => {
+        t if t.is_carrier() => {
             put_varint(b, p, l(vals[*k]));
             put_varint(b, p, l(vals[*k + 1]));
             *k += 2;
         }
-        Ty::Player => {
+        t if t.is_narrowed() => {
             for i in 0..5 {
                 put_varint(b, p, l(vals[*k + i]));
             }
@@ -261,21 +261,21 @@ pub fn encode(b: &mut FnBuilder, ty: Ty, vals: &[Local], k: &mut usize, p: Local
                 *k = start + width;
             }
         }
-        Ty::Host(h) if h.repr == Repr::Point => {
+        Ty::Host(h) if h.repr.is_layout("point") => {
             for i in 0..3 {
                 b.store(MemTy::F64, l(p), 8 * i, l(vals[*k + i as usize]));
             }
             advance(b, p, 24);
             *k += 3;
         }
-        Ty::Host(h) if h.repr == Repr::BlockPos => {
+        Ty::Host(h) if h.repr.is_layout("blockpos") => {
             for _ in 0..3 {
                 encode(b, Ty::Int, vals, k, p);
             }
         }
         // A unique value: the handle the run holds it by, a varint, which the
         // callee holds from then on [X4; rung 13].
-        Ty::Amount(_) => {
+        Ty::Conserved(_) => {
             let wide = b.un(UnOp::ExtendU, ValTy::I32, l(vals[*k]));
             put_varint(b, p, l(wide));
             *k += 1;
@@ -284,7 +284,7 @@ pub fn encode(b: &mut FnBuilder, ty: Ty, vals: &[Local], k: &mut usize, p: Local
         // holds from then on, then what it shows, its kind's key and its count (the
         // engine keeps amounts and stacks in one table of held values) [X4; ladder-on-
         // base C1].
-        Ty::Host(h) if h.repr == Repr::Stack => {
+        Ty::Host(h) if h.repr.is_layout("stack") => {
             let wide = b.un(UnOp::ExtendU, ValTy::I32, l(vals[*k]));
             put_varint(b, p, l(wide));
             *k += 1;
@@ -386,14 +386,14 @@ pub fn decode(b: &mut FnBuilder, ty: Ty, outs: &[Local], k: &mut usize, p: Local
             *k += 2;
         }
         Ty::Host(h) if h.repr == Repr::Asset => decode(b, Ty::Str, outs, k, p),
-        Ty::Entity => {
+        t if t.is_carrier() => {
             let handle = read_varint(b, p);
             b.assign(outs[*k], Expr::Op(l(handle)));
             let id = read_varint(b, p);
             b.assign(outs[*k + 1], Expr::Op(l(id)));
             *k += 2;
         }
-        Ty::Player => {
+        t if t.is_narrowed() => {
             for i in 0..5 {
                 let v = read_varint(b, p);
                 b.assign(outs[*k + i], Expr::Op(l(v)));
@@ -444,7 +444,7 @@ pub fn decode(b: &mut FnBuilder, ty: Ty, outs: &[Local], k: &mut usize, p: Local
                 *k = start + width;
             }
         }
-        Ty::Host(h) if h.repr == Repr::Point => {
+        Ty::Host(h) if h.repr.is_layout("point") => {
             for i in 0..3 {
                 let v = b.load(MemTy::F64, l(p), 8 * i);
                 b.assign(outs[*k + i as usize], Expr::Op(l(v)));
@@ -452,17 +452,17 @@ pub fn decode(b: &mut FnBuilder, ty: Ty, outs: &[Local], k: &mut usize, p: Local
             advance(b, p, 24);
             *k += 3;
         }
-        Ty::Host(h) if h.repr == Repr::BlockPos => {
+        Ty::Host(h) if h.repr.is_layout("blockpos") => {
             for _ in 0..3 {
                 decode(b, Ty::Int, outs, k, p);
             }
         }
-        Ty::Amount(_) => {
+        Ty::Conserved(_) => {
             let v = read_varint(b, p);
             b.assign(outs[*k], Expr::Un(UnOp::Wrap, ValTy::I64, l(v)));
             *k += 1;
         }
-        Ty::Host(h) if h.repr == Repr::Stack => {
+        Ty::Host(h) if h.repr.is_layout("stack") => {
             let v = read_varint(b, p);
             b.assign(outs[*k], Expr::Un(UnOp::Wrap, ValTy::I64, l(v)));
             *k += 1;

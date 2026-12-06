@@ -442,7 +442,7 @@ pub fn part_decoder(
             });
             continue;
         }
-        if let Ty::Amount(_) = ty {
+        if let Ty::Conserved(_) = ty {
             let v = read_varint(&mut b, p);
             b.store(MemTy::I64, l(f), slot.offset, l(v));
             continue;
@@ -602,7 +602,7 @@ pub fn part_encoder(
     for &i in &part.vars {
         let slot = frame.slots[part.slot(c, i)];
         let (_, ty, _) = part.member(c, i);
-        if let Ty::Amount(_) = ty {
+        if let Ty::Conserved(_) = ty {
             let v = b.load(MemTy::I64, l(f), slot.offset);
             let next = b.call_fn(VARINT_WRITE, vec![l(p), l(v)], &[ValTy::I32])[0];
             b.assign(p, patina_ir::Expr::Op(l(next)));
@@ -849,7 +849,7 @@ pub fn decode_rows_of_as(
         b.emit(Inst::BrIf(l(done), 1));
         let mut k = 0;
         decode_cells_as(b, item, p, row, 0, &mut k, traits);
-        let keep = if matches!(item, Ty::Entity | Ty::Thing(_)) {
+        let keep = if item.is_carrier() || matches!(item, Ty::Thing(_)) {
             let handle = b.load(MemTy::I64, l(row), 0);
             b.bin64(BinOp::Ne, l(handle), i64c(patina_ir::lower::task_rt::GONE))
         } else {
@@ -1131,7 +1131,7 @@ pub fn cells_size(b: &mut FnBuilder, ty: Ty, f: Local, offset: u32, k: &mut u32)
             }
             size
         }
-        Ty::Opt(t) if !t.has_niche() && *t != Ty::Entity => {
+        Ty::Opt(t) if !t.has_niche() && !t.is_carrier() => {
             *k += 1;
             let inner = cells_size(b, *t, f, offset, k);
             b.bin32(BinOp::Add, l(inner), i32c(1))
@@ -1175,7 +1175,7 @@ pub fn decode_map(b: &mut FnBuilder, (key, value): (Ty, Ty), p: Local, f: Local,
 /// other map: its rows are read as they are.
 fn gone_cells((key, value): (Ty, Ty)) -> Vec<u32> {
     let mut at = Vec::new();
-    if matches!(key, Ty::Entity) {
+    if key.is_carrier() {
         at.push(0);
     }
     if matches!(value, Ty::Thing(_)) {
@@ -1369,7 +1369,7 @@ fn strings_in(ty: Ty) -> Vec<usize> {
 /// Where a stack is among a value's flat values, when the value holds one.
 fn stack_kind(ty: Ty) -> Option<usize> {
     match ty {
-        Ty::Host(h) if h.repr == patina_sema::Repr::Stack => Some(0),
+        Ty::Host(h) if h.repr.is_layout("stack") => Some(0),
         Ty::Struct(s) => {
             let mut at = 0;
             for (_, t) in &s.fields {
@@ -1709,7 +1709,7 @@ pub fn decode_cells_as(
                 decode_cells_as(b, *t, p, f, offset, k, traits);
             }
         }
-        Ty::Host(h) if h.repr == patina_sema::Repr::Point => {
+        Ty::Host(h) if h.repr.is_layout("point") => {
             for _ in 0..3 {
                 let v = b.load(MemTy::F64, l(p), 0);
                 advance(b, p, i32c(8));
@@ -1718,7 +1718,7 @@ pub fn decode_cells_as(
             }
         }
         // A block's place: three whole numbers, as ints are [B6; areas].
-        Ty::Host(h) if h.repr == patina_sema::Repr::BlockPos => {
+        Ty::Host(h) if h.repr.is_layout("blockpos") => {
             for _ in 0..3 {
                 decode_cells_as(b, Ty::Int, p, f, offset, k, traits);
             }
@@ -1743,7 +1743,7 @@ pub fn decode_cells_as(
         // handle and a lasting id, plain varints). The handle written is of the
         // run that wrote it: the entity is found again by its id, and one that is
         // gone reads as `none` [T6].
-        Ty::Opt(t) if *t == Ty::Entity => {
+        Ty::Opt(t) if t.is_carrier() => {
             let tag = b.load(MemTy::U8, l(p), 0);
             advance(b, p, i32c(1));
             for j in 0..3 {
@@ -1891,7 +1891,7 @@ pub fn decode_cells_as(
         // A moment is milliseconds, an `I64` [A8].
         // A team (a placed thing) is its lasting id, an int [lang-core-2]; a time of
         // day is coded as an int too [lang-core-3].
-        t if matches!(t, Ty::Int | Ty::Task | Ty::Moment | Ty::TimeOfDay)
+        t if (matches!(t, Ty::Int | Ty::Task | Ty::Moment) || t.is_clock())
             || matches!(t, Ty::Host(h) if matches!(h.repr, patina_sema::Repr::Placed | patina_sema::Repr::Handle)) =>
         {
             let u = read_varint(b, p);
@@ -1904,7 +1904,7 @@ pub fn decode_cells_as(
         }
         // A player is kept as their id, `{ hi, lo }`: where they are connected and
         // their body are found when code needs them (0 until then) [A5].
-        Ty::Player => {
+        t if t.is_narrowed() => {
             b.store(MemTy::I64, l(f), at(*k), i64c(0));
             for j in [1, 2] {
                 let half = read_varint(b, p);
@@ -1916,14 +1916,14 @@ pub fn decode_cells_as(
         }
         // Coins in a row: they are in the entry's cell, and the row's field is 0;
         // the run holds nothing of them [A5, A6].
-        Ty::Amount(_) => {
+        Ty::Conserved(_) => {
             read_varint(b, p);
             b.store(MemTy::I32, l(f), at(*k), i32c(0));
             *k += 1;
         }
         // A stack in a row is what it shows, `{ kind, count }`: the stack itself is
         // in the entry's cell, so the row holds no held value [A5, A6].
-        Ty::Host(h) if h.repr == patina_sema::Repr::Stack => {
+        Ty::Host(h) if h.repr.is_layout("stack") => {
             b.store(MemTy::I32, l(f), at(*k), i32c(0));
             let n = read_varint32(b, p);
             b.store(MemTy::I32, l(f), at(*k + 1), l(p));
@@ -1959,7 +1959,7 @@ pub fn decode_cells_as(
         // [`decode_rows_of`] drops [lang-core-2].
         //
         // [`GONE`]: patina_ir::lower::task_rt::GONE
-        Ty::Entity => {
+        t if t.is_carrier() => {
             let stored = read_varint(b, p);
             let id = read_varint(b, p);
             let handle = b.call_fn(
@@ -2058,7 +2058,7 @@ pub fn encode_cells(b: &mut FnBuilder, ty: Ty, p: Local, f: Local, offset: u32, 
                 encode_cells(b, *t, p, f, offset, k);
             }
         }
-        Ty::Host(h) if h.repr == patina_sema::Repr::Point => {
+        Ty::Host(h) if h.repr.is_layout("point") => {
             for _ in 0..3 {
                 let v = b.load(MemTy::F64, l(f), at(*k));
                 b.store(MemTy::F64, l(p), 0, l(v));
@@ -2067,7 +2067,7 @@ pub fn encode_cells(b: &mut FnBuilder, ty: Ty, p: Local, f: Local, offset: u32, 
             }
         }
         // A block's place: three whole numbers, as ints are [B6; areas].
-        Ty::Host(h) if h.repr == patina_sema::Repr::BlockPos => {
+        Ty::Host(h) if h.repr.is_layout("blockpos") => {
             for _ in 0..3 {
                 encode_cells(b, Ty::Int, p, f, offset, k);
             }
@@ -2190,7 +2190,7 @@ pub fn encode_cells(b: &mut FnBuilder, ty: Ty, p: Local, f: Local, offset: u32, 
         }
         // An `EntityRef`: the handle (for an entity spawned in this run, the mark
         // that says so) and the lasting id, plain varints.
-        Ty::Entity => {
+        t if t.is_carrier() => {
             let handle = b.load(MemTy::I64, l(f), at(*k));
             let kept = b.call_fn(
                 patina_ir::lower::task_rt::VAR_KEPT,
@@ -2206,19 +2206,19 @@ pub fn encode_cells(b: &mut FnBuilder, ty: Ty, p: Local, f: Local, offset: u32, 
         }
         // A team (a placed thing) is its lasting id, an int [lang-core-2]; a time of
         // day is coded as an int too [lang-core-3].
-        t if matches!(t, Ty::Int | Ty::Task | Ty::Moment | Ty::TimeOfDay)
+        t if (matches!(t, Ty::Int | Ty::Task | Ty::Moment) || t.is_clock())
             || matches!(t, Ty::Host(h) if matches!(h.repr, patina_sema::Repr::Placed | patina_sema::Repr::Handle)) =>
         {
             let v = b.load(MemTy::I64, l(f), at(*k));
             write_zigzag(b, p, v);
             *k += 1;
         }
-        Ty::Amount(_) => {
+        Ty::Conserved(_) => {
             let next = b.call_fn(VARINT_WRITE, vec![l(p), i64c(0)], &[ValTy::I32])[0];
             b.assign(p, patina_ir::Expr::Op(l(next)));
             *k += 1;
         }
-        Ty::Player => {
+        t if t.is_narrowed() => {
             for j in [1, 2] {
                 let half = b.load(MemTy::I64, l(f), at(*k + j));
                 let next = b.call_fn(VARINT_WRITE, vec![l(p), l(half)], &[ValTy::I32])[0];
@@ -2226,7 +2226,7 @@ pub fn encode_cells(b: &mut FnBuilder, ty: Ty, p: Local, f: Local, offset: u32, 
             }
             *k += 5;
         }
-        Ty::Host(h) if h.repr == patina_sema::Repr::Stack => {
+        Ty::Host(h) if h.repr.is_layout("stack") => {
             let ptr = b.load(MemTy::I32, l(f), at(*k + 1));
             let n = b.load(MemTy::I32, l(f), at(*k + 2));
             let n64 = b.un(UnOp::ExtendU, ValTy::I32, l(n));

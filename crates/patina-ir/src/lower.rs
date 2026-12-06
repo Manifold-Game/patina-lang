@@ -18,6 +18,7 @@
 
 use std::collections::BTreeMap;
 
+use patina_host::types::Slot as LayoutSlot;
 use patina_sema::thir::{
     AmountOp, BinOp as TB, BodyKind, Expr as TE, ExprKind as TK, InterpPart, ListEdit, ListFn,
     LocalId, MapAll, MapOp, Pat, Place, QueryOf, RangeKind, RoundMode, Stmt, StrOp, Trigger,
@@ -255,7 +256,7 @@ impl Pure {
 /// Whether a value of type `ty` holds a player.
 fn holds_player(ty: Ty) -> bool {
     match ty {
-        Ty::Player => true,
+        t if t.is_narrowed() => true,
         Ty::Opt(t) => holds_player(*t),
         Ty::Struct(s) => s.fields.iter().any(|(_, t)| holds_player(*t)),
         Ty::Map(kv) => holds_player(kv.0) || holds_player(kv.1),
@@ -433,11 +434,20 @@ impl Names {
     }
 }
 
+/// The machine value of one slot of a host's flat layout.
+fn val_ty(slot: LayoutSlot) -> ValTy {
+    match slot {
+        LayoutSlot::I32 => ValTy::I32,
+        LayoutSlot::I64 => ValTy::I64,
+        LayoutSlot::F64 => ValTy::F64,
+    }
+}
+
 /// The machine values a language type is flattened into.
 pub fn flat(ty: Ty) -> Vec<ValTy> {
     match ty {
         // A moment is milliseconds since 1970, UTC [A8].
-        Ty::Int | Ty::Moment | Ty::TimeOfDay => vec![ValTy::I64],
+        Ty::Int | Ty::Moment => vec![ValTy::I64],
         Ty::Float
         | Ty::Angle
         | Ty::Time
@@ -467,49 +477,25 @@ pub fn flat(ty: Ty) -> Vec<ValTy> {
             v
         }
         Ty::Str | Ty::Text => vec![ValTy::I32, ValTy::I32],
-        Ty::Entity => vec![ValTy::I64, ValTy::I64],
-        // peer, durable id high and low, and its body's handle and durable id.
-        Ty::Player => vec![ValTy::I64; 5],
         Ty::Host(h) => match h.repr {
+            // bridge(stage 5b): a handle's layout is the host's to declare.
+            Repr::Carrier(_) => vec![ValTy::I64, ValTy::I64],
+            // peer, durable id high and low, and its body's handle and durable id.
+            Repr::Narrowed(_) => vec![ValTy::I64; 5],
+            // A time of day: whole seconds from midnight.
+            Repr::Clock(_) => vec![ValTy::I64],
+            // The host's own layout, slot by slot.
+            Repr::Flat(l) => l.slots.iter().map(|s| val_ty(*s)).collect(),
             Repr::Asset => vec![ValTy::I32, ValTy::I32],
             Repr::Entity => vec![ValTy::I64, ValTy::I64],
             Repr::EntityName => vec![ValTy::I64, ValTy::I64, ValTy::I32, ValTy::I32],
             Repr::Unit => vec![],
             Repr::Placed => vec![ValTy::I64],
-            // x, y, z.
-            Repr::Point => vec![ValTy::F64; 3],
-            // Its point, its distance, its entity as an `Entity?`, then the way the
-            // surface faces as a `Vec3`, the block's cell as a `BlockPos?` and the
-            // region of the rig it hit as a `HitRegion?` (whether there is one, then
-            // its key) [P5; the owner's decision 6, 2026-12-04].
-            Repr::Hit => vec![
-                ValTy::F64,
-                ValTy::F64,
-                ValTy::F64,
-                ValTy::F64,
-                ValTy::I32,
-                ValTy::I64,
-                ValTy::I64,
-                ValTy::F64,
-                ValTy::F64,
-                ValTy::F64,
-                ValTy::I32,
-                ValTy::I64,
-                ValTy::I64,
-                ValTy::I64,
-                ValTy::I32,
-                ValTy::I32,
-                ValTy::I32,
-            ],
-            // The engine's held value, the kind's key, and how many [A6].
-            Repr::Stack => vec![ValTy::I32, ValTy::I32, ValTy::I32, ValTy::I64],
-            // x, y, z, in blocks.
-            Repr::BlockPos => vec![ValTy::I64; 3],
             // What the host named it by [tags-and-cues].
             Repr::Handle => vec![ValTy::I64],
         },
         Ty::Remote(_) => vec![ValTy::I64, ValTy::I64],
-        Ty::Amount(_) => vec![ValTy::I32],
+        Ty::Conserved(_) => vec![ValTy::I32],
         // A task by its id; `none` is 0 (ids are never 0) [M3].
         Ty::Task => vec![ValTy::I64],
         // A `T?` whose `T` has a value it never takes is carried as a `T`; any
@@ -626,7 +612,7 @@ pub fn fail_flat(fails: Option<Ty>) -> Vec<ValTy> {
 pub fn list_stride(item: Ty) -> u32 {
     match item {
         Ty::Thing(_) if wide_things() => crate::WIDE_THING_BYTES,
-        Ty::Entity | Ty::Thing(_) => crate::ENTITY_BYTES,
+        t if t.is_carrier() || matches!(t, Ty::Thing(_)) => crate::ENTITY_BYTES,
         other => 8 * flat(other).len() as u32,
     }
 }
@@ -1571,9 +1557,9 @@ impl Lw<'_> {
         let at = self.temp(ValTy::I32);
         let (find, key) = match key_ty {
             Ty::Str => (crate::maps::FIND_TEXT, key.get(..2)),
-            Ty::Player => (crate::maps::FIND_PLAYER, key.get(1..3)),
+            t if t.is_narrowed() => (crate::maps::FIND_PLAYER, key.get(1..3)),
             // An entity by its lasting id, not this run's handle [lang-core-4].
-            Ty::Entity => (crate::maps::FIND_ENTITY, key.get(1..2)),
+            t if t.is_carrier() => (crate::maps::FIND_ENTITY, key.get(1..2)),
             _ => (crate::maps::FIND, key.get(..1)),
         };
         let mut args = vec![rows, n, Operand::I32(stride as i32)];
@@ -1644,7 +1630,7 @@ impl Lw<'_> {
                 .get(usize::from(h.id))
                 .cloned()
                 .unwrap_or_default(),
-            Ty::Amount(a) => self
+            Ty::Conserved(a) => self
                 .names
                 .amounts
                 .get(usize::from(a))
@@ -1703,7 +1689,7 @@ impl Lw<'_> {
             let (m, (k_text, range)) = (self.var_name(var), said);
             let reason = match (leaf, field) {
                 // Coins are a quantity: "already holds coins".
-                (Ty::Amount(a), None) => format!(
+                (Ty::Conserved(a), None) => format!(
                     "`{m}[{k_text}]` already holds {}: putting more there would lose them.",
                     self.names
                         .amounts
@@ -2002,7 +1988,7 @@ impl Lw<'_> {
             let m = self.var_name(*var);
             let k_text = self.key_text(key);
             let what = match leaf {
-                Ty::Amount(a) => self
+                Ty::Conserved(a) => self
                     .names
                     .amounts
                     .get(usize::from(a))
@@ -2396,7 +2382,7 @@ impl Lw<'_> {
         // player's parts are its body's: the last two of its values, where a call
         // on it goes too ([`TK::BodyOf`]).
         let handle = match ty.inner().unwrap_or(ty) {
-            Ty::Player => inner.get(inner.len().saturating_sub(2)),
+            t if t.is_narrowed() => inner.get(inner.len().saturating_sub(2)),
             _ => inner.first(),
         }
         .cloned()
@@ -3734,7 +3720,7 @@ impl Lw<'_> {
         let (Some(param), Some(body)) = (param, body) else {
             return None;
         };
-        if item != Ty::Entity
+        if !item.is_carrier()
             || !matches!(
                 kind,
                 ListFn::MaxBy
@@ -4450,7 +4436,7 @@ impl Lw<'_> {
         };
         let v = self.expr(entity);
         // A player's body is its entity: its handle after its peer and id.
-        let handle = if entity.ty == Ty::Player {
+        let handle = if entity.ty.is_narrowed() {
             v[3].clone()
         } else {
             v[0].clone()
@@ -4513,7 +4499,7 @@ impl Lw<'_> {
         }
         // On the item run's own stack (`item.Glowing?.glow()`), which is carried
         // as nothing: through the host, by the stack's place [items-1, R12.5].
-        if matches!(thing.ty, Ty::Host(_)) {
+        if matches!(thing.ty, Ty::Host(h) if h.repr.name().is_none()) {
             return self.expr_item_trait_call(e);
         }
         // A call that can fail and its arguments are one nested run, as a remote
@@ -4743,7 +4729,7 @@ impl Lw<'_> {
             );
             return (Operand::Local(sel), rest);
         }
-        if ty == Ty::Entity
+        if ty.is_carrier()
             && !arms.iter().any(|a| matches!(a.pat, Pat::Player(_)))
             && arms.iter().any(|a| matches!(a.pat, Pat::Bind(_)))
         {
@@ -4753,7 +4739,7 @@ impl Lw<'_> {
     }
 
     fn match_subject(&mut self, ty: Ty, v: Vec<Operand>) -> (Operand, Vec<Operand>) {
-        if ty != Ty::Entity {
+        if !ty.is_carrier() {
             return (v[0].clone(), v[1..].to_vec());
         }
         let found = self.temp(ValTy::I32);
@@ -6547,7 +6533,7 @@ impl Lw<'_> {
     /// then they are found as a kept player is (rung 9), once [A5]. Only in a mod
     /// whose vars keep players; elsewhere a player is always found already.
     fn found_player(&mut self, ty: Ty, v: Vec<Operand>) -> Vec<Operand> {
-        if !self.names.keeps_players || ty != Ty::Player || v.len() != 5 {
+        if !self.names.keeps_players || !ty.is_narrowed() || v.len() != 5 {
             return v;
         }
         let ls: Vec<Local> = (0..5).map(|_| self.temp(ValTy::I64)).collect();
@@ -6801,7 +6787,7 @@ impl Lw<'_> {
                 out.extend((out.len()..r.len()).map(|_| Operand::I64(0)));
                 out
             }
-            Pure::AreaCells => self.area_cells(&r, e.range),
+            Pure::AreaCells => self.area_cells(&r, e.ty.item().unwrap_or(Ty::Error), e.range),
             // Rounded down, then held as a whole number (saturating: a place past
             // the world's reach is no block anyone reads).
             Pure::VecBlock => (0..3)
@@ -7016,7 +7002,7 @@ impl Lw<'_> {
     /// Area `r`'s cells as a list in this run's memory, from its smaller corner:
     /// along `x`, then `z`, then up `y`. One with more than [`AREA_CELLS`] fails the
     /// run [B6; areas].
-    fn area_cells(&mut self, r: &[Operand], at: TextRange) -> Vec<Operand> {
+    fn area_cells(&mut self, r: &[Operand], item: Ty, at: TextRange) -> Vec<Operand> {
         let ends = self.area_ends(r);
         // Each axis' width. A span past the cap is refused before the product,
         // which then can't wrap; the larger end less the smaller, unsigned, is the
@@ -7061,10 +7047,6 @@ impl Lw<'_> {
             format!("an area's `cells` lists at most {AREA_CELLS} cells, and this area holds more"),
             at,
         );
-        let item = Ty::Host(patina_sema::HostTy {
-            id: 0,
-            repr: Repr::BlockPos,
-        });
         let stride = list_stride(item) as i32;
         let n32 = self.set(ValTy::I32, Expr::Un(UnOp::Wrap, ValTy::I64, n.clone()));
         let bytes = self.set(
@@ -7374,7 +7356,7 @@ impl Lw<'_> {
         let held = self.temp(ValTy::I32);
         let mut args = vec![n[0].clone()];
         args.extend(r);
-        let kind = self.amount_name(e.ty);
+        let kind = self.conserved_name(e.ty);
         self.emit(Inst::Amount {
             op: crate::AmountInst::Mint { kind },
             args,
@@ -7477,7 +7459,7 @@ impl Lw<'_> {
                 });
                 // A stack keeps its count beside its held value: the one merged
                 // into holds both counts now [A6].
-                if target.ty.is_stack() {
+                if target.ty.is_unique_host() {
                     self.stack_count_by(target, BinOp::Add, vals[0][3].clone());
                 }
                 vec![]
@@ -7510,8 +7492,8 @@ impl Lw<'_> {
                     _ => "it".to_string(),
                 };
                 let units = match e.ty {
-                    Ty::Amount(a) => self.names.amounts.get(a as usize).cloned(),
-                    t if t.is_stack() => Some("items".to_string()),
+                    Ty::Conserved(a) => self.names.amounts.get(a as usize).cloned(),
+                    t if t.is_unique_host() => Some("items".to_string()),
                     _ => None,
                 }
                 .map_or(String::new(), |n| n.to_lowercase());
@@ -7536,7 +7518,7 @@ impl Lw<'_> {
                 self.emit_if(failed, short, vec![]);
                 // A stack's new value is the held one, its kind and the count
                 // split off; the stack it came from holds that many fewer [A6].
-                if target.ty.is_stack() {
+                if target.ty.is_unique_host() {
                     self.stack_count_by(target, BinOp::Sub, n.clone());
                     return vec![Operand::Local(h), t[1].clone(), t[2].clone(), n];
                 }
@@ -7962,7 +7944,7 @@ impl Lw<'_> {
         let mut vals: Vec<(Ty, Vec<Local>)> = Vec::new();
         for (x, ty) in args.iter().zip(params) {
             let v = self.expr(x);
-            let v = if *ty == Ty::Entity && x.ty == Ty::Player {
+            let v = if ty.is_carrier() && x.ty.is_narrowed() {
                 v[v.len().saturating_sub(2)..].to_vec()
             } else {
                 v
@@ -8081,9 +8063,9 @@ impl Lw<'_> {
     }
 
     /// The amount type's name for a `Ty::Amount`: the guest names kinds by it.
-    fn amount_name(&self, ty: Ty) -> String {
+    fn conserved_name(&self, ty: Ty) -> String {
         match ty {
-            Ty::Amount(a) => format!("#{a}"),
+            Ty::Conserved(a) => format!("#{a}"),
             _ => String::new(),
         }
     }
@@ -8303,8 +8285,7 @@ impl Lw<'_> {
         let Ty::Opt(inner) = x.ty else {
             return None;
         };
-        let compared =
-            matches!(*inner, Ty::Entity) || matches!(*inner, Ty::Host(h) if h.repr == Repr::Asset);
+        let compared = inner.is_carrier() || matches!(*inner, Ty::Host(h) if h.repr == Repr::Asset);
         if !matches!(none.kind, TK::None) || compared {
             return None;
         }
@@ -8666,7 +8647,7 @@ impl Lw<'_> {
             return self.binary_moment(op, (aty, bty), av, bv);
         }
         // Two players: one player when their lasting ids are the same.
-        if aty == Ty::Player && bty == Ty::Player {
+        if aty.is_narrowed() && bty.is_narrowed() {
             let half = |me: &mut Self, k: usize| {
                 me.set(
                     ValTy::I32,
@@ -8683,7 +8664,7 @@ impl Lw<'_> {
         }
         // Two entities: the same entity when their lasting ids are (a handle is
         // only this run's name for it) [H6].
-        if aty == Ty::Entity && bty == Ty::Entity {
+        if aty.is_carrier() && bty.is_carrier() {
             let same = self.set(
                 ValTy::I32,
                 Expr::Bin(BinOp::Eq, ValTy::I64, av[1].clone(), bv[1].clone()),
@@ -8892,11 +8873,11 @@ fn postcard_size(ty: Ty) -> u32 {
 
 /// A place (`Vec3`): three floats.
 fn is_vec(ty: Ty) -> bool {
-    matches!(ty, Ty::Host(h) if h.repr == Repr::Point)
+    ty.is_float_vector()
 }
 
 fn is_blockpos(ty: Ty) -> bool {
-    matches!(ty, Ty::Host(h) if h.repr == Repr::BlockPos)
+    ty.is_whole_vector()
 }
 
 /// A case name as players read it: `red` is `Red`, `in_out` is `In out`.
@@ -9440,7 +9421,7 @@ impl Lw<'_> {
                     self.postcard_out(*t, vals, k, p, at);
                 }
             }
-            Ty::Host(h) if h.repr == Repr::Point => {
+            Ty::Host(h) if h.repr.layout().is_some_and(|l| l.plain) => {
                 for _ in 0..3 {
                     float(self, vals[*k].clone());
                     *k += 1;
@@ -9579,14 +9560,14 @@ impl Lw<'_> {
     /// How a type's flat values cross a frame: varints, floats, strings.
     fn shape(ty: Ty) -> Vec<Piece> {
         match ty {
-            Ty::Int | Ty::Task | Ty::Moment | Ty::TimeOfDay => vec![Piece::Long],
+            Ty::Int | Ty::Task | Ty::Moment => vec![Piece::Long],
             Ty::Opt(t) if t.has_niche() => Self::shape(*t),
             Ty::Opt(t) => {
                 let mut v = vec![Piece::Int];
                 v.extend(Self::shape(*t));
                 v
             }
-            Ty::Bool | Ty::Enum(_) | Ty::Amount(_) | Ty::BlockState(_) => vec![Piece::Int],
+            Ty::Bool | Ty::Enum(_) | Ty::Conserved(_) | Ty::BlockState(_) => vec![Piece::Int],
             Ty::Float
             | Ty::Angle
             | Ty::Time
@@ -9611,7 +9592,8 @@ impl Lw<'_> {
             Ty::Str | Ty::Text => vec![Piece::Str],
             // An entity is kept by its lasting id alone, and found again when the
             // call goes on: its handle is only good inside one run [T6].
-            Ty::Entity | Ty::Remote(_) => vec![Piece::Handle, Piece::Long],
+            Ty::Remote(_) => vec![Piece::Handle, Piece::Long],
+            t if t.is_carrier() => vec![Piece::Handle, Piece::Long],
             // A thing: its entity, and which of its components offers the trait.
             // A wide thing is kept as it is: its lasting form finds it again.
             Ty::Thing(_) if wide_things() => vec![Piece::Long; 6],
@@ -9620,15 +9602,17 @@ impl Lw<'_> {
             Ty::FoundBlock => vec![Piece::Long; 5],
             // A player is kept by who they are: where they are connected and
             // their body are asked for again when the call goes on.
-            Ty::Player => vec![Piece::Player],
+            t if t.is_narrowed() => vec![Piece::Player],
             Ty::Host(h) => match h.repr {
+                Repr::Clock(_) => vec![Piece::Long],
+                Repr::Carrier(_) | Repr::Narrowed(_) => unreachable!("handled above"),
                 Repr::Asset => vec![Piece::Str],
                 Repr::Entity => vec![Piece::Handle, Piece::Long],
                 Repr::EntityName => vec![Piece::Handle, Piece::Long, Piece::Str],
                 Repr::Placed => vec![Piece::Long],
                 Repr::Unit => vec![],
-                Repr::Point => vec![Piece::Float; 3],
-                Repr::Hit => vec![
+                // bridge(stage 5b): a layout's kept pieces are the host's to declare.
+                Repr::Flat(l) if l.word == "hit" => vec![
                     Piece::Float,
                     Piece::Float,
                     Piece::Float,
@@ -9648,8 +9632,16 @@ impl Lw<'_> {
                     Piece::Str,
                 ],
                 // A held value lasts one run: the checker keeps a stack from a wait.
-                Repr::Stack => vec![],
-                Repr::BlockPos => vec![Piece::Long; 3],
+                Repr::Flat(l) if l.unique => vec![],
+                Repr::Flat(l) => l
+                    .slots
+                    .iter()
+                    .map(|s| match s {
+                        LayoutSlot::F64 => Piece::Float,
+                        LayoutSlot::I64 => Piece::Long,
+                        LayoutSlot::I32 => Piece::Int,
+                    })
+                    .collect(),
                 Repr::Handle => vec![Piece::Long],
             },
             // A range: its first, last and step; or its ends and whether the high
@@ -9952,7 +9944,7 @@ impl Lw<'_> {
             n,
             Expr::Bin(BinOp::Add, ValTy::I32, Operand::Local(n), Operand::I32(1)),
         ));
-        if matches!(item, Ty::Entity | Ty::Thing(_)) {
+        if item.is_carrier() || matches!(item, Ty::Thing(_)) {
             let there = self.set(
                 ValTy::I32,
                 Expr::Bin(

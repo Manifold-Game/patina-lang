@@ -128,9 +128,7 @@ pub fn cells(
         }
         // A place setting, `Vec3(x:, y:, z:)`: its three axes in metres, in the
         // entity's frame [A2; the owner's decision, 2026-12-05].
-        (Ty::Host(h), Const::Struct(axes))
-            if h.repr == patina_sema::Repr::Point && axes.len() == 3 =>
-        {
+        (Ty::Host(h), Const::Struct(axes)) if h.repr.is_layout("point") && axes.len() == 3 => {
             let mut v = Vec::new();
             for c in axes {
                 v.extend(cells(Ty::Distance, c, text)?);
@@ -190,7 +188,7 @@ pub fn encode_as(
     out: &mut Vec<u8>,
 ) -> Result<(), String> {
     let bad = || format!("the starting value of a {ty:?} has the wrong cells: {cells:?}");
-    if let Ty::Amount(_) = ty {
+    if let Ty::Conserved(_) = ty {
         // A mirror is a `U64`: a plain varint.
         let [Cell::I64(n)] = cells else {
             return Err(bad());
@@ -279,7 +277,7 @@ fn encode_cells(ty: Ty, cells: &[Cell], k: &mut usize, out: &mut Vec<u8>) -> Res
                 encode_cells(*t, cells, k, out)?;
             }
         }
-        Ty::Host(h) if h.repr == Repr::Point => {
+        Ty::Host(h) if h.repr.is_layout("point") => {
             for _ in 0..3 {
                 let Some(Cell::F64(bits)) = cells.get(*k) else {
                     return Err(short());
@@ -333,7 +331,7 @@ fn encode_cells(ty: Ty, cells: &[Cell], k: &mut usize, out: &mut Vec<u8>) -> Res
         }
         // A whole number: an int, a task, a moment, a time of day, a placed thing
         // or a handle, by its value [R9-4].
-        t if matches!(t, Ty::Int | Ty::Task | Ty::Moment | Ty::TimeOfDay)
+        t if (matches!(t, Ty::Int | Ty::Task | Ty::Moment) || t.is_clock())
             || matches!(t, Ty::Host(h) if matches!(h.repr, Repr::Placed | Repr::Handle)) =>
         {
             let Some(Cell::I64(n)) = cells.get(*k) else {
@@ -357,7 +355,7 @@ fn encode_cells(ty: Ty, cells: &[Cell], k: &mut usize, out: &mut Vec<u8>) -> Res
             *k += 1;
         }
         // An `EntityRef`: its handle and its lasting id, plain varints.
-        Ty::Entity => {
+        t if t.is_carrier() => {
             for _ in 0..2 {
                 let Some(Cell::I64(n)) = cells.get(*k) else {
                     return Err(short());

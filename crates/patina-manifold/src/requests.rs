@@ -74,7 +74,7 @@ pub fn max_bytes(h: &HandlerSig) -> u32 {
             // A place or a thing: client code's alone, as three numbers or an id
             // [D1]. A screen sends none.
             t if place(t) => (3 * 10, 0),
-            Ty::Entity => (5, 0),
+            t if t.is_carrier() => (5, 0),
             // A record is sent as its full id.
             Ty::Str | Ty::Struct(_) => (5 + STRING_BYTES, 6 + STRING_BYTES),
             _ => (5, 6),
@@ -165,9 +165,9 @@ pub fn kinds(r: &RequestDispatch<'_>) -> Vec<u8> {
             Ty::Bool => BOOL,
             // A record: its full id.
             Ty::Str | Ty::Struct(_) => STR,
-            Ty::Entity => THING,
-            Ty::Host(h) if h.repr == patina_sema::Repr::Point => POINT,
-            Ty::Host(h) if h.repr == patina_sema::Repr::BlockPos => CELL,
+            t if t.is_carrier() => THING,
+            Ty::Host(h) if h.repr.is_layout("point") => POINT,
+            Ty::Host(h) if h.repr.is_layout("blockpos") => CELL,
             _ => CASE | (cases << 8),
         };
         let defaulted = if p.default.is_some() { DEFAULTED } else { 0 };
@@ -180,7 +180,7 @@ pub fn kinds(r: &RequestDispatch<'_>) -> Vec<u8> {
 
 /// A `Vec3` or a `BlockPos` [D1].
 fn place(ty: Ty) -> bool {
-    matches!(ty, Ty::Host(h) if matches!(h.repr, patina_sema::Repr::Point | patina_sema::Repr::BlockPos))
+    matches!(ty, Ty::Host(h) if h.repr.is_layout("point") || h.repr.is_layout("blockpos"))
 }
 
 /// How many of [`VALUES`]' slots a request value takes: a place's three numbers
@@ -198,7 +198,7 @@ pub fn places(requests: &[RequestDispatch<'_>]) -> bool {
             .params
             .iter()
             .skip(1)
-            .any(|p| place(p.ty) || p.ty == Ty::Entity)
+            .any(|p| place(p.ty) || p.ty.is_carrier())
     })
 }
 
@@ -717,7 +717,7 @@ impl Glue<'_> {
                 // in that client's view. One that left it, or is gone, is a race
                 // and not a broken client: the request is let go without a word
                 // [D1].
-                Ty::Entity => {
+                t if t.is_carrier() => {
                     let id = b.load(MemTy::I64, l(out), at);
                     let id = b.un(UnOp::Wrap, ValTy::I64, l(id));
                     let (found, handle, durable) = self.thing_of(m, &mut b, peer, high, low, id)?;
@@ -965,7 +965,7 @@ impl Glue<'_> {
         let mut k = 0;
         for t in &tys {
             ids.push(match t {
-                Ty::Entity => {
+                t if t.is_carrier() => {
                     let (found, id) = self.id_of(m, &mut b, vals[k])?;
                     let missing = b.un(UnOp::Eqz, ValTy::I32, l(found));
                     b.if_(l(missing), |b| b.ret(vec![]));
@@ -1050,9 +1050,10 @@ impl Glue<'_> {
             }
             // A place's three numbers, each as a `float` or an `int` is [D1].
             Ty::Host(h) if place(ty) => {
-                let part = match h.repr {
-                    patina_sema::Repr::Point => Ty::Float,
-                    _ => Ty::Int,
+                let part = if h.repr.is_layout("point") {
+                    Ty::Float
+                } else {
+                    Ty::Int
                 };
                 for x in v.iter().take(3) {
                     Self::send_value(b, q, part, std::slice::from_ref(x));

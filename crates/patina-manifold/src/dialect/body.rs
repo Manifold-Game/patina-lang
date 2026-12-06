@@ -83,7 +83,7 @@ pub fn effect(api: &mut BodyApi<'_>, atom: &EffectAtom<'_>, at: TextRange) -> Ve
             true
         }
         EffectAtom::Assign {
-            ty: Ty::Amount(am),
+            ty: Ty::Conserved(am),
             name,
         } => {
             let coins = api.names().amounts[am as usize].to_ascii_lowercase();
@@ -255,7 +255,7 @@ pub fn player_only(
     called: bool,
 ) -> Option<Expr> {
     let id = api.unfiltered_param(receiver)?;
-    api.prelude().member(Ty::Player, &n.text)?;
+    api.prelude().member(api.prelude().narrowed(), &n.text)?;
     state(api).player_only.push((id, n.text.clone(), called));
     Some(Expr::error(n.range))
 }

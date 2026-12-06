@@ -170,7 +170,7 @@ impl patina_sema::Names for Plain {
     fn component_name(&self, _: u16) -> String {
         "?".into()
     }
-    fn amount_name(&self, _: u16) -> String {
+    fn conserved_name(&self, _: u16) -> String {
         "?".into()
     }
 }

@@ -129,10 +129,10 @@ fn place_words(shape: SlotShape, gives_candidates: bool) -> (&'static str, &'sta
 fn targetable(ty: Ty, entities_only: bool) -> bool {
     let ty = ty.inner().unwrap_or(ty);
     match ty {
-        Ty::Entity | Ty::Player => true,
+        t if t.is_a_carrier() => true,
         Ty::Host(h) => match h.repr {
             Repr::Entity | Repr::Placed => true,
-            Repr::Point => !entities_only,
+            r if r.is_layout("point") => !entities_only,
             _ => false,
         },
         _ => false,
@@ -236,8 +236,8 @@ fn fits_dep(
         };
         let fine = match given {
             Candidate::None => false,
-            Candidate::Entity => p == Ty::Entity,
-            Candidate::Drop => p == Ty::Entity || Some(p) == prelude.host_ty("ItemDrop"),
+            Candidate::Entity => p.is_carrier(),
+            Candidate::Drop => p.is_carrier() || Some(p) == prelude.host_ty("ItemDrop"),
         };
         if !fine {
             let why = match given {
@@ -651,8 +651,8 @@ fn fits(
         let drop = prelude.host_ty("ItemDrop");
         let fine = match given {
             Candidate::None => false,
-            Candidate::Entity => p.ty == Ty::Entity,
-            Candidate::Drop => p.ty == Ty::Entity || Some(p.ty) == drop,
+            Candidate::Entity => p.ty.is_carrier(),
+            Candidate::Drop => p.ty.is_carrier() || Some(p.ty) == drop,
         };
         if !fine {
             let why = match given {

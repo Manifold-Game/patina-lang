@@ -87,7 +87,7 @@ pub fn run(api: &mut BodyApi<'_>, h: ast::Handler<'_>, body: Vec<Stmt>) -> Vec<S
         });
         Expr::error(range)
     };
-    let Some(runs) = api.prelude().member(Ty::Entity, "timer_runs") else {
+    let Some(runs) = api.prelude().member(api.prelude().carrier(), "timer_runs") else {
         // A host with no timers: the code is checked, and never run.
         return body;
     };
@@ -103,7 +103,7 @@ pub fn run(api: &mut BodyApi<'_>, h: ast::Handler<'_>, body: Vec<Stmt>) -> Vec<S
                 binding: runs.id,
                 receiver: Box::new(Expr {
                     kind: ExprKind::SelfEntity,
-                    ty: Ty::Entity,
+                    ty: api.prelude().carrier(),
                     range,
                 }),
                 args: vec![interval],
@@ -122,7 +122,7 @@ pub fn run(api: &mut BodyApi<'_>, h: ast::Handler<'_>, body: Vec<Stmt>) -> Vec<S
 /// engine keeps, one tick (any time above zero shorter than a tick comes to one).
 fn tick_run(api: &mut BodyApi<'_>, h: ast::Handler<'_>, body: Vec<Stmt>) -> Vec<Stmt> {
     let range = h.event_range();
-    let Some(runs) = api.prelude().member(Ty::Entity, "timer_runs") else {
+    let Some(runs) = api.prelude().member(api.prelude().carrier(), "timer_runs") else {
         return body;
     };
     let missing = runs
@@ -135,7 +135,7 @@ fn tick_run(api: &mut BodyApi<'_>, h: ast::Handler<'_>, body: Vec<Stmt>) -> Vec<
                 binding: runs.id,
                 receiver: Box::new(Expr {
                     kind: ExprKind::SelfEntity,
-                    ty: Ty::Entity,
+                    ty: api.prelude().carrier(),
                     range,
                 }),
                 args: vec![Expr {
@@ -158,7 +158,10 @@ fn tick_run(api: &mut BodyApi<'_>, h: ast::Handler<'_>, body: Vec<Stmt>) -> Vec<
 /// alone, and the timer then waits longer than any world lasts.
 fn start_run(api: &mut BodyApi<'_>, h: ast::Handler<'_>, body: Vec<Stmt>) -> Vec<Stmt> {
     let range = h.event_range();
-    let Some(starts) = api.prelude().member(Ty::Entity, "timer_starts") else {
+    let Some(starts) = api
+        .prelude()
+        .member(api.prelude().carrier(), "timer_starts")
+    else {
         return body;
     };
     let missing = starts
@@ -171,7 +174,7 @@ fn start_run(api: &mut BodyApi<'_>, h: ast::Handler<'_>, body: Vec<Stmt>) -> Vec
                 binding: starts.id,
                 receiver: Box::new(Expr {
                     kind: ExprKind::SelfEntity,
-                    ty: Ty::Entity,
+                    ty: api.prelude().carrier(),
                     range,
                 }),
                 args: Vec::new(),

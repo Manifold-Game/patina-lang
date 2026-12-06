@@ -69,7 +69,8 @@ pub enum Stored {
 
 pub fn stored(ty: Ty) -> Stored {
     match ty {
-        Ty::Int | Ty::Amount(_) | Ty::Task | Ty::Moment | Ty::TimeOfDay => Stored::I64,
+        Ty::Int | Ty::Conserved(_) | Ty::Task | Ty::Moment => Stored::I64,
+        t if t.is_clock() => Stored::I64,
         Ty::Host(h)
             if matches!(
                 h.repr,
@@ -79,17 +80,12 @@ pub fn stored(ty: Ty) -> Stored {
             Stored::I64
         }
         // A place, or a block's place [B6; areas].
-        Ty::Host(h)
-            if matches!(
-                h.repr,
-                patina_sema::Repr::Point | patina_sema::Repr::BlockPos
-            ) =>
-        {
+        Ty::Host(h) if h.repr.layout().is_some_and(|l| l.vector) => {
             Stored::Cells(crate::lower::flat(ty).len() as u32)
         }
         Ty::Struct(_) | Ty::Payload(_) => Stored::Cells(crate::lower::flat(ty).len() as u32),
         // An entity: its handle in this run, and its lasting id.
-        Ty::Entity => Stored::Cells(2),
+        t if t.is_carrier() => Stored::Cells(2),
         Ty::Opt(t) if t.has_niche() => stored(*t),
         Ty::Opt(t) if matches!(stored(*t), Stored::Cells(_)) => {
             Stored::Cells(crate::lower::flat(ty).len() as u32)
