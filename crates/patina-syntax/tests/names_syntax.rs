@@ -2,15 +2,12 @@
 //!
 //! - A `,` or the end of the line parts a struct's fields, as it parts enum cases [A4].
 
-use patina_syntax::{Mode, Parse, ast, parse, parse_file};
+use patina_syntax::{Parse, ast, parse_file};
 
 fn clean(src: &str) -> Parse {
     let p = parse_file(src);
     assert_eq!(p.tree.text(), src);
     assert!(p.errors.is_empty(), "{src}\n{:?}", p.errors);
-    if let Err(e) = parse(src, Mode::File) {
-        panic!("the recogniser: {}:{}: {}\n{src}", e.line, e.col, e.message);
-    }
     p
 }
 

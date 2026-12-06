@@ -25,7 +25,10 @@ fn a_profile_reads_every_table() {
     let p = SurfaceProfile::parse(TOY).expect("a profile");
     assert_eq!(p.kind("actor").map(|k| k.class), Some(KindClass::Attached));
     assert_eq!(p.kind("points").map(|k| k.shape), Some(KindShape::Bare));
-    assert_eq!(p.kind_words(KindClass::Conserved).collect::<Vec<_>>(), ["points"]);
+    assert_eq!(
+        p.kind_words(KindClass::Conserved).collect::<Vec<_>>(),
+        ["points"]
+    );
     let saved = p.modifier("saved").expect("saved");
     assert_eq!(saved.class, ModifierClass::Replicate);
     assert_eq!(saved.on, [ModifierTarget::Var]);
@@ -54,8 +57,14 @@ fn no_section_is_the_empty_profile() {
 #[test]
 fn a_profile_must_name_what_it_refers_to() {
     let bad = [
-        (r#"{ "kinds": { "x": { "class": "nope", "shape": "body" } } }"#, "nope"),
-        (r#"{ "kinds": { "x": { "class": "attached" } } }"#, "no `shape`"),
+        (
+            r#"{ "kinds": { "x": { "class": "nope", "shape": "body" } } }"#,
+            "nope",
+        ),
+        (
+            r#"{ "kinds": { "x": { "class": "attached" } } }"#,
+            "no `shape`",
+        ),
         (
             r#"{ "modifiers": { "m": { "class": "side", "side": "elsewhere" } } }"#,
             "no side `elsewhere`",
@@ -64,7 +73,10 @@ fn a_profile_must_name_what_it_refers_to() {
             r#"{ "modifiers": { "m": { "class": "affine", "on": ["kind:ghost"] } } }"#,
             "kind `ghost`",
         ),
-        (r#"{ "contexts": { "c": { "side": "nowhere" } } }"#, "no side `nowhere`"),
+        (
+            r#"{ "contexts": { "c": { "side": "nowhere" } } }"#,
+            "no side `nowhere`",
+        ),
         (r#"{ "version": 2 }"#, "version 2"),
     ];
     for (text, why) in bad {

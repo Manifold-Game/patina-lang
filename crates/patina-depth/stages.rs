@@ -103,7 +103,10 @@ pub fn measure(shape: Shape, backend: Option<Arc<Backend>>) -> (usize, [Option<u
             tree.errors.first()
         );
         let ((), parse_drop) = stack_used(|| drop(tree));
-        let manifold = Front::new(patina_manifold::bindings::prelude_text(&["other".into()]));
+        let manifold = Front::new(
+            patina_manifold::bindings::prelude_text(&["other".into()]),
+            patina_manifold::bindings::surface(),
+        );
         let (front, check) = stack_used(|| manifold.typed(&src, &assets));
         assert!(
             front.diagnostics.iter().all(|d| !d.is_error()),

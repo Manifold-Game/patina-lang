@@ -1,0 +1,507 @@
+//! The host's words, read through its surface profile ([`SurfaceProfile`]).
+//!
+//! The parser reads a host's declarations, modifiers, context blocks, trigger
+//! families, trigger options and var clauses by their shape and knows none of their
+//! words. This module is where the checker learns what each word is: which class of
+//! declaration `component` makes, which modifier class `sync(owner)` is and who it
+//! reaches, which context `server { }` runs in. [`check`] says, once per file, where
+//! a word is one the host doesn't list or stands where its profile doesn't allow it;
+//! everything else asks [`Words`] and finds the host's meaning, never its spelling.
+
+pub use patina_host::surface::{
+    ContextDecl, KindClass, KindShape, ModifierClass, ModifierTarget, SideRole, SurfaceProfile,
+    TriggerClass, TriggerOptionClass, VarClauseClass,
+};
+use patina_syntax::ast::{self, ItemShape};
+use patina_syntax::{SyntaxKind as K, SyntaxNode, SyntaxToken, TextRange};
+
+use crate::diag::Diagnostic;
+use crate::items::Holder;
+
+/// The code of a host word the profile doesn't list, or one where its profile
+/// doesn't allow it: to the writer it is a syntax error, as it was when the parser
+/// knew the words.
+const NOT_PATINA: &str = patina_syntax::NOT_PATINA;
+
+/// A replicate modifier as written (`sync`, `sync(owner)`): who a var's value, or an
+/// event's raises, reach [C4, C9].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SyncSpec {
+    pub range: TextRange,
+    /// `None` for no word in brackets; the meaning the profile gives a listed word
+    /// (`owner`, `viewers`), else the word as written (a component's name).
+    pub audience: Option<String>,
+}
+
+/// The checker's view of a host's surface profile: what the host's words mean.
+#[derive(Clone, Copy, Debug)]
+pub struct Words<'p>(pub &'p SurfaceProfile);
+
+impl<'p> Words<'p> {
+    /// The class of declaration an item's word makes, if the host lists the word.
+    pub fn class_of(self, item: ast::KindItem<'_>) -> Option<KindClass> {
+        Some(self.0.kind(&item.word()?.text)?.class)
+    }
+
+    /// The file's declarations of `class`, in order, whatever their words.
+    pub fn items<'a>(
+        self,
+        sf: ast::SourceFile<'a>,
+        class: KindClass,
+    ) -> impl Iterator<Item = ast::KindItem<'a>> + use<'a, 'p> {
+        sf.kind_items()
+            .filter(move |k| self.class_of(*k) == Some(class))
+    }
+
+    /// The modifier of `class` among `mods`, if one is written.
+    pub fn modifier<'a>(
+        self,
+        mods: impl IntoIterator<Item = ast::Modifier<'a>>,
+        class: ModifierClass,
+    ) -> Option<ast::Modifier<'a>> {
+        mods.into_iter().find(|m| {
+            m.word()
+                .and_then(|w| self.0.modifier(&w.text))
+                .is_some_and(|d| d.class == class)
+        })
+    }
+
+    /// The word of the modifier of `class` among `mods`: where a diagnostic about
+    /// it points.
+    pub fn marked<'a>(
+        self,
+        mods: impl IntoIterator<Item = ast::Modifier<'a>>,
+        class: ModifierClass,
+    ) -> Option<&'a SyntaxToken> {
+        self.modifier(mods, class).and_then(ast::Modifier::word)
+    }
+
+    /// The side modifier among `mods` that puts code on a side of `role`
+    /// (`client` of `client component`, a [`SideRole::Local`] side).
+    pub fn side<'a>(
+        self,
+        mods: impl IntoIterator<Item = ast::Modifier<'a>>,
+        role: SideRole,
+    ) -> Option<&'a SyntaxToken> {
+        mods.into_iter().find_map(|m| {
+            let word = m.word()?;
+            let decl = self.0.modifier(&word.text)?;
+            let side = self.0.side(decl.side.as_deref()?)?;
+            (decl.class == ModifierClass::Side && side.role == role).then_some(word)
+        })
+    }
+
+    /// The replicate modifier among `mods` (`sync(owner)`), and who it reaches.
+    pub fn sync<'a>(self, mods: impl IntoIterator<Item = ast::Modifier<'a>>) -> Option<SyncSpec> {
+        let m = self.modifier(mods, ModifierClass::Replicate)?;
+        let decl = self.0.modifier(&m.word()?.text)?;
+        let audience = m.arg().map(|a| {
+            decl.arg
+                .as_ref()
+                .and_then(|arg| arg.words.get(&a.text))
+                .cloned()
+                .unwrap_or_else(|| a.text.clone())
+        });
+        Some(SyncSpec {
+            range: m.range(),
+            audience,
+        })
+    }
+
+    /// The name of a handler's trigger of a call family: `sell` of `on request
+    /// sell(…)` [A7].
+    pub fn request<'a>(self, h: ast::Handler<'a>) -> Option<&'a SyntaxToken> {
+        let family = h.family()?;
+        let decl = self.0.trigger_families.get(&family.word()?.text)?;
+        (decl.class == TriggerClass::Call)
+            .then(|| family.name())
+            .flatten()
+    }
+
+    /// A handler's trigger option of `class`: `, chance: 0.05` [B4].
+    pub fn option<'a>(
+        self,
+        h: ast::Handler<'a>,
+        class: TriggerOptionClass,
+    ) -> Option<ast::TriggerOption<'a>> {
+        h.options().find(|o| {
+            o.word()
+                .and_then(|w| self.0.trigger_options.get(&w.text))
+                .is_some_and(|d| d.class == class)
+        })
+    }
+
+    /// The chance of `on every 20t, chance: 0.05` [B4].
+    pub fn chance<'a>(self, h: ast::Handler<'a>) -> Option<ast::Expr<'a>> {
+        self.option(h, TriggerOptionClass::Chance)?.value()
+    }
+
+    /// A var's clause of `class`: `merge .mean` [items-1, R2].
+    pub fn clause<'a>(
+        self,
+        v: ast::VarMember<'a>,
+        class: VarClauseClass,
+    ) -> Option<ast::VarClause<'a>> {
+        v.clauses().find(|c| {
+            c.word()
+                .and_then(|w| self.0.var_clauses.get(&w.text))
+                .is_some_and(|d| d.class == class)
+        })
+    }
+
+    /// What a context block's word names: `server` of `server { }`.
+    pub fn context(self, c: ast::ContextBlock<'_>) -> Option<&'p ContextDecl> {
+        self.0.contexts.get(&c.keyword()?.text)
+    }
+
+    /// The word the host writes for a role in its messages (`declaration`:
+    /// `component`), else `default`.
+    pub fn word(self, role: &str, default: &'p str) -> &'p str {
+        self.0.word(role, default)
+    }
+}
+
+/// Which holder a class of declaration's members are held by.
+// bridge(stage 4): the holders are still Manifold's; stage 4 makes them the
+// classes themselves.
+pub fn holder_of(class: KindClass) -> Option<Holder> {
+    Some(match class {
+        KindClass::Attached => Holder::Component,
+        KindClass::PerHandle => Holder::Block,
+        KindClass::PerHandleWithState => Holder::Item,
+        KindClass::Tool => Holder::Brush,
+        KindClass::AttachmentFor => Holder::Gizmo,
+        KindClass::Conserved | KindClass::Records => return None,
+    })
+}
+
+/// The class of declaration whose members a holder holds: [`holder_of`] backwards.
+// bridge(stage 4): as `holder_of`.
+pub fn class_of_holder(holder: &Holder) -> Option<KindClass> {
+    Some(match holder {
+        Holder::Component => KindClass::Attached,
+        Holder::Block => KindClass::PerHandle,
+        Holder::Item => KindClass::PerHandleWithState,
+        Holder::Brush => KindClass::Tool,
+        Holder::Gizmo => KindClass::AttachmentFor,
+        _ => return None,
+    })
+}
+
+/// Where each of the host's words stands in a file, against what its profile says:
+/// a word it doesn't list, a modifier where the profile doesn't allow it, a
+/// declaration written in another shape than its kind's, and a name the profile
+/// reserves.
+pub fn check(profile: &SurfaceProfile, tree: &SyntaxNode) -> Vec<Diagnostic> {
+    let mut out = Vec::new();
+    let Some(sf) = ast::SourceFile::cast(tree) else {
+        return out;
+    };
+    for item in sf.kind_items() {
+        kind_item(profile, item, &mut out);
+    }
+    for node in tree.descendants() {
+        match node.kind {
+            K::StructItem => {
+                let s = ast::StructItem(node);
+                modifiers(
+                    profile,
+                    s.modifiers(),
+                    &ModifierTarget::Struct,
+                    "a struct",
+                    &mut out,
+                );
+            }
+            K::TraitItem | K::EnumItem => {
+                let what = if node.kind == K::TraitItem {
+                    "a trait"
+                } else {
+                    "an enum"
+                };
+                for m in node.nodes().filter_map(ast::Modifier::cast) {
+                    misplaced(m, what, &mut out);
+                }
+            }
+            K::VarMember => {
+                let v = ast::VarMember(node);
+                modifiers(
+                    profile,
+                    v.modifiers(),
+                    &ModifierTarget::Var,
+                    "a var",
+                    &mut out,
+                );
+                for c in v.clauses() {
+                    if let Some(w) = c
+                        .word()
+                        .filter(|w| !profile.var_clauses.contains_key(&w.text))
+                    {
+                        out.push(Diagnostic::error(
+                            NOT_PATINA,
+                            w.range,
+                            format!("`{}` is no clause a var may have after its value", w.text),
+                        ));
+                    }
+                }
+            }
+            K::EventMember => {
+                let e = ast::EventMember(node);
+                modifiers(
+                    profile,
+                    e.modifiers(),
+                    &ModifierTarget::Event,
+                    "an event",
+                    &mut out,
+                );
+            }
+            K::Handler => handler(profile, ast::Handler(node), &mut out),
+            K::FieldMember => {
+                let f = ast::FieldMember(node);
+                modifiers(
+                    profile,
+                    f.modifiers(),
+                    &ModifierTarget::Field,
+                    "a field",
+                    &mut out,
+                );
+            }
+            K::Param => {
+                let p = ast::Param(node);
+                let what = "a value of an enum's case";
+                modifiers(
+                    profile,
+                    p.modifiers(),
+                    &ModifierTarget::CaseField,
+                    what,
+                    &mut out,
+                );
+            }
+            K::ContextBlock => {
+                let c = ast::ContextBlock(node);
+                if let Some(w) = c
+                    .keyword()
+                    .filter(|w| !profile.contexts.contains_key(&w.text))
+                {
+                    out.push(Diagnostic::error(
+                        NOT_PATINA,
+                        w.range,
+                        format!(
+                            "`{} {{ … }}` is no block: `{}` is not a word this host knows",
+                            w.text, w.text
+                        ),
+                    ));
+                }
+            }
+            _ => {}
+        }
+        reserved_names(profile, node, &mut out);
+    }
+    out
+}
+
+/// A declaration's word, shape and modifiers.
+fn kind_item(profile: &SurfaceProfile, item: ast::KindItem<'_>, out: &mut Vec<Diagnostic>) {
+    let Some(word) = item.word() else { return };
+    let Some(decl) = profile.kind(&word.text) else {
+        let example = profile.word("declaration", "");
+        let message = if example.is_empty() {
+            format!("expected an item, found `{}`", word.text)
+        } else {
+            format!(
+                "expected an item such as `{example}`, found `{}`",
+                word.text
+            )
+        };
+        out.push(Diagnostic::error(NOT_PATINA, word.range, message));
+        return;
+    };
+    let written = match item.shape() {
+        ItemShape::Body => KindShape::Body,
+        ItemShape::For => KindShape::For,
+        ItemShape::InFolder => KindShape::InFolder,
+        ItemShape::Bare => KindShape::Bare,
+    };
+    if written != decl.shape {
+        let w = &word.text;
+        let form = match decl.shape {
+            KindShape::Body => format!("`{w} Name {{ … }}`"),
+            KindShape::For => format!("`{w} for Type {{ … }}`"),
+            KindShape::InFolder => format!("`{w} Name in \"folder/\"`"),
+            KindShape::Bare => format!("`{w} Name`, alone on its line"),
+        };
+        out.push(Diagnostic::error(
+            NOT_PATINA,
+            word.range,
+            format!("a `{w}` is written {form}"),
+        ));
+    }
+    let target = ModifierTarget::Kind(Some(word.text.clone()));
+    let what = format!("a `{}`", word.text);
+    modifiers(profile, item.modifiers(), &target, &what, out);
+}
+
+/// A handler's modifiers, its trigger family and its trigger options.
+fn handler(profile: &SurfaceProfile, h: ast::Handler<'_>, out: &mut Vec<Diagnostic>) {
+    modifiers(
+        profile,
+        h.modifiers(),
+        &ModifierTarget::Handler,
+        "a handler",
+        out,
+    );
+    if let Some(w) = h
+        .family()
+        .and_then(|f| f.word())
+        .filter(|w| !profile.trigger_families.contains_key(&w.text))
+    {
+        out.push(Diagnostic::error(
+            NOT_PATINA,
+            w.range,
+            format!(
+                "expected an event name, found `{}`: this host hears no `on {} …`",
+                w.text, w.text
+            ),
+        ));
+    }
+    for o in h.options() {
+        if let Some(w) = o
+            .word()
+            .filter(|w| !profile.trigger_options.contains_key(&w.text))
+        {
+            out.push(Diagnostic::error(
+                NOT_PATINA,
+                w.range,
+                format!("`{}` is no option a timer may have", w.text),
+            ));
+        }
+    }
+}
+
+/// Modifiers written on `what`, which is a `target`: each must be one the profile
+/// lists, allowed there, with what its brackets may hold.
+fn modifiers<'a>(
+    profile: &SurfaceProfile,
+    mods: impl Iterator<Item = ast::Modifier<'a>>,
+    target: &ModifierTarget,
+    what: &str,
+    out: &mut Vec<Diagnostic>,
+) {
+    for m in mods {
+        let Some(word) = m.word() else { continue };
+        let Some(decl) = profile.modifier(&word.text) else {
+            out.push(Diagnostic::error(
+                NOT_PATINA,
+                word.range,
+                format!(
+                    "`{}` is no word this host knows: it can't mark {what}",
+                    word.text
+                ),
+            ));
+            continue;
+        };
+        let allowed = decl.on.iter().any(|on| {
+            on == target
+                || (matches!(on, ModifierTarget::Kind(None))
+                    && matches!(target, ModifierTarget::Kind(_)))
+        });
+        if !allowed {
+            misplaced(m, what, out);
+            continue;
+        }
+        match (&decl.arg, m.arg()) {
+            (None, Some(arg)) => out.push(Diagnostic::error(
+                NOT_PATINA,
+                arg.range,
+                format!("`{}` takes nothing in brackets", word.text),
+            )),
+            (Some(spec), None) if !spec.optional => out.push(Diagnostic::error(
+                NOT_PATINA,
+                m.range(),
+                format!("`{}` needs a word in brackets", word.text),
+            )),
+            (Some(spec), Some(arg)) if !spec.names && !spec.words.contains_key(&arg.text) => {
+                let listed: Vec<String> = spec.words.keys().map(|w| format!("`{w}`")).collect();
+                out.push(Diagnostic::error(
+                    NOT_PATINA,
+                    arg.range,
+                    format!(
+                        "`{}(…)` takes {}, not `{}`",
+                        word.text,
+                        listed.join(" or "),
+                        arg.text
+                    ),
+                ));
+            }
+            _ => {}
+        }
+    }
+}
+
+/// A modifier standing where its profile doesn't allow it.
+fn misplaced(m: ast::Modifier<'_>, what: &str, out: &mut Vec<Diagnostic>) {
+    if let Some(word) = m.word() {
+        out.push(Diagnostic::error(
+            NOT_PATINA,
+            word.range,
+            format!("`{}` can't mark {what}", word.text),
+        ));
+    }
+}
+
+/// A name the profile reserves, where a name is declared: the message the parser
+/// gave when it knew the host's words.
+fn reserved_names(profile: &SurfaceProfile, node: &SyntaxNode, out: &mut Vec<Diagnostic>) {
+    let declares = matches!(
+        node.kind,
+        K::KindItem
+            | K::StructItem
+            | K::TraitItem
+            | K::EnumItem
+            | K::TypeAlias
+            | K::FnMember
+            | K::VarMember
+            | K::SettingMember
+            | K::EventMember
+            | K::NeedsMember
+            | K::UpgradeMember
+            | K::LetStmt
+            | K::ForStmt
+    );
+    if !declares || profile.reserved.is_empty() {
+        return;
+    }
+    for name in node.nodes().filter(|n| n.kind == K::Name) {
+        if let Some(t) = name
+            .token_kind(K::Ident)
+            .filter(|t| profile.is_reserved(&t.text))
+        {
+            out.push(Diagnostic::error(
+                NOT_PATINA,
+                t.range,
+                format!(
+                    "`{}` is a keyword, so it can't be a name: nothing could refer to it",
+                    t.text
+                ),
+            ));
+        }
+    }
+}
+
+/// Whether a parameter's label is one of the host's modifiers for an enum case's
+/// values (`sum amount: int` on a function's parameter): the word goes on a case
+/// (A2: on a case's value it is a modifier, on a parameter a label).
+pub fn case_modifier_label<'a>(
+    profile: &SurfaceProfile,
+    p: ast::Param<'a>,
+    class: ModifierClass,
+) -> Option<&'a SyntaxToken> {
+    p.inner()?;
+    let label = p.name()?;
+    let decl = profile.modifier(&label.text)?;
+    (decl.class == class && decl.on.contains(&ModifierTarget::CaseField)).then_some(label)
+}
+
+/// Whether `role` is the role of the side a context runs on.
+pub fn context_role(profile: &SurfaceProfile, decl: &ContextDecl) -> Option<SideRole> {
+    Some(profile.side(&decl.side)?.role)
+}

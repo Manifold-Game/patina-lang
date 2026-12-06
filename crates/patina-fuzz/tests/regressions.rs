@@ -65,8 +65,8 @@ fn on_stack(stack: usize, text: String, f: fn(&str) -> Result<(), String>) {
         .unwrap();
 }
 
-/// The recogniser (`patina_syntax::parse`) went one call deeper for each `else if`:
-/// a chain of 16 374 overflowed the compiler's stack.
+/// The retired recogniser went one call deeper for each `else if`: a chain of 16 374
+/// overflowed the compiler's stack. The tree parser takes it too.
 #[test]
 fn a_long_else_if_chain() {
     let chain = format!("if a {{ }}{}", " else if a { }".repeat(20_000));
@@ -78,10 +78,8 @@ fn a_long_else_if_chain() {
 }
 
 /// Code far deeper than the nesting limit, in every shape the fuzz tests nest: the
-/// recogniser (`patina_syntax::parse`, as a fragment) had no limit and overflowed the
-/// compiler's stack on 20 000 `(`; now it refuses it as the tree parser does. (The
-/// recogniser's deepest, 784 levels of `x => `, needs more than a stage's 4 MiB in a
-/// debug build: it is the corpus tool's, not a stage of the compiler.)
+/// retired recogniser had no limit and overflowed the compiler's stack on 20 000 `(`;
+/// the tree parser refuses it.
 #[test]
 fn code_far_past_the_nesting_limit() {
     for (open, fill, close) in [
@@ -103,15 +101,14 @@ fn code_far_past_the_nesting_limit() {
         );
     }
     let parens = format!("{}1{}", "(".repeat(20_000), ")".repeat(20_000));
-    on_stack(
-        patina_syntax::COMPILER_STACK,
-        parens,
-        |text| match patina_syntax::parse(text, patina_syntax::Mode::Fragment) {
-            Err(e) if e.message.contains("levels deep") => Ok(()),
-            Err(e) => Err(format!("the recogniser: {}", e.message)),
-            Ok(_) => Err("the recogniser takes 20 000 `(`".into()),
-        },
-    );
+    on_stack(patina_syntax::COMPILER_STACK, parens, |text| {
+        let parse = patina_syntax::parse_expr(text);
+        match parse.errors.first() {
+            Some(e) if e.message.contains("levels deep") => Ok(()),
+            Some(e) => Err(format!("the parser: {}", e.message)),
+            None => Err("the parser takes 20 000 `(`".into()),
+        }
+    });
 }
 
 /// A program that runs long (a generated one, nested loops and all): `wasmi`'s default

@@ -23,6 +23,8 @@ use std::collections::BTreeSet;
 
 use patina_syntax::{SyntaxNode, SyntaxToken, ast};
 
+use crate::surface::{KindClass, SideRole, Words};
+
 /// How the surface marks a function that computes only [H3].
 pub const COMPUTES_ONLY: &str = "// computes only";
 
@@ -63,6 +65,8 @@ pub fn viewers_vars(text: &str) -> BTreeSet<(String, String)> {
 
 /// The name of the `pub block` whose head is `line` (`pub block Conveyor: Freezable {`,
 /// maybe after `deprecated("…") `), at the start of a line of the surface.
+// bridge(stage 4): reads the surface text in Manifold's words; stage 4 reads
+// the generated surface through the host's profile.
 fn block_head(line: &str) -> Option<&str> {
     let t = line.trim_end();
     if line.starts_with(char::is_whitespace) || !t.ends_with('{') {
@@ -92,6 +96,8 @@ pub fn block_key(text: &str, name: &str) -> Option<String> {
 }
 
 /// The `internal fn`s a surface names, by component and function name.
+// bridge(stage 4): reads the surface text in Manifold's words; stage 4 reads
+// the generated surface through the host's profile.
 pub fn internal_fns(text: &str) -> BTreeSet<(String, String)> {
     let mut out = BTreeSet::new();
     let mut component: Option<String> = None;
@@ -113,6 +119,8 @@ pub fn internal_fns(text: &str) -> BTreeSet<(String, String)> {
 
 /// The functions of `text` (a surface) whose line carries `mark`, by component and
 /// function name: how a dependent reads [`WAITS`] and [`COMPUTES_ONLY`] back.
+// bridge(stage 4): reads the surface text in Manifold's words; stage 4 reads
+// the generated surface through the host's profile.
 pub fn marked(text: &str, mark: &str) -> BTreeSet<(String, String)> {
     let mut out = BTreeSet::new();
     let mut component: Option<String> = None;
@@ -212,12 +220,14 @@ impl Interface {
     /// change things.
     pub fn of(
         module: &str,
+        host: Words<'_>,
         files: &[(&str, &str, &SyntaxNode)],
         computes: &BTreeSet<(String, String)>,
         waits: &BTreeSet<(String, String)>,
     ) -> Interface {
         Self::of_marked(
             module,
+            host,
             files,
             computes,
             waits,
@@ -230,6 +240,7 @@ impl Interface {
     /// [K3; base-lib-4].
     pub fn of_marked(
         module: &str,
+        host: Words<'_>,
         files: &[(&str, &str, &SyntaxNode)],
         computes: &BTreeSet<(String, String)>,
         waits: &BTreeSet<(String, String)>,
@@ -253,7 +264,7 @@ impl Interface {
             let slice = |n: &SyntaxNode| src[n.range.start as usize..n.range.end as usize].trim();
             // A `pub` kind of data file: a dependent writes files of it in its own
             // `data/` folder, checked against the structs it names [Q2; K5].
-            for d in sf.data_kinds().filter(|d| d.is_pub()) {
+            for d in host.items(sf, KindClass::Records).filter(|d| d.is_pub()) {
                 items.push((d.range().start, slice(d.syntax()).to_string()));
             }
             for e in sf.enums().filter(|e| e.is_pub()) {
@@ -265,7 +276,7 @@ impl Interface {
             }
             // A `pub` amount type: a dependent names it, mints it where the owner
             // grants that, and passes it to the owner's functions [X4; rung 13].
-            for a in sf.amounts().filter(|a| a.is_pub()) {
+            for a in host.items(sf, KindClass::Conserved).filter(|a| a.is_pub()) {
                 items.push((a.syntax().range.start, slice(a.syntax()).to_string()));
             }
             for t in sf.traits().filter(|t| t.is_pub()) {
@@ -308,11 +319,13 @@ impl Interface {
             // brain file may name [H2, X4]. Their code stays with the mod. A `pub`
             // component with neither is still on the surface: a dependent names it
             // (`with Hinge`) [K2e, K2b; base-lib-1].
-            for c in sf.components() {
+            for c in host.items(sf, KindClass::Attached) {
                 let is_pub = c.is_pub();
-                let Some(name) = c.name().filter(|_| is_pub && c.client().is_none()) else {
+                let local = host.side(c.modifiers(), SideRole::Local).is_some();
+                let Some(name) = c.name().filter(|_| is_pub && !local) else {
                     continue;
                 };
+                let word = c.word().map_or("", |w| w.text.as_str());
                 let mut fns = String::new();
                 for m in c.members() {
                     // A setting, as it is written: a component's settings are its data
@@ -408,7 +421,7 @@ impl Interface {
                 items.push((
                     c.range().start,
                     format!(
-                        "{}pub component {}{offers} {{\n{fns}}}",
+                        "{}pub {word} {}{offers} {{\n{fns}}}",
                         deprecated(c.syntax()),
                         name.text
                     ),
@@ -418,8 +431,9 @@ impl Interface {
             // [X5]. Its code, and its definition, stay with its mod; its type's key
             // is named in it once the mod's definitions are known
             // ([`Interface::with_block_keys`]).
-            for b in sf.blocks().filter(|b| b.is_pub()) {
+            for b in host.items(sf, KindClass::PerHandle).filter(|b| b.is_pub()) {
                 let Some(name) = b.name() else { continue };
+                let word = b.word().map_or("", |w| w.text.as_str());
                 let traits: Vec<&str> = b
                     .traits()
                     .into_iter()
@@ -434,7 +448,7 @@ impl Interface {
                 items.push((
                     b.range().start,
                     format!(
-                        "{}pub block {}{offers} {{\n}}",
+                        "{}pub {word} {}{offers} {{\n}}",
                         deprecated(b.syntax()),
                         name.text
                     ),
@@ -489,11 +503,13 @@ impl Interface {
             let Some(sf) = ast::SourceFile::cast(tree) else {
                 continue;
             };
-            for c in sf.components().filter(|c| c.client().is_none()) {
+            let attached = host.items(sf, KindClass::Attached);
+            for c in attached.filter(|c| host.side(c.modifiers(), SideRole::Local).is_none()) {
                 let Some(name) = c.name() else { continue };
                 for m in c.members() {
                     if let ast::Member::Var(v) = m
-                        && v.sync().and_then(|s| s.audience).as_deref() == Some("viewers")
+                        && host.sync(v.modifiers()).and_then(|s| s.audience).as_deref()
+                            == Some("viewers")
                         && let Some(vn) = v.name()
                     {
                         viewers.push(format!("{VIEWERS}{}.{}\n", name.text, vn.text));
@@ -570,6 +586,8 @@ fn fill_marks(
 
 /// What a dependency's surface says of predicted code calling `holder`'s function
 /// `fname` (`pub component Holder { … }` or `extend Holder { … }`) [K3; base-lib-4].
+// bridge(stage 4): reads the surface text in Manifold's words; stage 4 reads
+// the generated surface through the host's profile.
 pub fn predictable_mark(text: &str, holder: &str, fname: &str) -> crate::items::Predictable {
     let mut inside = false;
     for line in text.lines() {
@@ -611,7 +629,7 @@ fn deprecated(node: &SyntaxNode) -> String {
 /// an `extend`, an amount, a data kind, a host item or a struct's function is an error
 /// (P0448) [X2; crossmod-1]. A trait's default stays: it is compiled into each
 /// offerer.
-pub fn contract_check(tree: &SyntaxNode) -> Vec<crate::Diagnostic> {
+pub fn contract_check(tree: &SyntaxNode, host: Words<'_>) -> Vec<crate::Diagnostic> {
     use patina_syntax::SyntaxKind as K;
     let mut out = Vec::new();
     let refuse = |at: patina_syntax::TextRange, what: &str| {
@@ -623,6 +641,19 @@ pub fn contract_check(tree: &SyntaxNode) -> Vec<crate::Diagnostic> {
         .help("a contract is what mods agree on; the code that offers or uses it goes in a mod of its own")
     };
     for item in tree.nodes() {
+        // A declaration of the host's, by its word: `a component`, `a data kind`.
+        let declared = ast::KindItem::cast(item).map(|k| {
+            let word = k.word().map_or("", |w| w.text.as_str());
+            let article = if word.starts_with(['a', 'e', 'i', 'o', 'u']) {
+                "an"
+            } else {
+                "a"
+            };
+            match host.class_of(k) {
+                Some(KindClass::Records) => format!("{article} {word} kind"),
+                _ => format!("{article} {word}"),
+            }
+        });
         let what = match item.kind {
             K::TraitItem | K::EnumItem | K::Error => continue,
             K::StructItem => {
@@ -635,13 +666,8 @@ pub fn contract_check(tree: &SyntaxNode) -> Vec<crate::Diagnostic> {
                 }
                 continue;
             }
-            K::Component => "a component",
-            K::BlockItem => "a block",
-            K::BrushItem => "a brush",
-            K::GizmoItem => "a gizmo",
+            K::KindItem => declared.as_deref().unwrap_or("a declaration"),
             K::ExtendItem => "an `extend`",
-            K::AmountItem => "an amount",
-            K::DataItem => "a data kind",
             K::HostItem => "a host item",
             _ => continue,
         };

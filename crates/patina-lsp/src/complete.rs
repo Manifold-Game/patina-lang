@@ -414,7 +414,11 @@ pub fn members(a: &Analysis, ty: Ty, holder: Holder) -> Vec<Item> {
             out.push(Item::new(
                 c.name.clone(),
                 kind::CLASS,
-                format!("component {}", c.name),
+                format!(
+                    "{} {}",
+                    nav::kind_word(&a.prelude.surface, &c.holder),
+                    c.name
+                ),
             ));
         }
     }
@@ -452,11 +456,12 @@ fn component_members(a: &Analysis, c: &ComponentSig, out: &mut Vec<Item>) {
     let reader = c.holder;
     for v in c.vars.iter().filter(|_| editor::may_read_var(reader)) {
         out.push(
-            Item::new(v.name.clone(), kind::FIELD, nav::var_sig(v, &cx)).doc(nav::member_doc(
-                a,
-                &c.file,
-                v.name_range,
-            )),
+            Item::new(
+                v.name.clone(),
+                kind::FIELD,
+                nav::var_sig(v, &cx, &a.prelude.surface),
+            )
+            .doc(nav::member_doc(a, &c.file, v.name_range)),
         );
     }
     for s in c
@@ -555,32 +560,13 @@ fn component_at<'a>(a: &'a Analysis, rel: &str, offset: u32) -> Option<&'a Compo
             // Between members: the component around the cursor.
             let tree = &a.files.iter().find(|(p, ..)| p == rel)?.2.tree;
             let sf = patina_syntax::ast::SourceFile::cast(tree)?;
+            // The host's declaration around it. One declared for a type (`gizmo for
+            // Hinge`) is named for it: its signature's name is the type's, where it
+            // is written.
             let name = sf
-                .components()
-                .find(|c| holds(c.range(), offset))
-                .and_then(|c| c.name())
-                .or_else(|| {
-                    sf.blocks()
-                        .find(|b| holds(b.range(), offset))
-                        .and_then(|b| b.name())
-                })
-                .or_else(|| {
-                    sf.item_kinds()
-                        .find(|i| holds(i.range(), offset))
-                        .and_then(|i| i.name())
-                })
-                .or_else(|| {
-                    sf.brushes()
-                        .find(|b| holds(b.range(), offset))
-                        .and_then(|b| b.name())
-                })
-                // A gizmo is named for its component (`gizmo for Hinge`): its
-                // signature's name is the component's, where it is written.
-                .or_else(|| {
-                    sf.gizmos()
-                        .find(|g| holds(g.range(), offset))
-                        .and_then(|g| g.target()?.name())
-                })?;
+                .kind_items()
+                .find(|k| holds(k.range(), offset))
+                .and_then(|k| k.name().or_else(|| k.target()?.name()))?;
             a.components
                 .iter()
                 .find(|c| c.file == rel && c.name_range == name.range && c.foreign.is_none())
@@ -752,19 +738,15 @@ pub fn names(a: &Analysis, rel: &str, offset: u32) -> Vec<Item> {
         };
         out.push(Item::new(m.name.clone(), k, nav::host_sig(m, &cx)).doc(Some(m.doc.clone())));
     }
-    // Types.
+    // Types: each declared with its kind's word, as the host's surface profile names it.
     for c in a
         .components
         .iter()
         .filter(|c| c.is_component() || c.is_block() || c.is_item())
     {
-        let word = if c.is_block() {
-            "block"
-        } else if c.is_item() {
-            "item"
-        } else {
-            "component"
-        };
+        let word = patina_sema::surface::class_of_holder(&c.holder)
+            .and_then(|class| a.prelude.surface.kind_words(class).next())
+            .unwrap_or_default();
         out.push(Item::new(
             c.name.clone(),
             kind::CLASS,
@@ -808,8 +790,18 @@ pub fn names(a: &Analysis, rel: &str, offset: u32) -> Vec<Item> {
             format!("host type {}", t.name),
         ));
     }
+    let conserved = a
+        .prelude
+        .surface
+        .kind_words(patina_sema::surface::KindClass::Conserved)
+        .next()
+        .unwrap_or_default();
     for n in &a.amounts {
-        out.push(Item::new(n.clone(), kind::STRUCT, format!("amount {n}")));
+        out.push(Item::new(
+            n.clone(),
+            kind::STRUCT,
+            format!("{conserved} {n}"),
+        ));
     }
     dedupe(out)
 }

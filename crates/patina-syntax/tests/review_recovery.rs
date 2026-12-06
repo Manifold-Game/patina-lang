@@ -40,7 +40,7 @@ fn a_stray_closing_paren_costs_one_error_and_one_line() {
     assert_eq!(p.tree.text(), src);
     assert_eq!(p.errors.len(), 1, "{:?}", messages(&p));
     assert_eq!(line_of(src, p.errors[0].range.start), 5);
-    assert_eq!(count(&p, K::Component), 2, "{:?}", p.tree);
+    assert_eq!(count(&p, K::KindItem), 2, "{:?}", p.tree);
     assert_eq!(count(&p, K::Handler), 3, "{:?}", p.tree);
     let names = names(&p);
     for kept in ["after", "nope", "nope2"] {
@@ -64,7 +64,7 @@ fn stray_closers_between_items_cost_one_error_a_line() {
     let src = ")\n]\ncomponent C {\n    on use() { a() }\n}\n)\n";
     let p = parse_file(src);
     assert_eq!(p.errors.len(), 3, "{:?}", messages(&p));
-    assert_eq!(count(&p, K::Component), 1);
+    assert_eq!(count(&p, K::KindItem), 1);
     assert_eq!(count(&p, K::Handler), 1);
 }
 
@@ -75,7 +75,7 @@ fn a_missing_colon_in_a_parameter_costs_one_error() {
     assert_eq!(p.errors.len(), 1, "{:?}", messages(&p));
     assert_eq!(line_of(src, p.errors[0].range.start), 3);
     assert!(p.errors[0].message.contains("`:`"), "{:?}", messages(&p));
-    assert_eq!(count(&p, K::Component), 1);
+    assert_eq!(count(&p, K::KindItem), 1);
     assert_eq!(count(&p, K::Handler), 2);
     // Both handlers kept their bodies, and the first its parameter and its type.
     let handlers: Vec<_> = p
@@ -122,7 +122,7 @@ fn a_bracket_never_closed_costs_its_block_not_the_file() {
     let src = "component C {\n    on use() {\n        by.tell((\"x\")\n        clicks += 1\n    }\n    on other() {\n        nope += 1\n    }\n}\ncomponent Second {\n}\n";
     let p = parse_file(src);
     assert_eq!(p.errors.len(), 1, "{:?}", messages(&p));
-    assert_eq!(count(&p, K::Component), 2, "{:?}", p.tree);
+    assert_eq!(count(&p, K::KindItem), 2, "{:?}", p.tree);
     assert_eq!(count(&p, K::Handler), 2, "{:?}", p.tree);
     assert!(names(&p).iter().any(|n| n == "nope"));
 }

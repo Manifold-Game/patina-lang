@@ -325,5 +325,8 @@ fn a_sum_of_many_terms() {
 /// The interpreter's front end over Manifold's prelude with no host's fail codes
 /// (`Fail`'s one case `other`).
 fn manifold_front() -> patina_interp::front::Front {
-    patina_interp::front::Front::new(patina_manifold::bindings::prelude_text(&["other".into()]))
+    patina_interp::front::Front::new(
+        patina_manifold::bindings::prelude_text(&["other".into()]),
+        patina_manifold::bindings::surface(),
+    )
 }

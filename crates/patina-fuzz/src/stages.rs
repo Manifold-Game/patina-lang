@@ -33,14 +33,12 @@ pub fn lex(text: &str) -> Result<(), String> {
 }
 
 /// The tree parser keeps every byte (the tree's text is the file's), and the
-/// recogniser and the expression parser take any text.
+/// expression parser takes any text.
 pub fn parse(text: &str) -> Result<(), String> {
     let p = patina_syntax::parse_file(text);
     if p.tree.text() != text {
         return Err("parse: the tree's text is not the file's".into());
     }
-    let _ = patina_syntax::parse(text, patina_syntax::Mode::File);
-    let _ = patina_syntax::parse(text, patina_syntax::Mode::Fragment);
     let _ = patina_syntax::parse_expr(text);
     Ok(())
 }
@@ -65,7 +63,10 @@ pub fn format(text: &str) -> Result<(), String> {
 /// Manifold's prelude with no host's fail codes (`Fail`'s one case `other`).
 // bridge(stage 7): the toy host's prelude replaces Manifold's.
 pub fn front() -> patina_interp::front::Front {
-    patina_interp::front::Front::new(patina_manifold::bindings::prelude_text(&["other".into()]))
+    patina_interp::front::Front::new(
+        patina_manifold::bindings::prelude_text(&["other".into()]),
+        patina_manifold::bindings::surface(),
+    )
 }
 
 /// The checker and lowering, with no engine (`patina_interp::front`: the parser,

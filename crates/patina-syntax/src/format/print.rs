@@ -207,7 +207,7 @@ fn spaced(f: &Flat, a: &Tok, b: &Tok) -> bool {
             "," | ";" | ")" | "]" | ":" | "?" | ".." => return false,
             // A member's dot; a case's dot (`.waiting`) and a merge rule's
             // (`merge .mean`, items-1) are spaced like any value.
-            "." | "?." if !matches!(pb, K::DotCase | K::Pattern | K::MergeClause) => {
+            "." | "?." if !matches!(pb, K::DotCase | K::Pattern | K::VarClause) => {
                 return false;
             }
             // A call's, a declaration's or a case's own brackets.
@@ -216,7 +216,7 @@ fn spaced(f: &Flat, a: &Tok, b: &Tok) -> bool {
                 K::ArgList
                     | K::ParamList
                     | K::UpgradeMember
-                    | K::SyncModifier
+                    | K::Modifier
                     | K::Pattern
                     | K::HostItem
             ) =>

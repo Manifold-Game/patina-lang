@@ -368,8 +368,8 @@ under.
 | [P0920](p09.md#p0920-a-map-is-written-or-used-in-a-way-that-isnt-built) | error | A map is written or used in a way that isn't built | `patina-sema/check.rs`, `patina-sema/items.rs` |
 | [P0921](p09.md#p0921-a-range-is-written-or-used-in-a-way-it-cant-be) | error | A range is written or used in a way it can't be | `patina-sema/check.rs` |
 | [P0922](p09.md#p0922-a-range-to-a-lists-count-counts-one-past-its-end) | warning | A range to a list's count counts one past its end | `patina-sema/check.rs` |
-| [P0930](p09.md#p0930-editor-code-is-written-with-pub-or-another-modifier) | error | Editor code is written with `pub` or another modifier | `patina-sema/items.rs` |
-| [P0931](p09.md#p0931-a-brush-offers-a-trait) | error | A brush offers a trait | `patina-sema/items.rs` |
+| [P0930](p09.md#p0930-editor-code-is-written-with-pub-or-another-modifier) | error | Editor code is written with `pub` or another modifier | `patina-sema/runs.rs` |
+| [P0931](p09.md#p0931-a-brush-offers-a-trait) | error | A brush offers a trait | `patina-sema/runs.rs` |
 | [P0933](p09.md#p0933-a-range-is-the-type-of-something-other-than-a-setting) | error | A range is the type of something other than a setting | `patina-sema/items.rs` |
 | [P0934](p09.md#p0934-a-ranges-end-isnt-a-number-written-out) | error | A range's end isn't a number written out | `patina-sema/items.rs` |
 | [P0935](p09.md#p0935-a-ranges-ends-or-step-are-different-kinds-of-number) | error | A range's ends or step are different kinds of number | `patina-sema/items.rs` |
@@ -382,7 +382,7 @@ under.
 | [P0942](p09.md#p0942-a-component-hears-an-editor-event) | error | A component hears an editor event | `patina-sema/items.rs` |
 | [P0943](p09.md#p0943-a-brush-paints-nothing-or-paints-two-ways) | error | A brush paints nothing, or paints two ways | `patina-sema/editor.rs` |
 | [P0944](p09.md#p0944-a-brushs-cell-or-mask-has-the-wrong-signature) | error | A brush's `cell` or `mask` has the wrong signature | `patina-sema/editor.rs` |
-| [P0945](p09.md#p0945-a-gizmo-is-for-something-that-isnt-one-of-the-mods-components) | error | A gizmo is for something that isn't one of the mod's components | `patina-sema/editor.rs`, `patina-sema/items.rs` |
+| [P0945](p09.md#p0945-a-gizmo-is-for-something-that-isnt-one-of-the-mods-components) | error | A gizmo is for something that isn't one of the mod's components | `patina-sema/editor.rs`, `patina-sema/runs.rs` |
 | [P0946](p09.md#p0946-a-brush-changes-the-world-other-than-through-its-stroke) | error | A brush changes the world other than through its stroke | `patina-sema/check.rs` |
 | [P0947](p09.md#p0947-a-brushs-cell-changes-something) | error | A brush's `cell` changes something | `patina-sema/check.rs` |
 | [P0948](p09.md#p0948-a-handle-sets-a-var) | error | A handle sets a var | `patina-sema/check.rs` |

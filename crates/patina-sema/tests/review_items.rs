@@ -4,11 +4,20 @@
 use patina_sema::{Assets, Const, Diagnostic, FileItems, HostPrelude, ItemCx, Ty, file_items};
 use patina_syntax::{LineIndex, parse_file};
 
+/// Manifold's surface profile: the words the sources here are written in.
+fn surface() -> patina_sema::surface::SurfaceProfile {
+    patina_sema::surface::SurfaceProfile::parse(include_str!(
+        "../../patina-manifold/prelude/surface.json"
+    ))
+    .expect("Manifold's surface profile reads")
+}
+
 /// The file's items and every diagnostic of declaring it, as `(line, code, message)`.
 fn items(src: &str) -> (FileItems, HostPrelude, Vec<(u32, &'static str, String)>) {
     let (mut p, diags) = patina_sema::prelude::read(
         "host event use(user: Entity) = \"Entity.interacted\"\n\
          host fn Player.tell(message: text) = \"Player.tell\"\n",
+        &surface(),
     );
     assert!(diags.is_empty(), "{diags:?}");
     let parse = parse_file(src);
@@ -251,13 +260,14 @@ fn mod_checks(src: &str) -> Vec<(u32, &'static str, String)> {
          host type Sound: asset(sound)\n\
          enum Until { itself, released(sound: Sound), after(time: time) }\n\
          trait Motion { fn step(n: int) -> int }\n",
+        &surface(),
     );
     assert!(diags.is_empty(), "{diags:?}");
     let parse = parse_file(src);
     assert!(parse.errors.is_empty(), "{:?}", parse.errors);
     let declared = patina_sema::prelude::declare_types(&mut p, &[("scripts/t.pta", &parse.tree)]);
     assert!(declared.is_empty(), "{declared:?}");
-    let amounts = patina_sema::items::amounts_of(&parse.tree);
+    let amounts = patina_sema::items::amounts_of(&parse.tree, p.words());
     let assets = Assets::default();
     let items = file_items(
         "scripts/t.pta",
@@ -427,6 +437,7 @@ fn bk5_a_key_that_is_two_kinds_is_the_one_its_type_says() {
     let (p, diags) = patina_sema::prelude::read(
         "host type Item: asset(item)\nhost type Sound: asset(sound)\n\
          host event use(user: Entity) = \"Entity.interacted\"\n",
+        &surface(),
     );
     assert!(diags.is_empty(), "{diags:?}");
     let src = "component Shop {
@@ -498,7 +509,10 @@ fn a_race_is_named_by_what_its_arms_wait_for() {
     patina_sema::items::mark_waits(&mut items.components);
     let parse = parse_file(src);
     let sf = ast::SourceFile::cast(&parse.tree).unwrap();
-    let comp = sf.components().next().unwrap();
+    let comp = patina_sema::surface::Words(&surface())
+        .items(sf, patina_sema::surface::KindClass::Attached)
+        .next()
+        .unwrap();
     let members: Vec<_> = comp.members().collect();
     let (fi, f) = items.components[0].func("run").unwrap();
     let ast::Member::Fn(syntax) = members[f.member_index] else {

@@ -320,5 +320,8 @@ fn the_rope_draws_while_the_grapple_is_anchored() {
 /// The interpreter's front end over Manifold's prelude with no host's fail codes
 /// (`Fail`'s one case `other`): what a test that reads no engine checks with.
 fn manifold_front() -> patina_interp::front::Front {
-    patina_interp::front::Front::new(patina_manifold::bindings::prelude_text(&["other".into()]))
+    patina_interp::front::Front::new(
+        patina_manifold::bindings::prelude_text(&["other".into()]),
+        patina_manifold::bindings::surface(),
+    )
 }

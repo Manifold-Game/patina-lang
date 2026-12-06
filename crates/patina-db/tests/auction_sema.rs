@@ -254,7 +254,10 @@ fn indexing_a_list_is_built() {
 /// The interpreter's front end over Manifold's prelude with no host's fail codes
 /// (`Fail`'s one case `other`).
 fn manifold_front() -> patina_interp::front::Front {
-    patina_interp::front::Front::new(patina_manifold::bindings::prelude_text(&["other".into()]))
+    patina_interp::front::Front::new(
+        patina_manifold::bindings::prelude_text(&["other".into()]),
+        patina_manifold::bindings::surface(),
+    )
 }
 
 /// What the checker alone says of `src` (the interpreter's front end, with the

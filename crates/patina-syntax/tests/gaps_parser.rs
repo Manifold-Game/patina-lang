@@ -100,7 +100,9 @@ fn a_with_list_ends_before_the_next_parameter() {
             vec!["for", "length"],
             vec!["a"],
             vec!["by"],
-            vec!["amount"],
+            // A function's parameter: a word before its name is its label (A2); the
+            // checker refuses the host's `sum` there (P0496).
+            vec!["sum", "amount"],
             vec!["a"],
         ]
     );
@@ -172,7 +174,7 @@ fn where_is_never_part_of_a_type_alias() {
     );
     assert_eq!(&src[p.errors[0].range.start as usize..][..5], "where");
     // The component after it is read.
-    assert_eq!(count(&p, K::Component), 1);
+    assert_eq!(count(&p, K::KindItem), 1);
 }
 
 #[test]
@@ -228,7 +230,12 @@ fn a_struct_field_is_marked_any() {
     let s = sf.structs().next().unwrap();
     let fields: Vec<(String, bool)> = s
         .fields()
-        .map(|f| (f.name().unwrap().text.clone(), f.any().is_some()))
+        .map(|f| {
+            (
+                f.name().unwrap().text.clone(),
+                f.modifiers().any(|m| m.is("any")),
+            )
+        })
         .collect();
     assert_eq!(
         fields,

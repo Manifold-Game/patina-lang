@@ -363,7 +363,10 @@ impl SurfaceProfile {
         }
         let root = j;
         let j = j.as_object().ok_or("surface: not an object")?;
-        let version = j.get("version").and_then(Json::as_u64).unwrap_or(SURFACE_VERSION);
+        let version = j
+            .get("version")
+            .and_then(Json::as_u64)
+            .unwrap_or(SURFACE_VERSION);
         if version != SURFACE_VERSION {
             return Err(format!(
                 "surface: version {version}, and this compiler reads version {SURFACE_VERSION}"
@@ -434,7 +437,9 @@ impl SurfaceProfile {
             );
         }
         for (word, t) in entries(j, "trigger_families")? {
-            let class = tag(t, "class", &word, |s| (s == "call").then_some(TriggerClass::Call))?;
+            let class = tag(t, "class", &word, |s| {
+                (s == "call").then_some(TriggerClass::Call)
+            })?;
             p.trigger_families
                 .insert(word.clone(), TriggerFamilyDecl { class });
         }
@@ -553,7 +558,9 @@ fn tag<T>(j: &Json, key: &str, word: &str, parse: impl Fn(&str) -> Option<T>) ->
         .get(key)
         .and_then(Json::as_str)
         .ok_or_else(|| format!("surface: `{word}` has no `{key}`"))?;
-    parse(s).ok_or_else(|| format!("surface: `{word}`: `{key}` is `{s}`, which this compiler doesn't know"))
+    parse(s).ok_or_else(|| {
+        format!("surface: `{word}`: `{key}` is `{s}`, which this compiler doesn't know")
+    })
 }
 
 /// The list of strings `key` of `j` (none: empty).

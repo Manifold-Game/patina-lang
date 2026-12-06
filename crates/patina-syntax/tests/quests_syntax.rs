@@ -72,7 +72,7 @@ fn a_data_kind_is_declared() {
     let p = clean(src);
     let sf = ast::SourceFile::cast(&p.tree).unwrap();
     let kinds: Vec<(bool, String, String)> = sf
-        .data_kinds()
+        .kind_items()
         .map(|d| {
             (
                 d.is_pub(),

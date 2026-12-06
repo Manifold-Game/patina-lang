@@ -25,11 +25,12 @@ macro_rules! view {
 }
 
 view!(SourceFile, SourceFile);
-view!(Component, Component);
-view!(BlockItem, BlockItem);
-view!(ItemItem, ItemItem);
-view!(BrushItem, BrushItem);
-view!(GizmoItem, GizmoItem);
+view!(KindItem, KindItem);
+view!(Modifier, Modifier);
+view!(ContextBlock, ContextBlock);
+view!(TriggerFamily, TriggerFamily);
+view!(TriggerOption, TriggerOption);
+view!(VarClause, VarClause);
 view!(RangeType, RangeType);
 view!(VarMember, VarMember);
 view!(UpgradeMember, UpgradeMember);
@@ -52,9 +53,7 @@ view!(FnMember, FnMember);
 view!(EmitStmt, EmitStmt);
 view!(IfExpr, IfExpr);
 view!(HostItem, HostItem);
-view!(AmountItem, AmountItem);
 view!(ImportItem, ImportItem);
-view!(DataItem, DataItem);
 view!(TypeAlias, TypeAlias);
 view!(MatchExpr, MatchExpr);
 view!(MatchArm, MatchArm);
@@ -63,7 +62,6 @@ view!(FailStmt, FailStmt);
 view!(WhileStmt, WhileStmt);
 view!(ForStmt, ForStmt);
 view!(DeferStmt, DeferStmt);
-view!(ServerStmt, ServerStmt);
 view!(WaitExpr, WaitExpr);
 view!(RaceArm, RaceArm);
 view!(StructItem, StructItem);
@@ -77,14 +75,14 @@ fn name_token(node: &SyntaxNode) -> Option<&SyntaxToken> {
     node.node(K::Name).and_then(|n| n.token_kind(K::Ident))
 }
 
-/// Whether an item's or member's modifiers, before its word, hold `pub`, a
-/// `deprecated("…")` among them read past [X6].
+/// Whether an item's or member's words before its keyword hold `pub`, a
+/// `deprecated("…")` among them read past [X6]. A host's modifiers are nodes of
+/// their own ([`Modifier`]), so never among these tokens.
 pub fn has_pub(node: &SyntaxNode) -> bool {
     let mut tokens = node.tokens().filter(|t| t.kind != K::Newline);
     while let Some(t) = tokens.next() {
         match t.text.as_str() {
             "pub" => return true,
-            "unique" | "client" => {}
             "deprecated" => {
                 for t in tokens.by_ref() {
                     if t.text == ")" {
@@ -104,7 +102,7 @@ pub fn deprecation(node: &SyntaxNode) -> Option<String> {
     let mut tokens = node.tokens().filter(|t| t.kind != K::Newline);
     while let Some(t) = tokens.next() {
         match t.text.as_str() {
-            "pub" | "unique" | "client" => {}
+            "pub" => {}
             "deprecated" => {
                 let mut why = String::new();
                 for t in tokens.by_ref() {
@@ -123,24 +121,10 @@ pub fn deprecation(node: &SyntaxNode) -> Option<String> {
 }
 
 impl<'a> SourceFile<'a> {
-    pub fn components(self) -> impl Iterator<Item = Component<'a>> {
-        self.0.nodes().filter_map(Component::cast)
-    }
-    /// `block Nightbloom { … }` [B1].
-    pub fn blocks(self) -> impl Iterator<Item = BlockItem<'a>> {
-        self.0.nodes().filter_map(BlockItem::cast)
-    }
-    /// `item Lantern { … }` [O6; items-1].
-    pub fn item_kinds(self) -> impl Iterator<Item = ItemItem<'a>> {
-        self.0.nodes().filter_map(ItemItem::cast)
-    }
-    /// `brush ScatterTrees { … }` [E1].
-    pub fn brushes(self) -> impl Iterator<Item = BrushItem<'a>> {
-        self.0.nodes().filter_map(BrushItem::cast)
-    }
-    /// `gizmo for Hinge { … }` [E5].
-    pub fn gizmos(self) -> impl Iterator<Item = GizmoItem<'a>> {
-        self.0.nodes().filter_map(GizmoItem::cast)
+    /// The declarations of the host's kinds, in order, whatever their word: the
+    /// host's surface profile says what each declares ([`KindItem::word`]).
+    pub fn kind_items(self) -> impl Iterator<Item = KindItem<'a>> {
+        self.0.nodes().filter_map(KindItem::cast)
     }
     pub fn enums(self) -> impl Iterator<Item = EnumItem<'a>> {
         self.0.nodes().filter_map(EnumItem::cast)
@@ -148,16 +132,9 @@ impl<'a> SourceFile<'a> {
     pub fn host_items(self) -> impl Iterator<Item = HostItem<'a>> {
         self.0.nodes().filter_map(HostItem::cast)
     }
-    pub fn amounts(self) -> impl Iterator<Item = AmountItem<'a>> {
-        self.0.nodes().filter_map(AmountItem::cast)
-    }
     /// `import beltworks.Conveyor as Belt` [D6, X1].
     pub fn imports(self) -> impl Iterator<Item = ImportItem<'a>> {
         self.0.nodes().filter_map(ImportItem::cast)
-    }
-    /// `pub data Chapter in "quests/"` [Q2].
-    pub fn data_kinds(self) -> impl Iterator<Item = DataItem<'a>> {
-        self.0.nodes().filter_map(DataItem::cast)
     }
     pub fn structs(self) -> impl Iterator<Item = StructItem<'a>> {
         self.0.nodes().filter_map(StructItem::cast)
@@ -230,14 +207,10 @@ impl<'a> StructItem<'a> {
     pub fn is_pub(self) -> bool {
         has_pub(self.0)
     }
-    /// `unique struct Ticket`: a value of it can't be copied, only handed over, and
-    /// can't vanish [A6; lang-core-4].
-    pub fn is_unique(self) -> bool {
-        self.0
-            .tokens()
-            .filter(|t| !t.kind.is_trivia())
-            .take_while(|t| t.text != "struct")
-            .any(|t| t.text == "unique")
+    /// The modifiers before `struct`: `unique` of `unique struct Ticket`
+    /// [A6; lang-core-4].
+    pub fn modifiers(self) -> impl Iterator<Item = Modifier<'a>> {
+        modifiers_of(self.0)
     }
     pub fn traits(self) -> Vec<&'a SyntaxToken> {
         trait_names(self.0)
@@ -270,10 +243,10 @@ impl<'a> FieldMember<'a> {
     pub fn default(self) -> Option<Expr<'a>> {
         self.0.nodes().find_map(Expr::cast)
     }
-    /// `any` before its name: a list of `ref`s of which one is enough
-    /// (`any requires_any: [ref Quest]`) [Q39].
-    pub fn any(self) -> Option<&'a SyntaxToken> {
-        self.0.token_text("any")
+    /// The modifiers before its name: `any` of `any requires_any: [ref Quest]`
+    /// [Q39].
+    pub fn modifiers(self) -> impl Iterator<Item = Modifier<'a>> {
+        modifiers_of(self.0)
     }
 }
 
@@ -343,15 +316,6 @@ impl<'a> ImportItem<'a> {
     }
 }
 
-impl<'a> AmountItem<'a> {
-    pub fn name(self) -> Option<&'a SyntaxToken> {
-        name_token(self.0)
-    }
-    pub fn is_pub(self) -> bool {
-        has_pub(self.0)
-    }
-}
-
 impl<'a> TypeAlias<'a> {
     /// The name it gives: `Critter`.
     pub fn name(self) -> Option<&'a SyntaxToken> {
@@ -363,20 +327,6 @@ impl<'a> TypeAlias<'a> {
     /// The type it names: `Entity with Stats, Brain`.
     pub fn ty(self) -> Option<TypeRef<'a>> {
         self.0.nodes().find_map(TypeRef::cast)
-    }
-}
-
-impl<'a> DataItem<'a> {
-    /// The struct each file is.
-    pub fn name(self) -> Option<&'a SyntaxToken> {
-        name_token(self.0)
-    }
-    pub fn is_pub(self) -> bool {
-        has_pub(self.0)
-    }
-    /// The folder, as written (quotes included).
-    pub fn folder(self) -> Option<&'a SyntaxToken> {
-        self.0.token_kind(K::Str)
     }
 }
 
@@ -705,19 +655,9 @@ impl<'a> EventMember<'a> {
     pub fn is_pub(self) -> bool {
         has_pub(self.0)
     }
-    /// `sync event`, `sync(owner) event`: its raises reach players' machines too
-    /// [C9].
-    pub fn sync(self) -> Option<SyncSpec> {
-        let node = self.0.node(K::SyncModifier)?;
-        let audience = node
-            .tokens()
-            .filter(|t| t.kind == K::Ident && t.text != "sync")
-            .map(|t| t.text.clone())
-            .next();
-        Some(SyncSpec {
-            range: node.range,
-            audience,
-        })
+    /// The modifiers before `event`: `sync(owner)` of `sync(owner) event` [C9].
+    pub fn modifiers(self) -> impl Iterator<Item = Modifier<'a>> {
+        modifiers_of(self.0)
     }
 }
 
@@ -829,20 +769,58 @@ pub enum ElseExpr<'a> {
     If(IfExpr<'a>),
 }
 
-impl<'a> Component<'a> {
-    /// `pub component`: dependents name it [X4].
+/// How a [`KindItem`] is written after its word.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ItemShape {
+    /// `word Name: Traits { members }`.
+    Body,
+    /// `word for Type { members }`.
+    For,
+    /// `word Name in "folder/"`.
+    InFolder,
+    /// `word Name` alone.
+    Bare,
+}
+
+impl<'a> KindItem<'a> {
+    /// The word that says which of the host's kinds it declares: `component` of
+    /// `pub client component Door { … }`.
+    pub fn word(self) -> Option<&'a SyntaxToken> {
+        self.0
+            .tokens()
+            .find(|t| t.kind == K::Ident && t.text != "pub" && t.text != "deprecated")
+    }
+    /// `pub`: dependents name it [X4].
     pub fn is_pub(self) -> bool {
         has_pub(self.0)
     }
+    /// The name it declares; none for the `for` shape.
     pub fn name(self) -> Option<&'a SyntaxToken> {
         name_token(self.0)
     }
-    /// `client component`: it runs on every machine and only changes looks [P6].
-    pub fn client(self) -> Option<&'a SyntaxToken> {
-        self.0
-            .tokens()
-            .take_while(|t| t.text != "component")
-            .find(|t| t.text == "client")
+    /// How it is written ([`ItemShape`]).
+    pub fn shape(self) -> ItemShape {
+        if self.0.token_text("for").is_some() {
+            ItemShape::For
+        } else if self.0.token_text("in").is_some() {
+            ItemShape::InFolder
+        } else if self.0.token_text("{").is_some() {
+            ItemShape::Body
+        } else {
+            ItemShape::Bare
+        }
+    }
+    /// The modifiers before its word: `client` of `client component Lamp`.
+    pub fn modifiers(self) -> impl Iterator<Item = Modifier<'a>> {
+        modifiers_of(self.0)
+    }
+    /// The type a `for` declaration is for: `Hinge` of `gizmo for Hinge`.
+    pub fn target(self) -> Option<TypeRef<'a>> {
+        self.0.nodes().find_map(TypeRef::cast)
+    }
+    /// The folder of an `in` declaration, as written (quotes included).
+    pub fn folder(self) -> Option<&'a SyntaxToken> {
+        self.0.token_kind(K::Str)
     }
     pub fn traits(self) -> Vec<&'a SyntaxToken> {
         trait_names(self.0)
@@ -851,12 +829,76 @@ impl<'a> Component<'a> {
     pub fn traits_qualified(self) -> Vec<(Option<&'a SyntaxToken>, &'a SyntaxToken)> {
         trait_names_qualified(self.0)
     }
+    /// Its members, in order: the checker says which its kind may have.
     pub fn members(self) -> impl Iterator<Item = Member<'a>> {
         members_of(self.0)
     }
 }
 
-/// A component's or a block's members, in order.
+/// The [`Modifier`]s among a node's children, in order.
+fn modifiers_of(node: &SyntaxNode) -> impl Iterator<Item = Modifier<'_>> {
+    node.nodes().filter_map(Modifier::cast)
+}
+
+impl<'a> Modifier<'a> {
+    /// Its word: `sync` of `sync(owner)`.
+    pub fn word(self) -> Option<&'a SyntaxToken> {
+        self.0.token_kind(K::Ident)
+    }
+    /// The word in its brackets: `owner` of `sync(owner)`.
+    pub fn arg(self) -> Option<&'a SyntaxToken> {
+        self.0.tokens().filter(|t| t.kind == K::Ident).nth(1)
+    }
+    /// Whether its word is `word`.
+    pub fn is(self, word: &str) -> bool {
+        self.word().is_some_and(|t| t.text == word)
+    }
+}
+
+impl<'a> ContextBlock<'a> {
+    /// Its word: `server` of `server { … }`.
+    pub fn keyword(self) -> Option<&'a SyntaxToken> {
+        self.0.token_kind(K::Ident)
+    }
+    pub fn body(self) -> Option<Block<'a>> {
+        self.0.nodes().find_map(Block::cast)
+    }
+}
+
+impl<'a> TriggerFamily<'a> {
+    /// The family's word: `request` of `on request sell(…)`.
+    pub fn word(self) -> Option<&'a SyntaxToken> {
+        self.0.token_kind(K::Ident)
+    }
+    /// The trigger's name: `sell` of `on request sell(…)`.
+    pub fn name(self) -> Option<&'a SyntaxToken> {
+        name_token(self.0)
+    }
+}
+
+impl<'a> TriggerOption<'a> {
+    /// The option's word: `chance` of `, chance: 0.05`.
+    pub fn word(self) -> Option<&'a SyntaxToken> {
+        self.0.token_kind(K::Ident)
+    }
+    /// Its value: `0.05` of `, chance: 0.05`.
+    pub fn value(self) -> Option<Expr<'a>> {
+        self.0.nodes().find_map(Expr::cast)
+    }
+}
+
+impl<'a> VarClause<'a> {
+    /// The clause's word: `merge` of `merge .mean`.
+    pub fn word(self) -> Option<&'a SyntaxToken> {
+        self.0.token_kind(K::Ident)
+    }
+    /// The case it names: `mean` of `merge .mean`.
+    pub fn case(self) -> Option<&'a SyntaxToken> {
+        name_token(self.0)
+    }
+}
+
+/// A declaration's members, in order.
 fn members_of(node: &SyntaxNode) -> impl Iterator<Item = Member<'_>> {
     node.nodes().filter_map(|n| match n.kind {
         K::VarMember => Some(Member::Var(VarMember(n))),
@@ -868,121 +910,6 @@ fn members_of(node: &SyntaxNode) -> impl Iterator<Item = Member<'_>> {
         K::UpgradeMember => Some(Member::Upgrade(UpgradeMember(n))),
         _ => None,
     })
-}
-
-impl<'a> BlockItem<'a> {
-    pub fn name(self) -> Option<&'a SyntaxToken> {
-        name_token(self.0)
-    }
-    /// `pub block Conveyor`: other mods can name it [X5].
-    pub fn is_pub(self) -> bool {
-        has_pub(self.0)
-    }
-    /// The `block` word, where what is said of the item as a whole points.
-    pub fn keyword(self) -> Option<&'a SyntaxToken> {
-        self.0.token_text("block")
-    }
-    /// A word written before `block` (`pub`, `client`), which a block can't take.
-    pub fn modifier(self) -> Option<&'a SyntaxToken> {
-        self.0
-            .tokens()
-            .take_while(|t| t.text != "block")
-            .find(|t| t.kind == K::Ident)
-    }
-    pub fn traits(self) -> Vec<&'a SyntaxToken> {
-        trait_names(self.0)
-    }
-    /// [`Self::traits`], each with the word that qualifies it (`engine.Motion`).
-    pub fn traits_qualified(self) -> Vec<(Option<&'a SyntaxToken>, &'a SyntaxToken)> {
-        trait_names_qualified(self.0)
-    }
-    /// Its members, read as a component's are: the checker says which a block may
-    /// have (`var` is not one) [B2].
-    pub fn members(self) -> impl Iterator<Item = Member<'a>> {
-        members_of(self.0)
-    }
-}
-
-impl<'a> ItemItem<'a> {
-    pub fn name(self) -> Option<&'a SyntaxToken> {
-        name_token(self.0)
-    }
-    /// The `item` word, where what is said of the item as a whole points.
-    pub fn keyword(self) -> Option<&'a SyntaxToken> {
-        self.0.token_text("item")
-    }
-    /// A word written before `item` (`pub`, `client`), which an item can't take.
-    pub fn modifier(self) -> Option<&'a SyntaxToken> {
-        self.0
-            .tokens()
-            .take_while(|t| t.text != "item")
-            .find(|t| t.kind == K::Ident)
-    }
-    /// `Carried` and the traits it offers.
-    pub fn traits(self) -> Vec<&'a SyntaxToken> {
-        trait_names(self.0)
-    }
-    /// [`Self::traits`], each with the word that qualifies it (`engine.Motion`).
-    pub fn traits_qualified(self) -> Vec<(Option<&'a SyntaxToken>, &'a SyntaxToken)> {
-        trait_names_qualified(self.0)
-    }
-    /// Its members, read as a component's: the checker says which an item may have.
-    pub fn members(self) -> impl Iterator<Item = Member<'a>> {
-        members_of(self.0)
-    }
-}
-
-impl<'a> BrushItem<'a> {
-    pub fn name(self) -> Option<&'a SyntaxToken> {
-        name_token(self.0)
-    }
-    /// The `brush` word, where what is said of the item as a whole points.
-    pub fn keyword(self) -> Option<&'a SyntaxToken> {
-        self.0.token_text("brush")
-    }
-    /// A word written before `brush` (`pub`, `client`), which a brush can't take.
-    pub fn modifier(self) -> Option<&'a SyntaxToken> {
-        self.0
-            .tokens()
-            .take_while(|t| t.text != "brush")
-            .find(|t| t.kind == K::Ident)
-    }
-    /// Traits after its name, which a brush can't offer.
-    pub fn traits(self) -> Vec<&'a SyntaxToken> {
-        trait_names(self.0)
-    }
-    /// [`Self::traits`], each with the word that qualifies it (`engine.Motion`).
-    pub fn traits_qualified(self) -> Vec<(Option<&'a SyntaxToken>, &'a SyntaxToken)> {
-        trait_names_qualified(self.0)
-    }
-    /// Its members, read as a component's are: the checker says which a brush may
-    /// have (settings, `on stroke`, `fn cell`, `fn mask` and its own functions) [E2, E3].
-    pub fn members(self) -> impl Iterator<Item = Member<'a>> {
-        members_of(self.0)
-    }
-}
-
-impl<'a> GizmoItem<'a> {
-    /// The component it is for: `Hinge` of `gizmo for Hinge`.
-    pub fn target(self) -> Option<TypeRef<'a>> {
-        self.0.nodes().find_map(TypeRef::cast)
-    }
-    /// The `gizmo` word, where what is said of the item as a whole points.
-    pub fn keyword(self) -> Option<&'a SyntaxToken> {
-        self.0.token_text("gizmo")
-    }
-    /// A word written before `gizmo` (`pub`, `client`), which a gizmo can't take.
-    pub fn modifier(self) -> Option<&'a SyntaxToken> {
-        self.0
-            .tokens()
-            .take_while(|t| t.text != "gizmo")
-            .find(|t| t.kind == K::Ident)
-    }
-    /// Its members, read as a component's are: the checker says which a gizmo may
-    /// have (`on draw` and its own functions) [E5].
-    pub fn members(self) -> impl Iterator<Item = Member<'a>> {
-        members_of(self.0)
-    }
 }
 
 impl<'a> RangeType<'a> {
@@ -1004,14 +931,6 @@ impl<'a> RangeType<'a> {
     }
 }
 
-/// `sync`, `sync(owner)`: who sees a var [C4].
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SyncSpec {
-    pub range: TextRange,
-    /// `None` for plain `sync`; `Some("owner")` for `sync(owner)`.
-    pub audience: Option<String>,
-}
-
 impl<'a> VarMember<'a> {
     pub fn name(self) -> Option<&'a SyntaxToken> {
         name_token(self.0)
@@ -1020,17 +939,9 @@ impl<'a> VarMember<'a> {
     pub fn is_pub(self) -> bool {
         has_pub(self.0)
     }
-    pub fn sync(self) -> Option<SyncSpec> {
-        let node = self.0.node(K::SyncModifier)?;
-        let audience = node
-            .tokens()
-            .filter(|t| t.kind == K::Ident && t.text != "sync")
-            .map(|t| t.text.clone())
-            .next();
-        Some(SyncSpec {
-            range: node.range,
-            audience,
-        })
+    /// The modifiers before `var`: `sync(owner)` of `sync(owner) var` [C4].
+    pub fn modifiers(self) -> impl Iterator<Item = Modifier<'a>> {
+        modifiers_of(self.0)
     }
     pub fn ty(self) -> Option<TypeRef<'a>> {
         self.0.nodes().find_map(TypeRef::cast)
@@ -1038,15 +949,9 @@ impl<'a> VarMember<'a> {
     pub fn init(self) -> Option<Expr<'a>> {
         self.0.nodes().find_map(Expr::cast)
     }
-    /// Its merge rule: `mean` of `merge .mean` [items-1, R2].
-    pub fn merge_rule(self) -> Option<&'a SyntaxToken> {
-        self.0
-            .node(K::MergeClause)
-            .and_then(|m| m.nodes().find_map(|n| n.token_kind(K::Ident)))
-    }
-    /// The whole `merge .mean` clause, where its diagnostics point.
-    pub fn merge_clause(self) -> Option<TextRange> {
-        self.0.node(K::MergeClause).map(|m| m.range)
+    /// The host's clauses after its value: `merge .mean` [items-1, R2].
+    pub fn clauses(self) -> impl Iterator<Item = VarClause<'a>> {
+        self.0.nodes().filter_map(VarClause::cast)
     }
     /// Its old names, newest first: `was items_on_belt` [O5].
     pub fn was(self) -> Vec<&'a SyntaxToken> {
@@ -1110,12 +1015,13 @@ impl<'a> Handler<'a> {
     pub fn event_range(self) -> TextRange {
         self.0
             .node(K::EventRef)
-            .or_else(|| self.0.node(K::RequestRef))
+            .or_else(|| self.0.node(K::TriggerFamily))
             .map_or(self.0.range, |n| n.range)
     }
-    /// `on request sell(…)`: the request's name [A7]. None for any other handler.
-    pub fn request(self) -> Option<&'a SyntaxToken> {
-        name_token(self.0.node(K::RequestRef)?)
+    /// `request sell` of `on request sell(…)`: a trigger of one of the host's
+    /// families [A7]. None for any other handler.
+    pub fn family(self) -> Option<TriggerFamily<'a>> {
+        self.0.nodes().find_map(TriggerFamily::cast)
     }
     pub fn params(self) -> impl Iterator<Item = Param<'a>> {
         self.0
@@ -1134,23 +1040,21 @@ impl<'a> Handler<'a> {
     pub fn every_random(self) -> Option<&'a SyntaxToken> {
         self.0.token_text("~")
     }
-    /// The chance of `on every 20t, chance: 0.05` [B4].
-    pub fn chance(self) -> Option<Expr<'a>> {
-        self.0.node(K::ChanceClause)?.nodes().find_map(Expr::cast)
+    /// The host's options after an `every` interval: `, chance: 0.05` [B4].
+    pub fn options(self) -> impl Iterator<Item = TriggerOption<'a>> {
+        self.0.nodes().filter_map(TriggerOption::cast)
     }
-    /// The whole `, chance: …` clause.
-    pub fn chance_range(self) -> Option<TextRange> {
-        self.0.node(K::ChanceClause).map(|n| n.range)
-    }
-    /// The first keyword (`predicted` or `on`): where a handler's header starts.
+    /// The first word: where a handler's header starts (its first modifier's, or
+    /// `on`).
     pub fn keyword(self) -> Option<&'a SyntaxToken> {
-        self.0
-            .token_text("predicted")
+        self.modifiers()
+            .next()
+            .and_then(Modifier::word)
             .or_else(|| self.0.token_text("on"))
     }
-    /// `predicted on …`: it also runs on the presser's machine [P2].
-    pub fn predicted(self) -> Option<&'a SyntaxToken> {
-        self.0.token_text("predicted")
+    /// The modifiers before `on`: `predicted` of `predicted on press(…)` [P2].
+    pub fn modifiers(self) -> impl Iterator<Item = Modifier<'a>> {
+        modifiers_of(self.0)
     }
     /// The values written among its parameters: `on press(@game:cast)` [P1].
     pub fn args(self) -> impl Iterator<Item = Arg<'a>> {
@@ -1182,10 +1086,11 @@ impl<'a> Param<'a> {
     pub fn look(self) -> Option<&'a SyntaxToken> {
         self.0.token_text("look")
     }
-    /// `sum` before its name: an enum case's field a raise sums
-    /// (`picked_up(kind: Item, sum amount: int)`) [rung 13, E4].
-    pub fn sum(self) -> Option<&'a SyntaxToken> {
-        self.0.token_text("sum")
+    /// The modifiers before an enum case's field: `sum` of `picked_up(kind:
+    /// Item, sum amount: int)` [rung 13, E4]. A parameter's word before its name is
+    /// its label ([`Self::inner`]), never a modifier.
+    pub fn modifiers(self) -> impl Iterator<Item = Modifier<'a>> {
+        modifiers_of(self.0)
     }
     /// Its default: `as: Style = .chat`.
     pub fn default(self) -> Option<Expr<'a>> {
@@ -1287,8 +1192,8 @@ pub enum Stmt<'a> {
     While(WhileStmt<'a>),
     For(ForStmt<'a>),
     Defer(DeferStmt<'a>),
-    /// `server { … }` [P2].
-    Server(ServerStmt<'a>),
+    /// `server { … }`: a block in one of the host's contexts [P2].
+    Context(ContextBlock<'a>),
     /// `break` [M8].
     Break(BreakStmt<'a>),
     /// `continue` [M8].
@@ -1310,7 +1215,7 @@ impl<'a> Stmt<'a> {
             Stmt::While(s) => s.0,
             Stmt::For(s) => s.0,
             Stmt::Defer(s) => s.0,
-            Stmt::Server(s) => s.0,
+            Stmt::Context(s) => s.0,
             Stmt::Break(s) => s.0,
             Stmt::Continue(s) => s.0,
             Stmt::Error(n) => n,
@@ -1331,7 +1236,7 @@ impl<'a> Block<'a> {
             K::WhileStmt => Some(Stmt::While(WhileStmt(n))),
             K::ForStmt => Some(Stmt::For(ForStmt(n))),
             K::DeferStmt => Some(Stmt::Defer(DeferStmt(n))),
-            K::ServerStmt => Some(Stmt::Server(ServerStmt(n))),
+            K::ContextBlock => Some(Stmt::Context(ContextBlock(n))),
             K::BreakStmt => Some(Stmt::Break(BreakStmt(n))),
             K::ContinueStmt => Some(Stmt::Continue(ContinueStmt(n))),
             K::Error => Some(Stmt::Error(n)),
@@ -1825,15 +1730,6 @@ impl<'a> ForStmt<'a> {
 }
 
 impl<'a> DeferStmt<'a> {
-    pub fn body(self) -> Option<Block<'a>> {
-        self.0.nodes().find_map(Block::cast)
-    }
-}
-
-impl<'a> ServerStmt<'a> {
-    pub fn keyword(self) -> Option<&'a SyntaxToken> {
-        self.0.token_text("server")
-    }
     pub fn body(self) -> Option<Block<'a>> {
         self.0.nodes().find_map(Block::cast)
     }

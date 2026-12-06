@@ -50,7 +50,8 @@ pub(crate) fn data_held(
                     .or_insert((*file, e));
             }
         }
-        for d in sf.data_kinds().filter(|d| d.is_pub()) {
+        let records = p.words().items(sf, crate::surface::KindClass::Records);
+        for d in records.filter(|d| d.is_pub()) {
             if let Some(n) = d.name() {
                 todo.push(declared_as(file, &n.text));
             }

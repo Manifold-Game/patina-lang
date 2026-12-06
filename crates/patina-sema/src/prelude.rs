@@ -14,6 +14,7 @@ use patina_syntax::ast::{self, HostKind};
 use patina_syntax::{TextRange, parse_file};
 
 use crate::diag::Diagnostic;
+use crate::surface::{KindClass, ModifierClass, Words};
 use crate::ty::{HostTy, Repr, Ty};
 
 /// A `host type`.
@@ -228,6 +229,10 @@ pub struct TraitSig {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct HostPrelude {
+    /// The host's words: its kinds of declaration, modifiers, contexts and
+    /// triggers, and the words its prelude writes for type representations
+    /// ([`crate::surface`]). Empty for a host with none.
+    pub surface: patina_host::SurfaceProfile,
     pub types: Vec<HostTypeSig>,
     pub enums: Vec<EnumSig>,
     /// Enums whose cases carry values (each a [`Ty::Payload`]) [A3].
@@ -1192,15 +1197,26 @@ fn doc_above(src: &str, range: TextRange) -> String {
     lines.join(" ")
 }
 
-/// Read a prelude. Mistakes in it are the host's, reported as diagnostics.
-pub fn read(src: &str) -> (HostPrelude, Vec<Diagnostic>) {
+impl HostPrelude {
+    /// The host's words, read through its surface profile ([`crate::surface`]).
+    pub fn words(&self) -> crate::surface::Words<'_> {
+        crate::surface::Words(&self.surface)
+    }
+}
+
+/// Read a prelude, in the words of the host's `surface` profile. Mistakes in it are
+/// the host's, reported as diagnostics.
+pub fn read(src: &str, surface: &patina_host::SurfaceProfile) -> (HostPrelude, Vec<Diagnostic>) {
     let parse = parse_file(src);
     let mut diags: Vec<Diagnostic> = parse
         .errors
         .iter()
         .map(|e| Diagnostic::error(e.code, e.range, e.message.clone()))
         .collect();
-    let mut p = HostPrelude::default();
+    let mut p = HostPrelude {
+        surface: surface.clone(),
+        ..HostPrelude::default()
+    };
     let Some(sf) = ast::SourceFile::cast(&parse.tree) else {
         return (p, diags);
     };
@@ -1211,18 +1227,23 @@ pub fn read(src: &str) -> (HostPrelude, Vec<Diagnostic>) {
         }
         let names = item.names();
         let Some(name) = names.first() else { continue };
-        let (repr, asset_kind) = match names.get(1).map(|t| t.text.as_str()) {
+        // The host's word for a representation, as its profile maps it, or the
+        // representation's own name.
+        let word = names.get(1).map(|t| t.text.as_str());
+        let repr_name = word.map(|w| surface.types.reprs.get(w).map_or(w, String::as_str));
+        let (repr, asset_kind) = match repr_name {
             Some("asset") => (Repr::Asset, names.get(2).map(|t| t.text.clone())),
             Some("entity") => (Repr::Entity, None),
-            Some("part") => (Repr::EntityName, None),
+            Some("entity_name") => (Repr::EntityName, None),
             Some("unit") => (Repr::Unit, None),
             Some("placed") => (Repr::Placed, None),
             Some("point") => (Repr::Point, None),
             Some("hit") => (Repr::Hit, None),
             Some("stack") => (Repr::Stack, None),
-            Some("blockpos") => (Repr::BlockPos, None),
+            Some("block_pos") => (Repr::BlockPos, None),
             Some("handle") => (Repr::Handle, None),
-            other => {
+            _ => {
+                let other = word;
                 diags.push(Diagnostic::error(
                     "P0801",
                     item.range(),
@@ -1543,6 +1564,9 @@ pub fn declare_types_from(
 ) -> Vec<(String, Diagnostic)> {
     use crate::ty::{PayloadTy, StructTy};
     let mut diags: Vec<(String, Diagnostic)> = Vec::new();
+    // The host's words, apart from the prelude this fills in.
+    let surface = prelude.surface.clone();
+    let host = Words(&surface);
     let files: Vec<(&str, &patina_syntax::SyntaxNode)> =
         all.iter().map(|f| (f.path, f.tree)).collect();
     let files = &files[..];
@@ -1834,7 +1858,7 @@ pub fn declare_types_from(
             sf.structs()
                 .filter_map(|s| s.name())
                 .chain(sf.enums().filter_map(|e| e.name()))
-                .chain(sf.components().filter_map(|c| c.name()))
+                .chain(host.items(sf, KindClass::Attached).filter_map(|c| c.name()))
                 .any(|n| n.text == SCRIPT)
         })
     });
@@ -1993,7 +2017,10 @@ pub fn declare_types_from(
                                     given.push(prm.default().and_then(|d| {
                                         field_default(d, &pn.text, ty, prelude, &mut found)
                                     }));
-                                    if prm.sum().is_some() {
+                                    if host
+                                        .modifier(prm.modifiers(), ModifierClass::TickSum)
+                                        .is_some()
+                                    {
                                         if let Some(d) = case_sum_mistake(
                                             c.name().map_or("", |n| n.text.as_str()),
                                             pn,
@@ -2083,7 +2110,8 @@ pub fn declare_types_from(
                                 field_ranges.push(f.ty().map_or(fname.range, |t| t.range()));
                                 // `any` marks a list of `ref`s, of which one is
                                 // enough [Q39].
-                                if let Some(word) = f.any()
+                                let any = host.marked(f.modifiers(), ModifierClass::RefWayOut);
+                                if let Some(word) = any
                                     && (r.is_none() || !matches!(ty, Ty::List(_)))
                                 {
                                     found.push(
@@ -2091,8 +2119,8 @@ pub fn declare_types_from(
                                             "P0631",
                                             word.range,
                                             format!(
-                                                "`any` marks a list of `ref`s, and `{}` isn't one",
-                                                fname.text
+                                                "`{}` marks a list of `ref`s, and `{}` isn't one",
+                                                word.text, fname.text
                                             ),
                                         )
                                         .help(
@@ -2100,7 +2128,7 @@ pub fn declare_types_from(
                                         ),
                                     );
                                 }
-                                any_of.push(f.any().is_some() && r.is_some());
+                                any_of.push(any.is_some() && r.is_some());
                                 fields.push((fname.text.clone(), ty));
                                 refs.push(r);
                                 scripts.push(sc);
@@ -2117,7 +2145,9 @@ pub fn declare_types_from(
                             let ty = Ty::strukt(StructTy {
                                 name: held.clone(),
                                 fields,
-                                unique: s.is_unique(),
+                                unique: host
+                                    .modifier(s.modifiers(), ModifierClass::Affine)
+                                    .is_some(),
                                 host: prelude.host_structs.is_none(),
                             });
                             let was = s.was();
@@ -2400,7 +2430,7 @@ pub fn declare_types_from(
         };
         let origin = origin_of(file);
         if origin.is_some() {
-            deprecations(sf, &mut prelude.deprecated);
+            deprecations(sf, host, &mut prelude.deprecated);
         }
         let named = sf
             .enums()
@@ -2431,7 +2461,7 @@ pub fn declare_types_from(
         .filter(|(file, _)| !file.is_empty() && origin_of(file).is_none())
         .filter_map(|(_, tree)| ast::SourceFile::cast(tree))
         .flat_map(|sf| {
-            sf.components()
+            host.items(sf, KindClass::Attached)
                 .filter(|c| !c.is_pub())
                 .filter_map(|c| c.name().map(|n| n.text.clone()))
                 .collect::<Vec<_>>()
@@ -2506,7 +2536,7 @@ pub fn declare_types_from(
         // on the surface too, so what they take, give, carry and hold is `pub` [X4]. A
         // var with no type written is what its starting value names
         // (`pub var mood = Mood.glad`).
-        for c in sf.components().filter(|c| c.is_pub()) {
+        for c in host.items(sf, KindClass::Attached).filter(|c| c.is_pub()) {
             let Some(cname) = c.name() else { continue };
             for m in c.members() {
                 let (member, what, names) = match m {
@@ -2675,7 +2705,11 @@ fn private_on_surfaces<'a>(
         let Some(sf) = ast::SourceFile::cast(tree) else {
             continue;
         };
-        for c in sf.components().filter(|c| c.is_pub()) {
+        for c in prelude
+            .words()
+            .items(sf, KindClass::Attached)
+            .filter(|c| c.is_pub())
+        {
             let Some(cname) = c.name() else { continue };
             for m in c.members() {
                 let (member, types): (_, Vec<Option<ast::TypeRef<'_>>>) = match m {
@@ -3028,6 +3062,7 @@ fn data_kinds<'a>(
     out: &dyn Fn(&str, &patina_syntax::SyntaxToken) -> bool,
     diags: &mut Vec<(String, Diagnostic)>,
 ) {
+    let surface = prelude.surface.clone();
     // A dependency's kind: its root is the dependency's own struct, as its surface
     // declares it. One whose root isn't in scope (a name two dependencies share,
     // or one the mod's own type took) has no files the build can check; the
@@ -3039,7 +3074,8 @@ fn data_kinds<'a>(
         let Some(sf) = ast::SourceFile::cast(tree) else {
             continue;
         };
-        for d in sf.data_kinds().filter(|d| d.is_pub()) {
+        let records = Words(&surface).items(sf, KindClass::Records);
+        for d in records.filter(|d| d.is_pub()) {
             let Some(n) = d.name() else { continue };
             let Some(root) = prelude.structs.iter().position(|s| {
                 s.name == n.text && prelude.origins.get(&n.text).map(String::as_str) == Some(origin)
@@ -3098,7 +3134,7 @@ fn data_kinds<'a>(
         let Some(sf) = ast::SourceFile::cast(tree) else {
             continue;
         };
-        for d in sf.data_kinds() {
+        for d in Words(&surface).items(sf, KindClass::Records) {
             let Some(n) = d.name() else { continue };
             if out(file, n) {
                 continue;
@@ -3467,6 +3503,7 @@ fn field_default(
 /// `pub var`, a struct's field, a trait's function) [X6; crossmod-1 I].
 pub(crate) fn deprecations(
     sf: ast::SourceFile<'_>,
+    host: Words<'_>,
     out: &mut std::collections::BTreeMap<String, String>,
 ) {
     let mut put = |node: &patina_syntax::SyntaxNode, name: Option<&patina_syntax::SyntaxToken>| {
@@ -3483,7 +3520,7 @@ pub(crate) fn deprecations(
     for t in sf.traits() {
         put(t.syntax(), t.name());
     }
-    for a in sf.amounts() {
+    for a in host.items(sf, KindClass::Conserved) {
         put(a.syntax(), a.name());
     }
     // A struct's fields and a trait's functions, as `Struct.field` and
@@ -3504,7 +3541,7 @@ pub(crate) fn deprecations(
             }
         }
     }
-    for c in sf.components() {
+    for c in host.items(sf, KindClass::Attached) {
         let Some(name) = c.name() else { continue };
         if let Some(why) = ast::deprecation(c.syntax()) {
             out.insert(name.text.clone(), why);

@@ -79,7 +79,7 @@ fn published(d: &HostDescription) -> BTreeSet<Name> {
 /// `guest:` target is the backend's own and names nothing in `host.json`.
 fn prelude_targets(fail_codes: &[String]) -> Vec<(Sort, String, String)> {
     let text = patina_manifold::bindings::prelude_text(fail_codes);
-    let (p, diags) = patina_sema::prelude::read(&text);
+    let (p, diags) = patina_sema::prelude::read(&text, &patina_manifold::bindings::surface());
     assert!(diags.is_empty(), "the Manifold prelude: {diags:?}");
     let mut out = Vec::new();
     for m in p.all_members() {

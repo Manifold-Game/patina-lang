@@ -712,7 +712,7 @@ impl Backend {
         let hooks = bundle.description.brain_hooks.clone().ok_or(
             "this engine's host description lists no brain hook tables (`exports.brain_hooks`: E10, E12)",
         )?;
-        let mut prelude = bindings::prelude(&hooks.fail_codes);
+        let mut prelude = bindings::prelude(&hooks.fail_codes, &bundle.description.surface);
         let resolved = bindings::resolve(&bundle, &prelude)?;
         // The engine translates text on each reader's machine: a text value is its
         // message (`LocalizedText`) [C11; screens-text-1].

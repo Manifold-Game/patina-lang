@@ -91,10 +91,9 @@ Why this split:
   and the wasm-only dependencies leak into the language server's build. The split costs
   some `pub` surface; it is worth it.
 
-The existing `patina-syntax` recogniser (written to check the grammar against the corpus)
-stays until the tree-building parser accepts the whole corpus; the corpus runner then
-switches over and the recogniser is deleted. Until then the gap report keeps measuring
-the grammar.
+The first `patina-syntax` recogniser (written to check the grammar against the corpus)
+is gone: the tree-building parser accepts the whole corpus, and the ladder's first rung
+measures it.
 
 ## Front end
 

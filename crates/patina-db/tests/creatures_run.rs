@@ -448,7 +448,8 @@ fn a_gift_befriends() {
 /// The interpreter's front end over `backend`'s prelude, with its host's fail codes
 /// in place, as the backend reads the prelude.
 fn front(backend: &patina_manifold::Backend) -> patina_interp::front::Front {
-    patina_interp::front::Front::new(patina_manifold::bindings::prelude_text(
-        &backend.hooks.fail_codes,
-    ))
+    patina_interp::front::Front::new(
+        patina_manifold::bindings::prelude_text(&backend.hooks.fail_codes),
+        patina_manifold::bindings::surface(),
+    )
 }

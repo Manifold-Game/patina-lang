@@ -18,6 +18,8 @@ use patina_syntax::{SyntaxKind, SyntaxToken, TextRange};
 
 use crate::diag::{Diagnostic, Edit};
 use crate::items::{BlockSig, ComponentSig, ItemCx};
+use crate::surface::Words;
+use patina_host::surface::{SideRole, TriggerOptionClass};
 
 /// Where a mod lists its blocks, as messages name it.
 pub const DECLARED: &str = "data/declarations/blocks.ron";
@@ -47,22 +49,34 @@ pub const RESERVED_NAMES: &[&str] = &[
 /// What the checker makes of `block Name { … }`'s header: the definition it is
 /// typed from, matched by the key's name (`Nightbloom` is `…:nightbloom`).
 pub fn block_sig(
-    b: ast::BlockItem<'_>,
+    b: ast::KindItem<'_>,
     name: &SyntaxToken,
     cx: &ItemCx<'_>,
     diags: &mut Vec<Diagnostic>,
 ) -> BlockSig {
-    let keyword = b.keyword().map_or(b.range(), |t| t.range);
-    // `pub block Conveyor`: other mods can name it [X5]. `client` can't stand there.
-    if let Some(m) = b.modifier().filter(|m| m.text != "pub") {
+    let keyword = b.word().map_or(b.range(), |t| t.range);
+    let words = cx.words();
+    // `pub block Conveyor`: other mods can name it [X5]. A side can't stand there:
+    // a block's code is the authority's. (A word the host doesn't know is said
+    // where every modifier is checked, `surface::check`.)
+    let known = b
+        .modifiers()
+        .filter_map(|m| m.word())
+        .find(|w| words.0.modifier(&w.text).is_some());
+    if let Some(m) = known {
+        let local = words.side(b.modifiers(), SideRole::Local).is_some();
+        let kind = b.word().map_or("block", |w| w.text.as_str());
         diags.push(
             Diagnostic::error(
                 "P0452",
                 m.range,
-                if m.text == "client" {
-                    "a block's code is the server's: `client` is for components".to_string()
+                if local {
+                    format!(
+                        "a {kind}'s code is the server's: `{}` is for components",
+                        m.text
+                    )
                 } else {
-                    format!("`{}` can't stand before `block`", m.text)
+                    format!("`{}` can't stand before `{kind}`", m.text)
                 },
             )
             .fix(format!("Remove `{}`", m.text), m.range, ""),
@@ -673,7 +687,11 @@ fn fits(value: &str, ty: crate::ty::Ty) -> bool {
 /// ticks (`20t`) is the engine's count of ticks, and one that is a setting times
 /// or over a number (`grow_time / 2`, `stages * 20t`) follows the setting when it
 /// changes [blocks-1b]. `None` when this compiler can't work it out.
-pub fn timer_form(h: ast::Handler<'_>, sig: &ComponentSig) -> Option<crate::items::BlockTimer> {
+pub fn timer_form(
+    h: ast::Handler<'_>,
+    words: Words<'_>,
+    sig: &ComponentSig,
+) -> Option<crate::items::BlockTimer> {
     use crate::items::BlockTimer;
     let written = h.interval()?;
     if let ExprKind::Binary {
@@ -683,7 +701,7 @@ pub fn timer_form(h: ast::Handler<'_>, sig: &ComponentSig) -> Option<crate::item
     } = written.kind()
         && op.text == ".."
         && h.every_random().is_none()
-        && h.chance().is_none()
+        && words.chance(h).is_none()
     {
         let (lo, hi) = (interval(a, sig)?, interval(b, sig)?);
         // Both the same count, or the engine's seconds and ticks apart: only a
@@ -697,7 +715,7 @@ pub fn timer_form(h: ast::Handler<'_>, sig: &ComponentSig) -> Option<crate::item
     if h.every_random().is_some() {
         return Some(BlockTimer::Memoryless(every));
     }
-    if let Some(c) = h.chance() {
+    if let Some(c) = words.chance(h) {
         let chance = number(c, sig)?;
         return (0.0..=1.0).contains(&chance).then_some(BlockTimer::Chance {
             step: every,
@@ -918,7 +936,12 @@ fn part(e: ast::Expr<'_>, sig: &ComponentSig) -> Option<Part> {
 /// [B4], each at its part: a name that is no setting of the block (P0471), an interval
 /// that isn't worked out from numbers and settings (P0475, at `at`), a chance that is
 /// no number from 0 to 1 (P0470). Else P0475.
-pub fn timer_refused(h: ast::Handler<'_>, sig: &ComponentSig, at: TextRange) -> Vec<Diagnostic> {
+pub fn timer_refused(
+    h: ast::Handler<'_>,
+    words: Words<'_>,
+    sig: &ComponentSig,
+    at: TextRange,
+) -> Vec<Diagnostic> {
     let mut out = Vec::new();
     if let Some(x) = h.interval() {
         let ranged = match x.kind() {
@@ -926,7 +949,7 @@ pub fn timer_refused(h: ast::Handler<'_>, sig: &ComponentSig, at: TextRange) -> 
                 lhs: Some(a),
                 op,
                 rhs: Some(b),
-            } if op.text == ".." && h.every_random().is_none() && h.chance().is_none() => {
+            } if op.text == ".." && h.every_random().is_none() && words.chance(h).is_none() => {
                 interval(a, sig).is_some() && interval(b, sig).is_some()
             }
             _ => interval(x, sig).is_some(),
@@ -937,7 +960,7 @@ pub fn timer_refused(h: ast::Handler<'_>, sig: &ComponentSig, at: TextRange) -> 
             out.push(how_often_unknown(at));
         }
     }
-    if let Some(c) = h.chance() {
+    if let Some(c) = words.chance(h) {
         if let Some(d) = not_setting(c, sig, "its chance") {
             out.push(d);
         } else if number(c, sig).is_none_or(|x| !(0.0..=1.0).contains(&x)) {
@@ -982,7 +1005,7 @@ fn how_often_unknown(at: TextRange) -> Diagnostic {
 /// the engine can't follow (`1 / fire_rate`, `grow_time + 5s`): it is worked out
 /// when the mod loads, so a change of the setting is felt after a restart
 /// [blocks-1b].
-pub fn timer_fixed(h: ast::Handler<'_>, sig: &ComponentSig) -> Vec<Diagnostic> {
+pub fn timer_fixed(h: ast::Handler<'_>, words: Words<'_>, sig: &ComponentSig) -> Vec<Diagnostic> {
     let Some(written) = h.interval() else {
         return Vec::new();
     };
@@ -991,7 +1014,9 @@ pub fn timer_fixed(h: ast::Handler<'_>, sig: &ComponentSig) -> Vec<Diagnostic> {
             lhs: Some(a),
             op,
             rhs: Some(b),
-        } if op.text == ".." && h.every_random().is_none() && h.chance().is_none() => vec![a, b],
+        } if op.text == ".." && h.every_random().is_none() && words.chance(h).is_none() => {
+            vec![a, b]
+        }
         _ => vec![written],
     };
     parts
@@ -1228,6 +1253,7 @@ pub fn needed_by_block(
 /// it. A range timer has nowhere to take it, so nothing is said there.
 pub fn chance_in_if(
     h: ast::Handler<'_>,
+    words: Words<'_>,
     sig: &ComponentSig,
     form: &crate::items::BlockTimer,
 ) -> Option<Diagnostic> {
@@ -1268,25 +1294,32 @@ pub fn chance_in_if(
     let interval = h.interval()?;
     let every = written(interval.0)?;
     let every_text = interval.0.text().trim().to_string();
+    // The host's word for a timer's chance (`chance`).
+    let word = words
+        .0
+        .trigger_options
+        .iter()
+        .find(|(_, d)| d.class == TriggerOptionClass::Chance)
+        .map(|(w, _)| w.as_str())?;
     let (header, head) = match form {
         BlockTimer::Exact(_) => {
             let c = chance.text(false);
             (
-                format!("{every_text}, chance: {c}"),
+                format!("{every_text}, {word}: {c}"),
                 edit(
                     TextRange::new(every.end, every.end),
-                    format!(", chance: {c}"),
+                    format!(", {word}: {c}"),
                 ),
             )
         }
         BlockTimer::Chance { .. } => {
-            let had = h.chance()?;
+            let had = words.chance(h)?;
             let product = match (literal(had), &chance) {
                 (Some(a), Chance::Number(c)) => short(a * c),
                 _ => format!("{} * {}", operand(had), chance.text(true)),
             };
             (
-                format!("{every_text}, chance: {product}"),
+                format!("{every_text}, {word}: {product}"),
                 edit(written(had.0)?, product),
             )
         }

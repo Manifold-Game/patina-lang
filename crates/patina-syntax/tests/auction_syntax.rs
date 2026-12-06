@@ -169,7 +169,7 @@ fn a_request_handler_names_its_request() {
         .filter_map(ast::Handler::cast)
         .map(|h| {
             (
-                h.request().map(|t| t.text.clone()),
+                h.family().and_then(|f| f.name()).map(|t| t.text.clone()),
                 h.event().iter().map(|t| t.text.clone()).collect(),
                 h.params().count(),
             )

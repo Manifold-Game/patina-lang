@@ -601,12 +601,14 @@ pub fn surface_fns(
     text: &str,
     tree: &patina_syntax::SyntaxNode,
 ) -> Vec<DepFn> {
+    use crate::surface::KindClass;
     use patina_syntax::ast;
     let Some(sf) = ast::SourceFile::cast(tree) else {
         return Vec::new();
     };
     let mut out = Vec::new();
-    for c in sf.components() {
+    let words = prelude.words();
+    for c in words.items(sf, KindClass::Attached) {
         let Some(component) = c.name() else { continue };
         for m in c.members() {
             let ast::Member::Fn(f) = m else { continue };

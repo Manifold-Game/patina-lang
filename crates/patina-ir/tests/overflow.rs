@@ -8,7 +8,11 @@ use patina_sema::{Assets, HostPrelude, ItemCx, check_handler, file_items};
 use patina_syntax::{LineIndex, ast, parse_file};
 
 fn prelude() -> HostPrelude {
-    patina_sema::prelude::read("host event use(user: Entity)\n").0
+    patina_sema::prelude::read(
+        "host event use(user: Entity)\n",
+        &patina_manifold::bindings::surface(),
+    )
+    .0
 }
 
 /// How a run ended.
@@ -221,7 +225,11 @@ fn run(body: &str, a: i64, b: i64) -> End {
     assert!(items.diagnostics.is_empty(), "{:?}", items.diagnostics);
     let comp = &items.components[0];
     let sf = ast::SourceFile::cast(&parse.tree).unwrap();
-    let syntax = sf.components().next().unwrap();
+    let syntax = prelude
+        .words()
+        .items(sf, patina_sema::surface::KindClass::Attached)
+        .next()
+        .unwrap();
     let members: Vec<_> = syntax.members().collect();
     let h = &comp.handlers[0];
     let ast::Member::Handler(hs) = members[h.member_index] else {

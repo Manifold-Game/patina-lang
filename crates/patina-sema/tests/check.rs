@@ -3,10 +3,19 @@
 use patina_sema::{Assets, Diagnostic, HostPrelude, ItemCx, Ty, check_handler, file_items};
 use patina_syntax::{LineIndex, ast, parse_file};
 
+/// Manifold's surface profile: the words the sources here are written in.
+fn surface() -> patina_sema::surface::SurfaceProfile {
+    patina_sema::surface::SurfaceProfile::parse(include_str!(
+        "../../patina-manifold/prelude/surface.json"
+    ))
+    .expect("Manifold's surface profile reads")
+}
+
 fn prelude() -> HostPrelude {
     let (p, diags) = patina_sema::prelude::read(
         "host event use(user: Entity) = \"Entity.interacted\"\n\
          host fn Player.tell(message: text) = \"Player.tell\"\n",
+        &surface(),
     );
     assert!(diags.is_empty(), "{diags:?}");
     p
@@ -31,7 +40,10 @@ fn check(src: &str) -> (Vec<(u32, &'static str, String)>, Vec<Diagnostic>) {
     );
     let mut all = items.diagnostics.clone();
     let sf = ast::SourceFile::cast(&parse.tree).unwrap();
-    for (comp_sig, comp) in items.components.iter().zip(sf.components()) {
+    for (comp_sig, comp) in items.components.iter().zip(
+        patina_sema::surface::Words(&surface())
+            .items(sf, patina_sema::surface::KindClass::Attached),
+    ) {
         let members: Vec<_> = comp.members().collect();
         for h in &comp_sig.handlers {
             let ast::Member::Handler(syntax) = members[h.member_index] else {

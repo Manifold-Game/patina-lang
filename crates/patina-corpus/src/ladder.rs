@@ -56,6 +56,7 @@ use patina_db::{Build, Db};
 // lays out their data (blocks, brains, models), against Manifold's backend; stage 7
 // gives it `conformance/core` and the toy host.
 use patina_manifold::Backend;
+use patina_sema::surface::{KindClass, Words};
 use patina_sema::{Assets, Diagnostic, Interface};
 use patina_syntax::{LineIndex, ast, parse_file};
 
@@ -160,31 +161,35 @@ pub fn mistake_matches(want: &Expected, got: &Expected) -> Result<Option<String>
     Ok((!differs.is_empty()).then(|| format!("{} differs", differs.join(" and "))))
 }
 
-/// The component names a script declares: its components and blocks, and its brushes
-/// and gizmos (`gizmo for Hinge`) [rung 16].
-fn components_of(src: &str) -> Vec<String> {
+/// The component names a script declares, in the host's words `host`: what each of
+/// its declarations whose members run code is held under (`gizmo for Hinge` for one
+/// declared for a type) [rung 16].
+fn components_of(src: &str, host: Words<'_>) -> Vec<String> {
     let parse = parse_file(src);
-    ast::SourceFile::cast(&parse.tree)
-        .map(|sf| {
-            sf.components()
-                .filter_map(|c| c.name().map(|n| n.text.clone()))
-                .chain(sf.blocks().filter_map(|b| b.name().map(|n| n.text.clone())))
-                .chain(
-                    sf.item_kinds()
-                        .filter_map(|i| i.name().map(|n| n.text.clone())),
-                )
-                .chain(
-                    sf.brushes()
-                        .filter_map(|b| b.name().map(|n| n.text.clone())),
-                )
-                .chain(sf.gizmos().filter_map(|g| {
-                    g.target()
-                        .and_then(|t| t.name())
-                        .map(|n| format!("gizmo for {}", n.text))
-                }))
-                .collect()
-        })
-        .unwrap_or_default()
+    let Some(sf) = ast::SourceFile::cast(&parse.tree) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for class in [
+        KindClass::Attached,
+        KindClass::PerHandle,
+        KindClass::PerHandleWithState,
+        KindClass::Tool,
+        KindClass::AttachmentFor,
+    ] {
+        for k in host.items(sf, class) {
+            let word = k.word().map_or("", |w| w.text.as_str());
+            let name = if class == KindClass::AttachmentFor {
+                k.target()
+                    .and_then(|t| t.name())
+                    .map(|n| format!("{word} for {}", n.text))
+            } else {
+                k.name().map(|n| n.text.clone())
+            };
+            out.extend(name);
+        }
+    }
+    out
 }
 
 /// The block definitions of a folder (`*.block.ron`) that belong to mod `id`: a
@@ -509,14 +514,14 @@ fn mods_of(toml: Option<&str>, names: &[String]) -> Vec<(String, Vec<String>, Ve
 
 /// The scripts of `texts` a mod built for script `i` holds: it and the ones that
 /// declare none of its components.
-fn mod_for(texts: &[(String, String)], i: usize) -> Vec<(String, String)> {
-    let declares = components_of(&texts[i].1);
+fn mod_for(texts: &[(String, String)], i: usize, host: Words<'_>) -> Vec<(String, String)> {
+    let declares = components_of(&texts[i].1, host);
     texts
         .iter()
         .enumerate()
         .filter(|(k, (_, t))| {
             *k == i || {
-                let other = components_of(t);
+                let other = components_of(t, host);
                 other.is_empty() || !other.iter().any(|c| declares.contains(c))
             }
         })
@@ -776,6 +781,8 @@ pub fn run(
         let Some(backend) = backend else {
             continue;
         };
+        // The host's words, as its scripts are read.
+        let prelude = backend.prelude();
         let names: Vec<String> = scripts
             .iter()
             .map(|p| p.file_name().unwrap().to_string_lossy().to_string())
@@ -884,7 +891,7 @@ pub fn run(
             surfaces.insert(id.clone(), surface);
             for (i, (path, (mod_path, src))) in scripts.iter().zip(&texts).enumerate() {
                 let name = rel(path);
-                let alone = mod_for(&texts, i);
+                let alone = mod_for(&texts, i, prelude.words());
                 let built = if alone.len() == texts.len() {
                     None
                 } else {
@@ -973,8 +980,12 @@ pub fn run(
                         .map(|(n, p, _)| (n.clone(), p.clone()))
                 })
                 .flatten();
-            let declares = components_of(&src);
-            let shares = |t: &str| components_of(t).iter().any(|c| declares.contains(c));
+            let declares = components_of(&src, prelude.words());
+            let shares = |t: &str| {
+                components_of(t, prelude.words())
+                    .iter()
+                    .any(|c| declares.contains(c))
+            };
             let (id, deps, held) = mods
                 .iter()
                 .find(|(id, _, held)| match &replaced {

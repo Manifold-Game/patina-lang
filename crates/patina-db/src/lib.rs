@@ -39,6 +39,7 @@ use patina_backend::{
 };
 use patina_ir::lower::{Lowered, lower_body};
 use patina_ir::{SourceFile, frame};
+use patina_sema::surface::{KindClass, Words};
 use patina_sema::{
     Assets, BodySyntax, CheckCx, ComponentSig, Diagnostic, FileItems, HostPrelude, Interface,
     ItemCx, TypedBody, check_body, file_items,
@@ -226,20 +227,26 @@ fn held(
 /// What each dependency's surface declares `pub`, by mod: what an `import` may name
 /// [D6, X1].
 fn surface_names(
+    host: Words<'_>,
     surfaces: &[(String, String, String, Arc<Parse>)],
 ) -> BTreeMap<String, BTreeSet<String>> {
     let mut out: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     for (_, module, _, parse) in surfaces {
         let names = out.entry(module.clone()).or_default();
         if let Some(sf) = ast::SourceFile::cast(&parse.tree) {
+            let declared = [
+                KindClass::Attached,
+                KindClass::PerHandle,
+                KindClass::Conserved,
+            ]
+            .into_iter()
+            .flat_map(|class| host.items(sf, class))
+            .filter_map(|k| k.name());
             names.extend(
-                sf.components()
-                    .filter_map(|c| c.name())
-                    .chain(sf.blocks().filter_map(|b| b.name()))
+                declared
                     .chain(sf.enums().filter_map(|e| e.name()))
                     .chain(sf.structs().filter_map(|x| x.name()))
                     .chain(sf.traits().filter_map(|t| t.name()))
-                    .chain(sf.amounts().filter_map(|a| a.name()))
                     .map(|n| n.text.clone()),
             );
         }
@@ -837,6 +844,12 @@ impl Db {
     /// that depends on it is given ([`Db::set_interfaces`]). It is the files'
     /// declarations and nothing of their bodies, but for which functions compute
     /// only [H3]: that needs the mod checked, a check that stops before lowering.
+    /// The host's words, as this database reads every mod's files: its backend's
+    /// surface profile.
+    pub fn host_words(&self) -> Words<'_> {
+        self.prelude.words()
+    }
+
     /// A mod with an error says no function computes only.
     /// Whether any of the mod's files could declare something `pub`: without the
     /// word, its surface is empty, and [`Db::interface`]'s check is not needed.
@@ -886,7 +899,8 @@ impl Db {
         // (the one whose name is the block's, as `patina_sema::blocks` finds it): a
         // dependent asks a found block by it [X5].
         let assets = &self.assets;
-        Interface::of_marked(mod_id, &files, &computes, &waits, &predictable)
+        let host = self.prelude.words();
+        Interface::of_marked(mod_id, host, &files, &computes, &waits, &predictable)
             .in_namespace(self.namespace.as_deref())
             .with_block_keys(|name| {
                 let local = patina_sema::predict::snake(name);
@@ -1154,6 +1168,9 @@ impl Db {
         // them.
         let mut prelude = self.prelude.clone();
         prelude.module = mod_id.to_string();
+        // The host's words, apart from the prelude the build fills in.
+        let surface = self.prelude.surface.clone();
+        let host = Words(&surface);
         prelude.screens = self
             .assets
             .iter()
@@ -1177,7 +1194,7 @@ impl Db {
         for path in &paths {
             let text = self.files[path].clone();
             let parse = self.parse(&text, &mut stats);
-            amounts.extend(patina_sema::items::amounts_of(&parse.tree));
+            amounts.extend(patina_sema::items::amounts_of(&parse.tree, host));
             parses.push((path, text, parse));
         }
         // What each dependency says of itself: its surface, read as a file of
@@ -1199,7 +1216,7 @@ impl Db {
         // owner's functions [X4; rung 13]. Each with its mod.
         let mut amount_owners: Vec<(usize, String)> = Vec::new();
         for (_, module, _, parse) in &surfaces {
-            for a in patina_sema::items::amounts_of(&parse.tree) {
+            for a in patina_sema::items::amounts_of(&parse.tree, host) {
                 if !amounts.contains(&a) {
                     amount_owners.push((amounts.len(), module.clone()));
                     amounts.push(a);
@@ -1253,18 +1270,25 @@ impl Db {
             for (_, _, parse) in &parses {
                 if let Some(sf) = ast::SourceFile::cast(&parse.tree) {
                     own.extend(
-                        sf.components()
-                            .filter_map(|c| c.name())
-                            .chain(sf.blocks().filter_map(|b| b.name()))
-                            .chain(sf.item_kinds().filter_map(|i| i.name()))
-                            .map(|n| n.text.clone()),
+                        [
+                            KindClass::Attached,
+                            KindClass::PerHandle,
+                            KindClass::PerHandleWithState,
+                        ]
+                        .into_iter()
+                        .flat_map(|class| host.items(sf, class))
+                        .filter_map(|k| k.name())
+                        .map(|n| n.text.clone()),
                     );
                     own_names.extend(
                         sf.enums()
                             .filter_map(|e| e.name())
                             .chain(sf.structs().filter_map(|x| x.name()))
                             .chain(sf.traits().filter_map(|t| t.name()))
-                            .chain(sf.amounts().filter_map(|a| a.name()))
+                            .chain(
+                                host.items(sf, KindClass::Conserved)
+                                    .filter_map(|a| a.name()),
+                            )
                             .map(|n| n.text.clone()),
                     );
                 }
@@ -1275,8 +1299,12 @@ impl Db {
                 if let Some(sf) = ast::SourceFile::cast(&parse.tree) {
                     // Its `pub block`s too: a block type is named as a component
                     // is, so one two dependencies share is P0609 written bare [X5].
-                    let blocks = sf.blocks().filter(|b| b.is_pub()).filter_map(|b| b.name());
-                    for n in sf.components().filter_map(|c| c.name()).chain(blocks) {
+                    let blocks = host
+                        .items(sf, KindClass::PerHandle)
+                        .filter(|b| b.is_pub())
+                        .filter_map(|b| b.name());
+                    let attached = host.items(sf, KindClass::Attached);
+                    for n in attached.filter_map(|c| c.name()).chain(blocks) {
                         theirs.push((module.clone(), n.text.clone()));
                     }
                 }
@@ -1306,7 +1334,7 @@ impl Db {
         // keyed like its component [M6; rung 13].
         for (_, module, _, parse) in &surfaces {
             if let Some(sf) = patina_syntax::ast::SourceFile::cast(&parse.tree) {
-                for c in sf.components() {
+                for c in host.items(sf, KindClass::Attached) {
                     if let Some(n) = c.name() {
                         let key = format!(
                             "{}:{}",
@@ -1325,7 +1353,7 @@ impl Db {
                 &prelude,
                 path,
                 &parse.tree,
-                &surface_names(&surfaces),
+                &surface_names(host, &surfaces),
                 &own_names,
             );
             for d in found.diagnostics {
@@ -1335,7 +1363,7 @@ impl Db {
         }
         for (_, _, parse) in &parses {
             if let Some(sf) = patina_syntax::ast::SourceFile::cast(&parse.tree) {
-                for c in sf.components() {
+                for c in host.items(sf, KindClass::Attached) {
                     if let Some(n) = c.name() {
                         let key = format!("{namespace}:{}", patina_sema::predict::snake(&n.text));
                         prelude.component_keys.insert(n.text.clone(), key);
@@ -1379,7 +1407,7 @@ impl Db {
                     .push(Diagnostic::error(e.code, e.range, e.message.clone()).in_file(path));
             }
             if self.contract {
-                for d in patina_sema::interface::contract_check(&parse.tree) {
+                for d in patina_sema::interface::contract_check(&parse.tree, host) {
                     diagnostics.push(d.in_file(path));
                 }
             }
@@ -1560,6 +1588,7 @@ impl Db {
                 .iter()
                 .map(|(_, _, parse)| &parse.tree)
                 .collect::<Vec<_>>(),
+            host,
             &mut components,
         );
         // A call made on what a run has just spawned is a function of its own,
@@ -1815,47 +1844,8 @@ impl Db {
             let Some(sf) = ast::SourceFile::cast(&parse.tree) else {
                 continue;
             };
-            let named =
-                |n: Option<&patina_syntax::SyntaxToken>| n.is_some_and(|n| n.text == comp.name);
-            let members: Vec<_> = match comp.holder {
-                patina_sema::Holder::Component => match sf.components().find(|c| named(c.name())) {
-                    Some(c) => c.members().collect(),
-                    None => continue,
-                },
-                patina_sema::Holder::Block => match sf.blocks().find(|b| named(b.name())) {
-                    Some(b) => b.members().collect(),
-                    None => continue,
-                },
-                patina_sema::Holder::Brush => match sf.brushes().find(|b| named(b.name())) {
-                    Some(b) => b.members().collect(),
-                    None => continue,
-                },
-                patina_sema::Holder::Item => match sf.item_kinds().find(|i| named(i.name())) {
-                    Some(i) => i.members().collect(),
-                    None => continue,
-                },
-                // A gizmo is named for its component [E5].
-                patina_sema::Holder::Gizmo => match sf.gizmos().find(|g| {
-                    g.target()
-                        .and_then(|t| t.name())
-                        .is_some_and(|n| comp.gizmo_for.as_ref().is_some_and(|(c, _)| *c == n.text))
-                }) {
-                    Some(g) => g.members().collect(),
-                    None => continue,
-                },
-                patina_sema::Holder::Struct(_) => match sf.structs().find(|s| named(s.name())) {
-                    Some(s) => s.members().collect(),
-                    None => continue,
-                },
-                // Every `extend` block of the type in the file, in order: the checker
-                // holds them as one.
-                patina_sema::Holder::Extend(_) => sf
-                    .extends()
-                    .filter(|e| named(e.path().last().copied()))
-                    .flat_map(|e| e.members())
-                    .collect(),
-                // The functions at the top of the file [D4].
-                patina_sema::Holder::Free => sf.top_fns().map(ast::Member::Fn).collect(),
+            let Some(members) = patina_sema::runs::members_of(sf, prelude.words(), comp) else {
+                continue;
             };
             // Each body with the file its code is in: the component's own, but for
             // a trait's default, whose code is where the trait is declared.

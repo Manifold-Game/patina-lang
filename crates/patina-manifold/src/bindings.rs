@@ -12,18 +12,24 @@
 
 use std::collections::BTreeMap;
 
-use patina_host::{BindingId, HostBundle};
+use patina_host::{BindingId, HostBundle, SurfaceProfile};
 use patina_sema::HostPrelude;
 use patina_sema::prelude::Predicted;
 
 /// The Manifold host prelude, as shipped with this backend.
 pub const PRELUDE: &str = include_str!("../prelude/manifold.pta");
 
-/// What the checker sees: the prelude, read.
-pub fn prelude(fail_codes: &[String]) -> HostPrelude {
-    let (p, diags) = patina_sema::prelude::read(&prelude_text(fail_codes));
+/// What the checker sees: the prelude, read, in the host's words `surface`.
+pub fn prelude(fail_codes: &[String], surface: &SurfaceProfile) -> HostPrelude {
+    let (p, diags) = patina_sema::prelude::read(&prelude_text(fail_codes), surface);
     debug_assert!(diags.is_empty(), "the Manifold prelude: {diags:?}");
     p
+}
+
+/// Manifold's surface profile, as shipped with this backend ([`crate::SURFACE`]):
+/// the words its scripts are written in.
+pub fn surface() -> SurfaceProfile {
+    SurfaceProfile::parse(crate::SURFACE).expect("Manifold's surface profile reads")
 }
 
 /// What stands in the prelude's text for the host's fail codes.

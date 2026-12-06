@@ -11,7 +11,10 @@ use patina_sema::{Assets, Diagnostic};
 
 /// The front end over Manifold's prelude.
 pub fn front() -> Front {
-    Front::new(patina_manifold::bindings::prelude_text(&["other".into()]))
+    Front::new(
+        patina_manifold::bindings::prelude_text(&["other".into()]),
+        patina_manifold::bindings::surface(),
+    )
 }
 
 /// [`Front::compile`] on [`front`].

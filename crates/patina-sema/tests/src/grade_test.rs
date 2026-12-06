@@ -1,4 +1,20 @@
-use super::{Grade, data_keys_block, grade, understated};
+use std::sync::LazyLock;
+
+use super::{Grade, Graded, data_keys_block, understated};
+use crate::surface::{SurfaceProfile, Words};
+
+/// Manifold's surface profile: the words these sources are written in.
+static SURFACE: LazyLock<SurfaceProfile> = LazyLock::new(|| {
+    SurfaceProfile::parse(include_str!(
+        "../../../patina-manifold/prelude/surface.json"
+    ))
+    .expect("Manifold's surface profile reads")
+});
+
+/// [`super::grade`] in Manifold's words.
+fn grade(old: &str, new: &str) -> Graded {
+    super::grade(old, new, Words(&SURFACE))
+}
 
 const V1: &str = "pub enum Short { empty, few(left: int) }
 

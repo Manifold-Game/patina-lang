@@ -450,6 +450,7 @@ pub fn host(prelude: &HostPrelude) -> Key {
         events,
         globals,
         server_assets,
+        surface,
         // What a mod's build adds: none of the host's own.
         module: _,
         deps: _,
@@ -488,7 +489,7 @@ pub fn host(prelude: &HostPrelude) -> Key {
     // These hold no source positions of the mod, and their `Debug` text names every
     // field they have.
     key(&format!(
-        "{types:?}{members:?}{events:?}{globals:?}{server_assets:?}{text_per_reader}"
+        "{types:?}{members:?}{events:?}{globals:?}{server_assets:?}{text_per_reader}{surface:?}"
     ))
 }
 
@@ -505,6 +506,8 @@ pub fn types(prelude: &HostPrelude, host: Key, s: &mut Sides) {
         events,
         globals,
         server_assets: _,
+        // The host's words: hashed in [`host`].
+        surface: _,
         module,
         deps,
         optional,

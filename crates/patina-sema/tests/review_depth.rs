@@ -54,6 +54,14 @@ use patina_sema::predict::{BodyIn, Which};
 use patina_sema::{Assets, BodySyntax, CheckCx, ItemCx, check_body, file_items};
 use patina_syntax::{MAX_NESTING, ast, parse_file};
 
+/// Manifold's surface profile: the words the sources here are written in.
+fn surface() -> patina_sema::surface::SurfaceProfile {
+    patina_sema::surface::SurfaceProfile::parse(include_str!(
+        "../../patina-manifold/prelude/surface.json"
+    ))
+    .expect("Manifold's surface profile reads")
+}
+
 /// The stack the checker must fit in, with the parser's tree on it: a quarter of the stack
 /// every host gives the compiler (`patina_syntax::STAGE_STACK`, 4 MiB; 1 MiB until
 /// 2026-11-21, `specs/compiler-depth.md`).
@@ -84,6 +92,7 @@ fn check(src: &str) -> usize {
         "host event use(user: Entity) = \"Entity.interacted\"\n\
          host fn Player.tell(message: text) = \"Player.tell\"\n\
          host fn Player.echo(message: text) -> text = \"Player.echo\"\n",
+        &surface(),
     );
     assert!(diags.is_empty(), "{diags:?}");
     let parse = parse_file(src);
@@ -115,7 +124,15 @@ fn check(src: &str) -> usize {
         amounts: &[],
     };
     let mut bodies = Vec::new();
-    for (ci, (sig, comp)) in items.components.iter().zip(sf.components()).enumerate() {
+    for (ci, (sig, comp)) in items
+        .components
+        .iter()
+        .zip(
+            patina_sema::surface::Words(&surface())
+                .items(sf, patina_sema::surface::KindClass::Attached),
+        )
+        .enumerate()
+    {
         let members: Vec<_> = comp.members().collect();
         for (hi, h) in sig.handlers.iter().enumerate() {
             let ast::Member::Handler(syntax) = members[h.member_index] else {

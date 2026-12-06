@@ -270,7 +270,11 @@ pub fn hover(a: &Analysis, rel: &str, text: &str, offset: u32) -> Option<Hover> 
         Found::Component(ci) => {
             let c = &a.components[ci];
             (
-                format!("component {}", c.name),
+                format!(
+                    "{} {}",
+                    nav::kind_word(&a.prelude.surface, &c.holder),
+                    c.name
+                ),
                 nav::member_doc(a, &c.file, c.name_range),
             )
         }
@@ -278,7 +282,7 @@ pub fn hover(a: &Analysis, rel: &str, text: &str, offset: u32) -> Option<Hover> 
             let c = &a.components[ci];
             let v = &c.vars[vi];
             (
-                format!("{}.{}", c.name, nav::var_sig(v, &cx)),
+                format!("{}.{}", c.name, nav::var_sig(v, &cx, &a.prelude.surface)),
                 nav::member_doc(a, &c.file, v.name_range),
             )
         }

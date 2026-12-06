@@ -1286,7 +1286,7 @@ impl Cx<'_> {
             }
             AS::While(w) => self.while_stmt(w, range),
             AS::For(f) => self.for_stmt(f, range),
-            AS::Server(sv) => self.server_stmt(sv, range),
+            AS::Context(sv) => self.context_stmt(sv, range),
             AS::Defer(d) => self.defer_stmt(d, range),
             AS::Break(b) => self.loop_exit(b.syntax(), "break"),
             AS::Continue(c) => self.loop_exit(c.syntax(), "continue"),
@@ -2747,18 +2747,30 @@ impl Cx<'_> {
         })
     }
 
-    fn server_stmt(&mut self, sv: ast::ServerStmt<'_>, range: TextRange) -> Option<Stmt> {
+    /// A block in one of the host's contexts: `server { }` runs only on the
+    /// authority, inside a predicted handler [P2]. A word the host doesn't list was
+    /// said where every host word is checked ([`crate::surface::check`]).
+    fn context_stmt(&mut self, sv: ast::ContextBlock<'_>, range: TextRange) -> Option<Stmt> {
+        self.cx.prelude.words().context(sv)?;
         let at = sv.keyword().map_or(range, |k| k.range);
+        let word = sv
+            .keyword()
+            .map_or("server", |k| k.text.as_str())
+            .to_string();
         if !self.predicted {
             self.report(diag(|| Diagnostic::error(
                             "P0831",
                             at,
-                            "`server { }` belongs in a predicted handler: everything else already runs only on the server",
+                            format!("`{word} {{ }}` belongs in a predicted handler: everything else already runs only on the server"),
                         )
                         .help("take the block's lines out of it")));
         } else if self.in_server {
             self.report(diag(|| {
-                Diagnostic::error("P0840", at, "this is already inside `server { }`")
+                Diagnostic::error(
+                    "P0840",
+                    at,
+                    format!("this is already inside `{word} {{ }}`"),
+                )
             }));
         }
         let before = std::mem::replace(&mut self.in_server, true);
@@ -15458,7 +15470,10 @@ impl Cx<'_> {
                 lhs: Some(l),
                 op,
                 rhs: Some(r),
-            } if op.text == ".." && h.every_random().is_none() && h.chance().is_none() => {
+            } if op.text == ".."
+                && h.every_random().is_none()
+                && self.cx.prelude.words().chance(h).is_none() =>
+            {
                 vec![l, r]
             }
             _ => vec![written],
@@ -15484,8 +15499,9 @@ impl Cx<'_> {
         // the timer with no form, and are said where the item is read
         // ([`crate::blocks::timer_refused`]). Said here: a chance whose value is in
         // range but isn't a float.
-        let formed = crate::blocks::timer_form(h, self.component).is_some();
-        if let Some(c) = h.chance() {
+        let words = self.cx.prelude.words();
+        let formed = crate::blocks::timer_form(h, words, self.component).is_some();
+        if let Some(c) = words.chance(h) {
             let e = self.expr(c, Some(Ty::Float));
             if formed && !e.ty.is_error() && e.ty != Ty::Float {
                 let at = c.range();

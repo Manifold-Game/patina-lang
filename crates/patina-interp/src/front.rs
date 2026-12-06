@@ -9,6 +9,7 @@
 use patina_ir::frame::{self, FrameLayout};
 use patina_ir::lower::{Lowered, lower_body};
 use patina_ir::{Module, runtime};
+use patina_sema::surface::SurfaceProfile;
 use patina_sema::thir::{BodyKind, Expr, ExprKind, Local, LocalId, Stmt};
 use patina_sema::{
     Assets, BodySyntax, CheckCx, ComponentSig, Diagnostic, HostPrelude, ItemCx, Ty, TypedBody,
@@ -23,14 +24,17 @@ use patina_syntax::{LineIndex, TextRange, ast, parse_file};
 #[derive(Clone, Debug)]
 pub struct Front {
     prelude: String,
+    surface: SurfaceProfile,
 }
 
 impl Front {
     /// The front end over the host prelude `prelude_text`: Patina source of `host`
-    /// items, as the host bundle ships it.
-    pub fn new(prelude_text: impl Into<String>) -> Self {
+    /// items, as the host bundle ships it, with scripts written in the host's words
+    /// `surface` (its bundle's surface profile).
+    pub fn new(prelude_text: impl Into<String>, surface: SurfaceProfile) -> Self {
         Front {
             prelude: prelude_text.into(),
+            surface,
         }
     }
 
@@ -71,7 +75,7 @@ impl Front {
     /// A script through the front end's stages only: the parser, the items and the
     /// checker; not yet lowered.
     pub fn typed(&self, src: &str, assets: &Assets) -> Typed {
-        typed(&self.prelude, src, assets)
+        typed(&self.prelude, &self.surface, src, assets)
     }
 }
 
@@ -219,9 +223,9 @@ pub struct Typed {
 
 /// The front end's stages over the host prelude `prelude_text`: the parser, the
 /// items and the checker.
-fn typed(prelude_text: &str, src: &str, assets: &Assets) -> Typed {
+fn typed(prelude_text: &str, surface: &SurfaceProfile, src: &str, assets: &Assets) -> Typed {
     const FILE: &str = "scripts/t.pta";
-    let (mut prelude, prelude_diags) = patina_sema::prelude::read(prelude_text);
+    let (mut prelude, prelude_diags) = patina_sema::prelude::read(prelude_text, surface);
     assert!(
         prelude_diags.iter().all(|d| !d.is_error()),
         "the prelude: {prelude_diags:?}"
@@ -232,7 +236,7 @@ fn typed(prelude_text: &str, src: &str, assets: &Assets) -> Typed {
         .iter()
         .map(|e| Diagnostic::error(e.code, e.range, e.message.clone()))
         .collect();
-    let amounts = patina_sema::items::amounts_of(&parse.tree);
+    let amounts = patina_sema::items::amounts_of(&parse.tree, prelude.words());
     prelude.amount_names = amounts.clone();
     for (_, d) in patina_sema::prelude::declare_types(&mut prelude, &[(FILE, &parse.tree)]) {
         diagnostics.push(d);
@@ -272,44 +276,8 @@ fn typed(prelude_text: &str, src: &str, assets: &Assets) -> Typed {
     let mut bodies: Vec<(usize, TypedBody, bool)> = Vec::new();
     let sf = ast::SourceFile::cast(&parse.tree).expect("a source file");
     for (ci, comp) in components.iter().enumerate() {
-        let named = |n: Option<&patina_syntax::SyntaxToken>| n.is_some_and(|n| n.text == comp.name);
-        let members: Vec<_> = match comp.holder {
-            patina_sema::Holder::Component => match sf.components().find(|c| named(c.name())) {
-                Some(c) => c.members().collect(),
-                None => continue,
-            },
-            patina_sema::Holder::Block => match sf.blocks().find(|b| named(b.name())) {
-                Some(b) => b.members().collect(),
-                None => continue,
-            },
-            patina_sema::Holder::Brush => match sf.brushes().find(|b| named(b.name())) {
-                Some(b) => b.members().collect(),
-                None => continue,
-            },
-            patina_sema::Holder::Item => match sf.item_kinds().find(|i| named(i.name())) {
-                Some(i) => i.members().collect(),
-                None => continue,
-            },
-            // A gizmo is named for its component [E5].
-            patina_sema::Holder::Gizmo => match sf.gizmos().find(|g| {
-                g.target()
-                    .and_then(|t| t.name())
-                    .is_some_and(|n| comp.gizmo_for.as_ref().is_some_and(|(c, _)| *c == n.text))
-            }) {
-                Some(g) => g.members().collect(),
-                None => continue,
-            },
-            patina_sema::Holder::Struct(_) => match sf.structs().find(|s| named(s.name())) {
-                Some(s) => s.members().collect(),
-                None => continue,
-            },
-            patina_sema::Holder::Extend(_) => sf
-                .extends()
-                .filter(|e| named(e.path().last().copied()))
-                .flat_map(|e| e.members())
-                .collect(),
-            // The functions at the top of the file [D4].
-            patina_sema::Holder::Free => sf.top_fns().map(ast::Member::Fn).collect(),
+        let Some(members) = patina_sema::runs::members_of(sf, prelude.words(), comp) else {
+            continue;
         };
         let mut todo: Vec<(BodySyntax<'_>, bool)> = Vec::new();
         for (hi, h) in comp.handlers.iter().enumerate() {

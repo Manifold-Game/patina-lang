@@ -24,6 +24,8 @@
 
 use patina_backend::BodyRef;
 use patina_db::Analysis;
+use patina_sema::items::Holder;
+use patina_sema::surface::{KindClass, ModifierClass, SurfaceProfile};
 use patina_sema::thir::{ExprKind, Node, QueryOf, Stmt, TypedBody};
 use patina_sema::{ComponentSig, FnSig, Names, Ty};
 use patina_syntax::ast::{self, SourceFile};
@@ -337,8 +339,7 @@ fn is_decl(a: &Analysis, rel: &str, tok: &SyntaxToken) -> bool {
     let named = |t: Option<&SyntaxToken>| t.is_some_and(|t| t.range == r);
     sf.enums()
         .any(|e| named(e.name()) || e.cases().any(|c| named(c.name())))
-        || sf.amounts().any(|x| named(x.name()))
-        || sf.data_kinds().any(|x| named(x.name()))
+        || sf.kind_items().any(|x| named(x.name()))
         || sf.type_aliases().any(|x| named(x.name()))
         || sf.structs().any(|x| x.fields().any(|f| named(f.name())))
         || sf.traits().any(|t| t.fns().any(|f| named(f.name())))
@@ -510,7 +511,7 @@ fn expr_sig(
     match &e.kind {
         ExprKind::Var(i) => match comp.vars.get(*i) {
             Some(v) => (
-                Some(var_sig(v, &cx)),
+                Some(var_sig(v, &cx, &a.prelude.surface)),
                 member_doc(a, &comp.file, v.name_range),
             ),
             None => (None, None),
@@ -519,7 +520,11 @@ fn expr_sig(
             let c = &a.components[*component as usize];
             match c.vars.get(*var) {
                 Some(v) => (
-                    Some(format!("{}.{}", c.name, var_sig(v, &cx))),
+                    Some(format!(
+                        "{}.{}",
+                        c.name,
+                        var_sig(v, &cx, &a.prelude.surface)
+                    )),
                     member_doc(a, &c.file, v.name_range),
                 ),
                 None => (None, None),
@@ -539,7 +544,7 @@ fn expr_sig(
         | ExprKind::MapKey { var, .. }
         | ExprKind::MapAll { var, .. } => match comp.vars.get(*var) {
             Some(v) if e.ty == v.ty => (
-                Some(var_sig(v, &cx)),
+                Some(var_sig(v, &cx, &a.prelude.surface)),
                 member_doc(a, &comp.file, v.name_range),
             ),
             _ => (None, None),
@@ -897,16 +902,31 @@ fn map_op_name(op: patina_sema::thir::MapOp) -> &'static str {
     }
 }
 
+/// The word the host declares `holder`'s kind of item with (`component`, `block`),
+/// as its surface profile names it.
+pub(crate) fn kind_word<'p>(surface: &'p SurfaceProfile, holder: &Holder) -> &'p str {
+    let class = patina_sema::surface::class_of_holder(holder).unwrap_or(KindClass::Attached);
+    surface.kind_words(class).next().unwrap_or_default()
+}
+
+/// The host's word for the modifier of `class` (`sync`), as its surface profile
+/// names it.
+pub(crate) fn modifier_word(surface: &SurfaceProfile, class: ModifierClass) -> &str {
+    surface
+        .modifiers
+        .iter()
+        .find(|(_, m)| m.class == class)
+        .map_or("", |(w, _)| w.as_str())
+}
+
 /// How an item of the mod is declared: `component Door`, `block Nightbloom`,
-/// `brush Strata`, `gizmo for Hinge` (a gizmo's name says it) [B1, E1].
-pub(crate) fn item_sig(c: &ComponentSig) -> String {
-    use patina_sema::items::Holder;
-    match c.holder {
-        Holder::Gizmo => c.name.clone(),
-        Holder::Brush => format!("brush {}", c.name),
-        Holder::Block => format!("block {}", c.name),
-        _ => format!("component {}", c.name),
+/// `brush Strata`, `gizmo for Hinge` (one declared for a type is named for it), in
+/// the host's words `surface` [B1, E1].
+pub(crate) fn item_sig(c: &ComponentSig, surface: &SurfaceProfile) -> String {
+    if c.gizmo_for.is_some() {
+        return c.name.clone();
     }
+    format!("{} {}", kind_word(surface, &c.holder), c.name)
 }
 
 /// An item's doc: its `///` lines; for editor code, also where it runs [E1, E5].
@@ -975,13 +995,24 @@ pub(crate) fn setting_doc(c: &ComponentSig, s: &patina_sema::items::SettingSig) 
     Some(doc)
 }
 
-pub(crate) fn var_sig(v: &patina_sema::VarSig, cx: &dyn Names) -> String {
-    let word = match v.audience {
-        patina_sema::Audience::Server => "var",
-        patina_sema::Audience::Public => "sync var",
-        patina_sema::Audience::Owner => "sync(owner) var",
-        patina_sema::Audience::Viewers => "sync(viewers) var",
-        patina_sema::Audience::Team(_) => "sync(team) var",
+/// A var as declared, with the host's modifier that says who else it reaches
+/// (`sync(owner) var`), in the host's words `surface`.
+pub(crate) fn var_sig(v: &patina_sema::VarSig, cx: &dyn Names, surface: &SurfaceProfile) -> String {
+    // bridge(stage 4): the audiences are still Manifold's; stage 4 reads them from
+    // the replicate modifier's declared arguments.
+    let audience = match v.audience {
+        patina_sema::Audience::Server => None,
+        patina_sema::Audience::Public => Some(""),
+        patina_sema::Audience::Owner => Some("(owner)"),
+        patina_sema::Audience::Viewers => Some("(viewers)"),
+        patina_sema::Audience::Team(_) => Some("(team)"),
+    };
+    let word = match audience {
+        None => "var".to_string(),
+        Some(arg) => format!(
+            "{}{arg} var",
+            modifier_word(surface, ModifierClass::Replicate)
+        ),
     };
     format!("{word} {}: {}", v.name, v.ty.name(cx))
 }
@@ -1368,10 +1399,13 @@ fn name_sig(a: &Analysis, rel: &str, tok: &SyntaxToken) -> Option<(String, Optio
         .filter(|c| c.file == rel && c.foreign.is_none())
     {
         if c.name_range == tok.range {
-            return Some((item_sig(c), item_doc(a, c)));
+            return Some((item_sig(c, &a.prelude.surface), item_doc(a, c)));
         }
         if let Some(v) = c.vars.iter().find(|v| v.name_range == tok.range) {
-            return Some((var_sig(v, &cx), member_doc(a, rel, v.name_range)));
+            return Some((
+                var_sig(v, &cx, &a.prelude.surface),
+                member_doc(a, rel, v.name_range),
+            ));
         }
         if let Some(s) = c.settings.iter().find(|s| s.name_range == tok.range) {
             return Some((setting_sig(s, &cx), setting_doc(c, s)));
@@ -1409,7 +1443,7 @@ fn name_sig(a: &Analysis, rel: &str, tok: &SyntaxToken) -> Option<(String, Optio
         let doc = (c.foreign.is_none())
             .then(|| member_doc(a, &c.file, c.name_range))
             .flatten();
-        return Some((item_sig(c), doc));
+        return Some((item_sig(c, &a.prelude.surface), doc));
     }
     // A type alias, as it is declared [F12].
     if let Some(t) = a.prelude.alias(name) {
@@ -1450,7 +1484,8 @@ fn name_sig(a: &Analysis, rel: &str, tok: &SyntaxToken) -> Option<(String, Optio
         ));
     }
     if a.amounts.iter().any(|x| x == name) {
-        return Some((format!("amount {name}"), None));
+        let word = a.prelude.surface.kind_words(KindClass::Conserved).next();
+        return Some((format!("{} {name}", word.unwrap_or_default()), None));
     }
     if let Some(t) = a.prelude.types.iter().find(|t| t.name == name) {
         return Some((format!("host type {}", t.name), None));
@@ -1763,8 +1798,8 @@ fn elsewhere_expr(a: &Analysis, e: &patina_sema::thir::Expr) -> Option<Place> {
 /// The declaration whose name is at `range` in `tree`, by what it is.
 pub fn decl_at(tree: &SyntaxNode, range: TextRange) -> Option<Decl> {
     let sf = SourceFile::cast(tree)?;
-    let at = |t: Option<&SyntaxToken>| t.is_some_and(|t| t.range == range);
-    for c in sf.components() {
+    // The host's declarations (`component`, `amount`): each a type, with members.
+    for c in sf.kind_items() {
         let Some(name) = c.name() else { continue };
         if name.range == range {
             return Some(Decl::Type(name.text.clone()));
@@ -1812,11 +1847,7 @@ pub fn decl_at(tree: &SyntaxNode, range: TextRange) -> Option<Decl> {
             return Some(Decl::Member(name.text.clone(), f.text.clone()));
         }
     }
-    sf.amounts()
-        .filter_map(|x| x.name())
-        .chain(sf.data_kinds().filter_map(|x| x.name()))
-        .find(|n| at(Some(n)))
-        .map(|n| Decl::Type(n.text.clone()))
+    None
 }
 
 fn member_name(m: ast::Member<'_>) -> Option<&SyntaxToken> {
@@ -1837,15 +1868,11 @@ pub fn find_decl(tree: &SyntaxNode, decl: &Decl) -> Option<TextRange> {
     let named = |t: Option<&SyntaxToken>, n: &str| t.filter(|t| t.text == n).map(|t| t.range);
     match decl {
         Decl::Type(n) => sf
-            .components()
+            .kind_items()
             .find_map(|c| named(c.name(), n))
-            .or_else(|| sf.blocks().find_map(|b| named(b.name(), n)))
-            .or_else(|| sf.item_kinds().find_map(|i| named(i.name(), n)))
             .or_else(|| sf.structs().find_map(|s| named(s.name(), n)))
             .or_else(|| sf.enums().find_map(|e| named(e.name(), n)))
             .or_else(|| sf.traits().find_map(|t| named(t.name(), n)))
-            .or_else(|| sf.amounts().find_map(|x| named(x.name(), n)))
-            .or_else(|| sf.data_kinds().find_map(|x| named(x.name(), n)))
             .or_else(|| {
                 sf.host_items()
                     .filter(|h| h.kind() == Some(ast::HostKind::Type))
@@ -1853,14 +1880,9 @@ pub fn find_decl(tree: &SyntaxNode, decl: &Decl) -> Option<TextRange> {
             }),
         Decl::Member(owner, n) => {
             let in_component = sf
-                .components()
+                .kind_items()
                 .filter(|c| c.name().is_some_and(|x| x.text == *owner))
                 .flat_map(|c| c.members())
-                .chain(
-                    sf.blocks()
-                        .filter(|b| b.name().is_some_and(|x| x.text == *owner))
-                        .flat_map(|b| b.members()),
-                )
                 .find_map(|m| named(member_name(m), n));
             in_component
                 .or_else(|| {
@@ -2010,14 +2032,14 @@ fn name_def(a: &Analysis, name: &str) -> Option<(String, TextRange)> {
     {
         return Some((t.file.clone(), t.name_range));
     }
-    // Enums and amounts are found in the trees.
+    // Enums and the host's declarations with no signature (`amount`) are found in
+    // the trees.
     for (path, _, parse) in &a.files[..a.own_files] {
         let sf = SourceFile::cast(&parse.tree)?;
         for n in sf
             .enums()
             .filter_map(|e| e.name())
-            .chain(sf.amounts().filter_map(|x| x.name()))
-            .chain(sf.data_kinds().filter_map(|x| x.name()))
+            .chain(sf.kind_items().filter_map(|x| x.name()))
         {
             if n.text == name {
                 return Some((path.clone(), n.range));

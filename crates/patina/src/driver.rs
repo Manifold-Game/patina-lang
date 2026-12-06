@@ -1113,8 +1113,14 @@ impl Session {
                 });
             surfaces.insert(
                 id.clone(),
-                patina_sema::Interface::of(&id, &files, &BTreeSet::new(), &BTreeSet::new())
-                    .in_namespace(namespace.as_deref()),
+                patina_sema::Interface::of(
+                    &id,
+                    self.db.host_words(),
+                    &files,
+                    &BTreeSet::new(),
+                    &BTreeSet::new(),
+                )
+                .in_namespace(namespace.as_deref()),
             );
         }
         self.db.set_interfaces(surfaces.into_values().collect());
@@ -1457,7 +1463,7 @@ impl Session {
         if let Some((last, text)) = self.last_interface()
             && let Some(version) = &released
         {
-            let graded = patina_sema::grade::grade(&text, &graded_text);
+            let graded = patina_sema::grade::grade(&text, &graded_text, self.db.host_words());
             if let Some(why) = patina_sema::grade::understated(&last, version, &graded) {
                 return Ok(Publication {
                     summary: format!(
@@ -1558,7 +1564,7 @@ impl Session {
         if let Some((last, text)) = self.last_interface()
             && let Some(version) = &released
         {
-            let graded = patina_sema::grade::grade(&text, &graded_text);
+            let graded = patina_sema::grade::grade(&text, &graded_text, self.db.host_words());
             if let Some(why) = patina_sema::grade::understated(&last, version, &graded) {
                 return Ok(Publication {
                     summary: format!(

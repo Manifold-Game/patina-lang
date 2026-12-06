@@ -358,7 +358,7 @@ fn check_new(a: &Analysis, what: What, new: &str) -> Result<(), String> {
             "`{new}` isn't a name: letters, digits and `_`, not a digit first"
         ));
     }
-    if patina_syntax::is_reserved(new) {
+    if patina_syntax::is_reserved(new) || a.prelude.surface.is_reserved(new) {
         return Err(format!("`{new}` is a reserved word"));
     }
     match what {

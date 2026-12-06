@@ -6,7 +6,7 @@ runner on stable Rust, on every platform: no `cargo fuzz`, no nightly.
 
 ## What is checked
 
-- **Never crash** (`tests/never_crash.rs`). The lexer, the tree parser, the recogniser
+- **Never crash** (`tests/never_crash.rs`). The lexer, the tree parser
   and the expression parser; the formatter; the checker and lowering
   (`patina_interp::front`); a whole build against the engine's host bundle (the
   database's every stage, the Manifold backend, the wasm and the link); and the

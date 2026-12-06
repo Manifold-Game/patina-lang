@@ -37,6 +37,7 @@
 
 use std::collections::BTreeMap;
 
+use crate::surface::{KindClass, Words};
 use patina_syntax::{SyntaxKind as K, SyntaxNode, ast, parse_file};
 
 /// What a release's surface is to the last one's.
@@ -59,7 +60,7 @@ pub struct Graded {
 #[derive(Debug, Default)]
 struct Item {
     /// What it is, as said in words (`struct`, `enum`).
-    kind: &'static str,
+    kind: String,
     /// Its parts by name: a struct's fields, an enum's cases, a trait's functions and
     /// events, a component's functions, events and vars. A part's text is what is
     /// compared; whether it has a default says whether adding it breaks.
@@ -106,7 +107,7 @@ fn by_id(text: &str) -> String {
 
 /// The surface's declarations by name (`Short`, `Ledger`), each mod a type is
 /// qualified by named by its id ([`by_id`]).
-fn items(text: &str) -> BTreeMap<String, Item> {
+fn items(text: &str, host: Words<'_>) -> BTreeMap<String, Item> {
     let parse = parse_file(&by_id(text));
     let mut out = BTreeMap::new();
     let Some(sf) = ast::SourceFile::cast(&parse.tree) else {
@@ -115,7 +116,7 @@ fn items(text: &str) -> BTreeMap<String, Item> {
     for e in sf.enums() {
         let Some(name) = e.name() else { continue };
         let mut item = Item {
-            kind: "enum",
+            kind: "enum".into(),
             ..Item::default()
         };
         for (i, case) in e.cases().enumerate() {
@@ -129,7 +130,7 @@ fn items(text: &str) -> BTreeMap<String, Item> {
     for s in sf.structs() {
         let Some(name) = s.name() else { continue };
         let mut item = Item {
-            kind: "struct",
+            kind: "struct".into(),
             ..Item::default()
         };
         for f in s.fields() {
@@ -143,7 +144,7 @@ fn items(text: &str) -> BTreeMap<String, Item> {
     for t in sf.traits() {
         let Some(name) = t.name() else { continue };
         let mut item = Item {
-            kind: "trait",
+            kind: "trait".into(),
             ..Item::default()
         };
         for m in t.syntax().nodes() {
@@ -183,19 +184,20 @@ fn items(text: &str) -> BTreeMap<String, Item> {
         out.insert(
             name.text.clone(),
             Item {
-                kind: "type alias",
+                kind: "type alias".into(),
                 head: a.ty().map(|t| spelled(&aliases, t, 0)).unwrap_or_default(),
                 written: words(a.syntax()),
                 ..Item::default()
             },
         );
     }
-    for a in sf.amounts() {
+    let word_of = |k: ast::KindItem<'_>| k.word().map(|w| w.text.clone()).unwrap_or_default();
+    for a in host.items(sf, KindClass::Conserved) {
         let Some(name) = a.name() else { continue };
         out.insert(
             name.text.clone(),
             Item {
-                kind: "amount",
+                kind: word_of(a),
                 head: words(a.syntax()),
                 ..Item::default()
             },
@@ -203,10 +205,10 @@ fn items(text: &str) -> BTreeMap<String, Item> {
     }
     // A component, with what it offers, and each line of its body: a function's
     // signature with its marks, an event, a var.
-    for c in sf.components() {
+    for c in host.items(sf, KindClass::Attached) {
         let Some(name) = c.name() else { continue };
         let mut item = Item {
-            kind: "component",
+            kind: word_of(c),
             head: c
                 .traits()
                 .iter()
@@ -217,11 +219,13 @@ fn items(text: &str) -> BTreeMap<String, Item> {
         };
         let src = c.syntax().text();
         for line in src.lines().map(str::trim) {
+            // A `pub` member after the host's modifiers (`pub sync(owner) var`).
+            let bare = line
+                .strip_prefix("pub ")
+                .map(|rest| after_modifiers(host, rest));
             let key = if let Some(rest) = line.strip_prefix("pub fn ") {
                 rest.split('(').next().map(|n| format!("fn {}", n.trim()))
-            } else if line.starts_with("pub event ")
-                || line.starts_with("pub sync") && line.contains(" event ")
-            {
+            } else if bare.is_some_and(|b| b.starts_with("event ")) {
                 line.split(" event ").nth(1).map(|r| {
                     format!(
                         "event {}",
@@ -239,7 +243,7 @@ fn items(text: &str) -> BTreeMap<String, Item> {
                 rest.split(|c: char| !c.is_alphanumeric() && c != '_')
                     .next()
                     .map(|n| format!("let {n}"))
-            } else if line.starts_with("pub var ") || line.starts_with("pub sync") {
+            } else if bare.is_some_and(|b| b.starts_with("var ")) {
                 line.split(" var ").nth(1).map(|r| {
                     format!(
                         "var {}",
@@ -263,7 +267,7 @@ fn items(text: &str) -> BTreeMap<String, Item> {
     // A `pub block`, with what it offers, and its type's key: a dependent asks a
     // found block by it, so another key is breaking, and one first named (by a
     // surface written before keys were) compatible [X5].
-    for b in sf.blocks() {
+    for b in host.items(sf, KindClass::PerHandle) {
         let Some(name) = b.name() else { continue };
         let mut parts = BTreeMap::new();
         if let Some(k) = crate::interface::block_key(text, &name.text) {
@@ -272,7 +276,7 @@ fn items(text: &str) -> BTreeMap<String, Item> {
         out.insert(
             name.text.clone(),
             Item {
-                kind: "block",
+                kind: word_of(b),
                 head: b
                     .traits()
                     .iter()
@@ -285,6 +289,24 @@ fn items(text: &str) -> BTreeMap<String, Item> {
         );
     }
     out
+}
+
+/// `rest` of a member's line after the host's modifiers that start it: `var load`
+/// of `sync(owner) var load`.
+fn after_modifiers<'a>(host: Words<'_>, mut rest: &'a str) -> &'a str {
+    loop {
+        let word_end = rest
+            .find(|c: char| !c.is_alphanumeric() && c != '_')
+            .unwrap_or(rest.len());
+        if host.0.modifier(&rest[..word_end]).is_none() {
+            return rest;
+        }
+        let mut after = &rest[word_end..];
+        if after.starts_with('(') {
+            after = after.find(')').map_or("", |i| &after[i + 1..]);
+        }
+        rest = after.trim_start();
+    }
 }
 
 /// Written type `t` spelled out: each alias of `aliases` it names replaced by the
@@ -379,11 +401,11 @@ fn signature_of(f: &SyntaxNode) -> String {
 
 /// What a surface marks `deprecated("…")`, by name (`Component.member` for a
 /// member).
-fn deprecated_in(text: &str) -> BTreeMap<String, String> {
+fn deprecated_in(text: &str, host: Words<'_>) -> BTreeMap<String, String> {
     let parse = parse_file(text);
     let mut out = BTreeMap::new();
     if let Some(sf) = ast::SourceFile::cast(&parse.tree) {
-        crate::prelude::deprecations(sf, &mut out);
+        crate::prelude::deprecations(sf, host, &mut out);
     }
     out
 }
@@ -479,7 +501,7 @@ fn data_keys(text: &str) -> Option<BTreeMap<(String, String), Vec<String>>> {
 }
 
 /// Grade the surface `new` against the last release's, `old`.
-pub fn grade(old: &str, new: &str) -> Graded {
+pub fn grade(old: &str, new: &str, host: Words<'_>) -> Graded {
     // Both records' keys, or neither's: one written before keys were listed
     // compares none.
     let (old_keys, new_keys) = match (data_keys(old), data_keys(new)) {
@@ -487,12 +509,12 @@ pub fn grade(old: &str, new: &str) -> Graded {
         _ => Default::default(),
     };
     let newly: Vec<String> = {
-        let (was, is) = (deprecated_in(old), deprecated_in(new));
+        let (was, is) = (deprecated_in(old, host), deprecated_in(new, host));
         is.into_keys().filter(|k| !was.contains_key(k)).collect()
     };
     let (old, new) = (
-        items(&without_deprecations(old)),
-        items(&without_deprecations(new)),
+        items(&without_deprecations(old), host),
+        items(&without_deprecations(new), host),
     );
     let mut grade = Grade::Internal;
     let mut why = None;
@@ -562,7 +584,7 @@ pub fn grade(old: &str, new: &str) -> Graded {
                 continue;
             }
             // A struct's field, or a trait's function, a dependent must now write.
-            if !default && matches!(o.kind, "struct" | "trait") {
+            if !default && matches!(o.kind.as_str(), "struct" | "trait") {
                 note(
                     Grade::Breaking,
                     format!("`{name}` gained `{part}`, with no default"),
