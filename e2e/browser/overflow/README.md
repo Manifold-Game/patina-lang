@@ -15,7 +15,7 @@ folder is the browser's.
 - `overflow.mjs`: boots the page in headless Chromium and reads the server's console,
   `/scripts problems` and `/scripts log`, as a player reads them.
 
-The test is `e2e/manifold/tests/proofs_r8_harness_browser_overflow.rs`, run by hand
-with `--ignored`: it needs the web tree, Node and Chromium. It fails today: the
-browser's wasm backend cannot recover a failed instance, so the overflow's trap
-disables the mod and halts the session before its problems can be read.
+The test is `e2e/manifold/tests/proofs_r8_harness_browser_overflow.rs`, a release gate
+(`e2e/manifold/release-gates.sh`): it needs the web tree, Node and Chromium. The
+browser's wasm backend recovers the failed run's instance as a native host does, so
+the overflow is a reported problem and the session carries on.
