@@ -73,10 +73,10 @@ impl Upgrade<'_> {
     pub fn reads_enums(&self) -> bool {
         self.written
             && self.sig.upgrade.as_ref().is_some_and(|u| {
-            u.old_fields
-                .iter()
-                .any(|(n, t)| matches!(t, Ty::Enum(_)) && u.reads.contains(n))
-        })
+                u.old_fields
+                    .iter()
+                    .any(|(n, t)| matches!(t, Ty::Enum(_)) && u.reads.contains(n))
+            })
     }
 
     /// Enum `e`'s cases, each as data and its length.
@@ -290,7 +290,13 @@ impl Glue<'_> {
         let carried: Vec<(patina_ir::DataId, i32, u32)> = u
             .carries
             .iter()
-            .map(|(old, vi)| (m.data(old.as_bytes().to_vec()), old.len() as i32, *vi as u32))
+            .map(|(old, vi)| {
+                (
+                    m.data(old.as_bytes().to_vec()),
+                    old.len() as i32,
+                    *vi as u32,
+                )
+            })
             .collect();
         let i = b.set(ValTy::I32, Expr::Op(i32c(0)));
         b.loop_(|b| {

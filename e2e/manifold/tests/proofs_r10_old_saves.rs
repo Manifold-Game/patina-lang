@@ -82,10 +82,10 @@ const NEW_KEEPER: &str = "component Keeper {
 /// [`NEW_KEEPER`], which writes `level` too when a player joins, so its synced part
 /// is sent again.
 fn new_keeper_writing() -> String {
-    NEW_KEEPER.replace("        seen = s
-", "        seen = s
-        level = 6
-")
+    NEW_KEEPER.replace(
+        "        seen = s\n",
+        "        seen = s\n        level = 6\n",
+    )
 }
 
 /// A label for each optional's comparison and presence, as `keeper.ui.ron` of
@@ -360,7 +360,11 @@ fn a_released_save_from_before_r9_4_keeps_a_value_as_the_value() {
     );
     let shown = l.shown();
     assert_shown(&shown, &["task", "space"]);
-    assert_eq!(l.seen(), 16 + 2 + 4, "the code reads the task and the space");
+    assert_eq!(
+        l.seen(),
+        16 + 2 + 4,
+        "the code reads the task and the space"
+    );
     l.no_problems();
     l.server.shutdown().unwrap();
 }
