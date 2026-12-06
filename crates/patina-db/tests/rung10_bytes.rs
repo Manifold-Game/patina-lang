@@ -171,7 +171,13 @@ fn the_coin_mod_and_the_towers_are_as_they_were() {
     // r9/answers (R8-4, owner 2026-12-05; 72,599 before): the engine refuses a call to
     // a component the entity lacks whether or not the run read it, so r8/quests'
     // has-check before the call is gone: the towers 181 bytes fewer; the coin as it was.
-    assert_eq!((coin, towers), (33_938, 72_418));
+    // r9/calls (2026-12-05; 33,938 before): the coin's calls are of its own
+    // components on other entities, which are no calls into another mod, so it keeps
+    // no player for them: 147 bytes fewer, run-actor's growth undone. The towers call
+    // other mods and are as they were.
+    // The r9 integration (2026-12-05): both merged, each its own mod's change: the
+    // coin r9/calls' 147 fewer, the towers r9/answers' 181 fewer, measured.
+    assert_eq!((coin, towers), (33_791, 72_418));
 }
 
 /// E13 (feature `player_lookup`): a mod built against an engine that finds one
