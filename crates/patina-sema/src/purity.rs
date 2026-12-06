@@ -28,7 +28,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use patina_syntax::{LineIndex, TextRange};
 
 use crate::diag::{Diagnostic, file_name};
-use crate::items::ComponentSig;
+use crate::items::UnitSig;
 use crate::prelude::{HostPrelude, MemberKind};
 use crate::thir::{
     AmountOp, ExprKind, MapOp, Node, Place, Stmt, Trigger, TypedBody, WaitKind, walk,
@@ -105,7 +105,7 @@ impl Act {
 /// What body `b` does, in source order.
 fn events(
     b: &BodyIn<'_>,
-    components: &[ComponentSig],
+    components: &[UnitSig],
     prelude: &HostPrelude,
     remote: Remote<'_>,
 ) -> Vec<Event> {
@@ -330,7 +330,7 @@ pub struct Purity<'b> {
 impl<'b> Purity<'b> {
     /// Work out what each of `bodies` does, and close it over their calls.
     pub fn of(
-        components: &[ComponentSig],
+        components: &[UnitSig],
         prelude: &HostPrelude,
         bodies: &'b [BodyIn<'b>],
         remote: Remote<'_>,
@@ -423,7 +423,7 @@ impl<'b> Purity<'b> {
     /// where it is. `texts` are the mod's files, by path.
     pub fn chain(
         &self,
-        components: &[ComponentSig],
+        components: &[UnitSig],
         texts: &BTreeMap<String, String>,
         refuses: &dyn Fn(&Act) -> bool,
         bad: &[bool],
@@ -462,7 +462,7 @@ impl<'b> Purity<'b> {
     /// no call.
     pub fn through(
         &self,
-        components: &[ComponentSig],
+        components: &[UnitSig],
         texts: &BTreeMap<String, String>,
         refuses: &dyn Fn(&Act) -> bool,
         bad: &[bool],
@@ -490,7 +490,7 @@ impl<'b> Purity<'b> {
 /// when it is a statement of its own.
 pub fn check_structs(
     purity: &Purity<'_>,
-    components: &[ComponentSig],
+    components: &[UnitSig],
     prelude: &HostPrelude,
     texts: &BTreeMap<String, String>,
 ) -> Vec<Diagnostic> {
@@ -640,7 +640,7 @@ pub fn struct_change(
 
 /// The trait a component's or block type's function `fname` offers a function of
 /// that the trait doesn't mark `acts` (one that computes only) [trait-remainders].
-fn quiet_trait_fn(prelude: &HostPrelude, c: &ComponentSig, fname: &str) -> Option<u16> {
+fn quiet_trait_fn(prelude: &HostPrelude, c: &UnitSig, fname: &str) -> Option<u16> {
     c.offers.iter().map(|(t, _)| *t).find(|t| {
         prelude
             .traits
@@ -652,12 +652,7 @@ fn quiet_trait_fn(prelude: &HostPrelude, c: &ComponentSig, fname: &str) -> Optio
 /// What a component's or block type's function that offers a trait's function that
 /// computes only, and changes something, is told: the trait's `///` words when it
 /// has them, as [`struct_change`]'s [H3, C16; trait-remainders].
-fn offered_change(
-    prelude: &HostPrelude,
-    c: &ComponentSig,
-    fname: &str,
-    at: TextRange,
-) -> Diagnostic {
+fn offered_change(prelude: &HostPrelude, c: &UnitSig, fname: &str, at: TextRange) -> Diagnostic {
     let Some(t) = quiet_trait_fn(prelude, c, fname) else {
         return struct_change(prelude, c.holder, fname, at);
     };

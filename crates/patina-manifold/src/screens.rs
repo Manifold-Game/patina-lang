@@ -11,7 +11,8 @@
 //! binds (`Bind("…")`, `binding: "…"`, `source: "…"`) and looks at those in the mod's
 //! own namespace. The engine's `check_path` stays the authority for everything else.
 
-use patina_sema::{Audience, ComponentSig, Diagnostic, Edit, Ty};
+use crate::kinds::ManifoldKinds;
+use patina_sema::{Audience, Diagnostic, Edit, Ty, UnitSig};
 use patina_syntax::TextRange;
 
 use crate::decls::snake;
@@ -99,10 +100,10 @@ fn var_keyword(script: &str, name: TextRange) -> Option<u32> {
 
 /// The block components the mod's blocks keep on their cells, by the engine's key
 /// (`game:jar--public`): what a screen about a block shows [screens-text-1].
-fn held<'c>(mod_id: &str, components: &'c [ComponentSig]) -> Vec<(String, &'c ComponentSig)> {
+fn held<'c>(mod_id: &str, components: &'c [UnitSig]) -> Vec<(String, &'c UnitSig)> {
     components
         .iter()
-        .filter(|c| c.is_component() && c.foreign.is_none())
+        .filter(|c| c.is_attached() && c.foreign.is_none())
         .filter(|c| {
             components
                 .iter()
@@ -158,13 +159,13 @@ fn named(bound: &str, prefix: &str) -> Option<Named> {
 fn component_named<'c>(
     comp: &str,
     prefix: &str,
-    components: &'c [ComponentSig],
-    held: &[(String, &'c ComponentSig)],
-) -> Option<&'c ComponentSig> {
+    components: &'c [UnitSig],
+    held: &[(String, &'c UnitSig)],
+) -> Option<&'c UnitSig> {
     let block_key = format!("{prefix}{comp}");
     components
         .iter()
-        .find(|c| c.is_component() && snake(&c.name) == comp)
+        .find(|c| c.is_attached() && snake(&c.name) == comp)
         .or_else(|| held.iter().find(|(k, _)| *k == block_key).map(|(_, c)| *c))
 }
 
@@ -181,7 +182,7 @@ pub struct Shown {
 
 /// Every var of the mod's own components that the screen file `path` shows: what
 /// [`gone`] holds the next build to [C5].
-pub fn shown(path: &str, text: &str, mod_id: &str, components: &[ComponentSig]) -> Vec<Shown> {
+pub fn shown(path: &str, text: &str, mod_id: &str, components: &[UnitSig]) -> Vec<Shown> {
     let prefix = format!("{mod_id}:");
     let held = held(mod_id, components);
     let mut out: Vec<Shown> = Vec::new();
@@ -220,7 +221,7 @@ pub fn shown(path: &str, text: &str, mod_id: &str, components: &[ComponentSig]) 
 pub fn gone<'t>(
     was: &[Shown],
     mod_id: &str,
-    components: &[ComponentSig],
+    components: &[UnitSig],
     screens: &dyn Fn(&str) -> Option<&'t str>,
     scripts: &dyn Fn(&str) -> Option<&'t str>,
 ) -> (Vec<Diagnostic>, Vec<Shown>) {
@@ -243,7 +244,7 @@ pub fn gone<'t>(
         };
         let Some(c) = components
             .iter()
-            .find(|c| c.is_component() && c.name == s.component)
+            .find(|c| c.is_attached() && c.name == s.component)
         else {
             continue;
         };
@@ -299,7 +300,7 @@ pub fn check<'t>(
     path: &str,
     text: &str,
     mod_id: &str,
-    components: &[ComponentSig],
+    components: &[UnitSig],
     scripts: &dyn Fn(&str) -> Option<&'t str>,
 ) -> Vec<Diagnostic> {
     let mut out = Vec::new();

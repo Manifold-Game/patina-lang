@@ -38,6 +38,7 @@ pub mod hooks;
 mod host_backend;
 pub mod item_kinds;
 pub mod items;
+pub mod kinds;
 pub mod motion;
 pub mod offers;
 pub mod package;
@@ -58,9 +59,10 @@ pub mod worlds;
 pub mod xcalls;
 pub mod zones;
 
+use crate::kinds::ManifoldKinds;
 use patina_host::HostBundle;
 use patina_ir::{Module, frame, runtime};
-use patina_sema::{ComponentSig, HostPrelude, Ty};
+use patina_sema::{HostPrelude, Ty, UnitSig};
 use wit_parser::{Resolve, WorldId};
 
 use crate::bindings::Resolved;
@@ -295,7 +297,7 @@ fn data_fns(
 
 /// The components a run on component `c` reaches: itself, then what it needs, and
 /// what those need.
-fn reach(components: &[ComponentSig], c: usize) -> Vec<usize> {
+fn reach(components: &[UnitSig], c: usize) -> Vec<usize> {
     patina_sema::access::reach(components, c)
 }
 
@@ -487,7 +489,7 @@ fn archetype_texts(input: &LinkInput<'_>) -> Vec<(String, String)> {
 /// The event a server press's relay raises and its handler hears, as the
 /// component's own: `frost_nova.press.frostcraft.nova` (an event's name holds no
 /// `:`, which separates the mod from it).
-fn relay_event(c: &ComponentSig, h: &patina_sema::items::HandlerSig) -> String {
+fn relay_event(c: &UnitSig, h: &patina_sema::items::HandlerSig) -> String {
     format!(
         "{}.{}.{}",
         decls::snake(&c.name),
@@ -593,7 +595,7 @@ impl Backend {
     /// this machine's own [P1, P6; client-team, E2]).
     fn server_press(
         &self,
-        c: &patina_sema::items::ComponentSig,
+        c: &patina_sema::items::UnitSig,
         h: &patina_sema::items::HandlerSig,
     ) -> bool {
         c.client.is_none()
@@ -894,7 +896,7 @@ impl Backend {
         glue.foreign_types = input
             .foreign
             .iter()
-            .filter(|c| c.is_component())
+            .filter(|c| c.is_attached())
             .map(|c| {
                 let module = c.foreign.as_deref().unwrap_or_default();
                 let ns = input.prelude.key_ns(module);
@@ -915,7 +917,7 @@ impl Backend {
         // The events of traits other mods can name, raised by the components that
         // offer them, on an engine that carries them [X3; crossmod-1 E1].
         if self.bundle.description.features.get("trait_events") == Some(&true) {
-            for c in input.components.iter().filter(|c| c.is_component()) {
+            for c in input.components.iter().filter(|c| c.is_attached()) {
                 let offer = type_id(&format!("{}:{}", input.key_ns, decls::snake(&c.name)));
                 for &(t, _) in &c.offers {
                     if !offers::crosses(input.prelude, t) {
@@ -952,7 +954,7 @@ impl Backend {
             .components
             .iter()
             .map(|c| (c, input.key_ns))
-            .chain(input.foreign.iter().filter(|c| c.is_component()).map(|c| {
+            .chain(input.foreign.iter().filter(|c| c.is_attached()).map(|c| {
                 let ns = c
                     .foreign
                     .as_deref()
@@ -1209,8 +1211,7 @@ impl Backend {
             id: Option<u64>,
         }
         let wide = patina_ir::lower::wide_things();
-        let part_id =
-            |c: &ComponentSig| type_id(&format!("{}:{}", input.key_ns, decls::snake(&c.name)));
+        let part_id = |c: &UnitSig| type_id(&format!("{}:{}", input.key_ns, decls::snake(&c.name)));
         // A loop's calls on each of a list of things, before the trait's entries
         // are gathered: each calls its trait's entry for the mod's own things
         // [lists-seams S6].
@@ -1234,7 +1235,7 @@ impl Backend {
                 .components
                 .iter()
                 .filter(|c| {
-                    c.is_component()
+                    c.is_attached()
                         && c.offers.iter().any(|(o, _)| *o == t)
                         && c.func(fname).is_some()
                 })
@@ -1264,7 +1265,7 @@ impl Backend {
             };
             let mut own = Vec::new();
             for (ci, c) in input.components.iter().enumerate() {
-                if !c.is_component() || !c.offers.iter().any(|(o, _)| *o == t) {
+                if !c.is_attached() || !c.offers.iter().any(|(o, _)| *o == t) {
                     continue;
                 }
                 if let Some((fi, f)) = c.func(fname) {
@@ -1281,8 +1282,7 @@ impl Backend {
                         continue;
                     }
                     let key = c
-                        .block
-                        .as_ref()
+                        .block()
                         .and_then(|b| b.def.as_ref())
                         .map(|d| d.key.clone());
                     if let (Some((_, f)), Some(key)) = (c.func(fname), key) {
@@ -1503,7 +1503,7 @@ impl Backend {
         // that say so.
         glue.part_states = !remote.is_empty()
             || input.components.iter().any(|c| {
-                c.is_component()
+                c.is_attached()
                     && c.offers
                         .iter()
                         .any(|(t, _)| offers::crosses(input.prelude, *t))
@@ -1686,7 +1686,7 @@ impl Backend {
         let client_names: Vec<String> = input
             .components
             .iter()
-            .filter(|c| c.client.is_some() && c.foreign.is_none() && c.is_component())
+            .filter(|c| c.client.is_some() && c.foreign.is_none() && c.is_attached())
             .map(|c| c.name.clone())
             .collect();
         glue.client_components.replace(client_names.clone());
@@ -1704,7 +1704,7 @@ impl Backend {
                 .components
                 .iter()
                 .filter(|c| {
-                    c.is_component()
+                    c.is_attached()
                         && c.foreign.is_none()
                         && decls::holds_cells(c)
                         && input
@@ -2419,7 +2419,7 @@ impl Backend {
             offers::crosses(input.prelude, t as u16)
                 && (wide
                     || !input.components.iter().any(|c| {
-                        (c.is_component() || c.is_block())
+                        (c.is_attached() || c.is_block())
                             && c.offers.iter().any(|(o, _)| *o as usize == t)
                     }))
         };
@@ -2588,7 +2588,7 @@ impl Backend {
                 let own: Vec<u64> = input
                     .components
                     .iter()
-                    .filter(|c| c.is_component() && c.offers.iter().any(|(o, _)| *o as usize == t))
+                    .filter(|c| c.is_attached() && c.offers.iter().any(|(o, _)| *o as usize == t))
                     .map(part_id)
                     .collect();
                 if own.len() > 64 {
@@ -2608,7 +2608,7 @@ impl Backend {
                 .components
                 .iter()
                 .chain(input.foreign)
-                .find(|c| c.is_component() && c.name == *name)
+                .find(|c| c.is_attached() && c.name == *name)
             else {
                 return Err(format!("a body asks for `{name}`, which is no component"));
             };
@@ -2973,8 +2973,7 @@ impl Backend {
                 continue;
             }
             let key = c
-                .block
-                .as_ref()
+                .block()
                 .and_then(|b| b.def.as_ref())
                 .map(|d| d.key.clone())
                 .ok_or_else(|| format!("the block `{}` has no definition", c.name))?;
@@ -2984,7 +2983,7 @@ impl Backend {
                 let Some(ni) = input
                     .components
                     .iter()
-                    .position(|x| x.name == n.component && x.is_component() && x.foreign.is_none())
+                    .position(|x| x.name == n.component && x.is_attached() && x.foreign.is_none())
                 else {
                     continue;
                 };
@@ -3936,7 +3935,7 @@ impl Backend {
             // parts of every component the run reaches on the body, its own first
             // (the frames it loads; predicted code changes a needed component's
             // synced vars through its functions) [P3].
-            let synced = |c: &ComponentSig| -> Vec<String> {
+            let synced = |c: &UnitSig| -> Vec<String> {
                 parts(c)
                     .iter()
                     .filter(|x| !x.settings && x.audience != patina_sema::Audience::Server)
@@ -4006,7 +4005,7 @@ impl Backend {
         // settings part goes there as a predicted handler's reach does [E8;
         // ladder-on-base: base-logic's Cooldown, called from a game's predicted press].
         for c in input.components {
-            if c.is_component()
+            if c.is_attached()
                 && c.public
                 && c.fns
                     .iter()
@@ -4169,8 +4168,7 @@ impl Backend {
         // R12.5].
         let mut item_offer_entries: Vec<(u64, String)> = Vec::new();
         let mut offer_decls: Vec<decls::OfferDecl> = Vec::new();
-        let part_id =
-            |c: &ComponentSig| type_id(&format!("{}:{}", input.key_ns, decls::snake(&c.name)));
+        let part_id = |c: &UnitSig| type_id(&format!("{}:{}", input.key_ns, decls::snake(&c.name)));
         // What the mod has to do with each trait other mods can name, with the
         // shape of the trait it was built against: the traits it declares, the
         // components that offer one, the traits it asks for or calls through. A
@@ -4189,7 +4187,7 @@ impl Backend {
         }
         // A block type's offers are under its offer id [E7]; a glue mod's, under the
         // dependency's component type it names [crossmod-1 G].
-        let offer_id = |c: &ComponentSig| -> Result<u64, String> {
+        let offer_id = |c: &UnitSig| -> Result<u64, String> {
             // A glue mod's for a dependency's block type, under that type's offer id,
             // its key as the dependency's surface names it [X3; the owner's
             // decision, 2026-12-05].
@@ -4227,12 +4225,12 @@ impl Backend {
             if !c.is_block() {
                 return Ok(part_id(c));
             }
-            let def = c.block.as_ref().and_then(|b| b.def.as_ref());
+            let def = c.block().and_then(|b| b.def.as_ref());
             let def = def.ok_or_else(|| format!("the block `{}` has no definition", c.name))?;
             Ok(blocks::block_offer_id(&def.key))
         };
         for c in input.components.iter().filter(|c| {
-            c.is_component() || c.is_block() || c.is_item() || patina_sema::items::is_glue(c)
+            c.is_attached() || c.is_block() || c.is_item() || patina_sema::items::is_glue(c)
         }) {
             for &(t, _) in &c.offers {
                 if offers::crosses(input.prelude, t) {
@@ -4477,7 +4475,7 @@ impl Backend {
             let key = |a: u16| glue.amount_key(&format!("#{a}")).unwrap_or_default();
             let callers_read = self.reads_callers();
             for (ci, c) in input.components.iter().enumerate() {
-                if !c.is_component() || !c.public {
+                if !c.is_attached() || !c.public {
                     continue;
                 }
                 for (fi, f) in c.fns.iter().enumerate() {
@@ -4699,7 +4697,7 @@ impl Backend {
             .components
             .iter()
             .enumerate()
-            .filter(|(_, c)| c.client.is_some() && c.foreign.is_none() && c.is_component())
+            .filter(|(_, c)| c.client.is_some() && c.foreign.is_none() && c.is_attached())
             .flat_map(|(ci, c)| {
                 c.handlers
                     .iter()
@@ -4722,7 +4720,7 @@ impl Backend {
             .components
             .iter()
             .enumerate()
-            .filter(|(_, c)| c.client.is_some() && c.foreign.is_none() && c.is_component())
+            .filter(|(_, c)| c.client.is_some() && c.foreign.is_none() && c.is_attached())
             .flat_map(|(ci, c)| {
                 c.handlers
                     .iter()
@@ -4801,7 +4799,7 @@ impl Backend {
             .components
             .iter()
             .enumerate()
-            .filter(|(_, c)| c.client.is_some() && c.foreign.is_none() && c.is_component())
+            .filter(|(_, c)| c.client.is_some() && c.foreign.is_none() && c.is_attached())
             .flat_map(|(ci, c)| {
                 c.handlers
                     .iter()
@@ -5161,7 +5159,7 @@ impl Backend {
                         c.is_block() && !c.settings.is_empty() && input.settings_read.contains(ci)
                     })
                     .filter_map(|(ci, c)| {
-                        let def = c.block.as_ref()?.def.as_ref()?;
+                        let def = c.block()?.def.as_ref()?;
                         Some((def.key.clone(), ci))
                     })
                     .collect::<Vec<_>>(),

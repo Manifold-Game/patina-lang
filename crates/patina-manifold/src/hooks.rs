@@ -44,7 +44,7 @@ use patina_ir::{
     BinOp, Expr, Function, GlobalId, Inst, Local, MemTy, Module, Operand, UnOp, ValTy,
 };
 use patina_sema::brains::{HookMember, SlotShape};
-use patina_sema::{ComponentSig, HostPrelude, Repr, Ty};
+use patina_sema::{HostPrelude, Repr, Ty, UnitSig};
 
 use crate::codec::{VARINT_WRITE, read_varint, read_varint32};
 use crate::decls::type_id;
@@ -64,7 +64,7 @@ const HOOK_FIT: &str = "patina.hook.fit";
 pub struct Hook<'a> {
     /// The component's index in the mod.
     pub component: usize,
-    pub comp: &'a ComponentSig,
+    pub comp: &'a UnitSig,
     /// The names brain files give it, without the mod.
     pub names: Vec<String>,
     pub shape: SlotShape,
@@ -156,8 +156,8 @@ fn shape_of(prelude: &HostPrelude, ret: Ty) -> Option<SlotShape> {
 /// may name [X4].
 pub fn hooks<'a>(
     prelude: &HostPrelude,
-    components: &'a [ComponentSig],
-    public: &dyn Fn(&ComponentSig) -> bool,
+    components: &'a [UnitSig],
+    public: &dyn Fn(&UnitSig) -> bool,
 ) -> Vec<Hook<'a>> {
     let mut out: Vec<Hook<'a>> = Vec::new();
     let getters = crate::dialect::brain_getters::target_getters(prelude, components);
@@ -252,7 +252,7 @@ pub fn hooks<'a>(
             add(hook, std::slice::from_ref(&u.written));
         }
         // What another mod's brain may name: a `pub` component's `pub` functions.
-        if !c.is_component() || !public(c) {
+        if !c.is_attached() || !public(c) {
             continue;
         }
         for (fi, f) in c.fns.iter().enumerate() {

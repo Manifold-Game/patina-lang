@@ -86,7 +86,7 @@ const TRAIT_PREFIXES: [&str; 4] = [
 pub fn calls_other_mods(
     m: &Module,
     prelude: &patina_sema::HostPrelude,
-    foreign: &[patina_sema::ComponentSig],
+    foreign: &[patina_sema::UnitSig],
 ) -> bool {
     let offered_elsewhere =
         |t: &patina_sema::prelude::TraitSig| t.public || prelude.is_foreign(&t.name);

@@ -220,6 +220,7 @@ fn run(body: &str, a: i64, b: i64) -> End {
             src: &src,
             amounts: &[],
             file: "",
+            dialect: patina_sema::dialect::data_only(),
         },
     );
     assert!(items.diagnostics.is_empty(), "{:?}", items.diagnostics);

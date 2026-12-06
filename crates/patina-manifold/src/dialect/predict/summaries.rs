@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use patina_syntax::TextRange;
 
-use patina_sema::items::ComponentSig;
+use patina_sema::items::UnitSig;
 use patina_sema::prelude::Predicted;
 use patina_sema::summary::{Call, summarize_by};
 
@@ -23,7 +23,7 @@ struct Edge {
 /// The callee's summary `cs`, folded into its caller's `s` through the call `edge`:
 /// the caller is as unsafe as what it calls (the first reason it is, kept), and
 /// makes its effects too. Whether `s` changed.
-fn absorb(s: &mut Summary, cs: &Summary, edge: &Edge, components: &[ComponentSig]) -> bool {
+fn absorb(s: &mut Summary, cs: &Summary, edge: &Edge, components: &[UnitSig]) -> bool {
     let name = &components[edge.callee.0].fns[edge.callee.1].name;
     let through = |u: &Unsafe| Unsafe {
         what: format!("calls `{name}`, which {}", u.what),
@@ -236,7 +236,7 @@ pub(super) fn of_functions(
 /// (an `extend`'s `self`) [K3; base-lib-4].
 pub(super) fn predictable(
     summaries: &BTreeMap<(usize, usize), Summary>,
-    components: &[ComponentSig],
+    components: &[UnitSig],
 ) -> BTreeMap<(usize, usize), patina_sema::items::Predictable> {
     // Which of the mod's functions predicted code in another mod may call: those
     // whose code, closed over what it calls, does only what both machines answer,

@@ -26,7 +26,7 @@ use patina_syntax::{SyntaxNode, TextRange};
 
 use patina_sema::blocks::{BlockDef, PropKind};
 use patina_sema::diag::Diagnostic;
-use patina_sema::items::ComponentSig;
+use patina_sema::items::UnitSig;
 use patina_sema::thir::{BinOp, Expr, ExprKind, LocalId, Place, Stmt, UnOp, children};
 use patina_sema::ty::Ty;
 
@@ -232,7 +232,7 @@ struct Pass<'a> {
 
 /// What a block's body could do to its properties' ranges.
 pub struct BodyIn<'a> {
-    pub component: &'a ComponentSig,
+    pub component: &'a UnitSig,
     /// The handler's event (`catch_up`), when the body is a handler's.
     pub event: &'a str,
     pub params: &'a [LocalId],
@@ -243,7 +243,7 @@ pub struct BodyIn<'a> {
 }
 
 pub fn check(b: &BodyIn<'_>) -> Vec<Diagnostic> {
-    let Some(def) = b.component.block.as_ref().and_then(|x| x.def.as_ref()) else {
+    let Some(def) = b.component.block().and_then(|x| x.def.as_ref()) else {
         return Vec::new();
     };
     let whole: Vec<Option<Iv>> = def

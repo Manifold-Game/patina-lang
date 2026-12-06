@@ -22,11 +22,12 @@
 //!   function answers the component's key and the shape it was built against, so
 //!   that a mismatch can be told to the creator by name.
 
+use crate::kinds::ManifoldKinds;
 use patina_ir::build::{FnBuilder, i32c, l};
 use patina_ir::lower::flat;
 use patina_ir::{BinOp, Expr, Function, Inst, MemTy, Module, Operand, ValTy};
 use patina_sema::items::FnSig;
-use patina_sema::{ComponentSig, HostPrelude};
+use patina_sema::{HostPrelude, UnitSig};
 
 use crate::decls::type_id;
 use crate::glue::{Frame, Glue};
@@ -150,7 +151,7 @@ pub fn entry_name(qualified: &str) -> String {
 pub struct Offered<'a> {
     /// The component's index in the mod.
     pub component: usize,
-    pub comp: &'a ComponentSig,
+    pub comp: &'a UnitSig,
     pub trait_id: u16,
     /// The function's index among the trait's.
     pub method: usize,
@@ -165,12 +166,12 @@ pub struct Offered<'a> {
 /// their order and the traits'.
 pub fn offered<'a>(
     prelude: &HostPrelude,
-    components: &'a [ComponentSig],
+    components: &'a [UnitSig],
     reach: &dyn Fn(usize) -> Vec<usize>,
 ) -> Vec<Offered<'a>> {
     let mut out = Vec::new();
     for (ci, c) in components.iter().enumerate() {
-        if !c.is_component() && !c.is_block() && !c.is_item() && !patina_sema::items::is_glue(c) {
+        if !c.is_attached() && !c.is_block() && !c.is_item() && !patina_sema::items::is_glue(c) {
             continue;
         }
         for &(t, _) in &c.offers {
@@ -232,7 +233,7 @@ pub fn script_fn_name(written: &str) -> String {
 pub struct StructOffered<'a> {
     /// The struct's holder's index in the mod.
     pub component: usize,
-    pub comp: &'a ComponentSig,
+    pub comp: &'a UnitSig,
     pub strukt: &'a patina_sema::prelude::StructSig,
     pub trait_id: u16,
     /// The function's index among the trait's.
@@ -248,7 +249,7 @@ pub struct StructOffered<'a> {
 /// structs' order and the traits'.
 pub fn struct_offered<'a>(
     prelude: &'a HostPrelude,
-    components: &'a [ComponentSig],
+    components: &'a [UnitSig],
 ) -> Vec<StructOffered<'a>> {
     let mut wanted: std::collections::BTreeSet<u16> = patina_sema::data::dependency_traits(prelude)
         .into_keys()

@@ -19,8 +19,8 @@
 /// The core's keywords: words that never stand as a name or a value. The parser reads
 /// them by their spelling, so a host can't declare one.
 pub const KEYWORDS: &[&str] = &[
-    "break", "continue", "defer", "else", "emit", "event", "fail", "fn", "for", "if", "in",
-    "let", "match", "needs", "on", "pub", "return", "try", "var", "wait", "while",
+    "break", "continue", "defer", "else", "emit", "event", "fail", "fn", "for", "if", "in", "let",
+    "match", "needs", "on", "pub", "return", "try", "var", "wait", "while",
 ];
 
 /// The core's words by position: each is a word where the grammar or the checker

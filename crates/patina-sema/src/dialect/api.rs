@@ -3,7 +3,8 @@
 
 use std::collections::BTreeMap;
 
-use patina_syntax::{SyntaxNode, TextRange};
+use patina_syntax::ast::{self, Member};
+use patina_syntax::{SyntaxNode, SyntaxToken, TextRange};
 
 use super::DialectMemory;
 use crate::BodyRef;
@@ -11,68 +12,87 @@ use crate::access::Access;
 use crate::data::ScriptUse;
 use crate::diag::Diagnostic;
 use crate::interface::DepFn;
-use crate::items::{Assets, ComponentSig, FnSig, Predictable};
+use crate::items::{Assets, FnSig, HandlerSig, ItemCx, Predictable, UnitSig};
 use crate::prelude::HostPrelude;
 use crate::purity::Purity;
 use crate::thir::{BodyKind, LocalId, Stmt, TypedBody};
 
 // ---- Items ----------------------------------------------------------------------
 
-/// What [`super::Dialect::item`] sees of one declaration of a host kind: the host,
-/// the mod's assets, the declaration's syntax and the unit signature the core has
-/// read of it so far, which the hook may fill in.
-pub struct ItemApi<'a> {
-    prelude: &'a HostPrelude,
-    assets: &'a Assets,
-    file: &'a str,
-    node: &'a SyntaxNode,
-    unit: &'a mut ComponentSig,
+/// What [`super::Dialect::item`] sees of one declaration of a host kind as the core
+/// reads it: the item stage's view of the host and the mod ([`ItemCx`]), the
+/// declaration's syntax, the unit signature read so far (which the hook may fill in,
+/// its [`UnitSig::ext`] above all), and the traits it says it offers, as written.
+pub struct ItemApi<'a, 't> {
+    cx: &'a ItemCx<'a>,
+    item: ast::KindItem<'t>,
+    unit: &'a mut UnitSig,
+    traits: &'a mut Vec<&'t SyntaxToken>,
     diagnostics: &'a mut Vec<Diagnostic>,
 }
 
-impl<'a> ItemApi<'a> {
-    /// The view of declaration `node` of `file`, read so far as `unit`.
+impl<'a, 't> ItemApi<'a, 't> {
+    /// The view of declaration `item`, read so far as `unit`, with the traits it
+    /// offers as written (empty past [`ItemStep::Head`]).
     pub fn new(
-        prelude: &'a HostPrelude,
-        assets: &'a Assets,
-        file: &'a str,
-        node: &'a SyntaxNode,
-        unit: &'a mut ComponentSig,
+        cx: &'a ItemCx<'a>,
+        item: ast::KindItem<'t>,
+        unit: &'a mut UnitSig,
+        traits: &'a mut Vec<&'t SyntaxToken>,
         diagnostics: &'a mut Vec<Diagnostic>,
     ) -> Self {
         ItemApi {
-            prelude,
-            assets,
-            file,
-            node,
+            cx,
+            item,
             unit,
+            traits,
             diagnostics,
         }
     }
 
+    /// The item stage's view: the host's prelude and words, the mod's assets, the
+    /// file's text.
+    pub fn cx(&self) -> &'a ItemCx<'a> {
+        self.cx
+    }
+
     /// The host's types, functions and words.
-    pub fn prelude(&self) -> &HostPrelude {
-        self.prelude
-    }
-
-    /// The assets the mod can name.
-    pub fn assets(&self) -> &Assets {
-        self.assets
-    }
-
-    /// The file the declaration is in, as the mod names it.
-    pub fn file(&self) -> &str {
-        self.file
+    pub fn prelude(&self) -> &'a HostPrelude {
+        self.cx.prelude
     }
 
     /// The declaration's syntax.
-    pub fn node(&self) -> &SyntaxNode {
-        self.node
+    pub fn item(&self) -> ast::KindItem<'t> {
+        self.item
     }
 
     /// The unit's signature as read so far.
-    pub fn unit(&mut self) -> &mut ComponentSig {
+    pub fn unit(&self) -> &UnitSig {
         self.unit
+    }
+
+    /// The unit's signature, to fill in.
+    pub fn unit_mut(&mut self) -> &mut UnitSig {
+        self.unit
+    }
+
+    /// The traits the declaration says it offers, as written, which the core is
+    /// about to look up ([`ItemStep::Head`] only).
+    pub fn traits(&self) -> &[&'t SyntaxToken] {
+        self.traits
+    }
+
+    /// Take the written trait `word` out of what the core looks up: a word the kind
+    /// reads as its own (Manifold's `item Lantern: Carried`).
+    pub fn take_trait(&mut self, word: &str) -> Option<&'t SyntaxToken> {
+        let i = self.traits.iter().position(|t| t.text == word)?;
+        Some(self.traits.remove(i))
+    }
+
+    /// Take every written trait out of what the core looks up: a kind that offers
+    /// none (refused by the hook where it says so).
+    pub fn take_traits(&mut self) {
+        self.traits.clear();
     }
 
     /// Report a diagnostic in the declaration's file.
@@ -81,13 +101,73 @@ impl<'a> ItemApi<'a> {
     }
 }
 
+/// Where the core is in reading a declaration of a host kind, at each call of
+/// [`super::Dialect::item`]. The hook's answer (`true`: read on) matters at the steps
+/// that say so.
+pub enum ItemStep<'t, 's> {
+    /// The declaration's head is read (its kind, name, modifiers and side), before its
+    /// offers and members: join a definition file, keep the kind's data in
+    /// [`UnitSig::ext`], claim a written trait, refuse a modifier. `false` drops the
+    /// declaration: it declares nothing.
+    Head,
+    /// A member, before the core reads it. `false` refuses it (the hook says why):
+    /// the core reads it no further.
+    Member(Member<'t>),
+    /// A var was read into [`UnitSig::vars`] at `index`; `broken` when its
+    /// declaration is a mistake (reported), kept with no type.
+    Var {
+        member: ast::VarMember<'t>,
+        index: usize,
+        broken: bool,
+    },
+    /// A handler, before the core reads it ([`HandlerHead`]). `false` refuses it.
+    Handler(&'s HandlerHead<'t>),
+    /// A timer handler (`on every …`) the core has read.
+    Timer {
+        handler: ast::Handler<'t>,
+        sig: &'s mut HandlerSig,
+    },
+    /// A handler of one of the host's events the core has read.
+    Heard {
+        handler: ast::Handler<'t>,
+        sig: &'s mut HandlerSig,
+    },
+    /// Every member is read.
+    Done,
+}
+
+/// What the core knows of a handler before it reads it.
+pub struct HandlerHead<'t> {
+    /// The handler's syntax.
+    pub handler: ast::Handler<'t>,
+    /// The event as written, its words joined by `.` (`mover.arrived`).
+    pub event: String,
+    /// The name of a handler of a call family (`sell` of `on request sell(…)`).
+    pub request: Option<&'t SyntaxToken>,
+    /// Which of the core's or the host's handler forms it is, if it is one,
+    /// whether or not the unit's kind takes it.
+    pub form: Option<HandlerForm>,
+}
+
+/// A handler form: `on every` and `on start` are the core's, and a host's are its
+/// profile's ([`crate::surface::SurfaceProfile::handler_forms`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum HandlerForm {
+    /// `on every <interval>`: a timer.
+    Every,
+    /// `on start`: once, when the unit first exists on what carries it.
+    Start,
+    /// A host's form, by its word and class.
+    Host(String, crate::surface::HandlerFormClass),
+}
+
 /// What [`super::Dialect::mod_signatures`] sees: every unit of the mod (and the
 /// dependencies' public ones after it), which it may change, the host, the assets,
 /// and what the dependencies' surfaces list.
 pub struct ModSigs<'a> {
     prelude: &'a HostPrelude,
     assets: &'a Assets,
-    units: &'a mut [ComponentSig],
+    units: &'a mut [UnitSig],
     deps: &'a [DepFn],
     memory: &'a mut DialectMemory,
 }
@@ -98,7 +178,7 @@ impl<'a> ModSigs<'a> {
     pub fn new(
         prelude: &'a HostPrelude,
         assets: &'a Assets,
-        units: &'a mut [ComponentSig],
+        units: &'a mut [UnitSig],
         deps: &'a [DepFn],
         memory: &'a mut DialectMemory,
     ) -> Self {
@@ -122,12 +202,12 @@ impl<'a> ModSigs<'a> {
     }
 
     /// The mod's units, in the order the checker numbers them.
-    pub fn units(&self) -> &[ComponentSig] {
+    pub fn units(&self) -> &[UnitSig] {
         self.units
     }
 
     /// The mod's units, to fill in what the host's rules learn of them.
-    pub fn units_mut(&mut self) -> &mut [ComponentSig] {
+    pub fn units_mut(&mut self) -> &mut [UnitSig] {
         self.units
     }
 
@@ -154,7 +234,7 @@ impl<'a> ModSigs<'a> {
 #[derive(Clone, Copy)]
 pub struct BodyHead<'a> {
     /// The unit the body is of.
-    pub unit: &'a ComponentSig,
+    pub unit: &'a UnitSig,
     /// The unit's place among the mod's units.
     pub unit_index: usize,
     /// What kind of body it is.
@@ -181,7 +261,7 @@ impl Default for BodyStart {
 /// What a body hook sees of the body being checked: its unit, the host, its typed
 /// code so far, and a place to report.
 pub struct BodyApi<'a> {
-    unit: &'a ComponentSig,
+    unit: &'a UnitSig,
     prelude: &'a HostPrelude,
     event: &'a str,
     params: &'a [LocalId],
@@ -198,7 +278,7 @@ impl<'a> BodyApi<'a> {
     /// so far (`typed`).
     #[allow(clippy::too_many_arguments)]
     pub fn new(
-        unit: &'a ComponentSig,
+        unit: &'a UnitSig,
         prelude: &'a HostPrelude,
         event: &'a str,
         params: &'a [LocalId],
@@ -221,7 +301,7 @@ impl<'a> BodyApi<'a> {
     }
 
     /// The unit the body is of.
-    pub fn unit(&self) -> &'a ComponentSig {
+    pub fn unit(&self) -> &'a UnitSig {
         self.unit
     }
 
@@ -320,7 +400,7 @@ pub struct MadeIn<'a> {
     /// The host's types, functions and words.
     pub prelude: &'a HostPrelude,
     /// The mod's units, then the dependencies' public ones.
-    pub units: &'a [ComponentSig],
+    pub units: &'a [UnitSig],
     /// Every checked body: its unit, which body it is, and its typed code.
     pub bodies: &'a [(usize, BodyRef, &'a TypedBody)],
 }
@@ -348,7 +428,7 @@ pub struct ModBodies<'a> {
     /// The host's types, functions and words.
     pub prelude: &'a HostPrelude,
     /// The mod's units, then the dependencies' public ones.
-    pub units: &'a [ComponentSig],
+    pub units: &'a [UnitSig],
     /// Every checked body, made ones included.
     pub bodies: &'a [BodyIn<'a>],
     /// The mod's script files and the dependencies' surfaces, by path.
@@ -437,9 +517,9 @@ pub struct ModOutputs {
 #[derive(Clone, Copy)]
 pub enum SurfaceItem<'a> {
     /// A unit.
-    Unit(&'a ComponentSig),
+    Unit(&'a UnitSig),
     /// A function of a unit.
-    Fn(&'a ComponentSig, &'a FnSig),
+    Fn(&'a UnitSig, &'a FnSig),
 }
 
 /// A comment mark on the published surface (`// predicted`).

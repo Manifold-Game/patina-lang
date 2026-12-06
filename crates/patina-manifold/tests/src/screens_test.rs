@@ -1,8 +1,8 @@
 use super::*;
 use patina_sema::{Const, Ty, VarSig};
 
-fn counter(audience: Audience) -> ComponentSig {
-    ComponentSig {
+fn counter(audience: Audience) -> UnitSig {
+    UnitSig {
         name: "Counter".into(),
         name_range: TextRange::default(),
         file: "scripts/counter.pta".into(),
@@ -22,19 +22,21 @@ fn counter(audience: Audience) -> ComponentSig {
         fns: vec![],
         handlers: vec![],
         upgrade: None,
-        holder: Default::default(),
+        holder: patina_sema::Holder::Kind(
+            patina_sema::KindId::of(&crate::bindings::surface(), "component").expect("a kind"),
+        ),
         client: None,
+        side: patina_sema::surface::SideRole::Authority,
         offers: vec![],
         unknown_offers: false,
-        block: None,
-        item: None,
+        ext: patina_sema::UnitExt::default(),
         brains: vec![],
         hooks: vec![],
         brain_events: vec![],
         public: false,
         foreign: None,
         internal_fns: Vec::new(),
-        gizmo_for: None,
+        for_type: None,
         glue_for: None,
         consts: Vec::new(),
     }

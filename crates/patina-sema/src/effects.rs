@@ -31,7 +31,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::items::ComponentSig;
+use crate::items::UnitSig;
 use crate::prelude::{HostPrelude, MemberKind};
 use crate::purity::{BodyIn, Remote};
 use crate::thir::{AmountOp, ExprKind, MapOp, Node, Place, Stmt, walk};
@@ -61,7 +61,7 @@ struct Found {
 /// What function `func` of component `component` reads and changes, as its line
 /// says it ([`READS`]), for each of `bodies`, keyed by component and function name.
 pub fn lines(
-    components: &[ComponentSig],
+    components: &[UnitSig],
     prelude: &HostPrelude,
     bodies: &[BodyIn<'_>],
     remote: Remote<'_>,
@@ -120,7 +120,7 @@ pub fn lines(
 /// What body `b` reads and changes itself, and the mod's functions it calls.
 fn of_body(
     b: &BodyIn<'_>,
-    components: &[ComponentSig],
+    components: &[UnitSig],
     prelude: &HostPrelude,
     remote: Remote<'_>,
 ) -> Found {
@@ -337,7 +337,7 @@ fn of_body(
 
 /// A var or a setting of component `c`: the mod's own by its index (named against
 /// the function's component when the line is said), a dependency's by its mod.
-fn member(components: &[ComponentSig], c: usize, name: &str) -> Thing {
+fn member(components: &[UnitSig], c: usize, name: &str) -> Thing {
     match components.get(c).and_then(|c| c.foreign.as_ref()) {
         Some(module) => Thing::Named(format!("{module}.{}.{name}", components[c].name)),
         None => Thing::Member(c, name.to_string()),

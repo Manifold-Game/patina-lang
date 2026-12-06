@@ -36,6 +36,7 @@ fn check(src: &str) -> (Vec<(u32, &'static str, String)>, Vec<Diagnostic>) {
             src,
             amounts: &[],
             file: "",
+            dialect: patina_sema::dialect::data_only(),
         },
     );
     let mut all = items.diagnostics.clone();
@@ -91,6 +92,7 @@ fn the_counter_checks() {
             src: COUNTER,
             amounts: &[],
             file: "",
+            dialect: patina_sema::dialect::data_only(),
         },
     );
     let c = &items.components[0];
@@ -170,45 +172,6 @@ fn conditions_are_bools() {
 fn component_names_are_capitalized() {
     let (d, _) = check(&COUNTER.replace("component Counter", "component counter"));
     assert_eq!(d[0].1, "P0401");
-}
-
-#[test]
-fn a_block_is_typed_from_its_definition() {
-    // A block is read as a component is, and typed from its definition [B2]: a
-    // mod with none for it is told where its blocks are listed.
-    let src = "block Nightbloom {\n    on every 8min {\n        return\n    }\n}\n";
-    let (d, all) = check(src);
-    assert_eq!(d[0].1, "P0453", "{d:?}");
-    assert_eq!(
-        d[0].2,
-        "there is no block `nightbloom` in this mod's definitions (data/declarations/blocks.ron)"
-    );
-    let r = all[0].range;
-    assert_eq!(&src[r.start as usize..r.end as usize], "Nightbloom");
-}
-
-#[test]
-fn a_components_timer_runs_exactly() {
-    // `~` and `chance:` are a block's timers' [B4]; a component's run exactly [T5].
-    for (src, at) in [
-        (
-            "component C {\n    on every ~8min {\n        return\n    }\n}\n",
-            "~",
-        ),
-        (
-            "component C {\n    on every 20t, chance: 0.05 {\n        return\n    }\n}\n",
-            ", chance: 0.05",
-        ),
-    ] {
-        let (d, all) = check(src);
-        assert_eq!(d[0].1, "P0451", "{src}");
-        assert_eq!(
-            d[0].2,
-            "a component's `on every` runs exactly: `~` and `chance:` are for a block's timers"
-        );
-        let r = all[0].range;
-        assert_eq!(&src[r.start as usize..r.end as usize], at);
-    }
 }
 
 /// A countdown that schedules its next step, as `03-minigame/compare/nowait.pta`

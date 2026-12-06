@@ -35,7 +35,7 @@ use std::collections::BTreeMap;
 use patina_syntax::TextRange;
 
 use patina_sema::diag::Diagnostic;
-use patina_sema::items::ComponentSig;
+use patina_sema::items::UnitSig;
 use patina_sema::prelude::HostPrelude;
 use patina_sema::thir::{
     BinOp, Expr, ExprKind, LocalId, Node, Place, Stmt, TypedBody, children, stmt_children, walk,
@@ -127,7 +127,7 @@ fn marked_params(
 
 /// P0519 for each place a request's unchecked value is kept.
 pub fn check(
-    components: &[ComponentSig],
+    components: &[UnitSig],
     prelude: &HostPrelude,
     bodies: &[BodyIn<'_>],
 ) -> Vec<Diagnostic> {
@@ -215,7 +215,7 @@ pub fn check(
 
 struct Pass<'a> {
     keeps: &'a Keeps,
-    components: &'a [ComponentSig],
+    components: &'a [UnitSig],
     /// Each local holding a marked value not yet compared, with the parameter it came
     /// from and that parameter's place.
     noted: BTreeMap<LocalId, (LocalId, usize)>,
@@ -224,7 +224,7 @@ struct Pass<'a> {
 }
 
 impl<'a> Pass<'a> {
-    fn new(keeps: &'a Keeps, components: &'a [ComponentSig]) -> Self {
+    fn new(keeps: &'a Keeps, components: &'a [UnitSig]) -> Self {
         Pass {
             keeps,
             components,

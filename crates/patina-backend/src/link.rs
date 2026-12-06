@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use patina_ir::lower::Lowered;
 use patina_ir::{EffectRecord, Module, SourceFile};
-use patina_sema::{ComponentSig, HostPrelude};
+use patina_sema::{HostPrelude, UnitSig};
 
 use crate::BodyRef;
 use crate::ledger::ShapeLedger;
@@ -21,7 +21,7 @@ pub struct LinkInput<'a> {
     /// `mod_id`.
     pub key_ns: &'a str,
     pub files: Vec<SourceFile>,
-    pub components: &'a [ComponentSig],
+    pub components: &'a [UnitSig],
     /// Each body's lowered function, by component index and which body.
     pub bodies: Vec<(usize, BodyRef, &'a Lowered)>,
     /// A part's persist version, by its local id.
@@ -47,7 +47,7 @@ pub struct LinkInput<'a> {
     pub amount_owners: &'a [(usize, String)],
     /// The dependencies' `pub` components the mod's code calls through the host,
     /// their functions named `<mod>::<Component>.<fn>` [X4; rung 13].
-    pub foreign: &'a [ComponentSig],
+    pub foreign: &'a [UnitSig],
     /// The mod's functions predicted code in another mod may call, by qualified
     /// name: declared so to the engine [K3; base-lib-4].
     pub predictable: &'a BTreeSet<String>,

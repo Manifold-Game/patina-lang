@@ -6,7 +6,10 @@ fn the_keywords_are_the_parsers_reserved_words() {
         assert!(crate::is_reserved(w), "`{w}` is listed but not reserved");
     }
     for w in POSITIONAL.iter().chain(FUTURE) {
-        assert!(!crate::is_reserved(w), "`{w}` is reserved but listed as a name");
+        assert!(
+            !crate::is_reserved(w),
+            "`{w}` is reserved but listed as a name"
+        );
     }
 }
 

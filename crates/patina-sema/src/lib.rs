@@ -17,6 +17,7 @@ pub mod grade;
 pub mod instances;
 pub mod interface;
 pub mod items;
+pub mod kinds;
 pub mod prelude;
 pub mod purity;
 pub mod remote_starts;
@@ -33,9 +34,10 @@ pub use check::{BodySyntax, CheckCx, Checked, check_body, check_handler};
 pub use diag::{Diagnostic, Edit, Fix, Severity};
 pub use interface::Interface;
 pub use items::{
-    Assets, Audience, ComponentSig, Const, FileItems, FnSig, Got, HandlerSig, Held, Holder, ItemCx,
-    SOURCE, SettingSig, TIMER_VAR, UpgradeSig, VarSig, file_items,
+    Assets, Audience, Const, FileItems, FnSig, Got, HandlerSig, Held, Holder, ItemCx, SOURCE,
+    SettingSig, TIMER_VAR, UnitSig, UpgradeSig, VarSig, file_items,
 };
+pub use kinds::{KindId, UnitExt};
 pub use prelude::HostPrelude;
 pub use thir::TypedBody;
 pub use ty::{HostTy, Names, Repr, Ty};

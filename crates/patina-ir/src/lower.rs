@@ -267,7 +267,7 @@ fn holds_player(ty: Ty) -> bool {
 impl Names {
     pub fn of(
         prelude: &patina_sema::HostPrelude,
-        components: &[patina_sema::ComponentSig],
+        components: &[patina_sema::UnitSig],
         amounts: &[String],
     ) -> Names {
         Names {
@@ -311,8 +311,7 @@ impl Names {
             props: components
                 .iter()
                 .map(|c| {
-                    c.block
-                        .as_ref()
+                    c.block()
                         .and_then(|b| b.def.as_ref())
                         .map(|d| d.properties.iter().map(|p| p.name.clone()).collect())
                         .unwrap_or_default()
@@ -397,7 +396,7 @@ impl Names {
                 components
                     .iter()
                     .enumerate()
-                    .filter(|(_, c)| c.is_component() && c.client.is_none())
+                    .filter(|(_, c)| c.is_attached() && c.client.is_none())
                     .map(|(i, c)| (i as u16, crate::frame::layout(c)))
                     .collect()
             } else {

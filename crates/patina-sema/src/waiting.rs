@@ -17,7 +17,7 @@
 //!
 //! A function that waits can't fail [A2], so nothing here carries a failure.
 
-use crate::items::{ComponentSig, FnSig};
+use crate::items::{FnSig, UnitSig};
 use crate::thir::{BodyKind, Expr, ExprKind, Local, LocalId, Stmt, TypedBody};
 use crate::ty::Ty;
 
@@ -40,8 +40,8 @@ pub fn finish_entry(qualified: &str) -> String {
 /// Whether `f` of `c` answers another mod's call, or the host's, from a task: a
 /// `pub fn` (or an `internal fn`, the host's to call) that waits, of one of the mod's
 /// own `pub` components.
-pub fn served(c: &ComponentSig, f: &FnSig) -> bool {
-    c.is_component()
+pub fn served(c: &UnitSig, f: &FnSig) -> bool {
+    c.is_attached()
         && c.public
         && c.foreign.is_none()
         && (f.public || f.internal)
@@ -56,8 +56,8 @@ pub fn served(c: &ComponentSig, f: &FnSig) -> bool {
 /// a `pub` or `internal` function that waits, of one of the mod's own components,
 /// whatever that component's `pub`. The caller starts its task in the module, and
 /// waits on the task's key as a caller across mods does.
-pub fn answers_another_entity(c: &ComponentSig, f: &FnSig) -> bool {
-    c.is_component()
+pub fn answers_another_entity(c: &UnitSig, f: &FnSig) -> bool {
+    c.is_attached()
         && c.foreign.is_none()
         && (f.public || f.internal)
         && f.waits
@@ -69,7 +69,7 @@ pub fn answers_another_entity(c: &ComponentSig, f: &FnSig) -> bool {
 /// Whether `f` of `c` answers its callers from a task of its own: [`add`] made its
 /// two functions, for another mod's call ([`served`]) or for another entity's of
 /// the mod's own ([`answers_another_entity`]).
-pub fn answers_from_task(c: &ComponentSig, f: &FnSig) -> bool {
+pub fn answers_from_task(c: &UnitSig, f: &FnSig) -> bool {
     let wrapper = wrapper_name(&f.qualified);
     c.foreign.is_none() && c.fns.iter().any(|g| g.qualified == wrapper)
 }
@@ -79,7 +79,7 @@ pub fn answers_from_task(c: &ComponentSig, f: &FnSig) -> bool {
 /// with their bodies (the component's index, the function's, the body). `body_of`
 /// gives a function's checked body, whose place the new ones take.
 pub fn add(
-    components: &mut [ComponentSig],
+    components: &mut [UnitSig],
     body_of: &dyn Fn(usize, usize) -> Option<TypedBody>,
     waited: &dyn Fn(usize, usize) -> bool,
 ) -> Vec<(usize, usize, TypedBody)> {

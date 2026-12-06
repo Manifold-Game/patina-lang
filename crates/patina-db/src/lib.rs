@@ -42,8 +42,8 @@ use patina_ir::{SourceFile, frame};
 use patina_sema::dialect::{MadeIn, ModBodies, ModOutputs, ModSigs, Summaries};
 use patina_sema::surface::{KindClass, Words};
 use patina_sema::{
-    Assets, BodySyntax, CheckCx, ComponentSig, Diagnostic, FileItems, HostPrelude, Interface,
-    ItemCx, TypedBody, check_body, file_items,
+    Assets, BodySyntax, CheckCx, Diagnostic, FileItems, HostPrelude, Interface, ItemCx, TypedBody,
+    UnitSig, check_body, file_items,
 };
 use patina_syntax::{LineIndex, Parse, ast, parse_file};
 
@@ -121,10 +121,10 @@ fn saved_cases(kind: &str) -> Option<Vec<String>> {
 /// the entity it is given, with the values it is given.
 fn held(
     ci: usize,
-    comp: &ComponentSig,
+    comp: &UnitSig,
     fi: usize,
     call: &patina_sema::Held,
-    components: &[ComponentSig],
+    components: &[UnitSig],
     prelude: &patina_sema::HostPrelude,
 ) -> Option<TypedBody> {
     use patina_sema::thir::{BodyKind, Expr, ExprKind, Local, LocalId, Stmt};
@@ -153,7 +153,7 @@ fn held(
             let (target, c) = components
                 .iter()
                 .enumerate()
-                .find(|(_, c)| c.is_component() && c.name == *component)?;
+                .find(|(_, c)| c.is_attached() && c.name == *component)?;
             let (func, sig) = c.func(func)?;
             Expr {
                 kind: ExprKind::RemoteCall {
@@ -257,7 +257,7 @@ fn surface_names(
 
 /// The body of the function that reads a var for another entity's code
 /// ([`patina_sema::FnSig::getter`]): it gives the var back.
-fn getter(ci: usize, comp: &ComponentSig, fi: usize, got: patina_sema::Got) -> TypedBody {
+fn getter(ci: usize, comp: &UnitSig, fi: usize, got: patina_sema::Got) -> TypedBody {
     use patina_sema::thir::{AmountOp, BodyKind, Expr, ExprKind, Local, LocalId, Place, Stmt};
     let f = &comp.fns[fi];
     let range = patina_syntax::TextRange::empty(f.name_range.start);
@@ -332,13 +332,7 @@ fn getter(ci: usize, comp: &ComponentSig, fi: usize, got: patina_sema::Got) -> T
 
 /// The body of a handler whose code waits: it starts the function its code became,
 /// handing on its values [M2].
-fn starter(
-    ci: usize,
-    comp: &ComponentSig,
-    hi: usize,
-    fi: usize,
-    hs: ast::Handler<'_>,
-) -> TypedBody {
+fn starter(ci: usize, comp: &UnitSig, hi: usize, fi: usize, hs: ast::Handler<'_>) -> TypedBody {
     use patina_sema::thir::{BodyKind, Expr, ExprKind, Local, LocalId, Stmt};
     let h = &comp.handlers[hi];
     let f = &comp.fns[fi];
@@ -431,7 +425,7 @@ type Body = (usize, BodyRef, TypedBody, String);
 /// function's file, and the generic functions reached only through copies, which
 /// are left out [X3; generics per type].
 fn copies_of(
-    components: &[ComponentSig],
+    components: &[UnitSig],
     prelude: &HostPrelude,
     bodies: &[Body],
 ) -> (Vec<Body>, Vec<(usize, usize)>) {
@@ -628,7 +622,7 @@ pub struct Analysis {
     pub own_files: usize,
     /// The mod's components, blocks and holders, then a dependency's `pub`
     /// components (each with `foreign` set).
-    pub components: Vec<ComponentSig>,
+    pub components: Vec<UnitSig>,
     /// The host's prelude with the mod's and its dependencies' types declared.
     pub prelude: HostPrelude,
     pub assets: Assets,
@@ -1055,6 +1049,7 @@ impl Db {
         if let Some(i) = self.items.get(key, self.builds) {
             return i;
         }
+        let backend = Arc::clone(&self.backend);
         let i = Arc::new(file_items(
             path,
             &parse.tree,
@@ -1064,6 +1059,7 @@ impl Db {
                 src: text,
                 amounts,
                 file: path,
+                dialect: backend.dialect(),
             },
         ));
         self.items.insert(key, Arc::clone(&i), self.builds);
@@ -1085,8 +1081,8 @@ impl Db {
         let mut diagnostics = Vec::new();
         let paths: Vec<String> = self.files.keys().cloned().collect();
         let mut parsed = Vec::new();
-        let mut components: Vec<ComponentSig> = Vec::new();
-        let mut editor: Vec<ComponentSig> = Vec::new();
+        let mut components: Vec<UnitSig> = Vec::new();
+        let mut editor: Vec<UnitSig> = Vec::new();
         // Every file's amount types first: each file's items see every amount.
         let mut amounts: Vec<String> = Vec::new();
         let mut parses = Vec::new();
@@ -1358,7 +1354,7 @@ impl Db {
                 if let Some(first) = components
                     .iter()
                     .chain(&editor)
-                    .find(|x| x.name == c.name && (x.is_component() || c.is_component()))
+                    .find(|x| x.name == c.name && (x.is_attached() || c.is_attached()))
                 {
                     diagnostics.push(
                         Diagnostic::error(
@@ -1371,7 +1367,7 @@ impl Db {
                     );
                     continue;
                 }
-                if c.is_editor() {
+                if c.on_editor() {
                     editor.push(c.clone());
                 } else {
                     components.push(c.clone());
@@ -1393,7 +1389,7 @@ impl Db {
             for c in items
                 .components
                 .iter()
-                .filter(|c| c.is_component() && c.public)
+                .filter(|c| c.is_attached() && c.public)
             {
                 // Held under its own name, or qualified where another has it [X1].
                 let held = prelude.component_name("", Some(module), &c.name);
@@ -1447,14 +1443,18 @@ impl Db {
             // is one (`thing.block?.Conveyor`) [X5]. Only their names and the type
             // keys their surface names: their code and definitions stay with their
             // mod.
-            for c in items.components.iter().filter(|c| c.is_block() && c.public) {
+            for c in items
+                .components
+                .iter()
+                .filter(|c| c.is(KindClass::PerHandle) && c.public)
+            {
                 let mut c = c.clone();
                 c.foreign = Some(module.clone());
                 c.offers.clear();
                 c.fns.clear();
                 c.handlers.clear();
                 c.needs.clear();
-                if let Some(b) = &mut c.block {
+                if let Some(b) = c.ext.get_mut::<patina_sema::items::BlockSig>() {
                     b.def = None;
                     b.key = patina_sema::interface::block_key(text, &c.name);
                 }
@@ -2393,9 +2393,9 @@ impl Db {
                     true
                 });
             }
-            let own_offers_searched = components
-                .iter()
-                .any(|c| c.is_block() && c.offers.iter().any(|(t, _)| searched.contains(t)));
+            let own_offers_searched = components.iter().any(|c| {
+                c.is(KindClass::PerHandle) && c.offers.iter().any(|(t, _)| searched.contains(t))
+            });
             // A thing asked the block it is (`thing.block`) needs its cell [X5].
             let mut blocks_asked = false;
             for (_, _, body, _) in &bodies {
@@ -2646,7 +2646,7 @@ impl Db {
                 // its own or a dependency's.
                 let offered: Vec<String> = components
                     .iter()
-                    .filter(|c| c.is_component())
+                    .filter(|c| c.is_attached())
                     .flat_map(|c| {
                         let prelude = &prelude;
                         c.offers.iter().filter_map(move |(t, _)| {
@@ -2660,7 +2660,7 @@ impl Db {
                 let saved_parts: Vec<Vec<SavedPart>> = components
                     .iter()
                     .map(|c| {
-                        if c.is_component() {
+                        if c.is_attached() {
                             self.backend.saved_parts(c)
                         } else {
                             Vec::new()

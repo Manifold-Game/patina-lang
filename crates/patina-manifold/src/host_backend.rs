@@ -2,6 +2,7 @@
 //! [`Backend`], and what Manifold keeps of a link besides what every host gives
 //! ([`Packaged`]).
 
+use crate::kinds::ManifoldKinds;
 use std::any::Any;
 use std::collections::BTreeMap;
 
@@ -11,7 +12,7 @@ use patina_backend::{
 };
 use patina_host::HostBundle;
 use patina_ir::lower::Names;
-use patina_sema::{ComponentSig, Diagnostic, HostPrelude};
+use patina_sema::{Diagnostic, HostPrelude, UnitSig};
 use patina_syntax::TextRange;
 
 use crate::decls::{self, Part};
@@ -57,7 +58,7 @@ impl ManifoldLinked for Linked {
 /// The parts of `c` whose state Manifold saves, as the shape ledger versions them:
 /// an item's state parts that hold something [items-1, I-E8], any other holder's
 /// parts ([`decls::parts`]).
-pub fn saved_parts(c: &ComponentSig) -> Vec<Part> {
+pub fn saved_parts(c: &UnitSig) -> Vec<Part> {
     if c.is_item() {
         crate::item_kinds::item_parts(c)
             .into_iter()
@@ -71,7 +72,7 @@ pub fn saved_parts(c: &ComponentSig) -> Vec<Part> {
 /// Whether `part` of `c` is declared otherwise than its saved value: a synced
 /// optional of a niche, which is the engine's `Option` in a part a screen reads
 /// and which a row without kinds declared as its value [R9-4].
-fn retagged(c: &ComponentSig, part: &Part) -> bool {
+fn retagged(c: &UnitSig, part: &Part) -> bool {
     part.screen_reads()
         && part
             .vars
@@ -158,7 +159,7 @@ impl HostBackend for Backend {
         Box::new(Vec::<screens::Shown>::new())
     }
 
-    fn saved_parts(&self, holder: &ComponentSig) -> Vec<SavedPart> {
+    fn saved_parts(&self, holder: &UnitSig) -> Vec<SavedPart> {
         saved_parts(holder)
             .into_iter()
             .map(|p| SavedPart {
@@ -169,12 +170,7 @@ impl HostBackend for Backend {
             .collect()
     }
 
-    fn part_kinds(
-        &self,
-        holder: &ComponentSig,
-        part: &SavedPart,
-        prelude: &HostPrelude,
-    ) -> PartKinds {
+    fn part_kinds(&self, holder: &UnitSig, part: &SavedPart, prelude: &HostPrelude) -> PartKinds {
         let Some(part) = saved_parts(holder)
             .into_iter()
             .find(|p| p.local_id == part.local_id)

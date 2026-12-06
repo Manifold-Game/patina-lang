@@ -16,12 +16,13 @@
 //! creature it is (`look_at`'s `entity.others`) and a bag's layout
 //! (`container.access`).
 
+use crate::kinds::ManifoldKinds;
 use patina_syntax::TextRange;
 
 use std::collections::BTreeSet;
 
 use patina_sema::diag::{Diagnostic, Edit};
-use patina_sema::items::ComponentSig;
+use patina_sema::items::UnitSig;
 use patina_sema::prelude::HostPrelude;
 use patina_sema::thir::{ExprKind, Node, Place, Stmt, TypedBody, walk};
 use patina_sema::ty::Ty;
@@ -53,7 +54,7 @@ pub const BUILD_EDIT: &str = "build.edit";
 /// Whether a run of handler `h` of `c` can be one a player caused, and so act as
 /// them: a request, a use, or a block's placing, breaking or neighbour's change,
 /// which name the player who did it [B6; blocks-1].
-pub fn caused_by_a_player(c: &ComponentSig, h: &patina_sema::items::HandlerSig) -> bool {
+pub fn caused_by_a_player(c: &UnitSig, h: &patina_sema::items::HandlerSig) -> bool {
     h.request.is_some()
         || (h.script.is_none()
             && matches!(
@@ -72,7 +73,7 @@ pub fn caused_by_a_player(c: &ComponentSig, h: &patina_sema::items::HandlerSig) 
 /// dependency's), written or a default.
 pub fn called_by_other_mods(
     prelude: &HostPrelude,
-    c: &ComponentSig,
+    c: &UnitSig,
     f: &patina_sema::items::FnSig,
 ) -> bool {
     (f.public && !f.internal)
@@ -91,7 +92,7 @@ pub fn called_by_other_mods(
 /// on.
 pub fn player_runs(
     prelude: &HostPrelude,
-    components: &[ComponentSig],
+    components: &[UnitSig],
     bodies: &[BodyIn<'_>],
 ) -> Vec<bool> {
     let mut reached: BTreeSet<(usize, usize)> = BTreeSet::new();
@@ -176,7 +177,7 @@ pub struct Asked<'a> {
 /// first place in that file that needs it.
 pub fn check(
     prelude: &HostPrelude,
-    components: &[ComponentSig],
+    components: &[UnitSig],
     bodies: &[BodyIn<'_>],
     asked: &Asked<'_>,
 ) -> Vec<Diagnostic> {

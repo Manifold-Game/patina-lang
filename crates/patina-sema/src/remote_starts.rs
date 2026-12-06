@@ -13,7 +13,7 @@
 //! the engine's rule for a call between mods that waits.
 
 use crate::Ty;
-use crate::items::{ComponentSig, HandlerParam};
+use crate::items::{HandlerParam, UnitSig};
 use crate::thir::{BodyKind, Expr, ExprKind, Local, LocalId, Mut, Stmt, TypedBody, visit_mut};
 
 /// The function index the checker writes before [`add`] has made the function.
@@ -30,7 +30,7 @@ pub fn wrapper_name(component: &str, callee: &str) -> String {
 /// arguments (the entity, then the call's own). The new functions, with their
 /// bodies (the component's index, the function's, the body).
 pub fn add(
-    components: &mut [ComponentSig],
+    components: &mut [UnitSig],
     bodies: &mut [&mut TypedBody],
 ) -> Vec<(usize, usize, TypedBody)> {
     let mut out: Vec<(usize, usize, TypedBody)> = Vec::new();
@@ -91,7 +91,7 @@ pub fn add(
 /// `dc` called on the entity it is given, waited on, its result given back.
 #[allow(clippy::too_many_arguments)]
 fn make(
-    components: &mut [ComponentSig],
+    components: &mut [UnitSig],
     ci: usize,
     wrapper: &str,
     dc: u16,

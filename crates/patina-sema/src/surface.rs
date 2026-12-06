@@ -9,14 +9,14 @@
 //! everything else asks [`Words`] and finds the host's meaning, never its spelling.
 
 pub use patina_host::surface::{
-    ContextDecl, KindClass, KindShape, ModifierClass, ModifierTarget, SideRole, SurfaceProfile,
-    TriggerClass, TriggerOptionClass, VarClauseClass,
+    ContextDecl, HandlerFormClass, KindClass, KindDecl, KindHears, KindShape, ModifierClass,
+    ModifierTarget, SideRole, SurfaceProfile, TriggerClass, TriggerOptionClass, VarClauseClass,
 };
 use patina_syntax::ast::{self, ItemShape};
 use patina_syntax::{SyntaxKind as K, SyntaxNode, SyntaxToken, TextRange};
 
 use crate::diag::Diagnostic;
-use crate::items::Holder;
+use crate::kinds::KindId;
 
 /// The code of a host word the profile doesn't list, or one where its profile
 /// doesn't allow it: to the writer it is a syntax error, as it was when the parser
@@ -41,6 +41,43 @@ impl<'p> Words<'p> {
     /// The class of declaration an item's word makes, if the host lists the word.
     pub fn class_of(self, item: ast::KindItem<'_>) -> Option<KindClass> {
         Some(self.0.kind(&item.word()?.text)?.class)
+    }
+
+    /// The kind an item's word declares, if the host lists the word.
+    pub fn kind_of(self, item: ast::KindItem<'_>) -> Option<KindId> {
+        KindId::of(self.0, &item.word()?.text)
+    }
+
+    /// The first kind the profile declares of `class`, in its words' order.
+    pub fn first_of(self, class: KindClass) -> Option<KindId> {
+        self.0
+            .kinds
+            .iter()
+            .find(|(_, k)| k.class == class)
+            .and_then(|(w, _)| KindId::of(self.0, w))
+    }
+
+    /// What the profile declares of kind `id`.
+    pub fn kind_decl(self, id: KindId) -> Option<&'p KindDecl> {
+        self.0.kind(id.word(self.0)?)
+    }
+
+    /// The role of the side a kind's code runs on: its declared side's, else the
+    /// authority's.
+    pub fn kind_side(self, id: KindId) -> SideRole {
+        self.kind_decl(id)
+            .and_then(|k| self.0.side(k.side.as_deref()?))
+            .map_or(SideRole::Authority, |s| s.role)
+    }
+
+    /// The file's declarations of kind `id`, in order.
+    pub fn items_of<'a>(
+        self,
+        sf: ast::SourceFile<'a>,
+        id: KindId,
+    ) -> impl Iterator<Item = ast::KindItem<'a>> + use<'a, 'p> {
+        sf.kind_items()
+            .filter(move |k| self.kind_of(*k) == Some(id))
     }
 
     /// The file's declarations of `class`, in order, whatever their words.
@@ -196,33 +233,6 @@ pub fn a(noun: &str) -> String {
         _ => "a",
     };
     format!("{article} {noun}")
-}
-
-/// Which holder a class of declaration's members are held by.
-// bridge(stage 4): the holders are still Manifold's; stage 4 makes them the
-// classes themselves.
-pub fn holder_of(class: KindClass) -> Option<Holder> {
-    Some(match class {
-        KindClass::Attached => Holder::Component,
-        KindClass::PerHandle => Holder::Block,
-        KindClass::PerHandleWithState => Holder::Item,
-        KindClass::Tool => Holder::Brush,
-        KindClass::AttachmentFor => Holder::Gizmo,
-        KindClass::Conserved | KindClass::Records => return None,
-    })
-}
-
-/// The class of declaration whose members a holder holds: [`holder_of`] backwards.
-// bridge(stage 4): as `holder_of`.
-pub fn class_of_holder(holder: &Holder) -> Option<KindClass> {
-    Some(match holder {
-        Holder::Component => KindClass::Attached,
-        Holder::Block => KindClass::PerHandle,
-        Holder::Item => KindClass::PerHandleWithState,
-        Holder::Brush => KindClass::Tool,
-        Holder::Gizmo => KindClass::AttachmentFor,
-        _ => return None,
-    })
 }
 
 /// Where each of the host's words stands in a file, against what its profile says:

@@ -1963,7 +1963,7 @@ owner, 2026-11-20, accepting the provisional call]:
   follows the setting: the engine re-reads it when a data patch or a live edit changes
   it. Any other use of a setting is worked out when the mod loads, and the build warns
   (P0446). A block timer may count in ticks (`on every 20t`), a whole count of at least
-  one [built 2026-11-20, blocks-1b, below]. <!-- proof: test crates/patina-db/tests/blocks_1b.rs::an_interval_of_a_setting_follows_it; test crates/patina-db/tests/blocks_1b.rs::a_setting_used_another_way_is_worked_out_at_load_and_said; test crates/patina-db/tests/blocks_1b.rs::a_block_timer_in_ticks_is_the_engines_count_of_ticks; test crates/patina-sema/tests/check.rs::a_components_timer_runs_exactly; test e2e/manifold/tests/crops.rs::a_timer_in_ticks_runs_every_so_many_ticks; error P0451; error P0446 -->
+  one [built 2026-11-20, blocks-1b, below]. <!-- proof: test crates/patina-db/tests/blocks_1b.rs::an_interval_of_a_setting_follows_it; test crates/patina-db/tests/blocks_1b.rs::a_setting_used_another_way_is_worked_out_at_load_and_said; test crates/patina-db/tests/blocks_1b.rs::a_block_timer_in_ticks_is_the_engines_count_of_ticks; test crates/patina-manifold/tests/declarations.rs::a_components_timer_runs_exactly; test e2e/manifold/tests/crops.rs::a_timer_in_ticks_runs_every_so_many_ticks; error P0451; error P0446 -->
 - A failed run of a block is undone alone. The engine hands a mod one tick's runs of a
   timer (or a type's catch-ups) as one record; each cell runs in a nested run of its own,
   marked with the engine's `handled-parts`, so a cell that fails is undone and named by

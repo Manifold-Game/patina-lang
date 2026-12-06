@@ -25,12 +25,13 @@
 //! lasting id, the part's type id) from [`WATCHES_AT`], and their count at
 //! [`WATCH_COUNT`]. A wake set drops them.
 
+use crate::kinds::ManifoldKinds;
 use patina_ir::build::{FnBuilder, i32c, i64c, l};
 use patina_ir::lower::{flat, task_rt};
 use patina_ir::{
     BinOp, Expr, Function, GlobalId, Inst, Local, MemTy, Module, Operand, UnOp, ValTy,
 };
-use patina_sema::ComponentSig;
+use patina_sema::UnitSig;
 
 use crate::codec::{VARINT_WRITE, read_varint, read_varint32};
 use crate::decls::type_id;
@@ -506,7 +507,7 @@ impl Glue<'_> {
     pub fn spawn(
         &self,
         m: &mut Module,
-        components: &[ComponentSig],
+        components: &[UnitSig],
         block_starts: bool,
     ) -> Result<Function, String> {
         let iface = self.tasks_if();

@@ -29,10 +29,11 @@
 //! a sound event) asks [`SERVER_SIDE`] first: in a predicted run outside a block
 //! such a call fails the run on both machines, so the glue must not make it.
 
+use crate::kinds::ManifoldKinds;
 use patina_ir::build::{FnBuilder, i32c, i64c, l};
 use patina_ir::lower::{SERVER_BEGIN, SERVER_END, has_component};
 use patina_ir::{BinOp, Expr, Function, GlobalId, Inst, MemTy, Module, Operand, UnOp, ValTy};
-use patina_sema::{ComponentSig, HandlerSig};
+use patina_sema::{HandlerSig, UnitSig};
 
 use crate::codec::{read_varint, read_varint32};
 use crate::decls::type_id;
@@ -89,7 +90,7 @@ const STATE_BYTES: u32 = 72;
 pub struct Handler<'a> {
     pub component: usize,
     pub index: usize,
-    pub comp: &'a ComponentSig,
+    pub comp: &'a UnitSig,
     pub sig: &'a HandlerSig,
     /// The components a run reaches on the presser's body.
     pub reach: Vec<usize>,

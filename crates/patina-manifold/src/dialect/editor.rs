@@ -39,11 +39,13 @@
 //! the world is s1's P0946, `edit` in `cell` s2's P0947, and a handle that names state
 //! s3's P0948.
 
+use crate::kinds::ManifoldKinds;
 use patina_sema::diag::Diagnostic;
 use patina_sema::editor::{
     DRAG, GIZMO_DRAWS, brush_may_call, editor_member, gizmo_may_call, names_asset,
 };
-use patina_sema::items::{ComponentSig, Holder};
+use patina_sema::items::UnitSig;
+use patina_sema::kinds::KindClass;
 use patina_sema::prelude::HostPrelude;
 use patina_sema::thir::{ExprKind, Node, Stmt, TypedBody};
 use patina_sema::ty::Ty;
@@ -52,17 +54,17 @@ use patina_syntax::TextRange;
 /// Each gizmo's component, found in the mod, and its settings and vars copied into the
 /// gizmo, which reads them by their bare names [E5]. A gizmo whose component isn't one
 /// of the mod's is an error at the name.
-pub fn gizmo_targets(components: &mut [ComponentSig]) -> Vec<(String, Diagnostic)> {
+pub fn gizmo_targets(components: &mut [UnitSig]) -> Vec<(String, Diagnostic)> {
     let mut out = Vec::new();
     for gi in 0..components.len() {
-        let Some((target, at)) = components[gi].gizmo_for.clone() else {
+        let Some((target, at)) = components[gi].for_type.clone() else {
             continue;
         };
         // The mod's own, or a dependency's `pub` one, whose settings its surface gives
         // [E5; ladder-on-base C2].
         let found = components
             .iter()
-            .position(|c| c.name == target && c.is_component());
+            .position(|c| c.name == target && c.is_attached());
         match found {
             Some(ci) => {
                 let (settings, vars) =
@@ -92,10 +94,7 @@ pub fn gizmo_targets(components: &mut [ComponentSig]) -> Vec<(String, Diagnostic
 }
 
 /// A brush's shape [E2, E3]: `on stroke` or `fn cell`, and `cell`'s signature.
-pub fn check_brushes(
-    prelude: &HostPrelude,
-    components: &[ComponentSig],
-) -> Vec<(String, Diagnostic)> {
+pub fn check_brushes(prelude: &HostPrelude, components: &[UnitSig]) -> Vec<(String, Diagnostic)> {
     let mut out = Vec::new();
     for b in components
         .iter()
@@ -232,7 +231,7 @@ pub struct BodyIn<'a> {
 
 /// The body rules above.
 pub fn check(
-    components: &[ComponentSig],
+    components: &[UnitSig],
     prelude: &HostPrelude,
     bodies: &[BodyIn<'_>],
 ) -> Vec<Diagnostic> {
@@ -241,7 +240,7 @@ pub fn check(
         let Some(comp) = components.get(b.component) else {
             continue;
         };
-        let holder = comp.holder;
+        let class = comp.class();
         // A brush's per-position code: `cell`, and its own `mask` [E3; brush-mask].
         let cell = comp.is_brush() && matches!(b.function, Some("cell" | "mask"));
         // Each handle's `sets:`: a setting, or s3's state, which the checker says
@@ -278,10 +277,9 @@ pub fn check(
                             return true;
                         };
                         let target = m.target.as_deref().unwrap_or_default();
-                        match (editor_member(target), holder) {
-                            (Some(Holder::Brush), Holder::Brush)
-                            | (Some(Holder::Gizmo), Holder::Gizmo) => {}
-                            (Some(Holder::Brush), _) => {
+                        match editor_member(target) {
+                            Some(owner) if Some(owner) == class => {}
+                            Some(KindClass::Tool) => {
                                 refuse(
                                     "P0949",
                                     e.range,
@@ -293,7 +291,7 @@ pub fn check(
                                 );
                                 return false;
                             }
-                            (Some(_), _) => {
+                            Some(_) => {
                                 refuse(
                                     "P0949",
                                     e.range,
@@ -302,7 +300,7 @@ pub fn check(
                                 );
                                 return false;
                             }
-                            (None, _) => {}
+                            None => {}
                         }
                         // `cell` and `mask` are given their position and the block
                         // there: what is around it isn't read in this compiler [E3].

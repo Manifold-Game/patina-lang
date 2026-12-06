@@ -20,7 +20,7 @@ use patina_db::Analysis;
 use patina_sema::Ty;
 use patina_sema::blocks::{BlockDef, PropKind};
 use patina_sema::data::{Node, Value};
-use patina_sema::items::ComponentSig;
+use patina_sema::items::UnitSig;
 use patina_syntax::TextRange;
 
 use crate::complete::{Item, kind};
@@ -74,11 +74,10 @@ fn block_file<'a>(a: &'a Analysis, rel: &str) -> Option<&'a BlockDef> {
 }
 
 /// The block component typed from definition `key`: its script [B1].
-fn block_component<'a>(a: &'a Analysis, key: &str) -> Option<&'a ComponentSig> {
+fn block_component<'a>(a: &'a Analysis, key: &str) -> Option<&'a UnitSig> {
     a.components.iter().find(|c| {
         c.foreign.is_none()
-            && c.block
-                .as_ref()
+            && c.block()
                 .and_then(|b| b.def.as_ref())
                 .is_some_and(|d| d.key == key)
     })
@@ -136,7 +135,7 @@ fn in_screen(a: &Analysis, text: &str, offset: u32) -> Option<(TextRange, Found)
         .unwrap_or(rest.len());
     let comp = &rest[..comp_len];
     let ci = a.components.iter().position(|c| {
-        c.is_component() && c.foreign.is_none() && patina_sema::items::snake(&c.name) == comp
+        c.is_attached() && c.foreign.is_none() && patina_sema::items::snake(&c.name) == comp
     })?;
     let comp_range = TextRange::new(start, start + (prefix.len() + comp_len) as u32);
     if holds(comp_range, offset) {

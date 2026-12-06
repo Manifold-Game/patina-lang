@@ -17,7 +17,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use patina_sema::brains::{Candidate, HookMember, SlotShape};
 use patina_sema::diag::Diagnostic;
-use patina_sema::items::ComponentSig;
+use patina_sema::items::UnitSig;
 use patina_sema::purity::{Act, Purity, changes, name_in, removal};
 
 /// Which rule a hook is held to.
@@ -88,7 +88,7 @@ type Refuses = dyn Fn(&Act) -> bool;
 /// docs). `texts` are the mod's files, by path, for where a message points and
 /// what a fix removes.
 pub fn check(
-    components: &[ComponentSig],
+    components: &[UnitSig],
     purity: &Purity<'_>,
     texts: &BTreeMap<String, String>,
 ) -> Vec<Diagnostic> {

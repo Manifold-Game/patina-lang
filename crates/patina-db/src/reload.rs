@@ -46,7 +46,8 @@ use patina_backend::ledger::{self, ShapeLedger};
 use patina_backend::{SavedPart, belongs_to};
 use patina_sema::items::SettingSig;
 use patina_sema::items::snake;
-use patina_sema::{ComponentSig, Diagnostic, Names};
+use patina_sema::kinds::KindClass;
+use patina_sema::{Diagnostic, Names, UnitSig};
 
 /// The custom section a component carries its [`ReloadShape`] in.
 pub const SECTION: &str = "patina:reload-shape";
@@ -234,7 +235,7 @@ impl ReloadShape {
     /// is a draft: all as the build declares them.
     #[allow(clippy::too_many_arguments)]
     pub fn of(
-        components: &[ComponentSig],
+        components: &[UnitSig],
         saved_parts: &[Vec<SavedPart>],
         names: &dyn Names,
         uses: &[String],
@@ -253,7 +254,7 @@ impl ReloadShape {
         };
         for (ci, c) in components.iter().enumerate() {
             let saved = saved_parts.get(ci).map_or(&[][..], Vec::as_slice);
-            if c.is_component() {
+            if c.is_attached() {
                 out.components
                     .insert(snake(&c.name), (c.name.clone(), c.file.clone()));
             }
@@ -658,7 +659,7 @@ pub struct Said {
 pub fn check(
     before: &ReloadShape,
     after: &ReloadShape,
-    components: &[ComponentSig],
+    components: &[UnitSig],
     saved_parts: &[Vec<SavedPart>],
     names: &dyn Names,
     amount_ranges: &[(String, patina_syntax::TextRange, String)],
@@ -685,7 +686,9 @@ pub fn check(
     // running [B4].
     for (name, form) in &before.block_timers {
         let block = name.split('.').next().unwrap_or_default();
-        let holder = components.iter().find(|c| c.is_block() && c.name == block);
+        let holder = components
+            .iter()
+            .find(|c| c.is(KindClass::PerHandle) && c.name == block);
         match after.block_timers.get(name) {
             Some(now) if now != form => {
                 let at = holder.and_then(|c| {
@@ -722,7 +725,7 @@ pub fn check(
         }
     }
     for (ci, c) in components.iter().enumerate() {
-        if !c.is_component() {
+        if !c.is_attached() {
             continue;
         }
         let saved = saved_parts.get(ci).map_or(&[][..], Vec::as_slice);
@@ -1131,7 +1134,7 @@ pub fn check(
         };
         let Some(c) = components
             .iter()
-            .find(|c| c.is_component() && snake(&c.name) == base)
+            .find(|c| c.is_attached() && snake(&c.name) == base)
         else {
             continue;
         };

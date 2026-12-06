@@ -24,12 +24,13 @@
 //! else the read ends that entity's run), a server-only var is P0856. A write to a
 //! need's var is q3's P0850.
 
+use crate::kinds::ManifoldKinds;
 use patina_syntax::TextRange;
 
 use std::collections::BTreeMap;
 
 use patina_sema::diag::Diagnostic;
-use patina_sema::items::{ComponentSig, Holder};
+use patina_sema::items::{Holder, UnitSig};
 use patina_sema::prelude::{HostPrelude, MemberKind};
 use patina_sema::thir::{ExprKind, MapOp, Node, Place, Stmt, TypedBody};
 
@@ -51,7 +52,7 @@ fn refuse(range: TextRange, help: String) -> Diagnostic {
 
 /// The rules above, for the mod's own components and their bodies.
 pub fn check(
-    components: &[ComponentSig],
+    components: &[UnitSig],
     prelude: &HostPrelude,
     bodies: &[BodyIn<'_>],
 ) -> Vec<Diagnostic> {
@@ -60,11 +61,11 @@ pub fn check(
     let is_client = |name: &str| {
         components
             .iter()
-            .any(|c| c.name == name && c.client.is_some() && c.is_component())
+            .any(|c| c.name == name && c.client.is_some() && c.is_attached())
     };
     for c in components
         .iter()
-        .filter(|c| c.is_component() && c.foreign.is_none())
+        .filter(|c| c.is_attached() && c.foreign.is_none())
     {
         if c.client.is_some() {
             // A client component's vars are each machine's own: never synced.
@@ -400,7 +401,7 @@ enum Does {
 /// change synced vars and ask the press's reaction: what client code may call has
 /// to give the same answer on a machine that has only the values it was handed.
 pub struct Computes<'a> {
-    components: &'a [ComponentSig],
+    components: &'a [UnitSig],
     /// Each function of the mod whose body was read: `None` when it only
     /// computes, else its first clause.
     why: BTreeMap<(usize, usize), Option<String>>,
@@ -496,7 +497,7 @@ fn host_name(prelude: &HostPrelude, m: &patina_sema::prelude::HostMember) -> Str
 
 /// What a body does that is not computing, and the mod's functions it calls, in
 /// source order.
-fn does(b: &BodyIn<'_>, components: &[ComponentSig], prelude: &HostPrelude) -> Vec<Does> {
+fn does(b: &BodyIn<'_>, components: &[UnitSig], prelude: &HostPrelude) -> Vec<Does> {
     let comp = &components[b.component];
     let var = |i: usize| comp.vars.get(i).map_or("?", |v| v.name.as_str());
     let reads_var = |i: usize| format!("reads `{}`, a component's var", var(i));
@@ -780,7 +781,7 @@ fn does(b: &BodyIn<'_>, components: &[ComponentSig], prelude: &HostPrelude) -> V
 /// closed over the calls between them, as which functions wait is
 /// ([`patina_sema::items::mark_waits`]).
 pub fn computes<'a>(
-    components: &'a [ComponentSig],
+    components: &'a [UnitSig],
     prelude: &HostPrelude,
     bodies: &[BodyIn<'_>],
 ) -> Computes<'a> {

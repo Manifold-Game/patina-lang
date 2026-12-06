@@ -37,6 +37,7 @@ fn items(src: &str) -> (FileItems, HostPrelude, Vec<(u32, &'static str, String)>
             src,
             amounts: &[],
             file: "",
+            dialect: patina_sema::dialect::data_only(),
         },
     );
     all.extend(items.diagnostics.clone());
@@ -278,6 +279,7 @@ fn mod_checks(src: &str) -> Vec<(u32, &'static str, String)> {
             src,
             amounts: &amounts,
             file: "",
+            dialect: patina_sema::dialect::data_only(),
         },
     );
     assert!(items.diagnostics.is_empty(), "{:?}", items.diagnostics);
@@ -460,6 +462,7 @@ fn bk5_a_key_that_is_two_kinds_is_the_one_its_type_says() {
             src,
             amounts: &[],
             file: "",
+            dialect: patina_sema::dialect::data_only(),
         },
     );
     let s = &items.components[0].settings;

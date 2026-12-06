@@ -1,7 +1,7 @@
 //! A holder's saved state as the host keeps it: its parts, which the shape ledger
 //! versions ([`crate::ledger`]) and the reload check compares.
 
-use patina_sema::{ComponentSig, Ty};
+use patina_sema::{Ty, UnitSig};
 
 use crate::ledger::KindlessRow;
 
@@ -28,7 +28,7 @@ pub struct SavedPart {
 impl SavedPart {
     /// Member `i` of `holder` that the part holds (an index of
     /// [`SavedPart::members`]): its name and type.
-    pub fn member<'c>(&self, holder: &'c ComponentSig, i: usize) -> (&'c str, Ty) {
+    pub fn member<'c>(&self, holder: &'c UnitSig, i: usize) -> (&'c str, Ty) {
         if self.settings {
             let s = &holder.settings[i];
             (&s.name, s.ty)

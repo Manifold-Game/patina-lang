@@ -37,7 +37,7 @@
 use std::collections::BTreeMap;
 
 use patina_db::Analysis;
-use patina_sema::items::ComponentSig;
+use patina_sema::items::UnitSig;
 use patina_syntax::{SyntaxKind as K, SyntaxNode, SyntaxToken, TextRange};
 
 use crate::nav::{self, Place, holds};
@@ -323,12 +323,12 @@ fn at(
             return Err(format!("`{word}` is `{module}`'s: rename it in that mod"));
         }
     };
-    let mine = |c: &&ComponentSig| c.foreign.is_none() && c.file == file;
+    let mine = |c: &&UnitSig| c.foreign.is_none() && c.file == file;
     for (ci, c) in a.components.iter().enumerate() {
         if !mine(&c) {
             continue;
         }
-        if c.name_range == decl && c.is_component() {
+        if c.name_range == decl && c.is_attached() {
             return Ok(Some((range, What::Component(ci))));
         }
         if let Some(vi) = c.vars.iter().position(|v| v.name_range == decl) {
@@ -602,7 +602,7 @@ fn own_fn(f: &patina_sema::items::FnSig) -> bool {
 
 /// The member of `c` a brain file's name can stand for, as the brain check
 /// resolves it: an own function, a setting or a var.
-fn member_of(c: &ComponentSig, name: &str) -> Option<Member> {
+fn member_of(c: &UnitSig, name: &str) -> Option<Member> {
     if let Some(fi) = c.fns.iter().position(|f| f.name == name && own_fn(f)) {
         return Some(Member::Fn(fi));
     }
@@ -651,7 +651,7 @@ fn slot_name(name: &str) -> Option<SlotName<'_>> {
 /// resolves it [H2]: the component it writes, or the one component of the mod that
 /// has a bare name.
 fn slot_target(a: &Analysis, n: &SlotName<'_>) -> Option<(usize, Option<Member>)> {
-    let mine = |c: &ComponentSig| c.foreign.is_none() && c.is_component();
+    let mine = |c: &UnitSig| c.foreign.is_none() && c.is_attached();
     let ci = match n.component {
         Some((comp, _)) => a
             .components
@@ -731,7 +731,7 @@ fn brains(a: &Analysis, what: What, old: &str, new: &str, out: &mut Renamed) {
     };
     let comp = &a.components[ci];
     let clash = a.components.iter().enumerate().any(|(i, c)| {
-        i != ci && c.foreign.is_none() && c.is_component() && member_of(c, new).is_some()
+        i != ci && c.foreign.is_none() && c.is_attached() && member_of(c, new).is_some()
     });
     for (file, slot) in slots(a) {
         let Some(n) = slot_name(&slot.name) else {
@@ -777,7 +777,7 @@ fn archetype_keys(a: &Analysis, ci: usize) -> Vec<(&str, TextRange, &str)> {
     let Some(data) = a.backend.data_files() else {
         return Vec::new();
     };
-    if c.foreign.is_some() || !c.is_component() {
+    if c.foreign.is_some() || !c.is_attached() {
         return Vec::new();
     }
     let ns = a.prelude.key_ns(&a.mod_id);
@@ -838,7 +838,7 @@ fn archetype_fields(a: &Analysis, ci: usize, slot: Slot) -> Vec<(&str, TextRange
     let Some(data) = a.backend.data_files() else {
         return Vec::new();
     };
-    if c.foreign.is_some() || !c.is_component() {
+    if c.foreign.is_some() || !c.is_attached() {
         return Vec::new();
     }
     let ns = a.prelude.key_ns(&a.mod_id);
@@ -915,7 +915,7 @@ fn data_script_names(a: &Analysis) -> Vec<DataScript<'_>> {
         let Some(ci) = a
             .components
             .iter()
-            .position(|c| c.foreign.is_none() && c.is_component() && c.name == comp)
+            .position(|c| c.foreign.is_none() && c.is_attached() && c.name == comp)
         else {
             continue;
         };

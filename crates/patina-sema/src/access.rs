@@ -22,7 +22,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::items::ComponentSig;
+use crate::items::UnitSig;
 use crate::thir::{BodyKind, ExprKind, Node, Place, Stmt, TypedBody, walk};
 
 /// What a body touches, itself and through the functions of the mod it calls.
@@ -276,7 +276,7 @@ fn own(b: &BodyIn<'_>) -> (Access, Calls, Calls) {
 
 /// The components a run of component `c` reaches on its entity: `c` and, closed
 /// over, the components each needs.
-pub fn reach(components: &[ComponentSig], c: usize) -> Vec<usize> {
+pub fn reach(components: &[UnitSig], c: usize) -> Vec<usize> {
     let mut out = vec![c];
     let mut k = 0;
     while k < out.len() {
@@ -284,7 +284,7 @@ pub fn reach(components: &[ComponentSig], c: usize) -> Vec<usize> {
             // A component by its name: a struct's holder may share one.
             if let Some(i) = components
                 .iter()
-                .position(|x| x.is_component() && x.name == n.component)
+                .position(|x| x.is_attached() && x.name == n.component)
                 && !out.contains(&i)
             {
                 out.push(i);
@@ -299,7 +299,7 @@ pub fn reach(components: &[ComponentSig], c: usize) -> Vec<usize> {
 /// touch, there or further: its component's parts, the vars and settings it
 /// reads and writes, every part its run reaches when it may touch anything, and
 /// what it reaches further.
-fn there(c: u16, theirs: &Access, components: &[ComponentSig]) -> Access {
+fn there(c: u16, theirs: &Access, components: &[UnitSig]) -> Access {
     if theirs.everything && usize::from(c) >= components.len() {
         return Access::anywhere();
     }
@@ -338,7 +338,7 @@ enum Reach {
 
 /// Each body's summary, in the order given. `components` are the mod's, which
 /// the bodies' indices name.
-pub fn summaries(bodies: &[BodyIn<'_>], components: &[ComponentSig]) -> Vec<Access> {
+pub fn summaries(bodies: &[BodyIn<'_>], components: &[UnitSig]) -> Vec<Access> {
     use crate::summary::Call;
     let by_fn: BTreeMap<(u16, usize), usize> = bodies
         .iter()

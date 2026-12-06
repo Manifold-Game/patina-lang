@@ -30,7 +30,7 @@ use manifold_mod_test::{Client, ModTest, ServeOptions, Server};
 use patina::driver::EditorCheck;
 use patina_bench_kernels::KERNELS;
 use patina_manifold::decls;
-use patina_sema::ComponentSig;
+use patina_sema::UnitSig;
 use support::{Session, repo};
 
 const PATINA: &str = "patina-bench";
@@ -97,10 +97,10 @@ fn archetype(pack: &Path, name: &str, parts: &[String]) {
 /// it (`patina_manifold::decls::parts`), from the mod's own components as the
 /// front-end check knows them. A component has a `--public` part only with a
 /// `sync var`, a `--settings` part only with a setting.
-fn patina_parts(components: &[ComponentSig], component: &str) -> Vec<String> {
+fn patina_parts(components: &[UnitSig], component: &str) -> Vec<String> {
     let c = components
         .iter()
-        .find(|c| c.foreign.is_none() && c.is_component() && decls::snake(&c.name) == component)
+        .find(|c| c.foreign.is_none() && c.is_attached() && decls::snake(&c.name) == component)
         .unwrap_or_else(|| panic!("the Patina bench mod has a `{component}`"));
     decls::parts(c)
         .iter()

@@ -8,10 +8,11 @@
 //! source names, so an edit to a body never changes them and the engine reloads the
 //! code live.
 
+use crate::kinds::ManifoldKinds;
 use std::collections::BTreeMap;
 
 use patina_host::{HostBundle, Value};
-use patina_sema::{Audience, ComponentSig, Const, HostPrelude, Repr, Ty};
+use patina_sema::{Audience, Const, HostPrelude, Repr, Ty, UnitSig};
 
 /// `CoinPurse` → `coin_purse`.
 /// A dependency's component held under its mod's name (`beltworks.Conveyor`, X1)
@@ -81,7 +82,7 @@ impl Part {
     }
 
     /// The type and starting value of member `i` of the part.
-    pub fn member<'c>(&self, c: &'c ComponentSig, i: usize) -> (&'c str, Ty, &'c Const) {
+    pub fn member<'c>(&self, c: &'c UnitSig, i: usize) -> (&'c str, Ty, &'c Const) {
         if self.settings {
             let s = &c.settings[i];
             (&s.name, s.ty, &s.init)
@@ -92,7 +93,7 @@ impl Part {
     }
 
     /// Its frame slot index (settings follow the vars).
-    pub fn slot(&self, c: &ComponentSig, i: usize) -> usize {
+    pub fn slot(&self, c: &UnitSig, i: usize) -> usize {
         if self.settings { c.vars.len() + i } else { i }
     }
 
@@ -123,9 +124,9 @@ pub fn tagged_niche(ty: Ty) -> bool {
 
 /// A component's parts: the base part first, then each synced audience in use, then
 /// the settings.
-pub fn parts(c: &ComponentSig) -> Vec<Part> {
+pub fn parts(c: &UnitSig) -> Vec<Part> {
     // A struct's functions, or an extended type's, are no part of anything.
-    if !c.is_component() {
+    if !c.is_attached() {
         return Vec::new();
     }
     let base = snake(&c.name);
@@ -170,12 +171,12 @@ pub fn parts(c: &ComponentSig) -> Vec<Part> {
 /// dependency's component's under that mod's keys: none of them is watched.
 pub fn watch_parts(
     mod_id: &str,
-    components: &[ComponentSig],
+    components: &[UnitSig],
 ) -> BTreeMap<String, patina_ir::lower::WatchParts> {
     components
         .iter()
         .filter(|c| {
-            c.is_component() && c.block.is_none() && c.client.is_none() && c.foreign.is_none()
+            c.is_attached() && c.block().is_none() && c.client.is_none() && c.foreign.is_none()
         })
         .map(|c| {
             let ps = parts(c);
@@ -203,7 +204,7 @@ pub fn watch_parts(
 /// the backend's own guard, so no module is ever linked with two things under one
 /// name.
 pub fn distinct_keys(
-    components: &[ComponentSig],
+    components: &[UnitSig],
     amounts: &[String],
     motions: &[String],
 ) -> Result<(), String> {
@@ -216,7 +217,7 @@ pub fn distinct_keys(
             _ => Ok(()),
         }
     };
-    for c in components.iter().filter(|c| c.is_component()) {
+    for c in components.iter().filter(|c| c.is_attached()) {
         for p in parts(c) {
             claim(format!("part {}", p.local_id), "component", &c.name)?;
         }
@@ -414,11 +415,11 @@ fn field_kind(ty: Ty, prelude: &HostPrelude, registries: &BTreeMap<String, Strin
 /// encoded from it and the reload check compares it (the engine changes who a part
 /// is sent to only at a start).
 /// A client component's vars part: on each client only, never sent [P6; rung 14].
-pub fn client_vars_part(c: &ComponentSig, part: &Part) -> bool {
+pub fn client_vars_part(c: &UnitSig, part: &Part) -> bool {
     c.client.is_some() && !part.settings && part.local_id.ends_with("--client")
 }
 
-pub fn part_replicates(c: &ComponentSig, part: &Part, replicated_settings: &[String]) -> bool {
+pub fn part_replicates(c: &UnitSig, part: &Part, replicated_settings: &[String]) -> bool {
     // A client component is on every machine that sees its entity: its part says it
     // is there, and its settings go with it [P6; rung 14]. Its vars are each
     // machine's own.
@@ -436,7 +437,7 @@ pub fn part_replicates(c: &ComponentSig, part: &Part, replicated_settings: &[Str
 /// `setting_words`: the engine keys words data writes for a `Text`-role field
 /// ([`component_words`]), so a text setting is its message, as a text var is.
 pub fn part_schema(
-    c: &ComponentSig,
+    c: &UnitSig,
     part: &Part,
     prelude: &HostPrelude,
     registries: &BTreeMap<String, String>,
@@ -483,7 +484,7 @@ pub fn part_schema(
 /// `setting_words`: as [`part_schema`]'s, a text setting starts at its words'
 /// message, the literal's key.
 pub fn default_bytes(
-    c: &ComponentSig,
+    c: &UnitSig,
     part: &Part,
     prelude: &HostPrelude,
     registries: &BTreeMap<String, String>,
@@ -543,7 +544,7 @@ pub fn default_bytes(
 /// where it took its kind's zero [A4]. A var whose records have no default gets
 /// none, so a mod without one declares what it did.
 pub fn element_defaults(
-    c: &ComponentSig,
+    c: &UnitSig,
     part: &Part,
     prelude: &HostPrelude,
     text: Option<&patina_ir::text::TextForm>,
@@ -706,7 +707,7 @@ fn zero_bytes(ty: Ty, out: &mut Vec<u8>) {
 /// A part's asset defaults as authored data (`(key: "test:brass_key")`): the host
 /// resolves each by key when it builds the part (settings declarations §2).
 pub fn default_data(
-    c: &ComponentSig,
+    c: &UnitSig,
     part: &Part,
     prelude: &HostPrelude,
     registries: &BTreeMap<String, String>,
@@ -744,7 +745,7 @@ pub fn default_data(
 
 /// A setting's metadata (`SettingMetaWire`): its tooltip and the control its type
 /// picks.
-fn setting_meta(c: &ComponentSig, i: usize, input: &DeclInput<'_>) -> Value {
+fn setting_meta(c: &UnitSig, i: usize, input: &DeclInput<'_>) -> Value {
     let (prelude, registries) = (input.prelude, input.asset_registries);
     let s = &c.settings[i];
     // A component (the mod's or a dependency's) by its key, in its mod's namespace
@@ -754,7 +755,7 @@ fn setting_meta(c: &ComponentSig, i: usize, input: &DeclInput<'_>) -> Value {
             .components
             .iter()
             .chain(input.foreign)
-            .find(|c| c.is_component() && c.name == name)?;
+            .find(|c| c.is_attached() && c.name == name)?;
         let ns = input
             .prelude
             .key_ns(c.foreign.as_deref().unwrap_or(input.mod_id));
@@ -902,7 +903,7 @@ pub struct HandlerScope {
 /// each enum value the part's fields hold, a case's old name, and its name now
 /// [O5; versioning-1]. Empty for a mod that renames no case.
 pub fn part_variants_were(
-    c: &ComponentSig,
+    c: &UnitSig,
     part: &Part,
     prelude: &HostPrelude,
 ) -> Vec<(String, String, String)> {
@@ -1020,10 +1021,10 @@ pub struct DeclInput<'a> {
     /// systems and functions run with the `Ai` domain too.
     pub brains: bool,
     pub mod_id: &'a str,
-    pub components: &'a [ComponentSig],
+    pub components: &'a [UnitSig],
     /// The dependencies' `pub` components the mod names: a `Prefab with Zone`
     /// setting's requirement is keyed in its mod's namespace [M1].
-    pub foreign: &'a [ComponentSig],
+    pub foreign: &'a [UnitSig],
     pub prelude: &'a HostPrelude,
     pub systems: &'a [SystemDecl],
     /// The client side's systems: client code's frame system [P6; rung 14].
@@ -1411,7 +1412,7 @@ pub fn amount_kind_files(key_ns: &str, mod_id: &str, amounts: &[String]) -> Vec<
 /// of them in the record), and a map of items or coins is last: the record's
 /// schema declares the maps' rows as one opaque field, which the engine takes only
 /// last [B3].
-pub fn held_part(c: &ComponentSig) -> Option<Part> {
+pub fn held_part(c: &UnitSig) -> Option<Part> {
     let kept = |i: &usize| !matches!(c.vars[*i].ty, Ty::Amount(_));
     let mut part = parts(c)
         .into_iter()
@@ -1429,7 +1430,7 @@ pub fn held_part(c: &ComponentSig) -> Option<Part> {
 
 /// Whether a component a block needs keeps anything in the engine's item cells on
 /// the block: coins, or a map of items or coins [B3].
-pub fn holds_cells(c: &ComponentSig) -> bool {
+pub fn holds_cells(c: &UnitSig) -> bool {
     c.vars
         .iter()
         .any(|v| patina_sema::blocks::held_in_cells(v.ty))
@@ -1437,7 +1438,7 @@ pub fn holds_cells(c: &ComponentSig) -> bool {
 
 /// Whether the held part is the component's own part as it is (no coins left out,
 /// nothing moved last): then its codecs are that part's.
-pub fn held_part_is_own(c: &ComponentSig, part: &Part) -> bool {
+pub fn held_part_is_own(c: &UnitSig, part: &Part) -> bool {
     parts(c)
         .iter()
         .any(|p| p.local_id == part.local_id && p.vars == part.vars)
@@ -1457,18 +1458,18 @@ pub fn held_key(key_ns: &str, part: &Part) -> String {
 /// keeps items or coins (`undo`).
 pub fn block_component_files(
     key_ns: &str,
-    components: &[ComponentSig],
+    components: &[UnitSig],
     persist: &dyn Fn(&str) -> u16,
 ) -> Vec<(String, String)> {
     let mut out = Vec::new();
     for c in components
         .iter()
-        .filter(|c| c.is_component() && c.foreign.is_none())
+        .filter(|c| c.is_attached() && c.foreign.is_none())
     {
         let blocks: Vec<&str> = components
             .iter()
             .filter(|b| b.is_block() && b.needs.iter().any(|n| n.component == c.name))
-            .filter_map(|b| b.block.as_ref()?.def.as_ref().map(|d| d.key.as_str()))
+            .filter_map(|b| b.block()?.def.as_ref().map(|d| d.key.as_str()))
             .collect();
         if blocks.is_empty() {
             continue;

@@ -1738,7 +1738,7 @@ pub fn script_shaped(f: &crate::items::FnSig) -> bool {
 /// (`calls.call-script`) [Q1; the owner's decisions, 2026-12-04 and 2026-12-05].
 pub fn script_targets(
     names: &[String],
-    components: &[crate::items::ComponentSig],
+    components: &[crate::items::UnitSig],
 ) -> Vec<(String, usize, usize)> {
     let mut out: Vec<(String, usize, usize)> = Vec::new();
     for written in names {
@@ -1750,7 +1750,7 @@ pub fn script_targets(
         };
         let Some(ci) = components
             .iter()
-            .position(|c| c.is_component() && c.foreign.is_none() && c.name == comp)
+            .position(|c| c.is_attached() && c.foreign.is_none() && c.name == comp)
         else {
             continue;
         };
@@ -1779,7 +1779,7 @@ pub fn script_targets(
 /// [Q1; the owner's decisions, 2026-12-04 and 2026-12-05].
 pub fn script_call(
     prelude: &HostPrelude,
-    components: &[crate::items::ComponentSig],
+    components: &[crate::items::UnitSig],
     targets: &[(String, usize, usize)],
     name: crate::thir::LocalId,
     player: crate::thir::LocalId,

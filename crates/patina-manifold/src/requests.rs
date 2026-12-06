@@ -911,7 +911,7 @@ impl Glue<'_> {
     pub(crate) fn send_fn(
         &self,
         m: &mut Module,
-        comp: &patina_sema::ComponentSig,
+        comp: &patina_sema::UnitSig,
         h: &HandlerSig,
     ) -> Result<Function, String> {
         let request = h.request.clone().unwrap_or_default();

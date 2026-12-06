@@ -176,7 +176,7 @@ impl patina_sema::Names for Plain {
 }
 
 /// The block `Bloom`'s components, its timers written as `timers`.
-fn bloom(timers: &str, grow_time: &str) -> Vec<ComponentSig> {
+fn bloom(timers: &str, grow_time: &str) -> Vec<UnitSig> {
     use patina_sema::blocks::{BlockDef, PropDef, PropKind};
     let src = format!(
         "block Bloom {{
@@ -210,7 +210,7 @@ fn bloom(timers: &str, grow_time: &str) -> Vec<ComponentSig> {
 }
 
 /// Each component's saved parts, as Manifold's backend gives a component's.
-fn saved(components: &[ComponentSig]) -> Vec<Vec<patina_backend::SavedPart>> {
+fn saved(components: &[UnitSig]) -> Vec<Vec<patina_backend::SavedPart>> {
     components
         .iter()
         .map(|c| {
@@ -226,7 +226,7 @@ fn saved(components: &[ComponentSig]) -> Vec<Vec<patina_backend::SavedPart>> {
         .collect()
 }
 
-fn shape(components: &[ComponentSig]) -> ReloadShape {
+fn shape(components: &[UnitSig]) -> ReloadShape {
     ReloadShape::of(
         components,
         &saved(components),
@@ -320,7 +320,7 @@ fn a_block_timer_is_kept_until_a_restart() {
 }
 
 /// The components of a script that declares them as `src`.
-fn typed(src: &str) -> Vec<ComponentSig> {
+fn typed(src: &str) -> Vec<UnitSig> {
     let t = manifold_front().typed(src, &patina_sema::Assets::default());
     let errors: Vec<_> = t.diagnostics.iter().filter(|d| d.is_error()).collect();
     assert!(errors.is_empty(), "{errors:#?}");

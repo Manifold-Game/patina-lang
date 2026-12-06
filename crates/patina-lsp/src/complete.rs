@@ -27,10 +27,10 @@
 use patina_backend::BodyRef;
 use patina_db::Analysis;
 use patina_sema::editor;
-use patina_sema::items::Holder;
+use patina_sema::kinds::KindClass;
 use patina_sema::prelude::HostMember;
 use patina_sema::thir::StrOp;
-use patina_sema::{ComponentSig, Names, Ty};
+use patina_sema::{Names, Ty, UnitSig};
 use serde_json::{Value, json};
 
 use crate::nav::{self, cases_of, holds};
@@ -289,7 +289,7 @@ fn in_comment_or_string(text: &str, at: usize) -> bool {
 }
 
 /// The members a value of type `ty` has, that code of `holder` may call.
-pub fn members(a: &Analysis, ty: Ty, holder: Holder) -> Vec<Item> {
+pub fn members(a: &Analysis, ty: Ty, class: Option<KindClass>) -> Vec<Item> {
     let cx = a.names();
     let mut out = Vec::new();
     let ty = ty.inner().unwrap_or(ty);
@@ -396,7 +396,7 @@ pub fn members(a: &Analysis, ty: Ty, holder: Holder) -> Vec<Item> {
     let host = |r: Ty| r == ty || (r == Ty::Entity && ty.fits(Ty::Entity));
     for m in a.prelude.members.iter().filter(|m| {
         host(m.receiver)
-            && may_call(holder, m)
+            && may_call(class, m)
             && m.name != nav::BLOCK_AS
             && m.name != nav::OPEN_BLOCK_SCREEN
     }) {
@@ -410,7 +410,7 @@ pub fn members(a: &Analysis, ty: Ty, holder: Holder) -> Vec<Item> {
     }
     // The components an entity can carry: `player.CoinPurse`.
     if ty.fits(Ty::Entity) {
-        for c in a.components.iter().filter(|c| c.is_component()) {
+        for c in a.components.iter().filter(|c| c.is_attached()) {
             out.push(Item::new(
                 c.name.clone(),
                 kind::CLASS,
@@ -425,7 +425,11 @@ pub fn members(a: &Analysis, ty: Ty, holder: Holder) -> Vec<Item> {
     // The items the player at this machine holds, in client code: `me.Wand`
     // [items-1, R12.3].
     if ty == Ty::Player {
-        for c in a.components.iter().filter(|c| c.is_item()) {
+        for c in a
+            .components
+            .iter()
+            .filter(|c| c.is(KindClass::PerHandleWithState))
+        {
             out.push(Item::new(
                 c.name.clone(),
                 kind::CLASS,
@@ -449,11 +453,11 @@ fn op_item(op: nav::Op) -> Item {
     Item::new(op.name, k, op.sig).doc(Some(op.doc.into()))
 }
 
-fn component_members(a: &Analysis, c: &ComponentSig, out: &mut Vec<Item>) {
+fn component_members(a: &Analysis, c: &UnitSig, out: &mut Vec<Item>) {
     let cx = a.names();
     // A gizmo reads its component's settings and not its vars (P0959), nor a
     // setting that names an asset (P0969) [rung 18].
-    let reader = c.holder;
+    let reader = c.class();
     for v in c.vars.iter().filter(|_| editor::may_read_var(reader)) {
         out.push(
             Item::new(
@@ -477,7 +481,7 @@ fn component_members(a: &Analysis, c: &ComponentSig, out: &mut Vec<Item>) {
     fns_of(a, c, out);
 }
 
-fn fns_of(a: &Analysis, c: &ComponentSig, out: &mut Vec<Item>) {
+fn fns_of(a: &Analysis, c: &UnitSig, out: &mut Vec<Item>) {
     let cx = a.names();
     for f in c.fns.iter().filter(|f| nav::written(f)) {
         out.push(
@@ -550,7 +554,7 @@ pub fn asset_kind(a: &Analysis, ty: Ty) -> Option<String> {
 }
 
 /// The component whose body holds `offset` in the file `rel`.
-fn component_at<'a>(a: &'a Analysis, rel: &str, offset: u32) -> Option<&'a ComponentSig> {
+fn component_at<'a>(a: &'a Analysis, rel: &str, offset: u32) -> Option<&'a UnitSig> {
     a.bodies
         .iter()
         .filter(|(_, _, b, f)| f == rel && holds(b.range.cover(b.header), offset))
@@ -573,16 +577,16 @@ fn component_at<'a>(a: &'a Analysis, rel: &str, offset: u32) -> Option<&'a Compo
         })
 }
 
-/// What holds the code at `offset` in `rel`: a component, a block, a brush, a
-/// gizmo. A component when no item holds it.
-pub fn holder_at(a: &Analysis, rel: &str, offset: u32) -> Holder {
-    component_at(a, rel, offset).map_or(Holder::Component, |c| c.holder)
+/// The class of the kind whose unit holds the code at `offset` in `rel` (a
+/// component's, a block's, a brush's, a gizmo's), if one does.
+pub fn class_at(a: &Analysis, rel: &str, offset: u32) -> Option<KindClass> {
+    component_at(a, rel, offset).and_then(UnitSig::class)
 }
 
-/// Whether code of `holder` may call the host member `m`: the checker's rules
-/// (P0949, P0950, P0958), so completion never offers what it would refuse.
-fn may_call(holder: Holder, m: &HostMember) -> bool {
-    patina_sema::editor::may_call(holder, m)
+/// Whether code of a unit of `class` may call the host member `m`: the checker's
+/// rules (P0949, P0950, P0958), so completion never offers what it would refuse.
+fn may_call(class: Option<KindClass>, m: &HostMember) -> bool {
+    patina_sema::editor::may_call(class, m)
 }
 
 /// The events a handler of the component around `offset` can hear: the host's, and
@@ -591,15 +595,24 @@ fn may_call(holder: Holder, m: &HostMember) -> bool {
 pub fn events(a: &Analysis, rel: &str, offset: u32) -> Vec<Item> {
     let cx = a.names();
     let comp = component_at(a, rel, offset);
-    let own = patina_sema::editor::own_event(comp.map_or(Holder::Component, |c| c.holder));
-    let editors = [Holder::Brush, Holder::Gizmo].map(patina_sema::editor::own_event);
+    // A kind that hears one event alone (the profile's `hears.only`), and the events
+    // so heard, which no other kind hears.
+    let surface = &a.prelude.surface;
+    let own = comp
+        .and_then(|c| surface.kind(c.kind()?.word(surface)?))
+        .and_then(|k| k.hears.only.as_deref());
+    let alone: Vec<&str> = surface
+        .kinds
+        .values()
+        .filter_map(|k| k.hears.only.as_deref())
+        .collect();
     let hears = |name: &str| match own {
         Some(own) => name == own,
-        None => !editors.contains(&Some(name)),
+        None => !alone.contains(&name),
     };
-    let block = comp.is_some_and(|c| c.is_block());
+    let block = comp.is_some_and(|c| c.is(KindClass::PerHandle));
     // An item hears its own events by their short names [items-1].
-    let item = comp.is_some_and(|c| c.is_item());
+    let item = comp.is_some_and(|c| c.is(KindClass::PerHandleWithState));
     // The name a handler writes for a host event, as the checker finds it
     // (`patina_sema::items`, handler_sig): a block hears `Block.placed` as `placed`, and
     // nothing an entity hears [B1, B3]; a component hears an event of something of the
@@ -710,7 +723,7 @@ pub fn names(a: &Analysis, rel: &str, offset: u32) -> Vec<Item> {
         component_members(a, c, &mut out);
         // The host's functions on the component's entity, called bare
         // (`play_sound(…)`).
-        if c.is_component() || c.is_block() {
+        if c.is_attached() || c.is(KindClass::PerHandle) {
             for m in a.prelude.members.iter().filter(|m| {
                 m.receiver == Ty::Entity && m.kind == patina_sema::prelude::MemberKind::Fn
             }) {
@@ -728,8 +741,8 @@ pub fn names(a: &Analysis, rel: &str, offset: u32) -> Vec<Item> {
             ));
         }
     }
-    let holder = comp.map_or(Holder::Component, |c| c.holder);
-    for m in a.prelude.globals.iter().filter(|m| may_call(holder, m)) {
+    let class = comp.and_then(UnitSig::class);
+    for m in a.prelude.globals.iter().filter(|m| may_call(class, m)) {
         let k = match m.kind {
             patina_sema::prelude::MemberKind::Fn => kind::FUNCTION,
             patina_sema::prelude::MemberKind::Let | patina_sema::prelude::MemberKind::Set => {
@@ -739,13 +752,12 @@ pub fn names(a: &Analysis, rel: &str, offset: u32) -> Vec<Item> {
         out.push(Item::new(m.name.clone(), k, nav::host_sig(m, &cx)).doc(Some(m.doc.clone())));
     }
     // Types: each declared with its kind's word, as the host's surface profile names it.
-    for c in a
-        .components
-        .iter()
-        .filter(|c| c.is_component() || c.is_block() || c.is_item())
-    {
-        let word = patina_sema::surface::class_of_holder(&c.holder)
-            .and_then(|class| a.prelude.surface.kind_words(class).next())
+    for c in a.components.iter().filter(|c| {
+        c.is_attached() || c.is(KindClass::PerHandle) || c.is(KindClass::PerHandleWithState)
+    }) {
+        let word = c
+            .kind()
+            .and_then(|k| k.word(&a.prelude.surface))
             .unwrap_or_default();
         out.push(Item::new(
             c.name.clone(),
@@ -1090,7 +1102,7 @@ fn str_sig(cx: &dyn Names, op: StrOp) -> Sig {
     }
 }
 
-fn fn_sig(a: &Analysis, c: &ComponentSig, f: &patina_sema::FnSig) -> Sig {
+fn fn_sig(a: &Analysis, c: &UnitSig, f: &patina_sema::FnSig) -> Sig {
     let cx = a.names();
     let tail = ret_tail(&cx, f.ret, f.fails);
     let mut sig = sig_of(

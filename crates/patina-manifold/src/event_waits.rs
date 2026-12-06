@@ -25,7 +25,7 @@ use patina_ir::lower::task_rt;
 use patina_ir::{
     BinOp, Expr, Function, GlobalId, Inst, Local, MemTy, Module, Operand, UnOp, ValTy,
 };
-use patina_sema::ComponentSig;
+use patina_sema::UnitSig;
 
 use crate::codec::{Skips, read_varint, read_varint32};
 use crate::glue::Glue;
@@ -283,7 +283,7 @@ impl Glue<'_> {
     pub fn event_decoders(
         &self,
         m: &Module,
-        components: &[ComponentSig],
+        components: &[UnitSig],
     ) -> Result<Vec<Function>, String> {
         let mut names = std::collections::BTreeSet::new();
         for f in &m.functions {
@@ -325,7 +325,7 @@ impl Glue<'_> {
     fn raise_values(
         &self,
         decoder: &str,
-        components: &[ComponentSig],
+        components: &[UnitSig],
     ) -> Result<Vec<patina_sema::Ty>, String> {
         let own = format!("{}:", self.key_ns);
         let rest = decoder

@@ -2,6 +2,7 @@
 //! rules of the module docs, said where the code breaks them, and the effects a
 //! predicted handler makes.
 
+use crate::kinds::ManifoldKinds;
 use std::collections::BTreeMap;
 
 use patina_syntax::{LineIndex, TextRange};

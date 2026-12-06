@@ -38,7 +38,7 @@ use patina_syntax::TextRange;
 
 use crate::check::CheckCx;
 use crate::diag::Diagnostic;
-use crate::items::ComponentSig;
+use crate::items::UnitSig;
 use crate::thir::{
     AmountOp, BodyKind, Expr, ExprKind, InterpPart, ListEdit, ListFn, Local, LocalId, MapAll,
     MapOp, Node, Pat, Place, Stmt, Trigger, WaitKind, walk,
@@ -47,7 +47,7 @@ use crate::ty::Ty;
 
 /// A body to check.
 pub struct BodyIn<'a> {
-    pub component: &'a ComponentSig,
+    pub component: &'a UnitSig,
     pub kind: BodyKind,
     /// `AuctionHouse.purchase`.
     pub qualified: &'a str,

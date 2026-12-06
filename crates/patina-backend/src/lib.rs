@@ -19,7 +19,7 @@ use std::collections::BTreeMap;
 use patina_host::HostBundle;
 use patina_ir::lower::Names;
 use patina_sema::dialect::Dialect;
-use patina_sema::{ComponentSig, Diagnostic, HostPrelude};
+use patina_sema::{Diagnostic, HostPrelude, UnitSig};
 
 mod data;
 pub mod ledger;
@@ -54,7 +54,7 @@ pub struct ScreensIn<'a> {
     pub key_ns: &'a str,
     /// The mod's components, blocks and holders, then its dependencies' `pub`
     /// components, as the checker numbers them.
-    pub components: &'a [ComponentSig],
+    pub components: &'a [UnitSig],
     /// The mod's scripts, by path in the mod (`scripts/counter.pta`).
     pub scripts: &'a BTreeMap<String, String>,
     /// The mod's screen files, by path in the mod (`assets/ui/hud/counter.ui.ron`).
@@ -69,7 +69,7 @@ pub struct NamesIn<'a> {
     pub key_ns: &'a str,
     /// The mod's components, blocks and holders, then its dependencies' `pub`
     /// components, as the checker numbers them.
-    pub components: &'a [ComponentSig],
+    pub components: &'a [UnitSig],
 }
 
 /// A host's backend, as the compiler's core uses it.
@@ -118,19 +118,14 @@ pub trait HostBackend: Send + Sync {
     /// The parts of `holder`'s state the host saves, which the shape ledger
     /// versions, in the order the host declares them. A holder whose state isn't
     /// saved has none. Each part's id follows [`SavedPart::local_id`]'s rule.
-    fn saved_parts(&self, holder: &ComponentSig) -> Vec<SavedPart> {
+    fn saved_parts(&self, holder: &UnitSig) -> Vec<SavedPart> {
         let _ = holder;
         Vec::new()
     }
 
     /// The kinds `part` of `holder` declares its fields with, by the `prelude` the
     /// mod is checked against: a changed kind is a new version of the part.
-    fn part_kinds(
-        &self,
-        holder: &ComponentSig,
-        part: &SavedPart,
-        prelude: &HostPrelude,
-    ) -> PartKinds {
+    fn part_kinds(&self, holder: &UnitSig, part: &SavedPart, prelude: &HostPrelude) -> PartKinds {
         let _ = (holder, part, prelude);
         PartKinds {
             kinds: Vec::new(),

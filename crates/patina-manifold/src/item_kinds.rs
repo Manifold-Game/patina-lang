@@ -26,7 +26,7 @@
 use std::collections::BTreeMap;
 
 use patina_sema::Audience;
-use patina_sema::items::{ComponentSig, Const, MergeRule};
+use patina_sema::items::{Const, MergeRule, UnitSig};
 use patina_sema::prelude::HostPrelude;
 use patina_sema::ty::{Repr, Ty};
 
@@ -35,7 +35,7 @@ use crate::decls::{Part, snake};
 /// The parts of an item: its state by audience, and its settings, which are its
 /// kind's (`KindSettingsDecl`, registry `manifold:item-kind`). The base part comes
 /// first and always: it is the item's key in the engine.
-pub fn item_parts(c: &ComponentSig) -> Vec<Part> {
+pub fn item_parts(c: &UnitSig) -> Vec<Part> {
     let base = snake(&c.name);
     let mut out = vec![Part {
         local_id: base.clone(),
@@ -192,14 +192,13 @@ fn default_text(c: &Const, ty: Ty, prelude: &HostPrelude) -> Option<String> {
 /// shape ledger's word).
 pub fn component_file(
     key_ns: &str,
-    c: &ComponentSig,
+    c: &UnitSig,
     prelude: &HostPrelude,
     registries: &BTreeMap<String, String>,
     version_of: &dyn Fn(&Part) -> (u32, bool),
 ) -> Result<(String, String), String> {
     let item = c
-        .item
-        .as_ref()
+        .item()
         .ok_or_else(|| format!("`{}` is not an item", c.name))?;
     let mut entries = Vec::new();
     for part in item_parts(c) {
@@ -276,7 +275,7 @@ pub fn component_file(
 /// The patch that lists item `c`'s components on its kind (`<ns>:<snake>`, the
 /// mod's own), so a new stack starts at their defaults and the engine finds the
 /// item; with `Carried`, the kind is active anywhere in its holder's inventory.
-pub fn kind_patch(key_ns: &str, c: &ComponentSig) -> (String, String) {
+pub fn kind_patch(key_ns: &str, c: &UnitSig) -> (String, String) {
     let s = snake(&c.name);
     let kind = format!("{key_ns}:{s}");
     let mut ops = Vec::new();
@@ -289,7 +288,7 @@ pub fn kind_patch(key_ns: &str, c: &ComponentSig) -> (String, String) {
             part.key(key_ns)
         ));
     }
-    if c.item.as_ref().is_some_and(|i| i.carried) {
+    if c.item().is_some_and(|i| i.carried) {
         ops.push(
             "        Set(path: [\"components\", \"manifold:active\"], value: (carried: true)),"
                 .into(),
@@ -330,7 +329,7 @@ use crate::glue_ext::FAIL_HERE;
 /// Each part's starting bytes, in [`item_parts`]' order (empty for settings and
 /// parts with no vars).
 pub fn item_defaults(
-    c: &ComponentSig,
+    c: &UnitSig,
     prelude: &HostPrelude,
     registries: &BTreeMap<String, String>,
     text: Option<&patina_ir::text::TextForm>,
@@ -1471,7 +1470,7 @@ impl Glue<'_> {
         &self,
         m: &mut Module,
         b: &mut FnBuilder,
-        c: &ComponentSig,
+        c: &UnitSig,
         rec: Local,
         frame: Local,
         started: &[(usize, (Local, Local))],

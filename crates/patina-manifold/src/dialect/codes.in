@@ -8,6 +8,18 @@
         summary: "A call needs a permission the mod's `mod.toml` doesn't ask for",
     },
     CodeInfo {
+        code: "P0451",
+        summary: "A component's timer has `~` or `chance:`",
+    },
+    CodeInfo {
+        code: "P0457",
+        summary: "A block has an `upgrade`",
+    },
+    CodeInfo {
+        code: "P0458",
+        summary: "A block hears a request",
+    },
+    CodeInfo {
         code: "P0472",
         summary: "A mod mints a dependency's amount without the grant",
     },
@@ -54,6 +66,14 @@
     CodeInfo {
         code: "P0492",
         summary: "A task waits until something is true, or starts a task",
+    },
+    CodeInfo {
+        code: "P0516",
+        summary: "Client code's press is marked `predicted`",
+    },
+    CodeInfo {
+        code: "P0517",
+        summary: "Client code's release names how long it was held",
     },
     CodeInfo {
         code: "P0519",
@@ -116,6 +136,10 @@
         summary: "Predicted code emits an event, starts a task or moves amounts",
     },
     CodeInfo {
+        code: "P0839",
+        summary: "`on entity.motion.ended` without `predicted`",
+    },
+    CodeInfo {
         code: "P0841",
         summary: "Predicted code calls a function that can't run there",
     },
@@ -148,6 +172,10 @@
         summary: "A call through a trait outside `server { }` in a predicted handler",
     },
     CodeInfo {
+        code: "P0852",
+        summary: "`on frame` in a server component",
+    },
+    CodeInfo {
         code: "P0857",
         summary: "A client component's var is `sync`",
     },
@@ -164,12 +192,68 @@
         summary: "Drawing or a machine's own effect outside client code",
     },
     CodeInfo {
+        code: "P0872",
+        summary: "An item has a timer",
+    },
+    CodeInfo {
+        code: "P0873",
+        summary: "An item hears an event that isn't its own",
+    },
+    CodeInfo {
+        code: "P0874",
+        summary: "A merge rule that isn't one, or a number's on something else",
+    },
+    CodeInfo {
+        code: "P0875",
+        summary: "A var that decides merging isn't seen by the player's machine",
+    },
+    CodeInfo {
+        code: "P0877",
+        summary: "A stack can't keep a value of this type",
+    },
+    CodeInfo {
+        code: "P0879",
+        summary: "A merge rule on a component's var",
+    },
+    CodeInfo {
+        code: "P0880",
+        summary: "An item has something it can't have yet",
+    },
+    CodeInfo {
+        code: "P0881",
+        summary: "An item has `pub` or `client`",
+    },
+    CodeInfo {
+        code: "P0930",
+        summary: "Editor code is written with `pub` or another modifier",
+    },
+    CodeInfo {
+        code: "P0931",
+        summary: "A brush offers a trait",
+    },
+    CodeInfo {
+        code: "P0940",
+        summary: "Editor code has a member it can't have",
+    },
+    CodeInfo {
+        code: "P0941",
+        summary: "Editor code hears an event other than its own",
+    },
+    CodeInfo {
+        code: "P0942",
+        summary: "A component hears an editor event",
+    },
+    CodeInfo {
         code: "P0943",
         summary: "A brush paints nothing, or paints two ways",
     },
     CodeInfo {
         code: "P0944",
         summary: "A brush's `cell` or `mask` has the wrong signature",
+    },
+    CodeInfo {
+        code: "P0945",
+        summary: "A gizmo is for something that isn't one of the mod's components",
     },
     CodeInfo {
         code: "P0949",

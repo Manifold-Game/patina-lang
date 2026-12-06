@@ -27,7 +27,7 @@ use patina_db::Analysis;
 use patina_sema::items::Holder;
 use patina_sema::surface::{KindClass, ModifierClass, SurfaceProfile};
 use patina_sema::thir::{ExprKind, Node, QueryOf, Stmt, TypedBody};
-use patina_sema::{ComponentSig, FnSig, Names, Ty};
+use patina_sema::{FnSig, Names, Ty, UnitSig};
 use patina_syntax::ast::{self, SourceFile};
 use patina_syntax::{SyntaxElement, SyntaxKind, SyntaxNode, SyntaxToken, TextRange};
 use serde_json::{Value, json};
@@ -501,7 +501,7 @@ fn from_mod(module: &str, version_of: &mut dyn FnMut(&str) -> Option<String>, md
 fn expr_sig(
     a: &Analysis,
     e: &patina_sema::thir::Expr,
-    comp: &ComponentSig,
+    comp: &UnitSig,
     body: &TypedBody,
 ) -> (Option<String>, Option<String>) {
     let cx = a.names();
@@ -601,7 +601,7 @@ fn expr_sig(
         ExprKind::BlockOf { key, name, .. } => block_of_sig(a, key, name, e.ty),
         // `block.stage`: the run's own block's property, and what its definition
         // gives each value: light, looks, loot [B2; blocks E6].
-        ExprKind::BlockProp(i) => match comp.block.as_ref().and_then(|b| b.def.as_ref()) {
+        ExprKind::BlockProp(i) => match comp.block().and_then(|b| b.def.as_ref()) {
             Some(def) => block_prop_sig(def, *i as usize, e.ty, &cx),
             None => (None, None),
         },
@@ -805,7 +805,7 @@ pub(crate) fn map_ops(map: &str, key: &str, value: &str) -> Vec<Op> {
 /// the table completion lists [T3, A5; lang-core-2]. None for anything else.
 fn list_or_map_sig(
     e: &patina_sema::thir::Expr,
-    comp: &ComponentSig,
+    comp: &UnitSig,
     body: &TypedBody,
     cx: &dyn Names,
 ) -> Option<(Option<String>, Option<String>)> {
@@ -903,10 +903,15 @@ fn map_op_name(op: patina_sema::thir::MapOp) -> &'static str {
 }
 
 /// The word the host declares `holder`'s kind of item with (`component`, `block`),
-/// as its surface profile names it.
+/// as its surface profile names it: an attached kind's for what is of no kind.
 pub(crate) fn kind_word<'p>(surface: &'p SurfaceProfile, holder: &Holder) -> &'p str {
-    let class = patina_sema::surface::class_of_holder(holder).unwrap_or(KindClass::Attached);
-    surface.kind_words(class).next().unwrap_or_default()
+    match holder.kind().and_then(|k| k.word(surface)) {
+        Some(word) => word,
+        None => surface
+            .kind_words(KindClass::Attached)
+            .next()
+            .unwrap_or_default(),
+    }
 }
 
 /// The host's word for the modifier of `class` (`sync`), as its surface profile
@@ -922,19 +927,19 @@ pub(crate) fn modifier_word(surface: &SurfaceProfile, class: ModifierClass) -> &
 /// How an item of the mod is declared: `component Door`, `block Nightbloom`,
 /// `brush Strata`, `gizmo for Hinge` (one declared for a type is named for it), in
 /// the host's words `surface` [B1, E1].
-pub(crate) fn item_sig(c: &ComponentSig, surface: &SurfaceProfile) -> String {
-    if c.gizmo_for.is_some() {
+pub(crate) fn item_sig(c: &UnitSig, surface: &SurfaceProfile) -> String {
+    if c.for_type.is_some() {
         return c.name.clone();
     }
     format!("{} {}", kind_word(surface, &c.holder), c.name)
 }
 
 /// An item's doc: its `///` lines; for editor code, also where it runs [E1, E5].
-fn item_doc(a: &Analysis, c: &ComponentSig) -> Option<String> {
+fn item_doc(a: &Analysis, c: &UnitSig) -> Option<String> {
     let mut doc = member_doc(a, &c.file, c.name_range).unwrap_or_default();
-    let runs = if c.is_brush() {
+    let runs = if c.is(KindClass::Tool) {
         "Editor code: it paints the world in the editor, never in a player's game. Its settings are its options in Tool Options."
-    } else if c.is_gizmo() {
+    } else if c.is(KindClass::AttachmentFor) {
         "Editor code: it draws handles in the editor on every entity with the component, never in a player's game. It reads the component's settings and its parts' places, not its vars, which are the running game's; a handle's drag sets a setting."
     } else {
         return (!doc.is_empty()).then_some(doc);
@@ -959,11 +964,11 @@ pub(crate) fn setting_sig(s: &patina_sema::items::SettingSig, cx: &dyn Names) ->
 /// A setting's doc: its tooltip (the comment at the end of its line), then the
 /// control it gives: a slider with its ends and notches for a range, and in a brush
 /// an option in the editor's Tool Options, an angle in degrees there [E6; rung 16].
-pub(crate) fn setting_doc(c: &ComponentSig, s: &patina_sema::items::SettingSig) -> Option<String> {
+pub(crate) fn setting_doc(c: &UnitSig, s: &patina_sema::items::SettingSig) -> Option<String> {
     let mut doc = s.tooltip.clone().unwrap_or_default();
-    let place = if c.is_brush() {
+    let place = if c.is(KindClass::Tool) {
         "An option of the brush, in the editor's Tool Options"
-    } else if c.is_gizmo() {
+    } else if c.is(KindClass::AttachmentFor) {
         // A gizmo reads its component's settings; the inspector edits them.
         "A setting of the component, in the inspector"
     } else {
@@ -976,7 +981,7 @@ pub(crate) fn setting_doc(c: &ComponentSig, s: &patina_sema::items::SettingSig) 
             r.text
         ));
     }
-    if c.is_brush() {
+    if c.is(KindClass::Tool) {
         let unit = match s.ty {
             Ty::Angle => Some("degrees (°)"),
             Ty::Distance => Some("metres (m)"),
@@ -1019,7 +1024,7 @@ pub(crate) fn var_sig(v: &patina_sema::VarSig, cx: &dyn Names, surface: &Surface
 
 pub(crate) fn fn_sig(
     prelude: &patina_sema::HostPrelude,
-    c: &ComponentSig,
+    c: &UnitSig,
     f: &FnSig,
     cx: &dyn Names,
 ) -> String {
@@ -1339,7 +1344,7 @@ fn handler_event(a: &Analysis, h: &patina_sema::HandlerSig) -> Option<(String, O
 }
 
 /// A function's doc: its `///` lines, in the file its code is in.
-pub(crate) fn fn_doc(a: &Analysis, c: &ComponentSig, f: &FnSig) -> Option<String> {
+pub(crate) fn fn_doc(a: &Analysis, c: &UnitSig, f: &FnSig) -> Option<String> {
     let file = f
         .default_of
         .as_ref()
@@ -1435,11 +1440,12 @@ fn name_sig(a: &Analysis, rel: &str, tok: &SyntaxToken) -> Option<(String, Optio
     // A type, wherever it is named: a component or block (not the holder of a
     // struct's functions, which has the struct's name).
     let name = tok.text.as_str();
-    if let Some(c) = a
-        .components
-        .iter()
-        .find(|c| c.name == name && (c.is_component() || c.is_block() || c.is_item()))
-    {
+    if let Some(c) = a.components.iter().find(|c| {
+        c.name == name
+            && (c.is_attached()
+                || c.is(KindClass::PerHandle)
+                || c.is(KindClass::PerHandleWithState))
+    }) {
         let doc = (c.foreign.is_none())
             .then(|| member_doc(a, &c.file, c.name_range))
             .flatten();
@@ -1936,7 +1942,7 @@ fn expr_def(
     rel: &str,
 ) -> Option<(String, TextRange)> {
     let comp = &a.components[body.component_index as usize];
-    let member = |c: &ComponentSig, r: TextRange| Some((c.file.clone(), r));
+    let member = |c: &UnitSig, r: TextRange| Some((c.file.clone(), r));
     match &e.kind {
         ExprKind::Local(id) => Some((rel.to_string(), body.locals.get(id.0 as usize)?.range)),
         ExprKind::Var(i)
@@ -2009,11 +2015,9 @@ fn expr_def(
 
 /// A mod's own declaration of the type `name`.
 fn name_def(a: &Analysis, name: &str) -> Option<(String, TextRange)> {
-    if let Some(c) = a
-        .components
-        .iter()
-        .find(|c| c.name == name && c.foreign.is_none() && (c.is_component() || c.is_block()))
-    {
+    if let Some(c) = a.components.iter().find(|c| {
+        c.name == name && c.foreign.is_none() && (c.is_attached() || c.is(KindClass::PerHandle))
+    }) {
         return Some((c.file.clone(), c.name_range));
     }
     if let Some(s) = a

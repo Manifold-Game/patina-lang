@@ -4,6 +4,7 @@
 //! the lowering of host instructions (bindings and faults) onto the host's imports
 //! through the canonical ABI.
 
+use crate::kinds::ManifoldKinds;
 use std::collections::{BTreeMap, BTreeSet};
 
 use patina_host::HostBundle;
@@ -14,7 +15,7 @@ use patina_ir::{
     BinOp, Callee, Export, Expr, Function, Inst, Local, MemTy, Module, Operand, UnOp, ValTy,
     runtime,
 };
-use patina_sema::{ComponentSig, Const, HandlerSig, Ty};
+use patina_sema::{Const, HandlerSig, Ty, UnitSig};
 use patina_wasm::abi::{self, CoreSig, Types};
 use wit_parser::Resolve;
 
@@ -317,7 +318,7 @@ impl DispatchEvent {
 
 /// A component's frame: its parts and layout.
 pub struct Frame<'a> {
-    pub component: &'a ComponentSig,
+    pub component: &'a UnitSig,
     pub parts: Vec<Part>,
     pub layout: FrameLayout,
 }
@@ -4809,7 +4810,7 @@ impl<'a> Glue<'a> {
     pub fn emit_values_fn(
         &self,
         m: &mut Module,
-        component: &ComponentSig,
+        component: &UnitSig,
         event: &patina_sema::items::EventDecl,
     ) -> Function {
         let mut params = vec![ValTy::I64, ValTy::I32];
@@ -4946,7 +4947,7 @@ impl<'a> Glue<'a> {
         for name in with {
             let Some(c) = frames
                 .iter()
-                .position(|f| f.component.is_component() && f.component.name == *name)
+                .position(|f| f.component.is_attached() && f.component.name == *name)
             else {
                 continue;
             };

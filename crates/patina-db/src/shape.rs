@@ -18,8 +18,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 
 use patina_sema::HostPrelude;
 use patina_sema::items::{
-    ComponentSig, EventDecl, FnSig, HandlerParam, HandlerSig, NeedSig, SettingSig, UpgradeSig,
-    VarSig,
+    EventDecl, FnSig, HandlerParam, HandlerSig, NeedSig, SettingSig, UnitSig, UpgradeSig, VarSig,
 };
 use patina_sema::prelude::{DataKindSig, EnumSig, StructSig, TraitFn, TraitSig};
 
@@ -290,8 +289,8 @@ fn upgrade(u: &UpgradeSig, s: &mut Sides) {
     s.place(&(old_range, keyword_range));
 }
 
-fn component(c: &ComponentSig, s: &mut Sides) {
-    let ComponentSig {
+fn component(c: &UnitSig, s: &mut Sides) {
+    let UnitSig {
         name,
         name_range,
         file,
@@ -304,34 +303,42 @@ fn component(c: &ComponentSig, s: &mut Sides) {
         upgrade: up,
         holder,
         client,
+        side,
         offers,
         // Read only by the mod's own check, which its file's text reruns.
         unknown_offers: _,
-        block,
-        item,
+        ext,
         brains,
         hooks,
         brain_events,
         public,
         foreign,
         internal_fns,
-        gizmo_for,
+        for_type,
         glue_for,
         consts,
     } = c;
-    // An item's merge rules and `Carried` [items-1]: said only for an item.
-    if let Some(item) = item {
-        s.what(&(item.carried, &item.merge));
-        s.place(&item.keyword);
+    // The host's kind data (an item's merge rules and `Carried` [items-1], a block's
+    // definition): said only when the host keeps some.
+    if !ext.is_empty() {
+        ext.shape(&mut s.what, &mut s.places);
     }
-    s.what(&(name, file, holder, client.is_some(), up.is_some(), foreign));
+    s.what(&(
+        name,
+        file,
+        holder,
+        side,
+        client.is_some(),
+        up.is_some(),
+        foreign,
+    ));
     // A dependency's `internal fn`s: said only when it has some.
     if !internal_fns.is_empty() {
         s.what(internal_fns);
     }
-    // A gizmo's component [E5]: said only for a gizmo, so every other shape is what
-    // it was.
-    if let Some((target, at)) = gizmo_for {
+    // The type a `for` declaration is for (a gizmo's component [E5]): said only for
+    // one, so every other shape is what it was.
+    if let Some((target, at)) = for_type {
         s.what(target);
         s.place(at);
     }
@@ -352,22 +359,6 @@ fn component(c: &ComponentSig, s: &mut Sides) {
     // other shape is what it was.
     if !brain_events.is_empty() {
         s.what(brain_events);
-    }
-    // A block's definition: what it declares, and where each part is written.
-    if let Some(b) = block {
-        s.place(&b.keyword);
-        if let Some(d) = &b.def {
-            s.what(&(&d.key, &d.file, &d.traits, d.has_properties, d.needs_comma));
-            s.place(&(d.key_range, d.add_at));
-            for p in &d.properties {
-                s.what(&(&p.name, &p.kind, &p.default));
-                s.place(&p.range);
-            }
-            for v in &d.settings {
-                s.what(&(&v.name, &v.value));
-                s.place(&(v.name_range, v.value_range));
-            }
-        }
     }
     s.what(&offers.iter().map(|(t, _)| *t).collect::<Vec<_>>());
     s.place(&offers.iter().map(|(_, at)| *at).collect::<Vec<_>>());
@@ -649,7 +640,7 @@ pub fn types(prelude: &HostPrelude, host: Key, s: &mut Sides) {
 }
 
 /// Everything a body's check reads of the mod besides its own text.
-pub fn components(all: &[ComponentSig], s: &mut Sides) {
+pub fn components(all: &[UnitSig], s: &mut Sides) {
     s.what(&all.len());
     all.iter().for_each(|c| component(c, s));
 }

@@ -62,6 +62,7 @@
 //! `draw.label`) and what the compiled code works out itself; the editor runs it in a
 //! sandbox (the `pure` kernel profile) where the host has nothing else to answer.
 
+use crate::kinds::ManifoldKinds;
 use std::collections::BTreeMap;
 
 use patina_host::BindingId;
@@ -71,7 +72,7 @@ use patina_ir::{
     BinOp, Callee, Expr, Function, GlobalId, Inst, Local, MemTy, Module, Operand, UnOp, ValTy,
     runtime,
 };
-use patina_sema::{ComponentSig, Ty};
+use patina_sema::{Ty, UnitSig};
 
 use crate::bindings::{ClientMember, EditorMember, Lowering};
 use crate::brushes::{Point, Sites, rewrite_faults_to, site_table};
@@ -133,7 +134,7 @@ const HEADER: i32 = 12;
 pub struct Gizmo<'a> {
     /// Its component's place among the mod's: its frame's slot in its table.
     pub index: usize,
-    pub sig: &'a ComponentSig,
+    pub sig: &'a UnitSig,
     /// Its id, `<mod>:<snake component>`.
     pub id: String,
     /// The settings part of its component, and that part's key.
@@ -1025,8 +1026,8 @@ fn apply_fn(
 pub fn of_components<'a>(
     m: &Module,
     mod_id: &str,
-    components: &'a [ComponentSig],
-    foreign: &'a [ComponentSig],
+    components: &'a [UnitSig],
+    foreign: &'a [UnitSig],
     prelude: &patina_sema::HostPrelude,
 ) -> Result<Vec<Gizmo<'a>>, String> {
     let mut out = Vec::new();
@@ -1034,14 +1035,14 @@ pub fn of_components<'a>(
         if !c.is_gizmo() || c.foreign.is_some() {
             continue;
         }
-        let Some((target, _)) = &c.gizmo_for else {
+        let Some((target, _)) = &c.for_type else {
             continue;
         };
         // The mod's own component, or a dependency's (its surface's) [ladder-on-base C2].
         let Some(comp) = components
             .iter()
             .chain(foreign)
-            .find(|x| x.name == *target && x.is_component())
+            .find(|x| x.name == *target && x.is_attached())
         else {
             return Err(format!("gizmo `{}`: no component `{target}`", c.name));
         };

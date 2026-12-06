@@ -22,7 +22,7 @@
 //! generic functions times the structs offering each trait parameter, and making
 //! one only asks for copies among those.
 
-use crate::items::{ComponentSig, Holder};
+use crate::items::{Holder, UnitSig};
 use crate::thir::{Expr, ExprKind, LocalId, Mut, Place, Stmt, TypedBody, visit_mut, walk};
 use crate::ty::Ty;
 
@@ -44,7 +44,7 @@ pub fn instance_name(qualified: &str, structs: &[String]) -> String {
 
 /// The places of a function's trait parameters, when it has copies: a function of
 /// the mod that doesn't wait and takes no rest of values.
-fn trait_params(components: &[ComponentSig], component: u16, func: usize) -> Vec<usize> {
+fn trait_params(components: &[UnitSig], component: u16, func: usize) -> Vec<usize> {
     let Some(c) = components.get(usize::from(component)) else {
         return Vec::new();
     };
@@ -66,7 +66,7 @@ fn trait_params(components: &[ComponentSig], component: u16, func: usize) -> Vec
 
 /// A call of a generic function given a struct for each trait parameter becomes a
 /// call of the copy for those structs, each struct passed as itself.
-pub fn instantiate_call(components: &[ComponentSig], e: &mut Expr) {
+pub fn instantiate_call(components: &[UnitSig], e: &mut Expr) {
     let ExprKind::Call {
         component,
         func,
@@ -108,7 +108,7 @@ pub fn instantiate_call(components: &[ComponentSig], e: &mut Expr) {
 }
 
 /// The copies the calls in `stmts` ask for.
-pub fn requests(components: &[ComponentSig], stmts: &[Stmt]) -> Vec<Request> {
+pub fn requests(components: &[UnitSig], stmts: &[Stmt]) -> Vec<Request> {
     let mut out = Vec::new();
     walk(stmts, &mut |n| {
         if let crate::thir::Node::Expr(Expr {
@@ -147,7 +147,7 @@ pub fn requests(components: &[ComponentSig], stmts: &[Stmt]) -> Vec<Request> {
 }
 
 /// The holder of struct `s`'s functions, and its function `name`.
-fn struct_fn(components: &[ComponentSig], s: Ty, name: &str) -> Option<(usize, usize)> {
+fn struct_fn(components: &[UnitSig], s: Ty, name: &str) -> Option<(usize, usize)> {
     let Ty::Struct(st) = s else { return None };
     components
         .iter()
@@ -162,7 +162,7 @@ fn struct_fn(components: &[ComponentSig], s: Ty, name: &str) -> Option<(usize, u
 
 /// The copy `r` asks for, made from the generic function's checked body.
 pub fn instantiate(
-    components: &[ComponentSig],
+    components: &[UnitSig],
     prelude: &crate::prelude::HostPrelude,
     generic: &TypedBody,
     r: &Request,
@@ -297,7 +297,7 @@ pub fn instantiate(
 /// each made once from its generic function's body (`generic` finds it by component
 /// and function).
 pub fn all<'b>(
-    components: &[ComponentSig],
+    components: &[UnitSig],
     prelude: &crate::prelude::HostPrelude,
     bodies: impl IntoIterator<Item = &'b TypedBody>,
     generic: &dyn Fn(u16, usize) -> Option<&'b TypedBody>,
@@ -334,7 +334,7 @@ pub fn all<'b>(
 /// Whether generic function `(component, func)` is still called as itself (by name)
 /// in `bodies`: by a call that has no struct for it, or a `start`.
 pub fn called_as_itself<'b>(
-    components: &[ComponentSig],
+    components: &[UnitSig],
     bodies: impl IntoIterator<Item = &'b TypedBody>,
     component: u16,
     func: usize,
@@ -364,7 +364,7 @@ pub fn called_as_itself<'b>(
 
 /// Whether function `func` of `component` is generic: it takes a trait value, and
 /// a call with a struct for each calls a copy.
-pub fn is_generic(components: &[ComponentSig], component: u16, func: usize) -> bool {
+pub fn is_generic(components: &[UnitSig], component: u16, func: usize) -> bool {
     !trait_params(components, component, func).is_empty()
 }
 
@@ -372,7 +372,7 @@ pub fn is_generic(components: &[ComponentSig], component: u16, func: usize) -> b
 /// when no call names it as itself: it isn't `pub` or `internal` (an entry other
 /// entities call), and no hook or trait names it.
 fn may_be_left_out(
-    components: &[ComponentSig],
+    components: &[UnitSig],
     prelude: &crate::prelude::HostPrelude,
     component: u16,
     func: usize,
@@ -403,7 +403,7 @@ fn may_be_left_out(
 /// copies (no function): a body left out calls nothing, so a generic function only
 /// it calls as itself is left out too.
 pub fn left_out(
-    components: &[ComponentSig],
+    components: &[UnitSig],
     prelude: &crate::prelude::HostPrelude,
     bodies: &[(u16, Option<usize>, &TypedBody)],
 ) -> Vec<(u16, usize)> {

@@ -112,6 +112,7 @@ fn check(src: &str) -> usize {
             src,
             amounts: &[],
             file: "",
+            dialect: &patina_manifold::dialect::ManifoldDialect,
         },
     );
     let mut errors = items.diagnostics.iter().filter(|d| d.is_error()).count();

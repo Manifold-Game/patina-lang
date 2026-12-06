@@ -97,7 +97,7 @@ under.
 | [P0403](p04.md#p0403-a-component-handles-the-same-event-twice) | error | A component handles the same event twice | `patina-sema/items.rs` |
 | [P0404](p04.md#p0404-a-types-or-components-name-is-already-taken) | error | A type's or component's name is already taken | `patina-db/lib.rs`, `patina-sema/items.rs`, `patina-sema/prelude.rs` |
 | [P0405](p04.md#p0405-a-values-name-starts-with-a-capital-letter) | error | A value's name starts with a capital letter | `patina-sema/items.rs` |
-| [P0406](p04.md#p0406-a-sync-asks-for-what-players-machines-cant-have) | error | A `sync` asks for what players' machines can't have | `patina-sema/items.rs` |
+| [P0406](p04.md#p0406-a-sync-asks-for-what-players-machines-cant-have) | error | A `sync` asks for what players' machines can't have | `patina-manifold/declarations.rs`, `patina-sema/items.rs` |
 | [P0407](p04.md#p0407-a-component-vars-type-cant-be-kept) | error | A component var's type can't be kept | `patina-sema/items.rs` |
 | [P0408](p04.md#p0408-a-var-has-neither-a-type-nor-a-starting-value) | error | A var has neither a type nor a starting value | `patina-db/lib.rs`, `patina-sema/items.rs` |
 | [P0409](p04.md#p0409-a-starting-value-or-default-isnt-written-out) | error | A starting value or default isn't written out | `patina-db/lib.rs`, `patina-sema/items.rs`, `patina-sema/prelude.rs` |
@@ -139,14 +139,14 @@ under.
 | [P0448](p04.md#p0448-a-contract-mod-holds-something-other-than-traits-enums-and-structs) | error | A contract mod holds something other than traits, enums and structs | `patina-sema/interface.rs` |
 | [P0449](p04.md#p0449-a-mod-uses-what-its-dependency-marks-deprecated) | warning | A mod uses what its dependency marks deprecated | `patina-sema/check.rs`, `patina-sema/data.rs`, `patina-sema/items.rs` |
 | [P0450](p04.md#p0450-the-type-a-block-is-read-as-is-not-written-out) | error | The type a block is read as is not written out | `patina-sema/check.rs` |
-| [P0451](p04.md#p0451-a-components-timer-has--or-chance) | error | A component's timer has `~` or `chance:` | `patina-sema/items.rs` |
+| [P0451](p04.md#p0451-a-components-timer-has--or-chance) | error | A component's timer has `~` or `chance:` | `patina-manifold/declarations.rs` |
 | [P0452](p04.md#p0452-a-word-stands-before-block) | error | A word stands before `block` | `patina-sema/blocks.rs` |
 | [P0453](p04.md#p0453-a-block-has-no-definition) | error | A block has no definition | `patina-sema/blocks.rs` |
 | [P0454](p04.md#p0454-two-definitions-have-the-blocks-name) | error | Two definitions have the block's name | `patina-sema/blocks.rs` |
 | [P0455](p04.md#p0455-a-block-has-a-var) | error | A block has a `var` | `patina-sema/blocks.rs` |
 | [P0456](p04.md#p0456-a-component-a-block-needs-cant-be-kept-on-its-cell) | error | A component a block needs can't be kept on its cell | `patina-sema/blocks.rs`, `patina-sema/items.rs` |
-| [P0457](p04.md#p0457-a-block-has-an-upgrade) | error | A block has an `upgrade` | `patina-sema/items.rs` |
-| [P0458](p04.md#p0458-a-block-hears-a-request) | error | A block hears a request | `patina-sema/items.rs` |
+| [P0457](p04.md#p0457-a-block-has-an-upgrade) | error | A block has an `upgrade` | `patina-manifold/declarations.rs` |
+| [P0458](p04.md#p0458-a-block-hears-a-request) | error | A block hears a request | `patina-manifold/declarations.rs` |
 | [P0459](p04.md#p0459-on-catch_up-counts-no-single-timer) | error | `on catch_up` counts no single timer | `patina-sema/blocks.rs` |
 | [P0460](p04.md#p0460-a-block-hears-on-use-and-its-definition-isnt-usable) | warning | A block hears `on use`, and its definition isn't usable | `patina-sema/blocks.rs` |
 | [P0461](p04.md#p0461-a-definition-gives-a-value-to-a-setting-the-script-doesnt-have) | error | A definition gives a value to a setting the script doesn't have | `patina-sema/blocks.rs` |
@@ -163,7 +163,7 @@ under.
 | [P0472](p04.md#p0472-a-mod-mints-a-dependencys-amount-without-the-grant) | error | A mod mints a dependency's amount without the grant | `patina-manifold/mint_grants.rs` |
 | [P0473](p04.md#p0473-a-comparison-with-a-property-can-never-hold) | error | A comparison with a property can never hold | `patina-manifold/ranges.rs` |
 | [P0474](p04.md#p0474-a-write-could-take-a-property-out-of-its-range) | error | A write could take a property out of its range | `patina-manifold/ranges.rs` |
-| [P0475](p04.md#p0475-a-blocks-timer-runs-at-no-interval-the-compiler-can-work-out) | error | A block's timer runs at no interval the compiler can work out | `patina-sema/blocks.rs`, `patina-sema/items.rs` |
+| [P0475](p04.md#p0475-a-blocks-timer-runs-at-no-interval-the-compiler-can-work-out) | error | A block's timer runs at no interval the compiler can work out | `patina-manifold/declarations.rs`, `patina-sema/blocks.rs` |
 | [P0476](p04.md#p0476-blocknear-looks-too-far-or-not-a-fixed-distance) | error | `block.near` looks too far, or not a fixed distance | `patina-sema/check.rs` |
 | [P0477](p04.md#p0477-a-property-takes-a-name-the-engine-keeps) | error | A property takes a name the engine keeps | `patina-sema/blocks.rs` |
 | [P0478](p04.md#p0478-a-block-hears-another-holders-event) | error | A block hears another holder's event | `patina-sema/items.rs` |
@@ -203,8 +203,8 @@ under.
 | [P0513](p05.md#p0513-a-requests-first-value-isnt-the-player-who-sent-it) | error | A request's first value isn't the player who sent it | `patina-sema/items.rs` |
 | [P0514](p05.md#p0514-a-local-action-is-heard-outside-client-code) | error | A Local action is heard outside client code | `patina-sema/items.rs` |
 | [P0515](p05.md#p0515-a-buttons-value-is-read) | error | A button's value is read | `patina-sema/check.rs` |
-| [P0516](p05.md#p0516-client-codes-press-is-marked-predicted) | error | Client code's press is marked `predicted` | `patina-sema/items.rs` |
-| [P0517](p05.md#p0517-client-codes-release-names-how-long-it-was-held) | error | Client code's release names how long it was held | `patina-sema/items.rs` |
+| [P0516](p05.md#p0516-client-codes-press-is-marked-predicted) | error | Client code's press is marked `predicted` | `patina-manifold/declarations.rs` |
+| [P0517](p05.md#p0517-client-codes-release-names-how-long-it-was-held) | error | Client code's release names how long it was held | `patina-manifold/declarations.rs` |
 | [P0518](p05.md#p0518-a-block-timers-chance-is-written-as-an-if) | warning | A block timer's chance is written as an `if` | `patina-sema/blocks.rs` |
 | [P0519](p05.md#p0519-a-value-from-a-players-screen-is-kept-without-being-checked) | warning | A value from a player's screen is kept without being checked | `patina-manifold/screen_values.rs` |
 | [P0601](p06.md#p0601-there-is-no-asset-or-no-component-by-that-name) | error | There is no asset, or no component, by that name | `patina-manifold/screens.rs`, `patina-sema/items.rs` |
@@ -299,7 +299,7 @@ under.
 | [P0836](p08.md#p0836-predicted-code-calls-a-function-on-another-entity) | error | Predicted code calls a function on another entity | `patina-manifold/handlers.rs` |
 | [P0837](p08.md#p0837-predicted-code-emits-an-event-starts-a-task-or-moves-amounts) | error | Predicted code emits an event, starts a task or moves amounts | `patina-manifold/handlers.rs` |
 | [P0838](p08.md#p0838-predicted-code-waits) | error | Predicted code waits | `patina-sema/check.rs` |
-| [P0839](p08.md#p0839-on-entitymotionended-without-predicted) | error | `on entity.motion.ended` without `predicted` | `patina-sema/items.rs` |
+| [P0839](p08.md#p0839-on-entitymotionended-without-predicted) | error | `on entity.motion.ended` without `predicted` | `patina-manifold/declarations.rs` |
 | [P0840](p08.md#p0840-server---inside-server--) | error | `server { }` inside `server { }` | `patina-sema/check.rs` |
 | [P0841](p08.md#p0841-predicted-code-calls-a-function-that-cant-run-there) | error | Predicted code calls a function that can't run there | `patina-manifold/handlers.rs` |
 | [P0842](p08.md#p0842-aim-read-outside-a-press-or-not-on-the-presser) | error | `aim` read outside a press, or not on the presser | `patina-manifold/handlers.rs` |
@@ -312,7 +312,7 @@ under.
 | [P0849](p08.md#p0849-a-call-through-a-trait-outside-server---in-a-predicted-handler) | error | A call through a trait outside `server { }` in a predicted handler | `patina-manifold/handlers.rs` |
 | [P0850](p08.md#p0850-client-code-changes-a-needed-components-var) | error | Client code changes a needed component's var | `patina-sema/check.rs` |
 | [P0851](p08.md#p0851-a-motions-values-are-too-large-for-the-engine) | error | A motion's values are too large for the engine | `patina-sema/items.rs` |
-| [P0852](p08.md#p0852-on-frame-in-a-server-component) | error | `on frame` in a server component | `patina-sema/items.rs` |
+| [P0852](p08.md#p0852-on-frame-in-a-server-component) | error | `on frame` in a server component | `patina-manifold/declarations.rs` |
 | [P0853](p08.md#p0853-client-code-hears-an-event-it-cant) | error | Client code hears an event it can't | `patina-sema/items.rs` |
 | [P0854](p08.md#p0854-client-code-does-what-only-the-server-does) | error | Client code does what only the server does | `patina-manifold/client.rs`, `patina-sema/check.rs` |
 | [P0856](p08.md#p0856-client-code-reads-a-var-only-the-server-has) | error | Client code reads a var only the server has | `patina-sema/check.rs` |
@@ -331,14 +331,14 @@ under.
 | [P0869](p08.md#p0869-a-screen-about-a-block-is-opened-anywhere-but-its-blocks-own-code) | error | A screen about a block is opened anywhere but its block's own code | `patina-sema/check.rs` |
 | [P0870](p08.md#p0870-the-screen-opened-isnt-written-out) | error | The screen opened isn't written out | `patina-sema/check.rs` |
 | [P0871](p08.md#p0871-a-teams-members-are-changed-outside-a-team-kinds-component) | error | A team's members are changed outside a team kind's component | `patina-sema/check.rs` |
-| [P0872](p08.md#p0872-an-item-has-a-timer) | error | An item has a timer | `patina-sema/items.rs` |
-| [P0873](p08.md#p0873-an-item-hears-an-event-that-isnt-its-own) | error | An item hears an event that isn't its own | `patina-sema/items.rs` |
-| [P0874](p08.md#p0874-a-merge-rule-that-isnt-one-or-a-numbers-on-something-else) | error | A merge rule that isn't one, or a number's on something else | `patina-sema/items.rs` |
-| [P0875](p08.md#p0875-a-var-that-decides-merging-isnt-seen-by-the-players-machine) | error | A var that decides merging isn't seen by the player's machine | `patina-sema/items.rs` |
-| [P0877](p08.md#p0877-a-stack-cant-keep-a-value-of-this-type) | error | A stack can't keep a value of this type | `patina-sema/items.rs` |
-| [P0879](p08.md#p0879-a-merge-rule-on-a-components-var) | error | A merge rule on a component's var | `patina-sema/items.rs` |
-| [P0880](p08.md#p0880-an-item-has-something-it-cant-have-yet) | error | An item has something it can't have yet | `patina-sema/items.rs` |
-| [P0881](p08.md#p0881-an-item-has-pub-or-client) | error | An item has `pub` or `client` | `patina-sema/items.rs` |
+| [P0872](p08.md#p0872-an-item-has-a-timer) | error | An item has a timer | `patina-manifold/declarations.rs` |
+| [P0873](p08.md#p0873-an-item-hears-an-event-that-isnt-its-own) | error | An item hears an event that isn't its own | `patina-manifold/declarations.rs` |
+| [P0874](p08.md#p0874-a-merge-rule-that-isnt-one-or-a-numbers-on-something-else) | error | A merge rule that isn't one, or a number's on something else | `patina-manifold/declarations.rs` |
+| [P0875](p08.md#p0875-a-var-that-decides-merging-isnt-seen-by-the-players-machine) | error | A var that decides merging isn't seen by the player's machine | `patina-manifold/declarations.rs` |
+| [P0877](p08.md#p0877-a-stack-cant-keep-a-value-of-this-type) | error | A stack can't keep a value of this type | `patina-manifold/declarations.rs` |
+| [P0879](p08.md#p0879-a-merge-rule-on-a-components-var) | error | A merge rule on a component's var | `patina-manifold/declarations.rs` |
+| [P0880](p08.md#p0880-an-item-has-something-it-cant-have-yet) | error | An item has something it can't have yet | `patina-manifold/declarations.rs` |
+| [P0881](p08.md#p0881-an-item-has-pub-or-client) | error | An item has `pub` or `client` | `patina-manifold/declarations.rs` |
 | [P0882](p08.md#p0882-an-items-handler-waits) | error | An item's handler waits | `patina-sema/check.rs` |
 | [P0883](p08.md#p0883-an-items-held-state-read-outside-client-code) | error | An item's held state read outside client code | `patina-sema/check.rs` |
 | [P0884](p08.md#p0884-client-code-reads-an-items-plain-var) | error | Client code reads an item's plain var | `patina-sema/check.rs` |
@@ -368,8 +368,8 @@ under.
 | [P0920](p09.md#p0920-a-map-is-written-or-used-in-a-way-that-isnt-built) | error | A map is written or used in a way that isn't built | `patina-sema/check.rs`, `patina-sema/items.rs` |
 | [P0921](p09.md#p0921-a-range-is-written-or-used-in-a-way-it-cant-be) | error | A range is written or used in a way it can't be | `patina-sema/check.rs` |
 | [P0922](p09.md#p0922-a-range-to-a-lists-count-counts-one-past-its-end) | warning | A range to a list's count counts one past its end | `patina-sema/check.rs` |
-| [P0930](p09.md#p0930-editor-code-is-written-with-pub-or-another-modifier) | error | Editor code is written with `pub` or another modifier | `patina-sema/runs.rs` |
-| [P0931](p09.md#p0931-a-brush-offers-a-trait) | error | A brush offers a trait | `patina-sema/runs.rs` |
+| [P0930](p09.md#p0930-editor-code-is-written-with-pub-or-another-modifier) | error | Editor code is written with `pub` or another modifier | `patina-manifold/declarations.rs` |
+| [P0931](p09.md#p0931-a-brush-offers-a-trait) | error | A brush offers a trait | `patina-manifold/declarations.rs` |
 | [P0933](p09.md#p0933-a-range-is-the-type-of-something-other-than-a-setting) | error | A range is the type of something other than a setting | `patina-sema/items.rs` |
 | [P0934](p09.md#p0934-a-ranges-end-isnt-a-number-written-out) | error | A range's end isn't a number written out | `patina-sema/items.rs` |
 | [P0935](p09.md#p0935-a-ranges-ends-or-step-are-different-kinds-of-number) | error | A range's ends or step are different kinds of number | `patina-sema/items.rs` |
@@ -377,12 +377,12 @@ under.
 | [P0937](p09.md#p0937-a-ranges-step-is-zero-or-less) | error | A range's step is zero or less | `patina-sema/items.rs` |
 | [P0938](p09.md#p0938-a-setting-starts-outside-its-range) | error | A setting starts outside its range | `patina-sema/items.rs` |
 | [P0939](p09.md#p0939-a-setting-starts-between-its-ranges-steps) | error | A setting starts between its range's steps | `patina-sema/items.rs` |
-| [P0940](p09.md#p0940-editor-code-has-a-member-it-cant-have) | error | Editor code has a member it can't have | `patina-sema/items.rs` |
-| [P0941](p09.md#p0941-editor-code-hears-an-event-other-than-its-own) | error | Editor code hears an event other than its own | `patina-sema/items.rs` |
-| [P0942](p09.md#p0942-a-component-hears-an-editor-event) | error | A component hears an editor event | `patina-sema/items.rs` |
+| [P0940](p09.md#p0940-editor-code-has-a-member-it-cant-have) | error | Editor code has a member it can't have | `patina-manifold/declarations.rs` |
+| [P0941](p09.md#p0941-editor-code-hears-an-event-other-than-its-own) | error | Editor code hears an event other than its own | `patina-manifold/declarations.rs` |
+| [P0942](p09.md#p0942-a-component-hears-an-editor-event) | error | A component hears an editor event | `patina-manifold/declarations.rs` |
 | [P0943](p09.md#p0943-a-brush-paints-nothing-or-paints-two-ways) | error | A brush paints nothing, or paints two ways | `patina-manifold/editor.rs` |
 | [P0944](p09.md#p0944-a-brushs-cell-or-mask-has-the-wrong-signature) | error | A brush's `cell` or `mask` has the wrong signature | `patina-manifold/editor.rs` |
-| [P0945](p09.md#p0945-a-gizmo-is-for-something-that-isnt-one-of-the-mods-components) | error | A gizmo is for something that isn't one of the mod's components | `patina-manifold/editor.rs`, `patina-sema/runs.rs` |
+| [P0945](p09.md#p0945-a-gizmo-is-for-something-that-isnt-one-of-the-mods-components) | error | A gizmo is for something that isn't one of the mod's components | `patina-manifold/declarations.rs`, `patina-manifold/editor.rs` |
 | [P0946](p09.md#p0946-a-brush-changes-the-world-other-than-through-its-stroke) | error | A brush changes the world other than through its stroke | `patina-sema/check.rs` |
 | [P0947](p09.md#p0947-a-brushs-cell-changes-something) | error | A brush's `cell` changes something | `patina-sema/check.rs` |
 | [P0948](p09.md#p0948-a-handle-sets-a-var) | error | A handle sets a var | `patina-sema/check.rs` |

@@ -11,7 +11,8 @@
 //! part none of whose vars was written is left as it is instead. A bit is never
 //! cleared during a run, so a part can only be thought changed when it is not.
 
-use patina_sema::{ComponentSig, Ty};
+use patina_sema::kinds::KindClass;
+use patina_sema::{Ty, UnitSig};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Slot {
@@ -126,7 +127,7 @@ pub fn cells(ty: Ty) -> u32 {
     }
 }
 
-pub fn layout(component: &ComponentSig) -> FrameLayout {
+pub fn layout(component: &UnitSig) -> FrameLayout {
     let mut slots: Vec<Slot> = Vec::new();
     let mut at = 0u32;
     for (i, v) in component.vars.iter().enumerate() {
@@ -156,6 +157,6 @@ pub fn layout(component: &ComponentSig) -> FrameLayout {
         vars,
         slots,
         dirty,
-        brush: component.is_brush(),
+        brush: component.is(KindClass::Tool),
     }
 }

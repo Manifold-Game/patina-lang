@@ -3,6 +3,9 @@
 //! The core checks what every host's mods share: types, flow, effects, waiting.
 //! What only Manifold's mods have is checked here, through the dialect's hooks:
 //!
+//! - as each declaration of its kinds is read ([`Dialect::item`]): what a block, an
+//!   item, a brush, a gizmo and client code may declare and hear, and the data a
+//!   block and an item keep [B1, B2, items-1, E1 to E6, P6];
 //! - over the whole mod's signatures ([`Dialect::mod_signatures`]): editor code's
 //!   gizmos and brushes [E1 to E5], and brain files against the components both
 //!   ways [H2];
@@ -23,6 +26,7 @@ pub mod brain_names;
 pub mod brains;
 pub mod client;
 pub mod codes;
+pub mod declarations;
 pub mod editor;
 pub mod hooks;
 pub mod mint_grants;
@@ -32,8 +36,10 @@ pub mod ranges;
 pub mod screen_values;
 pub mod scripts;
 
+use crate::kinds::ManifoldKinds;
 use patina_sema::dialect::{
-    BodyApi, Dialect, DialectMemory, HostProfile, MadeIn, ModBodies, ModOutputs, ModSigs, Summaries,
+    BodyApi, Dialect, DialectMemory, HostProfile, ItemApi, ItemStep, MadeIn, ModBodies, ModOutputs,
+    ModSigs, Summaries,
 };
 use patina_sema::{BodyRef, Diagnostic, TypedBody};
 
@@ -58,6 +64,13 @@ impl Dialect for ManifoldDialect {
     /// What the last build's brain files named ([`BrainNames`]).
     fn new_memory(&self) -> DialectMemory {
         Box::new(BrainNames::default())
+    }
+
+    /// Each kind's declarations as the core reads them ([`declarations`]): blocks [B1, B2],
+    /// items [items-1], editor code [E1 to E6] and client code [P6].
+    #[inline(never)]
+    fn item(&self, cx: &mut ItemApi<'_, '_>, step: ItemStep<'_, '_>) -> bool {
+        declarations::item(cx, step)
     }
 
     #[inline(never)]

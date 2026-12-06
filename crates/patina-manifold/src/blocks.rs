@@ -3780,8 +3780,7 @@ impl Glue<'_> {
     ) -> Result<Function, String> {
         let c = frame.component;
         let key = c
-            .block
-            .as_ref()
+            .block()
             .and_then(|b| b.def.as_ref())
             .map(|d| d.key.clone())
             .ok_or_else(|| format!("the block `{}` has no definition", c.name))?;

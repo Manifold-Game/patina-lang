@@ -9,7 +9,7 @@ use patina_host::schema::{Payload, Prim, Schemas, Ty as STy, TypeDef};
 use patina_ir::build::{FnBuilder, i32c, i64c, l};
 use patina_ir::frame::{FrameLayout, Stored, stored};
 use patina_ir::{BinOp, Function, Inst, Local, MemTy, Operand, UnOp, ValTy, runtime};
-use patina_sema::{ComponentSig, Ty};
+use patina_sema::{Ty, UnitSig};
 
 use crate::decls::Part;
 
@@ -393,7 +393,7 @@ pub fn short_fn(before: (Operand, Operand), after: (Operand, Operand)) -> Functi
 /// not all of them whenever any setting is read.
 pub fn part_decoder(
     name: &str,
-    c: &ComponentSig,
+    c: &UnitSig,
     part: &Part,
     frame: &FrameLayout,
     asset_glue: &dyn Fn(Ty) -> Option<String>,
@@ -549,7 +549,7 @@ pub fn part_decoder(
 /// is longer than the engine keeps [lang-core-2].
 pub fn part_encoder(
     name: &str,
-    c: &ComponentSig,
+    c: &UnitSig,
     part: &Part,
     frame: &FrameLayout,
     too_many: &[(usize, (Operand, Operand))],

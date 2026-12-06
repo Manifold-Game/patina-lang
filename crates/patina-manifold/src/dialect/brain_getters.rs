@@ -3,7 +3,7 @@
 //! component's function on the world's carrier.
 
 use patina_sema::brains::HookMember;
-use patina_sema::items::ComponentSig;
+use patina_sema::items::UnitSig;
 use patina_sema::prelude::HostPrelude;
 use patina_sema::ty::Ty;
 use patina_syntax::TextRange;
@@ -28,7 +28,7 @@ use patina_syntax::TextRange;
 /// decision, 2026-12-05].
 pub fn target_getters(
     prelude: &HostPrelude,
-    components: &[ComponentSig],
+    components: &[UnitSig],
 ) -> Vec<(usize, patina_sema::thir::TypedBody)> {
     use patina_sema::thir::{BodyKind, Expr, ExprKind, Local, LocalId, Stmt, TypedBody};
     let mut out = Vec::new();
@@ -168,7 +168,7 @@ pub fn world_hook_name(component: &str, function: &str) -> String {
 /// function on another entity is. None on a host whose world has no carrier.
 fn world_call(
     prelude: &HostPrelude,
-    c: &ComponentSig,
+    c: &UnitSig,
     ci: usize,
     fi: usize,
     at: TextRange,

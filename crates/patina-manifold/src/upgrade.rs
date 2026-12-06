@@ -20,6 +20,7 @@
 //! | 0 | the address of the "set" flags, one byte per var of the component |
 //! | 16 + 16·k | old field k: whether the old copy had it (`i32`), then its value at +8 |
 
+use crate::kinds::ManifoldKinds;
 use patina_ir::build::{FnBuilder, i32c, i64c, l};
 use patina_ir::frame::{Stored, stored};
 use patina_ir::lower::{UPGRADE_MARK, ctx_offset, flat, upgrade_old};
@@ -27,7 +28,7 @@ use patina_ir::{
     BinOp, Callee, Export, Expr, Function, GlobalId, Inst, Local, MemTy, Module, Operand, UnOp,
     ValTy, runtime,
 };
-use patina_sema::{ComponentSig, Ty};
+use patina_sema::{Ty, UnitSig};
 use patina_wasm::abi;
 
 use crate::codec::{VARINT_WRITE, read_varint, read_varint32};
@@ -52,7 +53,7 @@ const W_VARIANT: i32 = 9;
 /// niche by its value alone ([`Self::carries`]), ready to link.
 pub struct Upgrade<'a> {
     pub component: usize,
-    pub sig: &'a ComponentSig,
+    pub sig: &'a UnitSig,
     /// The build's prelude: an enum's cases, a released one's too [versioning-2].
     pub prelude: &'a patina_sema::HostPrelude,
     /// Whether the component writes `upgrade(old)`, whose body runs.
@@ -93,7 +94,7 @@ impl Upgrade<'_> {
 /// `<mod>::<Component>.upgrade` (`manifold_mod_types::calls::function_id`).
 /// The parts of `c` an upgrade answers for: an item's are its item
 /// components (R12.1), anything else's its entity parts.
-pub fn upgrade_parts(c: &ComponentSig) -> Vec<Part> {
+pub fn upgrade_parts(c: &UnitSig) -> Vec<Part> {
     if c.is_item() {
         crate::item_kinds::item_parts(c)
     } else {
@@ -107,7 +108,7 @@ pub fn upgrade_parts(c: &ComponentSig) -> Vec<Part> {
 /// isn't an `Option`, or a row from before kinds were kept): each saved field's
 /// name (the var's, or an old name it was) and the var's index [R9-4].
 pub fn niche_carries(
-    c: &ComponentSig,
+    c: &UnitSig,
     part: &Part,
     ledger: &patina_backend::ShapeLedger,
     version: u16,

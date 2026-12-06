@@ -18,7 +18,7 @@ use patina_sema::dialect::{Dialect, MadeIn, ModSigs};
 use patina_sema::surface::SurfaceProfile;
 use patina_sema::thir::{BodyKind, Expr, ExprKind, Local, LocalId, Stmt};
 use patina_sema::{
-    Assets, BodySyntax, CheckCx, ComponentSig, Diagnostic, HostPrelude, ItemCx, Ty, TypedBody,
+    Assets, BodySyntax, CheckCx, Diagnostic, HostPrelude, ItemCx, Ty, TypedBody, UnitSig,
     check_body, file_items,
 };
 use patina_syntax::{LineIndex, TextRange, ast, parse_file};
@@ -127,7 +127,7 @@ pub struct Compiled {
     /// (`str_eq`, `int_to_str`). `patina.rt.alloc` is left to the host, so a test's
     /// host owns the heap.
     pub module: Module,
-    pub components: Vec<ComponentSig>,
+    pub components: Vec<UnitSig>,
     pub layouts: Vec<FrameLayout>,
     pub bodies: Vec<Body>,
     pub prelude: HostPrelude,
@@ -155,7 +155,7 @@ impl Compiled {
     pub fn component(&self, name: &str) -> usize {
         self.components
             .iter()
-            .position(|c| c.name == name && c.is_component())
+            .position(|c| c.name == name && c.is_attached())
             .unwrap_or_else(|| panic!("no component `{name}`"))
     }
 }
@@ -181,13 +181,7 @@ pub fn render(src: &str, diags: &[Diagnostic]) -> String {
 
 /// The body of a handler whose code waits: it starts the function its code became
 /// (`patina-db`'s `starter`).
-fn starter(
-    ci: usize,
-    comp: &ComponentSig,
-    hi: usize,
-    fi: usize,
-    hs: ast::Handler<'_>,
-) -> TypedBody {
+fn starter(ci: usize, comp: &UnitSig, hi: usize, fi: usize, hs: ast::Handler<'_>) -> TypedBody {
     let h = &comp.handlers[hi];
     let f = &comp.fns[fi];
     let range = hs.body().map_or(hs.range(), |b| b.range());
@@ -242,7 +236,7 @@ fn starter(
 pub struct Typed {
     pub src: String,
     pub diagnostics: Vec<Diagnostic>,
-    pub components: Vec<ComponentSig>,
+    pub components: Vec<UnitSig>,
     pub prelude: HostPrelude,
     pub amounts: Vec<String>,
     /// Each body: its component, the typed body, whether it waits.
@@ -284,6 +278,7 @@ fn typed(
             src,
             amounts: &amounts,
             file: "",
+            dialect,
         },
     );
     diagnostics.extend(items.diagnostics.iter().cloned());
@@ -292,7 +287,7 @@ fn typed(
         .iter()
         .map(|a| (a.name.clone(), a.name_range, FILE.to_string()))
         .collect();
-    let mut components: Vec<ComponentSig> = items.components.clone();
+    let mut components: Vec<UnitSig> = items.components.clone();
     for (_, d) in patina_sema::items::component_params(&prelude, &mut components) {
         diagnostics.push(d);
     }
@@ -425,7 +420,7 @@ impl Typed {
 fn lower_all(
     src: &str,
     diagnostics: Vec<Diagnostic>,
-    components: Vec<ComponentSig>,
+    components: Vec<UnitSig>,
     prelude: HostPrelude,
     amounts: Vec<String>,
     bodies: Vec<(usize, TypedBody, bool)>,
@@ -488,7 +483,7 @@ fn lower_all(
 
 /// Which body of `unit` checked body `body` is, as the database keys it: a function
 /// by its name, a handler by its own.
-fn body_ref(unit: &ComponentSig, body: &TypedBody) -> patina_sema::BodyRef {
+fn body_ref(unit: &UnitSig, body: &TypedBody) -> patina_sema::BodyRef {
     use patina_sema::BodyRef;
     if let Some(fi) = unit.fns.iter().position(|f| f.qualified == body.qualified) {
         return BodyRef::Fn(fi);

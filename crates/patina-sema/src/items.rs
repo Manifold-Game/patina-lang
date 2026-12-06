@@ -10,9 +10,13 @@ use patina_syntax::ast::{self, ExprKind, Member};
 use patina_syntax::{SyntaxKind, SyntaxNode, SyntaxToken, TextRange};
 
 use crate::diag::Diagnostic;
+use crate::dialect::{HandlerForm, HandlerHead, ItemApi, ItemStep};
+use crate::kinds::{KindId, UnitExt};
 use crate::prelude::HostPrelude;
-use crate::runs::{first_mark, kind_runs};
-use crate::surface::{KindClass, ModifierClass, TriggerOptionClass, VarClauseClass, Words};
+use crate::runs::kind_runs;
+use crate::surface::{
+    HandlerFormClass, KindClass, ModifierClass, SideRole, TriggerOptionClass, Words,
+};
 use crate::ty::Ty;
 
 /// Who a var's value is sent to [C4].
@@ -824,33 +828,21 @@ pub struct DefaultOf {
     pub trait_name: String,
 }
 
-/// What holds a set of functions: a component (the engine runs it on entities), or
-/// a struct or an extended type, whose functions only compute and are reached
-/// through a value (`pull.step(…)`, `entity.motion.pull(…)`). The checker and the
-/// lowering treat each as a holder of functions; only components become parts.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+/// What holds a set of functions: a unit of one of the host's kinds (a component, a
+/// block type: declared by the host's surface profile), or a struct or an extended
+/// type, whose functions only compute and are reached through a value
+/// (`pull.step(…)`, `entity.motion.pull(…)`), or a file's top-level functions. The
+/// checker and the lowering treat each as a holder of functions; only a host kind's
+/// units become parts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Holder {
-    #[default]
-    Component,
+    /// A declaration of one of the host's kinds ([`crate::kinds`]): its members run on
+    /// what the kind's class says (an entity, a handle, no entity).
+    Kind(KindId),
     /// A struct's functions: the struct value is their `self` [A4].
     Struct(Ty),
     /// Functions added to a type with `extend`: the value is their `self`.
     Extend(Ty),
-    /// A block type's behaviour [B1]: the engine runs it for one block at a time,
-    /// which its code names `block`. It has no state of its own: its properties
-    /// are its definition's [B2].
-    Block,
-    /// A brush [E1]: editor code that paints the world. Its settings are the
-    /// stroke's options; it keeps no state and runs on no entity.
-    Brush,
-    /// A gizmo for a component [E1, E5]: editor code that draws handles on every
-    /// entity with the component. Its code reads the component's settings and vars
-    /// and its entity; it changes nothing but a setting, by a handle's drag.
-    Gizmo,
-    /// An item kind's behaviour [O6; items-1]: the engine runs it for one active
-    /// stack at a time, which its code names `item`, held by `holder`. Its vars are
-    /// per stack, kept in the mod's item components.
-    Item,
     /// The functions and constants written at the top of one file [D4]: any of the
     /// mod's code calls and reads them by their bare names. Its functions take no
     /// `self` and run on no entity; its constants are its `consts`.
@@ -885,7 +877,9 @@ impl MergeRule {
     }
 }
 
-/// What an item's holder knows of it [O6; items-1].
+/// What an item's holder knows of it [O6; items-1]: Manifold's kind data on an
+/// item's unit ([`UnitSig::ext`]).
+// bridge(stage 4b): as `BlockSig`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct ItemSig {
     /// `item Lantern: Carried`: active anywhere in the holder's inventory.
@@ -900,18 +894,24 @@ impl Holder {
     /// The type of `self` in the holder's functions, if they have one.
     pub fn self_ty(self) -> Option<Ty> {
         match self {
-            Holder::Component
-            | Holder::Block
-            | Holder::Brush
-            | Holder::Gizmo
-            | Holder::Item
-            | Holder::Free => None,
+            Holder::Kind(_) | Holder::Free => None,
             Holder::Struct(t) | Holder::Extend(t) => Some(t),
+        }
+    }
+
+    /// The host kind it is a unit of, if it is one.
+    pub fn kind(self) -> Option<KindId> {
+        match self {
+            Holder::Kind(k) => Some(k),
+            _ => None,
         }
     }
 }
 
-/// What a block's holder knows of its block type [B1, B2].
+/// What a block's holder knows of its block type [B1, B2]: Manifold's kind data on a
+/// block's unit ([`UnitSig::ext`]).
+// bridge(stage 4b): the type moves to the Manifold layer with the checker's block
+// rules (`resolve`), which read it here.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BlockSig {
     /// Its definition, when the mod has one for it.
@@ -923,8 +923,38 @@ pub struct BlockSig {
     pub keyword: TextRange,
 }
 
+impl crate::kinds::KindData for BlockSig {
+    fn shape(&self, what: &mut dyn std::hash::Hasher, places: &mut dyn std::hash::Hasher) {
+        use std::hash::Hash;
+        let (mut what, mut places) = (what, places);
+        self.key.hash(&mut what);
+        self.keyword.hash(&mut places);
+        if let Some(d) = &self.def {
+            (&d.key, &d.file, &d.traits, d.has_properties, d.needs_comma).hash(&mut what);
+            (d.key_range, d.add_at).hash(&mut places);
+            for p in &d.properties {
+                (&p.name, &p.kind, &p.default).hash(&mut what);
+                p.range.hash(&mut places);
+            }
+            for v in &d.settings {
+                (&v.name, &v.value).hash(&mut what);
+                (v.name_range, v.value_range).hash(&mut places);
+            }
+        }
+    }
+}
+
+impl crate::kinds::KindData for ItemSig {
+    fn shape(&self, what: &mut dyn std::hash::Hasher, places: &mut dyn std::hash::Hasher) {
+        use std::hash::Hash;
+        let (mut what, mut places) = (what, places);
+        (self.carried, &self.merge).hash(&mut what);
+        self.keyword.hash(&mut places);
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ComponentSig {
+pub struct UnitSig {
     pub name: String,
     pub name_range: TextRange,
     pub file: String,
@@ -936,20 +966,26 @@ pub struct ComponentSig {
     pub handlers: Vec<HandlerSig>,
     /// Its `upgrade(old)`, if it has one [O5].
     pub upgrade: Option<UpgradeSig>,
-    /// What it is: a component, or a struct's or an extended type's functions.
+    /// What it is: a unit of a host kind, or a struct's or an extended type's
+    /// functions.
     pub holder: Holder,
-    /// `client component`: the `client` word, if written [P6].
+    /// A side modifier that puts it on the local side (Manifold's `client
+    /// component`): the word, if written [P6].
     pub client: Option<TextRange>,
+    /// The side its code runs on: its kind's side ([`crate::surface::Words::kind_side`]),
+    /// or the side a modifier puts it on. The authority's for anything else.
+    pub side: SideRole,
     /// The traits it says it offers (`component Conveyor: Freezable`), each by its
     /// index in the prelude's traits, with where it is named [X3].
     pub offers: Vec<(u16, TextRange)>,
     /// Whether it names a trait that isn't there (P0421): its functions' `acts`
     /// then can't be judged, so P0444 says nothing [trait-remainders].
     pub unknown_offers: bool,
-    /// A block type's: its definition [B1, B2]. `None` for anything else.
-    pub block: Option<BlockSig>,
-    /// An item's [O6; items-1]. `None` for anything else.
-    pub item: Option<ItemSig>,
+    /// What the host keeps of a unit of one of its kinds, beyond what the core reads
+    /// (Manifold's block definition [B1, B2], an item's merge rules [O6; items-1]):
+    /// filled by its dialect's [`crate::dialect::Dialect::item`] as the declaration
+    /// is read.
+    pub ext: UnitExt,
     /// The mod's brains that name one of its members, by key [H2]: what its
     /// `brain.recall` and `remember` are checked against. Set for the whole mod by
     /// the host's brain rules (Manifold's `dialect::brains::check_mod`).
@@ -972,10 +1008,9 @@ pub struct ComponentSig {
     /// fn tell`), which its own mod calls and a dependent can't (P0230). Empty for
     /// the mod's own.
     pub internal_fns: Vec<String>,
-    /// A gizmo's component, as written (`Hinge` of `gizmo for Hinge`) [E5]. Its
-    /// settings and vars are the gizmo's to read, copied in for the whole mod by
-    /// [`crate::editor::gizmo_targets`]. None for anything else.
-    pub gizmo_for: Option<(String, TextRange)>,
+    /// The type a declaration of a `for` kind is for, as written (`Hinge` of
+    /// Manifold's `gizmo for Hinge`) [E5]. None for anything else.
+    pub for_type: Option<(String, TextRange)>,
     /// A glue mod's `extend dep.Component: Trait { … }`: the dependency's component
     /// it adds functions to, and offers the traits for [X3; crossmod-1 G]. Its
     /// holder is `Extend(Remote(c))` once [`glue_targets`] finds the component.
@@ -1002,7 +1037,7 @@ pub struct Glue {
     pub block: Option<String>,
 }
 
-impl ComponentSig {
+impl UnitSig {
     /// Its name in its own mod: `Conveyor` of a dependency's component the mod holds
     /// as `beltworks.Conveyor` ([`HostPrelude::dep_components`]) [X1].
     pub fn local_name(&self) -> &str {
@@ -1011,25 +1046,22 @@ impl ComponentSig {
             None => &self.name,
         }
     }
-    /// A component the engine runs on entities (not a struct's functions).
-    pub fn is_component(&self) -> bool {
-        self.holder == Holder::Component
+    /// The host kind it is a unit of, if it is one.
+    pub fn kind(&self) -> Option<KindId> {
+        self.holder.kind()
     }
-    /// A block type's behaviour [B1].
-    pub fn is_block(&self) -> bool {
-        self.holder == Holder::Block
+    /// The class of the host kind it is a unit of, if it is one.
+    pub fn class(&self) -> Option<KindClass> {
+        self.kind().map(KindId::class)
     }
-    /// An item kind's behaviour [O6; items-1].
-    pub fn is_item(&self) -> bool {
-        self.holder == Holder::Item
+    /// Whether it is a unit of a host kind of `class`.
+    pub fn is(&self, class: KindClass) -> bool {
+        self.class() == Some(class)
     }
-    /// A brush [E1].
-    pub fn is_brush(&self) -> bool {
-        self.holder == Holder::Brush
-    }
-    /// A gizmo for a component [E5].
-    pub fn is_gizmo(&self) -> bool {
-        self.holder == Holder::Gizmo
+    /// A unit attached to entities, one copy for each entity that carries it (a
+    /// component).
+    pub fn is_attached(&self) -> bool {
+        self.is(KindClass::Attached)
     }
     /// A file's top-level functions and constants [D4].
     pub fn is_free(&self) -> bool {
@@ -1039,18 +1071,33 @@ impl ComponentSig {
     pub fn constant(&self, name: &str) -> Option<&SettingSig> {
         self.consts.iter().find(|s| s.name == name)
     }
-    /// Editor code: a brush or a gizmo [E1]. It runs in the editor only.
-    pub fn is_editor(&self) -> bool {
-        self.is_brush() || self.is_gizmo()
+    /// Code that runs on the editor side only (Manifold's brushes and gizmos) [E1].
+    pub fn on_editor(&self) -> bool {
+        self.side == SideRole::Editor
     }
-    /// What the engine runs: a component or a block, each with handlers and an
-    /// offer table of its own.
+    /// What the host runs on its own: an attached or a per-handle unit, each with
+    /// handlers and an offer table of its own.
     pub fn runs(&self) -> bool {
-        self.is_component() || self.is_block()
+        matches!(
+            self.class(),
+            Some(KindClass::Attached | KindClass::PerHandle)
+        )
     }
-    /// The property `name` of a block's definition, with its index there.
+    /// Its block type's data, if it is a block [B1, B2].
+    // bridge(stage 4b): the checker's block rules read it here until they move to
+    // the Manifold layer with `BlockSig`.
+    pub fn block(&self) -> Option<&BlockSig> {
+        self.ext.get()
+    }
+    /// Its item kind's data, if it is an item [O6].
+    // bridge(stage 4b): as `block`.
+    pub fn item(&self) -> Option<&ItemSig> {
+        self.ext.get()
+    }
+    /// The property `name` of its block type's definition [B2].
+    // bridge(stage 4b): as `block`.
     pub fn property(&self, name: &str) -> Option<(usize, &crate::blocks::PropDef)> {
-        self.block.as_ref()?.def.as_ref()?.prop(name)
+        self.block()?.def.as_ref()?.prop(name)
     }
     pub fn var(&self, name: &str) -> Option<(usize, &VarSig)> {
         self.vars.iter().enumerate().find(|(_, v)| v.name == name)
@@ -1085,7 +1132,7 @@ impl ComponentSig {
 /// One file's items.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FileItems {
-    pub components: Vec<ComponentSig>,
+    pub components: Vec<UnitSig>,
     pub amounts: Vec<AmountSig>,
     pub diagnostics: Vec<Diagnostic>,
 }
@@ -1102,6 +1149,12 @@ impl FileItems {
         for c in &self.components {
             put("component");
             put(&c.name);
+            put(&format!("{:?} {:?}", c.holder, c.side));
+            // The host's kind data: what it declares, its places left out as every
+            // place is here.
+            let (mut what, mut places) = (Fnv(FNV_OFFSET), Fnv(FNV_OFFSET));
+            c.ext.shape(&mut what, &mut places);
+            put(&what.0.to_string());
             for v in &c.vars {
                 put(&v.name);
                 put(&format!("{:?}{:?}{:?}", v.ty, v.audience, v.init));
@@ -1147,6 +1200,20 @@ impl FileItems {
     }
 }
 
+/// FNV-1a as a [`std::hash::Hasher`]: what a unit's kind data is hashed with in
+/// [`FileItems::shape`].
+struct Fnv(u64);
+
+impl std::hash::Hasher for Fnv {
+    fn write(&mut self, bytes: &[u8]) {
+        self.0 = fnv1a(bytes, self.0);
+    }
+
+    fn finish(&self) -> u64 {
+        self.0
+    }
+}
+
 fn is_capitalized(s: &str) -> bool {
     s.chars().next().is_some_and(|c| c.is_ascii_uppercase())
 }
@@ -1160,6 +1227,9 @@ pub struct ItemCx<'a> {
     pub amounts: &'a [String],
     /// The file being read: what its `import`s name is its own [X1].
     pub file: &'a str,
+    /// The host's checker rules: asked at each step of reading a declaration of one
+    /// of its kinds ([`crate::dialect::Dialect::item`]).
+    pub dialect: &'a dyn crate::dialect::Dialect,
 }
 
 impl ItemCx<'_> {
@@ -1232,7 +1302,7 @@ pub fn enums_of(tree: &SyntaxNode) -> Vec<crate::prelude::EnumSig> {
 pub fn held_calls(
     files: &[(&str, &SyntaxNode)],
     prelude: &HostPrelude,
-    components: &mut [ComponentSig],
+    components: &mut [UnitSig],
 ) {
     // What each component calls that way, and each call's arguments: by the label
     // each is written with (none for the first, which is taken by its place).
@@ -1281,7 +1351,7 @@ pub fn held_calls(
                         } if on(root) => {
                             if components
                                 .iter()
-                                .any(|x| x.is_component() && x.name == part.text)
+                                .any(|x| x.is_attached() && x.name == part.text)
                             {
                                 Held::Component {
                                     component: part.text.clone(),
@@ -1318,7 +1388,7 @@ pub fn held_calls(
         let params: Option<Vec<(String, Ty, bool)>> = match &held {
             Held::Component { component, func } => components
                 .iter()
-                .find(|c| c.is_component() && c.name == *component)
+                .find(|c| c.is_attached() && c.name == *component)
                 .and_then(|c| c.func(func))
                 .filter(|(_, f)| f.public && f.ret == Ty::Unit && f.fails.is_none() && !f.waits)
                 .map(|(_, f)| {
@@ -1582,7 +1652,7 @@ pub fn getter_name(var: &str) -> String {
 /// another entity's component is [C3]. Found by how the mod's code is written (a name, a
 /// component's name, one of its vars), in every file: a read no body turns out to
 /// make costs one small function nobody calls.
-pub fn remote_reads(files: &[&SyntaxNode], host: Words<'_>, components: &mut [ComponentSig]) {
+pub fn remote_reads(files: &[&SyntaxNode], host: Words<'_>, components: &mut [UnitSig]) {
     let mut read: Vec<(String, String)> = Vec::new();
     // A `pub var` of a `pub` component is read by other mods: its function is made
     // whether or not this mod reads it [K2b; the owner, 2026-11-20]. A dependency's
@@ -1808,7 +1878,7 @@ pub fn remote_reads(files: &[&SyntaxNode], host: Words<'_>, components: &mut [Co
             }
         }
     }
-    for c in components.iter_mut().filter(|c| c.is_component()) {
+    for c in components.iter_mut().filter(|c| c.is_attached()) {
         for (_, var) in read.iter().filter(|(component, _)| *component == c.name) {
             let name = getter_name(var);
             let (got, ty, at) = match (c.var(var), c.setting(var)) {
@@ -1865,7 +1935,7 @@ pub fn remote_reads(files: &[&SyntaxNode], host: Words<'_>, components: &mut [Co
     // its own code would [C3]. Another mod's code never does (X4).
     for c in components
         .iter_mut()
-        .filter(|c| c.is_component() && c.foreign.is_none())
+        .filter(|c| c.is_attached() && c.foreign.is_none())
     {
         for (_, var, op) in written
             .iter()
@@ -1977,7 +2047,7 @@ pub fn owner_trait(owner: &str) -> Option<&str> {
 /// get their types here, and so do the functions the waiting ones became.
 pub fn event_values(
     prelude: &HostPrelude,
-    components: &mut [ComponentSig],
+    components: &mut [UnitSig],
 ) -> Vec<(String, Diagnostic)> {
     let mut out = Vec::new();
     let traits: Vec<&str> = prelude.traits.iter().map(|t| t.name.as_str()).collect();
@@ -2182,10 +2252,10 @@ pub fn event_values(
 /// A dependency's component counts too (`let hill: Zone` of base-logic's `Zone`), and
 /// a component's name wins over an engine type's there as well: the setting is a
 /// placed thing (a `Marker`), whose members are the component's [K2d; base-lib-4].
-pub fn placed_things(prelude: &HostPrelude, components: &mut [ComponentSig]) {
+pub fn placed_things(prelude: &HostPrelude, components: &mut [UnitSig]) {
     let names: Vec<String> = components
         .iter()
-        .filter(|c| c.is_component())
+        .filter(|c| c.is_attached())
         .map(|c| c.name.clone())
         .collect();
     let marker = prelude.host_ty("Marker");
@@ -2222,7 +2292,7 @@ pub fn snake(name: &str) -> String {
 
 /// Which functions of the mod wait: those with a `wait`, and their callers [M3],
 /// closed over the calls between them ([`crate::summary`]).
-pub fn mark_waits(components: &mut [ComponentSig]) {
+pub fn mark_waits(components: &mut [UnitSig]) {
     // Every function of the mod, in order, and each one's callees: a call names its
     // callee by its name on a component (its own, a need's, or one called on another
     // entity), and every function of that name there is one it may run.
@@ -2260,7 +2330,7 @@ pub fn mark_waits(components: &mut [ComponentSig]) {
                             .or_else(|| {
                                 components
                                     .iter()
-                                    .position(|x| x.is_component() && x.name == *n)
+                                    .position(|x| x.is_attached() && x.name == *n)
                             }),
                     }?;
                     Some((target, name))
@@ -2308,9 +2378,9 @@ pub fn timer_body_name(timer: &str) -> String {
 /// component and keeps in a hidden var, `task#…`. While that var holds a task the
 /// timer's runs skip; the task system lets it go when the task ends, however it
 /// ends. The timer's run itself waits for nothing. Run after [`mark_waits`].
-pub fn waiting_timers(components: &mut [ComponentSig]) {
+pub fn waiting_timers(components: &mut [UnitSig]) {
     for c in components.iter_mut() {
-        if c.is_block() {
+        if c.is(KindClass::PerHandle) {
             continue;
         }
         let mut added = Vec::new();
@@ -2487,6 +2557,20 @@ fn sum_outside_cases(
     }
 }
 
+/// Ask the host's dialect at one step of reading the declaration `item`, read so far
+/// as `unit` ([`crate::dialect::Dialect::item`]): whether the core reads on.
+fn ask_host<'t>(
+    cx: &ItemCx<'_>,
+    item: ast::KindItem<'t>,
+    unit: &mut UnitSig,
+    traits: &mut Vec<&'t SyntaxToken>,
+    diags: &mut Vec<Diagnostic>,
+    step: ItemStep<'t, '_>,
+) -> bool {
+    let mut api = ItemApi::new(cx, item, unit, traits, diags);
+    cx.dialect.item(&mut api, step)
+}
+
 pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
     let mut out = FileItems::default();
     let Some(sf) = ast::SourceFile::cast(tree) else {
@@ -2544,20 +2628,24 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
             public: a.is_pub(),
         });
     }
-    let runs = kind_runs(sf, words, &mut out.diagnostics);
+    let runs = kind_runs(sf, words);
     for comp in runs {
         let Some(name) = comp.name else { continue };
-        let holder = comp.holder;
+        let holder = Holder::Kind(comp.kind);
         // A declaration `for` a type is named for it: `gizmo for Hinge`, a name no
         // type or value can have.
-        let sig_name = match &comp.gizmo_for {
+        let sig_name = match &comp.for_type {
             Some((target, _)) => format!("{} for {target}", comp.word),
             None => {
                 type_name_check(&comp.word, name, &mut out.diagnostics);
                 name.text.clone()
             }
         };
-        let mut sig = ComponentSig {
+        let side = match comp.client {
+            Some(_) => SideRole::Local,
+            None => words.kind_side(comp.kind),
+        };
+        let mut sig = UnitSig {
             name: sig_name,
             name_range: name.range,
             file: file.to_string(),
@@ -2570,46 +2658,33 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
             upgrade: None,
             holder,
             client: comp.client,
+            side,
             offers: Vec::new(),
             unknown_offers: false,
-            block: comp
-                .block
-                .map(|b| crate::blocks::block_sig(b, name, cx, &mut out.diagnostics)),
-            item: comp.item.map(|i| ItemSig {
-                carried: false,
-                merge: Vec::new(),
-                keyword: i.word().map_or(name.range, |k| k.range),
-            }),
+            ext: UnitExt::default(),
             brains: Vec::new(),
             hooks: Vec::new(),
             brain_events: Vec::new(),
             public: comp.public,
             foreign: None,
             internal_fns: Vec::new(),
-            gizmo_for: comp.gizmo_for.clone(),
+            for_type: comp.for_type.clone(),
             glue_for: None,
             consts: Vec::new(),
         };
-        // An item's `Carried` is no trait: where it is active [O6; items-1]. The
-        // traits an item offers are offered on its stacks [items-1, R12.5]. It
-        // takes no `pub` or `client`.
+        // The host's rules for its kind's head: a definition the declaration joins,
+        // the kind's own data, a written trait that is the kind's word.
         let mut traits = comp.traits.clone();
-        if let Some(item) = sig.item.as_mut() {
-            if let Some(i) = traits.iter().position(|t| t.text == "Carried") {
-                item.carried = true;
-                traits.remove(i);
-            }
-            if let Some(m) = comp.item.and_then(first_mark) {
-                out.diagnostics.push(
-                    Diagnostic::error(
-                        "P0881",
-                        m.range,
-                        format!("an {} takes no `{}`", comp.word, m.text),
-                    )
-                    .help("an item's code runs on the server, for its kind's stacks")
-                    .fix(format!("Remove {}", m.text), m.range, String::new()),
-                );
-            }
+        let head = ItemStep::Head;
+        if !ask_host(
+            cx,
+            comp.item,
+            &mut sig,
+            &mut traits,
+            &mut out.diagnostics,
+            head,
+        ) {
+            continue;
         }
         // What it says it offers [X3]. A trait's events are the offerer's own.
         for t in traits.iter().copied() {
@@ -2673,83 +2748,31 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
             if twice.contains(&member_index) {
                 continue;
             }
+            // The host's rules for a member of its kind (a block keeps no `var`).
+            let step = ItemStep::Member(*member);
+            if !ask_host(
+                cx,
+                comp.item,
+                &mut sig,
+                &mut Vec::new(),
+                &mut out.diagnostics,
+                step,
+            ) {
+                twice.push(member_index);
+                continue;
+            }
             match *member {
-                // Editor code keeps nothing and runs on no entity of its own: a
-                // brush has settings (its stroke's options), `on stroke`, `fn cell`
-                // and functions; a gizmo `on draw` and functions, and reads its
-                // component's settings and vars [E1 to E6].
-                Member::Var(_) | Member::Needs(_) | Member::Event(_) | Member::Upgrade(_)
-                    if sig.is_editor() =>
-                {
-                    out.diagnostics
-                        .push(editor_member(&sig, *member, comp.keyword));
-                }
-                Member::Setting(_) if sig.is_gizmo() => {
-                    out.diagnostics
-                        .push(editor_member(&sig, *member, comp.keyword));
-                }
-                // An item keeps no `needs` or events of its own [items-1]. Its
-                // `upgrade(old)` runs where a stack's values saved by an older
-                // release migrate (R12.1).
-                Member::Needs(_) | Member::Event(_) if sig.is_item() => {
-                    out.diagnostics.push(item_member(*member));
-                }
-                // A block's state is its definition's [B2]; a component it needs is
-                // kept on its cell (B3; checked in [`crate::blocks::needs_on_blocks`]).
-                Member::Var(v) if sig.is_block() => {
-                    out.diagnostics
-                        .push(crate::blocks::var_in_block(v, &sig, cx.src));
-                }
                 // A member whose declaration is a mistake (reported) stays declared,
                 // of no type, so that each use of it is not one more error.
                 Member::Var(v) => {
-                    match var_sig(v, cx, sig.client.is_some(), &mut out.diagnostics) {
+                    let broken = match var_sig(v, cx, sig.client.is_some(), &mut out.diagnostics) {
                         Some(var) => {
-                            // An item's vars go where its stack goes: to everyone who
-                            // sees it, or to its holder [O6]. Neither a screen nor a
-                            // team is about an item [C4, M6].
-                            if (sig.is_item() || sig.client.is_some())
-                                && matches!(var.audience, Audience::Viewers | Audience::Team(_))
-                                && let Some(s) = cx.words().sync(v.modifiers())
-                            {
-                                out.diagnostics.push(
-                                    Diagnostic::error(
-                                        "P0406",
-                                        s.range,
-                                        format!(
-                                            "{} var is `sync` or `sync(owner)`: no screen and no team is about {}",
-                                            if sig.is_item() { "an item's" } else { "client code's" },
-                                            if sig.is_item() { "an item" } else { "one machine's state" }
-                                        ),
-                                    )
-                                    .help("write `sync var` or `sync(owner) var`"),
-                                );
-                            }
-                            if let Some(item) = sig.item.as_mut() {
-                                item.merge.push(item_var(
-                                    v,
-                                    &var,
-                                    cx.prelude,
-                                    &mut out.diagnostics,
-                                ));
-                            } else if let Some(at) = cx
-                                .words()
-                                .clause(v, VarClauseClass::Merge)
-                                .map(|c| c.range())
-                            {
-                                out.diagnostics.push(
-                                    Diagnostic::error("P0879", at, "`merge` is for an item's vars")
-                                        .help("it says what a stack merged from two holds")
-                                        .fix("Remove the merge rule", at, String::new()),
-                                );
-                            }
-                            sig.vars.push(var)
+                            sig.vars.push(var);
+                            false
                         }
                         None => {
-                            if let (Some(item), Some(_)) = (sig.item.as_mut(), v.name()) {
-                                item.merge.push(MergeRule::Keep);
-                            }
-                            sig.vars.extend(v.name().map(|n| VarSig {
+                            let Some(n) = v.name() else { continue };
+                            sig.vars.push(VarSig {
                                 name: n.text.clone(),
                                 name_range: n.range,
                                 ty: Ty::Error,
@@ -2758,9 +2781,23 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                                 was: Vec::new(),
                                 public: false,
                                 held: None,
-                            }))
+                            });
+                            true
                         }
-                    }
+                    };
+                    let step = ItemStep::Var {
+                        member: v,
+                        index: sig.vars.len() - 1,
+                        broken,
+                    };
+                    ask_host(
+                        cx,
+                        comp.item,
+                        &mut sig,
+                        &mut Vec::new(),
+                        &mut out.diagnostics,
+                        step,
+                    );
                 }
                 Member::Setting(s) => match setting_sig(s, cx, &mut out.diagnostics) {
                     Some(set) => sig.settings.push(set),
@@ -2873,7 +2910,9 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                             }
                         });
                         if let (Some(_), Some(s)) = (synced, cx.words().sync(e.modifiers())) {
-                            if sig.is_block() {
+                            // bridge(stage 4b): the message names the host's kind;
+                            // the phrase table's markup fills it.
+                            if sig.is(KindClass::PerHandle) {
                                 out.diagnostics.push(Diagnostic::error(
                                     "P0406",
                                     s.range,
@@ -2972,9 +3011,15 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                     }
                 }
                 Member::Handler(h) => {
-                    if let Some(mut hs) =
-                        handler_sig(&sig, &named, h, member_index, cx, &mut out.diagnostics)
-                    {
+                    if let Some(mut hs) = handler_sig(
+                        &mut sig,
+                        &named,
+                        comp.item,
+                        h,
+                        member_index,
+                        cx,
+                        &mut out.diagnostics,
+                    ) {
                         // A timer [T5]: its code is a function of its own, which
                         // the engine's timer for it runs (the engine keeps when).
                         // It is named by the interval as written (and which one,
@@ -3013,7 +3058,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                                 // Where the timer's code waits itself, if it does:
                                 // [`waiting_timers`] makes that code a task of its
                                 // own (T5).
-                                wait_at: if sig.is_block() {
+                                wait_at: if sig.is(KindClass::PerHandle) {
                                     None
                                 } else {
                                     h.body().and_then(|b| first_wait(b.syntax()))
@@ -3049,7 +3094,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                         // other [M2; decided under the owner's delegation, 2026-11-11].
                         // Editor code never waits (P0951): its handlers run at once.
                         if hs.predicted.is_none()
-                            && !sig.is_editor()
+                            && !sig.on_editor()
                             && let Some(body) = h.body()
                         {
                             let (waits_itself, calls) = body_calls(body.syntax());
@@ -3083,16 +3128,6 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                         }
                         sig.handlers.push(hs);
                     }
-                }
-                Member::Upgrade(u) if sig.is_block() => {
-                    out.diagnostics.push(
-                        Diagnostic::error(
-                            "P0457",
-                            u.keyword().map_or(u.range(), |k| k.range),
-                            "a block keeps nothing of its own to upgrade: its state is its definition's properties",
-                        )
-                        .help("rename a property with `was` in the definition"),
-                    );
                 }
                 Member::Upgrade(u) => {
                     let keyword_range = u.keyword().map_or(u.range(), |k| k.range);
@@ -3225,11 +3260,16 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                 .help("give the component a `sync` var or a setting: a plain `var` exists only on the server"),
             );
         }
-        crate::blocks::check_catch_up(&sig, &mut out.diagnostics);
-        if sig.is_block() {
-            crate::blocks::check_block(&sig, &mut out.diagnostics);
-            crate::blocks::check_states(&sig, cx.assets, &mut out.diagnostics);
-        }
+        // The host's rules over the whole unit, its members read.
+        let done = ItemStep::Done;
+        ask_host(
+            cx,
+            comp.item,
+            &mut sig,
+            &mut Vec::new(),
+            &mut out.diagnostics,
+            done,
+        );
         if let Some(first) = out.components.iter().find(|c| c.name == sig.name) {
             out.diagnostics.push(
                 Diagnostic::error(
@@ -3337,7 +3377,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
         }
     }
     for (name, holder, members, glue) in holders {
-        let mut sig = ComponentSig {
+        let mut sig = UnitSig {
             name: name.text.clone(),
             name_range: name.range,
             file: file.to_string(),
@@ -3350,17 +3390,17 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
             upgrade: None,
             holder,
             client: None,
+            side: SideRole::Authority,
             offers: Vec::new(),
             unknown_offers: false,
-            block: None,
-            item: None,
+            ext: UnitExt::default(),
             brains: Vec::new(),
             hooks: Vec::new(),
             brain_events: Vec::new(),
             public: false,
             foreign: None,
             internal_fns: Vec::new(),
-            gizmo_for: None,
+            for_type: None,
             glue_for: None,
             consts: Vec::new(),
         };
@@ -3445,7 +3485,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
 /// The components a component's signature names (what its `with`s ask, what its
 /// settings point at), as the mod holds them: a dependency's this file imports
 /// under another name is named by the mod's name for it [X1].
-fn held_names(prelude: &HostPrelude, file: &str, c: &mut ComponentSig) {
+fn held_names(prelude: &HostPrelude, file: &str, c: &mut UnitSig) {
     if prelude.imports.iter().all(|i| i.file != file) {
         return;
     }
@@ -3471,7 +3511,7 @@ fn held_names(prelude: &HostPrelude, file: &str, c: &mut ComponentSig) {
 /// A top-level function or constant [D4] whose name another file of the mod
 /// declares at its top too: any code reads them by their bare names, so each is
 /// the mod's one. Said where the later file declares it.
-fn top_level_clashes(components: &[ComponentSig]) -> Vec<(String, Diagnostic)> {
+fn top_level_clashes(components: &[UnitSig]) -> Vec<(String, Diagnostic)> {
     let mut seen: Vec<(&str, &str)> = Vec::new();
     let mut out = Vec::new();
     for c in components.iter().filter(|c| c.is_free()) {
@@ -3532,14 +3572,14 @@ fn top_level(
     sf: ast::SourceFile<'_>,
     cx: &ItemCx<'_>,
     diags: &mut Vec<Diagnostic>,
-) -> Option<ComponentSig> {
+) -> Option<UnitSig> {
     let fns: Vec<ast::FnMember<'_>> = sf.top_fns().collect();
     let lets: Vec<ast::SettingMember<'_>> = sf.top_lets().collect();
     let first = fns
         .first()
         .and_then(|f| f.name())
         .or_else(|| lets.first().and_then(|l| l.name()))?;
-    let mut sig = ComponentSig {
+    let mut sig = UnitSig {
         // A name no type or value can have, as a gizmo's.
         name: format!("top of {file}"),
         name_range: first.range,
@@ -3553,17 +3593,17 @@ fn top_level(
         upgrade: None,
         holder: Holder::Free,
         client: None,
+        side: SideRole::Authority,
         offers: Vec::new(),
         unknown_offers: false,
-        block: None,
-        item: None,
+        ext: UnitExt::default(),
         brains: Vec::new(),
         hooks: Vec::new(),
         brain_events: Vec::new(),
         public: false,
         foreign: None,
         internal_fns: Vec::new(),
-        gizmo_for: None,
+        for_type: None,
         glue_for: None,
         consts: Vec::new(),
     };
@@ -3720,7 +3760,7 @@ fn top_level(
 /// offers its traits where it is declared.
 pub fn glue_targets(
     prelude: &HostPrelude,
-    components: &mut [ComponentSig],
+    components: &mut [UnitSig],
 ) -> Vec<(String, Diagnostic)> {
     let mut out = Vec::new();
     for gi in 0..components.len() {
@@ -3729,7 +3769,7 @@ pub fn glue_targets(
         };
         let file = components[gi].file.clone();
         // A dependency's id may hold `-`, which a name writes `_`.
-        let of_module = |c: &ComponentSig| {
+        let of_module = |c: &UnitSig| {
             glue.module.as_ref().is_none_or(|m| {
                 c.foreign
                     .as_ref()
@@ -3737,18 +3777,21 @@ pub fn glue_targets(
             })
         };
         let found = components.iter().position(|c| {
-            c.is_component() && c.foreign.is_some() && c.local_name() == glue.name && of_module(c)
+            c.is_attached() && c.foreign.is_some() && c.local_name() == glue.name && of_module(c)
         });
         // Or a dependency's `pub block`: its functions run on one of the type's
         // blocks, `self`, found as a search finds it [X3; the owner's decision,
         // 2026-12-05].
         let block = components.iter().position(|c| {
-            c.is_block() && c.foreign.is_some() && c.local_name() == glue.name && of_module(c)
+            c.is(KindClass::PerHandle)
+                && c.foreign.is_some()
+                && c.local_name() == glue.name
+                && of_module(c)
         });
         let ty = match (found, block) {
             (Some(ci), _) => Ty::Remote(ci as u16),
             (None, Some(bi)) => {
-                let key = components[bi].block.as_ref().and_then(|b| b.key.clone());
+                let key = components[bi].block().and_then(|b| b.key.clone());
                 let Some(key) = key else {
                     // A surface written before blocks' keys were.
                     let m = components[bi].foreign.clone().unwrap_or_default();
@@ -3823,7 +3866,7 @@ pub fn glue_targets(
 /// is P0201. A dependency's function, from its surface, takes its own mod's.
 pub fn component_params(
     prelude: &HostPrelude,
-    components: &mut [ComponentSig],
+    components: &mut [UnitSig],
 ) -> Vec<(String, Diagnostic)> {
     let mut out = Vec::new();
     for gi in 0..components.len() {
@@ -3842,7 +3885,7 @@ pub fn component_params(
                 };
                 let found = components
                     .iter()
-                    .position(|c| c.is_component() && c.name == held && c.foreign == foreign);
+                    .position(|c| c.is_attached() && c.name == held && c.foreign == foreign);
                 let ty = match found {
                     Some(ci) => Ty::Remote(ci as u16),
                     None => {
@@ -3871,13 +3914,13 @@ pub fn component_params(
 /// dependency's component, which a parameter doesn't take, or no component at all.
 fn no_component_param(
     prelude: &HostPrelude,
-    components: &[ComponentSig],
+    components: &[UnitSig],
     name: &str,
     at: TextRange,
 ) -> Diagnostic {
     if let Some(c) = components
         .iter()
-        .find(|c| c.is_component() && c.foreign.is_some() && c.name == name)
+        .find(|c| c.is_attached() && c.foreign.is_some() && c.name == name)
     {
         let m = c.foreign.as_deref().unwrap_or_default().replace('-', "_");
         let local = c.local_name().to_string();
@@ -3894,7 +3937,7 @@ fn no_component_param(
     // The mod's own components, and its types a parameter may name.
     let known = components
         .iter()
-        .filter(|c| c.is_component() && c.foreign.is_none())
+        .filter(|c| c.is_attached() && c.foreign.is_none())
         .map(|c| c.name.as_str())
         .chain(prelude.structs.iter().map(|s| s.name.as_str()));
     if let Some(close) = closest(name, known) {
@@ -3905,14 +3948,14 @@ fn no_component_param(
 
 /// Whether `c` is a glue mod's holder for a dependency's component that was found:
 /// what offers its traits for that component's type [X3; crossmod-1 G].
-pub fn is_glue(c: &ComponentSig) -> bool {
+pub fn is_glue(c: &UnitSig) -> bool {
     c.glue_for.is_some() && matches!(c.holder, Holder::Extend(Ty::Remote(_) | Ty::FoundBlock))
 }
 
 /// Whether `c` is a glue mod's holder for a dependency's block type: what offers
 /// its traits for that type, run on one of its blocks [X3; the owner's decision,
 /// 2026-12-05]. Its type's key is its [`Glue::block`].
-pub fn is_glue_block(c: &ComponentSig) -> bool {
+pub fn is_glue_block(c: &UnitSig) -> bool {
     is_glue(c) && c.holder == Holder::Extend(Ty::FoundBlock)
 }
 
@@ -3922,7 +3965,7 @@ pub fn is_glue_block(c: &ComponentSig) -> bool {
 /// declared, and its file. Each diagnostic comes with the path of its file.
 pub fn check_mod(
     prelude: &HostPrelude,
-    components: &[ComponentSig],
+    components: &[UnitSig],
     amounts: &[(String, TextRange, String)],
 ) -> Vec<(String, Diagnostic)> {
     let mut out = check_traits(prelude, components);
@@ -3953,7 +3996,7 @@ pub fn check_mod(
     // A type's functions have one name each, whichever block or file adds them: a
     // struct's own and those each `extend` of it adds. A brush's and a gizmo's are
     // their own, as a component's are: each brush has its `cell` [rung 16].
-    let holders: Vec<&ComponentSig> = components
+    let holders: Vec<&UnitSig> = components
         .iter()
         .filter(|c| !c.runs() && c.holder.self_ty().is_some())
         .collect();
@@ -4089,7 +4132,7 @@ type Keyed<'a> = Vec<(&'a str, TextRange, &'a str)>;
 /// would be read with the other's codec. An error at the second of the two.
 fn key_collisions(
     prelude: &HostPrelude,
-    components: &[ComponentSig],
+    components: &[UnitSig],
     amounts: &[(String, TextRange, String)],
 ) -> Vec<(String, Diagnostic)> {
     // What makes a key: what it is, and each one's name, place and file.
@@ -4099,7 +4142,7 @@ fn key_collisions(
             // A dependency's is keyed in its own mod's namespace.
             components
                 .iter()
-                .filter(|c| c.is_component() && c.foreign.is_none())
+                .filter(|c| c.is_attached() && c.foreign.is_none())
                 .map(|c| (c.name.as_str(), c.name_range, c.file.as_str()))
                 .collect(),
         ),
@@ -4170,10 +4213,7 @@ fn key_collisions(
 /// through its surface, so no such handler can be written yet. There is no central
 /// list of codes: `P0606` (an asset of a mod that is no dependency) is the code
 /// before it.
-fn needs_and_events(
-    prelude: &HostPrelude,
-    components: &[ComponentSig],
-) -> Vec<(String, Diagnostic)> {
+fn needs_and_events(prelude: &HostPrelude, components: &[UnitSig]) -> Vec<(String, Diagnostic)> {
     let mut out = Vec::new();
     // Each component a type alias of the mod's names: one of the mod's or a
     // dependency's, a part of the engine's an entity may have, or a `pub` trait.
@@ -4192,7 +4232,7 @@ fn needs_and_events(
         for (name, range) in &a.own_with {
             if components
                 .iter()
-                .any(|x| x.is_component() && x.name == *name)
+                .any(|x| x.is_attached() && x.name == *name)
                 || host_part(prelude, name)
                 || public_trait(name)
             {
@@ -4200,7 +4240,7 @@ fn needs_and_events(
             }
             let known = components
                 .iter()
-                .filter(|c| c.is_component())
+                .filter(|c| c.is_attached())
                 .map(|c| c.name.as_str());
             let mut d =
                 Diagnostic::error("P0210", *range, format!("there is no component `{name}`"));
@@ -4214,7 +4254,7 @@ fn needs_and_events(
     let real = |name: &str| {
         components
             .iter()
-            .find(|c| c.is_component() && c.foreign.is_none() && c.name == name)
+            .find(|c| c.is_attached() && c.foreign.is_none() && c.name == name)
     };
     for c in components {
         // What a var keeps (`var hill: Zone?`) is a component, the mod's or a
@@ -4225,7 +4265,7 @@ fn needs_and_events(
             };
             if components
                 .iter()
-                .any(|x| x.is_component() && x.name == *name)
+                .any(|x| x.is_attached() && x.name == *name)
             {
                 if !matches!(v.ty, Ty::Opt(_)) {
                     out.push((
@@ -4242,7 +4282,7 @@ fn needs_and_events(
             }
             let known = components
                 .iter()
-                .filter(|c| c.is_component())
+                .filter(|c| c.is_attached())
                 .map(|c| c.name.as_str());
             let mut d = crate::diag::common::no_type(*range, name);
             if let Some(close) = closest(name, known) {
@@ -4257,14 +4297,14 @@ fn needs_and_events(
             let known = || {
                 components
                     .iter()
-                    .filter(|c| c.is_component())
+                    .filter(|c| c.is_attached())
                     .map(|c| c.name.as_str())
             };
             for (name, range) in &s.with {
                 // `Prefab with Zone`: the mod's component or a dependency's [M1].
                 if components
                     .iter()
-                    .any(|x| x.is_component() && x.name == *name)
+                    .any(|x| x.is_attached() && x.name == *name)
                 {
                     continue;
                 }
@@ -4280,7 +4320,7 @@ fn needs_and_events(
                 && real(name).is_none()
                 && !components
                     .iter()
-                    .any(|c| c.is_component() && c.foreign.is_some() && c.name == *name)
+                    .any(|c| c.is_attached() && c.foreign.is_some() && c.name == *name)
                 && prelude.host_ty(name).is_none()
             {
                 let mut d = crate::diag::common::no_type(*range, name);
@@ -4304,7 +4344,7 @@ fn needs_and_events(
             for (name, range) in p.with.iter().zip(&p.with_ranges) {
                 if components
                     .iter()
-                    .any(|x| x.is_component() && x.name == *name)
+                    .any(|x| x.is_attached() && x.name == *name)
                     || host_part(prelude, name)
                     || (aliased(name) && !public_trait(name))
                 {
@@ -4339,9 +4379,12 @@ fn needs_and_events(
                         format!(
                             "`{name}` is {}, not a component",
                             match x.holder {
-                                Holder::Struct(_) => "a struct",
-                                Holder::Block => "a block type",
-                                _ => "a type",
+                                Holder::Struct(_) => "a struct".to_string(),
+                                Holder::Kind(k) if k.class() == KindClass::PerHandle => {
+                                    let word = k.word(prelude.words().0).unwrap_or("kind");
+                                    format!("{} type", crate::surface::a(word))
+                                }
+                                _ => "a type".to_string(),
                             }
                         ),
                     )
@@ -4353,7 +4396,7 @@ fn needs_and_events(
                     None => {
                         let known = components
                             .iter()
-                            .filter(|c| c.is_component())
+                            .filter(|c| c.is_attached())
                             .map(|c| c.name.as_str());
                         let d = Diagnostic::error(
                             "P0210",
@@ -4371,7 +4414,7 @@ fn needs_and_events(
         }
         for n in &c.needs {
             if let Some(held) = real(&n.component)
-                && c.is_block()
+                && c.is(KindClass::PerHandle)
             {
                 // Kept on the block's cell [B3; blocks-1b].
                 out.extend(
@@ -4383,7 +4426,7 @@ fn needs_and_events(
             }
             // The container its cell hosts [B3; the owner's decision, 2026-12-04]:
             // its definition names the layout.
-            if c.is_block() && block_part(prelude, &n.component) {
+            if c.is(KindClass::PerHandle) && block_part(prelude, &n.component) {
                 out.extend(
                     crate::blocks::container_need(c, n)
                         .into_iter()
@@ -4391,7 +4434,7 @@ fn needs_and_events(
                 );
                 continue;
             }
-            if c.is_block() && host_part(prelude, &n.component) {
+            if c.is(KindClass::PerHandle) && host_part(prelude, &n.component) {
                 out.push((
                     c.file.clone(),
                     Diagnostic::error(
@@ -4417,7 +4460,7 @@ fn needs_and_events(
                 .find(|x| x.name == n.component)
                 .and_then(|x| x.foreign.as_deref())
             {
-                if c.client.is_some() || c.is_block() {
+                if c.client.is_some() || c.is(KindClass::PerHandle) {
                     out.push((
                         c.file.clone(),
                         Diagnostic::error(
@@ -4426,7 +4469,7 @@ fn needs_and_events(
                             format!(
                                 "`{}` is `{module}`'s: {} needs only its own mod's components",
                                 n.component,
-                                if c.is_block() {
+                                if c.is(KindClass::PerHandle) {
                                     "a block"
                                 } else {
                                     "client code"
@@ -4450,7 +4493,7 @@ fn needs_and_events(
             }
             let known = components
                 .iter()
-                .filter(|c| c.is_component())
+                .filter(|c| c.is_attached())
                 .map(|c| c.name.as_str());
             let mut d = Diagnostic::error(
                 "P0210",
@@ -4468,7 +4511,7 @@ fn needs_and_events(
             };
             // A block's events are raised on its own cells: another holder's
             // never reaches one.
-            if c.is_block() && *owner != c.name {
+            if c.is(KindClass::PerHandle) && *owner != c.name {
                 out.push((
                     c.file.clone(),
                     Diagnostic::error(
@@ -4492,7 +4535,7 @@ fn needs_and_events(
                 && real(owner).is_none()
                 && !components
                     .iter()
-                    .any(|x| x.is_component() && x.foreign.is_some() && x.name == *owner)
+                    .any(|x| x.is_attached() && x.foreign.is_some() && x.name == *owner)
             {
                 let mut d = Diagnostic::error(
                     "P0501",
@@ -4514,7 +4557,7 @@ fn needs_and_events(
             let Some(of) = real(owner).or_else(|| {
                 components
                     .iter()
-                    .find(|x| x.is_component() && x.foreign.is_some() && x.name == *owner)
+                    .find(|x| x.is_attached() && x.foreign.is_some() && x.name == *owner)
             }) else {
                 continue;
             };
@@ -4555,11 +4598,11 @@ pub const REALM: &str = "realm";
 /// realm component raises on the realm's carrier, where the handler's component
 /// sits too [O8; rung 13]. One that no component declares, or that two do, is an
 /// error at the handler.
-pub fn realm_events(components: &mut [ComponentSig]) -> Vec<(String, Diagnostic)> {
+pub fn realm_events(components: &mut [UnitSig]) -> Vec<(String, Diagnostic)> {
     let mut out = Vec::new();
     let declared: Vec<(String, String)> = components
         .iter()
-        .filter(|c| c.is_component())
+        .filter(|c| c.is_attached())
         .flat_map(|c| {
             c.events
                 .iter()
@@ -4610,10 +4653,7 @@ pub fn realm_events(components: &mut [ComponentSig]) -> Vec<(String, Diagnostic)
 
 /// Each struct and component of the mod offers its traits: every function a trait
 /// promises, with exactly its types, unless the trait gives a default [X3].
-pub fn check_traits(
-    prelude: &HostPrelude,
-    components: &[ComponentSig],
-) -> Vec<(String, Diagnostic)> {
+pub fn check_traits(prelude: &HostPrelude, components: &[UnitSig]) -> Vec<(String, Diagnostic)> {
     let mut out = Vec::new();
     // Who offers what: each struct (its functions take `self` first) and each
     // component that names a trait.
@@ -4621,7 +4661,7 @@ pub fn check_traits(
         name: &'a str,
         file: &'a str,
         at: TextRange,
-        holder: Option<&'a ComponentSig>,
+        holder: Option<&'a UnitSig>,
         skip: usize,
         traits: Vec<u16>,
     }
@@ -4833,7 +4873,7 @@ pub fn check_traits(
 /// value reaches its default as it reaches the struct's own [rung 13]. Run once
 /// every file's items are known and before anything reads the components'
 /// functions.
-pub fn offered_defaults(prelude: &HostPrelude, components: &mut [ComponentSig]) {
+pub fn offered_defaults(prelude: &HostPrelude, components: &mut [UnitSig]) {
     for c in components
         .iter_mut()
         .filter(|c| c.runs() || matches!(c.holder, Holder::Struct(_)) || is_glue(c))
@@ -4929,10 +4969,7 @@ fn trait_fn_sig(
 /// offers: its defaults copied in, as an offering component's are, so their code is
 /// checked though nothing runs it yet [X3]. A holder of its own, checked beside the
 /// mod's components and never built.
-pub fn unoffered_trait_holders(
-    prelude: &HostPrelude,
-    components: &[ComponentSig],
-) -> Vec<ComponentSig> {
+pub fn unoffered_trait_holders(prelude: &HostPrelude, components: &[UnitSig]) -> Vec<UnitSig> {
     let mut out = Vec::new();
     for (t, tr) in prelude.traits.iter().enumerate() {
         let t = t as u16;
@@ -4950,7 +4987,11 @@ pub fn unoffered_trait_holders(
         if offered {
             continue;
         }
-        let mut sig = ComponentSig {
+        // Checked as an attached unit's code, the one kind every offerer can be.
+        let Some(kind) = prelude.words().first_of(KindClass::Attached) else {
+            continue;
+        };
+        let mut sig = UnitSig {
             // A name no type or value can have, as a gizmo's.
             name: format!("{} as offered", tr.name),
             name_range: tr.name_range,
@@ -4962,19 +5003,19 @@ pub fn unoffered_trait_holders(
             fns: Vec::new(),
             handlers: Vec::new(),
             upgrade: None,
-            holder: Holder::Component,
+            holder: Holder::Kind(kind),
             client: None,
+            side: SideRole::Authority,
             offers: vec![(t, tr.name_range)],
             unknown_offers: false,
-            block: None,
-            item: None,
+            ext: UnitExt::default(),
             brains: Vec::new(),
             hooks: Vec::new(),
             brain_events: Vec::new(),
             public: false,
             foreign: None,
             internal_fns: Vec::new(),
-            gizmo_for: None,
+            for_type: None,
             glue_for: None,
             consts: Vec::new(),
         };
@@ -4993,10 +5034,7 @@ pub fn unoffered_trait_holders(
 
 /// A trait's function can't `wait` [X3]: whoever calls it through the trait is in
 /// the middle of its own run. Run after [`mark_waits`].
-pub fn trait_waits(
-    prelude: &HostPrelude,
-    components: &[ComponentSig],
-) -> Vec<(String, Diagnostic)> {
+pub fn trait_waits(prelude: &HostPrelude, components: &[UnitSig]) -> Vec<(String, Diagnostic)> {
     let mut out = Vec::new();
     for c in components.iter().filter(|c| c.runs()) {
         for &(t, _) in &c.offers {
@@ -5169,10 +5207,9 @@ fn snake_name(name: &str) -> String {
     out
 }
 
-/// Client code hears `on frame` and the `sync` events of what it needs, and nothing
-/// else [P6; rung 14; dec: `sync` events].
 /// A Local action named outside client code (P0514): the server never hears it
 /// [P1, D5; client-team].
+// bridge(stage 4b): the checker's own use of it (`check.rs`) moves to the dialect.
 pub fn local_action(range: TextRange, action: &str, what: &str) -> Diagnostic {
     Diagnostic::error(
         "P0514",
@@ -5182,7 +5219,9 @@ pub fn local_action(range: TextRange, action: &str, what: &str) -> Diagnostic {
     .help("handle it in a `client component` (`on press(@…)`, `me.input.held(@…)`), or declare the action `scope: Simulation` for the server to hear it")
 }
 
-fn client_hears(range: TextRange, event: &str) -> Diagnostic {
+/// Client code hears `on frame` and the `sync` events of what it needs, and nothing
+/// else [P6; rung 14; dec: `sync` events]: what a request to client code says.
+pub fn client_hears(range: TextRange, event: &str) -> Diagnostic {
     Diagnostic::error(
         "P0853",
         range,
@@ -5193,8 +5232,6 @@ fn client_hears(range: TextRange, event: &str) -> Diagnostic {
     .help("draw each frame in `on frame(dt: time)`; the server's code hears the rest")
 }
 
-/// A var's signature. `client`: the component is a `client component`, whose vars
-/// are each machine's own (a cue may be kept in one) [P6; tags-and-cues].
 /// Whether a declaration holds a syntax error, which the parser has said: what else
 /// is wrong with it follows from that, and is not said again (one mistake, said
 /// once; docs/compiler-architecture.md, "Error reporting").
@@ -5208,6 +5245,8 @@ fn broken(node: &SyntaxNode) -> bool {
             .any(|t| t.kind == SyntaxKind::ErrorToken)
 }
 
+/// A var's signature. `client`: the component is a `client component`, whose vars
+/// are each machine's own (a cue may be kept in one) [P6; tags-and-cues].
 fn var_sig(
     v: ast::VarMember<'_>,
     cx: &ItemCx<'_>,
@@ -8256,7 +8295,7 @@ fn names_in(node: &SyntaxNode, out: &mut Vec<String>) {
 /// the body uses that starts with the parameter's is the one meant (`open` for
 /// `opening`); otherwise `new_<name>`.
 fn param_clash(
-    sig: &ComponentSig,
+    sig: &UnitSig,
     named: &[(String, TextRange)],
     pname: &SyntaxToken,
     body: Option<&SyntaxNode>,
@@ -8289,7 +8328,7 @@ fn param_clash(
 }
 
 fn fn_sig(
-    sig: &ComponentSig,
+    sig: &UnitSig,
     named: &[(String, TextRange)],
     f: ast::FnMember<'_>,
     member_index: usize,
@@ -8515,116 +8554,84 @@ pub fn site_words(node: &SyntaxNode) -> String {
         .join(" ")
 }
 
+/// The form of handler `h` of `sig`, if it is one: the core's `on every` and
+/// `on start`, or one of the host's profile ([`HandlerForm`]). A form is written as
+/// one word, and a word the unit's own events or the host's events name is no form.
+fn form_of(sig: &UnitSig, h: ast::Handler<'_>, cx: &ItemCx<'_>) -> Option<HandlerForm> {
+    let event = h.event();
+    let [word] = event.as_slice() else {
+        return None;
+    };
+    let word = word.text.as_str();
+    if h.interval().is_some() {
+        return (word == "every").then_some(HandlerForm::Every);
+    }
+    if cx.prelude.event(word).is_some() || sig.events.iter().any(|e| e.name == word) {
+        return None;
+    }
+    if word == "start" {
+        return Some(HandlerForm::Start);
+    }
+    let form = cx.words().0.handler_form(word)?;
+    Some(HandlerForm::Host(word.to_string(), form.class))
+}
+
 fn handler_sig(
-    sig: &ComponentSig,
+    sig: &mut UnitSig,
     members: &[(String, TextRange)],
+    item: ast::KindItem<'_>,
     h: ast::Handler<'_>,
     member_index: usize,
     cx: &ItemCx<'_>,
     diags: &mut Vec<Diagnostic>,
 ) -> Option<HandlerSig> {
-    let component = &sig.name;
     let prelude = cx.prelude;
-    // Editor code hears its own event, and only that; no other code hears either
-    // [E2, E5].
-    let own = crate::editor::own_event(sig.holder);
-    let heard: Vec<&str> = h.event().iter().map(|t| t.text.as_str()).collect();
-    let heard = heard.join(".");
-    if let Some(own) = own
-        && (prelude.words().request(h).is_some() || heard != own)
+    let host = cx.words();
+    let event = h.event();
+    let heard: Vec<&str> = event.iter().map(|t| t.text.as_str()).collect();
+    let head = HandlerHead {
+        handler: h,
+        event: heard.join("."),
+        request: host.request(h),
+        form: form_of(sig, h, cx),
+    };
+    // The host's rules for a handler of its kind, before the core reads it.
+    let step = ItemStep::Handler(&head);
+    if !ask_host(cx, item, sig, &mut Vec::new(), diags, step) {
+        return None;
+    }
+    let component = sig.name.clone();
+    let kind = sig.kind().and_then(|k| host.kind_decl(k));
+    let kind_word = sig.kind().and_then(|k| k.word(host.0)).unwrap_or_default();
+    let hears = kind.map(|k| &k.hears);
+    // A kind that hears one event hears only that, and no other kind hears it.
+    if let Some(only) = hears.and_then(|x| x.only.as_deref())
+        && (head.request.is_some() || head.event != only)
     {
-        let what = if sig.is_brush() { "a brush" } else { "a gizmo" };
-        let mut d = Diagnostic::error(
-            "P0941",
+        diags.push(Diagnostic::error(
+            patina_syntax::NOT_PATINA,
             h.event_range(),
-            format!("{what} hears only `on {own}`"),
-        );
-        d = if sig.is_brush() {
-            d.help("`on stroke(area: BrushArea)` runs while you hover, for the preview, and once more when you let go")
-        } else {
-            d.help("`on draw(selected: bool)` runs each editor frame for every entity with the component")
-        };
-        diags.push(d);
+            format!("a `{kind_word}` hears only `on {only}`"),
+        ));
         return None;
     }
-    let editors = [Holder::Brush, Holder::Gizmo].map(crate::editor::own_event);
-    if own.is_none()
-        && editors.contains(&Some(heard.as_str()))
-        && prelude.words().request(h).is_none()
+    if head.request.is_none()
+        && hears.is_none_or(|x| x.only.is_none())
+        && let Some((owner, _)) = host
+            .0
+            .kinds
+            .iter()
+            .find(|(_, k)| k.hears.only.as_deref() == Some(head.event.as_str()))
     {
-        diags.push(
-            Diagnostic::error(
-                "P0942",
-                h.event_range(),
-                if heard == "stroke" {
-                    "`stroke` is a brush's: a component's code runs in the game"
-                } else {
-                    "`draw` is a gizmo's: a component's code runs in the game"
-                },
-            )
-            .help(if heard == "stroke" {
-                "write it in a `brush`, which paints the world in the editor"
-            } else {
-                "write it in a `gizmo for` the component, which draws handles in the editor"
-            }),
-        );
+        diags.push(Diagnostic::error(
+            patina_syntax::NOT_PATINA,
+            h.event_range(),
+            format!("`{}` is heard by a `{owner}` alone", head.event),
+        ));
         return None;
     }
-    if let Some(name) = prelude.words().request(h) {
-        if sig.is_block() || sig.is_item() {
-            diags.push(Diagnostic::error(
-                "P0458",
-                name.range,
-                format!(
-                    "a request to {} isn't built in this compiler yet",
-                    if sig.is_item() { "an item" } else { "a block" }
-                ),
-            ));
-            return None;
-        }
+    if let Some(name) = head.request {
         return request_sig(sig, members, h, name, member_index, cx, diags);
-    }
-    // An item hears its own events, `equipped`, `unequipped` and `load`, by their
-    // short names, and no timer: it starts a task instead [O6; items-1].
-    if sig.is_item() {
-        let heard_words: Vec<&str> = h.event().iter().map(|t| t.text.as_str()).collect();
-        let heard = heard_words.join(".");
-        if heard == "every" {
-            diags.push(
-                Diagnostic::error(
-                    "P0872",
-                    h.event_range(),
-                    "items have no `on every`: `start` a task in `on equipped`, and it ends on unequip",
-                )
-                .help("a task an item starts belongs to the item, and stops when it does"),
-            );
-            return None;
-        }
-        // A press or a release of an action is heard by the item it is pressed for:
-        // a predicted handler on both machines, a plain one on the server, in the
-        // press's own reaction [items-1, R8]. The end of a motion is heard, as a
-        // predicted handler, by the item whose reaction started the motion, for
-        // that item alone (owner, 2026-12-05, Q42).
-        if !matches!(heard.as_str(), "press" | "release" | "entity.motion.ended")
-            && prelude.event(&format!("Item.{heard}")).is_none()
-        {
-            let known: Vec<&str> = prelude
-                .events
-                .iter()
-                .filter_map(|e| e.name.strip_prefix("Item."))
-                .collect();
-            let mut d = Diagnostic::error(
-                "P0873",
-                h.event_range(),
-                format!("an item hears only its own events: `on {heard}` is not one"),
-            )
-            .help(format!("events an item hears: {}", known.join(", ")));
-            if let Some(close) = closest(&heard, known.iter().copied()) {
-                d = d.fix(format!("change it to `{close}`"), h.event_range(), close);
-            }
-            diags.push(d);
-            return None;
-        }
     }
     let words = h.event();
     let event_name: Vec<&str> = words.iter().map(|t| t.text.as_str()).collect();
@@ -8662,38 +8669,28 @@ fn handler_sig(
         );
         return None;
     }
-    // `on tick` [T5; dec:803, 831-832]: a timer whose interval is one tick, so an
-    // entity's code runs on every tick its entity is in the world.
-    if let ([_], None) = (words.as_slice(), h.interval())
-        && event_name == "tick"
-        && prelude.event("tick").is_none()
-        && sig.events.iter().all(|e| e.name != "tick")
-    {
+    // A host's form (Manifold's `on tick` [T5; dec:803, 831-832]): a timer whose
+    // interval is one tick, so an entity's code runs on every tick its entity is in
+    // the world.
+    if let Some(HandlerForm::Host(form, HandlerFormClass::EveryTick)) = &head.form {
         if let Some(p) = prelude
             .words()
             .marked(h.modifiers(), ModifierClass::Rollback)
         {
             diags.push(predicted_on_wrong_event(p.range, &event_name));
         }
-        if sig.is_block() {
-            diags.push(
-                Diagnostic::error(
-                    "P0475",
-                    range,
-                    "a block has no `on tick`: its timers run at an interval the engine keeps",
-                )
-                .help("write how often it runs: `on every 1t`, or `on every 0.05s`"),
-            );
-            return None;
-        }
-        if sig.client.is_some() {
-            diags.push(client_hears(range, "tick"));
+        if hears.is_none_or(|x| !x.forms.contains(form)) {
+            diags.push(Diagnostic::error(
+                patina_syntax::NOT_PATINA,
+                range,
+                format!("a `{kind_word}` has no `on {form}`"),
+            ));
             return None;
         }
         if let Some(p) = h.params().next() {
             diags.push(
-                crate::diag::common::given_nothing(p.range(), "on tick")
-                    .help("write `on tick { … }`"),
+                crate::diag::common::given_nothing(p.range(), &format!("on {form}"))
+                    .help(format!("write `on {form} {{ … }}`")),
             );
         }
         return Some(HandlerSig {
@@ -8702,12 +8699,12 @@ fn handler_sig(
             script: None,
             event_range: range,
             params: Vec::new(),
-            qualified: format!("{component}.tick"),
+            qualified: format!("{component}.{form}"),
             member_index,
             predicted: None,
             action: None,
             source: None,
-            every: Some("tick".to_string()),
+            every: Some(form.clone()),
             block_timer: None,
             request: None,
         });
@@ -8715,31 +8712,12 @@ fn handler_sig(
     // `on start` [D5]: once, when the component first exists on its entity (a
     // spawn, an add, a reload that adds it), on the engine's starting row of a
     // timer of its own. A copy a save restores has started already, and doesn't.
-    if let ([_], None) = (words.as_slice(), h.interval())
-        && event_name == "start"
-        && prelude.event("start").is_none()
-        && sig.events.iter().all(|e| e.name != "start")
-    {
+    if head.form == Some(HandlerForm::Start) {
         if let Some(p) = prelude
             .words()
             .marked(h.modifiers(), ModifierClass::Rollback)
         {
             diags.push(predicted_on_wrong_event(p.range, &event_name));
-        }
-        if sig.is_block() {
-            diags.push(
-                Diagnostic::error(
-                    "P0475",
-                    range,
-                    "a block has no `on start`: its cells start at its block type's values",
-                )
-                .help("a block's code runs from its timers and the events its type hears"),
-            );
-            return None;
-        }
-        if sig.client.is_some() {
-            diags.push(client_hears(range, "start"));
-            return None;
         }
         if let Some(p) = h.params().next() {
             diags.push(
@@ -8765,30 +8743,14 @@ fn handler_sig(
         });
     }
     // A timer: `on every 0.5s` [T5]. How often is checked with its code.
-    if let ([_], Some(how_often)) = (words.as_slice(), h.interval())
-        && event_name == "every"
+    if head.form == Some(HandlerForm::Every)
+        && let Some(how_often) = h.interval()
     {
         if let Some(p) = prelude
             .words()
             .marked(h.modifiers(), ModifierClass::Rollback)
         {
             diags.push(predicted_on_wrong_event(p.range, &event_name));
-        }
-        // `~` and `chance:` are a block's timers' [B4]; an entity's run exactly.
-        if !sig.is_block()
-            && let Some(at) = h.every_random().map(|t| t.range).or(prelude
-                .words()
-                .option(h, TriggerOptionClass::Chance)
-                .map(|o| o.range()))
-        {
-            diags.push(
-                Diagnostic::error(
-                    "P0451",
-                    at,
-                    "a component's `on every` runs exactly: `~` and `chance:` are for a block's timers",
-                )
-                .help("write how often it runs: `on every 8min`"),
-            );
         }
         // Named by how often as written, its form included: `every ~8min` and
         // `every 8min` are two timers [B4].
@@ -8801,7 +8763,7 @@ fn handler_sig(
         {
             text = format!("{text}, {}: {}", w.text, site_words(c.0));
         }
-        return Some(HandlerSig {
+        let mut timer = HandlerSig {
             event: event_name,
             event_id: BindingId(0),
             script: None,
@@ -8813,28 +8775,16 @@ fn handler_sig(
             action: None,
             source: None,
             every: Some(text),
-            block_timer: if sig.is_block() {
-                let form = crate::blocks::timer_form(h, prelude.words(), sig);
-                if form.is_none() {
-                    diags.extend(crate::blocks::timer_refused(
-                        h,
-                        prelude.words(),
-                        sig,
-                        how_often.range(),
-                    ));
-                } else {
-                    diags.extend(crate::blocks::timer_fixed(h, prelude.words(), sig));
-                    diags.extend(
-                        form.as_ref()
-                            .and_then(|f| crate::blocks::chance_in_if(h, prelude.words(), sig, f)),
-                    );
-                }
-                form
-            } else {
-                None
-            },
+            block_timer: None,
             request: None,
-        });
+        };
+        // The host's rules for a timer of its kind (Manifold's block timers [B4]).
+        let step = ItemStep::Timer {
+            handler: h,
+            sig: &mut timer,
+        };
+        ask_host(cx, item, sig, &mut Vec::new(), diags, step);
+        return Some(timer);
     }
     // A script event: of a component this one needs (`on hinge.opened`), or its own
     // (`on changed`) [T7].
@@ -8943,31 +8893,25 @@ fn handler_sig(
             request: None,
         });
     }
-    // A block hears the host's events of a block (`Block.use`, `Block.catch_up`)
-    // by their short names, and nothing an entity hears [B1, B5]; a component
-    // never hears a block's.
-    let found = if sig.is_block() {
-        prelude.event(&format!("Block.{event_name}"))
-    } else if sig.is_item()
-        && !matches!(
-            event_name.as_str(),
-            "press" | "release" | "entity.motion.ended"
-        )
-    {
-        prelude.event(&format!("Item.{event_name}"))
-    } else if event_name.starts_with("Block.") || event_name.starts_with("Item.") {
-        None
-    } else {
-        prelude.event(&event_name)
+    // A kind hears the host's events under its prefix by their short names (a
+    // block's `on use` is `Block.use` [B1, B5]), and the ones it also hears by their
+    // full names; a kind without the prefix never hears them.
+    let found = match hears.and_then(|x| x.prefix.as_deref()) {
+        Some(_) if hears.is_some_and(|x| x.also.contains(&event_name)) => {
+            prelude.event(&event_name)
+        }
+        Some(prefix) => prelude.event(&format!("{prefix}{event_name}")),
+        None if host.0.claimed_by_a_prefix(&event_name) => None,
+        None => prelude.event(&event_name),
     };
     let Some(event) = found else {
+        let prefix = hears.and_then(|x| x.prefix.as_deref());
         let known: Vec<&str> = prelude
             .events
             .iter()
-            .filter_map(|e| match e.name.strip_prefix("Block.") {
-                Some(short) if sig.is_block() => Some(short),
-                None if !sig.is_block() && !e.name.starts_with("Item.") => Some(e.name.as_str()),
-                _ => None,
+            .filter_map(|e| match prefix {
+                Some(p) => e.name.strip_prefix(p),
+                None => (!host.0.claimed_by_a_prefix(&e.name)).then_some(e.name.as_str()),
             })
             .collect();
         let mut d = crate::diag::common::no_event(range, &event_name);
@@ -8978,11 +8922,7 @@ fn handler_sig(
                 close,
             );
         } else {
-            d = d.help(format!(
-                "events a {} hears: {}",
-                if sig.is_block() { "block" } else { "component" },
-                known.join(", ")
-            ));
+            d = d.help(format!("events a {kind_word} hears: {}", known.join(", ")));
         }
         diags.push(d);
         return None;
@@ -9147,105 +9087,17 @@ fn handler_sig(
         .words()
         .marked(h.modifiers(), ModifierClass::Rollback)
         .map(|t| t.range);
+    // A rollback modifier stands only on the events its profile lists.
     if let Some(p) = predicted
-        && !matches!(
-            event_name.as_str(),
-            "press" | "release" | "entity.motion.ended"
-        )
+        && !rollback_hears(host, &event_name)
     {
         diags.push(predicted_on_wrong_event(p, &event_name));
-    }
-    // The end of a motion reaches scripts as the predicted reaction it chains to
-    // [P2, P4].
-    if predicted.is_none() && event_name == "entity.motion.ended" {
-        diags.push(
-            Diagnostic::error(
-                "P0839",
-                h.keyword().map_or(range, |k| k.range),
-                format!("this compiler runs `on {event_name}` only as a predicted handler"),
-            )
-            .help("a motion predicted code started ends on both machines: `predicted on entity.motion.ended`")
-            .fix(
-                "Add predicted",
-                TextRange::empty(h.keyword().map_or(range.start, |k| k.range.start)),
-                "predicted ".to_string(),
-            ),
-        );
-    }
-    // A press or a release without `predicted` is server code, as code is by
-    // default [P2]: it runs once, on the server, for the body of the player who
-    // pressed. A release's handler is given how long the key was held, as the
-    // predicted one is: its relay passes it on [items-screens-1].
-    // Client code hears the frame; the frame is client code's [P6]. It hears this
-    // machine's own presses too, once per input tick: a Local action's, and a
-    // Simulation one's as the player pressed it here [P1, D5; client-team, E2].
-    match (sig.client.is_some(), event_name.as_str()) {
-        (false, "frame") => diags.push(
-            Diagnostic::error(
-                "P0852",
-                range,
-                "`frame` is client code's: it runs on every machine that sees the entity",
-            )
-            .help("put it in a `client component`, which only changes how things look"),
-        ),
-        (true, "frame") => {}
-        // The device the player is using changed: heard on their own machine, in
-        // the frame it changed [tier 1].
-        (false, "device_changed") => diags.push(
-            Diagnostic::error(
-                "P0852",
-                range,
-                "`device_changed` is client code's: it is the device of the player's own machine",
-            )
-            .help("put it in a `client component`, which hears it on the player's machine"),
-        ),
-        (true, "device_changed") => {}
-        (true, "press" | "release") => {
-            if let Some(p) = predicted {
-                diags.push(
-                    Diagnostic::error(
-                        "P0516",
-                        p,
-                        format!(
-                            "client code's `on {event_name}` is this machine's own: nothing is predicted for the server"
-                        ),
-                    )
-                    .help("a press the server hears too is a server component's `predicted on press`"),
-                );
-            }
-            if let Some(held) = params.first() {
-                diags.push(
-                    Diagnostic::error(
-                        "P0517",
-                        held.name_range,
-                        format!(
-                            "client code's `on {event_name}` is given no `{}`: it hears the edge of this machine's input tick",
-                            held.name
-                        ),
-                    )
-                    .help("count the frames it is held in `on frame` with `me.input.held(@…)`"),
-                );
-                for p in &mut params {
-                    p.ty = Ty::Error;
-                }
-            }
-        }
-        (true, _) => diags.push(client_hears(range, &event_name)),
-        _ => {}
-    }
-    // A Local action is client code's alone (dec:1243-1244) [P1; client-team].
-    if sig.client.is_none()
-        && let Some(a) = action
-            .as_deref()
-            .filter(|a| cx.assets.has(a, "action_local"))
-    {
-        diags.push(local_action(range, a, &format!("on {event_name}")));
     }
     let qualified = match &action {
         Some(a) => format!("{component}.{event_name}@{a}"),
         None => format!("{component}.{event_name}"),
     };
-    Some(HandlerSig {
+    let mut heard = HandlerSig {
         event: event_name.clone(),
         event_id: event.id,
         script: None,
@@ -9259,7 +9111,26 @@ fn handler_sig(
         every: None,
         request: None,
         block_timer: None,
-    })
+    };
+    // The host's rules for a handler of one of its events (Manifold's client code
+    // hears the frame [P6]).
+    let step = ItemStep::Heard {
+        handler: h,
+        sig: &mut heard,
+    };
+    ask_host(cx, item, sig, &mut Vec::new(), diags, step);
+    Some(heard)
+}
+
+/// Whether a rollback modifier (`predicted`) may stand on a handler of `event`: the
+/// events its profile lists, or any when it lists none.
+fn rollback_hears(words: Words<'_>, event: &str) -> bool {
+    words
+        .0
+        .modifiers
+        .values()
+        .filter(|m| m.class == ModifierClass::Rollback)
+        .all(|m| m.events.is_empty() || m.events.iter().any(|e| e == event))
 }
 
 /// A value a request carries as it is: a number, a bool, a string or an enum case
@@ -9404,7 +9275,7 @@ fn param_default(
 /// request carries is not checked by the engine: the handler's code decodes it, and
 /// drops a request whose values are not these.
 fn request_sig(
-    sig: &ComponentSig,
+    sig: &UnitSig,
     members: &[(String, TextRange)],
     h: ast::Handler<'_>,
     name: &SyntaxToken,
@@ -9561,7 +9432,7 @@ fn request_sender(name: &str, at: TextRange) -> Diagnostic {
 }
 
 /// `predicted` on an event the player's machine can't predict [P2].
-fn predicted_on_wrong_event(at: TextRange, event: &str) -> Diagnostic {
+pub fn predicted_on_wrong_event(at: TextRange, event: &str) -> Diagnostic {
     Diagnostic::error(
         "P0830",
         at,
@@ -9599,186 +9470,4 @@ fn distance(a: &str, b: &str) -> usize {
         }
     }
     row[b.len()]
-}
-
-/// A member editor code can't have [E1 to E6]: said at its first word.
-/// A member an item can't have [items-1]: `needs` or an event of its own.
-fn item_member(member: Member<'_>) -> Diagnostic {
-    let (what, at) = match member {
-        Member::Needs(n) => ("a `needs`", n.syntax().range),
-        Member::Event(e) => ("events of its own", e.syntax().range),
-        _ => ("this", TextRange::default()),
-    };
-    Diagnostic::error(
-        "P0880",
-        at,
-        format!("an item has no {what} in this compiler yet"),
-    )
-    .help("an item keeps vars and settings, and hears `equipped`, `unequipped` and `load`")
-}
-
-/// Whether an item var of type `ty` can be kept on a stack (as an item field type):
-/// numbers, quantities, text, enums, places, assets, records and collections of them;
-/// never an entity, a player, a held value or a task [items-1, P0877].
-pub fn item_keepable(ty: Ty) -> bool {
-    use crate::ty::Repr;
-    match ty {
-        Ty::Int
-        | Ty::Float
-        | Ty::Bool
-        | Ty::Str
-        | Ty::Angle
-        | Ty::Time
-        | Ty::Distance
-        | Ty::Speed
-        | Ty::Acceleration
-        | Ty::Spin
-        | Ty::Rate
-        | Ty::Moment
-        | Ty::TimeOfDay
-        | Ty::Enum(_)
-        | Ty::Error => true,
-        Ty::Host(h) => matches!(h.repr, Repr::Asset | Repr::Point | Repr::BlockPos),
-        Ty::Opt(inner) | Ty::List(inner) => item_keepable(*inner),
-        Ty::Map(kv) => item_keepable(kv.0) && item_keepable(kv.1),
-        Ty::Struct(st) => st.fields.iter().all(|(_, t)| item_keepable(*t)),
-        Ty::Payload(p) => p
-            .cases
-            .iter()
-            .flat_map(|c| c.1.iter())
-            .all(|(_, t)| item_keepable(*t)),
-        _ => false,
-    }
-}
-
-/// Whether a value of `ty` merges by `.mean`, `.min` and `.max`: a number.
-fn item_number(ty: Ty) -> bool {
-    matches!(
-        ty,
-        Ty::Int
-            | Ty::Float
-            | Ty::Angle
-            | Ty::Time
-            | Ty::Distance
-            | Ty::Speed
-            | Ty::Acceleration
-            | Ty::Spin
-            | Ty::Rate
-            | Ty::Moment
-            | Ty::TimeOfDay
-            | Ty::Error
-    )
-}
-
-/// An item var's merge rule, checked [items-1, R2], and its type checked as one a
-/// stack keeps [P0877].
-fn item_var(
-    v: ast::VarMember<'_>,
-    var: &VarSig,
-    prelude: &HostPrelude,
-    diags: &mut Vec<Diagnostic>,
-) -> MergeRule {
-    if !item_keepable(var.ty) {
-        diags.push(
-            Diagnostic::error(
-                "P0877",
-                v.ty().map_or(var.name_range, |t| t.range()),
-                format!(
-                    "a stack can't keep {}: an item var holds numbers, text, enums, places, \
-                     assets, records and lists of them",
-                    a_type(prelude, var.ty)
-                ),
-            )
-            .help("an entity or a player stays with its component: keep it on the holder's"),
-        );
-    }
-    let Some(word) = prelude
-        .words()
-        .clause(v, VarClauseClass::Merge)
-        .and_then(|c| c.case())
-    else {
-        return MergeRule::Keep;
-    };
-    let rule = match word.text.as_str() {
-        "keep" => MergeRule::Keep,
-        "mean" => MergeRule::Mean,
-        "min" => MergeRule::Min,
-        "max" => MergeRule::Max,
-        "equal" => MergeRule::Equal,
-        other => {
-            let mut d = Diagnostic::error(
-                "P0874",
-                word.range,
-                format!(
-                    "there is no merge rule `.{other}`: `.keep`, `.mean`, `.min`, `.max` or `.equal`"
-                ),
-            );
-            if let Some(c) = closest(other, ["keep", "mean", "min", "max", "equal"].into_iter()) {
-                d = d.fix(format!("change it to `.{c}`"), word.range, c.to_string());
-            }
-            diags.push(d);
-            return MergeRule::Keep;
-        }
-    };
-    if matches!(rule, MergeRule::Mean | MergeRule::Min | MergeRule::Max) && !item_number(var.ty) {
-        diags.push(
-            Diagnostic::error(
-                "P0874",
-                word.range,
-                format!(
-                    "`.mean`, `.min` and `.max` merge numbers; `{}` is {}",
-                    var.name,
-                    a_type(prelude, var.ty)
-                ),
-            )
-            .help("`.keep` keeps the value of the stack merged into; `.equal` keeps stacks apart"),
-        );
-    }
-    if rule == MergeRule::Equal && var.audience == Audience::Server {
-        diags.push(
-            Diagnostic::error(
-                "P0875",
-                word.range,
-                format!(
-                    "`.equal` makes `{}` decide whether stacks merge, so the player's machine \
-                     must see it: make it `sync var`",
-                    var.name
-                ),
-            )
-            .help("the player's machine predicts merges, and sees only synced vars"),
-        );
-    }
-    rule
-}
-
-fn editor_member(sig: &ComponentSig, member: Member<'_>, keyword: Option<TextRange>) -> Diagnostic {
-    let (word, at) = match member {
-        Member::Var(v) => ("var", v.syntax().tokens().next().map(|t| t.range)),
-        Member::Setting(x) => ("let", x.syntax().tokens().next().map(|t| t.range)),
-        Member::Needs(n) => ("needs", n.syntax().token_text("needs").map(|t| t.range)),
-        Member::Event(e) => ("event", e.syntax().token_text("event").map(|t| t.range)),
-        Member::Upgrade(u) => ("upgrade", u.keyword().map(|t| t.range)),
-        Member::Fn(f) => ("fn", f.syntax().token_text("fn").map(|t| t.range)),
-        Member::Handler(h) => ("on", h.keyword().map(|t| t.range)),
-    };
-    let at = at.or(keyword).unwrap_or(sig.name_range);
-    let d = Diagnostic::error(
-        "P0940",
-        at,
-        if sig.is_brush() {
-            format!(
-                "a brush has no `{word}`: it keeps nothing between strokes and runs on no entity"
-            )
-        } else {
-            format!(
-                "`{}` has no `{word}` of its own: it reads its component's",
-                sig.name
-            )
-        },
-    );
-    if sig.is_brush() {
-        d.help("a brush has settings (its options in Tool Options), `on stroke`, `fn cell` and functions")
-    } else {
-        d.help("a gizmo has `on draw` and functions; its handles set the component's settings")
-    }
 }

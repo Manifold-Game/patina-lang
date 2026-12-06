@@ -21,9 +21,8 @@ use patina_syntax::ast::{self, Else, ElseExpr, ExprKind as AK, Stmt as AS};
 use patina_syntax::{SyntaxKind, SyntaxNode, SyntaxToken, TextRange};
 
 use crate::diag::Diagnostic;
-use crate::items::{
-    Assets, ComponentSig, Const, HandlerParam, Holder, ItemCx, asset, closest, literal,
-};
+use crate::items::{Assets, Const, HandlerParam, Holder, ItemCx, UnitSig, asset, closest, literal};
+use crate::kinds::KindClass;
 use crate::prelude::{HostPrelude, MemberKind};
 use crate::thir::{
     AmountOp, Arm, BinOp, BodyKind, EventWait, Expr, ExprKind, InterpPart, ListEdit, ListFn, Local,
@@ -40,7 +39,7 @@ pub struct Checked {
 /// What a body is checked against: the mod's components, the host and the assets.
 #[derive(Clone, Copy)]
 pub struct CheckCx<'a> {
-    pub components: &'a [ComponentSig],
+    pub components: &'a [UnitSig],
     pub prelude: &'a HostPrelude,
     pub assets: &'a Assets,
     /// The mod's amount types (`pub amount Coins`), by index.
@@ -180,7 +179,7 @@ pub fn check_body(cx: CheckCx<'_>, component: usize, body: BodySyntax<'_>) -> Ch
         BodySyntax::Handler(i, h) => {
             let sig = &comp.handlers[i];
             c.predicted = sig.predicted.is_some();
-            c.broken = comp.is_block() && sig.event == "broken";
+            c.broken = comp.is(KindClass::PerHandle) && sig.event == "broken";
             c.catch_up = sig.event == "catch_up";
             (
                 &sig.params,
@@ -200,8 +199,8 @@ pub fn check_body(cx: CheckCx<'_>, component: usize, body: BodySyntax<'_>) -> Ch
                 c.computes = Some(sig.name.clone());
             }
             // A brush's per-position code: `cell`, and its `mask` [E3; brush-mask].
-            c.cell = comp.is_brush() && (sig.name == "cell" || sig.name == "mask");
-            c.mask = comp.is_brush() && sig.name == "mask";
+            c.cell = comp.is(KindClass::Tool) && (sig.name == "cell" || sig.name == "mask");
+            c.mask = comp.is(KindClass::Tool) && sig.name == "mask";
             // s2's fix (`edit.set(at, b)` is `return b`) is `cell`'s: a mask gives a bool.
             if c.cell && !c.mask {
                 c.cell_at = sig.params.first().map(|p| p.name.clone());
@@ -436,7 +435,7 @@ fn finish_body(cx: CheckCx<'_>, mut api: crate::dialect::BodyApi<'_>) {
 
 /// The old entry point: check handler `handler` of `component`, alone in its mod.
 pub fn check_handler(
-    component: &ComponentSig,
+    component: &UnitSig,
     handler: &crate::items::HandlerSig,
     syntax: ast::Handler<'_>,
     prelude: &HostPrelude,
@@ -474,7 +473,7 @@ pub fn check_handler(
 
 struct Cx<'a> {
     cx: CheckCx<'a>,
-    component: &'a ComponentSig,
+    component: &'a UnitSig,
     comp_index: u16,
     locals: Vec<Local>,
     /// Each local's starting value, for tracing a value back to a setting.
@@ -1990,7 +1989,7 @@ impl Cx<'_> {
     /// catch_up`, a started call's arguments and a function that can fail. Where none
     /// can, a loop that never waits is no mistake to warn about [M8].
     fn could_wait(&self) -> bool {
-        self.component.is_component()
+        self.component.is_attached()
             && self.component.client.is_none()
             && !self.predicted
             && self.closure.is_none()
@@ -3535,7 +3534,7 @@ impl Cx<'_> {
             AK::Field {
                 base: Some(base),
                 name: Some(field),
-            } if self.component.is_block()
+            } if self.component.is(KindClass::PerHandle)
                 && matches!(base.kind(), AK::Name(t) if t.text == "block")
                 && self.lookup("block").is_none() =>
             {
@@ -3622,7 +3621,7 @@ impl Cx<'_> {
     /// (`position`, `near`); an error expression for neither.
     fn block_property(&mut self, n: &SyntaxToken, range: TextRange) -> Option<Expr> {
         let comp = self.component;
-        let def = comp.block.as_ref().and_then(|b| b.def.as_ref());
+        let def = comp.block().and_then(|b| b.def.as_ref());
         let Some((i, p)) = comp.property(&n.text) else {
             if self
                 .cx
@@ -4214,6 +4213,7 @@ impl Cx<'_> {
             src: "",
             amounts: self.cx.amounts,
             file: &self.component.file,
+            dialect: self.cx.dialect,
         };
         match asset(t, expected, &icx, &mut self.diags) {
             Some((Const::Asset(key), ty)) => Expr {
@@ -4479,7 +4479,7 @@ impl Cx<'_> {
         // `block.stage`: a property of the block this run is about [B2].
         if let AK::Name(t) = b.kind()
             && t.text == "block"
-            && self.component.is_block()
+            && self.component.is(KindClass::PerHandle)
             && self.lookup("block").is_none()
             && let Some(e) = self.block_property(n, range)
         {
@@ -4541,7 +4541,7 @@ impl Cx<'_> {
         if let AK::Name(t) = inner.kind()
             && self.lookup(&t.text).is_none()
             && (self.old.as_deref() == Some(t.text.as_str())
-                || (t.text == "block" && self.component.is_block()))
+                || (t.text == "block" && self.component.is(KindClass::PerHandle)))
         {
             return None;
         }
@@ -4570,7 +4570,7 @@ impl Cx<'_> {
         let prelude = self.cx.prelude;
         let held = prelude.component_name("", Some(id), name);
         self.cx.components.iter().position(|c| {
-            c.is_component()
+            c.is_attached()
                 && c.name == held
                 && match &c.foreign {
                     Some(f) => f == id,
@@ -6481,7 +6481,7 @@ impl Cx<'_> {
     /// their bare names (`self.clicks` is P0204, [`Self::member_through_self`]).
     #[inline(never)]
     fn self_value(&mut self, t: &SyntaxToken, expected: Option<Ty>, range: TextRange) -> Expr {
-        if !self.component.is_component()
+        if !self.component.is_attached()
             || self.component.client.is_some()
             || self.component.glue_for.is_some()
         {
@@ -6607,7 +6607,7 @@ impl Cx<'_> {
                     range,
                 },
                 // The container a block's cell hosts: `block.Inventory` [B3].
-                None if self.component.is_block()
+                None if self.component.is(KindClass::PerHandle)
                     && crate::items::block_part(self.cx.prelude, &n.component) =>
                 {
                     let prelude = self.cx.prelude;
@@ -6694,7 +6694,7 @@ impl Cx<'_> {
         }
         // `block` is the block a block's code runs for [B1]: anywhere else it is a
         // name like any other.
-        if t.text == "block" && !self.component.is_block() {
+        if t.text == "block" && !self.component.is(KindClass::PerHandle) {
             self.unknown_name(t);
             return error_expr(range);
         }
@@ -6703,7 +6703,7 @@ impl Cx<'_> {
         // one owner, its kind's component].
         if t.text == "team"
             && self.lookup("team").is_none()
-            && self.component.is_component()
+            && self.component.is_attached()
             && self.own_team_kind()
             && let Some(ty) = self.cx.prelude.host_ty("Team")
         {
@@ -6716,7 +6716,7 @@ impl Cx<'_> {
         // `item` is the stack an item's code runs for [O6; items-1]: anywhere else it
         // is a name like any other.
         if t.text == "item"
-            && !self.component.is_item()
+            && !self.component.is(KindClass::PerHandleWithState)
             && self.lookup("item").is_none()
             && !self.component.vars.iter().any(|v| v.name == "item")
             && !self.component.settings.iter().any(|v| v.name == "item")
@@ -6727,7 +6727,7 @@ impl Cx<'_> {
         }
         // An item's code runs for a stack its holder holds: `holder` is the holder,
         // `item` the stack; the stack is no entity [items-1].
-        if t.text == "entity" && self.component.is_item() {
+        if t.text == "entity" && self.component.is(KindClass::PerHandleWithState) {
             self.report(diag(|| {
                 Diagnostic::error(
                     "P0465",
@@ -6738,14 +6738,14 @@ impl Cx<'_> {
             }));
             return error_expr(range);
         }
-        if t.text == "holder" && self.component.is_item() {
+        if t.text == "holder" && self.component.is(KindClass::PerHandleWithState) {
             return Expr {
                 kind: ExprKind::SelfEntity,
                 ty: Ty::Entity,
                 range,
             };
         }
-        if (t.text == "entity" || t.text == "holder") && self.component.is_block() {
+        if (t.text == "entity" || t.text == "holder") && self.component.is(KindClass::PerHandle) {
             let name = self.holder_name();
             self.report(diag(|| {
                 Diagnostic::error(
@@ -6759,9 +6759,10 @@ impl Cx<'_> {
         // A component a block needs is kept on the block's cell, and runs there:
         // it has no entity [B3; blocks-1b].
         if (t.text == "entity" || t.text == "holder")
-            && self.component.is_component()
+            && self.component.is_attached()
             && let Some(b) = self.cx.components.iter().find(|c| {
-                c.is_block() && c.needs.iter().any(|n| n.component == self.component.name)
+                c.is(KindClass::PerHandle)
+                    && c.needs.iter().any(|n| n.component == self.component.name)
             })
         {
             let (held, block) = (self.component.name.clone(), b.name.clone());
@@ -6776,8 +6777,8 @@ impl Cx<'_> {
         }
         // A gizmo's code is about an entity with its component [E5].
         if (t.text == "entity" || t.text == "holder")
-            && !self.component.is_component()
-            && !self.component.is_gizmo()
+            && !self.component.is_attached()
+            && !self.component.is(KindClass::AttachmentFor)
         {
             self.report(diag(|| {
                 Diagnostic::error(
@@ -7893,7 +7894,7 @@ impl Cx<'_> {
                     .cx
                     .components
                     .iter()
-                    .position(|c| c.is_component() && c.name == held)
+                    .position(|c| c.is_attached() && c.name == held)
                 {
                     return Some(QueryOf::Component(c as u16));
                 }
@@ -8207,7 +8208,7 @@ impl Cx<'_> {
             .iter()
             .enumerate()
             .filter(|(_, c)| {
-                c.is_component()
+                c.is_attached()
                     && c.func(&n.text)
                         .is_some_and(|(_, f)| f.public || c.foreign.is_none())
             })
@@ -8401,7 +8402,7 @@ impl Cx<'_> {
             .cx
             .components
             .iter()
-            .find(|c| c.is_item() && c.name == s.name)?;
+            .find(|c| c.is(KindClass::PerHandleWithState) && c.name == s.name)?;
         let var = item
             .vars
             .iter()
@@ -8460,7 +8461,7 @@ impl Cx<'_> {
         self.cx
             .components
             .iter()
-            .position(|c| c.is_component() && c.name == held)
+            .position(|c| c.is_attached() && c.name == held)
     }
 
     /// The name the mod holds a component under, as this body's file writes it:
@@ -8483,17 +8484,21 @@ impl Cx<'_> {
         if let Some(d) = self.component_clash(name, at) {
             return d;
         }
+        let words = self.cx.prelude.words();
+        // A per-handle kind's unit is a type of its handles: "a block type".
         let other = self
             .cx
             .components
             .iter()
-            .find(|c| !c.is_component() && c.name == name)
+            .find(|c| !c.is_attached() && c.name == name)
             .map(|c| match c.holder {
-                Holder::Struct(_) => "a struct",
-                Holder::Block => "a block type",
-                _ => "a type",
+                Holder::Struct(_) => "a struct".to_string(),
+                Holder::Kind(k) if k.class() == KindClass::PerHandle => {
+                    let word = k.word(words.0).unwrap_or("kind");
+                    format!("{} type", crate::surface::a(word))
+                }
+                _ => "a type".to_string(),
             });
-        let words = self.cx.prelude.words();
         let holder = words.noun("holder");
         if let Some(what) = other {
             return Diagnostic::error(
@@ -8524,7 +8529,7 @@ impl Cx<'_> {
             .cx
             .components
             .iter()
-            .filter(|c| c.is_component())
+            .filter(|c| c.is_attached())
             .map(|c| c.name.as_str());
         let mut d = Diagnostic::error("P0210", at, format!("there is no {holder} `{name}`"));
         if let Some(c) = closest(name, known) {
@@ -8542,7 +8547,7 @@ impl Cx<'_> {
         self.cx
             .components
             .iter()
-            .find(|c| c.is_component() && c.name == of)
+            .find(|c| c.is_attached() && c.name == of)
             .is_some_and(|c| {
                 c.needs.iter().any(|n| {
                     n.component == component || self.needs_it(&n.component, component, depth + 1)
@@ -8901,7 +8906,7 @@ impl Cx<'_> {
         };
         let ci = match callee.kind() {
             AK::Name(t) => self.cx.components.iter().position(|c| {
-                c.name == t.text && c.is_component() && c.foreign.is_none() && c.client.is_none()
+                c.name == t.text && c.is_attached() && c.foreign.is_none() && c.client.is_none()
             }),
             _ => None,
         };
@@ -9856,7 +9861,7 @@ impl Cx<'_> {
                 .cx
                 .components
                 .iter()
-                .position(|c| c.is_item() && c.name == n.text)
+                .position(|c| c.is(KindClass::PerHandleWithState) && c.name == n.text)
         {
             return self.held_member(receiver, ci, n);
         }
@@ -10062,7 +10067,7 @@ impl Cx<'_> {
             None => self.held(&n.text),
         };
         let block = self.cx.components.iter().find(|c| {
-            c.is_block()
+            c.is(KindClass::PerHandle)
                     && c.name == held
                     // Named by its mod, that mod's: a dependency's, or the mod's own.
                     && module.as_ref().is_none_or(|m| match &c.foreign {
@@ -10072,7 +10077,7 @@ impl Cx<'_> {
         });
         if !called && let Some(c) = block {
             // Its type's key: its definition's, or the one its mod's surface names.
-            let key = c.block.as_ref().and_then(|b| b.key.clone());
+            let key = c.block().and_then(|b| b.key.clone());
             if key.is_none()
                 && let Some(m) = c.foreign.clone()
             {
@@ -10679,7 +10684,7 @@ impl Cx<'_> {
         self.cx
             .components
             .iter()
-            .filter(|c| c.is_component() && c.foreign.is_none())
+            .filter(|c| c.is_attached() && c.foreign.is_none())
             .find(|c| format!("{own}:{}", crate::items::snake(&c.name)) == key)
             .map(|c| c.name.clone())
             .or_else(|| {
@@ -10730,7 +10735,7 @@ impl Cx<'_> {
                 .cx
                 .components
                 .iter()
-                .find(|c| c.is_component() && c.foreign.is_none() && c.name == comp)?;
+                .find(|c| c.is_attached() && c.foreign.is_none() && c.name == comp)?;
             let (_, v) = c.var(var)?;
             (v.audience == crate::items::Audience::Viewers).then(|| (comp, var.to_string()))
         })
@@ -10790,7 +10795,7 @@ impl Cx<'_> {
             .find(|a| a.label().is_some_and(|t| t.text == "on"))
             .and_then(|a| a.value())
             .is_some_and(|v| matches!(v.kind(), AK::Name(t) if t.text == "block"));
-        let here = self.component.is_block() && self.component.client.is_none();
+        let here = self.component.is(KindClass::PerHandle) && self.component.client.is_none();
         (about_block && on_block && here && member.target.as_deref() == Some("guest:screen.open"))
             .then(|| {
                 self.cx
@@ -11015,7 +11020,7 @@ impl Cx<'_> {
     ) -> Expr {
         // Editor code's calls [E4, E5]: s1, a brush's change to the world, and s3, a
         // handle's drag that names no setting.
-        if self.component.is_editor() && self.editor_call_refused(&receiver, &member, &args, at) {
+        if self.component.on_editor() && self.editor_call_refused(&receiver, &member, &args, at) {
             return error_expr(range);
         }
         // The host is given a struct, by its type's name; a trait value (a generic
@@ -11986,7 +11991,7 @@ impl Cx<'_> {
         self.cx
             .components
             .iter()
-            .position(|c| c.is_component() && c.name == *held)
+            .position(|c| c.is_attached() && c.name == *held)
     }
 
     /// `entity.Component` where the entity may lack it: an error at the parameter
@@ -13489,7 +13494,7 @@ impl Cx<'_> {
                 Callee::TopFn(ci, t)
             }
             // A struct's or extended type's own function, or one of the type's.
-            AK::Name(t) if !self.component.runs() && !self.component.is_editor() => {
+            AK::Name(t) if !self.component.runs() && !self.component.on_editor() => {
                 Callee::HolderOwn(t)
             }
             AK::Name(t) if self.component.func(&t.text).is_some() => Callee::OwnFn(t),
@@ -13511,7 +13516,7 @@ impl Cx<'_> {
         }
         // A block is no entity: a function that acts at a place reaches the world
         // (`play_cue(@crackle, at: p)`) [A6; the owner's decision, 2026-12-05].
-        if self.component.is_block()
+        if self.component.is(KindClass::PerHandle)
             && let Some(e) = self.world_reaching_call(t, args, range, how)
         {
             return e;
@@ -13519,7 +13524,9 @@ impl Cx<'_> {
         // Not the component's own function: a function of its entity
         // (`play_sound(…)` plays from the entity) [decisions: calls default
         // sensibly]. A block is no entity.
-        if !self.component.is_block() && self.cx.prelude.member(Ty::Entity, &t.text).is_some() {
+        if !self.component.is(KindClass::PerHandle)
+            && self.cx.prelude.member(Ty::Entity, &t.text).is_some()
+        {
             let receiver = Box::new(Expr {
                 kind: ExprKind::SelfEntity,
                 ty: Ty::Entity,
@@ -14016,7 +14023,7 @@ impl Cx<'_> {
             name: Some(tr),
         } = base.kind()
         {
-            self.component.is_item()
+            self.component.is(KindClass::PerHandleWithState)
                 && matches!(stack.kind(), AK::Name(s) if s.text == "item")
                 && self.cx.prelude.traits.iter().any(|x| x.name == tr.text)
         } else {
@@ -15228,7 +15235,7 @@ impl Cx<'_> {
         args: &[Expr],
         at: TextRange,
     ) -> bool {
-        if self.component.is_brush() {
+        if self.component.is(KindClass::Tool) {
             return self.brush_world_change(receiver, member, at);
         }
         self.quiet = None;
@@ -15247,12 +15254,12 @@ impl Cx<'_> {
             Some("guest:block.near") => self.near_within(args),
             Some(t @ ("guest:input.held" | "guest:input.value")) => self.input_action(t, args),
             Some(t @ ("guest:world.set_block" | "guest:world.break_block"))
-                if self.component.is_brush() =>
+                if self.component.is(KindClass::Tool) =>
             {
                 let (callee, edits) = brush_edit_fix(t, args);
                 self.brush_fix = Some((t.to_string(), callee, edits));
             }
-            Some(crate::editor::DRAG) if self.component.is_gizmo() => {
+            Some(crate::editor::DRAG) if self.component.is(KindClass::AttachmentFor) => {
                 let sets = args
                     .iter()
                     .find(|a| a.label().is_some_and(|l| l.text == "sets"))
@@ -15307,7 +15314,7 @@ impl Cx<'_> {
             prelude.key_ns(&prelude.module),
             crate::items::snake(&self.component.name)
         );
-        if self.component.is_component() && self.cx.assets.has(&key, "team_kind") {
+        if self.component.is_attached() && self.cx.assets.has(&key, "team_kind") {
             return;
         }
         let comp = self.component.name.clone();
@@ -15378,7 +15385,7 @@ impl Cx<'_> {
             .map(|s| s.name.clone());
         let component = self
             .component
-            .gizmo_for
+            .for_type
             .as_ref()
             .map_or_else(|| self.component.name.clone(), |g| g.0.clone());
         let at = given.range;
@@ -16575,7 +16582,7 @@ impl Cx<'_> {
     fn may_wait(&mut self, at: TextRange, what: &str) {
         // A task an item starts belongs to the item, and ends when the item stops
         // being active; its handlers' own code doesn't wait yet [O6; items-1].
-        if self.component.is_item()
+        if self.component.is(KindClass::PerHandleWithState)
             && (self.timer || self.kind == BodyKind::Handler || self.handler_fn)
         {
             self.item_waits(at, what);
@@ -16674,7 +16681,7 @@ impl Cx<'_> {
             self.report(diag(|| Diagnostic::error("P0838", at, "`predicted` code can't `wait`.")
                     .help("If the server disagrees, the player's machine must undo it at once. For something over time, use an engine motion or a timer.")
                     .fix("Remove the wait", self.stmt_node, String::new())));
-        } else if (self.timer || self.kind == BodyKind::Handler) && self.component.is_editor() {
+        } else if (self.timer || self.kind == BodyKind::Handler) && self.component.on_editor() {
             // Editor code never waits [E4, E5]: the editor's check says so at the
             // wait itself (P0951), as it does in an editor's function.
         } else if (self.timer || self.kind == BodyKind::Handler) && self.start_args {
@@ -16691,7 +16698,7 @@ impl Cx<'_> {
                 )
                 .help("make the waiting call inside the started function")
             }));
-        } else if self.timer && self.component.is_block() {
+        } else if self.timer && self.component.is(KindClass::PerHandle) {
             self.report(diag(|| {
                 Diagnostic::error(
                     "P0806",
@@ -16734,7 +16741,7 @@ impl Cx<'_> {
     /// starting. The interval read is the one the engine is answered after the
     /// code: code that changes its own interval is felt at the next run.
     fn timer_run(&mut self, h: ast::Handler<'_>, body: Vec<Stmt>) -> Vec<Stmt> {
-        if self.component.is_block() {
+        if self.component.is(KindClass::PerHandle) {
             self.block_timer(h);
             return body;
         }
@@ -17147,7 +17154,7 @@ impl Cx<'_> {
     #[allow(clippy::type_complexity)]
     fn event_ref(&mut self, e: ast::Expr<'_>) -> Option<Result<(EventWait, Ty), ()>> {
         let range = e.range();
-        let script = |c: &ComponentSig, ev: &crate::items::EventDecl, module: &str| {
+        let script = |c: &UnitSig, ev: &crate::items::EventDecl, module: &str| {
             let name = format!("{module}:{}.{}", crate::items::snake(&c.name), ev.name);
             let values: Vec<Ty> = ev.params.iter().map(|(_, t)| t).copied().collect();
             let gives = match values.as_slice() {
@@ -17175,7 +17182,7 @@ impl Cx<'_> {
         // them [K1].
         let module = self.cx.prelude.key_ns(&self.cx.prelude.module).to_string();
         let (me, comps) = (self.component, self.cx.components);
-        let found: Option<(EventWait, Ty, Option<&ComponentSig>)> = match e.kind() {
+        let found: Option<(EventWait, Ty, Option<&UnitSig>)> = match e.kind() {
             AK::Name(t) if self.lookup(&t.text).is_none() && me.var(&t.text).is_none() => {
                 let c = me;
                 let ev = c.events.iter().find(|ev| ev.name == t.text)?;
@@ -17290,7 +17297,7 @@ impl Cx<'_> {
             }));
             return Some(Err(()));
         }
-        if me.is_block() {
+        if me.is(KindClass::PerHandle) {
             self.report(diag(|| {
                 Diagnostic::error(
                     "P0820",
@@ -17802,7 +17809,7 @@ impl Cx<'_> {
 /// ([`crate::items::HandlerSig::source`]): leave, unless the thing that raised it is
 /// the one this entity's setting points at. `from` is the handler's first
 /// parameter, the raiser's lasting id.
-pub fn source_filter(comp: &ComponentSig, setting: usize, from: LocalId, range: TextRange) -> Stmt {
+pub fn source_filter(comp: &UnitSig, setting: usize, from: LocalId, range: TextRange) -> Stmt {
     let at = TextRange::empty(range.start);
     Stmt::If {
         cond: Expr {
@@ -18069,7 +18076,7 @@ fn thing_entity(thing: Box<Expr>, range: TextRange) -> Expr {
 
 /// What client code reads of item `c` the local player holds (`me.Wand`): its synced
 /// vars, in their order, as a struct named after the item [items-1, R12.3].
-pub fn held_view(c: &crate::items::ComponentSig) -> Ty {
+pub fn held_view(c: &crate::items::UnitSig) -> Ty {
     Ty::strukt(crate::ty::StructTy {
         name: c.name.clone(),
         fields: c
@@ -18466,7 +18473,7 @@ fn arm_leaves(stmts: &[Stmt]) -> bool {
 /// with no world (the engine calls it in `pure` mode), so it can't call functions,
 /// emit, wait, start, fail or touch amounts, and it sets only the vars a saved copy
 /// carries as plain values or an enum's case (versioning-2: the engine's E2).
-fn upgrade_rules(body: &[Stmt], comp: &ComponentSig, diags: &mut Vec<Diagnostic>) {
+fn upgrade_rules(body: &[Stmt], comp: &UnitSig, diags: &mut Vec<Diagnostic>) {
     fn refuse(diags: &mut Vec<Diagnostic>, range: TextRange, what: &str) {
         diags.push(
             Diagnostic::error("P0966", range, format!("an upgrade can't {what}")).help(
@@ -18517,7 +18524,7 @@ fn upgrade_rules(body: &[Stmt], comp: &ComponentSig, diags: &mut Vec<Diagnostic>
         false
     });
     // Only vars a saved copy carries as plain values, or an enum's case, can be set.
-    fn sets(list: &[Stmt], comp: &ComponentSig, diags: &mut Vec<Diagnostic>) {
+    fn sets(list: &[Stmt], comp: &UnitSig, diags: &mut Vec<Diagnostic>) {
         for s in list {
             match s {
                 Stmt::Assign {

@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 
 use patina_sema::brains::{HookMember, SlotShape};
 use patina_sema::diag::Diagnostic;
-use patina_sema::items::{Assets, ComponentSig};
+use patina_sema::items::{Assets, UnitSig};
 
 /// The members the last build's brain files named, by the brain file and the name
 /// as written. Kept in the dialect's memory between builds.
@@ -29,7 +29,7 @@ impl BrainNames {
     /// components no longer have, while the brain files still name them: an error
     /// at each one's component. Then this build's names are remembered for the
     /// next.
-    pub fn gone(&mut self, assets: &Assets, components: &[ComponentSig]) -> Vec<Diagnostic> {
+    pub fn gone(&mut self, assets: &Assets, components: &[UnitSig]) -> Vec<Diagnostic> {
         let mut out = Vec::new();
         let named = |file: &str, written: &str| {
             assets
@@ -45,7 +45,7 @@ impl BrainNames {
         for ((file, written), was) in &self.0 {
             let Some(c) = components
                 .iter()
-                .find(|c| c.is_component() && c.name == was.component)
+                .find(|c| c.is_attached() && c.name == was.component)
             else {
                 continue;
             };
@@ -75,7 +75,7 @@ impl BrainNames {
             );
         }
         self.0.clear();
-        for c in components.iter().filter(|c| c.is_component()) {
+        for c in components.iter().filter(|c| c.is_attached()) {
             for h in &c.hooks {
                 let member = match h.member {
                     HookMember::Fn(i) => c.fns[i].name.clone(),

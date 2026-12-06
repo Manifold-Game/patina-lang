@@ -687,7 +687,7 @@ pub fn contract_check(tree: &SyntaxNode, host: Words<'_>) -> Vec<crate::Diagnost
 /// (A deprecated function or event is warned where it is called or heard.)
 pub fn deprecated_uses(
     prelude: &crate::prelude::HostPrelude,
-    components: &[crate::items::ComponentSig],
+    components: &[crate::items::UnitSig],
     files: &[(&str, &SyntaxNode)],
 ) -> Vec<(String, crate::Diagnostic)> {
     let mut out = Vec::new();
@@ -720,7 +720,7 @@ pub fn deprecated_uses(
         prelude.origins.get(name).cloned().or_else(|| {
             components
                 .iter()
-                .find(|c| c.is_component() && c.name == name)
+                .find(|c| c.is_attached() && c.name == name)
                 .and_then(|c| c.foreign.clone())
         })
     };
@@ -748,7 +748,7 @@ pub fn deprecated_uses(
 /// mod declares itself is its own.
 pub fn optional_uses(
     prelude: &crate::prelude::HostPrelude,
-    components: &[crate::items::ComponentSig],
+    components: &[crate::items::UnitSig],
     files: &[(&str, &SyntaxNode)],
 ) -> Vec<(String, crate::Diagnostic)> {
     let mut out = Vec::new();
@@ -765,7 +765,7 @@ pub fn optional_uses(
             .or_else(|| {
                 components
                     .iter()
-                    .find(|c| (c.is_component() || c.is_block()) && c.name == name)
+                    .find(|c| (c.is_attached() || c.is(KindClass::PerHandle)) && c.name == name)
                     .and_then(|c| c.foreign.clone())
             })
             .filter(|m| prelude.optional.contains(m))

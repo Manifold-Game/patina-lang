@@ -44,7 +44,7 @@ use patina_ir::{
     BinOp, Callee, Expr, Function, GlobalId, Inst, Local, MemTy, Module, Operand, UnOp, ValTy,
     runtime,
 };
-use patina_sema::{ComponentSig, Const, HostPrelude, Ty};
+use patina_sema::{Const, HostPrelude, Ty, UnitSig};
 use patina_wasm::abi;
 
 use crate::codec::{self, read_varint, read_varint32};
@@ -226,7 +226,7 @@ pub enum Kind {
 pub struct Brush<'a> {
     /// Its index among the mod's components (its frame's slot in the table).
     pub index: usize,
-    pub sig: &'a ComponentSig,
+    pub sig: &'a UnitSig,
     /// `<mod>:<snake name>`: its id and its `invoke` entry.
     pub id: String,
     pub kind: Kind,

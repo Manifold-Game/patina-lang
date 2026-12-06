@@ -18,7 +18,7 @@ use patina_ir::build::{FnBuilder, i32c, i64c, l};
 use patina_ir::lower::{SERVER_BEGIN, SERVER_END, flat, flat_result};
 use patina_ir::{BinOp, Expr, Function, Inst, Local, MemTy, Module, Operand, ValTy};
 use patina_sema::items::FnSig;
-use patina_sema::{ComponentSig, HostPrelude, Ty};
+use patina_sema::{HostPrelude, Ty, UnitSig};
 
 use crate::decls::{snake, type_id};
 use crate::glue::Glue;
@@ -83,7 +83,7 @@ pub fn signature(prelude: &HostPrelude, f: &FnSig, amount: &dyn Fn(u16) -> Strin
 
 /// Whether a `pub fn` of a `pub` component is one other mods may call
 /// ([`HostPrelude::not_callable`]).
-pub fn callable(prelude: &HostPrelude, c: &ComponentSig, f: &FnSig) -> bool {
+pub fn callable(prelude: &HostPrelude, c: &UnitSig, f: &FnSig) -> bool {
     // The function made to read a `pub var` or a `pub let`: other mods read them so
     // [K2b; the owner, 2026-11-20; X4]. Another var's or setting's stays the mod's,
     // and so does the one made to change a `pub var` inside its mod [C3].
@@ -474,7 +474,7 @@ impl Glue<'_> {
 
     /// `patina.remote.<mod>::<Component>.<fn>(handle, id, params…) -> results`: a
     /// dependency's function on another entity, through the host.
-    pub fn foreign_entry(&self, c: &ComponentSig, f: &FnSig) -> Result<Function, String> {
+    pub fn foreign_entry(&self, c: &UnitSig, f: &FnSig) -> Result<Function, String> {
         let module = c
             .foreign
             .as_deref()
@@ -487,7 +487,7 @@ impl Glue<'_> {
         // A dependency's `extend` function: its receiver is the entity the call is
         // made on, and goes first in its arguments, to a free function [K2c]; or,
         // of a value other than an entity's, that value's bytes (X4 batch).
-        let free = !c.is_component();
+        let free = !c.is_attached();
         let own: &[patina_sema::items::HandlerParam] =
             if free { &f.params[1..] } else { &f.params };
         let recv = match c.holder {
@@ -637,7 +637,7 @@ impl Glue<'_> {
 
     /// `patina.has.<Component>(handle) -> bool` for a dependency's component: its
     /// base part, read through the bundle of the run by its type id.
-    pub fn foreign_has_fn(&self, m: &mut Module, c: &ComponentSig) -> Result<Function, String> {
+    pub fn foreign_has_fn(&self, m: &mut Module, c: &UnitSig) -> Result<Function, String> {
         let module = c
             .foreign
             .as_deref()
@@ -986,7 +986,7 @@ impl Glue<'_> {
     /// key, results…)`: a dependency's function that waits, through the host's
     /// `call-waiting` [crossmod-1 W]. It answers at once (its result, or its
     /// failure's value) or with the key its result comes on.
-    pub fn remote_wait_entry(&self, c: &ComponentSig, f: &FnSig) -> Result<Function, String> {
+    pub fn remote_wait_entry(&self, c: &UnitSig, f: &FnSig) -> Result<Function, String> {
         let module = c
             .foreign
             .as_deref()

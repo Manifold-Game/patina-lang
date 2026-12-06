@@ -15,7 +15,7 @@
 //!
 //! | Hook | When | What it sees |
 //! |---|---|---|
-//! | [`Dialect::item`] | each declaration of a host kind | [`ItemApi`] |
+//! | [`Dialect::item`] | each step of reading a declaration of a host kind | [`ItemApi`], [`ItemStep`] |
 //! | [`Dialect::mod_signatures`] | once every file's items exist | [`ModSigs`] |
 //! | [`Dialect::enter_body`] | a body's check starts | [`BodyHead`] |
 //! | [`Dialect::resolve`] | a name, member or call the core can't resolve | [`BodyApi`], [`Query`] |
@@ -89,8 +89,9 @@ mod api;
 mod codes;
 
 pub use api::{
-    BodyApi, BodyHead, BodyIn, BodyStart, EffectAtom, EffectSite, HandlerEffects, ItemApi, MadeIn,
-    Mark, ModBodies, ModOutputs, ModSigs, Query, Summaries, SurfaceItem,
+    BodyApi, BodyHead, BodyIn, BodyStart, EffectAtom, EffectSite, HandlerEffects, HandlerForm,
+    HandlerHead, ItemApi, ItemStep, MadeIn, Mark, ModBodies, ModOutputs, ModSigs, Query, Summaries,
+    SurfaceItem,
 };
 pub use codes::{CORE_CODES, CodeInfo, check_codes};
 
@@ -125,14 +126,17 @@ pub trait Dialect: Send + Sync {
         Box::new(())
     }
 
-    /// One declaration of a host kind, as its item is read: join a definition file,
-    /// fill the kind's own data in, refuse a member the kind doesn't take.
-    ///
-    /// Not called yet: the item pass still reads Manifold's kinds itself
-    /// (bridge(stage 4): the item pass calls this for each host kind).
+    /// One declaration of a host kind, at each step of the core's reading of it
+    /// ([`ItemStep`]): join a definition file and keep the kind's data
+    /// ([`crate::UnitSig::ext`]) at its head, refuse a member or a handler the kind
+    /// doesn't take, check a var or a handler the core has read, check the whole unit
+    /// when it is done. Whether the core reads on: `false` drops the declaration at
+    /// its head and refuses a member or a handler; at every other step it is
+    /// ignored. The default reads everything and keeps nothing.
     #[inline(never)]
-    fn item(&self, cx: &mut ItemApi<'_>) {
-        let _ = cx;
+    fn item(&self, cx: &mut ItemApi<'_, '_>, step: ItemStep<'_, '_>) -> bool {
+        let _ = (cx, step);
+        true
     }
 
     /// Once every file's items exist: rules over the whole mod's signatures, which

@@ -981,8 +981,8 @@ impl Server {
                             self.probe(&root, &path, &rel, &text, recv, (recv.1, offset))?;
                         // What the code at the cursor may call: a brush's or a
                         // gizmo's own members there, and no others [E1].
-                        let holder = complete::holder_at(&a, &rel, offset);
-                        (from, complete::members(&probed, ty, holder))
+                        let class = complete::class_at(&a, &rel, offset);
+                        (from, complete::members(&probed, ty, class))
                     }
                 }
             }

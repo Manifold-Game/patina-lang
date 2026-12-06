@@ -35,7 +35,7 @@ use patina_syntax::TextRange;
 
 use patina_sema::diag::Diagnostic;
 use patina_sema::dialect::HandlerEffects;
-use patina_sema::items::{ComponentSig, snake};
+use patina_sema::items::{UnitSig, snake};
 use patina_sema::prelude::HostPrelude;
 use patina_sema::thir::TypedBody;
 
@@ -83,7 +83,7 @@ struct Summary {
 }
 
 /// The part a var lives in and its field there: `(patina-frost:frost_staff--public, 0)`.
-pub fn var_field(mod_id: &str, c: &ComponentSig, var: usize) -> (String, u32) {
+pub fn var_field(mod_id: &str, c: &UnitSig, var: usize) -> (String, u32) {
     let audience = c.vars[var].audience;
     let base = snake(&c.name);
     let key = match audience.part_suffix() {
@@ -143,7 +143,7 @@ pub struct BodyIn<'a> {
 
 /// Check the mod's predicted handlers and find their effects (module docs).
 pub fn check(
-    components: &[ComponentSig],
+    components: &[UnitSig],
     prelude: &HostPrelude,
     mod_id: &str,
     bodies: &[BodyIn<'_>],

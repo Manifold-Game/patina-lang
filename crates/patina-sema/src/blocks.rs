@@ -22,7 +22,7 @@ use patina_syntax::ast::{self, ExprKind};
 use patina_syntax::{SyntaxKind, SyntaxToken, TextRange};
 
 use crate::diag::{Diagnostic, Edit};
-use crate::items::{BlockSig, ComponentSig, ItemCx};
+use crate::items::{BlockSig, ItemCx, UnitSig};
 use crate::surface::Words;
 use patina_host::surface::{SideRole, TriggerOptionClass};
 
@@ -126,7 +126,7 @@ pub fn block_sig(
 
 /// `var` in a block [B2]: its state belongs in its definition. The help says
 /// what to add, and the fix adds it there and takes the `var` out.
-pub fn var_in_block(v: ast::VarMember<'_>, sig: &ComponentSig, src: &str) -> Diagnostic {
+pub fn var_in_block(v: ast::VarMember<'_>, sig: &UnitSig, src: &str) -> Diagnostic {
     let at = v.syntax().token_text("var").map_or(v.range(), |t| t.range);
     let mut d = Diagnostic::error(
         "P0455",
@@ -134,7 +134,7 @@ pub fn var_in_block(v: ast::VarMember<'_>, sig: &ComponentSig, src: &str) -> Dia
         "Blocks keep their state in their definition, not in the script.",
     );
     let Some(name) = v.name() else { return d };
-    let def = sig.block.as_ref().and_then(|b| b.def.as_ref());
+    let def = sig.block().and_then(|b| b.def.as_ref());
     let file = def.map_or("the block's definition", BlockDef::file_name);
     // What the var holds, as a property: a bool, or a whole number from 0.
     let init = v.init().and_then(|e| match e.kind() {
@@ -403,7 +403,7 @@ pub struct SettingValue {
 
 /// What is said of a block's or a component's `on catch_up` once its members are
 /// read: `missed` counts the runs of its own timer, so it needs exactly one [B5].
-pub fn check_catch_up(sig: &ComponentSig, diags: &mut Vec<Diagnostic>) {
+pub fn check_catch_up(sig: &UnitSig, diags: &mut Vec<Diagnostic>) {
     // With no timer it misses nothing, and with several this compiler can't say
     // which.
     let timers = sig.handlers.iter().filter(|h| h.every.is_some()).count();
@@ -439,8 +439,8 @@ pub const CONTAINER_LAYOUT: &str = "manifold:container_layout";
 /// What is said of a block's `needs` of the container its cell hosts
 /// (`needs storage: Inventory`) [B3; the owner's decision, 2026-12-04]: its
 /// definition names the layout, which says its slots.
-pub fn container_need(c: &ComponentSig, n: &crate::items::NeedSig) -> Option<Diagnostic> {
-    let def = c.block.as_ref()?.def.as_ref()?;
+pub fn container_need(c: &UnitSig, n: &crate::items::NeedSig) -> Option<Diagnostic> {
+    let def = c.block()?.def.as_ref()?;
     if def.traits.iter().any(|t| t == CONTAINER_LAYOUT) {
         return None;
     }
@@ -462,8 +462,8 @@ pub fn container_need(c: &ComponentSig, n: &crate::items::NeedSig) -> Option<Dia
 
 /// What is said of a block once its members are read: its `use` and its
 /// definition's settings [B1]. Its `catch_up`'s count is [`check_catch_up`]'s.
-pub fn check_block(sig: &ComponentSig, diags: &mut Vec<Diagnostic>) {
-    let Some(b) = &sig.block else { return };
+pub fn check_block(sig: &UnitSig, diags: &mut Vec<Diagnostic>) {
+    let Some(b) = sig.block() else { return };
     let Some(def) = &b.def else { return };
     // A name the engine keeps for a block's orientation or connections: it would
     // refuse the whole type at boot.
@@ -537,12 +537,8 @@ pub fn check_block(sig: &ComponentSig, diags: &mut Vec<Diagnostic>) {
 /// properties of the definition and values they take (P0625), and each state's
 /// loot table is one the mod or its dependencies declare (P0615). The rest of a
 /// state (its light, model, textures) is the engine's to check, at load.
-pub fn check_states(
-    sig: &ComponentSig,
-    assets: &crate::items::Assets,
-    diags: &mut Vec<Diagnostic>,
-) {
-    let Some(def) = sig.block.as_ref().and_then(|b| b.def.as_ref()) else {
+pub fn check_states(sig: &UnitSig, assets: &crate::items::Assets, diags: &mut Vec<Diagnostic>) {
+    let Some(def) = sig.block().and_then(|b| b.def.as_ref()) else {
         return;
     };
     for s in &def.states {
@@ -695,7 +691,7 @@ fn fits(value: &str, ty: crate::ty::Ty) -> bool {
 pub fn timer_form(
     h: ast::Handler<'_>,
     words: Words<'_>,
-    sig: &ComponentSig,
+    sig: &UnitSig,
 ) -> Option<crate::items::BlockTimer> {
     use crate::items::BlockTimer;
     let written = h.interval()?;
@@ -771,7 +767,7 @@ impl Part {
 /// out from numbers and the block's settings, or a whole count of ticks.
 pub(crate) fn interval(
     e: ast::Expr<'_>,
-    sig: &ComponentSig,
+    sig: &UnitSig,
 ) -> Option<(f64, bool, crate::items::Interval)> {
     use crate::items::Interval;
     let p = part(e, sig)?;
@@ -799,7 +795,7 @@ pub(crate) fn interval(
 
 /// Whether an interval of a block's timer uses a setting in a way the engine can't
 /// follow, so a change of it is felt only after a restart: the setting's name.
-pub(crate) fn fixed_setting(e: ast::Expr<'_>, sig: &ComponentSig) -> Option<String> {
+pub(crate) fn fixed_setting(e: ast::Expr<'_>, sig: &UnitSig) -> Option<String> {
     let p = part(e, sig)?;
     if !p.fixed {
         return None;
@@ -811,7 +807,7 @@ pub(crate) fn fixed_setting(e: ast::Expr<'_>, sig: &ComponentSig) -> Option<Stri
 }
 
 /// [`interval`]'s working out of a part.
-fn part(e: ast::Expr<'_>, sig: &ComponentSig) -> Option<Part> {
+fn part(e: ast::Expr<'_>, sig: &UnitSig) -> Option<Part> {
     use crate::ty::Ty;
     match e.kind() {
         ExprKind::Literal(t) => match t.kind {
@@ -944,7 +940,7 @@ fn part(e: ast::Expr<'_>, sig: &ComponentSig) -> Option<Part> {
 pub fn timer_refused(
     h: ast::Handler<'_>,
     words: Words<'_>,
-    sig: &ComponentSig,
+    sig: &UnitSig,
     at: TextRange,
 ) -> Vec<Diagnostic> {
     let mut out = Vec::new();
@@ -983,7 +979,7 @@ pub fn timer_refused(
 }
 
 /// P0471: the first name in `x` that is no setting of the block.
-fn not_setting(x: ast::Expr<'_>, sig: &ComponentSig, what: &str) -> Option<Diagnostic> {
+fn not_setting(x: ast::Expr<'_>, sig: &UnitSig, what: &str) -> Option<Diagnostic> {
     let bad =
         x.0.descendant_tokens()
             .iter()
@@ -1010,7 +1006,7 @@ fn how_often_unknown(at: TextRange) -> Diagnostic {
 /// the engine can't follow (`1 / fire_rate`, `grow_time + 5s`): it is worked out
 /// when the mod loads, so a change of the setting is felt after a restart
 /// [blocks-1b].
-pub fn timer_fixed(h: ast::Handler<'_>, words: Words<'_>, sig: &ComponentSig) -> Vec<Diagnostic> {
+pub fn timer_fixed(h: ast::Handler<'_>, words: Words<'_>, sig: &UnitSig) -> Vec<Diagnostic> {
     let Some(written) = h.interval() else {
         return Vec::new();
     };
@@ -1044,7 +1040,7 @@ pub fn timer_fixed(h: ast::Handler<'_>, words: Words<'_>, sig: &ComponentSig) ->
 
 /// A number, a quantity in seconds, a setting's value (its definition's, else its
 /// default) or arithmetic of them.
-pub(crate) fn number(e: ast::Expr<'_>, sig: &ComponentSig) -> Option<f64> {
+pub(crate) fn number(e: ast::Expr<'_>, sig: &UnitSig) -> Option<f64> {
     match e.kind() {
         ExprKind::Literal(t) => match t.kind {
             // A count of ticks: how long one is is the world's to say.
@@ -1074,11 +1070,10 @@ pub(crate) fn number(e: ast::Expr<'_>, sig: &ComponentSig) -> Option<f64> {
 }
 
 /// A setting's value: what the block's definition gives it, else its default.
-fn setting_value(sig: &ComponentSig, name: &str) -> Option<f64> {
+fn setting_value(sig: &UnitSig, name: &str) -> Option<f64> {
     let (_, s) = sig.setting(name)?;
     let given = sig
-        .block
-        .as_ref()
+        .block()
         .and_then(|b| b.def.as_ref())
         .and_then(|d| d.settings.iter().find(|v| v.name == name));
     if let Some(v) = given {
@@ -1141,9 +1136,9 @@ pub fn block_schema_kind(ty: crate::ty::Ty) -> Option<String> {
 /// that needs one offers no trait and does not wait: its cell's records are read
 /// when one of its runs starts.
 pub fn needed_by_block(
-    block: &ComponentSig,
+    block: &UnitSig,
     need: &crate::items::NeedSig,
-    held: &ComponentSig,
+    held: &UnitSig,
 ) -> Vec<Diagnostic> {
     let at = need.component_range;
     let name = &held.name;
@@ -1259,7 +1254,7 @@ pub fn needed_by_block(
 pub fn chance_in_if(
     h: ast::Handler<'_>,
     words: Words<'_>,
-    sig: &ComponentSig,
+    sig: &UnitSig,
     form: &crate::items::BlockTimer,
 ) -> Option<Diagnostic> {
     use crate::items::BlockTimer;
@@ -1387,7 +1382,7 @@ impl Chance {
 
 /// The chance that `cond`, a draw compared with a bound (`random(in: 0..99) < 5`,
 /// `0.1 > random(in: 0.0..1.0)`), holds.
-fn drawn_chance(cond: ast::Expr<'_>, sig: &ComponentSig) -> Option<Chance> {
+fn drawn_chance(cond: ast::Expr<'_>, sig: &UnitSig) -> Option<Chance> {
     let ExprKind::Binary {
         lhs: Some(a),
         op,

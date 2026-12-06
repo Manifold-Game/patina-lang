@@ -2,12 +2,14 @@
 //! and a struct's field defaults (S4 = IR-F10d). Each case is a reviewer's probe.
 
 mod review_sema_support;
+use patina_backend::HostBackend as _;
 use review_sema_support::{assets, backend, probe, read};
 
 /// Each setting of the first component of `src` with its tooltip, read against the
 /// real host prelude.
 fn tooltips(src: &str) -> Option<Vec<(String, Option<String>)>> {
-    let prelude = backend()?.prelude();
+    let backend = backend()?;
+    let prelude = backend.prelude();
     let parse = patina_syntax::parse_file(src);
     assert!(parse.errors.is_empty(), "{:?}", parse.errors);
     let assets = assets();
@@ -20,6 +22,7 @@ fn tooltips(src: &str) -> Option<Vec<(String, Option<String>)>> {
             src,
             amounts: &[],
             file: "",
+            dialect: backend.dialect(),
         },
     );
     Some(

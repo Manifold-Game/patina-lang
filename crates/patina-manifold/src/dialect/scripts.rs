@@ -19,12 +19,12 @@ use patina_sema::items::closest;
 /// 2026-12-05].
 pub fn check_scripts(
     uses: &[ScriptUse],
-    components: &[patina_sema::items::ComponentSig],
+    components: &[patina_sema::items::UnitSig],
     computes_only: &BTreeSet<(usize, usize)>,
 ) -> Vec<Diagnostic> {
     let mut out = Vec::new();
     let comps: Vec<usize> = (0..components.len())
-        .filter(|&i| components[i].is_component() && components[i].foreign.is_none())
+        .filter(|&i| components[i].is_attached() && components[i].foreign.is_none())
         .collect();
     let own = own_script_fn;
     for u in uses {

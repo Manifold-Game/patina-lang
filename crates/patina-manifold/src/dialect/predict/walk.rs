@@ -3,7 +3,7 @@
 
 use patina_syntax::TextRange;
 
-use patina_sema::items::{Audience, ComponentSig};
+use patina_sema::items::{Audience, UnitSig};
 use patina_sema::prelude::{HostPrelude, Predicted};
 use patina_sema::thir::{Expr, ExprKind, LocalId, Place, Stmt, children};
 
@@ -12,7 +12,7 @@ use super::{BodyIn, CURRENT, Which, cooldown_key};
 /// The mod being checked: its units, the host, and the mod's id (effect keys are in
 /// its namespace).
 pub(super) struct Pass<'a> {
-    pub(super) components: &'a [ComponentSig],
+    pub(super) components: &'a [UnitSig],
     pub(super) prelude: &'a HostPrelude,
     pub(super) mod_id: &'a str,
 }
@@ -476,7 +476,7 @@ impl Pass<'_> {
                 // body (and given it first where it asks that): both machines run it
                 // [K3; base-lib-4].
                 let f = &c.fns[*func];
-                let first = if c.is_component() {
+                let first = if c.is_attached() {
                     args.first().map_or(Whose::Other, |a| whose(a, w.params))
                 } else {
                     whose(entity, w.params)

@@ -9,7 +9,7 @@
 use patina_sema::brains::*;
 use patina_sema::diag::Diagnostic;
 use patina_sema::interface::DepFn;
-use patina_sema::items::{Assets, ComponentSig, a_type, closest, type_name};
+use patina_sema::items::{Assets, UnitSig, a_type, closest, type_name};
 use patina_sema::prelude::HostPrelude;
 use patina_sema::ty::{Repr, Ty};
 
@@ -284,7 +284,7 @@ fn fits_dep(
 }
 
 /// The member `name` of component `c`, if it has one a brain can name.
-fn member_of(c: &ComponentSig, name: &str) -> Option<HookMember> {
+fn member_of(c: &UnitSig, name: &str) -> Option<HookMember> {
     c.func(name)
         .filter(|(_, f)| own_fn(f))
         .map(|(i, _)| HookMember::Fn(i))
@@ -298,7 +298,7 @@ fn own_fn(f: &patina_sema::items::FnSig) -> bool {
 }
 
 /// Every name of `c` a brain can name.
-fn names_of(c: &ComponentSig) -> impl Iterator<Item = &str> {
+fn names_of(c: &UnitSig) -> impl Iterator<Item = &str> {
     c.fns
         .iter()
         .filter(|f| own_fn(f))
@@ -315,7 +315,7 @@ const BOTH_WAYS: &str = "Brain files are checked against the scripts they name, 
 fn resolve(
     place: &Place<'_>,
     prelude: &HostPrelude,
-    components: &[ComponentSig],
+    components: &[UnitSig],
     comps: &[usize],
     deps: &[DepFn],
     out: &mut Vec<(String, Diagnostic)>,
@@ -471,7 +471,7 @@ fn resolve(
 fn resolve_world(
     place: &Place<'_>,
     rest: &str,
-    components: &[ComponentSig],
+    components: &[UnitSig],
     comps: &[usize],
     out: &mut Vec<(String, Diagnostic)>,
 ) -> Found {
@@ -544,7 +544,7 @@ fn resolve_world(
 /// wrong. True when the hook is recorded.
 fn fits(
     place: &Place<'_>,
-    c: &ComponentSig,
+    c: &UnitSig,
     m: HookMember,
     prelude: &HostPrelude,
     out: &mut Vec<(String, Diagnostic)>,
@@ -686,7 +686,7 @@ fn fits(
 pub fn check_mod(
     prelude: &HostPrelude,
     assets: &Assets,
-    components: &mut [ComponentSig],
+    components: &mut [UnitSig],
     deps: &[DepFn],
 ) -> Vec<(String, Diagnostic)> {
     let mut out = Vec::new();
@@ -795,7 +795,7 @@ pub fn check_mod(
         p.runs.dedup();
     }
     let comps: Vec<usize> = (0..components.len())
-        .filter(|&i| components[i].is_component())
+        .filter(|&i| components[i].is_attached())
         .collect();
     let mut found: Vec<(usize, HookUse, Vec<String>)> = Vec::new();
     let mut heard: Vec<(usize, usize, String, Vec<String>)> = Vec::new();
@@ -873,7 +873,7 @@ pub fn check_mod(
 /// this compiler doesn't build.
 fn resolve_event(
     place: &Place<'_>,
-    components: &[ComponentSig],
+    components: &[UnitSig],
     comps: &[usize],
     out: &mut Vec<(String, Diagnostic)>,
 ) -> Option<(usize, usize)> {
