@@ -68,6 +68,9 @@
   },
   "reserved": ["component", "sync"],
   "words": {
-    "declaration": "component"
+    "declaration": "component",
+    "holder": "component",
+    "holders": "components",
+    "carrier": "entity"
   }
 }

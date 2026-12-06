@@ -8493,9 +8493,19 @@ impl Cx<'_> {
                 Holder::Block => "a block type",
                 _ => "a type",
             });
+        let words = self.cx.prelude.words();
+        let holder = words.noun("holder");
         if let Some(what) = other {
-            return Diagnostic::error("P0210", at, format!("`{name}` is {what}, not a component"))
-                .help("`with` names components: what an entity carries");
+            return Diagnostic::error(
+                "P0210",
+                at,
+                format!("`{name}` is {what}, not {}", crate::surface::a(holder)),
+            )
+            .help(format!(
+                "`with` names {}: what {} carries",
+                words.noun("holders"),
+                crate::surface::a(words.noun("carrier"))
+            ));
         }
         // A trait the mod keeps to itself: only a `pub` trait's offers are found on
         // an entity, any mod's, since only those reach the host [X3; independent
@@ -8516,7 +8526,7 @@ impl Cx<'_> {
             .iter()
             .filter(|c| c.is_component())
             .map(|c| c.name.as_str());
-        let mut d = Diagnostic::error("P0210", at, format!("there is no component `{name}`"));
+        let mut d = Diagnostic::error("P0210", at, format!("there is no {holder} `{name}`"));
         if let Some(c) = closest(name, known) {
             d = d.help(format!("did you mean `{c}`?"));
         }

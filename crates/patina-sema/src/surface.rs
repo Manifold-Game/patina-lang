@@ -159,6 +159,43 @@ impl<'p> Words<'p> {
     pub fn word(self, role: &str, default: &'p str) -> &'p str {
         self.0.word(role, default)
     }
+
+    /// The noun a message says for one of the host's things: the profile's word for
+    /// `role`, else the core's own neutral noun ([`NOUNS`]). `holder` reads
+    /// `component` on Manifold, `unit` on a host that doesn't say.
+    pub fn noun(self, role: &str) -> &'p str {
+        let neutral = NOUNS
+            .iter()
+            .find(|(r, _)| *r == role)
+            .map_or("thing", |(_, n)| *n);
+        self.0.word(role, neutral)
+    }
+}
+
+/// The roles a core message names a host's things by, each with the core's neutral
+/// noun: what the message says when the host's profile (`words`) doesn't fill the
+/// role. A plural is a role of its own, since a host's noun may not take an `s`.
+///
+/// | Role | Neutral noun | What it is | Manifold's |
+/// |---|---|---|---|
+/// | `holder` | unit | a declaration whose members code runs on a carrier | component |
+/// | `holders` | units | the plural | components |
+/// | `carrier` | entity | what carries holders | entity |
+pub const NOUNS: &[(&str, &str)] = &[
+    ("holder", "unit"),
+    ("holders", "units"),
+    ("carrier", "entity"),
+];
+
+/// `noun` with its article, as a message says it: "a component", "an entity". A
+/// noun that starts with `u` takes "a" ("a unit"): a host whose noun is said
+/// otherwise gives the phrase as a role of its own.
+pub fn a(noun: &str) -> String {
+    let article = match noun.chars().next() {
+        Some('a' | 'e' | 'i' | 'o') => "an",
+        _ => "a",
+    };
+    format!("{article} {noun}")
 }
 
 /// Which holder a class of declaration's members are held by.
@@ -505,3 +542,7 @@ pub fn case_modifier_label<'a>(
 pub fn context_role(profile: &SurfaceProfile, decl: &ContextDecl) -> Option<SideRole> {
     Some(profile.side(&decl.side)?.role)
 }
+
+#[cfg(test)]
+#[path = "../tests/src/surface_test.rs"]
+mod tests;
