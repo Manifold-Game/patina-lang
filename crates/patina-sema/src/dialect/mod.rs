@@ -53,6 +53,7 @@
 //! static QUIET: HostProfile = HostProfile {
 //!     name: "quiet",
 //!     codes: &[CodeInfo { code: "P9001", summary: "A tick handler emits an event" }],
+//!     borrows: &[],
 //! };
 //!
 //! impl Dialect for Quiet {

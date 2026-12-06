@@ -338,7 +338,7 @@ Two guard tests land with the stages that make them true:
 ## Risks
 
 - **Stack budget.** Hooks in `expr` and `name` would cost stack frames. Keep calls at leaves
-  and mark them `#[inline(never)]`. `tests/review_depth.rs` guards it.
+  and mark them `#[inline(never)]`. `patina-manifold/tests/review_depth.rs` guards it.
 - **Incremental correctness.** Plug-in data must enter every shape hash it can change.
 - **Diagnostics in broken files.** Recovery-path messages can change. The oracle lists every
   such change; conformance `mistakes/` fixtures that assert them are regenerated and reviewed,
@@ -653,3 +653,120 @@ how it parses or checks, so there is no list of differences.
 - `pub` is core visibility, not a profile modifier.
 - `HostPrelude.surface` joins the host's shape key, so a profile change rebuilds every
   mod.
+
+### Stage 3: Dialect, part 1 (2026-12-06)
+
+**Built.**
+
+- **The trait.** `patina_sema::dialect::Dialect` (`dialect/mod.rs`, `dialect/api.rs`):
+  `profile`, `new_memory`, `item`, `mod_signatures`, `enter_body`, `resolve`, `effect`,
+  `finish_body`, `made_bodies`, `mod_bodies` and `surface_marks`, each with a default that
+  does nothing. A hook sees narrow views, never `Cx`: `ItemApi`, `ModSigs` (the units, the
+  prelude, the assets, the dependencies' functions, and the dialect's memory between
+  builds), `BodyApi` (the typed body and a `report`), `MadeIn`, `ModBodies` (every body,
+  the texts, the scripts data files name, the manifest, `uses`, amounts) and `Summaries`
+  (access and purity). `ModOutputs` hands back diagnostics, diagnostics said after the
+  backend's check of the other files, effect sites and predictable functions.
+  `DataOnlyDialect` is the default: a host with no rules of its own is complete. The
+  dialect reaches the checker as `HostBackend::dialect()` (`Db`) or as `Front::new`'s third
+  argument (the interpreter's front end); `CheckCx` carries it.
+- **Called today:** `mod_signatures` (db and front), `finish_body` (at the end of
+  `check_body`, from an `#[inline(never)]` leaf, so the descent pays no stack),
+  `made_bodies` and `mod_bodies` (db; the front makes bodies too). `item`, `enter_body`,
+  `resolve`, `effect` and `surface_marks` have no call site yet (their docs say so): they
+  are stage 4's.
+- **Manifold's dialect** (`patina-manifold/src/dialect/`, `ManifoldDialect`) holds what
+  moved out of sema, each diagnostic verbatim: predicted code (`predict.rs`), client code,
+  editor code (`editor.rs`: the body rules, gizmo targets, brushes), request values
+  (`screen_values.rs`), block ranges (`ranges.rs`, at `finish_body`), the brain half of
+  hooks (`hooks.rs`), brain files against components (`brains.rs`, `brain_getters.rs`,
+  and `brain_names.rs`, db's former `brain_names` memory), block world checks
+  (`blocks.rs`), data-file scripts (`scripts.rs`, from `data::check_scripts`), platform
+  permissions (`permissions.rs`) and mint grants (`mint_grants.rs`, from db). Its moved
+  unit tests are in `patina-manifold/tests/src/dialect/`. `held_without_asking` and
+  `block_state_node` left `HostBackend`; `BodyRef` moved from patina-backend to sema.
+- **What stays core.** `purity.rs` (the core half of hooks: what computes only, closed
+  over calls, and a struct's functions, P0491), `effects::lines`, access, the
+  amounts db collects (host-neutral: `KindClass::Conserved`), and the brain data types and
+  per-item block rules in `brains.rs`, `blocks.rs` and `editor.rs`, which the item pass
+  reads (`// bridge(stage 4)`). `DepFn` and `surface_fns` moved to `interface.rs`, `snake`
+  to `items.rs`. Shared messages (P0201, P0501 to P0503, P0506) are made once in
+  `diag::common`.
+- **The summary engine.** `summary.rs`: `Lattice` and `summarize`, and `summarize_by` for
+  a fold that needs context. Gauss-Seidel: functions in the order given, calls in order,
+  folded in place, round after round until a round changes nothing, so a first-wins summary
+  is deterministic. Ported, with identical results: `mark_waits`, access's closure, purity's
+  closures, and predicted code's closure (in key order, callee absent is no change).
+- **The code registry.** `CORE_CODES` (generated, `dialect/core_codes.in`: 339 codes);
+  `HostProfile.codes` (Manifold's 52, each with its index title, `codes.in`) and
+  `HostProfile.borrows` (the core's codes a host's rules raise too: Manifold's P0491,
+  P0601, P0602, P0854, P0945). `check_codes` holds a host to it, asserted in debug builds
+  in `Db::new` and `Front::new`; `reference.rs::each_code_has_one_owner` keeps all three
+  lists exact against the sources and the index.
+- **Words.** `Words::noun(role)` gives the profile's `words` entry, else the core's
+  neutral noun (`surface::NOUNS`: `holder` unit, `holders` units, `carrier` entity), and
+  `surface::a` its article. P0210's messages read them; Manifold's `surface.json` fills the
+  three roles, so its text is unchanged.
+
+**Commits.**
+
+- 4cdc1169 `sema: a Dialect trait and a summary engine; Manifold's whole-mod passes move to patina-manifold`
+- ffef935a `sema: a code registry: the core's codes, a host's own, and the core's it borrows`
+- 45b60763 `sema: core messages name a host's things by role; P0210 reads Manifold's words`
+- this entry, with the dialect doc example's `borrows`
+
+**Oracle.** `oracle.py compare tools/oracle/baseline-207b5c6a.json`: "no difference in 261
+cases" at 4cdc1169 and at 45b60763 (binary sha256 `b7bdf917131a877af337ab263e4489cb6e2c7467aa8f7cf3ebf94d764da2274b`), against the baseline's engine
+and base checkouts. Diagnostic order held without a change: dialect diagnostics are said
+before purity's struct diagnostics (the old `hooks::check` order), db's stable sort by file
+and place does the rest, and `after_files` keeps permissions and mint grants after
+`check_screens`.
+
+**Tests.**
+
+- `cargo test --workspace --no-fail-fast`: 2489 passed, 0 failed, 3 ignored (stage 2: 2479). Moved, not lost: the
+  two permissions unit tests and `review_depth.rs` (17 tests, now
+  `patina-manifold/tests/review_depth.rs`, running the checker with Manifold's dialect and
+  the predicted pass) went from patina-sema to patina-manifold. New: three summary-engine
+  tests, two `check_codes` tests, two noun tests, `each_code_has_one_owner`, and the two
+  doc examples (`dialect`, `summary`).
+- `docs/reference/errors/README.md` regenerated: the moved codes are raised in
+  patina-manifold's files.
+- clippy `--workspace --all-targets -D warnings`, `cargo fmt --all`, `split_tests --check`
+  and `git diff --check`: clean.
+
+**Size.** patina-sema `src`: 53,213 lines before, 48,237 after (−4,976).
+patina-manifold `src`: 61,211 before, 67,759 after (+6,548; the difference beyond the move
+is the dialect's glue and the docs of the trait's views, which are sema's). No new file
+passes 1,000 lines but `dialect/predict.rs` (1,425), which moved from sema (1,474; its
+closure is now the engine's).
+
+**Deferred, and why.**
+
+- `item`, `enter_body`, `resolve`, `effect`, `surface_marks`: no call sites. They replace
+  `Cx`'s game flags, implicit names and the interface's text marks, which are stage 4's.
+  `ModOutputs.predictable` carries the predictable functions to the interface until
+  `surface_marks` does (`// bridge(stage 4)`).
+- Loops left on their own fixpoints: client code's (round-based, Jacobi order, keeps the
+  shortest chain for its message: Gauss-Seidel would change which chain a message names),
+  screen values' (a taint walk that reads callers' and callees' kept values mid-walk, not a
+  per-function summary), and `held_calls` (a syntactic name flow over the mod's shared held
+  vars). Porting any of them changes results.
+- The "engine's" qualifier of a host type a mod shadows (`diag::engines`, `as_code`,
+  `prelude.rs`) is a host word in core messages; it needs the phrase table's markup, not a
+  noun, and waits for stage 4's host forms. P0210's `what` (`a block type`) names a
+  `Holder` variant, which stage 4 replaces.
+- The profile's type section (units and handles through `Ty::builtin`): not started; stage 4
+  or 5, with `Ty::Host`.
+- P0601 and P0602 mean different things in Manifold's screens than in the core's asset
+  names; renumbering changes the oracle's output, so they are borrowed for now.
+
+**Design calls for the next stages.**
+
+- A host's rules raise a core code only by borrowing it (`HostProfile.borrows`); the code
+  list files are `.in` includes so the index's source scan finds where a code is raised,
+  not the list.
+- The dialect's memory (`DialectMemory`) is the db's per-mod store across builds, as
+  `HostMemory` is the backend's.
+- A pass that needs a whole-mod view gets it from `ModBodies`; a pass that needs the body
+  being checked waits for `BodyApi` (stage 4), never `Cx`.
