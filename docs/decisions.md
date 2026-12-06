@@ -3270,9 +3270,13 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
   destroyed and logged in the item ledger as a burn under the `purged` sink. The start
   report marks a mod with a pending purge as dropped now and the start logs what each
   purge dropped; a purge of a mod that is loaded again is cancelled with a warning, and a
-  sweep that fails stops the start with the purge still pending. Not built: a purge in
-  the browser host, whose save has no sweep, so the command is native-only; and a purge
-  reaching assembly grids, the LOD cache and chunk prop layers.) <!-- proof: test e2e/manifold/tests/removed_mods.rs::a_removed_mods_things_are_kept_offline_reported_and_restored; test e2e/manifold/tests/proofs_r7_c_saves.rs::a_removed_mods_things_stay_offline_and_come_back; test e2e/manifold/tests/removed_mods.rs::a_purged_mods_things_are_gone_for_good; not-built /mods purge in the browser host (its save has no sweep, so the command is native-only); not-built a purge reaching assembly grids, the LOD cache and chunk prop layers -->
+  sweep that fails stops the start with the purge still pending. The sweep reaches the
+  mod's cell layer entries, chunk props and assembly grid cells (an emptied assembly
+  goes), and marks the LOD pages over swept blocks dirty (built in the engine, r8/engine-misc:
+  manifold-saves `a_sweep_reaches_props_layers_and_grids_and_dirties_the_pages_over_swept_blocks`,
+  manifold-server-state `a_purge_drops_its_layer_entries_and_props` and
+  `a_purge_drops_its_blocks_from_assembly_grids_and_an_emptied_assembly`). Not built: a
+  purge in the browser host, whose save has no sweep, so the command is native-only.) <!-- proof: test e2e/manifold/tests/removed_mods.rs::a_removed_mods_things_are_kept_offline_reported_and_restored; test e2e/manifold/tests/proofs_r7_c_saves.rs::a_removed_mods_things_stay_offline_and_come_back; test e2e/manifold/tests/removed_mods.rs::a_purged_mods_things_are_gone_for_good; not-built /mods purge in the browser host (its save has no sweep, so the command is native-only) -->
 - Safety is the host's to enforce, never the compiler's. The rule: scope by ownership
   first, ask consent only to reach beyond, and cap every size and rate a mod controls.
   Raised messages get size and rate caps like `emit`, and handlers declare the event

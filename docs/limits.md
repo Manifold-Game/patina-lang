@@ -1634,10 +1634,10 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
 - A `Hit`'s `normal` (a `Vec3`, the engine's `f32`s) and `block` (the cell, a
   `BlockPos?`, none for an entity) are the engine's `TraceHitWire`'s; the block's value
   is not read (`world.block_at(hit.block)` reads it). Predicted code reads both outside
-  `server { }`. Its `region` (an entity's hit volume) isn't bound: the engine gives
-  the region's index in the model's own list, not its key (`mymod:head`), and no host
-  call turns one into the other. Client code's `camera.trace` gives neither a normal nor
-  a block (P0854 to read them).
+  `server { }`, and its `region` too: a `HitRegion?`, the key of the hit region the
+  trace met (a rig's `@base:head`, or a model's own `@mymod:tail`), none for a block.
+  Client code's `camera.trace` gives none of a normal, a block or a region (P0854 to
+  read them).
 - A server `on release(@a, held: time)` is given how long the key was held, as a
   predicted one is (its relay raises it). A press is given nothing (P0502).
 
