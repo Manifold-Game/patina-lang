@@ -260,11 +260,10 @@ fn a_characters_hit_volumes_are_traced_alike_on_both_machines() {
             .hecs_ref()
             .query::<(
                 &manifold_client_state::RemoteAnim,
-                &manifold_ecs::Tracked<manifold_player::components::Position>,
+                &manifold_player::presented::RemoteSamples,
             )>()
             .iter()
-            .map(|(_, (_, p))| p.get().0)
-            .next()
+            .find_map(|(_, (_, ring))| ring.newest().map(|sample| sample.position))
             .expect("the presser draws the boar");
         r.face(drawn + glam::Vec3::new(0.0, 0.45, 0.0));
     };
