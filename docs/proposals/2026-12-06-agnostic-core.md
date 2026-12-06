@@ -450,3 +450,103 @@ It needs the engine linked at `e2e/manifold/engine` (`tools/link-engine.ps1`) an
 
 **Commits:** `oracle: a compatibility oracle for the agnostic-core split, and its baseline
 at 207b5c6a`; `proposal: stage 0 log`.
+
+### Stage 1: host seams (2026-12-06)
+
+**Built.**
+
+- **`patina-backend`, a new crate** below `patina-db`: the `HostBackend` trait, `BodyRef`,
+  `LinkInput`/`Linked`, `SavedPart`/`PartKinds`, `DataFiles`/`Written`, `PreludeSource`,
+  `HostMemory`, and the shape ledger (`ledger`, moved from `patina-manifold::package`).
+  It depends on host, sema, ir and syntax only. It is not in `patina-db`, as the proposal
+  sketched, because db's own tests use `patina-manifold`: Manifold depending on db would
+  be a dev-dependency cycle, which duplicates db's types. It is not in `patina-host`,
+  which is data only and can't name sema or ir types.
+- **`Db` holds `Arc<dyn HostBackend>`.** `patina-db`'s `src` names no `patina_manifold`,
+  and `patina-manifold` is a dev-dependency only. The proposal's `prepare` became the
+  hooks the code actually needed:
+  - `saved_parts` and `part_kinds`: persist versioning, with the ledger's legacy rule as
+    `KindlessRow`;
+  - `check_screens`, with `HostMemory` kept across builds for the both-ways check;
+  - `fill_names`: kept assets, watch parts, text form;
+  - `calls_in_read`, `held_without_asking` and `block_state_node`;
+  - `record_release`, for a host's ledger marks;
+  - `data_files`, for the language server;
+  - `link`.
+- **Manifold implements it in place** (`host_backend.rs`).
+  - It reads what it carries from earlier releases (the player frame, niche carries)
+    from `LinkInput::ledger` itself, so `LinkInput` lost those two fields.
+  - Its declarations, `contract.toml`, `[[extends]]` and `player_frame` are `Packaged`
+    in `Linked::host`, reached by `ManifoldLinked::manifold()`.
+- **The reload check (still in db)** takes saved parts as data.
+  - A part's id rule is documented in core: the holder's snake key, then `--name`.
+    `belongs_to` applies it.
+  - A ledger row whose id starts with `-` is a host's mark (`ledger::is_mark`).
+- **Generic helpers move into core:** the custom-section helpers to
+  `patina_wasm::sections`, and atomic writes to the CLI's `disk`.
+- **The prelude comes from the host.** `patina_interp::front::Front::new(prelude_text)`;
+  the interpreter `include_str!`s no prelude. The language server's `Mods::prelude`
+  returns a `PreludeSource`, so the file it keeps is named by the host, and `patina-lsp`
+  no longer depends on `patina-manifold`.
+- **Debug section.** `patina_wasm::AssembleOptions { producer, debug_section }`; patina-wasm
+  names no default host. Manifold passes `manifold.debug`.
+- **Bundles from text.** `HostBundle::from_texts(host_json, contract?, signatures?, wit)`.
+  - An absent part is empty, and the digest hashes only the parts given, so Manifold's
+    digest is unchanged.
+  - Brain hooks were already optional in the description.
+  - Manifold's `Backend::new` refuses a bundle without any of the three.
+
+**Commits.**
+
+- 3d863e93 `wasm: the debug section's name is the host's (AssembleOptions.debug_section)`
+- a230bad5 `host: a bundle's contract and signature list are optional; Manifold requires them`
+- 73fc496d `interp: the front end takes its host prelude from the caller (Front)`
+- 0ddee9f6 `backend: the database, the command line and the language server reach the host through HostBackend`
+- 3ba2b672 `decisions: the persist-version proof is the ledger's test, now in patina-backend`
+
+**Oracle.** `oracle.py compare tools/oracle/baseline-207b5c6a.json` against a capture with
+`cargo build --release -p patina` at 3ba2b672: "no difference in 261 cases". The engine
+and base checkouts were the baseline's. The binary's sha256 was
+`804d439d555a9bde2d60b3cb1576fb59a1f5f9ca4d8afe86aa6aa81feb86614a`.
+
+**Tests.**
+
+- `cargo test --workspace --no-fail-fast`: 2474 passed, 0 failed, 3 ignored. Stage 0
+  had 2470. The 4 new tests are the three in `patina-host/tests/bundle_texts.rs` and
+  Manifold's `kindless` rule test. The moved ledger, section and atomic-write tests
+  keep their counts.
+- `cargo clippy --workspace --all-targets -D warnings`: clean. `cargo fmt --all`:
+  clean. `split_tests --check`: clean.
+- The last test run had `CARGO_PROFILE_{DEV,TEST}_DEBUG=0` and `CARGO_INCREMENTAL=0`,
+  because the E: Dev Drive was full: links failed with "not enough space" at default
+  settings.
+
+**Bridges left (each marked `// bridge(stage 7)`).**
+
+- The CLI driver still reads a mod folder as Manifold lays it out (data, brains, blocks,
+  screens, models, `uses`, `[[extends]]`, `contract.toml`). It makes its backend from
+  an engine checkout, and reaches `Backend` through `Backend::of(&dyn HostBackend)`.
+- The corpus ladder, fuzz stages and the web build make Manifold's backend. The fuzz
+  stages already hold it as `Arc<dyn HostBackend>`.
+- The ir and fuzz tests build their `Front` from Manifold's prelude.
+
+**Deferred, and why.**
+
+- Amounts and brains in `build_all` are sema calls with Manifold words. They move with
+  the Dialect (stages 3–4), not behind a backend hook now.
+- `LinkInput` still carries some fields only Manifold reads (`uses`, `manifest`,
+  `realm_listed`, `memory_types`, `data_texts`, `data`). They are data, not Manifold
+  types; stage 6 trims them with the generic backend.
+- `Linked` keeps `data_files`, with the host's own part in `host`. The proposal's
+  `files`/`sections` shape waits for stage 7's `HostFactory`, which decides who writes
+  `contract.toml`.
+
+**Design calls for the next stages.**
+
+- `HostBackend` is dyn-compatible and `Send + Sync`. `as_any` is a permanent hook for a
+  host's own tools; `Backend::of` downcasts.
+- Hooks default to "a host that saves nothing, has no screens and needs no names".
+  Only `id`, `bundle`, `prelude`, `prelude_source`, `debug_section`, `as_any` and
+  `link` are required: what the toy host (stage 7) needs.
+- The reload check compares only components' parts, as before (`is_component()`). An
+  item's saved parts are versioned in the ledger but not reload-checked.
