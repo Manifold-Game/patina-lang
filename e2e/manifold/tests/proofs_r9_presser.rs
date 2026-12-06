@@ -252,8 +252,8 @@ fn a_characters_hit_volumes_are_traced_alike_on_both_machines() {
         r.presser.seen()
     );
 
-    // It wanders as a boar does: each press aims where the presser's machine drew it
-    // last, as a player keeps a moving thing in their sights.
+    // It wanders as a boar does: each press aims where the presser's machine drew
+    // it last, as a player keeps a moving thing in their sights.
     let aim = |r: &mut Rig| {
         let drawn = r
             .presser
@@ -261,16 +261,12 @@ fn a_characters_hit_volumes_are_traced_alike_on_both_machines() {
             .hecs_ref()
             .query::<(
                 &manifold_client_state::RemoteAnim,
-                &manifold_player::presented::RemoteSamples,
+                &manifold_client_state::PresentedMotion,
             )>()
             .iter()
-            .find_map(|(_, (_, ring))| ring.newest().map(|sample| sample.position))
+            .map(|(_, (_, presented))| presented.position)
+            .next()
             .expect("the presser draws the boar");
-        eprintln!(
-            "aim: the boar drawn at {drawn:?}, the presser at {:?}, spotted {}",
-            r.presser.position(),
-            r.shown().spotted
-        );
         r.face(drawn + glam::Vec3::new(0.0, 0.45, 0.0));
     };
     let at = support::position(&mut r.server, boar);
