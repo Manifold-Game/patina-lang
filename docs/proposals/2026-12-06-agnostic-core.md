@@ -923,3 +923,122 @@ moved rules, less `kinds.rs` and the step views). No new file passes
   `mod.toml` (patina-db `lib.rs`), and passed to `patina_syntax::parse_file` (part of the
   parse cache's key) for `grammar::is_reserved`, which would take the edition's keywords:
   `KEYWORDS` plus the `FUTURE` words that edition takes.
+
+### Stage 4b: host phrases, host forms, implicit names and the game-word guard (2026-12-06)
+
+This stage did items 2 (part), 5 and 6 of its brief. Items 1, 3 and 4, and the rest of
+item 2, are left for a stage 4c (listed under **Deferred**).
+
+**Built.**
+
+- **Host phrases (item 5).** Core messages take the host's words from the profile's
+  `words` table (`patina_sema::surface::NOUNS` lists each role and what it is for):
+  the host's name for itself (`host`, `host's`), its sides (`authority`, `local code`,
+  `local machine(s)`), and the phrases of P0514 (`local action`), P0853 (`local hears`)
+  and P0830 (`rollback others`; the modifier and its events come from the rollback
+  modifier's entry). A type the host names is marked with private-use characters
+  (`diag::host_named`) and spelt by `Names::host_named`, so "the engine's `Aim`" and
+  "a block type" (P0406) read the profile; a data-only host says "the host's". The three
+  messages left `items.rs` for `diag::common`, called by Manifold's declaration hook.
+  Manifold's text is byte-identical.
+- **Host forms (item 2).** `SurfaceProfile::host_forms` lists the host members whose
+  calls the host checks itself (Manifold: `guest:spawn`, `guest:client.request`,
+  `guest:loot.roll`, `guest:analytics.emit`, `guest:screen.open*`). The checker asks
+  `Dialect::resolve(Query::HostForm(HostFormCall))` for each; a dialect answers every
+  form it lists (`None` gives an expression of no type, unreported). `BodyApi`
+  (`dialect/body.rs`) is the hooks' view of the checker: a `BodyChecker` trait the
+  checker implements (check an expression, read and fit arguments, read and build a
+  host call, `must_carry`, a local's first value, report), never `Cx` itself. The
+  rules (spawn `with:`, screens and their subjects, requests, analytics, loot) moved
+  to `patina-manifold/src/dialect/forms/` with their 15 codes (P0332, P0333,
+  P0862–P0870, P0886–P0888, P0891; P0465 followed with the names), each message verbatim.
+- **Implicit names (item 2).** A name no local, var, setting, need, field or constant
+  has asks `resolve(Query::Name)` first (Manifold's `dialect/names.rs`: `team` for a
+  team kind's component; P0465 for `entity` in an item, a block and a component a block
+  keeps on its cell), then the kind's `receivers` in the profile: a `carrier`
+  (`entity`, `holder`: the unit's entity; P0441 in code on none) or a `global`
+  (`block`, `item`: the host's own, which code of any other kind doesn't read).
+- **`enter_body` is called.** Each body's start gives the dialect a `BodyHead` and
+  keeps the `BodyStart::state` it returns in the checker for `BodyApi::state`;
+  `finish_body` sees the typed body through the same `BodyApi`. No flag has moved
+  into that state yet (Deferred).
+- **The game-word guard (item 6).** `crates/patina-syntax/tests/game_words.rs` reads
+  the `src/` of the nine core crates and counts Manifold's profile words (kinds,
+  modifiers, sides, receivers, host forms; `entity`, `holder`, `data`, `unique`,
+  `sum`, `any` and `player` left out, each with its reason) where a string literal is
+  the word, or a literal starts `guest:`, and where an identifier's snake- or
+  camel-case segments hold it; comments don't count. The counts, by crate and word,
+  must equal `game_words.allow`, which only shrinks (`PATINA_REGEN_GAME_WORDS=1`
+  refuses a rise). The rules are lexical, so the core's own senses count too (a code
+  `block`, a syntax `item`, a wasm `component`, the language server's `server` and
+  `request`): those counts overstate the debt.
+
+**Commits.**
+
+- b896fea4 `sema: core messages read the host's phrases: its name for itself, its sides, and what local code hears`
+- 107dee6e `sema: host forms and implicit names resolve through the dialect`
+- 934509a9 `syntax: a guard counts Manifold's words in the core crates' code`
+- df906761 `manifold: P0465 is Manifold's code, raised by its dialect's names`
+- this entry
+
+**Oracle.** `oracle.py compare tools/oracle/baseline-207b5c6a.json`: "no difference in 261
+cases" at 934509a9, a clean tree (binary sha256
+`262add06dc05b3debfff2f964a7f280df5df5a0c68289b27ae3c7d9a55487d84`), and at b896fea4 plus
+the host forms before. The P0465 commit moves only a code's owner in the registry.
+
+**Tests.**
+
+- `cargo test --workspace --no-fail-fast` at 934509a9: 2507 passed, 2 failed, 3 ignored;
+  the two were `reference.rs`'s registry checks (P0465 was raised only by Manifold's
+  dialect now), fixed in the next commit and re-run: 2509 passed, 0 failed, 3 ignored
+  (stage 4a: 2503). New: the guard (two tests), the host phrases (`diag_test.rs`,
+  three), and a kind's receivers and host forms (host `surface_test.rs`, one). No test
+  moved.
+- `docs/reference/errors/README.md` regenerated; `core_codes.in` lost the 15 moved
+  codes and P0465 (16), and Manifold's `codes.in` gained them (89).
+- clippy `-D warnings` on sema, host, manifold, syntax and db (`--all-targets`),
+  `cargo fmt --all`, `split_tests --check` and `git diff --check`: clean.
+
+**Size.** patina-sema `src`: 48,126 lines before, 47,849 after (−277; `check.rs`
+18,672 to 17,897, with `dialect/body.rs`, 331 lines, added). No new file passes 1,000
+lines (Manifold's `forms/` 61 to 279 each, `names.rs` 78).
+
+**Guard allowlist** (places, by crate): patina-sema 2,448, patina-ir 630, patina-lsp
+465, patina-db 365, patina-syntax 207, patina-interp 122, patina-host 63, patina-wasm
+38, patina-backend 16 (4,354 in all). ir, wasm and interp keep theirs until stage 5;
+sema's largest words are `component` (849, its old name for a unit), `item` (749,
+mostly syntax items) and `block` (353).
+
+**Deferred to stage 4c, and why.** Each needs the checker's game rules moved with the
+state they read, which is most of what is left of `check.rs`'s Manifold code; this
+stage stopped at a clean boundary instead of moving them half-way.
+
+- **Item 1, per-body flags.** `Cx`'s game flags (`predicted`, `in_server`,
+  `server_loops`, `timer`, `catch_up`, `cell`, `mask`, `cell_at`, `drag_refused`,
+  `ticks_ok`, `fill_at`, `brush_fix`, `player_only`, `old`/`old_ok`, `task`) stay, with
+  the rules that read them (timer desugaring, tick runs, source filters, block range
+  flow, `player_only_errors`); they become the state `enter_body` returns, and contexts
+  and sides come from the profile's side tables. `Cx` is still 58 fields.
+- **Item 3, the `effect` hook** is not called: the rules at assign, emit, start, wait,
+  may-wait, host call end, remote call, add component and context block stay in
+  `check.rs`.
+- **Item 4, `surface_marks`** is not called: `ModOutputs.predictable` and the
+  interface's text readers (`predictable_mark`, `viewers_vars`, `block_key`,
+  `internal_fns`, `marked`; `bridge(stage 4)`) stay. Moving them changes how db
+  builds a dependency's signatures and the backend's predictable set, beside the
+  surface writer.
+- **The rest of item 2.** Game functions still in `check.rs`: realm, blocks
+  (`block.stage`, `ThisBlock`, `BlockSig` readers), amounts, editor (P0946–P0948,
+  `may_call`) and timers. `Query::Member` is defined but not asked. World edits
+  (`world.fill`/`replace`, `WaitKind::Fill`) and `LOOT_ROLL` stay in core for the IR
+  and `unique.rs` (`bridge(stage 5)`).
+
+**Design calls for the next stages.**
+
+- A body hook sees the checker only through `BodyApi`; a rule that needs more of the
+  checker adds a `BodyChecker` method, not a field.
+- A dialect answers every host form its profile lists.
+- Implicit names: the dialect first, then the kind's declared receivers; the core
+  knows a carrier from a global, never a word.
+- A host-named type in a message is marked, not spelt: `Names::host_named` spells it
+  with the profile's words.
