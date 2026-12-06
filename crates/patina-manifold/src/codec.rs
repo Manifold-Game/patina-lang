@@ -1136,6 +1136,14 @@ pub fn cells_size(b: &mut FnBuilder, ty: Ty, f: Local, offset: u32, k: &mut u32)
             let inner = cells_size(b, *t, f, offset, k);
             b.bin32(BinOp::Add, l(inner), i32c(1))
         }
+        // A data file's time, as its text: at most [`crate::data_time::MOST`].
+        Ty::Time if crate::data_time::on() => {
+            *k += 1;
+            b.set(
+                ValTy::I32,
+                patina_ir::Expr::Op(i32c(crate::data_time::MOST)),
+            )
+        }
         other => {
             let cells = patina_ir::lower::flat(other).len() as u32;
             *k += cells;
@@ -1565,6 +1573,7 @@ pub fn data_bytes_fn(t: u16, offers: &[(String, Ty)]) -> Function {
         vec![ValTy::I32, ValTy::I32],
     );
     let (offer, cells) = (b.param(0), b.param(1));
+    let _wire = crate::data_time::data_wire();
     for (i, (_, sty)) in offers.iter().enumerate() {
         let is = b.bin32(BinOp::Eq, l(offer), i32c(i as i32));
         b.if_(l(is), |b| {
@@ -1593,6 +1602,7 @@ pub fn data_decoder(name: &str, ty: Ty) -> Function {
     let (bytes, cells) = (b.param(0), b.param(2));
     let p = b.set(ValTy::I32, patina_ir::Expr::Op(l(bytes)));
     let mut k = 0;
+    let _wire = crate::data_time::data_wire();
     decode_cells(&mut b, ty, p, cells, 0, &mut k);
     b.finish()
 }
@@ -1638,6 +1648,7 @@ pub fn data_skipper(
     );
     let (name, nlen, start) = (b.param(0), b.param(1), b.param(2));
     let p = b.set(ValTy::I32, patina_ir::Expr::Op(l(start)));
+    let _wire = crate::data_time::data_wire();
     for (sname, sty) in offers {
         let d = m.data(sname.as_bytes().to_vec());
         let eq = b.call_fn(
@@ -2017,6 +2028,14 @@ pub fn decode_cells_as(
             b.store(MemTy::I32, l(f), at(*k), l(v));
             *k += 1;
         }
+        // A data file's time: its text, read as a time [R8-5].
+        Ty::Time if crate::data_time::on() => {
+            let n = read_varint32(b, p);
+            let v = b.call_fn(crate::data_time::READ, vec![l(p), l(n)], &[ValTy::F64])[0];
+            advance(b, p, l(n));
+            b.store(MemTy::F64, l(f), at(*k), l(v));
+            *k += 1;
+        }
         t if t.is_floating() => {
             let v = b.load(MemTy::F64, l(p), 0);
             advance(b, p, i32c(8));
@@ -2248,6 +2267,25 @@ pub fn encode_cells(b: &mut FnBuilder, ty: Ty, p: Local, f: Local, offset: u32, 
             let v64 = b.un(UnOp::ExtendU, ValTy::I32, l(v));
             let next = b.call_fn(VARINT_WRITE, vec![l(p), l(v64)], &[ValTy::I32])[0];
             b.assign(p, patina_ir::Expr::Op(l(next)));
+            *k += 1;
+        }
+        // A data file's time: as a file writes one, its text [R8-5].
+        Ty::Time if crate::data_time::on() => {
+            let v = b.load(MemTy::F64, l(f), at(*k));
+            let text = b.call_fn(
+                crate::data_time::WRITE,
+                vec![l(v)],
+                &[ValTy::I32, ValTy::I32],
+            );
+            let n64 = b.un(UnOp::ExtendU, ValTy::I32, l(text[1]));
+            let next = b.call_fn(VARINT_WRITE, vec![l(p), l(n64)], &[ValTy::I32])[0];
+            b.assign(p, patina_ir::Expr::Op(l(next)));
+            b.emit(Inst::Copy {
+                dst: l(p),
+                src: l(text[0]),
+                len: l(text[1]),
+            });
+            advance(b, p, l(text[1]));
             *k += 1;
         }
         t if t.is_floating() => {

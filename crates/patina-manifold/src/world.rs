@@ -1677,6 +1677,8 @@ impl Glue<'_> {
         } else {
             crate::codec::TraitValues::Bytes
         };
+        // The engine's bytes of the entries: a time is its text [R8-5].
+        let _wire = crate::data_time::data_wire();
         b.loop_(|b| {
             let done = b.bin32(BinOp::GeS, l(i), l(n));
             b.emit(Inst::BrIf(l(done), 1));

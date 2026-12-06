@@ -337,7 +337,11 @@ impl Glue<'_> {
             &[ValTy::I32],
         )[0];
         let mut k = 0;
-        crate::codec::decode_cells(&mut b, o.strukt.ty, p, cells, 0, &mut k);
+        {
+            // The struct's canonical bytes: a time is its text [R8-5].
+            let _wire = crate::data_time::data_wire();
+            crate::codec::decode_cells(&mut b, o.strukt.ty, p, cells, 0, &mut k);
+        }
         // No entity: a struct's function computes from its values and its arguments.
         let mut call_args = vec![
             i32c(0),

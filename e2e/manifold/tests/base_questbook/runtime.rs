@@ -1,12 +1,14 @@
-//! base-quests 0.4.4 at run time (Patina round 8). Q37: every player carries a purse
+//! base-quests at run time (Patina rounds 8 and 9). Q37: every player carries a purse
 //! because base-quests' patch to the player archetype says so, and a game whose player
 //! has none (this game's own player archetype, without `base:coin_purse`) fails the
 //! claim at the reward's line, in the engine's words, and gives nothing. Q6: what the
 //! questbook screen lists (`shown`, by each quest's `visible`) and each chapter's count
 //! (its optional quests not counted); a quest that repeats (`repeat: Every(...)`)
 //! resets on the engine's clock with nothing happening, and its round's unclaimed
-//! rewards go with it. Q39: a game's chapter whose `requires_any` makes a circle with
-//! a way out builds, and its quests open through the way out.
+//! rewards stay the player's to claim (R8-5, base-quests 0.5.0); a period that is no
+//! time is the game's build error (R8-5); a secret's id never reaches the player's
+//! machine before it is done (R8-6). Q39: a game's chapter whose `requires_any` makes a
+//! circle with a way out builds, and its quests open through the way out.
 
 use super::*;
 
@@ -130,8 +132,8 @@ fn the_book_lists_quests_by_visible_and_counts_a_chapter_without_its_optional_on
     open.sort();
     assert_eq!(
         open,
-        [full("a"), full("d"), full("e")],
-        "d is open, and hidden"
+        [full("a"), full("e")],
+        "d is open, a secret kept off ada's machine (R8-6)"
     );
 
     r.kill_prey();
@@ -159,8 +161,8 @@ fn the_book_lists_quests_by_visible_and_counts_a_chapter_without_its_optional_on
 /// Q6: a quest that repeats (`repeat: Every(period: "1s")`) resets on the engine's
 /// clock: done and claimed, the book looks each minute of play, and with nothing
 /// happening it is open again and its claim gone with the round. Done again and left
-/// unclaimed, the next reset drops that round's rewards: a claim after gives nothing.
-/// Done a third time, its claim gives the medal again.
+/// unclaimed, the next reset leaves that round owed to ada (R8-5): her claim after it
+/// gives the medal. Done a third time, its claim gives the medal again.
 #[test]
 fn a_repeating_quest_resets_on_the_engines_clock_and_is_claimed_again() {
     let chapter = format!(
@@ -220,16 +222,23 @@ fn a_repeating_quest_resets_on_the_engines_clock_and_is_claimed_again() {
         "{book:?}"
     );
 
-    // Done again, not claimed: the next reset drops the round's rewards.
+    // Done again, not claimed: the next reset leaves the round owed to ada.
     r.kill_prey();
     assert_eq!(r.whole().done, vec![quest.clone()], "done again");
     reset(&mut r);
+    let book = r.whole();
+    assert_eq!(book.owed.len(), 1, "{book:?}");
+    assert_eq!(
+        (book.owed[0].0.as_str(), book.owed[0].2),
+        (quest.as_str(), 1)
+    );
     r.claim(&quest);
-    assert_eq!(medals(&mut r), 4, "an unclaimed round's rewards go with it");
+    assert_eq!(medals(&mut r), 8, "an unclaimed round's rewards stay hers");
+    assert!(r.whole().owed.is_empty());
 
     r.kill_prey();
     r.claim(&quest);
-    assert_eq!(medals(&mut r), 8, "claimed again");
+    assert_eq!(medals(&mut r), 12, "claimed again");
     let problems = support::notices(&mut r.server);
     assert!(problems.is_empty(), "no problem: {problems:#?}");
     r.server.shutdown().unwrap();
@@ -259,4 +268,144 @@ fn a_chapter_whose_circle_has_a_way_out_builds_and_opens_through_it() {
     let problems = support::notices(&mut r.server);
     assert!(problems.is_empty(), "no problem: {problems:#?}");
     r.server.shutdown().unwrap();
+}
+
+/// R8-5: rounds owed pile up, one a completion. ada does the daily quest twice,
+/// letting each round reset unclaimed, then a third time: her claims take the two
+/// rounds owed, then the round done now, a medal each, and a fourth claim gives none.
+#[test]
+fn a_round_done_again_before_its_claim_owes_one_claim_per_completion() {
+    let chapter = format!(
+        "Chapter(
+    id: \"{GAME}:hunt\",
+    title: \"The Hunt\",
+    icon: \"base:leather\",
+    quests: [
+        (id: \"daily\", title: \"Daily Hunt\", at: (x: 0, y: 0),
+         repeat: Every(\"1s\"),
+         tasks: [(id: \"one\", kind: Kill(creature: \"{GAME}:prey\", count: 1))],
+         rewards: [(id: \"medal\", kind: Medal(worth: 1))]),
+    ],
+)
+"
+    );
+    let mut r = boot("hunt", &chapter, KINDS, &[&format!("{GAME}:medals")]);
+    let quest = full("daily");
+    let won = format!("{GAME}:medals--public");
+    let minute = r
+        .server
+        .with_world(|world| manifold_engine::TickRate::of(world).ticks_for_secs(60.0))
+        .unwrap();
+    let reset = |r: &mut Rig| {
+        let mut ticks = 0;
+        while ticks <= minute + 80 {
+            r.server.step_with(&mut [&mut r.ada], 40).unwrap();
+            ticks += 40;
+            if r.whole().open.contains(&quest) {
+                return;
+            }
+        }
+        panic!("not reset within a minute of play: {:?}", r.whole());
+    };
+    let medals = |r: &mut Rig| support::first_int(&mut r.server, r.body, &won);
+
+    for round in 1..=2 {
+        r.kill_prey();
+        assert_eq!(r.whole().done, vec![quest.clone()], "round {round} done");
+        reset(&mut r);
+        let owed: Vec<i64> = r.whole().owed.iter().map(|o| o.2).collect();
+        assert_eq!(owed, [round], "round {round} owed");
+    }
+    r.kill_prey();
+    for want in 1..=3 {
+        r.claim(&quest);
+        assert_eq!(medals(&mut r), want, "claim {want}");
+    }
+    let book = r.whole();
+    assert!(book.owed.is_empty(), "{book:?}");
+    assert_eq!(book.claimed.len(), 1, "round 3 claimed: {book:?}");
+    r.claim(&quest);
+    assert_eq!(medals(&mut r), 3, "nothing more");
+    let problems = support::notices(&mut r.server);
+    assert!(problems.is_empty(), "no problem: {problems:#?}");
+    r.server.shutdown().unwrap();
+}
+
+/// R8-6: a secret quest's id is never sent to the player's machine before it is done.
+/// `hidden` (`when_done`) takes two kills: after one, nothing ada's client was sent of
+/// her book names it, though the server counts it; the second completes it, and her
+/// client is sent it with the done.
+#[test]
+fn a_secret_quests_id_reaches_the_players_machine_only_once_it_is_done() {
+    let chapter = format!(
+        "Chapter(
+    id: \"{GAME}:hunt\",
+    title: \"The Hunt\",
+    icon: \"base:leather\",
+    quests: [
+        (id: \"shown\", title: \"Shown\", at: (x: 0, y: 0),
+         tasks: [(id: \"two\", kind: Kill(creature: \"{GAME}:prey\", count: 2))]),
+        (id: \"hidden\", title: \"Hidden\", at: (x: 1, y: 0), visible: when_done,
+         tasks: [(id: \"two\", kind: Kill(creature: \"{GAME}:prey\", count: 2))]),
+    ],
+)
+"
+    );
+    let mut r = boot("hunt", &chapter, KINDS, &[]);
+    let secret = full("hidden");
+    let names_secret = |r: &mut Rig| -> bool {
+        support::sent(&mut r.server, &r.ada, "base:quest_progress--owner")
+            .iter()
+            .any(|(_, bytes)| String::from_utf8_lossy(bytes).contains(&secret))
+    };
+    r.kill_prey();
+    r.server.step_with(&mut [&mut r.ada], 10).unwrap();
+    let book = r.whole();
+    assert_eq!(book.open, [full("shown")], "{book:?}");
+    assert_eq!(
+        book.counts,
+        [(format!("{}/two", full("shown")), 1)],
+        "{book:?}"
+    );
+    assert!(
+        !support::sent(&mut r.server, &r.ada, "base:quest_progress--owner").is_empty(),
+        "ada's client was sent her book"
+    );
+    assert!(!names_secret(&mut r), "nothing sent names the secret");
+
+    r.kill_prey();
+    r.server.step_with(&mut [&mut r.ada], 10).unwrap();
+    let book = r.whole();
+    let mut done = book.done.clone();
+    done.sort();
+    assert_eq!(
+        done,
+        [secret.clone(), full("shown")],
+        "counted on the server: {book:?}"
+    );
+    assert!(names_secret(&mut r), "done, so revealed: sent");
+    let problems = support::notices(&mut r.server);
+    assert!(problems.is_empty(), "no problem: {problems:#?}");
+    r.server.shutdown().unwrap();
+}
+
+/// R8-5: a game's chapter whose quest repeats on a period that is no time
+/// (`Every("1dd")`) doesn't build: the build stops at the period's text (P0611).
+#[test]
+fn a_period_that_is_no_time_stops_the_games_build() {
+    let chapter =
+        chapter_of(&["id: \"daily\", title: \"Daily\", at: (x: 0, y: 0), repeat: Every(\"1dd\")"]);
+    let built = std::panic::catch_unwind(|| serve("hunt", &chapter, KINDS, &[]));
+    let Err(failed) = built else {
+        panic!("a period that is no time built");
+    };
+    let said = failed
+        .downcast_ref::<String>()
+        .cloned()
+        .or_else(|| failed.downcast_ref::<&str>().map(|s| s.to_string()))
+        .unwrap_or_default();
+    assert!(
+        said.contains("P0611") && said.contains("1dd"),
+        "the build names P0611 at the period: {said}"
+    );
 }

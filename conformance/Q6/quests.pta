@@ -19,9 +19,10 @@ pub struct MapAt {
 
 pub enum Visible { always, when_open, when_done }   // when_done: a secret
 
-// Dailies, on real time (A8).
+// Dailies, on real time (A8): the period a time, written as code writes one
+// (`Every("1d")`), so a period that is no time is the build's error [R8-5].
 pub struct Every {
-    period: string
+    period: time
 }
 
 pub struct Quest {

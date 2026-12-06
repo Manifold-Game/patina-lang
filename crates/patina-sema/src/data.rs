@@ -29,6 +29,38 @@ use crate::items::{Assets, closest};
 use crate::prelude::{HostPrelude, StructSig};
 use crate::ty::{Repr, Ty};
 
+/// What a data file's time is written as: code's spelling, in a string.
+const TIME_HELP: &str = "a time in a data file is written as code writes one, in a string: a number and `ms`, `s`, `min`, `h` or `d`, as \"1d\", \"12h\" or \"1.5s\"";
+
+/// A time as a data file writes it, in seconds: a number (digits, `_` between them
+/// as code allows, and at most one `.`) and a unit, `ms`, `s`, `min`, `h` or `d`
+/// (`"1d"`, `"12h"`, `"1.5s"`); none for any other text. Ticks (`t`) are the world's,
+/// so no time a file can hold. The guest reads the same spelling
+/// (`patina_manifold::data_time`) [R8-5].
+pub fn data_time(text: &str) -> Option<f64> {
+    let split = text.find(|c: char| c.is_ascii_alphabetic())?;
+    let (num, unit) = text.split_at(split);
+    let well_formed = num.chars().any(|c| c.is_ascii_digit())
+        && num.chars().filter(|c| *c == '.').count() <= 1
+        && num
+            .chars()
+            .all(|c| c.is_ascii_digit() || c == '_' || c == '.')
+        && !num.starts_with(['_', '.']);
+    if !well_formed {
+        return None;
+    }
+    let n: f64 = num.replace('_', "").parse().ok()?;
+    let per = match unit {
+        "ms" => 0.001,
+        "s" => 1.0,
+        "min" => 60.0,
+        "h" => 3600.0,
+        "d" => 86400.0,
+        _ => return None,
+    };
+    Some(n * per)
+}
+
 /// A value of a data file, where it is written.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Node {
@@ -1246,6 +1278,29 @@ impl Cx<'_> {
                     wrong(self, "`true` or `false`");
                 }
             }
+            // A time, written as code writes one, in a string: `"1d"`, `"12h"`,
+            // `"1.5s"`. A spelling that is no time is an error here, never a value
+            // the reading code finds wrong at run time [R8-5; the owner's decision,
+            // 2026-12-05].
+            Ty::Time => match &v.value {
+                Value::Str(s) if data_time(s).is_some() => {}
+                Value::Str(s) => {
+                    let d = self.err(
+                        "P0611",
+                        v.inner(),
+                        format!("`{field}` is a time, and `{s}` is no time"),
+                    );
+                    *d = d.clone().help(TIME_HELP);
+                }
+                _ => {
+                    let d = self.err(
+                        "P0611",
+                        v.range,
+                        format!("`{field}` is a time, as a string"),
+                    );
+                    *d = d.clone().help(TIME_HELP);
+                }
+            },
             Ty::Str | Ty::Text => match &v.value {
                 Value::Str(s) => {
                     // Words for players: the catalog's, keyed by their words. An

@@ -647,6 +647,11 @@ each file against it, with errors at line and column; code reads them with
   `kind: Collect(item: "base:wheat_seeds", count: 16)`. It names it by its own name,
   never by its mod, even where code names it `base_quests.Collect`: the struct of the
   name in the kind's mod comes first (P0610 on a qualified name).
+- A `time` is written as code writes one, in a string: a number and `ms`, `s`, `min`,
+  `h` or `d` (`"1d"`, `"12h"`, `"1.5s"`). Code reads it as a `time`. Text that is no
+  time (`"1dd"`, `"1x"`, ticks) is an error at the build (P0611); a data pack no build
+  checked that holds one fails the run that reads it, in words. Handed to another mod
+  inside a struct a trait value names, a time keeps whole milliseconds.
 - An asset is its key as a string (`icon: "game:wheat"`), an enum case its name. The
   compiler checks the key (P0615), and the engine checks it again when it loads the
   data. A kind's files reach every player's machine, and a loot table or a team kind
