@@ -126,6 +126,12 @@ const CELL: u32 = 2 << 20;
 const BLOOM: u32 = 7;
 const WATER: u32 = 21;
 
+/// How these tests assemble: as Manifold's backend does, with the producer `test`.
+const TEST_ASSEMBLY: patina_wasm::AssembleOptions<'static> = patina_wasm::AssembleOptions {
+    producer: "test",
+    debug_section: patina_manifold::DEBUG_SECTION,
+};
+
 /// The module: test functions over a block's instructions, lowered onto the host.
 fn block_module() -> (Module, patina_ir::GlobalId) {
     let backend = engine::backend()
@@ -230,7 +236,7 @@ fn block_module() -> (Module, patina_ir::GlobalId) {
     m.functions.push(refused);
     m.functions
         .push(patina_manifold::glue_ext::fail_joined_fn());
-    patina_wasm::assemble(&m, "test").expect("it assembles into a valid module");
+    patina_wasm::assemble(&m, &TEST_ASSEMBLY).expect("it assembles into a valid module");
     (m, cell)
 }
 

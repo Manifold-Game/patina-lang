@@ -1,6 +1,10 @@
-//! The `manifold.debug` section (script-diagnostics §3.1): files, functions, line
-//! tables, fault and print sites, and cost labels, so a trap or a `failing` call
-//! resolves to a source line. It holds paths, lines and names, never source text.
+//! The debug section (script-diagnostics §3.1): files, functions, line tables, fault
+//! and print sites, and cost labels, so a trap or a `failing` call resolves to a
+//! source line. It holds paths, lines and names, never source text.
+//!
+//! The section's name is the host's: its runtime reads the section by that name, so
+//! the caller of [`crate::assemble`] gives it ([`crate::AssembleOptions::debug_section`];
+//! Manifold's engine reads `manifold.debug`).
 //!
 //! ```text
 //! section  := record*
@@ -23,8 +27,6 @@
 use std::collections::BTreeMap;
 
 use patina_ir::{Module, SrcPos};
-
-pub const SECTION: &str = "manifold.debug";
 
 /// One line-table row: from `offset` (relative to the function body's start, its
 /// locals declaration) the code is `pos`'s statement, until the next row.
@@ -251,11 +253,11 @@ pub fn parse(bytes: &[u8]) -> Result<Parsed, String> {
     Ok(out)
 }
 
-/// The `manifold.debug` section of a core module, if it has one.
-pub fn find(core: &[u8]) -> Option<Vec<u8>> {
+/// The debug section named `name` of a core module, if it has one.
+pub fn find(core: &[u8], name: &str) -> Option<Vec<u8>> {
     for payload in wasmparser::Parser::new(0).parse_all(core) {
         if let Ok(wasmparser::Payload::CustomSection(c)) = payload
-            && c.name() == SECTION
+            && c.name() == name
         {
             return Some(c.data().to_vec());
         }

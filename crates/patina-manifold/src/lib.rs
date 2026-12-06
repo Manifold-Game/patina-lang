@@ -69,6 +69,16 @@ use crate::glue::{DispatchEvent, Frame, Glue, SYSTEM_ENTITY, UseDispatch};
 /// The producer named in the debug section.
 pub const PRODUCER: &str = concat!("patina ", env!("CARGO_PKG_VERSION"));
 
+/// The custom section Manifold's engine reads a module's debug records from, by
+/// this name: its fault and trap lines, its cost labels and its predicted effects.
+pub const DEBUG_SECTION: &str = "manifold.debug";
+
+/// How Manifold's backend assembles a module: [`PRODUCER`] and [`DEBUG_SECTION`].
+pub const ASSEMBLY: patina_wasm::AssembleOptions<'static> = patina_wasm::AssembleOptions {
+    producer: PRODUCER,
+    debug_section: DEBUG_SECTION,
+};
+
 /// Manifold's backend over one host bundle.
 pub struct Backend {
     pub bundle: HostBundle,
@@ -5310,7 +5320,7 @@ impl Backend {
         }
         m.functions.extend(lists);
 
-        let core = patina_wasm::assemble(&m, PRODUCER)?;
+        let core = patina_wasm::assemble(&m, &ASSEMBLY)?;
         // A mod that declares no system exports no `plugin-systems` [rung 15]; a mod
         // with brushes exports `plugin-extensions` [rung 16].
         let worlds = match (

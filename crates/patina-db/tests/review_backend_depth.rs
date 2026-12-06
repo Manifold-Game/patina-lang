@@ -30,6 +30,12 @@ use review_backend_support::backend;
 /// 2026-11-21, `specs/compiler-depth.md`).
 const STACK: usize = patina_syntax::STAGE_STACK;
 
+/// How these tests assemble: as Manifold's backend does, with the producer `test`.
+const TEST_ASSEMBLY: patina_wasm::AssembleOptions<'static> = patina_wasm::AssembleOptions {
+    producer: "test",
+    debug_section: patina_manifold::DEBUG_SECTION,
+};
+
 /// How deep the shapes nest: just under [`MAX_NESTING`], leaving the levels a body
 /// and a statement already use.
 const DEEP: usize = MAX_NESTING - 8;
@@ -194,7 +200,7 @@ fn links(name: &str, src: String) {
         std::thread::Builder::new()
             .stack_size(stack())
             .spawn(move || {
-                let core = patina_wasm::assemble(&pir, "test").expect("it assembles");
+                let core = patina_wasm::assemble(&pir, &TEST_ASSEMBLY).expect("it assembles");
                 assert!(!core.bytes.is_empty());
                 std::mem::forget(pir);
             })

@@ -222,7 +222,7 @@ fn a_publish_with_strip_debug_ships_no_debug_section() {
     let stripped = packer.asked.borrow()[0].2.clone();
     assert!(!find(&stripped, b"manifold.debug"), "stripped of its lines");
     assert_eq!(
-        patina_manifold::ship::shipped(&kept, true).unwrap(),
+        patina_manifold::ship::shipped(&kept, Some(patina_manifold::DEBUG_SECTION)).unwrap(),
         stripped,
         "the same release, its debug section gone"
     );

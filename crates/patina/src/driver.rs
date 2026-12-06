@@ -1352,7 +1352,10 @@ impl Session {
         surface: Option<&patina_sema::Interface>,
     ) -> Result<Vec<u8>, String> {
         let component = if self.ship {
-            patina_manifold::ship::shipped(&linked.component, self.strip_debug)
+            patina_manifold::ship::shipped(
+                &linked.component,
+                self.strip_debug.then_some(patina_manifold::DEBUG_SECTION),
+            )
                 .map_err(|e| format!("the built component could not be read back: {e}"))?
         } else {
             linked.component.clone()

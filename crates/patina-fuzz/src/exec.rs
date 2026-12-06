@@ -16,6 +16,13 @@ use patina_ir::{Callee, Export, Import, Inst, Module, Operand, ValTy};
 
 use crate::programs::{COMPONENT, Outcome};
 
+/// How the wasm path assembles: no host reads its debug section, so it goes where a
+/// host-neutral module keeps it.
+const FUZZ_ASSEMBLY: patina_wasm::AssembleOptions<'static> = patina_wasm::AssembleOptions {
+    producer: "patina-fuzz",
+    debug_section: "patina.debug",
+};
+
 /// The bits of each answer, as [`Outcome`] has them.
 fn bits(v: &[Val]) -> u64 {
     match v.first() {
@@ -220,7 +227,7 @@ impl Instance {
         use wasmi::{Caller, Engine, Linker, Store, Val as W};
 
         let (module, reasons) = machine(c.module.clone())?;
-        let core = patina_wasm::assemble(&module, "patina-fuzz")?;
+        let core = patina_wasm::assemble(&module, &FUZZ_ASSEMBLY)?;
         let engine = Engine::default();
         let wmod = wasmi::Module::new(&engine, &core.bytes[..])
             .map_err(|e| format!("wasmi refuses the module: {e}"))?;

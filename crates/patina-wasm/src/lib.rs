@@ -1,5 +1,5 @@
 //! The wasm backend (docs/compiler-architecture.md, "Code generation"): PIR to a core
-//! module with `wasm-encoder`, the name and `manifold.debug` sections, the canonical
+//! module with `wasm-encoder`, the name and debug sections, the canonical
 //! ABI helpers a host backend lowers its calls with, and the component wrapper
 //! (`wit-component`).
 //!
@@ -47,8 +47,22 @@ fn vt(t: ValTy) -> ValType {
     }
 }
 
-/// Lay `module` out and encode it. `producer` names the compiler in the debug section.
-pub fn assemble(module: &Module, producer: &str) -> Result<CoreModule, String> {
+/// How [`assemble`] encodes a module: what names the compiler, and where the debug
+/// records go. A host backend fills it from what its runtime reads.
+#[derive(Clone, Copy, Debug)]
+pub struct AssembleOptions<'a> {
+    /// The compiler, as the module's name section and the debug section's header
+    /// name it (`patina 0.0.0`).
+    pub producer: &'a str,
+    /// The custom section the debug records ([`debug`]) are written to. The host's
+    /// runtime finds them by this name, so it is the host's to choose: Manifold's
+    /// engine reads `manifold.debug`.
+    pub debug_section: &'a str,
+}
+
+/// Lay `module` out and encode it, as `options` says.
+pub fn assemble(module: &Module, options: &AssembleOptions<'_>) -> Result<CoreModule, String> {
+    let producer = options.producer;
     verify::verify_module(module, true)?;
 
     // Data, from DATA_BASE, each 8-aligned; then the heap.
@@ -212,7 +226,7 @@ pub fn assemble(module: &Module, producer: &str) -> Result<CoreModule, String> {
         .section(&code)
         .section(&data)
         .section(&CustomSection {
-            name: debug::SECTION.into(),
+            name: options.debug_section.into(),
             data: debug.into(),
         })
         .section(&names);

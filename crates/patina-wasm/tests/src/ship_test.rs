@@ -16,7 +16,7 @@ fn sample() -> Vec<u8> {
     let mut module = b"\0asm\x01\0\0\0".to_vec();
     // A type section with nothing in it, long enough for a two-byte size.
     module.extend([1, 1, 0]);
-    module.extend(custom("manifold.debug", &[7; 200]));
+    module.extend(custom("host.debug", &[7; 200]));
     module.extend(custom("name", &[9; 300]));
     module.extend(custom("producers", b"p"));
     let mut component = b"\0asm\x0d\0\x01\0".to_vec();
@@ -40,7 +40,7 @@ fn the_names_go_and_the_rest_stays() {
     assert!(!find(&shipped, b"component-name"));
     assert!(!find(&shipped, &[9; 300]), "the core module's names");
     for kept in [
-        &b"manifold.debug"[..],
+        &b"host.debug"[..],
         b"producers",
         b"patina:reload-shape",
         b"early",
@@ -62,19 +62,19 @@ fn the_names_go_and_the_rest_stays() {
 #[test]
 fn strip_debug_takes_the_debug_section_too() {
     let component = sample();
-    let stripped = shipped(&component, true).unwrap();
-    assert!(!find(&stripped, b"manifold.debug"));
+    let stripped = shipped(&component, Some("host.debug")).unwrap();
+    assert!(!find(&stripped, b"host.debug"));
     assert!(!find(&stripped, &[7; 200]), "the debug section's data");
     assert!(!find(&stripped, &[9; 300]), "the names");
     for kept in [&b"producers"[..], b"patina:reload-shape", b"early"] {
         assert!(find(&stripped, kept), "{}", String::from_utf8_lossy(kept));
     }
     let names_only = without_names(&component).unwrap();
-    assert_eq!(shipped(&component, false).unwrap(), names_only);
+    assert_eq!(shipped(&component, None).unwrap(), names_only);
     // The names gone, then the debug section (id, two-byte size, name, data), and
     // the module, under 128 bytes now, takes one byte less to give its size.
     assert_eq!(
         names_only.len() - stripped.len(),
-        (1 + 2 + 1 + 14 + 200) + 1
+        (1 + 2 + 1 + 10 + 200) + 1
     );
 }
