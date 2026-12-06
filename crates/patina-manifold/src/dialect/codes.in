@@ -28,6 +28,10 @@
         summary: "A block hears a request",
     },
     CodeInfo {
+        code: "P0465",
+        summary: "Block or item code names `entity`",
+    },
+    CodeInfo {
         code: "P0472",
         summary: "A mod mints a dependency's amount without the grant",
     },
