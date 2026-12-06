@@ -2869,32 +2869,11 @@ impl Parser {
 /// calling itself, so there must be a bound; nothing in the corpus nests two.
 const MAX_LIST_TYPE_DEPTH: usize = 4;
 
-/// Words that never stand alone as a value: the core language's keywords. A host's
-/// words are no keywords here; its surface profile reserves the ones it keeps.
+/// Words that never stand alone as a value: the core language's keywords
+/// ([`crate::words::KEYWORDS`]). A host's words are no keywords here; its surface
+/// profile reserves the ones it keeps.
 pub fn is_reserved(word: &str) -> bool {
-    matches!(
-        word,
-        "fn" | "let"
-            | "var"
-            | "if"
-            | "else"
-            | "return"
-            | "on"
-            | "for"
-            | "while"
-            | "in"
-            | "pub"
-            | "needs"
-            | "event"
-            | "emit"
-            | "try"
-            | "match"
-            | "fail"
-            | "defer"
-            | "wait"
-            | "break"
-            | "continue"
-    )
+    crate::words::KEYWORDS.contains(&word)
 }
 
 #[cfg(test)]

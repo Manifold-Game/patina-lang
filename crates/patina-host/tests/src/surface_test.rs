@@ -11,7 +11,7 @@ const TOY: &str = r#"{
     "remote": { "class": "side", "side": "client", "on": ["kind:actor"] }
   },
   "sides": { "host": { "role": "authority" }, "client": { "role": "local" } },
-  "contexts": { "host": { "side": "host", "within": "rollback" } },
+  "contexts": { "hosted": { "side": "host", "within": "rollback" } },
   "trigger_families": { "call": { "class": "call" } },
   "trigger_options": { "odds": { "class": "chance" } },
   "var_clauses": { "join": { "class": "merge" } },
@@ -37,7 +37,7 @@ fn a_profile_reads_every_table() {
         Some(vec![ModifierTarget::Kind(Some("actor".into()))])
     );
     assert_eq!(p.side("client").map(|s| s.role), Some(SideRole::Local));
-    assert_eq!(p.contexts["host"].within, Some(ModifierClass::Rollback));
+    assert_eq!(p.contexts["hosted"].within, Some(ModifierClass::Rollback));
     assert_eq!(p.trigger_families["call"].class, TriggerClass::Call);
     assert_eq!(p.trigger_options["odds"].class, TriggerOptionClass::Chance);
     assert_eq!(p.var_clauses["join"].class, VarClauseClass::Merge);

@@ -13,6 +13,7 @@ pub mod lex;
 mod strings;
 pub mod text;
 pub mod tree;
+pub mod words;
 
 pub use grammar::{
     NOT_PATINA, Parse, SyntaxError as TreeSyntaxError, TOO_DEEP, is_reserved, parse_expr,

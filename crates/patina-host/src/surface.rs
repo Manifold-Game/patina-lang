@@ -31,7 +31,9 @@
 //! or a headless host can generate the JSON without a Patina parser.
 //!
 //! The words a profile declares are read with [`SurfaceProfile::parse`] (one section)
-//! or as part of a host description ([`crate::HostDescription::parse`]).
+//! or as part of a host description ([`crate::HostDescription::parse`]). A profile may
+//! declare no word the core owns, and one made of several sources is joined by
+//! [`crate::words::merge`].
 
 use std::collections::BTreeMap;
 
@@ -470,9 +472,11 @@ impl SurfaceProfile {
         Ok(p)
     }
 
-    /// The names every table refers to exist: a modifier's or a context's side, and
-    /// no word is declared twice across the tables a parser could confuse.
-    fn validate(&self) -> Result<(), String> {
+    /// The names every table refers to exist: a modifier's or a context's side; no
+    /// word is declared twice across the tables a parser could confuse; and no word is
+    /// one the core owns ([`crate::words`]).
+    pub(crate) fn validate(&self) -> Result<(), String> {
+        crate::words::declared_core_words(self)?;
         for (word, m) in &self.modifiers {
             if let Some(side) = &m.side
                 && !self.sides.contains_key(side)

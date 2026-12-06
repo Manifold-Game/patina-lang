@@ -14,6 +14,7 @@ pub mod description;
 pub mod schema;
 pub mod surface;
 pub mod value;
+pub mod words;
 
 use std::collections::BTreeMap;
 use std::path::Path;

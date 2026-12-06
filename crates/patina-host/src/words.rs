@@ -1,0 +1,174 @@
+//! Who owns a word: the core's lists against a host's profile, and a profile built
+//! from several sources.
+//!
+//! Patina lets a host declare words (kinds, modifiers, contexts, triggers). The core
+//! keeps three lists of its own ([`patina_syntax::words`]): its keywords, its words by
+//! position, and the words it may take later. A profile may declare **no word on any of
+//! them**; loading one that does is an error that names the word and the list
+//! ([`declared_core_words`], called by [`SurfaceProfile::from_json`]). So the core can
+//! grow without breaking a host, and a host can't shadow a word scripts rely on.
+//!
+//! A host may build its profile from several sources: a Bevy app's plug-ins, say, each
+//! declaring the words of its own systems. [`merge`] joins them. Two sources that
+//! declare one word identically agree, and the word is declared once. Two that declare
+//! it differently are an error that names both sources: no word is silently shadowed.
+//!
+//! A side's key (`"sides": { "server": … }`) is the profile's own name for the side,
+//! which a modifier or a context names; it is never written in a script, so the core's
+//! lists don't apply to it. Every other table's keys are words scripts write.
+
+use std::collections::BTreeMap;
+
+use patina_syntax::words::core_list;
+
+use crate::surface::SurfaceProfile;
+
+/// The words a profile declares that scripts write, each with the table it is in.
+fn script_words(p: &SurfaceProfile) -> Vec<(&str, &'static str)> {
+    let mut out: Vec<(&str, &'static str)> = Vec::new();
+    out.extend(p.kinds.keys().map(|w| (w.as_str(), "kind")));
+    out.extend(p.modifiers.keys().map(|w| (w.as_str(), "modifier")));
+    out.extend(p.contexts.keys().map(|w| (w.as_str(), "context")));
+    out.extend(
+        p.trigger_families
+            .keys()
+            .map(|w| (w.as_str(), "trigger family")),
+    );
+    out.extend(
+        p.trigger_options
+            .keys()
+            .map(|w| (w.as_str(), "trigger option")),
+    );
+    out.extend(p.var_clauses.keys().map(|w| (w.as_str(), "var clause")));
+    out.extend(p.types.reprs.keys().map(|w| (w.as_str(), "type representation")));
+    out.extend(p.types.units.keys().map(|w| (w.as_str(), "unit")));
+    out.extend(p.reserved.iter().map(|w| (w.as_str(), "reserved word")));
+    out
+}
+
+/// The first word `p` declares that is on one of the core's lists, as the error a
+/// load gives: the word, the table it is in, and the list.
+pub fn declared_core_words(p: &SurfaceProfile) -> Result<(), String> {
+    for (word, table) in script_words(p) {
+        if let Some(list) = core_list(word) {
+            return Err(format!(
+                "surface: the {table} `{word}` is on {}, which a host may not declare",
+                list.describe()
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// One table of a profile, as [`merge`] joins it: each word with its declaration and
+/// the source that declared it first.
+struct Table<'s, T> {
+    what: &'static str,
+    entries: BTreeMap<String, (T, &'s str)>,
+}
+
+impl<'s, T: Clone + PartialEq> Table<'s, T> {
+    fn new(what: &'static str) -> Self {
+        Table {
+            what,
+            entries: BTreeMap::new(),
+        }
+    }
+
+    /// Add `source`'s declarations: one the table has must be the same.
+    fn add(&mut self, source: &'s str, decls: &BTreeMap<String, T>) -> Result<(), String> {
+        for (word, decl) in decls {
+            match self.entries.get(word) {
+                Some((have, _)) if have == decl => {}
+                Some((_, first)) => {
+                    return Err(format!(
+                        "surface: `{word}` is declared as a {} by `{first}` and differently by `{source}`",
+                        self.what
+                    ));
+                }
+                None => {
+                    self.entries.insert(word.clone(), (decl.clone(), source));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn done(self) -> BTreeMap<String, T> {
+        self.entries.into_iter().map(|(w, (d, _))| (w, d)).collect()
+    }
+}
+
+/// One profile made of several sources, each named as a message should name it (a
+/// plug-in, a file). Identical declarations of a word merge; different ones are an
+/// error that names both sources. Reserved words are the union. The result is checked
+/// as one profile is, so a word declared as a kind by one source and as a modifier by
+/// another is refused too.
+pub fn merge<'s>(
+    sources: impl IntoIterator<Item = (&'s str, &'s SurfaceProfile)>,
+) -> Result<SurfaceProfile, String> {
+    let mut kinds = Table::new("kind");
+    let mut modifiers = Table::new("modifier");
+    let mut sides = Table::new("side");
+    let mut contexts = Table::new("context");
+    let mut families = Table::new("trigger family");
+    let mut options = Table::new("trigger option");
+    let mut clauses = Table::new("var clause");
+    let mut reprs = Table::new("type representation");
+    let mut handles = Table::new("handle type");
+    let mut units = Table::new("unit");
+    let mut words = Table::new("message word");
+    let mut clock: Option<(String, &str)> = None;
+    let mut reserved: Vec<String> = Vec::new();
+    for (source, p) in sources {
+        kinds.add(source, &p.kinds)?;
+        modifiers.add(source, &p.modifiers)?;
+        sides.add(source, &p.sides)?;
+        contexts.add(source, &p.contexts)?;
+        families.add(source, &p.trigger_families)?;
+        options.add(source, &p.trigger_options)?;
+        clauses.add(source, &p.var_clauses)?;
+        reprs.add(source, &p.types.reprs)?;
+        handles.add(source, &p.types.handles)?;
+        units.add(source, &p.types.units)?;
+        words.add(source, &p.words)?;
+        if let Some(c) = &p.types.clock {
+            match &clock {
+                Some((have, _)) if have == c => {}
+                Some((have, first)) => {
+                    return Err(format!(
+                        "surface: the clock literal's type is `{have}` by `{first}` and `{c}` by `{source}`"
+                    ));
+                }
+                None => clock = Some((c.clone(), source)),
+            }
+        }
+        for w in &p.reserved {
+            if !reserved.contains(w) {
+                reserved.push(w.clone());
+            }
+        }
+    }
+    let mut out = SurfaceProfile {
+        kinds: kinds.done(),
+        modifiers: modifiers.done(),
+        sides: sides.done(),
+        contexts: contexts.done(),
+        trigger_families: families.done(),
+        trigger_options: options.done(),
+        var_clauses: clauses.done(),
+        reserved,
+        words: words.done(),
+        ..SurfaceProfile::default()
+    };
+    out.types.reprs = reprs.done();
+    out.types.handles = handles.done();
+    out.types.units = units.done();
+    out.types.clock = clock.map(|(c, _)| c);
+    out.validate()?;
+    Ok(out)
+}
+
+#[cfg(test)]
+#[path = "../tests/src/words_test.rs"]
+mod tests;

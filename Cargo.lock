@@ -273,6 +273,7 @@ dependencies = [
 name = "patina-host"
 version = "0.0.0"
 dependencies = [
+ "patina-syntax",
  "serde_json",
  "wit-parser",
 ]
