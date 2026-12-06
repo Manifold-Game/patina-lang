@@ -39,7 +39,10 @@ fn a_bundle_needs_no_contract_and_no_signatures() {
 fn the_signature_list_is_read_when_given() {
     let signatures = "# a comment\n\ntoy:host/console.print sig1:abc\n";
     let bundle = HostBundle::from_texts(HOST_JSON, None, Some(signatures), wit()).unwrap();
-    assert_eq!(bundle.signature("toy:host/console", "print"), Some("sig1:abc"));
+    assert_eq!(
+        bundle.signature("toy:host/console", "print"),
+        Some("sig1:abc")
+    );
     let without = HostBundle::from_texts(HOST_JSON, None, None, wit()).unwrap();
     assert_ne!(bundle.digest, without.digest, "the digest covers the list");
 }

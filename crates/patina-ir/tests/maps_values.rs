@@ -5,7 +5,9 @@
 //! struct's field, a list's item and another map's value; enum cases as keys.
 //! Against an oracle in Rust that keeps entries in the order they were added.
 
-use patina_interp::front::compile;
+mod support;
+
+use crate::support::compile;
 use patina_interp::world::World;
 
 struct Lcg(u64);
@@ -235,7 +237,7 @@ fn maps_are_values() {
 }
 
 fn said(src: &str) -> String {
-    patina_interp::front::render(src, &patina_interp::front::diagnostics(src))
+    patina_interp::front::render(src, &crate::support::diagnostics(src))
 }
 
 /// What a map as a value refuses, in words.

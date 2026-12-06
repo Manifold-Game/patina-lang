@@ -4,8 +4,10 @@
 //! arm but `else`; `Entity with X` and `Player with X` arms; and a guarded arm whose
 //! code waits.
 
+mod support;
+
+use crate::support::compile;
 use patina_interp::Val;
-use patina_interp::front::compile;
 use patina_interp::world::World;
 
 fn call(w: &mut World, q: &str, args: &[i64]) -> i64 {
@@ -244,7 +246,7 @@ fn a_guarded_arm_that_waits_reads_its_guard_and_resumes_in_it() {
 }
 
 fn said(src: &str) -> String {
-    patina_interp::front::render(src, &patina_interp::front::diagnostics(src))
+    patina_interp::front::render(src, &crate::support::diagnostics(src))
 }
 
 /// What the checker says of patterns it can't take, and of matches that don't

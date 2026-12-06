@@ -3,12 +3,14 @@
 //! `wait first`, a `wait until` that already holds, a loop over the list it began
 //! with, `sort_by`'s keys, and a step worked out below 1.
 
+mod support;
+
+use crate::support::compile;
 use patina_interp::Val;
-use patina_interp::front::compile;
 use patina_interp::world::{PLAYER, World};
 
 fn said(src: &str) -> String {
-    patina_interp::front::render(src, &patina_interp::front::diagnostics(src))
+    patina_interp::front::render(src, &crate::support::diagnostics(src))
 }
 
 const LATE: &str = "component R {

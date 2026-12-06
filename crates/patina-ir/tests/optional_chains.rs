@@ -3,7 +3,9 @@
 //! component (`var kept: Purse? = none`) [M1]; and a case that carries no values
 //! compares with `==` beside cases that do [A3]. Run by the interpreter.
 
-use patina_interp::front::{compile, diagnostics};
+mod support;
+
+use crate::support::{compile, diagnostics};
 use patina_interp::world::{PLAYER, World};
 
 const CHAINS: &str = "struct Inner {

@@ -2,8 +2,10 @@
 //! case matches and its condition holds; otherwise the next arm is tried, so a case
 //! can have a guarded arm and a plain one after it, and `else` takes the rest.
 
+mod support;
+
+use crate::support::compile;
 use patina_interp::Val;
-use patina_interp::front::compile;
 use patina_interp::world::World;
 
 const SRC: &str = "enum Seen { picked(kind: int, amount: int), killed(victim: int), other }

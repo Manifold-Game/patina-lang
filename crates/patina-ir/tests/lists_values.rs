@@ -4,8 +4,10 @@
 //! (`sort_by`, stable) and made from another (`map`); a copy keeps its own items.
 //! Each against an oracle in Rust.
 
+mod support;
+
+use crate::support::compile;
 use patina_interp::Val;
-use patina_interp::front::compile;
 use patina_interp::world::World;
 
 /// A small generator of numbers, the same on every machine.
@@ -297,7 +299,7 @@ fn a_set_outside_the_list_fails_the_run() {
 }
 
 fn said(src: &str) -> String {
-    patina_interp::front::render(src, &patina_interp::front::diagnostics(src))
+    patina_interp::front::render(src, &crate::support::diagnostics(src))
 }
 
 /// What the list changes refuse, in words.

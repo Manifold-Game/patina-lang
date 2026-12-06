@@ -1,8 +1,10 @@
 //! A `wait first` whose arm already holds when the race starts (the "known gap" of
 //! the wait review; O4, question 4 of the pt-ir spec).
 
+mod support;
+
+use crate::support::compile;
 use patina_interp::Val;
-use patina_interp::front::compile;
 use patina_interp::world::{PLAYER, World};
 
 fn fresh_race(arms: &str) -> String {

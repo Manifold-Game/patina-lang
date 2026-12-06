@@ -35,7 +35,7 @@ fn bk1_a_function_named_like_a_handled_event_links_nothing() {
 #[test]
 fn bk2_two_things_under_one_engine_key_do_not_link() {
     use patina_manifold::decls::distinct_keys;
-    let t = patina_interp::front::typed(
+    let t = manifold_front().typed(
         "component CoinPurse {
     sync var clicks = 0
     on use(other) { clicks += 1 }
@@ -207,4 +207,10 @@ component Bell {
     for name in entity.keys() {
         assert!(logical.contains(name), "{name} in {logical:?}");
     }
+}
+
+/// The interpreter's front end over Manifold's prelude with no host's fail codes
+/// (`Fail`'s one case `other`).
+fn manifold_front() -> patina_interp::front::Front {
+    patina_interp::front::Front::new(patina_manifold::bindings::prelude_text(&["other".into()]))
 }

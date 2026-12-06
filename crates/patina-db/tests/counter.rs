@@ -56,9 +56,10 @@ fn the_counter_compiles_to_a_component_with_its_lines() {
         .validate_all(&linked.component)
         .expect("the component validates");
     let cores = patina_wasm::component::core_modules(&linked.component);
-    let ours = patina_wasm::debug::find(&linked.core, patina_manifold::DEBUG_SECTION).expect("our debug section");
-    let embedded =
-        patina_wasm::debug::find(&cores[0], patina_manifold::DEBUG_SECTION).expect("the embedded module keeps the section");
+    let ours = patina_wasm::debug::find(&linked.core, patina_manifold::DEBUG_SECTION)
+        .expect("our debug section");
+    let embedded = patina_wasm::debug::find(&cores[0], patina_manifold::DEBUG_SECTION)
+        .expect("the embedded module keeps the section");
     assert_eq!(
         ours, embedded,
         "the debug section survives componentization"

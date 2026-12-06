@@ -251,7 +251,7 @@ fn the_rope_draws_while_the_grapple_is_anchored() {
     use patina_interp::Val::{self, F64, I32};
     use patina_interp::world::World;
 
-    let checked = patina_interp::front::check_with(RUN, &Assets::parse("socket base:hand_r\n"));
+    let checked = manifold_front().check_with(RUN, &Assets::parse("socket base:hand_r\n"));
     let c = checked
         .compiled
         .unwrap_or_else(|| panic!("the script has errors: {:?}", checked.diagnostics));
@@ -315,4 +315,10 @@ fn the_rope_draws_while_the_grapple_is_anchored() {
     w.call("Grapple.free", &[]).unwrap();
     w.call("GrappleRope.frame", &[]).unwrap();
     assert_eq!(draws(&w).len(), 1, "let go: no rope this frame");
+}
+
+/// The interpreter's front end over Manifold's prelude with no host's fail codes
+/// (`Fail`'s one case `other`): what a test that reads no engine checks with.
+fn manifold_front() -> patina_interp::front::Front {
+    patina_interp::front::Front::new(patina_manifold::bindings::prelude_text(&["other".into()]))
 }

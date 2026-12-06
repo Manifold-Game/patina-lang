@@ -9,7 +9,6 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use patina_interp::Val::{self, F64, I32, I64};
-use patina_interp::front::compile;
 use patina_interp::world::World;
 use patina_interp::{Machine, NoHost};
 use patina_ir::build::{FnBuilder, l};
@@ -218,4 +217,15 @@ fn a_vec3_dotted_and_without_its_part_along_another() {
         vec![F64(3.0), F64(4.0), F64(5.0)],
         "along nothing: all of it"
     );
+}
+
+/// The interpreter's front end over Manifold's prelude with no host's fail codes
+/// (`Fail`'s one case `other`).
+fn manifold_front() -> patina_interp::front::Front {
+    patina_interp::front::Front::new(patina_manifold::bindings::prelude_text(&["other".into()]))
+}
+
+/// [`patina_interp::front::Front::compile`] over [`manifold_front`].
+fn compile(src: &str) -> patina_interp::front::Compiled {
+    manifold_front().compile(src)
 }

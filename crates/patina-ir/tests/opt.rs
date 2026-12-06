@@ -2,7 +2,9 @@
 //! run by the interpreter with the optimiser on and off, which must give the same
 //! values and fail with the same reason on the same line, for every input tried.
 
-use patina_interp::front::compile;
+mod support;
+
+use crate::support::compile;
 use patina_interp::world::World;
 use patina_interp::{Trap, Val};
 use patina_ir::{BinOp, Expr, Function, Inst, Local, Operand, SrcPos, UnOp, ValTy, opt, verify};

@@ -2,8 +2,10 @@
 //! calls [O4, T6; dec:509-510, 516-523], run by the interpreter's world (20 ticks a
 //! second).
 
+mod support;
+
+use crate::support::compile;
 use patina_interp::Val;
-use patina_interp::front::compile;
 use patina_interp::world::{PLAYER, World};
 
 const AT_MOST: &str = "component T {
@@ -51,7 +53,7 @@ fn at_most_is_for_a_wait_until() {
     }
 }
 ";
-    let diags = patina_interp::front::diagnostics(src);
+    let diags = crate::support::diagnostics(src);
     assert!(diags.iter().any(|d| d.code == "P0908"), "{diags:?}");
 }
 

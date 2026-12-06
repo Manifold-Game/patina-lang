@@ -4,8 +4,10 @@
 //! the failed put ends, and the take is undone with it: the stack stays in the
 //! beak. Run in the interpreter's world, whose host writes down the run's marks.
 
+mod support;
+
+use crate::support::compile;
 use patina_interp::Val;
-use patina_interp::front::compile;
 use patina_interp::world::World;
 
 /// A magpie whose handler does `line`, beside `extra` members, with a nest that is

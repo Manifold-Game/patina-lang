@@ -1,8 +1,10 @@
 //! Wait sites: their ids and layouts (review findings W4, W5, W6; calls C and D), a
 //! frame that matches no site (W5), and a task cancelled before it runs (W9, call E).
 
+mod support;
+
+use crate::support::compile;
 use patina_interp::Trap;
-use patina_interp::front::compile;
 use patina_interp::world::{FrameRec, PLAYER, Resumed, Task, World};
 use patina_ir::suspend;
 

@@ -13,7 +13,7 @@
 use std::sync::Arc;
 
 use patina_depth::{Shape, on_measuring_stack, stack_used};
-use patina_interp::front::{ASSETS, Compiled, typed};
+use patina_interp::front::{ASSETS, Compiled, Front};
 use patina_manifold::{Backend, BodyRef, LinkInput};
 use patina_sema::Assets;
 
@@ -104,7 +104,8 @@ pub fn measure(shape: Shape, backend: Option<Arc<Backend>>) -> (usize, [Option<u
             tree.errors.first()
         );
         let ((), parse_drop) = stack_used(|| drop(tree));
-        let (front, check) = stack_used(|| typed(&src, &assets));
+        let manifold = Front::new(patina_manifold::bindings::prelude_text(&["other".into()]));
+        let (front, check) = stack_used(|| manifold.typed(&src, &assets));
         assert!(
             front.diagnostics.iter().all(|d| !d.is_error()),
             "{}: {:?}",

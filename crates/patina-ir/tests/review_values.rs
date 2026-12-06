@@ -2,8 +2,10 @@
 //! IR-F9, IR-F8), `round` at its edges (IR-F11, call F) and which handle an
 //! `if let … with` asks about (IR-F12).
 
+mod support;
+
+use crate::support::compile;
 use patina_interp::Val;
-use patina_interp::front::compile;
 use patina_interp::world::{PLAYER, World};
 
 /// A struct local given a new value made from its own fields [IR-F5].

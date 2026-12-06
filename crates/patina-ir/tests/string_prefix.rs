@@ -1,8 +1,10 @@
 //! `string.starts_with(prefix)` and `string.after(prefix)` (decided after rung 13's
 //! stage 6), run by the interpreter: the rest of a key after a prefix, or `none`.
 
+mod support;
+
+use crate::support::compile;
 use patina_interp::Val;
-use patina_interp::front::compile;
 use patina_interp::world::World;
 
 const SRC: &str = "component Keys {

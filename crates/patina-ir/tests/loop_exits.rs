@@ -3,8 +3,10 @@
 //! `continue`; the `defer`s of the body run on the way out; `?? continue` and
 //! `?? break` are ways out too.
 
+mod support;
+
+use crate::support::compile;
 use patina_interp::Val;
-use patina_interp::front::compile;
 use patina_interp::world::World;
 
 const SRC: &str = "component Loops {

@@ -2,8 +2,10 @@
 //! defers run, the server block ends, and only then the defers outside it, so what
 //! an outer `defer` does is done as predicted code does it, not as the server's own.
 
+mod support;
+
+use crate::support::compile;
 use patina_interp::Val;
-use patina_interp::front::compile;
 use patina_interp::world::World;
 
 const SRC: &str = "component Staff {

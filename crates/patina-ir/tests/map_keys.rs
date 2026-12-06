@@ -2,8 +2,10 @@
 //! bytes, wherever they were made (`"{quest}/{task}"` built twice is one key);
 //! `keys` gives the strings back in the order they were put in.
 
+mod support;
+
+use crate::support::compile;
 use patina_interp::Val;
-use patina_interp::front::compile;
 use patina_interp::world::World;
 
 const SRC: &str = "component Book {

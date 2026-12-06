@@ -5,7 +5,9 @@
 //! id, and is looked up only in a mod whose vars keep players [A5, A6]. (A struct
 //! holding an item stack runs once the item calls have their host, stage 5.)
 
-use patina_interp::front::compile;
+mod support;
+
+use crate::support::compile;
 use patina_interp::world::{PLAYER, World};
 use patina_interp::{Trap, Val};
 

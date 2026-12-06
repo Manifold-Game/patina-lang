@@ -19,7 +19,7 @@ mod review_backend_support;
 
 use std::sync::Arc;
 
-use patina_interp::front::{ASSETS, Compiled, check_with};
+use patina_interp::front::{ASSETS, Compiled};
 use patina_manifold::{Backend, BodyRef, LinkInput};
 use patina_sema::Assets;
 use patina_syntax::MAX_NESTING;
@@ -175,7 +175,7 @@ fn links(name: &str, src: String) {
     let front = std::thread::Builder::new()
         .stack_size(64 * 1024 * 1024)
         .spawn(move || {
-            let c = check_with(&src, &Assets::parse(ASSETS));
+            let c = manifold_front().check_with(&src, &Assets::parse(ASSETS));
             c.compiled
                 .unwrap_or_else(|| panic!("{:?}", c.diagnostics.first()))
         })
@@ -322,4 +322,10 @@ fn a_sum_of_many_terms() {
         "sum",
         component(&format!("n = {}", vec!["n"; DEEP].join(" + ")), false),
     );
+}
+
+/// The interpreter's front end over Manifold's prelude with no host's fail codes
+/// (`Fail`'s one case `other`).
+fn manifold_front() -> patina_interp::front::Front {
+    patina_interp::front::Front::new(patina_manifold::bindings::prelude_text(&["other".into()]))
 }

@@ -203,7 +203,7 @@ fn bloom(timers: &str, grow_time: &str) -> Vec<ComponentSig> {
         states: vec![],
         parts: vec![],
     });
-    let t = patina_interp::front::typed(&src, &assets);
+    let t = manifold_front().typed(&src, &assets);
     let errors: Vec<_> = t.diagnostics.iter().filter(|d| d.is_error()).collect();
     assert!(errors.is_empty(), "{errors:#?}");
     t.components
@@ -301,7 +301,7 @@ fn a_block_timer_is_kept_until_a_restart() {
 
 /// The components of a script that declares them as `src`.
 fn typed(src: &str) -> Vec<ComponentSig> {
-    let t = patina_interp::front::typed(src, &patina_sema::Assets::default());
+    let t = manifold_front().typed(src, &patina_sema::Assets::default());
     let errors: Vec<_> = t.diagnostics.iter().filter(|d| d.is_error()).collect();
     assert!(errors.is_empty(), "{errors:#?}");
     t.components
@@ -421,4 +421,10 @@ fn an_engines_flags_say_what_it_takes_live() {
             reapproves_uses: false
         }
     );
+}
+
+/// The interpreter's front end over Manifold's prelude with no host's fail codes
+/// (`Fail`'s one case `other`).
+fn manifold_front() -> patina_interp::front::Front {
+    patina_interp::front::Front::new(patina_manifold::bindings::prelude_text(&["other".into()]))
 }

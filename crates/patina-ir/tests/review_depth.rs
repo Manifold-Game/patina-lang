@@ -17,7 +17,10 @@
 //! `PATINA_DEPTH_STACK_KB=<n>` runs it on another stack, to measure; the numbers
 //! are in the report of the 2026-11-11 review (`specs/pt-ir.report.md`).
 
-use patina_interp::front::{ASSETS, Typed, typed};
+mod support;
+
+use crate::support::typed;
+use patina_interp::front::{ASSETS, Typed};
 use patina_sema::Assets;
 use patina_syntax::{MAX_NESTING, parse_file};
 

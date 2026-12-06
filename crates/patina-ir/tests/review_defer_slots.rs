@@ -4,8 +4,10 @@
 //! lowering meets it, and a `defer` runs when its own block ends, in a function that
 //! waits as in one that doesn't.
 
+mod support;
+
+use crate::support::compile;
 use patina_interp::Val;
-use patina_interp::front::compile;
 use patina_interp::world::{PLAYER, World};
 
 /// A `for` inside a `defer`, then a `for` with a wait in it: the waiting loop keeps

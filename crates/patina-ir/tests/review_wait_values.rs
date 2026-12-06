@@ -1,7 +1,9 @@
 //! Values across a wait (review findings IR-F2 = W2, IR-F1 = W3, W1): what a function
 //! that waits computes, run by the PIR interpreter with the stub task runtime.
 
-use patina_interp::front::compile;
+mod support;
+
+use crate::support::compile;
 use patina_interp::world::{PLAYER, World};
 
 /// `x += f()` where `f` waits adds to `x` as it is when `f` returns [IR-F2].

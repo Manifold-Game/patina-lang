@@ -58,10 +58,17 @@ pub fn format(text: &str) -> Result<(), String> {
     }
 }
 
+/// The front end the engine-free stages check with (`patina_interp::front`):
+/// Manifold's prelude with no host's fail codes (`Fail`'s one case `other`).
+// bridge(stage 7): the toy host's prelude replaces Manifold's.
+pub fn front() -> patina_interp::front::Front {
+    patina_interp::front::Front::new(patina_manifold::bindings::prelude_text(&["other".into()]))
+}
+
 /// The checker and lowering, with no engine (`patina_interp::front`: the parser,
 /// the items, the checker, the wait rule and the lowering of every body).
 pub fn check(text: &str) -> Result<(), String> {
-    let _ = patina_interp::front::check(text);
+    let _ = front().check(text);
     Ok(())
 }
 

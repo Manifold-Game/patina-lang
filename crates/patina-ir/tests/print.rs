@@ -2,8 +2,10 @@
 //! 2026-11-09): a line of text in the script log at its level, run by the
 //! interpreter.
 
+mod support;
+
+use crate::support::compile;
 use patina_interp::Val;
-use patina_interp::front::compile;
 use patina_interp::world::World;
 
 const SRC: &str = "component Book {

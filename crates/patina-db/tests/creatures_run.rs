@@ -12,7 +12,7 @@ use std::rc::Rc;
 
 use patina_interp::Val;
 use patina_interp::creature::{Creature, Drop};
-use patina_interp::front::{Compiled, check_with, render};
+use patina_interp::front::{Compiled, render};
 use patina_interp::world::{ENTITY_ID, Given, HANDLE, PLAYER, Target, TaskStep, World};
 use patina_sema::Assets;
 
@@ -31,7 +31,6 @@ fn read(rel: &str) -> String {
 /// files `data` (name, text), with the host's places and fail codes.
 fn compile(src: &str, data: &[(&str, &str)]) -> Option<Compiled> {
     let backend = engine::backend()?;
-    patina_interp::front::with_fail_codes(&backend.hooks.fail_codes);
     let mut assets = Assets::parse(&read("examples/assets.txt"));
     for (file, text) in data {
         assets.add_brain_data(patina_manifold::brain_defs::read(
@@ -41,7 +40,7 @@ fn compile(src: &str, data: &[(&str, &str)]) -> Option<Compiled> {
         ));
     }
     patina_manifold::brain_defs::add_engine_kinds(&mut assets);
-    let checked = check_with(src, &assets);
+    let checked = front(&backend).check_with(src, &assets);
     match checked.compiled {
         Some(c) => Some(c),
         None => panic!(
@@ -444,4 +443,12 @@ fn a_gift_befriends() {
         assert_eq!(m.memories.get("game:friend"), Some(&(88, 5151)));
         assert_eq!(emitted(&w), ["emit:Magpie.befriended"]);
     }
+}
+
+/// The interpreter's front end over `backend`'s prelude, with its host's fail codes
+/// in place, as the backend reads the prelude.
+fn front(backend: &patina_manifold::Backend) -> patina_interp::front::Front {
+    patina_interp::front::Front::new(patina_manifold::bindings::prelude_text(
+        &backend.hooks.fail_codes,
+    ))
 }

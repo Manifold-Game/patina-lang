@@ -1,7 +1,9 @@
 //! lang-core-1, item 5: a component var may be optional of any plain type, text, a
 //! moment or a player (dec:226-234), run by the interpreter; and what stays refused.
 
-use patina_interp::front::compile;
+mod support;
+
+use crate::support::compile;
 use patina_interp::world::World;
 
 const SRC: &str = "component Keep {
@@ -46,7 +48,7 @@ component Bad {
     var many: [int]? = none
 }
 ";
-    let got = patina_interp::front::render(src, &patina_interp::front::diagnostics(src));
+    let got = patina_interp::front::render(src, &crate::support::diagnostics(src));
     assert!(got.contains("3:"), "{got}");
     assert!(got.contains("4:"), "{got}");
 }

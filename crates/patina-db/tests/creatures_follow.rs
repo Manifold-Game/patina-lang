@@ -15,7 +15,7 @@
 
 use patina_interp::Val;
 use patina_interp::creature::Creature;
-use patina_interp::front::{Compiled, check_with, render};
+use patina_interp::front::{Checked, Compiled, render};
 use patina_interp::world::{Given, World};
 use patina_sema::{Assets, Diagnostic, Severity};
 
@@ -47,7 +47,6 @@ const BIRD_MEMORIES: &str = r#"[
 /// The catalog with the brain files `data` (name, text) read in.
 fn assets(data: &[(&str, &str)]) -> Option<Assets> {
     let backend = engine::backend()?;
-    patina_interp::front::with_fail_codes(&backend.hooks.fail_codes);
     let mut assets = Assets::parse(&read("examples/assets.txt"));
     for (file, text) in data {
         assets.add_brain_data(patina_manifold::brain_defs::read(
@@ -80,6 +79,12 @@ fn data_assets(src: &str) -> Option<Assets> {
     let data = data_for(src);
     let borrowed: Vec<(&str, &str)> = data.iter().map(|(a, b)| (*a, b.as_str())).collect();
     assets(&borrowed)
+}
+
+/// `src` checked with `assets`, over the engine's prelude and its fail codes.
+fn check_with(src: &str, assets: &Assets) -> Checked {
+    let backend = engine::backend().expect("an engine: the assets were read with it");
+    front(&backend).check_with(src, assets)
 }
 
 /// `src` checked and lowered with the bird's brain.
@@ -383,4 +388,12 @@ fn a_tag_is_recalled_and_forgotten_by_its_key() {
         .map(|d| d.code)
         .collect();
     assert!(errs.is_empty(), "{}", render(src, &checked.diagnostics));
+}
+
+/// The interpreter's front end over `backend`'s prelude, with its host's fail codes
+/// in place, as the backend reads the prelude.
+fn front(backend: &patina_manifold::Backend) -> patina_interp::front::Front {
+    patina_interp::front::Front::new(patina_manifold::bindings::prelude_text(
+        &backend.hooks.fail_codes,
+    ))
 }

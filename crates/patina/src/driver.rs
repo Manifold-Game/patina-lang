@@ -1356,7 +1356,7 @@ impl Session {
                 &linked.component,
                 self.strip_debug.then_some(patina_manifold::DEBUG_SECTION),
             )
-                .map_err(|e| format!("the built component could not be read back: {e}"))?
+            .map_err(|e| format!("the built component could not be read back: {e}"))?
         } else {
             linked.component.clone()
         };

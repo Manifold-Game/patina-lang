@@ -1,7 +1,10 @@
 //! Where a wait may not stand (review finding W8): a wait, or a call that waits,
 //! in the middle of an expression is refused where it stands (P0811).
 
-use patina_interp::front::{check, compile, render};
+mod support;
+
+use crate::support::{check, compile};
+use patina_interp::front::render;
 
 /// The first error of a script, as `line:col code`.
 fn first_error(src: &str) -> String {

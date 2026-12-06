@@ -68,7 +68,7 @@ fn check(p: &Program) -> Result<(), String> {
     let src = p.source();
     let names: Vec<String> = p.outs.iter().map(|o| o.name.clone()).collect();
     let expected = p.expected();
-    let checked = patina_interp::front::check(&src);
+    let checked = patina_fuzz::stages::front().check(&src);
     let Some(opt) = checked.compiled else {
         // The first error's code and words make the failure's name; its place
         // follows.
@@ -77,7 +77,7 @@ fn check(p: &Program) -> Result<(), String> {
         let errors = patina_interp::front::render(&src, &checked.diagnostics);
         return Err(format!("does not check ({name}): {errors}"));
     };
-    let plain = patina_ir::opt::without(|| patina_interp::front::check(&src))
+    let plain = patina_ir::opt::without(|| patina_fuzz::stages::front().check(&src))
         .compiled
         .ok_or("does not check with the optimiser off")?;
     let runs = [
@@ -275,7 +275,7 @@ fn the_generator_writes_programs_that_check() {
     for i in 0..20 {
         let p = programs::program(&mut Rng::case(7, i));
         let src = p.source();
-        let checked = patina_interp::front::check(&src);
+        let checked = patina_fuzz::stages::front().check(&src);
         assert!(
             checked.compiled.is_some(),
             "case {i} does not check:\n{}\n{src}",

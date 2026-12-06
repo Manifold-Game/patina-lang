@@ -3,8 +3,10 @@
 //! loop over the map reads it as it was when the loop began; and `count(test)` on
 //! a list. The checker's words for what a map is not are at the end.
 
+mod support;
+
+use crate::support::{compile, diagnostics};
 use patina_interp::Val;
-use patina_interp::front::{compile, diagnostics};
 use patina_interp::world::World;
 use patina_syntax::LineIndex;
 

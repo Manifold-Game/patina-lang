@@ -1,6 +1,7 @@
 //! Source text to lowered functions, with no backend and no engine: the real parser,
 //! item pass, checker, wait-placement rule and lowering, in the order the database
-//! runs them (`patina-db`'s `Db::build`), against the Manifold prelude's text.
+//! runs them (`patina-db`'s `Db::build`), against a host prelude's text the caller
+//! gives ([`Front::new`]).
 //!
 //! What it leaves out is what only a backend knows: the predicted pass (which reads
 //! the host's description of each binding), persist versions and `upgrade` bodies.
@@ -15,34 +16,63 @@ use patina_sema::{
 };
 use patina_syntax::{LineIndex, TextRange, ast, parse_file};
 
-/// The Manifold host's prelude, as the backend reads it: `Fail`'s cases are the
-/// host's fail codes, put in place of [`FAIL_CODES`] ([`prelude_text`]).
-pub const PRELUDE: &str = include_str!("../../patina-manifold/prelude/manifold.pta");
-
-/// What stands in the prelude's text for the host's fail codes (as the backend's
-/// `bindings::FAIL_CODES`).
-pub const FAIL_CODES: &str = "enum Fail { host_fail_codes }";
-
-/// The prelude with `Fail`'s cases `fail_codes`, in code order: the host's
-/// (`exports.brain_hooks.fail_codes`). A world given none knows `other` alone.
-pub fn prelude_text(fail_codes: &[String]) -> String {
-    let cases = if fail_codes.is_empty() {
-        "other".to_string()
-    } else {
-        fail_codes.join(", ")
-    };
-    PRELUDE.replace(FAIL_CODES, &format!("enum Fail {{ {cases} }}"))
+/// The front end over one host's prelude: every script it checks sees the host's
+/// declarations from that text, as a backend's prelude gives them to the database.
+/// A test makes one from its host's prelude (Manifold's, with its fail codes in
+/// place) and checks any number of scripts with it.
+#[derive(Clone, Debug)]
+pub struct Front {
+    prelude: String,
 }
 
-thread_local! {
-    /// The fail codes the next scripts are checked with ([`with_fail_codes`]).
-    static CODES: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
-}
+impl Front {
+    /// The front end over the host prelude `prelude_text`: Patina source of `host`
+    /// items, as the host bundle ships it.
+    pub fn new(prelude_text: impl Into<String>) -> Self {
+        Front {
+            prelude: prelude_text.into(),
+        }
+    }
 
-/// Check the scripts this thread checks from now with the host's fail codes
-/// `codes`, in code order (a test hands over the engine's `host.json`'s).
-pub fn with_fail_codes(codes: &[String]) {
-    CODES.with(|c| *c.borrow_mut() = codes.to_vec());
+    /// The prelude's text, as given.
+    pub fn prelude_text(&self) -> &str {
+        &self.prelude
+    }
+
+    /// Check and lower one script. Panics with the diagnostics if any is an error.
+    pub fn compile(&self, src: &str) -> Compiled {
+        let c = self.check(src);
+        match c.compiled {
+            Some(m) => m,
+            None => panic!(
+                "the script has errors:
+{}",
+                render(src, &c.diagnostics)
+            ),
+        }
+    }
+
+    /// The diagnostics of one script (errors and warnings), in source order.
+    pub fn diagnostics(&self, src: &str) -> Vec<Diagnostic> {
+        self.check(src).diagnostics
+    }
+
+    /// Check one script and, when it has no error, lower every body. The script may
+    /// name the assets of [`ASSETS`].
+    pub fn check(&self, src: &str) -> Checked {
+        self.check_with(src, &Assets::parse(ASSETS))
+    }
+
+    /// [`Front::check`], with the assets the script may name.
+    pub fn check_with(&self, src: &str, assets: &Assets) -> Checked {
+        self.typed(src, assets).lower()
+    }
+
+    /// A script through the front end's stages only: the parser, the items and the
+    /// checker; not yet lowered.
+    pub fn typed(&self, src: &str, assets: &Assets) -> Typed {
+        typed(&self.prelude, src, assets)
+    }
 }
 
 /// The assets a test's script may name: one `kind key` a line.
@@ -103,20 +133,6 @@ impl Compiled {
 pub struct Checked {
     pub diagnostics: Vec<Diagnostic>,
     pub compiled: Option<Compiled>,
-}
-
-/// Check and lower one script. Panics with the diagnostics if any is an error.
-pub fn compile(src: &str) -> Compiled {
-    let c = check(src);
-    match c.compiled {
-        Some(m) => m,
-        None => panic!("the script has errors:\n{}", render(src, &c.diagnostics)),
-    }
-}
-
-/// The diagnostics of one script (errors and warnings), in source order.
-pub fn diagnostics(src: &str) -> Vec<Diagnostic> {
-    check(src).diagnostics
 }
 
 /// Each diagnostic as `line:col code message`.
@@ -190,15 +206,6 @@ fn starter(
     }
 }
 
-/// Check one script and, when it has no error, lower every body.
-pub fn check(src: &str) -> Checked {
-    check_with(src, &Assets::parse(ASSETS))
-}
-
-pub fn check_with(src: &str, assets: &Assets) -> Checked {
-    typed(src, assets).lower()
-}
-
 /// A script through the front end only: parsed and checked, not yet lowered.
 pub struct Typed {
     pub src: String,
@@ -210,11 +217,11 @@ pub struct Typed {
     pub bodies: Vec<(usize, TypedBody, bool)>,
 }
 
-/// The front end's stages: the parser, the items and the checker.
-pub fn typed(src: &str, assets: &Assets) -> Typed {
+/// The front end's stages over the host prelude `prelude_text`: the parser, the
+/// items and the checker.
+fn typed(prelude_text: &str, src: &str, assets: &Assets) -> Typed {
     const FILE: &str = "scripts/t.pta";
-    let text = CODES.with(|c| prelude_text(&c.borrow()));
-    let (mut prelude, prelude_diags) = patina_sema::prelude::read(&text);
+    let (mut prelude, prelude_diags) = patina_sema::prelude::read(prelude_text);
     assert!(
         prelude_diags.iter().all(|d| !d.is_error()),
         "the prelude: {prelude_diags:?}"

@@ -2,8 +2,10 @@
 //! starts with no rows, `out.add(x)` writes `x` after the rows it has, and the list
 //! is a value like any other: returned, looped over and counted.
 
+mod support;
+
+use crate::support::compile;
 use patina_interp::Val;
-use patina_interp::front::compile;
 use patina_interp::world::World;
 
 const SRC: &str = "struct Pair {

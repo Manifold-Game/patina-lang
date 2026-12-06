@@ -280,6 +280,7 @@ dependencies = [
  "libm",
  "patina-host",
  "patina-interp",
+ "patina-manifold",
  "patina-sema",
  "patina-syntax",
 ]

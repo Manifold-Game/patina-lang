@@ -4,11 +4,13 @@
 //! asked for again by the id. Run by the PIR interpreter, whose host says what
 //! handle an id has now.
 
+mod support;
+
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use crate::support::compile;
 use patina_interp::Val;
-use patina_interp::front::compile;
 use patina_interp::world::World;
 use patina_ir::lower::task_rt;
 

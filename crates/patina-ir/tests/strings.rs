@@ -11,7 +11,9 @@
 //! - the runtime functions alone, on bytes that aren't UTF-8, laid at the very end
 //!   of memory: nothing traps, and nothing is read past the string.
 
-use patina_interp::front::compile;
+mod support;
+
+use crate::support::compile;
 use patina_interp::world::World;
 use patina_interp::{Machine, NoHost, Val};
 use patina_ir::{Module, runtime, strings};
@@ -647,7 +649,7 @@ fn refused(body: &str) -> Vec<(&'static str, String, String)> {
     let src = format!(
         "component R {{\n    var n = 0\n    pub fn look() {{\n        let key: string = \"a/b\"\n        let name = \"{{n}} left\"\n{body}\n    }}\n}}\n"
     );
-    patina_interp::front::diagnostics(&src)
+    crate::support::diagnostics(&src)
         .into_iter()
         .filter(|d| d.is_error())
         .map(|d| (d.code, d.message, d.help.unwrap_or_default()))
@@ -750,7 +752,7 @@ fn a_split_list_keeps_the_list_rules() {
     }
 }
 ";
-    let errors: Vec<_> = patina_interp::front::diagnostics(src)
+    let errors: Vec<_> = crate::support::diagnostics(src)
         .into_iter()
         .filter(|d| d.is_error())
         .map(|d| (d.code, d.message))

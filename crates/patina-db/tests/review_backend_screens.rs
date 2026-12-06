@@ -13,7 +13,7 @@ const COUNTER: &str = "component Counter {
 ";
 
 fn screen_errors(ui: &str) -> Vec<(&'static str, String)> {
-    let t = patina_interp::front::typed(COUNTER, &Assets::default());
+    let t = manifold_front().typed(COUNTER, &Assets::default());
     screens::check("ui.ron", ui, "game", &t.components, &|_| None)
         .into_iter()
         .map(|d| {
@@ -61,4 +61,10 @@ Label(text: Bind(\"e/game:counter.clicks\"))"
         screen_errors("Label(text: \"say Bind(\\\"e/game:counter.gone\\\") aloud\")"),
         []
     );
+}
+
+/// The interpreter's front end over Manifold's prelude with no host's fail codes
+/// (`Fail`'s one case `other`).
+fn manifold_front() -> patina_interp::front::Front {
+    patina_interp::front::Front::new(patina_manifold::bindings::prelude_text(&["other".into()]))
 }

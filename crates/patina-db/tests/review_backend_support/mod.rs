@@ -19,6 +19,14 @@ mod engine;
 #[allow(unused_imports)]
 pub use engine::{add_base_sockets, backend, engine, root, without};
 
+/// The interpreter's front end over `backend`'s prelude, with its host's fail codes
+/// in place, as the backend reads the prelude.
+pub fn front(backend: &patina_manifold::Backend) -> patina_interp::front::Front {
+    patina_interp::front::Front::new(patina_manifold::bindings::prelude_text(
+        &backend.hooks.fail_codes,
+    ))
+}
+
 pub fn read(rel: &str) -> String {
     std::fs::read_to_string(root().join(rel)).unwrap()
 }

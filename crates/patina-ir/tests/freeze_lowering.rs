@@ -3,7 +3,10 @@
 //! its list. The matches are run by the PIR interpreter; the rest ends at entries
 //! the host backend provides, so their code is read.
 
-use patina_interp::front::{compile, diagnostics, render};
+mod support;
+
+use crate::support::{compile, diagnostics};
+use patina_interp::front::render;
 use patina_interp::world::{PLAYER, World};
 
 const READINGS: &str = "enum Cause { wind, rain }

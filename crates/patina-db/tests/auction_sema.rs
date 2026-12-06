@@ -251,12 +251,19 @@ fn indexing_a_list_is_built() {
     o.clean();
 }
 
+/// The interpreter's front end over Manifold's prelude with no host's fail codes
+/// (`Fail`'s one case `other`).
+fn manifold_front() -> patina_interp::front::Front {
+    patina_interp::front::Front::new(patina_manifold::bindings::prelude_text(&["other".into()]))
+}
+
 /// What the checker alone says of `src` (the interpreter's front end, with the
 /// Manifold prelude), as (code, line, token, message): for what the backend builds
 /// from stage 5 on (maps, requests), where a whole build would stop there.
 fn checked(src: &str) -> Vec<(&'static str, u32, String, String)> {
     let index = patina_syntax::LineIndex::new(src);
-    patina_interp::front::diagnostics(src)
+    manifold_front()
+        .diagnostics(src)
         .into_iter()
         .filter(|d| d.is_error())
         .map(|d| {

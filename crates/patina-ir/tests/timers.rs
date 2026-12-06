@@ -11,11 +11,13 @@
 //! call now: when a timer runs, and what happens to one whose run failed, is the
 //! engine's, and tested end to end.)
 
+mod support;
+
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use crate::support::compile;
 use patina_interp::Val;
-use patina_interp::front::compile;
 use patina_interp::world::World;
 
 const BEACON: &str = "component Beacon {

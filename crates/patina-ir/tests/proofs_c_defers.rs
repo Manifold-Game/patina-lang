@@ -3,8 +3,10 @@
 //! function's undo covers what its `defer`s did. Run in the interpreter's world,
 //! whose host writes down a nested run's marks and each event raised.
 
+mod support;
+
+use crate::support::compile;
 use patina_interp::Val;
-use patina_interp::front::compile;
 use patina_interp::world::{PLAYER, World};
 
 /// Several `defer`s in one block run when it ends, the last reached first [H5].

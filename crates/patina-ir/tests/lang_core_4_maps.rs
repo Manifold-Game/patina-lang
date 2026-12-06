@@ -1,8 +1,10 @@
 //! lang-core-4 I1: maps written out with entries, and keyed by entities, run by the
 //! interpreter.
 
+mod support;
+
+use crate::support::{compile, diagnostics};
 use patina_interp::Val;
-use patina_interp::front::{compile, diagnostics};
 use patina_interp::world::World;
 
 const SRC: &str = "component Board {

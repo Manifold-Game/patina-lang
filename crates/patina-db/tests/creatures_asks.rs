@@ -385,7 +385,9 @@ fn a_renamed_style_named_by_its_old_key_is_warned_and_built_as_its_key_now() {
     let now = linked(build(STYLED));
     // The `manifold.debug` section holds a hash of the source, which differs; the
     // code is compared as it ships without it.
-    let code = |c: &[u8]| patina_wasm::ship::shipped(c, Some(patina_manifold::DEBUG_SECTION)).expect("a component");
+    let code = |c: &[u8]| {
+        patina_wasm::ship::shipped(c, Some(patina_manifold::DEBUG_SECTION)).expect("a component")
+    };
     assert_eq!(
         code(&old.component),
         code(&now.component),

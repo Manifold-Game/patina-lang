@@ -2,8 +2,10 @@
 //! `i128`, both ends of the ints included: `for` over `until`, `down_to`, `step`
 //! and a range a local holds; `in`; `random(in:)` over every form.
 
+mod support;
+
+use crate::support::compile;
 use patina_interp::Val;
-use patina_interp::front::compile;
 use patina_interp::world::World;
 
 const SRC: &str = "component R {
@@ -281,7 +283,7 @@ fn random_draws_from_every_range() {
 }
 
 fn said(src: &str) -> String {
-    patina_interp::front::render(src, &patina_interp::front::diagnostics(src))
+    patina_interp::front::render(src, &crate::support::diagnostics(src))
 }
 
 /// What the checker says of ranges it can't take [T4].

@@ -2,8 +2,10 @@
 //! `floor` and `ceil` at run time, a float past the largest int saturating, and assets
 //! compared by their key.
 
+mod support;
+
+use crate::support::{check_with, compile};
 use patina_interp::Val;
-use patina_interp::front::{check_with, compile};
 use patina_interp::world::World;
 use patina_sema::Assets;
 

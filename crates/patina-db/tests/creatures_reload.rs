@@ -15,7 +15,7 @@ use std::sync::Arc;
 use patina_db::{Build, Db};
 use patina_interp::Val;
 use patina_interp::creature::{Creature, Drop};
-use patina_interp::front::{Compiled, check_with, render};
+use patina_interp::front::{Compiled, render};
 use patina_interp::world::{Given, TaskStep, World};
 use patina_manifold::Backend;
 use patina_manifold::package::ShapeLedger;
@@ -136,8 +136,7 @@ fn a_hook_edit_applies_live() {
 // ---- A task waiting while its code changes --------------------------------------
 
 fn compile(backend: &Backend, src: &str) -> Compiled {
-    patina_interp::front::with_fail_codes(&backend.hooks.fail_codes);
-    let checked = check_with(src, &assets(backend));
+    let checked = review_backend_support::front(backend).check_with(src, &assets(backend));
     match checked.compiled {
         Some(c) => c,
         None => panic!("{}", render(src, &checked.diagnostics)),

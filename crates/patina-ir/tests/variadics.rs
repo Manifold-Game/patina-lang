@@ -2,7 +2,9 @@
 //! the interpreter: given bare, none to many, after other parameters, as a list
 //! inside; and `min` and `max` of more than two.
 
-use patina_interp::front::compile;
+mod support;
+
+use crate::support::compile;
 use patina_interp::world::World;
 
 const SRC: &str = "struct Bag {
@@ -72,7 +74,7 @@ fn min_and_max_take_two_or_more() {
 }
 
 fn said(src: &str) -> String {
-    patina_interp::front::render(src, &patina_interp::front::diagnostics(src))
+    patina_interp::front::render(src, &crate::support::diagnostics(src))
 }
 
 #[test]

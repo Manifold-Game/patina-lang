@@ -4,7 +4,9 @@
 //! worked out by the compiled code; a block that may be missing is no type
 //! [B6]. The nightbloom's own code, with test keys.
 
-use patina_interp::front::check_with;
+mod support;
+
+use crate::support::check_with;
 use patina_interp::world::{PLAYER, World};
 use patina_interp::{Trap, Val};
 use patina_sema::Assets;
@@ -345,7 +347,7 @@ fn a_block_timer_is_worked_out_from_its_numbers_and_settings() {
 }
 ";
     let forms = |a: &Assets| -> Vec<BlockTimer> {
-        let t = patina_interp::front::typed(src, a);
+        let t = crate::support::typed(src, a);
         let errors: Vec<_> = t.diagnostics.iter().filter(|d| d.is_error()).collect();
         assert!(errors.is_empty(), "{errors:#?}");
         let bloom = t.components.iter().find(|c| c.name == "Bloom").unwrap();

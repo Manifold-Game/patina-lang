@@ -8,14 +8,14 @@ use patina_fuzz::programs::Outcome;
 fn runs_to(src: &str, want: &[(&str, u64)]) {
     let names: Vec<String> = want.iter().map(|(n, _)| n.to_string()).collect();
     let expected = Outcome::Done(want.iter().map(|(n, v)| (n.to_string(), *v)).collect());
-    let checked = patina_interp::front::check(src);
+    let checked = patina_fuzz::stages::front().check(src);
     let Some(opt) = checked.compiled else {
         panic!(
             "does not check:\n{}",
             patina_interp::front::render(src, &checked.diagnostics)
         );
     };
-    let plain = patina_ir::opt::without(|| patina_interp::front::compile(src));
+    let plain = patina_ir::opt::without(|| patina_fuzz::stages::front().compile(src));
     assert_eq!(
         exec::interp(&opt, &names).unwrap(),
         expected,

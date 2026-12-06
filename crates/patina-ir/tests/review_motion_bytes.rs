@@ -3,11 +3,13 @@
 //! The round trip through the backend's own decoder is
 //! `patina-db/tests/review_ir_motion.rs`.
 
+mod support;
+
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use crate::support::compile;
 use patina_interp::Val::F64;
-use patina_interp::front::compile;
 use patina_interp::world::World;
 
 const GLIDE: &str = "pub struct Glide: Motion {
