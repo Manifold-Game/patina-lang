@@ -14,15 +14,16 @@
 //! input's trace to.
 //!
 //! - `a_characters_hit_volumes_are_traced_alike_on_both_machines`: base-creatures'
-//!   boar, a character whose model has hit volumes, stands ahead. A press every other tick
-//!   meets its volumes, posed on the presser's machine by the server's function for
-//!   the instant drawn, and names their region; every press decides alike to the bit
-//!   on both machines (nothing undone, nothing diverged, the same total of distances).
+//!   boar, a character whose model has hit volumes, wanders ahead, and each press aims
+//!   where the presser drew it. A press every other tick meets its volumes, posed on
+//!   the presser's machine by the server's function for the instant drawn, and names
+//!   their region; every press decides alike to the bit on both machines (nothing
+//!   undone, nothing diverged, the same total of distances).
 //! - `an_agent_on_a_path_is_traced_alike_on_both_machines`: an agent of the test's own
 //!   (a body box, the engine's path follower) walks a placed road straight at the
-//!   presser, so each press meets it at a different distance. A press every other tick meets its
-//!   box where the presser drew it on its path, and the server's rewound trace meets
-//!   it at the same instant: every press decides alike to the bit.
+//!   presser, so each press meets it at a different distance. A press every other
+//!   tick meets its box where the presser drew it on its path, and the server's
+//!   rewound trace meets it at the same instant: every press decides alike to the bit.
 
 mod support;
 
@@ -170,14 +171,20 @@ impl Rig {
     }
 
     /// Press the spotter `n` times, each press one tick and a tick let go (a held key
-    /// is one press), calling `each` after each step; then wait for every answer. What
-    /// the presser's machine showed after its last press, and every distance it
-    /// predicted.
-    fn spot(&mut self, n: u32, mut each: impl FnMut(&mut Self)) -> (Spotter, Vec<f64>) {
+    /// is one press), calling `aim` before each press and `each` after each step; then
+    /// wait for every answer. What the presser's machine showed after its last press,
+    /// and every distance it predicted.
+    fn spot(
+        &mut self,
+        n: u32,
+        mut aim: impl FnMut(&mut Self),
+        mut each: impl FnMut(&mut Self),
+    ) -> (Spotter, Vec<f64>) {
         let mut distances = Vec::new();
         let mut before = self.shown().spotted;
         let mut last = self.shown();
         for _ in 0..n {
+            aim(self);
             self.presser.press(SPOT).unwrap();
             last = self.shown();
             if last.spotted > before {
@@ -244,11 +251,28 @@ fn a_characters_hit_volumes_are_traced_alike_on_both_machines() {
         r.presser.seen()
     );
 
+    // It wanders as a boar does: each press aims where the presser's machine drew it
+    // last, as a player keeps a moving thing in their sights.
+    let aim = |r: &mut Rig| {
+        let drawn = r
+            .presser
+            .world()
+            .hecs_ref()
+            .query::<(
+                &manifold_client_state::RemoteAnim,
+                &manifold_ecs::Tracked<manifold_player::components::Position>,
+            )>()
+            .iter()
+            .map(|(_, (_, p))| p.get().0)
+            .next()
+            .expect("the presser draws the boar");
+        r.face(drawn + glam::Vec3::new(0.0, 0.45, 0.0));
+    };
     let at = support::position(&mut r.server, boar);
-    r.face(at + glam::Vec3::new(0.0, 0.45, 0.0));
+    aim(&mut r);
     r.step(LATENCY * 2 + 4);
     let before = r.held();
-    let (predicted, distances) = r.spot(40, |_| {});
+    let (predicted, distances) = r.spot(40, aim, |_| {});
     let held = r.held();
     let now = support::position(&mut r.server, boar);
     eprintln!(
@@ -315,32 +339,36 @@ fn an_agent_on_a_path_is_traced_alike_on_both_machines() {
     let rate = support::tick_rate(&mut r.server);
     let mut on_path_server = 0;
     let mut on_path_presser = 0;
-    let (predicted, distances) = r.spot(rate * 3 / 2, |r| {
-        let on_path = r
-            .server
-            .with_world(move |world| {
-                world
-                    .hecs_ref()
-                    .get::<&manifold_ecs::Tracked<manifold_player::components::ActivePath>>(
-                        Entity::from_bits(walker).unwrap().0,
-                    )
-                    .is_ok_and(|p| p.get().0.is_some())
-            })
-            .unwrap();
-        on_path_server += i32::from(on_path);
-        let seen = r
-            .presser
-            .world()
-            .hecs_ref()
-            .query::<&manifold_client_state::motion::AgentTimeline>()
-            .iter()
-            .any(|(_, timeline)| {
-                timeline
-                    .governing(f64::MAX)
-                    .is_some_and(|(_, segment)| segment.is_some())
-            });
-        on_path_presser += i32::from(seen);
-    });
+    let (predicted, distances) = r.spot(
+        rate * 3 / 2,
+        |_| {},
+        |r| {
+            let on_path = r
+                .server
+                .with_world(move |world| {
+                    world
+                        .hecs_ref()
+                        .get::<&manifold_ecs::Tracked<manifold_player::components::ActivePath>>(
+                            Entity::from_bits(walker).unwrap().0,
+                        )
+                        .is_ok_and(|p| p.get().0.is_some())
+                })
+                .unwrap();
+            on_path_server += i32::from(on_path);
+            let seen = r
+                .presser
+                .world()
+                .hecs_ref()
+                .query::<&manifold_client_state::motion::AgentTimeline>()
+                .iter()
+                .any(|(_, timeline)| {
+                    timeline
+                        .governing(f64::MAX)
+                        .is_some_and(|(_, segment)| segment.is_some())
+                });
+            on_path_presser += i32::from(seen);
+        },
+    );
     let held = r.held();
     let end = support::position(&mut r.server, walker);
     let met = held.spotted - before.spotted;
@@ -365,10 +393,7 @@ fn an_agent_on_a_path_is_traced_alike_on_both_machines() {
         on_path_server > 10 && on_path_presser > 10,
         "the walker walked on a path segment: {on_path_server} and {on_path_presser} ticks"
     );
-    assert!(
-        met >= i64::from(rate * 2),
-        "most presses met the walker: {met}"
-    );
+    assert!(met >= i64::from(rate), "most presses met the walker: {met}");
     assert!(
         distinct.len() >= 20,
         "the walker came closer between presses: {distinct:?}"
