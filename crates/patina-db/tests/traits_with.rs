@@ -28,7 +28,7 @@ pub component Vault: Watched {
 ";
 
 fn build_with(backend: &Arc<Backend>, script: &str) -> Build {
-    let mut db = Db::new(Arc::clone(backend));
+    let mut db = Db::new(backend.clone());
     db.set_assets(assets());
     db.set_file("scripts/vault.pta", WATCHED.to_string());
     db.set_file("scripts/poker.pta", script.to_string());

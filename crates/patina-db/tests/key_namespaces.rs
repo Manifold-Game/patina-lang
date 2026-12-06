@@ -67,7 +67,7 @@ fn a_mod(
     files: &[(&str, &str)],
     deps: &[Interface],
 ) -> Db {
-    let mut db = Db::new(Arc::clone(backend));
+    let mut db = Db::new(backend.clone());
     db.set_verify(true);
     db.set_assets(assets());
     db.set_namespace(namespace.map(str::to_string));

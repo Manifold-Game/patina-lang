@@ -6,14 +6,16 @@ version.workspace = true
 publish.workspace = true
 
 [dependencies]
+patina-backend = { path = "../patina-backend" }
 patina-host = { path = "../patina-host" }
 patina-ir = { path = "../patina-ir" }
-patina-manifold = { path = "../patina-manifold" }
 patina-sema = { path = "../patina-sema" }
 patina-syntax = { path = "../patina-syntax" }
+patina-wasm = { path = "../patina-wasm" }
 
 [dev-dependencies]
 patina-interp = { path = "../patina-interp" }
+# The tests build Manifold mods: the backend the database is used with today.
+patina-manifold = { path = "../patina-manifold" }
 serde_json = { workspace = true }
-patina-wasm = { path = "../patina-wasm" }
 wasmparser.workspace = true

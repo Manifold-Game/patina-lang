@@ -156,7 +156,7 @@ fn built(
     script: &str,
     deps: Vec<patina_sema::Interface>,
 ) -> (Vec<String>, patina_sema::Interface) {
-    let mut db = Db::new(Arc::clone(backend));
+    let mut db = Db::new(backend.clone());
     db.set_assets(assets());
     db.set_file("scripts/main.pta", script.to_string());
     db.set_interfaces(deps);

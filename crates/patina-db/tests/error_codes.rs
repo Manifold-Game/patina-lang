@@ -5,8 +5,8 @@
 
 mod review_sema_support;
 
+use patina_backend::ShapeLedger;
 use patina_db::Db;
-use patina_manifold::package::ShapeLedger;
 use patina_syntax::LineIndex;
 use review_sema_support::{assets, backend};
 
@@ -25,7 +25,7 @@ struct Mod<'a> {
 /// Every error of `m`'s build: its code, line and the words it is at.
 fn errors(m: Mod<'_>) -> Option<Vec<(&'static str, u32, String)>> {
     let backend = backend()?;
-    let mut db = Db::new(std::sync::Arc::clone(&backend));
+    let mut db = Db::new(backend.clone());
     let mut known = assets();
     for (path, text) in m.data {
         let path = format!("data/{path}");
@@ -247,7 +247,7 @@ fn p0820_a_wait_in_a_blocks_code() {
 #[test]
 fn p0820_a_wait_for_a_dependencys_event() {
     let Some(backend) = backend() else { return };
-    let mut db = Db::new(std::sync::Arc::clone(&backend));
+    let mut db = Db::new(backend.clone());
     db.set_assets(assets());
     db.set_file(
         "scripts/doors.pta",

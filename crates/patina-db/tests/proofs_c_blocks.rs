@@ -32,7 +32,7 @@ fn engine() -> Arc<Backend> {
 
 /// The build of the mod `m` of the bloom script `src` on `backend`.
 fn bloom_built_on(backend: &Arc<Backend>, src: &str) -> patina_db::Build {
-    let mut db = Db::new(Arc::clone(backend));
+    let mut db = Db::new(backend.clone());
     let mut assets = Assets::parse("block m:water\nitem m:petal\n");
     assets.add_block(
         patina_manifold::block_defs::read("bloom.ron", BLOOM_DEF).expect("a definition"),
@@ -320,7 +320,7 @@ fn can_edit_by_a_player_asks_for_act_as_player_where_by_is_written() {
     let backend = engine();
     let manifest = "[package]\nid = \"m\"\n\n[permissions]\nuses = [\"build.state\"]\n";
     let build = |src: &str| {
-        let mut db = Db::new(Arc::clone(&backend));
+        let mut db = Db::new(backend.clone());
         let mut assets = Assets::parse("block m:water\n");
         assets.add_block(patina_manifold::block_defs::read("bloom.ron", BLOOM_DEF).unwrap());
         db.set_assets(assets);
@@ -639,7 +639,7 @@ fn on_broken_reads_the_cells_record_against_an_engine_without_broken_records() {
 #[test]
 fn drop_all_on_an_entitys_inventory_fails_the_run() {
     let backend = engine();
-    let mut db = Db::new(Arc::clone(&backend));
+    let mut db = Db::new(backend.clone());
     let mut assets = Assets::parse("block m:water\nitem m:petal\n");
     let def = BLOOM_DEF.replace(
         "\"manifold:usable\": true",
@@ -726,7 +726,7 @@ fn block_at_is_none_where_the_chunk_isnt_loaded() {
 #[test]
 fn a_slot_past_the_last_is_taken_as_none() {
     let backend = engine();
-    let mut db = Db::new(Arc::clone(&backend));
+    let mut db = Db::new(backend.clone());
     let mut assets = Assets::parse("block m:water\nitem m:petal\n");
     let def = BLOOM_DEF.replace(
         "\"manifold:usable\": true",
@@ -780,7 +780,7 @@ fn a_block_container_against_an_engine_without_block_containers_is_not_built() {
         "\"manifold:usable\": true, \"manifold:container_layout\": \"base:chest\"",
     );
     let build = |src: &str| {
-        let mut db = Db::new(Arc::clone(&older));
+        let mut db = Db::new(older.clone());
         let mut assets = Assets::parse(
             "block m:water
 item m:petal

@@ -8,6 +8,7 @@
 //! and a handler that waits. Without an engine it fails
 //! (`review_driver_support/engine.rs`).
 
+use patina_manifold::ManifoldLinked;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -39,7 +40,7 @@ fn assets() -> Assets {
 /// cooldown and effects fixtures (components of its own mod; the example builds on
 /// base-logic's and base-vitals', across mods).
 fn db(backend: &Arc<Backend>, staff: &str) -> Db {
-    let mut db = Db::new(Arc::clone(backend));
+    let mut db = Db::new(backend.clone());
     db.set_assets(assets());
     db.set_file("scripts/frost_staff.pta", staff.to_string());
     db.set_file(
@@ -115,7 +116,7 @@ fn the_predicted_staff_links_into_one_module_for_both_machines() {
         "the engine reaches it through plugin-calls"
     );
     // The declarations name the handler, its trigger and its target.
-    let decls = String::from_utf8_lossy(&linked.declarations).to_string();
+    let decls = String::from_utf8_lossy(&linked.manifold().declarations).to_string();
     assert!(decls.contains("FrostStaff.on press(@game:cast)"), "{decls}");
     assert!(decls.contains("game::FrostStaff.press@game:cast"));
     // Where its code makes the effects both machines compare: the cooldown it
@@ -462,7 +463,7 @@ component Counter {
     }
 }
 "#;
-    let mut d = Db::new(Arc::clone(&backend));
+    let mut d = Db::new(backend.clone());
     d.set_file("scripts/counter.pta", src.to_string());
     let b = d.build("opt", &Default::default());
     assert!(b.linked.is_some(), "{:?}", b.diagnostics);
@@ -482,7 +483,7 @@ component Counter {
     );
     // A plain value where an optional is wanted is "there"; an optional where a
     // plain value is wanted is a mistake.
-    let mut d = Db::new(Arc::clone(&backend));
+    let mut d = Db::new(backend.clone());
     d.set_file(
         "scripts/counter.pta",
         src.replace("clicks += bonus(clicks) ?? 1", "clicks += bonus(clicks)"),
@@ -507,7 +508,7 @@ component Bell {
     }
 }
 "#;
-    let mut d = Db::new(Arc::clone(&backend));
+    let mut d = Db::new(backend.clone());
     d.set_file("scripts/bell.pta", src.to_string());
     let b = d.build("bell", &Default::default());
     assert!(b.linked.is_some(), "{:?}", b.diagnostics);

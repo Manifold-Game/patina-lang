@@ -25,7 +25,7 @@ fn door(file: &str) -> String {
 }
 
 fn db(backend: &Arc<Backend>, hinge: &str, locked_door: &str) -> Db {
-    let mut db = Db::new(Arc::clone(backend));
+    let mut db = Db::new(backend.clone());
     db.set_assets(Assets::parse(
         &std::fs::read_to_string(root().join("examples/assets.txt")).unwrap(),
     ));

@@ -109,7 +109,7 @@ pub fn upgrade_parts(c: &ComponentSig) -> Vec<Part> {
 pub fn niche_carries(
     c: &ComponentSig,
     part: &Part,
-    ledger: &crate::package::ShapeLedger,
+    ledger: &patina_backend::ShapeLedger,
     version: u16,
 ) -> Vec<(String, usize)> {
     let mut out: Vec<(String, usize)> = Vec::new();

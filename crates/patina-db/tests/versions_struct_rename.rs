@@ -8,9 +8,9 @@ mod review_backend_support;
 
 use std::sync::Arc;
 
+use patina_backend::ledger::{ShapeLedger, shape_renamed};
 use patina_db::{Build, Db};
 use patina_manifold::Backend;
-use patina_manifold::package::{ShapeLedger, shape_renamed};
 use review_backend_support::*;
 
 /// A mod built save after save, each against the ledger the last one left, as a
@@ -22,7 +22,7 @@ struct Saves {
 
 impl Saves {
     fn new(backend: &Arc<Backend>, ledger: ShapeLedger) -> Self {
-        let mut db = Db::new(Arc::clone(backend));
+        let mut db = Db::new(backend.clone());
         db.set_assets(assets());
         db.set_release(true);
         Saves { db, ledger }

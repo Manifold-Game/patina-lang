@@ -33,7 +33,7 @@ fn build(model: bool) -> Option<patina::driver::Outcome> {
     let backend = backend()?;
     let disk = Rc::new(MemDisk::new());
     let shared: Rc<dyn Disk> = Rc::clone(&disk) as Rc<dyn Disk>;
-    let host = Rc::new(FixedHost::new(std::sync::Arc::clone(&backend)));
+    let host = Rc::new(FixedHost::new(backend.clone()));
     disk.put("looks/mod.toml", LOOKS);
     if model {
         disk.put("looks/assets/base/models/player/default.model.ron", MODEL);

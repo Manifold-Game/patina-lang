@@ -14,7 +14,7 @@ use review_backend_support::*;
 
 /// The provider `id` built from `text`, without an error, and its surface.
 fn provider(backend: &Arc<Backend>, id: &str, text: &str) -> patina_sema::Interface {
-    let mut db = Db::new(Arc::clone(backend));
+    let mut db = Db::new(backend.clone());
     db.set_assets(assets());
     db.set_file(&format!("scripts/{id}.pta"), text.to_string());
     let b = db.build(id, &Default::default());
@@ -30,7 +30,7 @@ fn dependent(
     surfaces: Vec<patina_sema::Interface>,
     optional: &[&str],
 ) -> Build {
-    let mut db = Db::new(Arc::clone(backend));
+    let mut db = Db::new(backend.clone());
     db.set_assets(assets());
     db.set_file("scripts/game.pta", text.to_string());
     db.set_interfaces(surfaces);
@@ -248,7 +248,7 @@ fn a_failure_that_cant_cross_is_said_where_the_function_is() {
 #[test]
 fn a_dependencys_extend_function_that_waits_is_refused() {
     let Some(backend) = backend() else { return };
-    let mut db = Db::new(Arc::clone(&backend));
+    let mut db = Db::new(backend.clone());
     db.set_assets(assets());
     db.set_file(
         "scripts/motions.pta",
@@ -396,7 +396,7 @@ fn the_guard_leaves_the_frames_alone_in_a_mod_that_offers_no_trait() {
 #[test]
 fn a_pub_vars_getter_asks_the_lasting_id_only_for_a_value_kept_by_it() {
     let Some(backend) = backend() else { return };
-    let mut db = Db::new(Arc::clone(&backend));
+    let mut db = Db::new(backend.clone());
     db.set_assets(assets());
     db.set_file(
         "scripts/purse.pta",

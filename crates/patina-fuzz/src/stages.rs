@@ -5,7 +5,10 @@
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 
+use patina_backend::HostBackend;
 use patina_db::Db;
+// bridge(stage 7): the fuzz corpus is Manifold mods, read as Manifold lays out
+// their data, against Manifold's backend; the toy host gives it a second host.
 use patina_manifold::Backend;
 use patina_sema::Assets;
 
@@ -96,13 +99,13 @@ pub fn engine() -> Option<PathBuf> {
 
 /// The engine's backend and the corpus's catalog (its assets and the engine's
 /// blocks, as the conformance ladder builds with), read once.
-pub fn backend() -> Option<(Arc<Backend>, Assets)> {
-    static ONCE: OnceLock<Option<(Arc<Backend>, Assets)>> = OnceLock::new();
+pub fn backend() -> Option<(Arc<dyn HostBackend>, Assets)> {
+    static ONCE: OnceLock<Option<(Arc<dyn HostBackend>, Assets)>> = OnceLock::new();
     ONCE.get_or_init(|| {
         let engine = engine()?;
         let bundle =
             patina_host::HostBundle::read_manifold_checkout(&engine).expect("the host bundle");
-        let backend = Arc::new(Backend::new(bundle).expect("the backend"));
+        let backend: Arc<dyn HostBackend> = Arc::new(Backend::new(bundle).expect("the backend"));
         let text = std::fs::read_to_string(crate::root().join("examples/assets.txt"))
             .expect("examples/assets.txt");
         let mut assets = Assets::parse(&text);
@@ -126,11 +129,11 @@ pub const MOD: &str = "game";
 /// Manifold backend's glue, the wasm and the link. `files` are paths under
 /// `scripts/` and their text.
 pub fn build(
-    backend: &Arc<Backend>,
+    backend: &Arc<dyn HostBackend>,
     assets: &Assets,
     files: &[(String, String)],
 ) -> Result<(), String> {
-    let mut db = Db::new(Arc::clone(backend));
+    let mut db = Db::new(backend.clone());
     db.set_assets(assets.clone());
     for (path, text) in files {
         db.set_file(&format!("scripts/{path}"), text.clone());

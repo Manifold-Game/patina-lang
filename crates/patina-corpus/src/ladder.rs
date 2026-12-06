@@ -52,6 +52,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use patina_db::{Build, Db};
+// bridge(stage 7): the conformance ladder builds Manifold mods, read as Manifold
+// lays out their data (blocks, brains, models), against Manifold's backend; stage 7
+// gives it `conformance/core` and the toy host.
 use patina_manifold::Backend;
 use patina_sema::{Assets, Diagnostic, Interface};
 use patina_syntax::{LineIndex, ast, parse_file};
@@ -428,7 +431,7 @@ fn build_mod(
     id: &str,
     deps: &[Interface],
 ) -> (Build, Interface) {
-    let mut db = Db::new(Arc::clone(backend));
+    let mut db = Db::new(backend.clone());
     db.set_assets(assets.clone());
     db.set_interfaces(deps.to_vec());
     db.set_namespace(namespace.map(str::to_string));

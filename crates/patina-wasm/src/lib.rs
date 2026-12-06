@@ -9,6 +9,7 @@
 pub mod abi;
 pub mod component;
 pub mod debug;
+pub mod sections;
 pub mod ship;
 
 use std::collections::BTreeMap;

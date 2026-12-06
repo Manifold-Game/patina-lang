@@ -18,7 +18,7 @@ fn hinge() -> String {
 }
 
 fn door(backend: &Arc<Backend>) -> patina_sema::Interface {
-    let mut db = Db::new(Arc::clone(backend));
+    let mut db = Db::new(backend.clone());
     db.set_assets(assets());
     db.set_namespace(Some("doors".to_string()));
     db.set_file("scripts/hinge.pta", hinge());
@@ -30,7 +30,7 @@ fn door(backend: &Arc<Backend>) -> patina_sema::Interface {
 
 fn dependent(backend: &Arc<Backend>, file: &str, text: &str) -> patina_db::Build {
     let surface = door(backend);
-    let mut db = Db::new(Arc::clone(backend));
+    let mut db = Db::new(backend.clone());
     db.set_assets(assets());
     db.set_file(file, text.to_string());
     db.set_interfaces(vec![surface]);

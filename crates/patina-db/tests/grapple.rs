@@ -39,7 +39,7 @@ fn assets() -> Assets {
 /// The grapple's folder as one mod: `grapple` as its script, beside the base
 /// library's stand-ins.
 fn db(backend: &Arc<Backend>, grapple: &str) -> Db {
-    let mut db = Db::new(Arc::clone(backend));
+    let mut db = Db::new(backend.clone());
     db.set_assets(assets());
     db.set_file("scripts/grapple.pta", grapple.to_string());
     db.set_file(
@@ -217,7 +217,7 @@ component Walker {
     }
 }
 "#;
-    let mut d = Db::new(Arc::clone(&backend));
+    let mut d = Db::new(backend.clone());
     d.set_file("scripts/walker.pta", src.to_string());
     let b = d.build("walk", &Default::default());
     assert!(b.linked.is_some(), "{:?}", b.diagnostics);
@@ -252,7 +252,7 @@ component Walker {
         ),
     ];
     for (from, to, want) in cases {
-        let mut d = Db::new(Arc::clone(&backend));
+        let mut d = Db::new(backend.clone());
         d.set_file("scripts/walker.pta", src.replacen(from, to, 1));
         let b = d.build("walk", &Default::default());
         let e = first_error(&b);

@@ -24,8 +24,8 @@
 //! - **Signature help**: the call around the cursor, its parameters and which one
 //!   the cursor is in (by position, or by its label).
 
+use patina_backend::BodyRef;
 use patina_db::Analysis;
-use patina_manifold::BodyRef;
 use patina_sema::editor;
 use patina_sema::items::Holder;
 use patina_sema::prelude::HostMember;

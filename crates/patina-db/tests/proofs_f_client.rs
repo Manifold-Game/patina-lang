@@ -9,8 +9,6 @@
 
 mod review_backend_support;
 
-use std::sync::Arc;
-
 use patina_interp::Val;
 use patina_interp::scripted::Scripted;
 use review_backend_support::*;
@@ -48,7 +46,7 @@ const SIGHT: &str = "client component Sight {
 /// module's globals the call changed.
 fn may_of(hi: i64, lo: i64) -> (Vec<Val>, usize, Vec<usize>) {
     let backend = backend().expect("an engine");
-    let mut db = patina_db::Db::new(Arc::clone(&backend));
+    let mut db = patina_db::Db::new(backend.clone());
     db.set_assets(assets());
     db.set_uses(patina_manifold::package::uses_of_mod_toml(MANIFEST));
     db.set_manifest(Some(MANIFEST.to_string()));

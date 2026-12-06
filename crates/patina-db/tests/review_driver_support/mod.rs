@@ -11,9 +11,9 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use patina_backend::ShapeLedger;
 use patina_db::{Build, Db};
 use patina_manifold::Backend;
-use patina_manifold::package::ShapeLedger;
 use patina_sema::{Assets, Diagnostic};
 use patina_syntax::LineIndex;
 
@@ -196,7 +196,7 @@ pub struct Session {
 
 impl Session {
     pub fn new(backend: &Arc<Backend>, mod_id: &str, assets: Assets) -> Self {
-        let mut db = Db::new(Arc::clone(backend));
+        let mut db = Db::new(backend.clone());
         db.set_assets(assets);
         Session {
             db,

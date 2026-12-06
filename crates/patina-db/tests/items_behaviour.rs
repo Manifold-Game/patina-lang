@@ -1238,7 +1238,7 @@ item Rod: Carried {
 #[test]
 fn an_items_id_crosses_to_another_mods_function_as_its_value() {
     let Some(backend) = backend() else { return };
-    let mut lib = patina_db::Db::new(std::sync::Arc::clone(&backend));
+    let mut lib = patina_db::Db::new(backend.clone());
     lib.set_assets(assets());
     lib.set_namespace(Some("tracking".to_string()));
     lib.set_file(
@@ -1267,7 +1267,7 @@ fn an_items_id_crosses_to_another_mods_function_as_its_value() {
     }
 }
 ";
-    let mut db = patina_db::Db::new(std::sync::Arc::clone(&backend));
+    let mut db = patina_db::Db::new(backend.clone());
     db.set_assets(assets());
     db.set_file("scripts/rod.pta", rod.to_string());
     db.set_interfaces(vec![surface]);

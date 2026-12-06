@@ -7,8 +7,6 @@
 //! error naming that archetype (P0628). Without an engine it fails
 //! (`review_driver_support/engine.rs`).
 
-use std::sync::Arc;
-
 use patina_db::Db;
 use patina_sema::{Assets, Diagnostic, Severity};
 
@@ -93,7 +91,7 @@ fn errors(brains: &[(&str, &str)], data: &[(&str, String)]) -> Vec<String> {
         patina_manifold::assets::add_data_file(&mut assets, path, text);
     }
     patina_manifold::brain_defs::add_engine_kinds(&mut assets);
-    let mut db = Db::new(Arc::clone(&backend));
+    let mut db = Db::new(backend.clone());
     db.set_assets(assets);
     db.set_file("scripts/birds.pta", SCRIPTS.to_string());
     let d: Vec<Diagnostic> = db.build("game", &Default::default()).diagnostics;

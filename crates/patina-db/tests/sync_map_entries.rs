@@ -115,7 +115,7 @@ fn the_e2e_board_builds() {
         .expect("its SCRIPT")
         .replace("\\\"", "\"");
     let backend = backend().expect("an engine");
-    let mut db = patina_db::Db::new(std::sync::Arc::clone(&backend));
+    let mut db = patina_db::Db::new(backend.clone());
     db.set_file("scripts/main.pta", src);
     let b = db.build("patina-e2e-texts", &Default::default());
     let l = linked(b);

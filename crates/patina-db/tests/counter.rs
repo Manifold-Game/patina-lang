@@ -5,13 +5,14 @@
 //! recompiles only what it touched. Without an engine it fails
 //! (`review_driver_support/engine.rs`).
 
+use patina_manifold::ManifoldLinked;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use patina_backend::ShapeLedger;
 use patina_db::Db;
 use patina_host::Value;
 use patina_manifold::Backend;
-use patina_manifold::package::ShapeLedger;
 use patina_syntax::LineIndex;
 
 fn root() -> PathBuf {
@@ -126,7 +127,7 @@ fn the_counter_compiles_to_a_component_with_its_lines() {
     let decl = patina_host::value::decode(
         schemas,
         &schemas.payloads["mod-declarations"].shape,
-        &linked.declarations,
+        &linked.manifold().declarations,
     )
     .expect("the declarations decode");
     let Some(Value::Option(Some(script))) = decl.field("script") else {
@@ -145,8 +146,8 @@ fn the_counter_compiles_to_a_component_with_its_lines() {
     );
 
     // contract.toml lists the host functions it calls, signed.
-    assert!(linked.contract_toml.contains("name = \"tell\""));
-    assert!(linked.contract_toml.contains("sig = \"sig1:"));
+    assert!(linked.manifold().contract_toml.contains("name = \"tell\""));
+    assert!(linked.manifold().contract_toml.contains("sig = \"sig1:"));
 }
 
 #[test]

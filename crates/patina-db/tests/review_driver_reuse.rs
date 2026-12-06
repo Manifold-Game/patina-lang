@@ -508,7 +508,7 @@ fn r10_a_line_break_moved_inside_a_body_reaches_its_lines() {
 #[test]
 fn the_check_on_reuse_runs_and_is_quiet_when_nothing_is_stale() {
     let Some(backend) = backend() else { return };
-    let mut db = Db::new(Arc::clone(&backend));
+    let mut db = Db::new(backend.clone());
     db.set_verify(true);
     let counter = scripts("patina-counter");
     for (p, t) in &counter {

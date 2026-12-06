@@ -6,8 +6,6 @@
 
 mod review_backend_support;
 
-use std::sync::Arc;
-
 use patina_db::{Build, Db};
 use patina_sema::Assets;
 use review_backend_support::*;
@@ -263,7 +261,7 @@ StateTree(id: "m:take_tree", root: State(name: "go",
             &backend.slots,
         ));
         patina_manifold::brain_defs::add_engine_kinds(&mut a);
-        let mut db = Db::new(Arc::clone(&backend));
+        let mut db = Db::new(backend.clone());
         db.set_assets(a);
         db.set_file("scripts/bird.pta", src.clone());
         let b = db.build(MOD, &Default::default());

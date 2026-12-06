@@ -6,6 +6,7 @@
 
 mod review_backend_support;
 
+use patina_manifold::ManifoldLinked;
 use std::sync::Arc;
 
 use patina_db::{Build, Db};
@@ -48,7 +49,7 @@ pub component Conveyor: Freezable, Quiet {
 
 /// Build the provider `belts` and give its surface.
 fn belts(backend: &Arc<Backend>, text: &str) -> patina_sema::Interface {
-    let mut db = Db::new(Arc::clone(backend));
+    let mut db = Db::new(backend.clone());
     db.set_assets(assets());
     db.set_file("scripts/belts.pta", text.to_string());
     let b = db.build("belts", &Default::default());
@@ -59,7 +60,7 @@ fn belts(backend: &Arc<Backend>, text: &str) -> patina_sema::Interface {
 
 /// Build the dependent `game` from `text`, against `surfaces`.
 fn dependent(backend: &Arc<Backend>, text: &str, surfaces: Vec<patina_sema::Interface>) -> Build {
-    let mut db = Db::new(Arc::clone(backend));
+    let mut db = Db::new(backend.clone());
     db.set_assets(assets());
     db.set_file("scripts/game.pta", text.to_string());
     db.set_interfaces(surfaces);
@@ -106,7 +107,7 @@ const KILN: &str = "pub component Kiln {
 fn w_a_dependencys_function_that_waits_is_offered_and_waited_on() {
     let Some(backend) = backend() else { return };
     // The provider offers it: the host runs its entry, which answers from a task.
-    let mut db = Db::new(Arc::clone(&backend));
+    let mut db = Db::new(backend.clone());
     db.set_assets(assets());
     db.set_file("scripts/kiln.pta", KILN.to_string());
     let b = db.build("kiln", &Default::default());
@@ -754,7 +755,7 @@ fn f_an_unhandled_failure_of_a_dependencys_function_is_p0703() {
 
 /// Build `text` as the contract mod `vocab` (`kind = "contract"`).
 fn contract(backend: &Arc<Backend>, text: &str) -> (Build, patina_sema::Interface) {
-    let mut db = Db::new(Arc::clone(backend));
+    let mut db = Db::new(backend.clone());
     db.set_assets(assets());
     db.set_contract(true);
     db.set_file("scripts/vocab.pta", text.to_string());
@@ -913,7 +914,7 @@ fn i_what_a_dependency_deprecates_is_on_its_surface_and_warned_where_used() {
 #[test]
 fn i_a_mods_own_use_of_what_it_deprecates_is_no_warning() {
     let Some(backend) = backend() else { return };
-    let mut db = Db::new(Arc::clone(&backend));
+    let mut db = Db::new(backend.clone());
     db.set_assets(assets());
     db.set_file("scripts/belts.pta", OLD_LEDGER.to_string());
     let b = db.build("belts", &Default::default());
@@ -936,7 +937,7 @@ const PUMPS: &str = "pub component Pump {
 
 /// Build the provider `id` from `text` and give its surface.
 fn provider(backend: &Arc<Backend>, id: &str, text: &str) -> patina_sema::Interface {
-    let mut db = Db::new(Arc::clone(backend));
+    let mut db = Db::new(backend.clone());
     db.set_assets(assets());
     db.set_file(&format!("scripts/{id}.pta"), text.to_string());
     let b = db.build(id, &Default::default());
@@ -1092,7 +1093,7 @@ fn with_optional(
     surfaces: Vec<patina_sema::Interface>,
     optional: &[&str],
 ) -> Build {
-    let mut db = Db::new(Arc::clone(backend));
+    let mut db = Db::new(backend.clone());
     db.set_assets(assets());
     db.set_file("scripts/game.pta", text.to_string());
     db.set_interfaces(surfaces);
@@ -1450,7 +1451,7 @@ component Ice: Freezable {
         "{warned:#?}"
     );
     // The provider's own use is no warning.
-    let mut db = Db::new(Arc::clone(&backend));
+    let mut db = Db::new(backend.clone());
     db.set_assets(assets());
     db.set_file(
         "scripts/belts.pta",
@@ -1889,11 +1890,14 @@ extend Conveyor: Flares {
         "the world's sound at a place"
     );
     assert!(
-        linked.contract_toml.contains("name = \"play-sound\"")
-            || linked.contract_toml.contains("play_sound")
-            || linked.contract_toml.contains("play-sound"),
+        linked
+            .manifold()
+            .contract_toml
+            .contains("name = \"play-sound\"")
+            || linked.manifold().contract_toml.contains("play_sound")
+            || linked.manifold().contract_toml.contains("play-sound"),
         "{}",
-        linked.contract_toml
+        linked.manifold().contract_toml
     );
 
     // An entity's own function is still no block's; `.cell` is no function.

@@ -42,9 +42,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
-use patina_manifold::decls::{parts, snake};
-use patina_manifold::package::{self, ShapeLedger};
+use patina_backend::ledger::{self, ShapeLedger};
+use patina_backend::{SavedPart, belongs_to};
 use patina_sema::items::SettingSig;
+use patina_sema::predict::snake;
 use patina_sema::{ComponentSig, Diagnostic, Names};
 
 /// The custom section a component carries its [`ReloadShape`] in.
@@ -62,7 +63,7 @@ pub struct FieldShape {
     pub name: String,
     /// Its type as written: `int`, `time`, `Phase`, `Pair?`.
     pub ty: String,
-    /// Its declared kind (`patina_manifold::package::kind_text`); `None` when not
+    /// Its declared kind, as the host spells it ([`patina_backend::PartKinds`]); `None` when not
     /// known (a ledger row from before kinds were recorded).
     pub kind: Option<String>,
     /// What one of a kind it holds, in cells of the engine's (`items`, or an amount
@@ -225,13 +226,16 @@ fn timer_form(t: patina_sema::items::BlockTimer, settings: &[SettingSig]) -> Str
 }
 
 impl ReloadShape {
-    /// The shape of a build's components. `kinds` is each part's declared kinds, by
+    /// The shape of a build's components. `saved_parts` is each component's saved
+    /// parts, by its index ([`patina_backend::HostBackend::saved_parts`]; none for a
+    /// holder that isn't a component, or past the list's end), `kinds` each part's declared kinds, by
     /// local id, `replicated` the parts declared as sent to players' machines,
     /// `versions` each part's persist version and `drafts` the parts whose version
     /// is a draft: all as the build declares them.
     #[allow(clippy::too_many_arguments)]
     pub fn of(
         components: &[ComponentSig],
+        saved_parts: &[Vec<SavedPart>],
         names: &dyn Names,
         uses: &[String],
         amounts: &[String],
@@ -247,7 +251,8 @@ impl ReloadShape {
             offers: offers.to_vec(),
             ..Default::default()
         };
-        for c in components {
+        for (ci, c) in components.iter().enumerate() {
+            let saved = saved_parts.get(ci).map_or(&[][..], Vec::as_slice);
             if c.is_component() {
                 out.components
                     .insert(snake(&c.name), (c.name.clone(), c.file.clone()));
@@ -258,18 +263,18 @@ impl ReloadShape {
                         .insert(h.qualified.clone(), timer_form(t, &c.settings));
                 }
             }
-            for p in parts(c) {
+            for p in saved {
                 // A dependency's settings part is its mod's alone [ladder-on-base C2].
                 if c.foreign.is_some() && p.settings {
                     continue;
                 }
                 let declared = kinds.get(&p.local_id);
                 let fields = p
-                    .vars
+                    .members
                     .iter()
                     .enumerate()
                     .map(|(k, &i)| {
-                        let (n, t, _) = p.member(c, i);
+                        let (n, t) = p.member(c, i);
                         FieldShape {
                             name: n.to_string(),
                             ty: shape_ty(t, names),
@@ -300,7 +305,7 @@ impl ReloadShape {
         let mut out = ReloadShape::default();
         for part in ledger.parts() {
             // A row that is no part's [Q36].
-            if part == patina_manifold::tasks::PLAYER_FRAME_ROW {
+            if ledger::is_mark(&part) {
                 continue;
             }
             let Some(row) = ledger.newest(&part) else {
@@ -503,13 +508,13 @@ impl ReloadShape {
     /// The shape a component carries, if it carries one: what the engine runs when
     /// it loads that component.
     pub fn from_component(component: &[u8]) -> Option<Self> {
-        let data = package::custom_section(component, SECTION)?;
+        let data = patina_wasm::sections::custom_section(component, SECTION)?;
         ReloadShape::from_text(std::str::from_utf8(&data).ok()?)
     }
 
     /// `component` with this shape in its [`SECTION`].
     pub fn into_component(&self, component: Vec<u8>) -> Vec<u8> {
-        package::with_custom_section(component, SECTION, self.to_text().as_bytes())
+        patina_wasm::sections::with_custom_section(component, SECTION, self.to_text().as_bytes())
     }
 }
 
@@ -641,17 +646,20 @@ pub struct Said {
 }
 
 /// Compare a build with the shape the game runs: one diagnostic per edit that needs
-/// a restart or loses saved values. `upgraded` is, for each component by name, the
+/// a restart or loses saved values. `saved_parts` is each component's saved parts,
+/// by its index, as [`ReloadShape::of`] takes them. `upgraded` is, for each component by name, the
 /// vars its `upgrade` sets: such a var's value is the upgrade's business. `live` is
 /// what the engine's reload takes beyond code.
 ///
 /// `P0970` comes in two kinds: an edit the engine refuses the whole reload for
 /// ([`Said::refused`]), and one whose code it takes while one piece waits for a
 /// start (a block's timer, a new amount type).
+#[allow(clippy::too_many_arguments)]
 pub fn check(
     before: &ReloadShape,
     after: &ReloadShape,
     components: &[ComponentSig],
+    saved_parts: &[Vec<SavedPart>],
     names: &dyn Names,
     amount_ranges: &[(String, patina_syntax::TextRange, String)],
     upgraded: &BTreeMap<String, BTreeSet<String>>,
@@ -713,7 +721,11 @@ pub fn check(
             Some(_) => {}
         }
     }
-    for c in components.iter().filter(|c| c.is_component()) {
+    for (ci, c) in components.iter().enumerate() {
+        if !c.is_component() {
+            continue;
+        }
+        let saved = saved_parts.get(ci).map_or(&[][..], Vec::as_slice);
         let base = snake(&c.name);
         let known = before.parts.contains_key(&base);
         let file = c.file.as_str();
@@ -736,20 +748,20 @@ pub fn check(
         // Where each var was before: its part and itself.
         let mut was_at: BTreeMap<&str, (&str, &FieldShape)> = BTreeMap::new();
         for (part, shape) in &before.parts {
-            if part != &base && !part.starts_with(&format!("{base}--")) {
+            if !belongs_to(part, &base) {
                 continue;
             }
             for f in &shape.fields {
                 was_at.insert(f.name.as_str(), (part.as_str(), f));
             }
         }
-        for p in parts(c) {
+        for p in saved {
             let Some(old) = before.parts.get(&p.local_id) else {
                 // A part the running code doesn't have: its first member makes it.
                 if live.adds_components {
                     continue;
                 }
-                let Some(&first) = p.vars.first() else {
+                let Some(&first) = p.members.first() else {
                     continue;
                 };
                 let (name, range) = if p.settings {
@@ -809,7 +821,7 @@ pub fn check(
         }
         let sets = |var: &str| upgraded.get(&c.name).is_some_and(|set| set.contains(var));
         let mut kept: BTreeSet<&str> = BTreeSet::new();
-        for p in parts(c).iter().filter(|p| !p.settings) {
+        for p in saved.iter().filter(|p| !p.settings) {
             let declared = after.parts.get(&p.local_id);
             // An upgrade runs for a copy saved at a released version older than this
             // build's (D09). A draft's copies are carried over by name: between two
@@ -821,7 +833,7 @@ pub fn check(
                 },
                 None => true,
             };
-            for (k, &i) in p.vars.iter().enumerate() {
+            for (k, &i) in p.members.iter().enumerate() {
                 let v = &c.vars[i];
                 let ty = shape_ty(v.ty, names);
                 let kind = declared

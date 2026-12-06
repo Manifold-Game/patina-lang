@@ -831,11 +831,10 @@ component Q6 {
 
 #[test]
 fn only_a_components_own_mod_adds_it() {
-    use std::sync::Arc;
     let Some(backend) = review_sema_support::backend() else {
         return;
     };
-    let mut base = patina_db::Db::new(Arc::clone(&backend));
+    let mut base = patina_db::Db::new(backend.clone());
     base.set_assets(review_sema_support::assets());
     base.set_file(
         "scripts/party.pta",
@@ -843,7 +842,7 @@ fn only_a_components_own_mod_adds_it() {
             .to_string(),
     );
     let surface = base.interface("base");
-    let mut db = patina_db::Db::new(Arc::clone(&backend));
+    let mut db = patina_db::Db::new(backend.clone());
     db.set_assets(review_sema_support::assets());
     db.set_interfaces(vec![surface]);
     db.set_file(

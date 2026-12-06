@@ -7,6 +7,7 @@
 
 mod review_backend_support;
 
+use patina_manifold::ManifoldLinked;
 use std::sync::Arc;
 
 use patina_db::Db;
@@ -28,7 +29,7 @@ const FREEZABLE: &str = "pub trait Freezable {
 /// The mod `id` of `files`, against its dependencies' surfaces: a database, kept
 /// for its own surface.
 fn a_mod(backend: &Arc<Backend>, files: &[(&str, &str)], deps: &[Interface]) -> Db {
-    let mut db = Db::new(Arc::clone(backend));
+    let mut db = Db::new(backend.clone());
     db.set_verify(true);
     db.set_assets(assets());
     for (path, text) in files {
@@ -1709,7 +1710,7 @@ fn listing(linked: &Linked) -> Vec<(&'static str, usize)> {
     }
     let get = |k: &str| core.get(k).copied().unwrap_or(0);
     let data = get("data");
-    let declarations = linked.declarations.len().min(data);
+    let declarations = linked.manifold().declarations.len().min(data);
     let named = [
         "code",
         "imports",

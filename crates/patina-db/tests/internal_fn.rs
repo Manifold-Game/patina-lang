@@ -46,7 +46,7 @@ fn build_in(
     text: &str,
     surfaces: Vec<patina_sema::Interface>,
 ) -> (Db, Build) {
-    let mut db = Db::new(Arc::clone(backend));
+    let mut db = Db::new(backend.clone());
     db.set_assets(assets());
     db.set_file(&format!("scripts/{module}.pta"), text.to_string());
     db.set_interfaces(surfaces);

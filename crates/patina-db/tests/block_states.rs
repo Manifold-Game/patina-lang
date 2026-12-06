@@ -55,7 +55,7 @@ const FILE: &str = "assets/blocks/glowcap.block.ron";
 /// its code, the text it stands on and its file.
 fn errors(def: &str, script: bool) -> Vec<(&'static str, String, String)> {
     let backend = backend().expect("an engine");
-    let mut db = patina_db::Db::new(std::sync::Arc::clone(&backend));
+    let mut db = patina_db::Db::new(backend.clone());
     let mut a = assets();
     a.add_block(patina_manifold::block_defs::read(FILE, def).expect("a definition"));
     a.add("loot_table", "game:glowcap_ripe");

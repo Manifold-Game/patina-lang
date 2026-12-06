@@ -28,7 +28,7 @@ pub component Conveyor: Freezable {
 ";
 
 fn belts(backend: &Arc<Backend>) -> patina_sema::Interface {
-    let mut db = Db::new(Arc::clone(backend));
+    let mut db = Db::new(backend.clone());
     db.set_assets(assets());
     db.set_file("scripts/belts.pta", BELTS.to_string());
     let b = db.build("belts", &Default::default());
@@ -41,7 +41,7 @@ fn belts(backend: &Arc<Backend>) -> patina_sema::Interface {
 /// (made against the full engine), `optional` its optional dependencies.
 fn dependent(backend: &Arc<Backend>, text: &str, optional: &[&str]) -> Build {
     let full = review_backend_support::backend().expect("an engine");
-    let mut db = Db::new(Arc::clone(backend));
+    let mut db = Db::new(backend.clone());
     db.set_assets(assets());
     db.set_file("scripts/game.pta", text.to_string());
     db.set_interfaces(vec![belts(&full)]);

@@ -6,6 +6,7 @@ version.workspace = true
 publish.workspace = true
 
 [dependencies]
+patina-backend = { path = "../patina-backend" }
 patina-db = { path = "../patina-db" }
 patina-host = { path = "../patina-host" }
 patina-interp = { path = "../patina-interp" }

@@ -220,7 +220,7 @@ component Bird {{
 #[test]
 fn another_mods_event_is_refused_with_p0484() {
     let backend = engine();
-    let mut dep = Db::new(Arc::clone(&backend));
+    let mut dep = Db::new(backend.clone());
     dep.set_assets(assets());
     dep.set_file(
         "scripts/gong.pta",
@@ -242,7 +242,7 @@ fn another_mods_event_is_refused_with_p0484() {
         "impulses: [(on: Event([Script(\"gongs:rang\")]), activity: Some(\"game:take\"), rank: 4)],\n    kind: Some(",
     );
     let src = scoring("", "");
-    let mut db = Db::new(Arc::clone(&backend));
+    let mut db = Db::new(backend.clone());
     db.set_assets(bird_assets(&backend, &brain));
     db.set_interfaces(vec![surface]);
     db.set_file("scripts/bird.pta", src);

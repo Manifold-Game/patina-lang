@@ -43,7 +43,7 @@ const PAYER: &str = "component Payer {
 ";
 
 fn cash(backend: &Arc<Backend>) -> (Db, patina_sema::Interface) {
-    let mut db = Db::new(Arc::clone(backend));
+    let mut db = Db::new(backend.clone());
     db.set_assets(assets());
     db.set_file("scripts/cash.pta", CASH.to_string());
     let b = db.build("cash", &Default::default());
@@ -55,7 +55,7 @@ fn cash(backend: &Arc<Backend>) -> (Db, patina_sema::Interface) {
 
 fn payer(backend: &Arc<Backend>, text: &str, uses: &[&str]) -> patina_db::Build {
     let (_, surface) = cash(backend);
-    let mut db = Db::new(Arc::clone(backend));
+    let mut db = Db::new(backend.clone());
     db.set_assets(assets());
     db.set_uses(uses.iter().map(|u| u.to_string()).collect());
     db.set_file("scripts/payer.pta", text.to_string());
@@ -545,7 +545,7 @@ fn what_a_call_between_mods_costs_in_bytes() {
     );
     assert_ne!(three, CASH);
     let offering = {
-        let mut db = Db::new(Arc::clone(&backend));
+        let mut db = Db::new(backend.clone());
         db.set_assets(assets());
         db.set_file("scripts/cash.pta", three.clone());
         shipped(
@@ -555,7 +555,7 @@ fn what_a_call_between_mods_costs_in_bytes() {
         )
     };
     let plain = {
-        let mut db = Db::new(Arc::clone(&backend));
+        let mut db = Db::new(backend.clone());
         db.set_assets(assets());
         db.set_file(
             "scripts/cash.pta",
@@ -615,7 +615,7 @@ fn a_pub_component_and_its_pub_events_are_on_the_surface() {
     fn toggle() { open = !open }
 }
 ";
-    let mut db = Db::new(Arc::clone(&backend));
+    let mut db = Db::new(backend.clone());
     db.set_assets(assets());
     db.set_file("scripts/hinge.pta", hinge.to_string());
     let b = db.build("doors", &Default::default());
@@ -634,7 +634,7 @@ fn a_pub_component_and_its_pub_events_are_on_the_surface() {
     }
 }
 ";
-    let mut db = Db::new(Arc::clone(&backend));
+    let mut db = Db::new(backend.clone());
     db.set_assets(assets());
     db.set_file("scripts/knocker.pta", user.to_string());
     db.set_interfaces(vec![surface]);
@@ -672,7 +672,7 @@ component DoorLog {
 
 /// The game's door built against the door mod, which keys in `namespace` if given.
 fn door(backend: &Arc<Backend>, namespace: Option<&str>) -> patina_db::Build {
-    let mut db = Db::new(Arc::clone(backend));
+    let mut db = Db::new(backend.clone());
     db.set_assets(assets());
     db.set_namespace(namespace.map(str::to_string));
     db.set_file("scripts/doors.pta", DOORS.to_string());
@@ -683,7 +683,7 @@ fn door(backend: &Arc<Backend>, namespace: Option<&str>) -> patina_db::Build {
         errors(&b)
     );
     let surface = db.interface("doors");
-    let mut db = Db::new(Arc::clone(backend));
+    let mut db = Db::new(backend.clone());
     db.set_assets(assets());
     db.set_file("scripts/door.pta", DOOR.to_string());
     db.set_interfaces(vec![surface]);
@@ -762,11 +762,11 @@ fn a_component_needs_a_dependencys_and_hears_its_event() {
 #[test]
 fn client_code_needs_only_its_own_mods() {
     let Some(backend) = backend() else { return };
-    let mut db = Db::new(Arc::clone(&backend));
+    let mut db = Db::new(backend.clone());
     db.set_assets(assets());
     db.set_file("scripts/doors.pta", DOORS.to_string());
     let surface = db.interface("doors");
-    let mut db = Db::new(Arc::clone(&backend));
+    let mut db = Db::new(backend.clone());
     db.set_assets(assets());
     db.set_file(
         "scripts/look.pta",
@@ -804,7 +804,7 @@ pub component Vault {
     pub fn visit() { visits += 1 }
 }
 ";
-    let mut db = Db::new(Arc::clone(&backend));
+    let mut db = Db::new(backend.clone());
     db.set_assets(assets());
     db.set_file("scripts/bank.pta", bank.to_string());
     let b = db.build("bank", &Default::default());
@@ -847,7 +847,7 @@ component Guard {
     }
 }
 ";
-    let mut db = Db::new(Arc::clone(&backend));
+    let mut db = Db::new(backend.clone());
     db.set_assets(assets());
     db.set_file("scripts/teller.pta", teller.to_string());
     db.set_interfaces(vec![surface.clone()]);
@@ -856,7 +856,7 @@ component Guard {
     let caller = b.linked.expect("the teller links");
     let decls = declared(&backend, &caller);
     // Reading the private var is an error.
-    let mut db = Db::new(Arc::clone(&backend));
+    let mut db = Db::new(backend.clone());
     db.set_assets(assets());
     db.set_file(
         "scripts/snoop.pta",
@@ -920,7 +920,7 @@ fn a_team_and_an_optional_cross_between_mods() {
     pub fn champion() -> Entity? { return none }
 }
 ";
-    let mut db = Db::new(Arc::clone(&backend));
+    let mut db = Db::new(backend.clone());
     db.set_assets(assets());
     db.set_file("scripts/board.pta", board.to_string());
     let b = db.build("scores", &Default::default());
@@ -940,7 +940,7 @@ fn a_team_and_an_optional_cross_between_mods() {
     }
 }
 ";
-    let mut db = Db::new(Arc::clone(&backend));
+    let mut db = Db::new(backend.clone());
     db.set_assets(assets());
     db.set_file("scripts/judge.pta", game.to_string());
     db.set_interfaces(vec![surface]);
@@ -1005,7 +1005,7 @@ fn a_team_and_an_optional_cross_between_mods() {
 #[test]
 fn a_pub_fn_of_a_team_is_no_hook() {
     let Some(backend) = backend() else { return };
-    let mut db = Db::new(Arc::clone(&backend));
+    let mut db = Db::new(backend.clone());
     db.set_assets(assets());
     db.set_file(
         "scripts/board.pta",
@@ -1025,7 +1025,7 @@ fn a_dependencys_default_fills_the_call() {
     use std::cell::RefCell;
     use std::rc::Rc;
     let Some(backend) = backend() else { return };
-    let mut db = Db::new(Arc::clone(&backend));
+    let mut db = Db::new(backend.clone());
     db.set_assets(assets());
     db.set_file(
         "scripts/pinger.pta",
@@ -1040,7 +1040,7 @@ fn a_dependencys_default_fills_the_call() {
         "{}",
         surface.text
     );
-    let mut db = Db::new(Arc::clone(&backend));
+    let mut db = Db::new(backend.clone());
     db.set_assets(assets());
     db.set_file(
         "scripts/caller.pta",
@@ -1094,7 +1094,7 @@ fn a_setting_typed_by_a_dependencys_component() {
     use std::cell::RefCell;
     use std::rc::Rc;
     let Some(backend) = backend() else { return };
-    let mut db = Db::new(Arc::clone(&backend));
+    let mut db = Db::new(backend.clone());
     db.set_assets(assets());
     db.set_file(
         "scripts/lever.pta",
@@ -1104,7 +1104,7 @@ fn a_setting_typed_by_a_dependencys_component() {
     let b = db.build("levers", &Default::default());
     assert!(errors(&b).is_empty(), "{:?}", errors(&b));
     let surface = db.interface("levers");
-    let mut db = Db::new(Arc::clone(&backend));
+    let mut db = Db::new(backend.clone());
     db.set_assets(assets());
     db.set_file(
         "scripts/gate.pta",
@@ -1187,7 +1187,7 @@ fn a_setting_typed_by_a_dependencys_component() {
 #[test]
 fn a_dependencys_realm_event_and_function() {
     let Some(backend) = backend() else { return };
-    let mut db = Db::new(Arc::clone(&backend));
+    let mut db = Db::new(backend.clone());
     db.set_assets(assets());
     db.set_file(
         "scripts/happenings.pta",
@@ -1198,7 +1198,7 @@ fn a_dependencys_realm_event_and_function() {
     assert!(errors(&b).is_empty(), "{:?}", errors(&b));
     let surface = db.interface("stream");
     let book = |body: &str| {
-        let mut db = Db::new(Arc::clone(&backend));
+        let mut db = Db::new(backend.clone());
         db.set_assets(assets());
         db.set_file(
             "scripts/book.pta",
@@ -1228,7 +1228,7 @@ fn a_dependencys_extend_function_runs_as_its_mod() {
     use std::cell::RefCell;
     use std::rc::Rc;
     let Some(backend) = backend() else { return };
-    let mut db = Db::new(Arc::clone(&backend));
+    let mut db = Db::new(backend.clone());
     db.set_assets(assets());
     db.set_file(
         "scripts/pull.pta",
@@ -1246,7 +1246,7 @@ fn a_dependencys_extend_function_runs_as_its_mod() {
         surface.text
     );
     let hook = |body: &str| {
-        let mut db = Db::new(Arc::clone(&backend));
+        let mut db = Db::new(backend.clone());
         db.set_assets(assets());
         db.set_file(
             "scripts/hook.pta",
@@ -1318,7 +1318,7 @@ fn a_game_starts_a_dependencys_motion_itself() {
     use std::cell::RefCell;
     use std::rc::Rc;
     let Some(backend) = backend() else { return };
-    let mut db = Db::new(Arc::clone(&backend));
+    let mut db = Db::new(backend.clone());
     db.set_assets(assets());
     db.set_file(
         "scripts/pull.pta",
@@ -1336,7 +1336,7 @@ fn a_game_starts_a_dependencys_motion_itself() {
         surface.text
     );
     let hook = |body: &str| {
-        let mut db = Db::new(Arc::clone(&backend));
+        let mut db = Db::new(backend.clone());
         db.set_assets(assets());
         db.set_file(
             "scripts/hook.pta",
@@ -1419,7 +1419,7 @@ component Loader {
     }
 }
 ";
-    let mut db = Db::new(Arc::clone(&backend));
+    let mut db = Db::new(backend.clone());
     db.set_assets(assets());
     db.set_file("scripts/main.pta", belts.to_string());
     let b = db.build("belts", &Default::default());
@@ -1446,7 +1446,7 @@ component Watch {
     }
 }
 ";
-    let mut db = Db::new(Arc::clone(&backend));
+    let mut db = Db::new(backend.clone());
     db.set_assets(assets());
     db.set_file("scripts/main.pta", watch.to_string());
     db.set_interfaces(vec![surface]);

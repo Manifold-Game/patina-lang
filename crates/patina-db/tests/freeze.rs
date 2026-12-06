@@ -39,7 +39,7 @@ const FOLDER: &str = "examples/scripts/09-freeze-spell";
 
 /// A mod of its own: its scripts, and the surfaces of what it depends on.
 fn a_mod(backend: &Arc<Backend>, files: &[(&str, &str)], deps: &[Interface]) -> Db {
-    let mut db = Db::new(Arc::clone(backend));
+    let mut db = Db::new(backend.clone());
     db.set_verify(true);
     db.set_assets(assets());
     for (path, text) in files {

@@ -5,8 +5,6 @@
 //! The mods' brain files name the hooks each has. Against Manifold's real host
 //! bundle; without an engine it fails (`review_driver_support/engine.rs`).
 
-use std::sync::Arc;
-
 use patina_db::Db;
 use patina_sema::Assets;
 
@@ -19,7 +17,7 @@ fn shipped(src: &str, hooks: &Hooks) -> i64 {
     use wasmparser::{Parser, Payload};
     let backend = engine::backend()
         .expect("an engine checkout: PATINA_MANIFOLD_ENGINE, or one linked at engine/");
-    let mut db = Db::new(Arc::clone(&backend));
+    let mut db = Db::new(backend.clone());
     let root = engine::root();
     let mut assets =
         Assets::parse(&std::fs::read_to_string(root.join("examples/assets.txt")).unwrap());
@@ -404,7 +402,7 @@ fn the_magpie() -> (&'static str, i64) {
     let folder = root.join("examples/scripts/07-creature-hook");
     let src = std::fs::read_to_string(folder.join("magpie.pta")).unwrap();
     let backend = engine::backend().expect("an engine");
-    let mut db = Db::new(Arc::clone(&backend));
+    let mut db = Db::new(backend.clone());
     let mut assets =
         Assets::parse(&std::fs::read_to_string(root.join("examples/assets.txt")).unwrap());
     for name in ["magpie.brain.ron", "magpie.memories.ron"] {
@@ -515,7 +513,7 @@ fn first_error(name: &str) -> (u64, String, String, String, String, String) {
         "magpie.brain.ron"
     };
     let build = |script: &str, brain: &str| {
-        let mut db = Db::new(Arc::clone(&backend));
+        let mut db = Db::new(backend.clone());
         let mut assets =
             Assets::parse(&std::fs::read_to_string(root.join("examples/assets.txt")).unwrap());
         for (file, text) in [

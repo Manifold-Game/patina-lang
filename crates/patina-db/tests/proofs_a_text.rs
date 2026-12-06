@@ -161,7 +161,7 @@ block Jar {
 }
 ";
     let build_on = |backend: &Arc<Backend>| {
-        let mut db = patina_db::Db::new(Arc::clone(backend));
+        let mut db = patina_db::Db::new(backend.clone());
         let mut a = assets();
         a.add_block(patina_manifold::block_defs::read("jar.block.ron", JAR_DEF).unwrap());
         a.add("screen", "game:jar");

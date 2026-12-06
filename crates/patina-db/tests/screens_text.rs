@@ -55,7 +55,7 @@ const KEY: &str = "game:contents--public";
 /// as the driver reads them.
 fn built(src: &str, screen: Option<&str>) -> patina_db::Build {
     let backend = backend().expect("an engine");
-    let mut db = patina_db::Db::new(std::sync::Arc::clone(&backend));
+    let mut db = patina_db::Db::new(backend.clone());
     let mut a = assets();
     a.add_block(patina_manifold::block_defs::read("jar.block.ron", JAR_DEF).unwrap());
     for (key, about) in [("game:jar", "block"), ("game:book", "me")] {

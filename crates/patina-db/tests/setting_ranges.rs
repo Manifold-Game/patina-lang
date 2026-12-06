@@ -6,6 +6,7 @@
 
 mod review_sema_support;
 use patina_host::Value;
+use patina_manifold::ManifoldLinked;
 use review_sema_support::{alone, backend};
 
 const RANGES: &str = "component Gate {
@@ -31,7 +32,7 @@ fn controls(linked: &patina_manifold::Linked) -> Vec<Value> {
     let decl = patina_host::value::decode(
         schemas,
         &schemas.payloads["mod-declarations"].shape,
-        &linked.declarations,
+        &linked.manifold().declarations,
     )
     .expect("the declarations decode");
     let Some(Value::List(shared)) = decl.field("shared") else {

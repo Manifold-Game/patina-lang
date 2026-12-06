@@ -12,13 +12,13 @@ mod review_backend_support;
 
 use std::sync::Arc;
 
+use patina_backend::ShapeLedger;
 use patina_db::{Build, Db};
 use patina_interp::Val;
 use patina_interp::creature::{Creature, Drop};
 use patina_interp::front::{Compiled, render};
 use patina_interp::world::{Given, TaskStep, World};
 use patina_manifold::Backend;
-use patina_manifold::package::ShapeLedger;
 use patina_sema::Assets;
 use review_backend_support::backend;
 
@@ -60,7 +60,7 @@ struct Session {
 
 impl Session {
     fn new(backend: &Arc<Backend>) -> Self {
-        let mut db = Db::new(Arc::clone(backend));
+        let mut db = Db::new(backend.clone());
         db.set_assets(assets(backend));
         Session {
             db,

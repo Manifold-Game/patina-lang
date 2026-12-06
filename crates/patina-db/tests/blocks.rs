@@ -48,7 +48,7 @@ fn shipped(files: &[(&str, &str)]) -> i64 {
 
 fn shipped_with(backend: &Arc<patina_manifold::Backend>, files: &[(&str, &str)]) -> i64 {
     use wasmparser::{Parser, Payload};
-    let mut db = Db::new(Arc::clone(backend));
+    let mut db = Db::new(backend.clone());
     let mut assets =
         Assets::parse("item m:petal\nitem m:night_petal\nblock m:water\nblock m:grass\n");
     for (file, text) in [

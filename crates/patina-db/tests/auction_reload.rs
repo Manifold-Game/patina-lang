@@ -7,6 +7,7 @@
 
 mod review_driver_support;
 
+use patina_manifold::ManifoldLinked;
 use std::collections::BTreeMap;
 
 use patina_db::Build;
@@ -265,6 +266,7 @@ fn kit_finding_7_a_settings_edit_changes_only_its_default() {
         let linked = b.linked.as_ref();
         linked
             .unwrap_or_else(|| panic!("{:#?}", s.rendered(&b)))
+            .manifold()
             .declarations
             .clone()
     };

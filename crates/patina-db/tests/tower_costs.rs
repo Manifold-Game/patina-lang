@@ -8,6 +8,7 @@
 
 mod review_sema_support;
 
+use patina_manifold::ManifoldLinked;
 use review_sema_support::*;
 
 const WORLD: &str = "component Health {
@@ -97,7 +98,7 @@ fn parts(text: &str) -> Option<std::collections::BTreeMap<String, i64>> {
             Payload::GlobalSection(r) => section("globals", r.range().len()),
             Payload::DataSection(r) => {
                 let all = r.range().len();
-                let declarations = linked.declarations.len().min(all);
+                let declarations = linked.manifold().declarations.len().min(all);
                 section("declarations", declarations);
                 section("words and other data", all - declarations);
             }

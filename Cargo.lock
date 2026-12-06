@@ -188,6 +188,7 @@ dependencies = [
 name = "patina"
 version = "0.0.0"
 dependencies = [
+ "patina-backend",
  "patina-db",
  "patina-host",
  "patina-ir",
@@ -195,9 +196,20 @@ dependencies = [
  "patina-manifold",
  "patina-sema",
  "patina-syntax",
+ "patina-wasm",
  "serde_json",
  "wasmparser 0.254.2",
  "zip",
+]
+
+[[package]]
+name = "patina-backend"
+version = "0.0.0"
+dependencies = [
+ "patina-host",
+ "patina-ir",
+ "patina-sema",
+ "patina-syntax",
 ]
 
 [[package]]
@@ -215,6 +227,7 @@ dependencies = [
 name = "patina-db"
 version = "0.0.0"
 dependencies = [
+ "patina-backend",
  "patina-host",
  "patina-interp",
  "patina-ir",
@@ -242,6 +255,7 @@ name = "patina-fuzz"
 version = "0.0.0"
 dependencies = [
  "libm",
+ "patina-backend",
  "patina-db",
  "patina-host",
  "patina-interp",
@@ -289,8 +303,8 @@ dependencies = [
 name = "patina-lsp"
 version = "0.0.0"
 dependencies = [
+ "patina-backend",
  "patina-db",
- "patina-manifold",
  "patina-sema",
  "patina-syntax",
  "serde_json",
@@ -300,6 +314,7 @@ dependencies = [
 name = "patina-manifold"
 version = "0.0.0"
 dependencies = [
+ "patina-backend",
  "patina-host",
  "patina-ir",
  "patina-sema",

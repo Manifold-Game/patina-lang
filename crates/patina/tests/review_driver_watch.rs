@@ -33,7 +33,7 @@ impl Watch {
         for w in with {
             copy_mod(&disk, w, &format!("with/{w}"));
         }
-        let host = Rc::new(FixedHost::new(Arc::clone(backend)));
+        let host = Rc::new(FixedHost::new(backend.clone()));
         let mut s = session_on(&disk, &host, &withs(with));
         let first = s.build(true, false).unwrap();
         assert!(first.built, "{:#?}", first.diagnostics);

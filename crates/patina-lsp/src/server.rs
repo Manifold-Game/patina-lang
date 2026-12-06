@@ -859,10 +859,10 @@ impl Server {
         match place {
             Place::Mod(file, range) => self.location(&root.join(file), range),
             Place::Prelude(decl) => {
-                let text = self.mods.prelude_text(root)?;
-                let tree = patina_syntax::parse_file(&text).tree;
+                let prelude = self.mods.prelude(root)?;
+                let tree = patina_syntax::parse_file(&prelude.text).tree;
                 let range = nav::find_decl(&tree, &decl)?;
-                self.kept("manifold.pta", &text, range)
+                self.kept(&prelude.name, &prelude.text, range)
             }
             Place::Dep(module, decl) => {
                 if let Some(dir) = self.mods.folder_of(root, &module) {

@@ -280,7 +280,7 @@ fn it_is_server_codes_and_predicted_code_sets_it_in_a_server_block() {
 fn a_set_needs_entity_movement_in_the_mods_uses() {
     let Some(backend) = backend() else { return };
     let built = |manifest: &str| {
-        let mut db = patina_db::Db::new(std::sync::Arc::clone(&backend));
+        let mut db = patina_db::Db::new(backend.clone());
         db.set_assets(assets());
         db.set_uses(patina_manifold::package::uses_of_mod_toml(manifest));
         db.set_manifest(Some(manifest.to_string()));

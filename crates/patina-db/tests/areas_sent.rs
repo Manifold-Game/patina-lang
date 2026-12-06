@@ -30,7 +30,7 @@ fn errors(b: &Build) -> Vec<(&'static str, String)> {
 
 /// Build the provider from `text` and give it and its surface.
 fn provider(backend: &Arc<Backend>, text: &str) -> (Build, patina_sema::Interface) {
-    let mut db = Db::new(Arc::clone(backend));
+    let mut db = Db::new(backend.clone());
     db.set_assets(assets());
     db.set_file("scripts/plots.pta", text.to_string());
     let b = db.build(DEP, &Default::default());
@@ -44,7 +44,7 @@ fn provider(backend: &Arc<Backend>, text: &str) -> (Build, patina_sema::Interfac
 
 /// Build the dependent from `text` against `surfaces`.
 fn dependent(backend: &Arc<Backend>, text: &str, surfaces: Vec<patina_sema::Interface>) -> Build {
-    let mut db = Db::new(Arc::clone(backend));
+    let mut db = Db::new(backend.clone());
     db.set_assets(assets());
     db.set_file("scripts/game.pta", text.to_string());
     db.set_interfaces(surfaces);

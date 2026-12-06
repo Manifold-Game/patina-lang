@@ -5,10 +5,8 @@
 //! screen file's error alone. Against Manifold's real host bundle; without an engine
 //! it fails.
 
-use std::sync::Arc;
-
+use patina_backend::ShapeLedger;
 use patina_db::{Build, Db};
-use patina_manifold::package::ShapeLedger;
 use patina_sema::Diagnostic;
 
 #[path = "review_driver_support/engine.rs"]
@@ -46,7 +44,7 @@ const SCREEN: &str = "UiDocument(
 
 fn db(src: &str, screen: &str) -> Db {
     let backend = engine::backend().expect("an engine");
-    let mut db = Db::new(Arc::clone(&backend));
+    let mut db = Db::new(backend.clone());
     db.set_file(SCRIPT, src.to_string());
     db.set_screen(HUD, screen.to_string());
     db

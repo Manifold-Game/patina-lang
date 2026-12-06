@@ -9,7 +9,6 @@ mod review_driver_support;
 
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::Arc;
 
 use patina::disk::MemDisk;
 use patina::driver::{FixedHost, Session};
@@ -55,7 +54,7 @@ fn a_context_a_dependency_declares_is_known() {
             copy_mod(&disk, &pack, &format!("with/{pack}"));
             with.push(PathBuf::from(format!("with/{pack}")));
         }
-        let host = Rc::new(FixedHost::new(Arc::clone(&backend)));
+        let host = Rc::new(FixedHost::new(backend.clone()));
         let mut s =
             Session::open(disk as _, host as _, Path::new("game"), &with).expect("the mod opens");
         s.build(false, false).expect("it runs")

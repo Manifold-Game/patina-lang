@@ -9,8 +9,6 @@
 
 mod review_backend_support;
 
-use std::sync::Arc;
-
 use patina_db::{Build, Db};
 use review_backend_support::*;
 
@@ -35,7 +33,7 @@ const BELTS: &str = "pub component Conveyor {
 fn a_dependencys_or_client_component_is_no_with() {
     let backend = backend().expect("an engine");
     // The provider `belts`, built for its surface.
-    let mut db = Db::new(Arc::clone(&backend));
+    let mut db = Db::new(backend.clone());
     db.set_assets(assets());
     db.set_file("scripts/belts.pta", BELTS.to_string());
     let b = db.build("belts", &Default::default());
@@ -63,7 +61,7 @@ component Nest {{
 }}
 "
         );
-        let mut db = Db::new(Arc::clone(&backend));
+        let mut db = Db::new(backend.clone());
         db.set_assets(assets());
         db.set_file("scripts/game.pta", src);
         db.set_interfaces(vec![belts.clone()]);

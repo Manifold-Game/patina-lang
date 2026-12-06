@@ -65,7 +65,7 @@ const DIG: &str = "Job(id: \"game:dig\", tool: Spade(strength: 3), more: [Spade(
 
 /// The library, built as `tools` keyed in `tools`.
 fn library(backend: &Arc<Backend>, scripts: &str) -> (Build, Interface) {
-    let mut db = Db::new(Arc::clone(backend));
+    let mut db = Db::new(backend.clone());
     db.set_assets(assets());
     db.set_namespace(Some("tools".to_string()));
     db.set_file("scripts/tools.pta", scripts.to_string());
@@ -75,7 +75,7 @@ fn library(backend: &Arc<Backend>, scripts: &str) -> (Build, Interface) {
 
 /// The game of `scripts` and `data` (path under `data/`, text), against the library.
 fn game(backend: &Arc<Backend>, surface: Interface, scripts: &str, data: &[(&str, &str)]) -> Build {
-    let mut db = Db::new(Arc::clone(backend));
+    let mut db = Db::new(backend.clone());
     db.set_verify(true);
     db.set_assets(assets());
     db.set_interfaces(vec![surface]);

@@ -127,7 +127,7 @@ fn pack(backend: &Arc<Backend>) -> Interface {
 
 /// [`pack`], its scripts `scripts`.
 fn pack_of(backend: &Arc<Backend>, scripts: &str) -> Interface {
-    let mut db = Db::new(Arc::clone(backend));
+    let mut db = Db::new(backend.clone());
     db.set_assets(assets());
     db.set_namespace(Some("base".to_string()));
     db.set_file("scripts/quests.pta", scripts.to_string());
@@ -149,7 +149,7 @@ fn game_on(
     scripts: &str,
     data: &[(&str, &str)],
 ) -> Build {
-    let mut db = Db::new(Arc::clone(backend));
+    let mut db = Db::new(backend.clone());
     db.set_verify(true);
     db.set_assets(assets());
     db.set_interfaces(vec![surface]);
@@ -365,7 +365,7 @@ fn a_struct_neither_mod_offers_is_still_an_error() {
 #[test]
 fn the_pack_offers_its_pub_structs_for_its_own_trait() {
     let Some(backend) = backend() else { return };
-    let mut db = Db::new(Arc::clone(&backend));
+    let mut db = Db::new(backend.clone());
     db.set_assets(assets());
     db.set_namespace(Some("base".to_string()));
     db.set_file("scripts/quests.pta", PACK.to_string());
@@ -608,7 +608,7 @@ component Tally {{
 }}
 "
     );
-    let mut db = Db::new(Arc::clone(&backend));
+    let mut db = Db::new(backend.clone());
     db.set_verify(true);
     db.set_assets(assets());
     db.set_namespace(Some("base".to_string()));
@@ -654,7 +654,7 @@ pub struct Check: QuestTask {{
 "
     );
     let surface = {
-        let mut db = Db::new(Arc::clone(&backend));
+        let mut db = Db::new(backend.clone());
         db.set_assets(assets());
         db.set_namespace(Some("base".to_string()));
         db.set_file("scripts/quests.pta", pack_text);
@@ -678,7 +678,7 @@ pub struct Check: QuestTask {{
         surface.text
     );
     let game = |chapter: &str| {
-        let mut db = Db::new(Arc::clone(&backend));
+        let mut db = Db::new(backend.clone());
         db.set_assets(assets());
         db.set_interfaces(vec![surface.clone()]);
         db.set_file(
@@ -787,7 +787,7 @@ fn the_e2e_script_dependents_mods_build() {
     let lib = "patina-e2e-scriptlib";
     let game = "patina-e2e-scriptgame";
     let surface = {
-        let mut db = Db::new(Arc::clone(&backend));
+        let mut db = Db::new(backend.clone());
         let mut a = assets();
         a.add("action", format!("{lib}:go"));
         db.set_assets(a);
@@ -810,7 +810,7 @@ fn the_e2e_script_dependents_mods_build() {
         );
         db.interface(lib)
     };
-    let mut db = Db::new(Arc::clone(&backend));
+    let mut db = Db::new(backend.clone());
     let mut a = assets();
     a.add("item", format!("{game}:pebble"));
     db.set_assets(a);
@@ -861,7 +861,7 @@ component Badge {{
         )
     };
     let build = |src: String| {
-        let mut db = Db::new(Arc::clone(&backend));
+        let mut db = Db::new(backend.clone());
         let mut a = assets();
         a.add("action", "game:go".to_string());
         db.set_assets(a);

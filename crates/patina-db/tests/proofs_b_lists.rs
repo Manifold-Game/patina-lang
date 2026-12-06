@@ -116,7 +116,7 @@ fn an_upgrade_cant_read_an_older_list_map_or_thing_var() {
             .next()
             .unwrap()
             .to_string();
-        let mut db = patina_db::Db::new(std::sync::Arc::clone(&backend));
+        let mut db = patina_db::Db::new(backend.clone());
         db.set_assets(assets());
         db.set_file(
             "scripts/keep.pta",

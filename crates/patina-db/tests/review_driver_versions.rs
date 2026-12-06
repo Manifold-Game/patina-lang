@@ -11,7 +11,7 @@ mod review_driver_support;
 
 use std::collections::BTreeMap;
 
-use patina_manifold::package::ShapeLedger;
+use patina_backend::ShapeLedger;
 use patina_sema::Assets;
 use review_driver_support::{Session, backend, edit, scripts, session_of};
 

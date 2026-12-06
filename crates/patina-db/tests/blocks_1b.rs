@@ -51,7 +51,7 @@ fn built(src: &str) -> patina_db::Build {
     let Some(backend) = backend() else {
         panic!("an engine checkout: PATINA_MANIFOLD_ENGINE, or one linked at engine/")
     };
-    let mut db = patina_db::Db::new(std::sync::Arc::clone(&backend));
+    let mut db = patina_db::Db::new(backend.clone());
     db.set_assets(sprout_assets());
     db.set_uses(vec!["build.state".into(), "item.give".into()]);
     db.set_file("scripts/sprout.pta", src.to_string());

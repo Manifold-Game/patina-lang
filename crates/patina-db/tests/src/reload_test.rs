@@ -209,9 +209,27 @@ fn bloom(timers: &str, grow_time: &str) -> Vec<ComponentSig> {
     t.components
 }
 
+/// Each component's saved parts, as Manifold's backend gives a component's.
+fn saved(components: &[ComponentSig]) -> Vec<Vec<patina_backend::SavedPart>> {
+    components
+        .iter()
+        .map(|c| {
+            patina_manifold::decls::parts(c)
+                .into_iter()
+                .map(|p| patina_backend::SavedPart {
+                    local_id: p.local_id,
+                    settings: p.settings,
+                    members: p.vars,
+                })
+                .collect()
+        })
+        .collect()
+}
+
 fn shape(components: &[ComponentSig]) -> ReloadShape {
     ReloadShape::of(
         components,
+        &saved(components),
         &Plain,
         &[],
         &[],
@@ -252,6 +270,7 @@ fn a_block_timer_is_kept_until_a_restart() {
             &before,
             &shape(&same),
             &same,
+            &saved(&same),
             &Plain,
             &[],
             &BTreeMap::new(),
@@ -271,6 +290,7 @@ fn a_block_timer_is_kept_until_a_restart() {
         &before,
         &shape(&after),
         &after,
+        &saved(&after),
         &Plain,
         &[],
         &BTreeMap::new(),
@@ -331,6 +351,7 @@ component Lid {
         &before,
         &shape(&after),
         &after,
+        &saved(&after),
         &Plain,
         &[],
         &BTreeMap::new(),
@@ -358,6 +379,7 @@ component Lid {
         &before,
         &shape(&after),
         &after,
+        &saved(&after),
         &Plain,
         &[],
         &BTreeMap::new(),
@@ -383,6 +405,7 @@ fn an_engine_that_reapproves_uses_is_not_said_to_need_a_restart_for_them() {
         &before,
         &after,
         &pot,
+        &saved(&pot),
         &Plain,
         &[],
         &BTreeMap::new(),
@@ -403,7 +426,16 @@ fn an_engine_that_reapproves_uses_is_not_said_to_need_a_restart_for_them() {
         reapproves_uses: true,
         ..Live::default()
     };
-    let said = check(&before, &after, &pot, &Plain, &[], &BTreeMap::new(), live);
+    let said = check(
+        &before,
+        &after,
+        &pot,
+        &saved(&pot),
+        &Plain,
+        &[],
+        &BTreeMap::new(),
+        live,
+    );
     assert!(!said.refused);
     assert!(said.diagnostics.is_empty(), "{said:#?}");
 }

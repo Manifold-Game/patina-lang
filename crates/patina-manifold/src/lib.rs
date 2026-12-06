@@ -34,6 +34,7 @@ pub mod day;
 pub mod glue;
 pub mod glue_ext;
 pub mod hooks;
+mod host_backend;
 pub mod item_kinds;
 pub mod items;
 pub mod motion;
@@ -57,8 +58,7 @@ pub mod xcalls;
 pub mod zones;
 
 use patina_host::HostBundle;
-use patina_ir::lower::Lowered;
-use patina_ir::{Module, SourceFile, frame, runtime};
+use patina_ir::{Module, frame, runtime};
 use patina_sema::{ComponentSig, HostPrelude, Ty};
 use wit_parser::{Resolve, WorldId};
 
@@ -167,122 +167,8 @@ fn without_systems_worlds(version: &str) -> String {
     )
 }
 
-/// Which body of a component.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum BodyRef {
-    Handler(usize),
-    Fn(usize),
-    /// The component's `upgrade(old)` [O5].
-    Upgrade,
-    /// The function the compiler made for a setting or `var` a brain names as a
-    /// target, by its place in `patina_sema::brains::target_getters` [H2].
-    Getter(usize),
-    /// The check a block timer's code opens with when it reads only the world, by
-    /// its handler's index: the block system asks it once for the type's blocks
-    /// due in one world in one tick (`patina_sema::blocks::world_check`, the engine
-    /// note of B4).
-    Check(usize),
-    /// A copy of generic function `.0` for the struct types a call gives it, the
-    /// mod's `.1`th copy [X3; generics per type].
-    Instance(usize, usize),
-}
-
-/// What a module is linked from.
-pub struct LinkInput<'a> {
-    pub mod_id: &'a str,
-    /// The namespace the mod keys its components, parts, events and amounts in: its
-    /// `mod.toml`'s `namespace`, else its id [K1]. Its functions are named by
-    /// `mod_id`.
-    pub key_ns: &'a str,
-    pub files: Vec<SourceFile>,
-    pub components: &'a [ComponentSig],
-    /// Each body's lowered function, by component index and which body.
-    pub bodies: Vec<(usize, BodyRef, &'a Lowered)>,
-    /// A part's persist version, by its local id.
-    pub persist: &'a dyn Fn(&str) -> u16,
-    /// The parts whose version is a development draft, by local id (D09; the
-    /// engine's E1).
-    pub drafts: &'a [String],
-    /// The platform nodes the mod's own operations use (`mod.toml`'s `[permissions]
-    /// uses`): the host scopes a mod's `mod-self` operations by these.
-    pub uses: &'a [String],
-    /// The mod's `mod.toml` as written: the nodes and limits it declares
-    /// (`[[permissions.declare]]`, `[[limits]]`) go in its declarations, where the
-    /// engine reads them [TIER-2 A2]. None declares nothing.
-    pub manifest: Option<&'a str>,
-    /// The mod's amount types (`pub amount Coins`), by index.
-    pub amounts: &'a [String],
-    /// The amount types of `amounts` that are a dependency's, by index, each with
-    /// its mod [X4; rung 13]. The rest are the mod's own.
-    pub amount_owners: &'a [(usize, String)],
-    /// The dependencies' `pub` components the mod's code calls through the host,
-    /// their functions named `<mod>::<Component>.<fn>` [X4; rung 13].
-    pub foreign: &'a [ComponentSig],
-    /// The mod's functions predicted code in another mod may call, by qualified
-    /// name: declared so to the engine [K3; base-lib-4].
-    pub predictable: &'a std::collections::BTreeSet<String>,
-    /// The host prelude with the mod's own enums after its own.
-    pub prelude: &'a HostPrelude,
-    /// Where predicted handlers' code makes the effects the engine compares (the
-    /// debug section's effect records).
-    pub effects: Vec<patina_ir::EffectRecord>,
-    /// What each body touches (`patina_sema::access`), by component index and
-    /// which body. A body with no entry is taken to touch everything.
-    pub access: std::collections::BTreeMap<(usize, BodyRef), patina_sema::access::Access>,
-    /// The mod's things are wide (`patina_ir::lower::wide_things`): as its bodies
-    /// were lowered.
-    pub wide_things: bool,
-    /// The holders (by index) whose code reads a setting while it runs: a block
-    /// among them reads its kind settings for its runs [B1].
-    pub settings_read: std::collections::BTreeSet<usize>,
-    /// The components the mod's data lists for a realm's scope, by key
-    /// (`game:questbook`; [`patina_sema::data::realm_listed`]) [O8; rung 13].
-    pub realm_listed: std::collections::BTreeSet<String>,
-    /// Every memory kind's value type, by key (`Assets::memory_types`): how a
-    /// creature's memory of a tick or a list is written and read [H6;
-    /// creatures-1].
-    pub memory_types: std::collections::BTreeMap<String, patina_sema::brains::MemoryType>,
-    /// The words the mod's data files write for `text` fields, as the data checker
-    /// read them ([`patina_sema::data::DataCheck::texts`]): the mod's catalog's,
-    /// since the engine keys words as their writer's [data-text-keys].
-    pub data_texts: &'a [patina_sema::data::DataText],
-    /// The mod's data files, by path under `data/`: the text its archetypes write
-    /// for its components is read from them [data-text-keys].
-    pub data: &'a std::collections::BTreeMap<String, String>,
-    /// A release of the mod declared [`tasks::PLAYER_FRAME`]'s wait site (its
-    /// shape ledger's [`tasks::PLAYER_FRAME_ROW`]): this build keeps declaring it,
-    /// and keeps reading it off a paused task's stack, so no task a release paused
-    /// is lost [B6; the owner's Q36, 2026-12-05].
-    pub player_frame_kept: bool,
-    /// By component index, each synced optional of a niche an older release saved
-    /// by its value alone, which this build declares as the engine's `Option`: the
-    /// saved field's name and the var's index. The component's upgrade answers a
-    /// saved 0 with `None` ([`upgrade::Upgrade::carries`]) [R9-4].
-    pub niche_carries: std::collections::BTreeMap<usize, Vec<(String, usize)>>,
-}
-
-/// A linked module: the component and what goes with it.
-pub struct Linked {
-    pub component: Vec<u8>,
-    pub core: Vec<u8>,
-    pub declarations: Vec<u8>,
-    pub contract_toml: String,
-    /// Data files the scripts declare, by path in the mod folder: each amount
-    /// type's kind (`data/amount_kinds/coins.ron`).
-    pub data_files: Vec<(String, String)>,
-    /// The module as PIR, after host lowering (for `--emit pir` and tests).
-    pub pir: Module,
-    /// The parts declared as sent to players' machines, by local id
-    /// ([`decls::part_replicates`]).
-    pub replicated_parts: Vec<String>,
-    /// The extension points the mod's code extends, for the mod's `[[extends]]`:
-    /// `enki:brush` at `^1.1`, with its fuel hint, for a mod with brushes [E1; rung
-    /// 16].
-    pub extends: Vec<brushes::Extends>,
-    /// The module declares [`tasks::PLAYER_FRAME`]'s wait site: a publish records
-    /// so in the shape ledger, and every later release keeps declaring it [Q36].
-    pub player_frame: bool,
-}
+pub use host_backend::{ManifoldDataFiles, ManifoldLinked, PRELUDE_NAME, Packaged};
+pub use patina_backend::{BodyRef, LinkInput, Linked};
 
 /// Each struct's decoder, each trait's skip function, each kind's reads and each
 /// record's finder that a function of `m` calls, until none is called that isn't
@@ -941,11 +827,17 @@ impl Backend {
         self.prelude.clone()
     }
 
+    /// Link the lowered mod into its component and package ([`Packaged`]).
     pub fn link(&self, input: &LinkInput<'_>) -> Result<Linked, String> {
-        patina_ir::lower::with_thing_width(input.wide_things, || self.link_in(input))
+        let carried = host_backend::Carried::of(input);
+        patina_ir::lower::with_thing_width(input.wide_things, || self.link_in(input, &carried))
     }
 
-    fn link_in(&self, input: &LinkInput<'_>) -> Result<Linked, String> {
+    fn link_in(
+        &self,
+        input: &LinkInput<'_>,
+        carried: &host_backend::Carried,
+    ) -> Result<Linked, String> {
         // No two things under one engine key (the checker says so first, with a
         // place; this holds whatever reaches the backend).
         let motions: Vec<String> = input
@@ -1829,7 +1721,7 @@ impl Backend {
         glue.acts = blocks::edits_as_player(glue.fills, &m)
             || (carry::engine_carries(&self.bundle.description.features)
                 && carry::calls_other_mods(&m, input.prelude, input.foreign))
-            || input.player_frame_kept;
+            || carried.player_frame;
         // Whose world `world` is [O8; reach].
         if m.functions.iter().any(|f| calls(&f.body, blocks::HERE_SET)) {
             let f = glue.here_set_fn(&mut m);
@@ -2826,7 +2718,7 @@ impl Backend {
         // A started call keeps the player whose run started it at its stack's
         // bottom, a frame the engine keeps as any other [B6].
         // Once a release declares it, every later one does [Q36].
-        let player_frame = glue.acts && (!resumables.is_empty() || input.player_frame_kept);
+        let player_frame = glue.acts && (!resumables.is_empty() || carried.player_frame);
         if player_frame {
             wait_sites.push(tasks::player_frame_site_decl());
         }
@@ -3775,7 +3667,7 @@ impl Backend {
             .filter_map(|(component, sig)| {
                 let written =
                     sig.upgrade.is_some() && labels.contains_key(&(component, BodyRef::Upgrade));
-                let carries = input
+                let carries = carried
                     .niche_carries
                     .get(&component)
                     .map_or(&[][..], Vec::as_slice);
@@ -5395,8 +5287,12 @@ impl Backend {
         }
         Ok(Linked {
             replicated_parts,
-            extends,
-            player_frame,
+            host: Box::new(Packaged {
+                declarations,
+                contract_toml,
+                extends,
+                player_frame,
+            }),
             data_files: decls::amount_kind_files(
                 input.key_ns,
                 input.mod_id,
@@ -5427,8 +5323,6 @@ impl Backend {
             .collect(),
             component,
             core: core.bytes,
-            declarations,
-            contract_toml,
             pir: m,
         })
     }

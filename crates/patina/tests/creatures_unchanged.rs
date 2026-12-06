@@ -81,7 +81,7 @@ fn built(
 ) -> (usize, usize) {
     let mods = root().join("tests/mods");
     let with = with_dirs(with);
-    let host = Rc::new(FixedHost::new(std::sync::Arc::clone(backend)));
+    let host = Rc::new(FixedHost::new(backend.clone()));
     let mut s = Session::open(Rc::new(RealDisk), host, &mods.join(name), &with)
         .unwrap_or_else(|e| panic!("{name}: {e}"));
     let out = s

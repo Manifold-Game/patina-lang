@@ -416,7 +416,7 @@ fn a_mod_that_reads_no_owner_s_var_has_no_function_for_it() {
 
 /// A mod of one script: every error's code and the text it is at.
 fn errors(backend: &Arc<Backend>, text: &str) -> Vec<(String, String)> {
-    let mut d = Db::new(Arc::clone(backend));
+    let mut d = Db::new(backend.clone());
     d.set_assets(assets());
     d.set_file("scripts/probe.pta", text.to_string());
     let b = d.build("game", &Default::default());

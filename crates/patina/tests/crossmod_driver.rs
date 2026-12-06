@@ -51,7 +51,7 @@ fn p_a_dependency_with_no_scripts_is_read_from_its_component() {
     let Some(backend) = backend() else { return };
     let disk = Rc::new(MemDisk::new());
     let shared: Rc<dyn Disk> = Rc::clone(&disk) as Rc<dyn Disk>;
-    let host = Rc::new(FixedHost::new(std::sync::Arc::clone(&backend)));
+    let host = Rc::new(FixedHost::new(backend.clone()));
     disk.put("prov/mod.toml", manifest("prov", ""));
     disk.put("prov/scripts/tally.pta", TALLY);
     let mut prov = Session::open(
@@ -69,7 +69,7 @@ fn p_a_dependency_with_no_scripts_is_read_from_its_component() {
         .get("prov/prov.component.wasm")
         .expect("the component is written");
     let carried =
-        patina_manifold::package::custom_section(&component, patina_sema::interface::SECTION)
+        patina_wasm::sections::custom_section(&component, patina_sema::interface::SECTION)
             .expect("the component carries its surface");
     let surface = patina_sema::Interface::from_section("prov", &carried).unwrap();
     assert!(
@@ -107,7 +107,7 @@ fn p_a_dependency_with_no_scripts_is_read_from_its_component() {
     assert!(plain.build(true, false).unwrap().built);
     let bytes = disk.get("plain/plain.component.wasm").unwrap();
     assert_eq!(
-        patina_manifold::package::custom_section(&bytes, patina_sema::interface::SECTION),
+        patina_wasm::sections::custom_section(&bytes, patina_sema::interface::SECTION),
         None
     );
 }
@@ -155,7 +155,7 @@ fn shipped(disk: &Rc<MemDisk>, host: &Rc<FixedHost>, script: &str) -> Vec<u8> {
 fn p_a_dependency_given_as_its_published_package_is_built_against() {
     let Some(backend) = backend() else { return };
     let disk = Rc::new(MemDisk::new());
-    let host = Rc::new(FixedHost::new(std::sync::Arc::clone(&backend)));
+    let host = Rc::new(FixedHost::new(backend.clone()));
     let component = shipped(&disk, &host, TALLY);
     // What the engine's packer writes: `mod.toml` verbatim, the component as
     // `mod.wasm`, the contract summary and the content.
@@ -226,7 +226,7 @@ fn p_a_dependency_given_as_its_published_package_is_built_against() {
 fn p_a_contract_given_as_its_published_package_is_built_against() {
     let Some(backend) = backend() else { return };
     let disk = Rc::new(MemDisk::new());
-    let host = Rc::new(FixedHost::new(std::sync::Arc::clone(&backend)));
+    let host = Rc::new(FixedHost::new(backend.clone()));
     let contract_toml = "[package]\nid = \"vocab\"\nname = \"vocab\"\ndisplay_name = \"vocab\"\n\
          version = \"0.1.0\"\nsdk = \"0.2\"\nside = \"both\"\nkind = \"contract\"\ndata_format = 1\n";
     disk.put("vocab/mod.toml", contract_toml);
@@ -289,7 +289,7 @@ fn p_a_contract_given_as_its_published_package_is_built_against() {
 fn p_a_packages_data_is_read_as_the_dependencys_data() {
     let Some(backend) = backend() else { return };
     let disk = Rc::new(MemDisk::new());
-    let host = Rc::new(FixedHost::new(std::sync::Arc::clone(&backend)));
+    let host = Rc::new(FixedHost::new(backend.clone()));
     let component = shipped(&disk, &host, TALLY);
     let actions = "[
     (

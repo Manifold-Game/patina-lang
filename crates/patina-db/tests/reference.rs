@@ -163,7 +163,7 @@ fn examples(page: &str) -> Result<Vec<Example>, String> {
 fn build(backend: &Arc<Backend>, ex: &Example, deps: Vec<Interface>) -> Db {
     use patina_manifold::{assets as host_assets, block_defs, brain_defs};
     let mut db = Db::new(match ex.without.is_empty() {
-        true => Arc::clone(backend),
+        true => backend.clone(),
         false => review_backend_support::without(&ex.without).expect("an engine"),
     });
     let mut known = base_assets().clone();
@@ -231,10 +231,11 @@ fn build(backend: &Arc<Backend>, ex: &Example, deps: Vec<Interface>) -> Db {
 }
 
 /// The shape ledger an example's build is given: its `.patina/shapes.txt`, else none.
-fn ledger_of(ex: &Example) -> Result<patina_manifold::package::ShapeLedger, String> {
+fn ledger_of(ex: &Example) -> Result<patina_backend::ShapeLedger, String> {
     match ex.files.iter().find(|(p, _)| p == ".patina/shapes.txt") {
-        Some((_, text)) => patina_manifold::package::ShapeLedger::parse(text)
-            .map_err(|e| format!("its ledger: {e:?}")),
+        Some((_, text)) => {
+            patina_backend::ShapeLedger::parse(text).map_err(|e| format!("its ledger: {e:?}"))
+        }
         None => Ok(Default::default()),
     }
 }

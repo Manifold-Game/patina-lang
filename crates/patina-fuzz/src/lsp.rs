@@ -7,9 +7,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use patina_backend::HostBackend;
 use patina_db::Db;
 use patina_lsp::{Checked, Mods, Server};
-use patina_manifold::Backend;
 use patina_sema::Assets;
 use serde_json::{Value, json};
 
@@ -25,8 +25,8 @@ pub struct MemMods {
 }
 
 impl MemMods {
-    pub fn new(backend: &Arc<Backend>, assets: &Assets) -> MemMods {
-        let mut db = Db::new(Arc::clone(backend));
+    pub fn new(backend: &Arc<dyn HostBackend>, assets: &Assets) -> MemMods {
+        let mut db = Db::new(backend.clone());
         db.set_assets(assets.clone());
         MemMods {
             db,
@@ -215,7 +215,7 @@ fn random_change(rng: &mut Rng, version: i64, text: &str, vocab: &[String]) -> V
 /// Every answer that says the server tripped over a bug (an internal error) is the
 /// failure; a panic the server swallows is caught by the runner.
 pub fn session(
-    backend: &Arc<Backend>,
+    backend: &Arc<dyn HostBackend>,
     assets: &Assets,
     text: &str,
     others: &[(String, String)],

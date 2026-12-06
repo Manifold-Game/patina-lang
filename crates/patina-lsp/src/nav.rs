@@ -22,8 +22,8 @@
 //!   host's prelude (a member, an event, a type, an enum's case) or a dependency's
 //!   declaration (its own files when its folder is known, else its surface).
 
+use patina_backend::BodyRef;
 use patina_db::Analysis;
-use patina_manifold::BodyRef;
 use patina_sema::thir::{ExprKind, Node, QueryOf, Stmt, TypedBody};
 use patina_sema::{ComponentSig, FnSig, Names, Ty};
 use patina_syntax::ast::{self, SourceFile};

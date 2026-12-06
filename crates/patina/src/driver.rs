@@ -19,10 +19,14 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use patina_backend::{HostBackend, Linked, ShapeLedger};
 use patina_db::{Analysis, Db, ReloadShape, Stats};
 use patina_host::HostBundle;
-use patina_manifold::Backend;
-use patina_manifold::package::ShapeLedger;
+// bridge(stage 7): a mod folder is read as Manifold lays it out (its data, brains,
+// blocks, screens and models; `mod.toml`'s `uses` and `[[extends]]`) and its backend
+// is made from an engine checkout. Stage 7's `patina-cli::main_with` takes a
+// `HostFactory` for each host, which finds its bundle and reads its folders.
+use patina_manifold::{Backend, ManifoldLinked};
 use patina_sema::Diagnostic;
 use patina_syntax::LineIndex;
 
@@ -194,7 +198,7 @@ fn carried_surface(
             .bytes(&dir.join(crate::archive::PACKAGE_COMPONENT))
             .ok()??,
     };
-    let data = patina_manifold::package::custom_section(&bytes, patina_sema::interface::SECTION)?;
+    let data = patina_wasm::sections::custom_section(&bytes, patina_sema::interface::SECTION)?;
     patina_sema::Interface::from_section(id, &data)
 }
 
@@ -327,7 +331,7 @@ pub trait Host {
     /// A number that changes when the bundle's files do.
     fn stamp(&self) -> u64;
     /// Read the bundle and make its backend.
-    fn backend(&self) -> Result<Arc<Backend>, String>;
+    fn backend(&self) -> Result<Arc<dyn HostBackend>, String>;
 }
 
 /// A Manifold checkout: the bundle is its contract's files and its content list
@@ -366,7 +370,7 @@ impl Host for EngineCheckout {
         h.finish()
     }
 
-    fn backend(&self) -> Result<Arc<Backend>, String> {
+    fn backend(&self) -> Result<Arc<dyn HostBackend>, String> {
         let bundle = HostBundle::read_manifold_checkout(&self.0)?;
         Ok(Arc::new(Backend::new(bundle)?))
     }
@@ -375,13 +379,13 @@ impl Host for EngineCheckout {
 /// A backend already made, for tests: [`FixedHost::touch`] stands for a change of
 /// the bundle's files.
 pub struct FixedHost {
-    backend: Arc<Backend>,
+    backend: Arc<dyn HostBackend>,
     version: Cell<u64>,
     reads: Cell<u32>,
 }
 
 impl FixedHost {
-    pub fn new(backend: Arc<Backend>) -> Self {
+    pub fn new(backend: Arc<dyn HostBackend>) -> Self {
         FixedHost {
             backend,
             version: Cell::new(0),
@@ -404,7 +408,7 @@ impl Host for FixedHost {
         self.version.get()
     }
 
-    fn backend(&self) -> Result<Arc<Backend>, String> {
+    fn backend(&self) -> Result<Arc<dyn HostBackend>, String> {
         self.reads.set(self.reads.get() + 1);
         Ok(Arc::clone(&self.backend))
     }
@@ -526,6 +530,14 @@ struct DirAssets {
 }
 
 impl Session {
+    /// Manifold's backend, for what the session still reads of a mod folder as
+    /// Manifold lays it out (its data files and brains, its release track).
+    // bridge(stage 7): a host's mod folder layout comes from its `HostFactory`
+    // (`patina-cli::main_with`); until then the command line is Manifold's.
+    fn manifold(&self) -> &Backend {
+        Backend::of(&*self.db.backend).expect("the command line builds Manifold mods")
+    }
+
     /// Open the mod folder `dir`; `with` are the mods whose assets it may name. A
     /// `with` entry may be a dependency's published package (`pumps.mod`), read as the
     /// folder it was packed from ([`crate::archive`]).
@@ -555,7 +567,7 @@ impl Session {
         host: Rc<dyn Host>,
         dir: &Path,
         with: &[PathBuf],
-        backend: Arc<Backend>,
+        backend: Arc<dyn HostBackend>,
     ) -> Result<Self, String> {
         let host_stamp = host.stamp();
         let db = Db::new(backend);
@@ -716,7 +728,7 @@ impl Session {
             // kinds type `brain.recall`.
             if patina_manifold::brain_defs::is_brain_file(&in_mod) {
                 let mut data =
-                    patina_manifold::brain_defs::read(&in_mod, &text, &self.db.backend.slots);
+                    patina_manifold::brain_defs::read(&in_mod, &text, &self.manifold().slots);
                 if k != 0 {
                     data.brains.clear();
                     data.trees.clear();
@@ -1001,7 +1013,7 @@ impl Session {
         // What the engine ships that a mod may name with no data of its own: its
         // blocks, from its content list [rung 16].
         let mut engine = patina_sema::Assets::default();
-        patina_manifold::assets::add_engine(&mut engine, &self.db.backend.bundle.engine_content);
+        patina_manifold::assets::add_engine(&mut engine, &self.db.backend.bundle().engine_content);
         known.extend(
             engine
                 .iter()
@@ -1321,16 +1333,18 @@ impl Session {
     /// manifest is not there yet. The shape ledger is a publish's to write (D09).
     fn write_package(
         &self,
-        linked: &patina_manifold::Linked,
+        linked: &Linked,
         surface: Option<&patina_sema::Interface>,
     ) -> Result<(), String> {
         // Data the scripts declare (`pub amount Coins` is an amount kind).
         for (rel, text) in &linked.data_files {
             self.write(&self.m.dir.join(rel), text.as_bytes())?;
         }
+        // bridge(stage 7): the contract summary and `[[extends]]` are Manifold's
+        // package; a host's own files come from its `HostFactory`.
         self.write(
             &self.m.dir.join("contract.toml"),
-            linked.contract_toml.as_bytes(),
+            linked.manifold().contract_toml.as_bytes(),
         )?;
         let manifest = self.m.dir.join("mod.toml");
         let text = self
@@ -1339,7 +1353,10 @@ impl Session {
             .ok()
             .and_then(|b| String::from_utf8(b).ok())
             .ok_or_else(|| format!("{}: could not be read again", manifest.display()))?;
-        self.write(&manifest, with_extends(&text, &linked.extends).as_bytes())?;
+        self.write(
+            &manifest,
+            with_extends(&text, &linked.manifold().extends).as_bytes(),
+        )?;
         self.write(&self.component_path(), &self.packaged(linked, surface)?)
     }
 
@@ -1348,20 +1365,20 @@ impl Session {
     /// ([`patina_sema::interface::SECTION`]).
     fn packaged(
         &self,
-        linked: &patina_manifold::Linked,
+        linked: &Linked,
         surface: Option<&patina_sema::Interface>,
     ) -> Result<Vec<u8>, String> {
         let component = if self.ship {
-            patina_manifold::ship::shipped(
+            patina_wasm::ship::shipped(
                 &linked.component,
-                self.strip_debug.then_some(patina_manifold::DEBUG_SECTION),
+                self.strip_debug.then_some(self.db.backend.debug_section()),
             )
             .map_err(|e| format!("the built component could not be read back: {e}"))?
         } else {
             linked.component.clone()
         };
         Ok(match surface {
-            Some(s) => patina_manifold::package::with_custom_section(
+            Some(s) => patina_wasm::sections::with_custom_section(
                 component,
                 patina_sema::interface::SECTION,
                 &s.to_section(),
@@ -1395,7 +1412,7 @@ impl Session {
     pub fn publish(&mut self, packer: &dyn Packer) -> Result<Publication, String> {
         let disk = Rc::clone(&self.disk);
         self.read_mod(&Reads::new(&*disk))?;
-        let version = &self.db.backend.resolved.version;
+        let version = &self.db.backend.bundle().description.contract_version;
         let want = publish::track_of(version).ok_or_else(|| {
             format!("the host bundle's contract version {version} names no SDK track")
         })?;

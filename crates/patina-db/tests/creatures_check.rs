@@ -25,7 +25,7 @@ fn read(rel: &str) -> String {
 /// A database of mod `game` holding `scripts` (name in `scripts/`, text) and the
 /// brain files `data` (name, text), against the example corpus's catalog.
 fn db(backend: &Arc<Backend>, scripts: &[(&str, &str)], data: &[(&str, &str)]) -> Db {
-    let mut db = Db::new(Arc::clone(backend));
+    let mut db = Db::new(backend.clone());
     let mut assets = Assets::parse(&read("examples/assets.txt"));
     for (file, text) in data {
         assets.add_brain_data(patina_manifold::brain_defs::read(
@@ -1383,7 +1383,7 @@ fn a_score_calls_another_entity_s_function_that_computes_only() {
 /// The bird's score running `line`, in a mod that depends on `gauges` (a `Gauge`
 /// whose `read` computes only and whose `nudge` changes it), on `backend`.
 fn scoring_with_gauges(backend: &Arc<Backend>, line: &str) -> Vec<Diagnostic> {
-    let mut dep = Db::new(Arc::clone(backend));
+    let mut dep = Db::new(backend.clone());
     dep.set_file(
         "scripts/gauge.pta",
         "pub component Gauge {

@@ -105,6 +105,7 @@ fn linked_pir(backend: &Backend, c: &Compiled) -> patina_ir::Module {
             .collect(),
         persist: &persist,
         drafts: &[],
+        ledger: &Default::default(),
         uses: &[],
         manifest: None,
         amounts: &[],
@@ -119,8 +120,6 @@ fn linked_pir(backend: &Backend, c: &Compiled) -> patina_ir::Module {
         memory_types: Default::default(),
         data_texts: &[],
         data: &Default::default(),
-        player_frame_kept: false,
-        niche_carries: Default::default(),
     };
     backend.link(&input).unwrap_or_else(|e| panic!("{e}")).pir
 }
@@ -146,6 +145,7 @@ fn link(backend: &Backend, c: &Compiled) {
             .collect(),
         persist: &persist,
         drafts: &[],
+        ledger: &Default::default(),
         uses: &[],
         manifest: None,
         amounts: &[],
@@ -160,8 +160,6 @@ fn link(backend: &Backend, c: &Compiled) {
         memory_types: Default::default(),
         data_texts: &[],
         data: &Default::default(),
-        player_frame_kept: false,
-        niche_carries: Default::default(),
     };
     let linked = backend.link(&input).unwrap_or_else(|e| panic!("{e}"));
     assert!(!linked.component.is_empty());

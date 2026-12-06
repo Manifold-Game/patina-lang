@@ -6,12 +6,13 @@
 //! the fix. Without an engine it fails
 //! (`review_driver_support/engine.rs`).
 
+use patina_manifold::ManifoldLinked;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use patina_backend::ShapeLedger;
 use patina_db::{Build, Db};
 use patina_manifold::Backend;
-use patina_manifold::package::ShapeLedger;
 use patina_sema::{Diagnostic, Severity};
 use patina_syntax::LineIndex;
 
@@ -55,7 +56,7 @@ impl Watch {
             std::fs::read_to_string(root().join("tests/mods/patina-koth/.patina/shapes.txt"))
                 .unwrap();
         let mut w = Watch {
-            db: Db::new(Arc::clone(backend)),
+            db: Db::new(backend.clone()),
             ledger: ShapeLedger::parse(&released).unwrap(),
         };
         w.db.set_release(true);
@@ -143,7 +144,7 @@ fn was_names_and_the_upgrade_reach_the_declarations() {
             .contains("king_of_the_hill--public 2 phase:Phase,seconds_left:time")
     );
     let linked = b.linked.unwrap();
-    let decls = String::from_utf8_lossy(&linked.declarations).to_string();
+    let decls = String::from_utf8_lossy(&linked.manifold().declarations).to_string();
     assert!(decls.contains("time_left"), "the old name is declared");
 
     // The type changes; the upgrade reads the old time by its old name.
@@ -192,7 +193,7 @@ fn a_settings_was_names_reach_the_settings_parts_declaration() {
     let decl = patina_host::value::decode(
         schemas,
         &schemas.payloads["mod-declarations"].shape,
-        &linked.declarations,
+        &linked.manifold().declarations,
     )
     .expect("the declarations decode");
     let some = |v: &patina_host::Value| match v {
@@ -530,7 +531,7 @@ fn edits_a_running_game_cant_take_live_are_reported() {
 
     // A fresh session with no build in memory compares with the ledger.
     let mut fresh = Watch {
-        db: Db::new(Arc::clone(&backend)),
+        db: Db::new(backend.clone()),
         ledger: w.ledger.clone(),
     };
     on_base(&mut fresh.db);

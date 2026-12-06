@@ -520,7 +520,7 @@ fn a_move_is_a_change_and_the_speeds_are_reads() {
 fn a_move_needs_entity_teleport_in_the_mods_uses() {
     let Some(backend) = backend() else { return };
     let built = |manifest: &str| {
-        let mut db = patina_db::Db::new(std::sync::Arc::clone(&backend));
+        let mut db = patina_db::Db::new(backend.clone());
         db.set_assets(assets());
         db.set_uses(patina_manifold::package::uses_of_mod_toml(manifest));
         db.set_manifest(Some(manifest.to_string()));

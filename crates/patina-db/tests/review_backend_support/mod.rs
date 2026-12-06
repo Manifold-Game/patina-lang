@@ -5,6 +5,7 @@
 //! they fail (`review_driver_support/engine.rs`).
 #![allow(dead_code)]
 
+use patina_manifold::ManifoldLinked;
 use std::sync::Arc;
 
 use patina_db::{Build, Db};
@@ -66,7 +67,7 @@ pub fn build(backend: &Arc<Backend>, files: &[(&str, &str)]) -> Build {
 }
 
 pub fn build_with(backend: &Arc<Backend>, files: &[(&str, &str)], assets: Assets) -> Build {
-    let mut db = Db::new(Arc::clone(backend));
+    let mut db = Db::new(backend.clone());
     db.set_assets(assets);
     for (path, text) in files {
         db.set_file(&format!("scripts/{path}"), text.to_string());
@@ -310,8 +311,12 @@ pub fn declared(backend: &Backend, linked: &Linked) -> Value {
         .payloads
         .get("mod-declarations")
         .expect("the payload");
-    patina_host::value::decode(&backend.bundle.schemas, &def.shape, &linked.declarations)
-        .expect("the declarations decode")
+    patina_host::value::decode(
+        &backend.bundle.schemas,
+        &def.shape,
+        &linked.manifold().declarations,
+    )
+    .expect("the declarations decode")
 }
 
 /// `value.a.b.c`.

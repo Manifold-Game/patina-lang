@@ -176,7 +176,7 @@ pub fn open(backend: &Arc<Backend>, name: &str, with: &[&str]) -> (Rc<MemDisk>, 
 }
 
 pub fn session(disk: &Rc<MemDisk>, backend: &Arc<Backend>, with: &[PathBuf]) -> Session {
-    session_on(disk, &Rc::new(FixedHost::new(Arc::clone(backend))), with)
+    session_on(disk, &Rc::new(FixedHost::new(backend.clone())), with)
 }
 
 /// A session whose host the test keeps a hand on.

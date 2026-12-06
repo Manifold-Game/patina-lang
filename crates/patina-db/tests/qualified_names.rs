@@ -34,7 +34,7 @@ fn provider(
     files: &[(&str, &str)],
     deps: Vec<patina_sema::Interface>,
 ) -> patina_sema::Interface {
-    let mut db = Db::new(Arc::clone(backend));
+    let mut db = Db::new(backend.clone());
     db.set_assets(assets());
     db.set_namespace(namespace.map(str::to_string));
     for (path, text) in files {
@@ -54,7 +54,7 @@ fn dependent(
     surfaces: Vec<patina_sema::Interface>,
     optional: &[&str],
 ) -> Build {
-    let mut db = Db::new(Arc::clone(backend));
+    let mut db = Db::new(backend.clone());
     db.set_assets(assets());
     db.set_file("scripts/game.pta", text.to_string());
     db.set_interfaces(surfaces);
@@ -617,7 +617,7 @@ component Moody {
 #[test]
 fn a_held_type_is_spelled_as_its_own_mod_spells_it() {
     let Some(backend) = backend() else { return };
-    let mut db = Db::new(Arc::clone(&backend));
+    let mut db = Db::new(backend.clone());
     db.set_assets(assets());
     db.set_file("scripts/one.pta", ONE.to_string());
     let callee = db
@@ -775,7 +775,7 @@ fn with_data(
     data: &[(&str, &str)],
     surfaces: Vec<patina_sema::Interface>,
 ) -> Build {
-    let mut db = Db::new(Arc::clone(backend));
+    let mut db = Db::new(backend.clone());
     db.set_assets(assets());
     db.set_file("scripts/game.pta", text.to_string());
     for (path, text) in data {

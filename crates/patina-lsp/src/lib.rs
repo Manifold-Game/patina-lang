@@ -78,9 +78,9 @@ pub trait Mods {
     fn version_of(&mut self, _root: &Path, _module: &str) -> Option<String> {
         None
     }
-    /// The host prelude's text, as the checker of the mod in `root` reads it: where
-    /// a definition in the host goes.
-    fn prelude_text(&mut self, _root: &Path) -> Option<String> {
+    /// The host prelude as source, as the checker of the mod in `root` reads it:
+    /// where a definition in the host goes.
+    fn prelude(&mut self, _root: &Path) -> Option<patina_backend::PreludeSource> {
         None
     }
     /// The folder of the dependency `module` of the mod in `root`, when it is known:

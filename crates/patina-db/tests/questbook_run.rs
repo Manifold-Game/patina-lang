@@ -194,7 +194,7 @@ fn questbook_of(
     scripts: Vec<(String, String)>,
     chapter: &str,
 ) -> patina_manifold::Linked {
-    let mut db = Db::new(Arc::clone(backend));
+    let mut db = Db::new(backend.clone());
     db.set_assets(questbook_assets());
     for (path, text) in scripts {
         db.set_file(&format!("scripts/{path}"), text);
@@ -971,7 +971,7 @@ fn realm(h: &mut Scripted, backend: &patina_manifold::Backend, raised: Raised) {
 #[test]
 fn a_report_is_raised_on_the_realms_carrier() {
     let Some(backend) = backend() else { return };
-    let mut db = Db::new(Arc::clone(&backend));
+    let mut db = Db::new(backend.clone());
     // The key it reports by: a tag of the mod's own (Q11).
     let mut a = assets();
     a.add("tag", "game:tag/visits");
@@ -1069,7 +1069,7 @@ fn world_info(
 /// The reporter of [`a_report_is_raised_on_the_realms_carrier`], through the realm
 /// the code runs in (`realm.Happenings`) rather than the player's [O8].
 fn realm_reporter(backend: &Arc<patina_manifold::Backend>) -> patina_manifold::Linked {
-    let mut db = Db::new(Arc::clone(backend));
+    let mut db = Db::new(backend.clone());
     let mut a = assets();
     a.add("tag", "game:tag/visits");
     db.set_assets(a);
@@ -2138,7 +2138,7 @@ fn a_kill_of_no_archetype_tells_nothing() {
 #[test]
 fn a_player_entering_a_realm_is_heard_on_its_carrier() {
     let Some(backend) = backend() else { return };
-    let mut db = Db::new(Arc::clone(&backend));
+    let mut db = Db::new(backend.clone());
     db.set_file(
         "scripts/door.pta",
         "component Door {
@@ -2543,7 +2543,7 @@ fn a_summed_record_hands_its_total_to_the_summed_value() {
 #[test]
 fn the_pipelines_events_are_heard_through_vitals() {
     let Some(backend) = backend() else { return };
-    let mut db = Db::new(Arc::clone(&backend));
+    let mut db = Db::new(backend.clone());
     db.set_file(
         "scripts/hp.pta",
         "component Hp {
@@ -2624,7 +2624,7 @@ fn the_pipelines_events_are_heard_through_vitals() {
         [(ANNE.body_id, "hp.gone".to_string(), Vec::new())]
     );
     // A plain `on died` is no event of the entity's own (T7).
-    let mut db = Db::new(Arc::clone(&backend));
+    let mut db = Db::new(backend.clone());
     db.set_file(
         "scripts/plain.pta",
         "component Plain {\n    var n = 0\n    on died(by: Entity) { n += 1 }\n}\n".to_string(),
@@ -2644,7 +2644,7 @@ fn the_pipelines_events_are_heard_through_vitals() {
 #[test]
 fn a_hit_is_heard_through_vitals_by_its_regions_key() {
     let Some(backend) = backend() else { return };
-    let mut db = Db::new(Arc::clone(&backend));
+    let mut db = Db::new(backend.clone());
     let mut known = assets();
     patina_manifold::assets::add_hit_regions(
         &mut known,
@@ -3052,7 +3052,7 @@ const BASE_CHAPTER: &str = "Chapter(
 
 /// base-quests' questbook, built with [`BASE_CHAPTER`].
 fn base_questbook(backend: &Arc<patina_manifold::Backend>) -> patina_manifold::Linked {
-    let mut db = Db::new(Arc::clone(backend));
+    let mut db = Db::new(backend.clone());
     let mut a = questbook_assets();
     a.add("loot_table", "game:chest");
     a.add("item", "game:apple");
@@ -4381,7 +4381,7 @@ const HOLDER_NOTE: &str = "pub struct HolderNote: QuestReward {
 #[test]
 fn base_a_rounds_holder_rewards_are_given_once_at_its_first_claim_after_a_reset() {
     let Some(backend) = backend() else { return };
-    let mut db = Db::new(Arc::clone(&backend));
+    let mut db = Db::new(backend.clone());
     let mut a = questbook_assets();
     a.add("loot_table", "game:chest");
     a.add("item", "game:apple");

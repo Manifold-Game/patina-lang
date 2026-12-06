@@ -7,6 +7,7 @@
 
 mod review_backend_support;
 
+use patina_manifold::ManifoldLinked;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -495,7 +496,10 @@ fn a_mod_that_calls_only_its_own_components_keeps_no_player_and_all_32_frames() 
         "nothing to carry"
     );
     assert!(!text.contains("carry-player"), "no player carried");
-    assert!(!linked.player_frame, "no player kept at a task's bottom");
+    assert!(
+        !linked.manifold().player_frame,
+        "no player kept at a task's bottom"
+    );
     // 31 deep is 32 frames of calls, all the engine's.
     let (kept, failing) = dive_of(&backend, &own_caller(31));
     assert_eq!(kept, 32, "{failing:#?}");
@@ -710,7 +714,7 @@ fn q34_a_function_another_mod_calls_edits_as_the_player_the_call_carries() {
 #[test]
 fn q34_a_call_into_another_mod_carries_the_run_player_before_it() {
     let Some(backend) = backend() else { return };
-    let mut db = patina_db::Db::new(std::sync::Arc::clone(&backend));
+    let mut db = patina_db::Db::new(backend.clone());
     db.set_assets(assets());
     db.set_file(
         "scripts/belts.pta",
@@ -730,7 +734,7 @@ fn q34_a_call_into_another_mod_carries_the_run_player_before_it() {
         b.diagnostics
     );
     let belts = db.interface("belts");
-    let mut db = patina_db::Db::new(std::sync::Arc::clone(&backend));
+    let mut db = patina_db::Db::new(backend.clone());
     db.set_assets(assets());
     db.set_file(
         "scripts/clerk.pta",
@@ -790,27 +794,33 @@ const MASON_NO_EDITS: &str = "component Mason {
 fn q36_a_release_that_drops_its_edits_keeps_declaring_the_player_frame() {
     let Some(backend) = backend() else { return };
     // A release with edits declares the player's frame, and its publish records it.
-    let mut db = patina_db::Db::new(std::sync::Arc::clone(&backend));
+    let mut db = patina_db::Db::new(backend.clone());
     db.set_assets(assets());
     db.set_file("scripts/mason.pta", MASON.to_string());
     let first = db.build(MOD, &Default::default());
     let recorded = first.ledger.clone();
     let first = linked(first);
-    assert!(first.player_frame);
+    assert!(first.manifold().player_frame);
     let row = patina_manifold::tasks::PLAYER_FRAME_ROW;
     assert!(recorded.newest(row).is_some(), "the publish records it");
 
     // The next release dropped its edits. Built with no release before it, it
     // declares no frame of a player; after the first release, it keeps it.
     let fresh = linked(build(&backend, &[("mason.pta", MASON_NO_EDITS)]));
-    assert!(!fresh.player_frame, "no release before: nothing kept");
-    let mut db = patina_db::Db::new(std::sync::Arc::clone(&backend));
+    assert!(
+        !fresh.manifold().player_frame,
+        "no release before: nothing kept"
+    );
+    let mut db = patina_db::Db::new(backend.clone());
     db.set_assets(assets());
     db.set_file("scripts/mason.pta", MASON_NO_EDITS.to_string());
     let later = db.build(MOD, &recorded);
     assert!(later.ledger.newest(row).is_some(), "and still records it");
     let later = linked(later);
-    assert!(later.player_frame, "a later release keeps declaring it");
+    assert!(
+        later.manifold().player_frame,
+        "a later release keeps declaring it"
+    );
     let again = patina_ir::lower::task_rt::PLAYER_AGAIN;
     assert!(
         later

@@ -17,7 +17,7 @@ use review_backend_support::*;
 
 /// Build mod `id` from `files` against nothing, and give its surface.
 fn provider(backend: &Arc<Backend>, id: &str, files: &[(&str, &str)]) -> patina_sema::Interface {
-    let mut db = Db::new(Arc::clone(backend));
+    let mut db = Db::new(backend.clone());
     db.set_assets(assets());
     for (path, text) in files {
         db.set_file(&format!("scripts/{path}"), text.to_string());
@@ -30,7 +30,7 @@ fn provider(backend: &Arc<Backend>, id: &str, files: &[(&str, &str)]) -> patina_
 
 /// Build the dependent `game` from `text`, against `surfaces`.
 fn dependent(backend: &Arc<Backend>, text: &str, surfaces: Vec<patina_sema::Interface>) -> Build {
-    let mut db = Db::new(Arc::clone(backend));
+    let mut db = Db::new(backend.clone());
     db.set_assets(assets());
     db.set_file("scripts/game.pta", text.to_string());
     db.set_interfaces(surfaces);

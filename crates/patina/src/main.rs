@@ -145,7 +145,7 @@ fn run() -> Result<i32, String> {
     eprintln!(
         "patina: host bundle from {} (contract {}) read in {} ms",
         engine.display(),
-        session.db.backend.resolved.version,
+        session.db.backend.bundle().description.contract_version,
         started.elapsed().as_millis()
     );
     match cmd.as_str() {

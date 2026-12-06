@@ -520,9 +520,12 @@ fn screens(a: &Analysis, what: What, old: &str, new: &str, out: &mut Renamed) {
     let ns = a.prelude.key_ns(&a.mod_id);
     let snake = patina_sema::predict::snake(&a.components[ci].name);
     let key = format!("{ns}:{snake}");
+    let Some(data) = a.backend.data_files() else {
+        return;
+    };
     for (file, text) in &a.screens {
-        let mut strings = patina_manifold::screens::bound_paths(text);
-        strings.extend(patina_manifold::screens::block_subject(text));
+        let mut strings = data.screen_bindings(text);
+        strings.extend(data.screen_subject(text));
         for (path, range) in strings {
             // A string written with escapes isn't its text: left alone.
             if text.get(range.start as usize..range.end as usize) != Some(path.as_str()) {
@@ -767,10 +770,13 @@ fn brains(a: &Analysis, what: What, old: &str, new: &str, out: &mut Renamed) {
 /// The archetype files' keys that name component `ci` of the mod, each with where
 /// its component's name is in it: its own key and its parts'
 /// (`game:magpie--settings`), as a map's key or a patch's path names them
-/// ([`patina_manifold::ron::component_keys`]). A key written with escapes isn't its
-/// text: left alone.
+/// ([`patina_backend::DataFiles::archetype_keys`]). A key written with escapes isn't
+/// its text: left alone.
 fn archetype_keys(a: &Analysis, ci: usize) -> Vec<(&str, TextRange, &str)> {
     let c = &a.components[ci];
+    let Some(data) = a.backend.data_files() else {
+        return Vec::new();
+    };
     if c.foreign.is_some() || !c.is_component() {
         return Vec::new();
     }
@@ -778,15 +784,12 @@ fn archetype_keys(a: &Analysis, ci: usize) -> Vec<(&str, TextRange, &str)> {
     let snake = patina_sema::predict::snake(&c.name);
     let mut out = Vec::new();
     for (file, text) in &a.archetypes {
-        let toks = patina_manifold::ron::tokens(text);
-        for t in patina_manifold::ron::component_keys(&toks) {
-            let key = t.text().unwrap_or_default();
+        for t in data.archetype_keys(text) {
+            let key = t.text.as_str();
             let Some(local) = key.strip_prefix(ns).and_then(|k| k.strip_prefix(':')) else {
                 continue;
             };
-            let is_part = local
-                .strip_prefix(snake.as_str())
-                .is_some_and(|rest| rest.is_empty() || rest.starts_with("--"));
+            let is_part = patina_backend::belongs_to(local, &snake);
             if !is_part || text.get(t.start..t.end) != Some(key) {
                 continue;
             }
@@ -828,10 +831,13 @@ fn archetype_key(a: &Analysis, rel: &str, offset: u32) -> Option<(TextRange, Wha
 /// The archetype files' field names that set var or setting `slot` of component
 /// `ci`: in a value of the part that holds it (`"game:sign--public": (label: …)`,
 /// `"game:lamp--settings": (reach: …)`), or a patch's path step after that part
-/// ([`patina_manifold::ron::component_fields`]) [the owner's decisions, 2026-12-05;
+/// ([`patina_backend::DataFiles::archetype_fields`]) [the owner's decisions, 2026-12-05;
 /// a setting's, A1]. A name written with escapes isn't its text: left alone.
 fn archetype_fields(a: &Analysis, ci: usize, slot: Slot) -> Vec<(&str, TextRange)> {
     let c = &a.components[ci];
+    let Some(data) = a.backend.data_files() else {
+        return Vec::new();
+    };
     if c.foreign.is_some() || !c.is_component() {
         return Vec::new();
     }
@@ -846,22 +852,19 @@ fn archetype_fields(a: &Analysis, ci: usize, slot: Slot) -> Vec<(&str, TextRange
             None => return Vec::new(),
         },
     };
-    let Some(part) = patina_manifold::decls::parts(c)
+    let Some(part) = a
+        .backend
+        .saved_parts(c)
         .into_iter()
-        .find(|p| p.settings == settings && p.vars.contains(&i))
+        .find(|p| p.settings == settings && p.members.contains(&i))
     else {
         return Vec::new();
     };
-    let key = part.key(ns);
+    let key = format!("{ns}:{}", part.local_id);
     let mut out = Vec::new();
     for (file, text) in &a.archetypes {
-        let toks = patina_manifold::ron::tokens(text);
-        for (k, t) in patina_manifold::ron::component_fields(&toks) {
-            let written = match &t.tok {
-                patina_manifold::ron::Tok::Ident(n) => n.as_str(),
-                _ => t.text().unwrap_or_default(),
-            };
-            if k == key && written == name && text.get(t.start..t.end) == Some(name) {
+        for (k, t) in data.archetype_fields(text) {
+            if k == key && t.text == name && text.get(t.start..t.end) == Some(name) {
                 out.push((file.as_str(), TextRange::new(t.start as u32, t.end as u32)));
             }
         }

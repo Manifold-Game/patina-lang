@@ -357,7 +357,7 @@ fn client_code_opens_no_dependencys_screen_that_shows_its_viewers_state() {
     let Some(backend) = backend() else { return };
     // The provider `market`: a stall whose bids only the screen's viewers have, and
     // its two screens.
-    let mut db = patina_db::Db::new(Arc::clone(&backend));
+    let mut db = patina_db::Db::new(backend.clone());
     db.set_assets(assets());
     db.set_file(
         "scripts/market.pta",
@@ -405,7 +405,7 @@ fn client_code_opens_no_dependencys_screen_that_shows_its_viewers_state() {
 }}
 "
         );
-        let mut db = patina_db::Db::new(Arc::clone(&backend));
+        let mut db = patina_db::Db::new(backend.clone());
         db.set_assets(a.clone());
         db.set_file("scripts/game.pta", src.clone());
         db.set_interfaces(vec![surface.clone()]);

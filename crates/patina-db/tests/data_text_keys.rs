@@ -56,7 +56,7 @@ fn build_mod(
     scripts: &[(&str, &str)],
     data: &[(&str, &str)],
 ) -> Build {
-    let mut db = Db::new(Arc::clone(backend));
+    let mut db = Db::new(backend.clone());
     db.set_assets(assets());
     db.set_namespace(namespace.map(str::to_string));
     for (path, text) in scripts {
@@ -212,7 +212,7 @@ fn a_dependents_chapter_of_a_packs_kind_is_the_dependents() {
     let backend = backend().expect("an engine");
     // The pack, `base-quests` keyed in `base`: its literal's key is its id's, which
     // names its catalog.
-    let mut db = Db::new(Arc::clone(&backend));
+    let mut db = Db::new(backend.clone());
     db.set_assets(assets());
     db.set_namespace(Some("base".to_string()));
     db.set_file("scripts/quests.pta", PACK.to_string());
@@ -235,7 +235,7 @@ fn a_dependents_chapter_of_a_packs_kind_is_the_dependents() {
     );
 
     // The game writes a chapter of the pack's kind: its words are the game's.
-    let mut db = Db::new(Arc::clone(&backend));
+    let mut db = Db::new(backend.clone());
     db.set_assets(assets());
     db.set_interfaces(vec![surface]);
     db.set_file(

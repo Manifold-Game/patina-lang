@@ -22,8 +22,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use patina_backend::HostBackend;
 use patina_lsp::{Checked, Mods};
-use patina_manifold::Backend;
 use serde_json::Value;
 
 use crate::disk::{Disk, RealDisk, Stamp};
@@ -106,7 +106,7 @@ impl Disk for Overlay {
 pub struct SharedHost {
     checkout: EngineCheckout,
     looked: Cell<Option<(Instant, u64)>>,
-    backend: RefCell<Option<(u64, Arc<Backend>)>>,
+    backend: RefCell<Option<(u64, Arc<dyn HostBackend>)>>,
 }
 
 impl SharedHost {
@@ -133,7 +133,7 @@ impl Host for SharedHost {
         stamp
     }
 
-    fn backend(&self) -> Result<Arc<Backend>, String> {
+    fn backend(&self) -> Result<Arc<dyn HostBackend>, String> {
         let stamp = self.stamp();
         if let Some((s, b)) = &*self.backend.borrow()
             && *s == stamp
@@ -298,16 +298,14 @@ impl Mods for FolderMods {
         version_of_mod_toml(&self.text_at(&dir.join("mod.toml"))?)
     }
 
-    fn prelude_text(&mut self, root: &Path) -> Option<String> {
+    fn prelude(&mut self, root: &Path) -> Option<patina_backend::PreludeSource> {
         let engine = self.engine_for(root)?;
         let host = self
             .hosts
             .entry(engine.clone())
             .or_insert_with(|| Rc::new(SharedHost::new(engine)));
         let backend = host.backend().ok()?;
-        Some(patina_manifold::bindings::prelude_text(
-            &backend.hooks.fail_codes,
-        ))
+        Some(backend.prelude_source())
     }
 
     fn folder_of(&mut self, root: &Path, module: &str) -> Option<PathBuf> {

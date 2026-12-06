@@ -30,7 +30,7 @@ fn assets() -> Assets {
 
 /// A mod of one script; every error as (code, line, token, message, help).
 fn errors(backend: &Arc<Backend>, text: &str) -> Vec<(String, u32, String, String, String)> {
-    let mut d = Db::new(Arc::clone(backend));
+    let mut d = Db::new(backend.clone());
     d.set_assets(assets());
     d.set_file("scripts/probe.pta", text.to_string());
     let b = d.build("game", &Default::default());

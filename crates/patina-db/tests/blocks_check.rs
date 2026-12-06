@@ -32,7 +32,7 @@ const BELT_DEF: &str = r#"Block(
 )"#;
 
 fn db(backend: &Arc<Backend>, scripts: &[(&str, &str)], defs: &[(&str, &str)]) -> Db {
-    let mut db = Db::new(Arc::clone(backend));
+    let mut db = Db::new(backend.clone());
     let mut assets = Assets::parse("item m:petal\nblock m:grass\nblock m:water\n");
     for (file, text) in defs {
         assets.add_block(patina_manifold::block_defs::read(file, text).expect("a definition"));

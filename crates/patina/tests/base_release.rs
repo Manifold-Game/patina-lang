@@ -151,8 +151,9 @@ fn release_the_base_packs_that_hold_code() {
             &with,
         )
         .unwrap_or_else(|e| panic!("{id}: {e}"));
-        let sdk = patina::publish::track_of(&session.db.backend.resolved.version)
-            .expect("the host bundle names an SDK track");
+        let sdk =
+            patina::publish::track_of(&session.db.backend.bundle().description.contract_version)
+                .expect("the host bundle names an SDK track");
         let archive = dir.join(format!("{id}.mod"));
         let packer = InPlace {
             sdk,

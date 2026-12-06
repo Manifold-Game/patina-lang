@@ -34,9 +34,11 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
+use patina_backend::{
+    BodyRef, HostBackend, HostMemory, LinkInput, Linked, NamesIn, SavedPart, ScreensIn, ShapeLedger,
+};
 use patina_ir::lower::{Lowered, lower_body};
 use patina_ir::{SourceFile, frame};
-use patina_manifold::{Backend, BodyRef, LinkInput, Linked, package::ShapeLedger, screens};
 use patina_sema::{
     Assets, BodySyntax, CheckCx, ComponentSig, Diagnostic, FileItems, HostPrelude, Interface,
     ItemCx, TypedBody, check_body, file_items,
@@ -607,6 +609,9 @@ impl Build {
 /// trees, what it declares, the prelude its code sees and every typed body. Kept by a
 /// check-only build when asked ([`Db::set_keep_analysis`]), moved there, not copied.
 pub struct Analysis {
+    /// The backend the mod was checked by: what its data files mean
+    /// ([`HostBackend::data_files`]) and which of its state is saved.
+    pub backend: Arc<dyn HostBackend>,
     pub mod_id: String,
     /// The mod's own scripts, then its dependencies' surfaces (`deps/<mod>.pta`):
     /// path, text and tree.
@@ -657,7 +662,8 @@ impl Analysis {
 }
 
 pub struct Db {
-    pub backend: Arc<Backend>,
+    /// The host's backend: what the mod is checked against and linked by.
+    pub backend: Arc<dyn HostBackend>,
     prelude: HostPrelude,
     /// The assets the mod can name (its own and its dependencies').
     assets: Assets,
@@ -716,9 +722,10 @@ pub struct Db {
     /// written: the component and member it was, its place's shape, and its line
     /// [H2]. An edit that takes the member away is also the script's error.
     brain_names: BTreeMap<(String, String), BrainName>,
-    /// What the last build's screen files showed of the mod's vars [C5]: an edit
-    /// that takes one away, or makes it no longer `sync`, is also the script's error.
-    screen_vars: Vec<screens::Shown>,
+    /// What the backend keeps of the mod from one build to the next
+    /// ([`HostMemory`]): Manifold's, what the last build's screen files showed of
+    /// the mod's vars [C5].
+    host_memory: HostMemory,
     /// Keep what a check-only build knows ([`Db::set_keep_analysis`]).
     keep_analysis: bool,
     /// Build a release: no part declares a draft ([`Db::set_release`]).
@@ -743,8 +750,9 @@ struct BrainName {
 }
 
 impl Db {
-    pub fn new(backend: Arc<Backend>) -> Self {
+    pub fn new(backend: Arc<dyn HostBackend>) -> Self {
         let prelude = backend.prelude();
+        let host_memory = backend.new_memory();
         Db {
             host_shape: shape::host(&prelude),
             prelude,
@@ -772,7 +780,7 @@ impl Db {
             contract: false,
             check_only: false,
             brain_names: BTreeMap::new(),
-            screen_vars: Vec::new(),
+            host_memory,
             keep_analysis: false,
             release: false,
             adopted_kinds: BTreeMap::new(),
@@ -1647,9 +1655,6 @@ impl Db {
         // Each part's declared kinds, a field each, by local id.
         let mut part_kinds: BTreeMap<String, Vec<String>> = BTreeMap::new();
         let mut olds: Vec<Vec<(String, patina_sema::Ty)>> = Vec::new();
-        // By component, each synced optional of a niche an older release saved by
-        // its value, which the upgrade carries as `None` when it was 0 [R9-4].
-        let mut niche_carries: BTreeMap<usize, Vec<(String, usize)>> = BTreeMap::new();
         // The enums an upgrade reads as a release saved them, where their cases have
         // changed since: each a type of its own, after the prelude's [O5; versioning-2].
         let mut saved_enums: Vec<(String, Vec<String>)> = Vec::new();
@@ -1662,17 +1667,10 @@ impl Db {
             };
             for c in &components {
                 let mut fields: Vec<(String, patina_sema::Ty)> = Vec::new();
-                // An item's state parts are versioned as a component's are, so a
-                // changed var set between releases is a draft [items-1, I-E8].
-                let parts = if c.is_item() {
-                    patina_manifold::item_kinds::item_parts(c)
-                        .into_iter()
-                        .filter(|p| !p.settings && !p.vars.is_empty())
-                        .collect()
-                } else {
-                    patina_manifold::decls::parts(c)
-                };
-                for part in parts {
+                // The parts of its state the host saves: a holder's, an item's too
+                // (Manifold's), so a changed var set between releases is a draft
+                // [items-1, I-E8].
+                for part in self.backend.saved_parts(c) {
                     // A dependency's settings part (on its surface since
                     // ladder-on-base C2) is its mod's alone: this mod neither versions,
                     // drafts nor records it in its ledger, as no build before C2 saw it.
@@ -1680,46 +1678,28 @@ impl Db {
                         continue;
                     }
                     let shape: Vec<String> = part
-                        .vars
+                        .members
                         .iter()
                         .map(|&i| {
-                            let (name, ty, _) = part.member(c, i);
+                            let (name, ty) = part.member(c, i);
                             format!("{name}:{}", crate::reload::shape_ty(ty, &names))
                         })
                         .collect();
-                    // What the engine is told of the part: the declared kinds, from
-                    // the function the declarations are encoded from (call H).
-                    let schema = patina_manifold::decls::part_schema(
-                        c,
-                        &part,
-                        &prelude,
-                        &self.backend.resolved.asset_registries,
-                        patina_manifold::decls::component_words(&self.backend.bundle),
-                    );
-                    let kinds = patina_manifold::package::kinds_text(&schema);
-                    part_kinds.insert(
-                        part.local_id.clone(),
-                        schema
-                            .iter()
-                            .map(|(_, kind)| patina_manifold::package::kind_text(kind))
-                            .collect(),
-                    );
+                    // What the host is told of the part: the kinds it declares its
+                    // fields with, and how a row from before kinds were recorded reads.
+                    let declared = self.backend.part_kinds(c, &part, &prelude);
+                    let kinds = patina_backend::ledger::kinds_column(&declared.kinds);
+                    let kindless = declared.kindless;
+                    part_kinds.insert(part.local_id.clone(), declared.kinds);
                     // A struct renamed with `was` is the struct a row names by an old
                     // name: the rename changes no version [Q7].
                     let renamed = &prelude.struct_were;
-                    // A synced optional of a niche is the engine's `Option` now, which a
-                    // row without kinds declared as its value [R9-4].
-                    let retagged = part.screen_reads()
-                        && part
-                            .vars
-                            .iter()
-                            .any(|&i| patina_manifold::decls::tagged_niche(part.member(c, i).1));
-                    let v = match ledger_before.version_retagged(
+                    let v = match ledger_before.version_with(
                         &part.local_id,
                         &shape.join(","),
                         &kinds,
                         renamed,
-                        retagged,
+                        kindless,
                     ) {
                         Ok(p) => {
                             if p.draft {
@@ -1732,12 +1712,12 @@ impl Db {
                                     .insert(part.local_id.clone(), (p.version, kinds.clone()));
                             }
                             // It is the version the lookup gave.
-                            let _ = ledger.record_retagged(
+                            let _ = ledger.record_with(
                                 &part.local_id,
                                 &shape.join(","),
                                 &kinds,
                                 renamed,
-                                retagged,
+                                kindless,
                             );
                             p.version
                         }
@@ -1749,13 +1729,6 @@ impl Db {
                         }
                     };
                     versions.insert(part.local_id.clone(), v);
-                    if retagged && c.foreign.is_none() {
-                        let carried =
-                            patina_manifold::upgrade::niche_carries(c, &part, ledger_before, v);
-                        if !carried.is_empty() {
-                            niche_carries.entry(olds.len()).or_default().extend(carried);
-                        }
-                    }
                     if part.settings {
                         continue;
                     }
@@ -2381,7 +2354,7 @@ impl Db {
             // `read` mode [creatures-1 item 9, E3].
             let remote = patina_sema::hooks::Remote {
                 deps: &dep_fns,
-                in_read: self.backend.resolved.calls_in_read,
+                in_read: self.backend.calls_in_read(),
             };
             self.effects = patina_sema::effects::lines(&components, &prelude, &ins, remote);
             patina_sema::hooks::check(&components, &prelude, &ins, &texts, remote)
@@ -2417,43 +2390,17 @@ impl Db {
             (a.file.as_str(), a.range.start).cmp(&(b.file.as_str(), b.range.start))
         });
 
-        // Screens bind only real, synced state.
-        for (path, text) in &self.screens {
-            let scripts = |file: &str| self.files.get(file).map(String::as_str);
-            diagnostics.extend(screens::check(
-                path,
-                text,
-                prelude.key_ns(mod_id),
-                &components,
-                &scripts,
-            ));
-        }
-        // Both ways [C5]: a var the last build's screens showed, taken away or made
-        // no longer `sync` since (in `patina watch` and the studio, which hold the
-        // last build), is the script's error too, at its component or its var.
-        let standing = {
-            let scripts = |file: &str| self.files.get(file).map(String::as_str);
-            let screen_text = |file: &str| self.screens.get(file).map(String::as_str);
-            let (said, standing) = screens::gone(
-                &self.screen_vars,
-                prelude.key_ns(mod_id),
-                &components,
-                &screen_text,
-                &scripts,
-            );
-            diagnostics.extend(said);
-            standing
-        };
-        // What the next build holds to: what this one's screens show, and the vars
-        // still in error, until they are back or no screen binds them.
-        self.screen_vars = self
-            .screens
-            .iter()
-            .flat_map(|(path, text)| {
-                screens::shown(path, text, prelude.key_ns(mod_id), &components)
-            })
-            .chain(standing)
-            .collect();
+        // The host's check of the mod's screen files: Manifold's screens bind only
+        // real, synced state, both ways [C5].
+        diagnostics.extend(self.backend.check_screens(
+            &ScreensIn {
+                key_ns: prelude.key_ns(mod_id),
+                components: &components,
+                scripts: &self.files,
+                screens: &self.screens,
+            },
+            &mut self.host_memory,
+        ));
 
         // What the mod's calls need of the platform, against what its `mod.toml`
         // asks for in `uses` [FL C09]: in a build that read one (a mod folder's, the
@@ -2479,9 +2426,9 @@ impl Db {
                 &ins,
                 &patina_sema::permissions::Asked {
                     uses: &self.uses,
-                    held: patina_manifold::package::held_without_asking(manifest),
+                    held: self.backend.held_without_asking(manifest),
                     manifest: Some(manifest),
-                    block_state: patina_manifold::blocks::BUILD_STATE,
+                    block_state: self.backend.block_state_node(),
                 },
             ));
         }
@@ -2521,6 +2468,7 @@ impl Db {
             self.sweep(build_no);
             if self.check_only && self.keep_analysis {
                 self.analysis = Some(Arc::new(Analysis {
+                    backend: Arc::clone(&self.backend),
                     mod_id: mod_id.to_string(),
                     files: parsed,
                     own_files,
@@ -2602,9 +2550,6 @@ impl Db {
         names
             .components
             .extend(foreign.iter().map(|c| c.name.clone()));
-        // The asset settings the backend keeps as their dense ids until code reads
-        // one (criterion 4's C05).
-        names.kept_assets = self.backend.kept_asset_types();
         // A mod's things are wide when it can need a block's lasting form: a
         // waiting function keeps one across its `wait`, or one of its own blocks
         // offers a trait it searches, which it must call directly with the cell
@@ -2671,16 +2616,17 @@ impl Db {
                 _ => None,
             })
             .collect();
-        // Where each component's state is kept, when the host wakes a paused call
-        // on a change to a part: a `wait until` that reads only that state is
-        // rechecked only when it changes [I5]. Without it, every tick, as before.
-        if self.backend.resolved.task_watch_same_tick {
-            names.watch_parts =
-                patina_manifold::decls::watch_parts(prelude.key_ns(mod_id), &components);
-        }
-        // Text for each reader: a text value is the engine's message, its key and
-        // arguments, translated on the reader's machine [C11; screens-text-1].
-        names.text = self.backend.text_form(mod_id);
+        // What lowering spells the host's things with: Manifold's asset settings
+        // kept as ids, where each component's state is watched from, and text for
+        // each reader.
+        self.backend.fill_names(
+            &mut names,
+            &NamesIn {
+                mod_id,
+                key_ns: prelude.key_ns(mod_id),
+                components: &components,
+            },
+        );
         // Code that waits for an event: a race that resolves drops the events its
         // calls paused on [I4c]. Without one, every body is as it was.
         names.event_waits = bodies.iter().any(|(_, _, body, _)| {
@@ -2847,6 +2793,7 @@ impl Db {
                 .collect(),
             persist: &persist,
             drafts: declared_drafts,
+            ledger: ledger_before,
             uses: &self.uses,
             manifest: self.manifest.as_deref(),
             amounts: &amounts,
@@ -2876,19 +2823,13 @@ impl Db {
             memory_types: self.assets.memory_types(),
             data_texts: &data_texts,
             data: &self.data,
-            player_frame_kept: ledger_before
-                .newest(patina_manifold::tasks::PLAYER_FRAME_ROW)
-                .is_some(),
-            niche_carries,
         };
         match self.backend.link(&input) {
             Ok(mut linked) => {
-                // A release that keeps the run's player at a paused task's bottom
-                // says so in the ledger: every later release keeps reading it
-                // there [B6; the owner's Q36, 2026-12-05].
-                if linked.player_frame {
-                    let _ = ledger.record(patina_manifold::tasks::PLAYER_FRAME_ROW, "frame", "-");
-                }
+                // What a release of this build keeps for later ones besides its
+                // parts' shapes (Manifold's: the run's player kept at a paused
+                // task's bottom [B6; Q36]).
+                self.backend.record_release(&linked, &mut ledger);
                 // What the save does to the running game [O5].
                 let names = CheckCx {
                     components: &components,
@@ -2905,14 +2846,25 @@ impl Db {
                         let prelude = &prelude;
                         c.offers.iter().filter_map(move |(t, _)| {
                             let name = &prelude.traits.get(*t as usize)?.name;
-                            (prelude.is_foreign(name) || prelude.publics.contains(name)).then(
-                                || format!("{}:{name}", patina_manifold::decls::snake(&c.name)),
-                            )
+                            (prelude.is_foreign(name) || prelude.publics.contains(name))
+                                .then(|| format!("{}:{name}", patina_sema::predict::snake(&c.name)))
                         })
+                    })
+                    .collect();
+                // The saved parts the reload check compares: each component's.
+                let saved_parts: Vec<Vec<SavedPart>> = components
+                    .iter()
+                    .map(|c| {
+                        if c.is_component() {
+                            self.backend.saved_parts(c)
+                        } else {
+                            Vec::new()
+                        }
                     })
                     .collect();
                 let after = ReloadShape::of(
                     &components,
+                    &saved_parts,
                     &names,
                     &self.uses,
                     &amounts,
@@ -2951,10 +2903,11 @@ impl Db {
                     &before,
                     &after,
                     &components,
+                    &saved_parts,
                     &names,
                     &amount_ranges,
                     &upgraded,
-                    reload::Live::of(&self.backend.bundle.description.features),
+                    reload::Live::of(&self.backend.bundle().description.features),
                 );
                 let mut warnings = said.diagnostics;
                 warnings.sort_by(|a, b| {

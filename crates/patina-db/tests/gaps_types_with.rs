@@ -349,7 +349,7 @@ fn a_pub_alias_is_on_the_surface_and_a_dependent_names_it() {
         return;
     };
     let build_in = |module: &str, text: &str, surfaces: Vec<patina_sema::Interface>| {
-        let mut db = patina_db::Db::new(std::sync::Arc::clone(&backend));
+        let mut db = patina_db::Db::new(backend.clone());
         db.set_assets(review_sema_support::assets());
         db.set_uses(vec!["entity.others".to_string()]);
         db.set_file(&format!("scripts/{module}.pta"), text.to_string());

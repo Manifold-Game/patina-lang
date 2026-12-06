@@ -20,7 +20,7 @@ fn mason(members: &str) -> String {
 
 fn built(src: &str) -> patina_db::Build {
     let backend = backend().expect("an engine");
-    let mut db = patina_db::Db::new(std::sync::Arc::clone(&backend));
+    let mut db = patina_db::Db::new(backend.clone());
     let mut a = assets();
     a.add_block(patina_manifold::block_defs::read("mason.block.ron", MASON_DEF).unwrap());
     db.set_assets(a);

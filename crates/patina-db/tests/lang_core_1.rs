@@ -377,7 +377,7 @@ fn optional_players_and_placed_things_are_declared() {
 #[test]
 fn an_upgrade_cant_read_an_optional_vars_older_copy() {
     let Some(backend) = backend() else { return };
-    let mut db = patina_db::Db::new(std::sync::Arc::clone(&backend));
+    let mut db = patina_db::Db::new(backend.clone());
     db.set_assets(assets());
     db.set_file(
         "scripts/keep.pta",

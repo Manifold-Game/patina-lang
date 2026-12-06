@@ -226,7 +226,7 @@ component Staff {
 #[test]
 fn another_mods_unmarked_function_is_refused_in_predicted_code() {
     let backend = engine();
-    let mut dep = Db::new(Arc::clone(&backend));
+    let mut dep = Db::new(backend.clone());
     dep.set_assets(assets());
     dep.set_file(
         "scripts/gauge.pta",
@@ -276,7 +276,7 @@ fn another_mods_unmarked_function_is_refused_in_predicted_code() {
 }}
 "
         );
-        let mut db = Db::new(Arc::clone(&backend));
+        let mut db = Db::new(backend.clone());
         db.set_assets(assets());
         db.set_interfaces(vec![surface.clone()]);
         db.set_file("scripts/wand.pta", src.clone());
@@ -305,7 +305,7 @@ fn a_per_everyone_cooldown_is_started_from_predicted_code() {
         cooldown.contains(".everyone => entity.start_cooldown(key, for: time)"),
         "per: everyone is the Cooldown's own entity's time"
     );
-    let mut dep = Db::new(Arc::clone(&backend));
+    let mut dep = Db::new(backend.clone());
     dep.set_assets(assets());
     dep.set_file("scripts/cooldown.pta", cooldown);
     let built = dep.build("base-logic", &Default::default());
@@ -330,7 +330,7 @@ fn a_per_everyone_cooldown_is_started_from_predicted_code() {
     }
 }
 ";
-    let mut db = Db::new(Arc::clone(&backend));
+    let mut db = Db::new(backend.clone());
     db.set_assets(assets());
     db.set_interfaces(vec![surface]);
     db.set_file("scripts/wand.pta", src.to_string());
@@ -483,7 +483,7 @@ fn a_glide_started_on_the_ground_ends_at_its_next_step() {
 fn predicted_code_stops_its_bodys_motion_and_tethers_it() {
     let backend = engine();
     let motions = read_base("base-player/scripts/motions.pta");
-    let mut dep = Db::new(Arc::clone(&backend));
+    let mut dep = Db::new(backend.clone());
     dep.set_assets(assets());
     dep.set_file("scripts/motions.pta", motions);
     let built = dep.build("base-player", &Default::default());
@@ -504,7 +504,7 @@ fn predicted_code_stops_its_bodys_motion_and_tethers_it() {
     }
 }
 ";
-    let mut db = Db::new(Arc::clone(&backend));
+    let mut db = Db::new(backend.clone());
     db.set_assets(assets());
     db.set_interfaces(vec![surface]);
     db.set_file("scripts/hook.pta", src.to_string());

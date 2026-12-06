@@ -9,6 +9,7 @@
 
 mod review_driver_support;
 
+use patina_manifold::ManifoldLinked;
 use std::collections::BTreeMap;
 
 use patina_host::Value;
@@ -245,7 +246,7 @@ fn upgrade_wires(
     let decls = patina_host::value::decode(
         schemas,
         &schemas.payloads["mod-declarations"].shape,
-        &linked.declarations,
+        &linked.manifold().declarations,
     )
     .expect("the declarations decode");
     let Value::List(ups) = field(field(&decls, "script"), "upgrades") else {

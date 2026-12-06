@@ -5,7 +5,7 @@
 //! (`block-values`, `world-edit.count-near`) [B2, B6]. Against Manifold's real host
 //! bundle; without an engine it fails (`review_driver_support/engine.rs`).
 
-use std::sync::Arc;
+use patina_manifold::ManifoldLinked;
 
 use patina_db::Db;
 use patina_sema::Assets;
@@ -17,7 +17,7 @@ mod engine;
 fn imports(src: &str) -> Vec<String> {
     let backend = engine::backend()
         .expect("an engine checkout: PATINA_MANIFOLD_ENGINE, or one linked at engine/");
-    let mut db = Db::new(Arc::clone(&backend));
+    let mut db = Db::new(backend.clone());
     db.set_assets(Assets::parse("item test:petal\n"));
     db.set_file("scripts/l.pta", src.to_string());
     db.set_uses(vec!["item.give".into()]);
@@ -581,7 +581,7 @@ const BELT: u32 = 9;
 fn conveyor() -> patina_manifold::Linked {
     let backend = engine::backend()
         .expect("an engine checkout: PATINA_MANIFOLD_ENGINE, or one linked at engine/");
-    let mut db = Db::new(Arc::clone(&backend));
+    let mut db = Db::new(backend.clone());
     let mut assets = Assets::parse("");
     assets.add_block(
         patina_manifold::block_defs::read("beltworks__conveyor.block.ron", CONVEYOR_DEF)
@@ -672,6 +672,7 @@ fn a_conveyor_offers_freezable_on_its_cells() {
     ));
     assert!(
         linked
+            .manifold()
             .declarations
             .windows(id.len())
             .any(|w| w == id.as_slice()),
@@ -773,7 +774,7 @@ fn due_on_blocks(h: &mut Scripted, due: Vec<u8>) {
 fn a_block_types_offered_function_that_fails_answers_failed() {
     let backend = engine::backend()
         .expect("an engine checkout: PATINA_MANIFOLD_ENGINE, or one linked at engine/");
-    let mut db = Db::new(Arc::clone(&backend));
+    let mut db = Db::new(backend.clone());
     let mut assets = Assets::parse("");
     assets.add_block(
         patina_manifold::block_defs::read("beltworks__conveyor.block.ron", CONVEYOR_DEF)
@@ -1016,7 +1017,7 @@ fn bloom_mod(src: &str) -> patina_manifold::Linked {
 fn a_blocks_own_code_plays_a_cue_at_a_place() {
     let backend = engine::backend()
         .expect("an engine checkout: PATINA_MANIFOLD_ENGINE, or one linked at engine/");
-    let mut db = Db::new(Arc::clone(&backend));
+    let mut db = Db::new(backend.clone());
     let mut assets = Assets::parse(
         "block m:water
 item m:petal
@@ -1050,7 +1051,7 @@ sound m:pop
 fn bloom_built(src: &str, def: &str) -> patina_db::Build {
     let backend = engine::backend()
         .expect("an engine checkout: PATINA_MANIFOLD_ENGINE, or one linked at engine/");
-    let mut db = Db::new(Arc::clone(&backend));
+    let mut db = Db::new(backend.clone());
     let mut assets = Assets::parse(
         "block m:water
 item m:petal
@@ -1408,7 +1409,7 @@ fn wide_mod(keeper: &str) -> patina_manifold::Linked {
 fn wide_mod_with(keeper: &str, declared: &str) -> patina_manifold::Linked {
     let backend = engine::backend()
         .expect("an engine checkout: PATINA_MANIFOLD_ENGINE, or one linked at engine/");
-    let mut db = Db::new(Arc::clone(&backend));
+    let mut db = Db::new(backend.clone());
     let mut assets = Assets::parse(declared);
     assets.add_block(
         patina_manifold::block_defs::read("belt.ron", WIDE_BELT_DEF).expect("a definition"),
@@ -2342,8 +2343,12 @@ fn host_kinds(linked: &patina_manifold::Linked) -> u128 {
         .get("mod-declarations")
         .expect("the payload")
         .shape;
-    let decls = patina_host::value::decode(&backend.bundle.schemas, shape, &linked.declarations)
-        .expect("the declarations decode");
+    let decls = patina_host::value::decode(
+        &backend.bundle.schemas,
+        shape,
+        &linked.manifold().declarations,
+    )
+    .expect("the declarations decode");
     let field = |v: &patina_host::Value, name: &str| -> patina_host::Value {
         let v = match v {
             patina_host::Value::Option(Some(inner)) => inner.as_ref(),
@@ -2643,8 +2648,12 @@ fn a_blocks_placement_break_and_neighbour_run_its_handlers() {
         .get("mod-declarations")
         .expect("the payload")
         .shape;
-    let decls = patina_host::value::decode(&backend.bundle.schemas, shape, &linked.declarations)
-        .expect("the declarations decode");
+    let decls = patina_host::value::decode(
+        &backend.bundle.schemas,
+        shape,
+        &linked.manifold().declarations,
+    )
+    .expect("the declarations decode");
     let field = |v: &patina_host::Value, name: &str| -> patina_host::Value {
         let v = match v {
             patina_host::Value::Option(Some(inner)) => inner.as_ref(),
@@ -3127,7 +3136,7 @@ sound m:rime
 fn a_found_block_has_only_its_types_and_position() {
     let backend = engine::backend()
         .expect("an engine checkout: PATINA_MANIFOLD_ENGINE, or one linked at engine/");
-    let mut db = Db::new(Arc::clone(&backend));
+    let mut db = Db::new(backend.clone());
     let mut assets = Assets::parse("");
     assets.add_block(
         patina_manifold::block_defs::read("belt.ron", WIDE_BELT_DEF).expect("a definition"),

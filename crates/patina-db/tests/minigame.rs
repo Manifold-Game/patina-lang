@@ -30,7 +30,7 @@ fn example(file: &str) -> String {
 fn db(backend: &Arc<Backend>, koth: &str) -> Db {
     let base = base_closure(&["base-teams".to_string(), "base-logic".to_string()]);
     let names: Vec<&str> = base.iter().map(String::as_str).collect();
-    let mut db = Db::new(Arc::clone(backend));
+    let mut db = Db::new(backend.clone());
     db.set_assets(assets(&names));
     db.set_interfaces(base_interfaces(&base));
     db.set_file("scripts/king_of_the_hill.pta", koth.to_string());
@@ -275,7 +275,7 @@ fn each_mistake_gives_its_designed_diagnostic() {
 fn waits_stand_where_they_can() {
     let Some(backend) = backend() else { return };
     // A handler may wait: it runs as a task its event starts (rung 6).
-    let mut db = Db::new(Arc::clone(&backend));
+    let mut db = Db::new(backend.clone());
     db.set_file(
         "scripts/w.pta",
         "component W {\n    on use(player: Player) {\n        wait 1s\n    }\n}\n".to_string(),
@@ -297,7 +297,7 @@ fn waits_stand_where_they_can() {
         ),
     ];
     for (src, code) in cases {
-        let mut db = Db::new(Arc::clone(&backend));
+        let mut db = Db::new(backend.clone());
         db.set_file("scripts/w.pta", src.to_string());
         let build = db.build("w", &Default::default());
         assert!(

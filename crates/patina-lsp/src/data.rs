@@ -119,7 +119,10 @@ fn in_block(def: &BlockDef, offset: u32) -> Option<(TextRange, Found)> {
 
 /// A screen's binding under the cursor: its component, or its var.
 fn in_screen(a: &Analysis, text: &str, offset: u32) -> Option<(TextRange, Found)> {
-    let (path, range) = patina_manifold::screens::bound_paths(text)
+    let (path, range) = a
+        .backend
+        .data_files()?
+        .screen_bindings(text)
         .into_iter()
         .find(|(_, r)| holds(*r, offset))?;
     let prefix = format!("{}:", a.mod_id);

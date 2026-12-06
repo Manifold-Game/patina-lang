@@ -29,7 +29,7 @@ pub component Post {
 ";
 
 fn post(backend: &Arc<Backend>) -> patina_sema::Interface {
-    let mut db = Db::new(Arc::clone(backend));
+    let mut db = Db::new(backend.clone());
     db.set_assets(assets());
     db.set_file("scripts/post.pta", POST.to_string());
     let b = db.build("post", &Default::default());
@@ -40,7 +40,7 @@ fn post(backend: &Arc<Backend>) -> patina_sema::Interface {
 
 fn sender(backend: &Arc<Backend>, text: &str) -> patina_db::Build {
     let surface = post(backend);
-    let mut db = Db::new(Arc::clone(backend));
+    let mut db = Db::new(backend.clone());
     db.set_assets(assets());
     db.set_uses(vec!["container.access".to_string()]);
     db.set_file("scripts/sender.pta", text.to_string());

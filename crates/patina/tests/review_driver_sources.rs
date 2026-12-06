@@ -85,7 +85,7 @@ fn a_folder_a_build_ran_in_copies_as_it_did_before_the_build() {
         }
         let component = folder.0.join(&s.m.wasm);
         assert!(component.exists(), "{name}: {component:?}");
-        std::fs::write(patina_manifold::package::temp_path(&component), b"\0as").unwrap();
+        std::fs::write(patina::disk::temp_path(&component), b"\0as").unwrap();
 
         // Copied as the tests copy a mod: nothing the build added is there. The
         // ledger is a source the build keeps, so it is there as the build left it.

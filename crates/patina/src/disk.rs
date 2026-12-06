@@ -76,7 +76,7 @@ impl Disk for RealDisk {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         }
-        patina_manifold::package::write_atomic(path, bytes)
+        write_atomic(path, bytes)
     }
 
     fn delete(&self, path: &Path) -> Result<(), String> {
@@ -389,6 +389,30 @@ pub fn look_again(disk: &dyn Disk, record: &Record) -> Record {
             (path.clone(), now)
         })
         .collect()
+}
+
+/// The temporary file `path` is written through: beside it, and this process's own,
+/// so a `watch` and a `build` of one folder at once never share one.
+pub fn temp_path(path: &Path) -> PathBuf {
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    path.with_file_name(format!("{name}.{}.patina-tmp", std::process::id()))
+}
+
+/// Write `bytes` to `path` through a temporary file in the same folder, renamed
+/// into place. When either step fails the temporary file is removed and `path` is
+/// as it was.
+pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let tmp = temp_path(path);
+    let done = std::fs::write(&tmp, bytes)
+        .map_err(|e| format!("{}: {e}", tmp.display()))
+        .and_then(|()| std::fs::rename(&tmp, path).map_err(|e| format!("{}: {e}", path.display())));
+    if done.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    done
 }
 
 #[cfg(test)]
