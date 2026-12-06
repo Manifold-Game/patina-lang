@@ -1,11 +1,14 @@
 //! The host description (`host.json`): the authority for every host name a script
-//! uses. Built-in kinds and their members, events with their channel and payload, the
-//! effect class, sides and call modes of every host function, and the features the
-//! host offers.
+//! uses. Built-in types and their members, events with their channel and payload, the
+//! effect class, sides and call modes of every host function, the features the host
+//! offers, and its surface profile: the words it adds to the language
+//! ([`crate::surface`]).
 
 use std::collections::BTreeMap;
 
 use serde_json::Value as Json;
+
+use crate::surface::SurfaceProfile;
 
 /// What a host function does to the world (guest-runtime §1.2, script-host-access §1.4).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -36,7 +39,7 @@ impl Effect {
     }
 }
 
-/// One member of a built-in kind: a host function.
+/// One member of a built-in type: a host function.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Member {
     /// `manifold:entity/messages#tell`; for an op, the function that submits it.
@@ -52,7 +55,7 @@ pub struct Member {
     pub predicted: String,
 }
 
-/// An event a kind raises.
+/// An event a built-in type raises.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Event {
     /// Its bit in the channel's subscription mask (and its variant index there).
@@ -65,8 +68,10 @@ pub struct Event {
     pub schema: String,
 }
 
+/// One of the host's built-in types (`Player`, `World`): its functions and the events
+/// it raises.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Kind {
+pub struct HostType {
     pub members: BTreeMap<String, Member>,
     pub events: BTreeMap<String, Event>,
 }
@@ -75,7 +80,14 @@ pub struct Kind {
 pub struct HostDescription {
     pub contract_version: String,
     pub contract_hash: String,
-    pub kinds: BTreeMap<String, Kind>,
+    /// The host's built-in types, by name: `host.json`'s `types`, or `kinds` in a
+    /// description written before the surface profile took that word (Manifold's
+    /// engine still writes `kinds`, and its `types` table is its WIT type
+    /// documentation, so `kinds` is read first when both are there).
+    pub types: BTreeMap<String, HostType>,
+    /// The words the host adds to the language (`host.json`'s `surface`): empty
+    /// when it adds none.
+    pub surface: SurfaceProfile,
     pub features: BTreeMap<String, bool>,
     /// Each asset type a script names, and the registry an asset reference of
     /// that type resolves in (`sound` → `manifold-audio:sound-event`).
@@ -156,8 +168,12 @@ impl HostDescription {
                 );
             }
         }
-        for (name, kind) in j["kinds"].as_object().ok_or("host.json: kinds")? {
-            let mut k = Kind::default();
+        let types = j["kinds"]
+            .as_object()
+            .or_else(|| j["types"].as_object())
+            .ok_or("host.json: `types` (or `kinds`), the host's built-in types")?;
+        for (name, kind) in types {
+            let mut k = HostType::default();
             if let Some(members) = kind["members"].as_object() {
                 for (mname, m) in members {
                     k.members.insert(
@@ -197,8 +213,9 @@ impl HostDescription {
                     );
                 }
             }
-            out.kinds.insert(name.clone(), k);
+            out.types.insert(name.clone(), k);
         }
+        out.surface = SurfaceProfile::from_json(&j["surface"])?;
         if let Some(assets) = j["assets"].as_object() {
             for (kind, registry) in assets {
                 if let Some(r) = registry.as_str() {
@@ -265,7 +282,7 @@ impl HostDescription {
     /// `route`, `read` or `server`, as the description says of the member that is
     /// that function. `None` when no member is.
     pub fn predicted_of(&self, function: &str) -> Option<&str> {
-        self.kinds
+        self.types
             .values()
             .flat_map(|k| k.members.values())
             .find(|m| m.function == function)
@@ -273,14 +290,14 @@ impl HostDescription {
     }
 
     pub fn member(&self, kind: &str, name: &str) -> Result<&Member, String> {
-        self.kinds
+        self.types
             .get(kind)
             .and_then(|k| k.members.get(name))
             .ok_or_else(|| format!("the host describes no `{kind}.{name}`"))
     }
 
     pub fn event(&self, kind: &str, name: &str) -> Result<&Event, String> {
-        self.kinds
+        self.types
             .get(kind)
             .and_then(|k| k.events.get(name))
             .ok_or_else(|| format!("the host describes no event `{kind}.{name}`"))

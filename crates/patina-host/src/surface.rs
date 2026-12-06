@@ -1,0 +1,593 @@
+//! The host's surface profile: the words a host adds to Patina, and what each means.
+//!
+//! Patina's parser knows no host words. It reads a host's declarations, modifiers,
+//! context blocks and trigger words by their shape (`<word> Name {`, `<word> var`,
+//! `<word> { … }`, `on <word> name(…)`), so formatting, fuzzing and an editor's
+//! syntax features need no host. The checker then asks the host's **surface profile**
+//! what each word is: which kind of declaration `component` declares, whether `sync`
+//! may stand before a `var`, what `server { }` narrows code to. A word the profile
+//! doesn't name is an error where it is written.
+//!
+//! A host writes its profile as the `surface` section of its `host.json`:
+//!
+//! ```json
+//! "surface": {
+//!   "version": 1,
+//!   "kinds": {
+//!     "actor":  { "class": "attached", "shape": "body" },
+//!     "points": { "class": "conserved", "shape": "bare" }
+//!   },
+//!   "modifiers": {
+//!     "saved": { "class": "replicate", "on": ["var"] }
+//!   },
+//!   "sides": { "host": { "role": "authority" } },
+//!   "reserved": ["actor"]
+//! }
+//! ```
+//!
+//! Every table is optional; an empty profile is a host with no words of its own, whose
+//! scripts are the core language alone. Each entry's `class` names the core semantics
+//! the checker gives the word; the word itself is the host's to choose. A Bevy plugin
+//! or a headless host can generate the JSON without a Patina parser.
+//!
+//! The words a profile declares are read with [`SurfaceProfile::parse`] (one section)
+//! or as part of a host description ([`crate::HostDescription::parse`]).
+
+use std::collections::BTreeMap;
+
+use serde_json::Value as Json;
+
+/// The version of the profile format this compiler reads.
+pub const SURFACE_VERSION: u64 = 1;
+
+/// A host's surface profile: every word a host adds to the language, by table.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SurfaceProfile {
+    /// Declaration kinds (`component Door { … }`, `amount Coins`), by their word.
+    pub kinds: BTreeMap<String, KindDecl>,
+    /// Modifiers written before a declaration, a member, a field or a case's value
+    /// (`client component`, `sync var`, `predicted on`), by their word.
+    pub modifiers: BTreeMap<String, ModifierDecl>,
+    /// The sides code runs on (`server`, `client`, `editor`), by their word.
+    pub sides: BTreeMap<String, SideDecl>,
+    /// Context blocks: a word before a block statement that narrows the code in it
+    /// to a side (`server { … }`), by their word.
+    pub contexts: BTreeMap<String, ContextDecl>,
+    /// Trigger families: a word between `on` and a name (`on request sell(…)`), by
+    /// their word.
+    pub trigger_families: BTreeMap<String, TriggerFamilyDecl>,
+    /// Trigger options: a labelled value after a timer's interval (`on every 20t,
+    /// chance: 0.05`), by their word.
+    pub trigger_options: BTreeMap<String, TriggerOptionDecl>,
+    /// Var clauses: a word and a `.case` after a var's starting value (`merge .mean`),
+    /// by their word.
+    pub var_clauses: BTreeMap<String, VarClauseDecl>,
+    /// The words of the host's prelude for how values are carried, its built-in
+    /// handle types, its literal types and its units.
+    pub types: TypeSurface,
+    /// Words code can't use as a name or a value, beside the core's own keywords:
+    /// `sync` written as a variable's name is "a keyword of this host".
+    pub reserved: Vec<String>,
+    /// The nouns the core's messages fill in when they speak of a host's things,
+    /// by role (`"holder": "component"` makes "a component's var"). A role the
+    /// host doesn't fill reads as the core's own neutral noun.
+    pub words: BTreeMap<String, String>,
+}
+
+/// One declaration kind: the word that opens it, the shape it is written in, and the
+/// core semantics it gets.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KindDecl {
+    /// What the checker does with a declaration of the kind.
+    pub class: KindClass,
+    /// How a declaration of the kind is written.
+    pub shape: KindShape,
+}
+
+/// The core semantics of a declaration kind.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum KindClass {
+    /// State and behaviour attached to an entity, one copy for each entity that
+    /// carries it: vars, settings, events, handlers and functions (`component`).
+    Attached,
+    /// Behaviour for one host handle at a time (one placed thing of a type), which its
+    /// code names by the kind's receiver; no state of its own (`block`).
+    PerHandle,
+    /// [`KindClass::PerHandle`] with vars kept for each handle (`item`, whose vars
+    /// are per stack).
+    PerHandleWithState,
+    /// Code a tool runs: no entity, no state, its settings the tool's options
+    /// (`brush`).
+    Tool,
+    /// Code attached to another kind's declarations, named for it (`gizmo for Hinge`).
+    AttachmentFor,
+    /// A conserved quantity type, held as unique values (`amount Coins`).
+    Conserved,
+    /// A folder of data records of a struct (`data Chapter in "quests/"`).
+    Records,
+}
+
+impl KindClass {
+    fn parse(s: &str) -> Option<KindClass> {
+        Some(match s {
+            "attached" => KindClass::Attached,
+            "per_handle" => KindClass::PerHandle,
+            "per_handle_with_state" => KindClass::PerHandleWithState,
+            "tool" => KindClass::Tool,
+            "attachment_for" => KindClass::AttachmentFor,
+            "conserved" => KindClass::Conserved,
+            "records" => KindClass::Records,
+            _ => return None,
+        })
+    }
+}
+
+/// How a declaration of a kind is written, after its modifiers and its word.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum KindShape {
+    /// `W Name: Traits { members }`.
+    Body,
+    /// `W for Type { members }`: declarations for another kind's.
+    For,
+    /// `W Name in "folder/"`.
+    InFolder,
+    /// `W Name`, alone on its line.
+    Bare,
+}
+
+impl KindShape {
+    fn parse(s: &str) -> Option<KindShape> {
+        Some(match s {
+            "body" => KindShape::Body,
+            "for" => KindShape::For,
+            "in_folder" => KindShape::InFolder,
+            "bare" => KindShape::Bare,
+            _ => return None,
+        })
+    }
+}
+
+/// One modifier: where it may be written, its argument, and the core semantics it
+/// gets.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ModifierDecl {
+    /// What the checker does with it.
+    pub class: ModifierClass,
+    /// Where it may be written. A kind's own rules may still refuse it there.
+    pub on: Vec<ModifierTarget>,
+    /// For a [`ModifierClass::Side`] modifier, the side it puts its declaration on
+    /// (a key of [`SurfaceProfile::sides`]).
+    pub side: Option<String>,
+    /// What may stand in brackets after it (`sync(owner)`); `None` when nothing may.
+    pub arg: Option<ModifierArg>,
+}
+
+/// The core semantics of a modifier.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ModifierClass {
+    /// The declaration runs on another side than the default one ([`ModifierDecl::side`]):
+    /// `client component`.
+    Side,
+    /// A handler that also runs ahead on the machine whose input raised it, and is
+    /// undone where the authority disagrees: `predicted on press(…)`.
+    Rollback,
+    /// A var's value, or an event's raises, reach the players' machines too; the
+    /// argument says which players: `sync var`, `sync(owner) var`.
+    Replicate,
+    /// A struct whose values are never copied, only handed over: `unique struct`.
+    Affine,
+    /// A case's value that equal raises within a tick add up: `sum amount: int`.
+    TickSum,
+    /// A field listing records of which one is enough, which a circle of records may
+    /// pass through: `any requires_any: [ref Quest]`.
+    RefWayOut,
+}
+
+impl ModifierClass {
+    fn parse(s: &str) -> Option<ModifierClass> {
+        Some(match s {
+            "side" => ModifierClass::Side,
+            "rollback" => ModifierClass::Rollback,
+            "replicate" => ModifierClass::Replicate,
+            "affine" => ModifierClass::Affine,
+            "tick_sum" => ModifierClass::TickSum,
+            "ref_way_out" => ModifierClass::RefWayOut,
+            _ => return None,
+        })
+    }
+}
+
+/// Where a modifier may be written.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum ModifierTarget {
+    /// Before a declaration of the kind of this word (`"kind:component"`), or of any
+    /// kind when `None` (`"kind"`).
+    Kind(Option<String>),
+    /// Before `struct`.
+    Struct,
+    /// Before `var`.
+    Var,
+    /// Before `event`.
+    Event,
+    /// Before `on`.
+    Handler,
+    /// Before a value of an enum's case (`sum amount: int`).
+    CaseField,
+    /// Before a struct's field (`any requires_any: [ref Quest]`).
+    Field,
+}
+
+impl ModifierTarget {
+    fn parse(s: &str) -> Option<ModifierTarget> {
+        Some(match s {
+            "kind" => ModifierTarget::Kind(None),
+            "struct" => ModifierTarget::Struct,
+            "var" => ModifierTarget::Var,
+            "event" => ModifierTarget::Event,
+            "handler" => ModifierTarget::Handler,
+            "case_field" => ModifierTarget::CaseField,
+            "field" => ModifierTarget::Field,
+            _ => ModifierTarget::Kind(Some(s.strip_prefix("kind:")?.to_string())),
+        })
+    }
+}
+
+/// What a modifier takes in brackets.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ModifierArg {
+    /// Whether the modifier may be written without it.
+    pub optional: bool,
+    /// The words it may be, each with the meaning the checker gives it
+    /// (`"owner": "owner"`: only the player who owns the entity).
+    pub words: BTreeMap<String, String>,
+    /// Whether the name of one of the mod's declarations may stand there too
+    /// (`sync(Party)`: a team kind's component).
+    pub names: bool,
+}
+
+/// A side code runs on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SideDecl {
+    /// What the side is to the core.
+    pub role: SideRole,
+}
+
+/// What a side is to the core.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum SideRole {
+    /// Where the world is decided: code runs here unless something says otherwise.
+    Authority,
+    /// Each player's own machine, which only changes how things look.
+    Local,
+    /// The editor, for players with its permission.
+    Editor,
+}
+
+impl SideRole {
+    fn parse(s: &str) -> Option<SideRole> {
+        Some(match s {
+            "authority" => SideRole::Authority,
+            "local" => SideRole::Local,
+            "editor" => SideRole::Editor,
+            _ => return None,
+        })
+    }
+}
+
+/// A context block: `<word> { … }` as a statement.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ContextDecl {
+    /// The side the code in it runs on (a key of [`SurfaceProfile::sides`]).
+    pub side: String,
+    /// The class of the modifier whose code it may stand in (`server { }` only in a
+    /// [`ModifierClass::Rollback`] handler), or `None` for anywhere.
+    pub within: Option<ModifierClass>,
+}
+
+/// A trigger family: `on <word> name(params) { … }`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TriggerFamilyDecl {
+    /// What the checker does with it.
+    pub class: TriggerClass,
+}
+
+/// The core semantics of a trigger family.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum TriggerClass {
+    /// A named call another side makes, which the handler answers on the authority:
+    /// `on request sell(…)`.
+    Call,
+}
+
+/// A trigger option: `, <word>: value` after a timer's interval.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TriggerOptionDecl {
+    /// What the checker does with it.
+    pub class: TriggerOptionClass,
+}
+
+/// The core semantics of a trigger option.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum TriggerOptionClass {
+    /// A roll each time the timer fires: the handler runs with this chance.
+    Chance,
+}
+
+/// A var clause: `<word> .case` after a var's starting value.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VarClauseDecl {
+    /// What the checker does with it.
+    pub class: VarClauseClass,
+}
+
+/// The core semantics of a var clause.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum VarClauseClass {
+    /// How a var's value is merged when two holders of it merge (two item stacks).
+    Merge,
+}
+
+/// The words of a host's types.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TypeSurface {
+    /// How a `host type X: <word>` of the prelude is carried: each word with the
+    /// core layout it names (`"blockpos": "block_pos"`).
+    pub reprs: BTreeMap<String, String>,
+    /// The host's built-in handle types, each with the core handle it is
+    /// (`"Player": "player"`, `"Entity": "entity"`).
+    pub handles: BTreeMap<String, String>,
+    /// The type of the clock literal (`20:00`), when the host has one.
+    pub clock: Option<String>,
+    /// Units the host adds to the core's (`ms s min h d t deg rad turn m cm`): each
+    /// word with the core dimension it measures (`"ft": "distance"`). The lexer's
+    /// own table stays the core's.
+    pub units: BTreeMap<String, String>,
+}
+
+impl SurfaceProfile {
+    /// Whether the profile declares nothing: a host with no words of its own.
+    pub fn is_empty(&self) -> bool {
+        *self == SurfaceProfile::default()
+    }
+
+    /// Read a profile from the `surface` section's JSON text.
+    pub fn parse(text: &str) -> Result<SurfaceProfile, String> {
+        let j: Json = serde_json::from_str(text).map_err(|e| format!("surface: {e}"))?;
+        SurfaceProfile::from_json(&j)
+    }
+
+    /// Read a profile from the `surface` section's value (`null` is the empty profile).
+    pub fn from_json(j: &Json) -> Result<SurfaceProfile, String> {
+        if j.is_null() {
+            return Ok(SurfaceProfile::default());
+        }
+        let root = j;
+        let j = j.as_object().ok_or("surface: not an object")?;
+        let version = j.get("version").and_then(Json::as_u64).unwrap_or(SURFACE_VERSION);
+        if version != SURFACE_VERSION {
+            return Err(format!(
+                "surface: version {version}, and this compiler reads version {SURFACE_VERSION}"
+            ));
+        }
+        let mut p = SurfaceProfile::default();
+        for (word, k) in entries(j, "kinds")? {
+            p.kinds.insert(
+                word.clone(),
+                KindDecl {
+                    class: tag(k, "class", &word, KindClass::parse)?,
+                    shape: tag(k, "shape", &word, KindShape::parse)?,
+                },
+            );
+        }
+        for (word, m) in entries(j, "modifiers")? {
+            let on = strings(m, "on", &word)?
+                .iter()
+                .map(|s| {
+                    ModifierTarget::parse(s)
+                        .ok_or_else(|| format!("surface: `{word}`: `on` has `{s}`"))
+                })
+                .collect::<Result<_, _>>()?;
+            let arg = match m.get("arg") {
+                None | Some(Json::Null) => None,
+                Some(a) => Some(ModifierArg {
+                    optional: a.get("optional").and_then(Json::as_bool).unwrap_or(false),
+                    words: string_map(a, "words", &word)?,
+                    names: a.get("names").and_then(Json::as_bool).unwrap_or(false),
+                }),
+            };
+            p.modifiers.insert(
+                word.clone(),
+                ModifierDecl {
+                    class: tag(m, "class", &word, ModifierClass::parse)?,
+                    on,
+                    side: m.get("side").and_then(Json::as_str).map(str::to_string),
+                    arg,
+                },
+            );
+        }
+        for (word, s) in entries(j, "sides")? {
+            p.sides.insert(
+                word.clone(),
+                SideDecl {
+                    role: tag(s, "role", &word, SideRole::parse)?,
+                },
+            );
+        }
+        for (word, c) in entries(j, "contexts")? {
+            let within = match c.get("within").and_then(Json::as_str) {
+                Some(w) => Some(
+                    ModifierClass::parse(w)
+                        .ok_or_else(|| format!("surface: `{word}`: `within` is `{w}`"))?,
+                ),
+                None => None,
+            };
+            p.contexts.insert(
+                word.clone(),
+                ContextDecl {
+                    side: c
+                        .get("side")
+                        .and_then(Json::as_str)
+                        .ok_or_else(|| format!("surface: `{word}` names no `side`"))?
+                        .to_string(),
+                    within,
+                },
+            );
+        }
+        for (word, t) in entries(j, "trigger_families")? {
+            let class = tag(t, "class", &word, |s| (s == "call").then_some(TriggerClass::Call))?;
+            p.trigger_families
+                .insert(word.clone(), TriggerFamilyDecl { class });
+        }
+        for (word, t) in entries(j, "trigger_options")? {
+            let class = tag(t, "class", &word, |s| {
+                (s == "chance").then_some(TriggerOptionClass::Chance)
+            })?;
+            p.trigger_options
+                .insert(word.clone(), TriggerOptionDecl { class });
+        }
+        for (word, v) in entries(j, "var_clauses")? {
+            let class = tag(v, "class", &word, |s| {
+                (s == "merge").then_some(VarClauseClass::Merge)
+            })?;
+            p.var_clauses.insert(word.clone(), VarClauseDecl { class });
+        }
+        if let Some(t) = j.get("types") {
+            p.types = TypeSurface {
+                reprs: string_map(t, "reprs", "types")?,
+                handles: string_map(t, "handles", "types")?,
+                clock: t.get("clock").and_then(Json::as_str).map(str::to_string),
+                units: string_map(t, "units", "types")?,
+            };
+        }
+        p.reserved = strings(root, "reserved", "surface")?;
+        p.words = string_map(root, "words", "surface")?;
+        p.validate()?;
+        Ok(p)
+    }
+
+    /// The names every table refers to exist: a modifier's or a context's side, and
+    /// no word is declared twice across the tables a parser could confuse.
+    fn validate(&self) -> Result<(), String> {
+        for (word, m) in &self.modifiers {
+            if let Some(side) = &m.side
+                && !self.sides.contains_key(side)
+            {
+                return Err(format!("surface: modifier `{word}` names no side `{side}`"));
+            }
+            if m.class == ModifierClass::Side && m.side.is_none() {
+                return Err(format!("surface: modifier `{word}` puts code on no `side`"));
+            }
+            if self.kinds.contains_key(word) {
+                return Err(format!("surface: `{word}` is both a kind and a modifier"));
+            }
+            for target in &m.on {
+                if let ModifierTarget::Kind(Some(kind)) = target
+                    && !self.kinds.contains_key(kind)
+                {
+                    return Err(format!(
+                        "surface: modifier `{word}` goes on a kind `{kind}` the host doesn't declare"
+                    ));
+                }
+            }
+        }
+        for (word, c) in &self.contexts {
+            if !self.sides.contains_key(&c.side) {
+                return Err(format!(
+                    "surface: context `{word}` names no side `{}`",
+                    c.side
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// The kind `word` declares, if the host has it.
+    pub fn kind(&self, word: &str) -> Option<&KindDecl> {
+        self.kinds.get(word)
+    }
+
+    /// The words of the kinds of `class`, in word order.
+    pub fn kind_words(&self, class: KindClass) -> impl Iterator<Item = &str> {
+        self.kinds
+            .iter()
+            .filter(move |(_, k)| k.class == class)
+            .map(|(w, _)| w.as_str())
+    }
+
+    /// The modifier `word` is, if the host has it.
+    pub fn modifier(&self, word: &str) -> Option<&ModifierDecl> {
+        self.modifiers.get(word)
+    }
+
+    /// The side `word` is, if the host has it.
+    pub fn side(&self, word: &str) -> Option<&SideDecl> {
+        self.sides.get(word)
+    }
+
+    /// Whether code can't use `word` as a name: a keyword of this host.
+    pub fn is_reserved(&self, word: &str) -> bool {
+        self.reserved.iter().any(|w| w == word)
+    }
+
+    /// The host's noun for `role`, or `default` when it has none.
+    pub fn word<'a>(&'a self, role: &str, default: &'a str) -> &'a str {
+        self.words.get(role).map_or(default, String::as_str)
+    }
+}
+
+/// The entries of the table `key` of `j`, each a word and its object.
+fn entries<'j>(
+    j: &'j serde_json::Map<String, Json>,
+    key: &str,
+) -> Result<Vec<(String, &'j Json)>, String> {
+    match j.get(key) {
+        None | Some(Json::Null) => Ok(Vec::new()),
+        Some(Json::Object(m)) => Ok(m.iter().map(|(w, v)| (w.clone(), v)).collect()),
+        Some(_) => Err(format!("surface: `{key}` is not an object of words")),
+    }
+}
+
+/// The tag `key` of entry `word`, read by `parse`.
+fn tag<T>(j: &Json, key: &str, word: &str, parse: impl Fn(&str) -> Option<T>) -> Result<T, String> {
+    let s = j
+        .get(key)
+        .and_then(Json::as_str)
+        .ok_or_else(|| format!("surface: `{word}` has no `{key}`"))?;
+    parse(s).ok_or_else(|| format!("surface: `{word}`: `{key}` is `{s}`, which this compiler doesn't know"))
+}
+
+/// The list of strings `key` of `j` (none: empty).
+fn strings(j: &Json, key: &str, owner: &str) -> Result<Vec<String>, String> {
+    match j.get(key) {
+        None | Some(Json::Null) => Ok(Vec::new()),
+        Some(Json::Array(a)) => a
+            .iter()
+            .map(|x| {
+                x.as_str()
+                    .map(str::to_string)
+                    .ok_or_else(|| format!("surface: `{owner}`: `{key}` holds a non-string"))
+            })
+            .collect(),
+        Some(_) => Err(format!("surface: `{owner}`: `{key}` is not a list")),
+    }
+}
+
+/// The object of strings `key` of `j` (none: empty).
+fn string_map(j: &Json, key: &str, owner: &str) -> Result<BTreeMap<String, String>, String> {
+    match j.get(key) {
+        None | Some(Json::Null) => Ok(BTreeMap::new()),
+        Some(Json::Object(m)) => m
+            .iter()
+            .map(|(k, v)| {
+                v.as_str()
+                    .map(|v| (k.clone(), v.to_string()))
+                    .ok_or_else(|| format!("surface: `{owner}`: `{key}.{k}` is not a string"))
+            })
+            .collect(),
+        Some(_) => Err(format!("surface: `{owner}`: `{key}` is not an object")),
+    }
+}
+
+#[cfg(test)]
+#[path = "../tests/src/surface_test.rs"]
+mod tests;

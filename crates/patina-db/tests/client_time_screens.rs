@@ -28,7 +28,7 @@ fn backend_where(now_sides: &str, features: &[(&str, bool)]) -> Arc<Backend> {
         HostBundle::read_manifold_checkout(&engine().expect("an engine")).expect("the host bundle");
     bundle
         .description
-        .kinds
+        .types
         .get_mut("World")
         .and_then(|k| k.members.get_mut("now"))
         .expect("the host describes `World.now`")

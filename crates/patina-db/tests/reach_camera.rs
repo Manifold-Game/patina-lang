@@ -946,7 +946,7 @@ fn an_engine_without_camera_control_builds_no_mod_that_moves_it() {
         .insert("camera_control".into(), false);
     let camera = bundle
         .description
-        .kinds
+        .types
         .get_mut("Camera")
         .expect("the host's Camera");
     for m in ["set_mode", "set_pose", "set_fly_speed"] {

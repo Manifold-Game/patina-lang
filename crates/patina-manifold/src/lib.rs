@@ -69,6 +69,11 @@ use crate::glue::{DispatchEvent, Frame, Glue, SYSTEM_ENTITY, UseDispatch};
 /// The producer named in the debug section.
 pub const PRODUCER: &str = concat!("patina ", env!("CARGO_PKG_VERSION"));
 
+/// Manifold's surface profile: the words a Manifold mod writes for the engine's
+/// kinds, modifiers, contexts and handle types ([`patina_host::SurfaceProfile`]).
+/// [`Backend::new`] merges it into a bundle whose `host.json` has no `surface`.
+pub const SURFACE: &str = include_str!("../prelude/surface.json");
+
 /// The custom section Manifold's engine reads a module's debug records from, by
 /// this name: its fault and trap lines, its cost labels and its predicted effects.
 pub const DEBUG_SECTION: &str = "manifold.debug";
@@ -691,7 +696,13 @@ impl Backend {
     /// Manifold's backend over `bundle`. The parts a host bundle may leave out are
     /// Manifold's to require: its payload schemas (`contract.json`), its signature
     /// list (`signatures.txt`) and its brain hook tables.
-    pub fn new(bundle: HostBundle) -> Result<Self, String> {
+    pub fn new(mut bundle: HostBundle) -> Result<Self, String> {
+        // Manifold's words (`component`, `client`, `sync(owner)`, …) are its surface
+        // profile. An engine that ships its own `surface` in host.json says them
+        // itself; one that does not gets the profile this crate ships.
+        if bundle.description.surface.is_empty() {
+            bundle = bundle.with_surface(SURFACE)?;
+        }
         if bundle.schemas.payloads.is_empty() {
             return Err("this engine's host bundle has no payload schemas (`contract.json`): Manifold's backend encodes every payload from them".into());
         }

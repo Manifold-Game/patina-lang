@@ -394,7 +394,7 @@ fn an_engine_without_the_function_builds_no_mod_that_asks_for_points() {
         patina_host::HostBundle::read_manifold_checkout(&engine).expect("the host bundle");
     let had = bundle
         .description
-        .kinds
+        .types
         .get_mut("Brain")
         .expect("the host's Brain")
         .members
@@ -547,7 +547,7 @@ fn an_engine_without_the_function_builds_no_mod_that_pauses() {
         patina_host::HostBundle::read_manifold_checkout(&engine).expect("the host bundle");
     let had = bundle
         .description
-        .kinds
+        .types
         .get_mut("Brain")
         .expect("the host's Brain")
         .members

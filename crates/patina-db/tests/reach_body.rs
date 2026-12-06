@@ -558,7 +558,7 @@ fn an_engine_without_the_body_builds_no_mod_that_moves_one() {
         .insert("player_body".into(), false);
     let player = bundle
         .description
-        .kinds
+        .types
         .get_mut("Player")
         .expect("the host's Player");
     for m in ["teleport", "body_speeds"] {

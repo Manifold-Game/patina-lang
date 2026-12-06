@@ -318,7 +318,7 @@ fn an_engine_without_movement_settings_builds_no_mod_that_uses_them() {
         .insert("movement_gravity".into(), false);
     let entity = bundle
         .description
-        .kinds
+        .types
         .get_mut("Entity")
         .expect("the host's Entity");
     for m in ["movement_gravity", "set_movement_gravity"] {

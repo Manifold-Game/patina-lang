@@ -1,0 +1,74 @@
+use super::*;
+
+const TOY: &str = r#"{
+  "version": 1,
+  "kinds": {
+    "actor": { "class": "attached", "shape": "body" },
+    "points": { "class": "conserved", "shape": "bare" }
+  },
+  "modifiers": {
+    "saved": { "class": "replicate", "on": ["var"] },
+    "remote": { "class": "side", "side": "client", "on": ["kind:actor"] }
+  },
+  "sides": { "host": { "role": "authority" }, "client": { "role": "local" } },
+  "contexts": { "host": { "side": "host", "within": "rollback" } },
+  "trigger_families": { "call": { "class": "call" } },
+  "trigger_options": { "odds": { "class": "chance" } },
+  "var_clauses": { "join": { "class": "merge" } },
+  "types": { "reprs": { "thing": "entity" }, "handles": { "Actor": "entity" }, "clock": "Clock" },
+  "reserved": ["actor"],
+  "words": { "holder": "actor" }
+}"#;
+
+#[test]
+fn a_profile_reads_every_table() {
+    let p = SurfaceProfile::parse(TOY).expect("a profile");
+    assert_eq!(p.kind("actor").map(|k| k.class), Some(KindClass::Attached));
+    assert_eq!(p.kind("points").map(|k| k.shape), Some(KindShape::Bare));
+    assert_eq!(p.kind_words(KindClass::Conserved).collect::<Vec<_>>(), ["points"]);
+    let saved = p.modifier("saved").expect("saved");
+    assert_eq!(saved.class, ModifierClass::Replicate);
+    assert_eq!(saved.on, [ModifierTarget::Var]);
+    assert_eq!(
+        p.modifier("remote").map(|m| m.on.clone()),
+        Some(vec![ModifierTarget::Kind(Some("actor".into()))])
+    );
+    assert_eq!(p.side("client").map(|s| s.role), Some(SideRole::Local));
+    assert_eq!(p.contexts["host"].within, Some(ModifierClass::Rollback));
+    assert_eq!(p.trigger_families["call"].class, TriggerClass::Call);
+    assert_eq!(p.trigger_options["odds"].class, TriggerOptionClass::Chance);
+    assert_eq!(p.var_clauses["join"].class, VarClauseClass::Merge);
+    assert_eq!(p.types.handles["Actor"], "entity");
+    assert_eq!(p.types.clock.as_deref(), Some("Clock"));
+    assert!(p.is_reserved("actor") && !p.is_reserved("points"));
+    assert_eq!(p.word("holder", "declaration"), "actor");
+    assert_eq!(p.word("setting", "setting"), "setting");
+}
+
+#[test]
+fn no_section_is_the_empty_profile() {
+    let p = SurfaceProfile::from_json(&serde_json::Value::Null).unwrap();
+    assert!(p.is_empty());
+}
+
+#[test]
+fn a_profile_must_name_what_it_refers_to() {
+    let bad = [
+        (r#"{ "kinds": { "x": { "class": "nope", "shape": "body" } } }"#, "nope"),
+        (r#"{ "kinds": { "x": { "class": "attached" } } }"#, "no `shape`"),
+        (
+            r#"{ "modifiers": { "m": { "class": "side", "side": "elsewhere" } } }"#,
+            "no side `elsewhere`",
+        ),
+        (
+            r#"{ "modifiers": { "m": { "class": "affine", "on": ["kind:ghost"] } } }"#,
+            "kind `ghost`",
+        ),
+        (r#"{ "contexts": { "c": { "side": "nowhere" } } }"#, "no side `nowhere`"),
+        (r#"{ "version": 2 }"#, "version 2"),
+    ];
+    for (text, why) in bad {
+        let err = SurfaceProfile::parse(text).unwrap_err();
+        assert!(err.contains(why), "{text}: {err}");
+    }
+}

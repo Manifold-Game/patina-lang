@@ -505,7 +505,7 @@ fn an_engine_without_contexts_builds_no_mod_that_switches_one() {
         .insert("input_contexts".into(), false);
     let input = bundle
         .description
-        .kinds
+        .types
         .get_mut("Input")
         .expect("the host's Input");
     for m in ["push_context", "pop_context", "context_active"] {
@@ -793,7 +793,7 @@ fn an_engine_without_use_target_builds_no_mod_that_reads_it() {
         .insert("use_target".into(), false);
     let input = bundle
         .description
-        .kinds
+        .types
         .get_mut("Input")
         .expect("the host's Input");
     assert!(input.members.remove("use_target").is_some());

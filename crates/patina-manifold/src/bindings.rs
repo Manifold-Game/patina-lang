@@ -1298,7 +1298,7 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
     let mut pending = Vec::new();
     // Whether the host admits a function in `read` mode [H3].
     let read_mode = |function: &str| {
-        d.kinds
+        d.types
             .values()
             .flat_map(|k| k.members.values())
             .find(|m| m.function == function)

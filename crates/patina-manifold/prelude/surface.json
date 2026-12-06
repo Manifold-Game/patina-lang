@@ -1,0 +1,73 @@
+{
+  "version": 1,
+  "kinds": {
+    "component": { "class": "attached", "shape": "body" },
+    "block": { "class": "per_handle", "shape": "body" },
+    "item": { "class": "per_handle_with_state", "shape": "body" },
+    "brush": { "class": "tool", "shape": "body" },
+    "gizmo": { "class": "attachment_for", "shape": "for" },
+    "amount": { "class": "conserved", "shape": "bare" },
+    "data": { "class": "records", "shape": "in_folder" }
+  },
+  "modifiers": {
+    "client": {
+      "class": "side",
+      "side": "client",
+      "on": ["kind:component", "kind:block", "kind:item", "kind:brush", "kind:gizmo"]
+    },
+    "predicted": { "class": "rollback", "on": ["handler"] },
+    "sync": {
+      "class": "replicate",
+      "on": ["var", "event"],
+      "arg": {
+        "optional": true,
+        "words": { "owner": "owner", "viewers": "viewers" },
+        "names": true
+      }
+    },
+    "unique": { "class": "affine", "on": ["struct"] },
+    "sum": { "class": "tick_sum", "on": ["case_field"] },
+    "any": { "class": "ref_way_out", "on": ["field"] }
+  },
+  "sides": {
+    "server": { "role": "authority" },
+    "client": { "role": "local" },
+    "editor": { "role": "editor" }
+  },
+  "contexts": {
+    "server": { "side": "server", "within": "rollback" }
+  },
+  "trigger_families": {
+    "request": { "class": "call" }
+  },
+  "trigger_options": {
+    "chance": { "class": "chance" }
+  },
+  "var_clauses": {
+    "merge": { "class": "merge" }
+  },
+  "types": {
+    "reprs": {
+      "asset": "asset",
+      "entity": "entity",
+      "part": "entity_name",
+      "unit": "unit",
+      "placed": "placed",
+      "point": "point",
+      "hit": "hit",
+      "stack": "stack",
+      "blockpos": "block_pos",
+      "handle": "handle"
+    },
+    "handles": {
+      "Entity": "entity",
+      "Holder": "entity",
+      "Player": "player"
+    },
+    "clock": "TimeOfDay"
+  },
+  "reserved": ["component", "sync"],
+  "words": {
+    "declaration": "component"
+  }
+}

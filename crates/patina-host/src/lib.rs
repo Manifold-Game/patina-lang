@@ -1,8 +1,8 @@
 //! The host model (docs/compiler-architecture.md, "The host").
 //!
 //! A **host bundle** is what a host publishes of itself: the host description
-//! (`host.json`) and the WIT packages, which every host has, and two parts a host
-//! may add: the payload schemas (`contract.json`'s `payloads`) and the signature list
+//! (`host.json`, its surface profile included: [`surface`]) and the WIT packages,
+//! which every host has, and two parts a host may add: the payload schemas (`contract.json`'s `payloads`) and the signature list
 //! (`signatures.txt`). Manifold publishes both, and its backend requires them.
 //! [`HostBundle`] holds them as typed tables, with the engine's content list
 //! (`docs/engine-content`: the keys it ships). The bundle is read from text, never
@@ -12,14 +12,16 @@
 pub mod binding;
 pub mod description;
 pub mod schema;
+pub mod surface;
 pub mod value;
 
 use std::collections::BTreeMap;
 use std::path::Path;
 
 pub use binding::{BindingId, EventParam, EventSig, MethodSig, ParamSig, Prelude, SurfaceTy};
-pub use description::{Effect, HostDescription};
+pub use description::{Effect, HostDescription, HostType};
 pub use schema::Schemas;
+pub use surface::SurfaceProfile;
 pub use value::Value;
 
 /// The WIT packages of a host, in dependency order: each a directory name and its
@@ -143,6 +145,15 @@ impl HostBundle {
         }
         self.engine_content = files;
         self
+    }
+
+    /// The bundle with `surface` (a `surface` section's JSON text) as its surface
+    /// profile, in place of the one its `host.json` has: how a host layer supplies
+    /// the words of a host whose own description has none yet. The digest covers it.
+    pub fn with_surface(mut self, surface: &str) -> Result<Self, String> {
+        self.description.surface = SurfaceProfile::parse(surface)?;
+        self.digest = fnv1a(surface.as_bytes(), fnv1a(b"surface", self.digest));
+        Ok(self)
     }
 
     /// Read a bundle from a WIT directory holding `host.json`, `contract.json`, `ORDER`

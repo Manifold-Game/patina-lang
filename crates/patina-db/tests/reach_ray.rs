@@ -591,7 +591,7 @@ fn an_engine_without_the_ray_builds_no_mod_that_casts_one() {
         .insert("client_raycast".into(), false);
     let had = bundle
         .description
-        .kinds
+        .types
         .get_mut("Client")
         .expect("the host's Client")
         .members

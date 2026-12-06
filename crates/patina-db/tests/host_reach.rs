@@ -61,7 +61,7 @@ type Name = (Sort, String);
 /// Every name the description publishes.
 fn published(d: &HostDescription) -> BTreeSet<Name> {
     let mut out = BTreeSet::new();
-    for (kind, k) in &d.kinds {
+    for (kind, k) in &d.types {
         for m in k.members.keys() {
             out.insert((Sort::Member, format!("{kind}.{m}")));
         }
@@ -426,15 +426,15 @@ fn every_host_name_is_reached_or_listed() {
 fn a_new_engine_member_fails_by_name() {
     let Some(engine) = engine() else { return };
     let mut d = description(&engine);
-    let sample = d.kinds["World"].members["tick"].clone();
-    d.kinds
+    let sample = d.types["World"].members["tick"].clone();
+    d.types
         .get_mut("World")
         .unwrap()
         .members
         .insert("imagined".into(), sample);
-    let mut ev = d.kinds["World"].events["dawn"].clone();
+    let mut ev = d.types["World"].events["dawn"].clone();
     ev.bit = 63;
-    d.kinds
+    d.types
         .get_mut("World")
         .unwrap()
         .events
@@ -455,7 +455,7 @@ fn a_new_engine_member_fails_by_name() {
 fn a_listed_name_the_engine_dropped_fails() {
     let Some(engine) = engine() else { return };
     let mut d = description(&engine);
-    d.kinds.get_mut("World").unwrap().members.remove("seed");
+    d.types.get_mut("World").unwrap().members.remove("seed");
     let (wrong, _) = audit(&d, &doc(), &backend_source());
     assert!(
         wrong

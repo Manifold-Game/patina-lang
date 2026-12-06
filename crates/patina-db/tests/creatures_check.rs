@@ -1453,7 +1453,7 @@ fn a_score_calls_another_mod_s_function_its_surface_says_computes_only() {
             .expect("the host bundle");
     bundle
         .description
-        .kinds
+        .types
         .get_mut("Entity")
         .and_then(|k| k.members.get_mut("call_on"))
         .expect("`Entity.call_on`")
