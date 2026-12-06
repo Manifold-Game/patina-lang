@@ -14,13 +14,13 @@
 //! input's trace to.
 //!
 //! - `a_characters_hit_volumes_are_traced_alike_on_both_machines`: base-creatures'
-//!   boar, a character whose model has hit volumes, stands ahead. A press each tick
+//!   boar, a character whose model has hit volumes, stands ahead. A press every other tick
 //!   meets its volumes, posed on the presser's machine by the server's function for
 //!   the instant drawn, and names their region; every press decides alike to the bit
 //!   on both machines (nothing undone, nothing diverged, the same total of distances).
 //! - `an_agent_on_a_path_is_traced_alike_on_both_machines`: an agent of the test's own
 //!   (a body box, the engine's path follower) walks a placed road straight at the
-//!   presser, so each tick's hit is a different distance. A press each tick meets its
+//!   presser, so each press meets it at a different distance. A press every other tick meets its
 //!   box where the presser drew it on its path, and the server's rewound trace meets
 //!   it at the same instant: every press decides alike to the bit.
 
@@ -169,9 +169,10 @@ impl Rig {
         spotter(&support::part(&mut self.server, body, PUBLIC))
     }
 
-    /// Press the spotter once a tick for `n` ticks, calling `each` after each step;
-    /// then wait for every answer. What the presser's machine showed after its last
-    /// press, and every distance it predicted.
+    /// Press the spotter `n` times, each press one tick and a tick let go (a held key
+    /// is one press), calling `each` after each step; then wait for every answer. What
+    /// the presser's machine showed after its last press, and every distance it
+    /// predicted.
     fn spot(&mut self, n: u32, mut each: impl FnMut(&mut Self)) -> (Spotter, Vec<f64>) {
         let mut distances = Vec::new();
         let mut before = self.shown().spotted;
@@ -183,8 +184,11 @@ impl Rig {
                 distances.push(last.last);
             }
             before = last.spotted;
-            self.step(1);
-            each(self);
+            // The press's tick, then one with nothing held.
+            for _ in 0..2 {
+                self.step(1);
+                each(self);
+            }
         }
         support::until_answered(&mut self.server, &mut self.presser, &mut []);
         (last, distances)
@@ -311,7 +315,7 @@ fn an_agent_on_a_path_is_traced_alike_on_both_machines() {
     let rate = support::tick_rate(&mut r.server);
     let mut on_path_server = 0;
     let mut on_path_presser = 0;
-    let (predicted, distances) = r.spot(rate * 3, |r| {
+    let (predicted, distances) = r.spot(rate * 3 / 2, |r| {
         let on_path = r
             .server
             .with_world(move |world| {
