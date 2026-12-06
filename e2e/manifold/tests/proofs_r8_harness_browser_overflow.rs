@@ -9,13 +9,13 @@
 //!   overflow, `+` at its line of `scripts/overflow.pta`, as
 //!   `probes_server.rs::each_int_operator_overflows_as_a_fault` shows natively.
 //!
-//! It fails today, and is not a release gate until it passes: the browser's wasm
-//! backend has no `recover` (manifold-wasm-host-core `backend.rs`, the trait's
-//! default), so the overflow's trap disables the mod and, the mod being the game's,
-//! halts the session before `/scripts problems` can be read (2026-12-05, laptop).
-//! Run it by hand with `--ignored`: it needs the web tree
-//! `e2e/browser/build-bundle.sh` builds from the linked engine, Node and Chromium.
-//! The tree is given back its no-game page after (`build-web.sh --restore`).
+//! The browser's wasm backend recovers the failed run's instance (a fresh instance set
+//! back to its image after `start`, the owner's R8-1, 2026-12-05), so the mod and the
+//! session carry on and the problem is read.
+//!
+//! A release gate (`release-gates.sh`): it needs the web tree `e2e/browser/build-bundle.sh`
+//! builds from the linked engine, Node and Chromium. The tree is given back its
+//! no-game page after (`build-web.sh --restore`).
 
 mod browser_support;
 mod support;
@@ -45,7 +45,7 @@ impl Drop for Restore<'_> {
 }
 
 #[test]
-#[ignore = "needs the web tree; fails until the browser backend recovers a failed instance"]
+#[ignore = "release gate: run by e2e/manifold/release-gates.sh"]
 fn an_int_overflow_fails_the_run_on_the_browser_host() {
     let tree = web_engine();
     let tree = tree.to_str().expect("a UTF-8 path");

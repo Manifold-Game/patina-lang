@@ -584,10 +584,13 @@ fn what_a_call_between_mods_costs_in_bytes() {
         // carries them, `calls.carry-player`; 1,176 on its own) and r8/quests' 190 (the
         // has-check before the call, `patina.has.<C>`; 1,095 on its own), gated at
         // that and a tenth.
-        ("the caller's first call between mods", first, 1_503),
-        // r8/quests (Q37): each call asks first whether the entity carries the
-        // component, 6 bytes more a function (210), gated at that and a tenth.
-        ("a second function called", second, 231),
+        // r9/answers (R8-4, owner 2026-12-05; gated at 1,503 before): the engine
+        // refuses a call to a component the entity lacks, so the has-check is gone:
+        // 1,176 measured, gated at that and a tenth.
+        ("the caller's first call between mods", first, 1_294),
+        // r9/answers (R8-4; gated at 231 before, for r8/quests' has-check): as before
+        // the check.
+        ("a second function called", second, 204),
         ("a component's three `pub fn`s offered", offer, 2_987),
     ] {
         eprintln!("gate: {what}: {measured} (gate {gate})");
@@ -1460,14 +1463,14 @@ component Watch {
     }
 }
 
-/// Q37: a call to a dependency's component asks first whether the entity carries it
-/// (a read of the component's base part) and fails the run in the engine's words when
-/// it doesn't. The engine refuses a call to a component the entity doesn't carry only
-/// once the caller's run has read that component; a player a game gave no purse would
-/// otherwise be called anyway (base-quests' `CoinReward`, e2e
-/// `base_questbook/runtime.rs`).
+/// R8-4 (the owner's decision, 2026-12-05): the engine refuses a call to a component the
+/// entity lacks whether or not the caller's run read that component, so a call to a
+/// dependency's component goes straight to the host: no read of the component's base
+/// part before it (r8/quests' `patina.has.<C>`, which a client run, where the part is
+/// not staged, failed on: the grapple's presser). A player a game gave no purse still
+/// fails the claim, in the engine's words (e2e `base_questbook/runtime.rs`).
 #[test]
-fn a_call_to_a_dependencys_component_asks_first_whether_the_entity_carries_it() {
+fn a_call_to_a_dependencys_component_leaves_whether_the_entity_carries_it_to_the_engine() {
     let Some(backend) = backend() else { return };
     let caller = linked(payer(
         &backend,
@@ -1478,19 +1481,10 @@ fn a_call_to_a_dependencys_component_asks_first_whether_the_entity_carries_it() 
     let printed =
         patina_ir::print::function(caller.pir.function(&entry).expect("the call's entry"));
     let has = patina_ir::lower::has_component("CoinPurse");
-    let asked = printed.find(&has).unwrap_or_else(|| panic!("{printed}"));
-    let failed = printed
-        .find("patina.host.fail_here")
-        .unwrap_or_else(|| panic!("{printed}"));
-    let called = printed
-        .find("patina.host.xcall")
-        .unwrap_or_else(|| panic!("{printed}"));
+    assert!(printed.contains("patina.host.xcall"), "the call: {printed}");
+    assert!(!printed.contains(&has), "no read before it: {printed}");
     assert!(
-        asked < failed && failed < called,
-        "asked, then the call: {printed}"
-    );
-    assert!(
-        caller.pir.function(&has).is_some(),
-        "the read of the purse's base part"
+        caller.pir.function(&has).is_none(),
+        "nor a read of the purse's base part"
     );
 }
