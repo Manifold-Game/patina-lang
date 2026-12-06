@@ -208,6 +208,7 @@ component Turret {
     var shots = 0
 
     on request fire(player: Player, at: BlockPos, target: Entity) {
+        if at.z < 0 || at.z > 15 { return }
         row = at.z
         shots += 1
     }

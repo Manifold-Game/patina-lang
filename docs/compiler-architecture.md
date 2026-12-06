@@ -505,9 +505,10 @@ to the new layout, and the swap happens at a tick boundary. The compiler's part:
 parser guarantees for every tree it returns (deeper code is P0102), so no later stage
 has a depth error of its own: each recurses at most that deep. Every host gives the
 compiler `patina_syntax::COMPILER_STACK` (16 MiB): the command line and the language
-server run it on a thread of that size (`BUILD_STACK`), and a wasm build of the compiler
-is linked with it (`-C link-arg=-zstack-size=16777216`; the stack comes first in
-rustc's wasm layout, so running out traps rather than writes over data). Each stage
+server run it on a thread of that size (`BUILD_STACK`), and the compiler's wasm build
+(`crates/patina-web`, for `wasm32-unknown-unknown`; `tools/web/build.sh`) is linked with
+it by its `build.rs` (`-zstack-size=16777216`; the stack comes first in rustc's wasm
+layout, so running out traps rather than writes over data). Each stage
 may use a quarter of it, `STAGE_STACK`, on the deepest code, in a debug build:
 `crates/patina-depth/tests/every_stage.rs` measures every stage on every deep shape
 against it natively, and `crates/patina-depth/probe-wasm.sh` on wasm32. Measured on

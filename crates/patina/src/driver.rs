@@ -308,6 +308,20 @@ fn carries_release(component: &[u8]) -> bool {
     }
 }
 
+/// The moment a build starts, to say how long it took: none in the compiler's wasm
+/// build (`crates/patina-web`), whose platform has no clock (`Instant::now` panics
+/// there), so its summary says 0 ms.
+fn clock() -> Option<Instant> {
+    #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+    {
+        None
+    }
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    {
+        Some(Instant::now())
+    }
+}
+
 /// Where the host bundle comes from, and whether it changed.
 pub trait Host {
     /// A number that changes when the bundle's files do.
@@ -1748,7 +1762,7 @@ impl Session {
                 None => self.db.set_running(Some(ReloadShape::default())),
             }
         }
-        let started = Instant::now();
+        let started = clock();
         // What the game runs until this build is written.
         let running = self.db.running().cloned();
         let build = match self.editor {
@@ -1760,7 +1774,7 @@ impl Session {
             // with the game too, not with this.
             self.db.set_running(running.clone());
         }
-        let took = started.elapsed();
+        let took = started.map(|s| s.elapsed()).unwrap_or_default();
         let diagnostics: Vec<String> = build.diagnostics.iter().map(|d| self.render(d)).collect();
         let mut out = Outcome {
             built: false,

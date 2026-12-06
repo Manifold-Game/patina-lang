@@ -1,0 +1,21 @@
+[package]
+name = "patina-web"
+description = "The compiler as a wasm module: a mod folder and a host bundle in, its component and diagnostics out, built for wasm32-unknown-unknown and linked with the compiler's stack (`patina_syntax::COMPILER_STACK`). The Studio will host it; `tools/web/build.sh` builds it and compiles a mod in node."
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[lib]
+# The cdylib is the wasm module a host loads; the rlib is what the native tests call.
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+patina = { path = "../patina" }
+patina-host = { path = "../patina-host" }
+patina-manifold = { path = "../patina-manifold" }
+patina-syntax = { path = "../patina-syntax" }
+serde_json.workspace = true
+
+[dev-dependencies]
+patina-sema = { path = "../patina-sema" }
+wasmparser.workspace = true

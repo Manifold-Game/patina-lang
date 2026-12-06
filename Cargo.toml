@@ -14,6 +14,7 @@ members = [
     "crates/patina-corpus",
     "crates/patina-depth",
     "crates/patina-fuzz",
+    "crates/patina-web",
 ]
 # The engine end-to-end tests pull in the engine; they build on their own
 # (e2e/manifold/README.md).
