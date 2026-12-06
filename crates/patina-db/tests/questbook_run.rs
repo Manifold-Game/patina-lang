@@ -4042,6 +4042,8 @@ fn base_a_visit_counts_entering_a_zone_of_its_archetype() {
         .byte(0)
         .byte(0)
         .byte(0)
+        // Its repeat: none.
+        .byte(0)
         .done();
     let mut r = base_rig(&backend, &linked, chapter, vec![ANNE], &[]);
     let world = Rc::clone(&r.world);
