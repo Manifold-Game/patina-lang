@@ -97,6 +97,18 @@ pub struct Expr {
     pub range: TextRange,
 }
 
+impl Expr {
+    /// An expression that is a mistake, already reported: of no type, so nothing
+    /// said of it again.
+    pub fn error(range: TextRange) -> Expr {
+        Expr {
+            kind: ExprKind::Error,
+            ty: Ty::Error,
+            range,
+        }
+    }
+}
+
 #[derive(Debug, PartialEq, Eq, Hash)]
 pub enum ExprKind {
     Int(i64),

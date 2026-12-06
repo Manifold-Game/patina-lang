@@ -1,5 +1,13 @@
 [
     CodeInfo {
+        code: "P0332",
+        summary: "`with:` gives a component's first values",
+    },
+    CodeInfo {
+        code: "P0333",
+        summary: "`with:` names a var the component doesn't have",
+    },
+    CodeInfo {
         code: "P0442",
         summary: "A permission or limit the mod neither declares nor uses",
     },
@@ -192,6 +200,42 @@
         summary: "Drawing or a machine's own effect outside client code",
     },
     CodeInfo {
+        code: "P0862",
+        summary: "A request sent isn't named written out",
+    },
+    CodeInfo {
+        code: "P0863",
+        summary: "A request is sent to something that isn't the mod's component",
+    },
+    CodeInfo {
+        code: "P0864",
+        summary: "A component has no request of that name",
+    },
+    CodeInfo {
+        code: "P0865",
+        summary: "A request's value is a record client code can't send",
+    },
+    CodeInfo {
+        code: "P0866",
+        summary: "A screen about an entity is opened without the entity",
+    },
+    CodeInfo {
+        code: "P0867",
+        summary: "A screen not about an entity is given one",
+    },
+    CodeInfo {
+        code: "P0868",
+        summary: "A screen about a team is opened for one player",
+    },
+    CodeInfo {
+        code: "P0869",
+        summary: "A screen about a block is opened anywhere but its block's own code",
+    },
+    CodeInfo {
+        code: "P0870",
+        summary: "The screen opened isn't written out",
+    },
+    CodeInfo {
         code: "P0872",
         summary: "An item has a timer",
     },
@@ -222,6 +266,22 @@
     CodeInfo {
         code: "P0881",
         summary: "An item has `pub` or `client`",
+    },
+    CodeInfo {
+        code: "P0886",
+        summary: "an event's name isn't written out",
+    },
+    CodeInfo {
+        code: "P0887",
+        summary: "an event's field has no key, or has it twice",
+    },
+    CodeInfo {
+        code: "P0888",
+        summary: "an event's field isn't a scalar",
+    },
+    CodeInfo {
+        code: "P0891",
+        summary: "Client code opens a screen that shows `sync(viewers)` state",
     },
     CodeInfo {
         code: "P0930",

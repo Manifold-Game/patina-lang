@@ -86,12 +86,15 @@ use std::any::Any;
 use patina_syntax::TextRange;
 
 mod api;
+mod body;
 mod codes;
 
+pub(crate) use body::BodyChecker;
+pub use body::{BodyApi, HostCall, HostForm, HostFormCall};
+
 pub use api::{
-    BodyApi, BodyHead, BodyIn, BodyStart, EffectAtom, EffectSite, HandlerEffects, HandlerForm,
-    HandlerHead, ItemApi, ItemStep, MadeIn, Mark, ModBodies, ModOutputs, ModSigs, Query, Summaries,
-    SurfaceItem,
+    BodyHead, BodyIn, BodyStart, EffectAtom, EffectSite, HandlerEffects, HandlerForm, HandlerHead,
+    ItemApi, ItemStep, MadeIn, Mark, ModBodies, ModOutputs, ModSigs, Query, Summaries, SurfaceItem,
 };
 pub use codes::{CORE_CODES, CodeInfo, check_codes};
 
@@ -150,22 +153,19 @@ pub trait Dialect: Send + Sync {
     }
 
     /// A body's check starts: the context it runs in and the host's own state for
-    /// it.
-    ///
-    /// Not called yet (bridge(stage 4): the checker's per-body game flags become
-    /// the state this returns).
+    /// it, which the body's other hooks read back through [`BodyApi::state`].
     #[inline(never)]
     fn enter_body(&self, head: &BodyHead<'_>) -> BodyStart {
         let _ = head;
         BodyStart::default()
     }
 
-    /// A name, a member or a call the core can't resolve, or a host form (a host
-    /// member whose call the host checks itself): the typed expression it is, or
-    /// `None` for the core's own error.
-    ///
-    /// Not called yet (bridge(stage 4): the checker asks here before its "unknown
-    /// name" errors, and for every host form).
+    /// A name the code reads without declaring it ([`Query::Name`], asked before the
+    /// kind's receivers and the core's "unknown name"), or a call of a host form
+    /// ([`Query::HostForm`]: a host member the profile's `host_forms` lists, whose
+    /// call the host checks itself): the typed expression it is, or `None` for the
+    /// core's. A dialect answers every host form its profile lists: the core makes
+    /// one it leaves of no type, unreported.
     #[inline(never)]
     fn resolve(&self, cx: &mut BodyApi<'_>, q: Query<'_>) -> Option<crate::thir::Expr> {
         let _ = (cx, q);

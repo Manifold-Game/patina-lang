@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use patina_syntax::ast::{self, Member};
-use patina_syntax::{SyntaxNode, SyntaxToken, TextRange};
+use patina_syntax::{SyntaxToken, TextRange};
 
 use super::DialectMemory;
 use crate::BodyRef;
@@ -15,7 +15,7 @@ use crate::interface::DepFn;
 use crate::items::{Assets, FnSig, HandlerSig, ItemCx, Predictable, UnitSig};
 use crate::prelude::HostPrelude;
 use crate::purity::Purity;
-use crate::thir::{BodyKind, LocalId, Stmt, TypedBody};
+use crate::thir::{BodyKind, TypedBody};
 
 // ---- Items ----------------------------------------------------------------------
 
@@ -258,111 +258,22 @@ impl Default for BodyStart {
     }
 }
 
-/// What a body hook sees of the body being checked: its unit, the host, its typed
-/// code so far, and a place to report.
-pub struct BodyApi<'a> {
-    unit: &'a UnitSig,
-    prelude: &'a HostPrelude,
-    event: &'a str,
-    params: &'a [LocalId],
-    stmts: &'a [Stmt],
-    code: Option<&'a SyntaxNode>,
-    typed: bool,
-    state: Option<&'a mut (dyn std::any::Any + Send)>,
-    diagnostics: &'a mut Vec<Diagnostic>,
-}
-
-impl<'a> BodyApi<'a> {
-    /// The view of a body of `unit` the checker gives: its event (empty for a
-    /// function), parameters, typed statements and code, and whether it has no error
-    /// so far (`typed`).
-    #[allow(clippy::too_many_arguments)]
-    pub fn new(
-        unit: &'a UnitSig,
-        prelude: &'a HostPrelude,
-        event: &'a str,
-        params: &'a [LocalId],
-        stmts: &'a [Stmt],
-        code: Option<&'a SyntaxNode>,
-        typed: bool,
-        diagnostics: &'a mut Vec<Diagnostic>,
-    ) -> Self {
-        BodyApi {
-            unit,
-            prelude,
-            event,
-            params,
-            stmts,
-            code,
-            typed,
-            state: None,
-            diagnostics,
-        }
-    }
-
-    /// The unit the body is of.
-    pub fn unit(&self) -> &'a UnitSig {
-        self.unit
-    }
-
-    /// The host's types, functions and words.
-    pub fn prelude(&self) -> &'a HostPrelude {
-        self.prelude
-    }
-
-    /// The event a handler hears (`catch_up`); empty for a function.
-    pub fn event(&self) -> &'a str {
-        self.event
-    }
-
-    /// The body's parameters, as locals.
-    pub fn params(&self) -> &'a [LocalId] {
-        self.params
-    }
-
-    /// The body's typed statements.
-    pub fn stmts(&self) -> &'a [Stmt] {
-        self.stmts
-    }
-
-    /// The body's code, for the text of a line it names.
-    pub fn code(&self) -> Option<&'a SyntaxNode> {
-        self.code
-    }
-
-    /// Whether the body has no error so far: a flow rule over its code runs only
-    /// on one that typed.
-    pub fn typed(&self) -> bool {
-        self.typed
-    }
-
-    /// The host's state for the body ([`BodyStart::state`]), as the type it is.
-    pub fn state<T: 'static>(&mut self) -> Option<&mut T> {
-        self.state.as_deref_mut()?.downcast_mut::<T>()
-    }
-
-    /// Report a diagnostic about the body.
-    pub fn report(&mut self, d: Diagnostic) {
-        self.diagnostics.push(d);
-    }
-}
-
 /// What [`super::Dialect::resolve`] is asked.
-#[derive(Clone, Copy)]
 pub enum Query<'a> {
-    /// A bare name no local, member or global has (`block`).
-    Name(&'a patina_syntax::SyntaxToken),
+    /// A bare name no local, var, setting, need or constant has, before the core
+    /// reads it as its kind's receiver or the host's global (Manifold's `team`, and
+    /// `entity` where there is none): the name, and the expression's range.
+    Name(&'a patina_syntax::SyntaxToken, TextRange),
     /// A member of a typed value the core has no member of that name for.
     Member {
         receiver: &'a crate::thir::Expr,
         name: &'a patina_syntax::SyntaxToken,
         called: bool,
     },
-    /// A call of a host member whose target the host checks itself (a host form).
-    HostForm {
-        member: &'a crate::prelude::HostMember,
-        call: &'a SyntaxNode,
-    },
+    /// A call of a host member whose target the profile lists as a host form
+    /// ([`patina_host::surface::SurfaceProfile::host_forms`]): the dialect checks
+    /// it, and answers every form its profile lists.
+    HostForm(super::HostFormCall<'a>),
 }
 
 /// An effect the checker meets in a body, as [`super::Dialect::effect`] is told it.

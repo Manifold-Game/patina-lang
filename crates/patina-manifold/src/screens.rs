@@ -529,7 +529,7 @@ pub const GLUE: &[&str] = &[
 ];
 
 /// What the opening call is about, from the subject's place
-/// (`patina_sema::check::SCREEN_SUBJECTS`): the WIT `screen-subject`'s cases.
+/// (`dialect::forms::screens::SCREEN_SUBJECTS`): the WIT `screen-subject`'s cases.
 const SUBJECT_CASES: &[&str] = &["me", "world", "realm", "experience", "entity", "team"];
 /// The place of an entity's subject, and a team's.
 const ENTITY: i64 = 4;

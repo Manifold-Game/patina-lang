@@ -30,6 +30,7 @@ use crate::thir::{
     Stmt, StrOp, Trigger, TypedBody, UnOp, VecOp, VecWith, Wait, WaitKind,
 };
 use crate::ty::{Names, Ty};
+use patina_host::surface::Receiver;
 
 pub struct Checked {
     pub body: TypedBody,
@@ -152,6 +153,8 @@ pub fn check_body(cx: CheckCx<'_>, component: usize, body: BodySyntax<'_>) -> Ch
         fill_at: None,
         start_args: false,
         brush_fix: None,
+        event: String::new(),
+        host: Box::new(()),
     };
     // An `on every` timer's code [T5]: checked as the function it is, then given
     // its end (how long the interval is now).
@@ -252,6 +255,16 @@ pub fn check_body(cx: CheckCx<'_>, component: usize, body: BodySyntax<'_>) -> Ch
             )
         }
     };
+    c.event = event.clone();
+    c.host = enter_body(
+        cx,
+        &crate::dialect::BodyHead {
+            unit: comp,
+            unit_index: component,
+            kind: c.kind,
+            event: &event,
+        },
+    );
     let mut params = Vec::new();
     for p in params_sig {
         let id = c.declare(&p.name, p.ty, false, p.name_range, None);
@@ -377,18 +390,10 @@ pub fn check_body(cx: CheckCx<'_>, component: usize, body: BodySyntax<'_>) -> Ch
     // The host's rules over the typed body (Manifold's block properties kept in
     // range [B2]), then the core's own flow rules.
     let typed = !c.diags.iter().any(|d| d.is_error());
+    let code_node = block.map(|b| b.syntax()).or(arrow.map(|v| v.0));
     finish_body(
         cx,
-        crate::dialect::BodyApi::new(
-            comp,
-            cx.prelude,
-            &event,
-            &params,
-            &stmts,
-            block.map(|b| b.syntax()).or(arrow.map(|v| v.0)),
-            typed,
-            &mut c.diags,
-        ),
+        crate::dialect::BodyApi::finished(&mut c, &params, &stmts, code_node, typed),
     );
     // Unique values [A6], on a body with no other error: what it holds is handed on
     // on every path, a look is only read, nothing is used once given.
@@ -434,6 +439,122 @@ pub fn check_body(cx: CheckCx<'_>, component: usize, body: BodySyntax<'_>) -> Ch
 #[inline(never)]
 fn finish_body(cx: CheckCx<'_>, mut api: crate::dialect::BodyApi<'_>) {
     cx.dialect.finish_body(&mut api);
+}
+
+/// The host's [`crate::dialect::Dialect::enter_body`], at the body's start: the
+/// host's state for it.
+#[inline(never)]
+fn enter_body(
+    cx: CheckCx<'_>,
+    head: &crate::dialect::BodyHead<'_>,
+) -> Box<dyn std::any::Any + Send> {
+    cx.dialect.enter_body(head).state
+}
+
+/// What the checker does for a host's body hooks ([`crate::dialect::BodyApi`]).
+impl crate::dialect::BodyChecker for Cx<'_> {
+    fn check_cx(&self) -> CheckCx<'_> {
+        self.cx
+    }
+
+    fn unit(&self) -> &UnitSig {
+        self.component
+    }
+
+    fn event(&self) -> &str {
+        &self.event
+    }
+
+    fn report(&mut self, d: Diagnostic) {
+        Cx::report(self, Box::new(d));
+    }
+
+    fn host_state(&mut self) -> &mut (dyn std::any::Any + Send) {
+        &mut *self.host
+    }
+
+    fn expr(&mut self, e: ast::Expr<'_>, want: Option<Ty>) -> Expr {
+        Cx::expr(self, e, want)
+    }
+
+    fn args_alone(&mut self, args: &[ast::Arg<'_>]) {
+        Cx::args_alone(self, Some(args));
+    }
+
+    fn args(
+        &mut self,
+        fname: &str,
+        params: &[(String, Ty)],
+        defaults: &[Option<Const>],
+        args: &[ast::Arg<'_>],
+        range: TextRange,
+    ) -> Vec<Expr> {
+        self.args_with(fname, params, defaults, args, range)
+    }
+
+    fn fit(
+        &mut self,
+        e: Expr,
+        want: Ty,
+        fname: &str,
+        pname: &str,
+        written: ast::Expr<'_>,
+    ) -> Option<Expr> {
+        let mut out = Vec::new();
+        self.arg_fits(Box::new(e), want, fname, pname, &mut out, written);
+        out.pop()
+    }
+
+    fn host_fn(
+        &mut self,
+        member: Box<crate::prelude::HostMember>,
+        args: &[ast::Arg<'_>],
+    ) -> Option<HostFn> {
+        self.host_fn_head(member, args).map(|f| *f)
+    }
+
+    fn host_fn_end(
+        &mut self,
+        receiver: Box<Expr>,
+        form: crate::dialect::HostForm<'_>,
+        f: HostFn,
+        checked: Vec<Expr>,
+    ) -> Expr {
+        let how = How {
+            handled: form.handled,
+            ..How::default()
+        };
+        Cx::host_fn_end(
+            self,
+            receiver,
+            Box::new(f),
+            checked,
+            form.name,
+            form.range,
+            how,
+        )
+    }
+
+    fn unit_named(&self, name: &str) -> Option<usize> {
+        self.component_named(name)
+    }
+
+    fn must_carry(&mut self, value: &Expr, unit: &str, why: String) {
+        if value.ty == Ty::Error || self.carries(value, unit) != Some(false) {
+            return;
+        }
+        if !self.missing_with_at_local(value, unit, Some((value.range, why.clone()))) {
+            self.missing_with_here(
+                value.range,
+                unit,
+                format!("this might not have a {unit}, and {why}"),
+            );
+        }
+    }
+
+    fn local_init(&self, id: LocalId) -> Option<&Expr> {
+        self.inits.get(id.0 as usize).and_then(Option::as_ref)
+    }
 }
 
 /// The old entry point: check handler `handler` of `component`, alone in its mod.
@@ -627,6 +748,10 @@ struct Cx<'a> {
     /// call before its arguments are checked: the host function it is for, what
     /// replaces the callee, and the edits to its arguments ([`brush_edit_fix`]).
     brush_fix: Option<(String, &'static str, Vec<crate::diag::Edit>)>,
+    /// The event a handler hears; empty for a function.
+    event: String,
+    /// The host's own state for the body ([`crate::dialect::Dialect::enter_body`]).
+    host: Box<dyn std::any::Any + Send>,
 }
 
 /// A diagnostic, built out of line: the steps of building one are temporaries, and in
@@ -978,16 +1103,10 @@ enum FieldArg<'a> {
     Skip,
 }
 
-/// A host function about to be called: what [`Cx::host_member`] holds, boxed,
-/// across the call's arguments.
-struct HostFn {
-    member: Box<crate::prelude::HostMember>,
-    params: Vec<(String, Ty)>,
-    defaults: Vec<Option<Const>>,
-}
+// A host function about to be called: what [`Cx::host_member`] holds, boxed, across
+// the call's arguments.
+use crate::dialect::HostCall as HostFn;
 
-/// The target of `requests.send` in the prelude [A7, P6; items-screens-1].
-pub const REQUEST_SEND: &str = "guest:client.request";
 /// `play_cue`'s target: in client code it gives the `Cue` it played [tags-and-cues].
 pub const PLAY_CUE: &str = "Client.play_sound";
 
@@ -1012,57 +1131,6 @@ pub const EDIT_REVERT: &str = "guest:edit.revert";
 /// a revert [B6; world-fill; TIER-2 A6].
 pub fn is_world_edit(target: &str) -> bool {
     matches!(target, WORLD_FILL | WORLD_REPLACE | EDIT_REVERT)
-}
-/// `analytics.emit("name", key: value, …)`'s target: its fields are the call's own
-/// labelled arguments [TIER-2 A4].
-pub const ANALYTICS_EMIT: &str = "guest:analytics.emit";
-/// `world.spawn`: with `with:`, its new thing's first values [TIER-2 D6; reach].
-pub const SPAWN: &str = "guest:spawn";
-/// The most vars `with:` gives: one bit each in the call's mask [TIER-2 D6].
-pub const SPAWN_WITH_VARS: usize = 64;
-/// The most characters of an event's name a script writes: the engine's 96, less the
-/// mod's id that it puts in front [TIER-2 A4].
-pub const ANALYTICS_NAME_CHARS: usize = 64;
-/// The most fields an event carries, and characters of a field's key (the engine's).
-pub const ANALYTICS_FIELDS: usize = 32;
-pub const ANALYTICS_KEY_CHARS: usize = 40;
-
-/// The targets of `open_screen` in the prelude start so [C5; items-screens-1].
-pub const SCREEN_OPEN: &str = "guest:screen.open";
-
-/// Whether `member` is a host call the checker takes as a form of its own:
-/// `requests.send`, `Loot.roll`, `world.fill` and `open_screen`.
-fn is_host_form(member: &crate::prelude::HostMember) -> bool {
-    member.target.as_deref().is_some_and(|t| {
-        t == REQUEST_SEND
-            || t == LOOT_ROLL
-            || is_world_edit(t)
-            || t == ANALYTICS_EMIT
-            || t == SPAWN
-            || t.starts_with(SCREEN_OPEN)
-    })
-}
-
-/// What a screen is about, as the call that opens it passes it after its arguments:
-/// the place of its document's subject in this list [C5; items-screens-1].
-pub const SCREEN_SUBJECTS: &[&str] = &["me", "world", "realm", "experience", "entity", "team"];
-
-/// An analytics field's tag for a value of type `t` that is one number: `i` for a
-/// whole one (an int, a moment, a time of day), `f` for a decimal (a float, or a unit's
-/// number in its base unit) [TIER-2 A4].
-fn patina_ir_flat(t: Ty) -> Option<char> {
-    match t {
-        Ty::Int | Ty::Moment | Ty::TimeOfDay => Some('i'),
-        Ty::Float
-        | Ty::Angle
-        | Ty::Time
-        | Ty::Distance
-        | Ty::Speed
-        | Ty::Acceleration
-        | Ty::Spin
-        | Ty::Rate => Some('f'),
-        _ => None,
-    }
 }
 
 /// A time of day by its name, in seconds from midnight: `.midnight`, `.dawn`
@@ -6695,124 +6763,10 @@ impl Cx<'_> {
         if let Some(c) = self.top_const(&t.text) {
             return const_expr(&c.init, c.ty, range);
         }
-        // `block` is the block a block's code runs for [B1]: anywhere else it is a
-        // name like any other.
-        if t.text == "block" && !self.component.is(KindClass::PerHandle) {
-            self.unknown_name(t);
-            return error_expr(range);
-        }
-        // A team kind's component names the team it is on: `team` (its entity's
-        // lasting id) [base-lib-4; the owner's Sides decision: a team's members have
-        // one owner, its kind's component].
-        if t.text == "team"
-            && self.lookup("team").is_none()
-            && self.component.is_attached()
-            && self.own_team_kind()
-            && let Some(ty) = self.cx.prelude.host_ty("Team")
-        {
-            return Expr {
-                kind: ExprKind::OwnTeam,
-                ty,
-                range,
-            };
-        }
-        // `item` is the stack an item's code runs for [O6; items-1]: anywhere else it
-        // is a name like any other.
-        if t.text == "item"
-            && !self.component.is(KindClass::PerHandleWithState)
-            && self.lookup("item").is_none()
-            && !self.component.vars.iter().any(|v| v.name == "item")
-            && !self.component.settings.iter().any(|v| v.name == "item")
-            && !self.component.needs.iter().any(|v| v.name == "item")
-        {
-            self.unknown_name(t);
-            return error_expr(range);
-        }
-        // An item's code runs for a stack its holder holds: `holder` is the holder,
-        // `item` the stack; the stack is no entity [items-1].
-        if t.text == "entity" && self.component.is(KindClass::PerHandleWithState) {
-            self.report(diag(|| {
-                Diagnostic::error(
-                    "P0465",
-                    t.range,
-                    "an item is not an entity: `holder` is who holds it, and `item` the stack",
-                )
-                .fix("change it to `holder`", t.range, "holder")
-            }));
-            return error_expr(range);
-        }
-        if t.text == "holder" && self.component.is(KindClass::PerHandleWithState) {
-            return Expr {
-                kind: ExprKind::SelfEntity,
-                ty: Ty::Entity,
-                range,
-            };
-        }
-        if (t.text == "entity" || t.text == "holder") && self.component.is(KindClass::PerHandle) {
-            let name = self.holder_name();
-            self.report(diag(|| {
-                Diagnostic::error(
-                    "P0465",
-                    t.range,
-                    format!("a block is not an entity: `block` is the {name} this code runs for"),
-                )
-            }));
-            return error_expr(range);
-        }
-        // A component a block needs is kept on the block's cell, and runs there:
-        // it has no entity [B3; blocks-1b].
-        if (t.text == "entity" || t.text == "holder")
-            && self.component.is_attached()
-            && let Some(b) = self.cx.components.iter().find(|c| {
-                c.is(KindClass::PerHandle)
-                    && c.needs.iter().any(|n| n.component == self.component.name)
-            })
-        {
-            let (held, block) = (self.component.name.clone(), b.name.clone());
-            self.report(diag(|| {
-                Diagnostic::error(
-                    "P0465",
-                    t.range,
-                    format!("`{held}` is kept on `{block}`'s cell, and a block is not an entity: its code has no `{}`", t.text),
-                )
-            }));
-            return error_expr(range);
-        }
-        // A gizmo's code is about an entity with its component [E5].
-        if (t.text == "entity" || t.text == "holder")
-            && !self.component.is_attached()
-            && !self.component.is(KindClass::AttachmentFor)
-        {
-            self.report(diag(|| {
-                Diagnostic::error(
-                    "P0441",
-                    t.range,
-                    if self.component.is_free() {
-                        format!(
-                            "a function at the top of a file computes only, so it has no `{}`",
-                            t.text
-                        )
-                    } else {
-                        format!(
-                            "`{}` computes only, so it has no `{}`",
-                            self.holder_name(),
-                            t.text
-                        )
-                    },
-                )
-                .help("pass what it needs as a parameter")
-            }));
-            return error_expr(range);
-        }
-        // `holder` is whoever carries the component: for a component on a body,
-        // that body; for one on an item (O6), the player holding it [decided under
-        // the owner's delegation, 2026-11-11].
-        if t.text == "entity" || t.text == "holder" {
-            return Expr {
-                kind: ExprKind::SelfEntity,
-                ty: Ty::Entity,
-                range,
-            };
+        // A name the unit's kind reads without declaring it (Manifold's `entity`,
+        // `block`, `item`), or one the host's dialect makes something of (`team`).
+        if let Some(e) = self.implicit_name(t, range) {
+            return e;
         }
         if t.text == "none" {
             return Expr {
@@ -6880,6 +6834,65 @@ impl Cx<'_> {
         }
         self.unknown_name(t);
         error_expr(range)
+    }
+
+    /// A name the code reads without declaring it: what the host's dialect makes of
+    /// it first ([`crate::dialect::Query::Name`]), then a receiver of the unit's kind
+    /// ([`Receiver`]): its carrier, which a unit on no entity has none of; or the
+    /// host's global of the name, which only code of a kind that declares it reads.
+    /// `None` for any other name. Out of line (call K).
+    #[inline(never)]
+    fn implicit_name(&mut self, t: &SyntaxToken, range: TextRange) -> Option<Expr> {
+        let dialect = self.cx.dialect;
+        let mut api = crate::dialect::BodyApi::new(self);
+        if let Some(e) = dialect.resolve(&mut api, crate::dialect::Query::Name(t, range)) {
+            return Some(e);
+        }
+        let profile = &self.cx.prelude.surface;
+        let own = self
+            .component
+            .kind()
+            .and_then(|k| k.word(profile))
+            .and_then(|k| profile.receiver(k, &t.text));
+        match own {
+            // The entity the unit is on [decided under the owner's delegation,
+            // 2026-11-11: a component on an item is on the player holding it].
+            Some(Receiver::Carrier) => Some(Expr {
+                kind: ExprKind::SelfEntity,
+                ty: Ty::Entity,
+                range,
+            }),
+            // The host's global, found with the others.
+            Some(Receiver::Global) => None,
+            None if profile.is_receiver(&t.text, Receiver::Global) => {
+                self.unknown_name(t);
+                Some(error_expr(range))
+            }
+            // A unit on no entity: a struct's code, a tool's [E5].
+            None if profile.is_receiver(&t.text, Receiver::Carrier) => {
+                self.report(diag(|| {
+                    Diagnostic::error(
+                        "P0441",
+                        t.range,
+                        if self.component.is_free() {
+                            format!(
+                                "a function at the top of a file computes only, so it has no `{}`",
+                                t.text
+                            )
+                        } else {
+                            format!(
+                                "`{}` computes only, so it has no `{}`",
+                                self.holder_name(),
+                                t.text
+                            )
+                        },
+                    )
+                    .help("pass what it needs as a parameter")
+                }));
+                Some(error_expr(range))
+            }
+            None => None,
+        }
     }
 
     /// The unfiltered `Entity` handler parameter `e` names, if it is one.
@@ -7061,7 +7074,7 @@ impl Cx<'_> {
         // The host calls checked as forms of their own go through one call site, out
         // of line: each `return` here holds a value in this frame, a level of every
         // nested host call (call K; batch K).
-        if is_host_form(&member) {
+        if self.is_host_form(&member) {
             return self.host_form(receiver, member, n, args, range, how);
         }
         // A level of every nested call of a host function: across its arguments it
@@ -7077,7 +7090,7 @@ impl Cx<'_> {
         self.host_fn_end(receiver, f, checked, n, range, how)
     }
 
-    /// A host call checked as a form of its own ([`is_host_form`]).
+    /// A host call checked as a form of its own ([`Self::is_host_form`]).
     #[inline(never)]
     fn host_form(
         &mut self,
@@ -7089,20 +7102,10 @@ impl Cx<'_> {
         how: How,
     ) -> Expr {
         match member.target.as_deref() {
-            // `requests.send(AuctionHouse.buy, …)`: its values are the request's
-            // [A7, P6; items-screens-1].
-            Some(REQUEST_SEND) => self.request_send(receiver, member, n, args, range, how),
-            // `Loot.roll(@game:bloom_pick)`: a list of the stacks rolled, given the
-            // call's place [B7; blocks-1b].
-            Some(LOOT_ROLL) => self.loot_roll(receiver, member, n, args, range, how),
-            // `analytics.emit("wave.end", wave: 3)`: each labelled value a field
-            // [TIER-2 A4].
-            Some(ANALYTICS_EMIT) => self.analytics_emit(receiver, member, n, args, range, how),
-            // `world.spawn(glitch, at: p, with: Bug(speed: 2.0))`: the thing's first
-            // values [TIER-2 D6; reach].
-            Some(SPAWN) => self.spawn_form(receiver, member, n, args, range, how),
             // `world.fill(…)` takes ticks: only waited [B6; world-fill]. Waited, it is
             // a host call as any other.
+            // bridge(stage 5): a waited host call is a member's attribute, and the
+            // wait's node (`WaitKind::Fill`) a host's.
             Some(t) if is_world_edit(t) => {
                 if self.fill_at.take() != Some(range) {
                     return self.fill_not_waited(&member.name, args, range);
@@ -7113,10 +7116,38 @@ impl Cx<'_> {
                 let checked = self.args_with(&f.member.name, &f.params, &f.defaults, args, range);
                 self.host_fn_end(receiver, f, checked, n, range, how)
             }
-            // `player.open_screen(@game:auction, on: house)`: what the screen is about
-            // [C5; items-screens-1].
-            _ => self.screen_open(receiver, member, n, args, range, how),
+            // A form the host's profile lists: its dialect checks the call
+            // (Manifold's `requests.send`, `Loot.roll`, `analytics.emit`,
+            // `world.spawn` and `open_screen`).
+            _ => {
+                let dialect = self.cx.dialect;
+                let call = crate::dialect::HostFormCall {
+                    receiver,
+                    member,
+                    args,
+                    form: crate::dialect::HostForm {
+                        name: n,
+                        range,
+                        handled: how.handled,
+                    },
+                };
+                let mut api = crate::dialect::BodyApi::new(self);
+                dialect
+                    .resolve(&mut api, crate::dialect::Query::HostForm(call))
+                    .unwrap_or_else(|| error_expr(range))
+            }
         }
+    }
+
+    /// Whether `member` is a host call the checker takes as a form of its own: an
+    /// edit of the world, only waited, or a form the host's profile lists
+    /// ([`patina_host::surface::SurfaceProfile::host_forms`]), which its dialect
+    /// checks.
+    fn is_host_form(&self, member: &crate::prelude::HostMember) -> bool {
+        member
+            .target
+            .as_deref()
+            .is_some_and(|t| is_world_edit(t) || self.cx.prelude.surface.is_host_form(t))
     }
 
     /// Whether a fill's or a replace's `undo:` is `true`, written so at the call: it
@@ -8149,16 +8180,6 @@ impl Cx<'_> {
         error_expr(range)
     }
 
-    /// Whether this component is a team kind's: its key is a `team_kind` the data
-    /// declares (`Party` of `base:party`).
-    fn own_team_kind(&self) -> bool {
-        self.cx
-            .prelude
-            .component_keys
-            .get(&self.component.name)
-            .is_some_and(|key| self.cx.assets.has(key, "team_kind"))
-    }
-
     /// Whether `base` is the bare word `realm`, the realm's [K7]. Out of line (call
     /// K): `call` is a level of every nested call.
     #[inline(never)]
@@ -8780,196 +8801,6 @@ impl Cx<'_> {
             range,
         };
         remote_of(Box::new(on), ci, range)
-    }
-
-    /// `world.spawn(kind, at: place, with: Bug(speed: 2.0))`: the spawn, and the new
-    /// thing's `Bug` from its first tick, each var as `with:` gives it or as `Bug`
-    /// declares it [TIER-2 D6; reach]; `with: [Bug(…), Glow(…)]` gives several
-    /// [the owner's decision 7, 2026-12-04]. The call's arguments are the spawn's,
-    /// then how many components, each one's index and a mask of its vars given (bit
-    /// `i` for var `i`), then their values, component by component, in the vars'
-    /// order. Without `with:` it is the spawn as before.
-    #[inline(never)]
-    fn spawn_form(
-        &mut self,
-        receiver: Box<Expr>,
-        member: Box<crate::prelude::HostMember>,
-        n: &SyntaxToken,
-        args: &[ast::Arg<'_>],
-        range: TextRange,
-        how: How,
-    ) -> Expr {
-        let with = args
-            .iter()
-            .position(|a| a.label().is_some_and(|t| t.text == "with"));
-        let rest: Vec<ast::Arg<'_>> = args
-            .iter()
-            .enumerate()
-            .filter(|(i, _)| Some(*i) != with)
-            .map(|(_, a)| *a)
-            .collect();
-        let Some(f) = self.host_fn_head(member, &rest) else {
-            if let Some(w) = with.and_then(|i| args[i].value()) {
-                self.expr(w, None);
-            }
-            return error_expr(range);
-        };
-        let mut checked = self.args_with(&f.member.name, &f.params, &f.defaults, &rest, range);
-        if let Some(w) = with {
-            match self.spawn_start(args[w], range) {
-                Some(start) => checked.extend(start),
-                None => return error_expr(range),
-            }
-        }
-        self.host_fn_end(receiver, f, checked, n, range, how)
-    }
-
-    /// `with: Bug(speed: 2.0)`, or several components at once, `with: [Bug(speed:
-    /// 2.0), Glow(level: 3)]`: how many components, each one's index and the mask of
-    /// its vars given, then the given vars' values, component by component in the
-    /// list's order [TIER-2 D6; the owner's decision 7, 2026-12-04]; `None` when it
-    /// is a mistake (reported).
-    fn spawn_start(&mut self, arg: ast::Arg<'_>, range: TextRange) -> Option<Vec<Expr>> {
-        let at = arg.value().map_or(range, |v| v.range());
-        let v = arg.value()?;
-        let (elements, listed) = match v.kind() {
-            AK::List(items) => (items, true),
-            _ => (vec![v], false),
-        };
-        if elements.is_empty() {
-            self.report(diag(|| {
-                Diagnostic::error(
-                    "P0332",
-                    at,
-                    "`with:` gives at least one component: `with: [Bug(speed: 2.0), Glow()]`",
-                )
-                .help("leave `with:` out for a thing with only its prefab's data")
-            }));
-            return None;
-        }
-        let mut groups: Vec<(usize, u64, Vec<Expr>)> = Vec::new();
-        let mut ok = true;
-        for element in elements {
-            let Some((ci, mask, values)) = self.spawn_one(element, listed) else {
-                ok = false;
-                continue;
-            };
-            if groups.iter().any(|(c, ..)| *c == ci) {
-                let name = self.cx.components[ci].name.clone();
-                let at = element.range();
-                self.report(diag(|| {
-                    Diagnostic::error("P0333", at, format!("`with:` gives `{name}` twice"))
-                        .help("give each component once, with all the vars it starts with")
-                }));
-                ok = false;
-                continue;
-            }
-            groups.push((ci, mask, values));
-        }
-        if !ok {
-            return None;
-        }
-        let int = |n: i64| Expr {
-            kind: ExprKind::Int(n),
-            ty: Ty::Int,
-            range: at,
-        };
-        let mut out = vec![int(groups.len() as i64)];
-        for (ci, mask, _) in &groups {
-            out.push(int(*ci as i64));
-            out.push(int(*mask as i64));
-        }
-        out.extend(groups.into_iter().flat_map(|(.., values)| values));
-        Some(out)
-    }
-
-    /// One component of `with:`, `Bug(speed: 2.0)`: its index, the mask of the vars
-    /// given and their values in the vars' order; `None` when it is a mistake
-    /// (reported). `listed` says it is an item of `with:`'s list.
-    fn spawn_one(&mut self, v: ast::Expr<'_>, listed: bool) -> Option<(usize, u64, Vec<Expr>)> {
-        let at = v.range();
-        let shape = |this: &mut Self| {
-            this.report(diag(|| {
-                let what = match listed {
-                    true => "each of `with:`'s items is a component of this mod and the first values of its vars: `with: [Bug(speed: 2.0), Glow()]`",
-                    false => "`with:` gives a component of this mod and the first values of its vars: `with: Bug(speed: 2.0)`",
-                };
-                Diagnostic::error("P0332", at, what)
-                .help("a var `with:` doesn't name starts as the component declares it; its settings are the prefab's data")
-            }));
-        };
-        let AK::Call {
-            callee: Some(callee),
-            args: given,
-        } = v.kind()
-        else {
-            self.expr(v, None);
-            shape(self);
-            return None;
-        };
-        let ci = match callee.kind() {
-            AK::Name(t) => self.cx.components.iter().position(|c| {
-                c.name == t.text && c.is_attached() && c.foreign.is_none() && c.client.is_none()
-            }),
-            _ => None,
-        };
-        let Some(ci) = ci else {
-            self.args_alone(Some(given.as_slice()));
-            shape(self);
-            return None;
-        };
-        let vars: Vec<(String, Ty)> = self.cx.components[ci]
-            .vars
-            .iter()
-            .map(|v| (v.name.clone(), v.ty))
-            .collect();
-        let cname = self.cx.components[ci].name.clone();
-        let mut values: Vec<(usize, Expr)> = Vec::new();
-        let mut ok = true;
-        for a in &given {
-            let Some(value) = a.value() else { continue };
-            let label = a.label();
-            let found = label.and_then(|t| vars.iter().position(|(n, _)| *n == t.text));
-            let Some(i) = found.filter(|i| *i < SPAWN_WITH_VARS) else {
-                self.expr(value, None);
-                let what = match label {
-                    Some(t) => format!("`{cname}` has no var `{}`", t.text),
-                    None => "each of `with:`'s values is named by its var: `Bug(speed: 2.0)`"
-                        .to_string(),
-                };
-                let at = label.map_or(value.range(), |t| t.range);
-                self.report(diag(|| {
-                    Diagnostic::error("P0333", at, what)
-                        .help("`with:` names vars; a setting is the prefab's data, and a function's value is set on a later tick")
-                }));
-                ok = false;
-                continue;
-            };
-            if values.iter().any(|(j, _)| *j == i) {
-                self.expr(value, None);
-                let name = vars[i].0.clone();
-                let at = label.map_or(value.range(), |t| t.range);
-                self.report(diag(|| {
-                    Diagnostic::error("P0333", at, format!("`with:` gives `{name}` twice"))
-                }));
-                ok = false;
-                continue;
-            }
-            let want = vars[i].1;
-            let e = Box::new(self.expr(value, Some(want)));
-            let mut out = Vec::new();
-            self.arg_fits(e, want, &cname, &vars[i].0, &mut out, value);
-            match out.pop() {
-                Some(e) if !e.ty.is_error() => values.push((i, e)),
-                _ => ok = false,
-            }
-        }
-        if !ok {
-            return None;
-        }
-        values.sort_by_key(|(i, _)| *i);
-        let mask = values.iter().fold(0u64, |m, (i, _)| m | (1u64 << i));
-        Some((ci, mask, values.into_iter().map(|(_, e)| e).collect()))
     }
 
     /// `crypt.Waves?.f()` as a statement: when the world is open and its carrier
@@ -10196,617 +10027,6 @@ impl Cx<'_> {
         let mut member = member;
         member.result = Ty::opt(Ty::block_state(&key));
         Some(member)
-    }
-
-    /// `requests.send(AuctionHouse.buy, listing: 3, on: house)` in client code
-    /// [A7, P6; items-screens-1]: the first argument names a request of one of the
-    /// mod's components, written out (P0862 otherwise, P0863 for no such component,
-    /// P0864 for no such request); the rest are its handler's values after the
-    /// sender, by their names and with their defaults, and `on:`, the entity it is
-    /// about, this component's own when it is left out. A record is not sent from
-    /// client code (P0865). The call carries the request as `Component.name`.
-    #[inline(never)]
-    /// `Loot.roll(table)` [B7; blocks-1b]: the stacks a roll gives, a list of
-    /// unique values, held where the call is: a `for` loop's list, or kept in a
-    /// local and handed on from there (the unique pass follows it, A6). The call's
-    /// place in the mod's code goes with it, so the engine draws two calls apart
-    /// and a replay draws the same.
-    fn loot_roll(
-        &mut self,
-        receiver: Box<Expr>,
-        member: Box<crate::prelude::HostMember>,
-        n: &SyntaxToken,
-        args: &[ast::Arg<'_>],
-        range: TextRange,
-        how: How,
-    ) -> Expr {
-        let Some(f) = self.host_fn_head(member, args) else {
-            return error_expr(range);
-        };
-        let mut checked = self.args_with(&f.member.name, &f.params, &f.defaults, args, range);
-        checked.push(Expr {
-            kind: ExprKind::Str(format!("{}@{}", self.component.name, range.start)),
-            ty: Ty::Str,
-            range,
-        });
-        self.host_fn_end(receiver, f, checked, n, range, how)
-    }
-
-    /// `analytics.emit("wave.end", wave: 3, won: true)` [TIER-2 A4]: the event's name
-    /// written out (P0886), then its fields, each labelled with its key (P0887) and a
-    /// bool, an int, a number (a unit's in its base unit) or a string (P0888). The call
-    /// carries one string saying all of that (`wave.end,i:wave,b:won`), then the
-    /// values.
-    #[inline(never)]
-    fn analytics_emit(
-        &mut self,
-        receiver: Box<Expr>,
-        member: Box<crate::prelude::HostMember>,
-        n: &SyntaxToken,
-        args: &[ast::Arg<'_>],
-        range: TextRange,
-        how: How,
-    ) -> Expr {
-        let first = args.first().filter(|a| a.label().is_none());
-        let name = first.and_then(|a| a.value()).map(|v| {
-            let at = v.range();
-            (self.expr(v, Some(Ty::Str)), at)
-        });
-        let rest = if first.is_some() { &args[1..] } else { args };
-        let good_name = |s: &str| {
-            !s.is_empty()
-                && s.chars().count() <= ANALYTICS_NAME_CHARS
-                && s.chars().all(|c| {
-                    c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '_' | '.' | '-')
-                })
-        };
-        let named = match &name {
-            Some((
-                Expr {
-                    kind: ExprKind::Str(s),
-                    ..
-                },
-                _,
-            )) if good_name(s) => Some(s.clone()),
-            _ => None,
-        };
-        let mut ok = true;
-        if named.is_none() {
-            let at = name.as_ref().map_or(range, |(_, at)| *at);
-            self.report(diag(|| {
-                Diagnostic::error(
-                    "P0886",
-                    at,
-                    format!(
-                        "an event's name is written out first, of lowercase letters, digits and `_ . -` ({ANALYTICS_NAME_CHARS} at most): `analytics.emit(\"wave.end\", …)`"
-                    ),
-                )
-            }));
-            ok = false;
-        }
-        if rest.len() > ANALYTICS_FIELDS {
-            let at = rest[ANALYTICS_FIELDS].value().map_or(range, |v| v.range());
-            self.report(diag(|| {
-                Diagnostic::error(
-                    "P0887",
-                    at,
-                    format!("an event carries {ANALYTICS_FIELDS} fields at most"),
-                )
-            }));
-            ok = false;
-        }
-        let mut desc = named.unwrap_or_default();
-        let mut values = Vec::new();
-        let mut seen: Vec<String> = Vec::new();
-        for a in rest {
-            let Some(v) = a.value() else { continue };
-            let at = v.range();
-            let e = self.expr(v, None);
-            let key = a.label().map(|t| t.text.clone());
-            let good_key = key.as_deref().is_some_and(|k| {
-                !k.is_empty()
-                    && k.chars().count() <= ANALYTICS_KEY_CHARS
-                    && k.chars()
-                        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
-            });
-            match &key {
-                Some(k) if good_key && !seen.contains(k) => seen.push(k.clone()),
-                Some(k) if good_key => {
-                    let k = k.clone();
-                    self.report(diag(|| {
-                        Diagnostic::error("P0887", at, format!("the event has `{k}` twice"))
-                    }));
-                    ok = false;
-                    continue;
-                }
-                _ => {
-                    self.report(diag(|| {
-                        Diagnostic::error(
-                            "P0887",
-                            at,
-                            format!(
-                                "each field of an event is labelled with its key, of lowercase letters, digits and `_` ({ANALYTICS_KEY_CHARS} at most): `analytics.emit(\"wave.end\", wave: 3)`"
-                            ),
-                        )
-                    }));
-                    ok = false;
-                    continue;
-                }
-            }
-            let tag = match e.ty {
-                Ty::Bool => 'b',
-                Ty::Str => 's',
-                Ty::Error => {
-                    ok = false;
-                    continue;
-                }
-                t => match patina_ir_flat(t) {
-                    Some(c) => c,
-                    None => {
-                        let shown = t.name(&self.cx);
-                        self.report(diag(|| {
-                            Diagnostic::error(
-                                "P0888",
-                                at,
-                                format!("an event's field is a bool, an int, a number or a string, not a `{shown}`"),
-                            )
-                            .help("send what the team will count: a record's id, a case's name as a string, a count")
-                        }));
-                        ok = false;
-                        continue;
-                    }
-                },
-            };
-            desc.push(',');
-            desc.push(tag);
-            desc.push(':');
-            desc.push_str(key.as_deref().unwrap_or_default());
-            values.push(e);
-        }
-        if !ok {
-            return error_expr(range);
-        }
-        let mut checked = vec![Expr {
-            kind: ExprKind::Str(desc),
-            ty: Ty::Str,
-            range,
-        }];
-        checked.extend(values);
-        let f = Box::new(HostFn {
-            member,
-            params: Vec::new(),
-            defaults: Vec::new(),
-        });
-        self.host_fn_end(receiver, f, checked, n, range, how)
-    }
-
-    fn request_send(
-        &mut self,
-        receiver: Box<Expr>,
-        member: Box<crate::prelude::HostMember>,
-        n: &SyntaxToken,
-        args: &[ast::Arg<'_>],
-        range: TextRange,
-        how: How,
-    ) -> Expr {
-        let first = args
-            .first()
-            .filter(|a| a.label().is_none())
-            .and_then(|a| a.value());
-        let named = first.as_ref().and_then(|v| match v.kind() {
-            AK::Field {
-                base: Some(b),
-                name: Some(r),
-            } => match b.kind() {
-                AK::Name(c) => Some((c.text.clone(), r.text.clone(), v.range())),
-                _ => None,
-            },
-            _ => None,
-        });
-        let Some((comp, req, at)) = named else {
-            let at = first.as_ref().map_or(range, |v| v.range());
-            self.report(diag(|| {
-                Diagnostic::error(
-                    "P0862",
-                    at,
-                    "`requests.send` names the request first, written out: `requests.send(AuctionHouse.buy, …)`",
-                )
-            }));
-            self.args_alone(Some(args.get(1..).unwrap_or(&[])));
-            return error_expr(range);
-        };
-        let Some(ci) = self
-            .component_named(&comp)
-            .filter(|ci| self.cx.components[*ci].foreign.is_none())
-        else {
-            self.report(diag(|| {
-                Diagnostic::error(
-                    "P0863",
-                    at,
-                    format!("`{comp}` is not one of this mod's components: client code sends only to its own mod's requests"),
-                )
-            }));
-            self.args_alone(Some(&args[1..]));
-            return error_expr(range);
-        };
-        let Some(h) = self.cx.components[ci]
-            .handlers
-            .iter()
-            .find(|h| h.request.as_deref() == Some(req.as_str()))
-            .cloned()
-        else {
-            let have: Vec<String> = self.cx.components[ci]
-                .handlers
-                .iter()
-                .filter_map(|h| h.request.clone())
-                .collect();
-            self.report(diag(|| {
-                Diagnostic::error(
-                    "P0864",
-                    at,
-                    format!("`{comp}` has no request `{req}`"),
-                )
-                .help(match have.is_empty() {
-                    true => format!("`{comp}` handles no request: give it `on request {req}(player: Player, …)`"),
-                    false => format!("its requests: {}", have.join(", ")),
-                })
-            }));
-            self.args_alone(Some(&args[1..]));
-            return error_expr(range);
-        };
-        // Its values, after the sender.
-        let mut params: Vec<(String, Ty)> = Vec::new();
-        let mut defaults: Vec<Option<Const>> = Vec::new();
-        for p in h.params.iter().skip(1) {
-            let inner = match p.ty {
-                Ty::Opt(t) => *t,
-                t => t,
-            };
-            if matches!(inner, Ty::Struct(_)) {
-                let pn = p.name.clone();
-                self.report(diag(|| {
-                    Diagnostic::error(
-                        "P0865",
-                        at,
-                        format!("`{req}`'s `{pn}` is a record, which client code does not send yet"),
-                    )
-                    .help("a screen's button sends a record by its id; from client code send its id as a `string`")
-                }));
-                self.args_alone(Some(&args[1..]));
-                return error_expr(range);
-            }
-            params.push((p.label.clone().unwrap_or_else(|| p.name.clone()), p.ty));
-            defaults.push(p.default.clone());
-        }
-        // `on:` is apart from the values: this component's entity when left out.
-        let on_arg = args[1..]
-            .iter()
-            .copied()
-            .find(|a| a.label().is_some_and(|t| t.text == "on"));
-        let values: Vec<ast::Arg<'_>> = args[1..]
-            .iter()
-            .copied()
-            .filter(|a| a.label().is_none_or(|t| t.text != "on"))
-            .collect();
-        let mut checked = vec![Expr {
-            kind: ExprKind::Str(format!("{comp}.{req}")),
-            ty: Ty::Str,
-            range: at,
-        }];
-        checked.extend(self.args_with(&req, &params, &defaults, &values, range));
-        let on = match on_arg {
-            Some(a) => self
-                .args_with(
-                    "send",
-                    &[("on".to_string(), Ty::Entity)],
-                    &[None],
-                    &[a],
-                    range,
-                )
-                .pop()
-                .unwrap_or_else(|| error_expr(range)),
-            None => Expr {
-                kind: ExprKind::SelfEntity,
-                ty: Ty::Entity,
-                range,
-            },
-        };
-        checked.push(on);
-        let f = Box::new(HostFn {
-            member,
-            params: Vec::new(),
-            defaults: Vec::new(),
-        });
-        self.host_fn_end(receiver, f, checked, n, range, how)
-    }
-
-    /// `open_screen(@game:auction, on: house)` [C5, P6; items-screens-1]: the screen
-    /// is written out (P0870), so what it is about is known from its document; a
-    /// screen about an entity takes it `on:` (P0866), any other refuses `on:`
-    /// (P0867); a team's screen opens on the team (P0868, and never from client
-    /// code); a block's is not opened from scripts yet (P0869). The call carries the
-    /// subject's place in [`SCREEN_SUBJECTS`] after its arguments.
-    #[inline(never)]
-    fn screen_open(
-        &mut self,
-        receiver: Box<Expr>,
-        member: Box<crate::prelude::HostMember>,
-        n: &SyntaxToken,
-        args: &[ast::Arg<'_>],
-        range: TextRange,
-        how: How,
-    ) -> Expr {
-        let (params, defaults) = host_params(&member);
-        let key = args
-            .first()
-            .and_then(|a| a.value())
-            .and_then(|v| match v.kind() {
-                AK::Literal(t) if t.kind == SyntaxKind::Asset => {
-                    Some((t.text.trim_start_matches('@').to_string(), t.range))
-                }
-                _ => None,
-            });
-        // A screen about a block, opened for a player from that block's own code
-        // `on: block`: the prelude's `open_block_screen` [screens-text-1].
-        if let Some(hidden) = self.block_screen(&key, &member, args) {
-            let (params, defaults) = host_params(&hidden);
-            let checked = self.args_with(&hidden.name, &params, &defaults, args, range);
-            let f = Box::new(HostFn {
-                member: Box::new(hidden),
-                params: Vec::new(),
-                defaults: Vec::new(),
-            });
-            return self.host_fn_end(receiver, f, checked, n, range, how);
-        }
-        let checked = self.args_with(&member.name, &params, &defaults, args, range);
-        let Some((key, at)) = key else {
-            let at = args
-                .first()
-                .and_then(|a| a.value())
-                .map_or(range, |v| v.range());
-            self.report(diag(|| {
-                Diagnostic::error(
-                    "P0870",
-                    at,
-                    "the screen opened is written out (`@game:auction`), so what it is about is known",
-                )
-            }));
-            return error_expr(range);
-        };
-        // An unknown screen: its argument's own check says so.
-        let subject = SCREEN_SUBJECTS
-            .iter()
-            .chain(std::iter::once(&"block"))
-            .find(|s| self.cx.assets.has(&format!("{key}#{s}"), "screen_subject"))
-            .copied();
-        let Some(subject) = subject else {
-            return error_expr(range);
-        };
-        let on_given = args
-            .iter()
-            .any(|a| a.label().is_some_and(|t| t.text == "on"));
-        let on_team = member.target.as_deref() == Some("guest:screen.open_team");
-        let client = self.component.client.is_some();
-        let refusal: Option<(&'static str, String, Option<String>)> = match subject {
-            "block" if client => Some((
-                "P0869",
-                format!("`@{key}` is about a block: client code doesn't open one"),
-                None,
-            )),
-            "block" => Some((
-                "P0869",
-                format!(
-                    "`@{key}` is about a block: it opens for one player from that block's own code, `on: block`"
-                ),
-                Some(format!(
-                    "`player.open_screen(@{key}, on: block)` in the block's `on use` or another of its handlers"
-                )),
-            )),
-            "entity" if !on_given => Some((
-                "P0866",
-                format!("`@{key}` is about an entity: open it `on:` the one it shows"),
-                Some(format!("`{}(@{key}, on: thing)`", member.name)),
-            )),
-            "entity" => None,
-            "team" if client => Some((
-                "P0868",
-                format!("`@{key}` is about a team: client code doesn't open one"),
-                None,
-            )),
-            "team" if !on_team => Some((
-                "P0868",
-                format!("`@{key}` is about a team: open it on the team"),
-                Some(format!(
-                    "`team.open_screen(@{key})` opens it for each of its players"
-                )),
-            )),
-            _ if on_given => Some((
-                "P0867",
-                format!("`@{key}` is about the {subject}, not an entity: it takes no `on:`"),
-                None,
-            )),
-            _ => None,
-        };
-        if let Some((code, words, help)) = refusal {
-            self.report(diag(|| {
-                let d = Diagnostic::error(code, at, words);
-                match help {
-                    Some(h) => d.help(h),
-                    None => d,
-                }
-            }));
-            return error_expr(range);
-        }
-        if subject == "entity" {
-            // Client code opens a screen about an entity with what this machine has:
-            // never one that shows a `sync(viewers)` var, which only the players the
-            // server opened a screen for have [P6; the owner's decision, 2026-12-05].
-            if client && let Some((comp, var)) = self.screen_shows_viewers(&key) {
-                self.report(diag(|| {
-                    Diagnostic::error(
-                        "P0891",
-                        at,
-                        format!(
-                            "`@{key}` shows `{comp}.{var}`, which is `sync(viewers)`: only the players the server opened a screen for have it, so client code doesn't open this screen"
-                        ),
-                    )
-                    .help(format!(
-                        "open it from server code: send a request whose handler calls `player.open_screen(@{key}, on: …)`"
-                    ))
-                }));
-                return error_expr(range);
-            }
-            // `on:` carries what the screen needs, as a parameter's `with` asks [C5].
-            if let Some(on) = checked.get(1) {
-                self.on_carries(&key, on);
-            }
-        }
-        let place = SCREEN_SUBJECTS
-            .iter()
-            .position(|s| *s == subject)
-            .unwrap_or(0);
-        let mut checked = checked;
-        checked.push(Expr {
-            kind: ExprKind::Int(place as i64),
-            ty: Ty::Int,
-            range: at,
-        });
-        let f = Box::new(HostFn {
-            member,
-            params: Vec::new(),
-            defaults: Vec::new(),
-        });
-        self.host_fn_end(receiver, f, checked, n, range, how)
-    }
-
-    /// The mod's component (own or a dependency's, by the name the mod holds it under)
-    /// whose engine key is `key` (`game:auction_house`).
-    fn component_keyed(&self, key: &str) -> Option<String> {
-        let prelude = self.cx.prelude;
-        let own = prelude.key_ns(&prelude.module);
-        self.cx
-            .components
-            .iter()
-            .filter(|c| c.is_attached() && c.foreign.is_none())
-            .find(|c| format!("{own}:{}", crate::items::snake(&c.name)) == key)
-            .map(|c| c.name.clone())
-            .or_else(|| {
-                prelude
-                    .dep_components
-                    .iter()
-                    .find(|(m, n, _)| {
-                        format!("{}:{}", prelude.key_ns(m), crate::items::snake(n)) == key
-                    })
-                    .map(|(_, _, held)| held.clone())
-            })
-    }
-
-    /// The first `sync(viewers)` var screen `key` shows, by its component's name and
-    /// the var's: what the build read of the screen's bindings (its own screens' and
-    /// its dependencies'), against the mod's own components and the vars its
-    /// dependencies' surfaces mark [P6; A5].
-    fn screen_shows_viewers(&self, key: &str) -> Option<(String, String)> {
-        let prefix = format!("{key}#");
-        let mut paths: Vec<&str> = self
-            .cx
-            .assets
-            .iter()
-            .filter(|(_, kind)| *kind == "screen_bind")
-            .filter_map(|(k, _)| k.strip_prefix(prefix.as_str()))
-            .collect();
-        paths.sort_unstable();
-        paths.into_iter().find_map(|path| {
-            // A list source (`all(game:score, …)`) shows no var of its own.
-            if path.starts_with("all(") || path.starts_with("members(") {
-                return None;
-            }
-            let bound = path.rsplit('/').next().unwrap_or(path);
-            let mut chain = bound.split('.');
-            let comp_key = chain.next()?;
-            if let Some(var) = bound.split('.').nth(1)
-                && self
-                    .cx
-                    .prelude
-                    .dep_viewers
-                    .contains(&format!("{comp_key}.{var}"))
-            {
-                return Some((comp_key.to_string(), var.to_string()));
-            }
-            let comp = self.component_keyed(comp_key)?;
-            let var = chain.next()?;
-            let c = self
-                .cx
-                .components
-                .iter()
-                .find(|c| c.is_attached() && c.foreign.is_none() && c.name == comp)?;
-            let (_, v) = c.var(var)?;
-            (v.audience == crate::items::Audience::Viewers).then(|| (comp, var.to_string()))
-        })
-    }
-
-    /// `open_screen(@key, on: x)`: `x` carries the component the screen's document
-    /// says it is about (`subject: Entity(with: "game:stall")`), as a parameter's
-    /// `with` asks: P0212 where it is known not to [C5].
-    fn on_carries(&mut self, key: &str, on: &Expr) {
-        let prefix = format!("{key}#");
-        let Some(with) = self
-            .cx
-            .assets
-            .iter()
-            .filter(|(_, kind)| *kind == "screen_with")
-            .find_map(|(k, _)| k.strip_prefix(prefix.as_str()))
-            .map(str::to_string)
-        else {
-            return;
-        };
-        let Some(comp) = self.component_keyed(&with) else {
-            return;
-        };
-        let on = match &on.kind {
-            ExprKind::Some(x) => x.as_ref(),
-            _ => on,
-        };
-        if on.ty == Ty::Error || self.carries(on, &comp) != Some(false) {
-            return;
-        }
-        let needs = format!("`@{key}` is about an entity with a {comp}");
-        if !self.missing_with_at_local(on, &comp, Some((on.range, needs.clone()))) {
-            self.missing_with_here(
-                on.range,
-                &comp,
-                format!("this might not have a {comp}, and {needs}"),
-            );
-        }
-    }
-
-    /// The prelude's `Player.open_block_screen`, when this is `player.open_screen(@s,
-    /// on: block)` in a block's own server code and `@s` is about a block
-    /// [screens-text-1]. Anything else about a block is P0869 in [`Self::screen_open`].
-    fn block_screen(
-        &self,
-        key: &Option<(String, TextRange)>,
-        member: &crate::prelude::HostMember,
-        args: &[ast::Arg<'_>],
-    ) -> Option<crate::prelude::HostMember> {
-        let (key, _) = key.as_ref()?;
-        let about_block = self
-            .cx
-            .assets
-            .has(&format!("{key}#block"), "screen_subject");
-        let on_block = args
-            .iter()
-            .find(|a| a.label().is_some_and(|t| t.text == "on"))
-            .and_then(|a| a.value())
-            .is_some_and(|v| matches!(v.kind(), AK::Name(t) if t.text == "block"));
-        let here = self.component.is(KindClass::PerHandle) && self.component.client.is_none();
-        (about_block && on_block && here && member.target.as_deref() == Some("guest:screen.open"))
-            .then(|| {
-                self.cx
-                    .prelude
-                    .member(Ty::Player, "open_block_screen")
-                    .cloned()
-            })
-            .flatten()
     }
 
     /// `soil.moisture`: a property of a block read as a type, typed from that

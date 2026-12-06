@@ -4,20 +4,28 @@
     "component": {
       "class": "attached",
       "shape": "body",
-      "hears": { "forms": ["tick"] }
+      "hears": { "forms": ["tick"] },
+      "receivers": { "entity": "carrier", "holder": "carrier" }
     },
-    "block": { "class": "per_handle", "shape": "body", "hears": { "prefix": "Block." } },
+    "block": {
+      "class": "per_handle",
+      "shape": "body",
+      "hears": { "prefix": "Block." },
+      "receivers": { "block": "global" }
+    },
     "item": {
       "class": "per_handle_with_state",
       "shape": "body",
-      "hears": { "prefix": "Item.", "also": ["press", "release", "entity.motion.ended"] }
+      "hears": { "prefix": "Item.", "also": ["press", "release", "entity.motion.ended"] },
+      "receivers": { "item": "global", "holder": "carrier" }
     },
     "brush": { "class": "tool", "shape": "body", "side": "editor", "hears": { "only": "stroke" } },
     "gizmo": {
       "class": "attachment_for",
       "shape": "for",
       "side": "editor",
-      "hears": { "only": "draw" }
+      "hears": { "only": "draw" },
+      "receivers": { "entity": "carrier", "holder": "carrier" }
     },
     "amount": { "class": "conserved", "shape": "bare" },
     "data": { "class": "records", "shape": "in_folder" }
@@ -87,6 +95,13 @@
     "clock": "TimeOfDay"
   },
   "reserved": ["component", "sync"],
+  "host_forms": [
+    "guest:client.request",
+    "guest:loot.roll",
+    "guest:analytics.emit",
+    "guest:spawn",
+    "guest:screen.open*"
+  ],
   "words": {
     "declaration": "component",
     "holder": "component",

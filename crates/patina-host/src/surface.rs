@@ -79,6 +79,11 @@ pub struct SurfaceProfile {
     /// by role (`"holder": "component"` makes "a component's var"). A role the
     /// host doesn't fill reads as the core's own neutral noun.
     pub words: BTreeMap<String, String>,
+    /// Host forms: the host members whose calls the host's dialect checks itself,
+    /// each by its binding's target (`guest:spawn`), or a prefix of targets ending in
+    /// `*` (`guest:screen.open*`). The checker hands such a call to the dialect's
+    /// `resolve` before it reads the arguments ([`SurfaceProfile::is_host_form`]).
+    pub host_forms: Vec<String>,
 }
 
 /// One declaration kind: the word that opens it, the shape it is written in, and the
@@ -94,6 +99,31 @@ pub struct KindDecl {
     pub side: Option<String>,
     /// Which events its handlers hear.
     pub hears: KindHears,
+    /// The names its code reads without declaring them, each with what it is
+    /// (`"entity": "carrier"`: the entity a component is on). A receiver one kind
+    /// declares is no name in another kind's code ([`Receiver`]).
+    pub receivers: BTreeMap<String, Receiver>,
+}
+
+/// What a kind's receiver is: a name its code reads without declaring it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Receiver {
+    /// The entity the unit is on: its holder. Code of a unit that is on no entity
+    /// (a struct's, a tool's) has none to read.
+    Carrier,
+    /// The host's global of the name (the block Manifold's block code runs for):
+    /// only code of a kind that declares it reads it.
+    Global,
+}
+
+impl Receiver {
+    fn parse(s: &str) -> Option<Receiver> {
+        Some(match s {
+            "carrier" => Receiver::Carrier,
+            "global" => Receiver::Global,
+            _ => return None,
+        })
+    }
 }
 
 /// Which events a kind's handlers hear (`"hears": { … }` of a kind). Every field is
@@ -450,6 +480,18 @@ impl SurfaceProfile {
                     shape: tag(k, "shape", &word, KindShape::parse)?,
                     side: k.get("side").and_then(Json::as_str).map(str::to_string),
                     hears,
+                    receivers: string_map(k, "receivers", &word)?
+                        .into_iter()
+                        .map(|(name, what)| {
+                            Receiver::parse(&what)
+                                .map(|r| (name.clone(), r))
+                                .ok_or_else(|| {
+                                    format!(
+                                        "surface: `{word}`'s receiver `{name}` is `{what}`, not `carrier` or `global`"
+                                    )
+                                })
+                        })
+                        .collect::<Result<_, String>>()?,
                 },
             );
         }
@@ -543,6 +585,7 @@ impl SurfaceProfile {
         }
         p.reserved = strings(root, "reserved", "surface")?;
         p.words = string_map(root, "words", "surface")?;
+        p.host_forms = strings(root, "host_forms", "surface")?;
         p.validate()?;
         Ok(p)
     }
@@ -621,6 +664,18 @@ impl SurfaceProfile {
             .any(|p| event.starts_with(p))
     }
 
+    /// What `name` is to code of kind `kind` (by its word): one of its receivers.
+    pub fn receiver(&self, kind: &str, name: &str) -> Option<Receiver> {
+        self.kinds.get(kind)?.receivers.get(name).copied()
+    }
+
+    /// Whether some kind declares a receiver `name` of class `what`.
+    pub fn is_receiver(&self, name: &str, what: Receiver) -> bool {
+        self.kinds
+            .values()
+            .any(|k| k.receivers.get(name) == Some(&what))
+    }
+
     /// The words of the kinds of `class`, in word order.
     pub fn kind_words(&self, class: KindClass) -> impl Iterator<Item = &str> {
         self.kinds
@@ -642,6 +697,16 @@ impl SurfaceProfile {
     /// Whether code can't use `word` as a name: a keyword of this host.
     pub fn is_reserved(&self, word: &str) -> bool {
         self.reserved.iter().any(|w| w == word)
+    }
+
+    /// Whether a host member bound to `target` is a host form
+    /// ([`SurfaceProfile::host_forms`]): a target listed, or one under a listed
+    /// prefix.
+    pub fn is_host_form(&self, target: &str) -> bool {
+        self.host_forms.iter().any(|f| match f.strip_suffix('*') {
+            Some(prefix) => target.starts_with(prefix),
+            None => f == target,
+        })
     }
 
     /// The host's noun for `role`, or `default` when it has none.

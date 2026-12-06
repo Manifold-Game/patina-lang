@@ -129,3 +129,33 @@ fn a_kind_says_its_side_and_what_it_hears() {
         "surface: kind `actor` takes a handler form `frame` the host doesn't declare"
     );
 }
+
+#[test]
+fn a_kind_names_its_receivers_and_a_profile_its_host_forms() {
+    let p = SurfaceProfile::parse(
+        r#"{
+          "version": 1,
+          "kinds": {
+            "actor": { "class": "attached", "shape": "body",
+                       "receivers": { "me": "carrier" } },
+            "tile": { "class": "per_handle", "shape": "body",
+                      "receivers": { "tile": "global" } }
+          },
+          "host_forms": ["guest:spawn", "guest:ui.open*"]
+        }"#,
+    )
+    .expect("a profile");
+    assert_eq!(p.receiver("actor", "me"), Some(Receiver::Carrier));
+    assert_eq!(p.receiver("tile", "me"), None);
+    assert!(p.is_receiver("tile", Receiver::Global));
+    assert!(!p.is_receiver("me", Receiver::Global));
+    assert!(p.is_host_form("guest:spawn") && !p.is_host_form("guest:spawn.many"));
+    assert!(p.is_host_form("guest:ui.open") && p.is_host_form("guest:ui.open_for"));
+    let bad = r#"{ "version": 1, "kinds": { "actor": { "class": "attached",
+        "shape": "body", "receivers": { "me": "owner" } } } }"#;
+    assert!(
+        SurfaceProfile::parse(bad)
+            .unwrap_err()
+            .contains("receiver `me` is `owner`")
+    );
+}

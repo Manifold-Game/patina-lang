@@ -90,8 +90,8 @@ under.
 | [P0329](p03.md#p0329-a-value-that-might-be-none-is-used-as-if-it-were-there) | error | A value that might be `none` is used as if it were there | `patina-sema/check.rs` |
 | [P0330](p03.md#p0330-a-count-with-decimals-is-given-to-an-amount) | error | A count with decimals is given to an amount | `patina-sema/check.rs` |
 | [P0331](p03.md#p0331-if-let-names-a-type-the-value-isnt) | error | `if let` names a type the value isn't | `patina-sema/check.rs` |
-| [P0332](p03.md#p0332-with-gives-a-components-first-values) | error | `with:` gives a component's first values | `patina-sema/check.rs` |
-| [P0333](p03.md#p0333-with-names-a-var-the-component-doesnt-have) | error | `with:` names a var the component doesn't have | `patina-sema/check.rs` |
+| [P0332](p03.md#p0332-with-gives-a-components-first-values) | error | `with:` gives a component's first values | `patina-manifold/spawn.rs` |
+| [P0333](p03.md#p0333-with-names-a-var-the-component-doesnt-have) | error | `with:` names a var the component doesn't have | `patina-manifold/spawn.rs` |
 | [P0401](p04.md#p0401-a-types-name-starts-with-a-small-letter) | error | A type's name starts with a small letter | `patina-sema/items.rs` |
 | [P0402](p04.md#p0402-a-name-is-declared-twice-in-one-component-struct-or-enum) | error | A name is declared twice in one component, struct or enum | `patina-sema/items.rs`, `patina-sema/prelude.rs` |
 | [P0403](p04.md#p0403-a-component-handles-the-same-event-twice) | error | A component handles the same event twice | `patina-sema/items.rs` |
@@ -321,15 +321,15 @@ under.
 | [P0859](p08.md#p0859-me-camera-or-pointer-outside-client-code) | error | `me`, `camera` or `pointer` outside client code | `patina-manifold/client.rs` |
 | [P0860](p08.md#p0860-drawing-or-a-machines-own-effect-outside-client-code) | error | Drawing or a machine's own effect outside client code | `patina-manifold/client.rs` |
 | [P0861](p08.md#p0861-a-call-is-scheduled-for-later) | error | A call is scheduled for later | `patina-sema/check.rs` |
-| [P0862](p08.md#p0862-a-request-sent-isnt-named-written-out) | error | A request sent isn't named written out | `patina-sema/check.rs` |
-| [P0863](p08.md#p0863-a-request-is-sent-to-something-that-isnt-the-mods-component) | error | A request is sent to something that isn't the mod's component | `patina-sema/check.rs` |
-| [P0864](p08.md#p0864-a-component-has-no-request-of-that-name) | error | A component has no request of that name | `patina-sema/check.rs` |
-| [P0865](p08.md#p0865-a-requests-value-is-a-record-client-code-cant-send) | error | A request's value is a record client code can't send | `patina-sema/check.rs` |
-| [P0866](p08.md#p0866-a-screen-about-an-entity-is-opened-without-the-entity) | error | A screen about an entity is opened without the entity | `patina-sema/check.rs` |
-| [P0867](p08.md#p0867-a-screen-not-about-an-entity-is-given-one) | error | A screen not about an entity is given one | `patina-sema/check.rs` |
-| [P0868](p08.md#p0868-a-screen-about-a-team-is-opened-for-one-player) | error | A screen about a team is opened for one player | `patina-sema/check.rs` |
-| [P0869](p08.md#p0869-a-screen-about-a-block-is-opened-anywhere-but-its-blocks-own-code) | error | A screen about a block is opened anywhere but its block's own code | `patina-sema/check.rs` |
-| [P0870](p08.md#p0870-the-screen-opened-isnt-written-out) | error | The screen opened isn't written out | `patina-sema/check.rs` |
+| [P0862](p08.md#p0862-a-request-sent-isnt-named-written-out) | error | A request sent isn't named written out | `patina-manifold/requests.rs` |
+| [P0863](p08.md#p0863-a-request-is-sent-to-something-that-isnt-the-mods-component) | error | A request is sent to something that isn't the mod's component | `patina-manifold/requests.rs` |
+| [P0864](p08.md#p0864-a-component-has-no-request-of-that-name) | error | A component has no request of that name | `patina-manifold/requests.rs` |
+| [P0865](p08.md#p0865-a-requests-value-is-a-record-client-code-cant-send) | error | A request's value is a record client code can't send | `patina-manifold/requests.rs` |
+| [P0866](p08.md#p0866-a-screen-about-an-entity-is-opened-without-the-entity) | error | A screen about an entity is opened without the entity | `patina-manifold/screens.rs` |
+| [P0867](p08.md#p0867-a-screen-not-about-an-entity-is-given-one) | error | A screen not about an entity is given one | `patina-manifold/screens.rs` |
+| [P0868](p08.md#p0868-a-screen-about-a-team-is-opened-for-one-player) | error | A screen about a team is opened for one player | `patina-manifold/screens.rs` |
+| [P0869](p08.md#p0869-a-screen-about-a-block-is-opened-anywhere-but-its-blocks-own-code) | error | A screen about a block is opened anywhere but its block's own code | `patina-manifold/screens.rs` |
+| [P0870](p08.md#p0870-the-screen-opened-isnt-written-out) | error | The screen opened isn't written out | `patina-manifold/screens.rs` |
 | [P0871](p08.md#p0871-a-teams-members-are-changed-outside-a-team-kinds-component) | error | A team's members are changed outside a team kind's component | `patina-sema/check.rs` |
 | [P0872](p08.md#p0872-an-item-has-a-timer) | error | An item has a timer | `patina-manifold/declarations.rs` |
 | [P0873](p08.md#p0873-an-item-hears-an-event-that-isnt-its-own) | error | An item hears an event that isn't its own | `patina-manifold/declarations.rs` |
@@ -343,12 +343,12 @@ under.
 | [P0883](p08.md#p0883-an-items-held-state-read-outside-client-code) | error | An item's held state read outside client code | `patina-sema/check.rs` |
 | [P0884](p08.md#p0884-client-code-reads-an-items-plain-var) | error | Client code reads an item's plain var | `patina-sema/check.rs` |
 | [P0885](p08.md#p0885-on-catch_up-waits) | error | `on catch_up` waits | `patina-sema/check.rs` |
-| [P0886](p08.md#p0886-an-events-name-isnt-written-out) | error | an event's name isn't written out | `patina-sema/check.rs` |
-| [P0887](p08.md#p0887-an-events-field-has-no-key-or-has-it-twice) | error | an event's field has no key, or has it twice | `patina-sema/check.rs` |
-| [P0888](p08.md#p0888-an-events-field-isnt-a-scalar) | error | an event's field isn't a scalar | `patina-sema/check.rs` |
+| [P0886](p08.md#p0886-an-events-name-isnt-written-out) | error | an event's name isn't written out | `patina-manifold/analytics.rs` |
+| [P0887](p08.md#p0887-an-events-field-has-no-key-or-has-it-twice) | error | an event's field has no key, or has it twice | `patina-manifold/analytics.rs` |
+| [P0888](p08.md#p0888-an-events-field-isnt-a-scalar) | error | an event's field isn't a scalar | `patina-manifold/analytics.rs` |
 | [P0889](p08.md#p0889-undo-isnt-written-at-the-call) | error | `undo:` isn't written at the call | `patina-sema/check.rs` |
 | [P0890](p08.md#p0890-a-loop-never-waits) | warning | A loop never waits | `patina-sema/check.rs` |
-| [P0891](p08.md#p0891-client-code-opens-a-screen-that-shows-syncviewers-state) | error | Client code opens a screen that shows `sync(viewers)` state | `patina-sema/check.rs` |
+| [P0891](p08.md#p0891-client-code-opens-a-screen-that-shows-syncviewers-state) | error | Client code opens a screen that shows `sync(viewers)` state | `patina-manifold/screens.rs` |
 | [P0902](p09.md#p0902-a-quantity-is-counted-in-ticks-or-in-a-unit-the-compiler-doesnt-know) | error | A quantity is counted in ticks, or in a unit the compiler doesn't know | `patina-sema/items.rs`, `patina-syntax/grammar.rs` |
 | [P0903](p09.md#p0903-values-of-this-kind-cant-be-compared-or-matched) | error | Values of this kind can't be compared or matched | `patina-sema/check.rs` |
 | [P0904](p09.md#p0904-only-a-function-named-by-its-name-can-be-called) | error | Only a function named by its name can be called | `patina-sema/check.rs` |

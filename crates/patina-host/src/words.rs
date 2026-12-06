@@ -127,6 +127,7 @@ pub fn merge<'s>(
     let mut words = Table::new("message word");
     let mut clock: Option<(String, &str)> = None;
     let mut reserved: Vec<String> = Vec::new();
+    let mut host_forms: Vec<String> = Vec::new();
     for (source, p) in sources {
         // Taken apart whole, so a table added to the profile stops this compiling
         // until it is joined here.
@@ -142,6 +143,7 @@ pub fn merge<'s>(
             types,
             reserved: r,
             words: w,
+            host_forms: hf2,
         } = p;
         let TypeSurface {
             reprs: rp,
@@ -177,6 +179,11 @@ pub fn merge<'s>(
                 reserved.push(word.clone());
             }
         }
+        for target in hf2 {
+            if !host_forms.contains(target) {
+                host_forms.push(target.clone());
+            }
+        }
     }
     let mut out = SurfaceProfile {
         kinds: kinds.done(),
@@ -189,6 +196,7 @@ pub fn merge<'s>(
         handler_forms: forms.done(),
         reserved,
         words: words.done(),
+        host_forms,
         ..SurfaceProfile::default()
     };
     out.types.reprs = reprs.done();

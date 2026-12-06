@@ -9,6 +9,9 @@
 //! - over the whole mod's signatures ([`Dialect::mod_signatures`]): editor code's
 //!   gizmos and brushes [E1 to E5], and brain files against the components both
 //!   ways [H2];
+//! - at the calls of its host forms ([`Dialect::resolve`], [`forms`]): a request
+//!   sent [A7], a loot roll [B7], an analytics event [TIER-2 A4], a spawn's first
+//!   values [TIER-2 D6] and a screen opened [C5];
 //! - at the end of each typed body ([`Dialect::finish_body`]): a block's properties
 //!   kept in range [B2];
 //! - the bodies the compiler makes ([`Dialect::made_bodies`]): a getter for what a
@@ -28,8 +31,10 @@ pub mod client;
 pub mod codes;
 pub mod declarations;
 pub mod editor;
+pub mod forms;
 pub mod hooks;
 pub mod mint_grants;
+pub mod names;
 pub mod permissions;
 pub mod predict;
 pub mod ranges;
@@ -39,7 +44,7 @@ pub mod scripts;
 use crate::kinds::ManifoldKinds;
 use patina_sema::dialect::{
     BodyApi, Dialect, DialectMemory, HostProfile, ItemApi, ItemStep, MadeIn, ModBodies, ModOutputs,
-    ModSigs, Summaries,
+    ModSigs, Query, Summaries,
 };
 use patina_sema::{BodyRef, Diagnostic, TypedBody};
 
@@ -96,6 +101,18 @@ impl Dialect for ManifoldDialect {
         let mut names = std::mem::take(m.memory::<BrainNames>());
         out.extend(names.gone(assets, m.units()));
         *m.memory::<BrainNames>() = names;
+    }
+
+    /// Manifold's host forms ([`forms`]): `requests.send`, `Loot.roll`,
+    /// `analytics.emit`, `world.spawn` and `open_screen`; and its names beyond its
+    /// kinds' receivers ([`names`]): `team`, and what is no entity.
+    #[inline(never)]
+    fn resolve(&self, cx: &mut BodyApi<'_>, q: Query<'_>) -> Option<patina_sema::thir::Expr> {
+        match q {
+            Query::HostForm(call) => forms::check(cx, call),
+            Query::Name(t, range) => names::name(cx, t, range),
+            _ => None,
+        }
     }
 
     #[inline(never)]
