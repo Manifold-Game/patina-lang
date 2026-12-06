@@ -1,0 +1,352 @@
+# Proposal: a host-neutral Patina core, and Manifold as one host
+
+**Status: experimental, in progress on `exp/agnostic-core` (2026-12-06).** The owner asked for
+the split and settled its four fixed points (below). This document records the design and the
+stage plan. It was written from three read-only audits of `main` at 207b5c6a: the surface
+language, the checker and the backend and tools. Each stage records what it built in
+[the stage log](#stage-log) at the end.
+
+## Why
+
+Patina was built for Manifold, and it shows. The grammar has `component`, `block`, `item`,
+`brush`, `gizmo`, `sync`, `predicted`, `server`, `amount` and `unique` as words. About a third
+of the checker is game rules. The backend, the CLI, the language server and the incremental
+database all hold Manifold's backend directly. The wasm output carries a `manifold.debug`
+section.
+
+An engine-neutral Patina that other engines can host has two payoffs. Bevy developers could
+use it for mods or whole games, and every outside user and contributor improves the language
+Manifold runs on. This proposal makes Manifold one host among several, without changing a
+byte of any Manifold program.
+
+## Fixed points (owner, 2026-12-06)
+
+1. **Source compatibility.** Every Manifold Patina program compiles unchanged, with the same
+   diagnostics and the same output. Game words become words the host declares. The core
+   grammar and checker know none of them by name.
+2. **Proof.** A small headless non-Manifold host, the *toy host*, is the acceptance test. A
+   Bevy host follows.
+3. **Layout.** The Manifold layer moves to its own repository, `patina-manifold`. The core
+   repository (`patina-lang`) must not depend on it in any way: not as a dependency, not as a
+   dev-dependency, not through `include_str!`, and not in the CLI, language server or db.
+4. **Process.** Experimental branches only. Branches are pushed; no pull requests, no merges.
+
+## The shape: a host is data plus two optional plug-ins
+
+A **host** is the program that embeds Patina: an engine, a game, a tool. The core sees a host
+through three things, from the most to the least declarative.
+
+| Layer | What it is | Who needs it |
+|---|---|---|
+| **Host bundle** (`patina-host`) | Data: `host.json` (types, members, effects, and the new `surface` section), WIT packages and a prelude `.pta`. | Every host. A data-only host is a complete host. |
+| **`Dialect`** (`patina-sema`) | A Rust trait for checker rules too semantic for data: definition-file joins, flow analyses, host forms. | Hosts with rules beyond the tables. Manifold has many; the toy host has none. |
+| **`HostBackend`** (`patina-db`) | A Rust trait for lowering names, extra build steps and linking/packaging. | Every host that emits code. Core ships a generic one driven by WIT. |
+
+Each layer's default is the empty case. A host goes from data only, to data plus a dialect,
+to a full backend. Bevy should need only data and a thin backend.
+
+### Surface: the parser stays word-agnostic
+
+The parser learns no host words and no host profile. Each game construct is recognised from
+the shape around its word, so parsing, formatting, fuzzing, the corpus runner and the
+language server's syntax features need no host.
+
+The surface audit checked every construct for this. A word that opens `Name {`, a word that
+opens a member, a word that opens a block statement (`server {`), and a word in a trigger
+(`on request sell(…)`) can all be read without knowing the word. Two shapes needed a rule:
+
+- **A1.** `on every <expr> {` and `on request sell(…)` have the same shape. **`every` stays a
+  core word.** Any other `on <word> <name>(…)` is a host *trigger family*.
+- **A2.** `sum amount: int` and a labelled parameter `for length: time` have the same shape.
+  The parser reads both as "word then name". Sema decides from where it stands: on an enum
+  case's field the word is a modifier, and on a parameter it is a label.
+
+The tree replaces kind-specific nodes with generic ones:
+
+| Generic node | Replaces |
+|---|---|
+| `KindItem` | `component`, `block`, `item`, `brush`, `gizmo`, `amount` and `data` items |
+| `Modifier` | `sync(…)`, `unique`, `sum`, `any`, `merge .rule` |
+| `ContextBlock` | `server { }` |
+| `TriggerFamily` | `on request …` |
+| `TriggerOption` | `chance:` |
+| `VarClause` | `merge` on a var |
+
+`SourceFile::kind_items()` is the one view. The legacy recogniser (`patina-syntax/src/parser.rs`)
+is deleted, not ported. Recovery anchors and reserved-word errors only change in files that
+already fail to parse. The profile's `reserved` list keeps today's messages.
+
+### The host profile: `surface` in host.json
+
+`patina-host` reads a `surface` section into a typed `SurfaceProfile`. Sema and the language
+server read it after parsing; the parser never does. The section lists:
+
+- **Declaration kinds.** For each: its word, its semantic class, its implicit receivers
+  (`block`, `item`, `holder`), the members and modifiers it allows, the events it hears, the
+  functions it requires, and its handler forms.
+- **Modifiers.** For each: its word, what it attaches to, its argument shape and its class:
+  sync audience, linear, conserved, merge.
+- **Contexts and sides.** `server`, `client`, `editor`, `predicted`. Each comes with an effect
+  table (`effect atom → allow | refuse(code, template, fix) | own carrier only`).
+- **Trigger families and options, and var clauses.**
+- **Type representations.** The `host type` representation words, the host's built-in handle
+  types (`Entity`, `Player`), literal types (the clock literal) and unit dimensions.
+- **Reserved words, and message words.** The words are the nouns core messages fill in:
+  `component`, `engine`, `setting` and so on.
+
+JSON, not prelude syntax, carries these tables. A Bevy plugin or headless host can generate
+JSON without a Patina parser. The prelude keeps the signatures. The existing `kinds` field in
+host.json means host *types*; it is renamed `types`.
+
+The Manifold profile is data the Manifold layer ships. Its words reproduce today's spellings
+and messages exactly.
+
+### The checker: core rules, profile tables, and one `Dialect` trait
+
+Sema keeps the language: types, generics, traits, control flow, `wait` and tasks, modules,
+events, computes-only, unique-value flow and the effect machinery. Game rules move to the
+Manifold layer, about 17,700 of sema's 52,400 lines. They become one of two things:
+
+- **Profile tables,** where the rule is a table: kinds and their members, sides' effect
+  verdicts, sync modifiers, linear and conserved values, unit dimensions, handler forms and
+  allowlists of host members.
+- **The `Dialect` trait,** where it is not. That covers block and brain definition-file joins,
+  property range analysis, predicted divergence, request taint, timer desugaring, item merge
+  rules, editor handle ties, act-as-player reachability and the host forms: spawn `with:`,
+  analytics, screens and loot.
+
+```rust
+pub trait Dialect: Sync {
+    fn profile(&self) -> &HostProfile;
+    fn item(&self, cx: &ItemApi, kind: KindId, node: &SyntaxNode, sig: &mut UnitSig, out: &mut Diags);
+    fn mod_signatures(&self, m: &mut ModSigs<'_>, assets: &Assets, out: &mut Diags);
+    fn enter_body(&self, head: &BodyHead<'_>) -> BodyStart;
+    fn resolve(&self, cx: &mut BodyApi<'_>, q: Query<'_>) -> Option<Expr>;
+    fn effect(&self, cx: &mut BodyApi<'_>, atom: &EffectAtom, at: TextRange);
+    fn finish_body(&self, cx: &mut BodyApi<'_>, body: &mut TypedBody);
+    fn mod_bodies(&self, m: &ModBodies<'_>, sums: &Summaries, out: &mut ModOutputs);
+    fn surface_marks(&self, item: SurfaceItem<'_>, sums: &Summaries) -> Vec<Mark>;
+}
+```
+
+Rules for the trait:
+
+- **Plug-ins see narrow facades.** They get `ItemApi`, `BodyApi`, `ModSigs` and `ModBodies`,
+  never `Cx`. The per-body game state (about 25 flags in `Cx` today) becomes the plug-in's own
+  opaque state, returned by `enter_body`.
+- **Hooks are called at leaves,** never inside the recursive descent. They are
+  `#[inline(never)]`, which keeps the nesting stack budget (call K, `check.rs:7-15`).
+- **Core owns one effect-summary engine.** `summarize<L: Lattice>` gives per-function first
+  sites of each atom, closed over the mod's calls. It retires the seven copies of that fixpoint
+  loop: predict, client, hooks, access, screen_values, `held_calls` and `mark_waits`.
+- **`UnitSig`** (today `ComponentSig`) has an `ext` slot for kind data. `FileItems::shape()`
+  hashes it, so incremental rebuilds stay correct.
+- **`DataOnlyDialect`** is the default. It implements every hook as "nothing", which makes a
+  data-only host complete.
+
+**Diagnostics keep their exact text.** Rules that move keep their `Diagnostic::error(...)`
+construction verbatim, with the same code literal and the same `format!`. The plug-in declares
+its codes in `HostProfile.codes`, and core asserts in debug builds that no code is owned twice.
+
+Core rules whose messages name a host word fill it from `profile.words`. Plural and article
+agreement uses a phrase table, not string surgery.
+
+Some codes are raised from both sides: P0201 and P0501–P0503 and P0506. They stay core-owned,
+with shared constructors. Code numbers never change. The error index splits per repository.
+
+### Types and the typed tree
+
+The IR audit and the checker audit agree on four changes:
+
+- `Ty::Player`, `Ty::Entity` and similar become host handle types: `Ty::Host(HostTypeId)`,
+  declared in the profile.
+- `Ty::Amount` becomes a host-declared conserved type.
+- The `Repr` game variants become host-declared flat layouts.
+- THIR game nodes become `Node::Host(HostNodeId, …)`, which the dialect and the backend
+  interpret.
+
+### Lowering and the backend
+
+`patina-ir` loses its Manifold names, through four mechanisms:
+
+- **`Names` hooks the backend fills.** These replace the `"guest:*"` targets, host-only entry
+  names, `pure`, `sited`, `here`, `text`, `watch` and `kept`.
+- **Host-declared flat layouts.** These replace the hard-coded Player, Hit, Stack and BlockPos
+  layouts.
+- **Host-declared sides.** `server { }` lowers through the side's declared begin and end
+  calls, not predicted begin and end by name.
+- **An opaque `Inst::HostOp`.** It replaces `Inst::Amount` and `Inst::World`, and the
+  effect-record kind 7.
+
+`patina-wasm` takes the debug section's name from the host (`AssembleOptions.debug_section`).
+Manifold keeps `manifold.debug`, which the engine reads by that name. Other hosts default to
+`patina.debug`.
+
+The prelude comes from the host bundle. `patina-interp/src/front.rs` stops `include_str!`-ing
+Manifold's prelude, and the language server stops naming `"manifold.pta"`.
+
+```rust
+pub trait HostBackend: Send + Sync {
+    fn id(&self) -> &str;
+    fn bundle(&self) -> &HostBundle;
+    fn dialect(&self) -> &dyn Dialect;
+    fn debug_section(&self) -> &str;
+    fn fill_names(&self, names: &mut Names, m: &ModView);
+    fn prepare(&self, m: &ModView) -> Result<HostPrep, Vec<Diagnostic>>;
+    fn link(&self, input: &LinkInput, prep: &HostPrep) -> Result<Linked, String>;
+    fn data_files(&self) -> Option<&dyn DataFileSupport> { None }
+}
+```
+
+The db holds an `Arc<dyn HostBackend>`. `build_all` keeps only parse, items, check, lower,
+cache and link. Its Manifold steps (about 1,900 lines) move behind `prepare` and
+`fill_names`:
+
+- amounts;
+- brains;
+- persist versioning by parts and the shape ledger;
+- kept assets;
+- live reload features.
+
+`BodyRef` moves to core. `Linked` becomes `{ component, core, pir, files, sections }`.
+
+**Generic code moves into core** (about 5,000 lines of `patina-manifold` today): the postcard
+codecs, `wire`, `start`, the link tail (inline, runtime libraries, assemble, componentize), the
+rewrite walk, and the atomic-write and custom-section helpers.
+
+**Core gains generic canonical-ABI lowering.** It works from WIT and host.json alone, with no
+bespoke `Lowering` variant per member. Today all of Manifold's ~100 bindings are bespoke. This
+is the largest piece of new core work, and the toy and Bevy hosts need it. Manifold may keep
+its bespoke lowerings. Moving them onto the generic path later is an optimisation, not part of
+this split.
+
+### The tools: binaries register hosts
+
+The core library knows no host. `patina-cli` (the driver, session, disk, watch, fmt and the
+language server wiring) exposes `main_with(hosts: &[&dyn HostFactory]) -> i32`. A
+`HostFactory` finds a host bundle from a path, an env var or an installed SDK, and says whether
+it claims a project: by manifest name, or by a `[package] host = "…"` key. `--host <id>`
+overrides the choice.
+
+- **Core repository:** the `patina` binary is `main_with(&[&ToyHost])`.
+- **Manifold repository:** its binary is still released as `patina`, the name the engine's
+  messages and the docs use. It is `main_with(&[&ManifoldHost])`.
+- **Manifold-only parts:** `publish`, `install`, `archive` and the `.mod` packer move with it.
+- **Why not dylib plug-ins:** Rust has no stable ABI, so they would be fragile.
+- **Why not one binary that picks the host by manifest:** that binary would have to link
+  Manifold, which fixed point 3 forbids.
+
+Corpus, fuzz and depth switch to the toy host. Their interp and wasmi paths are already
+neutral. The ladder half of corpus moves to Manifold.
+
+## The toy host
+
+The toy host lives at `hosts/toy/` in the core repository. It has five parts.
+
+- **A WIT package**, `toy:host@0.1.0`, with three interfaces:
+  - `console.print(msg: string)`;
+  - `store.get(key) -> s64` and `store.set(key, v: s64)`;
+  - `clock.now() -> s64`.
+
+  Its world `toy-guest` imports those and exports `run(entry: string) -> s64`.
+- **A `host.json`.** Its `surface` section declares one declaration kind, `actor`: an item with
+  vars, handlers for `on start` and `on tick`, and an implicit receiver `self`. It declares one
+  side, `host`, with an effect table. It declares one sync-like modifier, `saved`, which keeps
+  a var in the store.
+
+  This exercises every surface mechanism (kinds, modifiers, contexts, triggers) with words
+  Manifold doesn't use. That proves they come from the profile and not from leftover
+  hard-coding.
+- **A prelude `toy.pta`** for the signatures.
+- **`patina-toy`,** about 1–2k lines. It implements `HostBackend` with the generic
+  canonical-ABI lowering, the core task runtime and in-memory frames, with no persistence. Its
+  debug section is `patina.debug`.
+- **A runner, in two tiers.** Tier 1 is `patina_interp::Machine` with a toy `Host` impl: fast,
+  and it runs every conformance case. Tier 2 is wasm. wasmi runs the core module, as
+  `patina-fuzz` already does. wasmtime runs the component in one test crate, which proves the
+  component glue end to end.
+
+**Conformance:** `conformance/core/` re-expresses the language-rule decisions (the A, C, F, T
+and X families: fails, maps, strings, generics, traits, waits) on the toy prelude. It runs on
+both tiers. Today's 114 conformance folders move to Manifold unchanged. They are fixed point
+1's regression suite.
+
+## The Bevy host (after the toy host)
+
+`patina-bevy` gives Bevy apps Patina scripts as ECS systems. It has three parts.
+
+- **A host bundle** whose `surface` maps Bevy's vocabulary. A `component` kind lowers to a Bevy
+  component that scripts declare. A `system` handler form runs on schedules (`on update`,
+  `on startup`). It also declares resources and events.
+- **A runtime plugin** (`PatinaPlugin`). It loads components through wasmtime, registers
+  script-declared components with reflection, and runs handlers as exclusive systems.
+- **A demo,** a small 2D game written in Patina.
+
+Bevy has its own release cadence and heavy dependencies, so `patina-bevy` gets its own
+workspace (or repository), outside the core's.
+
+## Verification: the compatibility oracle
+
+Fixed point 1 is checked mechanically, not by inspection. Before any refactor, stage 0 builds a
+**differential oracle**. It runs `patina check` and `patina build` on every compilable source:
+
+- `tests/mods`;
+- the conformance folders;
+- the non-rejected examples;
+- the base packs' sources;
+- the e2e mods.
+
+For each source it records each diagnostic's code, message and range, and the output
+component's hash. The record is captured once with the CLI built at 207b5c6a. After every
+stage the new CLI must reproduce it exactly.
+
+Expected differences exist only for files that already fail to parse (recovery anchors). Each
+one is listed in the stage log with its reason.
+
+Every stage also passes:
+
+- the patina workspace tests;
+- the `split_tests.py --check` layout rule;
+- clippy on the touched crates.
+
+Stages that touch lowering or the backend also run `e2e/manifold` against the engine at merged
+`next`.
+
+## Stages
+
+Each stage is a series of commits on `exp/agnostic-core` that leaves everything green.
+
+| # | Stage | Done when |
+|---|---|---|
+| 0 | **Oracle.** Capture tool and baseline at 207b5c6a; prove two captures are identical (no timestamps or paths in outputs). | baseline committed; compare runs clean on `main` |
+| 1 | **Host seams.** `HostBackend` trait, with `Db`, the driver's `Host` and the LSP on `dyn HostBackend`. Prelude from the bundle (interp `front`, LSP name). Debug-section option. `HostBundle::from_texts` with optional contract, signatures and brain hooks. Manifold implements it all in place. | oracle zero-diff |
+| 2 | **Surface.** `surface` section and `SurfaceProfile`; generic tree nodes; `kind_items()`; legacy `parser.rs` deleted; sema maps words through the profile; Manifold profile data. | oracle zero-diff for valid sources |
+| 3 | **Dialect, part 1.** Trait, words and code registry, message templates. The whole-module passes (blocks, brains, predict, client, editor, ranges, screen_values, permissions, the hooks' brain half) move behind `mod_bodies` into `patina-manifold`. Core effect-summary engine. | oracle zero-diff |
+| 4 | **Dialect, part 2.** `resolve` and host forms, kinds and implicit names, `enter_body`/`finish_body`; `Cx` game flags become plug-in state; handler forms from the profile. | oracle zero-diff; sema names no game word (guard test) |
+| 5 | **Types and IR.** `Ty::Host`, host layouts, THIR `Node::Host`, IR `Names` hooks, `HostOp`, host sides. | oracle zero-diff; e2e/manifold green |
+| 6 | **Generic backend.** Codec, wire, start and link tail into core; generic canonical-ABI lowering from WIT. | oracle zero-diff; lowering unit tests |
+| 7 | **Toy host.** `hosts/toy`, `patina-toy`, two-tier runner, `conformance/core`, `patina-cli::main_with`. | toy conformance green on both tiers |
+| 8 | **The cut.** Manifold layer into `patina-manifold` (git-rev pin on core, `[patch]` for co-development). | `cargo tree -i patina-manifold` empty in core; full Manifold suite green against the pin |
+| 9 | **Bevy host.** `patina-bevy`, plugin and demo. | demo runs headless in a test |
+
+Two guard tests land with the stages that make them true:
+
+- **Stage 4:** no Manifold game word appears in core crates' code (sema, syntax, ir, wasm).
+  It works like the engine's layer guard, with an exact allowlist that only shrinks.
+- **Stage 8:** no core crate depends on `patina-manifold` by any route.
+
+## Risks
+
+- **Stack budget.** Hooks in `expr` and `name` would cost stack frames. Keep calls at leaves
+  and mark them `#[inline(never)]`. `tests/review_depth.rs` guards it.
+- **Incremental correctness.** Plug-in data must enter every shape hash it can change.
+- **Diagnostics in broken files.** Recovery-path messages can change. The oracle lists every
+  such change; conformance `mistakes/` fixtures that assert them are regenerated and reviewed,
+  not loosened.
+- **Size.** Stages 3–5 touch ~25k lines. Each stage keeps the oracle green, so a stopped stage
+  leaves a working compiler.
+
+## Stage log
+
+*(Each stage appends: what was built, the oracle result, the tests run, and any listed
+difference.)*
