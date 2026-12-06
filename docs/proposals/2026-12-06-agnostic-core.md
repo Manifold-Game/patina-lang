@@ -802,3 +802,124 @@ closure is now the engine's).
   `HostMemory` is the backend's.
 - A pass that needs a whole-mod view gets it from `ModBodies`; a pass that needs the body
   being checked waits for `BodyApi` (stage 4), never `Cx`.
+
+### Stage 4a: declaration kinds, handler forms and word ownership (2026-12-06)
+
+**Built.**
+
+- **Word ownership.** `patina_syntax::words` holds the core's three lists: `KEYWORDS`
+  (the parser's 21 reserved words; `is_reserved` reads it), `POSITIONAL` (33 words the
+  grammar or the checker reads by position: `every`, `start`, `struct`, `with`, `host`,
+  `as`, `type`, `where` and the rest) and `FUTURE` (`const`, `dyn`, `impl`, `macro`,
+  `static`, `yield`). The future list leaves out what the decisions settled against:
+  `async` and `await` (a wait is `wait`, and no function is marked), `loop` (M8: `while`
+  and `for` only) and `use` (imports are `import`; `use` is Manifold's event). `type`,
+  `where` and `as` are already the core's by position. `SurfaceProfile` refuses at load a
+  profile that declares a word on any list, naming the word, its table and the list
+  (`patina_host::words::declared_core_words`); a side's key is exempt, since no script
+  writes it. `patina_host::words::merge` builds one profile from named sources: identical
+  declarations merge, different ones fail naming both sources, reserved words are the
+  union, and the result is validated as one profile. The proposal's toy context `host`
+  (a positional word) is `hosted` in the tests.
+- **Kinds.** `Holder::Kind(KindId)` replaces `Component`, `Block`, `Item`, `Brush` and
+  `Gizmo` (`Struct`, `Extend` and `Free` stay). A `KindId` (`patina_sema::kinds`) is a
+  kind word's place in the profile with its class; `UnitSig::is(class)`, `class()`,
+  `kind()`, `is_attached()`, `on_editor()` and `runs()` ask it. `ComponentSig` is
+  `UnitSig`; `gizmo_for` is `for_type`; `side` is the kind's declared side (`"side":
+  "editor"`), or Local under the `client` modifier.
+- **Kind data.** `UnitSig.ext: UnitExt` holds a host's typed data per unit (a
+  `KindData` value of each type: `Clone + PartialEq + Debug`, and a `shape` that feeds the
+  incremental build). `block` and `item` left `UnitSig`: Manifold's dialect stores
+  `BlockSig` and `ItemSig` there. `FileItems::shape()` and db's `shape::component` hash
+  it; `kinds_test.rs` shows a change of kind data changes the shape, and that the same
+  data gives the same shape again.
+- **The item hook is called.** `Dialect::item(cx, step) -> bool` runs at each step of the
+  core's reading of a kind's declaration (`ItemStep`): `Head` (a definition file joined, a
+  trait claimed, editor marks; `false` drops it), `Member` (`false` refuses it), `Var`,
+  `Handler` (with `HandlerHead`: the event, a request's name and the form; `false`
+  refuses it), `Timer`, `Heard` (a handler of a host event, read) and `Done`. Steps keep the
+  old order of every diagnostic, which one call per declaration could not.
+  `ManifoldDialect` implements it in `dialect/declarations.rs`: a block's definition
+  (sema's `blocks::block_sig`, P0452 to P0454), `var` (P0455) and upgrade (P0457), items (`Carried`, P0872 to P0881, merge rules), editor
+  code (P0930, P0931, P0940 to P0942, P0945), a request to a block or an item (P0458),
+  block `on tick`/`on start` (P0475), client code's events (P0516, P0517, P0852, and
+  sema's P0853), timers (P0451, block timer forms), `entity.motion.ended` (P0839), Local
+  actions (sema's P0514), and a unit's `catch_up`, `use` and states (sema's `blocks`
+  checks, called from `Done`). `ItemCx` carries the dialect.
+- **Handler forms from the profile.** A kind's events and forms are its profile entry's
+  `hears`: `only` (a brush's `stroke`), `prefix` (`Block.`, `Item.`), `also` (an item's
+  `press`), `forms` (the component's `tick`). `handler_forms` declares a host's forms
+  (`tick`: `every_tick`); a rollback modifier lists the events it may stand on
+  (`predicted`: `press`, `release`, `entity.motion.ended`). The core keeps `on every` and
+  `on start`, whose words are its own (`start` is positional, so no host may declare it).
+  A data-only host gets the core's generic P0101 for a kind or form mismatch; Manifold's
+  hook answers first with its own codes.
+- **Sites asking a kind.** The `is_block`/`is_item`/`is_brush`/`is_gizmo`/`is_editor`
+  calls in staying code now ask the class (72 sites, `bridge(stage 4b)` where the rule is
+  Manifold's: the checker's block, item and editor rules wait for `resolve` and
+  `enter_body`). `patina_manifold::kinds::ManifoldKinds` keeps the names for Manifold's
+  own code. The LSP reads `hears.only` for editor events and `KindId::word` for a kind's
+  word.
+- **Predicted code's pass** is three modules (`dialect/predict/`: `mod.rs` 162 lines,
+  `walk.rs` 602, `summaries.rs` 261, `handlers.rs` 482).
+
+**Commits.**
+
+- 9e43ab4e `host: who owns a word: the core's keyword, positional and future lists, checked when a profile loads; profiles merge from sources`
+- 82f4fd0c `manifold: predicted code's pass in three modules: the walk, the function summaries and the handlers' check`
+- 3f551625 `host: a kind's side and the events it hears, a host's handler forms, and the events a rollback modifier stands on, in the surface profile`
+- 65e254cd `sema: a unit is of a host kind (`Holder::Kind`), keeps the host's kind data, and the host's dialect reads each step of a declaration; Manifold's kind rules move to its dialect`
+- this entry
+
+**Oracle.** `oracle.py compare tools/oracle/baseline-207b5c6a.json`: "no difference in 261
+cases" (binary sha256 `854edd08387a79f6088652e4fc6eb598f63b59ab4fc4bc413dcbb82d947c226c`,
+the tree of 65e254cd before `cargo fmt` and the host test), against the baseline's engine
+and base checkouts. The steps of the item hook keep each diagnostic where the old code said
+it; db's stable sort by file and place does the rest.
+
+**Tests.**
+
+- `cargo test --workspace --no-fail-fast`: 2503 passed, 0 failed, 3 ignored (stage 3:
+  2489). Moved, not lost: `a_block_is_typed_from_its_definition` and
+  `a_components_timer_runs_exactly` went from `patina-sema/tests/check.rs` to
+  `patina-manifold/tests/declarations.rs` with their rules (the decisions' proof comment
+  names the new place). New: the core's word lists and profile merging (syntax and host
+  `words_test.rs`), a kind's side, hears and forms (host `surface_test.rs`), `KindId` and
+  kind data in the shape (sema `kinds_test.rs`, four), and Manifold's declaration rules
+  (`declarations.rs`, three more).
+- `docs/reference/errors/README.md` regenerated; `core_codes.in` lost the 21 moved codes,
+  Manifold's `codes.in` gained them (73), and `borrowed.in` is P0406, P0475, P0491, P0601,
+  P0602, P0854 (P0945 is now Manifold's own).
+- clippy `--workspace --all-targets -D warnings`, `cargo fmt --all`, `split_tests --check`
+  and `git diff --check`: clean.
+
+**Size.** patina-sema `src`: 48,238 lines before, 48,126 after (−112: the
+moved rules, less `kinds.rs` and the step views). No new file passes
+1,000 lines (`declarations.rs` 726).
+
+**Deferred, and why.**
+
+- Mod-wide block rules (`blocks::needs_on_blocks`, the block-event sync P0406,
+  `settings_changed`'s P0501) stay in core, asking the class; they read `Cx`-free
+  signatures but are Manifold's, and go with `BlockSig`, `ItemSig` and their readers in
+  `check.rs` (`block.stage`, `ThisBlock`) to 4b's `resolve` and `enter_body`.
+- The editor sandbox lists (`editor.rs`: brush and gizmo targets) and `may_call` stay in
+  core, keyed by class, for the checker's P0946 to P0948 and the LSP; 4b's `resolve`.
+- Messages that name Manifold's kinds or events (`predicted_on_wrong_event`'s
+  "`on press`, `on release`", `client_hears`, `local_action`, "a block type") stay; the
+  phrase markup is 4b's.
+- A nameless or untargeted editor declaration (a parse error already) no longer reaches the
+  hook, so P0930 isn't said beside the parse error.
+
+**Design calls for the next stages.**
+
+- The item hook is stepwise, not one call: a host's rule lands where the old one stood, so
+  diagnostics keep their order and a hook claims a trait (`Carried`) before the core looks
+  it up.
+- `KindId` carries its class: a core rule asks the class, never the word.
+- Kind data is a typed any-map on the unit; a host type in it implements `KindData`, and
+  what it declares must reach `shape`.
+- Editions: the `edition` key would be read where `Db::set_manifest` takes the mod's
+  `mod.toml` (patina-db `lib.rs`), and passed to `patina_syntax::parse_file` (part of the
+  parse cache's key) for `grammar::is_reserved`, which would take the edition's keywords:
+  `KEYWORDS` plus the `FUTURE` words that edition takes.
