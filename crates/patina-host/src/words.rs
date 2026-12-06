@@ -21,7 +21,7 @@ use std::collections::BTreeMap;
 
 use patina_syntax::words::core_list;
 
-use crate::surface::SurfaceProfile;
+use crate::surface::{SurfaceProfile, TypeSurface};
 
 /// The words a profile declares that scripts write, each with the table it is in.
 fn script_words(p: &SurfaceProfile) -> Vec<(&str, &'static str)> {
@@ -40,7 +40,13 @@ fn script_words(p: &SurfaceProfile) -> Vec<(&str, &'static str)> {
             .map(|w| (w.as_str(), "trigger option")),
     );
     out.extend(p.var_clauses.keys().map(|w| (w.as_str(), "var clause")));
-    out.extend(p.types.reprs.keys().map(|w| (w.as_str(), "type representation")));
+    out.extend(p.handler_forms.keys().map(|w| (w.as_str(), "handler form")));
+    out.extend(
+        p.types
+            .reprs
+            .keys()
+            .map(|w| (w.as_str(), "type representation")),
+    );
     out.extend(p.types.units.keys().map(|w| (w.as_str(), "unit")));
     out.extend(p.reserved.iter().map(|w| (w.as_str(), "reserved word")));
     out
@@ -114,6 +120,7 @@ pub fn merge<'s>(
     let mut families = Table::new("trigger family");
     let mut options = Table::new("trigger option");
     let mut clauses = Table::new("var clause");
+    let mut forms = Table::new("handler form");
     let mut reprs = Table::new("type representation");
     let mut handles = Table::new("handle type");
     let mut units = Table::new("unit");
@@ -121,18 +128,40 @@ pub fn merge<'s>(
     let mut clock: Option<(String, &str)> = None;
     let mut reserved: Vec<String> = Vec::new();
     for (source, p) in sources {
-        kinds.add(source, &p.kinds)?;
-        modifiers.add(source, &p.modifiers)?;
-        sides.add(source, &p.sides)?;
-        contexts.add(source, &p.contexts)?;
-        families.add(source, &p.trigger_families)?;
-        options.add(source, &p.trigger_options)?;
-        clauses.add(source, &p.var_clauses)?;
-        reprs.add(source, &p.types.reprs)?;
-        handles.add(source, &p.types.handles)?;
-        units.add(source, &p.types.units)?;
-        words.add(source, &p.words)?;
-        if let Some(c) = &p.types.clock {
+        // Taken apart whole, so a table added to the profile stops this compiling
+        // until it is joined here.
+        let SurfaceProfile {
+            kinds: k,
+            modifiers: m,
+            sides: sd,
+            contexts: c,
+            trigger_families: tf,
+            trigger_options: to,
+            var_clauses: vc,
+            handler_forms: hf,
+            types,
+            reserved: r,
+            words: w,
+        } = p;
+        let TypeSurface {
+            reprs: rp,
+            handles: hd,
+            clock: ck,
+            units: un,
+        } = types;
+        kinds.add(source, k)?;
+        modifiers.add(source, m)?;
+        sides.add(source, sd)?;
+        contexts.add(source, c)?;
+        families.add(source, tf)?;
+        options.add(source, to)?;
+        clauses.add(source, vc)?;
+        forms.add(source, hf)?;
+        reprs.add(source, rp)?;
+        handles.add(source, hd)?;
+        units.add(source, un)?;
+        words.add(source, w)?;
+        if let Some(c) = ck {
             match &clock {
                 Some((have, _)) if have == c => {}
                 Some((have, first)) => {
@@ -143,9 +172,9 @@ pub fn merge<'s>(
                 None => clock = Some((c.clone(), source)),
             }
         }
-        for w in &p.reserved {
-            if !reserved.contains(w) {
-                reserved.push(w.clone());
+        for word in r {
+            if !reserved.contains(word) {
+                reserved.push(word.clone());
             }
         }
     }
@@ -157,6 +186,7 @@ pub fn merge<'s>(
         trigger_families: families.done(),
         trigger_options: options.done(),
         var_clauses: clauses.done(),
+        handler_forms: forms.done(),
         reserved,
         words: words.done(),
         ..SurfaceProfile::default()

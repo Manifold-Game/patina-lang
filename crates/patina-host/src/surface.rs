@@ -64,6 +64,11 @@ pub struct SurfaceProfile {
     /// Var clauses: a word and a `.case` after a var's starting value (`merge .mean`),
     /// by their word.
     pub var_clauses: BTreeMap<String, VarClauseDecl>,
+    /// Handler forms: an event word a kind's handler hears that is no host event but a
+    /// form the core runs itself (`on tick`, a timer of one tick), by their word. A
+    /// kind takes the forms its [`KindHears::forms`] lists. The core's own forms,
+    /// `on every` and `on start`, are no host's: their words are the core's.
+    pub handler_forms: BTreeMap<String, HandlerFormDecl>,
     /// The words of the host's prelude for how values are carried, its built-in
     /// handle types, its literal types and its units.
     pub types: TypeSurface,
@@ -84,6 +89,56 @@ pub struct KindDecl {
     pub class: KindClass,
     /// How a declaration of the kind is written.
     pub shape: KindShape,
+    /// The side its code runs on (a key of [`SurfaceProfile::sides`]); `None` for the
+    /// authority's (`"side": "editor"` for Manifold's brushes).
+    pub side: Option<String>,
+    /// Which events its handlers hear.
+    pub hears: KindHears,
+}
+
+/// Which events a kind's handlers hear (`"hears": { … }` of a kind). Every field is
+/// optional: a kind that says nothing hears the host's events that no kind's
+/// [`KindHears::prefix`] claims, its own events, and the core's `on every`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct KindHears {
+    /// The one event it hears, and nothing else (Manifold's brush hears only
+    /// `stroke`). No other kind hears it.
+    pub only: Option<String>,
+    /// The host events it hears are those named under this prefix, by their short
+    /// names (`"Block."`: a block's `on use` hears the host's `Block.use`). A kind
+    /// without the prefix never hears them.
+    pub prefix: Option<String>,
+    /// Host events it also hears by their full names, beside its prefix's (an item's
+    /// `press`).
+    pub also: Vec<String>,
+    /// The host's handler forms it takes ([`SurfaceProfile::handler_forms`]:
+    /// Manifold's `tick`).
+    pub forms: Vec<String>,
+}
+
+/// A handler form: `on <word>` with no host event of that name, which the core runs
+/// itself.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HandlerFormDecl {
+    /// What the core runs it as.
+    pub class: HandlerFormClass,
+}
+
+/// The core semantics of a handler form.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum HandlerFormClass {
+    /// A timer whose interval is one tick: the handler runs on every tick its holder
+    /// is in the world (`on tick`).
+    EveryTick,
+}
+
+impl HandlerFormClass {
+    fn parse(s: &str) -> Option<HandlerFormClass> {
+        Some(match s {
+            "every_tick" => HandlerFormClass::EveryTick,
+            _ => return None,
+        })
+    }
 }
 
 /// The core semantics of a declaration kind.
@@ -162,6 +217,9 @@ pub struct ModifierDecl {
     pub side: Option<String>,
     /// What may stand in brackets after it (`sync(owner)`); `None` when nothing may.
     pub arg: Option<ModifierArg>,
+    /// For a modifier on a handler, the events it may stand on (Manifold's
+    /// `predicted` on `press`, `release` and the end of a motion); empty for any.
+    pub events: Vec<String>,
 }
 
 /// The core semantics of a modifier.
@@ -376,11 +434,22 @@ impl SurfaceProfile {
         }
         let mut p = SurfaceProfile::default();
         for (word, k) in entries(j, "kinds")? {
+            let hears = match k.get("hears") {
+                None | Some(Json::Null) => KindHears::default(),
+                Some(h) => KindHears {
+                    only: h.get("only").and_then(Json::as_str).map(str::to_string),
+                    prefix: h.get("prefix").and_then(Json::as_str).map(str::to_string),
+                    also: strings(h, "also", &word)?,
+                    forms: strings(h, "forms", &word)?,
+                },
+            };
             p.kinds.insert(
                 word.clone(),
                 KindDecl {
                     class: tag(k, "class", &word, KindClass::parse)?,
                     shape: tag(k, "shape", &word, KindShape::parse)?,
+                    side: k.get("side").and_then(Json::as_str).map(str::to_string),
+                    hears,
                 },
             );
         }
@@ -407,6 +476,7 @@ impl SurfaceProfile {
                     on,
                     side: m.get("side").and_then(Json::as_str).map(str::to_string),
                     arg,
+                    events: strings(m, "events", &word)?,
                 },
             );
         }
@@ -451,6 +521,11 @@ impl SurfaceProfile {
             })?;
             p.trigger_options
                 .insert(word.clone(), TriggerOptionDecl { class });
+        }
+        for (word, f) in entries(j, "handler_forms")? {
+            let class = tag(f, "class", &word, HandlerFormClass::parse)?;
+            p.handler_forms
+                .insert(word.clone(), HandlerFormDecl { class });
         }
         for (word, v) in entries(j, "var_clauses")? {
             let class = tag(v, "class", &word, |s| {
@@ -499,6 +574,23 @@ impl SurfaceProfile {
                 }
             }
         }
+        for (word, k) in &self.kinds {
+            if let Some(side) = &k.side
+                && !self.sides.contains_key(side)
+            {
+                return Err(format!("surface: kind `{word}` names no side `{side}`"));
+            }
+            if let Some(form) = k
+                .hears
+                .forms
+                .iter()
+                .find(|f| !self.handler_forms.contains_key(*f))
+            {
+                return Err(format!(
+                    "surface: kind `{word}` takes a handler form `{form}` the host doesn't declare"
+                ));
+            }
+        }
         for (word, c) in &self.contexts {
             if !self.sides.contains_key(&c.side) {
                 return Err(format!(
@@ -513,6 +605,20 @@ impl SurfaceProfile {
     /// The kind `word` declares, if the host has it.
     pub fn kind(&self, word: &str) -> Option<&KindDecl> {
         self.kinds.get(word)
+    }
+
+    /// The handler form `word` is, if the host has it.
+    pub fn handler_form(&self, word: &str) -> Option<&HandlerFormDecl> {
+        self.handler_forms.get(word)
+    }
+
+    /// Whether some kind hears the host's events under a prefix that `event` is named
+    /// with (`Block.use`): a kind without that prefix never hears it.
+    pub fn claimed_by_a_prefix(&self, event: &str) -> bool {
+        self.kinds
+            .values()
+            .filter_map(|k| k.hears.prefix.as_deref())
+            .any(|p| event.starts_with(p))
     }
 
     /// The words of the kinds of `class`, in word order.

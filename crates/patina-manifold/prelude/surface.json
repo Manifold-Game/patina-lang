@@ -1,11 +1,24 @@
 {
   "version": 1,
   "kinds": {
-    "component": { "class": "attached", "shape": "body" },
-    "block": { "class": "per_handle", "shape": "body" },
-    "item": { "class": "per_handle_with_state", "shape": "body" },
-    "brush": { "class": "tool", "shape": "body" },
-    "gizmo": { "class": "attachment_for", "shape": "for" },
+    "component": {
+      "class": "attached",
+      "shape": "body",
+      "hears": { "forms": ["tick"] }
+    },
+    "block": { "class": "per_handle", "shape": "body", "hears": { "prefix": "Block." } },
+    "item": {
+      "class": "per_handle_with_state",
+      "shape": "body",
+      "hears": { "prefix": "Item.", "also": ["press", "release", "entity.motion.ended"] }
+    },
+    "brush": { "class": "tool", "shape": "body", "side": "editor", "hears": { "only": "stroke" } },
+    "gizmo": {
+      "class": "attachment_for",
+      "shape": "for",
+      "side": "editor",
+      "hears": { "only": "draw" }
+    },
     "amount": { "class": "conserved", "shape": "bare" },
     "data": { "class": "records", "shape": "in_folder" }
   },
@@ -15,7 +28,11 @@
       "side": "client",
       "on": ["kind:component", "kind:block", "kind:item", "kind:brush", "kind:gizmo"]
     },
-    "predicted": { "class": "rollback", "on": ["handler"] },
+    "predicted": {
+      "class": "rollback",
+      "on": ["handler"],
+      "events": ["press", "release", "entity.motion.ended"]
+    },
     "sync": {
       "class": "replicate",
       "on": ["var", "event"],
@@ -42,6 +59,9 @@
   },
   "trigger_options": {
     "chance": { "class": "chance" }
+  },
+  "handler_forms": {
+    "tick": { "class": "every_tick" }
   },
   "var_clauses": {
     "merge": { "class": "merge" }

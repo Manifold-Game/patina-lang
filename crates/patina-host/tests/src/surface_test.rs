@@ -84,3 +84,48 @@ fn a_profile_must_name_what_it_refers_to() {
         assert!(err.contains(why), "{text}: {err}");
     }
 }
+
+#[test]
+fn a_kind_says_its_side_and_what_it_hears() {
+    let p = SurfaceProfile::parse(
+        r#"{
+          "kinds": {
+            "actor": { "class": "attached", "shape": "body", "hears": { "forms": ["frame"] } },
+            "cell": { "class": "per_handle", "shape": "body", "hears": { "prefix": "Cell." } },
+            "pen": { "class": "tool", "shape": "body", "side": "editor",
+                     "hears": { "only": "stroke" } },
+            "bag": { "class": "per_handle_with_state", "shape": "body",
+                     "hears": { "prefix": "Bag.", "also": ["press"] } }
+          },
+          "sides": { "editor": { "role": "editor" } },
+          "handler_forms": { "frame": { "class": "every_tick" } }
+        }"#,
+    )
+    .expect("a profile");
+    let pen = p.kind("pen").expect("declared");
+    assert_eq!(pen.side.as_deref(), Some("editor"));
+    assert_eq!(pen.hears.only.as_deref(), Some("stroke"));
+    assert_eq!(p.kind("bag").expect("declared").hears.also, ["press"]);
+    assert_eq!(
+        p.handler_form("frame").map(|f| f.class),
+        Some(HandlerFormClass::EveryTick)
+    );
+    assert!(p.claimed_by_a_prefix("Cell.placed"));
+    assert!(p.claimed_by_a_prefix("Bag.load"));
+    assert!(!p.claimed_by_a_prefix("use"));
+    // A side or a form a kind names must be declared.
+    let err = SurfaceProfile::parse(
+        r#"{ "kinds": { "pen": { "class": "tool", "shape": "body", "side": "editor" } } }"#,
+    )
+    .unwrap_err();
+    assert_eq!(err, "surface: kind `pen` names no side `editor`");
+    let err = SurfaceProfile::parse(
+        r#"{ "kinds": { "actor": { "class": "attached", "shape": "body",
+                                   "hears": { "forms": ["frame"] } } } }"#,
+    )
+    .unwrap_err();
+    assert_eq!(
+        err,
+        "surface: kind `actor` takes a handler form `frame` the host doesn't declare"
+    );
+}
