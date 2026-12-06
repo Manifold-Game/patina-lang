@@ -4314,7 +4314,7 @@ fn base_a_rounds_unclaimed_rewards_stay_claimable_after_it_resets() {
     let daily = "game:harvest/daily";
     let owed = |n: i64| vec![(daily.to_string(), ANNE.id(), n)];
     let hour = 3_600_000;
-    let at = |world: &Rc<RefCell<World>>, ms: u64| world.borrow_mut().now_ms = ms;
+    let at = |world: &Rc<RefCell<World>>, ms: i64| world.borrow_mut().now_ms = ms;
 
     // Round 1, done at 1 s and not claimed; it resets at the hour, and is owed.
     happened(&mut r.run, &world, ANNE, Seen::Killed(PREY));
