@@ -235,6 +235,7 @@ under.
 | [P0629](p06.md#p0629-a-block-needs-an-inventory-and-its-definition-names-no-layout) | error | A block needs an `Inventory` and its definition names no layout | `patina-sema/blocks.rs` |
 | [P0630](p06.md#p0630-a-script-removes-or-un-syncs-a-var-a-screen-shows) | error | A script removes or un-syncs a var a screen shows | `patina-manifold/screens.rs` |
 | [P0631](p06.md#p0631-any-marks-a-field-that-isnt-a-list-of-refs) | error | `any` marks a field that isn't a list of refs | `patina-sema/prelude.rs` |
+| [P0632](p06.md#p0632-a-kind-of-data-holds-a-trait-no-struct-can-offer) | error | A kind of data holds a trait no struct can offer | `patina-sema/data_traits.rs` |
 | [P0701](p07.md#p0701-an-amounts-var-doesnt-start-at-zero) | error | An amount's var doesn't start at zero | `patina-sema/items.rs` |
 | [P0702](p07.md#p0702-a-function-fails-with-something-other-than-an-enum) | error | A function fails with something other than an enum | `patina-sema/items.rs` |
 | [P0703](p07.md#p0703-a-call-that-can-fail-isnt-handled) | error | A call that can fail isn't handled | `patina-sema/check.rs` |

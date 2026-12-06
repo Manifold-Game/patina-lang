@@ -8051,12 +8051,11 @@ pub fn written_type_in(
         })
     };
     Some(match found {
-        // A trait some struct offers is a value of any struct offering it: a
-        // function taking one is the mod's own generic function [X3; lang-core-4].
-        // Any other trait is a thing found in the world (PROVISIONAL).
-        Some(Ty::Trait(i)) if prelude.structs.iter().any(|s| s.traits.contains(&i)) => {
-            optional(Ty::Trait(i))
-        }
+        // A trait some struct offers, or a `pub data` kind's records hold, is a value
+        // of any struct offering it: a function taking one is the mod's own generic
+        // function [X3; lang-core-4; R9-1]. Any other trait is a thing found in the
+        // world (PROVISIONAL).
+        Some(Ty::Trait(i)) if prelude.is_value_trait(i) => optional(Ty::Trait(i)),
         Some(Ty::Trait(i)) => optional(Ty::Thing(i)),
         Some(ty) => optional(ty),
         None => {

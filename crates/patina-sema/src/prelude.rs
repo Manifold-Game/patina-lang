@@ -220,6 +220,10 @@ pub struct TraitSig {
     pub public: bool,
     pub file: String,
     pub name_range: TextRange,
+    /// A `pub` trait a `pub data` kind's records hold in a field: a value of any
+    /// struct offering it, a dependent's too, though no struct of the mod's offers it
+    /// [R9-1; the owner's decision, 2026-12-05].
+    pub data_held: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -705,6 +709,14 @@ impl HostPrelude {
             .iter()
             .find(|x| x.ty == ty)
             .or_else(|| self.structs.iter().find(|x| x.name == s.name))
+    }
+
+    /// Whether trait `t` is a value: a struct offers it, or a `pub data` kind's
+    /// records hold it, which a dependent's struct offers [X3; lang-core-4; R9-1].
+    /// Any other trait is a thing found in the world.
+    pub fn is_value_trait(&self, t: u16) -> bool {
+        self.traits.get(t as usize).is_some_and(|tr| tr.data_held)
+            || self.structs.iter().any(|s| s.traits.contains(&t))
     }
 
     /// Whether type `ty` offers trait `t` [X3].
@@ -1775,6 +1787,7 @@ pub fn declare_types_from(
                 public: t.is_pub(),
                 file: file.to_string(),
                 name_range: name.range,
+                data_held: false,
             });
         }
     }
@@ -1796,6 +1809,13 @@ pub fn declare_types_from(
         .flat_map(|s| s.traits.iter())
         .filter_map(|t| prelude.traits.get(*t as usize).map(|t| t.name.clone()))
         .collect();
+    // A `pub` trait a `pub data` kind's records hold is a value too, which a
+    // dependent's struct offers [R9-1].
+    let data_held = crate::data_traits::data_held(prelude, files, &declared_as, &alias_types);
+    for t in prelude.traits.iter_mut() {
+        t.data_held = data_held.contains(&t.name);
+    }
+    struct_offered.extend(data_held);
     for (file, tree) in files {
         if let Some(sf) = ast::SourceFile::cast(tree) {
             for s in sf.structs() {
@@ -2614,6 +2634,7 @@ pub fn declare_types_from(
         }
     }
     data_kinds(prelude, files, &origin_of, &out, &mut diags);
+    diags.extend(crate::data_traits::things_in_data(prelude));
     // The structs and enums never declared, by what their fields and values name: an
     // alias naming one may name itself through it.
     let stuck: Vec<(String, Vec<ast::TypeRef<'_>>)> = pending
@@ -2702,11 +2723,11 @@ type AliasDecl<'a> = (&'a str, Option<&'a str>, ast::TypeAlias<'a>);
 
 /// Each type alias kept, by name: its file, whose names it uses (a dependency's
 /// surface names its own types bare [X1]), and the type it names as written.
-type AliasTypes<'a> = std::collections::BTreeMap<String, (&'a str, ast::TypeRef<'a>)>;
+pub(crate) type AliasTypes<'a> = std::collections::BTreeMap<String, (&'a str, ast::TypeRef<'a>)>;
 
 /// The type alias a written type names, as it is written: none where the name is a
 /// type's (an alias never takes one) or the type is another mod's (`beltworks.X`).
-fn alias_named<'a>(
+pub(crate) fn alias_named<'a>(
     p: &HostPrelude,
     aliases: &AliasTypes<'a>,
     t: ast::TypeRef<'_>,
