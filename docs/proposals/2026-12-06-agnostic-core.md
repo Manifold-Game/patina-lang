@@ -1042,3 +1042,115 @@ stage stopped at a clean boundary instead of moving them half-way.
   knows a carrier from a global, never a word.
 - A host-named type in a message is marked, not spelt: `Names::host_named` spells it
   with the profile's words.
+
+### Stage 4c: per-body state, the effect hook and a precise guard (2026-12-06)
+
+This stage did items 0, 1, 3 and 5 of its brief, and the part of item 2 that goes
+with the per-body state. Item 4 and the rest of item 2 are left (**Deferred**).
+
+**Built.**
+
+- **Starting point (item 0).** At 20127f3d the release build, the oracle ("no
+  difference in 261 cases") and the workspace tests (2509 passed, 0 failed, 3
+  ignored) were as stage 4b left them; nothing needed fixing.
+- **A precise guard (item 5).** `game_words.rs` counts a game sense only by a
+  documented rule: `CORE_SENSES` lists, by crate and with its reason, each identifier
+  every use of which is the core's own sense (a code block, a syntax item, a list
+  element, Rust's `Item` and `Sync`, a wasm component, the language server's server
+  and requests); `component` as the unit's old name counts apart, under
+  `old:component` (`OLD_NAMES`); a segment of a path into Rust's libraries
+  (`std::sync`) is Rust's. Each sense says why (`each_core_sense_says_why`).
+- **Per-body state (item 1).** `Cx` loses `predicted`, `in_server`, `server_loops`,
+  `catch_up`, `player_only` and `task` (58 fields to 57: `contexts`, `context_loops`,
+  `findings`, `host_waits` and `ahead` are the core's own, neutral). Manifold's
+  `enter_body` (`patina-manifold/src/dialect/body.rs`) keeps them in its `BodyState`
+  and answers `BodyStart::waits` (whether the body's code may wait at all) and
+  `BodyStart::ahead` (whether it runs ahead of the authority, outside any context).
+  `BodyHead` says which body it is and whether it is a handler's function.
+- **Behind `finish_body` (item 1).** A timer's run, tick runs, block timers and
+  `seconds` (`dialect/timers.rs`), the player-only errors (P0505) and block range flow
+  run there. It is called before the unique pass and may wrap the body's statements;
+  a flow rule's finding is said with `BodyApi::report_finding`, which (unlike
+  `report`) doesn't keep the core's unique pass off the body, as before. `Query::Member`
+  is asked for a member the host gives a type none of (Manifold's members only
+  players have, F2).
+- **The effect hook (item 3).** `Dialect::effect(api, &EffectAtom, at) -> Verdict` is
+  called at a wait (four `WaitStage`s, so a host refusal keeps its place among the
+  core's own checks: the body, its code, the statement, the run), an assignment, an
+  `emit`, a `start`, the end of a host call, a remote call, adding a unit, a context
+  block and leaving one with `break`/`continue`, and a way out that gives no value.
+  The profile's side table comes first: `SideDecl::refuses` (`surface.json`'s
+  `"refuses": { "<effect>": { "code", "message", "help" } }`, effects named by
+  `EffectAtom::name`, listed in `surface::EFFECTS`) refuses an effect on that side
+  with its own error; Manifold declares none, and the hook judges the rest. Rules
+  moved with their codes: P0493 (task ways out), P0707 (amount assignment), P0831 and
+  P0840 (`server { }`), P0838, P0882 and P0885 (waits), P0871 (team membership), P0505
+  and P0510 to Manifold's `codes.in`; P0470, P0806 and P0919 are raised by both and
+  borrowed. Each message is verbatim.
+
+**Commits.**
+
+- ed52f3d7 `syntax: the game-word guard counts game senses only`
+- 2b3b3677 `sema: a body's game state is the dialect's, and effects are judged through its hook`
+- 85d52bf9 `syntax: a path into Rust's libraries is Rust's, and the guard's list is lowered`
+- this entry
+
+**Oracle.** "no difference in 261 cases" at 2b3b3677 (a clean tree but for the
+guard's test, which the binary doesn't read; binary sha256 in
+`target/oracle/4c-b.sha`). The guard commits change only a test.
+
+**Tests.** `cargo test --workspace --no-fail-fast` at 85d52bf9: 2511 passed, 0 failed, 3 ignored (stage 4b: 2509). New: a
+side's refusals (host `bundle_texts.rs`, one) and the guard's `std::` rule (in
+`what_counts_as_a_word`). `docs/reference/errors/README.md` regenerated. clippy
+`-D warnings` (sema, manifold, host, db, syntax, `--all-targets`), `cargo fmt --all`,
+`split_tests --check` and `git diff --check`: clean; `review_depth` passes.
+
+**Size.** patina-sema `src`: 47,849 lines before, 47,748 after (−101: the dialect's
+`api.rs` and `body.rs` grew by 244 with the effect atoms and the `BodyChecker`
+methods); `check.rs` 17,897 to 17,621 (−276). Manifold's `dialect/body.rs` (351) and
+`dialect/timers.rs` (255) are new; no file passes 1,000 lines.
+
+**Guard counts** (game words, old names; by crate). Stage 4b's lexical list counted
+4,354 places. Made precise at the start of this stage: patina-sema 848 and 843,
+patina-ir 255 and 99, patina-db 138 and 164, patina-lsp 103 and 176, patina-interp 51
+and 45, patina-host 14 and 0, patina-backend 9 and 4, patina-wasm 2 and 0,
+patina-syntax 0. After: patina-sema **814** and **830** (amount 160, block 320, guest:
+52, client 46, request 40, item 29, server 27, realm 27, predicted 24, team 25, brush
+15, editor 14, sync 8, loot 8, gizmo 7, component 6, spawn 5, screen 1), patina-db 137
+and 164, patina-lsp 100 and 176, patina-interp 50 and 45; the rest unchanged.
+
+**Deferred, and why.**
+
+- **Item 4, `surface_marks`.** Not started. The predictable marks are found by
+  Manifold's whole-mod predicted walk (`mod_bodies`), so a per-item hook called when
+  the surface is written can't compute them; and the grade (`grade.rs`) reads
+  `// predicted` and `// key` back from surface text to judge a release. The end
+  state: the profile declares its surface marks (word, on what, breaking or not); the
+  core writes `// <mark>` from a generic `ModOutputs::marks` (by unit and function),
+  reads them back into a generic `FnSig::marks` / `UnitSig` marks for a dependency,
+  and grades a lost breaking mark from the profile; Manifold maps its marks to
+  `Predictable` (which moves to it), and `LinkInput::predictable` becomes the marks.
+  `viewers_vars` and `block_key` follow the same way; `WAITS`, `COMPUTES_ONLY` and
+  `INTERNAL` are the core's and stay. Touches sema (interface, grade, items), db,
+  backend and Manifold: a stage's worth on its own.
+- **The rest of item 2.** Still in `check.rs`, each tied to THIR the core lowers: the
+  block property place and `on broken`'s P0498 (`broken`), `block.stage`, the editor's
+  brush and gizmo flags (`cell`, `mask`, `cell_at`, `drag_refused`, `brush_fix`;
+  P0946–P0948, `edit_in_cell`), realm calls, minting and amounts' places, world edits
+  (`fill_at`, `WaitKind::Fill`) and `LOOT_ROLL`. They move with stage 5's THIR and IR
+  split (`ExprKind::BlockProp`, `Place::BlockProp`, the editor's EDIT calls).
+- `Cx` is 57 fields; most of what is left is the core's.
+
+**Design calls for the next stages.**
+
+- An effect is judged where it is written: the profile's side table first, then the
+  dialect. A refusal ends the core's checks of that effect; a host that refuses says
+  why itself.
+- A wait is asked at stages, so a host's refusal keeps its place among the core's
+  own: a new host rule about waits picks the stage it belongs to.
+- `finish_body` runs before the unique pass and may wrap the body; a host flow rule
+  reports with `report_finding`.
+- A data-only host gets no timer runs: a timer form's run is the dialect's
+  (Manifold's), as is its interval check (P0510).
+- One `effect` hook with a typed atom, not a hook per effect: a host matches the
+  atoms it cares about and passes the rest.
