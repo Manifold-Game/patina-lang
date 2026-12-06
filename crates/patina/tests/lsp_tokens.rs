@@ -1,6 +1,7 @@
 //! `patina lsp`'s semantic tokens (`textDocument/semanticTokens/full` and `/range`):
-//! labels, which the editor dims [R1; decisions, "Labels are dimmed"], and enum
-//! values, which have their own colour [M5], told apart from the words around them.
+//! labels, which the editor dims [R1; decisions, "Labels are dimmed"], enum values,
+//! which have their own colour [M5], and the host's words (`component`, `sync`), told
+//! apart from the words around them.
 
 mod lsp_support;
 use lsp_support::*;
@@ -74,7 +75,8 @@ fn token(word: &str, ty: &str, declared: bool) -> (String, String, Vec<String>) 
     (word.to_string(), ty.to_string(), mods)
 }
 
-/// Every label and every enum value of a script, in order, and nothing else: a
+/// Every label, every enum value and every host word of a script, in order, and
+/// nothing else: the `component` that declares it; a
 /// case where its enum declares it, an old name in its `was`, a `.case`, a case named
 /// in full, a case in a pattern; a call's labels and a pattern's. A parameter's name
 /// where it is declared, a type's name and an enum's own are not.
@@ -89,6 +91,7 @@ fn colours_wanted() -> Vec<(String, String, Vec<String>)> {
         d("done"),
         d("go"),
         d("stop"),
+        token("component", "keyword", false),
         e("waiting"),
         e("go"),
         l("speed"),
@@ -115,7 +118,10 @@ fn labels_and_enum_values_are_their_own_tokens() {
     let legend = provider["legend"].clone();
     assert_eq!(
         legend,
-        json!({ "tokenTypes": ["label", "enumMember"], "tokenModifiers": ["declaration"] })
+        json!({
+            "tokenTypes": ["label", "enumMember", "keyword"],
+            "tokenModifiers": ["declaration"]
+        })
     );
     assert_eq!(provider["full"], true);
     assert_eq!(provider["range"], true);
@@ -181,4 +187,52 @@ fn a_file_in_no_mod_is_coloured_from_its_tree() {
     )["result"]
         .clone();
     assert_eq!(decoded(COLOURS, &full, &legend), colours_wanted());
+}
+
+/// The host's words, known by where they stand: a declaration's word, a modifier, a
+/// context block, a trigger family, a trigger option and a var clause. In no mod,
+/// the tree alone says them.
+#[test]
+fn the_host_s_words_are_keywords_by_where_they_stand() {
+    const WORDS: &str = "client component Lamp {
+    sync(owner) var lit = false
+    var heat = 0.0 merge .mean
+
+    on request flip(by: Player) {
+        server { lit = true }
+    }
+
+    on every 20t, chance: 0.5 {
+        lit = false
+    }
+}
+";
+    let dir = folder_outside("tokens-words");
+    let path = dir.join("words.pta");
+    write(&dir, "words.pta", WORDS);
+    let mut c = Client::start(None, json!({}));
+    let legend = c.capabilities["semanticTokensProvider"]["legend"].clone();
+    let u = c.open(&path);
+    let full = c.request(
+        "textDocument/semanticTokens/full",
+        json!({ "textDocument": { "uri": u } }),
+    )["result"]
+        .clone();
+    let keywords: Vec<String> = decoded(WORDS, &full, &legend)
+        .into_iter()
+        .filter(|t| t.1 == "keyword")
+        .map(|t| t.0)
+        .collect();
+    assert_eq!(
+        keywords,
+        [
+            "client",
+            "component",
+            "sync",
+            "merge",
+            "request",
+            "server",
+            "chance"
+        ]
+    );
 }
