@@ -177,6 +177,18 @@ pub fn in_cells(ty: Ty) -> bool {
 /// The postcard bytes of a member of type `ty` whose cells are `cells`: what the
 /// part's encoder writes for a frame holding them.
 pub fn encode(ty: Ty, cells: &[Cell], out: &mut Vec<u8>) -> Result<(), String> {
+    encode_as(ty, cells, in_cells(ty), out)
+}
+
+/// [`encode`], in the cell format when `in_cell_format` says so: a part says which
+/// of its members are ([`crate::decls::Part::in_cells`]; an optional of a niche a
+/// screen reads [R9-4]).
+pub fn encode_as(
+    ty: Ty,
+    cells: &[Cell],
+    in_cell_format: bool,
+    out: &mut Vec<u8>,
+) -> Result<(), String> {
     let bad = || format!("the starting value of a {ty:?} has the wrong cells: {cells:?}");
     if let Ty::Amount(_) = ty {
         // A mirror is a `U64`: a plain varint.
@@ -207,7 +219,7 @@ pub fn encode(ty: Ty, cells: &[Cell], out: &mut Vec<u8>) -> Result<(), String> {
         }
         return Ok(());
     }
-    if in_cells(ty) {
+    if in_cell_format {
         let mut k = 0;
         encode_cells(ty, cells, &mut k, out)?;
         return if k == cells.len() { Ok(()) } else { Err(bad()) };
@@ -319,7 +331,11 @@ fn encode_cells(ty: Ty, cells: &[Cell], k: &mut usize, out: &mut Vec<u8>) -> Res
                 *k = start + w;
             }
         }
-        Ty::Int => {
+        // A whole number: an int, a task, a moment, a time of day, a placed thing
+        // or a handle, by its value [R9-4].
+        t if matches!(t, Ty::Int | Ty::Task | Ty::Moment | Ty::TimeOfDay)
+            || matches!(t, Ty::Host(h) if matches!(h.repr, Repr::Placed | Repr::Handle)) =>
+        {
             let Some(Cell::I64(n)) = cells.get(*k) else {
                 return Err(short());
             };

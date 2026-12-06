@@ -95,6 +95,30 @@ impl Part {
     pub fn slot(&self, c: &ComponentSig, i: usize) -> usize {
         if self.settings { c.vars.len() + i } else { i }
     }
+
+    /// Whether a screen can read the part: a synced var's (a screen shows only a
+    /// `sync` var, P0603). An optional whose none is a value its type never takes
+    /// (`Task?`, a placed thing's, a handle's) travels in it as the engine's
+    /// `Option`, so a screen reads none as nothing, not as that value [R9-4; the
+    /// owner's decision, 2026-12-05].
+    pub fn screen_reads(&self) -> bool {
+        !self.settings && self.audience != Audience::Server
+    }
+
+    /// Whether member type `ty` of the part travels in the cell format
+    /// ([`crate::start::in_cells`]): an optional of a niche tags itself in a part a
+    /// screen reads ([`Self::screen_reads`]).
+    pub fn in_cells(&self, ty: Ty) -> bool {
+        crate::start::in_cells(ty) || (self.screen_reads() && tagged_niche(ty))
+    }
+}
+
+/// Whether `ty` is an optional carried as its value, none being the value its type
+/// never takes (`Task?`, `Team?`, `Cue?`), that is not an enum's: an optional enum
+/// is the engine's `Option` wherever it is. In a part a screen reads it is an `Option`
+/// too ([`Part::screen_reads`]) [R9-4].
+pub fn tagged_niche(ty: Ty) -> bool {
+    matches!(ty, Ty::Opt(t) if t.has_niche() && !matches!(*t, Ty::Enum(_)))
 }
 
 /// A component's parts: the base part first, then each synced audience in use, then
@@ -434,6 +458,15 @@ pub fn part_schema(
             if part.settings && c.settings[i].placed {
                 return (name.to_string(), Value::unit("EntityRef"));
             }
+            // An optional of a niche a screen reads: the engine's `Option` of its
+            // value, so none is nothing there [R9-4].
+            if let Ty::Opt(inner) = ty
+                && part.in_cells(ty)
+                && tagged_niche(ty)
+            {
+                let kind = field_kind(*inner, prelude, registries);
+                return (name.to_string(), Value::variant("Option", kind));
+            }
             (name.to_string(), field_kind(ty, prelude, registries))
         })
         .collect()
@@ -495,7 +528,8 @@ pub fn default_bytes(
             continue;
         }
         let cells = crate::start::cells(ty, init, text).map_err(|e| format!("`{name}`: {e}"))?;
-        crate::start::encode(ty, &cells, &mut out).map_err(|e| format!("`{name}`: {e}"))?;
+        crate::start::encode_as(ty, &cells, part.in_cells(ty), &mut out)
+            .map_err(|e| format!("`{name}`: {e}"))?;
     }
     Ok(out)
 }

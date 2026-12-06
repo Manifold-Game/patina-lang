@@ -1704,11 +1704,19 @@ impl Db {
                     // A struct renamed with `was` is the struct a row names by an old
                     // name: the rename changes no version [Q7].
                     let renamed = &prelude.struct_were;
-                    let v = match ledger_before.version_as(
+                    // A synced optional of a niche is the engine's `Option` now, which a
+                    // row without kinds declared as its value [R9-4].
+                    let retagged = part.screen_reads()
+                        && part
+                            .vars
+                            .iter()
+                            .any(|&i| patina_manifold::decls::tagged_niche(part.member(c, i).1));
+                    let v = match ledger_before.version_retagged(
                         &part.local_id,
                         &shape.join(","),
                         &kinds,
                         renamed,
+                        retagged,
                     ) {
                         Ok(p) => {
                             if p.draft {
@@ -1721,8 +1729,13 @@ impl Db {
                                     .insert(part.local_id.clone(), (p.version, kinds.clone()));
                             }
                             // It is the version the lookup gave.
-                            let _ =
-                                ledger.record_as(&part.local_id, &shape.join(","), &kinds, renamed);
+                            let _ = ledger.record_retagged(
+                                &part.local_id,
+                                &shape.join(","),
+                                &kinds,
+                                renamed,
+                                retagged,
+                            );
                             p.version
                         }
                         Err(why) => {

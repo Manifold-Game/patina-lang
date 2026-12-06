@@ -1160,6 +1160,17 @@ call below decided within the rules, owner to confirm, with its alternative]:
   so a value not yet received never shows a "differs" row [decided under the owner's
   delegation, 2026-12-04]. <!-- proof: test e2e/manifold/tests/screen_rows.rs::a_rows_button_is_greyed_by_a_comparison; test e2e/manifold/tests/screen_rows.rs::a_rows_press_asks_for_its_own_value; test e2e/manifold/tests/proofs_r7_3_screens.rs::ne_le_and_gt_compare_and_a_non_number_pair_or_a_side_with_no_value_is_false; test e2e/manifold/tests/proofs_r7_3_screens.rs::ne_with_a_side_with_no_value_is_false -->
 
+- **A screen reads a missing task, placed thing or handle as nothing** (R9-4): a synced
+  var of an optional whose value has a niche (`Task?`, `Team?`, `Marker?`, `Path?`,
+  `Container?`, `WorldSpace?`), which the server keeps as its value with 0 for none, goes
+  to the engine as a real `Option` in each part a screen can read (any synced part but
+  the server's and the settings'), as an optional enum already did: a screen reads none
+  as nothing (`Ne` and `Lt` are false, `Present` is), and a value as it. The server's
+  own part keeps the value alone. Declaring one so changes its part's shape: the ledger
+  makes the part's next version a draft, as for any change of shape, and a row written
+  before the ledger kept shapes' kinds isn't adopted for it [R9-4; decided (owner,
+  2026-12-05)]. <!-- proof: test crates/patina-db/tests/screen_niche_optionals.rs::a_synced_optional_of_a_niche_is_declared_an_option; test crates/patina-db/tests/screen_niche_optionals.rs::a_synced_optional_of_a_niche_travels_as_a_tag_and_its_value; test crates/patina-db/tests/review_driver_versions.rs::a_synced_optional_of_a_niche_declared_by_its_value_before_raises_its_version; test crates/patina-db/tests/review_driver_versions.rs::a_row_from_when_a_synced_optional_of_a_niche_was_its_value_is_not_adopted; test e2e/manifold/tests/proofs_r10_lang_screens.rs::a_niche_optional_holding_none_reads_as_nothing_on_a_screen; test e2e/manifold/tests/proofs_r10_lang_screens.rs::a_niche_optional_holding_a_value_reads_as_it_on_a_screen -->
+
 - **A screen repeats a row over a synced list of structs** (TIER-2 D8): no new
   mechanism. The engine's `ForEach` already stamps a row per element of a list a
   component syncs, and a struct already reaches it as a record of its fields by name, so
@@ -3687,6 +3698,18 @@ flags any to change]:
   every `pub` struct offering a `pub` trait offered (bytes in mods whose structs never
   reach data), and every loaded mod's schema searched (a file's meaning depending on what
   else is loaded). <!-- proof: test crates/patina-db/tests/quests_dependents.rs::the_games_own_kind_takes_the_packs_structs_too; test crates/patina-db/tests/quests_dependents.rs::the_pack_offers_its_pub_structs_for_its_own_trait; test crates/patina-db/tests/quests_dependents.rs::a_struct_neither_mod_offers_is_still_an_error; test e2e/manifold/tests/crossmod.rs::a_trait_field_takes_structs_from_either_side_of_a_dependency -->
+- **A library's `pub` trait in its `pub data` is a value no struct of its own need
+  offer.** A `pub` trait named as the type of a field that a `pub data` kind's records
+  hold (through any struct or enum they hold) is a value trait, which a dependent's struct
+  offers (the questbook's `CoinReward` pattern), though no struct of the library offers
+  it: the library's schema names the field `Trait(…)` and declares the trait, so a
+  dependent's data holding one of its structs loads at boot, and the library's code
+  decodes it and calls its functions through the engine. Every mod that sees the kind
+  (the library, a dependent that offers it, one that only reads) holds the trait so. Any
+  other trait a kind of data holds that no struct offers (a kind only the mod writes, a
+  trait components alone offer) is a build error, P0632, never a field the schema writes
+  as a string; a `pub` struct's field of a trait that isn't `pub` stays P0417 [R9-1;
+  decided (owner, 2026-12-05)]. <!-- proof: test crates/patina-db/tests/data_held_traits.rs::a_librarys_pub_trait_in_its_pub_data_is_a_value_no_struct_of_its_offers; test crates/patina-db/tests/data_held_traits.rs::a_dependents_data_holds_its_struct_in_the_librarys_trait_field; test crates/patina-db/tests/data_held_traits.rs::a_mod_that_offers_nothing_holds_the_librarys_trait_as_a_value; test crates/patina-db/tests/data_held_traits.rs::a_trait_no_struct_can_offer_in_a_kind_of_data_is_p0632; error P0632; test e2e/manifold/tests/proofs_r10_lang.rs::a_dependents_struct_in_a_librarys_pub_trait_field_boots_and_is_called_by_the_library -->
 - **A `player_joined` handler is sent to the player's realm's carrier and to the
   world's**, each dispatch running only where the carrier carries the component, so a
   library's realm component that a dependent's data lists hears joins (`540a268`). The
@@ -3991,6 +4014,13 @@ except where marked]:
   `requires_any` so; marking a field `any` is a compatible release, and unmarking it
   breaking [Q39; decided (owner, 2026-12-05); the `any` spelling is provisional, after
   `sum`]. <!-- proof: test crates/patina-db/tests/questbook_run.rs::base_visible_quests_are_listed_and_optional_ones_not_counted; test e2e/manifold/tests/base_questbook/runtime.rs::the_book_lists_quests_by_visible_and_counts_a_chapter_without_its_optional_ones; test crates/patina-db/tests/questbook_run.rs::base_a_repeating_quest_resets_on_real_time_and_is_claimed_again; test e2e/manifold/tests/base_questbook/runtime.rs::a_repeating_quest_resets_on_the_engines_clock_and_is_claimed_again; test crates/patina-db/tests/quests_data.rs::a_circle_with_a_way_out_through_an_any_field_builds; test crates/patina-db/tests/quests_data.rs::a_circle_whose_any_field_has_no_way_out_is_refused; test crates/patina-db/tests/quests_data.rs::any_marks_only_a_list_of_refs; test crates/patina-db/tests/quests_dependents.rs::a_dependencys_any_field_is_a_way_out_of_a_circle_in_the_dependents_data; test crates/patina-syntax/tests/gaps_parser.rs::a_struct_field_is_marked_any; test crates/patina-sema/tests/src/grade_test.rs::a_field_gaining_any_is_compatible_and_losing_it_breaks; test e2e/manifold/tests/base_questbook/runtime.rs::a_chapter_whose_circle_has_a_way_out_builds_and_opens_through_it; error P0631; test crates/patina-db/tests/quests_data.rs::u2_quests_that_require_each_other; test crates/patina-db/tests/quests_data.rs::a_longer_circle_and_one_across_chapters; test crates/patina-db/tests/quests_data.rs::each_mistake_in_a_record_at_its_place; test crates/patina-db/tests/questbook_run.rs::a_player_collects_completes_and_opens_the_next; test crates/patina/tests/quests_driver.rs::u2_stops_the_build_at_its_circle; ladder examples/scripts/11-questbook/mistakes/u2.ron; error P0617; error P0618; error P0619; test crates/patina-db/tests/quests_options.rs::every_option_of_a_quest_checks_and_builds; test crates/patina-db/tests/quests_options.rs::a_quest_options_mistakes_are_said_at_their_place; test crates/patina-db/tests/quests_options.rs::a_struct_of_one_field_is_written_with_its_value_alone; test crates/patina-db/tests/quests_options.rs::a_check_names_a_world_components_function; ladder conformance/Q6; test crates/patina-db/tests/quests_data.rs::a_quest_that_can_never_open_stops_the_build; test crates/patina-db/tests/quests_options.rs::a_period_that_is_no_time_is_an_error_at_the_build; test crates/patina-db/tests/quests_options.rs::a_times_default_is_written_as_a_file_writes_one; error P0611; test e2e/manifold/tests/base_questbook/runtime.rs::a_period_that_is_no_time_stops_the_games_build; test crates/patina-db/tests/questbook_run.rs::base_a_time_no_build_checked_that_is_no_time_fails_the_read; test crates/patina-db/tests/questbook_run.rs::base_a_rounds_unclaimed_rewards_stay_claimable_after_it_resets; test crates/patina-db/tests/questbook_run.rs::base_a_rounds_holder_rewards_are_given_once_at_its_first_claim_after_a_reset; test e2e/manifold/tests/base_questbook/runtime.rs::a_round_done_again_before_its_claim_owes_one_claim_per_completion; test crates/patina-db/tests/questbook_run.rs::base_a_secrets_id_stays_off_the_players_machine_until_it_is_done; test e2e/manifold/tests/base_questbook/runtime.rs::a_secret_quests_id_reaches_the_players_machine_only_once_it_is_done -->
+- **A `time` in data** (R9-3): a data pack whose build didn't check it (written by hand,
+  or by a tool) and holds text that is no time where a `time` goes fails each read of
+  that kind with a message naming the text, never a zero or a skipped record;
+  `Every("0s")` builds and never resets the quest, which stays done; a `time` handed to
+  another mod (in a call, an event or data a dependent reads) goes as whole milliseconds,
+  rounded to the nearest, and is read back as it went [R9-3; decided (owner,
+  2026-12-05)]. <!-- proof: test crates/patina-db/tests/questbook_run.rs::base_a_time_no_build_checked_that_is_no_time_fails_the_read; test crates/patina-db/tests/data_time_wire.rs::text_that_is_no_time_fails_each_read; test crates/patina-db/tests/questbook_run.rs::base_a_repeating_quest_resets_on_real_time_and_is_claimed_again; test crates/patina-db/tests/quests_options.rs::a_period_that_is_no_time_is_an_error_at_the_build; test crates/patina-db/tests/data_time_wire.rs::a_time_handed_to_another_mod_keeps_whole_milliseconds -->
 - Quests, tasks and rewards have stable ids (made once from the title, kept on retitle),
   and progress is saved by id. Retitling, moving and reordering change nothing; a lowered
   goal completes tasks already past it; a raised goal or an added task keeps completed
