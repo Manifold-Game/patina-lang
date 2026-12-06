@@ -396,5 +396,6 @@ fn front(backend: &patina_manifold::Backend) -> patina_interp::front::Front {
     patina_interp::front::Front::new(
         patina_manifold::bindings::prelude_text(&backend.hooks.fail_codes),
         patina_manifold::bindings::surface(),
+        std::sync::Arc::new(patina_manifold::dialect::ManifoldDialect),
     )
 }

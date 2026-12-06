@@ -45,7 +45,7 @@ use std::fmt::Write as _;
 use patina_backend::ledger::{self, ShapeLedger};
 use patina_backend::{SavedPart, belongs_to};
 use patina_sema::items::SettingSig;
-use patina_sema::predict::snake;
+use patina_sema::items::snake;
 use patina_sema::{ComponentSig, Diagnostic, Names};
 
 /// The custom section a component carries its [`ReloadShape`] in.

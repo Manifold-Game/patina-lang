@@ -39,6 +39,7 @@ use patina_backend::{
 };
 use patina_ir::lower::{Lowered, lower_body};
 use patina_ir::{SourceFile, frame};
+use patina_sema::dialect::{MadeIn, ModBodies, ModOutputs, ModSigs, Summaries};
 use patina_sema::surface::{KindClass, Words};
 use patina_sema::{
     Assets, BodySyntax, CheckCx, ComponentSig, Diagnostic, FileItems, HostPrelude, Interface,
@@ -656,6 +657,7 @@ impl Analysis {
             prelude: &self.prelude,
             assets: &self.assets,
             amounts: &self.amounts,
+            dialect: self.backend.dialect(),
         }
     }
 
@@ -725,10 +727,10 @@ pub struct Db {
     /// The build stops once the mod is checked, before lowering: a surface's
     /// check.
     check_only: bool,
-    /// What the last build's brain files named, by the brain file and the name as
-    /// written: the component and member it was, its place's shape, and its line
-    /// [H2]. An edit that takes the member away is also the script's error.
-    brain_names: BTreeMap<(String, String), BrainName>,
+    /// What the host's checker rules keep of the mod from one build to the next
+    /// ([`patina_sema::dialect::DialectMemory`]): Manifold's, what the last build's
+    /// brain files named [H2].
+    dialect_memory: patina_sema::dialect::DialectMemory,
     /// What the backend keeps of the mod from one build to the next
     /// ([`HostMemory`]): Manifold's, what the last build's screen files showed of
     /// the mod's vars [C5].
@@ -747,19 +749,16 @@ pub struct Db {
     analysis: Option<Arc<Analysis>>,
 }
 
-/// A member a brain file named in the last build ([`Db::brain_names`]).
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct BrainName {
-    component: String,
-    member: String,
-    shape: patina_sema::brains::SlotShape,
-    line: u32,
-}
-
 impl Db {
     pub fn new(backend: Arc<dyn HostBackend>) -> Self {
         let prelude = backend.prelude();
         let host_memory = backend.new_memory();
+        let dialect_memory = backend.dialect().new_memory();
+        debug_assert_eq!(
+            patina_sema::dialect::check_codes(backend.dialect()),
+            Ok(()),
+            "a host declares its own codes, once each"
+        );
         Db {
             host_shape: shape::host(&prelude),
             prelude,
@@ -786,7 +785,7 @@ impl Db {
             optional_deps: BTreeSet::new(),
             contract: false,
             check_only: false,
-            brain_names: BTreeMap::new(),
+            dialect_memory,
             host_memory,
             keep_analysis: false,
             release: false,
@@ -903,7 +902,7 @@ impl Db {
         Interface::of_marked(mod_id, host, &files, &computes, &waits, &predictable)
             .in_namespace(self.namespace.as_deref())
             .with_block_keys(|name| {
-                let local = patina_sema::predict::snake(name);
+                let local = patina_sema::items::snake(name);
                 let mut found = assets.blocks().filter(|d| d.local_name() == local);
                 match (found.next(), found.next()) {
                     (Some(d), None) => Some(d.key.clone()),
@@ -1043,78 +1042,6 @@ impl Db {
         p
     }
 
-    /// The members the last build's brain files named that this build's
-    /// components no longer have, while the brain files still name them: an error
-    /// at each one's component. Then this build's names are remembered for the
-    /// next.
-    fn brain_names_gone(&mut self, components: &[ComponentSig]) -> Vec<Diagnostic> {
-        use patina_sema::brains::{HookMember, SlotShape};
-        let mut out = Vec::new();
-        let named = |file: &str, written: &str| {
-            self.assets
-                .brains()
-                .flat_map(|b| b.slots.iter().map(move |s| (&b.file, s)))
-                .chain(
-                    self.assets
-                        .trees()
-                        .flat_map(|t| t.slots.iter().map(move |s| (&t.file, s))),
-                )
-                .any(|(f, s)| f == file && s.name == written)
-        };
-        for ((file, written), was) in &self.brain_names {
-            let Some(c) = components
-                .iter()
-                .find(|c| c.is_component() && c.name == was.component)
-            else {
-                continue;
-            };
-            if c.member_range(&was.member).is_some() || !named(file, written) {
-                continue;
-            }
-            let leaves = match was.shape {
-                SlotShape::Score => "that consideration with no score",
-                SlotShape::Condition => "that condition with no answer",
-                SlotShape::Target => "that target with nothing to point at",
-                SlotShape::Task => "that state with no task",
-                SlotShape::Event => "that event unheard",
-            };
-            out.push(
-                Diagnostic::error(
-                    "P0490",
-                    c.name_range,
-                    format!(
-                        "`{}` is named by {} (line {}): removing it leaves {leaves}",
-                        was.member,
-                        patina_sema::brains::file_name(file),
-                        was.line
-                    ),
-                )
-                .help("put it back, or change the brain file: until then the brain's slot takes its default")
-                .in_file(&c.file),
-            );
-        }
-        self.brain_names.clear();
-        for c in components.iter().filter(|c| c.is_component()) {
-            for h in &c.hooks {
-                let member = match h.member {
-                    HookMember::Fn(i) => c.fns[i].name.clone(),
-                    HookMember::Setting(i) => c.settings[i].name.clone(),
-                    HookMember::Var(i) => c.vars[i].name.clone(),
-                };
-                self.brain_names.insert(
-                    (h.file.clone(), h.written.clone()),
-                    BrainName {
-                        component: c.name.clone(),
-                        member,
-                        shape: h.shape,
-                        line: h.line,
-                    },
-                );
-            }
-        }
-        out
-    }
-
     fn file_items(
         &mut self,
         path: &str,
@@ -1246,10 +1173,10 @@ impl Db {
         }
         // What each dependency's surface lists of its components' functions: what
         // a brain file may name as `Script("mod:name")` [X4, H2].
-        let dep_fns: Vec<patina_sema::brains::DepFn> = surfaces
+        let dep_fns: Vec<patina_sema::interface::DepFn> = surfaces
             .iter()
             .flat_map(|(_, module, text, parse)| {
-                patina_sema::brains::surface_fns(&prelude, module, text, &parse.tree)
+                patina_sema::interface::surface_fns(&prelude, module, text, &parse.tree)
             })
             .collect();
         // A kind's registry is in the mod's key namespace [Q2].
@@ -1325,7 +1252,7 @@ impl Db {
                 let key = format!(
                     "{}:{}.{v}",
                     prelude.key_ns(module),
-                    patina_sema::predict::snake(&c)
+                    patina_sema::items::snake(&c)
                 );
                 prelude.dep_viewers.insert(key);
             }
@@ -1339,7 +1266,7 @@ impl Db {
                         let key = format!(
                             "{}:{}",
                             prelude.key_ns(module),
-                            patina_sema::predict::snake(&n.text)
+                            patina_sema::items::snake(&n.text)
                         );
                         let held = prelude.component_name("", Some(module), &n.text);
                         prelude.component_keys.insert(held, key);
@@ -1365,7 +1292,7 @@ impl Db {
             if let Some(sf) = patina_syntax::ast::SourceFile::cast(&parse.tree) {
                 for c in host.items(sf, KindClass::Attached) {
                     if let Some(n) = c.name() {
-                        let key = format!("{namespace}:{}", patina_sema::predict::snake(&n.text));
+                        let key = format!("{namespace}:{}", patina_sema::items::snake(&n.text));
                         prelude.component_keys.insert(n.text.clone(), key);
                     }
                 }
@@ -1629,26 +1556,21 @@ impl Db {
         for (file, d) in patina_sema::items::check_mod(&prelude, &components, &amount_ranges) {
             diagnostics.push(d.in_file(&file));
         }
-        // Editor code [E1 to E5]: each gizmo reads its component's settings and vars,
-        // and each brush has the shape a stroke runs.
-        for (file, d) in patina_sema::editor::gizmo_targets(&mut components) {
-            diagnostics.push(d.in_file(&file));
-        }
-        for (file, d) in patina_sema::editor::check_brushes(&prelude, &components) {
-            diagnostics.push(d.in_file(&file));
-        }
-        // The mod's brain files against its components, both ways: each
-        // `Script("…")` names something of the shape its place needs, and each
-        // component learns its brains and hooks [H2].
-        for (file, d) in
-            patina_sema::brains::check_mod(&prelude, &self.assets, &mut components, &dep_fns)
-        {
-            diagnostics.push(d.in_file(&file));
-        }
-        // A member the last build's brain files named, taken away since (in
-        // `patina watch` and the studio, which hold the last build): the script's
-        // error too, at its component [H2, open question 10].
-        diagnostics.extend(self.brain_names_gone(&components));
+        // The host's rules over the whole mod's signatures (Manifold's editor code,
+        // whose gizmos find their components [E1 to E5], and its brain files checked
+        // against the components both ways [H2]).
+        let backend = Arc::clone(&self.backend);
+        let dialect = backend.dialect();
+        dialect.mod_signatures(
+            &mut ModSigs::new(
+                &prelude,
+                &self.assets,
+                &mut components,
+                &dep_fns,
+                &mut self.dialect_memory,
+            ),
+            &mut diagnostics,
+        );
         // Bodies: checked per handler and function, reused when neither the body nor
         // the mod's signatures changed.
         // Which functions wait: theirs and their callers' [M3].
@@ -1693,6 +1615,7 @@ impl Db {
                 prelude: &prelude,
                 assets: &self.assets,
                 amounts: &amounts,
+                dialect,
             };
             for c in &components {
                 let mut fields: Vec<(String, patina_sema::Ty)> = Vec::new();
@@ -1989,6 +1912,7 @@ impl Db {
                             prelude: &prelude,
                             assets: &self.assets,
                             amounts: &amounts,
+                            dialect,
                         },
                         ci,
                         syntax,
@@ -2107,6 +2031,7 @@ impl Db {
                         prelude: &prelude,
                         assets: &self.assets,
                         amounts: &amounts,
+                        dialect,
                     },
                     hi,
                     BodySyntax::Fn(fi, fs),
@@ -2114,40 +2039,23 @@ impl Db {
                 diagnostics.extend(checked.diagnostics.into_iter().map(|d| d.in_file(&h.file)));
             }
         }
-        // What the compiler makes for a target a brain names that is a setting or
-        // a `var` [H2]: a body of its component, lowered with the others.
-        for (k, (ci, body)) in patina_sema::brains::target_getters(&prelude, &components)
-            .into_iter()
-            .enumerate()
-        {
-            let file = components[ci].file.clone();
-            bodies.push((ci, BodyRef::Getter(k), body, file));
-        }
-        // A block timer whose code opens with a check that reads only the world: the
-        // check, a function of its own, which the block system asks once for the
-        // type's blocks due in one world in one tick (the engine note of B4).
-        let checks: Vec<(usize, usize, TypedBody)> = bodies
-            .iter()
-            .filter_map(|(ci, which, body, _)| {
-                let BodyRef::Fn(fi) = which else {
-                    return None;
-                };
-                let c = &components[*ci];
-                let hi = c.fns.get(*fi)?.timer?;
-                if !c.is_block() {
-                    return None;
-                }
-                let check = patina_sema::blocks::world_check_body(
-                    body,
-                    &c.handlers.get(hi)?.qualified,
-                    &prelude,
-                )?;
-                Some((*ci, hi, check))
+        // The bodies the host's rules make of the checked ones (Manifold's getters
+        // for what a brain names as a target [H2], and the world check a block
+        // timer's code opens with [B4]), lowered with the others.
+        let made = {
+            let seen: Vec<(usize, BodyRef, &TypedBody)> = bodies
+                .iter()
+                .map(|(ci, which, body, _)| (*ci, *which, body))
+                .collect();
+            dialect.made_bodies(&MadeIn {
+                prelude: &prelude,
+                units: &components,
+                bodies: &seen,
             })
-            .collect();
-        for (ci, hi, body) in checks {
+        };
+        for (ci, which, body) in made {
             let file = components[ci].file.clone();
-            bodies.push((ci, BodyRef::Check(hi), body, file));
+            bodies.push((ci, which, body, file));
         }
         // A dependency's function that waits, started or raced: a function of the
         // caller's component that makes the call and waits with it [lists-seams S4,
@@ -2232,26 +2140,75 @@ impl Db {
                 .map(|((ci, which, ..), a)| ((*ci, *which), a))
                 .collect()
         };
-        let (predicted_diags, handler_effects, predictable) = {
-            let ins: Vec<patina_sema::predict::BodyIn<'_>> = bodies
-                .iter()
-                .map(|(ci, which, body, file)| patina_sema::predict::BodyIn {
+        // What each function does, closed over its calls: which compute only [H3].
+        // A call on another entity is what its callee does: the mod's own by its
+        // body, another mod's by its surface, when the engine runs it in `read` mode
+        // [creatures-1 item 9, E3].
+        let purity_in: Vec<patina_sema::purity::BodyIn<'_>> = bodies
+            .iter()
+            .filter_map(|(ci, which, body, file)| match which {
+                BodyRef::Fn(fi) => Some(patina_sema::purity::BodyIn {
                     component: *ci,
-                    which: match which {
-                        BodyRef::Handler(h) => patina_sema::predict::Which::Handler(*h),
-                        BodyRef::Fn(f) => patina_sema::predict::Which::Fn(*f),
-                        BodyRef::Upgrade
-                        | BodyRef::Getter(_)
-                        | BodyRef::Check(_)
-                        | BodyRef::Instance(..) => patina_sema::predict::Which::Other,
-                    },
+                    func: *fi,
+                    body,
+                    file,
+                }),
+                _ => None,
+            })
+            .collect();
+        let remote = patina_sema::purity::Remote {
+            deps: &dep_fns,
+            in_read: self.backend.calls_in_read(),
+        };
+        let purity = patina_sema::purity::Purity::of(&components, &prelude, &purity_in, remote);
+        self.effects = patina_sema::effects::lines(&components, &prelude, &purity_in, remote);
+        // The host's rules over every body of the mod (Manifold's predicted, client
+        // and editor code, request values and brain hooks [P2, P3, P6, E1 to E5, A7,
+        // H3, H4], and the scripts its data files name [Q1]).
+        let host = {
+            let ins: Vec<patina_sema::dialect::BodyIn<'_>> = bodies
+                .iter()
+                .map(|(ci, which, body, file)| patina_sema::dialect::BodyIn {
+                    unit: *ci,
+                    which: *which,
                     body,
                     file,
                 })
                 .collect();
-            patina_sema::predict::check(&components, &prelude, mod_id, &ins, &texts)
+            let mut out = ModOutputs::default();
+            dialect.mod_bodies(
+                &ModBodies {
+                    mod_id,
+                    prelude: &prelude,
+                    units: &components,
+                    bodies: &ins,
+                    texts: &texts,
+                    deps: &dep_fns,
+                    scripts: &data_scripts,
+                    manifest: self.manifest.as_deref(),
+                    uses: &self.uses,
+                    amounts: &amounts,
+                    amount_owners: &amount_owners,
+                },
+                &Summaries {
+                    access: &access,
+                    purity: &purity,
+                },
+                &mut out,
+            );
+            out
         };
-        diagnostics.extend(predicted_diags);
+        diagnostics.extend(host.diagnostics);
+        // A struct's functions compute only, and so does what a trait's function
+        // that doesn't act promises [H3; rung 13].
+        diagnostics.extend(patina_sema::purity::check_structs(
+            &purity,
+            &components,
+            &prelude,
+            &texts,
+        ));
+        let handler_effects = host.effects;
+        let predictable = host.predictable;
         let predictable_fns: BTreeSet<String> = predictable
             .keys()
             .map(|&(ci, fi)| components[ci].fns[fi].qualified.clone())
@@ -2268,93 +2225,6 @@ impl Db {
                 )
             })
             .collect();
-        // Client code only changes how things look [P6; rung 14].
-        {
-            let ins: Vec<patina_sema::client::BodyIn<'_>> = bodies
-                .iter()
-                .map(|(ci, which, body, file)| patina_sema::client::BodyIn {
-                    component: *ci,
-                    func: match which {
-                        BodyRef::Fn(f) => Some(*f),
-                        _ => None,
-                    },
-                    body,
-                    file,
-                })
-                .collect();
-            diagnostics.extend(patina_sema::client::check(&components, &prelude, &ins));
-        }
-        // Editor code paints through its stroke and draws handles; nothing else
-        // reaches it, and it reaches nothing else [E1 to E5; rung 16].
-        {
-            let ins: Vec<patina_sema::editor::BodyIn<'_>> = bodies
-                .iter()
-                .map(|(ci, which, body, file)| patina_sema::editor::BodyIn {
-                    component: *ci,
-                    body,
-                    file,
-                    function: match which {
-                        BodyRef::Fn(fi) => components[*ci].fns.get(*fi).map(|f| f.name.as_str()),
-                        _ => None,
-                    },
-                })
-                .collect();
-            diagnostics.extend(patina_sema::editor::check(&components, &prelude, &ins));
-        }
-        // A request's values came from a player's screen: kept unchecked is P0519 [A7].
-        {
-            let ins: Vec<patina_sema::screen_values::BodyIn<'_>> = bodies
-                .iter()
-                .map(
-                    |(ci, which, body, file)| patina_sema::screen_values::BodyIn {
-                        component: *ci,
-                        which: match which {
-                            BodyRef::Handler(h) => patina_sema::screen_values::Which::Handler(*h),
-                            BodyRef::Fn(f) => patina_sema::screen_values::Which::Fn(*f),
-                            _ => patina_sema::screen_values::Which::Other,
-                        },
-                        body,
-                        file,
-                    },
-                )
-                .collect();
-            diagnostics.extend(patina_sema::screen_values::check(
-                &components,
-                &prelude,
-                &ins,
-            ));
-        }
-        // A brain's hooks: a score, a condition and a target compute only; a task
-        // neither waits until something is true nor starts a task [H3, H4].
-        let hooks = {
-            let ins: Vec<patina_sema::hooks::BodyIn<'_>> = bodies
-                .iter()
-                .filter_map(|(ci, which, body, file)| match which {
-                    BodyRef::Fn(fi) => Some(patina_sema::hooks::BodyIn {
-                        component: *ci,
-                        func: *fi,
-                        body,
-                        file,
-                    }),
-                    _ => None,
-                })
-                .collect();
-            // A call on another entity is what its callee does: the mod's own by
-            // its body, another mod's by its surface, when the engine runs it in
-            // `read` mode [creatures-1 item 9, E3].
-            let remote = patina_sema::hooks::Remote {
-                deps: &dep_fns,
-                in_read: self.backend.calls_in_read(),
-            };
-            self.effects = patina_sema::effects::lines(&components, &prelude, &ins, remote);
-            patina_sema::hooks::check(&components, &prelude, &ins, &texts, remote)
-        };
-        diagnostics.extend(hooks.diagnostics);
-        diagnostics.extend(patina_sema::data::check_scripts(
-            &data_scripts,
-            &components,
-            &hooks.computes_only,
-        ));
         self.waiting = components
             .iter()
             .filter(|c| c.foreign.is_none())
@@ -2365,8 +2235,8 @@ impl Db {
                     .map(|f| (c.name.clone(), f.name.clone()))
             })
             .collect();
-        self.computes_only = hooks
-            .computes_only
+        self.computes_only = purity
+            .computes_only()
             .iter()
             .map(|(ci, fi)| {
                 (
@@ -2392,67 +2262,11 @@ impl Db {
             &mut self.host_memory,
         ));
 
-        // What the mod's calls need of the platform, against what its `mod.toml`
-        // asks for in `uses` [FL C09]: in a build that read one (a mod folder's, the
-        // language server's). With none there is nothing to hold the calls against.
-        if let Some(manifest) = self.manifest.as_deref() {
-            use patina_sema::permissions::Of;
-            let ins: Vec<patina_sema::permissions::BodyIn<'_>> = bodies
-                .iter()
-                .map(|(ci, which, body, file)| patina_sema::permissions::BodyIn {
-                    body,
-                    file,
-                    component: *ci,
-                    of: match which {
-                        BodyRef::Handler(hi) => Of::Handler(*hi),
-                        BodyRef::Fn(fi) | BodyRef::Instance(fi, _) => Of::Fn(*fi),
-                        _ => Of::Other,
-                    },
-                })
-                .collect();
-            diagnostics.extend(patina_sema::permissions::check(
-                &prelude,
-                &components,
-                &ins,
-                &patina_sema::permissions::Asked {
-                    uses: &self.uses,
-                    held: self.backend.held_without_asking(manifest),
-                    manifest: Some(manifest),
-                    block_state: self.backend.block_state_node(),
-                },
-            ));
-        }
-        // Minting a dependency's amount takes its owner's grant, which the mod asks
-        // for in its `uses` [E7; rung 13]. The grant itself is the owner's data,
-        // which the engine checks at load and at the mint.
-        if !self.uses.iter().any(|u| u == "item.mint-granted") {
-            for (_, _, body, file) in &bodies {
-                patina_sema::thir::walk(&body.stmts, &mut |node| {
-                    if let patina_sema::thir::Node::Expr(e) = node
-                        && let patina_sema::thir::ExprKind::Mint { amount, .. } = &e.kind
-                        && let Some((_, owner)) = amount_owners
-                            .iter()
-                            .find(|(i, _)| *i == usize::from(*amount))
-                    {
-                        let name = &amounts[usize::from(*amount)];
-                        diagnostics.push(
-                            Diagnostic::error(
-                                "P0472",
-                                e.range,
-                                format!(
-                                    "`{name}` is `{owner}`'s: minting it takes `item.mint-granted` under `[permissions] uses` in mod.toml"
-                                ),
-                            )
-                            .help(format!(
-                                "and `{owner}` names this mod in its `data/declarations/mint_grants.ron`"
-                            ))
-                            .in_file(file),
-                        );
-                    }
-                    true
-                });
-            }
-        }
+        // What the host's rules say after its check of the other files: Manifold's
+        // platform permissions the mod's calls need, against what its `mod.toml` asks
+        // for in `uses` [FL C09], and a dependency's amount minted without its
+        // owner's grant [E7; rung 13].
+        diagnostics.extend(host.after_files);
 
         if self.check_only || diagnostics.iter().any(Diagnostic::is_error) {
             self.sweep(build_no);
@@ -2826,6 +2640,7 @@ impl Db {
                     prelude: &prelude,
                     assets: &self.assets,
                     amounts: &amounts,
+                    dialect,
                 };
                 // What its components offer to other mods: a trait that is `pub`,
                 // its own or a dependency's.
@@ -2837,7 +2652,7 @@ impl Db {
                         c.offers.iter().filter_map(move |(t, _)| {
                             let name = &prelude.traits.get(*t as usize)?.name;
                             (prelude.is_foreign(name) || prelude.publics.contains(name))
-                                .then(|| format!("{}:{name}", patina_sema::predict::snake(&c.name)))
+                                .then(|| format!("{}:{name}", patina_sema::items::snake(&c.name)))
                         })
                     })
                     .collect();

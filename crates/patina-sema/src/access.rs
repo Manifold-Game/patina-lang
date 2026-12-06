@@ -327,48 +327,55 @@ fn there(c: u16, theirs: &Access, components: &[ComponentSig]) -> Access {
     }
 }
 
+/// How a call reaches its callee ([`summaries`]'s edge).
+#[derive(Clone, Copy, Debug)]
+enum Reach {
+    /// On the caller's own entity: the callee's summary is the caller's too.
+    Here,
+    /// On another entity's component `.0`: what the callee may touch there.
+    There(u16),
+}
+
 /// Each body's summary, in the order given. `components` are the mod's, which
 /// the bodies' indices name.
 pub fn summaries(bodies: &[BodyIn<'_>], components: &[ComponentSig]) -> Vec<Access> {
-    let mut out = Vec::with_capacity(bodies.len());
-    let mut calls = Vec::with_capacity(bodies.len());
-    let mut remote = Vec::with_capacity(bodies.len());
-    for b in bodies {
-        let (a, c, r) = own(b);
-        out.push(a);
-        calls.push(c);
-        remote.push(r);
-    }
+    use crate::summary::Call;
     let by_fn: BTreeMap<(u16, usize), usize> = bodies
         .iter()
         .enumerate()
         .filter_map(|(i, b)| Some(((b.component as u16, b.func?), i)))
         .collect();
-    // A fixed point: a function is as wide as everything it calls, calls that
-    // come back round included.
-    let unknown = Access::unknown();
-    loop {
-        let mut changed = false;
-        for i in 0..out.len() {
-            for callee in &calls[i] {
-                let theirs = match by_fn.get(callee) {
-                    Some(&j) if j == i => continue,
-                    Some(&j) => out[j].clone(),
-                    None => unknown.clone(),
-                };
-                changed |= out[i].absorb(&theirs);
-            }
-            // A call on another entity: what its code may touch, wherever it runs.
-            for callee in &remote[i] {
-                let reached = match by_fn.get(callee) {
-                    Some(&j) => there(callee.0, &out[j].clone(), components),
-                    None => Access::anywhere(),
-                };
-                changed |= out[i].absorb(&reached);
-            }
-        }
-        if !changed {
-            return out;
-        }
+    let mut own = Vec::with_capacity(bodies.len());
+    let mut calls: Vec<Vec<Call<Reach>>> = Vec::with_capacity(bodies.len());
+    for (i, b) in bodies.iter().enumerate() {
+        let (a, local, remote) = self::own(b);
+        own.push(a);
+        // A function is as wide as everything it calls, calls that come back round
+        // included; then a call on another entity: what its code may touch,
+        // wherever it runs.
+        let mut out: Vec<Call<Reach>> = local
+            .iter()
+            .filter_map(|callee| match by_fn.get(callee) {
+                Some(&j) if j == i => None,
+                found => Some(Call {
+                    callee: found.copied(),
+                    edge: Reach::Here,
+                }),
+            })
+            .collect();
+        out.extend(remote.iter().map(|callee| Call {
+            callee: by_fn.get(callee).copied(),
+            edge: Reach::There(callee.0),
+        }));
+        calls.push(out);
     }
+    crate::summary::summarize_by(own, &calls, |out, callee, reach| {
+        let theirs = match (reach, callee) {
+            (Reach::Here, Some(a)) => a.clone(),
+            (Reach::Here, None) => Access::unknown(),
+            (Reach::There(c), Some(a)) => there(*c, a, components),
+            (Reach::There(_), None) => Access::anywhere(),
+        };
+        out.absorb(&theirs)
+    })
 }

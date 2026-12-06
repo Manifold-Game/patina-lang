@@ -3178,7 +3178,7 @@ pub const CLIENT_COPY: &str = "@client";
 /// once when the callee faulted. Run after the host instructions are lowered.
 ///
 /// A function client code shares with the server (a struct's or an extended
-/// type's that only computes, `patina_sema::client::computes`) traps for the
+/// type's that only computes, `crate::dialect::client::computes`) traps for the
 /// server and must return for a frame. So each one of the mod's source that
 /// client code reaches and that can fault, itself or through what it calls, is
 /// copied for client code ([`CLIENT_COPY`]): the copy's faults return as a client

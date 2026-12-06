@@ -50,16 +50,15 @@
 use std::collections::BTreeMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
-use patina_sema::predict::{BodyIn, Which};
+use patina_manifold::dialect::ManifoldDialect;
+use patina_manifold::dialect::predict::{BodyIn, Which};
 use patina_sema::{Assets, BodySyntax, CheckCx, ItemCx, check_body, file_items};
 use patina_syntax::{MAX_NESTING, ast, parse_file};
 
 /// Manifold's surface profile: the words the sources here are written in.
 fn surface() -> patina_sema::surface::SurfaceProfile {
-    patina_sema::surface::SurfaceProfile::parse(include_str!(
-        "../../patina-manifold/prelude/surface.json"
-    ))
-    .expect("Manifold's surface profile reads")
+    patina_sema::surface::SurfaceProfile::parse(include_str!("../prelude/surface.json"))
+        .expect("Manifold's surface profile reads")
 }
 
 /// The stack the checker must fit in, with the parser's tree on it: a quarter of the stack
@@ -85,8 +84,8 @@ fn on_small_stack(f: impl FnOnce() + Send + 'static) {
         .expect("the thread ends");
 }
 
-/// Check `src` (one component) through every stage this crate has, and give the
-/// number of errors.
+/// Check `src` (one component) through every stage the checker has, with Manifold's
+/// rules, and give the number of errors.
 fn check(src: &str) -> usize {
     let (mut p, diags) = patina_sema::prelude::read(
         "host event use(user: Entity) = \"Entity.interacted\"\n\
@@ -122,6 +121,7 @@ fn check(src: &str) -> usize {
         prelude: &p,
         assets: &assets,
         amounts: &[],
+        dialect: &ManifoldDialect,
     };
     let mut bodies = Vec::new();
     for (ci, (sig, comp)) in items
@@ -174,7 +174,8 @@ fn check(src: &str) -> usize {
         })
         .collect();
     let texts: BTreeMap<String, String> = [("scripts/t.pta".to_string(), src.to_string())].into();
-    let (d, _, _) = patina_sema::predict::check(&items.components, &p, "game", &ins, &texts);
+    let (d, _, _) =
+        patina_manifold::dialect::predict::check(&items.components, &p, "game", &ins, &texts);
     errors + d.len()
 }
 

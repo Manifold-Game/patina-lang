@@ -525,6 +525,7 @@ fn a_race_is_named_by_what_its_arms_wait_for() {
             prelude: &p,
             assets: &assets,
             amounts: &[],
+            dialect: patina_sema::dialect::data_only(),
         },
         0,
         BodySyntax::Fn(fi, syntax),

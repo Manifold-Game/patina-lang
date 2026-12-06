@@ -17,7 +17,7 @@
 //!   is its number (a float, as `f32`), its `bool`, or its target (an entity's
 //!   handle, a place, or none; a player is their body, a placed thing its entity).
 //!   A setting or a `var` a brain names as a target runs the function the
-//!   compiler made for it (`patina_sema::brains::target_getters`).
+//!   compiler made for it (`crate::dialect::brain_getters::target_getters`).
 //! - **A task** runs in `run` mode. Its start runs to its first wait and answers
 //!   `Started`: `Running` with its frames and the tick it wakes at, or how it
 //!   ended, its `Outcome` as `Done` or `Failed(code)` (the `Fail` case's number,
@@ -160,7 +160,7 @@ pub fn hooks<'a>(
     public: &dyn Fn(&ComponentSig) -> bool,
 ) -> Vec<Hook<'a>> {
     let mut out: Vec<Hook<'a>> = Vec::new();
-    let getters = patina_sema::brains::target_getters(prelude, components);
+    let getters = crate::dialect::brain_getters::target_getters(prelude, components);
     let drop = prelude.host_ty("ItemDrop");
     let mut add = |h: Hook<'a>, names: &[String]| {
         if let Some(had) = out
@@ -189,7 +189,8 @@ pub fn hooks<'a>(
                 // on the world's carrier [H2].
                 HookMember::Fn(fi) if u.world => {
                     let f = &c.fns[fi];
-                    let qualified = patina_sema::brains::world_hook_name(&c.name, &f.name);
+                    let qualified =
+                        crate::dialect::brain_getters::world_hook_name(&c.name, &f.name);
                     let Some(k) = getters.iter().position(|(_, b)| b.qualified == qualified) else {
                         continue;
                     };

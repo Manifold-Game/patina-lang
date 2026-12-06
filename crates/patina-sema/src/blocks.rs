@@ -12,6 +12,11 @@
 //! checker reads `name`, `properties`, `settings`, `traits`, and the `when`s and
 //! loot tables of its states and its model's parts; the engine is the authority on
 //! everything else in the file.
+//!
+//! The block rules over the whole mod are Manifold's (`patina-manifold`'s dialect:
+//! a timer's world check, and property ranges in a body).
+// bridge(stage 4): the definition join and the per-item block rules below move to
+// the host's dialect (`Dialect::item`), and the definition types with them.
 
 use patina_syntax::ast::{self, ExprKind};
 use patina_syntax::{SyntaxKind, SyntaxToken, TextRange};
@@ -82,7 +87,7 @@ pub fn block_sig(
             .fix(format!("Remove `{}`", m.text), m.range, ""),
         );
     }
-    let local = crate::predict::snake(&name.text);
+    let local = crate::items::snake(&name.text);
     let found: Vec<&BlockDef> = cx
         .assets
         .blocks()
@@ -1574,130 +1579,4 @@ fn edit(range: TextRange, insert: impl Into<String>) -> Edit {
         insert: insert.into(),
         file: None,
     }
-}
-
-/// The name of the function the compiler makes for the world check a block timer's
-/// code opens with ([`world_check`]): the timer's handler's name and `#check`
-/// (`Bloom.every ~grow_time#check`), a name no function of a component can have.
-pub fn world_check_name(handler: &str) -> String {
-    format!("{handler}#check")
-}
-
-/// The check a block timer's code opens with, when it reads only the world: the
-/// condition of a first statement `if … { return }` with no `else`, made of the
-/// world's own values (`world.clock.is_night`, `world.clock.now`: a `host let` on
-/// the world or on a value the world gives that is nothing but a scope, like its
-/// clock), values written out, and `!`, `&&`, `||`, `min`, `max` and the
-/// comparisons. Nothing in it can fail, and it reads nothing of the block, its
-/// settings or the run, so every block of the type due in one world in one tick
-/// gets the same answer: it can be checked once for them all (the engine note of
-/// [B4]).
-///
-/// `None` for any other opening, or a check that reads anything else.
-pub fn world_check<'a>(
-    body: &'a crate::thir::TypedBody,
-    prelude: &crate::prelude::HostPrelude,
-) -> Option<&'a crate::thir::Expr> {
-    use crate::thir::Stmt;
-    let Some(Stmt::If {
-        cond,
-        then,
-        otherwise,
-        ..
-    }) = body.stmts.first()
-    else {
-        return None;
-    };
-    let returns = matches!(then.as_slice(), [Stmt::Return { value: None, .. }]);
-    (returns && otherwise.is_empty() && reads_only_the_world(cond, prelude)).then_some(cond)
-}
-
-/// The function [`world_check`]'s check is made into: of the timer's component,
-/// named [`world_check_name`], taking nothing and giving whether the timer's code
-/// would return there (`true`: its blocks in that world do nothing this tick).
-pub fn world_check_body(
-    timer_code: &crate::thir::TypedBody,
-    handler: &str,
-    prelude: &crate::prelude::HostPrelude,
-) -> Option<crate::thir::TypedBody> {
-    use crate::thir::{BodyKind, Stmt, TypedBody};
-    let cond = world_check(timer_code, prelude)?;
-    Some(TypedBody {
-        qualified: world_check_name(handler),
-        component: timer_code.component.clone(),
-        component_index: timer_code.component_index,
-        kind: BodyKind::Fn,
-        event: String::new(),
-        locals: Vec::new(),
-        params: Vec::new(),
-        ret: crate::ty::Ty::Bool,
-        fails: None,
-        stmts: vec![Stmt::Return {
-            value: Some(cond.clone()),
-            range: cond.range,
-        }],
-        range: cond.range,
-        header: timer_code.header,
-    })
-}
-
-/// Whether `e` reads only the world, and nothing in it can fail ([`world_check`]).
-fn reads_only_the_world(e: &crate::thir::Expr, prelude: &crate::prelude::HostPrelude) -> bool {
-    use crate::thir::{BinOp, ExprKind as K, UnOp};
-    match &e.kind {
-        K::Int(_) | K::Float(_) | K::Bool(_) | K::Str(_) | K::EnumCase(..) => true,
-        K::Unary(UnOp::Not, x) => reads_only_the_world(x, prelude),
-        // A number written below zero.
-        K::Unary(UnOp::Neg, x) => matches!(x.kind, K::Int(_) | K::Float(_)),
-        K::Binary(op, a, b) => {
-            matches!(
-                op,
-                BinOp::Eq
-                    | BinOp::Ne
-                    | BinOp::Lt
-                    | BinOp::Le
-                    | BinOp::Gt
-                    | BinOp::Ge
-                    | BinOp::And
-                    | BinOp::Or
-                    | BinOp::Min
-                    | BinOp::Max
-            ) && reads_only_the_world(a, prelude)
-                && reads_only_the_world(b, prelude)
-        }
-        K::HostCall { .. } => world_value(e, prelude),
-        _ => false,
-    }
-}
-
-/// Whether `e` is `world`, or a `host let` read on a value that is only a scope of
-/// it (`world.clock`, `world.clock.is_night`).
-fn world_value(e: &crate::thir::Expr, prelude: &crate::prelude::HostPrelude) -> bool {
-    use crate::prelude::MemberKind;
-    use crate::thir::ExprKind as K;
-    let K::HostCall {
-        binding,
-        receiver,
-        args,
-        missing: None,
-    } = &e.kind
-    else {
-        return false;
-    };
-    if !args.is_empty() {
-        return false;
-    }
-    if prelude.global("world").is_some_and(|w| w.id == *binding) {
-        return true;
-    }
-    let Some(m) = prelude.binding(*binding) else {
-        return false;
-    };
-    let scope = matches!(receiver.ty, crate::ty::Ty::Host(h) if h.repr == crate::ty::Repr::Unit);
-    m.kind == MemberKind::Let
-        && m.fails.is_none()
-        && !m.pending
-        && m.target.is_some()
-        && scope
-        && world_value(receiver, prelude)
 }

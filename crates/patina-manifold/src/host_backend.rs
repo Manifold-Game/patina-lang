@@ -208,12 +208,8 @@ impl HostBackend for Backend {
         self.resolved.calls_in_read
     }
 
-    fn held_without_asking(&self, manifest: &str) -> &[&str] {
-        package::held_without_asking(manifest)
-    }
-
-    fn block_state_node(&self) -> &str {
-        crate::blocks::BUILD_STATE
+    fn dialect(&self) -> &dyn patina_sema::dialect::Dialect {
+        &crate::dialect::ManifoldDialect
     }
 
     fn check_screens(&self, cx: &ScreensIn<'_>, memory: &mut HostMemory) -> Vec<Diagnostic> {

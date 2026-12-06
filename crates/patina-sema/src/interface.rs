@@ -23,7 +23,9 @@ use std::collections::BTreeSet;
 
 use patina_syntax::{SyntaxNode, SyntaxToken, ast};
 
+use crate::prelude::HostPrelude;
 use crate::surface::{KindClass, SideRole, Words};
+use crate::ty::Ty;
 
 /// How the surface marks a function that computes only [H3].
 pub const COMPUTES_ONLY: &str = "// computes only";
@@ -216,7 +218,7 @@ impl Interface {
     /// path order. Positions and private items leave no trace in it, so an edit
     /// that changes nothing `pub` gives the same surface. `computes` are the
     /// functions that compute only, by component and function name, from the
-    /// mod's check ([`crate::hooks`]); a function not among them is taken to
+    /// mod's check ([`crate::purity`]); a function not among them is taken to
     /// change things.
     pub fn of(
         module: &str,
@@ -850,6 +852,69 @@ pub fn optional_uses(
                 )),
             ));
         });
+    }
+    out
+}
+
+/// A function a dependency's surface lists: a `pub fn` of one of its `pub`
+/// components, its signature as the mod being built names its types, and whether
+/// it computes only [H3, X4]: what a call of it from this mod does, and what the
+/// host's rules may name of it. Its body stays with its mod.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct DepFn {
+    /// The dependency, by its id (`base-logic`).
+    pub module: String,
+    pub component: String,
+    pub name: String,
+    pub params: Vec<Ty>,
+    pub ret: Ty,
+    pub computes_only: bool,
+}
+
+/// The functions dependency `module`'s surface lists ([`crate::Interface`]): its
+/// text and that text's tree. A function whose types the mod being built can't
+/// name is left out: no place a brain file has could take it.
+pub fn surface_fns(
+    prelude: &HostPrelude,
+    module: &str,
+    text: &str,
+    tree: &patina_syntax::SyntaxNode,
+) -> Vec<DepFn> {
+    let Some(sf) = ast::SourceFile::cast(tree) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    let words = prelude.words();
+    for c in words.items(sf, KindClass::Attached) {
+        let Some(component) = c.name() else { continue };
+        for m in c.members() {
+            let ast::Member::Fn(f) = m else { continue };
+            let Some(name) = f.name() else { continue };
+            let mut diags = Vec::new();
+            let mut ty = |t: Option<ast::TypeRef<'_>>| {
+                t.and_then(|t| crate::items::written_type(prelude, &[], t, &mut diags))
+                    .filter(|t| !t.is_error())
+            };
+            let params: Option<Vec<Ty>> = f.params().map(|p| ty(p.ty())).collect();
+            let ret = match f.ret() {
+                Some(r) => ty(Some(r)),
+                None => Some(Ty::Unit),
+            };
+            let (Some(params), Some(ret)) = (params, ret) else {
+                continue;
+            };
+            // The surface marks one that computes only on its line.
+            let start = f.range().start as usize;
+            let line = text[start..].lines().next().unwrap_or("");
+            out.push(DepFn {
+                module: module.to_string(),
+                component: component.text.clone(),
+                name: name.text.clone(),
+                params,
+                ret,
+                computes_only: line.contains(COMPUTES_ONLY),
+            });
+        }
     }
     out
 }

@@ -14,7 +14,7 @@ use crate::ledger::KindlessRow;
 pub struct SavedPart {
     /// The part's id within the mod: the shape ledger's row key, and what the
     /// reload check compares by. A holder's first part is keyed by the holder
-    /// (`counter`, `patina_sema::predict::snake` of its name) and every other by
+    /// (`counter`, `patina_sema::items::snake` of its name) and every other by
     /// that key, `--` and the part's own name (`counter--public`): the reload check
     /// finds the parts a holder had by it ([`belongs_to`]).
     pub local_id: String,

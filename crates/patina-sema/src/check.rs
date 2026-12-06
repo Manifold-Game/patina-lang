@@ -45,6 +45,8 @@ pub struct CheckCx<'a> {
     pub assets: &'a Assets,
     /// The mod's amount types (`pub amount Coins`), by index.
     pub amounts: &'a [String],
+    /// The host's checker rules ([`crate::dialect`]).
+    pub dialect: &'a dyn crate::dialect::Dialect,
 }
 
 impl Names for CheckCx<'_> {
@@ -370,19 +372,22 @@ pub fn check_body(cx: CheckCx<'_>, component: usize, body: BodySyntax<'_>) -> Ch
     if c.kind == BodyKind::Upgrade {
         upgrade_rules(&stmts, comp, &mut c.diags);
     }
-    // A block's properties kept in range [B2], on a body with no other error.
+    // The host's rules over the typed body (Manifold's block properties kept in
+    // range [B2]), then the core's own flow rules.
     let typed = !c.diags.iter().any(|d| d.is_error());
-    if typed && comp.is_block() {
-        let found = crate::ranges::check(&crate::ranges::BodyIn {
-            component: comp,
-            event: &event,
-            params: &params,
-            stmts: &stmts,
-            code: block.map(|b| b.syntax()).or(arrow.map(|v| v.0)),
-            prelude: cx.prelude,
-        });
-        c.diags.extend(found);
-    }
+    finish_body(
+        cx,
+        crate::dialect::BodyApi::new(
+            comp,
+            cx.prelude,
+            &event,
+            &params,
+            &stmts,
+            block.map(|b| b.syntax()).or(arrow.map(|v| v.0)),
+            typed,
+            &mut c.diags,
+        ),
+    );
     // Unique values [A6], on a body with no other error: what it holds is handed on
     // on every path, a look is only read, nothing is used once given.
     if typed {
@@ -422,6 +427,13 @@ pub fn check_body(cx: CheckCx<'_>, component: usize, body: BodySyntax<'_>) -> Ch
     }
 }
 
+/// The host's [`crate::dialect::Dialect::finish_body`], at the body's end: a leaf
+/// of its own, so the host's rules cost the checker's descent no stack.
+#[inline(never)]
+fn finish_body(cx: CheckCx<'_>, mut api: crate::dialect::BodyApi<'_>) {
+    cx.dialect.finish_body(&mut api);
+}
+
 /// The old entry point: check handler `handler` of `component`, alone in its mod.
 pub fn check_handler(
     component: &ComponentSig,
@@ -442,6 +454,7 @@ pub fn check_handler(
             prelude,
             assets: &assets,
             amounts: &[],
+            dialect: crate::dialect::data_only(),
         },
         0,
         BodySyntax::Handler(i, syntax),
@@ -3491,7 +3504,7 @@ impl Cx<'_> {
                 // `seen += amount` in a struct's function: state it meant to keep,
                 // which it can't [H3, u1].
                 if let Some(fname) = self.computes.clone() {
-                    let d = crate::hooks::struct_change(
+                    let d = crate::purity::struct_change(
                         self.cx.prelude,
                         self.component.holder,
                         &fname,
@@ -10657,14 +10670,14 @@ impl Cx<'_> {
             .components
             .iter()
             .filter(|c| c.is_component() && c.foreign.is_none())
-            .find(|c| format!("{own}:{}", crate::predict::snake(&c.name)) == key)
+            .find(|c| format!("{own}:{}", crate::items::snake(&c.name)) == key)
             .map(|c| c.name.clone())
             .or_else(|| {
                 prelude
                     .dep_components
                     .iter()
                     .find(|(m, n, _)| {
-                        format!("{}:{}", prelude.key_ns(m), crate::predict::snake(n)) == key
+                        format!("{}:{}", prelude.key_ns(m), crate::items::snake(n)) == key
                     })
                     .map(|(_, _, held)| held.clone())
             })
@@ -13225,8 +13238,8 @@ impl Cx<'_> {
             Ty::Struct(s) => {
                 let bare = crate::prelude::HostPrelude::bare(&s.name);
                 match self.cx.prelude.mod_of(&s.name) {
-                    "" => crate::predict::snake(bare),
-                    m => format!("{m}:{}", crate::predict::snake(bare)),
+                    "" => crate::items::snake(bare),
+                    m => format!("{m}:{}", crate::items::snake(bare)),
                 }
             }
             _ => String::new(),
@@ -15282,7 +15295,7 @@ impl Cx<'_> {
         let key = format!(
             "{}:{}",
             prelude.key_ns(&prelude.module),
-            crate::predict::snake(&self.component.name)
+            crate::items::snake(&self.component.name)
         );
         if self.component.is_component() && self.cx.assets.has(&key, "team_kind") {
             return;
@@ -17125,7 +17138,7 @@ impl Cx<'_> {
     fn event_ref(&mut self, e: ast::Expr<'_>) -> Option<Result<(EventWait, Ty), ()>> {
         let range = e.range();
         let script = |c: &ComponentSig, ev: &crate::items::EventDecl, module: &str| {
-            let name = format!("{module}:{}.{}", crate::predict::snake(&c.name), ev.name);
+            let name = format!("{module}:{}.{}", crate::items::snake(&c.name), ev.name);
             let values: Vec<Ty> = ev.params.iter().map(|(_, t)| t).copied().collect();
             let gives = match values.as_slice() {
                 [] => Ty::Unit,

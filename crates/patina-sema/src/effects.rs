@@ -10,7 +10,7 @@
 //! ```
 //!
 //! The compiler works it out from the function's body and everything of its own mod
-//! it calls or starts, as [`crate::hooks`] works out what computes only. Each side is
+//! it calls or starts, as [`crate::purity`] works out what computes only. Each side is
 //! a list, sorted, `nothing` when it is empty:
 //!
 //! - a var or a setting of the function's own component, by its name (`count`); of
@@ -31,9 +31,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::hooks::{BodyIn, Remote};
 use crate::items::ComponentSig;
 use crate::prelude::{HostPrelude, MemberKind};
+use crate::purity::{BodyIn, Remote};
 use crate::thir::{AmountOp, ExprKind, MapOp, Node, Place, Stmt, walk};
 
 /// How the line a function's reads and changes are on starts.

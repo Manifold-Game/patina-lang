@@ -1,34 +1,33 @@
-//! What a brain's hooks may do [H3, H4], checked over typed bodies and closed over
-//! the functions of the mod they call, as the predicted pass is ([`crate::predict`]).
+//! What a function's code does, closed over the functions of the mod it calls, and
+//! the core's rule on it: a function that only works things out changes nothing
+//! [H3].
 //!
-//! - **A score, a condition and a target compute only** [H3]. The engine calls
-//!   them in its `read` mode, often several times a second, and their answer must
-//!   not depend on how often. A change is: a var written; `wait`; `emit`; `start`;
-//!   a unique value taken, given or made; `fail` (a hook's failure is a trap, not a
-//!   reason); a call of a host member the host doesn't admit in `read` mode (what
-//!   the compiled code makes counts as the members it calls, and a member no host
-//!   builds counts as a change); `random`, whose answer depends on when it is
-//!   asked; and a call through a trait, whose verdict no decision gives (C16). A
-//!   call on another entity is what its function does: the mod's own function by
-//!   its body, another mod's by its surface's word, when the engine runs a call's
-//!   callee in `read` mode (`call_on` in `read`, engine E3); without that, every
-//!   call on another entity is a change [creatures-1 item 9]. The error is at the
-//!   first change in source order: at the change itself when it is in the hook's
-//!   body, else at the call that leads to it, naming the function that changes.
-//! - **A task** [H4] waits for a time or for a call: `wait until` is refused in one
-//!   in this compiler, since a paused task wakes only when its wait is over. And it
-//!   starts no task: a task belongs to the brain. Both are found through the calls
-//!   it makes too.
+//! Each body's [`Event`]s are what it does that a rule may refuse, in source order:
+//! a change (a var written, `emit`, a unique value taken, given or made, a call of a
+//! host member the host doesn't admit in `read` mode), `random`, a wait, `start`,
+//! `fail`, and a call of the mod's own function, which is what that function does. A
+//! call on another entity is what its function does: the mod's own function by its
+//! body, another mod's by its surface's word, when the engine runs a call's callee
+//! in `read` mode (`call_on` in `read`, engine E3); without that, every call on
+//! another entity is a change [creatures-1 item 9].
 //!
-//! Each function's verdict (it computes only, or not) is kept: a dependent mod that
-//! names one from a brain file sees its signature and the verdict, not its body.
+//! [`Purity::of`] works the events out for every function and closes them over the
+//! calls between them ([`crate::summary`]): which functions **compute only**, and,
+//! for any rule ([`Purity::closure`]), which do something it refuses and the first
+//! place they do it ([`Purity::first`], [`Purity::chain`]). The core holds a
+//! struct's functions, and a function offering a trait's function the trait doesn't
+//! mark `acts`, to computing only ([`check_structs`]); a host's checker rules hold
+//! its own places to the same summaries (Manifold's brain hooks, which compute only
+//! or wait only for a time [H3, H4]).
+//!
+//! Each function's verdict (it computes only, or not) is kept: a dependent mod sees
+//! a function's signature and the verdict on its surface, not its body.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use patina_syntax::{LineIndex, TextRange};
 
-use crate::brains::{Candidate, HookMember, SlotShape, file_name};
-use crate::diag::Diagnostic;
+use crate::diag::{Diagnostic, file_name};
 use crate::items::ComponentSig;
 use crate::prelude::{HostPrelude, MemberKind};
 use crate::thir::{
@@ -41,7 +40,7 @@ use crate::thir::{
 /// engine E3).
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Remote<'a> {
-    pub deps: &'a [crate::brains::DepFn],
+    pub deps: &'a [crate::interface::DepFn],
     pub in_read: bool,
 }
 
@@ -53,18 +52,10 @@ pub struct BodyIn<'a> {
     pub file: &'a str,
 }
 
-/// What the pass found.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Found {
-    pub diagnostics: Vec<Diagnostic>,
-    /// The functions that compute only, themselves and through what they call:
-    /// `(component, function)`.
-    pub computes_only: BTreeSet<(usize, usize)>,
-}
-
-/// Something a body does that a hook's place may refuse.
+/// Something a body does that a rule about what code may do refuses or allows: a
+/// change, a wait, a call of the mod's own function (followed through its summary).
 #[derive(Clone, Debug, PartialEq, Eq)]
-enum Act {
+pub enum Act {
     /// A change [H3], said as a clause: "changes `seen`".
     Change(String),
     /// `random`: its answer depends on when it is asked.
@@ -82,41 +73,22 @@ enum Act {
     Call(usize, usize),
 }
 
-/// Which rule a hook is held to.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-enum Rule {
-    /// A score, a condition or a target: it computes only.
-    Computes,
-    /// A task: no `wait until`, no `start`.
-    Task,
-    /// A struct's function that does not act: it may read anything, fail and wait
-    /// (refused where it is written, P0815), and change nothing [rung 13, question 1].
-    Struct,
-}
-
-impl Rule {
-    fn refuses(self, act: &Act) -> bool {
-        match self {
-            Rule::Computes => !matches!(act, Act::Call(..)),
-            Rule::Task => matches!(act, Act::Wait { until: true } | Act::WaitEvent | Act::Start),
-            Rule::Struct => matches!(act, Act::Change(_) | Act::Random | Act::Start),
-        }
-    }
-}
-
+/// One thing a body does, where it does it.
 #[derive(Clone, Debug)]
-struct Event {
-    act: Act,
-    at: TextRange,
+pub struct Event {
+    /// What it does.
+    pub act: Act,
+    /// Where: the statement or the expression.
+    pub at: TextRange,
     /// The name within `at` a message points at: a host member's or a function's.
-    name: Option<String>,
+    pub name: Option<String>,
     /// The statement this is the whole of, which a fix removes.
-    whole: Option<TextRange>,
+    pub whole: Option<TextRange>,
 }
 
 impl Act {
-    /// How a message says it, for one found through a call.
-    fn clause(&self) -> String {
+    /// How a message says it, for one found through a call: "changes `seen`".
+    pub fn clause(&self) -> String {
         match self {
             Act::Change(what) => what.clone(),
             Act::Random => "asks `random`".into(),
@@ -334,98 +306,246 @@ fn events(
     out
 }
 
-/// Which bodies do something `rule` refuses, themselves or through the calls they
-/// make, closed over calls that come back round.
-fn closure(evs: &[Vec<Event>], index: &BTreeMap<(usize, usize), usize>, rule: Rule) -> Vec<bool> {
-    let mut bad: Vec<bool> = evs
-        .iter()
-        .map(|e| e.iter().any(|x| rule.refuses(&x.act)))
-        .collect();
-    loop {
-        let mut changed = false;
-        for i in 0..evs.len() {
-            if bad[i] {
-                continue;
-            }
-            let through = evs[i].iter().any(|x| match x.act {
-                Act::Call(c, f) => index.get(&(c, f)).is_some_and(|&j| bad[j]),
-                _ => false,
-            });
-            if through {
-                bad[i] = true;
-                changed = true;
+/// What "computes only" refuses: anything a body does itself. A call is what its
+/// callee does.
+pub fn changes(act: &Act) -> bool {
+    !matches!(act, Act::Call(..))
+}
+
+/// What a struct's function may not do: change anything, ask `random` or start a
+/// task. It may read anything, fail and wait [rung 13, question 1].
+fn struct_refuses(act: &Act) -> bool {
+    matches!(act, Act::Change(_) | Act::Random | Act::Start)
+}
+
+/// Every function's events, and which of them compute only, closed over the calls
+/// between them.
+pub struct Purity<'b> {
+    bodies: &'b [BodyIn<'b>],
+    events: Vec<Vec<Event>>,
+    index: BTreeMap<(usize, usize), usize>,
+    changes: Vec<bool>,
+}
+
+impl<'b> Purity<'b> {
+    /// Work out what each of `bodies` does, and close it over their calls.
+    pub fn of(
+        components: &[ComponentSig],
+        prelude: &HostPrelude,
+        bodies: &'b [BodyIn<'b>],
+        remote: Remote<'_>,
+    ) -> Self {
+        let events: Vec<Vec<Event>> = bodies
+            .iter()
+            .map(|b| events(b, components, prelude, remote))
+            .collect();
+        let index: BTreeMap<(usize, usize), usize> = bodies
+            .iter()
+            .enumerate()
+            .map(|(i, b)| ((b.component, b.func), i))
+            .collect();
+        let mut p = Purity {
+            bodies,
+            events,
+            index,
+            changes: Vec::new(),
+        };
+        p.changes = p.closure(changes);
+        p
+    }
+
+    /// The bodies, in the order given.
+    pub fn bodies(&self) -> &'b [BodyIn<'b>] {
+        self.bodies
+    }
+
+    /// Function `func` of component `component`'s place among the bodies.
+    pub fn body(&self, component: usize, func: usize) -> Option<usize> {
+        self.index.get(&(component, func)).copied()
+    }
+
+    /// What body `i` does itself, in source order.
+    pub fn events(&self, i: usize) -> &[Event] {
+        &self.events[i]
+    }
+
+    /// Which bodies change something, themselves or through what they call: the
+    /// closure of [`changes`].
+    pub fn changing(&self) -> &[bool] {
+        &self.changes
+    }
+
+    /// The functions that compute only, themselves and through what they call:
+    /// `(component, function)`.
+    pub fn computes_only(&self) -> BTreeSet<(usize, usize)> {
+        self.bodies
+            .iter()
+            .zip(&self.changes)
+            .filter(|(_, bad)| !**bad)
+            .map(|(b, _)| (b.component, b.func))
+            .collect()
+    }
+
+    /// Which bodies do something `refuses` refuses, themselves or through the calls
+    /// they make, closed over calls that come back round.
+    pub fn closure(&self, refuses: impl Fn(&Act) -> bool) -> Vec<bool> {
+        let own: Vec<bool> = self
+            .events
+            .iter()
+            .map(|e| e.iter().any(|x| refuses(&x.act)))
+            .collect();
+        let calls: Vec<Vec<crate::summary::Call<()>>> = self
+            .events
+            .iter()
+            .map(|e| {
+                e.iter()
+                    .filter_map(|x| match x.act {
+                        Act::Call(c, f) => self.body(c, f).map(crate::summary::Call::to),
+                        _ => None,
+                    })
+                    .collect()
+            })
+            .collect();
+        crate::summary::summarize(own, &calls)
+    }
+
+    /// The first thing body `i` does that `refuses` refuses: itself, or a call of a
+    /// function that does (`bad`, its [`Purity::closure`]).
+    pub fn first(&self, bad: &[bool], refuses: &dyn Fn(&Act) -> bool, i: usize) -> Option<&Event> {
+        self.events[i].iter().find(|x| match x.act {
+            Act::Call(c, f) => self.body(c, f).is_some_and(|j| bad[j]),
+            _ => refuses(&x.act),
+        })
+    }
+
+    /// What body `from` does that `refuses` refuses, followed through the calls
+    /// that lead to it: "calls `tidy`, which changes `seen`", with the file and line
+    /// where it is. `texts` are the mod's files, by path.
+    pub fn chain(
+        &self,
+        components: &[ComponentSig],
+        texts: &BTreeMap<String, String>,
+        refuses: &dyn Fn(&Act) -> bool,
+        bad: &[bool],
+        from: usize,
+    ) -> (String, String, u32) {
+        let line_of = |file: &str, r: TextRange| -> u32 {
+            texts
+                .get(file)
+                .map_or(0, |t| LineIndex::new(t).line_col(r.start).line)
+        };
+        let mut i = from;
+        let mut said = String::new();
+        let mut seen = BTreeSet::new();
+        while seen.insert(i) {
+            let Some(e) = self.first(bad, refuses, i) else {
+                break;
+            };
+            match e.act {
+                Act::Call(c, f) => {
+                    let Some(j) = self.body(c, f) else { break };
+                    said.push_str(&format!("calls `{}`, which ", components[c].fns[f].name));
+                    i = j;
+                }
+                _ => {
+                    said.push_str(&e.act.clause());
+                    let file = self.bodies[i].file;
+                    return (said, file_name(file).to_string(), line_of(file, e.at));
+                }
             }
         }
-        if !changed {
-            return bad;
+        (said, String::new(), 0)
+    }
+
+    /// What event `e` reaches through the call it is, as a help's first sentence
+    /// says it: "`tidy` changes `seen` (a.pta line 4). " Empty for an event that is
+    /// no call.
+    pub fn through(
+        &self,
+        components: &[ComponentSig],
+        texts: &BTreeMap<String, String>,
+        refuses: &dyn Fn(&Act) -> bool,
+        bad: &[bool],
+        e: &Event,
+    ) -> String {
+        match e.act {
+            Act::Call(cc, cf) => self.body(cc, cf).map(|k| {
+                let (what, file, line) = self.chain(components, texts, refuses, bad, k);
+                format!(
+                    "`{}` {what} ({file} line {line}). ",
+                    components[cc].fns[cf].name
+                )
+            }),
+            _ => None,
         }
+        .unwrap_or_default()
     }
 }
 
-/// The first thing body `i` does that `rule` refuses: itself, or a call of a
-/// function that does.
-fn first<'e>(
-    evs: &'e [Vec<Event>],
-    index: &BTreeMap<(usize, usize), usize>,
-    bad: &[bool],
-    rule: Rule,
-    i: usize,
-) -> Option<&'e Event> {
-    evs[i].iter().find(|x| match x.act {
-        Act::Call(c, f) => index.get(&(c, f)).is_some_and(|&j| bad[j]),
-        _ => rule.refuses(&x.act),
-    })
-}
-
-/// A hook's place, as its messages name it.
-struct Hooked<'h> {
-    shape: SlotShape,
-    file: &'h str,
-    /// The brain's name: `magpie` for `game:magpie`.
-    brain: Option<String>,
-    candidate: Candidate,
-}
-
-/// The help that says why a hook computes only [H3].
-fn why_computes(h: &Hooked<'_>) -> String {
-    let brain = h
-        .brain
-        .as_deref()
-        .map_or("a brain".to_string(), |b| format!("the {b}"));
-    let runs = match (h.shape, h.candidate) {
-        (SlotShape::Score, Candidate::Drop) => format!("It runs for every drop {brain} sees"),
-        (SlotShape::Score, Candidate::Entity) => {
-            format!("It runs for every entity {brain} considers")
+/// The core's rule [H3; rung 13, questions 1 and 2]: a struct's functions compute
+/// only, unless one acts; they may read anything, and change nothing. So does a
+/// component's or a block type's function that offers a trait's function the trait
+/// doesn't mark `acts`: what a caller through the trait counts on [H3, C16;
+/// trait-remainders]. Each is P0491 at the first change, with a fix that removes it
+/// when it is a statement of its own.
+pub fn check_structs(
+    purity: &Purity<'_>,
+    components: &[ComponentSig],
+    prelude: &HostPrelude,
+    texts: &BTreeMap<String, String>,
+) -> Vec<Diagnostic> {
+    let mut out = Vec::new();
+    let struct_bad = purity.closure(struct_refuses);
+    let mut told: BTreeSet<(usize, usize)> = BTreeSet::new();
+    for (ci, c) in components.iter().enumerate() {
+        let is_struct = matches!(
+            c.holder,
+            crate::items::Holder::Struct(_) | crate::items::Holder::Free
+        );
+        for (fi, f) in c.fns.iter().enumerate() {
+            if f.acts || f.default_of.is_some() {
+                continue;
+            }
+            if !is_struct && quiet_trait_fn(prelude, c, &f.name).is_none() {
+                continue;
+            }
+            let Some(j) = purity.body(ci, fi) else {
+                continue;
+            };
+            if !struct_bad[j] || !told.insert((ci, fi)) {
+                continue;
+            }
+            let Some(e) = purity.first(&struct_bad, &struct_refuses, j) else {
+                continue;
+            };
+            let b = &purity.bodies()[j];
+            let text = texts.get(b.file);
+            let at = match &e.name {
+                Some(n) => name_in(text, e.at, n),
+                None => e.at,
+            };
+            let through = purity.through(components, texts, &struct_refuses, &struct_bad, e);
+            let mut d = if is_struct {
+                struct_change(prelude, c.holder, &f.name, at)
+            } else {
+                offered_change(prelude, c, &f.name, at)
+            };
+            let help = format!("{through}{}", d.help.clone().unwrap_or_default());
+            d.help = (!help.is_empty()).then_some(help);
+            let d = match (e.whole, text) {
+                (Some(stmt), Some(t)) => d.fix("Remove the change", removal(t, stmt), ""),
+                _ => d,
+            };
+            out.push(d.in_file(b.file));
         }
-        (SlotShape::Score, Candidate::None) => format!("It runs whenever {brain} chooses"),
-        (SlotShape::Condition, _) => format!("It runs whenever {brain} checks it"),
-        _ => format!("It runs whenever {brain} looks for its target"),
-    };
-    format!(
-        "{runs}, often several times a second, and its answer must not depend on how often. Do this in a task instead."
-    )
-}
-
-/// What `random` is refused for [H3, open question 12].
-fn why_random(h: &Hooked<'_>) -> String {
-    let brain = h
-        .brain
-        .as_deref()
-        .map_or("a brain".to_string(), |b| format!("the {b}"));
-    format!(
-        "`random` answers differently each time it is asked, so what {brain} chooses would depend on when it asks. Do this in a task instead."
-    )
-}
-
-/// The brain's name, as a sentence says it: `game:grey_wolf` is "grey wolf".
-fn brain_name(key: &str) -> String {
-    key.rsplit(':').next().unwrap_or(key).replace('_', " ")
+    }
+    out
 }
 
 /// The stretch of `text` a fix takes away to remove statement `stmt`: the
 /// statement, a `;` after it and the spaces after that, or its whole line when it
 /// stands alone on one.
-fn removal(text: &str, stmt: TextRange) -> TextRange {
+pub fn removal(text: &str, stmt: TextRange) -> TextRange {
     let (start, mut end) = (stmt.start as usize, stmt.end as usize);
     if end > text.len() || start > end {
         return stmt;
@@ -449,7 +569,7 @@ fn removal(text: &str, stmt: TextRange) -> TextRange {
 }
 
 /// A name within a call: `drop_here` in `beak.drop_here()`.
-fn name_in(text: Option<&String>, at: TextRange, name: &str) -> TextRange {
+pub fn name_in(text: Option<&String>, at: TextRange, name: &str) -> TextRange {
     let Some(call) = text.and_then(|t| t.get(at.start as usize..at.end as usize)) else {
         return at;
     };
@@ -469,10 +589,6 @@ fn name_in(text: Option<&String>, at: TextRange, name: &str) -> TextRange {
     }
 }
 
-/// Check the mod's hooks: each score, condition and target computes only, and
-/// each task neither waits until something is true nor starts a task (module
-/// docs). `texts` are the mod's files, by path, for where a message points and
-/// what a fix removes.
 /// What a struct's function that changes something is told [H3; rung 13, question
 /// 1]: its trait's `///` lines say why it computes only (the first sentence the
 /// reason, the rest the help), when the function offers one that has them.
@@ -573,230 +689,4 @@ fn offered_change(
     .help(format!(
         "A trait's function that may change the world is marked `acts`, in the trait and in each type that offers it (`fn {fname}(…) acts`): a score may call one that isn't."
     ))
-}
-
-pub fn check(
-    components: &[ComponentSig],
-    prelude: &HostPrelude,
-    bodies: &[BodyIn<'_>],
-    texts: &BTreeMap<String, String>,
-    remote: Remote<'_>,
-) -> Found {
-    let evs: Vec<Vec<Event>> = bodies
-        .iter()
-        .map(|b| events(b, components, prelude, remote))
-        .collect();
-    let index: BTreeMap<(usize, usize), usize> = bodies
-        .iter()
-        .enumerate()
-        .map(|(i, b)| ((b.component, b.func), i))
-        .collect();
-    let changes = closure(&evs, &index, Rule::Computes);
-    let task_bad = closure(&evs, &index, Rule::Task);
-    let struct_bad = closure(&evs, &index, Rule::Struct);
-    let mut found = Found {
-        computes_only: bodies
-            .iter()
-            .zip(&changes)
-            .filter(|(_, bad)| !**bad)
-            .map(|(b, _)| (b.component, b.func))
-            .collect(),
-        ..Found::default()
-    };
-    let line_of = |file: &str, r: TextRange| -> u32 {
-        texts
-            .get(file)
-            .map_or(0, |t| LineIndex::new(t).line_col(r.start).line)
-    };
-    // What a function does that `rule` refuses, followed through the calls that
-    // lead to it: "calls `tidy`, which changes `seen`", with where it is.
-    let chain = |rule: Rule, bad: &[bool], from: usize| -> (String, String, u32) {
-        let mut i = from;
-        let mut said = String::new();
-        let mut seen = BTreeSet::new();
-        while seen.insert(i) {
-            let Some(e) = first(&evs, &index, bad, rule, i) else {
-                break;
-            };
-            match e.act {
-                Act::Call(c, f) => {
-                    let Some(&j) = index.get(&(c, f)) else { break };
-                    said.push_str(&format!("calls `{}`, which ", components[c].fns[f].name));
-                    i = j;
-                }
-                _ => {
-                    said.push_str(&e.act.clause());
-                    let file = bodies[i].file;
-                    return (said, file_name(file).to_string(), line_of(file, e.at));
-                }
-            }
-        }
-        (said, String::new(), 0)
-    };
-    let mut told: BTreeSet<(usize, usize, Rule)> = BTreeSet::new();
-    for (ci, c) in components.iter().enumerate() {
-        for hook in &c.hooks {
-            let HookMember::Fn(fi) = hook.member else {
-                continue;
-            };
-            let rule = match hook.shape {
-                SlotShape::Score | SlotShape::Condition | SlotShape::Target => Rule::Computes,
-                SlotShape::Task => Rule::Task,
-                SlotShape::Event => continue,
-            };
-            let Some(&j) = index.get(&(ci, fi)) else {
-                continue;
-            };
-            let bad = match rule {
-                Rule::Computes | Rule::Struct => &changes,
-                Rule::Task => &task_bad,
-            };
-            if !bad[j] || !told.insert((ci, fi, rule)) {
-                continue;
-            }
-            let Some(e) = first(&evs, &index, bad, rule, j) else {
-                continue;
-            };
-            let b = &bodies[j];
-            let text = texts.get(b.file);
-            let fname = &c.fns[fi].name;
-            let h = Hooked {
-                shape: hook.shape,
-                file: hook.file_name(),
-                brain: hook.brain.as_deref().map(brain_name),
-                candidate: hook.candidate,
-            };
-            let at = match &e.name {
-                Some(n) => name_in(text, e.at, n),
-                None => e.at,
-            };
-            // Through a call: what the function it calls does, and where.
-            let through = match e.act {
-                Act::Call(cc, cf) => index.get(&(cc, cf)).map(|&k| {
-                    let (what, file, line) = chain(rule, bad, k);
-                    format!(
-                        "`{}` {what} ({file} line {line}). ",
-                        components[cc].fns[cf].name
-                    )
-                }),
-                _ => None,
-            };
-            let through = through.unwrap_or_default();
-            let d = match rule {
-                Rule::Computes | Rule::Struct => {
-                    let why = if e.act == Act::Random {
-                        why_random(&h)
-                    } else {
-                        why_computes(&h)
-                    };
-                    let d = Diagnostic::error(
-                        "P0491",
-                        at,
-                        format!(
-                            "`{fname}` is {} ({}), so it can only work things out, not change anything.",
-                            h.shape.a(),
-                            h.file
-                        ),
-                    )
-                    .help(format!("{through}{why}"));
-                    match (e.whole, text) {
-                        (Some(stmt), Some(t)) => d.fix("Remove the change", removal(t, stmt), ""),
-                        _ => d,
-                    }
-                }
-                Rule::Task => {
-                    let start = e.act == Act::Start
-                        || matches!(e.act, Act::Call(cc, cf)
-                        if index.get(&(cc, cf)).is_some_and(|&k| {
-                            let (what, _, _) = chain(rule, bad, k);
-                            what.ends_with("starts a task")
-                        }));
-                    if start {
-                        Diagnostic::error(
-                            "P0492",
-                            at,
-                            format!(
-                                "`{fname}` is a task ({}), and a task belongs to the brain: it can't start one of its own",
-                                h.file
-                            ),
-                        )
-                        .help(format!(
-                            "{through}Call the function instead: the task waits for it, and the brain stops both together."
-                        ))
-                    } else {
-                        Diagnostic::error(
-                            "P0492",
-                            at,
-                            format!(
-                                "`{fname}` is a task ({}), and a task can't `wait until` in this compiler",
-                                h.file
-                            ),
-                        )
-                        .help(format!(
-                            "{through}A waiting task wakes only when its wait is over. Wait a while and look again: `while !ready {{ wait 0.25s }}`."
-                        ))
-                    }
-                }
-            };
-            found.diagnostics.push(d.in_file(b.file));
-        }
-    }
-    // A struct's functions compute only, unless one acts [H3; rung 13, questions 1
-    // and 2]: they may read anything, and change nothing.
-    for (ci, c) in components.iter().enumerate() {
-        // A component's or a block type's function that offers a trait's function
-        // the trait doesn't mark `acts` computes only as well: what a score may call
-        // through the trait counts on it [H3, C16; trait-remainders].
-        let is_struct = matches!(
-            c.holder,
-            crate::items::Holder::Struct(_) | crate::items::Holder::Free
-        );
-        for (fi, f) in c.fns.iter().enumerate() {
-            if f.acts || f.default_of.is_some() {
-                continue;
-            }
-            if !is_struct && quiet_trait_fn(prelude, c, &f.name).is_none() {
-                continue;
-            }
-            let Some(&j) = index.get(&(ci, fi)) else {
-                continue;
-            };
-            if !struct_bad[j] || !told.insert((ci, fi, Rule::Struct)) {
-                continue;
-            }
-            let Some(e) = first(&evs, &index, &struct_bad, Rule::Struct, j) else {
-                continue;
-            };
-            let b = &bodies[j];
-            let text = texts.get(b.file);
-            let at = match &e.name {
-                Some(n) => name_in(text, e.at, n),
-                None => e.at,
-            };
-            let through = match e.act {
-                Act::Call(cc, cf) => index.get(&(cc, cf)).map(|&k| {
-                    let (what, file, line) = chain(Rule::Struct, &struct_bad, k);
-                    format!(
-                        "`{}` {what} ({file} line {line}). ",
-                        components[cc].fns[cf].name
-                    )
-                }),
-                _ => None,
-            }
-            .unwrap_or_default();
-            let mut d = if is_struct {
-                struct_change(prelude, c.holder, &f.name, at)
-            } else {
-                offered_change(prelude, c, &f.name, at)
-            };
-            let help = format!("{through}{}", d.help.clone().unwrap_or_default());
-            d.help = (!help.is_empty()).then_some(help);
-            let d = match (e.whole, text) {
-                (Some(stmt), Some(t)) => d.fix("Remove the change", removal(t, stmt), ""),
-                _ => d,
-            };
-            found.diagnostics.push(d.in_file(b.file));
-        }
-    }
-    found
 }

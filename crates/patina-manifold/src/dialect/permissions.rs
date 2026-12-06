@@ -20,11 +20,11 @@ use patina_syntax::TextRange;
 
 use std::collections::BTreeSet;
 
-use crate::diag::{Diagnostic, Edit};
-use crate::items::ComponentSig;
-use crate::prelude::HostPrelude;
-use crate::thir::{ExprKind, Node, Place, Stmt, TypedBody, walk};
-use crate::ty::Ty;
+use patina_sema::diag::{Diagnostic, Edit};
+use patina_sema::items::ComponentSig;
+use patina_sema::prelude::HostPrelude;
+use patina_sema::thir::{ExprKind, Node, Place, Stmt, TypedBody, walk};
+use patina_sema::ty::Ty;
 
 /// A body to check, with the file its code is in (as the mod names it), and whose
 /// it is: its component (by index) and which of its members.
@@ -53,7 +53,7 @@ pub const BUILD_EDIT: &str = "build.edit";
 /// Whether a run of handler `h` of `c` can be one a player caused, and so act as
 /// them: a request, a use, or a block's placing, breaking or neighbour's change,
 /// which name the player who did it [B6; blocks-1].
-pub fn caused_by_a_player(c: &ComponentSig, h: &crate::items::HandlerSig) -> bool {
+pub fn caused_by_a_player(c: &ComponentSig, h: &patina_sema::items::HandlerSig) -> bool {
     h.request.is_some()
         || (h.script.is_none()
             && matches!(
@@ -73,7 +73,7 @@ pub fn caused_by_a_player(c: &ComponentSig, h: &crate::items::HandlerSig) -> boo
 pub fn called_by_other_mods(
     prelude: &HostPrelude,
     c: &ComponentSig,
-    f: &crate::items::FnSig,
+    f: &patina_sema::items::FnSig,
 ) -> bool {
     (f.public && !f.internal)
         || f.acts
@@ -373,7 +373,7 @@ pub fn declared(manifest: &str, table: &str) -> Vec<String> {
 }
 
 /// A host function's name with its receiver's type: `ItemStack.mint`, `World.spawn`.
-fn call_name(prelude: &HostPrelude, m: &crate::prelude::HostMember) -> String {
+fn call_name(prelude: &HostPrelude, m: &patina_sema::prelude::HostMember) -> String {
     let receiver = match m.receiver {
         Ty::Host(h) => prelude.type_name(h.id),
         Ty::Unit => return m.name.clone(),
@@ -449,5 +449,5 @@ pub fn add_use(manifest: &str, node: &str) -> Edit {
 }
 
 #[cfg(test)]
-#[path = "../tests/src/permissions_test.rs"]
+#[path = "../../tests/src/dialect/permissions_test.rs"]
 mod tests;

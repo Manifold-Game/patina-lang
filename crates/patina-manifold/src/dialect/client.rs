@@ -28,10 +28,10 @@ use patina_syntax::TextRange;
 
 use std::collections::BTreeMap;
 
-use crate::diag::Diagnostic;
-use crate::items::{ComponentSig, Holder};
-use crate::prelude::{HostPrelude, MemberKind};
-use crate::thir::{ExprKind, MapOp, Node, Place, Stmt, TypedBody};
+use patina_sema::diag::Diagnostic;
+use patina_sema::items::{ComponentSig, Holder};
+use patina_sema::prelude::{HostPrelude, MemberKind};
+use patina_sema::thir::{ExprKind, MapOp, Node, Place, Stmt, TypedBody};
 
 /// One body of a component of the mod.
 pub struct BodyIn<'a> {
@@ -71,7 +71,7 @@ pub fn check(
             for v in c
                 .vars
                 .iter()
-                .filter(|v| v.audience != crate::items::Audience::Server)
+                .filter(|v| v.audience != patina_sema::items::Audience::Server)
             {
                 out.push(
                     Diagnostic::error(
@@ -120,7 +120,7 @@ pub fn check(
         }
         if comp.client.is_none() {
             // Drawing, a model's drawn sockets and `me` are client code's.
-            crate::thir::walk(&b.body.stmts, &mut |node| {
+            patina_sema::thir::walk(&b.body.stmts, &mut |node| {
                 if let Node::Expr(e) = node
                     && let ExprKind::HostCall { binding, .. } = &e.kind
                     && let Some(m) = prelude.binding(*binding)
@@ -261,8 +261,8 @@ pub fn check(
         }
         // A `sync` event's handler runs once, not each frame: what it would draw
         // lasts no frame [C9]. It sets a var `on frame` draws.
-        if b.body.kind == crate::thir::BodyKind::Handler && b.body.event != "frame" {
-            crate::thir::walk(&b.body.stmts, &mut |node| {
+        if b.body.kind == patina_sema::thir::BodyKind::Handler && b.body.event != "frame" {
+            patina_sema::thir::walk(&b.body.stmts, &mut |node| {
                 if let Node::Expr(e) = node
                     && let ExprKind::HostCall { binding, .. } = &e.kind
                     && let Some(m) = prelude.binding(*binding)
@@ -287,7 +287,7 @@ pub fn check(
                 true
             });
         }
-        crate::thir::walk(&b.body.stmts, &mut |node| {
+        patina_sema::thir::walk(&b.body.stmts, &mut |node| {
             let refused = match node {
                 Node::Expr(e) => match &e.kind {
                     ExprKind::HostCall { binding, .. } => match prelude.binding(*binding) {
@@ -395,8 +395,8 @@ enum Does {
 /// work a value out of a value are [`host_computes`]), no `random`, `print`,
 /// `emit`, `start`, `wait`, amount or `server { }`; and every function it calls
 /// only computes too. It is a narrower word than a brain's "computes only" (H3,
-/// [`crate::hooks`]), which may read the world and its component's vars and only
-/// changes nothing, and than "predictable" (K3, [`crate::predict`]), which may
+/// [`patina_sema::purity`]), which may read the world and its component's vars and only
+/// changes nothing, and than "predictable" (K3, [`super::predict`]), which may
 /// change synced vars and ask the press's reaction: what client code may call has
 /// to give the same answer on a machine that has only the values it was handed.
 pub struct Computes<'a> {
@@ -477,7 +477,7 @@ fn host_computes(target: &str) -> bool {
 }
 
 /// A host member as code writes it: `world.spawn`, `Entity.position`.
-fn host_name(prelude: &HostPrelude, m: &crate::prelude::HostMember) -> String {
+fn host_name(prelude: &HostPrelude, m: &patina_sema::prelude::HostMember) -> String {
     // A member named on its own (`world`, `data`).
     if prelude.global(&m.name).is_some_and(|g| g.id == m.id) {
         return m.name.clone();
@@ -487,9 +487,9 @@ fn host_name(prelude: &HostPrelude, m: &crate::prelude::HostMember) -> String {
         return format!("{}.{}", g.name, m.name);
     }
     match m.receiver {
-        crate::ty::Ty::Host(h) => format!("{}.{}", prelude.type_name(h.id), m.name),
-        crate::ty::Ty::Entity => format!("Entity.{}", m.name),
-        crate::ty::Ty::Player => format!("Player.{}", m.name),
+        patina_sema::ty::Ty::Host(h) => format!("{}.{}", prelude.type_name(h.id), m.name),
+        patina_sema::ty::Ty::Entity => format!("Entity.{}", m.name),
+        patina_sema::ty::Ty::Player => format!("Player.{}", m.name),
         _ => m.name.clone(),
     }
 }
@@ -504,7 +504,7 @@ fn does(b: &BodyIn<'_>, components: &[ComponentSig], prelude: &HostPrelude) -> V
     let amount = || "makes or moves an amount, which is the server's".to_string();
     let random = || "asks `random`, which answers from the world's seed".to_string();
     let mut out: Vec<(u32, u32, Does)> = Vec::new();
-    crate::thir::walk(&b.body.stmts, &mut |node| {
+    patina_sema::thir::walk(&b.body.stmts, &mut |node| {
         let (range, not) = match node {
             Node::Stmt(s) => {
                 let not = match s {
@@ -607,7 +607,7 @@ fn does(b: &BodyIn<'_>, components: &[ComponentSig], prelude: &HostPrelude) -> V
                             if m.kind == MemberKind::Let
                                 && matches!(
                                     m.result,
-                                    crate::ty::Ty::Host(h) if h.repr == crate::ty::Repr::Unit
+                                    patina_sema::ty::Ty::Host(h) if h.repr == patina_sema::ty::Repr::Unit
                                 ) =>
                         {
                             None
@@ -654,12 +654,12 @@ fn does(b: &BodyIn<'_>, components: &[ComponentSig], prelude: &HostPrelude) -> V
                         let c = components.get(*component as usize);
                         let getter = c.and_then(|c| c.fns.get(*func)).and_then(|f| f.getter);
                         Some(match (c, getter) {
-                            (Some(c), Some(crate::items::Got::Var(i))) => format!(
+                            (Some(c), Some(patina_sema::items::Got::Var(i))) => format!(
                                 "reads `{}.{}`, a component's var",
                                 c.name,
                                 c.vars.get(i).map_or("?", |v| v.name.as_str())
                             ),
-                            (Some(c), Some(crate::items::Got::Setting(i))) => format!(
+                            (Some(c), Some(patina_sema::items::Got::Setting(i))) => format!(
                                 "reads `{}.{}`, a component's setting",
                                 c.name,
                                 c.settings.get(i).map_or("?", |s| s.name.as_str())
@@ -778,7 +778,7 @@ fn does(b: &BodyIn<'_>, components: &[ComponentSig], prelude: &HostPrelude) -> V
 
 /// Which of the mod's functions only compute ([`Computes`]), from their bodies and
 /// closed over the calls between them, as which functions wait is
-/// ([`crate::items::mark_waits`]).
+/// ([`patina_sema::items::mark_waits`]).
 pub fn computes<'a>(
     components: &'a [ComponentSig],
     prelude: &HostPrelude,

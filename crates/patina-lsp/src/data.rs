@@ -136,7 +136,7 @@ fn in_screen(a: &Analysis, text: &str, offset: u32) -> Option<(TextRange, Found)
         .unwrap_or(rest.len());
     let comp = &rest[..comp_len];
     let ci = a.components.iter().position(|c| {
-        c.is_component() && c.foreign.is_none() && patina_sema::predict::snake(&c.name) == comp
+        c.is_component() && c.foreign.is_none() && patina_sema::items::snake(&c.name) == comp
     })?;
     let comp_range = TextRange::new(start, start + (prefix.len() + comp_len) as u32);
     if holds(comp_range, offset) {

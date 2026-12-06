@@ -5,7 +5,7 @@
 //! A handler is checked directly; a function it calls is checked through a summary of
 //! its body (what it does that the player's machine can't, and the effects it makes),
 //! worked out for every function of the mod and closed over the calls between them,
-//! as which functions wait is ([`crate::items::mark_waits`]). So a call to a needed
+//! as which functions wait is ([`patina_sema::items::mark_waits`]). So a call to a needed
 //! component's `start_for` is safe because `start_for` only starts a reaction
 //! cooldown, and a call to a function that reads a plain var is an error at the call,
 //! naming the line in the function.
@@ -25,10 +25,12 @@ use std::collections::BTreeMap;
 
 use patina_syntax::{LineIndex, TextRange};
 
-use crate::diag::Diagnostic;
-use crate::items::{Audience, ComponentSig};
-use crate::prelude::{HostPrelude, Predicted};
-use crate::thir::{Expr, ExprKind, LocalId, Place, Stmt, TypedBody, children};
+use patina_sema::diag::Diagnostic;
+use patina_sema::dialect::{EffectSite, HandlerEffects};
+use patina_sema::items::{Audience, ComponentSig, snake};
+use patina_sema::prelude::{HostPrelude, Predicted};
+use patina_sema::summary::{Call, summarize_by};
+use patina_sema::thir::{Expr, ExprKind, LocalId, Place, Stmt, TypedBody, children};
 
 /// Which body of a component.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -36,32 +38,6 @@ pub enum Which {
     Handler(usize),
     Fn(usize),
     Other,
-}
-
-/// One effect a predicted handler's code can make, where its code makes it: the
-/// engine compares both machines' effects, and names this place when they differ
-/// (the `manifold.debug` section's effect records).
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct EffectSite {
-    /// 0 a synced write, 1 a cooldown start, 2 a tag, 3 a motion start, 4 a motion
-    /// stop, 5 a sound cue, 6 an effect cue.
-    pub kind: u8,
-    /// The component's full key, the cooldown's key, the cue's key.
-    pub key: String,
-    /// A synced write's field, by its index in the part.
-    pub field: u32,
-    pub file: String,
-    pub range: TextRange,
-}
-
-/// A predicted handler's effects, for the debug section.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct HandlerEffects {
-    pub component: usize,
-    pub handler: usize,
-    /// `FrostStaff.on press(@game:cast)`: the name the engine's divergences carry.
-    pub name: String,
-    pub sites: Vec<EffectSite>,
 }
 
 /// What predicted code can't do that a function does: the first such thing, and where.
@@ -95,25 +71,6 @@ struct Summary {
     /// The first `aim` it reads, itself or through what it calls: only a predicted
     /// handler has one (P0842 at a call from any other body).
     aims: Option<Unsafe>,
-}
-
-/// `CoinPurse` to `coin_purse`, as part keys spell a component.
-/// A dependency's component held under its mod's name (`beltworks.Conveyor`, X1)
-/// is keyed by its own name.
-pub fn snake(name: &str) -> String {
-    let name = name.rsplit('.').next().unwrap_or(name);
-    let mut out = String::new();
-    for (i, c) in name.chars().enumerate() {
-        if c.is_ascii_uppercase() {
-            if i > 0 {
-                out.push('_');
-            }
-            out.push(c.to_ascii_lowercase());
-        } else {
-            out.push(c);
-        }
-    }
-    out
 }
 
 /// The part a var lives in and its field there: `(patina-frost:frost_staff--public, 0)`.
@@ -281,7 +238,7 @@ impl Pass<'_> {
                 }
             }
             // A call held until a just-spawned entity exists
-            // ([`crate::check`]'s `held_call`): the held start only runs on the
+            // ([`patina_sema::check`]'s `held_call`): the held start only runs on the
             // server, for an entity spawned in this run, which predicted code never
             // has, so the call as written is what is predicted [patina-1.0.md 167].
             Stmt::If {
@@ -425,7 +382,7 @@ impl Pass<'_> {
     }
 
     /// Whether `then` is a held call's start: the one statement starting a held
-    /// function (`held#…`, [`crate::items::Held::name`]).
+    /// function (`held#…`, [`patina_sema::items::Held::name`]).
     fn is_held(&self, then: &[Stmt]) -> bool {
         matches!(
             then,
@@ -491,7 +448,7 @@ impl Pass<'_> {
             }
             // A map's entry is read from its var; taking one out changes it [A5].
             ExprKind::MapKey { op, var, .. } => {
-                let changes = *op == crate::thir::MapOp::Remove;
+                let changes = *op == patina_sema::thir::MapOp::Remove;
                 let op = match (self.var_audience(w, *var), changes) {
                     (Audience::Server, false) => Some(Op::ReadPlain(*var)),
                     (Audience::Server, true) => Some(Op::WritePlain(*var)),
@@ -536,7 +493,7 @@ impl Pass<'_> {
                     // body: never another's, even in `server { }` [P3; tags-and-cues].
                     if matches!(
                         m.target.as_deref(),
-                        Some(crate::check::TAGS_ADD | crate::check::TAGS_REMOVE)
+                        Some(patina_sema::check::TAGS_ADD | patina_sema::check::TAGS_REMOVE)
                     ) {
                         let own = match whose(receiver, w.params) {
                             Whose::Own => true,
@@ -625,9 +582,9 @@ impl Pass<'_> {
                 let on = whose(entity, w.params);
                 let ok = c.foreign.is_some()
                     && match f.predictable {
-                        crate::items::Predictable::No => false,
-                        crate::items::Predictable::Yes => on == Whose::Own,
-                        crate::items::Predictable::OnFirst => {
+                        patina_sema::items::Predictable::No => false,
+                        patina_sema::items::Predictable::Yes => on == Whose::Own,
+                        patina_sema::items::Predictable::OnFirst => {
                             on == Whose::Own && first == Whose::Own
                         }
                     };
@@ -745,6 +702,70 @@ fn passed<'b>(b: &'b BodyIn<'_>) -> &'b [LocalId] {
     }
 }
 
+/// What a call between two of the mod's functions carries, for [`absorb`]: the
+/// callee, what is passed at each of its parameters, and where the call is.
+struct Edge {
+    callee: (usize, usize),
+    passes: Vec<Whose>,
+    at: TextRange,
+}
+
+/// The callee's summary `cs`, folded into its caller's `s` through the call `edge`:
+/// the caller is as unsafe as what it calls (the first reason it is, kept), and
+/// makes its effects too. Whether `s` changed.
+fn absorb(s: &mut Summary, cs: &Summary, edge: &Edge, components: &[ComponentSig]) -> bool {
+    let name = &components[edge.callee.0].fns[edge.callee.1].name;
+    let through = |u: &Unsafe| Unsafe {
+        what: format!("calls `{name}`, which {}", u.what),
+        file: u.file.clone(),
+        range: u.range,
+    };
+    let mut changed = false;
+    for (mine, theirs) in [
+        (&mut s.unsafe_, &cs.unsafe_),
+        (&mut s.synced, &cs.synced),
+        (&mut s.aims, &cs.aims),
+        (&mut s.through_trait, &cs.through_trait),
+    ] {
+        if mine.is_none()
+            && let Some(u) = theirs
+        {
+            *mine = Some(through(u));
+            changed = true;
+        }
+    }
+    // What the callee asks of a parameter, it asks of what this function passes
+    // there: its own parameter, the handler's body, or another entity.
+    for &i in &cs.on_params {
+        match edge.passes.get(i).copied().unwrap_or(Whose::Other) {
+            Whose::Own => {}
+            Whose::Param(j) => {
+                if !s.on_params.contains(&j) {
+                    s.on_params.push(j);
+                    changed = true;
+                }
+            }
+            Whose::Other => {
+                if s.unsafe_.is_none() {
+                    s.unsafe_ = Some(Unsafe {
+                        what: format!("calls `{name}` on another entity"),
+                        file: s.file.clone(),
+                        range: edge.at,
+                    });
+                    changed = true;
+                }
+            }
+        }
+    }
+    for e in &cs.effects {
+        if !s.effects.contains(e) {
+            s.effects.push(e.clone());
+            changed = true;
+        }
+    }
+    changed
+}
+
 thread_local! {
     /// The component whose body is being walked (its vars' audiences).
     static CURRENT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -756,7 +777,7 @@ thread_local! {
 pub type Checked = (
     Vec<Diagnostic>,
     Vec<HandlerEffects>,
-    BTreeMap<(usize, usize), crate::items::Predictable>,
+    BTreeMap<(usize, usize), patina_sema::items::Predictable>,
 );
 
 /// One body to check.
@@ -900,105 +921,35 @@ pub fn check(
         summaries.insert((b.component, fi), s);
     }
     // Close over calls: a function is as unsafe as what it calls, and makes their
-    // effects too.
-    loop {
-        let mut changed = false;
-        let keys: Vec<(usize, usize)> = summaries.keys().copied().collect();
-        for k in keys {
-            let calls = summaries[&k].calls.clone();
-            for (cc, cf, passes, call_at) in calls {
-                let callee = (cc, cf);
-                let Some(cs) = summaries.get(&callee).cloned() else {
-                    continue;
-                };
-                let s = summaries.get_mut(&k).expect("a summary");
-                if s.unsafe_.is_none()
-                    && let Some(u) = &cs.unsafe_
-                {
-                    let name = &components[callee.0].fns[callee.1].name;
-                    s.unsafe_ = Some(Unsafe {
-                        what: format!("calls `{name}`, which {}", u.what),
-                        file: u.file.clone(),
-                        range: u.range,
-                    });
-                    changed = true;
-                }
-                if s.synced.is_none()
-                    && let Some(u) = &cs.synced
-                {
-                    let name = &components[callee.0].fns[callee.1].name;
-                    s.synced = Some(Unsafe {
-                        what: format!("calls `{name}`, which {}", u.what),
-                        file: u.file.clone(),
-                        range: u.range,
-                    });
-                    changed = true;
-                }
-                if s.aims.is_none()
-                    && let Some(u) = &cs.aims
-                {
-                    let name = &components[callee.0].fns[callee.1].name;
-                    s.aims = Some(Unsafe {
-                        what: format!("calls `{name}`, which {}", u.what),
-                        file: u.file.clone(),
-                        range: u.range,
-                    });
-                    changed = true;
-                }
-                if s.through_trait.is_none()
-                    && let Some(u) = &cs.through_trait
-                {
-                    let name = &components[callee.0].fns[callee.1].name;
-                    s.through_trait = Some(Unsafe {
-                        what: format!("calls `{name}`, which {}", u.what),
-                        file: u.file.clone(),
-                        range: u.range,
-                    });
-                    changed = true;
-                }
-                // What the callee asks of a parameter, it asks of what this function
-                // passes there: its own parameter, the handler's body, or another
-                // entity.
-                for &i in &cs.on_params {
-                    match passes.get(i).copied().unwrap_or(Whose::Other) {
-                        Whose::Own => {}
-                        Whose::Param(j) => {
-                            if !s.on_params.contains(&j) {
-                                s.on_params.push(j);
-                                changed = true;
-                            }
-                        }
-                        Whose::Other => {
-                            if s.unsafe_.is_none() {
-                                let name = &components[callee.0].fns[callee.1].name;
-                                s.unsafe_ = Some(Unsafe {
-                                    what: format!("calls `{name}` on another entity"),
-                                    file: s.file.clone(),
-                                    range: call_at,
-                                });
-                                changed = true;
-                            }
-                        }
-                    }
-                }
-                for e in cs.effects {
-                    if !s.effects.contains(&e) {
-                        s.effects.push(e);
-                        changed = true;
-                    }
-                }
-            }
-        }
-        if !changed {
-            break;
-        }
-    }
+    // effects too. The summaries fold in key order, each one's calls in order.
+    let keys: Vec<(usize, usize)> = summaries.keys().copied().collect();
+    let calls: Vec<Vec<Call<Edge>>> = summaries
+        .values()
+        .map(|s| {
+            s.calls
+                .iter()
+                .map(|(cc, cf, passes, call_at)| Call {
+                    callee: keys.binary_search(&(*cc, *cf)).ok(),
+                    edge: Edge {
+                        callee: (*cc, *cf),
+                        passes: passes.clone(),
+                        at: *call_at,
+                    },
+                })
+                .collect()
+        })
+        .collect();
+    let own: Vec<Summary> = std::mem::take(&mut summaries).into_values().collect();
+    let closed = summarize_by(own, &calls, |s, cs, edge| {
+        cs.is_some_and(|cs| absorb(s, cs, edge, components))
+    });
+    let summaries: BTreeMap<(usize, usize), Summary> = keys.into_iter().zip(closed).collect();
 
     // Which of the mod's functions predicted code in another mod may call: those
     // whose code, closed over what it calls, does only what both machines answer,
     // and asks the press's reaction for nothing, or only of its first parameter
     // (an `extend`'s `self`) [K3; base-lib-4].
-    let predictable: BTreeMap<(usize, usize), crate::items::Predictable> = summaries
+    let predictable: BTreeMap<(usize, usize), patina_sema::items::Predictable> = summaries
         .iter()
         .filter(|(k, s)| {
             let (c, f) = **k;
@@ -1009,8 +960,8 @@ pub fn check(
                 && !components[c].fns[f].waits
         })
         .filter_map(|(k, s)| match s.on_params.as_slice() {
-            [] => Some((*k, crate::items::Predictable::Yes)),
-            [0] => Some((*k, crate::items::Predictable::OnFirst)),
+            [] => Some((*k, patina_sema::items::Predictable::Yes)),
+            [0] => Some((*k, patina_sema::items::Predictable::OnFirst)),
             _ => None,
         })
         .collect();

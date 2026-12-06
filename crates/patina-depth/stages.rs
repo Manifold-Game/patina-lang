@@ -106,6 +106,7 @@ pub fn measure(shape: Shape, backend: Option<Arc<Backend>>) -> (usize, [Option<u
         let manifold = Front::new(
             patina_manifold::bindings::prelude_text(&["other".into()]),
             patina_manifold::bindings::surface(),
+            std::sync::Arc::new(patina_manifold::dialect::ManifoldDialect),
         );
         let (front, check) = stack_used(|| manifold.typed(&src, &assets));
         assert!(

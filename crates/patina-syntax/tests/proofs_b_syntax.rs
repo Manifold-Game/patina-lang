@@ -59,7 +59,10 @@ fn loop_and_repeat_are_no_statements() {
             .any(|n| n.kind == patina_syntax::SyntaxKind::ContextBlock)
     );
     let src = "component W {\n    var n = 0\n    fn f() {\n        repeat 3 {\n            n += 1\n        }\n    }\n}\n";
-    assert!(!parse_file(src).errors.is_empty(), "`repeat 3 {{` is refused");
+    assert!(
+        !parse_file(src).errors.is_empty(),
+        "`repeat 3 {{` is refused"
+    );
 }
 
 /// `pub` and `internal` on a top-level function or constant are read, so the

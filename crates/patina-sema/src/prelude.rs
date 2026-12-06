@@ -3088,7 +3088,7 @@ fn data_kinds<'a>(
                 .unwrap_or_default()
                 .trim_matches('/')
                 .to_string();
-            let name = crate::predict::snake(&n.text);
+            let name = crate::items::snake(&n.text);
             if dir.is_empty() || prelude.dep_data_kinds.iter().any(|k| k.dir == dir) {
                 continue;
             }
@@ -3177,7 +3177,7 @@ fn data_kinds<'a>(
                 ));
                 continue;
             }
-            let name = crate::predict::snake(&n.text);
+            let name = crate::items::snake(&n.text);
             if prelude
                 .data_kinds
                 .iter()

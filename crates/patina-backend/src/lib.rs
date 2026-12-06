@@ -18,19 +18,19 @@ use std::collections::BTreeMap;
 
 use patina_host::HostBundle;
 use patina_ir::lower::Names;
+use patina_sema::dialect::Dialect;
 use patina_sema::{ComponentSig, Diagnostic, HostPrelude};
 
-mod body;
 mod data;
 pub mod ledger;
 mod link;
 mod parts;
 
-pub use body::BodyRef;
 pub use data::{DataFiles, Written};
 pub use ledger::{KindlessRow, ShapeLedger};
 pub use link::{HostLinked, LinkInput, Linked};
 pub use parts::{PartKinds, SavedPart, belongs_to};
+pub use patina_sema::BodyRef;
 
 /// What a backend keeps of one mod from one build to the next
 /// ([`HostBackend::new_memory`]): the database holds it for the backend, and hands
@@ -103,6 +103,13 @@ pub trait HostBackend: Send + Sync {
     /// The backend as [`Any`], for a host's own tools to reach its concrete type.
     fn as_any(&self) -> &dyn Any;
 
+    /// The host's checker rules beyond its surface profile ([`Dialect`]): Manifold's
+    /// blocks, brains, predicted, client and editor code. A host whose rules are all
+    /// data keeps the default, which has none.
+    fn dialect(&self) -> &dyn Dialect {
+        patina_sema::dialect::data_only()
+    }
+
     /// A fresh [`HostMemory`] for a mod no build has seen.
     fn new_memory(&self) -> HostMemory {
         Box::new(())
@@ -135,19 +142,6 @@ pub trait HostBackend: Send + Sync {
     /// call is what its callee does, not a write [creatures-1 item 9, E3].
     fn calls_in_read(&self) -> bool {
         false
-    }
-
-    /// The platform nodes a mod holds without asking for them in its manifest,
-    /// by the kind of mod `manifest` says it is.
-    fn held_without_asking(&self, manifest: &str) -> &[&str] {
-        let _ = manifest;
-        &[]
-    }
-
-    /// The platform node a write to a block's properties needs (Manifold's
-    /// `build.state`); empty for a host without blocks.
-    fn block_state_node(&self) -> &str {
-        ""
     }
 
     /// Check the mod's screen files against its state: what each binds must be

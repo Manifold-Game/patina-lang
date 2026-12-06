@@ -24,11 +24,11 @@ use std::collections::BTreeMap;
 
 use patina_syntax::{SyntaxNode, TextRange};
 
-use crate::blocks::{BlockDef, PropKind};
-use crate::diag::Diagnostic;
-use crate::items::ComponentSig;
-use crate::thir::{BinOp, Expr, ExprKind, LocalId, Place, Stmt, UnOp, children};
-use crate::ty::Ty;
+use patina_sema::blocks::{BlockDef, PropKind};
+use patina_sema::diag::Diagnostic;
+use patina_sema::items::ComponentSig;
+use patina_sema::thir::{BinOp, Expr, ExprKind, LocalId, Place, Stmt, UnOp, children};
+use patina_sema::ty::Ty;
 
 /// The whole numbers from `lo` to `hi`, both in; `None` at an end is unbounded.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -239,7 +239,7 @@ pub struct BodyIn<'a> {
     pub stmts: &'a [Stmt],
     /// The body's code, for the text of a line it names.
     pub code: Option<&'a SyntaxNode>,
-    pub prelude: &'a crate::prelude::HostPrelude,
+    pub prelude: &'a patina_sema::prelude::HostPrelude,
 }
 
 pub fn check(b: &BodyIn<'_>) -> Vec<Diagnostic> {
@@ -316,8 +316,8 @@ impl Pass<'_> {
 
     /// Every comparison of a property with a number its range can't hold.
     fn find_never(&mut self, stmts: &[Stmt]) {
-        crate::thir::walk(stmts, &mut |n| {
-            if let crate::thir::Node::Expr(e) = n
+        patina_sema::thir::walk(stmts, &mut |n| {
+            if let patina_sema::thir::Node::Expr(e) = n
                 && let ExprKind::Binary(BinOp::Eq | BinOp::Ne, a, b) = &e.kind
             {
                 let pair = match (&a.kind, const_int(b), const_int(a), &b.kind) {

@@ -24,6 +24,7 @@ pub mod creature;
 pub mod data_kinds;
 pub mod data_time;
 pub mod decls;
+pub mod dialect;
 pub mod event_waits;
 pub mod fill;
 pub mod frames;
@@ -3093,7 +3094,7 @@ impl Backend {
                         .bodies
                         .iter()
                         .any(|(c, which, _)| *c == ci && *which == BodyRef::Check(hi))
-                        .then(|| patina_sema::blocks::world_check_name(&h.qualified));
+                        .then(|| crate::dialect::blocks::world_check_name(&h.qualified));
                     // Held in a world where the check is false, on an engine with
                     // block-timer guards; a range timer keeps a due per block and is
                     // asked for each record instead.
@@ -4438,7 +4439,7 @@ impl Backend {
         }
         for (written, ci, fi) in &scripts {
             let c = &input.components[*ci];
-            let getter = patina_sema::brains::world_hook_name(&c.name, &c.fns[*fi].name);
+            let getter = crate::dialect::brain_getters::world_hook_name(&c.name, &c.fns[*fi].name);
             let qualified = offers::script_fn_name(written);
             let id = offers::function_id(input.mod_id, &qualified);
             if functions.iter().any(|d| d.id == id) {

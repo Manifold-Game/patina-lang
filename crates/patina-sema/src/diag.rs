@@ -253,3 +253,60 @@ impl Diagnostic {
         out
     }
 }
+
+/// A file's name without its folders, as a message names it: `magpie.ron` for
+/// `data/brains/magpie.ron`.
+pub fn file_name(file: &str) -> &str {
+    file.rsplit(['/', '\\']).next().unwrap_or(file)
+}
+
+/// Diagnostics both the core's rules and a host's ([`crate::dialect::Dialect`])
+/// raise, under one code: the text is made here, once, and each side calls these.
+/// Their codes are the core's; a host never declares them.
+pub mod common {
+    use patina_syntax::TextRange;
+
+    use super::Diagnostic;
+
+    /// P0201: a type is written that nothing declares.
+    pub fn no_type(at: TextRange, name: &str) -> Diagnostic {
+        Diagnostic::error("P0201", at, format!("there is no type `{name}`"))
+    }
+
+    /// P0501: a handler hears an event nothing declares.
+    pub fn no_event(at: TextRange, event: &str) -> Diagnostic {
+        Diagnostic::error("P0501", at, format!("there is no event `{event}`"))
+    }
+
+    /// P0502: a handler takes more values than its event gives. `gives` is how
+    /// many the event gives; `extra` is the first parameter with no value.
+    pub fn nothing_for(at: TextRange, event: &str, gives: usize, extra: &str) -> Diagnostic {
+        Diagnostic::error(
+            "P0502",
+            at,
+            format!("`{event}` gives {gives} value(s); there is nothing for `{extra}`"),
+        )
+    }
+
+    /// P0503: a handler's parameter is written with another type than the value
+    /// its event gives there. `value` says which value (`value`, `second value`),
+    /// `given` and `written` are the two types as messages name them.
+    pub fn value_is_not(
+        at: TextRange,
+        event: &str,
+        value: &str,
+        given: &str,
+        written: &str,
+    ) -> Diagnostic {
+        Diagnostic::error(
+            "P0503",
+            at,
+            format!("`{event}`'s {value} is {given}, so it can't be {written}"),
+        )
+    }
+
+    /// P0506: a handler of an event that gives nothing is written with parameters.
+    pub fn given_nothing(at: TextRange, handler: &str) -> Diagnostic {
+        Diagnostic::error("P0506", at, format!("`{handler}` is given nothing"))
+    }
+}

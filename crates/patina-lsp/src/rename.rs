@@ -518,7 +518,7 @@ fn screens(a: &Analysis, what: What, old: &str, new: &str, out: &mut Renamed) {
         What::Component(ci) | What::Var(ci, _) | What::Setting(ci, _) | What::Fn(ci, _) => ci,
     };
     let ns = a.prelude.key_ns(&a.mod_id);
-    let snake = patina_sema::predict::snake(&a.components[ci].name);
+    let snake = patina_sema::items::snake(&a.components[ci].name);
     let key = format!("{ns}:{snake}");
     let Some(data) = a.backend.data_files() else {
         return;
@@ -537,7 +537,7 @@ fn screens(a: &Analysis, what: What, old: &str, new: &str, out: &mut Renamed) {
                 match what {
                     What::Component(_) => {
                         let s = start + (ns.len() + 1) as u32;
-                        let new_snake = patina_sema::predict::snake(new);
+                        let new_snake = patina_sema::items::snake(new);
                         out.edit(file, TextRange::new(s, s + snake.len() as u32), &new_snake);
                     }
                     What::Fn(..) => {}
@@ -781,7 +781,7 @@ fn archetype_keys(a: &Analysis, ci: usize) -> Vec<(&str, TextRange, &str)> {
         return Vec::new();
     }
     let ns = a.prelude.key_ns(&a.mod_id);
-    let snake = patina_sema::predict::snake(&c.name);
+    let snake = patina_sema::items::snake(&c.name);
     let mut out = Vec::new();
     for (file, text) in &a.archetypes {
         for t in data.archetype_keys(text) {
@@ -806,7 +806,7 @@ fn archetype_keys(a: &Analysis, ci: usize) -> Vec<(&str, TextRange, &str)> {
 /// owner's decision, 2026-12-05]: the keys it had, for the warning that a saved
 /// creature keeps them.
 fn archetypes(a: &Analysis, ci: usize, new: &str, out: &mut Renamed) -> Vec<String> {
-    let new_snake = patina_sema::predict::snake(new);
+    let new_snake = patina_sema::items::snake(new);
     let mut keys: Vec<String> = Vec::new();
     for (file, range, key) in archetype_keys(a, ci) {
         out.edit(file, range, &new_snake);

@@ -44,7 +44,7 @@ not listed here is still open.
   a piece of code, so each operator of a chain counts, and an interpolation counts on
   from the text it is in. Deeper code is one error at the place it goes too deep, P0102
   [decided under the owner's delegation, 2026-11-11; what a level is, 2026-11-12; its
-  own code, 2026-11-21]. <!-- proof: test crates/patina-syntax/tests/review_nesting.rs::where_the_limit_falls; test crates/patina-syntax/tests/review_nesting.rs::the_error_is_at_the_place_it_goes_too_deep; test crates/patina-sema/tests/review_depth.rs::text_inside_text; test crates/patina/tests/review_driver_depth.rs::deeper_than_the_limit_is_an_error_not_a_crash; error P0102 -->
+  own code, 2026-11-21]. <!-- proof: test crates/patina-syntax/tests/review_nesting.rs::where_the_limit_falls; test crates/patina-syntax/tests/review_nesting.rs::the_error_is_at_the_place_it_goes_too_deep; test crates/patina-manifold/tests/review_depth.rs::text_inside_text; test crates/patina/tests/review_driver_depth.rs::deeper_than_the_limit_is_an_error_not_a_crash; error P0102 -->
 - Every host runs the compiler on 16 MiB of stack (`patina_syntax::COMPILER_STACK`): the
   command line and the language server on a thread of that size, a wasm build linked
   with it. Each stage (the parser, the checker, lowering, the backend's link, a drop) may

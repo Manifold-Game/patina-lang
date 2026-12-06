@@ -3,12 +3,18 @@
 //! runs them (`patina-db`'s `Db::build`), against a host prelude's text the caller
 //! gives ([`Front::new`]).
 //!
-//! What it leaves out is what only a backend knows: the predicted pass (which reads
-//! the host's description of each binding), persist versions and `upgrade` bodies.
+//! The host's checker rules come with it ([`Front::new`]'s dialect): its rules over
+//! the mod's signatures and the bodies they make. What it leaves out is the rest of
+//! what only a database and a backend run: the host's rules over every body (the
+//! predicted pass, which reads the host's description of each binding), persist
+//! versions and `upgrade` bodies.
+
+use std::sync::Arc;
 
 use patina_ir::frame::{self, FrameLayout};
 use patina_ir::lower::{Lowered, lower_body};
 use patina_ir::{Module, runtime};
+use patina_sema::dialect::{Dialect, MadeIn, ModSigs};
 use patina_sema::surface::SurfaceProfile;
 use patina_sema::thir::{BodyKind, Expr, ExprKind, Local, LocalId, Stmt};
 use patina_sema::{
@@ -21,20 +27,42 @@ use patina_syntax::{LineIndex, TextRange, ast, parse_file};
 /// declarations from that text, as a backend's prelude gives them to the database.
 /// A test makes one from its host's prelude (Manifold's, with its fail codes in
 /// place) and checks any number of scripts with it.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct Front {
     prelude: String,
     surface: SurfaceProfile,
+    dialect: Arc<dyn Dialect>,
+}
+
+impl std::fmt::Debug for Front {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Front")
+            .field("prelude", &self.prelude.len())
+            .field("surface", &self.surface)
+            .field("dialect", &self.dialect.profile().name)
+            .finish()
+    }
 }
 
 impl Front {
     /// The front end over the host prelude `prelude_text`: Patina source of `host`
     /// items, as the host bundle ships it, with scripts written in the host's words
-    /// `surface` (its bundle's surface profile).
-    pub fn new(prelude_text: impl Into<String>, surface: SurfaceProfile) -> Self {
+    /// `surface` (its bundle's surface profile) and checked by its rules `dialect`
+    /// (`patina_sema::dialect::DataOnlyDialect` for a host with none).
+    pub fn new(
+        prelude_text: impl Into<String>,
+        surface: SurfaceProfile,
+        dialect: Arc<dyn Dialect>,
+    ) -> Self {
+        debug_assert_eq!(
+            patina_sema::dialect::check_codes(&*dialect),
+            Ok(()),
+            "a host declares its own codes, once each"
+        );
         Front {
             prelude: prelude_text.into(),
             surface,
+            dialect,
         }
     }
 
@@ -75,7 +103,7 @@ impl Front {
     /// A script through the front end's stages only: the parser, the items and the
     /// checker; not yet lowered.
     pub fn typed(&self, src: &str, assets: &Assets) -> Typed {
-        typed(&self.prelude, &self.surface, src, assets)
+        typed(&self.prelude, &self.surface, &*self.dialect, src, assets)
     }
 }
 
@@ -223,7 +251,13 @@ pub struct Typed {
 
 /// The front end's stages over the host prelude `prelude_text`: the parser, the
 /// items and the checker.
-fn typed(prelude_text: &str, surface: &SurfaceProfile, src: &str, assets: &Assets) -> Typed {
+fn typed(
+    prelude_text: &str,
+    surface: &SurfaceProfile,
+    dialect: &dyn Dialect,
+    src: &str,
+    assets: &Assets,
+) -> Typed {
     const FILE: &str = "scripts/t.pta";
     let (mut prelude, prelude_diags) = patina_sema::prelude::read(prelude_text, surface);
     assert!(
@@ -265,11 +299,13 @@ fn typed(prelude_text: &str, surface: &SurfaceProfile, src: &str, assets: &Asset
     for (_, d) in patina_sema::items::check_mod(&prelude, &components, &amount_ranges) {
         diagnostics.push(d);
     }
-    // The brain files the assets carry, against the script: each component learns
-    // its hooks [H2].
-    for (_, d) in patina_sema::brains::check_mod(&prelude, assets, &mut components, &[]) {
-        diagnostics.push(d);
-    }
+    // The host's rules over the mod's signatures (Manifold's: the brain files the
+    // assets carry, against the script, so each component learns its hooks [H2]).
+    let mut memory = dialect.new_memory();
+    dialect.mod_signatures(
+        &mut ModSigs::new(&prelude, assets, &mut components, &[], &mut memory),
+        &mut diagnostics,
+    );
     patina_sema::items::mark_waits(&mut components);
     patina_sema::items::waiting_timers(&mut components);
 
@@ -317,6 +353,7 @@ fn typed(prelude_text: &str, surface: &SurfaceProfile, src: &str, assets: &Asset
                     prelude: &prelude,
                     assets,
                     amounts: &amounts,
+                    dialect,
                 },
                 ci,
                 syntax,
@@ -325,9 +362,20 @@ fn typed(prelude_text: &str, surface: &SurfaceProfile, src: &str, assets: &Asset
             bodies.push((ci, checked.body, resumable));
         }
     }
-    // What the compiler makes for a target a brain names that is a setting or a
-    // `var` [H2].
-    for (ci, body) in patina_sema::brains::target_getters(&prelude, &components) {
+    // The bodies the host's rules make of the checked ones (Manifold's: what the
+    // compiler makes for a target a brain names that is a setting or a `var` [H2]).
+    let made = {
+        let seen: Vec<(usize, patina_sema::BodyRef, &TypedBody)> = bodies
+            .iter()
+            .map(|(ci, body, _)| (*ci, body_ref(&components[*ci], body), body))
+            .collect();
+        dialect.made_bodies(&MadeIn {
+            prelude: &prelude,
+            units: &components,
+            bodies: &seen,
+        })
+    };
+    for (ci, _, body) in made {
         bodies.push((ci, body, false));
     }
     Typed {
@@ -435,5 +483,22 @@ fn lower_all(
             prelude,
             src: src.to_string(),
         }),
+    }
+}
+
+/// Which body of `unit` checked body `body` is, as the database keys it: a function
+/// by its name, a handler by its own.
+fn body_ref(unit: &ComponentSig, body: &TypedBody) -> patina_sema::BodyRef {
+    use patina_sema::BodyRef;
+    if let Some(fi) = unit.fns.iter().position(|f| f.qualified == body.qualified) {
+        return BodyRef::Fn(fi);
+    }
+    match unit
+        .handlers
+        .iter()
+        .position(|h| h.qualified == body.qualified)
+    {
+        Some(hi) => BodyRef::Handler(hi),
+        None => BodyRef::Upgrade,
     }
 }

@@ -34,13 +34,13 @@ use std::collections::BTreeMap;
 
 use patina_syntax::TextRange;
 
-use crate::diag::Diagnostic;
-use crate::items::ComponentSig;
-use crate::prelude::HostPrelude;
-use crate::thir::{
+use patina_sema::diag::Diagnostic;
+use patina_sema::items::ComponentSig;
+use patina_sema::prelude::HostPrelude;
+use patina_sema::thir::{
     BinOp, Expr, ExprKind, LocalId, Node, Place, Stmt, TypedBody, children, stmt_children, walk,
 };
-use crate::ty::Ty;
+use patina_sema::ty::Ty;
 
 /// Which body of its component a body is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

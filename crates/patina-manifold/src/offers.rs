@@ -374,7 +374,7 @@ impl Glue<'_> {
     /// (`world.Homes.has_bed`), as the host runs it for the dependency's
     /// `calls.call-script` [Q1; the owner's decision, 2026-12-05]. A free call: the
     /// calling run's entity comes first in its bytes, and the function made for the
-    /// name ([`patina_sema::brains::target_getters`]) runs as that entity's, so
+    /// name ([`crate::dialect::brain_getters::target_getters`]) runs as that entity's, so
     /// `world` is the world the caller is in and the function is called on its
     /// carrier, as the mod's own code calls it. It computes only: nothing is written
     /// back.

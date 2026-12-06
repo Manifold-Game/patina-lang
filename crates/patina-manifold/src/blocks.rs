@@ -2261,7 +2261,7 @@ pub struct BlockTimer {
     /// Its label.
     pub label: u32,
     /// The check its code opens with when that reads only the world, made a
-    /// function (`…#check`, [`patina_sema::blocks::world_check`]): asked once for
+    /// function (`…#check`, [`crate::dialect::blocks::world_check`]): asked once for
     /// the type's blocks due in one world in a record, whose code runs only where
     /// it says the code goes on (the engine note of B4).
     pub check: Option<String>,
@@ -2349,7 +2349,7 @@ impl Glue<'_> {
     }
 
     /// Whether a timer's code goes on at `cell` (of type `ty`), by the world check
-    /// it opens with (`check`, [`patina_sema::blocks::world_check`]): asked in the
+    /// it opens with (`check`, [`crate::dialect::blocks::world_check`]): asked in the
     /// cell's world, once for each world in turn (`asked`: whether it was asked
     /// yet, the world's two halves, and what it said), and the answer kept for the
     /// cells after it in that world. A record's cells come in the engine's queue

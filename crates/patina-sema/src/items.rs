@@ -335,7 +335,7 @@ impl Assets {
     /// Whether every player's body carries the mod's component `component`
     /// (`player_component` entries, from the archetype players join as) [C2].
     pub fn players_carry(&self, component: &str) -> bool {
-        let snake = crate::predict::snake(component);
+        let snake = crate::items::snake(component);
         self.iter().any(|(key, kind)| {
             kind == "player_component" && key.split_once(':').is_some_and(|(_, c)| c == snake)
         })
@@ -952,14 +952,14 @@ pub struct ComponentSig {
     pub item: Option<ItemSig>,
     /// The mod's brains that name one of its members, by key [H2]: what its
     /// `brain.recall` and `remember` are checked against. Set for the whole mod by
-    /// [`crate::brains::check_mod`].
+    /// the host's brain rules (Manifold's `dialect::brains::check_mod`).
     pub brains: Vec<String>,
     /// Each place a brain file names one of its members, in the files' order [H2].
-    /// Set for the whole mod by [`crate::brains::check_mod`].
+    /// Set for the whole mod by the host's brain rules (Manifold's `dialect::brains::check_mod`).
     pub hooks: Vec<crate::brains::HookUse>,
     /// Its events a brain hears (`Event([Script("spooked")])`, H6): each by its
     /// index in `events`, with the name as the brain file writes it, which the
-    /// brain's signal is. Set for the whole mod by [`crate::brains::check_mod`].
+    /// brain's signal is. Set for the whole mod by the host's brain rules (Manifold's `dialect::brains::check_mod`).
     pub brain_events: Vec<(usize, String)>,
     /// `pub component`: another mod's brain file may name its `pub` functions
     /// [X4, H2].
@@ -2072,14 +2072,11 @@ pub fn event_values(
                 let Some((value, ty)) = gives.get(i) else {
                     out.push((
                         file.clone(),
-                        Diagnostic::error(
-                            "P0502",
+                        crate::diag::common::nothing_for(
                             p.name_range,
-                            format!(
-                                "`{event_name}` gives {} value(s); there is nothing for `{}`",
-                                gives.len(),
-                                p.name
-                            ),
+                            &event_name,
+                            gives.len(),
+                            &p.name,
                         ),
                     ));
                     p.ty = Ty::Error;
@@ -2102,14 +2099,12 @@ pub fn event_values(
                     let help = narrowing.then_some(
                         "client code takes a `sync` event's values as the event gives them: write `Entity`, and match the value for a player",
                     );
-                    let d = Diagnostic::error(
-                        "P0503",
+                    let d = crate::diag::common::value_is_not(
                         p.name_range,
-                        format!(
-                            "`{event_name}`'s {value} is {}, so it can't be {}",
-                            ty.a(),
-                            p.ty.a()
-                        ),
+                        &event_name,
+                        value,
+                        &ty.a(),
+                        &p.ty.a(),
                     );
                     out.push((
                         file.clone(),
@@ -2206,25 +2201,56 @@ pub fn placed_things(prelude: &HostPrelude, components: &mut [ComponentSig]) {
     }
 }
 
-/// Which functions of the mod wait: those with a `wait`, and their callers [M3].
-pub fn mark_waits(components: &mut [ComponentSig]) {
-    for c in components.iter_mut() {
-        for f in &mut c.fns {
-            f.waits = f.waits_itself;
+/// `CoinPurse` to `coin_purse`, as part keys spell a component.
+/// A dependency's component held under its mod's name (`beltworks.Conveyor`, X1)
+/// is keyed by its own name.
+pub fn snake(name: &str) -> String {
+    let name = name.rsplit('.').next().unwrap_or(name);
+    let mut out = String::new();
+    for (i, c) in name.chars().enumerate() {
+        if c.is_ascii_uppercase() {
+            if i > 0 {
+                out.push('_');
+            }
+            out.push(c.to_ascii_lowercase());
+        } else {
+            out.push(c);
         }
     }
-    loop {
-        let mut changed = false;
-        for ci in 0..components.len() {
-            for fi in 0..components[ci].fns.len() {
-                if components[ci].fns[fi].waits {
-                    continue;
-                }
-                let calls = components[ci].fns[fi].calls.clone();
-                let waits = calls.iter().any(|(need, name)| {
+    out
+}
+
+/// Which functions of the mod wait: those with a `wait`, and their callers [M3],
+/// closed over the calls between them ([`crate::summary`]).
+pub fn mark_waits(components: &mut [ComponentSig]) {
+    // Every function of the mod, in order, and each one's callees: a call names its
+    // callee by its name on a component (its own, a need's, or one called on another
+    // entity), and every function of that name there is one it may run.
+    let nodes: Vec<(usize, usize)> = components
+        .iter()
+        .enumerate()
+        .flat_map(|(ci, c)| (0..c.fns.len()).map(move |fi| (ci, fi)))
+        .collect();
+    let starts: Vec<usize> = components
+        .iter()
+        .scan(0, |at, c| {
+            let here = *at;
+            *at += c.fns.len();
+            Some(here)
+        })
+        .collect();
+    let first = &starts;
+    let calls: Vec<Vec<crate::summary::Call<()>>> = nodes
+        .iter()
+        .map(|&(ci, fi)| {
+            let c = &components[ci];
+            c.fns[fi]
+                .calls
+                .iter()
+                .filter_map(|(need, name)| {
                     let target = match need {
                         None => Some(ci),
-                        Some(n) => components[ci]
+                        Some(n) => c
                             .need(n)
                             .and_then(|(_, nd)| {
                                 components.iter().position(|x| x.name == nd.component)
@@ -2236,20 +2262,29 @@ pub fn mark_waits(components: &mut [ComponentSig]) {
                                     .iter()
                                     .position(|x| x.is_component() && x.name == *n)
                             }),
-                    };
-                    target.is_some_and(|t| {
-                        components[t].fns.iter().any(|g| g.name == *name && g.waits)
-                    })
-                });
-                if waits {
-                    components[ci].fns[fi].waits = true;
-                    changed = true;
-                }
-            }
-        }
-        if !changed {
-            break;
-        }
+                    }?;
+                    Some((target, name))
+                })
+                .flat_map(|(t, name)| {
+                    components[t]
+                        .fns
+                        .iter()
+                        .enumerate()
+                        .filter(move |(_, g)| g.name == *name)
+                        .map(move |(gi, _)| crate::summary::Call::to(first[t] + gi))
+                })
+                .collect()
+        })
+        .collect();
+    let own: Vec<bool> = nodes
+        .iter()
+        .map(|&(ci, fi)| components[ci].fns[fi].waits_itself)
+        .collect();
+    for ((ci, fi), waits) in nodes
+        .into_iter()
+        .zip(crate::summary::summarize(own, &calls))
+    {
+        components[ci].fns[fi].waits = waits;
     }
 }
 
@@ -3855,7 +3890,7 @@ fn no_component_param(
             "take the entity that carries it, `e: Entity with {name}`, and reach it there as `e.{local}`"
         ));
     }
-    let mut d = Diagnostic::error("P0201", at, format!("there is no type `{name}`"));
+    let mut d = crate::diag::common::no_type(at, name);
     // The mod's own components, and its types a parameter may name.
     let known = components
         .iter()
@@ -4049,7 +4084,7 @@ fn not_carried(ty: Ty) -> Option<Ty> {
 type Keyed<'a> = Vec<(&'a str, TextRange, &'a str)>;
 
 /// The engine names a component's parts, a motion kind and an amount kind by the
-/// declaration's name in snake case ([`crate::predict::snake`]), so two names that
+/// declaration's name in snake case ([`crate::items::snake`]), so two names that
 /// spell alike there (`CoinPurse` and `Coin_purse`) would share one key, and one
 /// would be read with the other's codec. An error at the second of the two.
 fn key_collisions(
@@ -4093,10 +4128,10 @@ fn key_collisions(
     for (what, mut named) in kinds {
         named.sort_by_key(|(_, r, f)| (*f, r.start));
         for (i, (name, range, file)) in named.iter().enumerate() {
-            let key = crate::predict::snake(name);
+            let key = crate::items::snake(name);
             let Some((first, first_range, first_file)) = named[..i]
                 .iter()
-                .find(|(n, _, _)| n != name && crate::predict::snake(n) == key)
+                .find(|(n, _, _)| n != name && crate::items::snake(n) == key)
             else {
                 continue;
             };
@@ -4209,7 +4244,7 @@ fn needs_and_events(
                 .iter()
                 .filter(|c| c.is_component())
                 .map(|c| c.name.as_str());
-            let mut d = Diagnostic::error("P0201", *range, format!("there is no type `{name}`"));
+            let mut d = crate::diag::common::no_type(*range, name);
             if let Some(close) = closest(name, known) {
                 d = d.help(format!("did you mean `{close}`?"));
             }
@@ -4248,8 +4283,7 @@ fn needs_and_events(
                     .any(|c| c.is_component() && c.foreign.is_some() && c.name == *name)
                 && prelude.host_ty(name).is_none()
             {
-                let mut d =
-                    Diagnostic::error("P0201", *range, format!("there is no type `{name}`"));
+                let mut d = crate::diag::common::no_type(*range, name);
                 if let Some(close) = closest(name, known()) {
                     d = d.help(format!("did you mean `{close}`?"));
                 }
@@ -5004,7 +5038,7 @@ pub fn trait_waits(
 }
 
 /// A type's name with the prelude's names, for messages.
-pub(crate) fn type_name(prelude: &HostPrelude, ty: Ty) -> String {
+pub fn type_name(prelude: &HostPrelude, ty: Ty) -> String {
     struct N<'a>(&'a HostPrelude);
     impl crate::ty::Names for N<'_> {
         fn host_type_name(&self, id: u16) -> String {
@@ -6351,7 +6385,7 @@ pub(crate) fn fit(c: Const, ty: Ty, want: Ty) -> Option<(Const, Ty)> {
 
 /// A type with its article and the prelude's names, for messages: "an int", "a
 /// Phase".
-pub(crate) fn a_type(prelude: &HostPrelude, ty: Ty) -> String {
+pub fn a_type(prelude: &HostPrelude, ty: Ty) -> String {
     match ty {
         Ty::None => "`none`".into(),
         Ty::Unit => "nothing".into(),
@@ -8658,7 +8692,7 @@ fn handler_sig(
         }
         if let Some(p) = h.params().next() {
             diags.push(
-                Diagnostic::error("P0506", p.range(), "`on tick` is given nothing")
+                crate::diag::common::given_nothing(p.range(), "on tick")
                     .help("write `on tick { … }`"),
             );
         }
@@ -8709,7 +8743,7 @@ fn handler_sig(
         }
         if let Some(p) = h.params().next() {
             diags.push(
-                Diagnostic::error("P0506", p.range(), "`on start` is given nothing").help(
+                crate::diag::common::given_nothing(p.range(), "on start").help(
                     "write `on start { … }`: the component's own vars and `entity` are there",
                 ),
             );
@@ -8936,7 +8970,7 @@ fn handler_sig(
                 _ => None,
             })
             .collect();
-        let mut d = Diagnostic::error("P0501", range, format!("there is no event `{event_name}`"));
+        let mut d = crate::diag::common::no_event(range, &event_name);
         if let Some(close) = closest(&event_name, known.iter().copied()) {
             d = d.help(format!("did you mean `{close}`?")).fix(
                 format!("change it to `{close}`"),
@@ -9045,14 +9079,11 @@ fn handler_sig(
         let _ = named;
         let Some(pname) = p.name() else { continue };
         let Some(ep) = event.params.get(i) else {
-            diags.push(Diagnostic::error(
-                "P0502",
+            diags.push(crate::diag::common::nothing_for(
                 p.range(),
-                format!(
-                    "`{event_name}` gives {} value(s); there is nothing for `{}`",
-                    event.params.len(),
-                    pname.text
-                ),
+                &event_name,
+                event.params.len(),
+                &pname.text,
             ));
             continue;
         };
@@ -9080,15 +9111,12 @@ fn handler_sig(
                 Some(t) if t == base => (base, None),
                 Some(Ty::Player) if base == Ty::Entity => (Ty::Player, Some(Ty::Player)),
                 Some(t) => {
-                    diags.push(Diagnostic::error(
-                        "P0503",
+                    diags.push(crate::diag::common::value_is_not(
                         tn.range,
-                        format!(
-                            "`{event_name}`'s {} is {}, so it can't be {}",
-                            ep.name,
-                            a_type(prelude, base),
-                            a_type(prelude, t)
-                        ),
+                        &event_name,
+                        &ep.name,
+                        &a_type(prelude, base),
+                        &a_type(prelude, t),
                     ));
                     (Ty::Error, None)
                 }

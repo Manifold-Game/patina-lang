@@ -1,0 +1,234 @@
+//! A host's checker rules: the [`Dialect`] trait, and the data-only host's
+//! ([`DataOnlyDialect`]).
+//!
+//! The checker knows the language: types, generics, traits, control flow, waits and
+//! tasks, modules, events, unique values and what a function does
+//! ([`crate::purity`], [`crate::access`]). A host adds its words in data, its
+//! surface profile (`host.json`'s `surface`, [`crate::surface`]): the kinds of
+//! declaration it has, their modifiers, its contexts and triggers. Most hosts need
+//! nothing more. A host whose rules are too semantic for tables (a definition file
+//! that must agree with the code, a flow analysis over the whole mod, a form of call
+//! with its own checks) writes them as a `Dialect`, and hands it to the compiler
+//! through its backend (`patina_backend::HostBackend::dialect`).
+//!
+//! # The hooks, by phase
+//!
+//! | Hook | When | What it sees |
+//! |---|---|---|
+//! | [`Dialect::item`] | each declaration of a host kind | [`ItemApi`] |
+//! | [`Dialect::mod_signatures`] | once every file's items exist | [`ModSigs`] |
+//! | [`Dialect::enter_body`] | a body's check starts | [`BodyHead`] |
+//! | [`Dialect::resolve`] | a name, member or call the core can't resolve | [`BodyApi`], [`Query`] |
+//! | [`Dialect::effect`] | the checker meets an effect it judges at the site | [`BodyApi`], [`EffectAtom`] |
+//! | [`Dialect::finish_body`] | a body's check ends | [`BodyApi`] |
+//! | [`Dialect::made_bodies`] | every body is checked | [`MadeIn`] |
+//! | [`Dialect::mod_bodies`] | once over every checked body | [`ModBodies`], [`Summaries`] |
+//! | [`Dialect::surface_marks`] | the mod's published surface is written | [`SurfaceItem`] |
+//!
+//! Every hook has a default that does nothing, so a host implements only the ones
+//! its rules need. Hooks are called at the leaves of the checker, never inside its
+//! recursive descent over expressions, so a host's rules cost the checker no stack.
+//!
+//! A host's rules never see the checker's own state. Each hook gets a narrow view
+//! ([`ItemApi`], [`BodyApi`], [`ModSigs`], [`ModBodies`]) of what it may read and
+//! change, and reports through it.
+//!
+//! # Codes
+//!
+//! A host declares every code its rules raise in its [`HostProfile`]. A code has one
+//! owner: the core's are [`CORE_CODES`], and a host may not declare one of them
+//! ([`check_codes`], asserted in debug builds when a front end takes a dialect).
+//! Where a host's rule says what a core rule also says, it calls the core's
+//! constructor ([`crate::diag::common`]), so the text has one source.
+//!
+//! # Writing one
+//!
+//! ```
+//! use patina_sema::dialect::{CodeInfo, Dialect, HostProfile, ModBodies, ModOutputs, Summaries};
+//! use patina_sema::Diagnostic;
+//!
+//! /// A host whose `on tick` handlers may not emit (P9001).
+//! struct Quiet;
+//!
+//! static QUIET: HostProfile = HostProfile {
+//!     name: "quiet",
+//!     codes: &[CodeInfo { code: "P9001", summary: "A tick handler emits an event" }],
+//! };
+//!
+//! impl Dialect for Quiet {
+//!     fn profile(&self) -> &HostProfile {
+//!         &QUIET
+//!     }
+//!
+//!     fn mod_bodies(&self, m: &ModBodies<'_>, _: &Summaries<'_>, out: &mut ModOutputs) {
+//!         for b in m.bodies() {
+//!             if b.body.event == "tick" {
+//!                 patina_sema::thir::walk(&b.body.stmts, &mut |n| {
+//!                     if let patina_sema::thir::Node::Stmt(patina_sema::thir::Stmt::Emit { range, .. }) = n {
+//!                         out.diagnostics.push(
+//!                             Diagnostic::error("P9001", *range, "a tick handler emits nothing")
+//!                                 .in_file(b.file),
+//!                         );
+//!                     }
+//!                     true
+//!                 });
+//!             }
+//!         }
+//!     }
+//! }
+//!
+//! patina_sema::dialect::check_codes(&Quiet).unwrap();
+//! ```
+
+use std::any::Any;
+
+use patina_syntax::TextRange;
+
+mod api;
+mod codes;
+
+pub use api::{
+    BodyApi, BodyHead, BodyIn, BodyStart, EffectAtom, EffectSite, HandlerEffects, ItemApi, MadeIn,
+    Mark, ModBodies, ModOutputs, ModSigs, Query, Summaries, SurfaceItem,
+};
+pub use codes::{CORE_CODES, CodeInfo, check_codes};
+
+/// What a dialect declares of itself.
+#[derive(Clone, Copy, Debug)]
+pub struct HostProfile {
+    /// The host's name, as a message about its rules names it (`manifold`).
+    pub name: &'static str,
+    /// Every code the host's rules raise, with a line saying what it means. A code
+    /// the core raises ([`CORE_CODES`]) is never one of them.
+    pub codes: &'static [CodeInfo],
+}
+
+/// What a dialect keeps of one mod from one build to the next
+/// ([`Dialect::new_memory`]): a front end holds it, and hands it to
+/// [`Dialect::mod_signatures`] at each build. Manifold keeps the members its brain
+/// files named, so that taking one away is the script's error too.
+pub type DialectMemory = Box<dyn Any + Send + Sync>;
+
+/// A host's checker rules, beyond what its surface profile says in data (module
+/// docs). Every hook but [`Dialect::profile`] has a default that does nothing.
+pub trait Dialect: Send + Sync {
+    /// The host's name and the codes its rules raise.
+    fn profile(&self) -> &HostProfile;
+
+    /// A fresh [`DialectMemory`] for a mod no build has seen.
+    fn new_memory(&self) -> DialectMemory {
+        Box::new(())
+    }
+
+    /// One declaration of a host kind, as its item is read: join a definition file,
+    /// fill the kind's own data in, refuse a member the kind doesn't take.
+    ///
+    /// Not called yet: the item pass still reads Manifold's kinds itself
+    /// (bridge(stage 4): the item pass calls this for each host kind).
+    #[inline(never)]
+    fn item(&self, cx: &mut ItemApi<'_>) {
+        let _ = cx;
+    }
+
+    /// Once every file's items exist: rules over the whole mod's signatures, which
+    /// may fill in what each unit learns from the others or from the mod's assets
+    /// (Manifold's gizmos find their components; its brain files are checked against
+    /// the scripts, and each component learns its brains). Diagnostics go to `out`,
+    /// each in its file.
+    #[inline(never)]
+    fn mod_signatures(&self, m: &mut ModSigs<'_>, out: &mut Vec<crate::Diagnostic>) {
+        let _ = (m, out);
+    }
+
+    /// A body's check starts: the context it runs in and the host's own state for
+    /// it.
+    ///
+    /// Not called yet (bridge(stage 4): the checker's per-body game flags become
+    /// the state this returns).
+    #[inline(never)]
+    fn enter_body(&self, head: &BodyHead<'_>) -> BodyStart {
+        let _ = head;
+        BodyStart::default()
+    }
+
+    /// A name, a member or a call the core can't resolve, or a host form (a host
+    /// member whose call the host checks itself): the typed expression it is, or
+    /// `None` for the core's own error.
+    ///
+    /// Not called yet (bridge(stage 4): the checker asks here before its "unknown
+    /// name" errors, and for every host form).
+    #[inline(never)]
+    fn resolve(&self, cx: &mut BodyApi<'_>, q: Query<'_>) -> Option<crate::thir::Expr> {
+        let _ = (cx, q);
+        None
+    }
+
+    /// An effect the checker judges where it is written (a write, an `emit`, a wait,
+    /// a host call), after the core's own rules for the body's context.
+    ///
+    /// Not called yet (bridge(stage 4): the checker's game rules at each effect
+    /// move here).
+    #[inline(never)]
+    fn effect(&self, cx: &mut BodyApi<'_>, atom: &EffectAtom, at: TextRange) {
+        let _ = (cx, atom, at);
+    }
+
+    /// A body's check ends, before the core's unique-value pass: per-body flow rules
+    /// over its typed code (Manifold's block properties kept in range [B2]).
+    #[inline(never)]
+    fn finish_body(&self, cx: &mut BodyApi<'_>) {
+        let _ = cx;
+    }
+
+    /// Every body is checked: the bodies the host's rules make of them, each with
+    /// its unit and which body of it it is (Manifold's getters for what a brain names
+    /// [H2], and the world check a block timer's code opens with [B4]). They are
+    /// lowered and linked with the mod's own, and every later pass sees them.
+    #[inline(never)]
+    fn made_bodies(&self, m: &MadeIn<'_>) -> Vec<(usize, crate::BodyRef, crate::TypedBody)> {
+        let _ = m;
+        Vec::new()
+    }
+
+    /// Once over every checked body of the mod, with the core's summaries of what
+    /// each does: whole-mod rules over code (Manifold's predicted, client and editor
+    /// code, request values, brain hooks, permissions), and what the host's backend
+    /// reads of them (effect sites, predictable functions).
+    #[inline(never)]
+    fn mod_bodies(&self, m: &ModBodies<'_>, sums: &Summaries<'_>, out: &mut ModOutputs) {
+        let _ = (m, sums, out);
+    }
+
+    /// The comment marks the mod's published surface carries for one item, each with
+    /// whether losing it breaks a dependent.
+    ///
+    /// Not called yet (bridge(stage 4): the interface writes the host's marks from
+    /// here, not from the checker's own predicted and viewers marks).
+    #[inline(never)]
+    fn surface_marks(&self, item: SurfaceItem<'_>, sums: &Summaries<'_>) -> Vec<Mark> {
+        let _ = (item, sums);
+        Vec::new()
+    }
+}
+
+/// The dialect of a host with no rules beyond its surface profile: every hook does
+/// nothing. A data-only host is a complete host.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct DataOnlyDialect;
+
+static DATA_ONLY: HostProfile = HostProfile {
+    name: "data-only",
+    codes: &[],
+};
+
+impl Dialect for DataOnlyDialect {
+    fn profile(&self) -> &HostProfile {
+        &DATA_ONLY
+    }
+}
+
+/// The data-only dialect, for a front end with no host's rules.
+pub fn data_only() -> &'static dyn Dialect {
+    static D: DataOnlyDialect = DataOnlyDialect;
+    &D
+}
