@@ -201,9 +201,10 @@ impl Rig {
         (last, distances)
     }
 
-    /// The presser's eye: its feet and the pack's camera height.
+    /// The presser's eye: its feet as its machine holds them and the pack's camera
+    /// height.
     fn eye(&self) -> glam::Vec3 {
-        self.at + glam::Vec3::new(0.0, 1.6, 0.0)
+        self.presser.position() + glam::Vec3::new(0.0, 1.6, 0.0)
     }
 
     /// Face `target` from the eye.
@@ -265,6 +266,11 @@ fn a_characters_hit_volumes_are_traced_alike_on_both_machines() {
             .iter()
             .find_map(|(_, (_, ring))| ring.newest().map(|sample| sample.position))
             .expect("the presser draws the boar");
+        eprintln!(
+            "aim: the boar drawn at {drawn:?}, the presser at {:?}, spotted {}",
+            r.presser.position(),
+            r.shown().spotted
+        );
         r.face(drawn + glam::Vec3::new(0.0, 0.45, 0.0));
     };
     let at = support::position(&mut r.server, boar);
