@@ -2,7 +2,7 @@
 
 **Status: experimental, in progress on `exp/agnostic-core` (2026-12-06).** The owner asked for
 the split and settled its four fixed points (below). This document records the design and the
-stage plan. It was written from three read-only audits of `main` at 207b5c6a: the surface
+stage plan. It was written from [three read-only audits](agnostic-core-audits/) of `main` at 207b5c6a: the surface
 language, the checker and the backend and tools. Each stage records what it built in
 [the stage log](#stage-log) at the end.
 
