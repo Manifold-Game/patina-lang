@@ -2315,6 +2315,29 @@ impl Db {
                 .collect();
             diagnostics.extend(patina_sema::editor::check(&components, &prelude, &ins));
         }
+        // A request's values came from a player's screen: kept unchecked is P0519 [A7].
+        {
+            let ins: Vec<patina_sema::screen_values::BodyIn<'_>> = bodies
+                .iter()
+                .map(
+                    |(ci, which, body, file)| patina_sema::screen_values::BodyIn {
+                        component: *ci,
+                        which: match which {
+                            BodyRef::Handler(h) => patina_sema::screen_values::Which::Handler(*h),
+                            BodyRef::Fn(f) => patina_sema::screen_values::Which::Fn(*f),
+                            _ => patina_sema::screen_values::Which::Other,
+                        },
+                        body,
+                        file,
+                    },
+                )
+                .collect();
+            diagnostics.extend(patina_sema::screen_values::check(
+                &components,
+                &prelude,
+                &ins,
+            ));
+        }
         // A brain's hooks: a score, a condition and a target compute only; a task
         // neither waits until something is true nor starts a task [H3, H4].
         let hooks = {
