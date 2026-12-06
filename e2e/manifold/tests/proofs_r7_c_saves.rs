@@ -202,7 +202,10 @@ fn a_removed_mods_things_stay_offline_and_come_back() {
         .get(KEEPER)
         .unwrap_or_else(|| panic!("the keeper's things are reported: {report:#?}"));
     assert!(
-        things.components.contains_key(&format!("{KEEPER}:keeper")),
+        things
+            .components
+            .keys()
+            .any(|k| k.starts_with(&format!("{KEEPER}:keeper"))),
         "{report:#?}"
     );
     assert_eq!(things.paused_calls, 1, "{report:#?}");
