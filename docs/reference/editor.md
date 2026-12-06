@@ -75,7 +75,8 @@ narrows where it paints: for each position the editor asks the mask first, with 
 `cell`'s rules: it reads `at` and `now` only and changes nothing. It draws `random` from a
 stream of its own, so adding one doesn't change what `cell` draws. The player's tool mask
 applies before the brush sees a position, so both hold where it paints. An `on stroke`
-brush decides where it writes in its own code and has no mask (P0953).
+brush decides where it writes in its own code and has no mask (P0953), and a brush of
+only a mask is refused too (P0953): Enki's own masks aren't written in Patina yet.
 
 ```patina
 brush Glaze {
@@ -101,14 +102,24 @@ browser.
 `on draw(selected: bool)` runs each editor tick, and draws:
 
 - `handle.arc(around:, axis:, from:, to:, radius:)` is a handle; `.drag(sets: setting,
-  snap:)` ties it to a setting of the component, so dragging it is typing in the
+  snap:)` ties it to an angle setting of the component, so dragging it is typing in the
   inspector (undoable, saved, live in a development session). `snap: 0` snaps to the
-  setting's step, or not at all. An arc's angles are in the entity's frame.
+  setting's step, or not at all. An arc's angles are in the entity's frame: 0 is its
+  facing about the axis, so an arc follows a thing placed turned.
+- `handle.arrow(from:, along:, length:)` is an arrow from a place along a direction,
+  `length` long; `.drag(sets: setting, snap:)` ties it to a distance setting, which
+  dragging its tip along the direction sets.
+- `handle.point(at:)` is a point at a place; `.drag(sets: setting, snap:)` ties it to a
+  place setting (a `Vec3`), which dragging it sets, each axis snapping to `snap`.
+- `handle.box(at:, size:)` is a box of a size centred on a place; `.drag(sets: setting,
+  snap:)` ties it to a place setting holding its size, which dragging a face sets (the
+  opposite face moves with it, so the box stays centred).
 - `draw.label(text, at:)` puts words in the world for the frame.
 
 A gizmo reads its component's settings, never its vars (the running game's state isn't
 on the editor's machine), and not a setting that names an asset. A handle is tied where
-it is drawn. Only `handle.arc` is built, and nothing calls a gizmo yet: gizmos wait for
+it is drawn. Each drawing is worked out from what the editor hands it that tick, a
+handle being dragged at its dragged value. Nothing calls a gizmo yet: gizmos wait for
 the studio that will host them. The game never runs one.
 
 ```patina
@@ -130,6 +141,42 @@ gizmo for Hinge {
         if selected {
             draw.label("{open_angle}", at: at + 1.2m * .up)
         }
+    }
+}
+```
+
+An arrow sets a distance: here a lamp's reach, dragged down from its bulb in half
+metres, the setting's step.
+
+```patina
+component Lamp {
+    let bulb = entity.model.part("bulb")
+    let reach: 1m..10m step 0.5m = 4m   // how far down its light reaches
+}
+
+gizmo for Lamp {
+    on draw(selected: bool) {
+        handle.arrow(from: bulb.position, along: .down, length: reach)
+            .drag(sets: reach, snap: 0)
+    }
+}
+```
+
+A point and a box set places. A place setting is written `Vec3(x:, y:, z:)`, each axis a
+distance from the entity in its own frame (x east, y up and z south of the entity as it
+was placed, turned with it), so a point and a box are drawn in the entity's frame too:
+the editor places them by where the entity stands and how it faces.
+
+```patina
+component Spawner {
+    let spawn_at = Vec3(x: 0m, y: 1m, z: 2m)   // where a wave appears
+    let area = Vec3(x: 6m, y: 3m, z: 6m)       // the box a wave fills
+}
+
+gizmo for Spawner {
+    on draw(selected: bool) {
+        handle.point(at: spawn_at).drag(sets: spawn_at, snap: 0.5m)
+        handle.box(at: spawn_at, size: area).drag(sets: area, snap: 1m)
     }
 }
 ```

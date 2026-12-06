@@ -546,10 +546,42 @@ impl ShapeLedger {
     ///
     /// An error when the part has had every version there is.
     pub fn version(&self, part: &str, shape: &str, kinds: &str) -> Result<Persist, String> {
+        self.version_as(part, shape, kinds, &[])
+    }
+
+    /// [`ShapeLedger::version`], with the mod's renamed structs: each struct's name
+    /// now and the names it had (`struct Gather: QuestTask was Collect`). A row's
+    /// shape spells a struct-typed var's struct by the name it had when the row was
+    /// written, so the two shapes are compared with every old name read as the
+    /// struct's name now ([`shape_renamed`]): a rename changes no persist version
+    /// [Q7]. The kinds column still tells the struct's fields apart.
+    pub fn version_as(
+        &self,
+        part: &str,
+        shape: &str,
+        kinds: &str,
+        renamed: &[(String, Vec<String>)],
+    ) -> Result<Persist, String> {
+        self.version_retagged(part, shape, kinds, renamed, false)
+    }
+
+    /// [`ShapeLedger::version_as`] for a part that declares an optional of a niche
+    /// as the engine's `Option` (`retagged`: a synced `Task?`, which a screen reads
+    /// [R9-4]), where the compiler that wrote rows without kinds declared it as its
+    /// value: such a row is not this part's release, and the part is a draft of the
+    /// next version, as any changed kind makes it.
+    pub fn version_retagged(
+        &self,
+        part: &str,
+        shape: &str,
+        kinds: &str,
+        renamed: &[(String, Vec<String>)],
+        retagged: bool,
+    ) -> Result<Persist, String> {
         // Rows are kept in rising order ([`ShapeLedger::parse`] refuses any other).
         let newest = self.newest(part);
         if let Some(row) = newest
-            && released_as(row, shape, kinds)
+            && released_as(row, shape, kinds, renamed, retagged)
         {
             return Ok(Persist {
                 version: row.version,
@@ -582,7 +614,33 @@ impl ShapeLedger {
     /// a draft becomes the part's next row, and a row from before kinds were
     /// recorded takes these kinds. The version [`ShapeLedger::version`] gives.
     pub fn record(&mut self, part: &str, shape: &str, kinds: &str) -> Result<u16, String> {
-        let persist = self.version(part, shape, kinds)?;
+        self.record_as(part, shape, kinds, &[])
+    }
+
+    /// [`ShapeLedger::record`], with the mod's renamed structs as
+    /// [`ShapeLedger::version_as`] takes them: a part whose shape changed only by a
+    /// rename keeps its row, which still spells the struct's old name.
+    pub fn record_as(
+        &mut self,
+        part: &str,
+        shape: &str,
+        kinds: &str,
+        renamed: &[(String, Vec<String>)],
+    ) -> Result<u16, String> {
+        self.record_retagged(part, shape, kinds, renamed, false)
+    }
+
+    /// [`ShapeLedger::record_as`] for a part [`ShapeLedger::version_retagged`]'s
+    /// `retagged` describes.
+    pub fn record_retagged(
+        &mut self,
+        part: &str,
+        shape: &str,
+        kinds: &str,
+        renamed: &[(String, Vec<String>)],
+        retagged: bool,
+    ) -> Result<u16, String> {
+        let persist = self.version_retagged(part, shape, kinds, renamed, retagged)?;
         let versions = self.rows.entry(part.to_string()).or_default();
         if persist.draft {
             versions.push(Row {
@@ -599,13 +657,52 @@ impl ShapeLedger {
     }
 }
 
-/// Whether `row` is the release of a part with `shape` and `kinds`.
-fn released_as(row: &Row, shape: &str, kinds: &str) -> bool {
-    row.shape == shape
+/// Whether `row` is the release of a part with `shape` and `kinds`, a struct a
+/// row names by an old name being the struct `renamed` names it now.
+fn released_as(
+    row: &Row,
+    shape: &str,
+    kinds: &str,
+    renamed: &[(String, Vec<String>)],
+    retagged: bool,
+) -> bool {
+    (row.shape == shape || shape_renamed(&row.shape, renamed) == shape_renamed(shape, renamed))
         && match &row.kinds {
             Some(k) => k == kinds,
-            None => !declared_otherwise_before(kinds),
+            None => !retagged && !declared_otherwise_before(kinds),
         }
+}
+
+/// A ledger's shape (`last:Collect?,done:[int:Collect]`) with every struct an old name
+/// names (`renamed`: each struct's name now and the names it had, `was`) named as it
+/// is now. A type's name is capitalized and a var's is not, so a word of the shape
+/// that is an old name is a struct's [Q7].
+pub fn shape_renamed(shape: &str, renamed: &[(String, Vec<String>)]) -> String {
+    if renamed.is_empty() {
+        return shape.to_string();
+    }
+    let now = |word: &str| {
+        renamed
+            .iter()
+            .find(|(_, olds)| olds.iter().any(|o| o == word))
+            .map(|(name, _)| name.as_str())
+    };
+    let mut out = String::with_capacity(shape.len());
+    let mut word = String::new();
+    for c in shape.chars().chain(std::iter::once(' ')) {
+        if c.is_ascii_alphanumeric() || c == '_' {
+            word.push(c);
+            continue;
+        }
+        if !word.is_empty() {
+            out.push_str(now(&word).unwrap_or(&word));
+            word.clear();
+        }
+        out.push(c);
+    }
+    // The space that ended the last word.
+    out.pop();
+    out
 }
 
 /// The shape two rows of one version share, if they do (for a message that shows
@@ -625,6 +722,41 @@ mod write_tests;
 #[cfg(test)]
 #[path = "../tests/src/package_test.rs"]
 mod tests;
+
+/// The script host's nodes, which every game module holds without listing them (the
+/// engine's `SCRIPT_HOST_NODES`; script-host-access spec decision 13). Any other mod
+/// lists them under `[permissions] uses`, and the server operator grants them.
+pub const GAME_MODULE_HOLDS: [&str; 4] = [
+    "world.manage",
+    "world.set-time",
+    "team.manage",
+    "message.send",
+];
+
+/// The platform nodes a mod holds without listing them under `[permissions] uses`, by
+/// its `mod.toml`'s `[package] kind`: a game module's [`GAME_MODULE_HOLDS`] (a mod
+/// naming no kind is one, as the engine reads it), and none for any other kind.
+pub fn held_without_asking(text: &str) -> &'static [&'static str] {
+    let mut section = "";
+    for line in text.lines() {
+        let line = line.split('#').next().unwrap_or("").trim();
+        if line.starts_with('[') {
+            section = line;
+            continue;
+        }
+        if section.replace(' ', "") == "[package]"
+            && let Some((key, value)) = line.split_once('=')
+            && key.trim() == "kind"
+        {
+            return if value.trim().trim_matches('"') == "game-module" {
+                &GAME_MODULE_HOLDS
+            } else {
+                &[]
+            };
+        }
+    }
+    &GAME_MODULE_HOLDS
+}
 
 /// `[permissions] uses` from a `mod.toml`'s text: the platform nodes the mod's own
 /// operations use, which its declarations carry.
@@ -663,3 +795,96 @@ pub fn uses_of_mod_toml(text: &str) -> Vec<String> {
 #[cfg(test)]
 #[path = "../tests/src/package_uses_test.rs"]
 mod uses_tests;
+
+/// What a `mod.toml` declares of its own permissions [TIER-2 A2].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Declared {
+    /// `[[permissions.declare]]`: each node, and whether only admins hold it
+    /// without configuration (`default = "admin"`).
+    pub nodes: Vec<(String, bool)>,
+    /// `[[limits]]`.
+    pub limits: Vec<LimitOf>,
+}
+
+/// One `[[limits]]` entry: its defaults for a player and an admin, and its ceiling.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LimitOf {
+    pub name: String,
+    pub player: i64,
+    pub admin: i64,
+    pub max: i64,
+}
+
+/// A whole number as TOML writes one (`1_048_576`, `-3`); none for anything else.
+fn toml_int(text: &str) -> Option<i64> {
+    text.trim().replace('_', "").parse().ok()
+}
+
+/// `[[permissions.declare]]` and `[[limits]]` from a `mod.toml`'s text, in order:
+/// `name`, `default = "player" | "admin"`, and a limit's `default = { player = …,
+/// admin = … }` and `max`, each on a line of its own, as the engine's docs write
+/// them. The engine checks them again when it loads the mod.
+pub fn declared_of_mod_toml(text: &str) -> Declared {
+    #[derive(PartialEq)]
+    enum In {
+        Other,
+        Node,
+        Limit,
+    }
+    let mut at = In::Other;
+    let mut out = Declared::default();
+    for line in text.lines() {
+        let line = line.split('#').next().unwrap_or("").trim();
+        if line.starts_with('[') {
+            at = match line.replace(' ', "").as_str() {
+                "[[permissions.declare]]" => {
+                    out.nodes.push((String::new(), false));
+                    In::Node
+                }
+                "[[limits]]" => {
+                    out.limits.push(LimitOf::default());
+                    In::Limit
+                }
+                _ => In::Other,
+            };
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        let (key, value) = (key.trim(), value.trim());
+        let text_value = value.trim_matches('"').to_string();
+        match at {
+            In::Node => {
+                let node = out.nodes.last_mut().expect("an entry");
+                match key {
+                    "name" => node.0 = text_value,
+                    "default" => node.1 = text_value == "admin",
+                    _ => {}
+                }
+            }
+            In::Limit => {
+                let limit = out.limits.last_mut().expect("an entry");
+                match key {
+                    "name" => limit.name = text_value,
+                    "max" => limit.max = toml_int(value).unwrap_or(0),
+                    "default" => {
+                        for part in value.trim_matches(['{', '}']).split(',') {
+                            if let Some((k, v)) = part.split_once('=') {
+                                let v = toml_int(v).unwrap_or(0);
+                                match k.trim() {
+                                    "player" => limit.player = v,
+                                    "admin" => limit.admin = v,
+                                    _ => {}
+                                }
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            In::Other => {}
+        }
+    }
+    out
+}

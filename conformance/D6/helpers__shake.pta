@@ -1,0 +1,9 @@
+// D6: imports use `import` (Rust's `use` would clash with the engine's `use` event). The helpers mod the import names. Written out whole from examples/decisions/D6/01-import.decided.pta.
+
+pub component Shake {
+    let strength = 0.5
+
+    pub fn shake() {
+        play_sound(@base:door_creak)
+    }
+}

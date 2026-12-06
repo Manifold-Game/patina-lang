@@ -188,7 +188,9 @@ const PEEK: &str = "client component Peek {
 
     on use(by: Player) {
         let n = log.openings
-        by.tell(\"{n}\")
+        if by == me {
+            by.tell(\"{n}\")
+        }
     }
 }
 ";
@@ -207,7 +209,7 @@ fn r2_the_word_client_deleted_reaches_the_components_bodies() {
         "component Peek {",
     );
     let d = agree(&backend, "patina-door", &a, &[&door, &client, &server]);
-    // Server code may not read another component's var: the save writes nothing.
+    // Server code has no `me`: the save writes nothing.
     assert!(d.iter().any(|d| d.starts_with("error[")), "{d:#?}");
 }
 

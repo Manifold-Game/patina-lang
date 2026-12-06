@@ -1,0 +1,35 @@
+// Areas kept by case (proofs_f_world.rs): a sphere and a column kept in vars through
+// a save and a restart, compared after it.
+component Keepsake {
+    sync var same = 0
+    var round: Area? = none
+    var tall: Area? = none
+
+    fn sphere() -> Area {
+        return Area.sphere(BlockPos(x: 3, y: 70, z: -4), radius: 2)
+    }
+
+    fn column() -> Area {
+        return Area.column(BlockPos(x: -6, y: 64, z: 9), radius: 3, height: 5)
+    }
+
+    on request keep(player: Player) {
+        round = sphere()
+        tall = column()
+    }
+
+    on request check(player: Player) {
+        same = 0
+        if let r = round {
+            if r == sphere() { same += 1 }
+            match r {
+                .sphere(centre, radius) => { same += 10 }
+                else => { return }
+            }
+        }
+        if let t = tall {
+            if t == column() { same += 100 }
+            if t != sphere() { same += 1000 }
+        }
+    }
+}

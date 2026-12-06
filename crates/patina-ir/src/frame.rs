@@ -97,7 +97,15 @@ pub fn stored(ty: Ty) -> Stored {
         // Party`, `let cap: int? = 3`): whether it is there, then its value
         // [rung 13]. (Before optional settings no var could hold one.)
         Ty::Opt(_) => Stored::Cells(crate::lower::flat(ty).len() as u32),
-        Ty::Float | Ty::Angle | Ty::Time | Ty::Distance | Ty::Speed | Ty::Rate => Stored::F64,
+        Ty::Float
+        | Ty::Angle
+        | Ty::Time
+        | Ty::Distance
+        | Ty::Speed
+        | Ty::Acceleration
+        | Ty::Spin
+        | Ty::Rate
+        | Ty::Squared(_) => Stored::F64,
         Ty::Bool | Ty::Enum(_) => Stored::I32,
 
         _ => Stored::Bytes,

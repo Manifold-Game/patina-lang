@@ -6,8 +6,11 @@
 # scripts/ticker.pta, watcher.pta, breaker.pta, tally.pta, pinata.pta (with its
 # loot table, data/loot_tables/pinata.ron) and keeper.pta (its component kept on
 # its cells, data/block_components/, which the build writes), mason.pta (a fill) and
-# hoard.pta (a roll kept in a list, with data/loot_tables/hoard.ron) are for the
-# tests alone.
+# hoard.pta (a roll kept in a list, with data/loot_tables/hoard.ron), jar.pta
+# (coins and stacks kept in its cells, and the purse its break pays into, which the
+# test's player body carries), chest.pta (the container its cell holds, its
+# layout data/container_layouts/chest.ron) and sprig.pta (a timer that opens with a
+# check of the world) are for the tests alone.
 [package]
 id = "patina-crops"
 name = "patina-crops"
@@ -25,9 +28,10 @@ dir = "assets"
 # Changing a bloom's stage writes a block value that is not its type's default
 # (`build.state`); picking mints petals (`item.give`). The test-only glowcap's use
 # breaks it, an edit made as the player who used it, lent the mod's nodes as well as
-# the player's (`build.act-as-player`, `build.edit`).
+# the player's (`build.act-as-player`, `build.edit`). The test-only chest's break
+# takes from what it held (`item.edit`).
 [permissions]
-uses = ["build.state", "item.give", "build.act-as-player", "build.edit"]
+uses = ["build.state", "item.give", "build.act-as-player", "build.edit", "item.edit"]
 
 # Patina modules keep nothing in their own memory between calls.
 [runtime]

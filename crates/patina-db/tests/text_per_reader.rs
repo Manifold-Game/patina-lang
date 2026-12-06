@@ -6,8 +6,10 @@
 //!   and a `{…}` an argument of its kind, named for what it shows.
 //! - The build writes the mod's catalog, `locales/en/patina-text.ftl`, one message
 //!   for each text its scripts write; words for the log (`print`) are not in it.
-//! - A float and a time are written for the reader; a distance stays P0328; text
-//!   doesn't go into a `string`.
+//! - A float and a time are written for the reader; text doesn't go into a `string`.
+//! - A quantity is its number written for the reader, then its unit as the language
+//!   writes it, never converted; a bool never goes into text (P0328); a time of day
+//!   is `HH:MM` for every reader (C11 and A8, the owner's decisions of 2026-12-04).
 //! - An action (`{@game:grapple}`) is the engine's `Action` argument: the reader's own
 //!   binding [P1].
 
@@ -110,9 +112,16 @@ fn floats_and_times_are_written_for_the_reader() {
         errors(&line("let t = 3s\n        player.tell(\"{t} left\")")),
         Vec::<&str>::new()
     );
-    // A distance has no reader's form yet.
+    // A distance is its number and its unit (below); in a string it is words the
+    // same for every reader, so it is made a number first.
     assert_eq!(
         errors(&line("let d = 3m\n        player.tell(\"{d} away\")")),
+        Vec::<&str>::new()
+    );
+    assert_eq!(
+        errors(&line(
+            "let d = 3m\n        let s: string = \"{d} away\"\n        print(s)"
+        )),
         ["P0328"]
     );
     // Text is each reader's words: it doesn't go into a string.
@@ -181,4 +190,87 @@ fn an_action_in_text_is_the_readers_binding() {
             "`{name}` is not words"
         );
     }
+}
+
+/// C11, the owner's decision of 2026-12-04: a quantity reads as its number in the
+/// reader's own way of writing numbers, then the unit, never converted. The number
+/// is the engine's float argument; the unit is the message's own words, after it.
+#[test]
+fn a_quantity_reads_as_its_number_then_its_unit() {
+    let src = "component Ranger {
+    var told = 0
+
+    on use(player: Player) {
+        let far = 12.5m
+        let pace = 4m/s
+        let fall = 9.8m/s/s
+        let beat = 2/s
+        player.tell(\"{far} away at {pace}\")
+        player.tell(\"falls at {fall}, beats {beat}\")
+        player.tell(\"{far / 1cm} cm\")
+        told += 1
+    }
+}
+";
+    assert_eq!(errors(src), Vec::<&str>::new());
+    let cat = catalog(src).expect("a catalog");
+    eprintln!("{cat}");
+    assert!(
+        cat.contains(" = { $far } m away at { $pace } m/s\n"),
+        "{cat}"
+    );
+    assert!(
+        cat.contains(" = falls at { $fall } m/s², beats { $beat }/s\n"),
+        "{cat}"
+    );
+    // Another unit is the mod's to write: the number divided by it, then its words.
+    assert!(cat.contains(" = { $v1 } cm\n"), "{cat}");
+}
+
+/// C11, the owner's decision of 2026-12-04: a bool is never shown in text. P0328
+/// says so, and that the words are the mod's to choose.
+#[test]
+fn a_bool_never_goes_into_text() {
+    let backend = backend().expect("an engine");
+    let src = "component Lamp {
+    var lit = false
+
+    on use(player: Player) {
+        lit = !lit
+        player.tell(\"Lamp lit: {lit}\")
+    }
+}
+";
+    let b = build(&backend, &[("mod.pta", src)]);
+    let d = b
+        .diagnostics
+        .iter()
+        .find(|d| d.is_error())
+        .expect("refused");
+    assert_eq!(d.code, "P0328");
+    let help = d.help.clone().unwrap_or_default();
+    assert!(help.contains("never shown in text"), "{help}");
+    assert!(help.contains("2026-12-04"), "{help}");
+    assert!(help.contains("if x {"), "{help}");
+}
+
+/// A8, the owner's decision of 2026-12-04: a time of day in text is `HH:MM`, 24-hour,
+/// for every reader. The compiled code writes it (lang_core_3's
+/// `a_moment_and_a_time_of_day_stand_in_text`) and it crosses as the message's words,
+/// a string argument: the same on every machine.
+#[test]
+fn a_time_of_day_in_text_is_the_same_for_every_reader() {
+    let src = "component Bell {
+    var rung = 0
+
+    on use(player: Player) {
+        let at = world.clock.now
+        player.tell(\"The bell rang at {at}\")
+        rung += 1
+    }
+}
+";
+    assert_eq!(errors(src), Vec::<&str>::new());
+    let cat = catalog(src).expect("a catalog");
+    assert!(cat.contains(" = The bell rang at { $at }\n"), "{cat}");
 }

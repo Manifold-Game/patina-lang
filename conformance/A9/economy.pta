@@ -1,0 +1,24 @@
+// A9: the engine provides conserved amounts (only `mint` makes them, only `burn` ends them, each with a reason); the base library's Coins and CoinPurse are a reference, and an experience declares its own. Written out whole from examples/decisions/A9/01-conserved-amounts-the-engine-provides-experience.decided.pta.
+
+enum BuyError { too_poor(need: int) }
+
+// an experience declares its own: Gems
+amount Gems
+
+component Market {
+    let fee = 0.05
+    var gems: Gems = Gems.zero
+
+    pub fn pay(price: int, buyer: Player with CoinPurse, seller: Player with CoinPurse) fails BuyError {
+        let payment = buyer.CoinPurse.withdraw(price) ?? fail .too_poor(price)
+        let cut = payment.split(round(price * fee))
+        cut.burn("auction fee")                              // a named sink
+        seller.CoinPurse.deposit(payment)
+    }
+
+    on request finish_quest(player: Player with CoinPurse) {
+        let reward = Coins.mint(50, reason: "quest reward")  // a named faucet
+        player.CoinPurse.deposit(reward)
+        gems.merge(Gems.mint(1, reason: "quest gem"))
+    }
+}

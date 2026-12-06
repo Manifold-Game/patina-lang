@@ -6,9 +6,9 @@
 //!
 //! | The edit | The engine | Here |
 //! |---|---|---|
-//! | a new component, or a component's first synced var or first setting (a new part) | refuses: "a component was added", needs a restart | warning `P0970` at the component or member |
+//! | a new component, or a component's first synced var or first setting (a new part) | adds it live where it says `reload_adds_components`; before that, refuses: "a component was added", needs a restart | nothing; before that flag, warning `P0970` at the component or member |
 //! | a part that starts or stops being sent to players' machines (predicted code reaches a component's settings, or no longer does) | refuses: its replication changed, needs a restart | warning `P0970` at the component |
-//! | a mod permission added or removed | refuses: needs a restart | warning `P0970` at the component |
+//! | a node added to or dropped from `[permissions] uses` | re-approves it live where it says `reload_reapproves_uses`; before that, refuses: needs a restart | nothing; before that flag, warning `P0970` at the component |
 //! | a new amount type | its data file loads at the next start | warning `P0970` at the amount |
 //! | a var moved to another audience (`var` to `sync var`) | resets it on every copy | warning `P0971` at the var |
 //! | a var's kind changed to one its values don't convert to, and no `upgrade` sets it | resets it on every copy | warning `P0971` at the var |
@@ -20,6 +20,9 @@
 //! | a map whose value's struct changes which fields hold coins or stacks, so its items are kept in other cells (a holding field taken out, a second given to a struct with one) | leaves what the old cells hold where no entry names it | error `P0975` (D11) |
 //! | a var that holds items or coins renamed with `was` | moves its cells with it (E9) | applies live |
 //! | a block's timer whose interval changed, or one taken away | keeps the timer it took at load (E10) | warning `P0970` at the timer or the block |
+//!
+//! The engine says what its development reload takes live with contract flags
+//! ([`Live`]): an engine without one is told the edit needs a restart.
 //!
 //! Everything else applies live: new vars start at their starting value, `was`
 //! names carry values over, safe widenings convert, an `upgrade` runs on each copy.
@@ -296,6 +299,10 @@ impl ReloadShape {
     pub fn from_ledger(ledger: &ShapeLedger) -> Self {
         let mut out = ReloadShape::default();
         for part in ledger.parts() {
+            // A row that is no part's [Q36].
+            if part == patina_manifold::tasks::PLAYER_FRAME_ROW {
+                continue;
+            }
             let Some(row) = ledger.newest(&part) else {
                 continue;
             };
@@ -594,20 +601,49 @@ fn carried(old: &FieldShape, ty: &str, kind: Option<&str>) -> Carried {
     }
 }
 
+/// What the engine's development reload takes live, beyond code: its contract
+/// flags, so an edit it takes isn't said to need a restart.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Live {
+    /// A new component, or a new part of one (`reload_adds_components`).
+    pub adds_components: bool,
+    /// A node added to or dropped from `[permissions] uses`
+    /// (`reload_reapproves_uses`).
+    pub reapproves_uses: bool,
+}
+
+impl Live {
+    /// The engine's flag for [`Live::adds_components`].
+    pub const ADDS_COMPONENTS: &str = "reload_adds_components";
+    /// The engine's flag for [`Live::reapproves_uses`].
+    pub const REAPPROVES_USES: &str = "reload_reapproves_uses";
+
+    /// What an engine with these contract flags takes live.
+    pub fn of(features: &BTreeMap<String, bool>) -> Self {
+        let has = |f: &str| features.get(f) == Some(&true);
+        Live {
+            adds_components: has(Self::ADDS_COMPONENTS),
+            reapproves_uses: has(Self::REAPPROVES_USES),
+        }
+    }
+}
+
 /// What [`check`] says of a build, and whether the engine refuses the reload
 /// whole.
 #[derive(Debug, Default)]
 pub struct Said {
     pub diagnostics: Vec<Diagnostic>,
-    /// An edit the engine rejects the whole reload for (a new component or part,
-    /// a change of who a part is sent to, of the mod's permissions): the game
-    /// keeps the code it runs, so the next save is compared with that.
+    /// An edit the engine rejects the whole reload for (a change of who a part is
+    /// sent to; before [`Live`]'s flags, a new component or part, or of the mod's
+    /// permissions): the game keeps the code it runs, so the next save is compared
+    /// with that.
     pub refused: bool,
 }
 
 /// Compare a build with the shape the game runs: one diagnostic per edit that needs
 /// a restart or loses saved values. `upgraded` is, for each component by name, the
-/// vars its `upgrade` sets: such a var's value is the upgrade's business.
+/// vars its `upgrade` sets: such a var's value is the upgrade's business. `live` is
+/// what the engine's reload takes beyond code.
 ///
 /// `P0970` comes in two kinds: an edit the engine refuses the whole reload for
 /// ([`Said::refused`]), and one whose code it takes while one piece waits for a
@@ -619,6 +655,7 @@ pub fn check(
     names: &dyn Names,
     amount_ranges: &[(String, patina_syntax::TextRange, String)],
     upgraded: &BTreeMap<String, BTreeSet<String>>,
+    live: Live,
 ) -> Said {
     let mut out = Vec::new();
     if before.is_empty() {
@@ -681,6 +718,9 @@ pub fn check(
         let known = before.parts.contains_key(&base);
         let file = c.file.as_str();
         if !known {
+            if live.adds_components {
+                continue;
+            }
             out.push(
                 refuses(
                     c.name_range,
@@ -706,6 +746,9 @@ pub fn check(
         for p in parts(c) {
             let Some(old) = before.parts.get(&p.local_id) else {
                 // A part the running code doesn't have: its first member makes it.
+                if live.adds_components {
+                    continue;
+                }
                 let Some(&first) = p.vars.first() else {
                     continue;
                 };
@@ -1047,12 +1090,16 @@ pub fn check(
                     "this save removes the component `{name}`: every entity that has one loses it{with}"
                 ),
             )
-            .help("if its script is only being saved or moved, save again before the game reloads; a component that comes back later needs a restart")
+            .help(match live.adds_components {
+                true => "if its script is only being saved or moved, save again: a component that comes back starts at its starting values",
+                false => "if its script is only being saved or moved, save again before the game reloads; a component that comes back later needs a restart",
+            })
             .in_file(file),
         );
     }
     if let (Some(a), Some(b)) = (&before.uses, &after.uses)
         && a != b
+        && !live.reapproves_uses
         && let Some(c) = components.first()
     {
         out.push(

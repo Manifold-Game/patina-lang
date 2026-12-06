@@ -481,3 +481,77 @@ fn a_string_kept_across_a_wait_reads_back_whole() {
     w.run(100).unwrap();
     assert_eq!(w.int("Words", "got"), 5072);
 }
+
+/// A copy of a list is cheap: copying shares the rows, and only a change makes new
+/// ones (copy-on-write) [T3]. A run that copies a list of a thousand ints a hundred
+/// times takes no more of the heap than one that copies it never; a run that changes
+/// each copy takes a list's rows for each.
+#[test]
+fn a_copy_shares_its_rows_until_it_changes() {
+    let c = compile(
+        "component L {
+    var total = 0
+
+    fn made() -> [int] {
+        var xs: [int] = []
+        for i in 0 until 1000 { xs.add(i) }
+        return xs
+    }
+
+    pub fn none() {
+        let xs = made()
+        total = xs[999] ?? 0
+    }
+
+    pub fn copies() {
+        let xs = made()
+        var kept: [int] = []
+        for i in 0 until 100 {
+            let ys = xs
+            kept = ys
+            total += ys[i] ?? 0
+        }
+        total += kept.count
+    }
+
+    pub fn changes() {
+        let xs = made()
+        for i in 0 until 100 {
+            var ys = xs
+            ys[0] = i
+            total += ys[0] ?? 0
+        }
+    }
+}
+",
+    );
+    // The heap a call of `L.f` takes, in bytes (the run's bump allocator, which frees
+    // nothing), and the total it left.
+    let used = |f: &str| {
+        let mut w = World::new(&c);
+        let before = w.m.host.heap;
+        w.call(&format!("L.{f}"), &[]).unwrap();
+        (i64::from(w.m.host.heap - before), w.int("L", "total"))
+    };
+    let (none, last) = used("none");
+    let (copies, sum) = used("copies");
+    let (changes, firsts) = used("changes");
+    eprintln!("heap: none {none}, copies {copies}, changes {changes}");
+    assert_eq!(last, 999);
+    assert_eq!(
+        sum,
+        (0..100).sum::<i64>() + 1000,
+        "each copy reads its rows"
+    );
+    assert_eq!(
+        firsts,
+        (0..100).sum::<i64>(),
+        "each change is its copy's own"
+    );
+    assert!(none >= 8 * 1000, "the list's rows: {none}");
+    assert_eq!(copies, none, "a hundred copies take nothing more");
+    assert!(
+        changes >= none + 100 * 8 * 1000,
+        "each changed copy has rows of its own: {changes} against {none}"
+    );
+}

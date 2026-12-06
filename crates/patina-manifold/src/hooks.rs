@@ -81,6 +81,10 @@ pub struct Hook<'a> {
     /// The brain that names it, as a message says it (`magpie`), and the name it
     /// writes: for the words when an agent lacks the component.
     pub brain: Option<String>,
+    /// A world component's function (`world.Seasons.grazing_factor`): the hook is
+    /// the function the compiler made that calls it on the world's carrier, which
+    /// needs nothing of the creature, so it belongs to no component of it [H2].
+    pub world: bool,
 }
 
 /// The kind of call an entry answers.
@@ -134,7 +138,7 @@ fn shape_of(prelude: &HostPrelude, ret: Ty) -> Option<SlotShape> {
     match ret {
         Ty::Int | Ty::Float => Some(SlotShape::Score),
         Ty::Bool => Some(SlotShape::Condition),
-        t if Some(t) == prelude.ty("Outcome") => Some(SlotShape::Task),
+        t if Some(t) == prelude.host_ty("Outcome") => Some(SlotShape::Task),
         t => {
             let inner = t.inner().unwrap_or(t);
             let target = match inner {
@@ -156,7 +160,8 @@ pub fn hooks<'a>(
     public: &dyn Fn(&ComponentSig) -> bool,
 ) -> Vec<Hook<'a>> {
     let mut out: Vec<Hook<'a>> = Vec::new();
-    let getters = patina_sema::brains::target_getters(components);
+    let getters = patina_sema::brains::target_getters(prelude, components);
+    let drop = prelude.host_ty("ItemDrop");
     let mut add = |h: Hook<'a>, names: &[String]| {
         if let Some(had) = out
             .iter_mut()
@@ -180,6 +185,28 @@ pub fn hooks<'a>(
                 .as_deref()
                 .map(|b| b.rsplit(':').next().unwrap_or(b).replace('_', " "));
             let hook = match u.member {
+                // A world component's function: the function made for it, called
+                // on the world's carrier [H2].
+                HookMember::Fn(fi) if u.world => {
+                    let f = &c.fns[fi];
+                    let qualified = patina_sema::brains::world_hook_name(&c.name, &f.name);
+                    let Some(k) = getters.iter().position(|(_, b)| b.qualified == qualified) else {
+                        continue;
+                    };
+                    Hook {
+                        component: ci,
+                        comp: c,
+                        names: Vec::new(),
+                        shape: u.shape,
+                        qualified,
+                        takes: f.params.first().map(|p| p.ty),
+                        ret: f.ret,
+                        resumable: false,
+                        body: crate::BodyRef::Getter(k),
+                        brain,
+                        world: true,
+                    }
+                }
                 HookMember::Fn(fi) => {
                     let f = &c.fns[fi];
                     Hook {
@@ -193,6 +220,7 @@ pub fn hooks<'a>(
                         resumable: f.waits,
                         body: crate::BodyRef::Fn(fi),
                         brain,
+                        world: false,
                     }
                 }
                 HookMember::Setting(_) | HookMember::Var(_) => {
@@ -216,6 +244,7 @@ pub fn hooks<'a>(
                         resumable: false,
                         body: crate::BodyRef::Getter(k),
                         brain,
+                        world: false,
                     }
                 }
             };
@@ -235,8 +264,12 @@ pub fn hooks<'a>(
             }
             // A brain hands a hook the entity it is about, and nothing else: a
             // function whose one value is anything else (`of(team: Team)`) is no hook
-            // [base-lib-2].
-            if f.params.first().is_some_and(|p| p.ty != Ty::Entity) {
+            // [base-lib-2]. A drop is an entity too: an `ItemDrop`, as the brain
+            // check takes it for a drop the brain noticed.
+            if f.params
+                .first()
+                .is_some_and(|p| p.ty != Ty::Entity && Some(p.ty) != drop)
+            {
                 continue;
             }
             let Some(shape) = shape_of(prelude, f.ret) else {
@@ -253,6 +286,7 @@ pub fn hooks<'a>(
                 resumable: f.waits,
                 body: crate::BodyRef::Fn(fi),
                 brain: None,
+                world: false,
             };
             add(hook, &[f.name.clone(), format!("{}.{}", c.name, f.name)]);
         }

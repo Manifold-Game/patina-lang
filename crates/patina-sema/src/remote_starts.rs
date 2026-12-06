@@ -111,6 +111,7 @@ fn make(
         with_at: at.end,
         with_ranges: Vec::new(),
         default: None,
+        held: None,
     };
     let mut sig = f.clone();
     sig.name = wrapper

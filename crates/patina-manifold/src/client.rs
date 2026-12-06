@@ -66,6 +66,16 @@ pub const MARKER: &str = "patina.draw.marker";
 pub(crate) const LINE_BYTES: i32 = 1 + 25 + 25;
 /// `patina.client.socket(entity, key, len) -> x y z`.
 pub const SOCKET: &str = "patina.client.socket";
+/// `entity.position` in client code [D2]: where the entity is drawn this frame.
+pub const DRAWN: &str = "patina.client.drawn";
+/// `world.carrier`, `realm.carrier` and `experience.carrier` in client code [D3]: the
+/// carrier of this machine's world, realm or experience.
+pub const CARRIER: &str = "patina.client.carrier";
+/// The engine's marker on a carrier, and the case of its scope its bytes begin with.
+const SCOPE_CARRIER: &str = "manifold:scope-carrier";
+pub const SCOPE_WORLD: i32 = 0;
+pub const SCOPE_REALM: i32 = 1;
+pub const SCOPE_EXPERIENCE: i32 = 2;
 /// `patina.draw.text.<a|s>[:name](words, len, at…, colour…, size, on_top)`: a label
 /// [items-screens-1].
 pub const TEXT: &str = "patina.draw.text";
@@ -130,7 +140,8 @@ pub const CAMERA_FNS: [&str; 5] = [
 /// [tier 1].
 pub const CAMERA_SET_MODE: &str = "patina.client.camera.set_mode";
 /// `camera.move_to(place, yaw:, pitch:, fov:, over:)`: `camera.request-camera-pose`,
-/// `(x, y, z, yaw, pitch, fov given, fov, over, site, subject)` [tier 1].
+/// `(x, y, z, yaw given, yaw, pitch given, pitch, fov given, fov, over, site,
+/// subject)` [tier 1]; an angle not given is the camera's own, from [`CAMERA_FORWARD`].
 pub const CAMERA_MOVE_TO: &str = "patina.client.camera.move_to";
 /// `camera.set_fly_speed(speed)`: `camera.set-spectator-speed`, `(speed, site,
 /// subject)` [tier 1].
@@ -158,6 +169,9 @@ pub const INPUT_CONTEXT_FNS: [&str; 3] = [INPUT_ENTER, INPUT_LEAVE, INPUT_ACTIVE
 /// `me.rumble(low:, high:, for:)`: `input.play-haptic` of a rumble, `(low, high,
 /// seconds)` [tier 1].
 pub const RUMBLE: &str = "patina.client.rumble";
+/// `(player's five, text, len, level)`: a notice on this machine's screen
+/// [TIER-2 A3].
+pub const NOTIFY: &str = "patina.client.notify";
 /// `report_refused(what, len, key, len, how, len, words, len, site, subject)`: the
 /// four texts joined, reported with the call's line and entity
 /// (`diagnostics.report`, as a client fault is): the engine's refusal of a client
@@ -193,6 +207,13 @@ pub const POINTER_FNS: [&str; 7] = [
     POINTER_BLOCK,
     POINTER_FACE,
 ];
+/// `crosshair`'s members: the block under the crosshair this frame, from
+/// `manifold:cursor_target_view` [reach: the engine's `0d694b25df`]. Each gives
+/// whether there is one, then its place's three values.
+pub const CROSSHAIR_BLOCK: &str = "patina.client.crosshair.block";
+pub const CROSSHAIR_PLACE: &str = "patina.client.crosshair.place";
+/// Every crosshair function, as each member's.
+pub const CROSSHAIR_FNS: [&str; 2] = [CROSSHAIR_BLOCK, CROSSHAIR_PLACE];
 /// Where `PointerView`'s bytes (postcard) hold what the pointer functions read,
 /// which [`Glue::pointer_view`] checks against the engine's description: three
 /// button bytes, the wheel (two `f32`s), the modifiers and the cursor's place (two
@@ -243,6 +264,15 @@ pub fn pointer_fn_name(member: crate::bindings::ClientMember) -> Option<&'static
         C::PointerOnGround => POINTER_ON_GROUND,
         C::PointerBlock => POINTER_BLOCK,
         C::PointerFace => POINTER_FACE,
+        _ => return None,
+    })
+}
+/// The crosshair function a crosshair member calls.
+pub fn crosshair_fn_name(member: crate::bindings::ClientMember) -> Option<&'static str> {
+    use crate::bindings::ClientMember as C;
+    Some(match member {
+        C::CrosshairBlock => CROSSHAIR_BLOCK,
+        C::CrosshairPlace => CROSSHAIR_PLACE,
         _ => return None,
     })
 }
@@ -781,6 +811,130 @@ impl Glue<'_> {
             }
             _ => unreachable!("checked above"),
         }
+        Ok(b.finish())
+    }
+
+    /// `manifold:cursor_target_view`'s type id, after checking `CursorTargetView` is
+    /// an optional hit and a hit starts with the block hit and the cell in front of
+    /// its face (`[i32; 3]` each), which is all this compiler reads [reach]. An
+    /// engine from before the cursor target was published has none.
+    pub(crate) fn cursor_target_view(&self) -> Result<u64, String> {
+        use patina_host::schema::{Prim, Ty as S};
+        let r = self.bundle.description.resources.get("cursor_target").ok_or(
+            "this engine tells client code no crosshair (`resources.cursor_target`): `crosshair` isn't built against it",
+        )?;
+        let shape = &self
+            .bundle
+            .schemas
+            .payloads
+            .get(&r.payload)
+            .ok_or_else(|| format!("the crosshair's payload `{}` has no schema", r.payload))?
+            .shape;
+        let S::Ref(t) = shape else {
+            return Err(format!(
+                "the crosshair's payload is {shape:?}, not a record"
+            ));
+        };
+        let arr = S::Array(Box::new(S::Prim(Prim::I32)), 3);
+        let fields = self.bundle.schemas.fields(t)?;
+        let S::Option(hit) = fields
+            .first()
+            .filter(|f| f.name == "hit" && fields.len() == 1)
+            .map(|f| &f.ty)
+            .ok_or_else(|| format!("the crosshair `{t}` is not one optional hit"))?
+        else {
+            return Err(format!("the crosshair `{t}`'s hit is not optional"));
+        };
+        let S::Ref(hit) = hit.as_ref() else {
+            return Err(format!("the crosshair's hit is {hit:?}, not a record"));
+        };
+        let have = self.bundle.schemas.fields(hit)?;
+        let want = [("block_pos", arr.clone()), ("adjacent_pos", arr)];
+        if have.len() < want.len()
+            || !have
+                .iter()
+                .zip(&want)
+                .all(|(f, (n, ty))| f.name == *n && f.ty == *ty)
+        {
+            return Err(format!(
+                "the crosshair's hit starts with {:?}, not the block hit and the cell in front of its face, which this compiler reads",
+                have.iter()
+                    .map(|f| format!("{}: {:?}", f.name, f.ty))
+                    .collect::<Vec<_>>()
+            ));
+        }
+        Ok(r.type_id)
+    }
+
+    /// A crosshair function ([`CROSSHAIR_FNS`]): the frame's cursor target read, and
+    /// the block hit (`block`) or the cell in front of the face hit (`place`), each
+    /// three zigzag varints after the option's byte. Nothing in reach, or no target
+    /// yet: `none` [reach].
+    pub(crate) fn crosshair_fn(&self, m: &mut Module, name: &str) -> Result<Function, String> {
+        let id = self.cursor_target_view()?;
+        const READ: &str = "[method]resource-bundle-handle.read-resource";
+        let iface = self.iface("manifold:ecs/resource-bundle");
+        let (read, sig) = self.import(m, &iface, READ)?;
+        let opt = self.types.result_of(&iface, READ)?;
+        let (po, _) = self.types.option_payload(&opt)?;
+        let r = Self::answer_area(m, self.types.size(&opt).max(4));
+        let skip = match name {
+            CROSSHAIR_BLOCK => 0,
+            CROSSHAIR_PLACE => 3,
+            other => return Err(format!("`{other}` is no crosshair function")),
+        };
+        let results = vec![ValTy::I32, ValTy::I64, ValTy::I64, ValTy::I64];
+        let mut b = FnBuilder::new(name, vec![], results.clone());
+        let bundle = b.set(ValTy::I32, Expr::Op(Operand::Global(self.bundle_global)));
+        let args = vec![l(bundle), i64c(id as i64), r.clone()];
+        self.checked(&sig, &args, &b)?;
+        b.emit(Inst::Call {
+            callee: read,
+            args,
+            results: vec![],
+        });
+        let has = b.load(MemTy::U8, r.clone(), 0);
+        let none = b.un(UnOp::Eqz, ValTy::I32, l(has));
+        b.if_(l(none), |b| b.ret(zeros(&results)));
+        let cur = b.load(MemTy::I32, r.clone(), po);
+        let len = b.load(MemTy::I32, r, po + 4);
+        // The hit's option byte: nothing under the crosshair.
+        let empty = b.un(UnOp::Eqz, ValTy::I32, l(len));
+        b.if_(l(empty), |b| b.ret(zeros(&results)));
+        let there = b.load(MemTy::U8, l(cur), 0);
+        let nothing = b.un(UnOp::Eqz, ValTy::I32, l(there));
+        b.if_(l(nothing), |b| b.ret(zeros(&results)));
+        let at = b.set(
+            ValTy::I32,
+            Expr::Bin(BinOp::Add, ValTy::I32, l(cur), i32c(1)),
+        );
+        // Six varints: the block's three, then the cell's.
+        let mut out = vec![i32c(1)];
+        for k in 0..6 {
+            let v = b.set(ValTy::I64, Expr::Op(i64c(0)));
+            let shift = b.set(ValTy::I64, Expr::Op(i64c(0)));
+            b.loop_(|b| {
+                let byte = b.load(MemTy::U8, l(at), 0);
+                b.assign(at, Expr::Bin(BinOp::Add, ValTy::I32, l(at), i32c(1)));
+                let low = b.bin32(BinOp::And, l(byte), i32c(0x7f));
+                let low = b.un(UnOp::ExtendU, ValTy::I32, l(low));
+                let part = b.set(
+                    ValTy::I64,
+                    Expr::Bin(BinOp::Shl, ValTy::I64, l(low), l(shift)),
+                );
+                b.assign(v, Expr::Bin(BinOp::Or, ValTy::I64, l(v), l(part)));
+                b.assign(shift, Expr::Bin(BinOp::Add, ValTy::I64, l(shift), i64c(7)));
+                let more = b.bin32(BinOp::And, l(byte), i32c(0x80));
+                b.emit(Inst::BrIf(l(more), 0));
+            });
+            if (skip..skip + 3).contains(&k) {
+                let half = b.bin64(BinOp::ShrU, l(v), i64c(1));
+                let odd = b.bin64(BinOp::And, l(v), i64c(1));
+                let sign = b.bin64(BinOp::Sub, i64c(0), l(odd));
+                out.push(l(b.bin64(BinOp::Xor, l(half), l(sign))));
+            }
+        }
+        b.ret(out);
         Ok(b.finish())
     }
 
@@ -2258,6 +2412,193 @@ impl Glue<'_> {
         Ok(b.finish())
     }
 
+    /// [`DRAWN`]`(entity) -> x y z`: where `entity` is drawn this frame, its model's
+    /// root as `model-pose.frame-of` answers it on a client [D2]. An entity this
+    /// machine doesn't draw (out of view, or with no model) has no place here: the
+    /// read marks the run faulted, as `me` before a body does, and the run ends
+    /// quietly for that entity this frame.
+    pub(crate) fn drawn_fn(&self, m: &mut Module) -> Result<Function, String> {
+        let st = self.client_state(m);
+        let (iface, frame_of) = self.host_fn("Entity", "frame_of")?;
+        let (call, sig) = self.import(m, &iface, &frame_of)?;
+        let ret = self.types.result_of(&iface, &frame_of)?;
+        let (po, ok, _) = self.types.result_payload(&ret)?;
+        let ok = ok.ok_or("`model-pose.frame-of` answers nothing")?;
+        let (pose_at, _) = self.types.option_payload(&ok)?;
+        let kind = self.types.param_of(&iface, &frame_of, "kind")?;
+        let root = self.types.case(&kind, "root")? as i32;
+        let mut b = FnBuilder::new(
+            DRAWN,
+            vec![ValTy::I64],
+            vec![ValTy::F64, ValTy::F64, ValTy::F64],
+        );
+        let out = Operand::Data(m.data(vec![0u8; self.types.size(&ret).max(8) as usize]));
+        let args = vec![l(b.param(0)), i32c(root), i32c(0), i32c(0), out.clone()];
+        self.checked_read(&sig, &args, &b)?;
+        b.emit(Inst::Call {
+            callee: call,
+            args,
+            results: vec![],
+        });
+        let failed = b.load(MemTy::U8, out.clone(), 0);
+        let some = b.load(MemTy::U8, out.clone(), po);
+        let ok = b.un(UnOp::Eqz, ValTy::I32, l(failed));
+        let found = b.bin32(BinOp::And, l(ok), l(some));
+        let none = b.un(UnOp::Eqz, ValTy::I32, l(found));
+        b.if_(l(none), |b| {
+            b.emit(Inst::SetGlobal(st.faulted, i32c(1)));
+            let zero = Operand::F64(0f64.to_bits());
+            b.ret(vec![zero.clone(), zero.clone(), zero]);
+        });
+        let place: Vec<_> = (0..3)
+            .map(|k| b.load(MemTy::F64, out.clone(), po + pose_at + 8 * k as u32))
+            .collect();
+        b.ret(place.into_iter().map(l).collect());
+        Ok(b.finish())
+    }
+
+    /// `component-reads.read(entity, key)` into `rp`: whether it answered bytes, and
+    /// where they are.
+    fn read_component(
+        &self,
+        m: &mut Module,
+        b: &mut FnBuilder,
+        entity: Operand,
+        key: &str,
+    ) -> Result<(patina_ir::Local, patina_ir::Local, patina_ir::Local), String> {
+        let iface = format!("manifold:ecs/component-reads@{}", self.resolved.version);
+        let (read, sig) = self.import(m, &iface, "read")?;
+        let ret = self.types.result_of(&iface, "read")?;
+        let (po, ok, _) = self.types.result_payload(&ret)?;
+        let (opt_po, _) = self
+            .types
+            .option_payload(&ok.ok_or("`component-reads.read` answers nothing")?)?;
+        let (k, kn) = Self::text(m, key);
+        let rp = Self::alloc(b, self.types.size(&ret).max(16), 8);
+        let args = vec![entity, k, kn, l(rp)];
+        self.checked_read(&sig, &args, b)?;
+        b.emit(Inst::Call {
+            callee: read,
+            args,
+            results: vec![],
+        });
+        let failed = b.load(MemTy::U8, l(rp), 0);
+        let fine = b.un(UnOp::Eqz, ValTy::I32, l(failed));
+        let some = b.load(MemTy::U8, l(rp), po);
+        let has = b.bin32(BinOp::And, l(fine), l(some));
+        let p = b.load(MemTy::I32, l(rp), po + opt_po);
+        let n = b.load(MemTy::I32, l(rp), po + opt_po + 4);
+        Ok((has, p, n))
+    }
+
+    /// [`CARRIER`]`(scope) -> handle id`: the carrier this machine holds of its world
+    /// ([`SCOPE_WORLD`]), realm or experience, found by the engine's marker, whose
+    /// bytes begin with the scope's case [D3]. The engine sends a player only its own
+    /// world's, realm's and experience's. On an entity the handle is its id too. None
+    /// yet (the carrier hasn't come): the run ends quietly, as `me` before a body.
+    pub(crate) fn carrier_fn(&self, m: &mut Module) -> Result<Function, String> {
+        let st = self.client_state(m);
+        let iface = format!("manifold:ecs/component-reads@{}", self.resolved.version);
+        let (ents, sig) = self.import(m, &iface, "entities")?;
+        let ret = self.types.result_of(&iface, "entities")?;
+        let (po, _, _) = self.types.result_payload(&ret)?;
+        let mut b = FnBuilder::new(CARRIER, vec![ValTy::I32], vec![ValTy::I64, ValTy::I64]);
+        let scope = b.param(0);
+        let (k, kn) = Self::text(m, SCOPE_CARRIER);
+        let rp = Self::alloc(&mut b, self.types.size(&ret).max(16), 8);
+        let args = vec![k, kn, l(rp)];
+        self.checked_read(&sig, &args, &b)?;
+        b.emit(Inst::Call {
+            callee: ents,
+            args,
+            results: vec![],
+        });
+        let failed = b.load(MemTy::U8, l(rp), 0);
+        let fine = b.un(UnOp::Eqz, ValTy::I32, l(failed));
+        let mut failure = Ok(());
+        b.if_(l(fine), |b| {
+            let at = b.load(MemTy::I32, l(rp), po);
+            let n = b.load(MemTy::I32, l(rp), po + 4);
+            let size = b.bin32(BinOp::Mul, l(n), i32c(8));
+            let end = b.bin32(BinOp::Add, l(at), l(size));
+            b.loop_(|b| {
+                let done = b.bin32(BinOp::GeU, l(at), l(end));
+                b.emit(Inst::BrIf(l(done), 1));
+                let h = b.load(MemTy::I64, l(at), 0);
+                b.assign(at, Expr::Bin(BinOp::Add, ValTy::I32, l(at), i32c(8)));
+                match self.read_component(m, b, l(h), SCOPE_CARRIER) {
+                    Ok((has, p, n)) => {
+                        let some = b.bin32(BinOp::Ne, l(n), i32c(0));
+                        let read = b.bin32(BinOp::And, l(has), l(some));
+                        b.if_(l(read), |b| {
+                            let case = b.load(MemTy::U8, l(p), 0);
+                            let it = b.bin32(BinOp::Eq, l(case), l(scope));
+                            b.if_(l(it), |b| b.ret(vec![l(h), l(h)]));
+                        });
+                    }
+                    Err(e) => failure = Err(e),
+                }
+                b.emit(Inst::Br(0));
+            });
+        });
+        failure?;
+        b.emit(Inst::SetGlobal(st.faulted, i32c(1)));
+        b.ret(vec![i64c(0), i64c(0)]);
+        Ok(b.finish())
+    }
+
+    /// [`patina_ir::REMOTE_PART`]`<c>.<kind>(handle) -> frame`: component `c`'s part
+    /// `kind` (`sync`, `owner` or `settings`) on another entity, as this machine
+    /// holds it, decoded into a fresh frame of `c` [D3]. Not held (out of view,
+    /// without the component, another player's owner's part): the run ends
+    /// quietly, as `me` before a body.
+    pub(crate) fn remote_part_fn(
+        &self,
+        m: &mut Module,
+        c: usize,
+        kind: &str,
+        frames: &[Frame<'_>],
+    ) -> Result<Function, String> {
+        use patina_sema::Audience;
+        let st = self.client_state(m);
+        let fr = frames
+            .get(c)
+            .ok_or("client code reads a component with no frame")?;
+        let part = fr
+            .parts
+            .iter()
+            .find(|p| match kind {
+                "settings" => p.settings,
+                "owner" => !p.settings && p.audience == Audience::Owner,
+                _ => !p.settings && p.audience == Audience::Public,
+            })
+            .ok_or_else(|| format!("`{}` has no {kind} part", fr.component.name))?;
+        let mut b = FnBuilder::new(
+            patina_ir::remote_part_name(c as u16, kind),
+            vec![ValTy::I64],
+            vec![ValTy::I32],
+        );
+        let handle = l(b.param(0));
+        let (has, p, n) = self.read_component(m, &mut b, handle, &part.key(self.key_ns))?;
+        let absent = b.un(UnOp::Eqz, ValTy::I32, l(has));
+        b.if_(l(absent), |b| {
+            b.emit(Inst::SetGlobal(st.faulted, i32c(1)));
+            b.ret(vec![i32c(0)]);
+        });
+        let frame = Self::alloc(&mut b, fr.layout.size.max(patina_ir::frame::SLOT), 8);
+        b.emit(Inst::Zero {
+            dst: l(frame),
+            len: i32c(fr.layout.size.max(patina_ir::frame::SLOT) as i32),
+        });
+        b.call_fn(
+            &crate::glue::decode_name(self.key_ns, part),
+            vec![l(p), l(n), l(frame)],
+            &[],
+        );
+        b.ret(vec![l(frame)]);
+        Ok(b.finish())
+    }
+
     /// [`SOCKET`]`(entity, key, len) -> x y z`: where the socket named by the key's
     /// name is in the pose drawn this frame; else the root's place; else the origin.
     pub(crate) fn socket_fn(&self, m: &mut Module) -> Result<Function, String> {
@@ -2858,6 +3199,16 @@ pub(crate) fn client_faults(m: &mut Module, st: ClientState, client: &[String]) 
         .collect();
     // `me` before this machine's body spawns marks the run faulted.
     names.push(ME.to_string());
+    // So does the place of an entity this machine doesn't draw [D2], and a
+    // carrier or another entity's part this machine doesn't hold [D3].
+    names.push(DRAWN.to_string());
+    names.push(CARRIER.to_string());
+    names.extend(
+        m.functions
+            .iter()
+            .filter(|f| f.name.starts_with(patina_ir::REMOTE_PART))
+            .map(|f| f.name.clone()),
+    );
     // So do `camera` and `pointer` before this machine has one, and the device
     // before its first refresh [tier 1].
     names.extend(CAMERA_FNS.map(String::from));
@@ -3158,6 +3509,90 @@ pub(crate) fn report_refused_fn() -> Function {
 }
 
 /// Hold `v` to `lo..=hi`.
+/// `atan2(y, x)` in radians, worked out by the compiled code to the last bit of an
+/// `f64` or so: Cephes' `atan` over the smaller of the two over the larger (above 0.66
+/// reduced by `pi/4`), then put in its quarter. 0 when both are 0. Client code only:
+/// a camera's angles, nothing in the tick [tier 1; compiler-fixes].
+pub(crate) fn atan2_f64(b: &mut FnBuilder, y: Operand, x: Operand) -> patina_ir::Local {
+    const P: [f64; 5] = [
+        -0.875_060_860_003_190_4,
+        -16.157_537_187_333_652,
+        -75.008_557_923_147_05,
+        -122.886_668_449_013_61,
+        -64.850_219_049_420_25,
+    ];
+    const Q: [f64; 5] = [
+        24.858_464_901_423_062,
+        165.027_009_831_698_85,
+        432.881_060_491_290_27,
+        485.390_399_635_913_7,
+        194.550_657_148_261_4,
+    ];
+    let f = |v: f64| Operand::F64(v.to_bits());
+    let bin = |b: &mut FnBuilder, op: BinOp, a: Operand, c: Operand| {
+        b.set(ValTy::F64, Expr::Bin(op, ValTy::F64, a, c))
+    };
+    let cmp = |b: &mut FnBuilder, op: BinOp, a: Operand, c: Operand| {
+        b.set(ValTy::I32, Expr::Bin(op, ValTy::F64, a, c))
+    };
+    let ax = b.un(UnOp::FAbs, ValTy::F64, x.clone());
+    let ay = b.un(UnOp::FAbs, ValTy::F64, y.clone());
+    let steep = cmp(b, BinOp::GtS, l(ay), l(ax));
+    let hi = b.set(ValTy::F64, Expr::Op(l(ax)));
+    let lo = b.set(ValTy::F64, Expr::Op(l(ay)));
+    b.if_(l(steep), |b| {
+        b.assign(hi, Expr::Op(l(ay)));
+        b.assign(lo, Expr::Op(l(ax)));
+    });
+    let r = b.set(ValTy::F64, Expr::Op(f(0.0)));
+    let some = cmp(b, BinOp::GtS, l(hi), f(0.0));
+    b.if_(l(some), |b| {
+        let a = bin(b, BinOp::DivS, l(lo), l(hi));
+        let base = b.set(ValTy::F64, Expr::Op(f(0.0)));
+        let big = cmp(b, BinOp::GtS, l(a), f(0.66));
+        b.if_(l(big), |b| {
+            b.assign(base, Expr::Op(f(std::f64::consts::FRAC_PI_4)));
+            let num = bin(b, BinOp::Sub, l(a), f(1.0));
+            let den = bin(b, BinOp::Add, l(a), f(1.0));
+            b.assign(a, Expr::Bin(BinOp::DivS, ValTy::F64, l(num), l(den)));
+        });
+        let z = bin(b, BinOp::Mul, l(a), l(a));
+        let p = b.set(ValTy::F64, Expr::Op(f(P[0])));
+        for c in &P[1..] {
+            let t = bin(b, BinOp::Mul, l(p), l(z));
+            b.assign(p, Expr::Bin(BinOp::Add, ValTy::F64, l(t), f(*c)));
+        }
+        let q = bin(b, BinOp::Add, l(z), f(Q[0]));
+        for c in &Q[1..] {
+            let t = bin(b, BinOp::Mul, l(q), l(z));
+            b.assign(q, Expr::Bin(BinOp::Add, ValTy::F64, l(t), f(*c)));
+        }
+        let zp = bin(b, BinOp::Mul, l(z), l(p));
+        let ratio = bin(b, BinOp::DivS, l(zp), l(q));
+        let ar = bin(b, BinOp::Mul, l(a), l(ratio));
+        let s = bin(b, BinOp::Add, l(ar), l(a));
+        b.assign(r, Expr::Bin(BinOp::Add, ValTy::F64, l(base), l(s)));
+    });
+    b.if_(l(steep), |b| {
+        b.assign(
+            r,
+            Expr::Bin(BinOp::Sub, ValTy::F64, f(std::f64::consts::FRAC_PI_2), l(r)),
+        )
+    });
+    let left = cmp(b, BinOp::LtS, x, f(0.0));
+    b.if_(l(left), |b| {
+        b.assign(
+            r,
+            Expr::Bin(BinOp::Sub, ValTy::F64, f(std::f64::consts::PI), l(r)),
+        )
+    });
+    let down = cmp(b, BinOp::LtS, y, f(0.0));
+    b.if_(l(down), |b| {
+        b.assign(r, Expr::Bin(BinOp::Sub, ValTy::F64, f(0.0), l(r)))
+    });
+    r
+}
+
 pub(crate) fn held_f64(b: &mut FnBuilder, v: Operand, lo: f64, hi: f64) -> patina_ir::Local {
     let x = b.set(ValTy::F64, Expr::Op(v));
     let low = b.set(
@@ -3405,6 +3840,47 @@ impl Glue<'_> {
     }
 }
 
+impl Glue<'_> {
+    /// [`NOTIFY`]: `client-ui.notify-bytes` of the text's message (a `text` is the
+    /// engine's message already) at the level the prelude's `NoticeLevel` names,
+    /// for this machine's player alone: asked of another, the run faults. Its
+    /// answer (false when the mod's share of notices is full) is not read
+    /// [TIER-2 A3].
+    pub(crate) fn notify_fn(&self, m: &mut Module) -> Result<Function, String> {
+        let st = self.client_state(m);
+        let iface = self.iface("manifold:ui/client-ui");
+        let (notify, sig) = self.import(m, &iface, "notify-bytes")?;
+        let level = self.types.param_of(&iface, "notify-bytes", "level")?;
+        let cases: Vec<i32> = ["info", "warn", "error"]
+            .iter()
+            .map(|c| self.types.case(&level, c).map(|k| k as i32))
+            .collect::<Result<_, _>>()?;
+        let mut params = vec![ValTy::I64; 5];
+        params.extend([ValTy::I32, ValTy::I32, ValTy::I32]);
+        let mut b = FnBuilder::new(NOTIFY, params, vec![]);
+        let me = b.call_fn(ME, vec![], &[ValTy::I64; 5]);
+        let hi = b.bin64(BinOp::Ne, l(b.param(1)), l(me[1]));
+        let lo = b.bin64(BinOp::Ne, l(b.param(2)), l(me[2]));
+        let other = b.bin32(BinOp::Or, l(hi), l(lo));
+        b.if_(l(other), |b| {
+            b.emit(Inst::SetGlobal(st.faulted, i32c(1)));
+            b.ret(vec![]);
+        });
+        // The prelude's order, as the engine numbers it.
+        let which = b.param(7);
+        let engine = b.set(ValTy::I32, Expr::Op(i32c(cases[0])));
+        for (k, c) in cases.iter().enumerate() {
+            let is = b.bin32(BinOp::Eq, l(which), i32c(k as i32));
+            b.if_(l(is), |b| b.assign(engine, Expr::Op(i32c(*c))));
+        }
+        let args = vec![l(engine), l(b.param(5)), l(b.param(6))];
+        self.checked(&sig, &args, &b)?;
+        b.call(notify, args, &[ValTy::I32]);
+        b.ret(vec![]);
+        Ok(b.finish())
+    }
+}
+
 // ---- The camera moved [tier 1] --------------------------------------------------------
 
 /// The camera's modes as the prelude's `CameraMode` has them, in its order, each with
@@ -3563,11 +4039,13 @@ impl Glue<'_> {
     /// - [`CAMERA_SET_MODE`]`(mode, site, subject)`: `camera.request-camera-mode` of the
     ///   `CameraMode`'s case by its name; a third-person case, which the engine can't be
     ///   asked for, is reported as a refusal of ours.
-    /// - [`CAMERA_MOVE_TO`]`(x, y, z, yaw, pitch, fov?, over, site, subject)`:
+    /// - [`CAMERA_MOVE_TO`]`(x, y, z, yaw?, pitch?, fov?, over, site, subject)`:
     ///   `request-camera-pose` with the angles in radians as the engine takes them (yaw
     ///   0 looks along -Z, north, and positive turns left; positive pitch looks up), the
     ///   field of view held to 10..150 degrees, and the blend's seconds held to 0..10
-    ///   as milliseconds.
+    ///   as milliseconds. An angle not given is the camera's own, worked out from the
+    ///   frame's [`CAMERA_FORWARD`] ([`atan2_f64`]); with no camera the run ends there,
+    ///   as a read of `camera` does.
     /// - [`CAMERA_FLY_SPEED`]`(speed, site, subject)`: `set-spectator-speed`, the speed
     ///   in metres (blocks) a second held to at most 1,000; one not above 0 is the
     ///   engine's to refuse.
@@ -3660,25 +4138,65 @@ impl Glue<'_> {
                         "the engine's camera pose is {flat:?}, which this compiler does not place"
                     ));
                 }
-                let mut params = vec![ValTy::F64; 5];
-                params.extend([ValTy::I32, ValTy::F64, ValTy::F64, ValTy::I32, ValTy::I64]);
+                let mut params = vec![ValTy::F64; 3];
+                params.extend([
+                    ValTy::I32,
+                    ValTy::F64,
+                    ValTy::I32,
+                    ValTy::F64,
+                    ValTy::I32,
+                    ValTy::F64,
+                    ValTy::F64,
+                    ValTy::I32,
+                    ValTy::I64,
+                ]);
                 let mut b = FnBuilder::new(name, params, vec![]);
-                let p: Vec<patina_ir::Local> = (0..10).map(|k| b.param(k)).collect();
-                let yaw = f32_of(&mut b, l(p[3]));
-                let pitch = f32_of(&mut b, l(p[4]));
+                let p: Vec<patina_ir::Local> = (0..12).map(|k| b.param(k)).collect();
+                // An angle not given keeps the camera's own: worked out from where it
+                // looks (yaw 0 along -Z, turning left: forward is (-sin yaw, _, -cos yaw)
+                // on the level).
+                let yaw = b.set(ValTy::F64, Expr::Op(l(p[4])));
+                let pitch = b.set(ValTy::F64, Expr::Op(l(p[6])));
+                let both = b.bin32(BinOp::And, l(p[3]), l(p[5]));
+                let missing = b.un(UnOp::Eqz, ValTy::I32, l(both));
+                let st = self.client_state(m);
+                b.if_(l(missing), |b| {
+                    let f = b.call_fn(CAMERA_FORWARD, vec![], &[ValTy::F64; 3]);
+                    b.if_(Operand::Global(st.faulted), |b| b.ret(vec![]));
+                    let (fx, fy, fz) = (f[0], f[1], f[2]);
+                    let no_yaw = b.un(UnOp::Eqz, ValTy::I32, l(p[3]));
+                    b.if_(l(no_yaw), |b| {
+                        let west = b.un(UnOp::FNeg, ValTy::F64, l(fx));
+                        let north = b.un(UnOp::FNeg, ValTy::F64, l(fz));
+                        let a = atan2_f64(b, l(west), l(north));
+                        b.assign(yaw, Expr::Op(l(a)));
+                    });
+                    let no_pitch = b.un(UnOp::Eqz, ValTy::I32, l(p[5]));
+                    b.if_(l(no_pitch), |b| {
+                        let xx = b.set(ValTy::F64, Expr::Bin(BinOp::Mul, ValTy::F64, l(fx), l(fx)));
+                        let zz = b.set(ValTy::F64, Expr::Bin(BinOp::Mul, ValTy::F64, l(fz), l(fz)));
+                        let sum =
+                            b.set(ValTy::F64, Expr::Bin(BinOp::Add, ValTy::F64, l(xx), l(zz)));
+                        let level = b.un(UnOp::FSqrt, ValTy::F64, l(sum));
+                        let a = atan2_f64(b, l(fy), l(level));
+                        b.assign(pitch, Expr::Op(l(a)));
+                    });
+                });
+                let yaw = f32_of(&mut b, l(yaw));
+                let pitch = f32_of(&mut b, l(pitch));
                 let (lo, hi) = FOV_DEGREES;
                 // None keeps the player's: the engine reads no value then, and 0 is
                 // passed.
                 let fov = b.set(ValTy::F64, Expr::Op(Operand::F64(0)));
-                let given = held_f64(&mut b, l(p[6]), lo.to_radians(), hi.to_radians());
-                b.if_(l(p[5]), |b| b.assign(fov, Expr::Op(l(given))));
+                let given = held_f64(&mut b, l(p[8]), lo.to_radians(), hi.to_radians());
+                b.if_(l(p[7]), |b| b.assign(fov, Expr::Op(l(given))));
                 let fov = f32_of(&mut b, l(fov));
                 let ms = b.set(
                     ValTy::F64,
                     Expr::Bin(
                         BinOp::Mul,
                         ValTy::F64,
-                        l(p[7]),
+                        l(p[9]),
                         Operand::F64(1000f64.to_bits()),
                     ),
                 );
@@ -3692,7 +4210,7 @@ impl Glue<'_> {
                     l(p[2]),
                     l(yaw),
                     l(pitch),
-                    l(p[5]),
+                    l(p[7]),
                     l(fov),
                     l(ms),
                     l(rp),
@@ -3710,7 +4228,7 @@ impl Glue<'_> {
                     rp,
                     ("the camera wasn't moved: ", None, ""),
                     &Self::CAMERA_WORDS,
-                    (l(p[8]), l(p[9])),
+                    (l(p[10]), l(p[11])),
                 )?;
                 b.ret(vec![]);
                 Ok(b.finish())

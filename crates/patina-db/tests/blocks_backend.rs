@@ -997,20 +997,64 @@ fn bloom_handlers() -> patina_manifold::Linked {
 
 /// The mod `m` of the bloom script `src`, against the bloom's definition.
 fn bloom_mod(src: &str) -> patina_manifold::Linked {
+    let built = bloom_built(src, BLOOM_HANDLERS_DEF);
+    let errors: Vec<_> = built.diagnostics.iter().filter(|d| d.is_error()).collect();
+    assert!(errors.is_empty(), "{errors:#?}");
+    built.linked.expect("it links")
+}
+
+/// A block's own code has no entity: a bare `play_cue(…, at:)` reaches the world
+/// from it, through the host's sound at a place, and `block.position` is its cell
+/// [A6; the owner's decision, 2026-12-05].
+#[test]
+fn a_blocks_own_code_plays_a_cue_at_a_place() {
     let backend = engine::backend()
         .expect("an engine checkout: PATINA_MANIFOLD_ENGINE, or one linked at engine/");
     let mut db = Db::new(Arc::clone(&backend));
-    let mut assets = Assets::parse("block m:water\nitem m:petal\n");
-    assets.add("loot_table", "m:bloom_pick");
+    let mut assets = Assets::parse(
+        "block m:water
+item m:petal
+sound m:pop
+",
+    );
     assets.add_block(
         patina_manifold::block_defs::read("bloom.ron", BLOOM_HANDLERS_DEF).expect("a definition"),
     );
     db.set_assets(assets);
-    db.set_file("scripts/bloom.pta", src.to_string());
+    db.set_file(
+        "scripts/bloom.pta",
+        "block Bloom {
+    on use(by: Player) {
+        let p = block.position
+        play_cue(@m:pop, at: p.x * 1m * .east + p.y * 1m * .up + p.z * 1m * .south)
+    }
+}
+"
+        .to_string(),
+    );
     let built = db.build("m", &Default::default());
     let errors: Vec<_> = built.diagnostics.iter().filter(|d| d.is_error()).collect();
     assert!(errors.is_empty(), "{errors:#?}");
-    built.linked.expect("it links")
+    let linked = built.linked.expect("it links");
+    assert!(format!("{:?}", linked.pir).contains("patina.host.play_cue"));
+}
+
+/// The build of the mod `m` of the bloom script `src`, against the definition
+/// `def`.
+fn bloom_built(src: &str, def: &str) -> patina_db::Build {
+    let backend = engine::backend()
+        .expect("an engine checkout: PATINA_MANIFOLD_ENGINE, or one linked at engine/");
+    let mut db = Db::new(Arc::clone(&backend));
+    let mut assets = Assets::parse(
+        "block m:water
+item m:petal
+",
+    );
+    assets.add("loot_table", "m:bloom_pick");
+    assets.add_block(patina_manifold::block_defs::read("bloom.ron", def).expect("a definition"));
+    db.set_assets(assets);
+    db.set_file("scripts/bloom.pta", src.to_string());
+    db.build("m", &Default::default())
 }
 
 /// A cell in a record: the world's 16 bytes, the place's three zigzag numbers.
@@ -1098,6 +1142,13 @@ fn bloom_host(stage: u32) -> Scripted {
         Ok(vec![])
     });
     h.on("manifold:core/host-events#handled", |_, _| Ok(vec![]));
+    // Block-timer guards: a timer held in one world, or let go there.
+    h.on("manifold:world/block-ticks#pause-in", |_, _| {
+        Ok(vec![Val::I32(1)])
+    });
+    h.on("manifold:world/block-ticks#resume-in", |_, _| {
+        Ok(vec![Val::I32(1)])
+    });
     // A timer's or catch-up's cells marked as they commit (D06).
     h.on("manifold:core/host-events#handled-parts", |_, _| Ok(vec![]));
     // The bloom's kind settings: `[("grow_time", "480.0")]`, as RON text.
@@ -1344,10 +1395,15 @@ const KEEPER: (u64, u64) = (40, 4000);
 
 /// The mod `m`: the trait, the belt block, and `keeper`.
 fn wide_mod(keeper: &str) -> patina_manifold::Linked {
+    wide_mod_with(keeper, "")
+}
+
+/// [`wide_mod`], with these assets declared too.
+fn wide_mod_with(keeper: &str, declared: &str) -> patina_manifold::Linked {
     let backend = engine::backend()
         .expect("an engine checkout: PATINA_MANIFOLD_ENGINE, or one linked at engine/");
     let mut db = Db::new(Arc::clone(&backend));
-    let mut assets = Assets::parse("");
+    let mut assets = Assets::parse(declared);
     assets.add_block(
         patina_manifold::block_defs::read("belt.ron", WIDE_BELT_DEF).expect("a definition"),
     );
@@ -2153,6 +2209,279 @@ fn a_timers_cells_each_run_alone() {
     assert_eq!(asked(&run, "handled").len(), 1);
 }
 
+/// A cell in a record in the world `(hi, lo)`.
+fn cell_in(world: (u64, u64), pos: [i32; 3]) -> Vec<u8> {
+    let mut out = [&world.0.to_be_bytes()[..], &world.1.to_be_bytes()[..]].concat();
+    for v in pos {
+        out.extend(varint(((v << 1) ^ (v >> 31)) as u32 as u64));
+    }
+    out
+}
+
+/// The bloom's timer record with two cells in the test's world and one in world
+/// (1, 7), heard where `sun-of` says night (`night`) or day.
+fn bloom_in_two_worlds(night: bool) -> Machine<'static, Scripted> {
+    let linked: &'static patina_manifold::Linked = Box::leak(Box::new(bloom_handlers()));
+    let event = [
+        varint(28),
+        text_bytes(TIMER_KEY),
+        varint(3),
+        cell_bytes([5, 64, -3]),
+        varint(1002),
+        cell_bytes([6, 64, -3]),
+        varint(1002),
+        cell_in((1, 7), [5, 64, -3]),
+        varint(1002),
+    ]
+    .concat();
+    let mut h = bloom_host(2);
+    h.on("manifold:world/world-time#sun-of", move |cx, args| {
+        let rp = args[2].i32() as u32;
+        cx.u8(rp, 1);
+        cx.u8(rp + 8, u8::from(night));
+        Ok(vec![])
+    });
+    let records = [varint(1), varint(1), event].concat();
+    h.on("manifold:core/host-events#take-events", move |cx, args| {
+        let rp = args[0].i32() as u32;
+        let at = cx.alloc(&records);
+        cx.u32(rp, at);
+        cx.u32(rp + 4, records.len() as u32);
+        Ok(vec![])
+    });
+    let mut run = Machine::new(&linked.pir, h);
+    run.call(patina_manifold::blocks::SYSTEM_BLOCKS_FN, &[Val::I32(1)])
+        .unwrap();
+    assert!(run.host.failing.is_empty(), "{:?}", run.host.failing);
+    run
+}
+
+/// The engine note of B4: a timer whose code opens with a check that reads only the
+/// world (`if !world.clock.is_night { return }`) has it asked once for each world
+/// its record's cells are in, not once for each cell. By day no cell's code runs:
+/// nothing is asked of a block, and each cell is still its own part.
+#[test]
+fn a_world_check_is_asked_once_for_each_world_in_a_record() {
+    let linked = bloom_handlers();
+    let names: Vec<&str> = linked
+        .pir
+        .functions
+        .iter()
+        .map(|f| f.name.as_str())
+        .collect();
+    assert!(
+        names.contains(&"Bloom.every ~grow_time#check"),
+        "the check is a function of its own: {names:?}"
+    );
+    let day = bloom_in_two_worlds(false);
+    let worlds: Vec<(i64, i64)> = asked(&day, "sun-of")
+        .iter()
+        .map(|a| (a[0].i64(), a[1].i64()))
+        .collect();
+    assert_eq!(worlds, [(0x1111, 0x2222), (1, 7)], "once for each world");
+    assert!(set(&day).is_empty(), "nothing grows by day");
+    assert!(asked(&day, "count-near").is_empty(), "no cell's code ran");
+    let marked: Vec<i32> = asked(&day, "handled-parts")
+        .iter()
+        .map(|a| a[0].i32())
+        .collect();
+    assert_eq!(marked, [0, 1, 2, 3], "each cell still its own part");
+    // At night every cell's code runs, and reads the check again itself.
+    let night = bloom_in_two_worlds(true);
+    assert_eq!(set(&night).len(), 3);
+    assert_eq!(asked(&night, "sun-of").len(), 2 + 3);
+}
+
+/// Block-timer guards (owner, 2026-12-05): where the check returns, the block
+/// system holds the timer in that world (`block-ticks.pause-in`), once for each
+/// world the record asked it in; where it goes on, nothing is held.
+#[test]
+fn a_world_check_holds_the_timer_in_a_world_where_it_returns() {
+    let day = bloom_in_two_worlds(false);
+    let held: Vec<(String, i64, i64)> = asked(&day, "pause-in")
+        .iter()
+        .map(|a| (text_at(&day, a[0], a[1]), a[2].i64(), a[3].i64()))
+        .collect();
+    let name = "Bloom.every ~grow_time".to_string();
+    assert_eq!(
+        held,
+        [(name.clone(), 0x1111, 0x2222), (name, 1, 7)],
+        "held in each world where it returned, by the timer's name"
+    );
+    let night = bloom_in_two_worlds(true);
+    assert!(
+        asked(&night, "pause-in").is_empty(),
+        "nothing held at night"
+    );
+    assert!(asked(&night, "resume-in").is_empty());
+}
+
+/// The text a run handed the host at `(ptr, len)`.
+fn text_at(run: &Machine<'_, Scripted>, ptr: Val, len: Val) -> String {
+    String::from_utf8_lossy(
+        run.mem
+            .read(ptr.i32() as u32, len.i32() as u32)
+            .unwrap_or(&[]),
+    )
+    .into_owned()
+}
+
+/// Every host kind the mod's handlers declare, together.
+fn host_kinds(linked: &patina_manifold::Linked) -> u128 {
+    let backend = engine::backend().expect("an engine");
+    let shape = &backend
+        .bundle
+        .schemas
+        .payloads
+        .get("mod-declarations")
+        .expect("the payload")
+        .shape;
+    let decls = patina_host::value::decode(&backend.bundle.schemas, shape, &linked.declarations)
+        .expect("the declarations decode");
+    let field = |v: &patina_host::Value, name: &str| -> patina_host::Value {
+        let v = match v {
+            patina_host::Value::Option(Some(inner)) => inner.as_ref(),
+            v => v,
+        };
+        v.field(name)
+            .unwrap_or_else(|| panic!("no `{name}`"))
+            .clone()
+    };
+    let patina_host::Value::List(handlers) = field(&field(&decls, "script"), "handlers") else {
+        panic!("a list of handlers")
+    };
+    handlers
+        .iter()
+        .map(|h| match field(h, "kinds") {
+            patina_host::Value::Uint(k) => u128::from(k),
+            other => panic!("kinds: {other:?}"),
+        })
+        .fold(0, |a, k| a | k)
+}
+
+/// The bloom's held timer would have run in world (1, 7) (`BlockTimerHeld`, 34),
+/// heard where `sun-of` says night (`night`) or day.
+fn bloom_held_in(night: bool) -> Machine<'static, Scripted> {
+    let linked: &'static patina_manifold::Linked = Box::leak(Box::new(bloom_handlers()));
+    let event = [
+        varint(34),
+        text_bytes(TIMER_KEY),
+        1u64.to_be_bytes().to_vec(),
+        7u64.to_be_bytes().to_vec(),
+    ]
+    .concat();
+    let mut h = bloom_host(2);
+    h.on("manifold:world/world-time#sun-of", move |cx, args| {
+        let rp = args[2].i32() as u32;
+        cx.u8(rp, 1);
+        cx.u8(rp + 8, u8::from(night));
+        Ok(vec![])
+    });
+    let records = [varint(1), varint(1), event].concat();
+    h.on("manifold:core/host-events#take-events", move |cx, args| {
+        let rp = args[0].i32() as u32;
+        let at = cx.alloc(&records);
+        cx.u32(rp, at);
+        cx.u32(rp + 4, records.len() as u32);
+        Ok(vec![])
+    });
+    let mut run = Machine::new(&linked.pir, h);
+    run.call(patina_manifold::blocks::SYSTEM_BLOCKS_FN, &[Val::I32(1)])
+        .unwrap();
+    assert!(run.host.failing.is_empty(), "{:?}", run.host.failing);
+    run
+}
+
+/// A held timer's mod is asked its check again in the world the engine names,
+/// reading no block there: once it goes on, the timer runs there again
+/// (`block-ticks.resume-in`); while it still returns, it stays held. No cell's
+/// code runs either way.
+#[test]
+fn a_held_timer_runs_again_once_its_check_goes_on() {
+    let night = bloom_held_in(true);
+    let worlds: Vec<(i64, i64)> = asked(&night, "sun-of")
+        .iter()
+        .map(|a| (a[0].i64(), a[1].i64()))
+        .collect();
+    assert_eq!(worlds, [(1, 7)], "asked once, in the held world");
+    let resumed: Vec<(String, i64, i64)> = asked(&night, "resume-in")
+        .iter()
+        .map(|a| (text_at(&night, a[0], a[1]), a[2].i64(), a[3].i64()))
+        .collect();
+    assert_eq!(resumed, [("Bloom.every ~grow_time".to_string(), 1, 7)]);
+    assert!(asked(&night, "block-at").is_empty(), "no block is read");
+    assert!(set(&night).is_empty(), "no cell's code runs");
+    let day = bloom_held_in(false);
+    assert_eq!(asked(&day, "sun-of").len(), 1);
+    assert!(asked(&day, "resume-in").is_empty(), "still held by day");
+    assert!(asked(&day, "pause-in").is_empty());
+}
+
+/// The block system hears the held timers' records (host bit 34) only when a
+/// timer has a check the engine can hold; a range timer keeps a due per block and
+/// is asked for each record instead, and an engine without block-timer guards
+/// holds nothing.
+#[test]
+fn only_a_checked_timer_that_is_not_a_range_is_held() {
+    let heard = |src: &str| {
+        let linked = bloom_mod(src);
+        let imports: Vec<&str> = linked.pir.imports.iter().map(|i| i.name.as_str()).collect();
+        let held = host_kinds(&linked) & (1 << 34) != 0;
+        (
+            held,
+            imports.contains(&"pause-in"),
+            imports.contains(&"resume-in"),
+        )
+    };
+    assert_eq!(heard(BLOOM_HANDLERS), (true, true, true));
+    let range = BLOOM_HANDLERS.replace("on every ~grow_time", "on every 4min..8min");
+    assert_eq!(heard(&range), (false, false, false), "a range timer");
+    let unchecked = BLOOM_HANDLERS.replace(
+        "if !world.clock.is_night { return }
+",
+        "",
+    );
+    assert_eq!(heard(&unchecked), (false, false, false), "no check");
+}
+
+/// What counts as a check that reads only the world: the code's first statement, an
+/// `if` that only returns, reading the world's own values, values written out and
+/// comparisons. Anything else opens the code as before, with no check made.
+#[test]
+fn only_an_opening_check_of_the_world_is_made_a_check() {
+    let made = |body: &str| {
+        let src = format!(
+            "block Bloom {{\n    let grow_time = 8min\n\n    on every ~grow_time {{\n{body}\n        if block.stage < 4 {{ block.stage += 1 }}\n    }}\n}}\n"
+        );
+        bloom_mod(&src)
+            .pir
+            .functions
+            .iter()
+            .any(|f| f.name.ends_with("#check"))
+    };
+    for body in [
+        "        if !world.clock.is_night { return }",
+        "        if world.clock.is_night == false || world.clock.day < 2 { return }",
+        "        if world.clock.day_length < 1min { return }",
+    ] {
+        assert!(made(body), "a check: {body}");
+    }
+    for body in [
+        // Not the first statement.
+        "        let s = block.stage\n        if !world.clock.is_night { return }",
+        // It reads the block, a setting, or draws.
+        "        if block.stage == 4 { return }",
+        "        if grow_time < 1min { return }",
+        "        if random(in: 1..2) == 1 { return }",
+        "        if !block.near(@m:water, within: 4) { return }",
+        // It does more than return, or has an `else`.
+        "        if !world.clock.is_night { block.stage = 0\n            return }",
+        "        if !world.clock.is_night { return } else { block.stage = 1 }",
+    ] {
+        assert!(!made(body), "no check: {body}");
+    }
+}
+
 /// A use is one part: its record runs as before, with no parts marked.
 #[test]
 fn a_use_is_one_run_with_no_parts() {
@@ -2325,4 +2654,650 @@ fn a_blocks_placement_break_and_neighbour_run_its_handlers() {
     };
     assert_eq!(events.len(), 1);
     assert_eq!(field(&events[0], "kinds"), patina_host::Value::Uint(7));
+}
+
+/// Coins a block-held component keeps are cells of the block's, in the engine's
+/// item cells on it [B3]: a run puts into the run's own cell
+/// (`amounts.put-into-block`, the cell's world and place, the component's key and
+/// the var's name), and the `on broken` of the block that stood there takes from
+/// what it held (`take-from-block`, broken). The record keeps the rest, never the
+/// coins.
+#[test]
+fn coins_a_block_keeps_are_its_cells_and_on_broken_takes_what_it_held() {
+    let linked = bloom_mod(
+        "pub amount Coins
+
+component Jar {
+    var count = 0
+    var coins: Coins = Coins.zero
+
+    pub fn fill(n: int) {
+        coins.merge(Coins.mint(n, reason: \"test\"))
+        count += 1
+    }
+
+    pub fn spend(n: int) {
+        let part = coins.split(n) ?? return
+        part.burn(reason: \"spent\")
+    }
+}
+
+block Bloom {
+    let grow_time = 8min
+    needs jar: Jar
+
+    on use(player: Player) {
+        jar.fill(block.stage)
+    }
+
+    on broken(by: Player?) {
+        jar.spend(1)
+    }
+}
+",
+    );
+    let host = |stage: u32| {
+        let mut h = bloom_host_with_player();
+        h.on("manifold:world/world-edit#block-at", move |cx, args| {
+            let rp = args[5].i32() as u32;
+            cx.u8(rp, 0);
+            cx.u32(rp + 4, 1000 + stage);
+            Ok(vec![])
+        });
+        h.on("manifold:world/world-edit#component-at", |cx, args| {
+            let rp = args[7].i32() as u32;
+            cx.u8(rp, 0);
+            cx.u8(rp + 4, 0);
+            Ok(vec![])
+        });
+        // The record the broken block kept: none.
+        h.on(
+            "manifold:world/world-edit#broken-component-at",
+            |cx, args| {
+                let rp = args[7].i32() as u32;
+                cx.u8(rp, 0);
+                cx.u8(rp + 4, 0);
+                Ok(vec![])
+            },
+        );
+        h.on("manifold:world/world-edit#set-component", |cx, args| {
+            cx.u8(args[13].i32() as u32, 0);
+            Ok(vec![])
+        });
+        // `result<held, amount-error>`: the held value at 8.
+        h.on("manifold:item/amounts#mint", |cx, args| {
+            let rp = args[5].i32() as u32;
+            cx.u8(rp, 0);
+            cx.u32(rp + 8, 41);
+            Ok(vec![])
+        });
+        h.on("manifold:item/amounts#put-into-block", |cx, args| {
+            cx.u8(args[11].i32() as u32, 0);
+            Ok(vec![])
+        });
+        h.on("manifold:item/amounts#take-from-block", |cx, args| {
+            let rp = args[12].i32() as u32;
+            cx.u8(rp, 0);
+            cx.u32(rp + 8, 42);
+            Ok(vec![])
+        });
+        h.on("manifold:item/amounts#burn", |cx, args| {
+            cx.u8(args[3].i32() as u32, 0);
+            Ok(vec![])
+        });
+        h
+    };
+    // A use: the minted coins go into the run's own cell, under the jar's key and
+    // the var's name; the record keeps the count alone.
+    let run = heard_on(&linked, host(2), bloom_used(2));
+    let put = asked(&run, "put-into-block");
+    assert_eq!(put.len(), 1, "{:?}", run.host.log);
+    let a = &put[0];
+    assert_eq!(a[0], Val::I32(41), "the minted coins");
+    assert_eq!(
+        a[1..6],
+        [
+            Val::I64(0x1111),
+            Val::I64(0x2222),
+            Val::I32(5),
+            Val::I32(64),
+            Val::I32(-3)
+        ],
+        "the run's own cell"
+    );
+    assert_eq!(String::from_utf8(bytes(&run, a[6], a[7])).unwrap(), "m:jar");
+    assert_eq!(String::from_utf8(bytes(&run, a[8], a[9])).unwrap(), "coins");
+    assert_eq!(a[10], Val::I32(0), "a standing block's");
+    let written: Vec<Vec<u8>> = asked(&run, "set-component")
+        .into_iter()
+        .map(|a| bytes(&run, a[11], a[12]))
+        .collect();
+    assert_eq!(written, [vec![2u8]], "the count, 1; no coins in the record");
+    assert!(
+        asked(&run, "put").is_empty(),
+        "nothing put into an entity's cell"
+    );
+    // `Broken { new: 0, by: none }`: the run takes from what the block held, and
+    // writes no record.
+    let broken = [
+        varint(27),
+        cell_bytes([5, 64, -3]),
+        varint(1003),
+        varint(1),
+        varint(0),
+        vec![0],
+    ]
+    .concat();
+    let run = heard_on(&linked, host(0), broken);
+    let take = asked(&run, "take-from-block");
+    assert_eq!(take.len(), 1, "{:?}", run.host.log);
+    let a = &take[0];
+    assert_eq!(String::from_utf8(bytes(&run, a[5], a[6])).unwrap(), "m:jar");
+    assert_eq!(String::from_utf8(bytes(&run, a[7], a[8])).unwrap(), "coins");
+    assert_eq!(a[9], Val::I32(1), "what the broken block held");
+    assert_eq!([a[10], a[11]], [Val::I32(1), Val::I64(1)], "some(1)");
+    assert_eq!(asked(&run, "burn").len(), 1);
+    assert!(asked(&run, "set-component").is_empty());
+}
+
+/// B3, the owner's decision (2026-12-04): the `on broken` of a block reads what it
+/// needs as it was when the block broke, from the record the engine keeps for that
+/// run (`world-edit.broken-component-at`), not the cell's, which went with it. A
+/// var read there (`count`, 4) is the one the block kept.
+#[test]
+fn on_broken_reads_the_record_the_block_kept_when_it_broke() {
+    let linked = bloom_mod(
+        "pub amount Coins
+
+component Jar {
+    var count = 0
+    var coins: Coins = Coins.zero
+
+    pub fn fill(n: int) {
+        coins.merge(Coins.mint(n, reason: \"test\"))
+        count += 1
+    }
+
+    pub fn spend_count() {
+        let part = coins.split(count) ?? return
+        part.burn(reason: \"spent\")
+    }
+}
+
+block Bloom {
+    let grow_time = 8min
+    needs jar: Jar
+
+    on use(player: Player) {
+        jar.fill(block.stage)
+    }
+
+    on broken(by: Player?) {
+        jar.spend_count()
+    }
+}
+",
+    );
+    let mut h = bloom_host_with_player();
+    h.on("manifold:world/world-edit#block-at", |cx, args| {
+        let rp = args[5].i32() as u32;
+        cx.u8(rp, 0);
+        cx.u32(rp + 4, 1000);
+        Ok(vec![])
+    });
+    h.on("manifold:world/world-edit#component-at", |cx, args| {
+        let rp = args[7].i32() as u32;
+        cx.u8(rp, 0);
+        cx.u8(rp + 4, 0);
+        Ok(vec![])
+    });
+    // The record the block kept: `count` 4 (zigzag 8).
+    h.on(
+        "manifold:world/world-edit#broken-component-at",
+        |cx, args| {
+            let rp = args[7].i32() as u32;
+            let at = cx.alloc(&[8u8]);
+            cx.u8(rp, 0);
+            cx.u8(rp + 4, 1);
+            cx.u32(rp + 8, at);
+            cx.u32(rp + 12, 1);
+            Ok(vec![])
+        },
+    );
+    h.on("manifold:item/amounts#take-from-block", |cx, args| {
+        let rp = args[12].i32() as u32;
+        cx.u8(rp, 0);
+        cx.u32(rp + 8, 42);
+        Ok(vec![])
+    });
+    h.on("manifold:item/amounts#burn", |cx, args| {
+        cx.u8(args[3].i32() as u32, 0);
+        Ok(vec![])
+    });
+    let broken = [
+        varint(27),
+        cell_bytes([5, 64, -3]),
+        varint(1003),
+        varint(1),
+        varint(0),
+        vec![0],
+    ]
+    .concat();
+    let run = heard_on(&linked, h, broken);
+    let read = asked(&run, "broken-component-at");
+    assert_eq!(read.len(), 1, "{:?}", run.host.log);
+    let a = &read[0];
+    assert_eq!(
+        a[0..5],
+        [
+            Val::I64(0x1111),
+            Val::I64(0x2222),
+            Val::I32(5),
+            Val::I32(64),
+            Val::I32(-3)
+        ],
+        "the cell it stood at"
+    );
+    assert_eq!(String::from_utf8(bytes(&run, a[5], a[6])).unwrap(), "m:jar");
+    assert!(
+        asked(&run, "component-at").is_empty(),
+        "not the cell's record: {:?}",
+        run.host.log
+    );
+    let take = asked(&run, "take-from-block");
+    assert_eq!(take.len(), 1, "{:?}", run.host.log);
+    assert_eq!(take[0][9], Val::I32(1), "what the broken block held");
+    assert_eq!(
+        [take[0][10], take[0][11]],
+        [Val::I32(1), Val::I64(4)],
+        "the count it kept"
+    );
+    assert!(
+        asked(&run, "set-component").is_empty(),
+        "nothing written back"
+    );
+}
+
+/// The bloom, as a chest: its definition names the layout of the container its
+/// cell holds.
+const BLOOM_CHEST_DEF: &str = r#"Block(
+    name: "m:bloom",
+    properties: [(name: "stage", kind: Int(min: 0, max: 4), default: 0)],
+    traits: { "manifold:usable": true, "manifold:container_layout": "base:chest" },
+)"#;
+
+const BLOOM_CHEST: &str = "block Bloom {
+    needs storage: Inventory
+
+    on use(player: Player) {
+        if storage.count(@m:petal) > 0 {
+            storage.drop_all()
+        }
+    }
+
+    on broken(by: Player?) {
+        storage.drop_all()
+    }
+}
+";
+
+/// A block that needs an `Inventory` names the container its cell holds [B3; the
+/// owner's decision, 2026-12-04]: its code reads and empties the block's
+/// container through the engine's block forms (`block-count`,
+/// `drop-all-from-block`), on the run's own cell; in its `on broken`, what the
+/// block held when it broke (`broken`).
+#[test]
+fn a_blocks_inventory_is_the_container_its_cell_holds() {
+    let built = bloom_built(BLOOM_CHEST, BLOOM_CHEST_DEF);
+    let errors: Vec<_> = built.diagnostics.iter().filter(|d| d.is_error()).collect();
+    assert!(errors.is_empty(), "{errors:#?}");
+    let linked = built.linked.expect("it links");
+    let host = || {
+        let mut h = bloom_host_with_player();
+        // `result<u64, amount-error>`: the count at 8.
+        h.on("manifold:item/amounts#block-count", |cx, args| {
+            let rp = args[8].i32() as u32;
+            cx.u8(rp, 0);
+            cx.u64(rp + 8, 3);
+            Ok(vec![])
+        });
+        // `result<u32, amount-error>`: the stacks laid down at 8.
+        h.on("manifold:item/amounts#drop-all-from-block", |cx, args| {
+            let rp = args[6].i32() as u32;
+            cx.u8(rp, 0);
+            cx.u32(rp + 8, 2);
+            Ok(vec![])
+        });
+        h
+    };
+    let cell = [
+        Val::I64(0x1111),
+        Val::I64(0x2222),
+        Val::I32(5),
+        Val::I32(64),
+        Val::I32(-3),
+    ];
+    // A use: the standing block's container, counted then emptied.
+    let run = heard_on(&linked, host(), bloom_used(2));
+    let count = asked(&run, "block-count");
+    assert_eq!(count.len(), 1, "{:?}", run.host.log);
+    assert_eq!(count[0][..5], cell, "the run's own cell");
+    assert_eq!(count[0][5], Val::I32(0), "a standing block's");
+    assert_eq!(
+        String::from_utf8(bytes(&run, count[0][6], count[0][7])).unwrap(),
+        "m:petal"
+    );
+    let dropped = asked(&run, "drop-all-from-block");
+    assert_eq!(dropped.len(), 1, "{:?}", run.host.log);
+    assert_eq!(dropped[0][..6], [&cell[..], &[Val::I32(0)]].concat()[..]);
+    // `Broken { new: 0, by: none }`: what the block held when it broke.
+    let broken = [
+        varint(27),
+        cell_bytes([5, 64, -3]),
+        varint(1003),
+        varint(1),
+        varint(0),
+        vec![0],
+    ]
+    .concat();
+    let run = heard_on(&linked, host(), broken);
+    let dropped = asked(&run, "drop-all-from-block");
+    assert_eq!(dropped.len(), 1, "{:?}", run.host.log);
+    assert_eq!(dropped[0][..5], cell);
+    assert_eq!(dropped[0][5], Val::I32(1), "what the broken block held");
+    assert!(asked(&run, "block-count").is_empty());
+}
+
+/// A block that needs an `Inventory` and whose definition names no layout for
+/// it is P0629, at the need, naming the trait to add [B3; the owner's decision,
+/// 2026-12-04].
+#[test]
+fn a_blocks_inventory_needs_a_layout_in_its_definition() {
+    let built = bloom_built(BLOOM_CHEST, BLOOM_HANDLERS_DEF);
+    let errors: Vec<_> = built.diagnostics.iter().filter(|d| d.is_error()).collect();
+    assert_eq!(errors.len(), 1, "{errors:#?}");
+    assert_eq!(errors[0].code, "P0629", "{errors:#?}");
+    assert!(
+        format!("{errors:?}").contains("manifold:container_layout"),
+        "{errors:#?}"
+    );
+}
+
+/// One `found-thing` of a cell: a block of type `key` at `at`.
+fn found_cell(handle: u64, key: &str, at: [i32; 3]) -> Vec<u8> {
+    let mut row = vec![0u8; 88];
+    row[..8].copy_from_slice(&handle.to_le_bytes());
+    let offer = patina_manifold::blocks::block_offer_id(key);
+    row[40..48].copy_from_slice(&offer.to_le_bytes());
+    row[48] = 1;
+    row[56..64].copy_from_slice(&0x1111u64.to_le_bytes());
+    row[64..72].copy_from_slice(&0x2222u64.to_le_bytes());
+    for (k, v) in at.iter().enumerate() {
+        row[72 + 4 * k..76 + 4 * k].copy_from_slice(&v.to_le_bytes());
+    }
+    row
+}
+
+/// A thing is asked the block it is (`thing.block`, none for an entity), and that
+/// block whether it is a belt (`?.Belt`, by its type's offer) and where it is
+/// (`.position`, its cell's centre) [X3, X5]. The search finds an entity, a lamp
+/// cell and the belt; each block plays a cue at its centre, the belt a second one.
+#[test]
+fn a_things_block_is_asked_its_type_and_where_it_is() {
+    let linked = wide_mod_with(
+        "component Keeper {
+    on use(player: Player) {
+        for thing in world.all(Freezable, within: 6m, of: entity.position) {
+            if let cell = thing.block {
+                play_cue(@m:tick, at: cell.position)
+            }
+            if let belt = thing.block?.Belt {
+                play_cue(@m:rime, at: belt.position)
+            }
+        }
+    }
+}
+",
+        "sound m:tick
+sound m:rime
+",
+    );
+    let mut h = wide_host();
+    h.on("manifold:entity/entity#offering-near", |cx, args| {
+        let rp = args[1].i32() as u32;
+        // An entity first: its lasting form `entity(id)`, case 0.
+        let mut rows = vec![0u8; 88];
+        rows[..8].copy_from_slice(&50u64.to_le_bytes());
+        rows[40..48].copy_from_slice(&123u64.to_le_bytes());
+        rows[56..64].copy_from_slice(&5000u64.to_le_bytes());
+        rows.extend(found_cell(78, "lights:lamp", [1, 2, -3]));
+        rows.extend(found_cell(77, "m:belt", [5, 64, -3]));
+        cx.list_at(rp, 0, 4, &rows);
+        cx.u32(rp + 8, 3);
+        Ok(vec![])
+    });
+    h.on("manifold:audio/sound-events#emit", |_, _| Ok(vec![]));
+    let mut run = Machine::new(&linked.pir, h);
+    let mut args = vec![
+        Val::I32(0),
+        Val::I64(KEEPER.0 as i64),
+        Val::I64(KEEPER.1 as i64),
+    ];
+    args.extend([
+        Val::I64(9),
+        Val::I64(1),
+        Val::I64(2),
+        Val::I64(3),
+        Val::I64(4),
+    ]);
+    run.call("Keeper.use", &args).unwrap();
+    assert!(run.host.failing.is_empty(), "{:?}", run.host.failing);
+    // Each cue: its sound, then where (x and y as bits, then z).
+    let f = |v: &Val| match v {
+        Val::I64(b) => f64::from_bits(*b as u64),
+        Val::F64(x) => *x,
+        other => panic!("a coordinate {other:?}"),
+    };
+    let cues: Vec<(String, [f64; 3])> = asked(&run, "emit")
+        .iter()
+        .map(|a| {
+            let name = String::from_utf8(bytes(&run, a[0], a[1])).unwrap();
+            (name, [f(&a[5]), f(&a[6]), f(&a[7])])
+        })
+        .collect();
+    assert_eq!(
+        cues,
+        [
+            ("m:tick".to_string(), [1.5, 2.5, -2.5]),
+            ("m:tick".to_string(), [5.5, 64.5, -2.5]),
+            ("m:rime".to_string(), [5.5, 64.5, -2.5]),
+        ],
+        "the lamp's centre, then the belt's, then the belt's as a belt; none for the entity"
+    );
+}
+
+/// What a found block is asked: its type by name, or `.position`; nothing else.
+#[test]
+fn a_found_block_has_only_its_types_and_position() {
+    let backend = engine::backend()
+        .expect("an engine checkout: PATINA_MANIFOLD_ENGINE, or one linked at engine/");
+    let mut db = Db::new(Arc::clone(&backend));
+    let mut assets = Assets::parse("");
+    assets.add_block(
+        patina_manifold::block_defs::read("belt.ron", WIDE_BELT_DEF).expect("a definition"),
+    );
+    db.set_assets(assets);
+    db.set_file("scripts/freezable.pta", WIDE_TRAIT.to_string());
+    db.set_file("scripts/belt.pta", WIDE_BELT.to_string());
+    db.set_file(
+        "scripts/keeper.pta",
+        "component Keeper {
+    on use(player: Player) {
+        for thing in world.all(Freezable, within: 6m, of: entity.position) {
+            if let b = thing.block {
+                let s = b.speed
+            }
+        }
+    }
+}
+"
+        .to_string(),
+    );
+    let built = db.build("m", &Default::default());
+    let d = built
+        .diagnostics
+        .iter()
+        .find(|d| d.is_error())
+        .expect("an error");
+    assert_eq!(d.code, "P0438", "{d:?}");
+    assert!(d.message.contains("A block has no `speed`"), "{d:?}");
+}
+
+/// Where a thing is, and the entity it is on, in a mod whose things are wide: a
+/// thing that is a block is at its cell's centre, and one on an entity at the
+/// entity's position (`thing.position`); `thing.entity` is the entity by its
+/// lasting id, the engine's `found-lasting::entity`, so it is the keeper itself
+/// [X3, X5]. The search finds the keeper (by the search's handle 50, and its
+/// lasting id) and a lamp cell: each plays `m:tick` where it is, and the one that is
+/// the keeper `m:rime`. The keeper is found again by its id (handle 40) to be read.
+#[test]
+fn a_wide_things_position_and_entity_are_where_and_what_it_is() {
+    let linked = wide_mod_with(
+        "component Keeper {
+    on use(player: Player) {
+        for thing in world.all(Freezable, within: 6m, of: entity.position) {
+            play_cue(@m:tick, at: thing.position)
+            if thing.entity == entity {
+                play_cue(@m:rime, at: thing.position)
+            }
+        }
+    }
+}
+",
+        "sound m:tick
+sound m:rime
+",
+    );
+    let mut h = wide_host();
+    h.on("manifold:entity/entity#offering-near", |cx, args| {
+        let rp = args[1].i32() as u32;
+        // The keeper, found as handle 50: its lasting form `entity(id)`, case 0.
+        let mut rows = vec![0u8; 88];
+        rows[..8].copy_from_slice(&50u64.to_le_bytes());
+        rows[40..48].copy_from_slice(&123u64.to_le_bytes());
+        rows[56..64].copy_from_slice(&KEEPER.1.to_le_bytes());
+        rows.extend(found_cell(78, "lights:lamp", [1, 2, -3]));
+        cx.list_at(rp, 0, 4, &rows);
+        cx.u32(rp + 8, 2);
+        Ok(vec![])
+    });
+    h.on("manifold:audio/sound-events#emit", |_, _| Ok(vec![]));
+    // Only the keeper's own handle has a row: the search's handle (50) is the
+    // engine's for the tick, so the entity is found again by its lasting id.
+    h.on("manifold:entity/entity#read-entities", |cx, args| {
+        let handles = args[0].i32() as u32;
+        let asked = u64::from_le_bytes(cx.mem.read(handles, 8).unwrap().try_into().unwrap());
+        assert_eq!(
+            asked, KEEPER.0,
+            "the entity read by its handle, not the search's"
+        );
+        let rp = args[3].i32() as u32;
+        let mut rows = Vec::new();
+        rows.extend_from_slice(&1u32.to_le_bytes());
+        rows.extend_from_slice(&1u32.to_le_bytes());
+        rows.extend_from_slice(&[0u8; 16]);
+        rows.extend_from_slice(&KEEPER.0.to_le_bytes());
+        rows.extend_from_slice(&KEEPER.1.to_le_bytes());
+        rows.extend_from_slice(&1u32.to_le_bytes());
+        rows.extend_from_slice(&0u32.to_le_bytes());
+        rows.extend_from_slice(&0u64.to_le_bytes());
+        for c in [5.0f64, 64.0, 0.0] {
+            rows.extend_from_slice(&c.to_le_bytes());
+        }
+        rows.extend_from_slice(&[0u8; 8]);
+        cx.list_at(rp, 0, 4, &rows);
+        Ok(vec![])
+    });
+    let mut run = Machine::new(&linked.pir, h);
+    let mut args = vec![
+        Val::I32(0),
+        Val::I64(KEEPER.0 as i64),
+        Val::I64(KEEPER.1 as i64),
+    ];
+    args.extend([
+        Val::I64(9),
+        Val::I64(1),
+        Val::I64(2),
+        Val::I64(3),
+        Val::I64(4),
+    ]);
+    run.call("Keeper.use", &args).unwrap();
+    assert!(run.host.failing.is_empty(), "{:?}", run.host.failing);
+    let f = |v: &Val| match v {
+        Val::I64(b) => f64::from_bits(*b as u64),
+        Val::F64(x) => *x,
+        other => panic!("a coordinate {other:?}"),
+    };
+    let cues: Vec<(String, [f64; 3])> = asked(&run, "emit")
+        .iter()
+        .map(|a| {
+            let name = String::from_utf8(bytes(&run, a[0], a[1])).unwrap();
+            (name, [f(&a[5]), f(&a[6]), f(&a[7])])
+        })
+        .collect();
+    assert_eq!(
+        cues,
+        [
+            ("m:tick".to_string(), [5.0, 64.0, 0.0]),
+            ("m:rime".to_string(), [5.0, 64.0, 0.0]),
+            ("m:tick".to_string(), [1.5, 2.5, -2.5]),
+        ],
+        "the keeper where the engine says it is, and as the keeper; the lamp at its centre, not read as an entity"
+    );
+}
+
+/// `world.count(@kind, in:)` of a type the game lacks (the engine has no id for its
+/// key) fails the run in words, rather than counting none: an area is read whole or not
+/// at all [TIER-2 A1] (decision-proofs, r6/proofs-1).
+#[test]
+fn counting_a_type_the_game_lacks_fails_the_run() {
+    let linked = bloom_mod(
+        "block Bloom {
+    let grow_time = 8min
+
+    on use(player: Player) {
+        let n = world.count(@m:water, in: Area.box(block.position, to: block.position.above))
+        block.stage = min(max(n, 0), 4)
+    }
+}
+",
+    );
+    let used = [
+        varint(27),
+        cell_bytes([5, 64, -3]),
+        varint(1000),
+        varint(3),
+        varint(9),
+        [0x0Au8; 16].to_vec(),
+        varint(70),
+        varint(700),
+    ]
+    .concat();
+    let mut h = bloom_host(0);
+    h.on("manifold:entity/entity#asset-id", |cx, args| {
+        let rp = args[4].i32() as u32;
+        let id = match cx.text(args[2], args[3]).as_str() {
+            "m:bloom" => Some(BLOOM),
+            _ => None,
+        };
+        cx.u8(rp, 0);
+        cx.u8(rp + 4, u8::from(id.is_some()));
+        cx.u32(rp + 8, id.unwrap_or(0));
+        Ok(vec![])
+    });
+    let words = heard_failing(&linked, h, used);
+    assert!(
+        words.contains("the game has no block of the type `count` names"),
+        "{words}"
+    );
 }

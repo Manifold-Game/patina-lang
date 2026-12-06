@@ -1,0 +1,12 @@
+// D1: `let` is a setting (tuned in the inspector, read but never changed by code); `var` is state that changes and is saved. Written out whole from examples/decisions/D1/01-let-and-var.decided.pta.
+
+component KeyBox {
+    let key = @base:brass_key   // setting
+    var open = false             // state
+
+    on use(player: Player) {
+        if player.inventory.has(key) {
+            key = @base:copper_coin
+        }
+    }
+}

@@ -98,3 +98,98 @@ fn s3_still_says_state_once() {
     let e = o.only();
     assert_eq!((e.code, e.line, e.token.as_str()), ("P0948", 8, "open"));
 }
+
+/// A lamp with a distance setting and a distance var, for an arrow's checks [E5;
+/// r6/editor].
+fn with_lamp(src: &str) -> Out {
+    let lamp = "component Lamp {
+    let bulb = entity.model.part(\"bulb\")
+    let reach = 4m
+    var glow = 0m
+}
+";
+    build(&[("scripts/lamp.pta", lamp), ("scripts/g.pta", src)]).expect("an engine")
+}
+
+#[test]
+fn an_arrow_builds_tied_to_a_distance_setting() {
+    let o = with_lamp(
+        "gizmo for Lamp {
+    on draw(selected: bool) {
+        handle.arrow(from: bulb.position, along: .down, length: reach).drag(sets: reach, snap: 0.5m)
+    }
+}
+",
+    );
+    o.clean();
+}
+
+#[test]
+fn an_arrow_sets_a_setting_never_state() {
+    let o = with_lamp(
+        "gizmo for Lamp {
+    on draw(selected: bool) {
+        handle.arrow(from: bulb.position, along: .down, length: reach).drag(sets: glow)
+    }
+}
+",
+    );
+    let e = o.only();
+    assert_eq!((e.code, e.line, e.token.as_str()), ("P0948", 3, "glow"));
+}
+
+#[test]
+fn an_arrow_is_tied_where_it_is_drawn() {
+    let o = with_lamp(
+        "gizmo for Lamp {
+    on draw(selected: bool) {
+        let tip = handle.arrow(from: bulb.position, along: .down, length: reach)
+        tip.drag(sets: reach)
+    }
+}
+",
+    );
+    let e = o.only();
+    assert_eq!((e.code, e.line), ("P0968", 4));
+}
+
+/// An arrow's drag sets a distance; an angle is an arc's.
+#[test]
+fn an_arrow_sets_a_distance_not_an_angle() {
+    let o = with_hinge(
+        "gizmo for Hinge {
+    on draw(selected: bool) {
+        handle.arrow(from: pivot.position, along: .up, length: 1m).drag(sets: open_angle)
+    }
+}
+",
+    );
+    let e = o.only();
+    assert_eq!((e.line, e.token.as_str()), (3, "open_angle"), "{e:?}");
+}
+
+/// A point and a box set a place (`Vec3`): another kind is a type error at `sets:`
+/// [A2].
+#[test]
+fn a_point_or_a_box_sets_a_place_not_an_angle() {
+    let o = with_hinge(
+        "gizmo for Hinge {
+    on draw(selected: bool) {
+        handle.point(at: pivot.position).drag(sets: open_angle)
+    }
+}
+",
+    );
+    let e = o.only();
+    assert_eq!((e.line, e.token.as_str()), (3, "open_angle"), "{e:?}");
+    let o = with_hinge(
+        "gizmo for Hinge {
+    on draw(selected: bool) {
+        handle.box(at: pivot.position, size: 1m * .up).drag(sets: open_angle)
+    }
+}
+",
+    );
+    let e = o.only();
+    assert_eq!((e.line, e.token.as_str()), (3, "open_angle"), "{e:?}");
+}

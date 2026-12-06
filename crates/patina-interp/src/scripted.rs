@@ -17,7 +17,8 @@
 //!   that body's parts, and any other entity's are absent, as the engine stages a
 //!   predicted call's bundle (inside a block the server's reads reach the world);
 //! - `manifold:core/diagnostics`: `failing` keeps its reason;
-//! - `manifold:world/world-time#tick-rate`.
+//! - `manifold:world/world-time#tick-rate`;
+//! - `manifold:world/world-spaces#space-of`: `none`, every entity in the default world.
 //!
 //! Anything else must be given an answer with [`Scripted::on`]; an import with none
 //! ends the run with [`Trap::Host`], so a test never passes over a call it did not
@@ -315,6 +316,29 @@ impl Scripted {
             }
             "manifold:core/diagnostics#enter" | "manifold:core/diagnostics#leave" => vec![],
             "manifold:world/world-time#tick-rate" => vec![Val::I32(self.tick_rate)],
+            // No other mod's call is being answered: no player carried into it; and
+            // a carry to the next call is taken (a test that calls across mods
+            // answers itself) [Q34].
+            "manifold:interop/calls#run-player" => {
+                cx.u8(args[0].i32() as u32, 0);
+                vec![]
+            }
+            "manifold:interop/calls#carry-player" => vec![],
+            // No player's body: a run that looks for the player who caused it finds
+            // none (a test with players answers itself) [B6].
+            "manifold:entity/entity#player-of" => {
+                let rp = args[args.len() - 1].i32() as u32;
+                for k in 0..4 {
+                    cx.u64(rp + 8 * k, 0);
+                }
+                vec![]
+            }
+            // The world an entity is in: none named, so the code's `world` is the
+            // default world, as before O8 (a test that moves things answers itself).
+            "manifold:world/world-spaces#space-of" => {
+                cx.u8(args[args.len() - 1].i32() as u32, 0);
+                vec![]
+            }
             _ => return None,
         })
     }

@@ -608,6 +608,18 @@ pub fn add_base(assets: &mut Assets, base: &Path) {
                     .to_string_lossy()
                     .replace('\\', "/");
                 patina_manifold::assets::add_model_sockets(assets, &rel, &text);
+                patina_manifold::assets::add_hit_regions(assets, &text);
+            }
+        }
+        // Its skeleton profiles' hit regions (`base:head`) [P5].
+        let mut profiles = Vec::new();
+        files_ending(&pack.join("assets"), ".ron", &mut profiles);
+        for p in profiles {
+            let rel = p.to_string_lossy().replace('\\', "/");
+            if rel.contains("/skeleton_profiles/")
+                && let Ok(text) = std::fs::read_to_string(&p)
+            {
+                patina_manifold::assets::add_hit_regions(assets, &text);
             }
         }
         let Ok(list) = std::fs::read_to_string(pack.join("data/declarations/blocks.ron")) else {
@@ -623,7 +635,32 @@ pub fn add_base(assets: &mut Assets, base: &Path) {
     }
 }
 
-/// Climb the ladder over `files` (everything under `root/examples`), against the base
+/// Every file the ladder climbs: `examples/` (generated from the sketchbook) and
+/// `conformance/` (each decided sketch of the sketchbook written out whole, by hand: a
+/// folder per decision, `conformance/<ID>/`, on the base library like the folders of
+/// [`ON_BASE`]), sorted.
+pub fn corpus_files(root: &Path) -> Vec<PathBuf> {
+    fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
+        let Ok(rd) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for e in rd.flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                walk(&p, out);
+            } else {
+                out.push(p);
+            }
+        }
+    }
+    let mut files = Vec::new();
+    walk(&root.join("examples"), &mut files);
+    walk(&root.join("conformance"), &mut files);
+    files.sort();
+    files
+}
+
+/// Climb the ladder over `files` (everything under `root/examples` and `root/conformance`), against the base
 /// library's packs in `base` [K10a]. With no `backend`, rung 1 alone.
 pub fn run(
     root: &Path,
@@ -751,9 +788,10 @@ pub fn run(
             );
         }
         // A folder on base: every base code pack's surface.
-        let on_base = folder
-            .file_name()
-            .is_some_and(|n| ON_BASE.contains(&n.to_string_lossy().as_ref()));
+        let on_base = rel(folder).starts_with("conformance/")
+            || folder
+                .file_name()
+                .is_some_and(|n| ON_BASE.contains(&n.to_string_lossy().as_ref()));
         if on_base {
             ladder.on_base.push(rel(folder));
         }

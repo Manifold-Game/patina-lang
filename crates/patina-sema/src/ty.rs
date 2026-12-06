@@ -47,6 +47,10 @@ pub struct StructTy {
     pub fields: Vec<(String, Ty)>,
     /// `unique struct`: unique whatever its fields hold [A6; lang-core-4].
     pub unique: bool,
+    /// The host's own struct (`Body`): never the same type as a mod's struct of
+    /// its name and fields, which hides it in the mod's code (`engine.Body`) [X1;
+    /// the owner's decisions, 2026-11-14 and 2026-12-04].
+    pub host: bool,
 }
 
 impl StructTy {
@@ -166,6 +170,7 @@ static OPTS: Store<Ty> = store();
 static LISTS: Store<Ty> = store();
 static MAPS: Store<(Ty, Ty)> = store();
 static RANGES: Store<Ty> = store();
+static SQUARES: Store<Ty> = store();
 static STRUCTS: Store<StructTy> = store();
 static PAYLOADS: Store<PayloadTy> = store();
 static BLOCK_STATES: Store<String> = store();
@@ -216,6 +221,7 @@ pub fn interned() -> usize {
         + lock(&LISTS).count
         + lock(&MAPS).count
         + lock(&RANGES).count
+        + lock(&SQUARES).count
         + lock(&STRUCTS).count
         + lock(&PAYLOADS).count
         + lock(&BLOCK_STATES).count
@@ -249,6 +255,7 @@ pub unsafe fn collect() {
         lock(&PAYLOADS),
     );
     let mut block_states = lock(&BLOCK_STATES);
+    let mut squares = lock(&SQUARES);
     GENERATION.fetch_add(1, Ordering::Relaxed);
     free(&mut opts);
     free(&mut lists);
@@ -257,6 +264,7 @@ pub unsafe fn collect() {
     free(&mut structs);
     free(&mut payloads);
     free(&mut block_states);
+    free(&mut squares);
 }
 
 /// A type of the host's prelude (`host type Item: asset(item)`), by its index there.
@@ -283,8 +291,19 @@ pub enum Ty {
     Distance,
     /// A rate of distance (`18m/s`), in metres per second.
     Speed,
+    /// A rate of speed (`9.8m/s/s`), in metres per second per second [P4, revised
+    /// 2026-12-01].
+    Acceleration,
+    /// A rate of angle (`180deg/s`, `0.5turn/s`), in radians per second: an angle
+    /// over a time, written `spin` [D10; the owner's decision, 2026-12-04].
+    Spin,
     /// How often (`2/s`), a second [T5]. One over a rate is a time.
     Rate,
+    /// A quantity times its own kind (`d * d`, a distance times a distance: m²), in
+    /// its kind's unit squared, by the kind [P7; the owner's decision, 2026-12-05].
+    /// No type is written for one: a local holds it, it adds, compares and scales as
+    /// its kind does, and `sqrt` gives its kind back.
+    Squared(Interned<Ty>),
     /// A point in real-world time (`now()`), in milliseconds since 1970 UTC [A8].
     Moment,
     /// A time of the world's day (`world.clock.now`, `20:00`), in whole seconds from
@@ -331,6 +350,11 @@ pub enum Ty {
     /// type's key: the cell's value as read, whose properties are read as the
     /// type's definition gives them [B6; blocks-1]. No type a script writes.
     BlockState(Interned<String>),
+    /// A block in the world that a query found (`thing.block`): its type's offer
+    /// id and its cell, the thing's lasting form [X3, X5]. Asked whether it is a
+    /// block type (`.Conveyor`, the same block or none) and where it is
+    /// (`.position`, its centre). No type a script writes.
+    FoundBlock,
     /// A value that may be missing (`Task?`, `Team?`) [F1].
     Opt(Interned<Ty>),
     /// `none` before the context says what it is missing.
@@ -355,6 +379,8 @@ impl Ty {
             "time" => Ty::Time,
             "distance" => Ty::Distance,
             "speed" => Ty::Speed,
+            "acceleration" => Ty::Acceleration,
+            "spin" => Ty::Spin,
             "rate" => Ty::Rate,
             "Moment" => Ty::Moment,
             "TimeOfDay" => Ty::TimeOfDay,
@@ -415,6 +441,29 @@ impl Ty {
         Ty::Range(intern(&RANGES, of))
     }
 
+    /// A quantity times its own kind: `d * d` of a distance is a squared distance
+    /// [P7; the owner's decision, 2026-12-05]. Interned, so a type stays `Copy`.
+    pub fn squared(of: Ty) -> Ty {
+        if of.is_error() {
+            return of;
+        }
+        Ty::Squared(intern(&SQUARES, of))
+    }
+
+    /// The kind a squared quantity is the square of: what `sqrt` gives of it.
+    pub fn squared_of(self) -> Option<Ty> {
+        match self {
+            Ty::Squared(t) => Some(*t),
+            _ => None,
+        }
+    }
+
+    /// A number with a unit, or a squared one: what a function of plain numbers
+    /// refuses until it is made plain.
+    pub fn has_unit(self) -> bool {
+        self.is_quantity() || matches!(self, Ty::Squared(_))
+    }
+
     /// What a range counts.
     pub fn range_of(self) -> Option<Ty> {
         match self {
@@ -448,6 +497,11 @@ impl Ty {
             Ty::Struct(s) => s.fields.iter().any(|(_, t)| t.holds_a_thing()),
             _ => false,
         }
+    }
+
+    /// An item stack (`ItemStack`) [A6].
+    pub fn is_stack(self) -> bool {
+        matches!(self, Ty::Host(h) if h.repr == Repr::Stack)
     }
 
     /// Whether a value of this type can't be copied, only handed over, and can't
@@ -511,7 +565,13 @@ impl Ty {
     pub fn is_quantity(self) -> bool {
         matches!(
             self,
-            Ty::Angle | Ty::Time | Ty::Distance | Ty::Speed | Ty::Rate
+            Ty::Angle
+                | Ty::Time
+                | Ty::Distance
+                | Ty::Speed
+                | Ty::Acceleration
+                | Ty::Spin
+                | Ty::Rate
         )
     }
 
@@ -549,22 +609,32 @@ impl Ty {
         }
     }
 
-    /// A float underneath: plain floats and quantities.
+    /// A float underneath: plain floats, quantities and squared quantities.
     pub fn is_floating(self) -> bool {
         matches!(
             self,
-            Ty::Float | Ty::Angle | Ty::Time | Ty::Distance | Ty::Speed | Ty::Rate
+            Ty::Float
+                | Ty::Angle
+                | Ty::Time
+                | Ty::Distance
+                | Ty::Speed
+                | Ty::Acceleration
+                | Ty::Spin
+                | Ty::Rate
+                | Ty::Squared(_)
         )
     }
 
-    /// Whether this is the prelude's `Area` (`enum Area { box(from: BlockPos, to:
-    /// BlockPos) }`): an enum named so whose every case's values are block places.
-    /// A struct of the same shape is the same type, so the shape says it [B6; areas].
+    /// Whether this is the prelude's `Area` (`enum Area { box(from, to),
+    /// sphere(centre, radius), column(base, radius, height) }`): an enum named so
+    /// whose every case's values are block places or whole numbers. A struct of the
+    /// same shape is the same type, so the shape says it [B6; areas; TIER-2 A6].
     pub fn is_area(self) -> bool {
         matches!(self, Ty::Payload(p) if p.name == "Area"
         && p.cases.iter().all(|(_, fs)| {
-            fs.iter()
-                .all(|(_, t)| matches!(t, Ty::Host(h) if h.repr == Repr::BlockPos))
+            fs.iter().all(|(_, t)| {
+                matches!(t, Ty::Int) || matches!(t, Ty::Host(h) if h.repr == Repr::BlockPos)
+            })
         }))
     }
 
@@ -602,6 +672,12 @@ pub trait Names {
     fn trait_name(&self, id: u16) -> String {
         format!("trait {id}")
     }
+    /// Whether `ty` is the host's enum whose cases carry values or struct that the
+    /// mod's own of its name hides (`enum Step`, `struct Body`): named "the
+    /// engine's `Step`".
+    fn hidden(&self, _ty: Ty) -> bool {
+        false
+    }
 }
 
 impl Ty {
@@ -617,6 +693,9 @@ impl Ty {
             Ty::Map(kv) => format!("[{}: {}]", kv.0.name(n), kv.1.name(n)),
             Ty::Opt(t) => format!("{}?", t.name(n)),
             Ty::Range(t) => format!("range of {}s", t.name(n)),
+            Ty::Squared(t) => format!("squared {}", t.name(n)),
+            Ty::Payload(p) if n.hidden(self) => crate::diag::engines(&p.name),
+            Ty::Struct(s) if n.hidden(self) => crate::diag::engines(&s.name),
             other => other.to_string(),
         }
     }
@@ -665,6 +744,8 @@ impl fmt::Display for Ty {
             Ty::Time => "time",
             Ty::Distance => "distance",
             Ty::Speed => "speed",
+            Ty::Acceleration => "acceleration",
+            Ty::Spin => "spin",
             Ty::Rate => "rate",
             Ty::Moment => "Moment",
             Ty::TimeOfDay => "TimeOfDay",
@@ -674,6 +755,7 @@ impl fmt::Display for Ty {
             Ty::List(t) => return write!(f, "[{t}]"),
             Ty::Map(kv) => return write!(f, "[{}: {}]", kv.0, kv.1),
             Ty::Range(t) => return write!(f, "range of {t}s"),
+            Ty::Squared(t) => return write!(f, "squared {t}"),
             Ty::Entity => "Entity",
             Ty::Player => "Player",
             Ty::Host(_) => "{host type}",
@@ -682,6 +764,7 @@ impl fmt::Display for Ty {
             Ty::Amount(_) => "{amount}",
             Ty::Task => "Task",
             Ty::BlockState(k) => return write!(f, "@{} as read", **k),
+            Ty::FoundBlock => "block",
             Ty::Opt(t) => return write!(f, "{t}?"),
             Ty::None => "none",
             Ty::Unit => "nothing",

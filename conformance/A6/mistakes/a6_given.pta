@@ -1,0 +1,9 @@
+// A6 mistake: a stack used again after it was handed over.
+
+component Trade {
+    pub fn hand_over(player: Player, slot: int, to buyer: Player, other: Player) fails BagFull {
+        let item = player.inventory.take(slot) ?? return
+        try buyer.inventory.give(item)
+        try other.inventory.give(item)     // error: `item` was already given away
+    }
+}

@@ -1,0 +1,6 @@
+// The hall and the muster, on every world.
+ScopeComponents(
+    id: "patina-proofs-e:world",
+    scope: World,
+    components: ["patina-proofs-e:hall", "patina-proofs-e:muster", "patina-proofs-e:rooster"],
+)

@@ -1,0 +1,7 @@
+{
+  "line": 7,
+  "token": "1",
+  "message": "`open` must be a bool, but this is an int",
+  "help": "",
+  "fix": ""
+}

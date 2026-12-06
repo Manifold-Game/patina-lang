@@ -1,6 +1,8 @@
 //! A player's body moved, and the speeds it walks at (`manifold:entity/player-body`,
 //! feature `player_body`) [tier 1]: `player.teleport(to:, yaw:, pitch:)` and
-//! `player.walk_speed`, `sprint_speed`, `sneak_speed`, server code's.
+//! `player.walk_speed`, `sprint_speed`, `sneak_speed`, server code's. And a body's
+//! movement settings, P4's second lever (`motion.gravity-scale` and
+//! `set-gravity-scale`, feature `movement_gravity`): `entity.movement.gravity`.
 //!
 //! The engine's `teleport-player` takes the body's eye; code gives where its feet
 //! stand, which is what `player.position` reads. The engine stands the feet its
@@ -23,6 +25,10 @@ pub const PLAYER_TELEPORT: &str = "patina.host.player.teleport";
 /// `(peer, which) -> speed?`: the body's walking (0), sprinting (1) or sneaking (2)
 /// speed, metres a second.
 pub const PLAYER_SPEEDS: &str = "patina.host.player.speeds";
+/// `(body's handle, its id) -> float?`: the gravity scale a player's body moves under.
+pub const MOVEMENT_GRAVITY: &str = "patina.host.movement.gravity";
+/// `(body's handle, its id, scale)`: set it; a refusal fails the run.
+pub const SET_MOVEMENT_GRAVITY: &str = "patina.host.movement.set_gravity";
 /// What the first move guesses of a body's eye, above its feet: the height of a
 /// standing player's eye. A body whose eye is elsewhere is moved twice.
 pub const EYE_GUESS: [f64; 3] = [0.0, 1.62, 0.0];
@@ -338,6 +344,94 @@ impl Glue<'_> {
         let bits = b.load(MemTy::I32, l(addr), 0);
         let speed = b.un(UnOp::F32BitsToF64, ValTy::I32, l(bits));
         b.ret(vec![i32c(1), l(speed)]);
+        Ok(b.finish())
+    }
+
+    /// The engine's `motion` function for `Entity.member`, a movement setting's,
+    /// after checking this engine has `movement_gravity`: one without builds no mod
+    /// that reads or sets a body's movement settings.
+    fn movement(&self, member: &str) -> Result<(String, String), String> {
+        if !self.has_feature("movement_gravity")
+            || self.bundle.description.member("Entity", member).is_err()
+        {
+            return Err(
+                "this engine gives a mod no movement setting to change (`movement_gravity`): `entity.movement.gravity` isn't built against it"
+                    .into(),
+            );
+        }
+        self.host_fn("Entity", member)
+    }
+
+    /// [`MOVEMENT_GRAVITY`]: `motion.gravity-scale` (`Entity.movement_gravity`) of the
+    /// body, as a `float`; none when the engine gives none (no player's body).
+    pub(crate) fn movement_gravity_fn(&self, m: &mut Module) -> Result<Function, String> {
+        let (iface, func) = self.movement("movement_gravity")?;
+        let (call, sig) = self.import(m, &iface, &func)?;
+        let ret = self.types.result_of(&iface, &func)?;
+        let (opo, scale) = self.types.option_payload(&ret)?;
+        if self.types.flat(&scale)? != [ValTy::F32] {
+            return Err(format!(
+                "the engine's gravity scale is {scale:?}, not an f32"
+            ));
+        }
+        let mut b = FnBuilder::new(
+            MOVEMENT_GRAVITY,
+            vec![ValTy::I64, ValTy::I64],
+            vec![ValTy::I32, ValTy::F64],
+        );
+        let body = b.param(0);
+        let rp = Self::alloc(&mut b, self.types.size(&ret).max(8), 4);
+        let args = vec![l(body), l(rp)];
+        self.checked(&sig, &args, &b)?;
+        b.emit(Inst::Call {
+            callee: call,
+            args,
+            results: vec![],
+        });
+        let some = b.load(MemTy::U8, l(rp), 0);
+        let absent = b.un(UnOp::Eqz, ValTy::I32, l(some));
+        b.if_(l(absent), |b| {
+            b.ret(vec![i32c(0), Operand::F64(0f64.to_bits())])
+        });
+        let bits = b.load(MemTy::I32, l(rp), opo);
+        let scale = b.un(UnOp::F32BitsToF64, ValTy::I32, l(bits));
+        b.ret(vec![i32c(1), l(scale)]);
+        Ok(b.finish())
+    }
+
+    /// [`SET_MOVEMENT_GRAVITY`]: `motion.set-gravity-scale`
+    /// (`Entity.set_movement_gravity`) of the body. Every refusal fails the run: a
+    /// body no player controls, a scale outside 0 to 4, a mod without
+    /// `entity.movement`, predicted code outside `server { }`.
+    pub(crate) fn set_movement_gravity_fn(&self, m: &mut Module) -> Result<Function, String> {
+        let (iface, func) = self.movement("set_movement_gravity")?;
+        let (call, sig) = self.import(m, &iface, &func)?;
+        let ret = self.types.result_of(&iface, &func)?;
+        let mut b = FnBuilder::new(
+            SET_MOVEMENT_GRAVITY,
+            vec![ValTy::I64, ValTy::I64, ValTy::F64],
+            vec![],
+        );
+        let (body, value) = (b.param(0), b.param(2));
+        let scale = b.un(UnOp::F64ToF32, ValTy::F64, l(value));
+        let rp = Self::alloc(&mut b, self.types.size(&ret).max(16), 8);
+        let args = vec![l(body), l(scale), l(rp)];
+        self.checked_read(&sig, &args, &b)?;
+        b.emit(Inst::Call {
+            callee: call,
+            args,
+            results: vec![],
+        });
+        self.refuse_saying(
+            &mut b,
+            m,
+            &ret,
+            rp,
+            "the body's gravity wasn't set",
+            &[],
+            &[("no-body", "the entity is gone")],
+        )?;
+        b.ret(vec![]);
         Ok(b.finish())
     }
 }

@@ -5,13 +5,21 @@
 //!
 //! - **breaking:** something a dependent built against the last one could be using is
 //!   gone or changed: a `pub` item, a function's signature or what its surface marks
-//!   (`// waits`, `// computes only`, `// predicted` lost), an enum's case, a struct's field, a trait's
+//!   (`// waits`, `// computes only`, `// predicted` lost), an enum's case, a struct's field
+//!   (or its `any` mark, Q39), a trait's
 //!   function; or a trait function or a struct field added with no default, which an
 //!   offerer or a data file must now write;
 //! - **compatible:** only additions: an item, a function, an event, an enum's case (a
 //!   `match` on another mod's enum needs `else`), a field or a trait function with a
-//!   default, a `pub var`;
+//!   default, a `pub var`, a struct field's `any` mark (a way out of a circle: data
+//!   that built still builds, Q39);
 //! - **internal:** the surface is the same.
+//!
+//! A `pub type` alias is graded by the type it spells out, every alias it names
+//! spelled out and its components a set [F12, F16]: one gone (or no longer `pub`) or
+//! naming another type is breaking, one added compatible, and one written another way
+//! that spells out the same type (`Entity with Mood, Stats` for `Entity with Stats,
+//! Mood`) compatible.
 //!
 //! A release's public data keys are graded too (decisions.md X6, "public data keys"):
 //! the record of a release ([`data_keys_block`]) lists each key its own data declares,
@@ -56,17 +64,50 @@ struct Item {
     /// events, a component's functions, events and vars. A part's text is what is
     /// compared; whether it has a default says whether adding it breaks.
     parts: BTreeMap<String, (String, bool)>,
-    /// The rest of its head (what a component offers, an amount's line).
+    /// The rest of its head (what a component offers, an amount's line, the type an
+    /// alias spells out).
     head: String,
+    /// A type alias as written, spaces collapsed: written another way, with the same
+    /// head, it is compatible.
+    written: String,
 }
 
 fn words(n: &SyntaxNode) -> String {
     n.text().split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// The surface's declarations by name (`Short`, `Ledger`).
+/// `text` with each mod a type is qualified by named by its id, however written:
+/// `base_logic.Zone` and `base-logic.Zone` are one type of `base-logic`, code
+/// writing a `-` of an id as `_` [X1; the owner's decision, 2026-12-04]. A
+/// qualifier is a name run straight up to a `.` and a type's capital.
+fn by_id(text: &str) -> String {
+    let b = text.as_bytes();
+    let mut out = String::with_capacity(text.len());
+    let mut run = 0;
+    for (i, c) in text.char_indices() {
+        let name = c.is_ascii_alphanumeric() || c == '_' || c == '-';
+        if !name {
+            let word = &text[run..i];
+            let qualifier = c == '.'
+                && word.contains('-')
+                && word.starts_with(|c: char| c.is_ascii_alphabetic())
+                && b.get(i + 1).is_some_and(u8::is_ascii_uppercase);
+            match qualifier {
+                true => out.push_str(&word.replace('-', "_")),
+                false => out.push_str(word),
+            }
+            out.push(c);
+            run = i + c.len_utf8();
+        }
+    }
+    out.push_str(&text[run..]);
+    out
+}
+
+/// The surface's declarations by name (`Short`, `Ledger`), each mod a type is
+/// qualified by named by its id ([`by_id`]).
 fn items(text: &str) -> BTreeMap<String, Item> {
-    let parse = parse_file(text);
+    let parse = parse_file(&by_id(text));
     let mut out = BTreeMap::new();
     let Some(sf) = ast::SourceFile::cast(&parse.tree) else {
         return out;
@@ -132,6 +173,23 @@ fn items(text: &str) -> BTreeMap<String, Item> {
         }
         out.insert(name.text.clone(), item);
     }
+    // A type alias, by the type it spells out [F12, F16].
+    let aliases: BTreeMap<String, ast::TypeRef<'_>> = sf
+        .type_aliases()
+        .filter_map(|a| Some((a.name()?.text.clone(), a.ty()?)))
+        .collect();
+    for a in sf.type_aliases() {
+        let Some(name) = a.name() else { continue };
+        out.insert(
+            name.text.clone(),
+            Item {
+                kind: "type alias",
+                head: a.ty().map(|t| spelled(&aliases, t, 0)).unwrap_or_default(),
+                written: words(a.syntax()),
+                ..Item::default()
+            },
+        );
+    }
     for a in sf.amounts() {
         let Some(name) = a.name() else { continue };
         out.insert(
@@ -172,7 +230,10 @@ fn items(text: &str) -> BTreeMap<String, Item> {
                             .unwrap_or("")
                     )
                 })
-            } else if let Some(rest) = line.strip_prefix("let ") {
+            } else if let Some(rest) = line
+                .strip_prefix("let ")
+                .or_else(|| line.strip_prefix("pub let "))
+            {
                 // A setting: a dependent's gizmo ties handles to it, and its data sets
                 // it [E5; ladder-on-base C2].
                 rest.split(|c: char| !c.is_alphanumeric() && c != '_')
@@ -199,6 +260,78 @@ fn items(text: &str) -> BTreeMap<String, Item> {
         }
         out.insert(name.text.clone(), item);
     }
+    // A `pub block`, with what it offers, and its type's key: a dependent asks a
+    // found block by it, so another key is breaking, and one first named (by a
+    // surface written before keys were) compatible [X5].
+    for b in sf.blocks() {
+        let Some(name) = b.name() else { continue };
+        let mut parts = BTreeMap::new();
+        if let Some(k) = crate::interface::block_key(text, &name.text) {
+            parts.insert("key".to_string(), (k, true));
+        }
+        out.insert(
+            name.text.clone(),
+            Item {
+                kind: "block",
+                head: b
+                    .traits()
+                    .iter()
+                    .map(|t| t.text.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                parts,
+                ..Item::default()
+            },
+        );
+    }
+    out
+}
+
+/// Written type `t` spelled out: each alias of `aliases` it names replaced by the
+/// type that alias names, its components and theirs a set, sorted (`Critter with
+/// Stone` is `Entity with Mood, Stats, Stone`). An alias naming itself stays a name.
+fn spelled(
+    aliases: &BTreeMap<String, ast::TypeRef<'_>>,
+    t: ast::TypeRef<'_>,
+    depth: usize,
+) -> String {
+    fn parts(
+        aliases: &BTreeMap<String, ast::TypeRef<'_>>,
+        t: ast::TypeRef<'_>,
+        depth: usize,
+    ) -> (String, std::collections::BTreeSet<String>, bool) {
+        let mut with: std::collections::BTreeSet<String> =
+            t.with().iter().map(|w| w.text.clone()).collect();
+        let inner =
+            |t: Option<ast::TypeRef<'_>>| t.map(|t| spelled(aliases, t, depth)).unwrap_or_default();
+        let base = if t.is_map() {
+            format!("[{}: {}]", inner(t.item()), inner(t.map_value()))
+        } else if t.is_list() {
+            format!("[{}]", inner(t.item()))
+        } else if let Some(n) = t.name().filter(|_| t.range_type().is_none()) {
+            match (t.qualifier(), aliases.get(&n.text)) {
+                (Some(q), _) => format!("{}.{}", q.text, n.text),
+                (None, Some(at)) if depth < aliases.len() => {
+                    let (base, named, optional) = parts(aliases, *at, depth + 1);
+                    with.extend(named);
+                    return (base, with, optional || t.optional());
+                }
+                (None, _) => n.text.clone(),
+            }
+        } else {
+            words(t.syntax())
+        };
+        (base, with, t.optional())
+    }
+    let (base, with, optional) = parts(aliases, t, depth);
+    let mut out = base;
+    if !with.is_empty() {
+        out.push_str(" with ");
+        out.push_str(&with.into_iter().collect::<Vec<_>>().join(", "));
+    }
+    if optional {
+        out.push('?');
+    }
     out
 }
 
@@ -222,6 +355,15 @@ fn gained_marks_only(old: &str, new: &str) -> Option<()> {
     let same_predicted = !old.contains("// predicted")
         || crate::items::Predictable::of_line(old) == crate::items::Predictable::of_line(new);
     (kept && same_predicted && strip(old) == strip(new)).then_some(())
+}
+
+/// Whether struct field `new` is `old` marked `any` (Q39), and nothing else changed
+/// but its comment. Losing the mark is breaking: a circle the field was a way out of
+/// is refused.
+fn gained_any_only(old: &str, new: &str) -> bool {
+    let code = |f: &str| f.split("//").next().unwrap_or("").trim().to_string();
+    let (old, new) = (code(old), code(new));
+    !old.starts_with("any ") && new.strip_prefix("any ") == Some(old.as_str())
 }
 
 /// A function's signature as written: its text up to its body or its `=>`.
@@ -377,6 +519,14 @@ pub fn grade(old: &str, new: &str) -> Graded {
             );
             continue;
         }
+        // An alias written another way that spells out the same type.
+        if n.written != o.written {
+            note(
+                Grade::Compatible,
+                format!("the {} `{name}` is written another way", o.kind),
+                &mut grade,
+            );
+        }
         for (part, (text, _)) in &o.parts {
             match n.parts.get(part) {
                 None => note(
@@ -387,6 +537,13 @@ pub fn grade(old: &str, new: &str) -> Graded {
                 // A function that keeps its signature and gains `// computes only` or
                 // a predicted mark (K3: predicted code in another mod may call it now)
                 // is still what a dependent was built against.
+                // A struct's field marked `any` (Q39) is a way out of a circle: a
+                // dependent's data that built still builds.
+                Some((t, _)) if o.kind == "struct" && gained_any_only(text, t) => note(
+                    Grade::Compatible,
+                    format!("`{name}`'s `{part}` gained `any`"),
+                    &mut grade,
+                ),
                 Some((t, _)) if t != text && gained_marks_only(text, t).is_none() => note(
                     Grade::Breaking,
                     format!("`{name}`'s `{part}` changed"),
@@ -509,14 +666,27 @@ pub fn understated(old: &str, new: &str, graded: &Graded) -> Option<String> {
         (n.0 > o.0, n.1 > o.1 || n.0 > o.0)
     };
     let why = graded.why.clone().unwrap_or_default();
+    // The least version that says it: below 1.0 a break is a minor bump and an
+    // addition a patch one [Q44; the owner's decision, 2026-12-05].
+    let (o0, o1, o2) = o;
     match graded.grade {
         Grade::Breaking if !big => Some(format!(
-            "the interface changed in a way that breaks dependents ({why}), which needs a new {} version",
-            if o.0 == 0 { "minor" } else { "major" }
+            "the interface changed in a way that breaks dependents ({why}), which needs a new {} version: {} at least",
+            if o0 == 0 { "minor" } else { "major" },
+            if o0 == 0 {
+                format!("0.{}.0", o1 + 1)
+            } else {
+                format!("{}.0.0", o0 + 1)
+            }
         )),
         Grade::Compatible if !small => Some(format!(
-            "the interface grew ({why}), which needs a new {} version",
-            if o.0 == 0 { "patch" } else { "minor" }
+            "the interface grew ({why}), which needs a new {} version: {} at least",
+            if o0 == 0 { "patch" } else { "minor" },
+            if o0 == 0 {
+                format!("0.{o1}.{}", o2 + 1)
+            } else {
+                format!("{o0}.{}.0", o1 + 1)
+            }
         )),
         _ => None,
     }

@@ -50,6 +50,9 @@ pub fn crosses(prelude: &HostPrelude, t: u16) -> bool {
 /// The id of function `method` of trait `name` of mod `owner`
 /// (`base::Freezable::freeze`): what a call through the trait names.
 pub fn method_id(owner: &str, name: &str, method: &str) -> u64 {
+    // The trait by its name as its mod declares it (`Freezable` of a held
+    // `beltworks.Freezable`) [X1].
+    let name = HostPrelude::bare(name);
     type_id(&format!("{owner}::{name}::{method}"))
 }
 
@@ -63,8 +66,21 @@ pub fn shape(prelude: &HostPrelude, t: u16) -> String {
         out.push_str(&signature_text(prelude, f));
         out.push(';');
     }
+    // An event's values, when it carries any: a hearer reads the bytes an offerer
+    // wrote by them. One that carries none keeps the text it always had.
     for e in &tr.events {
-        out.push_str(&format!("event {e};"));
+        match e.params.is_empty() {
+            true => out.push_str(&format!("event {};", e.name)),
+            false => out.push_str(&format!(
+                "event {}({});",
+                e.name,
+                e.params
+                    .iter()
+                    .map(|(_, ty)| wire::spell(*ty, prelude))
+                    .collect::<Vec<_>>()
+                    .join(",")
+            )),
+        }
     }
     out
 }
@@ -99,7 +115,11 @@ pub fn signature(prelude: &HostPrelude, f: &patina_sema::prelude::TraitFn) -> u6
 /// `base::Freezable`, its mod named by the namespace it keys what it declares in
 /// (`base` for `base-logic`) [K1].
 pub fn trait_key(prelude: &HostPrelude, t: u16) -> String {
-    format!("{}::{}", owner(prelude, t), prelude.traits[t as usize].name)
+    format!(
+        "{}::{}",
+        owner(prelude, t),
+        HostPrelude::bare(&prelude.traits[t as usize].name)
+    )
 }
 
 /// A trait's id where a search names it: the type id of its key.
@@ -180,6 +200,30 @@ pub fn offered<'a>(
 /// `calls.call-struct` of the struct a dependent wrote in its data reaches it [K5].
 pub fn struct_offer_id(key: &str) -> u64 {
     type_id(&format!("{key}#struct"))
+}
+
+/// The id a `Script` the mod's data names is offered under: `script_offer_id(key)`,
+/// the type id of `<key>#script`, its key `<mod id>::<name>` (the engine's
+/// `manifold_mod_types::calls::script_offer_id`). The dependency whose struct holds
+/// the value reaches it with `calls.call-script` [Q1; the owner's decision,
+/// 2026-12-05].
+pub fn script_offer_id(key: &str) -> u64 {
+    type_id(&format!("{key}#script"))
+}
+
+/// The shape a `Script` is offered and called with, the offer's method: given a
+/// `Player`, it gives a `bool`; the call's bytes are the calling run's entity (its
+/// handle, then its lasting id, eight bytes each: the world the script reads is the
+/// one it is in), then the player as any call between mods writes one, and the
+/// answer a `bool` as one [Q1].
+pub fn script_shape() -> u64 {
+    type_id("patina::Script(here: Entity, player: Player) -> bool")
+}
+
+/// The name a `Script`'s offered function has in the mod (`script.world.Homes.has_bed`)
+/// and its entry's, from the name data writes.
+pub fn script_fn_name(written: &str) -> String {
+    format!("script.{written}")
 }
 
 /// One function a struct of the mod offers for a dependency's trait whose fields a
@@ -293,7 +337,11 @@ impl Glue<'_> {
             &[ValTy::I32],
         )[0];
         let mut k = 0;
-        crate::codec::decode_cells(&mut b, o.strukt.ty, p, cells, 0, &mut k);
+        {
+            // The struct's canonical bytes: a time is its text [R8-5].
+            let _wire = crate::data_time::data_wire();
+            crate::codec::decode_cells(&mut b, o.strukt.ty, p, cells, 0, &mut k);
+        }
         // No entity: a struct's function computes from its values and its arguments.
         let mut call_args = vec![
             i32c(0),
@@ -319,6 +367,49 @@ impl Glue<'_> {
         let reply = crate::xcalls::answer_bytes(&mut b, tf.ret, tf.fails, &r);
         b.ret(reply.to_vec());
         Ok(b.finish())
+    }
+
+    /// `patina.offer.script.<name>(bundle, entity, args, len) -> (reply, len)`: a
+    /// world component's function the mod's data names in a dependency's struct
+    /// (`world.Homes.has_bed`), as the host runs it for the dependency's
+    /// `calls.call-script` [Q1; the owner's decision, 2026-12-05]. A free call: the
+    /// calling run's entity comes first in its bytes, and the function made for the
+    /// name ([`patina_sema::brains::target_getters`]) runs as that entity's, so
+    /// `world` is the world the caller is in and the function is called on its
+    /// carrier, as the mod's own code calls it. It computes only: nothing is written
+    /// back.
+    pub fn script_offer_entry(
+        &self,
+        frames: &[Frame<'_>],
+        written: &str,
+        getter: &str,
+    ) -> Function {
+        let mut b = FnBuilder::new(
+            entry_name(&script_fn_name(written)),
+            vec![ValTy::I32, ValTy::I64, ValTy::I32, ValTy::I32],
+            vec![ValTy::I32, ValTy::I32],
+        );
+        let (bundle, args) = (b.param(0), b.param(2));
+        b.emit(Inst::SetGlobal(self.bundle_global, l(bundle)));
+        self.no_timer_runs(&mut b);
+        let entity = b.load(MemTy::I64, l(args), 0);
+        let id = b.load(MemTy::I64, l(args), 8);
+        let p = b.bin32(BinOp::Add, l(args), i32c(16));
+        let player: Vec<patina_ir::Local> = flat(patina_sema::Ty::Player)
+            .into_iter()
+            .map(|t| b.local(t))
+            .collect();
+        wire::decode(&mut b, patina_sema::Ty::Player, &player, &mut 0, p);
+        // The function reads its component on the world's carrier, through the
+        // host: none of the entity's frames is loaded.
+        let touch = crate::frames::Touch::all(frames);
+        let ctx = self.open_frames_touching(&mut b, frames, &[], &touch, l(bundle), l(entity));
+        let mut call_args = vec![l(ctx), l(entity), l(id)];
+        call_args.extend(player.into_iter().map(l));
+        let r = b.call_fn(getter, call_args, &[ValTy::I32]);
+        let reply = reply_bytes(&mut b, patina_sema::Ty::Bool, &r);
+        b.ret(reply.to_vec());
+        b.finish()
     }
 
     /// [`LASTING_ID`], added to the module once.

@@ -579,7 +579,17 @@ fn what_a_call_between_mods_costs_in_bytes() {
     );
     // Measured 1,110, 186 and 2,716 (2026-11-17, engine 13a6cd5f48).
     for (what, measured, gate) in [
-        ("the caller's first call between mods", first, 1_221),
+        // The r8 integration (2026-12-05): 1,366 measured, 905 at c66b1064 plus
+        // r8/run-actor's 271 (the use keeps its player, `player-of`, and the call
+        // carries them, `calls.carry-player`; 1,176 on its own) and r8/quests' 190 (the
+        // has-check before the call, `patina.has.<C>`; 1,095 on its own), gated at
+        // that and a tenth.
+        // r9/answers (R8-4, owner 2026-12-05; gated at 1,503 before): the engine
+        // refuses a call to a component the entity lacks, so the has-check is gone:
+        // 1,176 measured, gated at that and a tenth.
+        ("the caller's first call between mods", first, 1_294),
+        // r9/answers (R8-4; gated at 231 before, for r8/quests' has-check): as before
+        // the check.
         ("a second function called", second, 204),
         ("a component's three `pub fn`s offered", offer, 2_987),
     ] {
@@ -1123,10 +1133,11 @@ fn a_setting_typed_by_a_dependencys_component() {
     h.parts
         .insert((2, part("gate")), default_of(&decls, "gate"));
     // The lever is the placed thing 9 and the hill 11: the settings part's fields,
-    // zigzag 18 and 22.
+    // each the engine's entity reference (a handle, none here, then the lasting id).
     let mut settings = default_of(&decls, "gate--settings");
-    settings[0] = 18;
-    settings[1] = 22;
+    assert_eq!(settings, [0, 0, 0, 0], "two references to nothing");
+    settings[1] = 9;
+    settings[3] = 11;
     h.parts.insert((2, part("gate--settings")), settings);
     h.parts.insert((9, lever), Vec::new());
     h.parts.insert((11, zone), Vec::new());
@@ -1293,5 +1304,187 @@ fn a_dependencys_extend_function_runs_as_its_mod() {
         called.borrow().as_slice(),
         [(free, pull, vec![2, 20])],
         "a free call, its receiver first"
+    );
+}
+
+/// K1c: a game starts a dependency's motion itself (`entity.motion.start(Pull(…))`),
+/// not only through its shortcut. The dependency's surface says its struct offers the
+/// host's `Motion`, so the call checks; the kind started is the struct's mod's
+/// (`motions:pull`), on the server and in predicted code alike, while the game's own
+/// motion stays the game's (`game:hop`) [the owner's decisions, 2026-12-04].
+#[test]
+fn a_game_starts_a_dependencys_motion_itself() {
+    use patina_interp::scripted::Scripted;
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    let Some(backend) = backend() else { return };
+    let mut db = Db::new(Arc::clone(&backend));
+    db.set_assets(assets());
+    db.set_file(
+        "scripts/pull.pta",
+        "pub struct Pull: Motion {\n    toward: Vec3\n    speed: speed\n\n    fn step(body: Body, input: StepInput) -> Step {\n        return .keep((toward - body.position).normal * speed)\n    }\n}\n"
+            .to_string(),
+    );
+    let b = db.build("motions", &Default::default());
+    assert!(errors(&b).is_empty(), "{:?}", errors(&b));
+    let surface = db.interface("motions");
+    assert!(
+        surface
+            .text
+            .contains("pub struct Pull: Motion {\n    toward: Vec3\n    speed: speed\n}"),
+        "{}",
+        surface.text
+    );
+    let hook = |body: &str| {
+        let mut db = Db::new(Arc::clone(&backend));
+        db.set_assets(assets());
+        db.set_file(
+            "scripts/hook.pta",
+            format!(
+                "struct Hop: Motion {{\n    climb: speed\n\n    fn step(body: Body, input: StepInput) -> Step {{\n        let up: Vec3 = .up\n        return .keep(up * climb)\n    }}\n}}\n\ncomponent Hook {{\n    let speed = 18m/s\n{body}}}\n"
+            ),
+        );
+        db.set_interfaces(vec![surface.clone()]);
+        db.build(MOD, &Default::default())
+    };
+    // Predicted, on the presser's own body: the effect both machines record is the
+    // dependency's kind, and the game's own struct is still the game's.
+    let b = hook(
+        "    predicted on press(@game:grapple) {\n        let hit = entity.aim.trace(within: 30m, hits: .blocks) ?? return\n        entity.motion.start(Pull(toward: hit.point, speed: speed), until: .released(@game:grapple))\n    }\n\n    predicted on press(@game:cast) {\n        entity.motion.start(Hop(climb: 4m/s), until: .after(0.5s))\n    }\n",
+    );
+    assert!(errors(&b).is_empty(), "{:?}", errors(&b));
+    let linked = b.linked.expect("the hook links");
+    let kinds: Vec<&str> = linked
+        .pir
+        .effects
+        .iter()
+        .filter(|e| e.kind == 3)
+        .map(|e| e.key.as_str())
+        .collect();
+    assert!(kinds.contains(&"motions:pull"), "{kinds:?}");
+    assert!(kinds.contains(&"game:hop"), "{kinds:?}");
+    assert!(!kinds.contains(&"game:pull"), "{kinds:?}");
+    // On the server: the host is asked to start `motions:pull`, with the struct's
+    // bytes as the dependency's step reads them (three floats, then the speed).
+    let b = hook(
+        "    on use(user: Entity) {\n        entity.motion.start(Pull(toward: .up, speed: speed))\n        entity.motion.start(Hop(climb: 2m/s))\n    }\n",
+    );
+    assert!(errors(&b).is_empty(), "{:?}", errors(&b));
+    let linked = b.linked.expect("the hook links");
+    let decls = declared(&backend, &linked);
+    let started = Rc::new(RefCell::new(Vec::new()));
+    let mut h = Scripted::new();
+    h.server = true;
+    fresh(&mut h, &decls, 2, false);
+    let s = Rc::clone(&started);
+    h.on("manifold:entity/motion#start", move |cx, args| {
+        let kind = String::from_utf8(cx.bytes(args[1], args[2])).unwrap();
+        let bytes = cx.bytes(args[3], args[4]);
+        s.borrow_mut().push((kind, bytes.len()));
+        ok(cx, args)
+    });
+    let mut run = Run::new(&linked, h);
+    run.dispatch("Hook", "use", (2, 20), (4, 40)).unwrap();
+    assert_eq!(
+        started.borrow().as_slice(),
+        [
+            ("motions:pull".to_string(), 32),
+            ("game:hop".to_string(), 8)
+        ],
+        "the dependency's kind, then the game's own"
+    );
+}
+
+/// What a dependent uses of a dependency's `pub var`, `pub let` and event, the
+/// dependency declares, by the same names (e2e `surface.rs`) [X4].
+#[test]
+fn a_dependencys_pub_let_and_var_getters_are_declared_as_used() {
+    let Some(backend) = backend() else { return };
+    let belts = "pub component Conveyor {
+    pub let speed = 3
+    pub var load = 0
+    pub event loaded
+
+    pub fn tell() {
+        emit loaded
+    }
+}
+
+component Loader {
+    needs belt: Conveyor
+
+    on use(user: Entity) {
+        belt.load += 5
+        belt.tell()
+    }
+}
+";
+    let mut db = Db::new(Arc::clone(&backend));
+    db.set_assets(assets());
+    db.set_file("scripts/main.pta", belts.to_string());
+    let b = db.build("belts", &Default::default());
+    assert!(errors(&b).is_empty(), "{:?}", errors(&b));
+    let callee = b.linked.expect("the belts link");
+    let names = |decls: &patina_host::Value, list: &str| -> Vec<String> {
+        items(at(at(decls, "calls"), list))
+            .iter()
+            .map(|f| text(at(f, "name")).to_string())
+            .collect()
+    };
+    let offered = names(&declared(&backend, &callee), "functions");
+    let surface = db.interface("belts");
+    let watch = "import belts.Conveyor as Belt
+
+component Watch {
+    needs belt: Belt
+    sync var seen = 0
+    sync var fast = 0
+
+    on belt.loaded {
+        seen = belt.load
+        fast = belt.speed
+    }
+}
+";
+    let mut db = Db::new(Arc::clone(&backend));
+    db.set_assets(assets());
+    db.set_file("scripts/main.pta", watch.to_string());
+    db.set_interfaces(vec![surface]);
+    let b = db.build(MOD, &Default::default());
+    assert!(errors(&b).is_empty(), "{:?}", errors(&b));
+    let caller = b.linked.expect("the watch links");
+    let used = names(&declared(&backend, &caller), "uses");
+    assert!(!used.is_empty());
+    for u in &used {
+        assert!(
+            offered.contains(u),
+            "{u} is used, and belts offers {offered:?}"
+        );
+    }
+}
+
+/// R8-4 (the owner's decision, 2026-12-05): the engine refuses a call to a component the
+/// entity lacks whether or not the caller's run read that component, so a call to a
+/// dependency's component goes straight to the host: no read of the component's base
+/// part before it (r8/quests' `patina.has.<C>`, which a client run, where the part is
+/// not staged, failed on: the grapple's presser). A player a game gave no purse still
+/// fails the claim, in the engine's words (e2e `base_questbook/runtime.rs`).
+#[test]
+fn a_call_to_a_dependencys_component_leaves_whether_the_entity_carries_it_to_the_engine() {
+    let Some(backend) = backend() else { return };
+    let caller = linked(payer(
+        &backend,
+        "component Payer {\n    on use(user: Entity with CoinPurse) {\n        user.CoinPurse.tip(1)\n    }\n}\n",
+        &[],
+    ));
+    let entry = patina_ir::remote_entry("cash::CoinPurse.tip");
+    let printed =
+        patina_ir::print::function(caller.pir.function(&entry).expect("the call's entry"));
+    let has = patina_ir::lower::has_component("CoinPurse");
+    assert!(printed.contains("patina.host.xcall"), "the call: {printed}");
+    assert!(!printed.contains(&has), "no read before it: {printed}");
+    assert!(
+        caller.pir.function(&has).is_none(),
+        "nor a read of the purse's base part"
     );
 }

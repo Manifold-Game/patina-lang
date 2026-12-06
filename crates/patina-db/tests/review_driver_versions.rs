@@ -287,3 +287,64 @@ fn a_row_from_when_an_optional_enum_was_declared_as_a_number_is_not_adopted() {
     );
     assert_eq!(newest(&s.ledger, "counter").0, 1);
 }
+
+const NICHES: &str = "component Counter {
+    sync var clicks = 0
+    sync var t: Task? = none
+    var held: Task? = none
+
+    on use(other) {
+        clicks += 1
+    }
+}
+";
+
+/// R9-4: a synced `Task?` is the engine's `Option` now, where a release before it
+/// declared the task's value alone: a row that says so is another schema, and the
+/// part is the next version. The server's `Task?` is declared as it was, and keeps
+/// its version.
+#[test]
+fn a_synced_optional_of_a_niche_declared_by_its_value_before_raises_its_version() {
+    let Some(backend) = backend() else { return };
+    let mut s = Session::new(&backend, "patina-counter", Assets::default());
+    s.ledger = ShapeLedger::parse(
+        "counter 1 held:Task? I64
+counter--public 1 clicks:int,t:Task? I64;I64
+",
+    )
+    .unwrap();
+    let b = s.save(&inline(NICHES));
+    assert_eq!(
+        declared(&b, "counter--public"),
+        (2, true),
+        "a draft of the next"
+    );
+    assert_eq!(
+        declared(&b, "counter"),
+        (1, false),
+        "the server's, as released"
+    );
+    linked(&mut s, &inline(NICHES));
+    assert_eq!(
+        newest(&s.ledger, "counter--public"),
+        (2, "clicks:int,t:Task? I64;Option(I64)".into())
+    );
+}
+
+/// R9-4: a row from before kinds were recorded, of a part whose synced `Task?` the
+/// compiler that wrote it declared by its value, is not adopted; the server's part,
+/// declared as it was, is.
+#[test]
+fn a_row_from_when_a_synced_optional_of_a_niche_was_its_value_is_not_adopted() {
+    let Some(backend) = backend() else { return };
+    let mut s = Session::new(&backend, "patina-counter", Assets::default());
+    s.ledger = ShapeLedger::parse(
+        "counter 1 held:Task?
+counter--public 1 clicks:int,t:Task?
+",
+    )
+    .unwrap();
+    let b = s.save(&inline(NICHES));
+    assert_eq!(declared(&b, "counter--public"), (2, true));
+    assert_eq!(declared(&b, "counter"), (1, false));
+}

@@ -83,3 +83,93 @@ fn a_step_reads_the_bodys_gravity() {
         [0.0, 0.0, 0.0]
     );
 }
+
+/// A step call with the player's input after gravity (engine feature
+/// `motion_step_input`): move_up, wish, aim, then jump, jump_held, sprint and sneak.
+fn step_call_with_input(
+    field: f64,
+    wish: [f32; 3],
+    aim: [f32; 3],
+    move_up: f32,
+    buttons: [bool; 4],
+) -> Vec<u8> {
+    let mut call = step_call(field, [0.0; 3], 0, 0.05, Some(9.81));
+    call.extend(move_up.to_le_bytes());
+    for v in wish.into_iter().chain(aim) {
+        call.extend(v.to_le_bytes());
+    }
+    call.extend(buttons.map(u8::from));
+    call
+}
+
+/// A motion whose answer shows what it read: `move * speed + look * rise`, and each
+/// button as a power of two upward.
+const STEER: &str = "pub struct Steer: Motion {\n    speed: float\n\n    fn step(body: Body, input: StepInput) -> Step {\n        let up: Vec3 = .up\n        var v = input.move * speed + input.look * input.rise\n        if input.jumped {\n            v = v + up * 1.0\n        }\n        if input.jumping {\n            v = v + up * 2.0\n        }\n        if input.sprinting {\n            v = v + up * 4.0\n        }\n        if input.sneaking {\n            v = v + up * 8.0\n        }\n        return .keep(v)\n    }\n}\n\ncomponent Steerer {\n    on use(user: Entity) {\n        entity.motion.start(Steer(speed: 2.0))\n    }\n}\n";
+
+/// P4 revised (2026-12-01): a step reads the player's input, where the keys point,
+/// where the body looks, the up keys and the buttons.
+#[test]
+fn a_step_reads_the_players_input() {
+    let Some(backend) = backend() else { return };
+    let b = build(&backend, &[("steer.pta", STEER)]);
+    let errors: Vec<_> = b.diagnostics.iter().filter(|d| d.is_error()).collect();
+    assert!(errors.is_empty(), "{errors:?}");
+    let linked = linked(b);
+    let mut run = Run::new(&linked, patina_interp::scripted::Scripted::new());
+    let entry = "patina.motion.Steer";
+    // move (0.5, 0, -0.25) * 2 + look (0, 0, -1) * rise 2; jumped and sneaking: 1 + 8 up.
+    assert_eq!(
+        kept(
+            &mut run,
+            entry,
+            &step_call_with_input(
+                2.0,
+                [0.5, 0.0, -0.25],
+                [0.0, 0.0, -1.0],
+                2.0,
+                [true, false, false, true]
+            )
+        ),
+        [1.0, 9.0, -2.5]
+    );
+    // jumping and sprinting: 2 + 4 up.
+    assert_eq!(
+        kept(
+            &mut run,
+            entry,
+            &step_call_with_input(2.0, [0.0; 3], [0.0; 3], 0.0, [false, true, true, false])
+        ),
+        [0.0, 6.0, 0.0]
+    );
+    // An engine from before the input sends none: no keys, no look, no buttons.
+    assert_eq!(
+        kept(
+            &mut run,
+            entry,
+            &step_call(2.0, [0.0; 3], 0, 0.05, Some(9.81))
+        ),
+        [0.0, 0.0, 0.0]
+    );
+}
+
+/// A step that reads the input needs an engine that sends it; one that doesn't read
+/// it builds against any engine.
+#[test]
+fn reading_the_input_needs_an_engine_that_sends_it() {
+    let Some(engine) = engine() else { return };
+    let mut bundle =
+        patina_host::HostBundle::read_manifold_checkout(&engine).expect("the host bundle");
+    bundle.description.features.remove("motion_step_input");
+    let backend = std::sync::Arc::new(patina_manifold::Backend::new(bundle).expect("a backend"));
+    let b = build(&backend, &[("steer.pta", STEER)]);
+    assert!(b.linked.is_none(), "it doesn't link");
+    let said: Vec<String> = b.diagnostics.iter().map(|d| d.message.clone()).collect();
+    assert!(
+        said.iter()
+            .any(|m| m.contains("motion_step_input") && m.contains("Steer")),
+        "{said:?}"
+    );
+    let fall = "pub struct Fall: Motion {\n    pull: float\n\n    fn step(body: Body, input: StepInput) -> Step {\n        return .keep(body.velocity * (input.gravity * pull))\n    }\n}\n";
+    let b = build(&backend, &[("fall.pta", fall)]);
+    assert!(b.linked.is_some(), "{:?}", b.diagnostics);
+}

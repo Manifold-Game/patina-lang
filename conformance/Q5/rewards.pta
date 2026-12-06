@@ -1,0 +1,55 @@
+// Q5: kinds of reward: Items(…), Coins(…), Choice(of: […]), Loot(table: …), TeamUnlock(…). Written out whole from examples/decisions/Q5/01-each-member-claims-their-own-whenever-they-re-on.decided.pta.
+
+pub struct Items: QuestReward {
+    item: Item
+    count: int = 1
+
+    fn give(to: Player, choice: int?) acts {
+        to.receive(ItemStack.mint(item, count: count, reason: "quest reward"))
+    }
+}
+
+// Coins of the experience's currency, into the purse every player carries.
+pub struct Coins: QuestReward {
+    amount: int
+
+    fn give(to: Player, choice: int?) acts {
+        to.CoinPurse.earn(amount, from: "quest reward")
+    }
+}
+
+// One of several rewards, the one the player chose.
+pub struct Choice: QuestReward {
+    of: [QuestReward]
+
+    fn give(to: Player, choice: int?) acts {
+        if let picked = choice {
+            if let reward = of[picked] { reward.give(to: to, choice: none) }
+        }
+    }
+}
+
+// A roll of a loot table. This struct hides the engine's `Loot` in this mod's code:
+// `engine.Loot` is the engine's [the owner's decision, 2026-12-04].
+pub struct Loot: QuestReward {
+    table: LootTable
+
+    fn give(to: Player, choice: int?) acts {
+        for stack in engine.Loot.roll(table) { to.receive(stack) }
+    }
+}
+
+// Something the player's party unlocks: given once, to the holder.
+pub struct TeamUnlock: QuestReward {
+    name: string
+
+    fn give(to: Player, choice: int?) acts {
+        if let party = to.team(Party) {
+            party.add(Unlocks)
+        }
+    }
+}
+
+component Unlocks {
+    sync(owner) var names: [string] = []
+}

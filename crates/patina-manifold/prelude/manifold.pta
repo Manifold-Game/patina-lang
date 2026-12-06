@@ -11,7 +11,9 @@
 //
 // `needs "item.give"` after a function's signature: the engine refuses the call unless
 // the mod lists that permission node under `[permissions] uses` in its `mod.toml`, and
-// the build says so first (P0445). `when owner`: only a call that gives that argument
+// the build says so first (P0445). A node the mod holds without asking (a game
+// module's script host nodes: `world.manage`, `world.set-time`, `team.manage`,
+// `message.send`) is not asked of it. `when owner`: only a call that gives that argument
 // something other than `none`. Only what always needs a node is marked: a node a call
 // needs for some runs only (who caused it, whose entity, a bag's layout) is refused by
 // the engine alone.
@@ -49,9 +51,10 @@ host event use(user: Entity) = "Entity.interacted"
 // boxes (`manifold-gameplay:touch`).
 host event touch(other: Entity) = "Entity.touch"
 
-// Show the player a chat line. Sent when the run succeeds; a failed run sends
-// nothing.
-host fn Player.tell(message: text) = "Player.tell"
+// Show the player a message, in a style (`as:`, chat when left out), for a time
+// (`for:`, the style's own when left out). Sent when the run succeeds; a failed run
+// sends nothing [M7].
+host fn Player.tell(message: text, as: Style = .chat, for: time? = none) = "Player.tell"
 
 // The player's inventory: the containers its body carries.
 host let Player.inventory: Inventory = "guest:inventory"
@@ -73,9 +76,9 @@ host let Entity.model: Model = "guest:model"
 // A part of the model, by its name in the model.
 host fn Model.part(name: string) -> Part = "guest:part"
 
-// Turn the part about its own `axis` to angle `to`, over a time, eased. Every
-// machine sees the same turn; a failed run turns nothing.
-host fn Part.turn(axis: Axis, to: angle, over: time, ease: Ease) = "guest:part.turn"
+// Turn the part about its own `axis` to angle `to`, over a time, eased (evenly when no
+// `ease` is given). Every machine sees the same turn; a failed run turns nothing.
+host fn Part.turn(axis: Axis, to: angle, over: time, ease: Ease = .linear) = "guest:part.turn"
 
 // Play a sound at the entity, for the players in its range. Sent when the run
 // succeeds.
@@ -142,9 +145,9 @@ host let World.players: [Player] = "guest:world.players"
 // as the line under a title, or as a hint [M7].
 enum Style { chat, title, subtitle, hint }
 
-// Show everyone in the world a message, in a style. Sent when the run succeeds; a
-// failed run sends nothing.
-host fn World.tell(message: text, as: Style = .chat) = "guest:world.tell"
+// Show everyone in the world a message, in a style, for a time (as `Player.tell`).
+// Sent when the run succeeds; a failed run sends nothing.
+host fn World.tell(message: text, as: Style = .chat, for: time? = none) = "guest:world.tell"
 
 // A player came into the world: they joined, arrived from another world, or came
 // back after dying.
@@ -238,6 +241,7 @@ host fn Entity.make_noise(loudness: int) = "Entity.make_noise"
 // entity's own, so things made together do not all run on the same tick. Either
 // way the interval is what the engine is answered after the code.
 host fn Entity.timer_runs(interval: time) -> bool = "guest:timer.runs"
+host fn Entity.timer_starts() -> bool = "guest:timer.starts"
 
 // ---- Motion [P4] ------------------------------------------------------------------
 
@@ -252,12 +256,21 @@ struct Body {
     on_ground: bool
 }
 
-// What one movement step knows: how long it is, and how many steps the motion has
-// run before it.
+// What one movement step knows: how long it is, how many steps the motion has run
+// before it, the body's gravity, and what its player is doing [P4, revised
+// 2026-12-01]. A body with no player (a creature), or a downed one, has no movement
+// keys and no buttons; its `look` is still where it looks.
 struct StepInput {
     dt: time
     step: int
     gravity: float        // the body's gravity this step, metres a second squared, downward
+    move: Vec3            // where the movement keys point, in the world: flat, length 0 to 1
+    look: Vec3            // the way the body looks, length 1
+    rise: float           // the up and down keys (flying, swimming), -1 to 1
+    jumped: bool          // jump was pressed this step
+    jumping: bool         // jump is held
+    sprinting: bool
+    sneaking: bool
 }
 
 // Why a motion ended.
@@ -407,10 +420,18 @@ host let Marker.position: Vec3 = "guest:placed.position"
 // next tick: until then it is `pending`. A refusal the host can foresee (the mod
 // may not spawn, or has too many) fails the run at the call.
 //
+// Spawning needs the mod's `mod.toml` to ask for `entity.spawn`, as the engine does
+// of every spawn; the build says so (P0445) [the owner's decision, 2026-12-05].
+//
 // `owner:` makes it that player's own, as a thing they built is. Without it the
 // entity is the mod's. Spawning for someone else needs the mod's `mod.toml` to ask
-// for `entity.others`; without that the run fails at the call.
-host fn World.spawn(prefab: Prefab, at: Vec3, owner: Player? = none) -> Entity needs "entity.others" when owner = "guest:spawn"
+// for `entity.others` too; without that the run fails at the call.
+//
+// `with: Bug(speed: 2.0)` gives it this mod's component `Bug` from its first tick:
+// each var named as given, the others as `Bug` declares them (the prefab's own `Bug`
+// values too), its settings the prefab's data. The thing still can't be asked
+// anything until the next tick [TIER-2 D6; reach].
+host fn World.spawn(prefab: Prefab, at: Vec3, owner: Player? = none) -> Entity needs "entity.spawn" needs "entity.others" when owner = "guest:spawn"
 
 // Whether the entity was spawned in this run and is not in the world yet. A call
 // that gives nothing, made on it from a local or a var, is made when it exists;
@@ -439,23 +460,27 @@ host let Experience.carrier: Entity = "guest:experience.carrier"
 host type WorldKind: asset(world_kind)
 
 // A world of the experience, by its id: safe to keep, in any component's var. Its own
-// components are reached as `crypt.Waves`; a world that isn't open has none, and
-// reading one fails the run.
+// components are reached as `crypt.Waves`; a world that isn't open has none: reading
+// one fails the run, and `crypt.Waves?.start()` is nothing then [O8; reach].
 host type WorldSpace: handle
 host let WorldSpace.carrier: Entity = "guest:space.carrier"
 
-// This world, as a `WorldSpace` (the save's own world in this compiler).
+// This world, as a `WorldSpace`: the one the code's entity is in [O8; reach].
 host let World.space: WorldSpace = "guest:world.space"
 
 // The open worlds of a kind, in the order they opened.
 host fn Experience.worlds(kind: WorldKind) -> [WorldSpace] = "World.of_kind"
 
-// The realm the code runs in (the save's own world's in this compiler): a named group
-// of worlds. Its own components are `realm.Questbook`; `realm.report(player, …)` and
+// The realm the code runs in (the realm of the world the code's entity is in [reach]):
+// a named group of worlds. Its own components are `realm.Questbook`; `realm.report(player, …)` and
 // `on realm.<event>` reach them too.
 host type Realm: unit
 host let realm: Realm = "guest:realm"
 
+// Opening, closing and sending between worlds need the engine's `world.manage`. A game
+// module holds it without asking; any other mod lists it under `[permissions] uses`,
+// and the server operator grants it (the build asks it of those only, P0445).
+//
 // Open a world of `kind`: it joins its kind's realm. Its id is given now, and it opens
 // once the run succeeds, at the end of the tick; a failed run opens nothing. A kind
 // the engine doesn't know, or one that can't be opened by code, fails the run.
@@ -819,8 +844,9 @@ host event settings_changed(why: SettingsChange) = "Entity.settings_changed"
 
 // Whether a place may be edited now, without editing it: the rights and the
 // protections an edit there would meet, as this run's edits act (the player who
-// caused the run, else the mod), or as `by:`. A place not loaded can't be [B6].
-host fn World.can_edit(at: BlockPos, by: Player? = none) -> bool = "guest:world.can_edit"
+// caused the run, else the mod), or as `by:`, which needs `build.act-as-player`: the
+// mod asks as that player. A place not loaded can't be [B6].
+host fn World.can_edit(at: BlockPos, by: Player? = none) -> bool needs "build.act-as-player" when by = "guest:world.can_edit"
 // Break the block at a place, leaving air, its items dropping there unless
 // `drops: false`. Checked at the call and drafted, as `set_block` is [B6].
 host fn World.break_block(at: BlockPos, drops: bool = true) fails EditError = "guest:world.break_block"
@@ -886,8 +912,11 @@ host type DamageType: asset(damage_type)
 
 // Deal `amount` damage of `kind` to the entity through the engine's damage pipeline:
 // its resistances apply, and it can die of it. `by` is who dealt it, named as the
-// killer; none is the world's.
-host fn Entity.damage(amount: float, kind: DamageType, by: Entity? = none) = "Entity.damage"
+// killer; none is the world's. With a `region` it is an exact hit on that region of
+// the entity's rig (`region: @base:head`, or a trace's `hit.region`), as a traced
+// shot lands: the region's own damage rules apply and the entity hears `Vitals.hit`
+// after `damaged`. Without one (or `none`) it is area damage, which strikes no region.
+host fn Entity.damage(amount: float, kind: DamageType, by: Entity? = none, region: HitRegion? = none) = "Entity.damage"
 
 // Heal the entity by `amount`, up to its most; a dead one isn't healed. `by` is who
 // healed it.
@@ -976,13 +1005,14 @@ host type Screen: asset(screen)
 // Open a screen for the player. A screen about an entity takes it `on:`, one with what
 // the screen needs. It opens when the run succeeds, and not if the run fails. In client
 // code (`me.open_screen(…)`) it opens on this machine at once, about what this machine
-// has: never a screen about a team.
+// has: never a screen about a team, nor one that shows an entity's `sync(viewers)` vars.
 host fn Player.open_screen(screen: Screen, on: Entity? = none) = "guest:screen.open"
 
 // Close the screen the player has open: in client code, on this machine.
 host fn Player.close_screen(screen: Screen) = "guest:screen.close"
 
-// Whether the player has the screen open.
+// Whether the player has the screen open: in client code (`me.has_screen_open(…)`),
+// whether this machine has it open, one the server opened or one client code opened here.
 host fn Player.has_screen_open(screen: Screen) -> bool = "guest:screen.is_open"
 
 // Open a screen for every player on the team; a screen about the team is about this
@@ -993,8 +1023,8 @@ host fn Team.open_screen(screen: Screen, on: Entity? = none) = "guest:screen.ope
 host fn World.open_screen(screen: Screen, on: Entity? = none) = "guest:screen.open_world"
 
 // A screen the server opened has closed, for any reason: heard by the components of
-// what it is about (the entity, the team's, the player's for a screen about them, the
-// world's) [C5].
+// what it is about (the entity, the team's, the world's, the realm's, the player's for a
+// screen about them or the experience) [C5].
 host event screen_closed(player: Player, screen: Screen) = "Entity.screen_closed"
 // ---- Vitals [base-lib-2] ------------------------------------------------------------
 // The engine's damage receiver (`manifold-gameplay:damage-receiver`): what the damage
@@ -1063,11 +1093,22 @@ host event Item.load(slot: Slot) = "guest:item.load"
 
 // ---- Areas and fills [B6; world-fill] -------------------------------------------------
 
-// An area of the world: a shape and its parts. Only boxes so far; other shapes come
-// as cases of their own, so a `match` over an area has `else`. A box holds the cells
-// from the smaller to the larger of each coordinate, both ends in, whichever corner
-// is written first: `Area.box(a, to: b)`.
-enum Area { box(from: BlockPos, to: BlockPos) }
+// An area of the world: a shape and its parts. More shapes may come as cases of
+// their own, so a `match` over an area has `else`.
+// - A box holds the cells from the smaller to the larger of each coordinate, both
+//   ends in, whichever corner is written first: `Area.box(a, to: b)`.
+// - A sphere holds the cells whose offset from its centre cell is no longer than its
+//   radius (`dx² + dy² + dz² <= r²`): `Area.sphere(centre, radius: 4)`. Radius 0 is
+//   the centre alone.
+// - A column stands on its base cell: the cells `height` high from the base up, no
+//   further from its axis than its radius (`dx² + dz² <= r²`):
+//   `Area.column(base, radius: 2, height: 5)`. Radius 0 is one cell wide.
+// A negative radius is taken as 0, a height under 1 as 1 [TIER-2 A6].
+enum Area {
+    box(from: BlockPos, to: BlockPos),
+    sphere(centre: BlockPos, radius: int),
+    column(base: BlockPos, radius: int, height: int),
+}
 
 // Why a fill failed: the engine refused it, saying why (a protection, a place not
 // loaded, too many cells, too many fills at once), or another edit changed its cells
@@ -1076,8 +1117,10 @@ enum FillError { refused(reason: string), conflict }
 
 // Fill an area with a block, over ticks: written `wait world.fill(area, with: @kind)`,
 // it gives how many cells changed once the fill is done. It acts as `set_block` does:
-// the player who caused the run, else the mod [B6].
-host fn World.fill(area: Area, with: Block) -> int fails FillError = "guest:world.fill"
+// the player who caused the run, else the mod [B6]. Any shape: a sphere or a column
+// fills the cells it holds. With `undo: true` it gives the `Edit`, which can be
+// reverted [TIER-2 A6].
+host fn World.fill(area: Area, with: Block, undo: bool = false) -> int fails FillError = "guest:world.fill"
 
 // ---- A screen about a block [C5; screens-text-1] -----------------------------------------
 // (After every binding before it, so each keeps its place.)
@@ -1238,10 +1281,12 @@ host fn Camera.set_mode(mode: CameraMode) = "guest:camera.set_mode"
 // a vertical field of view of `fov` (held to 10deg..150deg; the player's own when
 // none), at once or blended over `over` (held to 10 s). Yaw 0deg looks north (along
 // -z), and a positive yaw turns left: 90deg looks west, -90deg east, 180deg south.
-// Pitch 0deg looks level, a positive one up: -90deg looks straight down. Top-down
-// keeps looking straight down and takes only the place. Refused in first person: ask
-// for a detached mode first.
-host fn Camera.move_to(place: Vec3, yaw: angle, pitch: angle, fov: angle? = none, over: time = 0s) = "guest:camera.move_to"
+// Pitch 0deg looks level, a positive one up: -90deg looks straight down. A `yaw` or a
+// `pitch` left out keeps the camera's own, as it looks this frame: `move_to(spot,
+// pitch: -60deg)` tilts it and keeps where it faces. Top-down keeps looking straight
+// down and takes only the place. Refused in first person: ask for a detached mode
+// first.
+host fn Camera.move_to(place: Vec3, yaw: angle? = none, pitch: angle? = none, fov: angle? = none, over: time = 0s) = "guest:camera.move_to"
 // The spectator camera's fly speed while this mod holds the camera: above 0, held to
 // 1,000 m/s.
 host fn Camera.set_fly_speed(speed: speed) = "guest:camera.set_fly_speed"
@@ -1359,3 +1404,287 @@ host let Hit.block: BlockPos? = "guest:hit.block"
 // realm this world (the save's own in this compiler) is in. A world in no realm, or a
 // realm with no components of its own, fails the run.
 host let Realm.carrier: Entity = "guest:realm.carrier"
+
+// ---- Places and blocks, and what an area holds [TIER-2 A1] -----------------------------
+// (Last, so every binding above keeps its place.)
+
+// The block a place is in: each of its numbers rounded down, `spot.block`.
+host let Vec3.block: BlockPos = "guest:vec.block"
+// The place at a block's centre, `cell.centre`.
+host let BlockPos.centre: Vec3 = "guest:pos.centre"
+// How many cells of an area hold a block of that type, through this tick's edits:
+// `world.count(@circuit:pad, in: area)`. An area is read whole or not at all: one of
+// more than 32,768 cells, or with a part not loaded, fails the run.
+host fn World.count(kind: Block, in: Area) -> int = "guest:world.count"
+// The cells of an area that hold a block of that type, at most `at_most` of them, in
+// the order `area.cells` lists them, through this tick's edits:
+// `world.find(@circuit:pad, in: area, at_most: 64)`. Read as `count` reads.
+host fn World.find(kind: Block, in: Area, at_most: int) -> [BlockPos] = "guest:world.find"
+
+// ---- What a player may do [TIER-2 A2] ----------------------------------------------------
+// (Last, so every binding above keeps its place.)
+
+// Whether the player holds a permission node: one the mod declares in mod.toml
+// (`[[permissions.declare]]`) or lists under `[permissions] uses`, which the build
+// checks of a node written as text. A player who isn't connected holds none. Client
+// code asks it of `me` alone, from what the server last sent this machine: for greying
+// a button, while the server checks again.
+host fn Player.may(node: string) -> bool = "guest:player.may"
+// Whether the player is one of the server's admins. Client code's, of `me`, as `may`.
+host let Player.is_admin: bool = "guest:player.is_admin"
+// The player's value of a limit (`[[limits]]` in mod.toml): none for a limit the game
+// doesn't declare, or a player who isn't connected. Client code's, of `me`, as `may`.
+host fn Player.limit(name: string) -> int? = "guest:player.limit"
+
+// ---- A notice on the player's screen [TIER-2 A3] -------------------------------------
+// (Last, so every binding above keeps its place.)
+
+// How a notice is shown. There is no "success": a result is the game's to show.
+enum NoticeLevel { info, warn, error }
+// A notice in the status bar of this machine's screen, from client code, of `me`:
+// `me.notify("Not enough charge")`, `me.notify(t, level: .warn)`. For what only this
+// machine knows (a click refused before any request); the server tells a player with
+// `tell`. Not for routine results: the engine keeps a few of a mod's at once and drops
+// the rest. Asked of another player, the run faults.
+host fn Player.notify(message: text, level: NoticeLevel = .info) = "guest:client.notify"
+
+// ---- Analytics events [TIER-2 A4] ----------------------------------------------------
+// (Last, so every binding above keeps its place.)
+
+// The experience's analytics: events its team exports beside the engine's own.
+host type Analytics: unit
+host let analytics: Analytics = "guest:analytics"
+// Record an event: its name written out (lowercase letters, digits and `_ . -`; the
+// engine puts the mod's id in front), then up to 32 fields, each labelled with its key
+// and a bool, an int, a number or a string: `analytics.emit("wave.end", wave: 3,
+// won: true)`. The build checks the name and the keys. From server or client code
+// (the engine sends a client's to its server, as the player's). Best effort: over 100
+// a second a side, events are dropped.
+host fn Analytics.emit(name: string) = "guest:analytics.emit"
+
+// ---- The world's day [TIER-2 A5] -----------------------------------------------------
+// (Last, so every binding above keeps its place.)
+
+// Which day it is, counted from the world's first, which is day 0 (as the engine's
+// `/time` counts them). 0 in a world with no day.
+host let Clock.day: int = "guest:clock.day"
+// How long a day lasts, at the normal time scale: the world's planet's day. 0s in a
+// world with no day.
+host let Clock.day_length: time = "guest:clock.day_length"
+// Set the time of day, keeping the day: `world.clock.set(.noon)`, `set(20:00)`. A
+// time of day may be named: `.midnight`, `.dawn` (06:00), `.noon` and `.dusk`
+// (18:00). It lands after the tick's scripts, and a failed run's is dropped. Needs
+// `world.set-time`: a game module holds it without asking; any other mod lists it in
+// mod.toml.
+host fn Clock.set(to: TimeOfDay) needs "world.set-time" = "guest:clock.set"
+
+// ---- Area edits [TIER-2 A6] ----------------------------------------------------------
+// (Last, so every binding above keeps its place.)
+
+// An edit of an area that can be undone: what `wait world.fill(…, undo: true)` and
+// `wait world.replace(…, undo: true)` give. `changed` is how many cells it changed;
+// `id` is the engine's for it, which `revert` takes. Kept in a var, it lasts as long
+// as the world: the engine keeps what it undoes until it is reverted.
+struct Edit {
+    changed: int
+    id: int
+}
+
+// Replace one kind of block with another in an area, over ticks: written
+// `wait world.replace(@base:grass, with: @base:dirt, in: area)`, every cell holding a
+// block of the first kind gets the second (its default value); the rest keep theirs.
+// It gives how many cells changed, and acts as `world.fill` does.
+host fn World.replace(of: Block, with: Block, in: Area, undo: bool = false) -> int fails FillError = "guest:world.replace"
+
+// Undo an edit, over ticks: written `wait edit.revert()`, every cell it changed gets
+// back what it held before, as one edit. It fails `conflict`, writing nothing, when
+// another edit has changed one of those cells since, and `refused` when there is
+// nothing to undo (an edit reverted already, or not made with `undo: true`). It gives
+// how many cells it changed back.
+host fn Edit.revert() -> int fails FillError = "guest:edit.revert"
+
+// ---- Protected areas [TIER-2 A7] -----------------------------------------------------
+// (Last, so every binding above keeps its place.)
+
+// Keep an area of the run's world from being edited by anyone who doesn't hold a
+// permission node: `world.protect(track, unless: "circuit.build", reason: "The track
+// is the minions'")`. A player without the node is refused, shown the reason, and so
+// is another mod's edit; the mod's own edits pass. The node is one the mod declares
+// in mod.toml or lists under `[permissions] uses` (P0442). Protecting an area already
+// protected gives it this node and reason. A protection is saved with the world and
+// back when it loads; `until_restart: true` keeps one only while the server runs, for
+// one tied to something a restart ends. Server code.
+host fn World.protect(area: Area, unless: string, reason: text, until_restart: bool = false) = "guest:world.protect"
+// Stop protecting an area: the protection made for exactly this area. Nothing if
+// there is none.
+host fn World.unprotect(area: Area) = "guest:world.unprotect"
+
+// ---- A block's screen closing [C5; screens-text-1 E3, lang/block-items] ----------------
+// (Last, so every binding above keeps its place.)
+
+// A screen about one of the block's cells (one it opened `on: block`) closed for a
+// player, for any reason: heard by the type the cell holds then, with the block as it
+// is. Its edits act as the mod, as a component's `on screen_closed` does.
+host event Block.screen_closed(player: Player, screen: Screen) = "guest:block.screen_closed"
+
+// ---- The engine calls criterion 2 waited on [reach] ------------------------------------
+// (After the block screen event, so every binding above keeps its place.)
+
+// End every instance of `effect` the entity has, now, whatever time it had left:
+// `foe.remove_effect(@base:effect/slowness)`. An effect it doesn't have is nothing.
+// Checked at the call and sent when the run succeeds, as `apply_effect` is. Server
+// code [reach: bulk-14's E9].
+host fn Entity.remove_effect(effect: Effect) = "Entity.remove_effect"
+
+// A stat, by key (`manifold:stat`): `@base:stat/max_health`.
+host type Stat: asset(stat)
+// The entity's value of a stat now, after its modifiers and effects (a resource
+// stat's current value): `foe.stat(@base:stat/speed)`. `none` when the entity has no
+// such stat, or is gone. A key the game has no stat of fails the run. Server code:
+// predicted code reads one inside `server { }` [reach: bulk-14's E10].
+host fn Entity.stat(of: Stat) -> float? = "Entity.stat"
+
+// What this machine's player aims at with the crosshair this frame
+// (`manifold:cursor_target_view`): client code's, like `pointer`. It is cast from the
+// player's eye along the view, within the world's reach, as breaking and placing
+// are; not through a free cursor (`pointer.block` is the cursor's).
+host type Crosshair: unit
+host let crosshair: Crosshair = "guest:crosshair"
+// The block the crosshair is on, what breaking acts on: `none` with nothing in reach,
+// an entity nearer along the view, or no camera yet.
+host let Crosshair.block: BlockPos? = "guest:crosshair.block"
+// The cell in front of the face the crosshair is on, where placing puts a block:
+// `none` when `block` is.
+host let Crosshair.place: BlockPos? = "guest:crosshair.place"
+
+// The entity an opened world's own components are on, or `none` while the world
+// isn't open (`carrier` fails the run then). `crypt.Waves?.start()` reads it: the
+// call when the world is open, else nothing [reach: O8].
+host let WorldSpace.open_carrier: Entity? = "guest:space.open_carrier"
+
+// ---- Item ids (O6, the owner's decision of 2026-12-04) --------------------------------
+// (Last, so every binding above keeps its place.)
+
+// An item's id: the same for that item wherever it is, as it moves between slots and
+// between players, and the same on the server and the holder's machine, so predicted
+// code may pass it. Two of a unique kind are two items; stacks of one kind and data
+// are one. It compares with `==`, keys a map and crosses to another mod's `pub fn`,
+// and is no number. It lasts the session: a reload may change it, so a server
+// component's var doesn't keep one.
+host type ItemId: handle
+// The id of the item this code runs for: `item.id`.
+host let ThisItem.id: ItemId = "guest:item.id"
+
+// ---- A zone's area [B6; text-areas] --------------------------------------------------
+// (Last, so every binding above keeps its place.)
+
+// The area a zone covers: the block cells the entity's trigger volume holds where it
+// stands now, a box. The zone's archetype's data file declares the volume
+// (`"manifold-ai:trigger-volume": (size: (6, 6, 6))`), the one the engine watches for
+// `zone_entered` and `zone_left`; it holds the cells whose centre is inside it, `size`
+// cells across on each axis. `none` for an entity with no trigger volume, one of no
+// size, or one that is gone. In the zone's world: `world.protect(zone.area ?? return,
+// …)` from code running there. Server code [B6; the owner's decision, 2026-12-04].
+host let Entity.area: Area? = "Entity.area"
+
+// ---- A hit's region [P5; hits-spawns: the owner's decision 6, 2026-12-04] -------------
+// (Last, so every binding above keeps its place.)
+
+// A region of a rig's hit volumes, by its key: a skeleton profile's region (base's
+// humanoid profile has `@base:head`, `@base:torso`, `@base:arm_l`, …) or one a model's
+// `body_regions` names (`@mymod:tail`). Every model of a profile names a region alike.
+host type HitRegion: asset(hit_region)
+// The region of the rig the trace hit: `none` for a block, or a body with no hit
+// volumes. Server and predicted code's, as `normal` is: both machines name it alike.
+host let Hit.region: HitRegion? = "guest:hit.region"
+// An exact hit landed on this entity, heard straight after its damage: the region of
+// its rig it struck, who dealt it (the hit's owner: a turret's owner, an arrow's
+// shooter; none for the world) and whether it killed. Area damage strikes no region,
+// so it raises none.
+host event Vitals.hit(region: HitRegion, by: Entity?, killed: bool) = "Entity.hit_region"
+
+// ---- An item's own cooldown (O6, the owner's decision of 2026-12-04) ----
+// (Last, so every binding above keeps its place.)
+// Whether item `item`'s own cooldown `key` has run out, read on this entity, the
+// body the item is active on. The time is the item's: it runs down wherever the
+// item is and follows it to whoever holds it next. In predicted code, the
+// presser's own body; in server code, at the player's next press.
+host fn Entity.item_cooldown_ready(key: string, item: ItemId) -> bool = "Reaction.item_cooldown_ready_of"
+// Start item `item`'s own cooldown `key`, for a time: kept on the item, and on
+// this entity, the body it is active on, which sees it at once in predicted code.
+host fn Entity.start_item_cooldown(key: string, item: ItemId, for: time) = "Reaction.start_item_cooldown_of"
+
+// ---- A team's messages [M7; decisions 542, 583] ----
+// (Last, so every binding above keeps its place.)
+// Show every player of the team a message, in a style, for a time (as `Player.tell`):
+// its members, online or not, by the engine's team list. Sent when the run succeeds;
+// a failed run sends nothing.
+host fn Team.tell(message: text, as: Style = .chat, for: time? = none) = "guest:team.tell"
+
+// ---- A block's container [B3; the owner's decision, 2026-12-04] ----
+// (Last, so every binding above keeps its place.)
+// The container the block's own cell holds, which a block names by needing it:
+// `needs storage: Inventory`. Its definition names its layout, which says its slots
+// (`traits: { "manifold:container_layout": "base:chest" }`). Its functions are an
+// inventory's: `take`, `give`, `has`, `count`, `has_room_for`. In the block's `on
+// broken`, it is what the container held when the block broke: read and taken from,
+// never given to; what the run leaves spills at the block after it.
+host let ThisBlock.Inventory: Inventory = "guest:block.inventory"
+// Lay every stack of a block's container on the ground at the block: what a broken
+// chest does. Bags in it stay. Only a block's container drops so: an entity's
+// inventory fails the run.
+host fn Inventory.drop_all() needs "item.edit" = "guest:inventory.drop_all"
+
+// ---- A gizmo's arrow [E5; r6/editor] ----
+// (Last, so every binding above keeps its place.)
+host type ArrowHandle: unit
+// An arrow from a place along a direction, `length` long: its tip is dragged along
+// the direction.
+host fn Handles.arrow(from: Vec3, along: Vec3, length: distance) -> ArrowHandle = "guest:handle.arrow"
+// Tie the arrow to a distance setting of the gizmo's component: dragging its tip
+// sets it, snapping to `snap`. Undoable and saved, as typing it in the inspector is.
+host fn ArrowHandle.drag(sets: distance, snap: distance = 0m) = "guest:handle.drag"
+
+// ---- A gizmo's point and box [E5; A2, the owner's decision, 2026-12-05] ----
+// (Last, so every binding above keeps its place.)
+host type PointHandle: unit
+// A point at a place in the entity's frame, as a `Vec3` setting holds it: the point
+// is dragged anywhere.
+host fn Handles.point(at: Vec3) -> PointHandle = "guest:handle.point"
+// Tie the point to a `Vec3` setting of the gizmo's component: dragging it sets the
+// place, each axis snapping to `snap`. Undoable and saved, as typing it in the
+// inspector is.
+host fn PointHandle.drag(sets: Vec3, snap: distance = 0m) = "guest:handle.drag"
+host type BoxHandle: unit
+// A box of a size centred on a place, both in the entity's frame: its faces are
+// dragged, each opposite face moving with it.
+host fn Handles.box(at: Vec3, size: Vec3) -> BoxHandle = "guest:handle.box"
+// Tie the box to a `Vec3` setting of the gizmo's component that holds its size:
+// dragging a face sets it, each axis snapping to `snap`.
+host fn BoxHandle.drag(sets: Vec3, snap: distance = 0m) = "guest:handle.drag"
+
+// ---- Movement settings [P4's second lever; r7/engine-levers] ----
+// A player's body's movement settings (`entity.movement`): the lever beside motions,
+// for what a whole body does for a while, as a motion is for one move [P4].
+host type Movement: entity
+host let Entity.movement: Movement = "guest:movement"
+// The gravity the body falls under, as a multiple of its world's: 1 is the world's
+// own, 0.5 falls half as fast, 0 floats. None for a body no player controls (a
+// creature has no movement settings). Server code's.
+host let Movement.gravity: float? = "Entity.movement_gravity"
+// Set it, from 0 to 4 (`entity.movement.gravity = 0.5`). It takes effect when the run
+// succeeds, from the player's next press, on both machines: the player's machine
+// predicts its steps with it, so nothing jumps. A motion running at the time steps
+// with it too (`input.gravity`). It lasts until set again or the player leaves; it
+// isn't saved. Server code's: predicted code sets it in `server { }`. A value outside
+// 0 to 4, or a body no player controls, fails the run. The mod lists
+// `entity.movement` under `[permissions] uses` (setting it back to 1 needs nothing).
+host set Movement.gravity: float needs "entity.movement" = "Entity.set_movement_gravity"
+
+// ---- A place in the entity's frame, in the world [A2; r8/lang] ----
+// (Last, so every binding above keeps its place.)
+// Where a place written in the entity's frame (a place setting: x east, y up, z
+// south of the entity as it was placed) is in the world now: turned about the up axis
+// by the way the entity faces, and moved to its feet. `entity.world_place(of:
+// spawn_at)` is where the `spawn_at` setting points. Server code's.
+host fn Entity.world_place(of: Vec3) -> Vec3 = "guest:entity.world_place"

@@ -38,7 +38,7 @@ wasm = \"hill.component.wasm\"
 data_format = 1
 
 [deps]
-base-logic = \"^0.3\"
+base-logic = \"^0.5\"
 
 [runtime]
 memory = \"scratch\"

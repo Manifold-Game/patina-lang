@@ -9,22 +9,28 @@
 
 pub mod assets;
 pub mod bindings;
+pub mod block_cells;
 pub mod block_defs;
+pub mod block_inventory;
 pub mod blocks;
 pub mod body;
 pub mod brain_defs;
 pub mod brushes;
 pub mod calling;
+pub mod carry;
 pub mod client;
 pub mod codec;
 pub mod creature;
 pub mod data_kinds;
+pub mod data_time;
 pub mod decls;
 pub mod event_waits;
 pub mod fill;
 pub mod frames;
 pub mod gizmos;
 pub use patina_wasm::ship;
+pub mod analytics;
+pub mod day;
 pub mod glue;
 pub mod glue_ext;
 pub mod hooks;
@@ -33,10 +39,13 @@ pub mod items;
 pub mod motion;
 pub mod offers;
 pub mod package;
+pub mod perms;
 pub mod predicted;
+pub mod protect;
 pub mod requests;
 pub mod ron;
 pub mod screens;
+pub mod shapes;
 pub mod start;
 pub mod tasks;
 pub mod timers;
@@ -45,6 +54,7 @@ pub mod wire;
 pub mod world;
 pub mod worlds;
 pub mod xcalls;
+pub mod zones;
 
 use patina_host::HostBundle;
 use patina_ir::lower::Lowered;
@@ -157,6 +167,11 @@ pub enum BodyRef {
     /// The function the compiler made for a setting or `var` a brain names as a
     /// target, by its place in `patina_sema::brains::target_getters` [H2].
     Getter(usize),
+    /// The check a block timer's code opens with when it reads only the world, by
+    /// its handler's index: the block system asks it once for the type's blocks
+    /// due in one world in one tick (`patina_sema::blocks::world_check`, the engine
+    /// note of B4).
+    Check(usize),
     /// A copy of generic function `.0` for the struct types a call gives it, the
     /// mod's `.1`th copy [X3; generics per type].
     Instance(usize, usize),
@@ -181,6 +196,10 @@ pub struct LinkInput<'a> {
     /// The platform nodes the mod's own operations use (`mod.toml`'s `[permissions]
     /// uses`): the host scopes a mod's `mod-self` operations by these.
     pub uses: &'a [String],
+    /// The mod's `mod.toml` as written: the nodes and limits it declares
+    /// (`[[permissions.declare]]`, `[[limits]]`) go in its declarations, where the
+    /// engine reads them [TIER-2 A2]. None declares nothing.
+    pub manifest: Option<&'a str>,
     /// The mod's amount types (`pub amount Coins`), by index.
     pub amounts: &'a [String],
     /// The amount types of `amounts` that are a dependency's, by index, each with
@@ -220,6 +239,16 @@ pub struct LinkInput<'a> {
     /// The mod's data files, by path under `data/`: the text its archetypes write
     /// for its components is read from them [data-text-keys].
     pub data: &'a std::collections::BTreeMap<String, String>,
+    /// A release of the mod declared [`tasks::PLAYER_FRAME`]'s wait site (its
+    /// shape ledger's [`tasks::PLAYER_FRAME_ROW`]): this build keeps declaring it,
+    /// and keeps reading it off a paused task's stack, so no task a release paused
+    /// is lost [B6; the owner's Q36, 2026-12-05].
+    pub player_frame_kept: bool,
+    /// By component index, each synced optional of a niche an older release saved
+    /// by its value alone, which this build declares as the engine's `Option`: the
+    /// saved field's name and the var's index. The component's upgrade answers a
+    /// saved 0 with `None` ([`upgrade::Upgrade::carries`]) [R9-4].
+    pub niche_carries: std::collections::BTreeMap<usize, Vec<(String, usize)>>,
 }
 
 /// A linked module: the component and what goes with it.
@@ -240,6 +269,9 @@ pub struct Linked {
     /// `enki:brush` at `^1.1`, with its fuel hint, for a mod with brushes [E1; rung
     /// 16].
     pub extends: Vec<brushes::Extends>,
+    /// The module declares [`tasks::PLAYER_FRAME`]'s wait site: a publish records
+    /// so in the shape ledger, and every later release keeps declaring it [Q36].
+    pub player_frame: bool,
 }
 
 /// Each struct's decoder, each trait's skip function, each kind's reads and each
@@ -268,6 +300,9 @@ fn data_fns(
                         || n.starts_with(codec::DATA_SKIP)
                         || n.starts_with(codec::DATA_BYTES)
                         || n.starts_with(patina_ir::DATA_CALL_STRUCT)
+                        || n == patina_ir::DATA_CALL_SCRIPT
+                        || n == data_time::READ
+                        || n == data_time::WRITE
                         || n.starts_with(patina_ir::TRAIT_NAMES))
                     && !have.contains(n)
                 {
@@ -279,7 +314,18 @@ fn data_fns(
             break;
         }
         for n in wanted {
-            if let Some(k) = n.strip_prefix(patina_ir::DATA_ALL) {
+            if n == data_time::READ {
+                // A data file's time, read from its text [R8-5].
+                let f = data_time::read_fn(m);
+                m.functions.push(f);
+            } else if n == data_time::WRITE {
+                m.functions.push(data_time::write_fn());
+            } else if n == patina_ir::DATA_CALL_SCRIPT {
+                // A `Script` another mod's data names, called through the host [Q1;
+                // the owner's decision, 2026-12-05].
+                let f = glue.data_call_script_fn(m)?;
+                m.functions.push(f);
+            } else if let Some(k) = n.strip_prefix(patina_ir::DATA_ALL) {
                 let k: usize = k.parse().map_err(|_| format!("`{n}` names no kind"))?;
                 let kind = prelude
                     .data_kinds
@@ -885,15 +931,18 @@ impl Backend {
         // place; this holds whatever reaches the backend).
         let motions: Vec<String> = input
             .prelude
-            .traits
-            .iter()
-            .position(|t| t.name == "Motion")
+            .host_trait("Motion")
+            .map(usize::from)
             .map(|t| {
                 input
                     .prelude
                     .structs
                     .iter()
-                    .filter(|s| s.traits.contains(&(t as u16)))
+                    // A dependency's motion is its own to declare, whatever the mod
+                    // holds it as (`base_player.Tether`) [P4; X1].
+                    .filter(|s| {
+                        s.traits.contains(&(t as u16)) && !input.prelude.is_foreign(&s.name)
+                    })
                     .map(|s| s.name.clone())
                     .collect()
             })
@@ -951,7 +1000,7 @@ impl Backend {
                     }
                     for ev in &input.prelude.traits[t as usize].events {
                         glue.trait_raises
-                            .entry((c.name.clone(), ev.clone()))
+                            .entry((c.name.clone(), ev.name.clone()))
                             .or_default()
                             .push((offer, offers::trait_key(input.prelude, t)));
                     }
@@ -1171,6 +1220,7 @@ impl Backend {
                             player: None,
                             other: None,
                             reach: reach(input.components, ci),
+                            pressed: h.script.is_none() && self.server_press(c, h),
                         });
                         dispatches.len() - 1
                     }
@@ -1242,8 +1292,10 @@ impl Backend {
         // are gathered: each calls its trait's entry for the mod's own things
         // [lists-seams S6].
         for name in calling::called_with_prefix(&m, "patina.each.") {
-            let found = name.split_once('.').and_then(|(tname, fname)| {
-                let t = input.prelude.traits.iter().position(|x| x.name == tname)?;
+            // The trait's name may hold a `.` (`two.Glow`, held by its mod's name),
+            // its function's never [X1].
+            let found = name.rsplit_once('.').and_then(|(tname, fname)| {
+                let t = usize::from(input.prelude.trait_named(tname)?);
                 let method = input.prelude.traits[t]
                     .fns
                     .iter()
@@ -1272,8 +1324,10 @@ impl Backend {
         }
         let mut thunks: Vec<Thunk> = Vec::new();
         for name in calling::called_with_prefix(&m, "patina.trait.") {
-            let found = name.split_once('.').and_then(|(tname, fname)| {
-                let t = input.prelude.traits.iter().position(|x| x.name == tname)?;
+            // The trait's name may hold a `.` (`two.Glow`, held by its mod's name),
+            // its function's never [X1].
+            let found = name.rsplit_once('.').and_then(|(tname, fname)| {
+                let t = usize::from(input.prelude.trait_named(tname)?);
                 let method = input.prelude.traits[t]
                     .fns
                     .iter()
@@ -1351,70 +1405,98 @@ impl Backend {
             let after = text(&mut m, "` are shorter than its declared fields");
             m.functions.push(codec::short_fn(before, after));
         }
+        // Each part with its codecs' names; then the part a block's cell keeps of a
+        // component it needs, when it differs from the component's own (its coins
+        // left out, its maps of items or coins last), under names of its own [B3].
+        let mut coded: Vec<(&Frame<'_>, decls::Part, String, String)> = Vec::new();
         for fr in &frames {
             for part in &fr.parts {
-                if part.vars.is_empty() {
-                    continue;
-                }
-                let short = part.key(input.key_ns);
-                let short = (
-                    patina_ir::Operand::Data(m.data(short.as_bytes().to_vec())),
-                    patina_ir::Operand::I32(short.len() as i32),
+                coded.push((
+                    fr,
+                    part.clone(),
+                    glue::decode_name(input.key_ns, part),
+                    glue::encode_name(input.key_ns, part),
+                ));
+            }
+        }
+        for fr in &frames {
+            let c = fr.component;
+            let needed = input
+                .components
+                .iter()
+                .any(|b| b.is_block() && b.needs.iter().any(|n| n.component == c.name));
+            if !needed || c.foreign.is_some() {
+                continue;
+            }
+            if let Some(part) = decls::held_part(c)
+                && !decls::held_part_is_own(c, &part)
+            {
+                let (decode, encode) = blocks::held_codec_names(input.key_ns, &part);
+                coded.push((fr, part, decode, encode));
+            }
+        }
+        for (fr, part, decode_name, encode_name) in &coded {
+            if part.vars.is_empty() {
+                continue;
+            }
+            let short = part.key(input.key_ns);
+            let short = (
+                patina_ir::Operand::Data(m.data(short.as_bytes().to_vec())),
+                patina_ir::Operand::I32(short.len() as i32),
+            );
+            let mut decoder = codec::part_decoder(
+                decode_name,
+                fr.component,
+                part,
+                &fr.layout,
+                &|ty| self.asset_glue(ty),
+                short,
+                true,
+            );
+            // A part that holds a map is read whole at every run: its varints
+            // are read by the reader with no loop.
+            if part
+                .vars
+                .iter()
+                .any(|&i| !part.settings && matches!(fr.component.vars[i].ty, Ty::Map(_)))
+            {
+                codec::rename_calls(
+                    &mut decoder.body,
+                    codec::VARINT_READ,
+                    codec::VARINT_READ_ROWS,
                 );
-                let mut decoder = codec::part_decoder(
-                    &glue::decode_name(input.key_ns, part),
+                glue::add_once(&mut m, codec::varint_read_rows());
+            }
+            m.functions.push(decoder);
+            if !part.settings {
+                // A list var's words for a list longer than the engine keeps
+                // [lang-core-2]: in a module only when it has one.
+                let too_many: Vec<(usize, (patina_ir::Operand, patina_ir::Operand))> = part
+                    .vars
+                    .iter()
+                    .filter(|&&i| matches!(fr.component.vars[i].ty, Ty::List(_)))
+                    .map(|&i| {
+                        let words = format!(
+                            "`{}` holds more than 65,536 items, the most a list kept in a var holds",
+                            fr.component.vars[i].name
+                        );
+                        let len = words.len() as i32;
+                        (
+                            i,
+                            (
+                                patina_ir::Operand::Data(m.data(words.into_bytes())),
+                                patina_ir::Operand::I32(len),
+                            ),
+                        )
+                    })
+                    .collect();
+                m.functions.push(codec::part_encoder(
+                    encode_name,
                     fr.component,
                     part,
                     &fr.layout,
-                    &|ty| self.asset_glue(ty),
-                    short,
-                    true,
-                );
-                // A part that holds a map is read whole at every run: its varints
-                // are read by the reader with no loop.
-                if part
-                    .vars
-                    .iter()
-                    .any(|&i| !part.settings && matches!(fr.component.vars[i].ty, Ty::Map(_)))
-                {
-                    codec::rename_calls(
-                        &mut decoder.body,
-                        codec::VARINT_READ,
-                        codec::VARINT_READ_ROWS,
-                    );
-                    glue::add_once(&mut m, codec::varint_read_rows());
-                }
-                m.functions.push(decoder);
-                if !part.settings {
-                    // A list var's words for a list longer than the engine keeps
-                    // [lang-core-2]: in a module only when it has one.
-                    let too_many: Vec<(usize, (patina_ir::Operand, patina_ir::Operand))> = part
-                        .vars
-                        .iter()
-                        .filter(|&&i| matches!(fr.component.vars[i].ty, Ty::List(_)))
-                        .map(|&i| {
-                            let words = format!(
-                                "`{}` holds more than 65,536 items, the most a list kept in a var holds",
-                                fr.component.vars[i].name
-                            );
-                            let len = words.len() as i32;
-                            (
-                                i,
-                                (
-                                    patina_ir::Operand::Data(m.data(words.into_bytes())),
-                                    patina_ir::Operand::I32(len),
-                                ),
-                            )
-                        })
-                        .collect();
-                    m.functions.push(codec::part_encoder(
-                        &glue::encode_name(input.key_ns, part),
-                        fr.component,
-                        part,
-                        &fr.layout,
-                        &too_many,
-                    ));
-                }
+                    &too_many,
+                ));
             }
         }
         // An item's state parts: decoded from its stack's state into its frame, and
@@ -1513,23 +1595,35 @@ impl Backend {
                             .iter()
                             .any(|f| f.public || (f.internal && self.reads_callers())))
             });
-        // `print`, at each level code writes at.
-        let mut levels: std::collections::BTreeSet<u8> = Default::default();
+        // `print`, at each level code writes at, of words and of text for each
+        // reader (screens-text-1 E5).
+        let mut levels: std::collections::BTreeSet<(bool, u8)> = Default::default();
         for f in &m.functions {
             each_inst(&f.body, &mut |i| {
                 if let patina_ir::Inst::Call {
                     callee: patina_ir::Callee::Func(n),
                     ..
                 } = i
-                    && let Some(level) = n.strip_prefix(patina_ir::PRINT)
-                    && let Ok(level) = level.parse::<u8>()
                 {
-                    levels.insert(level);
+                    let (text, level) = match n.strip_prefix(patina_ir::PRINT_TEXT) {
+                        Some(level) => (true, level),
+                        None => match n.strip_prefix(patina_ir::PRINT) {
+                            Some(level) => (false, level),
+                            None => return,
+                        },
+                    };
+                    if let Ok(level) = level.parse::<u8>() {
+                        levels.insert((text, level));
+                    }
                 }
             });
         }
-        for level in levels {
-            let f = glue.print_fn(&mut m, level)?;
+        for (text, level) in levels {
+            let f = if text {
+                glue.print_text_fn(&mut m, level)?
+            } else {
+                glue.print_fn(&mut m, level)?
+            };
             m.functions.push(f);
         }
         // Components code adds: each one's parts, inserted with their starting
@@ -1596,11 +1690,20 @@ impl Backend {
                     .into(),
             );
         }
+        // An area's flat values, for the glue that reads one [TIER-2 A1].
+        glue.area = input
+            .prelude
+            .host_ty("Area")
+            .map(patina_ir::lower::flat)
+            .unwrap_or_default();
         // Code that waits for a fill [B6; world-fill]: on an engine that fills.
-        glue.fills = m
-            .functions
-            .iter()
-            .any(|f| calls(&f.body, patina_ir::lower::FILL));
+        let edits = |name: &str| m.functions.iter().any(|f| calls(&f.body, name));
+        let (fills, replaces, reverts) = (
+            edits(patina_ir::lower::FILL),
+            edits(patina_ir::lower::REPLACE),
+            edits(patina_ir::lower::REVERT),
+        );
+        glue.fills = fills || replaces || reverts;
         if glue.fills {
             if self.bundle.description.features.get("world_fill") != Some(&true) {
                 return Err(
@@ -1610,11 +1713,21 @@ impl Backend {
             }
             let area = input
                 .prelude
-                .ty("Area")
+                .host_ty("Area")
                 .map(patina_ir::lower::flat)
                 .ok_or("the prelude has no `Area`")?;
-            let f = glue.fill_fn(&mut m, &area)?;
-            m.functions.push(f);
+            if fills {
+                let f = glue.fill_fn(&mut m, &area)?;
+                m.functions.push(f);
+            }
+            if replaces {
+                let f = glue.replace_fn(&mut m, &area)?;
+                m.functions.push(f);
+            }
+            if reverts {
+                let f = glue.revert_fn(&mut m)?;
+                m.functions.push(f);
+            }
             m.functions.push(glue.fill_done_fn());
         }
         let own = format!("{}:", input.key_ns);
@@ -1654,6 +1767,31 @@ impl Backend {
             .map(|c| c.name.clone())
             .collect();
         glue.client_components.replace(client_names.clone());
+        glue.block_components.replace(
+            input
+                .components
+                .iter()
+                .filter(|c| c.is_block())
+                .map(|c| c.name.clone())
+                .collect(),
+        );
+        // The components a block needs that keep items or coins [B3].
+        glue.block_cells.replace(
+            input
+                .components
+                .iter()
+                .filter(|c| {
+                    c.is_component()
+                        && c.foreign.is_none()
+                        && decls::holds_cells(c)
+                        && input
+                            .components
+                            .iter()
+                            .any(|b| b.is_block() && b.needs.iter().any(|n| n.component == c.name))
+                })
+                .map(|c| c.name.clone())
+                .collect(),
+        );
         glue.world_screens.replace(
             input
                 .prelude
@@ -1664,12 +1802,79 @@ impl Backend {
                 .collect(),
         );
         glue.lower_host(&mut m)?;
+        // Code that edits as the run's player: its player-caused runs keep them, and
+        // its started calls carry them [B6]. So is code that calls another mod's
+        // functions, against an engine that carries the player into them: the player
+        // follows the call [Q34, Q38]. A mod a release of which kept the player at a
+        // paused task's bottom keeps reading it there [Q36].
+        glue.acts = blocks::edits_as_player(glue.fills, &m)
+            || (carry::engine_carries(&self.bundle.description.features)
+                && carry::calls_other_mods(&m, input.prelude, input.foreign))
+            || input.player_frame_kept;
+        // Whose world `world` is [O8; reach].
+        if m.functions.iter().any(|f| calls(&f.body, blocks::HERE_SET)) {
+            let f = glue.here_set_fn(&mut m);
+            m.functions.push(f);
+        }
+        // `world.spawn(…, with: Bug(…))` or `with: [Bug(…), Glow(…)]`: a spawn for
+        // each list of components and sets of vars a call gives [TIER-2 D6; reach;
+        // the owner's decision 7, 2026-12-04].
+        let mut spawns_with: std::collections::BTreeSet<String> = Default::default();
+        for f in &m.functions {
+            each_inst(&f.body, &mut |i| {
+                if let patina_ir::Inst::Call {
+                    callee: patina_ir::Callee::Func(n),
+                    ..
+                } = i
+                    && world::spawn_with_of(n).is_some()
+                {
+                    spawns_with.insert(n.clone());
+                }
+            });
+        }
+        for n in &spawns_with {
+            let Some(groups) = world::spawn_with_of(n) else {
+                continue;
+            };
+            let mut with = Vec::with_capacity(groups.len());
+            for (ci, mask) in groups {
+                let fr = frames
+                    .get(ci)
+                    .ok_or("`with:` names a component with no frame (a compiler bug)")?;
+                with.push((fr, ci, mask));
+            }
+            let f = glue.spawn_with_fn(&mut m, &with)?;
+            m.functions.push(f);
+        }
         // The screen calls the mod makes [C5, P6; items-screens-1].
         for name in screens::GLUE {
             if m.functions.iter().any(|f| calls(&f.body, name)) {
                 let f = glue.screen_fn(&mut m, name)?;
                 m.functions.push(f);
             }
+        }
+        // Each shape of analytics event the mod emits, server or client [TIER-2 A4].
+        let emitted: std::collections::BTreeSet<String> = m
+            .functions
+            .iter()
+            .flat_map(|f| {
+                let mut out = Vec::new();
+                each_inst(&f.body, &mut |i| {
+                    if let patina_ir::Inst::Call {
+                        callee: patina_ir::Callee::Func(n),
+                        ..
+                    } = i
+                        && let Some(desc) = n.strip_prefix(analytics::EMIT)
+                    {
+                        out.push(desc.to_string());
+                    }
+                });
+                out
+            })
+            .collect();
+        for desc in emitted {
+            let f = glue.emit_fn(&mut m, &desc)?;
+            m.functions.push(f);
         }
         // The text runtime the mod's text calls: a mod with no text made of values
         // carries none [C11; screens-text-1]. One may call another (`plain` writes a
@@ -1757,6 +1962,32 @@ impl Backend {
             if any(&m, client::SOCKET) {
                 let f = glue.socket_fn(&mut m)?;
                 m.functions.push(f);
+            }
+            if any(&m, client::DRAWN) {
+                let f = glue.drawn_fn(&mut m)?;
+                m.functions.push(f);
+            }
+            // What this machine's player may do [TIER-2 A2].
+            for p in perms::PermCall::ALL {
+                if any(&m, p.client_glue()) {
+                    let f = glue.own_perm_fn(&mut m, p)?;
+                    m.functions.push(f);
+                }
+            }
+            // Client code's reads of another entity's components, and of its
+            // world's, realm's and experience's [D3].
+            if any(&m, client::CARRIER) {
+                let f = glue.carrier_fn(&mut m)?;
+                m.functions.push(f);
+            }
+            for c in 0..frames.len() {
+                for kind in ["sync", "owner", "settings"] {
+                    let name = patina_ir::remote_part_name(c as u16, kind);
+                    if any(&m, &name) {
+                        let f = glue.remote_part_fn(&mut m, c, kind, &frames)?;
+                        m.functions.push(f);
+                    }
+                }
             }
             // Each request client code sends [A7; items-screens-1].
             let sent: std::collections::BTreeSet<String> = m
@@ -1854,6 +2085,14 @@ impl Backend {
                     m.functions.push(f);
                 }
             }
+            // The camera moved [tier 1]: before the camera's members, whose forward
+            // `move_to` reads for an angle not given.
+            for name in client::CAMERA_CONTROL_FNS {
+                if any(&m, name) {
+                    let f = glue.camera_control_fn(&mut m, name)?;
+                    m.functions.push(f);
+                }
+            }
             for name in client::CAMERA_FNS {
                 if any(&m, name) {
                     let f = glue.camera_fn(&mut m, name)?;
@@ -1866,6 +2105,12 @@ impl Backend {
                     m.functions.push(f);
                 }
             }
+            for name in client::CROSSHAIR_FNS {
+                if any(&m, name) {
+                    let f = glue.crosshair_fn(&mut m, name)?;
+                    m.functions.push(f);
+                }
+            }
             // Input contexts and rumble [tier 1].
             for name in client::INPUT_CONTEXT_FNS {
                 if any(&m, name) {
@@ -1873,12 +2118,9 @@ impl Backend {
                     m.functions.push(f);
                 }
             }
-            // The camera moved [tier 1].
-            for name in client::CAMERA_CONTROL_FNS {
-                if any(&m, name) {
-                    let f = glue.camera_control_fn(&mut m, name)?;
-                    m.functions.push(f);
-                }
+            if any(&m, client::NOTIFY) {
+                let f = glue.notify_fn(&mut m)?;
+                m.functions.push(f);
             }
             if any(&m, client::RUMBLE) {
                 let f = glue.rumble_fn(&mut m)?;
@@ -2188,8 +2430,10 @@ impl Backend {
         // The trait functions the mod's items call on their own stacks, through
         // `calls.call-on-item` [items-1, R12.5].
         for name in calling::called_with_prefix(&m, "patina.item_trait.") {
-            let found = name.split_once('.').and_then(|(tname, fname)| {
-                let t = input.prelude.traits.iter().position(|x| x.name == tname)?;
+            // The trait's name may hold a `.` (`two.Glow`, held by its mod's name),
+            // its function's never [X1].
+            let found = name.rsplit_once('.').and_then(|(tname, fname)| {
+                let t = usize::from(input.prelude.trait_named(tname)?);
                 let method = input.prelude.traits[t]
                     .fns
                     .iter()
@@ -2234,6 +2478,12 @@ impl Backend {
                 fname,
             ));
         }
+        // A `Script` a dependent's data names, called through `calls.call-script`
+        // [Q1]: declared as the struct calls are, so the host stages what the
+        // script's offer reads.
+        if !calling::called_with_prefix(&m, patina_ir::DATA_CALL_SCRIPT).is_empty() {
+            struct_calls.push(offers::script_shape());
+        }
         method_calls.sort_unstable();
         method_calls.dedup();
         // A trait other mods can name that the mod offers nowhere itself is
@@ -2274,7 +2524,7 @@ impl Backend {
             (region, everywhere)
         };
         let search_of = |name: &str| -> calling::Near {
-            let t = input.prelude.traits.iter().position(|x| x.name == name);
+            let t = input.prelude.trait_named(name).map(usize::from);
             match (t.is_some_and(near), searched(name)) {
                 (true, (true, false)) => calling::Near::Region,
                 (true, (true, true)) => calling::Near::RegionAndEverywhere,
@@ -2397,7 +2647,7 @@ impl Backend {
             .map(|th| th.t)
             .collect();
         for name in &trait_queries {
-            let Some(t) = input.prelude.traits.iter().position(|x| x.name == *name) else {
+            let Some(t) = input.prelude.trait_named(name).map(usize::from) else {
                 return Err(format!("a body asks for `{name}`, which is no trait"));
             };
             let f = if offers::crosses(input.prelude, t as u16) {
@@ -2458,7 +2708,7 @@ impl Backend {
             for h in &c.handlers {
                 if let Some((owner, _)) = &h.script
                     && let Some(name) = patina_sema::items::owner_trait(owner)
-                    && let Some(t) = input.prelude.traits.iter().position(|x| x.name == name)
+                    && let Some(t) = input.prelude.trait_named(name).map(usize::from)
                 {
                     traits_used.push(t as u16);
                 }
@@ -2553,6 +2803,13 @@ impl Backend {
             });
             reaches.push(reach(input.components, *ci));
             wait_sites.extend(lowered.sites_wait.iter().cloned());
+        }
+        // A started call keeps the player whose run started it at its stack's
+        // bottom, a frame the engine keeps as any other [B6].
+        // Once a release declares it, every later one does [Q36].
+        let player_frame = glue.acts && (!resumables.is_empty() || input.player_frame_kept);
+        if player_frame {
+            wait_sites.push(tasks::player_frame_site_decl());
         }
         // `on load`: a component whose paused call was lost hears it [M4].
         let mut loads: Vec<tasks::WorldDispatch<'_>> = Vec::new();
@@ -2706,6 +2963,14 @@ impl Backend {
                 &item_defaults,
             )?;
             system_fns.push(sys.name.clone());
+            // A resumed call finds the player its run's edits act as again [B6].
+            if calls(&sys.body, patina_ir::lower::task_rt::PLAYER_AGAIN)
+                && m.function(patina_ir::lower::task_rt::PLAYER_AGAIN)
+                    .is_none()
+            {
+                let f = glue.player_again_fn(&mut m)?;
+                m.functions.push(f);
+            }
             m.functions.push(sys);
             systems.push(SystemDecl {
                 name: tasks::SYSTEM_TASKS.into(),
@@ -2801,14 +3066,42 @@ impl Backend {
                     continue;
                 };
                 let hc = &input.components[ni];
+                // Coins and maps of items or coins are kept in the engine's cells on
+                // the block, which an engine without them has none of [B3].
+                let cells = decls::holds_cells(hc);
+                if cells && self.bundle.description.features.get("block_cells") != Some(&true) {
+                    return Err(format!(
+                        "`{}` keeps items or coins on `{}`'s cells, and this engine keeps none on a block (it has no `block_cells`)",
+                        hc.name, c.name
+                    ));
+                }
                 let Some(part) = decls::held_part(hc) else {
+                    // Only coins: no record, its frame starts empty.
+                    if cells {
+                        held.push(blocks::HeldNeed {
+                            index: ni as u16,
+                            name: hc.name.clone(),
+                            decode: String::new(),
+                            encode: String::new(),
+                            key: String::new(),
+                            default: Vec::new(),
+                            record: false,
+                        });
+                    }
                     continue;
+                };
+                let (decode, encode) = match decls::held_part_is_own(hc, &part) {
+                    true => (
+                        glue::decode_name(input.key_ns, &part),
+                        glue::encode_name(input.key_ns, &part),
+                    ),
+                    false => blocks::held_codec_names(input.key_ns, &part),
                 };
                 held.push(blocks::HeldNeed {
                     index: ni as u16,
                     name: hc.name.clone(),
-                    decode: glue::decode_name(input.key_ns, &part),
-                    encode: glue::encode_name(input.key_ns, &part),
+                    decode,
+                    encode,
                     key: decls::held_key(input.key_ns, &part),
                     default: decls::default_bytes(
                         hc,
@@ -2818,6 +3111,7 @@ impl Backend {
                         self.text_form(input.mod_id).as_ref(),
                         decls::component_words(&self.bundle),
                     )?,
+                    record: true,
                 });
             }
             let mut r = blocks::BlockRuns {
@@ -2831,9 +3125,11 @@ impl Backend {
                 placed: None,
                 broken: None,
                 neighbour: None,
+                screen_closed: None,
             };
             // The kinds of block event the type is heard for (`BlockEventDecl`):
-            // 1 placed, 2 broken, 4 neighbour changed, 8 used.
+            // 1 placed, 2 broken, 4 neighbour changed, 8 used, 16 a screen about
+            // the cell closed.
             let mut kinds = 0u8;
             for (hi, h) in c.handlers.iter().enumerate() {
                 let label = labels
@@ -2870,11 +3166,26 @@ impl Backend {
                         ));
                     }
                     let label = labels.get(&(ci, BodyRef::Fn(fi))).copied().unwrap_or(0);
-                    r.timers.push((
-                        format!("{}:{}", input.mod_id, h.qualified),
-                        f.qualified.clone(),
+                    // The world check its code opens with, when the compiler made one.
+                    let check = input
+                        .bodies
+                        .iter()
+                        .any(|(c, which, _)| *c == ci && *which == BodyRef::Check(hi))
+                        .then(|| patina_sema::blocks::world_check_name(&h.qualified));
+                    // Held in a world where the check is false, on an engine with
+                    // block-timer guards; a range timer keeps a due per block and is
+                    // asked for each record instead.
+                    let guard = (check.is_some()
+                        && self.resolved.block_timer_held.is_some()
+                        && !matches!(form, patina_sema::items::BlockTimer::Range(..)))
+                    .then(|| h.qualified.clone());
+                    r.timers.push(blocks::BlockTimer {
+                        key: format!("{}:{}", input.mod_id, h.qualified),
+                        function: f.qualified.clone(),
                         label,
-                    ));
+                        check,
+                        guard,
+                    });
                     block_timer_decls.push(decls::BlockTimerDecl {
                         name: h.qualified.clone(),
                         block_type: key.clone(),
@@ -2893,6 +3204,16 @@ impl Backend {
                 } else if h.event == "neighbour_changed" {
                     r.neighbour = Some((h, label));
                     kinds |= 4;
+                } else if h.event == "screen_closed" {
+                    // Its screen's close, addressed to its cell [C5; screens-text-1 E3].
+                    if self.bundle.description.features.get("block_screen_closed") != Some(&true) {
+                        return Err(format!(
+                            "this engine doesn't tell a block its screen closed (`block_screen_closed`, screens-text-1 E3): `{}` isn't built against it",
+                            h.qualified
+                        ));
+                    }
+                    r.screen_closed = Some((h, label));
+                    kinds |= 16;
                 } else if h.event == "catch_up" {
                     r.catch_up = Some((h, label));
                     block_catch_ups.push(key.clone());
@@ -2924,6 +3245,17 @@ impl Backend {
                 }
                 glue::add_once(&mut m, f);
             }
+            // A block's screen's close finds its player again by their lasting id
+            // [C5; screens-text-1 E3].
+            if m.function(patina_ir::lower::task_rt::PLAYER_AGAIN)
+                .is_none()
+                && m.functions
+                    .iter()
+                    .any(|f| calls(&f.body, patina_ir::lower::task_rt::PLAYER_AGAIN))
+            {
+                let f = glue.player_again_fn(&mut m)?;
+                m.functions.push(f);
+            }
             systems.push(SystemDecl {
                 name: blocks::SYSTEM_BLOCKS.into(),
                 read_set: vec![],
@@ -2951,6 +3283,13 @@ impl Backend {
             }
             if block_runs.iter().any(|r| !r.events.is_empty()) {
                 bits |= 1 << bb.script_event;
+            }
+            if let Some((held, _)) = self.resolved.block_timer_held
+                && block_runs
+                    .iter()
+                    .any(|r| r.timers.iter().any(|t| t.guard.is_some()))
+            {
+                bits |= 1 << held;
             }
             handlers.push(HandlerDecl {
                 system: blocks::SYSTEM_BLOCKS.into(),
@@ -2997,8 +3336,11 @@ impl Backend {
                 let f = glue.request_fn(&mut m, r, &frames, text)?;
                 m.functions.push(f);
             }
-            m.functions
-                .push(requests::values_fn(requests::full(&requests), text));
+            m.functions.push(requests::values_fn(
+                requests::full(&requests),
+                text,
+                requests::places(&requests),
+            ));
             // A record a request carries is found in its kind's entries [rung 13].
             data_fns(&mut m, &glue, input.prelude)?;
             if m.function(patina_ir::lower::task_rt::PLAYER_AGAIN)
@@ -3032,6 +3374,23 @@ impl Backend {
                     });
                 }
             }
+        }
+        // A realm's screen closing is heard on the realm's carrier, which the engine
+        // names as its subject (`realm_screen_closed`; the owner's decision,
+        // 2026-12-05). An engine that names none tells the player's body instead,
+        // where the realm's components never hear it.
+        if !closes.is_empty()
+            && input
+                .prelude
+                .screens
+                .iter()
+                .any(|(_, about)| about == "realm")
+            && self.bundle.description.features.get("realm_screen_closed") != Some(&true)
+        {
+            return Err(format!(
+                "this engine doesn't tell a realm's components its screen closed (`realm_screen_closed`): `{}` isn't built against it",
+                closes[0].handler.qualified
+            ));
         }
         if !closes.is_empty() {
             for d in &closes {
@@ -3322,6 +3681,7 @@ impl Backend {
                         reach: reach(input.components, ci),
                         decl: run.decl,
                         at: first_pos(&run.body),
+                        starts: c.handlers[hi].every.as_deref() == Some("start"),
                         limited: timers::reaches(
                             &m,
                             &f.qualified,
@@ -3387,15 +3747,26 @@ impl Backend {
         }
         // Upgrades: one function per component with `upgrade(old)`, which the
         // engine calls through `plugin-calls` [O5].
+        // A component whose older releases saved an optional of a niche by its value
+        // has one too, which carries a saved none as `None` [R9-4].
         let ups: Vec<upgrade::Upgrade<'_>> = input
             .components
             .iter()
             .enumerate()
-            .filter(|(ci, c)| c.upgrade.is_some() && labels.contains_key(&(*ci, BodyRef::Upgrade)))
-            .map(|(component, sig)| upgrade::Upgrade {
-                component,
-                sig,
-                prelude: input.prelude,
+            .filter_map(|(component, sig)| {
+                let written =
+                    sig.upgrade.is_some() && labels.contains_key(&(component, BodyRef::Upgrade));
+                let carries = input
+                    .niche_carries
+                    .get(&component)
+                    .map_or(&[][..], Vec::as_slice);
+                (written || !carries.is_empty()).then_some(upgrade::Upgrade {
+                    component,
+                    sig,
+                    prelude: input.prelude,
+                    written,
+                    carries,
+                })
             })
             .collect();
         if !ups.is_empty() {
@@ -3424,7 +3795,7 @@ impl Backend {
                 writes: vec![],
                 predicted: false,
                 callers: None,
-                domains: false,
+                domains: decls::FnDomains::None,
             })
             .collect();
         // Predicted handlers [P2]: each a function the engine calls through
@@ -3630,7 +4001,7 @@ impl Backend {
                 writes: all_writes.clone(),
                 predicted: true,
                 callers: None,
-                domains: true,
+                domains: decls::FnDomains::System,
             });
             for &c in &p.reach {
                 let s = decls::snake(&input.components[c].name);
@@ -3674,7 +4045,10 @@ impl Backend {
                     function: id,
                     target: format!("{}:{}", input.key_ns, decls::snake(&p.comp.name)),
                     release: Some(p.sig.event_id) == self.resolved.release_event,
-                    motion_ended: false,
+                    // The end of a motion the item's own reaction started: the
+                    // engine hands it to that item alone (Q42).
+                    motion_ended: !p.server_only
+                        && Some(p.sig.event_id) == self.resolved.motion_ended_event,
                     action: p.sig.action.clone().unwrap_or_default(),
                     writes: Vec::new(),
                     name: p.sig.display_name(&p.comp.name),
@@ -3721,17 +4095,44 @@ impl Backend {
                 }
             }
         }
+        // Client code reads the settings of a component it needs [D2], or of one on
+        // another entity [D3]: that component's settings part goes to every machine
+        // that sees the entity. A body with no summary may read any of its needs'.
+        for (ci, c) in input.components.iter().enumerate() {
+            if c.client.is_none() {
+                continue;
+            }
+            let bodies: Vec<_> = input
+                .access
+                .range((ci, BodyRef::Handler(0))..)
+                .take_while(|((k, _), _)| *k == ci)
+                .map(|(_, a)| a)
+                .collect();
+            for (ni, other) in input.components.iter().enumerate() {
+                if other.client.is_some() || other.settings.is_empty() {
+                    continue;
+                }
+                let needed = c.needs.iter().any(|n| n.component == other.name);
+                let read = (bodies.is_empty() && needed)
+                    || bodies.iter().any(|a| a.reads_settings(ni as u16));
+                let s = decls::snake(&other.name);
+                if read && !replicated.contains(&s) {
+                    replicated.push(s);
+                }
+            }
+        }
         // Motions [P4]: each struct offering the prelude's `Motion` is a motion
         // kind, its `step` a function the engine calls through `plugin-calls` in
         // its compute-only mode, on both machines.
         let mut motion_kinds: Vec<(String, u64)> = Vec::new();
         let mut motion_entries: Vec<(u64, String)> = Vec::new();
-        if let Some(t) = input.prelude.traits.iter().position(|t| t.name == "Motion") {
+        if let Some(t) = input.prelude.host_trait("Motion").map(usize::from) {
             for s in input
                 .prelude
                 .structs
                 .iter()
-                .filter(|s| s.traits.contains(&(t as u16)))
+                // The mod's own: a dependency's motion is that mod's kind [P4; X1].
+                .filter(|s| s.traits.contains(&(t as u16)) && !input.prelude.is_foreign(&s.name))
             {
                 let Some(ci) = input
                     .components
@@ -3755,6 +4156,24 @@ impl Backend {
                     ty: s.ty,
                     step: input.components[ci].fns[fi].qualified.clone(),
                 };
+                // A step that reads the player's input needs an engine that sends
+                // it [P4, revised 2026-12-01]; an older one would hand it zeros.
+                if self
+                    .bundle
+                    .description
+                    .features
+                    .get(motion::STEP_INPUT_FEATURE)
+                    != Some(&true)
+                    && m.functions
+                        .iter()
+                        .any(|f| f.name == kind.step && motion::reads_input(f))
+                {
+                    return Err(format!(
+                        "`{}`'s step reads the player's input (`input.move`, `look`, `rise` or a button), which this engine doesn't send a motion (`{}`): build against an engine that has it",
+                        kind.name,
+                        motion::STEP_INPUT_FEATURE
+                    ));
+                }
                 let f = glue.motion_entry(&mut m, &kind)?;
                 m.functions.push(f);
                 let id = kind.function_id(input.mod_id);
@@ -3768,7 +4187,7 @@ impl Backend {
                     writes: vec![],
                     predicted: true,
                     callers: None,
-                    domains: false,
+                    domains: decls::FnDomains::None,
                 });
             }
         }
@@ -3794,6 +4213,18 @@ impl Backend {
             let name = patina_ir::lower::has_component(&c.name);
             if m.function(&name).is_none() && m.functions.iter().any(|f| calls(&f.body, &name)) {
                 let f = glue.foreign_has_fn(&mut m, c)?;
+                m.functions.push(f);
+            }
+        }
+        // `with Brain`: a part of the engine's an entity may have, which the checker
+        // takes as a component [F12]: asked of the engine (`brain.has-brain`).
+        for t in &input.prelude.types {
+            let name = patina_ir::lower::has_component(&t.name);
+            if m.function(&name).is_none()
+                && patina_sema::items::host_part(input.prelude, &t.name)
+                && m.functions.iter().any(|f| calls(&f.body, &name))
+            {
+                let f = glue.host_has_fn(&mut m, &t.name)?;
                 m.functions.push(f);
             }
         }
@@ -3836,6 +4267,14 @@ impl Backend {
         // A block type's offers are under its offer id [E7]; a glue mod's, under the
         // dependency's component type it names [crossmod-1 G].
         let offer_id = |c: &ComponentSig| -> Result<u64, String> {
+            // A glue mod's for a dependency's block type, under that type's offer id,
+            // its key as the dependency's surface names it [X3; the owner's
+            // decision, 2026-12-05].
+            if patina_sema::items::is_glue_block(c) {
+                let key = c.glue_for.as_ref().and_then(|g| g.block.as_ref());
+                let key = key.ok_or_else(|| format!("`{}` names no block type's key", c.name))?;
+                return Ok(blocks::block_offer_id(key));
+            }
             if let Some(patina_sema::Ty::Remote(ci)) = c.holder.self_ty()
                 && patina_sema::items::is_glue(c)
             {
@@ -3924,6 +4363,14 @@ impl Backend {
                     glue.item_offer_entry(&mut m, o, input.prelude, &frames, &kind, &defaults)?;
                 item_offer_entries.push((id, f.name.clone()));
                 f
+            } else if patina_sema::items::is_glue_block(o.comp) {
+                // A glue mod's for a dependency's block type: called on one of its
+                // cells, through the mod's block export [X3; the owner's decision,
+                // 2026-12-05].
+                let f = glue.glue_block_offer_entry(o, input.prelude)?;
+                block_offer_entries.push((id, f.name.clone()));
+                block_fails |= tf.fails.is_some();
+                f
             } else if patina_sema::items::is_glue(o.comp) {
                 let f = glue.glue_offer_entry(&mut m, o, input.prelude)?;
                 offer_entries.push((id, f.name.clone()));
@@ -3934,7 +4381,11 @@ impl Backend {
                 f
             };
             // One that can fail answers its failure marked [crossmod-1].
-            if tf.fails.is_some() && !o.comp.is_block() && !o.comp.is_item() {
+            if tf.fails.is_some()
+                && !o.comp.is_block()
+                && !o.comp.is_item()
+                && !patina_sema::items::is_glue_block(o.comp)
+            {
                 failing_entries.insert(f.name.clone());
             }
             m.functions.push(f);
@@ -3977,7 +4428,7 @@ impl Backend {
                 writes,
                 predicted: false,
                 callers: None,
-                domains: true,
+                domains: decls::FnDomains::System,
             });
             offer_decls.push(decls::OfferDecl {
                 component: offer_id(o.comp)?,
@@ -4034,7 +4485,7 @@ impl Backend {
                 predicted: false,
                 // A trait's offer is called through the trait, by any mod [K5].
                 callers: None,
-                domains: true,
+                domains: decls::FnDomains::System,
             });
             offer_decls.push(decls::OfferDecl {
                 component: offer,
@@ -4049,6 +4500,48 @@ impl Backend {
         if !struct_offers.is_empty() {
             // The decoders and skip functions what a struct holds asks for.
             data_fns(&mut m, &glue, input.prelude)?;
+        }
+        // Each `Script` the mod's data names in a dependency's struct: the world
+        // component's function, offered under the script's key (`<mod>::<name>`)
+        // for the dependency's `calls.call-script`. It computes only, so it declares
+        // no write, and any mod reaches it, as a struct's offer [Q1; the owner's
+        // decision, 2026-12-05].
+        let scripts =
+            patina_sema::data::script_targets(&input.prelude.scripts_offered, input.components);
+        if !scripts.is_empty() && !glue.resolved.script_calls {
+            return Err(format!(
+                "the mod's data names `{}` in a dependency's struct, which the dependency calls through the engine, and this engine can't (`features.script_calls`): build against an engine that has it",
+                scripts[0].0
+            ));
+        }
+        for (written, ci, fi) in &scripts {
+            let c = &input.components[*ci];
+            let getter = patina_sema::brains::world_hook_name(&c.name, &c.fns[*fi].name);
+            let qualified = offers::script_fn_name(written);
+            let id = offers::function_id(input.mod_id, &qualified);
+            if functions.iter().any(|d| d.id == id) {
+                continue;
+            }
+            let f = glue.script_offer_entry(&frames, written, &getter);
+            offer_entries.push((id, f.name.clone()));
+            m.functions.push(f);
+            functions.push(decls::FunctionDecl {
+                id,
+                name: offers::function_name(input.mod_id, &qualified),
+                signature: offers::script_shape(),
+                reads: all_parts.clone(),
+                writes: Vec::new(),
+                predicted: false,
+                callers: None,
+                // A script computes only [Q1]: it may look at the world, never
+                // change it.
+                domains: decls::FnDomains::Read,
+            });
+            offer_decls.push(decls::OfferDecl {
+                component: offers::script_offer_id(&format!("{}::{written}", input.mod_id)),
+                method: offers::script_shape(),
+                function: id,
+            });
         }
         // The `pub fn`s of the mod's own `pub` components: what a dependent's code
         // calls on an entity, through the host, by the function's id [X4; rung 13].
@@ -4118,7 +4611,7 @@ impl Backend {
                         writes,
                         predicted: input.predictable.contains(&f.qualified),
                         callers: internal.then(Vec::new),
-                        domains: true,
+                        domains: decls::FnDomains::System,
                     });
                 }
             }
@@ -4155,7 +4648,7 @@ impl Backend {
                         predicted: input.predictable.contains(&f.qualified),
                         // A dependency's free function: any mod that lists it [K2c].
                         callers: None,
-                        domains: true,
+                        domains: decls::FnDomains::System,
                     });
                 }
             }
@@ -4183,7 +4676,13 @@ impl Backend {
             .ok_or("the host's fail codes have no `other`")? as u16;
         for h in &hooks {
             let access = input.access.get(&(h.component, h.body));
-            let hreach = reach(input.components, h.component);
+            // A world component's hook touches nothing of the creature: it calls its
+            // function on the world's carrier [H2].
+            let hreach = if h.world {
+                Vec::new()
+            } else {
+                reach(input.components, h.component)
+            };
             let touch = match access {
                 Some(a) => frames::Touch::of(&frames, a),
                 None => frames::Touch::all(&frames),
@@ -4230,7 +4729,13 @@ impl Backend {
                     writes: writes.clone(),
                     predicted: false,
                     callers: None,
-                    domains: true,
+                    // A score, a condition and a target compute only [H3]: they may
+                    // look at the world, never change it. A task acts.
+                    domains: if h.shape == patina_sema::brains::SlotShape::Task {
+                        decls::FnDomains::System
+                    } else {
+                        decls::FnDomains::Read
+                    },
                 });
             }
             for name in &h.names {
@@ -4251,8 +4756,10 @@ impl Backend {
                         .then(|| h.function_id(input.mod_id, hooks::Part::Stop)),
                     // Its component's base part, which an archetype carries when
                     // it has the component (D15).
+                    // A world component's: none, so any creature links it.
                     component: decls::parts(h.comp)
                         .first()
+                        .filter(|_| !h.world)
                         .map_or(0, |base| decls::type_id(&base.key(input.key_ns))),
                     sites: if h.shape == patina_sema::brains::SlotShape::Task {
                         hook_waits.clone()
@@ -4635,6 +5142,18 @@ impl Backend {
         if let Some(f) = m.functions.iter_mut().find(|f| f.name == runtime::ALLOC) {
             say_at_traps(&mut f.body, &said);
         }
+        // The run's player follows each call into another mod, and the entries
+        // other mods call run as the player each call carries [Q34, Q38].
+        glue.carry_run_player(&mut m)?;
+        // A press's run finds its presser among the players [Q35].
+        if m.function(glue::FIND_PLAYER).is_none()
+            && m.functions
+                .iter()
+                .any(|f| calls(&f.body, glue::FIND_PLAYER))
+        {
+            let fp = glue.find_player_fn(&mut m)?;
+            m.functions.push(fp);
+        }
         // Glue added after the host instructions were lowered may fail the run.
         if m.function(glue_ext::FAIL_HERE).is_none() {
             let f = glue.fail_here(&mut m)?;
@@ -4661,6 +5180,7 @@ impl Backend {
                     .any(|i| i.module.starts_with("manifold:entity/brain@")),
                 mod_id: input.mod_id,
                 components: input.components,
+                foreign: input.foreign,
                 prelude: input.prelude,
                 systems: &systems,
                 client_systems: &client_systems,
@@ -4670,6 +5190,10 @@ impl Backend {
                 persist: input.persist,
                 drafts: input.drafts,
                 uses: input.uses,
+                declared: &input
+                    .manifest
+                    .map(package::declared_of_mod_toml)
+                    .unwrap_or_default(),
                 amounts: input.amounts,
                 amount_owners: input.amount_owners,
                 asset_registries: &self.resolved.asset_registries,
@@ -4731,6 +5255,20 @@ impl Backend {
         let names: Vec<&str> = system_fns.iter().map(String::as_str).collect();
         let client_names: Vec<&str> = client_fns.iter().map(String::as_str).collect();
         glue.exports(&mut m, declarations.clone(), &names, &client_names)?;
+        // The world a run's entity is in, asked in one place for all that read it
+        // [O8; reach].
+        if m.functions
+            .iter()
+            .any(|f| calls(&f.body, blocks::HERE_SPACE))
+        {
+            // No code keeps an entity (only blocks' and client code's runs read the
+            // world): every run's is its cell's or the default one, asked of no one.
+            let f = match m.functions.iter().any(|f| calls(&f.body, blocks::HERE_SET)) {
+                true => glue.here_space_fn(&mut m)?,
+                false => glue.here_space_default_fn(),
+            };
+            m.functions.push(f);
+        }
         // Small functions of the mod's source inlined where its source calls them
         // (`patina_ir::opt::inline`): functions that do not wait, outside client code.
         let client_components: Vec<&str> = input
@@ -4753,6 +5291,9 @@ impl Backend {
         // The string functions the code calls, and no others [C02].
         let strings = patina_ir::strings::used(&m.functions);
         m.functions.extend(strings);
+        // The maths functions the code calls [P7].
+        let maths = patina_ir::maths::used(&mut m);
+        m.functions.extend(maths);
         // The map functions the code calls, and no others.
         let maps = patina_ir::maps::used(&m.functions);
         m.functions.extend(maps);
@@ -4836,6 +5377,7 @@ impl Backend {
         Ok(Linked {
             replicated_parts,
             extends,
+            player_frame,
             data_files: decls::amount_kind_files(
                 input.key_ns,
                 input.mod_id,
@@ -4850,7 +5392,11 @@ impl Backend {
             .into_iter()
             .chain(data_kinds::file(
                 input.prelude,
-                decls::data_words(&self.bundle),
+                data_kinds::Takes {
+                    words: decls::data_words(&self.bundle),
+                    scripts: self.resolved.script_calls,
+                    server_keys: decls::data_server_keys(&self.bundle),
+                },
             ))
             .chain(decls::block_component_files(
                 input.key_ns,
@@ -4892,6 +5438,13 @@ fn client_resources(m: &patina_ir::Module, glue: &glue::Glue<'_>) -> Result<Vec<
     // The pointer for `pointer` [P6; tier 1].
     if client::POINTER_FNS.iter().any(|f| m.function(f).is_some()) {
         ids.push(glue.pointer_view()?);
+    }
+    // The cursor target for `crosshair` [reach].
+    if client::CROSSHAIR_FNS
+        .iter()
+        .any(|f| m.function(f).is_some())
+    {
+        ids.push(glue.cursor_target_view()?);
     }
     // The device for `me.device`, `me.gamepad` and `on device_changed` [tier 1].
     if client::DEVICE_FNS

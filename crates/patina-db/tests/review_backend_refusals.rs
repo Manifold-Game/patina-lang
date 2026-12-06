@@ -173,7 +173,8 @@ fn bk8_a_refused_cancel_fails_the_run() {
     h.parts.insert((POST.0, part("stopper")), vec![]);
     h.parts.insert(
         (POST.0, part("stopper--public")),
-        Bytes::default().int(31).done(),
+        // The task there: as an `Option` where a screen reads it (R9-4).
+        Bytes::default().byte(1).int(31).done(),
     );
     // `task-error::unavailable` is case 1.
     h.on("manifold:core/tasks#cancel", refuse(4, 1));

@@ -1,0 +1,9 @@
+// Q6: a chapter that waits on another chapter's quest.
+Chapter(
+    id: "game:orchard",
+    title: "The Orchard",
+    requires: ["game:harvest/night_gardener"],
+    quests: [
+        (id: "first_tree", title: "Plant a Tree", at: (x: 0, y: 0)),
+    ],
+)

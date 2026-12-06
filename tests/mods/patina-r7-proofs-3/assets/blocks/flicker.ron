@@ -1,0 +1,7 @@
+// Turns its east neighbour to stone and back in one run (scripts/edits.pta).
+Block(
+    name: "patina-r7-proofs-3:flicker",
+    is_solid: true,
+    render_pass: Opaque,
+    textures: All("patina-r7-proofs-3:block/plain"),
+)

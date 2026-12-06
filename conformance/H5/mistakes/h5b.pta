@@ -1,0 +1,17 @@
+// H5 mistake: a `return` inside a `defer`; a defer can't decide how its block ends.
+
+component Magpie {
+    needs beak: Carrier
+    let nest: Container
+
+    fn hide_treasure() -> Outcome {
+        defer {
+            beak.drop_here()
+            return .failed
+        }
+        let loot = beak.held ?? return .failed
+        wait 0.6s
+        nest.put(beak.take()) ?? return .failed(.full)
+        return .done
+    }
+}

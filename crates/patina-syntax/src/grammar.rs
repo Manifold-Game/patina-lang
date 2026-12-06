@@ -27,6 +27,9 @@ pub const NOT_PATINA: &str = "P0101";
 /// The code of code nested more than [`MAX_NESTING`] levels deep.
 pub const TOO_DEEP: &str = "P0102";
 
+/// The code of a number glued to a word that is no unit (`30x`, `5%`) [P0902].
+pub const UNKNOWN_UNIT: &str = "P0902";
+
 /// A parsed file: its tree and its syntax errors.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Parse {
@@ -233,6 +236,13 @@ impl Parser {
 
     fn at_kind(&mut self, kind: K) -> bool {
         self.peek().is_some_and(|t| t.kind == kind)
+    }
+
+    /// At `any name:`, a struct's field marked as one of several records [Q39].
+    fn at_any_field(&mut self) -> bool {
+        self.at("any")
+            && self.peek_nth(1).is_some_and(|t| t.kind == K::Ident)
+            && self.peek_nth(2).is_some_and(|t| t.text == ":")
     }
 
     fn at_eof(&mut self) -> bool {
@@ -493,6 +503,34 @@ impl Parser {
             range,
             message: message.into(),
             code: NOT_PATINA,
+        });
+    }
+
+    /// An error of its own code at the next token, said once as [`Self::error_here`]
+    /// says one.
+    fn error_coded(&mut self, code: &'static str, message: String) {
+        let range = match self.peek() {
+            Some(t) => t.range,
+            None => TextRange::empty(self.end),
+        };
+        self.error_coded_at(code, range, message);
+    }
+
+    fn error_coded_at(&mut self, code: &'static str, range: TextRange, message: String) {
+        if self.too_deep || self.quiet_line {
+            return;
+        }
+        if self
+            .errors
+            .last()
+            .is_some_and(|e| e.range.start == range.start)
+        {
+            return;
+        }
+        self.errors.push(SyntaxError {
+            range,
+            message,
+            code,
         });
     }
 
@@ -789,6 +827,18 @@ impl Parser {
                 self.enum_item();
             } else if self.at("host") {
                 self.host_item();
+            } else if self.at("fn")
+                || (self.at("pub") && self.peek_nth(1).is_some_and(|t| t.text == "fn"))
+                || self.internal_fn_ahead()
+            {
+                // A function at the top of a file, which any of the mod's code may
+                // call by its name [D4]. `pub` or `internal` on it is read here and
+                // refused by the checker (P0419): it isn't offered to other mods yet.
+                self.fn_member();
+            } else if self.at("let") || self.top_let_ahead() {
+                // A constant at the top of a file [D4], written as a setting is; `pub`
+                // or `internal` on it as on a function.
+                self.setting();
             } else if self.at_data_item() {
                 // `pub data Chapter in "quests/"` [Q2]. `data` is no keyword: in code it
                 // is the mod's data (`data.all(Chapter)`).
@@ -805,6 +855,22 @@ impl Parser {
                             "expected the folder the files are in, as a string, found {found}"
                         ));
                     }
+                }
+                self.end_of_statement();
+                self.finish();
+            } else if self.at_type_alias() {
+                self.type_alias();
+            } else if self.at("import") {
+                // `import beltworks.Conveyor as Belt` [D6, X1]: the mod, its name, and
+                // the name this file gives it.
+                self.start(K::ImportItem);
+                self.bump();
+                self.name();
+                if self.expect(".") {
+                    self.name();
+                }
+                if self.eat("as") {
+                    self.declared_name();
                 }
                 self.end_of_statement();
                 self.finish();
@@ -836,6 +902,36 @@ impl Parser {
         let at = usize::from(self.at("pub"));
         self.peek_nth(at).is_some_and(|t| t.text == "data")
             && self.peek_nth(at + 1).is_some_and(|t| t.kind == K::Ident)
+    }
+
+    /// Whether a type alias starts here: `type Name` or `pub type Name`. `type` is no
+    /// keyword: anywhere else it is a name.
+    fn at_type_alias(&mut self) -> bool {
+        let at = usize::from(self.at("pub"));
+        self.peek_nth(at)
+            .is_some_and(|t| t.kind == K::Ident && t.text == "type")
+            && self.peek_nth(at + 1).is_some_and(|t| t.kind == K::Ident)
+    }
+
+    /// `pub type Critter = Entity with Stats, Brain`, `type StoneCritter = Critter
+    /// with Stone`: a name for a type and what it carries [F12, F16]. A value filter
+    /// is never part of one: `where` goes on a match arm, or is a plain `if` [F13].
+    fn type_alias(&mut self) {
+        self.start(K::TypeAlias);
+        self.eat("pub");
+        self.bump();
+        self.declared_name();
+        if self.expect("=") {
+            self.type_ref();
+        }
+        if self.at("where") {
+            self.recover_with(
+                "a type alias names a type and its components, never a value filter: put `where` on a match arm, or test the value with `if`",
+                false,
+            );
+        }
+        self.end_of_statement();
+        self.finish();
     }
 
     /// A component, or a block (`kind`): the same members either way.
@@ -889,6 +985,19 @@ impl Parser {
         self.start(K::TraitList);
         self.bump();
         loop {
+            // `engine.Motion`: the engine's trait, which the mod's own of the name
+            // hides [X1; the owner's decision, 2026-12-04].
+            let qualified = self.at_kind(K::Ident)
+                && self
+                    .peek_nth(1)
+                    .is_some_and(|t| t.kind == K::Punct && t.text == ".")
+                && self.peek_nth(2).is_some_and(|t| t.kind == K::Ident);
+            if qualified {
+                self.start(K::ModQualifier);
+                self.bump();
+                self.bump();
+                self.finish();
+            }
             self.name();
             if !self.eat(",") {
                 break;
@@ -937,16 +1046,28 @@ impl Parser {
                     || (self.at("pub") && self.peek_nth(1).is_some_and(|t| t.text == "fn"))
                 {
                     self.fn_member();
-                } else if self.at_kind(K::Ident) && self.peek_nth(1).is_some_and(|t| t.text == ":")
+                } else if self.at_any_field()
+                    || self.at_kind(K::Ident) && self.peek_nth(1).is_some_and(|t| t.text == ":")
                 {
                     self.start(K::FieldMember);
+                    // `any requires_any: [ref Quest]`: one of the records it names is
+                    // enough, so the circle check takes it as a way out [Q39; the
+                    // owner's decision, 2026-12-05]. A word only before a name and its
+                    // `:`: `any: int` is a field called `any`.
+                    if self.at_any_field() {
+                        self.bump();
+                    }
                     self.name();
                     self.bump();
                     self.type_ref();
                     if self.eat("=") {
                         self.expr();
                     }
-                    self.end_of_statement();
+                    // A `,` or the end of the line parts fields, as it parts enum
+                    // cases: `struct Pos { x: int, y: int }` [A4].
+                    if !self.eat(",") {
+                        self.end_of_statement();
+                    }
                     self.finish();
                 } else {
                     let found = self.found();
@@ -1069,7 +1190,10 @@ impl Parser {
         if ((self.at("sync") || self.at("var")) && !self.sync_event_ahead()) || self.pub_var_ahead()
         {
             self.var_member();
-        } else if self.at("let") {
+        } else if self.at("let")
+            || (self.at("pub") && self.peek_nth(1).is_some_and(|t| t.text == "let"))
+        {
+            // `pub let speed = 2m/s`: a setting other mods read [X4].
             self.setting();
         } else if self.at("on")
             || (self.at("predicted") && self.peek_nth(1).is_some_and(|t| t.text == "on"))
@@ -1116,6 +1240,11 @@ impl Parser {
                 "expected a member (`var`, `let`, `on`, `fn` or `needs`), found {found}"
             ));
         }
+    }
+
+    /// `pub let` or `internal let` ahead, at the top of a file [D4].
+    fn top_let_ahead(&mut self) -> bool {
+        (self.at("pub") || self.at("internal")) && self.peek_nth(1).is_some_and(|t| t.text == "let")
     }
 
     /// `internal fn` ahead, or `pub internal fn`: a component's function every
@@ -1272,6 +1401,23 @@ impl Parser {
                 if self.expect(":") {
                     self.type_ref();
                 }
+                // `needs "entity.movement"`: the node a set needs [FL C09], as a
+                // host function's.
+                while self.at("needs") {
+                    self.start(K::NeedsClause);
+                    self.bump();
+                    if self.at_kind(K::Str) {
+                        self.start(K::Literal);
+                        self.bump();
+                        self.finish();
+                    } else {
+                        let found = self.found();
+                        self.error_here(format!(
+                            "expected the permission node as a string, found {found}"
+                        ));
+                    }
+                    self.finish();
+                }
             }
             _ => {
                 if self.at("(") {
@@ -1291,8 +1437,9 @@ impl Parser {
                     self.finish();
                 }
                 // `needs "item.give"`, `needs "entity.others" when owner`: the
-                // permission node the call needs [FL C09].
-                if self.at("needs") {
+                // permission node the call needs [FL C09]; one clause for each
+                // (`needs "entity.spawn" needs "entity.others" when owner`).
+                while self.at("needs") {
                     self.start(K::NeedsClause);
                     self.bump();
                     if self.at_kind(K::Str) {
@@ -1403,6 +1550,11 @@ impl Parser {
 
     fn setting(&mut self) {
         self.start(K::SettingMember);
+        self.eat("pub");
+        // `internal let` at the top of a file, which the checker refuses (P0419).
+        if self.at("internal") && self.peek_nth(1).is_some_and(|t| t.text == "let") {
+            self.bump();
+        }
         self.bump();
         self.declared_name();
         if self.eat(":") {
@@ -1410,6 +1562,17 @@ impl Parser {
         }
         if self.eat("=") {
             self.expr();
+        }
+        // `was range`: its old names, newest first, as a var's [A1; the owner's
+        // decision, 2026-12-05].
+        if self.at("was") {
+            self.start(K::WasClause);
+            self.bump();
+            self.name();
+            while self.eat(",") {
+                self.name();
+            }
+            self.finish();
         }
         self.end_of_statement();
         self.finish();
@@ -1634,15 +1797,20 @@ impl Parser {
                 self.start(K::WithClause);
                 self.bump();
                 loop {
+                    // `with beltworks.Conveyor`: the mod, then the component [X1].
+                    let qualified = self.at_kind(K::Ident)
+                        && self
+                            .peek_nth(1)
+                            .is_some_and(|t| t.kind == K::Punct && t.text == ".")
+                        && self.peek_nth(2).is_some_and(|t| t.kind == K::Ident);
+                    if qualified {
+                        self.start(K::ModQualifier);
+                        self.bump();
+                        self.bump();
+                        self.finish();
+                    }
                     self.name();
-                    // Another component follows a comma. `a: T with A, b: U` (the next
-                    // parameter) and `a: T with A,)` (a trailing comma) end the list.
-                    let more = self.at(",")
-                        && self.peek_nth(1).is_some_and(|t| t.kind == K::Ident)
-                        && !self
-                            .peek_nth(2)
-                            .is_some_and(|t| t.kind == K::Punct && t.text == ":");
-                    if !more {
+                    if !self.with_continues() {
                         break;
                     }
                     self.bump();
@@ -1657,6 +1825,22 @@ impl Parser {
             self.error_here(format!("expected a type, found {found}"));
         }
         self.finish();
+    }
+
+    /// Whether the `,` here goes on with a `with` list: another component or trait
+    /// follows it. What follows decides: a `with` item is a name alone, where the
+    /// next parameter is `name:` or `label name:` (`target: Entity with Effects, for
+    /// length: time`), and a trailing comma (`with A,)`) ends the list too [F16].
+    fn with_continues(&mut self) -> bool {
+        let is = |t: Option<&SyntaxToken>, text: &str| {
+            t.is_some_and(|t| t.kind == K::Punct && t.text == text)
+        };
+        if !self.at(",") || self.peek_nth(1).is_none_or(|t| t.kind != K::Ident) {
+            return false;
+        }
+        let param = is(self.peek_nth(2), ":")
+            || (self.peek_nth(2).is_some_and(|t| t.kind == K::Ident) && is(self.peek_nth(3), ":"));
+        !param
     }
 
     // ---- statements --------------------------------------------------------------------
@@ -1737,6 +1921,10 @@ impl Parser {
             // `for id, listing in listings`: a map's key and its value [A5].
             if self.eat(",") {
                 self.declared_name();
+            } else if self.eat(":") {
+                // `for foe: Entity with Effects in entities`: only the items that
+                // match [M8].
+                self.type_ref();
             }
             self.expect("in");
             self.expr();
@@ -2029,7 +2217,15 @@ impl Parser {
         if self.at("return") {
             self.start(K::ReturnStmt);
             self.bump();
-            if !(self.at_newline() || self.at("}") || self.at(";") || self.at_eof() || self.at(","))
+            // A bare `return` ends where the value it stands in does: at a line's end,
+            // a `,`, or the bracket around it (`f(x ?? return)`, `[a ?? return]`).
+            if !(self.at_newline()
+                || self.at("}")
+                || self.at(";")
+                || self.at_eof()
+                || self.at(",")
+                || self.at(")")
+                || self.at("]"))
             {
                 self.expr();
             }
@@ -2311,12 +2507,50 @@ impl Parser {
                 self.finish();
                 true
             }
+            // `30x`: a number glued to a word that is no unit (P0902, independent
+            // audit, 2026-12-05, finding 12). A hexadecimal number or an exponent
+            // (`0xFF`, `1e5`) is no unit: there are none, and it is P0101.
+            K::ErrorToken if glued_unit(&t.text).is_some() => {
+                let unit = glued_unit(&t.text).unwrap_or_default();
+                let message = format!(
+                    "`{}`: `{unit}` isn't a unit this compiler knows: times are `ms`, `s`, `min`, `h` and `d`, turns `deg`, `rad` and `turn`, lengths `m` and `cm`",
+                    t.text
+                );
+                self.error_coded(UNKNOWN_UNIT, message);
+                false
+            }
             _ => {
+                // `5%`: a number and `%` with nothing after it, which reads as a
+                // unit and is none (P0902).
+                if let Some((n, pct)) = self.last_two()
+                    && pct.text == "%"
+                    && matches!(n.kind, K::Int | K::Float)
+                    && n.range.end == pct.range.start
+                {
+                    let message = format!(
+                        "`{}%` isn't a quantity: `%` is the remainder of a division, and no unit; write a fraction (`0.05`)",
+                        n.text
+                    );
+                    let at = pct.range;
+                    self.error_coded_at(UNKNOWN_UNIT, at, message);
+                    return false;
+                }
                 let found = self.found();
                 self.error_here(format!("expected an expression, found {found}"));
                 false
             }
         }
+    }
+
+    /// The last two tokens taken that aren't trivia, in order.
+    fn last_two(&self) -> Option<(SyntaxToken, SyntaxToken)> {
+        let mut it = self.tokens[..self.emitted]
+            .iter()
+            .rev()
+            .filter(|t| !t.kind.is_trivia() && t.kind != K::Newline);
+        let b = it.next()?.clone();
+        let a = it.next()?.clone();
+        Some((a, b))
     }
 
     /// `match x { pattern => value … }`; an arm's value is an expression or a block.
@@ -2594,3 +2828,22 @@ mod tests;
 #[cfg(test)]
 #[path = "../tests/src/grammar_corpus_test.rs"]
 mod corpus;
+
+/// The word a number is glued to (`x` of `30x`), where it reads as a unit: not a
+/// hexadecimal number's (`0xFF`, `0b1`, `0o7`) or an exponent's (`1e5`).
+fn glued_unit(text: &str) -> Option<&str> {
+    if !text.starts_with(|c: char| c.is_ascii_digit()) {
+        return None;
+    }
+    let unit = text.trim_start_matches(|c: char| c.is_ascii_digit() || c == '_' || c == '.');
+    let mut chars = unit.chars();
+    let first = chars.next()?;
+    let second = chars.next();
+    let numeric = matches!(first, 'e' | 'E')
+        && second.is_some_and(|c| c.is_ascii_digit() || c == '+' || c == '-');
+    let based = text.starts_with('0')
+        && text.len() > 1
+        && unit.len() == text.len() - 1
+        && matches!(first, 'x' | 'X' | 'b' | 'B' | 'o' | 'O');
+    (!numeric && !based).then_some(unit)
+}

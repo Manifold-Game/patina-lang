@@ -1,0 +1,8 @@
+// X3: base-logic's `Burnable`, as the base library writes it: what emberrails lets rails' conveyor offer.
+
+pub trait Burnable {
+    fn ignite(duration: time) acts
+    fn extinguish() acts
+    fn is_burning() -> bool => false      // a default
+    event extinguished()
+}

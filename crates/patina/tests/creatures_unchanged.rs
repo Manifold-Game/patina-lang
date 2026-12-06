@@ -353,14 +353,81 @@ fn mods_without_creatures_are_what_main_builds() {
 /// block and is seven values wider, and the call takes the trace's shape: the grapple,
 /// which traces, 296 bytes more (296 shipped; 25,567 / 19,346 before). Every other mod is
 /// byte for byte as it was. Measured in the night's final run against engine `a925bc5826`.
+///
+/// The gaps round (2026-12-04, `gaps/all` at `51150629`, engine `combined/patina-tonight`,
+/// base `base-combined-r2`): this test failed through the round for the pins below, and
+/// its re-pin was left to r4/lang-small, which measured it unchanged by its own work
+/// (2026-12-05). The patina-db pins measuring the same changes were re-pinned as each
+/// landed: O8's reach, where `world` is the world the code's entity is in
+/// (`world-spaces`, `space-of`; `tower_costs`, `rung10_bytes`, `freeze_backend`'s nova
+/// 125 / 101), X3 and X5's wide things (the nova's census, 2,047 / 1,670, and its
+/// entity found again by its lasting id, 311 / 212), a trait's raise taking its values'
+/// bytes (the belt 10), and the rest of the round's language and engine work, not
+/// attributed here byte by byte. None is a creature's: no mod here imports
+/// a brain call, a hook or a creature's glue (the grapple's `make-noise` is its own
+/// `make_noise`, since rung 7). Measured from the test's own output: nova 2,729 bytes
+/// more (2,094 shipped; 36,601 / 27,934 before), belt 10 (10; 29,341 / 21,709), grapple
+/// 131 (131; 25,863 / 19,642), towers 975 (766; 70,160 / 57,114), coin 234 (234; 33,463 /
+/// 24,932), auction 859 (652; 46,054 / 35,753), beltworks 7 (7; 35,521 / 27,012).
+///
+/// r5/engine-fixes (2026-12-05): a setting pointing at a placed thing is the engine's
+/// entity reference (a handle, then the lasting id, decoded), and a read of one that is
+/// unset, or whose thing is gone, fails the run naming it: the towers, whose waves
+/// read a marker, a road and a lever, 370 bytes more (370 shipped; 71,135 / 57,880
+/// before). Every other mod is byte for byte as it was.
+///
+/// r7/proofs-4 (2026-12-05): a take from a player with no reachable bag says "this mod"
+/// where it said "the auction house", for any mod: the auction 9 bytes fewer (9
+/// shipped; 46,913 / 36,405 before). Every other mod is byte for byte as it was.
+///
+/// r8/quests (Q37, 2026-12-05): a call to a dependency's component asks first whether
+/// the entity carries it, and fails the run in the engine's words when it doesn't (the
+/// engine refuses one only once the run has read the component): nova 229 bytes more
+/// (208 shipped), grapple 230 (208), towers 181 (181), auction 395 (354), the mods that
+/// call another mod's component. Every other mod is byte for byte as it was.
+///
+/// r8/run-actor (2026-12-05, engine `r8/run-actor-engine`): a run's player is a
+/// press's, a touch's and a gift's as well as a use's (Q35), and follows a call into
+/// another mod, whose callable entries take the player carried to them (Q34), so a mod
+/// with those handlers or entries finds the player's body (`player-of`) and carries it
+/// (`carry-player`, `run-player`). By what each mod has, not measured apart: the nova
+/// (presses) 1,283 bytes more (980 shipped; 39,330 / 30,028 before), the grapple
+/// (predicted presses) 1,683 (1,193; 25,994 / 19,773), the towers (uses, `pub fn`s)
+/// 992 (889; 71,505 / 58,250), the coin (a touch, `pub fn`s) 147 (147; 33,697 /
+/// 25,166), the auction (a `pub fn`) 422 (319; 46,904 / 36,396). No compiler change
+/// came between r7/proofs-4's pin and this one. The belt and the beltworks are byte
+/// for byte as they were.
+///
+/// The r8 integration (2026-12-05): r8/quests and r8/run-actor merged (r8/lang,
+/// r8/motions-items and r8/harness change none of these mods). Each mod's growth is the
+/// sum of the two above, byte for byte, but for the grapple's source, one byte under
+/// the sum (27,906, not 27,907; not traced: the two changes' source bytes are not
+/// strictly additive); shipped, the sum exactly (21,174).
+///
+/// r9/answers (R8-4, owner 2026-12-05): the engine refuses a call to a component the
+/// entity lacks whether or not the run read it, so r8/quests' has-check before the call
+/// is gone, and each mod that calls another mod's component is that check's bytes
+/// smaller: nova 229 bytes fewer (208 shipped; 40,842 / 31,216 before), grapple 229
+/// (208; 27,906 / 21,174: the source r8/run-actor's alone, so the integration's byte
+/// under the sum was the check's), towers 181 (181; 72,678 / 59,320), auction 395 (354;
+/// 47,721 / 37,069). The belt, the coin and the beltworks are byte for byte as they were.
+///
+/// r9/calls (2026-12-05): a call of the mod's own component on another entity
+/// (`player.CoinPurse.earn`) is no call into another mod, so a mod that makes no other
+/// keeps no player for one: the coin, which calls only its own components, 147 bytes
+/// fewer (147 shipped), r8/run-actor's growth undone, back to 33,697 / 25,166. Every
+/// other mod calls another mod and is byte for byte as it was.
+///
+/// The r9 integration (2026-12-05): both merged; each mod's change is one unit's alone
+/// (the coin r9/calls', the rest r9/answers'), measured.
 const MAIN: [(&str, (usize, usize)); 7] = [
-    ("patina-nova", (36_601, 27_934)),
-    ("patina-belt", (29_341, 21_709)),
-    ("patina-grapple", (25_863, 19_642)),
-    ("patina-towers", (70_160, 57_114)),
-    ("patina-coin", (33_463, 24_932)),
-    ("patina-auction", (46_054, 35_753)),
-    ("patina-beltworks", (35_521, 27_012)),
+    ("patina-nova", (40_613, 31_008)),
+    ("patina-belt", (29_351, 21_719)),
+    ("patina-grapple", (27_677, 20_966)),
+    ("patina-towers", (72_497, 59_139)),
+    ("patina-coin", (33_697, 25_166)),
+    ("patina-auction", (47_326, 36_715)),
+    ("patina-beltworks", (35_528, 27_019)),
 ];
 
 /// The mods gated rather than pinned: at most these bytes (component, shipped). Batch
@@ -379,5 +446,11 @@ const MAIN: [(&str, (usize, usize)); 7] = [
 /// (2026-11-20, engine merge-bulk `39fc9853c4`) grew the crops to 73,947 / 61,700
 /// (+16,363 / +14,315 shipped): its test-only mason waits for a fill, which brings
 /// the task runtime, the event waits and the fill's glue into a mod that had none.
-/// The gate is that, plus 10%; its re-set is the orchestrator's.
-const GATED: [(&str, (usize, usize)); 1] = [("patina-crops", (81_341, 67_870))];
+/// The gate is that, plus 10%; its re-set is the orchestrator's. The gaps round
+/// (2026-12-04) grew the crops to 109,213 / 92,158 (+35,266 / +30,458 shipped over
+/// world-fill's measure): its test-only blocks hold a container and keep coins and
+/// maps of items in their cells (B3), read what they kept in `on broken` (B3), and its
+/// mason fills spheres and columns, undoably, and replaces and reverts (TIER-2 A6). The
+/// gate is that, plus 10%, re-set by r4/lang-small on the orchestrator's brief
+/// (2026-12-05).
+const GATED: [(&str, (usize, usize)); 1] = [("patina-crops", (120_134, 101_373))];

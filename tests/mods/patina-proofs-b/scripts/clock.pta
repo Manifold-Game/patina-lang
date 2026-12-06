@@ -1,0 +1,29 @@
+// A clock: when it starts it notes `now()` and starts a call that waits 20 seconds
+// of play time. Every second it notes how much real time has gone by since. While
+// the server is off real time goes on and play time doesn't; a held world holds
+// the wait as a paused game does.
+component Clock {
+    var at: Moment? = none
+    var running: Task? = none
+
+    sync var starts = 0
+    sync var since = 0s
+    sync var waited = 0
+
+    on start {
+        starts += 1
+        at = now()
+        running = start long_wait()
+    }
+
+    fn long_wait() {
+        wait 20s
+        waited = 1
+    }
+
+    on every 1s {
+        if let a = at {
+            since = now() - a
+        }
+    }
+}

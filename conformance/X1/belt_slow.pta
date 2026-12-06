@@ -1,0 +1,11 @@
+// X1: a clash between two dependencies (beltworks' and minecarts' `Conveyor`): qualify it. Written out whole from examples/decisions/X1/01-bare-names-from-your-mod-and-its-dependencies-qu.decided.pta.
+// The query's qualification carries: `belt.Conveyor` is beltworks' [the owner's
+// decision, 2026-12-04].
+
+component BeltChill {
+    on use(player: Player) {
+        for belt in world.all(beltworks.Conveyor) {   // a clash between two dependencies: qualify
+            belt.Conveyor.slow()
+        }
+    }
+}

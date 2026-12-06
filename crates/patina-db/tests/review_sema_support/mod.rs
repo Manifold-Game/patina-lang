@@ -10,7 +10,7 @@ use patina_syntax::LineIndex;
 #[path = "../review_driver_support/engine.rs"]
 mod engine;
 #[allow(unused_imports)]
-pub use engine::{backend, root};
+pub use engine::{backend, engine, root};
 
 pub fn read(rel: &str) -> String {
     std::fs::read_to_string(root().join(rel)).unwrap()
@@ -18,6 +18,7 @@ pub fn read(rel: &str) -> String {
 
 pub fn assets() -> Assets {
     let mut a = Assets::parse(&read("examples/assets.txt"));
+    engine::add_base_sockets(&mut a);
     // And the engine's blocks, as the driver adds them [rung 16].
     patina_manifold::assets::add_engine(&mut a, &engine::engine_content());
     patina_manifold::assets::finish(&mut a);

@@ -66,9 +66,9 @@ checked at `ef80ac4` and rung 15's `8667bd6`).
 
 | # | Criterion | State | Measured | Next step |
 |---|---|---|---|---|
-| 1 | Every decision built or cut | open | 357 decided entries; 16 of the 91 sketchbook IDs (18%) have a part not built (re-audited 2026-12-01; 37 before); no entry still open (the four decide-or-cut items decided by the owner, 2026-11-21, base's trait functions 2026-11-22); the built rules' calls accepted by the owner, who flags exceptions (2026-11-20) | the rest by section |
-| 2 | Every engine call reachable or left out on purpose | open | every name of `host.json` accounted for and held by a test (reach-1); 156 of 185 members reached (84%), 26 left out, 3 waiting; 49 of 62 events reached (79%), 11 left out, 2 waiting; 7 of 8 resources read, 1 waiting (recounted 2026-11-25 after tier 1 bound `me.would_use` and the input device view; recounted 2026-11-24 after the engine's `0d694b25df` put input contexts, the camera, a client ray, a player's teleport and two views on the list, and tier 1 bound input contexts, rumble, the camera's controls, the client ray and moving a player; batch V, item 657: the engine's `zone_entered` and `zone_left`; items-1: item state, `Item.call_on`, `Client.held_items`, `equipped`/`unequipped`, on bulk-19; tags-and-cues: `Reaction.has_tag`, `set_tag` and `Client.stop_cue`; base-lib-4: E16's `crafted`, `block_placed` and `block_broken`, E14's `Team.create`; crossmod engine-backed: `Mods.loaded`, `Entity.offering_on`, `raise_trait` and `trait_event`; batch M, bulk-16; batch L, bulk-14: world-fill reaches `World.fill`, `apply_effect(…, for:)` `Entity.apply_effect_for`; client-team binds `entity.input`, client code's action states, the team changes and `player.teams(Kind)`) | the waiting names: the cursor target view, crossmod's `call_each`, bulk-14's `Entity.stat` and `remove_effect`, O8's worlds, a hit's region, a creature's catch-up |
-| 3 | The base library in Patina, no stand-ins | open | Patina code in four base packs on the local base branch (`09117a2`): `CoinPurse`, `Coins` and `Mail` (base-items), `Freezable`, `Hinge`, `Button`, `Cooldown` (a group per call) and the provisional `Burnable` and `Powered` (base-logic), `Health` and `Effects` (base-vitals), `Scoreboard`, `Party`, `Guild` and `Side` (base-teams); each behaviour used by a game in an e2e (batches I, K); no example folder builds on a stand-in (03 and 11 build on base's code since ladder-on-base 2; 04, 05, 08, 09, 10 and 12 since ladder-on-base) | `Burnable` and `Powered`'s functions decided; the motions |
+| 1 | Every decision built or cut | open | **measured since 2026-12-04 by [decision-proofs.md](decision-proofs.md)**, each entry's proof checked by a test: of 646 entries 309 wholly proved, 17 with a part not built, 8 no code, 312 with a part untested; gaps and overtaken entries in [verification-2026-12-04.md](verification-2026-12-04.md). The counts below are the earlier hand count: 357 decided entries; 11 of the 91 sketchbook IDs (12%) have a part not built (re-audited 2026-12-01, 16; catch-ups built B5 and H7, reach O8, block-cells and broken-record B3, cooldown-per-item O6, 2026-12-04; 37 before); no entry still open (the four decide-or-cut items decided by the owner, 2026-11-21, base's trait functions 2026-11-22); the built rules' calls accepted by the owner, who flags exceptions (2026-11-20) | the rest by section |
+| 2 | Every engine call reachable or left out on purpose | open | every name of `host.json` accounted for and held by a test (reach-1); 171 of 197 members reached (87%), 26 left out, none waiting; 50 of 62 events reached (81%), 12 left out, none waiting (hits-spawns, 2026-12-04: `hit_region` bound as `on vitals.hit(region:, by:, killed:)`, the owner's decision 6; catch-ups, 2026-12-04: `lod_changed` left out, a creature's wake heard as `Entity.catch_up`); 8 of 8 resources read (recounted 2026-12-04 by cooldown-per-item: `Reaction.item_cooldown_ready_of` and `start_item_cooldown_of`, bound as `Entity.item_cooldown_ready` and `start_item_cooldown` for base's `Cooldown`; recounted 2026-12-04 by hits-spawns, `lang/hits-spawns` on the engine's `reach/hit-region`; recounted 2026-12-04 by client-screen-open: the engine's `Screen.is_open_local`, client code's `me.has_screen_open`; recounted 2026-12-04 by reach, `lang/reach` on the engine's `reach/patina-waiting`: `Entity.remove_effect`, `stat` and `call_each`, client code's `crosshair` on the `cursor_target` view, O8's worlds on the engine's new `space-of`, and TIER-2 D6's `spawn(…, with:)` on its new `spawn-with`; recounted 2026-11-25 after tier 1 bound `me.would_use` and the input device view; recounted 2026-11-24 after the engine's `0d694b25df` put input contexts, the camera, a client ray, a player's teleport and two views on the list, and tier 1 bound input contexts, rumble, the camera's controls, the client ray and moving a player; batch V, item 657: the engine's `zone_entered` and `zone_left`; items-1: item state, `Item.call_on`, `Client.held_items`, `equipped`/`unequipped`, on bulk-19; tags-and-cues: `Reaction.has_tag`, `set_tag` and `Client.stop_cue`; base-lib-4: E16's `crafted`, `block_placed` and `block_broken`, E14's `Team.create`; crossmod engine-backed: `Mods.loaded`, `Entity.offering_on`, `raise_trait` and `trait_event`; batch M, bulk-16; batch L, bulk-14: world-fill reaches `World.fill`, `apply_effect(…, for:)` `Entity.apply_effect_for`; client-team binds `entity.input`, client code's action states, the team changes and `player.teams(Kind)`) | no name waits (hits-spawns, 2026-12-04: the last, a hit's region, is bound) |
+| 3 | The base library in Patina, no stand-ins | open | Patina code in four base packs on the local base branch (`09117a2`): `CoinPurse`, `Coins` and `Mail` (base-items), `Freezable`, `Hinge`, `Button`, `Cooldown` (a group per call), `Burnable` and `Powered` (final at 0.3.0, the owner's item 683; base-logic), `Health` and `Effects` (base-vitals), `Scoreboard`, `Party`, `Guild` and `Side` (base-teams); each behaviour used by a game in an e2e (batches I, K; `Burnable`, `Powered`, `Launch` and `Leap` since base-lib-5; `Glide`, and base's `Dash` started by a game itself (K1c), since motions); no example folder builds on a stand-in (03 and 11 build on base's code since ladder-on-base 2; 04, 05, 08, 09, 10 and 12 since ladder-on-base) | none listed: `per: .item` built by cooldown-per-item (O6, the owner's decisions of 2026-12-04: the item's own time, kept by the engine, running wherever the item is; base-logic 0.4.0, `base_cooldown_item`) |
 | 4 | Speed targets measured and met | partly | hot reload a release gate, native and browser (the largest examples live in 253–812 ms); compute measured ([performance.md](performance.md)) after the compiler's first optimisations: against a Rust wasm mod and against native all five kernels hold; against CPython four of five and Lua 5.4 three of five; a run's wall time in the cost ledger; the known cost items fixed or accepted; performance-goals.md on measured numbers; calls between mods measured in the browser | Luau and GDScript measured (the owner's installs); the compile tiers (the owner's call); calls between mods in the browser cost ten times native (15–19 µs) |
 | 5 | The minimum tools | in progress | the formatter and the language server's milestones 1 and 2 (diagnostics, fixes, hover, definition, formatting; completion and signature help in scripts, definitions into the prelude and dependencies, hover and definition in data and screen files) built; lists' and maps' operations in hover and completion (batch D); block events, a block read `as:` a type, the brain's members and events, and host calls' defaults (batch F); screens, client code's looks, requests, damage and a brain's style held by tests (batch H); completion in data files (criterion-5); maps written out, unique structs, ticks and `Loot.roll` (batch J); an `Area`, a fill's failure cases in its `match` and a mod's own parameter defaults in hover, signature help and completion (batch K); a body's input, client code's presses and a team's changes (client-team) and `if mod`'s dependencies (batch L); a block's screen opened `on: block`, hovered as `open_screen` (batch M) | the studio connection |
 | 6 | Outside creators built real things | open | 0 outside creators; the name is not cleared and the repository is private | the owner's: name, landing, a first creator |
@@ -102,9 +102,34 @@ E6 H6 M3 P6 Q2 T5 T6 X2 X3 X5. The night built B4 (the chance's hint and fix, P0
 (`deprecated` on a struct field and a trait function), and pinned H3 and P1 with tests.
 It built parts of B6 (an `Area`/`BlockPos` in a var, `==`, `contains`/`cells`/`bounds`,
 `BlockPos(x:, y:, z:)`, which awaits the owner's TIER-2 A1), C5 (the `sync(owner)` warning,
-P0626), P5 (`Hit.normal`, `Hit.block`, `shape: .sphere(r)`) and O8 (`realm.Comp`). Still
-with a part not built: A5 A8 B3 B5 B6 C5 C11 E3 E5 E7 H7 O4 O6 O8 P5 X4; what each lacks,
-and whether it is the engine's, the Studio's or the owner's, is in the audits. The `dec:`
+P0626), P5 (`Hit.normal`, `Hit.block`, `shape: .sphere(r)`) and O8 (`realm.Comp`; the
+rest at reach, 2026-12-04). Still
+with a part not built: A5 A8 B6 C5 C11 E3 E5 E7 P5, 9 (cooldown-per-item built O6's last, `per: .item`, 2026-12-04; catch-ups built B5's and
+H7's last parts, 2026-12-04; `lang/traits` closed O4, P0820's refusal being the owner's
+decision of 2026-12-04, and built X4's last part, (b); block-cells built B3's items and coins
+held by a block, and broken-record its last part, a held map's entries in `on broken`,
+2026-12-04); what each lacks,
+and whether it is the engine's, the Studio's or the owner's, is in the audits.
+**2026-12-04** (`lang/text-areas`, on the owner's decisions 8 and 9 of that day): A8 and
+C11 are built (a time of day in text `HH:MM` for every reader, a quantity as its number
+for the reader and its unit, a bool never in text), and so is B6's zone's `area`; B6
+keeps only a selection's and a stroke's area, which wait for the Studio (the owner's).
+**2026-12-04** (`lang/hits-spawns`): P5's last part is built: `Hit.region` names the
+region of the rig a trace hit by its key (`@base:head`), and a hit is heard as `on
+vitals.hit(region:, by:, killed:)` (the owner's decision 6); and a spawn gives several
+components' first values, `with: [Bug(…), Glow(…)]` (the owner's decision 7, TIER-2 D6).
+**2026-12-04** (`lang/compiler-fixes`): what of B6, C5 and X4 the compiler could build
+without a decision is built or ticked here with its commits. B6 keeps only a zone's,
+selection's or stroke's `area` (where it comes from is the owner's); X4 only (b), lists,
+maps, things and trait values in events and trait calls (it widens dec:2381, P0210: the
+owner's); C5 the engine's E2 and E3 and rename into brain files' `Script(…)` (T03).
+The same branch fixed what the overnight run found and left: `patina publish` without
+its ledger refuses a component of drafts past 1 (`carries_release`, Q9); a unique value
+made and only read (`Loot.roll(@t).count`) is P0706 where it is made, not only the
+engine's backstop; `docs/grammar.md` no longer lists `deprecated`, `unique`, `item`,
+`if mod` and `pub var` as unparsed; and `camera.move_to`'s `yaw` and `pitch` may be left
+out, keeping the camera's own (Circuit's gap). Commits: grammar `9c5cb9f5`, publish
+`d4fc48e8`, P0706 `69c60e15`, camera `da713cb3`, rename `3eae6f4c`. The `dec:`
 line numbers in this file are from before decisions.md grew; the audits cite current ones.
 
 **Values and types**
@@ -171,8 +196,16 @@ line numbers in this file are from before decisions.md grew; the audits cite cur
   the e2e `data_text_keys` a game's chapter of base-quests' kind reads in English and
   French, and a data pack's chapter and patched quest title are shown as written.
   Verified in batch U: patina-lang `619fe8c` on bulk-20 `4456b2f4eb` (the engine in the queued PR #593): the suite, the e2e and the release gates green.
-- [x] A `Moment` in text and as a setting (A8, dec:500-503). lang-core-3 (I9): UTC date
-  and time for every reader until text is formatted per reader (C11); a setting is `Moment?`.
+- [x] A `Moment` in text and as a setting (A8, dec:500-503). lang-core-3 (I9); since
+  screens-text-1 its date and time are written on the reader's machine (the engine's
+  `TimestampMs`); a setting is `Moment?`.
+- [x] A quantity in text, and a bool never (C11; the owner's decision, 2026-12-04).
+  text-areas: a distance, a speed, an acceleration or a rate reads as its number, written
+  for the reader (`12,5` in French), then its unit as the language writes it (`m`,
+  `m/s`, `m/s²`, `/s`), the message's own words, never converted; another unit is the
+  mod's to write (`"{far / 1cm} cm"`). A bool stays P0328, whose help says the words are
+  the mod's to choose. Held by `crates/patina-db/tests/text_per_reader.rs` and the e2e
+  `text_forms`.
 - [x] Optional component vars of any type, not only tasks and enums (dec:245-256).
   lang-core-1 `2ae3772` (batch A); `upgrade(old)` can't read an optional var's older
   copy yet.
@@ -182,16 +215,17 @@ line numbers in this file are from before decisions.md grew; the audits cite cur
 
 **Time and waiting**
 - [x] Time of day: `world.clock.now`, `on dawn` (A8, dec:193, 471-475). lang-core-3 (I6):
-  `TimeOfDay` (`20:00`), `on dawn`/`on dusk` on the world's components. An entity's
-  `on dawn` is overtaken (world-only, accepted by the owner, dec:1312-1314); `day_length`
-  is in no decision (re-audit 2026-12-01).
+  `TimeOfDay` (`20:00`), `on dawn`/`on dusk` on the world's components. In text it reads
+  `HH:MM`, 24-hour, the same for every reader (the owner's decision, 2026-12-04;
+  text-areas: the compiled code writes it, no engine argument; e2e `text_forms`).
 - [x] `on tick` (T5, dec:811, 811). lang-core-3 (I2): a timer of one tick.
 - [x] A timer's code that waits (T5, dec:814-815). lang-core-3 (I3): a task its run starts;
   runs skip while it waits.
 - [x] `wait first` with `at_most:`, event arms and several call arms (O4, dec:527-535).
   lang-core-3 (I4): `wait until …, at_most:`, several call arms, event waits and event
   arms (I4c, on engine E1 `task_event_waits`); another mod's events and a placed
-  thing's are not waited for.
+  thing's are not waited for: P0820's refusal closes O4 for 1.0 (the owner's decision,
+  2026-12-04).
 - [x] `wait until` rechecked only when what it reads changes (T6, dec:521-524).
   lang-core-3 (I5): over its component's own vars and settings, on engine E2
   (`task_watch_same_tick`); any other read, or a race, checked each tick.
@@ -217,20 +251,33 @@ line numbers in this file are from before decisions.md grew; the audits cite cur
   dec:120-131). experience-worlds: `experience.Ledger` on the experience's carrier,
   `realm.open_world(@kind)` and `experience.worlds(@kind)` give `WorldSpace` values (kept
   in any var), `crypt.Waves` reaches an open world's components; the engine's E1 adds the
-  `world_kind` asset. `realm.Comp` built 2026-12-01 (`night/traces` `320458bd`). Not built:
-  `world`/`realm` as the code's own entity's
-  (both are the save's own), an unloaded world's component reading `none` (it fails the
-  run). e2e `worlds`.
+  `world_kind` asset. `realm.Comp` built 2026-12-01 (`night/traces` `320458bd`). reach
+  (2026-12-04, `lang/reach`, on the engine's `space-of`): `world`/`realm` are the world
+  the code's entity is in, and `crypt.Waves?.f()` is nothing while that world isn't open
+  (without the `?`, a closed world's component still fails the run). e2e `worlds` and
+  `reach`.
 - [x] `on settings_changed` (dec:68-73). lang-core-3 (I8): hands `why: SettingsChange`
   (decided 2026-11-20).
 - [x] A component's `on catch_up` when its entity reloads (B5, dec:1341-1343).
   catchup-countdown: `Entity.catch_up` (host event 33, the engine's E-C1 to E-C5): an
   entity carrying a declared component is stamped when saved; when it comes back (a
   restart, a space opened, an offline load) its component hears the time away and its
-  one timer's missed runs once, before its timers; P0459 and P0885 as for blocks. Not
-  built: a player's body, and H7's dormant wake (it waits on the engine's dormancy hook).
+  one timer's missed runs once, before its timers; P0459 and P0885 as for blocks.
   e2e `catch_up`.
   Verified in batch U: patina-lang `619fe8c` on bulk-20 `4456b2f4eb` (the engine in the queued PR #593): the suite, the e2e and the release gates green.
+  catch-ups (2026-12-04): a player's body hears it when they join again, and an entity
+  waking from dormancy (H7: a creature the AI put down) hears it with its time asleep
+  (engine `sim/catch-ups-world-start` `08b4e27722`; decisions "The wake's catch-up is
+  the reload's" and "A player rejoining is their body reloading"); e2e `catch_up`
+  `a_sleeping_hive_catches_up_when_it_wakes` and
+  `a_hive_on_a_players_body_catches_up_when_they_rejoin` (patina-lang `lang/catch-ups`
+  `8cf8411f`). No compiler change: both arrive as `Entity.catch_up`.
+- [x] A world component's `on start` once the world's ground is loaded (D5; Circuit's
+  GAPS.md). catch-ups (2026-12-04): the engine holds a world carrier's first timer runs
+  until the ground around the world's arrival point is resident, and loads it for them
+  (engine `sim/catch-ups-world-start` `af136ba79a`, `world_start`); the start's spawn is
+  never refused `ChunkNotLoaded`. e2e `catch_up` `a_world_starts_once_its_ground_is_loaded`
+  and `a_world_nobody_entered_still_starts` (patina-lang `8cf8411f`).
 - [x] A thing found through a trait kept in a `var`; a `sync` entity var (dec:1459-1465).
   FL C19. lang-core-2 `09b0812` and engine E1 (bulk-5 `a79940f1ae`), batch D: a player's
   machine reads a synced entity var as its own entity. Not built: "nothing loaded offers
@@ -247,7 +294,9 @@ line numbers in this file are from before decisions.md grew; the audits cite cur
   (`ui/screens.wit` `screen-subject.block`, `screens_port.rs:42`): the compiler's half.
   screens-text-1 `272d8e0` (batch M): from the block's own code, the document's
   `Block(with:)` checked against the mod's block components, its `sync` component shown;
-  the close doesn't reach the block yet (engine ask E3).
+  the close doesn't reach the block yet (engine ask E3). block-items (lang/block-items,
+  2026-12-04, engine `blocks/items-screens-fixes`): the screen opens in the run that first
+  writes the record (E2), and the block hears its close, `on screen_closed` (E3).
 - [x] A live countdown on a screen: a `Moment` var the screen shows as time left, redrawn
   from the client's clock (decided by screens-text-1; the engine's ask E4, then the
   screen check's half). In text, a `time` is a span for the reader (built).
@@ -270,8 +319,8 @@ line numbers in this file are from before decisions.md grew; the audits cite cur
   predicted handlers on items (O6, dec:1735-1753). FL C24. items-1 (rung-16, batch S, on
   bulk-19's lane-8): items and their stacks' vars, item runs and tasks, predicted item
   handlers and their var writes (the owner's D2), cooldowns, plain presses, upgrades,
-  traits on items (D3), client reads of held items (`me.Wand`); the items e2e. Not yet:
-  Cooldown's `per: .item` (below).
+  traits on items (D3), client reads of held items (`me.Wand`); the items e2e. item-id
+  (2026-12-04): `item.id` (`ItemId`). cooldown-per-item (2026-12-04): Cooldown's `per: .item` (below).
 - [x] A shared value for the entity a predicted trace hit (dec:1259-1263). Decided and
   deferred: past 1.0, by the owner 2026-11-21; P0847 stays, nothing reserved.
 - [x] A warning when a request's values don't decode (dec:470-474). Engine; FL D06 builds
@@ -302,13 +351,37 @@ line numbers in this file are from before decisions.md grew; the audits cite cur
   blocks-1 `0c9319b` (batch F): `world.can_edit` and `world.break_block`. world-fill
   `9174185` (batch K): `wait world.fill(area, with: @kind)` over an `Area`, giving the
   count and failing `FillError` (the owner's decisions of 2026-11-20), on bulk-12's E1.
-  Not built: an `Area` kept in a var, and functions over one.
+  The rest, built 2026-12-01 (night-areas) and checked against the code 2026-12-04
+  (compiler-fixes): an `Area?` and a `BlockPos?` kept in a var, saved and synced
+  (`614c9c61`); `==` on two areas, by their cells, and on two places (`47e280f8`);
+  `contains`, `cells` and `bounds` (`d71f9018`); any code, an entity's included, making a
+  `BlockPos` from its numbers, `BlockPos(x:, y:, z:)` (`4ad1052e`; the spelling TIER-2 A1
+  proposed, confirmed when the owner approved A1 to A7 on 2026-12-02). TIER-2 A1
+  (`08935e2c`: `world.count`/`world.find` in an area, `place.block`, `cell.centre`) and
+  A6 (`4945faea`: sphere and column areas, undoable fills) widen it. e2e `areas`,
+  `area_reads`, `area_edits`. A zone's `area` (the owner's decision, 2026-12-04: from its
+  data file) built at text-areas: `zone.area`, the cells the trigger volume its archetype
+  declares holds where it stands (the engine's `entity.zone-of`), an `Area?` box;
+  `crates/patina-db/tests/zone_area.rs` and the e2e `zone_area` (protected). Not built: a
+  selection's or a stroke's `area` (they wait for the Studio, the owner's decision of
+  2026-12-04), and an area sent in an event or another mod's call (X4 (b)).
 - [x] `Loot.roll` and `world.drop` (B7, dec:972-979). blocks-1 `0c9319b` (batch F):
   `world.drop`. blocks-1b `f67719b` (batch J): `Loot.roll(@table)` as a `for` loop's list.
 - [x] `needs` on a block, and `on placed`, `on broken`, `on neighbour changed` (B3,
   dec:883-889). FL C23. blocks-1 `70c1b1b` (batch F): the three events, by `by:` the
   player who did it (decided 2026-11-20). blocks-1b `f67719b` (batch J): `needs` on a
-  block, kept on its cell (E3b); items held in one wait on the engine (E3(c)).
+  block, kept on its cell (E3b). block-cells (`lang/block-cells`, engine
+  `blocks/item-cells`, the owner's decision 10(a), 2026-12-04): items and coins held in
+  one, coins vars and int-keyed maps of items or coins, are kept in the engine's item
+  cells on the block (`manifold-item:cells`); a run reaches them as its own cell's, and
+  the `on broken` of the block that stood there takes from what it held, which the engine
+  drops once it has run (stacks on the ground, coins to lost-and-found). broken-record
+  (`lang/broken-record`, engine `blocks/broken-record`, the owner's decision of
+  2026-12-04): the engine keeps a broken block's records for its `on broken`
+  (`world-edit.broken-component-at`), so a needed component reads there as it was when
+  the block broke, a held map's entries with it. `blocks_1b.rs`, `blocks_backend.rs`
+  (`on_broken_reads_the_record_the_block_kept_when_it_broke`), e2e `crops`
+  (`a_broken_jar_gives_part_of_what_it_held_and_drops_the_rest`).
 
 **Creatures**
 - [x] `brain.style`, `brain.activity`, `brain.target`, `on brain.activity_changed` (H6,
@@ -374,6 +447,18 @@ line numbers in this file are from before decisions.md grew; the audits cite cur
   call paused on another mod's answer when it is woken); crate tests in `crossmod.rs`,
   e2e `crossmod`'s new tests (`a_call_between_mods_that_waits_is_started_cancelled_and_raced`).
   The rest verified in batch U (patina-lang `619fe8c` on bulk-20 `4456b2f4eb`, PR #593).
+  night-x4 (2026-12-01), its e2e run 2026-12-04 (compiler-fixes): a list or a map in an
+  optional or an enum case across a `pub fn` call (`94b970f4`); text inside a struct, an
+  optional, an enum case, a list or a map, and in a `pub` trait's signature, where P0443
+  refused it (`1cf90e81`); a dependency's `extend` of a struct, a place or a number called
+  from another mod, where P0215 refused it (`4d7b2d4e`); crate tests `x4_compound.rs`, e2e
+  `crossmod` (`e047c4df`). X4 (b), a list, a map, a thing or a trait value in an
+  event's values or a trait's call, the owner's decision of 2026-12-04, built on
+  `lang/traits` (P0443 and P0511 refuse only a unique value, and a text in an event):
+  crate tests `x4_compound.rs` (`b_*`), e2e `crossmod`'s
+  `a_trait_call_and_its_event_carry_lists_maps_and_things`. The same branch gives a
+  trait's event its values on the component offering it (base-lib-5's defect), e2e
+  `base_traits` (`power_changed(on:)` raised and heard).
 - [x] Each release's interface graded against the last (breaking, compatible, internal),
   a version number that understates it refused, `deprecated("…")`, data-key aliases (X6,
   dec:1417-1423).
@@ -608,11 +693,89 @@ reaches `World.fill`, `apply_effect(…, for:)` the `ApplyEffectFor` op bulk-14 
 `Entity.apply_effect_for`), and the 16 names that wait are the criterion's remaining work:
 crossmod's `Entity.call_each`, bulk-14's `Entity.stat` (for base-vitals' `Health` in
 base-lib-4) and `remove_effect` (no decided form), worlds opened at runtime (O8), a hit's
-region (`hit_region`) and a creature's `on catch_up` (`lod_changed`: H7); items-1 leaves
+region (`hit_region`, bound at hits-spawns as `Vitals.hit`); a creature's `on catch_up` (H7) arrives as `Entity.catch_up`, so
+`lod_changed` is left out (catch-ups, 2026-12-04); items-1 leaves
 out `Item.call_on_waiting` and `offering_on` (bulk-19's). client-team bound `entity.input`,
 client code's action states, the team changes and `player.teams(Kind)`, and left out
 `Player.teams` (every team of any kind). blocks-1b reaches `Amount.roll_loot`,
 `World.component_at` and `set_component`, and leaves out `remove_component`.
+
+Recounted at reach (2026-12-04; Patina `lang/reach` against `combined/patina-tonight` with
+the engine's `reach/patina-waiting`, which adds `Entity.world_space` (`space-of`) and
+`Entity.spawn_with`), from `host_reach`'s own totals; client-screen-open (2026-12-04, on the engine's `ui/screen-pointer-close`) adds `Screen.is_open_local`, reached:
+
+| Kind | Members | Bound | Reached | Waits | Left out | Events | Bound | Reached | Waits | Left out |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Amount | 14 | 0 | 13 | 0 | 1 | 0 | | | | |
+| Block | 10 | 0 | 7 | 0 | 3 | 10 | 5 | 4 | 0 | 1 |
+| Brain | 17 | 8 | 8 | 0 | 1 | 0 | | | | |
+| Camera | 3 | 0 | 3 | 0 | 0 | 0 | | | | |
+| Client | 9 | 1 | 8 | 0 | 0 | 0 | | | | |
+| Data | 3 | 0 | 2 | 0 | 1 | 0 | | | | |
+| Diagnostics | 5 | 0 | 5 | 0 | 0 | 0 | | | | |
+| Entity | 45 | 11 | 27 | 0 | 7 | 34 | 19 | 8 | 2 | 5 |
+| Events | 4 | 0 | 3 | 0 | 1 | 0 | | | | |
+| Input | 5 | 0 | 5 | 0 | 0 | 0 | | | | |
+| Inventory | 4 | 1 | 3 | 0 | 0 | 0 | | | | |
+| Item | 7 | 0 | 5 | 0 | 2 | 0 | | | | |
+| Mods | 1 | 0 | 1 | 0 | 0 | 0 | | | | |
+| Player | 10 | 4 | 4 | 0 | 2 | 0 | | | | |
+| Reaction | 8 | 2 | 4 | 0 | 2 | 0 | | | | |
+| Screen | 7 | 0 | 7 | 0 | 0 | 2 | 0 | 2 | 0 | 0 |
+| Team | 5 | 4 | 1 | 0 | 0 | 4 | 2 | 0 | 0 | 2 |
+| World | 34 | 7 | 22 | 0 | 5 | 12 | 9 | 0 | 0 | 3 |
+| **Total** | **191** | **38** | **128** | **0** | **25** | **62** | **35** | **14** | **2** | **11** |
+
+Eight resources, all read by client code. So 166 of 191 members (87%), 49 of 62 events
+(79%) and 8 of 8 resources are reached, and no member waits. reach (`lang/reach`): the
+prelude binds `entity.remove_effect(effect)` (the engine's `RemoveEffect` op) and
+`entity.stat(of:) -> float?` (`stat-id`, `read-stats`; a stat the entity doesn't have is
+`none`); client code's `crosshair.block` and `crosshair.place` read `cursor_target`
+(server code is refused, P0859); `Entity.call_each` is the loop of trait calls lists-seams'
+S6 built, now counted; `world` and `realm` are the world the code's entity is in (asked of
+`space-of`), and `crypt.Waves?.f()` is nothing while that world isn't open; and
+`world.spawn(kind, at:, with: Bug(speed: 2.0))` spawns a thing that carries `Bug` with
+those first values from its first tick (`spawn-with`, TIER-2 D6; P0332, P0333). Held by
+`crates/patina-db/tests/reach_waiting.rs` and the e2e `e2e/manifold/tests/reach.rs`. The
+two names that wait are events this criterion does not close alone: a hit's region
+(`hit_region`, the owner's) and a creature's `on catch_up` (`lod_changed`, H7).
+
+Recounted at the round-2 merge (2026-12-04; `lang/combined-tonight` against
+`combined/patina-tonight`, with text-areas' `Entity.area` (`zone-of`) and block-cells'
+`Amount.read_block`, `block_value_of`, `take_from_block` and `put_into_block`,
+cooldown-per-item's `Reaction.item_cooldown_ready_of` and `start_item_cooldown_of`, and
+hits-spawns' `Hit.region` and `Vitals.hit` on the engine's `reach/hit-region`), from
+`host_reach`'s own totals:
+
+| Kind | Members | Bound | Reached | Waits | Left out | Events | Bound | Reached | Waits | Left out |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Amount | 18 | 0 | 16 | 0 | 2 | 0 | | | | |
+| Block | 10 | 0 | 7 | 0 | 3 | 10 | 5 | 4 | 0 | 1 |
+| Brain | 17 | 8 | 8 | 0 | 1 | 0 | | | | |
+| Camera | 3 | 0 | 3 | 0 | 0 | 0 | | | | |
+| Client | 9 | 1 | 8 | 0 | 0 | 0 | | | | |
+| Data | 3 | 0 | 2 | 0 | 1 | 0 | | | | |
+| Diagnostics | 5 | 0 | 5 | 0 | 0 | 0 | | | | |
+| Entity | 46 | 12 | 27 | 0 | 7 | 34 | 20 | 8 | 0 | 6 |
+| Events | 4 | 0 | 3 | 0 | 1 | 0 | | | | |
+| Input | 5 | 0 | 5 | 0 | 0 | 0 | | | | |
+| Inventory | 4 | 1 | 3 | 0 | 0 | 0 | | | | |
+| Item | 7 | 0 | 5 | 0 | 2 | 0 | | | | |
+| Mods | 1 | 0 | 1 | 0 | 0 | 0 | | | | |
+| Player | 10 | 4 | 4 | 0 | 2 | 0 | | | | |
+| Reaction | 10 | 4 | 4 | 0 | 2 | 0 | | | | |
+| Screen | 6 | 0 | 6 | 0 | 0 | 2 | 0 | 2 | 0 | 0 |
+| Team | 5 | 4 | 1 | 0 | 0 | 4 | 2 | 0 | 0 | 2 |
+| World | 34 | 7 | 22 | 0 | 5 | 12 | 9 | 0 | 0 | 3 |
+| **Total** | **197** | **41** | **130** | **0** | **26** | **62** | **36** | **14** | **0** | **12** |
+
+So 171 of 197 members (87%), 50 of 62 events (81%) and 8 of 8 resources are reached. The
+prelude binds `Entity.area` (`zone.area`, B6), `Hit.region: HitRegion?` on the trace's
+answer and `host event Vitals.hit(region: HitRegion, by: Entity?, killed: bool)` on
+`Entity.hit_region` (the owner's decision 6), and catch-ups left `lod_changed` out (`on
+catch_up` arrives as `Entity.catch_up`), so no name of `host.json` waits. The hit's region
+is held by `crates/patina-db/tests/trace_hits.rs` (`a_hit_names_its_region_by_key`) and
+`questbook_run.rs` (`a_hit_is_heard_through_vitals_by_its_regions_key`).
 
 **Keeping it true**
 - [x] A written left-out list: each member and event not reached, with why.
@@ -642,8 +805,9 @@ client code's action states, the team changes and `player.teams(Kind)`, and left
   (each reason in host-api.md; most PROVISIONAL).
 
 **Decided, not built** (criterion 1 holds the item)
-- [x] `Screen`: all 6 members (`open`, `open_for`, `open_local`, `close`, `close_local`,
-  `is_open`) and `Screen.closed` / `Entity.screen_closed` (C5, P6). items-screens-1
+- [x] `Screen`: all 7 members (`open`, `open_for`, `open_local`, `close`, `close_local`,
+  `is_open`, and `is_open_local`, client code's `me.has_screen_open`, client-screen-open
+  2026-12-04) and `Screen.closed` / `Entity.screen_closed` (C5, P6). items-screens-1
   `6301c67` (batch H).
 - [x] `Client.add_shake`, `play_fx`, `request`, `stop_cue` (P6; lim:316, 345).
   items-screens-1 `117214e` (batch H) reaches all but `stop_cue`; tags-and-cues
@@ -682,7 +846,7 @@ client code's action states, the team changes and `player.teams(Kind)`, and left
   pipeline the base library's `Health` and `Effects` are written on (PROVISIONAL; reach-1
   `818c6b2`). Their events: `damaged`, `healed` and `died` bound through `Vitals`, which
   base's `Health` hears (base-lib-2 `9f076a1`, batch I; T7: `on health.died`);
-  `hit_region` still waits.
+  `hit_region` is bound as `Vitals.hit` (hits-spawns, the owner's decision 6).
 - [x] `Entity.emit`: reached, `emit` of a `sync` event (C9).
 - [x] The resource `camera_view`: `camera.position`, `forward`, `up`, `fov` in client code
   (P6; PROVISIONAL; reach-1 `6f7d7a1`).
@@ -714,7 +878,17 @@ functions, run as it) and K3 (predictable marks on a surface), then `Zone` (base
 happenings stream (a new base-quests pack) and the motions `Pull`, `Tether` and `Dash`
 (base-player, now a code pack), each with an e2e: `base_zone` passes; `base_happenings` and
 `base_motions` boot but their effect doesn't arrive, unexplained, and are ignored with what is
-known (base-lib-4's report). Since ladder-on-base 2 no example folder of the ladder builds on a stand-in
+known (base-lib-4's report). base-lib-5 (base `patina/base-lib-5`: `63f7052`, and the code
+packs rebuilt with this compiler in `a43dd44`; compiler `lang/base-lib`, its e2e from
+`72415ba2`, both local) used `Burnable`, `Powered`, `Launch` and `Leap` from games end to end
+(`base_traits`, `base_motions`, both passing now) and found what the rest waits on: O6's
+`per: .item` an owner's call, K1c and a trait's event values the compiler's. Verified on the
+laptop against the engine `f4631880a3` (`combined/patina-tonight`): the base release
+(`cargo test -p patina --test base_release -- --ignored`), then `base_traits`,
+`base_motions`, `base_logic`, `base_coins`, `base_effects`, `base_happenings`, `base_mail`,
+`base_packs`, `base_questbook`, `base_sides`, `base_teams`, `base_vitals`, `base_zone`,
+`freeze` and `grapple` on the rebuilt packs: 34 passed, 1 ignored (freeze's, as before).
+Since ladder-on-base 2 no example folder of the ladder builds on a stand-in
 ([ladder.md](ladder.md)): 03 builds on base-teams and base-logic, 11 on base-quests,
 base-teams and base-items.
 
@@ -728,7 +902,26 @@ base-teams and base-items.
   another mod calls them on both machines (the frost and grapple e2e; compiler `4692946`).
   The ladder's 08, 09 and 12 and the test mods `patina-frost`, `patina-nova` and
   `patina-grapple` build on it; the stand-ins are gone (the compiler's one-mod tests keep a
-  fixture, `crates/patina-db/tests/fixtures/cooldown.pta`). Waiting on O6: `per: .item`.
+  fixture, `crates/patina-db/tests/fixtures/cooldown.pta`). `per: .item` (O6) since cooldown-per-item, below.
+  base-lib-5 found it is not base work alone: the decided key is the item's identity on
+  the holder's body (`<group>#<shared>`, as `item.cooldown_ready` builds it), but base's
+  `Cooldown` is a component, and component code has no value naming an item (the decided
+  opaque `ItemId` isn't built), while an item keeps no `needs` (items-1). The owner's
+  call: build `ItemId` (`item.id`, crossing as a `pub fn`'s argument; recommended), let
+  items `needs` a component kept on the holder, or key `.item` by the main hand.
+  item-id (2026-12-04, Patina `lang/item-id`) built `ItemId`. The owner then decided
+  (2026-12-04) that a per-item cooldown's time is the item's: each item keeps its own,
+  and it follows the item to its next holder, so the `<group>#<id>` key on a holder's
+  body alone is not it. The owner settled the rest the same day: the time runs
+  wherever the item is (a chest, the ground, another player's hands), a merged stack
+  keeps the longer time and a split gives both halves the same, and an item opts in
+  with `per: .item`. cooldown-per-item (2026-12-04) built it: the engine keeps each
+  stack's ready-again ticks in server ticks (`manifold:cooldowns`, engine
+  `items/cooldown-per-item`) and hands the time left to the body an item becomes
+  active on, so the presser still predicts; `Entity.item_cooldown_ready` and
+  `start_item_cooldown` read and start it; base-logic 0.4.0's `ready_for` and
+  `start_for` take `item: item.id`. `base_cooldown_item` covers two wands of a kind, a
+  hand-over, a chest, a merge and the default per-player time (limits in limits.md).
 - [x] `Effects` (dec:381-387). base-lib-3: in base-vitals (`p.Effects.apply(effect, for:
   3s)`, on the player archetype), used by a game in `base_effects`. ladder-on-base: the
   ladder's 12 and its test mod `patina-frost` build on base-vitals' (the stand-in
@@ -769,7 +962,7 @@ base-teams and base-items.
   and `Zone.only_team` are removed, and king of the hill plays on the engine's teams
   through base-teams' `Side` (C31).
   Verified in batch U: patina-lang `619fe8c` on bulk-20 `4456b2f4eb` (the engine in the queued PR #593): the suite, the e2e and the release gates green.
-- [x] Motions `Pull`, `Tether`, `Dash`, `Leap`, `Launch` with their shortcuts (P4,
+- [x] Motions `Pull`, `Tether`, `Dash`, `Leap`, `Launch`, `Glide` with their shortcuts (P4,
   dec:1137-1139). base-lib-4: `Pull`,
   `Tether` and `Dash` with `entity.motion.pull`, `tether` and `dash` in base-player, which a
   game calls through K2c (run as base-player) and, on its own body, in predicted code (K3;
@@ -777,11 +970,19 @@ base-teams and base-items.
   decided sketch does (`velocity.without(along:)`, K14, built). `Leap` and `Launch` arc on the
   body's gravity, which a step now reads (`input.gravity`, the engine's E1; `motion_step`
   tests the decoding), with shortcuts `leap(toward:, for:)` and `launch(velocity)`; their shapes
-  are PROVISIONAL. ladder-on-base: the ladder's 08 and the test mod `patina-grapple` pull
+  are final (the owner's decision, 2026-12-04). ladder-on-base: the ladder's 08 and the test mod `patina-grapple` pull
   with base-player's, from predicted code on both machines (the grapple e2e: E8 end to
   end); the stand-in `pull.pta` is gone (the compiler's one-mod tests keep a fixture,
-  `crates/patina-db/tests/fixtures/pull.pta`). Waiting on K1c: a game starting base's struct
-  itself.
+  `crates/patina-db/tests/fixtures/pull.pta`). base-lib-5: a game launches and leaps a player through base-player's shortcuts
+  (`base_motions`: thrown up and east it rises, lands on the floor and the motion ends; a
+  leap to a point 4 m off lands on it), beside the dash; `Tether` is used by no game end to
+  end (still, with no input, it holds a body where it is). motions (the owner's decisions,
+  2026-12-04): `Tether` doesn't respond to the movement keys; base-player gains `Glide`, a
+  slow descent the keys steer (`entity.motion.glide(sink:, speed:, steer:, until:)`), and a
+  game glides a player in `base_motions`. K1c is built: a dependency's surface says which
+  host traits its structs offer (`pub struct Dash: Motion`), and a started motion is keyed
+  by the struct's mod, so a game starts base's `Dash` itself, from predicted code too
+  (`base_motions`), as `base-player:dash` on both machines (`x4_calls`).
 - [x] `Health`, `Button` and mail. ladder-on-base: the ladder's 04 and its test mod
   `patina-towers` build on base-vitals' `Health` (over the engine's damage pipeline: an enemy
   carries its stats and damage receiver) and base-logic's `Button`, the sketch writing `let
@@ -862,6 +1063,16 @@ base-teams and base-items.
   `Powered` stays `power(on: bool) acts`, `is_powered()`, `power_changed(on)`, a power
   level a trait of its own. Every offerer (the nova's puddle, the belt's conveyor and crate,
   beltworks' conveyor block, example 09, the e2e) has its `thaw`; dependents are on `^0.3`.
+  base-lib-5: games use both end to end (`base_traits`): two mods on base-logic that
+  know nothing of each other, one offering (a bale and a wick that burn, a lamp and a fan
+  on power), the other lighting, putting out and switching them through the traits; the
+  bale's `extinguished` is heard, put out by hand and burned out by its own `wait`, and
+  the wick's and fan's defaults answer. `on` is a word of Patina, so an offerer writes
+  `fn power(on state: bool)` (P0225's fix; base-logic's `powered.pta` says so). Not yet:
+  `power_changed(on:)` with its value. This compiler gives a trait's event no values on
+  the component offering it, for any trait (`emit power_changed(state)` is P0318 "takes 0
+  argument(s)", a needer's handler P0502), so no offerer can raise it with its value: a
+  compiler fix (`Freezable.thawed` and `Burnable.extinguished` carry none).
 - [x] `Hinge` and `Zone` (dec:123). base-lib-2 (`97b5d0d`): `Hinge`, with its gizmo, in
   base-logic, used by a game in `base_logic` on E7 (batch I). base-lib-4: `Zone` in
   base-logic (`holds(player)`), which a game reaches through a setting typed by it (`let
@@ -1008,8 +1219,19 @@ already attaches fixes to its errors (`patina-sema/src/diag.rs:15-43`).
   tools/criterion-5: a `{…}` of text where a value stands is an `Interp` node of a `Text`
   node, its code parsed in place; the checker types it from the tree, and the language
   server hovers, goes to definition and completes inside text (`lsp_protocol`'s
-  `the_code_in_text_…`). The server has no rename yet, anywhere: inside text it will
-  need nothing more than the tree now holds.
+  `the_code_in_text_…`). Rename, inside text too, is the item below.
+- [x] Rename in the language server: a component, or a component's var, renamed in the
+  scripts and in the screens that bind it (C5, dec:527: "renaming a var updates the
+  screens"). compiler-fixes (2026-12-04, `3eae6f4c`): `textDocument/prepareRename` and
+  `rename` (`patina_lsp::rename`). Every name of the mod's own files that goes to the declaration
+  follows, a `{…}` in text included, and nothing of the same name that goes elsewhere (a
+  local, another component's var, an `upgrade`'s `old.<var>`); a screen's bound paths
+  follow, the component's key (`e/game:counter.clicks`, `all(game:score, by: points)`, a
+  block's `game:jar--public`) and the var; a renamed var gets `was <old>` so saved values
+  load into it (dec:3188). A renamed component says its saved values don't follow (the
+  engine's D10), and a `pub` one that other mods break. Anything else is refused with why.
+  `crates/patina/tests/lsp_rename.rs`. Not built: brain files' `Script(…)` names (T03),
+  and renaming functions, settings, events, locals and types other than components.
 - [x] The formatter: `patina fmt [--check]` and `patina_syntax::format::format`,
   `tools/fmt` `02973f7` (3.3 ms per 1,000 lines, idempotent over 155 files), with
   lang-core-1's syntax, in batch A. Rules R1 and R2 as the owner decided them
@@ -1019,13 +1241,13 @@ already attaches fixes to its errors (`patina-sema/src/diag.rs:15-43`).
   `step`, `resume` and `break on` (engine `manifold-engine/src/script_hold.rs`), and
   brushes through Enki (rung 16, batch C). Not built: the studio itself (the owner's
   Manifold Studio session; FL K06), the inspector's list control (K01) and placed-thing
-  picker (K02), renames that follow into screens and brain files (T03), costs per handler,
+  picker (K02), renames that follow into brain files (T03), costs per handler,
   hook, timer and stroke (dec:1788-1789), and the problems view's filter (K05).
   Left to the Studio (tools/criterion-5). What it would need of the compiler: the
   language server as its connection (a browser studio implements `patina_lsp::Mods`
-  over its own files, a native one runs `patina lsp`); rename, which the server has
-  none of yet, over the typed bodies (the tree now holds code in text, C33) and then
-  into screens' bound paths and brain files' `Script(…)` names (T03); costs read back
+  over its own files, a native one runs `patina lsp`); rename into brain files'
+  `Script(…)` names (T03; the typed bodies and screens' bound paths are built,
+  compiler-fixes); costs read back
   to their source through the debug section's labels, once the engine measures wall
   time; and the settings' parts the build already declares (`<mod>:<component>--settings`)
   for the inspector's list control and picker (K01, K02). The problems view's filter

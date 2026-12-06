@@ -84,11 +84,13 @@ pub fn signature(prelude: &HostPrelude, f: &FnSig, amount: &dyn Fn(u16) -> Strin
 /// Whether a `pub fn` of a `pub` component is one other mods may call
 /// ([`HostPrelude::not_callable`]).
 pub fn callable(prelude: &HostPrelude, c: &ComponentSig, f: &FnSig) -> bool {
-    // The function made to read a `pub var`: other mods read it so [K2b; the owner,
-    // 2026-11-20]. Another var's stays the mod's.
+    // The function made to read a `pub var` or a `pub let`: other mods read them so
+    // [K2b; the owner, 2026-11-20; X4]. Another var's or setting's stays the mod's,
+    // and so does the one made to change a `pub var` inside its mod [C3].
     let getter_ok = match f.getter {
         None => true,
         Some(patina_sema::items::Got::Var(i)) => c.vars.get(i).is_some_and(|v| v.public),
+        Some(patina_sema::items::Got::Setting(i)) => c.settings.get(i).is_some_and(|s| s.public),
         Some(_) => false,
     };
     // A function that waits is answered from a task of its own, ended with
@@ -313,6 +315,69 @@ impl Glue<'_> {
     /// doesn't know, as before.
     pub fn delimited(&self) -> bool {
         self.bundle.description.features.get("data_delimited") == Some(&true)
+    }
+
+    /// [`patina_ir::DATA_CALL_SCRIPT`]: `(name, len, entity, id, player…) -> bool`. A
+    /// name keyed by another mod (`<mod>::world.Farm.ripe`, as the engine keys a
+    /// `Script` a dependent's data wrote) is that mod's function, called through
+    /// `calls.call-script` with the run's entity and the player; its `bool` is the
+    /// answer [Q1; the owner's decision, 2026-12-05]. A bare name (one none of the
+    /// mod's own functions is), a call the host can't make (no such offer, or one
+    /// that writes) and an engine without `features.script_calls` give `false`, as a
+    /// name none of the mod's functions is does in the mod's own data.
+    pub fn data_call_script_fn(&self, m: &mut Module) -> Result<Function, String> {
+        let mut params = vec![ValTy::I32, ValTy::I32, ValTy::I64, ValTy::I64];
+        params.extend(flat(Ty::Player));
+        let mut b = FnBuilder::new(patina_ir::DATA_CALL_SCRIPT, params, vec![ValTy::I32]);
+        if !self.resolved.script_calls {
+            b.ret(vec![i32c(0)]);
+            return Ok(b.finish());
+        }
+        let iface = format!("manifold:interop/calls@{}", self.resolved.version);
+        let (call, sig) = self.import(m, &iface, "call-script")?;
+        let ret = self.types.result_of(&iface, "call-script")?;
+        let (po, _, _) = self.types.result_payload(&ret)?;
+        let (name, nlen) = (b.param(0), b.param(1));
+        let (entity, id) = (b.param(2), b.param(3));
+        let player: Vec<Local> = (4..9).map(|i| b.param(i)).collect();
+        let other = crate::codec::keyed(&mut b, name, nlen);
+        let bare = b.un(patina_ir::UnOp::Eqz, ValTy::I32, l(other));
+        b.if_(l(bare), |b| b.ret(vec![i32c(0)]));
+        // The run's entity, its handle then its lasting id; then the player.
+        let mut texts = Vec::new();
+        let fixed = 16 + wire::sized(&mut b, Ty::Player, &player, &mut 0, &mut texts);
+        let size = b.set(ValTy::I32, Expr::Op(i32c(fixed)));
+        for text in texts {
+            b.assign(size, Expr::Bin(BinOp::Add, ValTy::I32, l(size), l(text)));
+        }
+        let buf = b.call_fn(
+            patina_ir::runtime::ALLOC,
+            vec![l(size), i32c(8)],
+            &[ValTy::I32],
+        )[0];
+        b.store(MemTy::I64, l(buf), 0, l(entity));
+        b.store(MemTy::I64, l(buf), 8, l(id));
+        let q = b.bin32(BinOp::Add, l(buf), i32c(16));
+        wire::encode(&mut b, Ty::Player, &player, &mut 0, q);
+        let len = b.bin32(BinOp::Sub, l(q), l(buf));
+        let rp = Self::alloc(&mut b, self.types.size(&ret).max(16), 8);
+        let shape = crate::offers::script_shape();
+        let args = vec![l(name), l(nlen), i64c(shape as i64), l(buf), l(len), l(rp)];
+        self.checked_read(&sig, &args, &b)?;
+        b.emit(Inst::Call {
+            callee: call,
+            args,
+            results: vec![],
+        });
+        // Any error is `false`: the name is no script the mod offers for this.
+        let failed = b.load(MemTy::U8, l(rp), 0);
+        b.if_(l(failed), |b| b.ret(vec![i32c(0)]));
+        let bytes = b.load(MemTy::I32, l(rp), po);
+        let n = b.load(MemTy::I32, l(rp), po + 4);
+        let out = b.local(ValTy::I32);
+        decode_answer(&mut b, Ty::Bool, None, bytes, n, &[out]);
+        b.ret(vec![l(out)]);
+        Ok(b.finish())
     }
 
     /// [`patina_ir::DATA_CALL_STRUCT`] for function `method` of trait `t`:
@@ -590,6 +655,37 @@ impl Glue<'_> {
         let bundle = l(b.set(ValTy::I32, Expr::Op(Operand::Global(self.bundle_global))));
         let (has, _, _) =
             self.read_type(&mut b, m, bundle, l(who), component_type(module, &c.name))?;
+        b.ret(vec![l(has)]);
+        Ok(b.finish())
+    }
+
+    /// `patina.has.<Part>(entity) -> bool` for a part of the engine's an entity may
+    /// have (`with Brain`), asked of the engine [F12, F13]. A part the engine has no
+    /// question for is a build error naming it.
+    pub fn host_has_fn(&self, m: &mut Module, part: &str) -> Result<Function, String> {
+        let (iface, func) = match part {
+            "Brain" => ("manifold:entity/brain", "has-brain"),
+            _ => {
+                return Err(format!(
+                    "this engine gives a mod no way to ask whether an entity has a `{part}`: `with {part}` isn't built against it"
+                ));
+            }
+        };
+        let iface = self.iface(iface);
+        let (callee, sig) = self.import(m, &iface, func)?;
+        let mut b = FnBuilder::new(
+            patina_ir::lower::has_component(part),
+            vec![ValTy::I64],
+            vec![ValTy::I32],
+        );
+        let args = vec![l(b.param(0))];
+        self.checked(&sig, &args, &b)?;
+        let has = b.local(ValTy::I32);
+        b.emit(Inst::Call {
+            callee,
+            args,
+            results: vec![has],
+        });
         b.ret(vec![l(has)]);
         Ok(b.finish())
     }

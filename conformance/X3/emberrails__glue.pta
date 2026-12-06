@@ -1,0 +1,14 @@
+// X3: a glue mod depending on base and rails offers base's trait for rails' block type, as for a dependency's component; `self` is one of its blocks, found where it is, and its properties stay rails' own [the owner's decision, 2026-12-05]. With no entity, `play_cue(at:)` reaches the world, and `self.cell` is where the block is [A6; the owner's decision, 2026-12-05].
+
+extend rails.Conveyor: Burnable {
+    fn ignite(duration: time) acts {
+        play_cue(@emberrails:crackle, at: self.position)
+    }
+
+    fn extinguish() acts {
+        play_cue(@emberrails:hiss, at: self.position)
+        if world.is_empty(self.cell.above) {
+            world.tell("The conveyor at {self.cell.y} is out.")
+        }
+    }
+}

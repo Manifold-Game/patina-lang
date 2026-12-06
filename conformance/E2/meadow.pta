@@ -1,0 +1,19 @@
+// E2: a brush's `on stroke(area: BrushArea)` gets everything a stroke covered, with helpers (`scatter`, `cells`, `contains`). Written out whole from examples/decisions/E2/01-on-stroke-area-with-area-helpers.decided.pta.
+
+brush Meadow {
+    let flowers: [Blueprint] = [@game:oak_small, @game:birch]
+    let density: 0.0..0.2 = 0.02
+    let spacing = 3m
+
+    on stroke(area: BrushArea) {
+        for spot in area.scatter(density: density, spacing: spacing) {
+            let ground = world.surface_at(spot) ?? continue
+            edit.place(random(from: flowers), at: ground.position)
+        }
+        for pos in area.cells {
+            if world.block_at(pos) == @base:stone {
+                edit.set(pos, block: @base:grass)
+            }
+        }
+    }
+}

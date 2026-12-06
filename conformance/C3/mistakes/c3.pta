@@ -1,0 +1,10 @@
+// C3 mistake: another component changes CoinPurse's `coins` directly.
+
+component Coin {
+    let value = 1
+
+    on touch(player: Player with CoinPurse) {
+        player.CoinPurse.coins += value   // error: only CoinPurse can change `coins`
+        entity.despawn()
+    }
+}

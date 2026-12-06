@@ -248,9 +248,17 @@ fn a_block_timer_is_kept_until_a_restart() {
     // The same code: nothing to say.
     let same = bloom(both, "8min");
     assert!(
-        check(&before, &shape(&same), &same, &Plain, &[], &BTreeMap::new())
-            .diagnostics
-            .is_empty()
+        check(
+            &before,
+            &shape(&same),
+            &same,
+            &Plain,
+            &[],
+            &BTreeMap::new(),
+            Live::default()
+        )
+        .diagnostics
+        .is_empty()
     );
     // The setting's default changed, and the exact timer went: the engine keeps
     // both as they were until a restart (E10).
@@ -266,6 +274,7 @@ fn a_block_timer_is_kept_until_a_restart() {
         &Plain,
         &[],
         &BTreeMap::new(),
+        Live::default(),
     );
     // The engine takes the code: these wait for a start, and the reload is not
     // refused.
@@ -287,5 +296,129 @@ fn a_block_timer_is_kept_until_a_restart() {
         said.diagnostics
             .iter()
             .all(|d| d.code == "P0970" && d.file == "scripts/t.pta")
+    );
+}
+
+/// The components of a script that declares them as `src`.
+fn typed(src: &str) -> Vec<ComponentSig> {
+    let t = patina_interp::front::typed(src, &patina_sema::Assets::default());
+    let errors: Vec<_> = t.diagnostics.iter().filter(|d| d.is_error()).collect();
+    assert!(errors.is_empty(), "{errors:#?}");
+    t.components
+}
+
+#[test]
+fn an_engine_that_adds_components_is_not_said_to_need_a_restart_for_one() {
+    let before = shape(&typed(
+        "component Pot {
+    var soil = 0
+}
+",
+    ));
+    // A first synced var (a new part, `pot--public`) and a new component.
+    let after = typed(
+        "component Pot {
+    var soil = 0
+    sync var bloom = 0
+}
+
+component Lid {
+    var shut = false
+}
+",
+    );
+    let older = check(
+        &before,
+        &shape(&after),
+        &after,
+        &Plain,
+        &[],
+        &BTreeMap::new(),
+        Live::default(),
+    );
+    assert!(older.refused);
+    let messages: Vec<&str> = older
+        .diagnostics
+        .iter()
+        .map(|d| d.message.as_str())
+        .collect();
+    assert_eq!(
+        messages,
+        [
+            "this edit needs a restart: `bloom` is `Pot`'s first var for this audience, which adds a part (`pot--public`) to the component",
+            "this edit needs a restart: `Lid` is a new component, and the engine adds components only at a start",
+        ],
+        "{older:#?}"
+    );
+    let live = Live {
+        adds_components: true,
+        ..Live::default()
+    };
+    let said = check(
+        &before,
+        &shape(&after),
+        &after,
+        &Plain,
+        &[],
+        &BTreeMap::new(),
+        live,
+    );
+    assert!(!said.refused);
+    assert!(said.diagnostics.is_empty(), "{said:#?}");
+}
+
+#[test]
+fn an_engine_that_reapproves_uses_is_not_said_to_need_a_restart_for_them() {
+    let pot = typed(
+        "component Pot {
+    var soil = 0
+}
+",
+    );
+    let mut before = shape(&pot);
+    before.uses = Some(vec!["entity.others".into()]);
+    let mut after = shape(&pot);
+    after.uses = Some(vec![]);
+    let older = check(
+        &before,
+        &after,
+        &pot,
+        &Plain,
+        &[],
+        &BTreeMap::new(),
+        Live::default(),
+    );
+    assert!(older.refused);
+    assert_eq!(
+        older
+            .diagnostics
+            .iter()
+            .map(|d| d.message.as_str())
+            .collect::<Vec<_>>(),
+        [
+            "this edit needs a restart: the mod's permissions (`[permissions] uses` in mod.toml) changed"
+        ]
+    );
+    let live = Live {
+        reapproves_uses: true,
+        ..Live::default()
+    };
+    let said = check(&before, &after, &pot, &Plain, &[], &BTreeMap::new(), live);
+    assert!(!said.refused);
+    assert!(said.diagnostics.is_empty(), "{said:#?}");
+}
+
+#[test]
+fn an_engines_flags_say_what_it_takes_live() {
+    let mut features = BTreeMap::new();
+    assert_eq!(Live::of(&features), Live::default());
+    features.insert(Live::ADDS_COMPONENTS.to_string(), true);
+    features.insert(Live::REAPPROVES_USES.to_string(), false);
+    assert_eq!(
+        Live::of(&features),
+        Live {
+            adds_components: true,
+            reapproves_uses: false
+        }
     );
 }

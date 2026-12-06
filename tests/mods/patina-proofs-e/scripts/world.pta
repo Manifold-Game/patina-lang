@@ -1,0 +1,123 @@
+// Settings, loops, the day and the world's things (proofs_e_world.rs).
+
+// A placed thing a setting points at; it can try to despawn itself.
+component Beacon {
+    sync var n = 7
+
+    on request vanish(player: Player) {
+        entity.despawn()
+    }
+}
+
+// Something counted in a loop, beside a beacon or not.
+component Mark {
+    var n = 0
+}
+
+// Settings: one tuned by a release or a live edit, one pointing at a placed beacon.
+component Tuned {
+    let level = 3
+    let mark: Beacon
+
+    sync var edits = 0
+    sync var defaults = 0
+    sync var cleared = 0
+    sync var level_seen = 0
+    sync var read = 0
+
+    on settings_changed(why: SettingsChange) {
+        match why {
+            .edited => { edits += 1 }
+            .reset => { edits += 100 }
+            .new_default => { defaults += 1 }
+            .cleared => { cleared += 1 }
+        }
+        level_seen = level
+    }
+
+    on request read_mark(player: Player) {
+        read = mark.n
+    }
+}
+
+// Loops over the world's things: one that despawns them as it goes, and one that
+// takes only the marks that carry a beacon.
+component Sweeper {
+    sync var swept = 0
+    sync var left = 0
+    sync var lit = 0
+
+    on request sweep(player: Player) {
+        for e in world.all(Mark) {
+            e.despawn()
+            swept += 1
+        }
+        left = world.all(Mark).count
+    }
+
+    on request count_lit(player: Player) {
+        lit = 0
+        for e: Entity with Beacon in world.all(Mark) {
+            lit += e.Beacon.n
+        }
+    }
+}
+
+// Heard at dawn and dusk only as a world's component; reads the day's length.
+component Rooster {
+    sync var dawns = 0
+    sync var dusks = 0
+    sync var day = 0s
+
+    on dawn {
+        dawns += 1
+    }
+
+    on dusk {
+        dusks += 1
+    }
+
+    on request read_day(player: Player) {
+        day = world.clock.day_length
+    }
+}
+
+// A stat the game has no stat of fails the run.
+component Gauge {
+    sync var asked = 0
+    sync var got = 0.0
+
+    on request ask(player: Player) {
+        asked += 1
+        got = entity.stat(of: @patina-proofs-e:ghost) ?? -1.0
+    }
+}
+
+// A trait function marked `acts` on a struct: it changes the world, in the caller's
+// run, and is undone with it.
+trait Gift {
+    fn give(to: Player) acts
+}
+
+struct Lantern: Gift {
+    count: int
+
+    fn give(to: Player) acts {
+        world.spawn(@patina-proofs-e:beacon, at: to.position + 3m * .east)
+    }
+}
+
+component Giver {
+    sync var given = 0
+
+    on request give(player: Player, broken: int) {
+        let gift = Lantern(count: 1)
+        gift.give(to: player)
+        given += 1
+        if broken == 1 {
+            var xs = [1]
+            xs[5] = 1
+        }
+    }
+
+}

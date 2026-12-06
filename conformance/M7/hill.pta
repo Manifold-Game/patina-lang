@@ -1,0 +1,17 @@
+// M7: messages use one verb, `tell`, on whoever should hear it (a player, a team, the world, a zone); `as:` picks the style. Written out whole from examples/decisions/M7/01-tell-on-whoever-should-hear-it.decided.pta.
+// as: .chat (the default), .title, .subtitle, .hint,
+//     plus any style the experience adds (.killfeed)
+
+component Hill {
+    let hill: Zone
+
+    on use(player: Player) {
+        player.tell("It's locked.")
+        if let team = hill.only_team(Side) {
+            team.tell("Hold the hill!")
+        }
+        world.tell("Round starting!", as: .title)
+        hill.tell("You're on the hill.", as: .hint)
+        world.tell("3", as: .title, for: 1s)
+    }
+}

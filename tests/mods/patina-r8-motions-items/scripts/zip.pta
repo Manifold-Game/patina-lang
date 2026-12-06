@@ -1,0 +1,10 @@
+// A zip: a motion pushing its body east at a fixed speed, started by predicted code.
+
+struct Zip: Motion {
+    speed: speed
+
+    fn step(body: Body, input: StepInput) -> Step {
+        let east: Vec3 = .east
+        return .keep(east * speed)
+    }
+}

@@ -1,0 +1,7 @@
+{
+  "line": 9,
+  "token": "wait",
+  "message": "`wait` pauses here, and a `defer` can't wait",
+  "help": "a `defer` cleans up at once, however its block ends",
+  "fix": "Remove the wait"
+}

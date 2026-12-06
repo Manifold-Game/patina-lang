@@ -1,0 +1,32 @@
+// P3: predicted code changes only what the player's machine can predict and undo (its own synced vars, cooldowns, motions on its own body, cues); anything else goes in `server { }`, and reading a plain `var` is an error. Written out whole from examples/decisions/P3/01-its-own-player-s-predicted-things-the-rest-in-se.decided.pta.
+
+component Grapple {
+    needs recharge: Cooldown
+    let range = 30m
+    let speed = 18m/s
+    sync var anchor: Vec3? = none
+    sync var charges = 3                    // synced: predicted code may read it
+    var pulls = 0                           // the server's own count: not synced
+
+    predicted on press(@game:grapple) {
+        if charges <= 0 { return }
+        let hit = entity.aim.trace(within: range, hits: .blocks) ?? return
+        anchor = hit.point                  // its own synced vars
+        charges -= 1
+        recharge.start_for(entity)          // a cooldown per player or per item
+        entity.motion.pull(toward: hit.point, speed: speed, until: .released(@game:grapple))   // engine motions on its own body
+        play_cue(@game:hook_thunk, at: hit.point)   // looks
+        server {                            // anything else: the server only
+            make_noise(loudness: 24)
+            pulls += 1
+        }
+    }
+
+    predicted on entity.motion.ended {
+        anchor = none
+    }
+
+    on every 10s {
+        if charges < 3 { charges += 1 }
+    }
+}

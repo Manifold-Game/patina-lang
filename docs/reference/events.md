@@ -8,7 +8,10 @@ timers (`on every 2s`).
 
 `event opened` declares an event; `event hit(by: Entity, damage: int)` one with values.
 `emit opened` raises it, and `emit hit(foe, damage: 5)` gives its values as a call's
-arguments.
+arguments. An event carries what a call between mods carries: numbers, quantities,
+bools, strings, enums, places, entities, players, assets, things found through a trait,
+a struct's trait value, lists and maps of them, structs of them and any of them that may
+be missing; not a `text` or a unique value, an amount or an item stack (P0511).
 
 `emit` never runs handlers inside the emitting code. They run after the run that
 emitted, later in the same tick or in the next, each as a run of its own. A run that
@@ -33,14 +36,20 @@ raises in one tick at 4,096 events and 1 MiB.
   or a dependency's): `on Watched.changed(thing: Watched)`. It runs on the entity that
   raised the event, given the thing that offers the trait there, whichever mod's
   component that is. A component that offers the trait raises it with `emit changed`, as
-  its own event. A trait's event carries no values, and only server code hears one.
+  its own event. A trait's event carries the values the trait declares for it (`event
+  power_changed(on: bool)`): the offerer raises it with them (`emit
+  power_changed(state)`), and a handler is given the thing, then the values
+  (`on Powered.power_changed(thing: Powered, state: bool)`). Only server code hears one.
 
 A handler's values are matched by position; their names are the handler's own. On an
 engine event, a type on one filters: `on use(by: Player)` runs only when a player used
 the thing, and `on touch(other: Player with Purse)` only for players carrying a `Purse`.
-A mod's own events give their declared types, and a narrower type there is an error. When several
-handlers of a component hear one event, the most specific runs, and none runs if none
-fits. A handler has no `where`: a condition on values is its first line
+A mod's own events filter the same way: where `died` gives `by: Entity`, `on
+health.died(by: Player)` runs only when `by` is a player's body, and is given the
+player. So does a trait's event: `on Alarm.rang(thing, by: Player, loud)`. Client code
+hears only `sync` events, which never carry an entity, so there is nothing there to
+narrow. When several handlers of a component hear one event, the most specific runs,
+and none runs if none fits. A handler has no `where`: a condition on values is its first line
 (`if … { return }`).
 
 ```patina
@@ -136,6 +145,22 @@ component Beacon {
 }
 ```
 
+`on start { … }` runs once for each entity, on its component's first tick: after the
+entity is spawned, after the component is added, or after a live edit adds the
+component or the handler. It doesn't run again when a save restores the entity. A start
+that fails is undone and tried again a second later. It is given nothing; a block has
+none, and neither has a client component.
+
+```patina
+component Turret {
+    sync var armed = false
+
+    on start {
+        armed = true
+    }
+}
+```
+
 A block's timers also take a random form: `on every ~8min` (a chance on every tick
 averaging that interval), `on every 1s, chance: 0.05`, and `on every 6min..10min`, and
 may count in ticks (`on every 20t`) ([Components and data](components-and-data.md#blocks)).
@@ -170,6 +195,25 @@ written out, as its component (one of the mod's own) and the request's name; its
 go by their names, and `on:` is the entity it is about, the client component's own when
 left out. A record of a kind of data isn't sent from client code yet (P0865). A request
 whose values the handler can't read is dropped, and the mod's script log says so.
+
+A request may carry a place or a thing: a `Vec3`, a `BlockPos` and an `Entity`. A
+`Vec3` that isn't three finite numbers is dropped. An entity is found again on the
+server in the sender's view; one the sender no longer sees is let go without a word,
+and so is one that lacks what `with` asks (`target: Entity with Health`). None of them
+may be `?` or have a default, and a screen sends none.
+
+```patina
+component Turret {
+    var row = 0
+    var shots = 0
+
+    on request fire(player: Player, at: BlockPos, target: Entity) {
+        if at.z < 0 || at.z > 15 { return }
+        row = at.z
+        shots += 1
+    }
+}
+```
 
 ```patina
 component Shop {
@@ -221,8 +265,12 @@ result at once; if the server's answer differs, the presser's copy is undone. Pr
 code reads only what the player's machine has (its own body and aim, settings, synced
 vars, loaded blocks) and changes only what the engine can predict and undo (its
 component's synced vars, cooldowns, motions, cues and tags on its own body). Anything else
-goes in `server { … }`, which the player's machine skips. Predicted code can't wait, and
-`random` in it is seeded the same on both machines.
+goes in `server { … }`, which the player's machine skips. Predicted code can't wait,
+`random` in it is seeded from the press the same on both machines (inside `server { }`
+it is the world's, as in server code), and maths (`sin`) is the engine's deterministic
+version, the same bits on both. A run has one grant of fuel, the same on both machines;
+on the server its `server { }` blocks spend from it too, so a block's heavy work goes in
+a task it starts rather than in the block.
 
 An entity's gameplay tags read like a list: `entity.tags.contains(@t)`,
 `entity.tags.add(@t)` and `entity.tags.remove(@t)`. Predicted code reads and changes its
@@ -306,9 +354,22 @@ a line above it.
 A `client component` runs on every machine that can see its entity, and changes only how
 things look there: it draws for the frame in `on frame(dt: time)`, plays local sounds and
 effects, and keeps vars of its own, which are never synced or saved. It reads its
-settings, the synced vars of what it needs, `entity`, `dt`, `me` (the player at this
-machine), `camera` (this machine's view: its `position`, `forward`, `up`, `fov` and `mode`) and
-`pointer` (this machine's pointer), and asks the server with a request.
+settings, the synced vars and the settings of what it needs, `entity`, `dt`, `me` (the
+player at this machine), `camera` (this machine's view: its `position`, `forward`, `up`,
+`fov` and `mode`) and `pointer` (this machine's pointer), and asks the server with a
+request.
+
+- `entity.position` is where the entity is drawn this frame, as smooth as the picture
+  is, not where the server last put it. An entity this machine doesn't draw (out of
+  view, or with no model) has no place here: reading it ends that entity's frame, as
+  reading `me` does before this machine has a body, and the other entities still run.
+- It reads the synced vars and settings of its world's, realm's and experience's
+  components (`world.Board.wave`, `realm.Questbook.chapter`, `experience.Ledger.season`),
+  and of a component on an entity it holds (`tower.Part.reach`), as this machine has
+  them. One this machine doesn't have (the entity is out of view or lacks the
+  component, the world's state hasn't come yet, or a `sync(owner)` var is another
+  player's) ends that entity's frame the same way. A var only the server has is
+  P0856, and client code calls no other entity's function (P0854).
 
 - It draws lines, rings, ropes, boxes (`draw.box(at:, size:)`, a box's edges centred on
   a place), markers (`draw.marker(at:)`, a small three-way cross at a place) and words
@@ -323,7 +384,16 @@ machine), `camera` (this machine's view: its `position`, `forward`, `up`, `fov` 
   is the machine's that played it, so no server component's var keeps one (P0407) and
   server code stops none (P0860). A cue that never played (another mod's sound, past 32
   a frame) is `none`.
-- `me.open_screen(@s)` and `me.close_screen(@s)` open and close a screen on this machine.
+- `me.open_screen(@s)` and `me.close_screen(@s)` open and close a screen on this machine,
+  about what this machine already has: the player, their world, realm or experience, or
+  an entity `on:` one. A screen about an entity that shows a `sync(viewers)` var is
+  refused (P0891): only the players the server opened a screen for have that var, so
+  open it from server code. A dependency's screen is checked the same way: its
+  surface marks its components' `sync(viewers)` vars. A screen about a team, or a block, is the server's to open.
+- `now()` is real time on this machine: its own clock, the one its screens count down
+  against, read at the call. A `Moment` the server set compares with it as long as the
+  two clocks agree; an engine that answers real time on the server only refuses it in
+  client code (P0854).
 - It hears this machine's own presses: `on press(@game:zoom)` and `on release(@game:zoom)`
   run once per input tick on the player's own body, Local actions and Simulation ones
   alike, and are given nothing (P0517) and never predicted (P0516). Like a `sync` event's
@@ -343,8 +413,9 @@ machine), `camera` (this machine's view: its `position`, `forward`, `up`, `fov` 
 - `camera.set_mode(.top_down)` asks for a camera mode (`.first_person` gives the camera
   back, `.spectator` and `.top_down` take it); `camera.move_to(place, yaw: 90deg,
   pitch: -30deg, fov: 70deg, over: 0.5s)` jumps or blends the detached camera to a pose
-  (yaw 0deg looks north and positive turns left, so 90deg looks west; `fov` and `over`
-  may be left out); `camera.set_fly_speed(20m/s)` sets the spectator camera's speed.
+  (yaw 0deg looks north and positive turns left, so 90deg looks west; `yaw`, `pitch`,
+  `fov` and `over` may be left out, and a `yaw` or `pitch` left out keeps the camera's
+  own); `camera.set_fly_speed(20m/s)` sets the spectator camera's speed.
   The engine takes them from the mod whose exclusive input context holds the input, or
   from any mod when none does; a refusal is a problem in the script log with the
   engine's reason, and the handler ends there.

@@ -236,6 +236,8 @@ pub struct Client {
     pending: Vec<Value>,
     /// The text of each document the client has open.
     pub texts: std::collections::BTreeMap<String, (i64, String)>,
+    /// What the server said it can do, answering `initialize`.
+    pub capabilities: Value,
 }
 
 pub const WAIT: Duration = Duration::from_secs(60);
@@ -272,6 +274,7 @@ impl Client {
             next_id: 0,
             pending: Vec::new(),
             texts: Default::default(),
+            capabilities: Value::Null,
         };
         let init = c.request(
             "initialize",
@@ -286,6 +289,7 @@ impl Client {
             init["result"]["capabilities"]["hoverProvider"], true,
             "{init}"
         );
+        c.capabilities = init["result"]["capabilities"].clone();
         c.notify("initialized", json!({}));
         c
     }
@@ -527,6 +531,33 @@ impl Client {
             let v = self
                 .next(deadline)
                 .unwrap_or_else(|| panic!("no log message with `{needle}`"));
+            if says(&v) {
+                return v["params"]["message"].as_str().unwrap().to_string();
+            }
+            self.pending.push(v);
+        }
+    }
+
+    /// Wait for a `window/showMessage` holding `needle` (any already received
+    /// first): its message.
+    pub fn shown_with(&mut self, needle: &str) -> String {
+        let says = |v: &Value| {
+            v["method"] == "window/showMessage"
+                && v["params"]["message"]
+                    .as_str()
+                    .is_some_and(|m| m.contains(needle))
+        };
+        if let Some(i) = self.pending.iter().position(says) {
+            return self.pending.remove(i)["params"]["message"]
+                .as_str()
+                .unwrap()
+                .to_string();
+        }
+        let deadline = Instant::now() + WAIT;
+        loop {
+            let v = self
+                .next(deadline)
+                .unwrap_or_else(|| panic!("no message shown with `{needle}`"));
             if says(&v) {
                 return v["params"]["message"].as_str().unwrap().to_string();
             }

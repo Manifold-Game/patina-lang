@@ -65,10 +65,10 @@ fn a_dependencys_function_takes_an_item_stack() {
     let b = sender(
         &backend,
         "component Sender {
-    needs post: Post
+    needs mail: Post
     on use(user: Player) {
         let item = user.inventory.take(0) ?? return
-        post.send(item, to: user)
+        mail.send(item, to: user)
     }
 }
 ",
@@ -83,11 +83,11 @@ fn a_stack_handed_over_is_gone() {
     let b = sender(
         &backend,
         "component Sender {
-    needs post: Post
+    needs mail: Post
     on use(user: Player) {
         let item = user.inventory.take(0) ?? return
-        post.send(item, to: user)
-        post.send(item, to: user)
+        mail.send(item, to: user)
+        mail.send(item, to: user)
     }
 }
 ",

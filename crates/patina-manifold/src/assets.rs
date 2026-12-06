@@ -18,6 +18,9 @@ pub fn kind_of_folder(folder: &str) -> Option<&'static str> {
         "items" => "item",
         "sound_events" => "sound",
         "effects" => "effect",
+        // A stat a pack declares (`Stat(id: "game:max_health", …)`): what
+        // `entity.stat(@game:max_health)` reads [reach].
+        "stats" => "stat",
         "blocks" => "block",
         "archetypes" => "prefab",
         "team_kinds" => "team_kind",
@@ -43,11 +46,24 @@ pub fn kind_of_folder(folder: &str) -> Option<&'static str> {
 const BOOKKEEPING: &[&str] = &[
     "player_archetype",
     "archetype_component",
+    patina_sema::brains::ARCHETYPE_BRAIN,
+    patina_sema::brains::ARCHETYPE_BRAIN_PATCH,
     "player_component",
     "action_local",
     "action_button",
     "screen_subject",
+    SCREEN_BIND,
+    SCREEN_WITH,
 ];
+
+/// What a screen binds, `<key>#<path>` for each path its document binds: client code
+/// opening a screen that shows an entity's `sync(viewers)` state is refused at the
+/// call [P6; the owner's decision, 2026-12-05].
+pub const SCREEN_BIND: &str = "screen_bind";
+
+/// What a screen about an entity needs it to carry, `<key>#<component key>` from its
+/// `subject: Entity(with: "…")`: the `on:` it opens on carries it [C5].
+pub const SCREEN_WITH: &str = "screen_with";
 
 /// Whether `(kind, key)` of a mod's own data, in its namespace `ns`, is one of its
 /// public data keys: a key of a registry, which a dependent's data, scripts and saves
@@ -82,6 +98,16 @@ pub fn add_data_file(assets: &mut Assets, path: &str, text: &str) {
         if let Some(owner) = owner {
             for c in component_keys(&toks) {
                 assets.add("archetype_component", format!("{owner}#{c}"));
+            }
+            // The brain it runs: a brain's names are checked against what each
+            // archetype that runs it carries [H2]. A patch's wins.
+            if let Some(brain) = brain_of(&toks) {
+                let kind = if path.ends_with(".update.ron") {
+                    patina_sema::brains::ARCHETYPE_BRAIN_PATCH
+                } else {
+                    patina_sema::brains::ARCHETYPE_BRAIN
+                };
+                assets.add(kind, format!("{owner}#{brain}"));
             }
         }
         if path.ends_with(".update.ron") {
@@ -236,7 +262,28 @@ pub fn add_screen_file(assets: &mut Assets, mod_id: &str, stem: &str, text: &str
         }
     }
     assets.add("screen_subject", format!("{key}#{subject}"));
+    if subject == "entity"
+        && let Some(with) = entity_with(&toks)
+    {
+        assets.add(SCREEN_WITH, format!("{key}#{with}"));
+    }
+    for (path, _) in crate::screens::bound_paths(text) {
+        assets.add(SCREEN_BIND, format!("{key}#{path}"));
+    }
     assets.add("screen", key);
+}
+
+/// The component key of a screen document's `subject: Entity(with: "…")`.
+fn entity_with(toks: &[ron::Token]) -> Option<String> {
+    let at = toks
+        .windows(3)
+        .position(|w| w[0].ident("subject") && w[1].punct(':') && w[2].ident("Entity"))?;
+    toks[at + 3..]
+        .windows(3)
+        .take_while(|w| !w[0].punct(')'))
+        .find(|w| w[0].ident("with") && w[1].punct(':'))
+        .and_then(|w| w[2].text())
+        .map(str::to_string)
 }
 
 /// The first string that is the value of field `name`.
@@ -255,6 +302,23 @@ fn entry_ids(toks: &[ron::Token]) -> Vec<String> {
         .filter(|t| ron::in_entry(t))
         .filter_map(|t| t.text().map(str::to_string))
         .collect()
+}
+
+/// The brain an archetype runs: its `"manifold-ai:brain": (def: "<brain>")` entry.
+fn brain_of(toks: &[ron::Token]) -> Option<String> {
+    let at = toks
+        .iter()
+        .position(|t| t.text() == Some("manifold-ai:brain"))?;
+    if !toks.get(at + 1)?.punct(':') || !toks.get(at + 2)?.punct('(') {
+        return None;
+    }
+    let depth = toks[at + 2].depth + 1;
+    toks[at + 3..]
+        .windows(3)
+        .take_while(|w| w[0].depth >= depth)
+        .find(|w| w[0].depth == depth && w[0].ident("def") && w[1].punct(':'))
+        .and_then(|w| w[2].text())
+        .map(str::to_string)
 }
 
 /// The keys of the component entries in an archetype: each string `"mod:name"`
@@ -394,6 +458,45 @@ pub fn add_model_sockets(assets: &mut Assets, path: &str, text: &str) {
                 && let Some(name) = w[0].text()
             {
                 assets.add("socket", format!("{ns}:{name}"));
+            }
+        }
+    }
+}
+
+/// Add the hit regions a file names [P5; the owner's decision 6, 2026-12-04]: a
+/// skeleton profile's `regions:` (`("head", "base:head")`, each role's region) and a
+/// model's `body_regions:` (`"tail": "mymod:tail"`, a bone's or a role's), each a
+/// region's key with its namespace, as `Hit.region` and a hit heard on `Vitals`
+/// name them (`@base:head`). A name without a namespace is the profile's region of
+/// that name, which the profile already lists.
+pub fn add_hit_regions(assets: &mut Assets, text: &str) {
+    let toks = ron::tokens(text);
+    for (i, t) in toks.iter().enumerate() {
+        if !(t.ident("regions") || t.ident("body_regions"))
+            || !toks.get(i + 1).is_some_and(|c| c.punct(':'))
+        {
+            continue;
+        }
+        // The list or map that follows: the first bracket after the colon (a
+        // model's `Map({ … })` opens with its parenthesis).
+        let Some((at, open)) = toks
+            .iter()
+            .enumerate()
+            .skip(i + 2)
+            .take(2)
+            .find(|(_, b)| b.punct('[') || b.punct('{') || b.punct('('))
+        else {
+            continue;
+        };
+        for w in toks[at + 1..].iter() {
+            if w.depth <= open.depth {
+                break;
+            }
+            if let Some(key) = w.text().filter(|k| {
+                k.split_once(':')
+                    .is_some_and(|(ns, name)| !ns.is_empty() && !name.is_empty())
+            }) {
+                assets.add("hit_region", key.to_string());
             }
         }
     }

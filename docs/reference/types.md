@@ -10,7 +10,7 @@ value turns into another type unless a rule below says so.
 | `int` | whole numbers, 64-bit | `3`, `-1`, `3_600` |
 | `float` | numbers, 64-bit | `0.5`, `-2.25` |
 | `bool` | `true`, `false` | |
-| `time`, `angle`, `distance`, `speed`, `rate` | quantities | `2s`, `90deg`, `20m`, `18m/s`, `2/s` |
+| `time`, `angle`, `distance`, `speed`, `acceleration`, `spin`, `rate` | quantities | `2s`, `90deg`, `20m`, `18m/s`, `9.8m/s/s`, `180deg/s`, `2/s` |
 | `Moment` | a point in real-world time | `now()` |
 | `TimeOfDay` | a time of the world's day | `20:00` |
 | `string` | internal text, never translated | `"key"` |
@@ -26,6 +26,18 @@ value turns into another type unless a rule below says so.
 The host's types, functions and events (everything a script can ask of Manifold) are
 listed with their documentation in the host's prelude,
 [`crates/patina-manifold/prelude/manifold.pta`](../../crates/patina-manifold/prelude/manifold.pta).
+
+A mod's own type may take the name of one of the host's: in the mod's code the name is
+the mod's, so a name the engine gains later never breaks it. `engine.` before the name
+reaches the engine's: under the mod's `struct Loot`, `engine.Loot.roll(table)` rolls a
+loot table, and `engine.Style.hint` is a case of the engine's `Style`. An enum whose
+cases carry values takes a name the same way: under the mod's `enum Step`, a motion's
+`step` gives an `engine.Step`. So do a struct and a trait: under the mod's `struct Body`
+and `trait Motion`, `engine.Body` and `engine.Motion` name the engine's wherever a type
+is written, `engine.Body(…)` builds one, and `struct Fall: engine.Motion` offers the
+engine's trait. The engine's struct and the mod's are two types, even with the same
+fields. Only the language's own words (`int`, `Entity`, `Player`…) can't be taken
+(P0404).
 
 ## Numbers
 
@@ -56,13 +68,42 @@ carry through arithmetic:
 - a quantity times or over a plain number keeps its unit (`8min / 2` is `4min`);
 - a quantity over the same kind is a plain `float` (`30s / 10s` is `3.0`);
 - a distance over a time is a `speed`, and a speed for a time is a `distance`;
+- a speed over a time is an `acceleration`, and an acceleration for a time is a `speed`;
+- an angle over a time is a `spin` (`180deg/s`), a spin for a time is an `angle`, and an
+  angle over a spin is a `time`; text shows a spin once it is a plain number
+  (`{round(s / 1deg/s)}`);
 - a number over a time is a `rate` (`2/s`), a number over a rate is a `time`, and a rate
   times a time is a plain number;
+- a quantity times its own kind is that kind squared (`dx * dx`, a squared distance,
+  m²): squared quantities of one kind add, compare and scale as their kind does, over
+  their kind are that kind again, and `sqrt` of one is its kind. No type is written for
+  a squared quantity: a local holds it;
 - adding or comparing two quantities needs the same kind, and a plain number is not a
   quantity, except `0`.
 
 A quantity becomes plain by dividing by its unit: `round(t / 1s)` is the whole seconds
 in `t`.
+
+`sin(a)` is the sine of an angle, a plain `float`: `sin(30deg)` is `0.5`. It takes an
+angle, not a plain number (`sin(x * 1rad)` reads a number as radians). The maths
+functions are these:
+
+| Function | Takes | Gives |
+|---|---|---|
+| `sin(a)`, `cos(a)`, `tan(a)` | an angle | a `float` |
+| `asin(x)`, `acos(x)`, `atan(x)` | a `float` | an angle |
+| `atan2(y, x)` | two values of one unit, or two `float`s | the angle of the point (x, y) from the x axis, -180° to 180° |
+| `sqrt(x)` | a `float`, or a squared quantity | a `float`, or the quantity's kind |
+| `exp(x)`, `ln(x)` | a `float` | a `float` |
+| `pow(x, y)` | two `float`s | `x` to the `y` |
+
+A whole number is taken as a float (`sqrt(n)`). `atan2` takes two values of the same
+unit, whatever it is (`atan2(dz, dx)` of two distances), and a bare `0` takes the
+other's. `sqrt` of a squared quantity is its kind: `sqrt(dx * dx + dz * dz)` of two
+distances is a distance. Any other quantity is made plain first, by dividing by its
+unit (`exp(t / 1s)`, `ln(d / 1m)`). Each is the engine's deterministic version, the
+same bits on every machine, so predicted code may use them ([Predicted
+handlers](events.md#predicted-handlers)).
 
 ```patina
 component Runner {
@@ -74,6 +115,20 @@ component Runner {
         let lap_time = lap / speed          // a time
         let per_minute = 1min / lap_time    // a float
         laps = floor(per_minute)
+    }
+}
+```
+
+```patina
+component Compass {
+    var heading = 0deg
+    var reach = 0m
+
+    on use(by: Player) {
+        let dx = 3m
+        let dz = 4m
+        heading = atan2(dz, dx)               // an angle
+        reach = sqrt(dx * dx + dz * dz)       // a distance: 5m
     }
 }
 ```
@@ -129,14 +184,21 @@ internal: keys, ids, names in data. A literal is `text` or `string` by where it 
   - `text`, itself translated;
   - an enum case, by its name, which is a message of the catalog too.
 
+  - a distance, a speed, an acceleration or a rate, as its number in the reader's form
+    and its unit as the language writes it (`12.5 m`, `4 m/s`, `9.8 m/s²`, `2/s`), never
+    converted to the reader's units: to show another unit, divide by it and write its
+    words (`"{far / 1cm} cm"`).
+
   Others are words the same for every reader: an `angle` (whole degrees, `90°`) and a
-  `TimeOfDay` (`20:00`). A distance, a speed, a rate or a `bool` is made an `int` or
-  text first (P0328). In the catalog a value is a variable named for what it shows:
+  `TimeOfDay` (`20:00`, 24-hour). A `bool` is never shown in text (P0328): choose the
+  words with it. In the catalog a value is a variable named for what it shows:
   `{petals}` is `$petals`, `{p.name}` is `$p_name`, `{winner}` (a case) is
   `$winner_name`.
 - **Text never goes into a `string`** (P0328): a string's words are the same for every
   reader. A `string` in text is shown as written.
 - **Words written for the log**, `print("…")`, are a string, and never in the catalog.
+  Text printed (`print(title)`) shows in the log as its key and its arguments
+  (`game.text.t1a2b3c4d {n: 3}`), the same for every reader.
 
 An enum's `.name` is its case as players read it (`in_out` is "In out"), a message of
 the catalog, so it is translated too.
@@ -144,7 +206,10 @@ the catalog, so it is translated too.
 A `string` has `length`, `trimmed`, `lowercased` and `uppercased` (ASCII letters only),
 `starts_with(s)`, `ends_with(s)`, `contains(s)`, `after(prefix)` and `before(suffix)`
 (each `none` when it doesn't apply), `first(n)` and `last(n)` (clamped to the string),
-and `split(by:)`, a list. Lengths count Unicode scalar values.
+and `split(by:)`, a list. Lengths count Unicode scalar values. `s[i]` is the character
+at place `i`, counted from 0 in those same characters, as a one-character `string?`:
+`"Zoë"[2]` is `"ë"`, and a place outside the string gives `none`. A string isn't
+sliced by place: `first(n)` and `last(n)` take characters from either end.
 
 ```patina
 component Nameplate {
@@ -154,7 +219,8 @@ component Nameplate {
     on use(by: Player) {
         let clean = label.trimmed.lowercased
         code = clean.after("tower-") ?? clean
-        by.tell("Tower {code} has {clean.length} letters.")
+        let initial = clean[0] ?? "?"
+        by.tell("Tower {code} has {clean.length} letters, from {initial}.")
     }
 }
 ```
@@ -168,8 +234,10 @@ way that says what happens when it is `none`:
 - `if let x = v { … } else { … }` runs the first block with the value;
 - `v ?? fallback` gives the value or the fallback, which may also be `return`,
   `continue`, `break` or `fail …`;
-- `v?.member` and `v?.f()` reach through it, giving `none` when it is missing (and do
-  nothing for a call);
+- `v?.member` and `v?.f()` reach through it, giving `none` when it is missing (a call
+  that gives nothing does nothing); what follows in the chain is read only when it is
+  there (`foes.first?.Health.current` is a `float?`), and a member that is optional
+  itself isn't wrapped again;
 - `match v { none => …, x => … }`.
 
 Using an optional as if it were there is an error that says why it might be missing
@@ -286,7 +354,12 @@ map is read from its var. Struct, `float`, `text` and `bool` keys are refused.
 
 `for k, v in m` loops over both. A map is a value like a list: kept in a local, passed,
 in a struct's field or another map's value, and across a `wait`. `==` on a map, or on a
-struct holding one, is refused.
+struct holding one, is refused. A `sync var` map sends players only the entries that
+changed.
+
+A run whose maps, lists or text grow past the memory a run may have fails at the line
+it was on, and its words say so: in a mod with a map, that its maps hold too much to
+read and write in one run.
 
 ```patina
 component Tally {
@@ -306,7 +379,9 @@ component Tally {
 ## Ranges
 
 `a..b` counts from `a` to `b` with both ends in; `a until b` leaves `b` out;
-`a down_to b` counts down; `step` skips. A range is used by `for`, by `in`
+`a down_to b` counts down; `step` skips. The editor's hover on a range says whether its
+end is included, and `0..xs.count`, which counts one past a list's last place, is a
+warning whose fix writes `0 until xs.count` (P0922). A range is used by `for`, by `in`
 (`if wave in 15..20`) and by `random(in:)`, and over a quantity (`random(in: 1s..3s)`).
 A setting's range type (`let density: 0.0..0.2 = 0.02`) gives the inspector a slider
 ([Components and data](components-and-data.md#settings)).
@@ -340,13 +415,26 @@ structs, components and blocks offer. All three are declared in [Items](items.md
   an `int?`, a map) is refused, and the error names the field (P0903).
 - An enum case is written `.case` where its type is known, and `Enum.case` where it
   isn't. A case's values are given like a call's arguments: `.too_poor(need: 5)`. Cases
-  without values compare with `==`.
+  without values compare with `==`, also in an enum whose other cases carry values
+  (`reason == .gone`); two values of such an enum, or a case with its values, don't
+  (P0903): take them apart with `match`.
+- A component var may hold an enum whose cases carry values (`sync var phase =
+  Phase.idle`): saved and synced as its case and that case's values, which are what a
+  saved struct's field may be or a block's place (P0407). It starts at the case written
+  out, with its values when it carries some (`var phase: Phase = .running(3)`, each
+  value written out and one left out at its default), or at its first case when none is
+  written and that case carries nothing (P0434). A screen binds its case's name,
+  `….phase.case`, and its values by their names, `….phase.left`.
 - A value whose type is a trait is a **thing**: one component of one entity, or one
   block, that offers the trait. Only what the trait promises can be called on it, plus
-  `.entity` and `.position`. A thing may be a struct's field and a map's value; a struct
+  `.entity`, `.position` and `.block` (the block it is, or `none`; a block is asked its
+  type by name, `thing.block?.Conveyor`, and `.position`). A thing may be a struct's field and a map's value; a struct
   kept in a var holds one as optional (`t: Hot?`), which reads `none` once its entity is
   gone, and a map entry whose thing is gone drops out. A struct's field of a trait that a
-  struct offers holds any struct offering it instead (a data record's).
+  struct offers holds any struct offering it instead (a data record's), and so does a
+  field of a `pub` trait that a `pub data` kind's records hold, which a mod that depends
+  on this one offers with a struct of its own though no struct of this mod does. Any
+  other trait a kind of data holds is P0632: no data file can write a thing.
 - A parameter whose type is a trait that structs offer takes any struct offering it
   (`fn add(s: Shape)` called with a `Square` or a `Rect`): inside, only what the trait
   promises is called on it, and each call is its struct's own function. The function
@@ -394,14 +482,21 @@ A `pub` trait may stand in a `with` too (`if let e: Entity with Freezable = it`,
 use(by: Entity with Freezable)`): `e.Freezable` is then the thing on the entity that
 offers it, any mod's, found as `e.Freezable?` is, and the code runs only where there
 is one (an `if let`'s `else` block runs where there isn't; a handler does nothing). A
-function's parameter can't name a trait in its `with` (P0210).
+function's parameter can't name a trait in its `with` (P0210). The engine's parts of
+an entity (`Brain`) stand in a `with` as components do; a build with one waits for the
+engine to say whether an entity has it, and says so.
 
 - A `Player` where an `Entity` is wanted is the player's body.
 - `thing.Health` is the `Health` component on another entity. The thing's type must say
   it carries one: a handler's parameter filters by it (`on use(by: Player with Health)`
   runs only for players who carry one), and `if let x: Player with Health = thing`
-  narrows. A call on another entity's component calls its `pub fn`s; reading another
-  component's var is not built.
+  narrows. Without a `with`, it might be missing: `thing.Health?` is the component or
+  `none`, and so are `thing.Health?.heal(1.0)` and `if let h = thing.Health { … }`. A call
+  on another entity's component calls its `pub fn`s, and its vars and settings are read
+  (`thing.Health.current`).
+- A var keeps a component on a thing as `var hill: Zone? = none` (the mod's component or
+  a dependency's): it is kept as an `Entity?` is, by the entity's lasting id, and is
+  `none` once the entity is gone.
 - A player has no name a script can read yet.
 - `player.teleport(to: spot)` moves the player's body so its feet stand at `spot` and
   gives back where they stand (a body that doesn't fit stands nearby); `yaw: 180deg`
@@ -411,6 +506,15 @@ function's parameter can't name a trait in its `with` (P0210).
   `mod.toml`, and the move is not undone if the run fails after it.
   `player.walk_speed`, `sprint_speed` and `sneak_speed` are the speeds their body moves
   at now, `none` when they have no body.
+- A player's body has movement settings, the lever beside motions [P4]:
+  `entity.movement.gravity` is the gravity it falls under as a multiple of its world's
+  (`1` the world's own, `0` floats), `none` for a body no player controls. Server code
+  sets it from 0 to 4 (`entity.movement.gravity = 0.25`; in predicted code, in
+  `server { }`): it takes effect when the run succeeds, from the player's next press on
+  both machines (the player's machine predicts with it, so nothing jumps), and a motion
+  running then steps with it (`input.gravity`). It lasts until set again or the player
+  leaves, and isn't saved. A value outside 0 to 4, or a body no player controls, fails
+  the run; the mod lists `entity.movement` in its `mod.toml`.
 - In client code, `me.would_use` is a `Use?`, the struct `Use { prompt: string, action:
   Action, needs_hold: bool, hold: float? }` of what the crosshair would use now;
   `me.device` is a `Device` (`.keyboard_and_mouse`, `.gamepad`, `.touch`) and
@@ -429,6 +533,12 @@ function's parameter can't name a trait in its `with` (P0210).
   `.one_per_player`, `.too_many_teams`); `team.leave(player)` and `team.disband()` do
   nothing to a team that is gone. Each change is drafted: the run reads it back at once,
   and a failed run undoes it.
+- `player.tell(message)`, `team.tell(message)` and `world.tell(message)` show a message
+  to the player, to the team's members or to everyone in the world. `as:` is its
+  `Style` (`.chat`, the default, `.title`, `.subtitle` or `.hint`) and `for:` how long a
+  title, subtitle or hint stays up (`for: 3s`). Messages are sent when the run succeeds;
+  a failed run sends none. The base library's `Zone.tell` tells the players in a zone
+  the same way, and `Zone.players()` lists them.
 
 ```patina
 component Counter {
@@ -472,7 +582,8 @@ places a metre that way from the origin. `BlockPos` is a block's cell, with `abo
 from the smaller to the larger of each coordinate, both ends in, whichever corner comes
 first. Other shapes will come as cases of their own, so a `match` over an area has
 `else` (P0715). An area is made, handed to functions and matched, and a var keeps one
-that may be missing (`var zone: Area? = none`), as it keeps a `BlockPos?`. Two areas
+that may be missing (`var zone: Area? = none`), as it keeps a `BlockPos?`. An event
+carries an area or a `BlockPos`, and another mod's function takes and gives them. Two areas
 are `==` when they hold the same cells, so a box written either corner first is the
 same box; two `BlockPos` are `==` axis by axis. `area.contains(pos)` says whether it
 holds a place, `area.cells` lists every cell it holds (from its smaller corner, along

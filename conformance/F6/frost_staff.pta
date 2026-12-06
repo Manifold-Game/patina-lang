@@ -1,0 +1,17 @@
+// F6: the built-in kinds are `Entity` and `Player`, and `with` says what components a thing carries. Written out whole from examples/decisions/F6/01-entity-and-player-plus-with.decided.pta.
+
+component FrostStaff {
+    let range = 20m
+    let slow = @base:effect/slowness
+    var uses_by_others = 0
+
+    on use(player: Player) {
+        if let target: Entity with Effects = player.entity_within(range) {
+            target.Effects.apply(slow, for: 5s)
+        }
+    }
+
+    on use(other) {
+        uses_by_others += 1
+    }
+}

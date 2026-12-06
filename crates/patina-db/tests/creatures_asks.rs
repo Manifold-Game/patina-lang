@@ -392,3 +392,82 @@ fn a_renamed_style_named_by_its_old_key_is_warned_and_built_as_its_key_now() {
         "the same component"
     );
 }
+
+// ---- `with Brain` (F12, F13): the engine is asked whether an entity has a brain ----
+
+const TAMER: &str = "type Creature = Entity with Brain
+
+component Tamer {
+    var tamed = 0
+
+    on use(user: Player) {
+        if let c: Creature = user.entity_within(8m) {
+            c.Brain.keep_awake = true
+            tamed += 1
+        }
+    }
+}
+";
+
+/// `with Brain` builds against the engine's `brain.has-brain`: the mod imports it, and
+/// its question `patina.has.Brain` is the engine's answer for the entity asked about.
+#[test]
+fn with_brain_asks_the_engine_whether_an_entity_has_a_brain() {
+    let Some(backend) = backend() else { return };
+    let built = bird_with(&backend, TAMER);
+    let errors: Vec<_> = built.diagnostics.iter().filter(|d| d.is_error()).collect();
+    assert!(errors.is_empty(), "{errors:#?}");
+    let linked = linked(built);
+    let imported: Vec<String> = linked
+        .pir
+        .imports
+        .iter()
+        .map(|i| format!("{}#{}", i.module, i.name))
+        .collect();
+    assert!(
+        imported
+            .iter()
+            .any(|i| i.starts_with("manifold:entity/brain") && i.ends_with("#has-brain")),
+        "{imported:#?}"
+    );
+    let asks = patina_ir::lower::has_component("Brain");
+    assert!(has(&linked, &asks), "the question is a function of its own");
+    // The engine says entity 5 has a brain, and nothing else does.
+    let mut h = patina_interp::scripted::Scripted::new();
+    h.on("manifold:entity/brain#has-brain", |_, args| {
+        Ok(vec![patina_interp::Val::I32(i32::from(args[0].i64() == 5))])
+    });
+    let mut run = Run::new(&linked, h);
+    for (entity, brain) in [(5, 1), (6, 0)] {
+        let got = run
+            .call(&asks, &[patina_interp::Val::I64(entity)])
+            .expect("it runs");
+        assert_eq!(got, [patina_interp::Val::I32(brain)], "entity {entity}");
+    }
+    assert_eq!(run.host().asked("manifold:entity/brain#has-brain").len(), 2);
+}
+
+/// A mod that names no `Brain` in a `with` asks nothing of it: no import, no
+/// question (nothing unused costs a byte).
+#[test]
+fn a_mod_without_with_brain_imports_no_question() {
+    let Some(backend) = backend() else { return };
+    let linked = bird(
+        &backend,
+        "component Tamer {
+    var near = 0
+
+    on use(user: Player) {
+        if let c: Entity = user.entity_within(8m) {
+            near += 1
+        }
+    }
+}
+",
+    );
+    assert!(
+        !linked.pir.imports.iter().any(|i| i.name == "has-brain"),
+        "no `has-brain`"
+    );
+    assert!(!has(&linked, &patina_ir::lower::has_component("Brain")));
+}

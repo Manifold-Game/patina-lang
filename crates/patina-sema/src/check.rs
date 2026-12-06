@@ -68,6 +68,9 @@ impl Names for CheckCx<'_> {
     fn trait_name(&self, id: u16) -> String {
         self.prelude.trait_name(id)
     }
+    fn hidden(&self, ty: Ty) -> bool {
+        self.prelude.hidden_payload(ty)
+    }
 }
 
 /// The body to check: a handler or a function of component `component`.
@@ -133,6 +136,8 @@ pub fn check_body(cx: CheckCx<'_>, component: usize, body: BodySyntax<'_>) -> Ch
         loops: 0,
         server_loops: 0,
         map_ok: false,
+        member_mod: None,
+        taken: Vec::new(),
         task: None,
         cell: false,
         mask: false,
@@ -247,6 +252,9 @@ pub fn check_body(cx: CheckCx<'_>, component: usize, body: BodySyntax<'_>) -> Ch
     for p in params_sig {
         let id = c.declare(&p.name, p.ty, false, p.name_range, None);
         params.push(id);
+        if p.held.is_some() {
+            c.taken.push(id);
+        }
         c.withs.push((id, p.with.clone(), p.with_at));
     }
     // A trait a parameter's `with` names (`on use(by: Entity with Freezable)`): the
@@ -567,6 +575,15 @@ struct Cx<'a> {
     /// The next expression checked is where a map may stand: what it is asked of,
     /// an entry's key, or the map a loop goes over [A5]. Taken by [`Self::expr`].
     map_ok: bool,
+    /// The mod the next member names its type by: a found block's block type
+    /// (`thing.block?.beltworks.Conveyor`), an entity's component
+    /// (`by.belta.Gauge`) [X1, X5]. Taken by [`Self::found_block_member`] and
+    /// [`Self::member_of`].
+    member_mod: Option<String>,
+    /// The parameters that take one of the mod's components (`d: Door`): a `pub var`
+    /// of it is changed through them as through `entity.Door` [the owner's
+    /// decision, 2026-12-05].
+    taken: Vec<LocalId>,
     /// The function is one a brain names as a task [H4]: its name. Every way out
     /// says how it went.
     task: Option<String>,
@@ -813,13 +830,16 @@ enum Callee<'a> {
     /// `round(x)`, `floor(x)`, `ceil(x)`.
     ToInt(&'a SyntaxToken),
     /// `Pull(…)`: a struct.
-    Struct(&'a SyntaxToken),
+    /// The struct as written, and its type.
+    Struct(&'a SyntaxToken, Ty),
     /// `BlockPos(x: 4, y: 64, z: -2)`: a block's place from its numbers [B6; areas].
     Place(&'a SyntaxToken),
     /// `.keep(…)`: a case of the enum the context wants.
     DotCase(&'a SyntaxToken),
     /// A bare name in a struct's or an extended type's function.
     HolderOwn(&'a SyntaxToken),
+    /// A function at the top of a file of the mod, by its holder [D4].
+    TopFn(usize, &'a SyntaxToken),
     /// A bare name in a component: one of its functions.
     OwnFn(&'a SyntaxToken),
     /// Any other bare name in a component.
@@ -845,6 +865,8 @@ enum MemberOf {
     VecCall,
     /// A struct's field: its index and type.
     Field(usize, Ty),
+    /// A struct's `Script` field called with a player: `condition(player)` [Q1].
+    Script(usize),
     /// A function of a struct or of a type an `extend` added to, by its holder.
     HolderFn(usize),
     /// A place's coordinate, length or direction.
@@ -887,6 +909,15 @@ enum MemberOf {
     TraitFn(u16, usize),
     /// A thing's `.entity`.
     ThingEntity,
+    /// A thing's `.block`: the block it is, or none [X3, X5].
+    ThingBlock,
+    /// A found block asked whether it is block type `.0`, by key (`.Conveyor`)
+    /// [X5].
+    BlockAs(String),
+    /// A found block's `.position`, its centre [X5].
+    BlockCentre,
+    /// A found block's `.cell`, where it is as a `BlockPos` [A6].
+    BlockCell,
     /// A member of the entity a thing is on, which a thing has too: `.position`.
     OfThingEntity(Box<crate::prelude::HostMember>),
     /// A list's `.count`.
@@ -944,6 +975,11 @@ struct HostFn {
 pub const REQUEST_SEND: &str = "guest:client.request";
 /// `play_cue`'s target: in client code it gives the `Cue` it played [tags-and-cues].
 pub const PLAY_CUE: &str = "Client.play_sound";
+
+/// The entity functions that act at a place they are given (`at:`) and on no
+/// entity, so a bare call of one reaches the world where there is no entity (a
+/// block's code, a glue on a block) [A6; the owner's decision, 2026-12-05].
+pub const WORLD_REACHING: &[&str] = &[PLAY_CUE];
 /// `tags.add` and `tags.remove`: a tag changed through the press's reaction [P3;
 /// tags-and-cues].
 pub const TAGS_ADD: &str = "guest:tags.add";
@@ -952,6 +988,29 @@ pub const TAGS_REMOVE: &str = "guest:tags.remove";
 pub const LOOT_ROLL: &str = "guest:loot.roll";
 /// `world.fill(area, with:)`'s target: only waited [B6; world-fill].
 pub const WORLD_FILL: &str = "guest:world.fill";
+/// `world.replace(@a, with: @b, in: area)` and `edit.revert()`: edits waited as a
+/// fill is [TIER-2 A6].
+pub const WORLD_REPLACE: &str = "guest:world.replace";
+pub const EDIT_REVERT: &str = "guest:edit.revert";
+
+/// Whether `target` is an edit of the world a script waits for: a fill, a replace or
+/// a revert [B6; world-fill; TIER-2 A6].
+pub fn is_world_edit(target: &str) -> bool {
+    matches!(target, WORLD_FILL | WORLD_REPLACE | EDIT_REVERT)
+}
+/// `analytics.emit("name", key: value, …)`'s target: its fields are the call's own
+/// labelled arguments [TIER-2 A4].
+pub const ANALYTICS_EMIT: &str = "guest:analytics.emit";
+/// `world.spawn`: with `with:`, its new thing's first values [TIER-2 D6; reach].
+pub const SPAWN: &str = "guest:spawn";
+/// The most vars `with:` gives: one bit each in the call's mask [TIER-2 D6].
+pub const SPAWN_WITH_VARS: usize = 64;
+/// The most characters of an event's name a script writes: the engine's 96, less the
+/// mod's id that it puts in front [TIER-2 A4].
+pub const ANALYTICS_NAME_CHARS: usize = 64;
+/// The most fields an event carries, and characters of a field's key (the engine's).
+pub const ANALYTICS_FIELDS: usize = 32;
+pub const ANALYTICS_KEY_CHARS: usize = 40;
 
 /// The targets of `open_screen` in the prelude start so [C5; items-screens-1].
 pub const SCREEN_OPEN: &str = "guest:screen.open";
@@ -960,13 +1019,48 @@ pub const SCREEN_OPEN: &str = "guest:screen.open";
 /// `requests.send`, `Loot.roll`, `world.fill` and `open_screen`.
 fn is_host_form(member: &crate::prelude::HostMember) -> bool {
     member.target.as_deref().is_some_and(|t| {
-        t == REQUEST_SEND || t == LOOT_ROLL || t == WORLD_FILL || t.starts_with(SCREEN_OPEN)
+        t == REQUEST_SEND
+            || t == LOOT_ROLL
+            || is_world_edit(t)
+            || t == ANALYTICS_EMIT
+            || t == SPAWN
+            || t.starts_with(SCREEN_OPEN)
     })
 }
 
 /// What a screen is about, as the call that opens it passes it after its arguments:
 /// the place of its document's subject in this list [C5; items-screens-1].
 pub const SCREEN_SUBJECTS: &[&str] = &["me", "world", "realm", "experience", "entity", "team"];
+
+/// An analytics field's tag for a value of type `t` that is one number: `i` for a
+/// whole one (an int, a moment, a time of day), `f` for a decimal (a float, or a unit's
+/// number in its base unit) [TIER-2 A4].
+fn patina_ir_flat(t: Ty) -> Option<char> {
+    match t {
+        Ty::Int | Ty::Moment | Ty::TimeOfDay => Some('i'),
+        Ty::Float
+        | Ty::Angle
+        | Ty::Time
+        | Ty::Distance
+        | Ty::Speed
+        | Ty::Acceleration
+        | Ty::Spin
+        | Ty::Rate => Some('f'),
+        _ => None,
+    }
+}
+
+/// A time of day by its name, in seconds from midnight: `.midnight`, `.dawn`
+/// (06:00), `.noon` and `.dusk` (18:00), as the engine's sky has them [TIER-2 A5].
+pub fn time_of_day_named(name: &str) -> Option<i64> {
+    Some(match name {
+        "midnight" => 0,
+        "dawn" => 6 * 3600,
+        "noon" => 12 * 3600,
+        "dusk" => 18 * 3600,
+        _ => return None,
+    })
+}
 
 /// What is said of one call by what it is written in (see [`Cx::expr`]).
 #[derive(Clone, Copy, Default)]
@@ -1038,6 +1132,15 @@ fn node_text(e: ast::Expr<'_>) -> String {
     e.0.text().trim().to_string()
 }
 
+/// Where an assignment to a `pub var` of another component of the mod goes: the
+/// entity it is on (none for a needed component, on this one), the component, and
+/// the var [C3].
+struct Through {
+    entity: Option<Box<Expr>>,
+    component: u16,
+    var: String,
+}
+
 fn error_expr(range: TextRange) -> Expr {
     Expr {
         kind: ExprKind::Error,
@@ -1086,6 +1189,7 @@ impl Cx<'_> {
     /// small letter [C8].
     fn local_name(&mut self, name: &SyntaxToken) {
         crate::items::lower_name_check(name, &mut self.diags);
+        crate::items::mod_name_check(self.cx.prelude, name, &mut self.diags);
         let member =
             self.component
                 .member_range(&name.text)
@@ -1355,10 +1459,22 @@ impl Cx<'_> {
         if let Some(st) = self.host_set(place_expr, op_tok, a.value(), range) {
             return st;
         }
-        if let Some(st) = self.foreign_assign(place_expr, a.value(), range) {
-            return st;
-        }
-        let (place, place_ty, place_name) = self.place(place_expr)?;
+        // A `pub var` of another component of the mod: changed through the function
+        // made for it [C3].
+        let mut through = None;
+        let (place, place_ty, place_name) = match self.pub_var_target(place_expr) {
+            Some(Some((t, ty, name))) => {
+                through = Some(t);
+                (Place::Var(usize::MAX), ty, name)
+            }
+            Some(None) => return None,
+            None => {
+                if let Some(st) = self.foreign_assign(place_expr, a.value(), range) {
+                    return st;
+                }
+                self.place(place_expr)?
+            }
+        };
         if let Ty::Amount(am) = place_ty {
             let coins = self.cx.amounts[am as usize].to_ascii_lowercase();
             self.report(diag(|| Diagnostic::error(
@@ -1404,12 +1520,7 @@ impl Cx<'_> {
             }
             Some(_) if scales => {
                 let value = self.scale(Box::new(value), &place_name, op_tok);
-                return Some(Stmt::Assign {
-                    place,
-                    op,
-                    value: *value,
-                    range,
-                });
+                return Some(self.assigned(through, place, op, *value, range));
             }
             Some(_) if place_ty.is_floating() => {
                 let mut value = value;
@@ -1454,12 +1565,7 @@ impl Cx<'_> {
                         }));
                     }
                 }
-                return Some(Stmt::Assign {
-                    place,
-                    op,
-                    value,
-                    range,
-                });
+                return Some(self.assigned(through, place, op, value, range));
             }
             Some(_) => {
                 if !place_ty.is_error() && place_ty != Ty::Int {
@@ -1488,12 +1594,122 @@ impl Cx<'_> {
                 }
             }
         }
-        Some(Stmt::Assign {
-            place,
-            op,
-            value,
+        Some(self.assigned(through, place, op, value, range))
+    }
+
+    /// The statement an assignment is: to its place, or, for a `pub var` of another
+    /// component of the mod, a call of the function made to change it that way
+    /// ([`crate::items::setter_name`]) [C3].
+    fn assigned(
+        &mut self,
+        through: Option<Through>,
+        place: Place,
+        op: Option<BinOp>,
+        value: Expr,
+        range: TextRange,
+    ) -> Stmt {
+        let Some(t) = through else {
+            return Stmt::Assign {
+                place,
+                op,
+                value,
+                range,
+            };
+        };
+        let comp = &self.cx.components[t.component as usize];
+        let Some((func, f)) = comp.func(&crate::items::setter_name(&t.var, op)) else {
+            // Made for every change the mod's code writes; one it couldn't make (a
+            // var whose type has a mistake) was reported there.
+            return Stmt::Expr(error_expr(range));
+        };
+        let qualified = f.qualified.clone();
+        let args = vec![value];
+        let kind = match t.entity {
+            Some(entity) => ExprKind::RemoteCall {
+                entity,
+                component: t.component,
+                func,
+                qualified,
+                args,
+                fails: None,
+                waits: None,
+            },
+            None => ExprKind::Call {
+                component: t.component,
+                func,
+                qualified,
+                args,
+                fails: None,
+                waits: None,
+            },
+        };
+        Stmt::Expr(Expr {
+            kind,
+            ty: Ty::Unit,
             range,
         })
+    }
+
+    /// `player.Wallet.coins`, `wallet.coins` (a needed component's) or `w.coins` (a
+    /// parameter that takes the component) assigned to, where the var is a `pub var`
+    /// of the mod's own component: what changes it, its type and how it is written
+    /// [C3]. `Some(None)` when the entity's side has a
+    /// mistake (reported); `None` for any other place.
+    fn pub_var_target(&mut self, place: ast::Expr<'_>) -> Option<Option<(Through, Ty, String)>> {
+        let AK::Field {
+            base: Some(base),
+            name: Some(var),
+        } = place.kind()
+        else {
+            return None;
+        };
+        // `d.shut = false`, `d` a parameter that takes the component (`d: Door`).
+        let taken = match base.kind() {
+            AK::Name(t) => self
+                .lookup(&t.text)
+                .filter(|id| self.taken.contains(id))
+                .and_then(|id| match self.locals[id.0 as usize].ty {
+                    Ty::Remote(ci) => Some(ci as usize),
+                    _ => None,
+                }),
+            _ => None,
+        };
+        let (ci, needed) = match base.kind() {
+            _ if taken.is_some() => (taken?, false),
+            AK::Name(t) if self.lookup(&t.text).is_none() => {
+                let (_, need) = self.component.need(&t.text)?;
+                (self.component_named(&need.component)?, true)
+            }
+            AK::Field {
+                name: Some(c),
+                base: Some(_),
+            } => (self.component_named(&c.text)?, false),
+            _ => return None,
+        };
+        let comp = &self.cx.components[ci];
+        if comp.foreign.is_some() || self.component.client.is_some() {
+            return None;
+        }
+        let (_, v) = comp.var(&var.text)?;
+        if !v.public || matches!(v.ty, Ty::Amount(_)) {
+            return None;
+        }
+        let ty = v.ty;
+        let entity = if needed {
+            None
+        } else {
+            let r = self.expr(base, None);
+            if r.ty != Ty::Remote(ci as u16) {
+                return Some(None);
+            }
+            Some(Box::new(r))
+        };
+        let t = Through {
+            entity,
+            component: ci as u16,
+            var: var.text.clone(),
+        };
+        Some(Some((t, ty, node_text(place))))
     }
 
     fn emit_stmt(&mut self, e: ast::EmitStmt<'_>, range: TextRange) -> Option<Stmt> {
@@ -1596,14 +1812,29 @@ impl Cx<'_> {
                 base: Some(source),
                 name: Some(component),
             } = through.kind()
-            && let Some(ci) = self
-                .cx
-                .components
-                .iter()
-                .position(|c| c.name == component.text && c.is_component())
+            && let Some(ci) = self.component_named(&component.text)
         {
             let range = statement_range(e.syntax());
             return Some(self.opt_component_call(source, component, ci as u16, f, &args, range));
+        }
+        // `crypt.Waves?.f()`: a world's component, called when the world is open;
+        // when it is not, nothing [O8; reach].
+        if let AK::Call {
+            callee: Some(callee),
+            args,
+        } = written.kind()
+            && let AK::OptField {
+                base: Some(through),
+                name: Some(f),
+            } = callee.kind()
+            && let AK::Field {
+                base: Some(source),
+                name: Some(component),
+            } = through.kind()
+            && let Some(ci) = self.component_named(&component.text)
+        {
+            let range = statement_range(e.syntax());
+            return Some(self.opt_world_call(source, component, ci as u16, f, &args, range));
         }
         self.statement = true;
         let e = self.expr(written, None);
@@ -1688,6 +1919,8 @@ impl Cx<'_> {
                 }
                 d
             }));
+        } else if !cond.ty.is_error() && self.could_wait() && !waits_in(&body) {
+            self.never_waits(range);
         }
         Some(Stmt::While {
             cond,
@@ -1695,6 +1928,80 @@ impl Cx<'_> {
             step: Vec::new(),
             range,
         })
+    }
+
+    /// P0922: `0..xs.count`, a list's places counted with its count in, one past
+    /// its last item. Patina's `..` keeps its end in, where Rust's `0..n` leaves it
+    /// out; the fix writes `until`, which leaves it out [T4]. Out of line, as the
+    /// diagnostics are.
+    #[inline(never)]
+    fn count_past_end(
+        &mut self,
+        from: &Expr,
+        to: &Expr,
+        from_written: ast::Expr<'_>,
+        to_written: ast::Expr<'_>,
+    ) {
+        if !matches!(from.kind, ExprKind::Int(0)) {
+            return;
+        }
+        let ExprKind::Count(list) = &to.kind else {
+            return;
+        };
+        // A list's count, not a count of things in the world.
+        if matches!(list.kind, ExprKind::Query { .. }) || list.ty.item().is_none() {
+            return;
+        }
+        let start = from_written.0.text().trim().to_string();
+        let end = to_written.0.text().trim().to_string();
+        let at = TextRange::new(from_written.range().start, to_written.range().end);
+        self.report(diag(|| {
+            Diagnostic::warning(
+                "P0922",
+                at,
+                format!("`{start}..{end}` counts `{end}` too, one past the last item"),
+            )
+            .help(format!(
+                "`..` keeps its end in. A list's places go from 0 up to one less than its count: `{start} until {end}`"
+            ))
+            .fix(
+                format!("Write {start} until {end}"),
+                at,
+                format!("{start} until {end}"),
+            )
+        }));
+    }
+
+    /// Whether a `wait` could stand in the code being checked: a component's own
+    /// code on the server, outside a closure, a `defer`, predicted code, `on
+    /// catch_up`, a started call's arguments and a function that can fail. Where none
+    /// can, a loop that never waits is no mistake to warn about [M8].
+    fn could_wait(&self) -> bool {
+        self.component.is_component()
+            && self.component.client.is_none()
+            && !self.predicted
+            && self.closure.is_none()
+            && !self.in_defer
+            && !self.catch_up
+            && !self.start_args
+            && self.fails.is_none()
+    }
+
+    /// P0890: a `while` none of whose turns waits, beside P0821 (one that can't
+    /// end). Its turns all run in the one tick, so one that waits for something to
+    /// happen, or runs long, stops at the run's fuel [M8]. Out of line, as the
+    /// diagnostics are.
+    #[inline(never)]
+    fn never_waits(&mut self, range: TextRange) {
+        let at = TextRange::new(range.start, range.start + "while".len() as u32);
+        self.report(diag(|| {
+            Diagnostic::warning(
+                "P0890",
+                at,
+                "this loop never waits, so all its turns run in one tick",
+            )
+            .help("to wait for something to happen, use `wait until`, or `wait` inside the loop; to count, use `for i in a..b`")
+        }));
     }
 
     /// Whether a `while` can never end inside the run that reaches it: nothing in
@@ -1796,6 +2103,8 @@ impl Cx<'_> {
         let mut items = Vec::new();
         match f.list().map(|l| (l, l.kind())) {
             Some((_, AK::Binary { lhs, op, rhs })) if op.text == ".." => {
+                // A range counts whole numbers [T4].
+                self.loop_filter(f, Ty::Int);
                 return self.for_range(name, lhs, rhs, f, range);
             }
             Some((_, AK::List(xs))) => {
@@ -1818,6 +2127,7 @@ impl Cx<'_> {
                 // A range other than `a..b` written here: `0 until n`, `3 down_to
                 // 1`, `0..100 step 10`, or one a local holds [T4].
                 if list.ty.range_of().is_some() {
+                    self.loop_filter(f, Ty::Int);
                     return self.for_over_range(name, list, f, range);
                 }
                 let Some(item) = list.ty.item() else {
@@ -1843,6 +2153,7 @@ impl Cx<'_> {
                         }));
                     }
                     // The body is checked all the same, with the name of no type.
+                    self.loop_filter(f, Ty::Error);
                     self.scopes.push(Vec::new());
                     self.declare(&name.text, Ty::Error, false, name.range, None);
                     if let Some(b) = f.body() {
@@ -1852,19 +2163,37 @@ impl Cx<'_> {
                     return None;
                 };
                 self.scopes.push(Vec::new());
-                self.local_name(name);
-                let local = self.declare(&name.text, item, false, name.range, None);
+                let (local, thing) = self.loop_local(f, name, item);
                 // What a query for a component found has that component, however
-                // the list came here.
-                let carried = self.carried(&list);
+                // the list came here; and what the loop's filter says each item it
+                // runs for has [M8].
+                let mut carried = self.carried(&list);
+                let filter = self.loop_filter(f, item);
+                for c in &filter {
+                    if !carried.contains(c) {
+                        carried.push(c.clone());
+                    }
+                }
                 if !carried.is_empty() {
-                    self.withs.push((local, carried, name.range.end));
+                    let at = f.filter().map_or(name.range.end, |t| t.range().end);
+                    self.withs.push((local, carried, at));
                 }
                 // An entity or a thing gone while the loop waits drops out of the
                 // list it kept, which would move the items after it.
                 let drops = matches!(item, Ty::Entity | Ty::Thing(_));
                 self.list_loops.push((name.range, false, drops));
+                let traits_before = self.trait_withs.len();
+                let traits = self.loop_traits(f, name, local, item);
                 let body = self.loop_body(f.body());
+                self.trait_withs.truncate(traits_before);
+                let body = offered(
+                    local,
+                    item,
+                    thing.into_iter().chain(traits),
+                    body,
+                    name.range,
+                );
+                let body = filtered(local, item, filter, body, name.range);
                 self.list_loops.pop();
                 self.scopes.pop();
                 if let Some(at) = self.waiting_loops.iter().position(|r| *r == name.range) {
@@ -1904,9 +2233,18 @@ impl Cx<'_> {
             }));
         }
         self.scopes.push(Vec::new());
-        self.local_name(name);
-        let local = self.declare(&name.text, ty, false, name.range, None);
+        let (local, thing) = self.loop_local(f, name, ty);
+        let filter = self.loop_filter(f, ty);
+        if !filter.is_empty() {
+            let at = f.filter().map_or(name.range.end, |t| t.range().end);
+            self.withs.push((local, filter.clone(), at));
+        }
+        let traits_before = self.trait_withs.len();
+        let traits = self.loop_traits(f, name, local, ty);
         let body = self.loop_body(f.body());
+        self.trait_withs.truncate(traits_before);
+        let body = offered(local, ty, thing.into_iter().chain(traits), body, name.range);
+        let body = filtered(local, ty, filter, body, name.range);
         self.scopes.pop();
         Some(Stmt::For {
             local,
@@ -1914,6 +2252,159 @@ impl Cx<'_> {
             body,
             range,
         })
+    }
+
+    /// `for foe: Entity with Effects in entities` [M8]: the type after the loop's
+    /// name is its items' type, and the components it names are what an item must
+    /// carry for the loop to run for it (the mod's, a dependency's, or a part of the
+    /// engine's such as `Brain`; an alias spelled out). Those components; none
+    /// without a filter, or when it is wrong (reported, P0906).
+    fn loop_filter(&mut self, f: ast::ForStmt<'_>, item: Ty) -> Vec<String> {
+        let Some(t) = f.filter() else {
+            return Vec::new();
+        };
+        // `for f: Freezable in entities`: the thing on each that offers it
+        // ([`Self::loop_thing`]).
+        if self.loop_thing(f, item).is_some() {
+            return Vec::new();
+        }
+        if let Some(declared) = self.type_ref(t)
+            && !declared.is_error()
+            && !item.is_error()
+            && declared != item
+        {
+            let (h, w) = (self.a(item), self.a(declared));
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0906",
+                    t.range(),
+                    format!("this loop's items are {h}, so its filter can't be {w}"),
+                )
+                .help("a loop's filter writes its items' type, then what an item must carry to be looped over: `for foe: Entity with Effects in …`")
+            }));
+            return Vec::new();
+        }
+        let with = self.cx.prelude.with_of(t);
+        if with.is_empty() || item.is_error() {
+            return Vec::new();
+        }
+        if !matches!(item, Ty::Entity | Ty::Player) {
+            let h = self.a(item);
+            let at = t.range();
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0906",
+                    at,
+                    format!("only an entity carries components, and this loop's items are {h}"),
+                )
+                .help("take the `with` out")
+            }));
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        for (w, at) in with {
+            if self.component_named(&w).is_some() || crate::items::host_part(self.cx.prelude, &w) {
+                out.push(w);
+            } else if self.cx.prelude.with_from_alias(t, &w) {
+                // Said at the alias.
+            } else if self.with_trait(&w).is_some() {
+                // Asked of each item, as an `if let`'s `with` asks it
+                // ([`Self::loop_traits`]).
+            } else {
+                let d = self.no_component(&w, at);
+                self.diags.push(d);
+            }
+        }
+        out
+    }
+
+    /// The trait an `if let`'s type is when it is one alone (`if let f: Freezable =
+    /// e`), with no `with`, no list and no `?`: bound over an entity or a player as
+    /// the thing on it that offers the trait [X3; the owner's decision, 2026-12-04].
+    fn let_thing(&self, t: ast::TypeRef<'_>) -> Option<u16> {
+        if !t.with().is_empty() || t.item().is_some() || t.optional() {
+            return None;
+        }
+        self.with_trait(&t.name()?.text)
+    }
+
+    /// `for f: Freezable in entities` [M8, X3; the owner's decision, 2026-12-04]: a
+    /// loop's filter that is a trait, over entities or players, runs for the items
+    /// that offer it, its name the thing on each that does. The trait; none for any
+    /// other filter (a trait over things of that trait is their own type).
+    fn loop_thing(&self, f: ast::ForStmt<'_>, item: Ty) -> Option<u16> {
+        let t = f.filter()?;
+        if !matches!(item, Ty::Entity | Ty::Player) {
+            return None;
+        }
+        self.let_thing(t)
+    }
+
+    /// The loop's local, and for a filter that is a trait ([`Self::loop_thing`]) the
+    /// local its name is, the thing, and the trait. The item is then in a local no
+    /// source names (`f#item`).
+    fn loop_local(
+        &mut self,
+        f: ast::ForStmt<'_>,
+        name: &SyntaxToken,
+        item: Ty,
+    ) -> (LocalId, Option<(LocalId, u16)>) {
+        let Some(t) = self.loop_thing(f, item) else {
+            self.local_name(name);
+            return (
+                self.declare(&name.text, item, false, name.range, None),
+                None,
+            );
+        };
+        let local = self.declare(
+            &format!("{}#item", name.text),
+            item,
+            false,
+            name.range,
+            None,
+        );
+        self.local_name(name);
+        let thing = self.declare(&name.text, Ty::Thing(t), false, name.range, None);
+        (local, Some((thing, t)))
+    }
+
+    /// The traits a loop's filter names in its `with` (`for e: Entity with
+    /// Freezable in …`), each the thing on the item that offers it, `e.Freezable`,
+    /// in a local of its own: asked of each item as an `if let`'s `with` asks it
+    /// [M8, X3; the owner's decision, 2026-12-04]. Over items that aren't entities
+    /// the filter's own check says so.
+    fn loop_traits(
+        &mut self,
+        f: ast::ForStmt<'_>,
+        name: &SyntaxToken,
+        local: LocalId,
+        item: Ty,
+    ) -> Vec<(LocalId, u16)> {
+        let Some(t) = f.filter() else {
+            return Vec::new();
+        };
+        if !matches!(item, Ty::Entity | Ty::Player) {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        for (w, _) in self.cx.prelude.with_of(t) {
+            let Some(tr) = self.with_trait(&w) else {
+                continue;
+            };
+            if out.iter().any(|&(_, x)| x == tr) {
+                continue;
+            }
+            let hidden = self.declare(
+                &format!("{}.{w}", name.text),
+                Ty::Thing(tr),
+                false,
+                name.range,
+                None,
+            );
+            self.trait_withs.push((local, w, hidden, tr));
+            out.push((hidden, tr));
+        }
+        out
     }
 
     /// `for x in xs` whose body waits [lang-core-2]: the list worked out once into a
@@ -2016,8 +2507,12 @@ impl Cx<'_> {
             me.expect(&x, Ty::Int, what);
             x
         };
+        let written = from.zip(to);
         let from = end_of(self, from, "a range's start");
         let to = end_of(self, to, "a range's end");
+        if let Some((a, b)) = written {
+            self.count_past_end(&from, &to, a, b);
+        }
         let at = name.range;
         let int = |kind: ExprKind| Expr {
             kind,
@@ -2406,12 +2901,18 @@ impl Cx<'_> {
     /// always runs (P0623).
     fn if_mod_stmt(&mut self, i: ast::IfStmt<'_>, m: &SyntaxToken, range: TextRange) -> Stmt {
         let prelude = self.cx.prelude;
-        let dep = prelude
-            .deps
-            .iter()
-            .find(|d| **d == m.text || d.replace('-', "_") == m.text)
-            .cloned();
+        // Its id, a `-` written `_` (`if mod base_logic`) [the owner's decision,
+        // 2026-12-04]; two ids it could be are an error.
+        let (dep, clashed) = match prelude.mod_named(m) {
+            Ok(id) => (prelude.deps.iter().find(|d| *d == id).cloned(), false),
+            Err(d) if d.code == "P0609" => {
+                self.report(d);
+                (None, true)
+            }
+            Err(_) => (None, false),
+        };
         let cond = match dep {
+            None if clashed => ExprKind::Bool(false),
             None => {
                 self.report(diag(|| {
                     Diagnostic::error(
@@ -2465,7 +2966,12 @@ impl Cx<'_> {
                 self.old_ok = self.is_old_field(v);
                 // A call that can fail is this statement's to speak of.
                 self.handling = true;
-                let x = self.expr(v, None);
+                // `if let purse = player.CoinPurse`: the component, when the entity
+                // carries one [C2]; a trait's thing likewise [X3].
+                let x = match self.asked_shape(v).filter(|_| i.let_type().is_none()) {
+                    Some((src, n)) => self.asked_or_member(src, n, v.range()),
+                    None => self.expr(v, None),
+                };
                 self.handling = false;
                 self.old_ok = false;
                 x
@@ -2541,8 +3047,8 @@ impl Cx<'_> {
                     )
                 }));
             }
-            if let Some(w) = t.with().first() {
-                let at = w.range;
+            if let Some((_, at)) = self.cx.prelude.with_of(t).first() {
+                let at = *at;
                 self.report(diag(|| {
                     Diagnostic::error(
                         "P0910",
@@ -2600,7 +3106,9 @@ impl Cx<'_> {
     ) -> (LocalId, Vec<String>, Vec<TraitBound>) {
         // `if let p: Player with CoinPurse = to`: a player or an entity that is
         // always there, narrowed by the components it must have [F2].
-        let narrows = i.let_type().is_some_and(|t| !t.with().is_empty());
+        let narrows = i
+            .let_type()
+            .is_some_and(|t| !self.cx.prelude.with_of(t).is_empty() || self.let_thing(t).is_some());
         let inner = match value.ty {
             Ty::Opt(t) => *t,
             Ty::Error => Ty::Error,
@@ -2626,7 +3134,13 @@ impl Cx<'_> {
         let mut with = Vec::new();
         let mut traits: Vec<String> = Vec::new();
         let mut with_at = name.map_or(range.start, |n| n.range.end);
-        if let Some(t) = i.let_type() {
+        // `if let f: Freezable = e`: the thing on the entity that offers the trait
+        // [X3; the owner's decision, 2026-12-04].
+        let thing = i
+            .let_type()
+            .and_then(|t| self.let_thing(t))
+            .filter(|_| matches!(inner, Ty::Entity | Ty::Player));
+        if let Some(t) = i.let_type().filter(|_| thing.is_none()) {
             with_at = t.range().end;
             if let Some(declared) = self.type_ref(t)
                 && !declared.is_error()
@@ -2642,26 +3156,47 @@ impl Cx<'_> {
                     )
                 }));
             }
-            for w in t.with() {
-                match self.component_named(&w.text) {
+            for (w, at) in self.cx.prelude.with_of(t) {
+                match self.component_named(&w) {
                     Some(_) => {
-                        with_names.push(w.text.clone());
-                        with.push(w.text.clone());
+                        with_names.push(self.held(&w));
+                        with.push(self.held(&w));
+                    }
+                    // A part of the engine's an entity may have (`Brain`): tested as
+                    // a component is, and reached as one [F12].
+                    None if crate::items::host_part(self.cx.prelude, &w) => {
+                        with_names.push(w.clone());
+                        with.push(w);
                     }
                     // A `pub` trait (the mod's or a dependency's): the thing on the
                     // entity that offers it, asked as `x.Freezable?` is [X3;
                     // trait-remainders].
-                    None if self.with_trait(&w.text).is_some() => {
-                        traits.push(w.text.clone());
+                    None if self.with_trait(&w).is_some() => {
+                        traits.push(w);
                     }
+                    // An alias's wrong component is said at the alias.
+                    None if self.cx.prelude.with_from_alias(t, &w) => {}
                     None => {
-                        let d = self.no_component(&w.text, w.range);
+                        let d = self.no_component(&w, at);
                         self.diags.push(d);
                     }
                 }
             }
         }
         self.scopes.push(Vec::new());
+        let mut bound = Vec::new();
+        if let Some(t) = thing {
+            // The entity in a local no source names, the thing in the name's.
+            let n = name.map_or("_", |n| n.text.as_str());
+            let local = self.declare(&format!("{n}#entity"), inner, false, range, None);
+            if let Some(n) = name {
+                self.local_name(n);
+            }
+            let at = name.map_or(range, |n| n.range);
+            let hidden = self.declare(n, Ty::Thing(t), false, at, None);
+            bound.push((local, inner, hidden, t));
+            return (local, with, bound);
+        }
         let local = match name {
             Some(n) => {
                 self.local_name(n);
@@ -2669,7 +3204,6 @@ impl Cx<'_> {
             }
             None => self.declare("_", inner, false, range, None),
         };
-        let mut bound = Vec::new();
         if matches!(inner, Ty::Entity | Ty::Player) {
             for tname in traits {
                 let Some(t) = self.with_trait(&tname) else {
@@ -2890,7 +3424,13 @@ impl Cx<'_> {
 
     fn type_ref(&mut self, t: ast::TypeRef<'_>) -> Option<Ty> {
         let mut said = Vec::new();
-        let ty = crate::items::written_type(self.cx.prelude, self.cx.amounts, t, &mut said);
+        let ty = crate::items::written_type_in(
+            self.cx.prelude,
+            &self.component.file,
+            self.cx.amounts,
+            t,
+            &mut said,
+        );
         for d in said {
             self.report(Box::new(d));
         }
@@ -2919,7 +3459,7 @@ impl Cx<'_> {
                     return Some((Place::Local(id), ty, t.text.clone()));
                 }
                 if let Some((i, v)) = self.component.var(&t.text) {
-                    return Some((Place::Var(i), v.ty, t.text.clone()));
+                    return Some((Place::Var(i), self.var_ty(v), t.text.clone()));
                 }
                 if let Some((_, s)) = self.component.setting(&t.text) {
                     self.report(diag(|| {
@@ -3018,6 +3558,27 @@ impl Cx<'_> {
                 }
                 Some((Place::BlockProp(i), x.ty, format!("block.{}", field.text)))
             }
+            // `self.times += 1` in a component: the member by its bare name (P0204,
+            // independent audit, 2026-12-05, finding 20).
+            AK::Field {
+                base: Some(base),
+                name: Some(field),
+            } if matches!(base.kind(), AK::Name(t) if t.text == "self")
+                && self.lookup("self").is_none()
+                && self.component.member_range(&field.text).is_some() =>
+            {
+                let AK::Name(t) = base.kind() else {
+                    return None;
+                };
+                let name = field.text.clone();
+                self.report(diag(|| {
+                    Diagnostic::error("P0204", t.range, "members are used by their bare name")
+                        .help(format!(
+                            "write `{name}`, not `self.{name}`: `self` only passes the whole component"
+                        ))
+                }));
+                None
+            }
             _ => {
                 self.report(diag(|| {
                     Diagnostic::error(
@@ -3102,6 +3663,11 @@ impl Cx<'_> {
     }
 
     fn unknown_name(&mut self, t: &SyntaxToken) {
+        // A type two dependencies share, written bare: which is meant? [X1]
+        if self.cx.prelude.clash(&t.text).is_some() {
+            self.diags.push(crate::items::no_type(self.cx.prelude, t));
+            return;
+        }
         let mut names: Vec<String> = self
             .scopes
             .iter()
@@ -3219,6 +3785,8 @@ impl Cx<'_> {
                         Ty::Angle => "an angle",
                         Ty::Distance => "a distance",
                         Ty::Speed => "a speed",
+                        Ty::Acceleration => "an acceleration",
+                        Ty::Spin => "a spin",
                         Ty::Rate => "a rate",
                         _ => "a time",
                     };
@@ -3267,11 +3835,29 @@ impl Cx<'_> {
             }
         }
         let (w, h) = (self.a(want), self.a(e.ty));
+        // A float never quietly becomes an int: the checker offers `div`, `round`,
+        // `floor` or `ceil` [B8].
+        let whole = want == Ty::Int && e.ty == Ty::Float;
         self.report(diag(|| {
-            Diagnostic::error(
+            let d = Diagnostic::error(
                 "P0301",
                 e.range,
                 format!("{what} must be {w}, but this is {h}"),
+            );
+            if !whole {
+                return d;
+            }
+            let edit = |at: u32, insert: &str| crate::diag::Edit {
+                range: TextRange::empty(at),
+                insert: insert.to_string(),
+                file: None,
+            };
+            d.help(
+                "a float never quietly becomes an int: make it a whole number with `round(x)`, `floor(x)` or `ceil(x)`, or divide whole numbers with `div`",
+            )
+            .fix_edits(
+                "Round it to a whole number",
+                vec![edit(e.range.start, "round("), edit(e.range.end, ")")],
             )
         }));
     }
@@ -3305,7 +3891,38 @@ impl Cx<'_> {
                 range,
             };
         }
+        // One of the mod's components (`d: Door`, `by.Door`) where a trait it offers
+        // is wanted: the thing of it on its entity, as `self` is [the owner's
+        // decision, 2026-12-05].
+        if let (Ty::Thing(tr), Ty::Remote(ci)) = (want, out.ty)
+            && let Some(offer) = self.own_offer(ci, tr)
+        {
+            let range = out.range;
+            return Expr {
+                kind: ExprKind::OwnThing {
+                    entity: Box::new(Expr {
+                        kind: out.kind,
+                        ty: Ty::Entity,
+                        range,
+                    }),
+                    offer,
+                },
+                ty: want,
+                range,
+            };
+        }
         body_of(out, want)
+    }
+
+    /// The offer of trait `tr` by the mod's own component `ci`, when it offers it:
+    /// its type id, the `fnv1a` of its key, a kept thing's offer.
+    fn own_offer(&self, ci: u16, tr: u16) -> Option<u64> {
+        let c = self.cx.components.get(ci as usize)?;
+        if c.foreign.is_some() || !c.offers.iter().any(|(o, _)| *o == tr) {
+            return None;
+        }
+        let key = self.cx.prelude.component_keys.get(&c.name)?;
+        Some(patina_host::fnv1a(key.as_bytes(), patina_host::FNV_OFFSET))
     }
 
     /// Check `e`, as a value of type `expected` when the context wants one (see
@@ -3392,7 +4009,7 @@ impl Cx<'_> {
                 let items: Vec<ast::Expr<'_>> = items.into_iter().collect();
                 self.list_literal(&items, expected, range)
             }
-            AK::OptField { name, .. } => self.opt_field(name, range),
+            AK::OptField { base, name } => self.opt_field(base, name, range),
             AK::Closure { .. } => {
                 // A closure is not a value in this compiler: the list functions read
                 // theirs where it is written, before it gets here.
@@ -3502,7 +4119,7 @@ impl Cx<'_> {
                 Diagnostic::error(
                     "P0920",
                     range,
-                    format!("a map's keys are ints, strings, players, entities, enum cases or teams, and this is {what}"),
+                    format!("a map's keys are ints, strings, players, entities, enum cases, teams or item ids, and this is {what}"),
                 )
             }));
             return error_expr(range);
@@ -3571,6 +4188,7 @@ impl Cx<'_> {
             assets: self.cx.assets,
             src: "",
             amounts: self.cx.amounts,
+            file: &self.component.file,
         };
         match asset(t, expected, &icx, &mut self.diags) {
             Some((Const::Asset(key), ty)) => Expr {
@@ -3691,7 +4309,8 @@ impl Cx<'_> {
 
     /// `entity.Freezable?`: the thing on the entity that offers the trait, or none,
     /// as the engine answers (`entity.offering-on`) [C2, X3; crossmod-1 T, the
-    /// engine's E6]. A trait any mod may offer; on an entity value.
+    /// engine's E6]. A trait any mod may offer; on an entity value. `player.CoinPurse?`:
+    /// the component on the entity, or none when it carries none [C2].
     fn asked(
         &mut self,
         base: Option<ast::Expr<'_>>,
@@ -3701,19 +4320,78 @@ impl Cx<'_> {
         let (Some(base), Some(name)) = (base, name) else {
             return error_expr(range);
         };
+        // `by.belta.Gauge?`: that mod's component on the entity, or none [X1].
+        if let AK::Field {
+            base: Some(inner),
+            name: Some(m),
+        } = base.kind()
+            && let Some(id) = self.mod_member(inner, m)
+        {
+            let on = self.receiver(inner);
+            if on.ty.is_error() {
+                return error_expr(range);
+            }
+            if self.by_its_mod(on.ty, m, &id, name) {
+                let Some(ci) = self.mod_component(&id, &name.text) else {
+                    let written = id.replace('-', "_");
+                    self.report(diag(|| {
+                        Diagnostic::error(
+                            "P0438",
+                            name.range,
+                            format!("`{written}` has no component `{}`.", name.text),
+                        )
+                        .help("a mod's component is named by its mod when it is a `pub component` of that mod")
+                    }));
+                    return error_expr(range);
+                };
+                return Expr {
+                    kind: ExprKind::ComponentOn(
+                        Box::new(body_of(*on, Ty::Entity)),
+                        self.cx.components[ci].name.clone(),
+                    ),
+                    ty: Ty::opt(Ty::Remote(ci as u16)),
+                    range,
+                };
+            }
+            let mut mid = self.chained(inner, on, m, None, base.0.range, How::default());
+            self.expr_end(&mut mid, true, None);
+            if mid.ty.is_error() {
+                return error_expr(range);
+            }
+            return self.asked_on(mid, name, range);
+        }
         let on = self.expr(base, None);
         if on.ty.is_error() {
             return error_expr(range);
         }
+        self.asked_on(on, name, range)
+    }
+
+    /// `on.Name?` of a value already checked: the thing on it that offers trait
+    /// `Name`, or its component `Name` (the mod's or a dependency's), or none.
+    #[inline(never)]
+    fn asked_on(&mut self, on: Expr, name: &SyntaxToken, range: TextRange) -> Expr {
         let prelude = self.cx.prelude;
-        let t = prelude.traits.iter().position(|tr| tr.name == name.text);
+        if matches!(on.ty, Ty::Entity | Ty::Player)
+            && let Some(ci) = self.component_named(&name.text)
+        {
+            return Expr {
+                kind: ExprKind::ComponentOn(
+                    Box::new(body_of(on, Ty::Entity)),
+                    self.cx.components[ci].name.clone(),
+                ),
+                ty: Ty::opt(Ty::Remote(ci as u16)),
+                range,
+            };
+        }
+        let t = prelude.trait_named(&name.text);
         let what = match (on.ty, t) {
             (Ty::Entity | Ty::Player, Some(t))
                 if prelude.is_foreign(&name.text) || prelude.publics.contains(&name.text) =>
             {
                 return Expr {
-                    kind: ExprKind::ThingOn(Box::new(on), t as u16),
-                    ty: Ty::opt(Ty::Thing(t as u16)),
+                    kind: ExprKind::ThingOn(Box::new(on), t),
+                    ty: Ty::opt(Ty::Thing(t)),
                     range,
                 };
             }
@@ -3722,18 +4400,19 @@ impl Cx<'_> {
                 name.text, name.text
             ),
             (Ty::Entity | Ty::Player, None) => format!(
-                "`{}?` asks an entity for its thing of a trait, and `{}` is no trait",
+                "`{}?` asks an entity for a component or the thing of a trait on it, and `{}` is neither",
                 name.text, name.text
             ),
             (ty, _) => format!(
-                "`{}?` asks an entity, and this is a {}",
+                "`{}?` asks an entity, and this is {}",
                 name.text,
-                ty.name(&self.cx)
+                self.a(ty)
             ),
         };
         self.report(diag(|| {
-            Diagnostic::error("P0229", name.range, what)
-                .help("`x.Trait?` is the thing on entity `x` that offers a `pub` trait, or none")
+            Diagnostic::error("P0229", name.range, what).help(
+                "`x.Name?` is the component `Name` on entity `x`, or the thing on it that offers a `pub` trait, or none",
+            )
         }));
         error_expr(range)
     }
@@ -3748,6 +4427,9 @@ impl Cx<'_> {
         let (Some(b), Some(n)) = (base, name) else {
             return error_expr(range);
         };
+        if self.member_through_self(b, n) {
+            return error_expr(range);
+        }
         // `old.time_left` in an upgrade [O5].
         if let AK::Name(t) = b.kind()
             && self.old.as_deref() == Some(t.text.as_str())
@@ -3755,18 +4437,18 @@ impl Cx<'_> {
         {
             return self.old_field(n, range);
         }
-        // `Axis.yaw`: an enum case.
-        if let AK::Name(t) = b.kind()
-            && self.lookup(&t.text).is_none()
-            && let Some(Ty::Enum(id)) = self.cx.prelude.ty(&t.text)
-        {
+        // `Axis.yaw`: an enum case; `beltworks.Speed.fast` of a dependency's enum
+        // by its mod [X1].
+        if let Some(Ty::Enum(id)) = self.type_expr(b) {
+            return self.enum_case(id, n, range);
+        }
+        // `engine.Axis.yaw`: a case of the engine's enum the mod's own type of the
+        // name hides [the owner's decision, 2026-12-04].
+        if let Some(Ty::Enum(id)) = self.engine_type(b) {
             return self.enum_case(id, n, range);
         }
         // `MotionEnd.arrived` of an enum whose cases carry values.
-        if let AK::Name(t) = b.kind()
-            && self.lookup(&t.text).is_none()
-            && let Some(ty @ Ty::Payload(_)) = self.cx.prelude.ty(&t.text)
-        {
+        if let Some(ty @ Ty::Payload(_)) = self.type_expr(b) {
             return self.case_value(ty, n, None, range);
         }
         // `block.stage`: a property of the block this run is about [B2].
@@ -3778,13 +4460,205 @@ impl Cx<'_> {
         {
             return e;
         }
+        // `thing.block?.beltworks.Conveyor`: a found block asked whether it is a
+        // dependency's block type, named by its mod, as `beltworks.Speed` names a
+        // type [X1, X5].
+        if let AK::Field {
+            base: Some(inner),
+            name: Some(m),
+        } = b.kind()
+            && let Some(id) = self.mod_member(inner, m)
+        {
+            return self.mod_member_field(inner, m, id, b, n, node, range);
+        }
+        if let AK::OptField {
+            base: Some(inner),
+            name: Some(m),
+        } = b.kind()
+            && let Some(id) = self.mod_member(inner, m)
+        {
+            return self.mod_member_opt_field(inner, m, id, b, n, range);
+        }
+        let before = self.diags.len();
         let receiver = self.receiver(b);
+        // `pumps.Element.frost` where `pumps` is nothing: a type of a mod this one
+        // doesn't depend on (P0608, independent audit, 2026-12-05, finding 20).
+        if let AK::Field {
+            base: Some(bb),
+            name: Some(tn),
+        } = b.kind()
+            && tn.text.starts_with(|c: char| c.is_ascii_uppercase())
+            && let AK::Name(q) = bb.kind()
+            && self.cx.prelude.mods_written(&q.text).is_empty()
+        {
+            for d in &mut self.diags[before..] {
+                if d.code == "P0203" && d.range == q.range {
+                    *d = crate::items::no_dependency(self.cx.prelude, q);
+                }
+            }
+        }
         let said = self.diags.len();
-        let out = self.member(receiver, n, None, range, How::default());
+        let out = self.chained(b, receiver, n, None, range, How::default());
         if out.ty.is_error() && self.diags.len() == said + 1 {
             self.continued_case(node, n, said);
         }
         out
+    }
+
+    /// The mod `m` names in `inner.m`, where that may be a dependency's name before
+    /// one of its types (`thing.block?.beltworks.Conveyor`): `m` names exactly one
+    /// mod, no local, and `inner.m` is none of what [`Self::field`] tells apart
+    /// before it reads its receiver [X1, X5].
+    fn mod_member(&self, inner: ast::Expr<'_>, m: &SyntaxToken) -> Option<String> {
+        if self.lookup(&m.text).is_some() {
+            return None;
+        }
+        if let AK::Name(t) = inner.kind()
+            && self.lookup(&t.text).is_none()
+            && (self.old.as_deref() == Some(t.text.as_str())
+                || (t.text == "block" && self.component.is_block()))
+        {
+            return None;
+        }
+        if self.type_expr(inner).is_some() || self.engine_type(inner).is_some() {
+            return None;
+        }
+        match self.cx.prelude.mods_written(&m.text)[..] {
+            [one] => Some(one.to_string()),
+            _ => None,
+        }
+    }
+
+    /// Whether `on.m.n`, on a value of type `on`, names mod `id`'s component `n`
+    /// (`by.belta.Gauge`): `on` is an entity or a player, and `m` is no member the
+    /// host gives it, or `id` has the component [X1; the owner's decision,
+    /// 2026-12-05].
+    fn by_its_mod(&self, on: Ty, m: &SyntaxToken, id: &str, n: &SyntaxToken) -> bool {
+        matches!(on, Ty::Entity | Ty::Player)
+            && (self.cx.prelude.member(on, &m.text).is_none()
+                || self.mod_component(id, &n.text).is_some())
+    }
+
+    /// Mod `id`'s component `name`, by its index: a dependency's `pub` one, or the
+    /// mod's own when `id` is its own [X1].
+    fn mod_component(&self, id: &str, name: &str) -> Option<usize> {
+        let prelude = self.cx.prelude;
+        let held = prelude.component_name("", Some(id), name);
+        self.cx.components.iter().position(|c| {
+            c.is_component()
+                && c.name == held
+                && match &c.foreign {
+                    Some(f) => f == id,
+                    None => id == prelude.module,
+                }
+        })
+    }
+
+    /// `inner?.m.n`, `m` naming mod `id` ([`Self::mod_member`]): on a block that
+    /// may be there (`thing.block?.rollers.Conveyor`), whether it is that mod's
+    /// block type `n`, `none` when there is no block; on anything else,
+    /// `inner?.m` as [`Self::opt_member`] reads it, then its `n`. `inner` is
+    /// checked once.
+    #[inline(never)]
+    fn mod_member_opt_field(
+        &mut self,
+        inner: ast::Expr<'_>,
+        m: &SyntaxToken,
+        id: String,
+        b: ast::Expr<'_>,
+        n: &SyntaxToken,
+        range: TextRange,
+    ) -> Expr {
+        let value = self.asked_base(inner);
+        // `foes.first?.belta.Gauge`: the component of that mod on the entity, when
+        // there is one [X1].
+        let entity = matches!(value.ty, Ty::Opt(t) if self.by_its_mod(*t, m, &id, n));
+        if entity || matches!(value.ty, Ty::Opt(t) if *t == Ty::FoundBlock) {
+            self.member_mod = Some(id);
+            let out = self.opt_member_on(value, n, None, range, How::default());
+            self.member_mod = None;
+            return out;
+        }
+        let mut mid = self.opt_member_on(value, m, None, b.0.range, How::default());
+        self.expr_end(&mut mid, true, None);
+        self.chained(b, Box::new(mid), n, None, range, How::default())
+    }
+
+    /// `inner.m.n`, `m` naming mod `id` ([`Self::mod_member`]): on a found block,
+    /// whether it is that mod's block type `n`; on an entity, that mod's component
+    /// `n` on it ([`Self::by_its_mod`]); on anything else, `inner.m` read as
+    /// [`Self::field`] reads it, then its `n`. `inner` is checked once.
+    #[allow(clippy::too_many_arguments)]
+    #[inline(never)]
+    fn mod_member_field(
+        &mut self,
+        inner: ast::Expr<'_>,
+        m: &SyntaxToken,
+        id: String,
+        b: ast::Expr<'_>,
+        n: &SyntaxToken,
+        node: &SyntaxNode,
+        range: TextRange,
+    ) -> Expr {
+        let receiver = self.receiver(inner);
+        // As [`Self::chained`] goes on after a `?.`.
+        let found_block = receiver.ty == Ty::FoundBlock
+            || (!matches!(inner.kind(), AK::Paren(_))
+                && matches!(receiver.ty, Ty::Opt(_))
+                && matches!(&receiver.kind, ExprKind::OptChain { then, .. }
+                    if then.ty == Ty::FoundBlock));
+        // `by.belta.Gauge`: the component of that mod on the entity [X1].
+        let entity = self.by_its_mod(receiver.ty, m, &id, n)
+            || (!matches!(inner.kind(), AK::Paren(_))
+                && matches!(&receiver.kind, ExprKind::OptChain { then, .. }
+                    if self.by_its_mod(then.ty, m, &id, n)));
+        if found_block || entity {
+            self.member_mod = Some(id);
+            let out = self.chained(inner, receiver, n, None, range, How::default());
+            self.member_mod = None;
+            return out;
+        }
+        let said = self.diags.len();
+        let mut mid = self.chained(inner, receiver, m, None, b.0.range, How::default());
+        if mid.ty.is_error() && self.diags.len() == said + 1 {
+            self.continued_case(b.0, m, said);
+        }
+        self.expr_end(&mut mid, true, None);
+        let said = self.diags.len();
+        let out = self.chained(b, Box::new(mid), n, None, range, How::default());
+        if out.ty.is_error() && self.diags.len() == said + 1 {
+            self.continued_case(node, n, said);
+        }
+        out
+    }
+
+    /// `receiver.n` (called with `call`), `b` the receiver as written. After a
+    /// `?.` the chain goes on: in `foes.first?.Health.current` the `.current` is
+    /// read only when there is a first foe, and the whole is `none` when there is
+    /// not [F11]. A chain in parentheses ends there, and a member the chain gives
+    /// that may be `none` itself is read as any optional is (`a?.b?.c`).
+    #[inline(never)]
+    fn chained(
+        &mut self,
+        b: ast::Expr<'_>,
+        receiver: Box<Expr>,
+        n: &SyntaxToken,
+        call: Option<&[ast::Arg<'_>]>,
+        range: TextRange,
+        how: How,
+    ) -> Expr {
+        let open = !matches!(b.kind(), AK::Paren(_))
+            && matches!(receiver.ty, Ty::Opt(_))
+            && matches!(&receiver.kind, ExprKind::OptChain { then, .. }
+                if !matches!(then.ty, Ty::Opt(_) | Ty::Unit | Ty::Error));
+        if !open {
+            return self.member(receiver, n, call, range, how);
+        }
+        let ExprKind::OptChain { value, local, then } = receiver.kind else {
+            unreachable!("told apart above")
+        };
+        let then = self.member(then, n, call, range, how);
+        chain_of(*value, local, then, range)
     }
 
     /// `clicks = 0`, and `.playing` on the next line: a line that starts with `.`
@@ -4029,6 +4903,12 @@ impl Cx<'_> {
         match expected.map(|t| t.inner().unwrap_or(t)) {
             Some(Ty::Enum(id)) => self.enum_case(id, n, range),
             Some(ty @ Ty::Payload(_)) => self.case_value(ty, n, None, range),
+            // `.noon`: a time of day by its name, where one is wanted [TIER-2 A5].
+            Some(Ty::TimeOfDay) if time_of_day_named(&n.text).is_some() => Expr {
+                kind: ExprKind::Int(time_of_day_named(&n.text).unwrap_or_default()),
+                ty: Ty::TimeOfDay,
+                range,
+            },
             // `.up`: a direction, one metre long, where a place is wanted or nothing
             // says which enum (`pivot + 1.2m * .up`) [E5; grammar, open].
             want if DIRECTIONS.contains(&n.text.as_str())
@@ -4216,6 +5096,28 @@ impl Cx<'_> {
         }
     }
 
+    /// The one index in a string's brackets: an int, bare, as a list's
+    /// [the owner's decision, 2026-12-05].
+    fn str_index(&mut self, args: &[ast::Arg<'_>], range: TextRange) -> Option<Expr> {
+        let [one] = args else {
+            self.report(diag(|| {
+                Diagnostic::error("P0918", range, "a string takes one index: `name[2]`")
+            }));
+            self.args_alone(Some(args));
+            return None;
+        };
+        if let Some(l) = one.label() {
+            let at = l.range;
+            self.report(diag(|| {
+                Diagnostic::error("P0918", at, "a string's index stands alone: `name[2]`")
+            }));
+        }
+        let v = one.value()?;
+        let index = self.expr(v, Some(Ty::Int));
+        self.expect(&index, Ty::Int, "a string's index");
+        Some(index)
+    }
+
     /// The one index in a list's brackets: an int, bare [lang-core-2].
     fn list_index(&mut self, args: &[ast::Arg<'_>], range: TextRange) -> Option<Expr> {
         let [one] = args else {
@@ -4277,17 +5179,18 @@ impl Cx<'_> {
         }
     }
 
-    fn opt_field(&mut self, name: Option<&SyntaxToken>, range: TextRange) -> Expr {
-        if let Some(n) = name {
-            self.report(diag(|| {
-                Diagnostic::error(
-                    "P0908",
-                    n.range,
-                    "this compiler takes `?.` only to call a function that gives nothing",
-                )
-            }));
-        }
-        error_expr(range)
+    /// `x?.players`: a member read through a value that might be `none`, giving
+    /// `none` when it is [F11].
+    fn opt_field(
+        &mut self,
+        base: Option<ast::Expr<'_>>,
+        name: Option<&SyntaxToken>,
+        range: TextRange,
+    ) -> Expr {
+        let (Some(base), Some(name)) = (base, name) else {
+            return error_expr(range);
+        };
+        self.opt_member(base, name, None, range, How::default())
     }
 
     /// What a call fails with, when it can: a function's error, or `AmountError`
@@ -4306,7 +5209,7 @@ impl Cx<'_> {
                 ..
             } => self.cx.prelude.host_ty("AmountError"),
             ExprKind::Wait(w) if matches!(w.kind, WaitKind::Fill(_)) => {
-                self.cx.prelude.ty("FillError")
+                self.cx.prelude.host_ty("FillError")
             }
             _ => None,
         }
@@ -4585,16 +5488,21 @@ impl Cx<'_> {
             {
                 self.name_arm(w, guarded, arms)
             }
-            // A type alone, or a name and its type: what the value is [F2].
+            // A type alone, or a name and its type: what the value is [F2]. An
+            // alias is the type it names [F12].
             ast::PatternKind::Word(w) if w.kind == SyntaxKind::Ident => {
-                self.type_arm(pattern.range(), None, &w.text, &[], guarded, arms, taken)
+                let (written, with) = match self.cx.prelude.alias(&w.text) {
+                    Some(a) => (a.base.clone(), a.with.clone()),
+                    None => (w.text.clone(), Vec::new()),
+                };
+                self.type_arm(pattern.range(), None, &written, &with, guarded, arms, taken)
             }
             ast::PatternKind::Type(t) => {
-                let (written, with) = Self::type_written(t);
+                let (written, with) = self.type_written(t);
                 self.type_arm(pattern.range(), None, &written, &with, guarded, arms, taken)
             }
             ast::PatternKind::Typed(n, t) => {
-                let (written, with) = t.map(Self::type_written).unwrap_or_default();
+                let (written, with) = t.map(|t| self.type_written(t)).unwrap_or_default();
                 self.type_arm(
                     pattern.range(),
                     Some(n),
@@ -4633,11 +5541,13 @@ impl Cx<'_> {
         Some(Pat::None)
     }
 
-    /// A type as a pattern writes it: its name and the components it must carry.
-    fn type_written(t: ast::TypeRef<'_>) -> (String, Vec<String>) {
+    /// A type as a pattern writes it: its name and the components it must carry,
+    /// an alias spelled out [F12].
+    fn type_written(&self, t: ast::TypeRef<'_>) -> (String, Vec<String>) {
+        let prelude = self.cx.prelude;
         (
-            t.name().map(|n| n.text.clone()).unwrap_or_default(),
-            t.with().iter().map(|w| w.text.clone()).collect(),
+            prelude.written_name(t).unwrap_or_default(),
+            prelude.with_of(t).into_iter().map(|(w, _)| w).collect(),
         )
     }
 
@@ -5182,7 +6092,12 @@ impl Cx<'_> {
     fn known_components(&mut self, with: &[String], at: TextRange) -> bool {
         let mut ok = true;
         for w in with {
-            if self.component_named(w).is_none() {
+            // A part of the engine's an entity may have (`Brain`) is tested as a
+            // component is [F12].
+            if self.component_named(w).is_none()
+                && !crate::items::host_part(self.cx.prelude, w)
+                && !self.alias_says(w)
+            {
                 ok = false;
                 let w = w.clone();
                 self.report(diag(|| {
@@ -5375,13 +6290,16 @@ impl Cx<'_> {
         let add_else = |d: Diagnostic| add_arms(d, "Add `else => {}`".into(), &["else".into()]);
         // What has no fixed set of cases needs `else`: an entity, and an enum of
         // another mod, which may add a case later [O1].
+        // An area may gain shapes later, as cases of its own [world-fill]: the
+        // engine's, not a mod's own enum of the name.
+        let area = matches!(over, Over::Values(p)
+            if self.cx.prelude.host_ty("Area") == Some(Ty::Payload(p)));
         let theirs = match over {
             Over::Enum => Some(self.cx.prelude.enum_name(en)),
             Over::Values(p) => Some(p.name.clone()),
             Over::Entity | Over::Bool | Over::Plain => None,
         }
-        // An area may gain shapes later, as cases of its own [world-fill].
-        .filter(|name| self.cx.prelude.is_foreign(name) || name == "Area");
+        .filter(|name| self.cx.prelude.is_foreign(name) || area);
         if let (false, Over::Entity | Over::Plain) = (has_else || inner_all, over) {
             let text = subject.0;
             let any = match subject.1 {
@@ -5399,9 +6317,9 @@ impl Cx<'_> {
                 )
             }));
         } else if let (false, Some(name)) = (has_else || inner_all, theirs) {
-            let said = match name.as_str() {
-                "Area" => "an `Area` may gain shapes later, each a case of its own: this match needs `else`.".to_string(),
-                _ => format!(
+            let said = match area {
+                true => "an `Area` may gain shapes later, each a case of its own: this match needs `else`.".to_string(),
+                false => format!(
                     "`{name}` belongs to `{}`, which may add a case later: this match needs `else`.",
                     self.cx.prelude.mod_of(&name)
                 ),
@@ -5531,6 +6449,70 @@ impl Cx<'_> {
         }
     }
 
+    /// `self` in a component's code: the whole component, as `entity.Door` is. It
+    /// is kept (`var kept: Door? = none`, a list of them), and handed where a
+    /// trait the component offers is wanted, as the thing of it on this entity
+    /// (the member entry of docs/decisions.md). Its members are still read by
+    /// their bare names (`self.clicks` is P0204, [`Self::member_through_self`]).
+    #[inline(never)]
+    fn self_value(&mut self, t: &SyntaxToken, expected: Option<Ty>, range: TextRange) -> Expr {
+        if !self.component.is_component()
+            || self.component.client.is_some()
+            || self.component.glue_for.is_some()
+        {
+            let client = self.component.client.is_some();
+            self.report(diag(|| {
+                let d = Diagnostic::error("P0204", t.range, "`self` is a component's own code's");
+                if client {
+                    d.help("client code reads its own members by their bare names, and hands no component on")
+                } else {
+                    d.help("`self` stands for the whole component in a component's code: here there is none")
+                }
+            }));
+            return error_expr(range);
+        }
+        let me = Box::new(Expr {
+            kind: ExprKind::SelfEntity,
+            ty: Ty::Entity,
+            range,
+        });
+        let want = expected.map(|w| w.inner().unwrap_or(w));
+        if let Some(Ty::Thing(tr)) = want
+            && self.component.offers.iter().any(|(o, _)| *o == tr)
+            && let Some(key) = self.cx.prelude.component_keys.get(&self.component.name)
+        {
+            return Expr {
+                kind: ExprKind::OwnThing {
+                    entity: me,
+                    offer: patina_host::fnv1a(key.as_bytes(), patina_host::FNV_OFFSET),
+                },
+                ty: Ty::Thing(tr),
+                range,
+            };
+        }
+        remote_of(me, self.comp_index, range)
+    }
+
+    /// `self.clicks`, read, changed or called: a member is used by its bare name,
+    /// and `self` only hands the whole component on (P0204). True when said.
+    fn member_through_self(&mut self, base: ast::Expr<'_>, member: &SyntaxToken) -> bool {
+        let AK::Name(t) = base.kind() else {
+            return false;
+        };
+        if t.text != "self" || self.lookup("self").is_some() {
+            return false;
+        }
+        let name = member.text.clone();
+        self.report(diag(|| {
+            Diagnostic::error("P0204", t.range, "members are used by their bare name").help(
+                format!(
+                    "write `{name}`, not `self.{name}`: `self` only passes the whole component"
+                ),
+            )
+        }));
+        true
+    }
+
     /// Out of line: inlined, its locals would sit in every expression's frame.
     #[inline(never)]
     fn name(&mut self, t: &SyntaxToken, range: TextRange) -> Expr {
@@ -5576,7 +6558,7 @@ impl Cx<'_> {
         if let Some((i, v)) = self.component.var(&t.text) {
             return Expr {
                 kind: ExprKind::Var(i),
-                ty: v.ty,
+                ty: self.var_ty(v),
                 range,
             };
         }
@@ -5599,6 +6581,46 @@ impl Cx<'_> {
                     ty: Ty::Component(ci as u16),
                     range,
                 },
+                // The container a block's cell hosts: `block.Inventory` [B3].
+                None if self.component.is_block()
+                    && crate::items::block_part(self.cx.prelude, &n.component) =>
+                {
+                    let prelude = self.cx.prelude;
+                    match (
+                        prelude.host_ty("ThisBlock"),
+                        prelude.global("block").cloned(),
+                    ) {
+                        (Some(this), Some(g)) => {
+                            match prelude.member(this, &n.component).cloned() {
+                                Some(m) => Expr {
+                                    kind: ExprKind::HostCall {
+                                        binding: m.id,
+                                        receiver: Box::new(Expr {
+                                            kind: ExprKind::HostCall {
+                                                binding: g.id,
+                                                receiver: Box::new(Expr {
+                                                    kind: ExprKind::Error,
+                                                    ty: Ty::Unit,
+                                                    range,
+                                                }),
+                                                args: Vec::new(),
+                                                missing: None,
+                                            },
+                                            ty: g.result,
+                                            range,
+                                        }),
+                                        args: Vec::new(),
+                                        missing: None,
+                                    },
+                                    ty: m.result,
+                                    range,
+                                },
+                                None => error_expr(range),
+                            }
+                        }
+                        _ => error_expr(range),
+                    }
+                }
                 // Something of the host's the entity has: its own (`mover` is
                 // `entity.PathFollower`).
                 None => match self.cx.prelude.member(Ty::Entity, &n.component).cloned() {
@@ -5639,6 +6661,11 @@ impl Cx<'_> {
                 ty,
                 range,
             };
+        }
+        // A constant written at the top of a file [D4]: its value, in place. A
+        // component's own member of the name is closer, and found above.
+        if let Some(c) = self.top_const(&t.text) {
+            return const_expr(&c.init, c.ty, range);
         }
         // `block` is the block a block's code runs for [B1]: anywhere else it is a
         // name like any other.
@@ -5731,11 +6758,18 @@ impl Cx<'_> {
                 Diagnostic::error(
                     "P0441",
                     t.range,
-                    format!(
-                        "`{}` computes only, so it has no `{}`",
-                        self.holder_name(),
-                        t.text
-                    ),
+                    if self.component.is_free() {
+                        format!(
+                            "a function at the top of a file computes only, so it has no `{}`",
+                            t.text
+                        )
+                    } else {
+                        format!(
+                            "`{}` computes only, so it has no `{}`",
+                            self.holder_name(),
+                            t.text
+                        )
+                    },
                 )
                 .help("pass what it needs as a parameter")
             }));
@@ -5790,12 +6824,7 @@ impl Cx<'_> {
             };
         }
         if t.text == "self" {
-            self.report(diag(|| {
-                Diagnostic::error("P0204", t.range, "members are used by their bare name").help(
-                    "write `clicks`, not `self.clicks`: `self` only passes the whole component",
-                )
-            }));
-            return error_expr(range);
+            return self.self_value(t, expected, range);
         }
         // `say_three` where a value goes: a function is called, not handed over.
         if let Some((_, f)) = self.component.func(&t.text) {
@@ -5897,6 +6926,9 @@ impl Cx<'_> {
                 }
                 field_of(receiver, index, ty, range)
             }
+            MemberOf::Script(index) => {
+                self.script_call(receiver, index, n, call.unwrap_or_default(), range)
+            }
             MemberOf::Place => self.vec_member(receiver, n, range),
             MemberOf::VecCall => self.vec_call(receiver, n, call.unwrap_or_default(), range),
             MemberOf::Remote(ci) => self.remote_call(receiver, ci, n, call, range, how),
@@ -5926,6 +6958,35 @@ impl Cx<'_> {
                 range,
             },
             MemberOf::ThingEntity => thing_entity(receiver, range),
+            MemberOf::ThingBlock => Expr {
+                kind: ExprKind::ThingBlock(receiver),
+                ty: Ty::opt(Ty::FoundBlock),
+                range,
+            },
+            MemberOf::BlockAs(key) => Expr {
+                kind: ExprKind::BlockAs {
+                    value: receiver,
+                    key,
+                },
+                ty: Ty::opt(Ty::FoundBlock),
+                range,
+            },
+            MemberOf::BlockCentre => match self.cx.prelude.host_ty("Vec3") {
+                Some(ty) => Expr {
+                    kind: ExprKind::BlockCentre(receiver),
+                    ty,
+                    range,
+                },
+                None => error_expr(range),
+            },
+            MemberOf::BlockCell => match self.cx.prelude.host_ty("BlockPos") {
+                Some(ty) => Expr {
+                    kind: ExprKind::BlockCell(receiver),
+                    ty,
+                    range,
+                },
+                None => error_expr(range),
+            },
             MemberOf::OfThingEntity(member) => {
                 self.of_thing_entity(receiver, member, n, call, range)
             }
@@ -5934,6 +6995,16 @@ impl Cx<'_> {
             MemberOf::ListFn(kind) => self.list_fn(receiver, kind, n, call, range),
             MemberOf::WorldComponent(ci) => self.world_component(receiver, ci, range),
             MemberOf::Nearby => self.nearby(receiver, n, call.unwrap_or(&[]), range),
+            // `world.count(@kind, in: area)`: the host's, a type of block in an
+            // area; any other count is of things [TIER-2 A1].
+            MemberOf::WorldCount
+                if call.is_some_and(|args| {
+                    args.iter()
+                        .any(|a| a.label().is_some_and(|l| l.text == "in"))
+                }) && let Some(member) = self.host_member_of(receiver.ty, &n.text) =>
+            {
+                self.host_member(receiver, member, n, call, range, how)
+            }
             MemberOf::WorldCount => self.world_count(n, call, range),
             MemberOf::Unknown => {
                 self.args_alone(call);
@@ -5995,11 +7066,17 @@ impl Cx<'_> {
             // `Loot.roll(@game:bloom_pick)`: a list of the stacks rolled, given the
             // call's place [B7; blocks-1b].
             Some(LOOT_ROLL) => self.loot_roll(receiver, member, n, args, range, how),
+            // `analytics.emit("wave.end", wave: 3)`: each labelled value a field
+            // [TIER-2 A4].
+            Some(ANALYTICS_EMIT) => self.analytics_emit(receiver, member, n, args, range, how),
+            // `world.spawn(glitch, at: p, with: Bug(speed: 2.0))`: the thing's first
+            // values [TIER-2 D6; reach].
+            Some(SPAWN) => self.spawn_form(receiver, member, n, args, range, how),
             // `world.fill(…)` takes ticks: only waited [B6; world-fill]. Waited, it is
             // a host call as any other.
-            Some(WORLD_FILL) => {
+            Some(t) if is_world_edit(t) => {
                 if self.fill_at.take() != Some(range) {
-                    return self.fill_not_waited(args, range);
+                    return self.fill_not_waited(&member.name, args, range);
                 }
                 let Some(f) = self.host_fn_head(member, args) else {
                     return error_expr(range);
@@ -6013,19 +7090,54 @@ impl Cx<'_> {
         }
     }
 
+    /// Whether a fill's or a replace's `undo:` is `true`, written so at the call: it
+    /// says what the wait gives, so a value worked out at run time is P0889 [TIER-2
+    /// A6]. The last argument, as the prelude has it.
+    #[inline(never)]
+    fn undoes(&mut self, call: &Expr) -> bool {
+        let ExprKind::HostCall { binding, args, .. } = &call.kind else {
+            return false;
+        };
+        let undo_last = self
+            .cx
+            .prelude
+            .binding(*binding)
+            .is_some_and(|m| m.target.as_deref() != Some(EDIT_REVERT));
+        let Some(undo) = args.last().filter(|_| undo_last) else {
+            return false;
+        };
+        match undo.kind {
+            ExprKind::Bool(b) => b,
+            _ if undo.ty.is_error() => false,
+            _ => {
+                let at = undo.range;
+                self.report(diag(|| {
+                    Diagnostic::error(
+                        "P0889",
+                        at,
+                        "`undo:` says what the edit gives, so it is written `true` or `false` at the call",
+                    )
+                    .help("write `undo: true` to get the `Edit` back, to revert it")
+                }));
+                false
+            }
+        }
+    }
+
     /// `world.fill(…)` called without `wait` (P0824), its arguments checked alone. Out
     /// of line: [`Self::host_member`] is a level of every nested host call, and the
     /// diagnostic held there took nested calls on a value past the 1 MiB stack
     /// (call K; batch K).
     #[inline(never)]
-    fn fill_not_waited(&mut self, args: &[ast::Arg<'_>], range: TextRange) -> Expr {
+    fn fill_not_waited(&mut self, name: &str, args: &[ast::Arg<'_>], range: TextRange) -> Expr {
+        let name = name.to_string();
         self.report(diag(|| {
             Diagnostic::error(
                 "P0824",
                 range,
-                "a fill takes ticks: it is waited for, and gives how many cells changed",
+                format!("`{name}` edits the world over ticks: it is waited for, and gives how many cells changed"),
             )
-            .help("write `wait world.fill(area, with: @base:stone) ?? 0`")
+            .help(format!("write `wait {name}(…) ?? 0`, as `wait world.fill(area, with: @base:stone) ?? 0`"))
         }));
         self.args_alone(Some(args));
         error_expr(range)
@@ -6108,7 +7220,11 @@ impl Cx<'_> {
         e
     }
 
-    /// A member of the entity a thing is on, read on the thing: `thing.position`.
+    /// Where a thing is, read on the thing: `thing.position`. A thing that is a
+    /// block is at its cell's centre; any other at its entity's position. As
+    /// `thing.block?.position ?? thing.entity.position`, so a mod that asks has wide
+    /// things, which tell a cell from an entity [X3, X5]. The thing is read twice,
+    /// as a thing is a value read from a local or a list.
     #[inline(never)]
     fn of_thing_entity(
         &mut self,
@@ -6118,7 +7234,43 @@ impl Cx<'_> {
         call: Option<&[ast::Arg<'_>]>,
         range: TextRange,
     ) -> Expr {
-        self.host_value(Box::new(thing_entity(thing, range)), member, n, call, range)
+        let on_entity = self.host_value(
+            Box::new(thing_entity(thing.clone(), range)),
+            member,
+            n,
+            call,
+            range,
+        );
+        let vec3 = self.cx.prelude.host_ty("Vec3");
+        if call.is_some() || vec3 != Some(on_entity.ty) {
+            return on_entity;
+        }
+        let ty = on_entity.ty;
+        self.scopes.push(Vec::new());
+        let found = self.declare("?", Ty::FoundBlock, false, thing.range, None);
+        self.scopes.pop();
+        let centre = Expr {
+            kind: ExprKind::BlockCentre(Box::new(Expr {
+                kind: ExprKind::Local(found),
+                ty: Ty::FoundBlock,
+                range,
+            })),
+            ty,
+            range,
+        };
+        let block = Expr {
+            kind: ExprKind::ThingBlock(thing),
+            ty: Ty::opt(Ty::FoundBlock),
+            range,
+        };
+        Expr {
+            kind: ExprKind::OptOr {
+                value: Box::new(chain_of(block, found, centre, range)),
+                default: Box::new(on_entity),
+            },
+            ty,
+            range,
+        }
     }
 
     /// Function `mi` of trait `t`, called on a thing that offers it [X3]; `at`
@@ -6407,7 +7559,7 @@ impl Cx<'_> {
                     .help(format!("did you mean `{m}`?"))
                     .fix(format!("change it to `{m}`"), range, m.to_string()),
                 _ if by_place => d.help(
-                    "a string isn't indexed or sliced by place in this compiler yet: `first(n)` and `last(n)` take characters from either end",
+                    "a string's character at a place is `name[i]`, from 0 (a `string?`, `none` outside it); it isn't sliced by place: `first(n)` and `last(n)` take characters from either end",
                 ),
                 _ => d.help(format!("a string has {all}")),
             }
@@ -6494,11 +7646,7 @@ impl Cx<'_> {
             );
         };
         let prelude = self.cx.prelude;
-        let found = self
-            .cx
-            .components
-            .iter()
-            .position(|c| c.is_component() && c.name == t.text);
+        let found = self.component_named(&t.text);
         let ci = match found {
             Some(ci)
                 if !prelude.is_foreign(&t.text) && self.cx.components[ci].foreign.is_none() =>
@@ -6705,21 +7853,42 @@ impl Cx<'_> {
                     return None;
                 };
                 let prelude = self.cx.prelude;
-                if !prelude.deps.contains(&q.text) && q.text != prelude.module {
-                    self.report(diag(|| crate::items::no_dependency(prelude, q)));
-                    return None;
+                // `base_logic.Zone`: the mod's id, its `-`s written `_` [the owner's
+                // decision, 2026-12-04].
+                let id = match prelude.mod_named(q) {
+                    Ok(id) => id,
+                    Err(d) => {
+                        self.report(d);
+                        return None;
+                    }
+                };
+                // A dependency's component, as the mod holds it [X1].
+                let held = prelude.component_name("", Some(id), &name.text);
+                if let Some(c) = self
+                    .cx
+                    .components
+                    .iter()
+                    .position(|c| c.is_component() && c.name == held)
+                {
+                    return Some(QueryOf::Component(c as u16));
                 }
-                if prelude.ty(&name.text).is_some() && prelude.mod_of(&name.text) != q.text {
-                    self.report(diag(|| {
-                        Diagnostic::error(
-                            "P0201",
-                            name.range,
-                            format!("`{}` has no type `{}`", q.text, name.text),
-                        )
-                    }));
-                    return None;
+                let tname = prelude.type_of_mod(id, &name.text);
+                if let Some(t) = prelude
+                    .traits
+                    .iter()
+                    .position(|x| x.name == tname)
+                    .filter(|_| prelude.mod_of(tname) == id)
+                {
+                    return Some(QueryOf::Trait(t as u16));
                 }
-                name
+                self.report(diag(|| {
+                    Diagnostic::error(
+                        "P0912",
+                        name.range,
+                        format!("`{}` has no component or trait `{}`", q.text, name.text),
+                    )
+                }));
+                return None;
             }
             _ => {
                 let text = node_text(first);
@@ -6727,26 +7896,29 @@ impl Cx<'_> {
                 return None;
             }
         };
+        let trait_name = self
+            .cx
+            .prelude
+            .type_name_in(&self.component.file, &name.text);
         if let Some(t) = self
             .cx
             .prelude
             .traits
             .iter()
-            .position(|x| x.name == name.text)
+            .position(|x| x.name == trait_name)
         {
             return Some(QueryOf::Trait(t as u16));
         }
         // The mod's own component, or a dependency's `pub` one: the engine finds what
         // carries it by its part, whichever mod placed it [ladder-on-base C3].
-        if let Some(c) = self
-            .cx
-            .components
-            .iter()
-            .position(|c| c.name == name.text && c.is_component())
-        {
+        if let Some(c) = self.component_named(&name.text) {
             return Some(QueryOf::Component(c as u16));
         }
         let prelude = self.cx.prelude;
+        if let Some(d) = self.component_clash(&name.text, name.range) {
+            self.report(Box::new(d));
+            return None;
+        }
         self.report(diag(|| {
             if prelude.ty(&name.text).is_some() || self.lookup(&name.text).is_some() {
                 neither(&name.text)
@@ -6971,7 +8143,7 @@ impl Cx<'_> {
     fn realm_member(&self, name: &str) -> bool {
         self.cx
             .prelude
-            .ty("Realm")
+            .host_ty("Realm")
             .is_some_and(|r| self.cx.prelude.member(r, name).is_some())
     }
 
@@ -6986,7 +8158,7 @@ impl Cx<'_> {
             && self.cx.prelude.global(r).is_none_or(|g| {
                 // The prelude's own `realm` (`realm.open_world`) leaves the word its
                 // other calls to the realm's components [O8; experience-worlds].
-                Some(g.result) == self.cx.prelude.ty("Realm")
+                Some(g.result) == self.cx.prelude.host_ty("Realm")
             })
     }
 
@@ -7231,23 +8403,61 @@ impl Cx<'_> {
         }
         let prelude = self.cx.prelude;
         prelude
-            .traits
-            .iter()
-            .position(|tr| tr.name == name)
+            .trait_named(name)
             .filter(|_| prelude.is_foreign(name) || prelude.publics.contains(name))
-            .map(|t| t as u16)
+    }
+
+    /// What code reads a var of the component as: its type, or for one that keeps
+    /// a component (`var hill: Zone?`) that component on the entity it keeps,
+    /// carried as the entity is [M1].
+    fn var_ty(&self, v: &crate::items::VarSig) -> Ty {
+        match &v.held {
+            None => v.ty,
+            Some((name, _)) => match self.component_named(name) {
+                Some(ci) => Ty::opt(Ty::Remote(ci as u16)),
+                None => Ty::Error,
+            },
+        }
+    }
+
+    /// Whether one of the mod's type aliases names `name` among its components: a
+    /// wrong one is said at the alias, not where the alias is used [F12].
+    fn alias_says(&self, name: &str) -> bool {
+        self.cx
+            .prelude
+            .aliases
+            .iter()
+            .any(|a| a.origin.is_none() && a.own_with.iter().any(|(w, _)| w == name))
     }
 
     fn component_named(&self, name: &str) -> Option<usize> {
+        let held = self.held(name);
         self.cx
             .components
             .iter()
-            .position(|c| c.is_component() && c.name == name)
+            .position(|c| c.is_component() && c.name == held)
+    }
+
+    /// The name the mod holds a component under, as this body's file writes it:
+    /// what its `import`s rename is the dependency's [X1].
+    fn held(&self, written: &str) -> String {
+        self.cx
+            .prelude
+            .component_name(&self.component.file, None, written)
+    }
+
+    /// P0609 for a component's name two dependencies share, written bare [X1].
+    fn component_clash(&self, name: &str, at: TextRange) -> Option<Diagnostic> {
+        let (a, b) = self.cx.prelude.component_clash(name)?;
+        Some(crate::items::clash_error(name, "component", a, b, at))
     }
 
     /// P0210 for `name`, which no component has: what it is instead, or the
     /// closest component's name.
     fn no_component(&self, name: &str, at: TextRange) -> Diagnostic {
+        if let Some(d) = self.component_clash(name, at) {
+            return d;
+        }
         let other = self
             .cx
             .components
@@ -7261,6 +8471,19 @@ impl Cx<'_> {
         if let Some(what) = other {
             return Diagnostic::error("P0210", at, format!("`{name}` is {what}, not a component"))
                 .help("`with` names components: what an entity carries");
+        }
+        // A trait the mod keeps to itself: only a `pub` trait's offers are found on
+        // an entity, any mod's, since only those reach the host [X3; independent
+        // audit, 2026-12-05, finding 14].
+        if self.cx.prelude.traits.iter().any(|tr| tr.name == name) {
+            return Diagnostic::error(
+                "P0210",
+                at,
+                format!("`{name}` is a trait that isn't `pub`, and a `with` names only a `pub` trait"),
+            )
+            .help(format!(
+                "write `pub trait {name}`: the thing that offers it is found on the entity, any mod's"
+            ));
         }
         let known = self
             .cx
@@ -7516,6 +8739,279 @@ impl Cx<'_> {
         remote_of(Box::new(on), ci, range)
     }
 
+    /// `world.spawn(kind, at: place, with: Bug(speed: 2.0))`: the spawn, and the new
+    /// thing's `Bug` from its first tick, each var as `with:` gives it or as `Bug`
+    /// declares it [TIER-2 D6; reach]; `with: [Bug(…), Glow(…)]` gives several
+    /// [the owner's decision 7, 2026-12-04]. The call's arguments are the spawn's,
+    /// then how many components, each one's index and a mask of its vars given (bit
+    /// `i` for var `i`), then their values, component by component, in the vars'
+    /// order. Without `with:` it is the spawn as before.
+    #[inline(never)]
+    fn spawn_form(
+        &mut self,
+        receiver: Box<Expr>,
+        member: Box<crate::prelude::HostMember>,
+        n: &SyntaxToken,
+        args: &[ast::Arg<'_>],
+        range: TextRange,
+        how: How,
+    ) -> Expr {
+        let with = args
+            .iter()
+            .position(|a| a.label().is_some_and(|t| t.text == "with"));
+        let rest: Vec<ast::Arg<'_>> = args
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| Some(*i) != with)
+            .map(|(_, a)| *a)
+            .collect();
+        let Some(f) = self.host_fn_head(member, &rest) else {
+            if let Some(w) = with.and_then(|i| args[i].value()) {
+                self.expr(w, None);
+            }
+            return error_expr(range);
+        };
+        let mut checked = self.args_with(&f.member.name, &f.params, &f.defaults, &rest, range);
+        if let Some(w) = with {
+            match self.spawn_start(args[w], range) {
+                Some(start) => checked.extend(start),
+                None => return error_expr(range),
+            }
+        }
+        self.host_fn_end(receiver, f, checked, n, range, how)
+    }
+
+    /// `with: Bug(speed: 2.0)`, or several components at once, `with: [Bug(speed:
+    /// 2.0), Glow(level: 3)]`: how many components, each one's index and the mask of
+    /// its vars given, then the given vars' values, component by component in the
+    /// list's order [TIER-2 D6; the owner's decision 7, 2026-12-04]; `None` when it
+    /// is a mistake (reported).
+    fn spawn_start(&mut self, arg: ast::Arg<'_>, range: TextRange) -> Option<Vec<Expr>> {
+        let at = arg.value().map_or(range, |v| v.range());
+        let v = arg.value()?;
+        let (elements, listed) = match v.kind() {
+            AK::List(items) => (items, true),
+            _ => (vec![v], false),
+        };
+        if elements.is_empty() {
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0332",
+                    at,
+                    "`with:` gives at least one component: `with: [Bug(speed: 2.0), Glow()]`",
+                )
+                .help("leave `with:` out for a thing with only its prefab's data")
+            }));
+            return None;
+        }
+        let mut groups: Vec<(usize, u64, Vec<Expr>)> = Vec::new();
+        let mut ok = true;
+        for element in elements {
+            let Some((ci, mask, values)) = self.spawn_one(element, listed) else {
+                ok = false;
+                continue;
+            };
+            if groups.iter().any(|(c, ..)| *c == ci) {
+                let name = self.cx.components[ci].name.clone();
+                let at = element.range();
+                self.report(diag(|| {
+                    Diagnostic::error("P0333", at, format!("`with:` gives `{name}` twice"))
+                        .help("give each component once, with all the vars it starts with")
+                }));
+                ok = false;
+                continue;
+            }
+            groups.push((ci, mask, values));
+        }
+        if !ok {
+            return None;
+        }
+        let int = |n: i64| Expr {
+            kind: ExprKind::Int(n),
+            ty: Ty::Int,
+            range: at,
+        };
+        let mut out = vec![int(groups.len() as i64)];
+        for (ci, mask, _) in &groups {
+            out.push(int(*ci as i64));
+            out.push(int(*mask as i64));
+        }
+        out.extend(groups.into_iter().flat_map(|(.., values)| values));
+        Some(out)
+    }
+
+    /// One component of `with:`, `Bug(speed: 2.0)`: its index, the mask of the vars
+    /// given and their values in the vars' order; `None` when it is a mistake
+    /// (reported). `listed` says it is an item of `with:`'s list.
+    fn spawn_one(&mut self, v: ast::Expr<'_>, listed: bool) -> Option<(usize, u64, Vec<Expr>)> {
+        let at = v.range();
+        let shape = |this: &mut Self| {
+            this.report(diag(|| {
+                let what = match listed {
+                    true => "each of `with:`'s items is a component of this mod and the first values of its vars: `with: [Bug(speed: 2.0), Glow()]`",
+                    false => "`with:` gives a component of this mod and the first values of its vars: `with: Bug(speed: 2.0)`",
+                };
+                Diagnostic::error("P0332", at, what)
+                .help("a var `with:` doesn't name starts as the component declares it; its settings are the prefab's data")
+            }));
+        };
+        let AK::Call {
+            callee: Some(callee),
+            args: given,
+        } = v.kind()
+        else {
+            self.expr(v, None);
+            shape(self);
+            return None;
+        };
+        let ci = match callee.kind() {
+            AK::Name(t) => self.cx.components.iter().position(|c| {
+                c.name == t.text && c.is_component() && c.foreign.is_none() && c.client.is_none()
+            }),
+            _ => None,
+        };
+        let Some(ci) = ci else {
+            self.args_alone(Some(given.as_slice()));
+            shape(self);
+            return None;
+        };
+        let vars: Vec<(String, Ty)> = self.cx.components[ci]
+            .vars
+            .iter()
+            .map(|v| (v.name.clone(), v.ty))
+            .collect();
+        let cname = self.cx.components[ci].name.clone();
+        let mut values: Vec<(usize, Expr)> = Vec::new();
+        let mut ok = true;
+        for a in &given {
+            let Some(value) = a.value() else { continue };
+            let label = a.label();
+            let found = label.and_then(|t| vars.iter().position(|(n, _)| *n == t.text));
+            let Some(i) = found.filter(|i| *i < SPAWN_WITH_VARS) else {
+                self.expr(value, None);
+                let what = match label {
+                    Some(t) => format!("`{cname}` has no var `{}`", t.text),
+                    None => "each of `with:`'s values is named by its var: `Bug(speed: 2.0)`"
+                        .to_string(),
+                };
+                let at = label.map_or(value.range(), |t| t.range);
+                self.report(diag(|| {
+                    Diagnostic::error("P0333", at, what)
+                        .help("`with:` names vars; a setting is the prefab's data, and a function's value is set on a later tick")
+                }));
+                ok = false;
+                continue;
+            };
+            if values.iter().any(|(j, _)| *j == i) {
+                self.expr(value, None);
+                let name = vars[i].0.clone();
+                let at = label.map_or(value.range(), |t| t.range);
+                self.report(diag(|| {
+                    Diagnostic::error("P0333", at, format!("`with:` gives `{name}` twice"))
+                }));
+                ok = false;
+                continue;
+            }
+            let want = vars[i].1;
+            let e = Box::new(self.expr(value, Some(want)));
+            let mut out = Vec::new();
+            self.arg_fits(e, want, &cname, &vars[i].0, &mut out, value);
+            match out.pop() {
+                Some(e) if !e.ty.is_error() => values.push((i, e)),
+                _ => ok = false,
+            }
+        }
+        if !ok {
+            return None;
+        }
+        values.sort_by_key(|(i, _)| *i);
+        let mask = values.iter().fold(0u64, |m, (i, _)| m | (1u64 << i));
+        Some((ci, mask, values.into_iter().map(|(_, e)| e).collect()))
+    }
+
+    /// `crypt.Waves?.f()` as a statement: when the world is open and its carrier
+    /// has the component, the call; else nothing [O8; reach]. Anything but a world
+    /// before the component is the `?.` misuse it always was.
+    fn opt_world_call(
+        &mut self,
+        source: ast::Expr<'_>,
+        component: &SyntaxToken,
+        ci: u16,
+        f: &SyntaxToken,
+        args: &[ast::Arg<'_>],
+        range: TextRange,
+    ) -> Stmt {
+        let world = self.expr(source, None);
+        // `player.CoinPurse?.add(1)`: called when the entity carries one [C2].
+        if matches!(world.ty, Ty::Entity | Ty::Player) {
+            let inner = world.ty;
+            return self.carried_call_stmt(world, inner, component, ci, f, args, range);
+        }
+        let open = self.cx.prelude.member(world.ty, "open_carrier").cloned();
+        let Some(open) = open else {
+            if !world.ty.is_error() {
+                let through = self.member(Box::new(world), component, None, range, How::default());
+                if !through.ty.is_error() {
+                    let what = self.a(through.ty);
+                    self.report(diag(|| {
+                        Diagnostic::error(
+                            "P0327",
+                            f.range,
+                            format!(
+                                "`?.` is for a value that might be `none`, but this is always {what}"
+                            ),
+                        )
+                        .fix(
+                            "use `.`",
+                            TextRange::new(f.range.start - 2, f.range.start),
+                            ".",
+                        )
+                    }));
+                }
+            }
+            self.args_alone(Some(args));
+            return Stmt::Expr(error_expr(range));
+        };
+        let value = Expr {
+            kind: ExprKind::HostCall {
+                binding: open.id,
+                receiver: Box::new(world),
+                args: Vec::new(),
+                missing: None,
+            },
+            ty: Ty::opt(Ty::Entity),
+            range,
+        };
+        self.scopes.push(Vec::new());
+        let local = self.declare("?", Ty::Entity, false, value.range, None);
+        self.withs
+            .push((local, vec![component.text.clone()], component.range.end));
+        let receiver = remote_of(
+            Box::new(Expr {
+                kind: ExprKind::Local(local),
+                ty: Ty::Entity,
+                range: value.range,
+            }),
+            ci,
+            range,
+        );
+        let how = How {
+            handled: false,
+            started: false,
+            statement: true,
+        };
+        let then = self.member(Box::new(receiver), f, Some(args), range, how);
+        self.scopes.pop();
+        Stmt::IfLet {
+            local,
+            value,
+            with: vec![component.text.clone()],
+            then: vec![Stmt::Expr(then)],
+            otherwise: Vec::new(),
+            range,
+        }
+    }
+
     /// `owner?.CoinPurse?.add(bounty)` as a statement: when the value is there and
     /// carries the component, the call; else nothing [F1, C2]. It is the `if let`
     /// that says the same: `if let p: Player with CoinPurse = owner { … }`.
@@ -7544,6 +9040,24 @@ impl Cx<'_> {
                 Ty::Error
             }
         };
+        self.carried_call_stmt(value, inner, component, ci, f, args, range)
+    }
+
+    /// `value`'s component `ci` called when `value` (of `inner` when it is there) is
+    /// there and carries one: the `if let … with` it means, as a statement; what the
+    /// call gives is not kept [C2].
+    #[allow(clippy::too_many_arguments)]
+    #[inline(never)]
+    fn carried_call_stmt(
+        &mut self,
+        value: Expr,
+        inner: Ty,
+        component: &SyntaxToken,
+        ci: u16,
+        f: &SyntaxToken,
+        args: &[ast::Arg<'_>],
+        range: TextRange,
+    ) -> Stmt {
         self.scopes.push(Vec::new());
         let local = self.declare("?", inner, false, value.range, None);
         self.withs
@@ -7569,15 +9083,6 @@ impl Cx<'_> {
             self.member(Box::new(receiver), f, Some(args), range, how)
         };
         self.scopes.pop();
-        if then.ty != Ty::Unit && !then.ty.is_error() {
-            self.report(diag(|| {
-                Diagnostic::error(
-                    "P0908",
-                    f.range,
-                    "this compiler takes `?.` only to call a function that gives nothing",
-                )
-            }));
-        }
         Stmt::IfLet {
             local,
             value,
@@ -8108,6 +9613,13 @@ impl Cx<'_> {
 
     /// What `receiver.n` is. A name that is nothing there is reported here.
     fn member_of(&mut self, receiver: &Expr, n: &SyntaxToken, called: bool) -> MemberOf {
+        // `by.belta.Gauge`: the component of the mod named first [X1; the owner's
+        // decision, 2026-12-05].
+        if matches!(receiver.ty, Ty::Entity | Ty::Player)
+            && let Some(m) = self.member_mod.take()
+        {
+            return self.component_by_its_mod(receiver, &m, n);
+        }
         if let Some(ci) = self.carried_member(receiver, n) {
             return MemberOf::Carried(ci);
         }
@@ -8204,6 +9716,10 @@ impl Cx<'_> {
             self.might_be_none(receiver);
             return MemberOf::Unknown;
         }
+        // A block a query found: what type it is, and where [X5].
+        if receiver.ty == Ty::FoundBlock {
+            return self.found_block_member(n, called);
+        }
         // A thing that offers a trait: what the trait promises, and where it is.
         if let Ty::Thing(t) = receiver.ty {
             return self.thing_member(t, n, called);
@@ -8227,11 +9743,7 @@ impl Cx<'_> {
         if !called
             && matches!(receiver.ty, Ty::Host(_))
             && self.cx.prelude.member(receiver.ty, "carrier").is_some()
-            && let Some(ci) = self
-                .cx
-                .components
-                .iter()
-                .position(|c| c.name == n.text && c.is_component())
+            && let Some(ci) = self.component_named(&n.text)
         {
             return MemberOf::WorldComponent(ci as u16);
         }
@@ -8244,6 +9756,18 @@ impl Cx<'_> {
             if !called && let Some((index, ty)) = s.field(&n.text) {
                 return MemberOf::Field(index, ty);
             }
+            // A `Script` data names, called: `condition(player)` [Q1; the owner's
+            // decision, 2026-12-04].
+            if called
+                && let Some((index, Ty::Str)) = s.field(&n.text)
+                && self
+                    .cx
+                    .prelude
+                    .struct_of(receiver.ty)
+                    .is_some_and(|sig| sig.scripts.get(index).copied().unwrap_or(false))
+            {
+                return MemberOf::Script(index);
+            }
             // A held item's plain var: the server's alone [items-1, R12.3].
             if !called && let Some(m) = self.held_plain_var(s, n) {
                 return m;
@@ -8255,8 +9779,21 @@ impl Cx<'_> {
             {
                 return MemberOf::HolderFn(ci);
             }
+            // The prelude's own, on a struct it declares (`edit.revert()`) [TIER-2
+            // A6].
+            if let Some(member) = self.host_member_of(receiver.ty, &n.text) {
+                return MemberOf::Host(member);
+            }
             self.no_struct_member(receiver.ty, &s, n);
             return MemberOf::Unknown;
+        }
+        // The block a place is in: the host's, as `pos.centre` is [TIER-2 A1].
+        if self.is_vec(receiver.ty)
+            && !called
+            && n.text == "block"
+            && let Some(member) = self.host_member_of(receiver.ty, &n.text)
+        {
+            return MemberOf::Host(member);
         }
         // A place's coordinates, length and direction.
         if self.is_vec(receiver.ty) && !called {
@@ -8307,11 +9844,34 @@ impl Cx<'_> {
             && !called
             && let Some(ci) = self.component_named(&n.text)
         {
-            self.require_with(receiver, &n.text);
+            let held = self.cx.components[ci].name.clone();
+            self.require_with(receiver, &held);
             return MemberOf::EntityComponent(ci as u16);
+        }
+        // After a qualified query (`for belt in world.all(beltworks.Conveyor)`) the
+        // value carries the qualification: `belt.Conveyor` is beltworks', where the
+        // value is known to carry exactly one component of that name [X1; the
+        // owner's decision, 2026-12-04].
+        if matches!(receiver.ty, Ty::Entity | Ty::Player)
+            && !called
+            && let Some(ci) = self.carried_qualified(receiver, &n.text)
+        {
+            return MemberOf::EntityComponent(ci as u16);
+        }
+        // A component's name two dependencies share: which is meant? [X1]
+        if matches!(receiver.ty, Ty::Entity | Ty::Player)
+            && !called
+            && let Some(d) = self.component_clash(&n.text, n.range)
+        {
+            self.report(Box::new(d));
+            return MemberOf::Refused;
         }
         // An amount: `balance.merge(coins)`, `coins.value` [O7].
         if let Ty::Amount(_) = receiver.ty {
+            return MemberOf::Amount;
+        }
+        // A stack splits and merges as an amount does, keeping its count [A6].
+        if receiver.ty.is_stack() && called && matches!(n.text.as_str(), "split" | "merge") {
             return MemberOf::Amount;
         }
         // An enum value's case name, as players read it: `winner.name`.
@@ -8326,6 +9886,27 @@ impl Cx<'_> {
             return MemberOf::Unknown;
         };
         MemberOf::Host(member)
+    }
+
+    /// `receiver.m.n` on an entity, `m` naming mod `m`: that mod's component `n` on
+    /// it, as `receiver.n` names a component by its bare name; P0438 when the mod
+    /// has none [X1; the owner's decision, 2026-12-05].
+    fn component_by_its_mod(&mut self, receiver: &Expr, m: &str, n: &SyntaxToken) -> MemberOf {
+        if let Some(ci) = self.mod_component(m, &n.text) {
+            let held = self.cx.components[ci].name.clone();
+            self.require_with(receiver, &held);
+            return MemberOf::EntityComponent(ci as u16);
+        }
+        let written = m.replace('-', "_");
+        self.report(diag(|| {
+            Diagnostic::error(
+                "P0438",
+                n.range,
+                format!("`{written}` has no component `{}`.", n.text),
+            )
+            .help("a mod's component is named by its mod when it is a `pub component` of that mod")
+        }));
+        MemberOf::Refused
     }
 
     /// What `thing.n` is, for a thing that offers trait `t`: only what the trait
@@ -8390,6 +9971,7 @@ impl Cx<'_> {
                 return MemberOf::Unknown;
             }
             (None, false) if n.text == "entity" => return MemberOf::ThingEntity,
+            (None, false) if n.text == "block" => return MemberOf::ThingBlock,
             (None, false) if n.text == "position" => {
                 if let Some(m) = self.host_member_of(Ty::Entity, "position") {
                     return MemberOf::OfThingEntity(m);
@@ -8413,8 +9995,89 @@ impl Cx<'_> {
                     fns.join(", ")
                 )
             };
-            Diagnostic::error("P0438", n.range, format!("A `{name}` has no `{}`.", n.text))
-                .help(format!("{promises} `.entity` and `.position` work too."))
+            Diagnostic::error("P0438", n.range, format!("A `{name}` has no `{}`.", n.text)).help(
+                format!("{promises} `.entity`, `.block` and `.position` work too."),
+            )
+        }));
+        MemberOf::Unknown
+    }
+
+    /// What a found block is asked (`thing.block?…`) [X5]: whether it is a block
+    /// type, by the type's name (`.Conveyor`, the mod's own or a dependency's `pub
+    /// block`: the same block, or none), `.position`, its centre, and `.cell`, where
+    /// it is as a `BlockPos` [A6]. A dependency's
+    /// block type is asked by the key its surface names; a name two dependencies
+    /// share, written bare, is P0609, as a component's is.
+    fn found_block_member(&mut self, n: &SyntaxToken, called: bool) -> MemberOf {
+        // `thing.block?.beltworks.Conveyor`: the type named by its mod [X1].
+        let module = self.member_mod.take();
+        if !called && module.is_none() && n.text == "position" {
+            return MemberOf::BlockCentre;
+        }
+        // `self.cell`: where it is, the cell `world.set_block` takes [A6; the owner's
+        // decision, 2026-12-05].
+        if !called && module.is_none() && n.text == "cell" {
+            return MemberOf::BlockCell;
+        }
+        // The mod's own block type of the name, a dependency's the file imports
+        // under it, or the one dependency's that has it [X1]; named by its mod,
+        // that mod's.
+        let held = match &module {
+            Some(m) => self.cx.prelude.component_name("", Some(m), &n.text),
+            None => self.held(&n.text),
+        };
+        let block = self.cx.components.iter().find(|c| {
+            c.is_block()
+                    && c.name == held
+                    // Named by its mod, that mod's: a dependency's, or the mod's own.
+                    && module.as_ref().is_none_or(|m| match &c.foreign {
+                        Some(f) => f == m,
+                        None => *m == self.cx.prelude.module,
+                    })
+        });
+        if !called && let Some(c) = block {
+            // Its type's key: its definition's, or the one its mod's surface names.
+            let key = c.block.as_ref().and_then(|b| b.key.clone());
+            if key.is_none()
+                && let Some(m) = c.foreign.clone()
+            {
+                // A surface written before surfaces named blocks' keys.
+                self.report(diag(|| {
+                    Diagnostic::error(
+                        "P0438",
+                        n.range,
+                        format!("`{m}` doesn't say which block type its `{}` is.", n.text),
+                    )
+                    .help(format!(
+                        "its surface was written before surfaces named blocks' keys: build against a release of `{m}` built since"
+                    ))
+                }));
+            }
+            // A block of the mod's own with no definition is reported where it is
+            // declared.
+            return key.map_or(MemberOf::Unknown, MemberOf::BlockAs);
+        }
+        if let Some(m) = module {
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0438",
+                    n.range,
+                    format!("`{}` has no block type `{}`.", m.replace('-', "_"), n.text),
+                )
+                .help("a mod's block type is named by its mod when it is a `pub block` of that mod")
+            }));
+            return MemberOf::Unknown;
+        }
+        if !called && let Some((a, b)) = self.cx.prelude.component_clash(&n.text) {
+            let d = crate::items::clash_error(&n.text, "block type", a, b, n.range);
+            self.report(diag(|| d));
+            return MemberOf::Unknown;
+        }
+        self.report(diag(|| {
+            Diagnostic::error("P0438", n.range, format!("A block has no `{}`.", n.text))
+                .help(
+                    "ask it whether it is a block type by the type's name (`.Conveyor`), or where it is (`.position`, its centre; `.cell`, its `BlockPos`)",
+                )
         }));
         MemberOf::Unknown
     }
@@ -8522,6 +10185,154 @@ impl Cx<'_> {
             kind: ExprKind::Str(format!("{}@{}", self.component.name, range.start)),
             ty: Ty::Str,
             range,
+        });
+        self.host_fn_end(receiver, f, checked, n, range, how)
+    }
+
+    /// `analytics.emit("wave.end", wave: 3, won: true)` [TIER-2 A4]: the event's name
+    /// written out (P0886), then its fields, each labelled with its key (P0887) and a
+    /// bool, an int, a number (a unit's in its base unit) or a string (P0888). The call
+    /// carries one string saying all of that (`wave.end,i:wave,b:won`), then the
+    /// values.
+    #[inline(never)]
+    fn analytics_emit(
+        &mut self,
+        receiver: Box<Expr>,
+        member: Box<crate::prelude::HostMember>,
+        n: &SyntaxToken,
+        args: &[ast::Arg<'_>],
+        range: TextRange,
+        how: How,
+    ) -> Expr {
+        let first = args.first().filter(|a| a.label().is_none());
+        let name = first.and_then(|a| a.value()).map(|v| {
+            let at = v.range();
+            (self.expr(v, Some(Ty::Str)), at)
+        });
+        let rest = if first.is_some() { &args[1..] } else { args };
+        let good_name = |s: &str| {
+            !s.is_empty()
+                && s.chars().count() <= ANALYTICS_NAME_CHARS
+                && s.chars().all(|c| {
+                    c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '_' | '.' | '-')
+                })
+        };
+        let named = match &name {
+            Some((
+                Expr {
+                    kind: ExprKind::Str(s),
+                    ..
+                },
+                _,
+            )) if good_name(s) => Some(s.clone()),
+            _ => None,
+        };
+        let mut ok = true;
+        if named.is_none() {
+            let at = name.as_ref().map_or(range, |(_, at)| *at);
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0886",
+                    at,
+                    format!(
+                        "an event's name is written out first, of lowercase letters, digits and `_ . -` ({ANALYTICS_NAME_CHARS} at most): `analytics.emit(\"wave.end\", …)`"
+                    ),
+                )
+            }));
+            ok = false;
+        }
+        if rest.len() > ANALYTICS_FIELDS {
+            let at = rest[ANALYTICS_FIELDS].value().map_or(range, |v| v.range());
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0887",
+                    at,
+                    format!("an event carries {ANALYTICS_FIELDS} fields at most"),
+                )
+            }));
+            ok = false;
+        }
+        let mut desc = named.unwrap_or_default();
+        let mut values = Vec::new();
+        let mut seen: Vec<String> = Vec::new();
+        for a in rest {
+            let Some(v) = a.value() else { continue };
+            let at = v.range();
+            let e = self.expr(v, None);
+            let key = a.label().map(|t| t.text.clone());
+            let good_key = key.as_deref().is_some_and(|k| {
+                !k.is_empty()
+                    && k.chars().count() <= ANALYTICS_KEY_CHARS
+                    && k.chars()
+                        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+            });
+            match &key {
+                Some(k) if good_key && !seen.contains(k) => seen.push(k.clone()),
+                Some(k) if good_key => {
+                    let k = k.clone();
+                    self.report(diag(|| {
+                        Diagnostic::error("P0887", at, format!("the event has `{k}` twice"))
+                    }));
+                    ok = false;
+                    continue;
+                }
+                _ => {
+                    self.report(diag(|| {
+                        Diagnostic::error(
+                            "P0887",
+                            at,
+                            format!(
+                                "each field of an event is labelled with its key, of lowercase letters, digits and `_` ({ANALYTICS_KEY_CHARS} at most): `analytics.emit(\"wave.end\", wave: 3)`"
+                            ),
+                        )
+                    }));
+                    ok = false;
+                    continue;
+                }
+            }
+            let tag = match e.ty {
+                Ty::Bool => 'b',
+                Ty::Str => 's',
+                Ty::Error => {
+                    ok = false;
+                    continue;
+                }
+                t => match patina_ir_flat(t) {
+                    Some(c) => c,
+                    None => {
+                        let shown = t.name(&self.cx);
+                        self.report(diag(|| {
+                            Diagnostic::error(
+                                "P0888",
+                                at,
+                                format!("an event's field is a bool, an int, a number or a string, not a `{shown}`"),
+                            )
+                            .help("send what the team will count: a record's id, a case's name as a string, a count")
+                        }));
+                        ok = false;
+                        continue;
+                    }
+                },
+            };
+            desc.push(',');
+            desc.push(tag);
+            desc.push(':');
+            desc.push_str(key.as_deref().unwrap_or_default());
+            values.push(e);
+        }
+        if !ok {
+            return error_expr(range);
+        }
+        let mut checked = vec![Expr {
+            kind: ExprKind::Str(desc),
+            ty: Ty::Str,
+            range,
+        }];
+        checked.extend(values);
+        let f = Box::new(HostFn {
+            member,
+            params: Vec::new(),
+            defaults: Vec::new(),
         });
         self.host_fn_end(receiver, f, checked, n, range, how)
     }
@@ -8783,6 +10594,30 @@ impl Cx<'_> {
             }));
             return error_expr(range);
         }
+        if subject == "entity" {
+            // Client code opens a screen about an entity with what this machine has:
+            // never one that shows a `sync(viewers)` var, which only the players the
+            // server opened a screen for have [P6; the owner's decision, 2026-12-05].
+            if client && let Some((comp, var)) = self.screen_shows_viewers(&key) {
+                self.report(diag(|| {
+                    Diagnostic::error(
+                        "P0891",
+                        at,
+                        format!(
+                            "`@{key}` shows `{comp}.{var}`, which is `sync(viewers)`: only the players the server opened a screen for have it, so client code doesn't open this screen"
+                        ),
+                    )
+                    .help(format!(
+                        "open it from server code: send a request whose handler calls `player.open_screen(@{key}, on: …)`"
+                    ))
+                }));
+                return error_expr(range);
+            }
+            // `on:` carries what the screen needs, as a parameter's `with` asks [C5].
+            if let Some(on) = checked.get(1) {
+                self.on_carries(&key, on);
+            }
+        }
         let place = SCREEN_SUBJECTS
             .iter()
             .position(|s| *s == subject)
@@ -8799,6 +10634,106 @@ impl Cx<'_> {
             defaults: Vec::new(),
         });
         self.host_fn_end(receiver, f, checked, n, range, how)
+    }
+
+    /// The mod's component (own or a dependency's, by the name the mod holds it under)
+    /// whose engine key is `key` (`game:auction_house`).
+    fn component_keyed(&self, key: &str) -> Option<String> {
+        let prelude = self.cx.prelude;
+        let own = prelude.key_ns(&prelude.module);
+        self.cx
+            .components
+            .iter()
+            .filter(|c| c.is_component() && c.foreign.is_none())
+            .find(|c| format!("{own}:{}", crate::predict::snake(&c.name)) == key)
+            .map(|c| c.name.clone())
+            .or_else(|| {
+                prelude
+                    .dep_components
+                    .iter()
+                    .find(|(m, n, _)| {
+                        format!("{}:{}", prelude.key_ns(m), crate::predict::snake(n)) == key
+                    })
+                    .map(|(_, _, held)| held.clone())
+            })
+    }
+
+    /// The first `sync(viewers)` var screen `key` shows, by its component's name and
+    /// the var's: what the build read of the screen's bindings (its own screens' and
+    /// its dependencies'), against the mod's own components and the vars its
+    /// dependencies' surfaces mark [P6; A5].
+    fn screen_shows_viewers(&self, key: &str) -> Option<(String, String)> {
+        let prefix = format!("{key}#");
+        let mut paths: Vec<&str> = self
+            .cx
+            .assets
+            .iter()
+            .filter(|(_, kind)| *kind == "screen_bind")
+            .filter_map(|(k, _)| k.strip_prefix(prefix.as_str()))
+            .collect();
+        paths.sort_unstable();
+        paths.into_iter().find_map(|path| {
+            // A list source (`all(game:score, …)`) shows no var of its own.
+            if path.starts_with("all(") || path.starts_with("members(") {
+                return None;
+            }
+            let bound = path.rsplit('/').next().unwrap_or(path);
+            let mut chain = bound.split('.');
+            let comp_key = chain.next()?;
+            if let Some(var) = bound.split('.').nth(1)
+                && self
+                    .cx
+                    .prelude
+                    .dep_viewers
+                    .contains(&format!("{comp_key}.{var}"))
+            {
+                return Some((comp_key.to_string(), var.to_string()));
+            }
+            let comp = self.component_keyed(comp_key)?;
+            let var = chain.next()?;
+            let c = self
+                .cx
+                .components
+                .iter()
+                .find(|c| c.is_component() && c.foreign.is_none() && c.name == comp)?;
+            let (_, v) = c.var(var)?;
+            (v.audience == crate::items::Audience::Viewers).then(|| (comp, var.to_string()))
+        })
+    }
+
+    /// `open_screen(@key, on: x)`: `x` carries the component the screen's document
+    /// says it is about (`subject: Entity(with: "game:stall")`), as a parameter's
+    /// `with` asks: P0212 where it is known not to [C5].
+    fn on_carries(&mut self, key: &str, on: &Expr) {
+        let prefix = format!("{key}#");
+        let Some(with) = self
+            .cx
+            .assets
+            .iter()
+            .filter(|(_, kind)| *kind == "screen_with")
+            .find_map(|(k, _)| k.strip_prefix(prefix.as_str()))
+            .map(str::to_string)
+        else {
+            return;
+        };
+        let Some(comp) = self.component_keyed(&with) else {
+            return;
+        };
+        let on = match &on.kind {
+            ExprKind::Some(x) => x.as_ref(),
+            _ => on,
+        };
+        if on.ty == Ty::Error || self.carries(on, &comp) != Some(false) {
+            return;
+        }
+        let needs = format!("`@{key}` is about an entity with a {comp}");
+        if !self.missing_with_at_local(on, &comp, Some((on.range, needs.clone()))) {
+            self.missing_with_here(
+                on.range,
+                &comp,
+                format!("this might not have a {comp}, and {needs}"),
+            );
+        }
     }
 
     /// The prelude's `Player.open_block_screen`, when this is `player.open_screen(@s,
@@ -8933,7 +10868,7 @@ impl Cx<'_> {
         member: Box<crate::prelude::HostMember>,
         args: &[ast::Arg<'_>],
     ) -> Option<Box<crate::prelude::HostMember>> {
-        let brain_ty = self.cx.prelude.ty("Brain");
+        let brain_ty = self.cx.prelude.host_ty("Brain");
         if brain_ty != Some(member.receiver)
             || !matches!(member.name.as_str(), "recall" | "remember" | "forget")
         {
@@ -8968,9 +10903,11 @@ impl Cx<'_> {
             .filter(|b| component.brains.contains(&b.key))
             .collect();
         if let Some(b) = brains.first()
-            && !brains
-                .iter()
-                .any(|b| b.memories.iter().any(|(m, _)| m == key))
+            && !brains.iter().any(|b| {
+                crate::brains::memories_of(assets, &b.key)
+                    .iter()
+                    .any(|m| m == key)
+            })
         {
             let creature = b.key.rsplit(':').next().unwrap_or(&b.key).replace('_', " ");
             let (file, at) = (b.file_name().to_string(), t.range);
@@ -8995,7 +10932,7 @@ impl Cx<'_> {
             M::Tick => Some(Ty::Time),
             M::EntityList(_) => Some(Ty::list(Ty::Entity)),
             // A tag, by its key: the engine keeps its id [engine E2; creatures-1b].
-            M::Tag => self.cx.prelude.ty("Tag"),
+            M::Tag => self.cx.prelude.host_ty("Tag"),
             M::Unknown(_) => None,
         };
         let Some(value) = value else {
@@ -9070,7 +11007,7 @@ impl Cx<'_> {
         // `stop` ends; elsewhere it gives nothing [P6; owner 2026-11-21; tags-and-cues].
         let ty = match member.target.as_deref() {
             Some(PLAY_CUE) if self.component.client.is_some() => {
-                self.cx.prelude.ty("Cue").unwrap_or(member.result)
+                self.cx.prelude.host_ty("Cue").unwrap_or(member.result)
             }
             _ => member.result,
         };
@@ -9231,6 +11168,94 @@ impl Cx<'_> {
         self.diags.push(d);
     }
 
+    /// `condition(player)`: a struct's `Script` field, which data names
+    /// (`Script("world.Homes.has_bed")`), called with a player for a `bool`: the
+    /// world component's function the value names, on the world's carrier [Q1; the
+    /// owner's decision, 2026-12-04]. Which functions it can be is what the mod's
+    /// data names ([`crate::data::script_targets`]).
+    #[inline(never)]
+    fn script_call(
+        &mut self,
+        receiver: Box<Expr>,
+        index: usize,
+        n: &SyntaxToken,
+        args: &[ast::Arg<'_>],
+        range: TextRange,
+    ) -> Expr {
+        let Some(first) = args.first() else {
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0313",
+                    n.range,
+                    format!(
+                        "`{}` is a `Script`: it is called with a player, `{}(player)`",
+                        n.text, n.text
+                    ),
+                )
+            }));
+            return error_expr(range);
+        };
+        if let Some(l) = first.label() {
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0314",
+                    l.range,
+                    "a `Script` is given its player without a label",
+                )
+            }));
+        }
+        self.extra_args(&n.text, 1, &args[1..]);
+        let player = match first.value() {
+            Some(v) => self.expr(v, Some(Ty::Player)),
+            None => error_expr(range),
+        };
+        self.expect(&player, Ty::Player, "a `Script`'s player");
+        let targets =
+            crate::data::script_targets(&self.cx.prelude.data_scripts, self.cx.components);
+        let name = self.declare("script#", Ty::Str, false, n.range, None);
+        let who = self.declare("player#", Ty::Player, false, n.range, None);
+        let Some(pick) = crate::data::script_call(
+            self.cx.prelude,
+            self.cx.components,
+            &targets,
+            name,
+            who,
+            range,
+        ) else {
+            return error_expr(range);
+        };
+        Expr {
+            kind: ExprKind::If {
+                cond: Box::new(Expr {
+                    kind: ExprKind::Bool(true),
+                    ty: Ty::Bool,
+                    range,
+                }),
+                then: vec![
+                    Stmt::Let {
+                        local: name,
+                        init: field_of(receiver, index, Ty::Str, range),
+                        range,
+                    },
+                    Stmt::Let {
+                        local: who,
+                        init: player,
+                        range,
+                    },
+                ],
+                then_value: Box::new(pick),
+                otherwise: Vec::new(),
+                else_value: Box::new(Expr {
+                    kind: ExprKind::Bool(false),
+                    ty: Ty::Bool,
+                    range,
+                }),
+            },
+            ty: Ty::Bool,
+            range,
+        }
+    }
+
     /// `v.dot(w)`: a plain number; `v.without(along: w)`: `v` less its part along
     /// `w` [K14; base-lib-4].
     #[inline(never)]
@@ -9311,6 +11336,22 @@ impl Cx<'_> {
             n.range,
             format!("`{}` has no field or function `{}`", s.name, n.text),
         );
+        // The engine's type of the name has it: the mod's own hides it, and
+        // `engine.` reaches it [the owner's decision, 2026-12-04].
+        let prelude = self.cx.prelude;
+        if prelude.shadowed.contains(&s.name)
+            && prelude
+                .host_ty(&s.name)
+                .is_some_and(|h| prelude.member(h, &n.text).is_some())
+        {
+            self.diags.push(d.help(format!(
+                "`{0}` here is this mod's own struct, which hides the engine's: write `{1}.{0}.{2}` for the engine's",
+                s.name,
+                crate::prelude::ENGINE,
+                n.text
+            )));
+            return;
+        }
         if let Some(c) = closest(&n.text, known.into_iter()) {
             d = d.help(format!("did you mean `{c}`?")).fix(
                 format!("change it to `{c}`"),
@@ -9341,6 +11382,23 @@ impl Cx<'_> {
     /// The index of the holder of a struct's or extended type's functions.
     fn holder_index(&self, holder: Holder) -> Option<usize> {
         self.cx.components.iter().position(|c| c.holder == holder)
+    }
+
+    /// The file holder with the top-level function `name` [D4], if one has it.
+    fn top_fn(&self, name: &str) -> Option<usize> {
+        self.cx
+            .components
+            .iter()
+            .position(|c| c.is_free() && c.func(name).is_some())
+    }
+
+    /// The top-level constant `name` [D4], if a file of the mod has one.
+    fn top_const(&self, name: &str) -> Option<crate::items::SettingSig> {
+        self.cx
+            .components
+            .iter()
+            .filter(|c| c.is_free())
+            .find_map(|c| c.constant(name).cloned())
     }
 
     /// The holder of `holder`'s function `name`, if it has one.
@@ -9404,6 +11462,10 @@ impl Cx<'_> {
     ) -> Expr {
         if self.cx.components[ci].foreign.is_some() {
             return self.foreign_extend_call(ci, target, receiver, checked, n, range);
+        }
+        // A function at the top of a file has no `self` [D4].
+        if self.cx.components[ci].is_free() {
+            return self.call_of(target, checked, how, range);
         }
         put_first(&mut checked, receiver);
         self.call_of(target, checked, how, range)
@@ -9501,6 +11563,10 @@ impl Cx<'_> {
         if !f.public && ci != self.comp_index as usize && !comp.file.is_empty() {
             // Within a mod, a struct's functions are its own and its users' alike.
         }
+        // A struct's or extended type's function takes its value first, as `self`,
+        // which a call gives before its arguments; one at the top of a file takes
+        // none [D4].
+        let me = usize::from(!comp.is_free());
         Lookup::Found(Box::new(CallTarget {
             component: ci as u16,
             func: fi,
@@ -9512,11 +11578,16 @@ impl Cx<'_> {
             params: f
                 .params
                 .iter()
-                .skip(1)
+                .skip(me)
                 .map(|p| (p.label().to_string(), p.ty))
                 .collect(),
-            withs: f.params.iter().skip(1).map(|p| p.with.clone()).collect(),
-            defaults: f.params.iter().skip(1).map(|p| p.default.clone()).collect(),
+            withs: f.params.iter().skip(me).map(|p| p.with.clone()).collect(),
+            defaults: f
+                .params
+                .iter()
+                .skip(me)
+                .map(|p| p.default.clone())
+                .collect(),
             rest: f.rest,
         }))
     }
@@ -9837,6 +11908,52 @@ impl Cx<'_> {
         }
     }
 
+    /// What value `e` is known to carry, by the names the mod holds components
+    /// under: a local's `with` (a query's, a filter's, an `if let`'s, a
+    /// parameter's), or what the expression itself found. Empty when nothing is
+    /// known.
+    fn carried_by(&self, e: &Expr) -> Vec<String> {
+        match &e.kind {
+            ExprKind::Local(id) => {
+                let mut id = *id;
+                // A copy of a parameter is the parameter.
+                while let Some((_, of)) = self.copies.iter().find(|(copy, _)| *copy == id) {
+                    id = *of;
+                }
+                if let Some((_, with, _)) = self.withs.iter().find(|(x, _, _)| *x == id) {
+                    return with.clone();
+                }
+                match self.inits.get(id.0 as usize) {
+                    Some(Some(init)) => self.carried(init),
+                    _ => Vec::new(),
+                }
+            }
+            _ => self.carried(e),
+        }
+    }
+
+    /// The dependency's component `e.bare` is, where `e` is known to carry exactly
+    /// one component of that name and it is held qualified (`beltworks.Conveyor`,
+    /// two dependencies having a `Conveyor`): the qualification its query or `with`
+    /// wrote carries to the value [X1; the owner's decision, 2026-12-04].
+    fn carried_qualified(&self, e: &Expr, bare: &str) -> Option<usize> {
+        let carried = self.carried_by(e);
+        let mut of = self
+            .cx
+            .prelude
+            .dep_components
+            .iter()
+            .filter(|(_, n, held)| n == bare && held != n && carried.contains(held));
+        let (_, _, held) = of.next()?;
+        if of.next().is_some() {
+            return None;
+        }
+        self.cx
+            .components
+            .iter()
+            .position(|c| c.is_component() && c.name == *held)
+    }
+
     /// `entity.Component` where the entity may lack it: an error at the parameter
     /// unless its type says `with Component`; at the value when it is no local
     /// with a `with` of its own, but what it carries is known (a query's) [C2].
@@ -9994,6 +12111,12 @@ impl Cx<'_> {
         range: TextRange,
         how: How,
     ) -> Expr {
+        // Client code reads a synced var or a setting of a component on another
+        // entity, or on its world's, realm's or experience's carrier, as this
+        // machine holds it [D3].
+        if call.is_none() && self.component.client.is_some() {
+            return self.remote_read(receiver, ci, n, range);
+        }
         // A var of the component, read: a call of the function made to read it
         // ([`crate::items::remote_reads`]) [C3].
         if call.is_none() {
@@ -10100,9 +12223,29 @@ impl Cx<'_> {
         range: TextRange,
         how: How,
     ) -> Expr {
-        let Ty::Amount(am) = receiver.ty else {
-            return error_expr(range);
+        // A stack has `split` and `merge`, whose count is its items [A6].
+        let am = match receiver.ty {
+            Ty::Amount(am) => Some(am),
+            t if t.is_stack() => None,
+            _ => return error_expr(range),
         };
+        let units = match am {
+            Some(am) => self.cx.amounts[am as usize].to_lowercase(),
+            None => "items".to_string(),
+        };
+        if am.is_none()
+            && let ExprKind::Var(_) = receiver.kind
+        {
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0206",
+                    n.range,
+                    format!("a stack kept in a var can't `{}` where it is kept", n.text),
+                )
+                .help("take it out of the var first (`let s = stack ?? return`), then split or merge it")
+            }));
+            return error_expr(range);
+        }
         let amount_err = self.cx.prelude.host_ty("AmountError");
         let (op, params, ty, fails): (AmountOp, Vec<(String, Ty)>, Ty, Option<Ty>) =
             match (n.text.as_str(), call.is_some()) {
@@ -10124,9 +12267,11 @@ impl Cx<'_> {
                     Ty::Unit,
                     None,
                 ),
-                ("value", false) => (AmountOp::Value, vec![], Ty::Int, None),
+                ("value", false) if am.is_some() => (AmountOp::Value, vec![], Ty::Int, None),
                 _ => {
-                    let name = self.cx.amounts[am as usize].clone();
+                    let name = am.map_or("an ItemStack".to_string(), |am| {
+                        self.cx.amounts[am as usize].clone()
+                    });
                     self.report(diag(|| {
                         Diagnostic::error("P0206", n.range, format!("{name} has no `{}`", n.text))
                             .help("an amount can `merge`, `split`, `burn` and read its `value`")
@@ -10152,11 +12297,10 @@ impl Cx<'_> {
             Some(a) => {
                 let before = self.counting.take();
                 if op == AmountOp::Split {
-                    let units = self.cx.amounts[am as usize].to_lowercase();
                     self.counting = a
                         .first()
                         .and_then(|x| x.value())
-                        .map(|v| (v.range(), units, true));
+                        .map(|v| (v.range(), units.clone(), true));
                 }
                 let out = self.args(&n.text, &params, a, range);
                 self.counting = before;
@@ -10205,22 +12349,48 @@ impl Cx<'_> {
         else {
             return None;
         };
-        let AK::Field {
-            base: Some(owner),
-            name: Some(comp_name),
-        } = base.kind()
-        else {
-            return None;
+        // `other.Conveyor.load`, or `belt.load` of a needed component.
+        let (ci, owner_text) = match base.kind() {
+            AK::Field {
+                base: Some(owner),
+                name: Some(comp_name),
+            } => {
+                let ci = self.component_named(&comp_name.text)?;
+                let on = format!("{}.{}", node_text(owner), self.cx.components[ci].name);
+                (ci, on)
+            }
+            // Client code's own word for that is P0850 (`place`).
+            AK::Name(t) if self.lookup(&t.text).is_none() && self.component.client.is_none() => {
+                let (_, need) = self.component.need(&t.text)?;
+                (self.component_named(&need.component)?, t.text.clone())
+            }
+            _ => return None,
         };
-        let ci = self
-            .cx
-            .components
-            .iter()
-            .position(|c| c.name == comp_name.text)?;
         let comp = &self.cx.components[ci];
-        let owner_text = node_text(owner);
         let value_text = value.map(node_text).unwrap_or_default();
         let (_, v) = comp.var(&var.text)?;
+        // Another mod's `pub var` is read, and changed only by its own mod [X4].
+        if let Some(module) = comp.foreign.clone()
+            && v.public
+            && !matches!(v.ty, Ty::Amount(_))
+        {
+            let c = comp.name.clone();
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0213",
+                    var.range,
+                    format!(
+                        "`{}` is `{module}`'s: another mod reads a `pub var`, and only its own mod changes it",
+                        var.text
+                    ),
+                )
+                .help(format!("call one of `{c}`'s functions that changes it"))
+            }));
+            if let Some(v) = value {
+                self.expr(v, None);
+            }
+            return Some(None);
+        }
         let mut d = match v.ty {
             Ty::Amount(am) => {
                 let coins = self.cx.amounts[am as usize].to_ascii_lowercase();
@@ -10254,7 +12424,7 @@ impl Cx<'_> {
                 .skip(1)
                 .map(|p| format!(", {}: \"…\"", p.name))
                 .collect();
-            let call = format!("{owner_text}.{}.{}({value_text}{rest})", comp.name, f.name);
+            let call = format!("{owner_text}.{}({value_text}{rest})", f.name);
             d = d
                 .help(format!(
                     "Call `{call}`: it mints the {} with a reason for the economy report.",
@@ -10307,6 +12477,75 @@ impl Cx<'_> {
         self.call_of(target, checked, how, range)
     }
 
+    /// `other.Part.reach` in client code [D3]: a `sync` or `sync(owner)` var, or a
+    /// setting, of component `ci` on the entity `receiver`. A var only the server
+    /// has is refused (P0856); a name that is neither is P0854: client code calls
+    /// no other entity's function.
+    #[inline(never)]
+    fn remote_read(
+        &mut self,
+        receiver: Box<Expr>,
+        ci: u16,
+        n: &SyntaxToken,
+        range: TextRange,
+    ) -> Expr {
+        let comp = &self.cx.components[ci as usize];
+        if comp.foreign.is_some() {
+            let c = comp.name.clone();
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0909",
+                    n.range,
+                    format!("client code reading another mod's `{c}` isn't built in this compiler yet"),
+                )
+                .help("read your own mod's components, or ask the other mod for a synced copy on one of yours")
+            }));
+            return error_expr(range);
+        }
+        let (member, ty, setting) = if let Some((i, v)) = comp.var(&n.text) {
+            if v.audience == crate::items::Audience::Server {
+                let c = comp.name.clone();
+                self.report(diag(|| {
+                    Diagnostic::error(
+                        "P0856",
+                        n.range,
+                        format!("`{}` is the server's: client code can't read it", n.text),
+                    )
+                    .help(format!(
+                        "client code reads what every machine that sees the entity has: make it `sync var {}` in `{c}`",
+                        n.text
+                    ))
+                }));
+                return error_expr(range);
+            }
+            (i, v.ty, false)
+        } else if let Some((i, s)) = comp.setting(&n.text) {
+            (i, s.ty, true)
+        } else {
+            let c = comp.name.clone();
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0854",
+                    n.range,
+                    format!(
+                        "client code reads `{c}`'s synced vars and settings on another entity, and calls none of its functions"
+                    ),
+                )
+            }));
+            return error_expr(range);
+        };
+        Expr {
+            kind: ExprKind::RemoteRead {
+                entity: receiver,
+                component: ci,
+                member,
+                setting,
+            },
+            ty,
+            range,
+        }
+    }
+
     /// The function `n` of component `ci` a call names, or why there is none.
     fn call_target(
         &mut self,
@@ -10332,6 +12571,27 @@ impl Cx<'_> {
                         range,
                     }));
                 }
+                // Only the players with a screen open on it have it [C4], and only
+                // those who share the team its kind names [M6]: client code reads
+                // what every machine that sees the entity has, or its owner's.
+                crate::items::Audience::Viewers | crate::items::Audience::Team(_) => {
+                    let who = if v.audience == crate::items::Audience::Viewers {
+                        "the players with a screen open on it"
+                    } else {
+                        "the players who share its team"
+                    };
+                    self.report(diag(|| {
+                        Diagnostic::error(
+                            "P0856",
+                            n.range,
+                            format!("`{}` is shown to {who}: client code can't read it", n.text),
+                        )
+                        .help(format!(
+                            "client code reads a `sync var` or a `sync(owner) var`; a screen shows `{}` to {who}",
+                            n.text
+                        ))
+                    }));
+                }
                 crate::items::Audience::Server => {
                     self.report(diag(|| {
                         Diagnostic::error(
@@ -10348,8 +12608,64 @@ impl Cx<'_> {
             }
             return Lookup::Done(Box::new(error_expr(range)));
         }
-        // C3 lets any code read it; only a client component's reads are built.
-        if call.is_none() && comp.var(&n.text).is_some() {
+        // And its settings [D2]: what data says the component is, the same on every
+        // machine, so its settings part goes wherever the entity is seen.
+        if call.is_none()
+            && self.component.client.is_some()
+            && let Some((setting, s)) = comp.setting(&n.text)
+        {
+            return Lookup::Done(Box::new(Expr {
+                kind: ExprKind::NeedSetting {
+                    component: ci,
+                    setting,
+                },
+                ty: s.ty,
+                range,
+            }));
+        }
+        // C3 lets any code read a var, and a setting: a needed component's is read
+        // through the function made to read it ([`crate::items::remote_reads`]). A
+        // dependency's setting is read only when it is `pub let` [X4].
+        if call.is_none()
+            && let Some((func, f)) = comp
+                .func(&crate::items::getter_name(&n.text))
+                .filter(|(_, f)| f.getter.is_some())
+        {
+            return Lookup::Done(Box::new(Expr {
+                kind: ExprKind::Call {
+                    component: ci,
+                    func,
+                    qualified: f.qualified.clone(),
+                    args: Vec::new(),
+                    fails: None,
+                    waits: None,
+                },
+                ty: f.ret,
+                range,
+            }));
+        }
+        if call.is_none()
+            && let Some(module) = comp.foreign.clone()
+            && comp.setting(&n.text).is_some()
+        {
+            let c = comp.name.clone();
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0231",
+                    n.range,
+                    format!(
+                        "`{}` is a setting of `{module}`'s `{c}` that isn't `pub`: another mod reads only its `pub let`s",
+                        n.text
+                    ),
+                )
+                .help(format!(
+                    "ask `{module}` to make it `pub let {}`, or for a `pub fn` that gives it",
+                    n.text
+                ))
+            }));
+            return Lookup::Done(Box::new(error_expr(range)));
+        }
+        if call.is_none() && (comp.var(&n.text).is_some() || comp.setting(&n.text).is_some()) {
             self.report(diag(|| {
                 Diagnostic::error(
                     "P0909",
@@ -10597,8 +12913,8 @@ impl Cx<'_> {
         checked
     }
 
-    /// Which argument each parameter is given [C12]: the first by its place (it may
-    /// say its name), a labelled one by its label, so one with a default may be left
+    /// Which argument each parameter is given [C12]: a labelled one by its label (the
+    /// first, written bare, by its place), so one with a default may be left
     /// out before a later one is given (`P(a: 1, c: 5)`), and one with no label by
     /// its place (P0315 says it wants one). A label no parameter has is P0316: at a
     /// place no other argument takes, it is that parameter's (and the error says
@@ -10614,9 +12930,13 @@ impl Cx<'_> {
         let mut extra = Vec::new();
         let mut unknown = Vec::new();
         for (k, a) in args.iter().enumerate() {
-            let at = match a.label().filter(|_| k > 0) {
+            // The first argument binds by its label too, when it names a parameter:
+            // `reset(to: 3)` leaves out `hard`, which has a default [D61.5]. Under a
+            // label no parameter has, it is the first parameter's (P0314 says so).
+            let at = match a.label() {
                 Some(l) => match params.iter().position(|(p, _)| *p == l.text) {
                     Some(at) => at,
+                    None if k == 0 => 0,
                     None => {
                         unknown.push(k);
                         continue;
@@ -10666,7 +12986,7 @@ impl Cx<'_> {
         args: &[ast::Arg<'_>],
     ) -> bool {
         let mut last: Option<(usize, &SyntaxToken)> = None;
-        for a in args.iter().skip(1) {
+        for a in args.iter() {
             let Some(l) = a.label() else { continue };
             let Some(at) = params.iter().position(|(p, _)| *p == l.text) else {
                 continue;
@@ -10876,14 +13196,27 @@ impl Cx<'_> {
                     format!("`{fname}`'s `{pname}` is a `{tn}`, but {what} doesn't offer it"),
                 )
                 .help(format!(
-                    "pass a struct that offers `{tn}`: `struct Name: {tn} {{ … }}`"
+                    "pass a struct that offers `{tn}`: `struct Name: {} {{ … }}`",
+                    crate::diag::as_code(&tn)
                 ))
             }));
             return out.push(error_expr(e.range));
         }
         let range = e.range;
+        // The host keys a struct it is given by the mod that declares it: a motion
+        // kind is `<mod>:<struct_in_snake>`, so a game starting a dependency's
+        // struct starts the dependency's kind (`base-player:dash`), not one of its
+        // own (K1c; the owner's decisions, 2026-12-04). A call to the mod's own
+        // function names the struct as the mod declares it, below [X3].
+        // (Checked with no mod, as the IR's own tests are, it is the bare name.)
         let name = match e.ty {
-            Ty::Struct(s) => crate::predict::snake(&s.name),
+            Ty::Struct(s) => {
+                let bare = crate::prelude::HostPrelude::bare(&s.name);
+                match self.cx.prelude.mod_of(&s.name) {
+                    "" => crate::predict::snake(bare),
+                    m => format!("{m}:{}", crate::predict::snake(bare)),
+                }
+            }
             _ => String::new(),
         };
         out.push(Expr {
@@ -10974,18 +13307,25 @@ impl Cx<'_> {
             Callee::Case(base, n) => self.case_call(base, n, args, range),
             Callee::Realm(base, name) => self.realm_call(base.range(), name, args, range, how),
             Callee::Method(base, name) => {
+                if self.member_through_self(base, name) {
+                    return error_expr(range);
+                }
                 if self.cell {
                     self.cell_edit_set(base, name, args, range);
                 }
                 let receiver = self.receiver(base);
-                self.member(receiver, name, Some(args), range, how)
+                self.chained(base, receiver, name, Some(args), range, how)
             }
             Callee::OptMethod(base, name) => self.opt_call(base, name, args, range, how),
             Callee::ToInt(t) => self.to_int(t, args, range),
-            Callee::Struct(t) => self.struct_call(t, args, range),
+            Callee::Struct(t, ty) => self.struct_call(t, ty, args, range),
             Callee::Place(t) => self.place_call(t, args, range),
             Callee::DotCase(n) => self.dot_case_call(n, args, expected, range),
             Callee::HolderOwn(t) => self.holder_own_call(t, args, range, how),
+            Callee::TopFn(ci, t) => {
+                let none = Box::new(error_expr(t.range));
+                self.holder_call(ci, none, t, Some(args), range, how)
+            }
             Callee::OwnFn(t) => self.component_call(self.comp_index, t, Some(args), range, how),
             Callee::Own(t) => self.own_call(t, args, range, how),
             Callee::Print(level, t) => self.print_call(level, t, args, range),
@@ -11016,11 +13356,7 @@ impl Cx<'_> {
             AK::Field {
                 base: Some(base),
                 name: Some(n),
-            } if matches!(base.kind(), AK::Name(t) if self.lookup(&t.text).is_none()
-                && matches!(self.cx.prelude.ty(&t.text), Some(Ty::Payload(_)))) =>
-            {
-                Callee::Case(base, n)
-            }
+            } if matches!(self.type_expr(base), Some(Ty::Payload(_))) => Callee::Case(base, n),
             // `print.warn(…)`, `print.error(…)` (debugging decisions, 2026-11-09).
             AK::Field {
                 base: Some(base),
@@ -11041,6 +13377,23 @@ impl Cx<'_> {
             {
                 Callee::TypeFn(base, m)
             }
+            // `beltworks.Pos(x: 1, y: 2)`: a dependency's struct by its mod [X1].
+            AK::Field {
+                base: Some(_),
+                name: Some(n),
+            } if let Some(ty @ Ty::Struct(_)) = self.type_expr(callee) => Callee::Struct(n, ty),
+            // `engine.Body(…)`: the engine's struct, which the mod's own of the name
+            // hides [the owner's decision, 2026-12-04].
+            AK::Field {
+                base: Some(_),
+                name: Some(n),
+            } if let Some(ty @ Ty::Struct(_)) = self.engine_type(callee) => Callee::Struct(n, ty),
+            // `engine.Loot.roll(…)`: the engine's type, which the mod's own of the
+            // name hides [the owner's decision, 2026-12-04].
+            AK::Field {
+                base: Some(base),
+                name: Some(m),
+            } if self.engine_type(base).is_some() => Callee::TypeFn(base, m),
             AK::Field {
                 base: Some(base),
                 name: Some(name),
@@ -11066,9 +13419,12 @@ impl Cx<'_> {
             AK::Name(t)
                 if self.lookup(&t.text).is_none()
                     && self.component.func(&t.text).is_none()
-                    && self.cx.prelude.strukt(&t.text).is_some() =>
+                    && let Some(sig) = self
+                        .cx
+                        .prelude
+                        .strukt(self.cx.prelude.type_name_in(&self.component.file, &t.text)) =>
             {
-                Callee::Struct(t)
+                Callee::Struct(t, sig.ty)
             }
             // `BlockPos(x: 4, y: 64, z: -2)` [B6; areas].
             AK::Name(t)
@@ -11087,6 +13443,15 @@ impl Cx<'_> {
                     && self.component.func("print").is_none() =>
             {
                 Callee::Print(0, t)
+            }
+            // A function at the top of a file [D4]: after the holder's own, which
+            // is closer.
+            AK::Name(t)
+                if self.component.func(&t.text).is_none()
+                    && self.lookup(&t.text).is_none()
+                    && let Some(ci) = self.top_fn(&t.text) =>
+            {
+                Callee::TopFn(ci, t)
             }
             // A struct's or extended type's own function, or one of the type's.
             AK::Name(t) if !self.component.runs() && !self.component.is_editor() => {
@@ -11107,6 +13472,13 @@ impl Cx<'_> {
         how: How,
     ) -> Expr {
         if let Some(e) = self.free_call(t, args, range, how) {
+            return e;
+        }
+        // A block is no entity: a function that acts at a place reaches the world
+        // (`play_cue(@crackle, at: p)`) [A6; the owner's decision, 2026-12-05].
+        if self.component.is_block()
+            && let Some(e) = self.world_reaching_call(t, args, range, how)
+        {
             return e;
         }
         // Not the component's own function: a function of its entity
@@ -11140,6 +13512,11 @@ impl Cx<'_> {
         // The greater or the lesser of two numbers.
         if matches!(t.text.as_str(), "max" | "min") {
             return Some(self.min_max(t, args, range));
+        }
+        // `sin(angle)`, `sqrt(x)`, …: the engine's deterministic maths on every host
+        // [P7].
+        if MATHS_NAMES.contains(&t.text.as_str()) {
+            return Some(self.maths_call(t, args, range));
         }
         // `random(in: 2..4)`: a whole number in a range, drawn from the world's seed
         // [T4].
@@ -11217,6 +13594,11 @@ impl Cx<'_> {
 
     /// There is no function `t` to call by its bare name.
     fn no_function(&mut self, t: &SyntaxToken) {
+        // A struct two dependencies share, built bare: which is meant? [X1]
+        if self.cx.prelude.clash(&t.text).is_some() {
+            self.diags.push(crate::items::no_type(self.cx.prelude, t));
+            return;
+        }
         let mut known: Vec<&str> = self.component.fns.iter().map(|f| f.name.as_str()).collect();
         known.extend(
             self.cx
@@ -11273,7 +13655,45 @@ impl Cx<'_> {
         {
             return e;
         }
+        // A function at the top of a file has no value to call one on [D4].
+        if self.component.is_free() {
+            self.no_function(t);
+            self.args_alone(Some(args));
+            return error_expr(range);
+        }
+        // A glue on a block has no entity: a function that acts at a place reaches
+        // the world (`play_cue(@crackle, at: self.position)`) [A6; the owner's
+        // decision, 2026-12-05].
+        if me_ty == Ty::FoundBlock
+            && let Some(e) = self.world_reaching_call(t, args, range, how)
+        {
+            return e;
+        }
         self.member(receiver, t, Some(args), range, how)
+    }
+
+    /// A bare call, where there is no entity (a block's code, a glue on a block), of
+    /// an entity's function that acts at a place it is given rather than on the
+    /// entity ([`WORLD_REACHING`]): it reaches the world, as it would from an entity
+    /// [A6; the owner's decision, 2026-12-05]. `None` for any other name.
+    fn world_reaching_call(
+        &mut self,
+        t: &SyntaxToken,
+        args: &[ast::Arg<'_>],
+        range: TextRange,
+        how: How,
+    ) -> Option<Expr> {
+        let member = self.cx.prelude.member(Ty::Entity, &t.text)?;
+        if !WORLD_REACHING.contains(&member.target.as_deref()?) {
+            return None;
+        }
+        // The function reads no entity of it: the run's own stands in.
+        let receiver = Box::new(Expr {
+            kind: ExprKind::SelfEntity,
+            ty: Ty::Entity,
+            range: t.range,
+        });
+        Some(self.member(receiver, t, Some(args), range, how))
     }
 
     fn dot_case_call(
@@ -11304,8 +13724,14 @@ impl Cx<'_> {
         }
     }
 
-    fn struct_call(&mut self, t: &SyntaxToken, args: &[ast::Arg<'_>], range: TextRange) -> Expr {
-        let Some(sig) = self.cx.prelude.strukt(&t.text) else {
+    fn struct_call(
+        &mut self,
+        t: &SyntaxToken,
+        ty: Ty,
+        args: &[ast::Arg<'_>],
+        range: TextRange,
+    ) -> Expr {
+        let Some(sig) = self.cx.prelude.struct_of(ty) else {
             return error_expr(range);
         };
         self.struct_lit(sig, t, args, range)
@@ -11325,6 +13751,7 @@ impl Cx<'_> {
                 .map(|n| (n.to_string(), Ty::Int))
                 .collect(),
             unique: false,
+            host: false,
         };
         let sig = crate::prelude::StructSig {
             name: "BlockPos".into(),
@@ -11337,6 +13764,8 @@ impl Cx<'_> {
             file: String::new(),
             name_range: t.range,
             refs: vec![None; 3],
+            scripts: vec![false; 3],
+            any_of: vec![false; 3],
         };
         let mut e = self.struct_lit(&sig, t, args, range);
         // Its three numbers, as the place's flat values are.
@@ -11360,10 +13789,61 @@ impl Cx<'_> {
         if self.on_item_trait(base) {
             return self.item_trait_call(base, name, args, range, how);
         }
-        let value = self.expr(base, None);
+        self.opt_member(base, name, Some(args), range, how)
+    }
+
+    /// `base?.name` read, or called with `call`: the member of the value when it is
+    /// there, else `none`; a call that gives nothing does nothing [F1, F11]. An
+    /// optional chain gives an optional: `x?.players` is a `[Player]?`, and a member
+    /// that is itself optional is not wrapped again (`x?.target` of an `Entity?`
+    /// is an `Entity?`). `entity.Freezable?.freeze()` and `player.CoinPurse?.add(1)`
+    /// ask the entity first ([`Self::asked_base`]) [C2, X3].
+    #[inline(never)]
+    fn opt_member(
+        &mut self,
+        base: ast::Expr<'_>,
+        name: &SyntaxToken,
+        call: Option<&[ast::Arg<'_>]>,
+        range: TextRange,
+        how: How,
+    ) -> Expr {
+        let value = self.asked_base(base);
+        self.opt_member_on(value, name, call, range, how)
+    }
+
+    /// [`Self::opt_member`] of the value before the `?.`, already checked.
+    fn opt_member_on(
+        &mut self,
+        value: Expr,
+        name: &SyntaxToken,
+        call: Option<&[ast::Arg<'_>]>,
+        range: TextRange,
+        how: How,
+    ) -> Expr {
         let inner = match value.ty {
             Ty::Opt(t) => *t,
-            Ty::Error => return error_expr(range),
+            Ty::Error => {
+                self.args_alone(call);
+                return error_expr(range);
+            }
+            // `crypt.Waves?.total()` read as a value: another world's component is
+            // called through `?.` only as a statement, a call that gives nothing, as
+            // `?.` on an item's own stack is (P0908) [O8; reach].
+            Ty::Remote(_)
+                if matches!(&value.kind, ExprKind::HostCall { receiver, .. }
+                    if self.cx.prelude.member(receiver.ty, "open_carrier").is_some()) =>
+            {
+                self.report(diag(|| {
+                    Diagnostic::error(
+                        "P0908",
+                        name.range,
+                        "another world's component is reached with `?.` only to call a function that gives nothing, as a statement of its own",
+                    )
+                    .help("call a function of it that gives nothing, as a statement: `crypt.Waves?.start()`")
+                }));
+                self.args_alone(call);
+                return error_expr(range);
+            }
             other => {
                 let what = self.a(other);
                 self.report(diag(|| {
@@ -11380,36 +13860,61 @@ impl Cx<'_> {
                         ".",
                     )
                 }));
+                self.args_alone(call);
                 return error_expr(range);
             }
         };
         self.scopes.push(Vec::new());
-        let local = self.declare("?", inner, false, value.range, None);
+        // What the value is known to carry (a query's first) the name carries too.
+        let init = matches!(inner, Ty::Entity | Ty::Player).then(|| value.clone());
+        let local = self.declare("?", inner, false, value.range, init);
         let receiver = Box::new(Expr {
             kind: ExprKind::Local(local),
             ty: inner,
             range: value.range,
         });
-        let then = self.member(receiver, name, Some(args), range, how);
+        let then = self.member(receiver, name, call, range, how);
         self.scopes.pop();
-        if then.ty != Ty::Unit && !then.ty.is_error() {
-            self.report(diag(|| {
-                Diagnostic::error(
-                    "P0908",
-                    name.range,
-                    "this compiler takes `?.` only to call a function that gives nothing",
-                )
-            }));
+        chain_of(value, local, then, range)
+    }
+
+    /// The value before a `?.`: `x.Name` asks the entity `x` for its component or
+    /// the thing on it that offers trait `Name`, as `x.Name?` does, so
+    /// `player.CoinPurse?.add(1)` is called only when the player carries one [C2,
+    /// X3]. Anything else is checked as it is.
+    #[inline(never)]
+    fn asked_base(&mut self, base: ast::Expr<'_>) -> Expr {
+        match self.asked_shape(base) {
+            Some((src, n)) => self.asked_or_member(src, n, base.range()),
+            None => self.expr(base, None),
         }
-        Expr {
-            kind: ExprKind::OptChain {
-                value: Box::new(value),
-                local,
-                then: Box::new(then),
-            },
-            ty: Ty::Unit,
-            range,
+    }
+
+    /// `x.Name` whose `Name` is a component (the mod's or a dependency's) or a trait
+    /// an entity may be asked for: `x` and the name.
+    fn asked_shape<'a>(&self, e: ast::Expr<'a>) -> Option<(ast::Expr<'a>, &'a SyntaxToken)> {
+        let AK::Field {
+            base: Some(src),
+            name: Some(n),
+        } = e.kind()
+        else {
+            return None;
+        };
+        let named = self.component_named(&n.text).is_some()
+            || self.cx.prelude.traits.iter().any(|t| t.name == n.text);
+        named.then_some((src, n))
+    }
+
+    /// `x.Name` where an entity may lack `Name`: on an entity or a player, what
+    /// `x.Name?` gives; on anything else (`world.Waves`), the member as `.` reads
+    /// it.
+    #[inline(never)]
+    fn asked_or_member(&mut self, src: ast::Expr<'_>, n: &SyntaxToken, range: TextRange) -> Expr {
+        let on = self.receiver(src);
+        if matches!(on.ty, Ty::Entity | Ty::Player) {
+            return self.asked_on(*on, n, range);
         }
+        self.member(on, n, None, range, How::default())
     }
 
     /// `item.Glowing?.glow(…)`: a function trait `t` promises, called on the item
@@ -11561,6 +14066,22 @@ impl Cx<'_> {
         if m.ty.is_error() {
             self.args_alone(Some(args));
             return error_expr(range);
+        }
+        // `name[2]`: the character at that place, from 0, as a one-character
+        // string, if there is one [the owner's decision, 2026-12-05].
+        if m.ty == Ty::Str {
+            let Some(index) = self.str_index(args, range) else {
+                return error_expr(range);
+            };
+            return Expr {
+                kind: ExprKind::StrOp {
+                    op: StrOp::At,
+                    s: m,
+                    arg: Some(Box::new(index)),
+                },
+                ty: Ty::opt(Ty::Str),
+                range,
+            };
         }
         let Some((key_ty, value_ty)) = m.ty.map_types() else {
             let what = self.a(m.ty);
@@ -11820,7 +14341,7 @@ impl Cx<'_> {
         if let AK::Name(t) = base.kind() {
             let ty = match self.lookup(&t.text) {
                 Some(id) => Some(self.locals[id.0 as usize].ty),
-                None => self.component.var(&t.text).map(|(_, v)| v.ty),
+                None => self.component.var(&t.text).map(|(_, v)| self.var_ty(v)),
             };
             if ty.is_some_and(|t| t.item().is_some()) {
                 return self.list_set(base, args, op, value, range);
@@ -11837,12 +14358,19 @@ impl Cx<'_> {
             if !m.ty.is_error() && !matches!(m.ty, Ty::Map(_)) && m.ty.item().is_none() {
                 let what = self.a(m.ty);
                 let at = m.range;
+                let string = m.ty == Ty::Str;
                 self.report(diag(|| {
-                    Diagnostic::error(
+                    let d = Diagnostic::error(
                         "P0920",
                         at,
                         format!("only a map is set by a key in brackets, and this is {what}"),
-                    )
+                    );
+                    // `name[2]` reads a character; a string is never changed in place.
+                    if string {
+                        d.help("a string's `name[i]` is read, never set: make the new string from its pieces, `first(n)` and `last(n)`")
+                    } else {
+                        d
+                    }
                 }));
             }
             self.args_alone(Some(args));
@@ -12222,10 +14750,7 @@ impl Cx<'_> {
         args: &[ast::Arg<'_>],
         range: TextRange,
     ) -> Expr {
-        let AK::Name(t) = base.kind() else {
-            unreachable!()
-        };
-        let ty = self.cx.prelude.ty(&t.text).unwrap_or(Ty::Error);
+        let ty = self.type_expr(base).unwrap_or(Ty::Error);
         self.case_value(ty, n, Some(args), range)
     }
 
@@ -12299,10 +14824,12 @@ impl Cx<'_> {
         range: TextRange,
         how: How,
     ) -> Expr {
-        let AK::Name(t) = base.kind() else {
-            return error_expr(range);
+        // `ItemStack`, or `engine.Loot` for the engine's type the mod's own hides.
+        let (ty, at) = match base.kind() {
+            AK::Name(t) => (self.cx.prelude.ty(&t.text), t.range),
+            _ => (self.engine_type(base), base.range()),
         };
-        let Some(ty) = self.cx.prelude.ty(&t.text) else {
+        let Some(ty) = ty else {
             return error_expr(range);
         };
         if m.text == "mint" {
@@ -12326,7 +14853,7 @@ impl Cx<'_> {
         let receiver = Box::new(Expr {
             kind: ExprKind::Error,
             ty,
-            range: t.range,
+            range: at,
         });
         let mut out = self.member(receiver, m, Some(args), range, how);
         // Called on the type, it is given no value of it: nothing goes first.
@@ -12334,10 +14861,68 @@ impl Cx<'_> {
             **receiver = Expr {
                 kind: ExprKind::Error,
                 ty: Ty::Unit,
-                range: t.range,
+                range: at,
             };
         }
         out
+    }
+
+    /// The type expression `e` names, where it names one rather than a value:
+    /// `Speed`, as this file names it (its own, or what it imports), or
+    /// `beltworks.Speed`, a dependency's by its mod (a `-` of its id written `_`)
+    /// [X1; the owner's decisions, 2026-12-04].
+    fn type_expr(&self, e: ast::Expr<'_>) -> Option<Ty> {
+        let prelude = self.cx.prelude;
+        match e.kind() {
+            AK::Name(t) if self.lookup(&t.text).is_none() => {
+                prelude.ty(prelude.type_name_in(&self.component.file, &t.text))
+            }
+            AK::Field {
+                base: Some(b),
+                name: Some(n),
+            } => {
+                let AK::Name(q) = b.kind() else {
+                    return None;
+                };
+                let a_value = self.lookup(&q.text).is_some()
+                    || self.component.var(&q.text).is_some()
+                    || self.component.setting(&q.text).is_some()
+                    || self.component.need(&q.text).is_some();
+                let [id] = prelude.mods_written(&q.text)[..] else {
+                    return None;
+                };
+                if a_value {
+                    return None;
+                }
+                let held = prelude.type_of_mod(id, &n.text);
+                prelude.ty(held).filter(|_| prelude.mod_of(held) == id)
+            }
+            _ => None,
+        }
+    }
+
+    /// `engine.Loot` (`e`): the engine's type of the name, which the mod's own type
+    /// of the name hides in its code (`struct Loot`) [the owner's decision,
+    /// 2026-12-04]. `engine` is no keyword: a local or member so named is that.
+    fn engine_type(&self, e: ast::Expr<'_>) -> Option<Ty> {
+        let AK::Field {
+            base: Some(b),
+            name: Some(n),
+        } = e.kind()
+        else {
+            return None;
+        };
+        let AK::Name(q) = b.kind() else {
+            return None;
+        };
+        let named_otherwise = self.lookup(&q.text).is_some()
+            || self.component.var(&q.text).is_some()
+            || self.component.setting(&q.text).is_some()
+            || self.component.need(&q.text).is_some();
+        if q.text != crate::prelude::ENGINE || named_otherwise {
+            return None;
+        }
+        self.cx.prelude.host_ty(&n.text)
     }
 
     /// Whether `v` is fixed text: a string literal with nothing worked into it, or
@@ -12396,6 +14981,7 @@ impl Cx<'_> {
         }
         // Two ints written in the call: as before lang-core-1.
         if low.ty == Ty::Int && high.ty == Ty::Int {
+            self.count_past_end(&low, &high, l, r);
             return Expr {
                 kind: ExprKind::Random {
                     low: Box::new(low),
@@ -12526,12 +15112,12 @@ impl Cx<'_> {
         member: &crate::prelude::HostMember,
         at: TextRange,
     ) -> bool {
-        if member.reads || Some(member.receiver) != self.cx.prelude.ty("World") {
+        if member.reads || Some(member.receiver) != self.cx.prelude.host_ty("World") {
             return false;
         }
         let block_edit = member
             .fails
-            .is_some_and(|f| Some(f) == self.cx.prelude.ty("EditError"));
+            .is_some_and(|f| Some(f) == self.cx.prelude.host_ty("EditError"));
         let whole = TextRange::new(receiver.range.start.min(at.start), at.end);
         let name = member.name.clone();
         // The stroke's own form of the call: its callee, then its arguments' labels.
@@ -13002,6 +15588,194 @@ impl Cx<'_> {
         }
     }
 
+    /// A maths function [P7]: `sin`, `cos` and `tan` of an angle, a plain number;
+    /// `asin`, `acos` and `atan` of a plain number, an angle; `atan2(y, x)` of two
+    /// values of one unit, or two plain numbers, the angle of the point (x, y);
+    /// `sqrt` of a plain number, a plain number, or of a squared quantity (`d * d`),
+    /// its kind; `exp`, `ln` and `pow` of plain numbers, a plain number [the owner's
+    /// decision, 2026-12-05]. A plain number is no angle: it is offered its unit, as
+    /// anywhere an angle is wanted (a bare `0` is one). A quantity is no plain number:
+    /// it is made plain by dividing by its unit, as `round`'s is.
+    fn maths_call(&mut self, t: &SyntaxToken, args: &[ast::Arg<'_>], range: TextRange) -> Expr {
+        use crate::thir::Maths as M;
+        let (f, angle_in, arity, mut ty) = match t.text.as_str() {
+            "sin" => (M::Sin, true, 1, Ty::Float),
+            "cos" => (M::Cos, true, 1, Ty::Float),
+            "tan" => (M::Tan, true, 1, Ty::Float),
+            "asin" => (M::Asin, false, 1, Ty::Angle),
+            "acos" => (M::Acos, false, 1, Ty::Angle),
+            "atan" => (M::Atan, false, 1, Ty::Angle),
+            "atan2" => (M::Atan2, false, 2, Ty::Angle),
+            "exp" => (M::Exp, false, 1, Ty::Float),
+            "ln" => (M::Ln, false, 1, Ty::Float),
+            "pow" => (M::Pow, false, 2, Ty::Float),
+            _ => (M::Sqrt, false, 1, Ty::Float),
+        };
+        if args.len() != arity {
+            let what = match (angle_in, f) {
+                (true, _) => "one angle",
+                (false, M::Atan2) => "two values of one unit",
+                (false, M::Pow) => "two numbers",
+                _ => "one number",
+            };
+            self.report(diag(|| {
+                Diagnostic::error("P0216", range, format!("`{}` takes {what}", t.text))
+            }));
+            return error_expr(range);
+        }
+        if f == M::Atan2 {
+            return self.atan2_call(args, range);
+        }
+        let mut xs = Vec::new();
+        for arg in args {
+            let Some(v) = arg.value() else {
+                return error_expr(range);
+            };
+            let x = if angle_in {
+                let x = self.expr(v, Some(Ty::Angle));
+                let x = self.coerce(x, Ty::Angle);
+                if !x.ty.fits(Ty::Angle) {
+                    self.expect(&x, Ty::Angle, &format!("`{}`'s value", t.text));
+                    return error_expr(range);
+                }
+                x
+            } else {
+                let x = self.expr(v, Some(Ty::Float));
+                // The square root of a squared quantity is its kind: `sqrt(dx * dx +
+                // dz * dz)` of distances is a distance [the owner's decision,
+                // 2026-12-05].
+                if f == M::Sqrt
+                    && let Some(of) = x.ty.squared_of()
+                {
+                    ty = of;
+                    xs.push(x);
+                    continue;
+                }
+                if x.ty.has_unit() {
+                    self.unit_refused(t, &x);
+                    return error_expr(range);
+                }
+                let x = self.coerce(x, Ty::Float);
+                if x.ty == Ty::Int {
+                    *to_float(Box::new(x))
+                } else {
+                    if !x.ty.fits(Ty::Float) {
+                        self.expect(&x, Ty::Float, &format!("`{}`'s value", t.text));
+                        return error_expr(range);
+                    }
+                    x
+                }
+            };
+            xs.push(x);
+        }
+        Expr {
+            kind: ExprKind::Maths(f, xs),
+            ty,
+            range,
+        }
+    }
+
+    /// P0217: a maths function of plain numbers given a quantity, or `sqrt` given one
+    /// that isn't squared. Out of line: the expression path's frames stay small.
+    #[inline(never)]
+    #[cold]
+    fn unit_refused(&mut self, t: &SyntaxToken, x: &Expr) {
+        let one = one_of(x.ty);
+        let (name, what) = (t.text.clone(), x.ty.a());
+        let sqrt = name == "sqrt";
+        self.report(diag(|| {
+            let d = Diagnostic::error(
+                "P0217",
+                x.range,
+                if sqrt {
+                    format!("`sqrt` takes a plain number or a squared quantity, but this is {what}")
+                } else {
+                    format!("`{name}` takes a plain number, but this is {what}")
+                },
+            );
+            if sqrt {
+                d.help(format!(
+                    "a quantity times its own kind is squared, and its square root is that kind again (`sqrt(dx * dx + dz * dz)`); or make it plain first by dividing by its unit: `sqrt(x / {one})`"
+                ))
+            } else {
+                d.help(format!(
+                    "make it plain first by dividing by its unit: `{name}(x / {one})`"
+                ))
+            }
+        }));
+    }
+
+    /// `atan2(y, x)`: the angle of the point (x, y), of two values of one unit (two
+    /// distances, two speeds, two squared distances) or of two plain numbers. The
+    /// unit is the same on both sides, so the angle is the engine's `atan2` of the
+    /// values as kept, the same bits [P7; the owner's decision, 2026-12-05]. A bare
+    /// `0` takes the other's unit; a number written without one beside a quantity is
+    /// offered it (P0324); two different units are P0311, as `min` of two is.
+    fn atan2_call(&mut self, args: &[ast::Arg<'_>], range: TextRange) -> Expr {
+        let (Some(yv), Some(xv)) = (args[0].value(), args[1].value()) else {
+            return error_expr(range);
+        };
+        let mut y = self.expr(yv, None);
+        let want = if y.ty.has_unit() { y.ty } else { Ty::Float };
+        let mut x = self.expr(xv, Some(want));
+        if y.ty.is_error() || x.ty.is_error() {
+            return error_expr(range);
+        }
+        if y.ty.is_floating() && x.ty == Ty::Int {
+            self.coerce_zero(&mut x, y.ty);
+        } else if x.ty.is_floating() && y.ty == Ty::Int {
+            self.coerce_zero(&mut y, x.ty);
+        }
+        let plain = |t: Ty| matches!(t, Ty::Int | Ty::Float);
+        for side in [&y, &x] {
+            if !plain(side.ty) && !side.ty.has_unit() {
+                self.expect(side, Ty::Float, "`atan2`'s value");
+                return error_expr(range);
+            }
+        }
+        if plain(y.ty) && plain(x.ty) {
+            let float = |e: Expr| {
+                if e.ty == Ty::Int {
+                    *to_float(Box::new(e))
+                } else {
+                    e
+                }
+            };
+            let (y, x) = (float(y), float(x));
+            return Expr {
+                kind: ExprKind::Maths(crate::thir::Maths::Atan2, vec![y, x]),
+                ty: Ty::Angle,
+                range,
+            };
+        }
+        if y.ty != x.ty {
+            // A number written without its unit beside a quantity: offered the unit.
+            if y.ty.has_unit() && self.plain_number_given(&x, y.ty) {
+                self.expect(&x, y.ty, "`atan2`'s second value");
+                return error_expr(range);
+            }
+            if x.ty.has_unit() && self.plain_number_given(&y, x.ty) {
+                self.expect(&y, x.ty, "`atan2`'s first value");
+                return error_expr(range);
+            }
+            let (ay, ax) = (self.a(y.ty), self.a(x.ty));
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0311",
+                    x.range,
+                    format!("`atan2` takes two values of one unit, and these are {ay} and {ax}"),
+                )
+                .help("give it two of a kind, as `atan2(dz, dx)` of two distances, or two plain numbers")
+            }));
+            return error_expr(range);
+        }
+        Expr {
+            kind: ExprKind::Maths(crate::thir::Maths::Atan2, vec![y, x]),
+            ty: Ty::Angle,
+            range,
+        }
+    }
+
     /// `round(x)`, `floor(x)`, `ceil(x)` [B8].
     #[allow(clippy::wrong_self_convention)]
     fn to_int(&mut self, t: &SyntaxToken, args: &[ast::Arg<'_>], range: TextRange) -> Expr {
@@ -13020,12 +15794,8 @@ impl Cx<'_> {
             return error_expr(range);
         };
         let x = self.expr(v, Some(Ty::Float));
-        if x.ty.is_quantity() {
-            let unit = match x.ty {
-                Ty::Time => "1s",
-                Ty::Distance => "1m",
-                _ => "1deg",
-            };
+        if x.ty.has_unit() {
+            let unit = one_of(x.ty);
             self.report(diag(|| {
                 Diagnostic::error(
                     "P0217",
@@ -13159,6 +15929,9 @@ impl Cx<'_> {
             "until" => RangeKind::Until,
             _ => RangeKind::DownTo,
         };
+        if kind == RangeKind::To {
+            self.count_past_end(&a, &b, from, to);
+        }
         if of != Ty::Int && (kind == RangeKind::DownTo || step.is_some()) {
             let what = if step.is_some() {
                 "`step`"
@@ -13262,8 +16035,20 @@ impl Cx<'_> {
             let b = Box::new(self.expr(rhs, None));
             (Box::new(self.expr(lhs, Some(b.ty))), b)
         } else {
+            // A whole-number literal on the left takes a float on the right (B8,
+            // call G: `1 + 7 / 2` is 4.5), so it asks nothing of the right side: an
+            // int wanted there would make the right's `/` an error (P0304).
+            let literal_left = a_literal_int(lhs)
+                && matches!(
+                    op,
+                    BinOp::Add | BinOp::Sub | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge
+                );
             let a = Box::new(self.expr(lhs, left_wants(op)));
-            let want = self.right_wants(op, a.ty);
+            let want = if literal_left && a.ty == Ty::Int {
+                None
+            } else {
+                self.right_wants(op, a.ty)
+            };
             (a, Box::new(self.expr(rhs, want)))
         };
         match op {
@@ -13379,6 +16164,9 @@ impl Cx<'_> {
             // Two placed things or teams: the same by their lasting ids
             // (`party == team`) [M6; rung 13].
             || matches!(t, Ty::Host(h) if h.repr == crate::ty::Repr::Placed)
+            // Two handles, the same by their values: two item ids are one item
+            // (`id == item.id`) [O6].
+            || matches!(t, Ty::Host(h) if h.repr == crate::ty::Repr::Handle)
             // Two block places, axis by axis, and two areas, the same when they hold
             // the same cells [B6; areas].
             || matches!(t, Ty::Host(h) if h.repr == crate::ty::Repr::BlockPos)
@@ -13482,6 +16270,8 @@ impl Cx<'_> {
             }));
         } else if !(is_none_check(&a, &b)
             || is_none_check(&b, &a)
+            || is_bare_case(&a, &b)
+            || is_bare_case(&b, &a)
             || (self.equatable(a.ty) && self.equatable(b.ty)))
         {
             let odd = if self.equatable(a.ty) { b.ty } else { a.ty };
@@ -13669,7 +16459,12 @@ impl Cx<'_> {
             (x, y, BinOp::Add | BinOp::Sub) if x == y && x.is_floating() => Some(x),
             (x, Ty::Float, BinOp::Mul | BinOp::FDiv) if x.is_floating() => Some(x),
             (Ty::Float, y, BinOp::Mul) if y.is_floating() => Some(y),
-            (x, y, BinOp::FDiv) if x == y && x.is_quantity() => Some(Ty::Float),
+            (x, y, BinOp::FDiv) if x == y && x.has_unit() => Some(Ty::Float),
+            // A quantity times its own kind is that kind squared (`dx * dx`, m²), and
+            // over the kind the kind again; `sqrt` gives the kind back [P7; the
+            // owner's decision, 2026-12-05].
+            (x, y, BinOp::Mul) if x == y && x.is_quantity() => Some(Ty::squared(x)),
+            (Ty::Squared(x), y, BinOp::FDiv) if *x == y => Some(y),
             // A rate: a speed for a time is a distance, a distance over a time a
             // speed [D10].
             (Ty::Speed, Ty::Time, BinOp::Mul) | (Ty::Time, Ty::Speed, BinOp::Mul) => {
@@ -13677,6 +16472,17 @@ impl Cx<'_> {
             }
             (Ty::Distance, Ty::Time, BinOp::FDiv) => Some(Ty::Speed),
             (Ty::Distance, Ty::Speed, BinOp::FDiv) => Some(Ty::Time),
+            // An acceleration: a speed gained over a time, so for a time it is a
+            // speed [P4, revised 2026-12-01].
+            (Ty::Acceleration, Ty::Time, BinOp::Mul) | (Ty::Time, Ty::Acceleration, BinOp::Mul) => {
+                Some(Ty::Speed)
+            }
+            (Ty::Speed, Ty::Time, BinOp::FDiv) => Some(Ty::Acceleration),
+            (Ty::Speed, Ty::Acceleration, BinOp::FDiv) => Some(Ty::Time),
+            // A spin: an angle over a time, so for a time it is an angle [D10].
+            (Ty::Spin, Ty::Time, BinOp::Mul) | (Ty::Time, Ty::Spin, BinOp::Mul) => Some(Ty::Angle),
+            (Ty::Angle, Ty::Time, BinOp::FDiv) => Some(Ty::Spin),
+            (Ty::Angle, Ty::Spin, BinOp::FDiv) => Some(Ty::Time),
             // How often [T5]: one over a rate is the time between, a number over a
             // time is a rate, and a rate for a time is how many.
             (Ty::Float, Ty::Rate, BinOp::FDiv) => Some(Ty::Time),
@@ -13798,13 +16604,18 @@ impl Cx<'_> {
             }));
             return;
         }
-        if let Holder::Struct(_) | Holder::Extend(_) = self.component.holder {
+        if let Holder::Struct(_) | Holder::Extend(_) | Holder::Free = self.component.holder {
             // A paused call belongs to a component on an entity; a struct's or an
-            // extended type's function has none to belong to.
+            // extended type's function has none to belong to, nor one at the top of
+            // a file [D4].
             let (why, help) = match self.component.holder {
                 Holder::Struct(_) => (
                     "a struct's function only computes: it can't wait",
                     "wait in a component's function, and call the struct's from there",
+                ),
+                Holder::Free => (
+                    "a function at the top of a file only computes: it can't wait",
+                    "wait in a component's function, and call this one from there",
                 ),
                 _ => (
                     "a function added with `extend` can't wait in this compiler yet",
@@ -13889,6 +16700,11 @@ impl Cx<'_> {
             return body;
         }
         let Some(written) = h.interval() else {
+            if let [word] = h.event().as_slice()
+                && word.text == "start"
+            {
+                return self.start_run(h, body);
+            }
             return self.tick_run(h, body);
         };
         let range = written.range();
@@ -14009,6 +16825,38 @@ impl Cx<'_> {
         }]
     }
 
+    /// `on start`'s run [D5]: its timer's code runs on the engine's starting row
+    /// alone, and the timer then waits longer than any world lasts.
+    fn start_run(&mut self, h: ast::Handler<'_>, body: Vec<Stmt>) -> Vec<Stmt> {
+        let range = h.event_range();
+        let Some(starts) = self.cx.prelude.member(Ty::Entity, "timer_starts") else {
+            return body;
+        };
+        let missing = starts
+            .target
+            .is_none()
+            .then(|| "this host has no timers".to_string());
+        vec![Stmt::If {
+            cond: Expr {
+                kind: ExprKind::HostCall {
+                    binding: starts.id,
+                    receiver: Box::new(Expr {
+                        kind: ExprKind::SelfEntity,
+                        ty: Ty::Entity,
+                        range,
+                    }),
+                    args: Vec::new(),
+                    missing,
+                },
+                ty: Ty::Bool,
+                range,
+            },
+            then: body,
+            otherwise: Vec::new(),
+            range,
+        }]
+    }
+
     /// A waiting timer's run [T5; dec:806-808]: when the task its code is
     /// (`func`) is not still running, start it and keep it in the hidden var `var`;
     /// otherwise this run skips. The task system lets the var go when the task ends.
@@ -14081,7 +16929,8 @@ impl Cx<'_> {
                 callee: Some(callee),
                 ..
             } = e.kind()
-            && matches!(callee.kind(), AK::Field { name: Some(n), .. } if n.text == "fill")
+            && matches!(callee.kind(), AK::Field { name: Some(n), .. }
+                if matches!(n.text.as_str(), "fill" | "replace" | "revert"))
         {
             return self.fill_wait(e, w, range, handled);
         }
@@ -14231,7 +17080,8 @@ impl Cx<'_> {
             if statement {
                 value_ty = None;
             }
-            let value = self.arm_body(arm.body(), &mut value_ty, &mut stmts, false);
+            // A block arm gives its last expression, as a `match`'s does [O2, O4].
+            let value = self.arm_body(arm.body(), &mut value_ty, &mut stmts, !statement);
             out.push(RaceArm {
                 trigger,
                 stmts,
@@ -14268,6 +17118,7 @@ impl Cx<'_> {
                     name: format!("{}.{}", c.name, ev.name),
                     fields: ev.params.clone(),
                     unique: false,
+                    host: false,
                 }),
             };
             (
@@ -14302,6 +17153,30 @@ impl Cx<'_> {
                     }
                     _ => None,
                 };
+                // A placed thing's event (`wait listing.bought`, `let listing:
+                // Listing`): a handler hears it (`on listing.bought`), a wait isn't
+                // built [O4 closed, the owner's decision 2026-12-04].
+                if need.is_none()
+                    && let AK::Name(t) = b.kind()
+                    && self.lookup(&t.text).is_none()
+                    && let Some(s) = me.settings.iter().find(|s| s.name == t.text && s.carries)
+                    && let Some((cn, _)) = &s.named
+                    && comps
+                        .iter()
+                        .find(|c| &c.name == cn)
+                        .is_some_and(|c| c.events.iter().any(|ev| ev.name == n.text))
+                {
+                    let (thing, event) = (t.text.clone(), n.text.clone());
+                    self.report(diag(|| {
+                        Diagnostic::error(
+                            "P0820",
+                            range,
+                            format!("waiting for an event of `{thing}`, a placed thing, isn't built in this compiler"),
+                        )
+                        .help(format!("hear it with a handler instead: `on {thing}.{event}`, and wait `until` a var it sets"))
+                    }));
+                    return Some(Err(()));
+                }
                 match need {
                     // A host part's event (`mover.arrived`): only `arrived` is
                     // waited on in this compiler.
@@ -14406,9 +17281,15 @@ impl Cx<'_> {
         let call = self.expr(e, None);
         self.handling = false;
         self.fill_at = None;
-        let fills = matches!(&call.kind, ExprKind::HostCall { binding, .. }
-            if self.cx.prelude.binding(*binding).and_then(|m| m.target.as_deref())
-                == Some(WORLD_FILL));
+        let target = match &call.kind {
+            ExprKind::HostCall { binding, .. } => self
+                .cx
+                .prelude
+                .binding(*binding)
+                .and_then(|m| m.target.clone()),
+            _ => None,
+        };
+        let fills = target.as_deref().is_some_and(is_world_edit);
         if !fills {
             // Some other `fill`: a time is wanted, as for any `wait`.
             if !call.ty.is_error() {
@@ -14424,16 +17305,27 @@ impl Cx<'_> {
             }
             return error_expr(range);
         }
+        // `undo: true`: the edit, to revert; written at the call [TIER-2 A6].
+        let ty = if self.undoes(&call) {
+            self.cx.prelude.host_ty("Edit").unwrap_or(Ty::Int)
+        } else {
+            Ty::Int
+        };
+        let name = match target.as_deref() {
+            Some(WORLD_REPLACE) => "world.replace",
+            Some(EDIT_REVERT) => "revert",
+            _ => "world.fill",
+        };
         let out = Expr {
             kind: ExprKind::Wait(Box::new(Wait {
                 kind: WaitKind::Fill(Box::new(call)),
                 site: Self::site_text(w.syntax()),
             })),
-            ty: Ty::Int,
+            ty,
             range,
         };
         if !handled {
-            self.unhandled(&out, "world.fill");
+            self.unhandled(&out, name);
         }
         out
     }
@@ -14668,7 +17560,17 @@ impl Cx<'_> {
                 ast::TextPart::Lit(s) => parts.push(InterpPart::Lit(s)),
                 ast::TextPart::Interp { value: Some(e), .. } => {
                     let x = Box::new(self.expr(e, None));
-                    parts.push(InterpPart::Value(self.shown(x, string)));
+                    let shown = self.shown(x, string);
+                    // A quantity in text for each reader: its number, written for
+                    // the reader, then its unit as the language writes it, never
+                    // converted [C11; the owner's decision, 2026-12-04].
+                    let unit = (self.cx.prelude.text_per_reader && !string)
+                        .then(|| unit_words(shown.ty))
+                        .flatten();
+                    parts.push(InterpPart::Value(shown));
+                    if let Some(unit) = unit {
+                        parts.push(InterpPart::Lit(unit.to_string()));
+                    }
                 }
                 // `{}` or code that doesn't read: the parser said so.
                 ast::TextPart::Interp { value: None, .. } => {}
@@ -14703,6 +17605,9 @@ impl Cx<'_> {
             }
             Ty::Int | Ty::Str | Ty::Text | Ty::Error => *x,
             Ty::Float | Ty::Time | Ty::Moment if per_reader => *x,
+            // A quantity: its number in its own unit, for the reader, and the unit's
+            // words after it ([`unit_words`]) [C11; the owner's decision, 2026-12-04].
+            Ty::Distance | Ty::Speed | Ty::Acceleration | Ty::Rate if per_reader => *x,
             t if per_reader && Some(t) == action => *x,
             // An angle in whole degrees with `°`: `90°` [rung 16]. Words, in text too.
             Ty::Angle => angle_shown(x, true),
@@ -14757,10 +17662,15 @@ impl Cx<'_> {
             }
             other => {
                 let what = self.a(other);
-                // A number, a quantity or a bool waits on text formatted for each
-                // reader [C11, M7]: an int it can show; a quantity as plain
-                // numbers of its unit; a bool by choosing the words.
+                // A bool is never shown in text, for any reader: the code chooses
+                // the words [C11; the owner's decision, 2026-12-04]. Without text
+                // for each reader (an older engine), a number or a quantity waits
+                // on it [M7]: an int it can show; a quantity as a whole number of
+                // its unit.
                 let help = match other {
+                    Ty::Bool => {
+                        "a yes or no is never shown in text, so each reader reads words the mod chose (the owner's decision of 2026-12-04, decisions.md): choose them with the value, `if x { \"open\" } else { \"shut\" }`"
+                    }
                     Ty::Float if self.cx.prelude.text_per_reader => {
                         "a string's words are the same for every reader: make it an int first, `{round(x)}`, or the whole of it text"
                     }
@@ -14770,8 +17680,13 @@ impl Cx<'_> {
                     Ty::Speed => {
                         "make it a whole number of metres a second first: `{round(x / 1m/s)}`"
                     }
+                    Ty::Acceleration => {
+                        "make it a whole number of metres a second squared first: `{round(x / 1m/s/s)}`"
+                    }
+                    Ty::Spin => {
+                        "make it a whole number of degrees a second first: `{round(x / 1deg/s)}`"
+                    }
                     Ty::Rate => "make it a whole number a second first: `{round(x * 1s)}`",
-                    Ty::Bool => "choose the words with the value: `if x { … } else { … }`",
                     _ => "show the parts of it that text takes",
                 };
                 self.report(diag(|| {
@@ -14780,7 +17695,7 @@ impl Cx<'_> {
                         x.range,
                         if self.cx.prelude.text_per_reader && !string {
                             format!(
-                                "text shows ints, floats, times, strings, text, enum cases, angles, moments, times of day and actions, but this is {what}"
+                                "text shows ints, floats, times, distances, speeds, accelerations, rates, strings, text, enum cases, angles, moments, times of day and actions, but this is {what}"
                             )
                         } else {
                             format!(
@@ -14943,6 +17858,26 @@ fn is_count(e: ast::Expr<'_>) -> bool {
     }
 }
 
+/// Whether a turn of a loop with code `body` may pause: a `wait` in it, or a call
+/// of a function that waits (the mod's, or a dependency's) [M8].
+fn waits_in(body: &[Stmt]) -> bool {
+    let mut waits = false;
+    crate::thir::walk(body, &mut |n| {
+        if let Node::Expr(e) = n
+            && matches!(
+                &e.kind,
+                ExprKind::Wait(_)
+                    | ExprKind::Call { waits: Some(_), .. }
+                    | ExprKind::RemoteCall { waits: Some(_), .. }
+            )
+        {
+            waits = true;
+        }
+        !waits
+    });
+    waits
+}
+
 /// A number of seconds as a message writes it: `0.5`, `2`, `0.333`.
 fn seconds(s: f64) -> String {
     let text = format!("{s:.3}");
@@ -14991,11 +17926,27 @@ fn brush_edit_fix(target: &str, args: &[ast::Arg<'_>]) -> (&'static str, Vec<cra
     ("edit.clear", edits)
 }
 
+/// The maths functions [P7], called by their bare names.
+pub const MATHS_NAMES: [&str; 11] = [
+    "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "exp", "ln", "pow", "sqrt",
+];
+
+/// One of a quantity's unit, as a value to divide by: `1m`, or `(1m * 1m)` of a
+/// squared distance.
+fn one_of(ty: Ty) -> String {
+    match ty.squared_of() {
+        Some(of) => format!("(1{0} * 1{0})", unit_of(of)),
+        None => format!("1{}", unit_of(ty)),
+    }
+}
+
 fn unit_of(want: Ty) -> &'static str {
     match want {
         Ty::Angle => "deg",
         Ty::Distance => "m",
         Ty::Speed => "m/s",
+        Ty::Acceleration => "m/s/s",
+        Ty::Spin => "deg/s",
         Ty::Rate => "/s",
         _ => "s",
     }
@@ -15017,6 +17968,11 @@ fn to_float(e: Box<Expr>) -> Box<Expr> {
 }
 
 /// The type the left side of `op` is checked against.
+/// Whether `e` is a whole-number literal as written (`7`, `3_600`).
+fn a_literal_int(e: ast::Expr<'_>) -> bool {
+    matches!(e.kind(), AK::Literal(t) if t.kind == SyntaxKind::Int)
+}
+
 fn left_wants(op: BinOp) -> Option<Ty> {
     matches!(op, BinOp::And | BinOp::Or).then_some(Ty::Bool)
 }
@@ -15084,12 +18040,67 @@ pub fn held_view(c: &crate::items::ComponentSig) -> Ty {
             .map(|v| (v.name.clone(), v.ty))
             .collect(),
         unique: false,
+        host: false,
     })
 }
 
 /// Component `ci` on the entity `receiver`: `player.CoinPurse` [C2].
 /// The statement a trait a `with` names wraps its code in: `if let <hidden> =
 /// <entity>.<Trait>? { body } else { otherwise }` [X3; trait-remainders].
+/// A loop's body over `local`, run only for an item that carries each of `with`
+/// [M8]: the body itself when there is nothing to test.
+fn filtered(
+    local: LocalId,
+    ty: Ty,
+    with: Vec<String>,
+    body: Vec<Stmt>,
+    range: TextRange,
+) -> Vec<Stmt> {
+    if with.is_empty() {
+        return body;
+    }
+    let value = Expr {
+        kind: ExprKind::Local(local),
+        ty,
+        range,
+    };
+    vec![Stmt::If {
+        cond: Expr {
+            kind: ExprKind::Has {
+                value: Box::new(value),
+                with,
+            },
+            ty: Ty::Bool,
+            range,
+        },
+        then: body,
+        otherwise: Vec::new(),
+        range,
+    }]
+}
+
+/// A loop's body run only for an item that offers each trait its filter names, the
+/// thing on it bound in that trait's local ([`Cx::loop_traits`]) [M8, X3].
+fn offered(
+    item: LocalId,
+    ty: Ty,
+    traits: impl DoubleEndedIterator<Item = (LocalId, u16)>,
+    body: Vec<Stmt>,
+    range: TextRange,
+) -> Vec<Stmt> {
+    traits.rev().fold(body, |body, (hidden, t)| {
+        vec![with_trait_stmt(
+            item,
+            ty,
+            hidden,
+            t,
+            body,
+            Vec::new(),
+            range,
+        )]
+    })
+}
+
 fn with_trait_stmt(
     entity: LocalId,
     ty: Ty,
@@ -15114,6 +18125,27 @@ fn with_trait_stmt(
         with: Vec::new(),
         then: body,
         otherwise,
+        range,
+    }
+}
+
+/// `value?.…` once its member is checked: `then` (which reads `local`) when the
+/// value is there. It gives nothing for a call that gives nothing, else an optional
+/// of what `then` gives, not wrapped again when that is optional itself [F1, F11].
+fn chain_of(value: Expr, local: LocalId, then: Expr, range: TextRange) -> Expr {
+    let ty = match then.ty {
+        Ty::Error => return error_expr(range),
+        Ty::Unit => Ty::Unit,
+        t @ Ty::Opt(_) => t,
+        t => Ty::opt(t),
+    };
+    Expr {
+        kind: ExprKind::OptChain {
+            value: Box::new(value),
+            local,
+            then: Box::new(then),
+        },
+        ty,
         range,
     }
 }
@@ -15149,12 +18181,22 @@ fn const_expr(c: &Const, ty: Ty, range: TextRange) -> Expr {
         Const::Float(b) => ExprKind::Float(*b),
         Const::Asset(s) => ExprKind::Asset(s.clone()),
         Const::Enum(e, i) => ExprKind::EnumCase(*e, *i),
-        Const::Case(i) => ExprKind::CaseValue {
+        // A case with its values, each in the case's order [Q45].
+        Const::Case(i, values) => ExprKind::CaseValue {
             case: *i,
-            args: Vec::new(),
+            args: match ty.inner().unwrap_or(ty) {
+                Ty::Payload(p) => values
+                    .iter()
+                    .zip(p.cases.get(usize::from(*i)).map_or(&[][..], |c| &c.1[..]))
+                    .map(|(v, (_, t))| const_expr(v, *t, range))
+                    .collect(),
+                _ => Vec::new(),
+            },
         },
-        // (No parameter's default is a map or a list.)
-        Const::Part(_) | Const::None | Const::Empty | Const::List(_) => ExprKind::None,
+        // (No parameter's default is a map, a list or a struct.)
+        Const::Part(_) | Const::None | Const::Empty | Const::List(_) | Const::Struct(_) => {
+            ExprKind::None
+        }
     };
     Expr { kind, ty, range }
 }
@@ -15326,6 +18368,22 @@ fn plain_text(pieces: Vec<ast::StrPart<'_>>, expected: Option<Ty>, range: TextRa
 }
 
 /// Text made of pieces.
+/// The words after a quantity shown in text for each reader: its unit's symbol, as
+/// the language writes it (`m`, `m/s`), an acceleration's as `m/s²`; `None` for any
+/// other value. A quantity is shown as its number in this unit, never converted to
+/// the reader's units; to show it in another, divide and write that unit's words:
+/// `"{far / 1cm} cm"` [C11; the owner's decision, 2026-12-04; the unit's symbol and
+/// the space before it decided under the owner's delegation, 2026-12-04].
+pub fn unit_words(ty: Ty) -> Option<&'static str> {
+    Some(match ty {
+        Ty::Distance => " m",
+        Ty::Speed => " m/s",
+        Ty::Acceleration => " m/s²",
+        Ty::Rate => "/s",
+        _ => return None,
+    })
+}
+
 fn text_of(parts: Vec<InterpPart>, expected: Option<Ty>, range: TextRange) -> Expr {
     Expr {
         kind: ExprKind::Interp(parts),
@@ -15384,6 +18442,7 @@ fn upgrade_rules(body: &[Stmt], comp: &ComponentSig, diags: &mut Vec<Diagnostic>
             Node::Expr(e) => match &e.kind {
                 ExprKind::HostCall { .. }
                 | ExprKind::RemoteCall { .. }
+                | ExprKind::ScriptCall { .. }
                 | ExprKind::AddComponent { .. }
                 | ExprKind::OptChain { .. } => (e.range, "call the host"),
                 ExprKind::Call { .. } => (e.range, "call the component's functions"),
@@ -15396,6 +18455,11 @@ fn upgrade_rules(body: &[Stmt], comp: &ComponentSig, diags: &mut Vec<Diagnostic>
                 | ExprKind::Need(_)
                 | ExprKind::BodyOf(_)
                 | ExprKind::PlacedEntity(_) => (e.range, "reach the entity"),
+                // What is in the world, and its seed, are the world's [O5].
+                ExprKind::Query { .. } => (e.range, "reach the world"),
+                ExprKind::Random { .. } | ExprKind::RandomIn(_) | ExprKind::ListDraw { .. } => {
+                    (e.range, "draw from the world's seed")
+                }
                 _ => return true,
             },
             Node::Stmt(s) => match s {
@@ -15542,4 +18606,21 @@ type TraitBound = (LocalId, Ty, LocalId, u16);
 /// `none` is there.
 fn is_none_check(none: &Expr, x: &Expr) -> bool {
     matches!(none.kind, ExprKind::None) && matches!(x.ty, Ty::Opt(_))
+}
+
+/// `reason == .gone`: a case that carries no values, written out, compared with a
+/// value of its enum whose other cases may carry some. The two are the same when
+/// the value is that case, so only the case is compared [A3].
+fn is_bare_case(case: &Expr, x: &Expr) -> bool {
+    let ExprKind::CaseValue { case: c, args } = &case.kind else {
+        return false;
+    };
+    let Ty::Payload(p) = case.ty else {
+        return false;
+    };
+    args.is_empty()
+        && x.ty == case.ty
+        && p.cases
+            .get(*c as usize)
+            .is_some_and(|(_, fields)| fields.is_empty())
 }

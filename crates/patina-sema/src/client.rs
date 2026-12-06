@@ -156,6 +156,28 @@ pub fn check(
                     );
                     return false;
                 }
+                // And the crosshair [reach].
+                if let Node::Expr(e) = node
+                    && let ExprKind::HostCall { binding, .. } = &e.kind
+                    && let Some(m) = prelude.binding(*binding)
+                    && m.target.as_deref().is_some_and(|t| {
+                        t == "guest:crosshair" || t.starts_with("guest:crosshair.")
+                    })
+                {
+                    out.push(
+                        Diagnostic::error(
+                            "P0859",
+                            e.range,
+                            "`crosshair`, what this machine's player aims at, is client code's",
+                        )
+                        .help(
+                            "the server has no crosshair: a body's aim is `entity.aim`, and \
+                             client code sends what it targets with a request",
+                        )
+                        .in_file(b.file),
+                    );
+                    return false;
+                }
                 // And the pointer [P6; tier 1].
                 if let Node::Expr(e) = node
                     && let ExprKind::HostCall { binding, .. } = &e.kind
@@ -213,6 +235,11 @@ pub fn check(
                                         m.name
                                     )
                                 }
+                                // A notice is on the player's own screen [TIER-2 A3].
+                                Some("guest:client.notify") => format!(
+                                    "`{}` is client code's: a notice is on the player's own screen; the server tells a player with `tell`",
+                                    m.name
+                                ),
                                 Some(t) if t.starts_with("guest:client.") => format!(
                                     "`{}` is client code's: it plays on players' machines",
                                     m.name
@@ -385,7 +412,10 @@ impl Computes<'_> {
     /// mod, that only computes.
     fn refusal(&self, component: usize, func: usize, qualified: &str) -> Option<String> {
         let c = self.components.get(component)?;
-        let value = matches!(c.holder, Holder::Struct(_) | Holder::Extend(_));
+        let value = matches!(
+            c.holder,
+            Holder::Struct(_) | Holder::Extend(_) | Holder::Free
+        );
         // A component's function runs where its component does, with its state:
         // the server's, however little of it this one reads.
         const COMPONENT: &str = "a component's function, and runs on the server with its \
@@ -441,6 +471,8 @@ fn host_computes(target: &str) -> bool {
             | "guest:vec.west"
             | "guest:hit.point"
             | "guest:hit.distance"
+            | "guest:vec.block"
+            | "guest:pos.centre"
     )
 }
 
@@ -543,8 +575,11 @@ fn does(b: &BodyIn<'_>, components: &[ComponentSig], prelude: &HostPrelude) -> V
                         Some("uses `entity`, the entity its component is on".to_string())
                     }
                     ExprKind::OwnTeam => Some("uses `team`, the team it is on".to_string()),
-                    ExprKind::Need(_) | ExprKind::NeedVar { .. } => {
+                    ExprKind::Need(_) | ExprKind::NeedVar { .. } | ExprKind::NeedSetting { .. } => {
                         Some("reads a component it needs".to_string())
+                    }
+                    ExprKind::RemoteRead { .. } => {
+                        Some("reads another entity's component".to_string())
                     }
                     // A placed thing's entity, and a kept player's body, are found
                     // in the world.
@@ -632,6 +667,9 @@ fn does(b: &BodyIn<'_>, components: &[ComponentSig], prelude: &HostPrelude) -> V
                             _ => format!("calls `{qualified}` on an entity"),
                         })
                     }
+                    ExprKind::ScriptCall { .. } => {
+                        Some("calls a `Script` another mod's data names".to_string())
+                    }
                     ExprKind::Start { qualified, .. } => {
                         Some(format!("starts `{qualified}` as a task"))
                     }
@@ -652,9 +690,11 @@ fn does(b: &BodyIn<'_>, components: &[ComponentSig], prelude: &HostPrelude) -> V
                     ExprKind::TraitCall { name, .. } => Some(format!(
                         "calls `{name}` through a trait, on code it can't see"
                     )),
-                    ExprKind::ThingEntity(_) | ExprKind::ThingOn(..) => {
-                        Some("asks what an entity offers".to_string())
-                    }
+                    ExprKind::ThingEntity(_)
+                    | ExprKind::ThingBlock(_)
+                    | ExprKind::ThingOn(..)
+                    | ExprKind::OwnThing { .. }
+                    | ExprKind::ComponentOn(..) => Some("asks what an entity offers".to_string()),
                     ExprKind::Has { with, .. } => {
                         Some(format!("asks whether an entity has {}", with.join(", ")))
                     }
@@ -694,6 +734,10 @@ fn does(b: &BodyIn<'_>, components: &[ComponentSig], prelude: &HostPrelude) -> V
                     | ExprKind::Match { .. }
                     | ExprKind::If { .. }
                     | ExprKind::ToInt(..)
+                    | ExprKind::Maths(..)
+                    | ExprKind::BlockAs { .. }
+                    | ExprKind::BlockCentre(_)
+                    | ExprKind::BlockCell(_)
                     | ExprKind::ToFloat(_)
                     | ExprKind::Some(_)
                     | ExprKind::OptOr { .. }
@@ -778,7 +822,10 @@ pub fn computes<'a>(
                     }
                     // A component's function is its component's, whatever it does.
                     _ if components.get(*c).is_some_and(|c| {
-                        !matches!(c.holder, Holder::Struct(_) | Holder::Extend(_))
+                        !matches!(
+                            c.holder,
+                            Holder::Struct(_) | Holder::Extend(_) | Holder::Free
+                        )
                     }) && *c != k.0 =>
                     {
                         Some(format!("calls `{}`, a component's function", name(*c, *f)))

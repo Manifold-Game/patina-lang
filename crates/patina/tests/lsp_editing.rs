@@ -50,14 +50,14 @@ fn completion_offers_members_cases_keys_events_and_names() {
         tell["detail"]
             .as_str()
             .unwrap()
-            .contains("fn Player.tell(message: text)"),
+            .contains("fn Player.tell(message: text, as: Style = .chat, for: time? = none)"),
         "{tell:#}"
     );
     assert!(
         tell["documentation"]["value"]
             .as_str()
             .unwrap()
-            .contains("chat line"),
+            .contains("Show the player a message"),
         "{tell:#}"
     );
 
@@ -161,7 +161,7 @@ fn signature_help_shows_the_call_and_the_argument_being_written() {
     let s = c.signature(&hinge, after(&c, &hinge, "            to: "));
     let label = s["signatures"][0]["label"].as_str().unwrap();
     assert_eq!(
-        label, "fn Part.turn(axis: Axis, to: angle, over: time, ease: Ease)",
+        label, "fn Part.turn(axis: Axis, to: angle, over: time, ease: Ease = .linear)",
         "{s:#}"
     );
     assert_eq!(s["activeParameter"], 1, "{s:#}");
@@ -1092,7 +1092,8 @@ fn screens_traces_damage_and_client_looks_complete_and_hover() {
     }
     let damage = items.iter().find(|i| i["label"] == "damage").unwrap();
     assert_eq!(
-        damage["detail"], "fn Entity.damage(amount: float, kind: DamageType, by: Entity? = none)",
+        damage["detail"],
+        "fn Entity.damage(amount: float, kind: DamageType, by: Entity? = none, region: HitRegion? = none)",
         "{damage:#}"
     );
 
@@ -1472,5 +1473,34 @@ component Party {
     c.drain();
     let h = md(&c.hover(&s, c.pos(&s, "me.input", 0, 4)));
     assert!(h.contains("Player.input"), "{h}");
+    assert_eq!(c.stop(), 0);
+}
+
+/// A type alias hovers as it is declared, at its declaration and where it is used
+/// [F12].
+#[test]
+fn a_type_alias_hovers_as_declared() {
+    let Some(engine) = engine() else { return };
+    let dir = folder("aliases");
+    let m = example_mod(&dir, "01-door");
+    write(
+        &m,
+        "scripts/critters.pta",
+        "pub type Critter = Entity with Stats\n\npub component Stats {\n    pub var health = 100\n}\n\ncomponent Trainer {\n    on use(user: Player) {\n        if let foe: Critter = user.entity_within(8m) {\n            user.tell(\"{foe.Stats.health}\")\n        }\n    }\n}\n",
+    );
+    let mut c = Client::start(Some(&engine), json!({}));
+    let critters = c.open(&m.join("scripts/critters.pta"));
+    c.drain();
+    let d = c.diagnostics(&critters);
+    assert!(errors(&d).is_empty(), "{d:#?}");
+    let md = |h: &Value| h["contents"]["value"].as_str().unwrap_or("").to_string();
+    for (needle, at) in [("Critter =", 1), ("Critter = user", 1)] {
+        let pos = c.pos(&critters, needle, 0, at);
+        let h = md(&c.hover(&critters, pos));
+        assert!(
+            h.contains("pub type Critter = Entity with Stats"),
+            "{needle}: {h}"
+        );
+    }
     assert_eq!(c.stop(), 0);
 }

@@ -97,6 +97,9 @@ pub struct Names {
     /// The host's members the compiled code works out itself: a block's place's
     /// parts and steps, `random_offset`, and what is carried as nothing [B6].
     pub pure: Vec<(patina_host::BindingId, Pure)>,
+    /// The edits of the world a script waits for, each with the glue that starts
+    /// it: [`FILL`], [`REPLACE`] or [`REVERT`] [B6; world-fill; TIER-2 A6].
+    pub edits: Vec<(patina_host::BindingId, &'static str)>,
     /// A var of the mod can keep a player: one read from it is their id until
     /// their body is needed [A5]. A mod with none has no code for it.
     pub keeps_players: bool,
@@ -119,8 +122,10 @@ pub struct Names {
     /// record's trait field may hold, and the trait's functions' names [Q2].
     pub trait_offers: Vec<Vec<(String, Ty)>>,
     pub trait_fns: Vec<Vec<String>>,
-    /// The frames of the components client code needs, by component: client code
-    /// reads their synced vars in the run's frame table [P6; rung 14].
+    /// The frames of the components client code reads, by component: those it needs
+    /// in the run's frame table [P6; rung 14], and any other on another entity, in
+    /// the frame its part is read into [D3]. Every component's, in a mod with
+    /// client code.
     pub need_layouts: BTreeMap<u16, crate::frame::FrameLayout>,
     /// Of those components' vars, the ones only the entity's owner's machine has
     /// (`sync(owner)`), by component and var: a read asks first whether this
@@ -136,9 +141,13 @@ pub struct Names {
     /// arguments, its site and the run's entity, for the problem's line and subject
     /// ([`reports_refusal`]) [tier 1].
     pub sited: Vec<patina_host::BindingId>,
-    /// A handle's `drag` and the place of its `sets:` among its arguments: the
-    /// setting it ties is passed as its index, not its value [E5; rung 18].
-    pub drag: Option<(patina_host::BindingId, usize)>,
+    /// `world` and `realm`: each use is handed the run's entity, so the backend
+    /// knows whose world and realm they are, the code's entity's [O8; reach].
+    pub here: Vec<patina_host::BindingId>,
+    /// Each handle's `drag` (an arc's, an arrow's) and the place of its `sets:` among
+    /// its arguments: the setting it ties is passed as its index, not its value [E5;
+    /// rung 18].
+    pub drag: Vec<(patina_host::BindingId, usize)>,
     /// Where each component's vars and settings are kept, when the host wakes a
     /// paused call on a change to one (`task_watch_same_tick`) [I5]: by
     /// component, the engine's type id of each var's part and of the settings
@@ -192,10 +201,23 @@ pub enum Pure {
     AreaCells,
     /// The smallest box that holds an area, its smaller corner first [B6; areas].
     AreaBounds,
+    /// The block a place is in: each number rounded down [TIER-2 A1].
+    VecBlock,
+    /// The place at a block's centre [TIER-2 A1].
+    PosCentre,
 }
 
 /// The most cells an area's `cells` lists: as many as a fill takes [B6; areas].
 pub const AREA_CELLS: i64 = 32_768;
+/// `Area`'s cases after `box` (0), in the prelude's order [TIER-2 A6].
+pub const AREA_SPHERE: i32 = 1;
+pub const AREA_COLUMN: i32 = 2;
+/// Where each case's values start in an `Area`'s flat values: a box's corners, a
+/// sphere's centre then radius, a column's base then radius and height.
+pub const AREA_AT: [usize; 3] = [1, 7, 11];
+/// The most a sphere's or a column's radius, or a column's height, is taken as: past
+/// any world, and small enough that a square of an offset within one can't wrap.
+pub const AREA_REACH: i64 = 1 << 30;
 
 impl Pure {
     /// The member a host target names, when the compiled code works it out.
@@ -223,6 +245,8 @@ impl Pure {
             "guest:shape.contains" => Pure::AreaContains,
             "guest:shape.cells" => Pure::AreaCells,
             "guest:shape.bounds" => Pure::AreaBounds,
+            "guest:vec.block" => Pure::VecBlock,
+            "guest:pos.centre" => Pure::PosCentre,
             _ => return None,
         })
     }
@@ -252,8 +276,8 @@ impl Names {
                 .iter()
                 .map(|e| (e.name.clone(), e.cases.clone()))
                 .collect(),
-            block: prelude.ty("Block"),
-            blueprint: prelude.ty("Blueprint"),
+            block: prelude.host_ty("Block"),
+            blueprint: prelude.host_ty("Blueprint"),
             host_types: prelude.types.iter().map(|t| t.name.clone()).collect(),
             components: components.iter().map(|c| c.name.clone()).collect(),
             amounts: amounts.to_vec(),
@@ -271,6 +295,18 @@ impl Names {
             pure: prelude
                 .all_members()
                 .filter_map(|m| Some((m.id, Pure::of_target(m.target.as_deref()?)?)))
+                .collect(),
+            edits: prelude
+                .all_members()
+                .filter_map(|m| {
+                    let glue = match m.target.as_deref()? {
+                        patina_sema::check::WORLD_FILL => FILL,
+                        patina_sema::check::WORLD_REPLACE => REPLACE,
+                        patina_sema::check::EDIT_REVERT => REVERT,
+                        _ => return None,
+                    };
+                    Some((m.id, glue))
+                })
                 .collect(),
             props: components
                 .iter()
@@ -331,10 +367,16 @@ impl Names {
                 .filter(|m| m.target.as_deref().is_some_and(reports_refusal))
                 .map(|m| m.id)
                 .collect(),
+            here: prelude
+                .all_members()
+                .filter(|m| matches!(m.target.as_deref(), Some(HERE_WORLD | HERE_REALM)))
+                .map(|m| m.id)
+                .collect(),
             drag: prelude
                 .all_members()
-                .find(|m| m.target.as_deref() == Some(patina_sema::editor::DRAG))
-                .and_then(|m| Some((m.id, m.params.iter().position(|p| p.name == "sets")?))),
+                .filter(|m| m.target.as_deref() == Some(patina_sema::editor::DRAG))
+                .filter_map(|m| Some((m.id, m.params.iter().position(|p| p.name == "sets")?)))
+                .collect(),
             // Told by the host's backend when the host can wake a paused call on a
             // change: none, until then.
             watch_parts: Default::default(),
@@ -351,20 +393,18 @@ impl Names {
                 .all_members()
                 .map(|m| (m.id, m.name.clone()))
                 .collect(),
-            need_layouts: components
-                .iter()
-                .filter(|c| c.client.is_some())
-                .flat_map(|c| &c.needs)
-                .filter_map(|n| {
-                    let i = components.iter().position(|x| x.name == n.component)?;
-                    Some((i as u16, crate::frame::layout(&components[i])))
-                })
-                .collect(),
-            need_owners: components
-                .iter()
-                .filter(|c| c.client.is_some())
-                .flat_map(|c| &c.needs)
-                .filter_map(|n| components.iter().position(|x| x.name == n.component))
+            need_layouts: if components.iter().any(|c| c.client.is_some()) {
+                components
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, c)| c.is_component() && c.client.is_none())
+                    .map(|(i, c)| (i as u16, crate::frame::layout(c)))
+                    .collect()
+            } else {
+                BTreeMap::new()
+            },
+            need_owners: (0..components.len())
+                .filter(|_| components.iter().any(|c| c.client.is_some()))
                 .flat_map(|i| {
                     components[i]
                         .vars
@@ -399,10 +439,22 @@ pub fn flat(ty: Ty) -> Vec<ValTy> {
     match ty {
         // A moment is milliseconds since 1970, UTC [A8].
         Ty::Int | Ty::Moment | Ty::TimeOfDay => vec![ValTy::I64],
-        Ty::Float | Ty::Angle | Ty::Time | Ty::Distance | Ty::Speed | Ty::Rate => vec![ValTy::F64],
+        Ty::Float
+        | Ty::Angle
+        | Ty::Time
+        | Ty::Distance
+        | Ty::Speed
+        | Ty::Acceleration
+        | Ty::Spin
+        | Ty::Rate
+        | Ty::Squared(_) => vec![ValTy::F64],
         Ty::Bool | Ty::Enum(_) => vec![ValTy::I32],
         // A block read as a type: the cell's value [B6; blocks-1].
         Ty::BlockState(_) => vec![ValTy::I32],
+        // A block a query found: its type's offer id, then its cell as a wide
+        // thing's lasting form holds it (its world's two halves, x and y in one
+        // value, z and the case in the last) [X5].
+        Ty::FoundBlock => vec![ValTy::I64; 5],
         // A struct is its fields in order [A4].
         Ty::Struct(s) => s.fields.iter().flat_map(|(_, t)| flat(*t)).collect(),
         // An enum whose cases carry values: its case, then every case's values.
@@ -428,7 +480,9 @@ pub fn flat(ty: Ty) -> Vec<ValTy> {
             // x, y, z.
             Repr::Point => vec![ValTy::F64; 3],
             // Its point, its distance, its entity as an `Entity?`, then the way the
-            // surface faces as a `Vec3` and the block's cell as a `BlockPos?` [P5].
+            // surface faces as a `Vec3`, the block's cell as a `BlockPos?` and the
+            // region of the rig it hit as a `HitRegion?` (whether there is one, then
+            // its key) [P5; the owner's decision 6, 2026-12-04].
             Repr::Hit => vec![
                 ValTy::F64,
                 ValTy::F64,
@@ -444,6 +498,9 @@ pub fn flat(ty: Ty) -> Vec<ValTy> {
                 ValTy::I64,
                 ValTy::I64,
                 ValTy::I64,
+                ValTy::I32,
+                ValTy::I32,
+                ValTy::I32,
             ],
             // The engine's held value, the kind's key, and how many [A6].
             Repr::Stack => vec![ValTy::I32, ValTy::I32, ValTy::I32, ValTy::I64],
@@ -673,6 +730,13 @@ pub const FILL: &str = "patina.world.fill";
 /// `patina.world.fill_done(ptr, len) -> (status, changed, words, len)`: a
 /// `FillDone` read [world-fill].
 pub const FILL_DONE: &str = "patina.world.fill_done";
+/// `patina.world.replace(of_key, of_len, to_key, to_len, area…, undo) -> (status, job,
+/// words, len)`: as [`FILL`], each cell holding a block of the first type given the
+/// second's value [TIER-2 A6].
+pub const REPLACE: &str = "patina.world.replace";
+/// `patina.edit.revert(changed, id) -> (status, job, words, len)`: an `Edit` undone,
+/// as [`FILL`] [TIER-2 A6].
+pub const REVERT: &str = "patina.edit.revert";
 /// The engine's event a fill's end wakes its task with.
 pub const FILL_EVENT: &str = "World.fill_done";
 
@@ -1076,6 +1140,10 @@ struct Res {
 
 const CTX: Local = Local(0);
 const SELF_HANDLE: Local = Local(1);
+/// The prelude's `world` and `realm`: the world and realm the code's entity is in
+/// ([`Names::here`]) [O8; reach].
+pub const HERE_WORLD: &str = "guest:world";
+pub const HERE_REALM: &str = "guest:realm";
 /// Whether a client call's refusal by the engine is reported with its line, so it
 /// is handed its site and the run's entity ([`Names::sited`]): switching an input
 /// context and moving the camera [tier 1].
@@ -2233,6 +2301,13 @@ impl Lw<'_> {
             }
         }
         vals.extend(carried);
+        // A failing function's `defer`s run too, inside the run its failure undoes,
+        // so the undo covers them [H5, A2].
+        if self.has_defers() {
+            let kept = self.unwind(vals);
+            self.emit(Inst::Return(kept));
+            return;
+        }
         self.end_server_blocks();
         self.emit(Inst::Return(vals));
     }
@@ -2557,10 +2632,39 @@ impl Lw<'_> {
 
     /// A setting's value. (A function of its own: the dispatcher's frame is paid at
     /// every level of nesting, so a kind's locals live in its own function.)
-    fn expr_setting(&mut self, i: usize) -> Vec<Operand> {
+    fn expr_setting(&mut self, i: usize, at: TextRange) -> Vec<Operand> {
         let slot = self.layout.setting(i);
         self.asset_setting(slot);
-        self.load_slot(slot)
+        let v = self.load_slot(slot);
+        // A setting pointing at a placed thing (or a team) is never optional: read
+        // unset, it fails the run naming it [M1]. Not a read the checker made itself
+        // (an empty range: whether an event came from it), which only compares.
+        if !self.layout.brush
+            && !at.is_empty()
+            && matches!(slot.ty, Ty::Host(h) if h.repr == Repr::Placed)
+        {
+            let unset = self.set(
+                ValTy::I32,
+                Expr::Bin(BinOp::Eq, ValTy::I64, v[0].clone(), Operand::I64(0)),
+            );
+            let name = self.setting_name(i);
+            self.fault_if(
+                unset,
+                format!("`{name}` is not set: it points at a placed thing, picked in the viewport"),
+                at,
+            );
+        }
+        v
+    }
+
+    /// The name of setting `i` of the component being lowered.
+    fn setting_name(&self, i: usize) -> String {
+        let ci = self.body.component_index as usize;
+        self.names
+            .settings
+            .get(ci)
+            .and_then(|s| s.get(i).cloned())
+            .unwrap_or_else(|| format!("setting {i}"))
     }
 
     /// Before a setting is read: when it is an asset (or an optional asset, or a
@@ -2937,6 +3041,7 @@ impl Lw<'_> {
             // An int as the float of the same value (`total / among`) [B8].
             TK::ToFloat(..) => self.expr_to_float(e),
             TK::ToInt(..) => self.expr_to_int(e),
+            TK::Maths(..) => self.expr_maths(e),
             TK::Int(..) | TK::Float(..) | TK::Bool(..) => self.expr_leaf(e),
             TK::ModLoaded(..) => self.expr_mod_loaded(e),
             TK::Str(..) | TK::Asset(..) => self.expr_str(e),
@@ -2947,9 +3052,10 @@ impl Lw<'_> {
             TK::ToTrait { .. } => self.expr_to_trait(e),
             TK::VecOp(..) => self.expr_vec_op(e),
             TK::VecWith(..) => self.expr_vec_with(e),
+            TK::ScriptCall { name, player } => self.expr_script_call(name, player),
             TK::Local(..) => self.expr_local(e),
             TK::Var(i) => self.expr_var(*i),
-            TK::Setting(i) => self.expr_setting(*i),
+            TK::Setting(i) => self.expr_setting(*i, e.range),
             TK::SelfEntity => vec![Operand::Local(SELF_HANDLE), Operand::Local(SELF_ID)],
             // A team is its entity by lasting id [base-lib-4].
             TK::OwnTeam => vec![Operand::Local(SELF_ID)],
@@ -2957,7 +3063,8 @@ impl Lw<'_> {
             // Client code's read of a needed component's var: client components are
             // not built yet (the build refuses them before lowering), so this never
             // runs.
-            TK::NeedVar { .. } => self.expr_need_var(e),
+            TK::NeedVar { .. } | TK::NeedSetting { .. } => self.expr_need_var(e),
+            TK::RemoteRead { .. } => self.expr_remote_read(e),
             TK::Unary(..) => self.expr_unary(e),
             TK::Binary(op, a, b) => self.binary(*op, a, b, e.range),
             TK::BodyOf(..) => self.expr_body_of(e),
@@ -3013,7 +3120,30 @@ impl Lw<'_> {
             TK::Query { .. } => self.expr_query(e),
             TK::TraitCall { .. } => self.expr_trait_call(e),
             TK::ThingEntity(..) => self.expr_thing_entity(e),
+            TK::ThingBlock(..) | TK::BlockAs { .. } | TK::BlockCentre(..) | TK::BlockCell(..) => {
+                self.expr_found_block(e)
+            }
             TK::ThingOn(..) => self.expr_thing_on(e),
+            // `self` as a thing of its component: the entity, and its component's
+            // offer (a wide thing: its handle, its offer and its lasting id).
+            TK::OwnThing { entity, offer } => {
+                let v = self.expr(entity);
+                let offer = Operand::I64(*offer as i64);
+                if wide_things() {
+                    let zero = Operand::I64(0);
+                    vec![
+                        v[0].clone(),
+                        offer,
+                        v[1].clone(),
+                        zero.clone(),
+                        zero.clone(),
+                        zero,
+                    ]
+                } else {
+                    vec![v[0].clone(), v[1].clone(), offer]
+                }
+            }
+            TK::ComponentOn(..) => self.expr_component_on(e),
             TK::Count(..) => self.expr_count(e),
             TK::ListFn { .. } => self.expr_list_fn(e),
             TK::ListDraw { .. } => self.expr_list_draw(e),
@@ -3068,14 +3198,112 @@ impl Lw<'_> {
         vec![]
     }
 
-    /// A thing is its entity, then the component that offers.
+    /// A thing is its entity (handle and lasting id), then the component that
+    /// offers. A wide thing is its handle for the tick (what the engine's search
+    /// calls it by, not the entity's), its offer, then its lasting form, whose
+    /// first value is an entity's lasting id (the engine's `found-lasting::entity`):
+    /// the entity is found again by that id, as a wide thing's own component is
+    /// called, or is gone.
     #[inline(never)]
     fn expr_thing_entity(&mut self, e: &TE) -> Vec<Operand> {
         let TK::ThingEntity(thing) = &e.kind else {
             unreachable!("`expr_thing_entity` lowers its own kind")
         };
         let v = self.expr(thing);
-        v[..2].to_vec()
+        if !wide_things() {
+            return v[..2].to_vec();
+        }
+        let id = self.temp(ValTy::I64);
+        self.emit(Inst::Set(id, Expr::Op(v[2].clone())));
+        let handle = self.temp(ValTy::I64);
+        self.emit(Inst::Call {
+            callee: Callee::Func(task_rt::VAR_FOUND.into()),
+            args: vec![Operand::I64(task_rt::GONE), Operand::Local(id)],
+            results: vec![handle],
+        });
+        vec![Operand::Local(handle), Operand::Local(id)]
+    }
+
+    /// A found block [X5]. `thing.block`: whether a wide thing's lasting form is a
+    /// cell (bit 32 of its last value), then its offer and cell; a narrow thing is
+    /// never one (a mod that asks has wide things). `found.Conveyor`: whether its
+    /// offer is the type's (`block_offer_id`, the type id of `<key>#block`), then
+    /// the same block. `found.position`: its cell's centre, as `cell.centre` is.
+    #[inline(never)]
+    fn expr_found_block(&mut self, e: &TE) -> Vec<Operand> {
+        match &e.kind {
+            TK::ThingBlock(thing) => {
+                let v = self.expr(thing);
+                if !wide_things() {
+                    let mut none = vec![Operand::I32(0)];
+                    none.extend((0..5).map(|_| Operand::I64(0)));
+                    return none;
+                }
+                let top = self.set(
+                    ValTy::I64,
+                    Expr::Bin(BinOp::ShrU, ValTy::I64, v[5].clone(), Operand::I64(32)),
+                );
+                let top = self.set(ValTy::I32, Expr::Un(UnOp::Wrap, ValTy::I64, top));
+                let cell = self.set(
+                    ValTy::I32,
+                    Expr::Bin(BinOp::And, ValTy::I32, top, Operand::I32(1)),
+                );
+                let mut out = vec![cell];
+                out.extend(v[1..6].iter().cloned());
+                out
+            }
+            TK::BlockAs { value, key } => {
+                let v = self.expr(value);
+                let id =
+                    patina_host::fnv1a(format!("{key}#block").as_bytes(), patina_host::FNV_OFFSET)
+                        as i64;
+                let is = self.set(
+                    ValTy::I32,
+                    Expr::Bin(BinOp::Eq, ValTy::I64, v[0].clone(), Operand::I64(id)),
+                );
+                let mut out = vec![is];
+                out.extend(v);
+                out
+            }
+            TK::BlockCentre(value) => {
+                let v = self.expr(value);
+                let (xy, zc) = (v[3].clone(), v[4].clone());
+                let y = self.set(
+                    ValTy::I64,
+                    Expr::Bin(BinOp::ShrU, ValTy::I64, xy.clone(), Operand::I64(32)),
+                );
+                [xy, y, zc]
+                    .into_iter()
+                    .map(|w| {
+                        let k = self.set(ValTy::I32, Expr::Un(UnOp::Wrap, ValTy::I64, w));
+                        let k = self.set(ValTy::I64, Expr::Un(UnOp::ExtendS, ValTy::I32, k));
+                        let at = self.set(ValTy::F64, Expr::Un(UnOp::I64ToF64, ValTy::I64, k));
+                        self.set(
+                            ValTy::F64,
+                            Expr::Bin(BinOp::Add, ValTy::F64, at, Operand::F64(0.5f64.to_bits())),
+                        )
+                    })
+                    .collect()
+            }
+            // Its cell: x, y and z as the search keeps them, each a whole number
+            // [A6; the owner's decision, 2026-12-05].
+            TK::BlockCell(value) => {
+                let v = self.expr(value);
+                let (xy, zc) = (v[3].clone(), v[4].clone());
+                let y = self.set(
+                    ValTy::I64,
+                    Expr::Bin(BinOp::ShrU, ValTy::I64, xy.clone(), Operand::I64(32)),
+                );
+                [xy, y, zc]
+                    .into_iter()
+                    .map(|w| {
+                        let k = self.set(ValTy::I32, Expr::Un(UnOp::Wrap, ValTy::I64, w));
+                        self.set(ValTy::I64, Expr::Un(UnOp::ExtendS, ValTy::I32, k))
+                    })
+                    .collect()
+            }
+            _ => unreachable!("`expr_found_block` lowers its own kinds"),
+        }
     }
 
     /// A list's count: a list is where it is and how many it holds.
@@ -3563,6 +3791,7 @@ impl Lw<'_> {
                 | TK::Field { .. }
                 | TK::If { .. }
                 | TK::ToInt { .. }
+                | TK::Maths { .. }
                 | TK::ToFloat { .. }
                 | TK::Some { .. }
                 | TK::None
@@ -4249,6 +4478,26 @@ impl Lw<'_> {
         }
     }
 
+    /// `player.CoinPurse?` [C2]: whether the entity carries the component, then the
+    /// entity (its handle and lasting id), as an `if let … with` asks it.
+    #[inline(never)]
+    fn expr_component_on(&mut self, e: &TE) -> Vec<Operand> {
+        let TK::ComponentOn(entity, component) = &e.kind else {
+            unreachable!("expr_component_on on {:?}", e.kind)
+        };
+        let v = self.expr(entity);
+        let handle = v.first().cloned().unwrap_or(Operand::I64(0));
+        let has = self.temp(ValTy::I32);
+        self.emit(Inst::Call {
+            callee: Callee::Func(has_component(component)),
+            args: vec![handle],
+            results: vec![has],
+        });
+        let mut out = vec![Operand::Local(has)];
+        out.extend(v);
+        out
+    }
+
     fn expr_trait_call(&mut self, e: &TE) -> Vec<Operand> {
         let TK::TraitCall {
             thing,
@@ -4677,10 +4926,19 @@ impl Lw<'_> {
     }
 
     fn expr_opt_or(&mut self, e: &TE) -> Vec<Operand> {
-        let TK::OptOr { value, default } = &e.kind else {
+        let TK::OptOr { value, .. } = &e.kind else {
             unreachable!("`expr_opt_or` lowers its own kind")
         };
         let v = self.expr(value);
+        self.opt_or_given(e, v)
+    }
+
+    /// [`Self::expr_opt_or`] on the value's operands `v`, already worked out (a
+    /// wait's, by its site).
+    fn opt_or_given(&mut self, e: &TE, v: Vec<Operand>) -> Vec<Operand> {
+        let TK::OptOr { value, default } = &e.kind else {
+            unreachable!("`opt_or_given` lowers a `??` over a `T?`")
+        };
         let some = self.is_some(value.ty, &v);
         let inner = self.unwrap_opt(value.ty, v);
         let outs: Vec<Local> = flat(e.ty).into_iter().map(|t| self.temp(t)).collect();
@@ -4700,10 +4958,19 @@ impl Lw<'_> {
     }
 
     fn expr_opt_exit(&mut self, e: &TE) -> Vec<Operand> {
-        let TK::OptExit { value, exit } = &e.kind else {
+        let TK::OptExit { value, .. } = &e.kind else {
             unreachable!("`expr_opt_exit` lowers its own kind")
         };
         let v = self.expr(value);
+        self.opt_exit_given(e, v)
+    }
+
+    /// [`Self::expr_opt_exit`] on the value's operands `v`, already worked out (a
+    /// wait's, by its site).
+    fn opt_exit_given(&mut self, e: &TE, v: Vec<Operand>) -> Vec<Operand> {
+        let TK::OptExit { value, exit } = &e.kind else {
+            unreachable!("`opt_exit_given` lowers a `?? return` over a `T?`")
+        };
         let some = self.is_some(value.ty, &v);
         let inner = self.unwrap_opt(value.ty, v);
         let outs: Vec<Local> = flat(e.ty).into_iter().map(|t| self.temp(t)).collect();
@@ -4722,18 +4989,21 @@ impl Lw<'_> {
         let TK::ToFloat(x) = &e.kind else {
             unreachable!("`expr_to_float` lowers its own kind")
         };
-        let v = self.expr(x);
-        vec![self.set(
-            ValTy::F64,
-            Expr::Un(UnOp::I64ToF64, ValTy::I64, v[0].clone()),
-        )]
+        // A value of no type (code with errors, lowered anyway) has no operand.
+        let Some(v) = self.expr(x).first().cloned() else {
+            return flat(e.ty).into_iter().map(zero_of).collect();
+        };
+        vec![self.set(ValTy::F64, Expr::Un(UnOp::I64ToF64, ValTy::I64, v))]
     }
 
     fn expr_to_int(&mut self, e: &TE) -> Vec<Operand> {
         let TK::ToInt(mode, x) = &e.kind else {
             unreachable!("`expr_to_int` lowers its own kind")
         };
-        let v = self.expr(x)[0].clone();
+        // A value of no type (code with errors, lowered anyway) has no operand.
+        let Some(v) = self.expr(x).first().cloned() else {
+            return flat(e.ty).into_iter().map(zero_of).collect();
+        };
         let r = match mode {
             RoundMode::Floor => self.set(ValTy::F64, Expr::Un(UnOp::FFloor, ValTy::F64, v)),
             RoundMode::Ceil => self.set(ValTy::F64, Expr::Un(UnOp::FCeil, ValTy::F64, v)),
@@ -5191,6 +5461,25 @@ impl Lw<'_> {
         vec![Operand::Data(d), Operand::I32(len), Operand::Local(buf), n]
     }
 
+    /// A `Script` value none of the mod's own functions answers to, called with a
+    /// player for a `bool`: [`crate::DATA_CALL_SCRIPT`], which the backend makes [Q1;
+    /// the owner's decision, 2026-12-05].
+    fn expr_script_call(&mut self, name: &TE, player: &TE) -> Vec<Operand> {
+        let mut args = self.expr(name);
+        // The run's entity, handle and lasting id: the world the script reads is
+        // the one it is in, as `world` is the run's [O8; reach].
+        args.push(Operand::Local(SELF_HANDLE));
+        args.push(Operand::Local(SELF_ID));
+        args.extend(self.expr(player));
+        let out = self.temp(ValTy::I32);
+        self.emit(Inst::Call {
+            callee: Callee::Func(crate::DATA_CALL_SCRIPT.into()),
+            args,
+            results: vec![out],
+        });
+        vec![Operand::Local(out)]
+    }
+
     /// `v.dot(w)` and `v.without(along: w)`, each value read once [K14; base-lib-4].
     fn expr_vec_with(&mut self, e: &TE) -> Vec<Operand> {
         let TK::VecWith(op, a, b) = &e.kind else {
@@ -5252,6 +5541,37 @@ impl Lw<'_> {
                 outs.into_iter().map(Operand::Local).collect()
             }
         }
+    }
+
+    /// `sin(angle)`, `pow(x, y)`, …: a call of the maths runtime's function, the
+    /// engine's deterministic version [P7]. An angle is its radians and every
+    /// argument a float, so each is one `f64`.
+    fn expr_maths(&mut self, e: &TE) -> Vec<Operand> {
+        use patina_sema::thir::Maths as M;
+        let TK::Maths(f, xs) = &e.kind else {
+            unreachable!("`expr_maths` lowers its own kind")
+        };
+        let args = xs.iter().map(|x| self.expr(x)[0].clone()).collect();
+        let name = match f {
+            M::Sin => crate::maths::SIN,
+            M::Cos => crate::maths::COS,
+            M::Tan => crate::maths::TAN,
+            M::Asin => crate::maths::ASIN,
+            M::Acos => crate::maths::ACOS,
+            M::Atan => crate::maths::ATAN,
+            M::Atan2 => crate::maths::ATAN2,
+            M::Exp => crate::maths::EXP,
+            M::Ln => crate::maths::LN,
+            M::Pow => crate::maths::POW,
+            M::Sqrt => crate::maths::SQRT,
+        };
+        let out = self.temp(ValTy::F64);
+        self.emit(Inst::Call {
+            callee: Callee::Func(name.into()),
+            args,
+            results: vec![out],
+        });
+        vec![Operand::Local(out)]
     }
 
     fn expr_vec_op(&mut self, e: &TE) -> Vec<Operand> {
@@ -5340,14 +5660,28 @@ impl Lw<'_> {
     /// `sync(owner)` var is on its owner's machine only: the backend is asked first,
     /// and ends the run on a machine without it ([`crate::OWNERS_PART`]).
     fn expr_need_var(&mut self, e: &TE) -> Vec<Operand> {
-        let TK::NeedVar { component, var } = &e.kind else {
-            unreachable!("`expr_need_var` lowers its own kind")
+        let (component, slot) = match &e.kind {
+            TK::NeedVar { component, var } => (
+                component,
+                self.names.need_layouts.get(component).map(|l| l.var(*var)),
+            ),
+            // A setting [D2]: in the same frame, after the vars.
+            TK::NeedSetting { component, setting } => (
+                component,
+                self.names
+                    .need_layouts
+                    .get(component)
+                    .map(|l| l.setting(*setting)),
+            ),
+            _ => unreachable!("`expr_need_var` lowers its own kinds"),
         };
-        let Some(slot) = self.names.need_layouts.get(component).map(|l| l.var(*var)) else {
+        let Some(slot) = slot else {
             self.emit(Inst::Trap);
             return flat(e.ty).into_iter().map(zero_of).collect();
         };
-        if self.names.need_owners.contains(&(*component, *var)) {
+        if let TK::NeedVar { var, .. } = &e.kind
+            && self.names.need_owners.contains(&(*component, *var))
+        {
             self.emit(Inst::Call {
                 callee: Callee::Func(format!("{}{component}", crate::OWNERS_PART)),
                 args: vec![Operand::Local(CTX)],
@@ -5364,6 +5698,50 @@ impl Lw<'_> {
             },
         ));
         let own = std::mem::replace(&mut self.frame, frame);
+        if matches!(e.kind, TK::NeedSetting { .. }) {
+            self.asset_setting(slot);
+        }
+        let v = self.load_slot(slot);
+        self.frame = own;
+        v
+    }
+
+    /// `other.Part.reach` in client code [D3]: the part holding the member, read
+    /// from the entity as this machine holds it into a fresh frame of the
+    /// component ([`crate::REMOTE_PART`]), and the member's slot of that frame.
+    #[inline(never)]
+    fn expr_remote_read(&mut self, e: &TE) -> Vec<Operand> {
+        let TK::RemoteRead {
+            entity,
+            component,
+            member,
+            setting,
+        } = &e.kind
+        else {
+            unreachable!("`expr_remote_read` lowers its own kind")
+        };
+        let on = self.expr(entity);
+        let Some(layout) = self.names.need_layouts.get(component).cloned() else {
+            self.emit(Inst::Trap);
+            return flat(e.ty).into_iter().map(zero_of).collect();
+        };
+        let (slot, part) = if *setting {
+            (layout.setting(*member), "settings")
+        } else if self.names.need_owners.contains(&(*component, *member)) {
+            (layout.var(*member), "owner")
+        } else {
+            (layout.var(*member), "sync")
+        };
+        let frame = self.temp(ValTy::I32);
+        self.emit(Inst::Call {
+            callee: Callee::Func(crate::remote_part_name(*component, part)),
+            args: vec![on[0].clone()],
+            results: vec![frame],
+        });
+        let own = std::mem::replace(&mut self.frame, frame);
+        if *setting {
+            self.asset_setting(slot);
+        }
         let v = self.load_slot(slot);
         self.frame = own;
         v
@@ -5422,22 +5800,18 @@ impl Lw<'_> {
     #[inline(never)]
     fn expr_print(&mut self, level: u8, text: &TE, at: TextRange) -> Vec<Operand> {
         let mut args = self.expr(text);
-        // Text for each reader is a message: its key is what the log can show
-        // until the log takes text (screens-text-1 ask E5).
-        if text.ty == Ty::Text && self.names.text.is_some() && args.len() == 2 {
-            let (ptr, len) = (self.temp(ValTy::I32), self.temp(ValTy::I32));
-            self.emit(Inst::Call {
-                callee: Callee::Func(crate::text::KEY.into()),
-                args: std::mem::take(&mut args),
-                results: vec![ptr, len],
-            });
-            args = vec![Operand::Local(ptr), Operand::Local(len)];
-        }
+        // Text for each reader is a message: the log shows its key and arguments,
+        // which the host backend writes as the host takes them (screens-text-1 E5).
+        let print = if text.ty == Ty::Text && self.names.text.is_some() && args.len() == 2 {
+            crate::PRINT_TEXT
+        } else {
+            crate::PRINT
+        };
         let pos = self.pos(at);
         self.sites.push(pos);
         args.push(Operand::I32(self.sites.len() as i32 - 1));
         self.emit(Inst::Call {
-            callee: Callee::Func(format!("{}{level}", crate::PRINT)),
+            callee: Callee::Func(format!("{print}{level}")),
             args,
             results: vec![],
         });
@@ -5517,6 +5891,7 @@ impl Lw<'_> {
                 args.extend(self.expr(x));
                 call(self, rt::SPLIT, args, &pair)
             }
+            (StrOp::At, Some(i)) => self.expr_str_at(s, i),
             (StrOp::Length, _) => {
                 let args = self.expr(s);
                 call(self, rt::LENGTH, args, &[ValTy::I64])
@@ -5554,6 +5929,78 @@ impl Lw<'_> {
             // The checker gives every function its argument.
             (_, None) => unreachable!("`{}` without its argument", op.name()),
         }
+    }
+
+    /// `s[i]`: the character at place `i` from 0, a `string?` of that one character,
+    /// `none` outside the string [the owner's decision, 2026-12-05]. The first `i`
+    /// characters (`str_first`) end at the byte where character `i` starts; when
+    /// they end before the string does, that character is the rest's first. A
+    /// slice of `s`, as `first(n)` is: nothing is copied, nothing traps.
+    #[inline(never)]
+    fn expr_str_at(&mut self, s: &TE, index: &TE) -> Vec<Operand> {
+        use crate::strings as rt;
+        let sv = self.expr(s);
+        let iv = self.expr(index);
+        let (sp, sl, i) = (sv[0].clone(), sv[1].clone(), iv[0].clone());
+        let (yes, ptr, len) = (
+            self.temp(ValTy::I32),
+            self.temp(ValTy::I32),
+            self.temp(ValTy::I32),
+        );
+        for l in [yes, ptr, len] {
+            self.emit(Inst::Set(l, Expr::Op(Operand::I32(0))));
+        }
+        let placed = self.set(
+            ValTy::I32,
+            Expr::Bin(BinOp::GeS, ValTy::I64, i.clone(), Operand::I64(0)),
+        );
+        let (fp, fl) = (self.temp(ValTy::I32), self.temp(ValTy::I32));
+        let more = self.temp(ValTy::I32);
+        let (rp, rl) = (self.temp(ValTy::I32), self.temp(ValTy::I32));
+        let (cp, cl) = (self.temp(ValTy::I32), self.temp(ValTy::I32));
+        let inside = vec![
+            Inst::Set(
+                rp,
+                Expr::Bin(BinOp::Add, ValTy::I32, sp.clone(), Operand::Local(fl)),
+            ),
+            Inst::Set(
+                rl,
+                Expr::Bin(BinOp::Sub, ValTy::I32, sl.clone(), Operand::Local(fl)),
+            ),
+            Inst::Call {
+                callee: Callee::Func(rt::FIRST.into()),
+                args: vec![Operand::Local(rp), Operand::Local(rl), Operand::I64(1)],
+                results: vec![cp, cl],
+            },
+            Inst::Set(yes, Expr::Op(Operand::I32(1))),
+            Inst::Set(ptr, Expr::Op(Operand::Local(cp))),
+            Inst::Set(len, Expr::Op(Operand::Local(cl))),
+        ];
+        self.emit_if(
+            placed,
+            vec![
+                Inst::Call {
+                    callee: Callee::Func(rt::FIRST.into()),
+                    args: vec![sp, sl.clone(), i],
+                    results: vec![fp, fl],
+                },
+                Inst::Set(
+                    more,
+                    Expr::Bin(BinOp::LtU, ValTy::I32, Operand::Local(fl), sl),
+                ),
+                Inst::If {
+                    cond: Operand::Local(more),
+                    then: inside,
+                    otherwise: vec![],
+                },
+            ],
+            vec![],
+        );
+        vec![
+            Operand::Local(yes),
+            Operand::Local(ptr),
+            Operand::Local(len),
+        ]
     }
 
     /// `s.ends_with(x)`: `x` no longer than `s` and the same as its end; and
@@ -6062,6 +6509,28 @@ impl Lw<'_> {
             args: vec![Operand::I64(task_rt::GONE), Operand::Local(id)],
             results: vec![handle],
         });
+        // A setting's thing gone before the engine cleared the setting fails the run
+        // naming the setting, as an unset one does [M1].
+        if let TK::Setting(i) = p.kind
+            && !self.layout.brush
+            && !p.range.is_empty()
+        {
+            let gone = self.set(
+                ValTy::I32,
+                Expr::Bin(
+                    BinOp::Eq,
+                    ValTy::I64,
+                    Operand::Local(handle),
+                    Operand::I64(task_rt::GONE),
+                ),
+            );
+            let name = self.setting_name(i);
+            self.fault_if(
+                gone,
+                format!("`{name}` points at a placed thing that is gone"),
+                p.range,
+            );
+        }
         vec![Operand::Local(handle), Operand::Local(id)]
     }
 
@@ -6220,8 +6689,9 @@ impl Lw<'_> {
         let sets = self
             .names
             .drag
-            .filter(|(b, _)| b == binding)
-            .map(|(_, at)| at);
+            .iter()
+            .find(|(b, _)| b == binding)
+            .map(|(_, at)| *at);
         for (k, a) in args.iter().enumerate() {
             // A handle's `sets:` is a setting (the checker holds it so): its index.
             if Some(k) == sets
@@ -6231,6 +6701,10 @@ impl Lw<'_> {
                 continue;
             }
             flat_args.extend(self.expr(a));
+        }
+        // `world` and `realm` are the code's entity's [O8; reach].
+        if self.names.here.contains(binding) {
+            flat_args.push(Operand::Local(SELF_HANDLE));
         }
         // A client call the engine may refuse says so with its line [tier 1].
         if self.names.sited.contains(binding) {
@@ -6321,14 +6795,35 @@ impl Lw<'_> {
             }
             Pure::AreaBounds => {
                 let mut out = vec![Operand::I32(0)];
-                let ends: Vec<_> = (0..3)
-                    .map(|k| self.ends(r[1 + k].clone(), r[4 + k].clone()))
-                    .collect();
+                let ends = self.area_ends(&r);
                 out.extend(ends.iter().map(|e| e.0.clone()));
                 out.extend(ends.iter().map(|e| e.1.clone()));
+                // The other shapes' values, unused by a box.
+                out.extend((out.len()..r.len()).map(|_| Operand::I64(0)));
                 out
             }
             Pure::AreaCells => self.area_cells(&r, e.range),
+            // Rounded down, then held as a whole number (saturating: a place past
+            // the world's reach is no block anyone reads).
+            Pure::VecBlock => (0..3)
+                .map(|k| {
+                    let down =
+                        self.set(ValTy::F64, Expr::Un(UnOp::FFloor, ValTy::F64, r[k].clone()));
+                    self.set(ValTy::I64, Expr::Un(UnOp::F64ToI64, ValTy::F64, down))
+                })
+                .collect(),
+            Pure::PosCentre => (0..3)
+                .map(|k| {
+                    let at = self.set(
+                        ValTy::F64,
+                        Expr::Un(UnOp::I64ToF64, ValTy::I64, r[k].clone()),
+                    );
+                    self.set(
+                        ValTy::F64,
+                        Expr::Bin(BinOp::Add, ValTy::F64, at, Operand::F64(0.5f64.to_bits())),
+                    )
+                })
+                .collect(),
         }
     }
 
@@ -6350,9 +6845,113 @@ impl Lw<'_> {
         (Operand::Local(lo), Operand::Local(hi))
     }
 
-    /// Whether area `r` (its case, then a box's corners) holds place `at`: on each
-    /// axis, between the corners' ends, whichever corner is the smaller [B6; areas].
+    /// `a` when `cond` holds, else `b`: a whole number.
+    fn pick(&mut self, cond: Operand, a: Operand, b: Operand) -> Operand {
+        let t = self.temp(ValTy::I64);
+        self.emit_if(
+            cond,
+            vec![Inst::Set(t, Expr::Op(a))],
+            vec![Inst::Set(t, Expr::Op(b))],
+        );
+        Operand::Local(t)
+    }
+
+    /// `a` when `cond` holds, else `b`: a truth.
+    fn pick32(&mut self, cond: Operand, a: Operand, b: Operand) -> Operand {
+        let t = self.temp(ValTy::I32);
+        self.emit_if(
+            cond,
+            vec![Inst::Set(t, Expr::Op(a))],
+            vec![Inst::Set(t, Expr::Op(b))],
+        );
+        Operand::Local(t)
+    }
+
+    /// `v` held from `lo` to `hi`.
+    fn clamp64(&mut self, v: Operand, lo: i64, hi: i64) -> Operand {
+        let under = self.set(
+            ValTy::I32,
+            Expr::Bin(BinOp::LtS, ValTy::I64, v.clone(), Operand::I64(lo)),
+        );
+        let v = self.pick(under, Operand::I64(lo), v);
+        let over = self.set(
+            ValTy::I32,
+            Expr::Bin(BinOp::GtS, ValTy::I64, v.clone(), Operand::I64(hi)),
+        );
+        self.pick(over, Operand::I64(hi), v)
+    }
+
+    /// Whether area `r` is shape `case` ([`AREA_SPHERE`], [`AREA_COLUMN`]; 0 a box).
+    fn area_is(&mut self, r: &[Operand], case: i32) -> Operand {
+        self.set(
+            ValTy::I32,
+            Expr::Bin(BinOp::Eq, ValTy::I32, r[0].clone(), Operand::I32(case)),
+        )
+    }
+
+    /// A sphere's or a column's radius, and a column's height, as the shapes take
+    /// them: a radius from 0 to [`AREA_REACH`], a height from 1 [TIER-2 A6].
+    fn area_sizes(&mut self, r: &[Operand]) -> (Operand, Operand, Operand) {
+        let sphere = self.clamp64(r[AREA_AT[1] + 3].clone(), 0, AREA_REACH);
+        let column = self.clamp64(r[AREA_AT[2] + 3].clone(), 0, AREA_REACH);
+        let height = self.clamp64(r[AREA_AT[2] + 4].clone(), 1, AREA_REACH);
+        (sphere, column, height)
+    }
+
+    /// Area `r`'s bounds: on each axis, the smaller end and the larger, whatever its
+    /// shape [B6; areas; TIER-2 A6].
+    fn area_ends(&mut self, r: &[Operand]) -> Vec<(Operand, Operand)> {
+        let (is_sphere, is_column) = (self.area_is(r, AREA_SPHERE), self.area_is(r, AREA_COLUMN));
+        let (radius, around, height) = self.area_sizes(r);
+        let add = |me: &mut Self, a: Operand, b: Operand| {
+            me.set(ValTy::I64, Expr::Bin(BinOp::Add, ValTy::I64, a, b))
+        };
+        let sub = |me: &mut Self, a: Operand, b: Operand| {
+            me.set(ValTy::I64, Expr::Bin(BinOp::Sub, ValTy::I64, a, b))
+        };
+        (0..3)
+            .map(|k| {
+                let (blo, bhi) = self.ends(r[1 + k].clone(), r[4 + k].clone());
+                let c = r[AREA_AT[1] + k].clone();
+                let (slo, shi) = (
+                    sub(self, c.clone(), radius.clone()),
+                    add(self, c, radius.clone()),
+                );
+                let base = r[AREA_AT[2] + k].clone();
+                let (clo, chi) = if k == 1 {
+                    let top = add(self, base.clone(), height.clone());
+                    (base, sub(self, top, Operand::I64(1)))
+                } else {
+                    (
+                        sub(self, base.clone(), around.clone()),
+                        add(self, base, around.clone()),
+                    )
+                };
+                let lo = self.pick(is_column.clone(), clo, blo);
+                let lo = self.pick(is_sphere.clone(), slo, lo);
+                let hi = self.pick(is_column.clone(), chi, bhi);
+                let hi = self.pick(is_sphere.clone(), shi, hi);
+                (lo, hi)
+            })
+            .collect()
+    }
+
+    /// Whether area `r` (its case, then each shape's values) holds place `at`: within
+    /// its bounds and, for a sphere, no further from its centre than its radius
+    /// (`dx² + dy² + dz² <= r²`), for a column, from its axis (`dx² + dz² <= r²`)
+    /// [B6; areas; TIER-2 A6].
     fn area_contains(&mut self, r: &[Operand], at: &[Operand]) -> Vec<Operand> {
+        let ends = self.area_ends(r);
+        self.area_holds(r, &ends, at)
+    }
+
+    /// [`Self::area_contains`] with the bounds worked out already.
+    fn area_holds(
+        &mut self,
+        r: &[Operand],
+        ends: &[(Operand, Operand)],
+        at: &[Operand],
+    ) -> Vec<Operand> {
         let le = |me: &mut Self, a: &Operand, b: &Operand| {
             me.set(
                 ValTy::I32,
@@ -6364,24 +6963,62 @@ impl Lw<'_> {
         };
         let mut inside = Operand::I32(1);
         for k in 0..3 {
-            let (f, t, p) = (&r[1 + k], &r[4 + k], &at[k]);
-            let (fp, pt) = (le(self, f, p), le(self, p, t));
-            let up = and(self, fp, pt);
-            let (tp, pf) = (le(self, t, p), le(self, p, f));
-            let down = and(self, tp, pf);
-            let axis = self.set(ValTy::I32, Expr::Bin(BinOp::Or, ValTy::I32, up, down));
+            let (lo, hi) = (&ends[k].0, &ends[k].1);
+            let (a, b) = (le(self, lo, &at[k]), le(self, &at[k], hi));
+            let axis = and(self, a, b);
             inside = and(self, inside, axis);
         }
-        vec![inside]
+        let shape = self.area_shape(r);
+        let held = self.shape_holds(r, &shape, at);
+        vec![and(self, inside, held)]
+    }
+
+    /// What testing a cell against area `r`'s shape needs, worked out once: whether
+    /// it is a sphere or a column, and the square of each radius as it is taken.
+    fn area_shape(&mut self, r: &[Operand]) -> [Operand; 4] {
+        let (radius, around, _) = self.area_sizes(r);
+        let sq = |me: &mut Self, v: Operand| {
+            me.set(ValTy::I64, Expr::Bin(BinOp::Mul, ValTy::I64, v.clone(), v))
+        };
+        let (r2, a2) = (sq(self, radius), sq(self, around));
+        let (is_sphere, is_column) = (self.area_is(r, AREA_SPHERE), self.area_is(r, AREA_COLUMN));
+        [is_sphere, is_column, r2, a2]
+    }
+
+    /// Whether area `r` of `shape` ([`Self::area_shape`]) holds `at`, a cell within
+    /// its bounds: a box each one, a sphere those no further from its centre than its
+    /// radius (`dx² + dy² + dz² <= r²`), a column those no further from its axis
+    /// (`dx² + dz² <= r²`). Within the bounds every offset is at most
+    /// [`AREA_REACH`], so the squares can't wrap.
+    fn shape_holds(&mut self, r: &[Operand], shape: &[Operand; 4], at: &[Operand]) -> Operand {
+        let [is_sphere, is_column, r2, a2] = shape.clone();
+        let held = self.temp(ValTy::I32);
+        self.emit(Inst::Set(held, Expr::Op(Operand::I32(1))));
+        let test = |me: &mut Self, centre: usize, axes: &[usize], r2: Operand, is: Operand| {
+            me.out.push(Vec::new());
+            let mut sum = Operand::I64(0);
+            for &k in axes {
+                let d = me.set(
+                    ValTy::I64,
+                    Expr::Bin(BinOp::Sub, ValTy::I64, at[k].clone(), r[centre + k].clone()),
+                );
+                let d2 = me.set(ValTy::I64, Expr::Bin(BinOp::Mul, ValTy::I64, d.clone(), d));
+                sum = me.set(ValTy::I64, Expr::Bin(BinOp::Add, ValTy::I64, sum, d2));
+            }
+            me.emit(Inst::Set(held, Expr::Bin(BinOp::LeS, ValTy::I64, sum, r2)));
+            let body = me.out.pop().expect("the shape's test");
+            me.emit_if(is, body, Vec::new());
+        };
+        test(self, AREA_AT[1], &[0, 1, 2], r2, is_sphere);
+        test(self, AREA_AT[2], &[0, 2], a2, is_column);
+        Operand::Local(held)
     }
 
     /// Area `r`'s cells as a list in this run's memory, from its smaller corner:
     /// along `x`, then `z`, then up `y`. One with more than [`AREA_CELLS`] fails the
     /// run [B6; areas].
     fn area_cells(&mut self, r: &[Operand], at: TextRange) -> Vec<Operand> {
-        let ends: Vec<_> = (0..3)
-            .map(|k| self.ends(r[1 + k].clone(), r[4 + k].clone()))
-            .collect();
+        let ends = self.area_ends(r);
         // Each axis' width. A span past the cap is refused before the product,
         // which then can't wrap; the larger end less the smaller, unsigned, is the
         // span whatever the ends are.
@@ -6441,52 +7078,86 @@ impl Lw<'_> {
             args: vec![bytes, Operand::I32(8)],
             results: vec![rows],
         });
-        let (i, row) = (self.temp(ValTy::I64), self.temp(ValTy::I32));
-        self.emit(Inst::Set(i, Expr::Op(Operand::I64(0))));
-        self.emit(Inst::Set(row, Expr::Op(Operand::Local(rows))));
-        self.out.push(Vec::new());
-        let done = self.set(
-            ValTy::I32,
-            Expr::Bin(BinOp::GeS, ValTy::I64, Operand::Local(i), n),
-        );
-        self.emit(Inst::BrIf(done, 1));
-        let along = |me: &mut Self, v: Operand, w: &Operand, lo: &Operand| {
-            let off = me.set(ValTy::I64, Expr::Bin(BinOp::RemU, ValTy::I64, v, w.clone()));
-            me.set(
-                ValTy::I64,
-                Expr::Bin(BinOp::Add, ValTy::I64, lo.clone(), off),
-            )
-        };
-        let x = along(self, Operand::Local(i), &width[0], &ends[0].0);
-        let rest = self.set(
-            ValTy::I64,
-            Expr::Bin(BinOp::DivU, ValTy::I64, Operand::Local(i), width[0].clone()),
-        );
-        let z = along(self, rest, &width[2], &ends[2].0);
-        let up = self.set(
-            ValTy::I64,
-            Expr::Bin(BinOp::DivU, ValTy::I64, Operand::Local(i), xz),
-        );
-        let y = self.set(
-            ValTy::I64,
-            Expr::Bin(BinOp::Add, ValTy::I64, ends[1].0.clone(), up),
-        );
-        self.store_row(item, Operand::Local(row), 0, vec![x, y, z]);
-        self.emit(Inst::Set(
-            row,
-            Expr::Bin(
-                BinOp::Add,
-                ValTy::I32,
-                Operand::Local(row),
-                Operand::I32(stride),
-            ),
-        ));
-        self.emit(Inst::Set(
-            i,
-            Expr::Bin(BinOp::Add, ValTy::I64, Operand::Local(i), Operand::I64(1)),
-        ));
-        self.loop_end();
-        vec![Operand::Local(rows), n32]
+        let count = self.temp(ValTy::I32);
+        self.emit(Inst::Set(count, Expr::Op(Operand::I32(0))));
+        // A box holds each cell of its bounds; a sphere or a column, those it
+        // tests in. One loop each, so a box's cells cost no test.
+        let shape = self.area_shape(r);
+        let boxy = self.area_is(r, 0);
+        let lists: Vec<Vec<Inst>> = [false, true]
+            .into_iter()
+            .map(|tested| {
+                self.out.push(Vec::new());
+                let (i, row) = (self.temp(ValTy::I64), self.temp(ValTy::I32));
+                self.emit(Inst::Set(i, Expr::Op(Operand::I64(0))));
+                self.emit(Inst::Set(row, Expr::Op(Operand::Local(rows))));
+                self.out.push(Vec::new());
+                let done = self.set(
+                    ValTy::I32,
+                    Expr::Bin(BinOp::GeS, ValTy::I64, Operand::Local(i), n.clone()),
+                );
+                self.emit(Inst::BrIf(done, 1));
+                let along = |me: &mut Self, v: Operand, w: &Operand, lo: &Operand| {
+                    let off = me.set(ValTy::I64, Expr::Bin(BinOp::RemU, ValTy::I64, v, w.clone()));
+                    me.set(
+                        ValTy::I64,
+                        Expr::Bin(BinOp::Add, ValTy::I64, lo.clone(), off),
+                    )
+                };
+                let x = along(self, Operand::Local(i), &width[0], &ends[0].0);
+                let rest = self.set(
+                    ValTy::I64,
+                    Expr::Bin(BinOp::DivU, ValTy::I64, Operand::Local(i), width[0].clone()),
+                );
+                let z = along(self, rest, &width[2], &ends[2].0);
+                let up = self.set(
+                    ValTy::I64,
+                    Expr::Bin(BinOp::DivU, ValTy::I64, Operand::Local(i), xz.clone()),
+                );
+                let y = self.set(
+                    ValTy::I64,
+                    Expr::Bin(BinOp::Add, ValTy::I64, ends[1].0.clone(), up),
+                );
+                let held =
+                    tested.then(|| self.shape_holds(r, &shape, &[x.clone(), y.clone(), z.clone()]));
+                self.out.push(Vec::new());
+                self.store_row(item, Operand::Local(row), 0, vec![x, y, z]);
+                self.emit(Inst::Set(
+                    row,
+                    Expr::Bin(
+                        BinOp::Add,
+                        ValTy::I32,
+                        Operand::Local(row),
+                        Operand::I32(stride),
+                    ),
+                ));
+                self.emit(Inst::Set(
+                    count,
+                    Expr::Bin(
+                        BinOp::Add,
+                        ValTy::I32,
+                        Operand::Local(count),
+                        Operand::I32(1),
+                    ),
+                ));
+                let store = self.out.pop().expect("the cell's store");
+                match held {
+                    Some(held) => self.emit_if(held, store, Vec::new()),
+                    None => self.emit_all(store),
+                }
+                self.emit(Inst::Set(
+                    i,
+                    Expr::Bin(BinOp::Add, ValTy::I64, Operand::Local(i), Operand::I64(1)),
+                ));
+                self.loop_end();
+                self.out.pop().expect("the loop's list")
+            })
+            .collect();
+        let mut lists = lists.into_iter();
+        let (plain, tested) = (lists.next().unwrap(), lists.next().unwrap());
+        self.emit_if(boxy, plain, tested);
+        let _ = n32;
+        vec![Operand::Local(rows), Operand::Local(count)]
     }
 
     fn expr_call_waits(&mut self, e: &TE) -> Vec<Operand> {
@@ -6778,6 +7449,20 @@ impl Lw<'_> {
         }
     }
 
+    /// A stack local's count after a split or a merge: its kept count, the last of
+    /// its values, changed by `n` [A6]. A stack that is no local is a value used
+    /// once, whose count nothing reads again.
+    fn stack_count_by(&mut self, target: &TE, op: BinOp, n: Operand) {
+        if let TK::Local(id) = &target.kind
+            && let Some(&count) = self.slots[id.0 as usize].get(3)
+        {
+            self.emit(Inst::Set(
+                count,
+                Expr::Bin(op, ValTy::I64, Operand::Local(count), n),
+            ));
+        }
+    }
+
     fn expr_amount_held(&mut self, e: &TE) -> Vec<Operand> {
         let TK::AmountHeld { op, target, args } = &e.kind else {
             unreachable!("`expr_amount_held` lowers its own kind")
@@ -6791,6 +7476,11 @@ impl Lw<'_> {
                     args: vec![t[0].clone(), vals[0][0].clone()],
                     results: vec![],
                 });
+                // A stack keeps its count beside its held value: the one merged
+                // into holds both counts now [A6].
+                if target.ty.is_stack() {
+                    self.stack_count_by(target, BinOp::Add, vals[0][3].clone());
+                }
                 vec![]
             }
             AmountOp::Split => {
@@ -6821,7 +7511,8 @@ impl Lw<'_> {
                     _ => "it".to_string(),
                 };
                 let units = match e.ty {
-                    Ty::Amount(a) => self.names.amounts.get(a as usize),
+                    Ty::Amount(a) => self.names.amounts.get(a as usize).cloned(),
+                    t if t.is_stack() => Some("items".to_string()),
                     _ => None,
                 }
                 .map_or(String::new(), |n| n.to_lowercase());
@@ -6829,7 +7520,7 @@ impl Lw<'_> {
                     self.words(&format!("{who} holds ")),
                     self.int_text(Operand::Local(have)),
                     self.words(&format!(" {units} and can't give ")),
-                    self.int_text(n),
+                    self.int_text(n.clone()),
                     self.words("."),
                 ];
                 let text = self.text_of(pieces);
@@ -6844,6 +7535,12 @@ impl Lw<'_> {
                 });
                 let short = self.out.pop().expect("the branch");
                 self.emit_if(failed, short, vec![]);
+                // A stack's new value is the held one, its kind and the count
+                // split off; the stack it came from holds that many fewer [A6].
+                if target.ty.is_stack() {
+                    self.stack_count_by(target, BinOp::Sub, n.clone());
+                    return vec![Operand::Local(h), t[1].clone(), t[2].clone(), n];
+                }
                 vec![Operand::Local(h)]
             }
             AmountOp::Burn => {
@@ -6883,6 +7580,15 @@ impl Lw<'_> {
         let mut out = vec![v[0].clone()];
         out.extend(flat(self.ret).into_iter().map(zero_of));
         out.extend(v[1 + n..].iter().cloned());
+        // Its `defer`s run on the way out, as for a `fail` [H5].
+        if self.has_defers() {
+            self.out.push(Vec::new());
+            let kept = self.unwind(out);
+            self.emit(Inst::Return(kept));
+            let then = self.out.pop().expect("the failure's way out");
+            self.emit_if(failed, then, vec![]);
+            return v[1..1 + n].to_vec();
+        }
         self.emit_if(failed, vec![Inst::Return(out)], vec![]);
         v[1..1 + n].to_vec()
     }
@@ -7150,12 +7856,26 @@ impl Lw<'_> {
         let v = self.expr(value);
         let some = self.is_some(value.ty, &v);
         let v = self.unwrap_opt(value.ty, v);
+        // A chain that gives a value gives `none` unless the value is there [F11].
+        let out = match e.ty {
+            Ty::Opt(inner) => self.opt_temps(*inner),
+            _ => Vec::new(),
+        };
         self.out.push(Vec::new());
         self.bind(*local, v);
-        self.expr(then);
+        let got = self.expr(then);
+        if let Ty::Opt(inner) = e.ty {
+            if then.ty == e.ty {
+                for (o, x) in out.iter().zip(got) {
+                    self.emit(Inst::Set(*o, Expr::Op(x)));
+                }
+            } else {
+                self.opt_fill(*inner, &out, got);
+            }
+        }
         let t = self.out.pop().expect("the branch");
         self.emit_if(some, t, vec![]);
-        vec![]
+        out.into_iter().map(Operand::Local).collect()
     }
 
     /// `me.Wand` [items-1, R12.3]: the backend's function for the item answers its
@@ -7631,11 +8351,14 @@ impl Lw<'_> {
             me.set(ValTy::I32, Expr::Bin(BinOp::And, ValTy::I32, x, y))
         };
         let mut same = if ty.is_area() {
-            // The case, then a box's corners: `from`'s axes, then `to`'s.
-            let mut same = self.set(
+            // The case, then that shape's values: a box's corners (`from`'s axes,
+            // then `to`'s, either way round), a sphere's centre and radius, a
+            // column's base, radius and height, each size as the shape takes it.
+            let case = self.set(
                 ValTy::I32,
                 Expr::Bin(BinOp::Eq, ValTy::I32, av[0].clone(), bv[0].clone()),
             );
+            let mut boxed = Operand::I32(1);
             for k in 0..3 {
                 let (af, at, bf, bt) = (&av[1 + k], &av[4 + k], &bv[1 + k], &bv[4 + k]);
                 let (ff, tt) = (eq(self, af, bf), eq(self, at, bt));
@@ -7643,9 +8366,29 @@ impl Lw<'_> {
                 let kept = and(self, ff, tt);
                 let turned = and(self, ft, tf);
                 let axis = self.set(ValTy::I32, Expr::Bin(BinOp::Or, ValTy::I32, kept, turned));
-                same = and(self, same, axis);
+                boxed = and(self, boxed, axis);
             }
-            same
+            let (asr, acr, ach) = self.area_sizes(&av);
+            let (bsr, bcr, bch) = self.area_sizes(&bv);
+            let mut sphere = eq(self, &asr, &bsr);
+            let mut column = eq(self, &acr, &bcr);
+            let tall = eq(self, &ach, &bch);
+            column = and(self, column, tall);
+            for k in 0..3 {
+                let s = AREA_AT[1] + k;
+                let c = AREA_AT[2] + k;
+                let ps = eq(self, &av[s], &bv[s]);
+                sphere = and(self, sphere, ps);
+                let pc = eq(self, &av[c], &bv[c]);
+                column = and(self, column, pc);
+            }
+            let (is_sphere, is_column) = (
+                self.area_is(&av, AREA_SPHERE),
+                self.area_is(&av, AREA_COLUMN),
+            );
+            let shaped = self.pick32(is_column, column, boxed);
+            let shaped = self.pick32(is_sphere, sphere, shaped);
+            and(self, case, shaped)
         } else {
             let mut same = eq(self, &av[0], &bv[0]);
             for k in 1..3 {
@@ -7877,22 +8620,31 @@ impl Lw<'_> {
             return self.binary_cells(op, aty, av, bv);
         }
         // `min`, `max`: one of the two, whichever the comparison picks; the first
-        // of two alike.
+        // of two alike. Of floats a NaN never wins (IEEE maxNum, minNum): the first
+        // when the second is NaN, and the comparison of a NaN first fails, so the
+        // second; NaN only when both are [the owner's decision, 2026-12-05].
         if matches!(op, TB::Min | TB::Max) {
-            let ty = if aty.is_floating() || bty.is_floating() {
-                ValTy::F64
-            } else {
-                ValTy::I64
-            };
+            let float = aty.is_floating() || bty.is_floating();
+            let ty = if float { ValTy::F64 } else { ValTy::I64 };
             let pick = if op == TB::Max {
                 BinOp::GeS
             } else {
                 BinOp::LeS
             };
-            let first = self.set(
+            let mut first = self.set(
                 ValTy::I32,
                 Expr::Bin(pick, ty, av[0].clone(), bv[0].clone()),
             );
+            if float {
+                let second_nan = self.set(
+                    ValTy::I32,
+                    Expr::Bin(BinOp::Ne, ty, bv[0].clone(), bv[0].clone()),
+                );
+                first = self.set(
+                    ValTy::I32,
+                    Expr::Bin(BinOp::Or, ValTy::I32, first, second_nan),
+                );
+            }
             let out = self.temp(ty);
             self.emit_if(
                 first,
@@ -7996,7 +8748,10 @@ impl Lw<'_> {
                     vec![Operand::Local(r)]
                 }
             }
-            (_, Ty::Bool | Ty::Enum(_)) => vec![self.set(
+            // An enum whose cases carry values, compared with one of its cases that
+            // carries none (the checker takes no other): the same when the value is
+            // that case, its first flat value [A3].
+            (_, Ty::Bool | Ty::Enum(_) | Ty::Payload(_)) => vec![self.set(
                 ValTy::I32,
                 Expr::Bin(
                     cmp.expect("a comparison"),
@@ -8424,9 +9179,12 @@ impl Lw<'_> {
         }
     }
 
-    /// `return vals`: the `defer`s run first; a resumable function says it returned.
-    fn ret(&mut self, mut vals: Vec<Operand>) {
-        // The values are computed before the defers run: copy them out.
+    /// Leaving the body with `vals`: they are copied out first (the defers run
+    /// after they are computed), then every open block's reached `defer`s run,
+    /// innermost first, each `server { }` block ending after the defers of the
+    /// blocks inside it and before those of the blocks around it, which are
+    /// predicted code's own and run as such [H5, P2]. The values, copied.
+    fn unwind(&mut self, mut vals: Vec<Operand>) -> Vec<Operand> {
         let mut kept = Vec::new();
         for v in vals.drain(..) {
             match v {
@@ -8439,9 +9197,6 @@ impl Lw<'_> {
                 other => kept.push(other),
             }
         }
-        // Leaving through `server { }` blocks: each ends after the defers of the
-        // blocks inside it and before the defers of the blocks around it, which
-        // are predicted code's own and run as such.
         let mut upto = self.defer_blocks.len();
         for mark in self.server_blocks.clone().into_iter().rev() {
             let mark = mark.min(upto);
@@ -8454,6 +9209,17 @@ impl Lw<'_> {
             upto = mark;
         }
         self.run_defers(0, upto);
+        kept
+    }
+
+    /// Whether an open block has reached a `defer` a way out must run.
+    fn has_defers(&self) -> bool {
+        self.defer_blocks.iter().any(|b| !b.is_empty())
+    }
+
+    /// `return vals`: the `defer`s run first; a resumable function says it returned.
+    fn ret(&mut self, vals: Vec<Operand>) {
+        let mut kept = self.unwind(vals);
         if self.fails.is_some() {
             kept.insert(0, Operand::I32(-1));
             // A success carries no failure's values [A3].
@@ -8822,7 +9588,15 @@ impl Lw<'_> {
                 v
             }
             Ty::Bool | Ty::Enum(_) | Ty::Amount(_) | Ty::BlockState(_) => vec![Piece::Int],
-            Ty::Float | Ty::Angle | Ty::Time | Ty::Distance | Ty::Speed | Ty::Rate => {
+            Ty::Float
+            | Ty::Angle
+            | Ty::Time
+            | Ty::Distance
+            | Ty::Speed
+            | Ty::Acceleration
+            | Ty::Spin
+            | Ty::Rate
+            | Ty::Squared(_) => {
                 vec![Piece::Float]
             }
             Ty::Struct(s) => s.fields.iter().flat_map(|(_, t)| Self::shape(*t)).collect(),
@@ -8843,6 +9617,8 @@ impl Lw<'_> {
             // A wide thing is kept as it is: its lasting form finds it again.
             Ty::Thing(_) if wide_things() => vec![Piece::Long; 6],
             Ty::Thing(_) => vec![Piece::Handle, Piece::Long, Piece::Long],
+            // A found block is kept as it is: its cell is lasting.
+            Ty::FoundBlock => vec![Piece::Long; 5],
             // A player is kept by who they are: where they are connected and
             // their body are asked for again when the call goes on.
             Ty::Player => vec![Piece::Player],
@@ -8868,6 +9644,9 @@ impl Lw<'_> {
                     Piece::Long,
                     Piece::Long,
                     Piece::Long,
+                    // Its region: whether there is one, then its key.
+                    Piece::Int,
+                    Piece::Str,
                 ],
                 // A held value lasts one run: the checker keeps a stack from a wait.
                 Repr::Stack => vec![],
@@ -9784,6 +10563,14 @@ impl Lw<'_> {
             {
                 self.site_fill_handled(e)
             }
+            TK::OrElse { value: x, .. }
+            | TK::OrExit { value: x, .. }
+            | TK::OptOr { value: x, .. }
+            | TK::OptExit { value: x, .. }
+                if suspend::is_handled_wait(x) =>
+            {
+                self.site_handled(e)
+            }
             TK::Wait(..) => self.site_wait(e),
             TK::Call {
                 qualified: _,
@@ -9885,6 +10672,27 @@ impl Lw<'_> {
         }
     }
 
+    /// `wait x ?? d`, `wait x ?? return` and `slow() ?? d`: the wait's site, then
+    /// the `??` on what it gives, as on any value [decided by the owner,
+    /// 2026-11-20]. Out of line (call K).
+    #[inline(never)]
+    fn site_handled(&mut self, e: &TE) -> Vec<Operand> {
+        let (TK::OrElse { value: x, .. }
+        | TK::OrExit { value: x, .. }
+        | TK::OptOr { value: x, .. }
+        | TK::OptExit { value: x, .. }) = &e.kind
+        else {
+            unreachable!("`site_handled` lowers a wait's `??`")
+        };
+        let v = self.site_expr(x);
+        match &e.kind {
+            TK::OrElse { .. } => self.fill_or_else(e, v),
+            TK::OrExit { .. } => self.fill_or_exit(e, v),
+            TK::OptOr { .. } => self.opt_or_given(e, v),
+            _ => self.opt_exit_given(e, v),
+        }
+    }
+
     /// [`Self::expr_or_else`] over a fill waited for, its values `v` given by its
     /// site [world-fill]. A copy, so the plain path's frames stay as they were
     /// (call K).
@@ -9983,6 +10791,8 @@ impl Lw<'_> {
             .as_ref()
             .and_then(|r| r.hidden.get(&Hidden::FillJob(e.range.start)).copied());
         let fails = self.fill_fails(e);
+        // What it gives: the count, or an `Edit` (the count, then its job) [TIER-2 A6].
+        let gives = flat(e.ty).len();
         let mut tys = vec![ValTy::I32];
         tys.extend(flat(e.ty));
         tys.extend(fail_flat(fails));
@@ -10009,24 +10819,42 @@ impl Lw<'_> {
             args: vec![key.clone(), Operand::Local(job)],
             results: vec![taken, ptr, len],
         });
-        self.emit_if(
-            Operand::Local(taken),
-            vec![
-                Inst::Call {
-                    callee: Callee::Func(FILL_DONE.into()),
-                    args: vec![Operand::Local(ptr), Operand::Local(len)],
-                    results: outs.clone(),
-                },
-                Inst::Set(done, Expr::Op(Operand::I32(1))),
-            ],
-            vec![],
-        );
+        // The count, then, for an `Edit`, its job; then the failure's values.
+        let mut done_outs = vec![outs[0], outs[1]];
+        done_outs.extend(outs[1 + gives..].iter().copied());
+        let mut on_done = vec![Inst::Call {
+            callee: Callee::Func(FILL_DONE.into()),
+            args: vec![Operand::Local(ptr), Operand::Local(len)],
+            results: done_outs,
+        }];
+        if gives == 2 {
+            on_done.push(Inst::Set(outs[2], Expr::Op(Operand::Local(job))));
+        }
+        on_done.push(Inst::Set(done, Expr::Op(Operand::I32(1))));
+        self.emit_if(Operand::Local(taken), on_done, vec![]);
         let resumed = self.out.pop().expect("the resume");
-        // -- starting: the fill asked for --
+        // -- starting: the edit asked for --
         self.out.push(Vec::new());
         self.plain += 1;
         let mut args = Vec::new();
-        if let TK::HostCall { args: given, .. } = &call.kind {
+        let mut glue = FILL;
+        if let TK::HostCall {
+            binding,
+            receiver,
+            args: given,
+            ..
+        } = &call.kind
+        {
+            glue = self
+                .names
+                .edits
+                .iter()
+                .find(|(b, _)| b == binding)
+                .map_or(FILL, |(_, g)| *g);
+            // A revert's edit is its receiver [TIER-2 A6].
+            if glue == REVERT {
+                args.extend(self.expr(receiver));
+            }
             for a in given {
                 args.extend(self.expr(a));
             }
@@ -10034,9 +10862,9 @@ impl Lw<'_> {
         self.plain -= 1;
         let asked = self.temp(ValTy::I64);
         let mut results = vec![outs[0], asked];
-        results.extend(outs[2..].iter().copied());
+        results.extend(outs[1 + gives..].iter().copied());
         self.emit(Inst::Call {
-            callee: Callee::Func(FILL.into()),
+            callee: Callee::Func(glue.into()),
             args,
             results,
         });
@@ -12050,6 +12878,7 @@ fn map_row_ty(key: Ty, value: Ty) -> Ty {
         name: String::new(),
         fields: vec![("key".into(), key), ("value".into(), value)],
         unique: false,
+        host: false,
     })
 }
 

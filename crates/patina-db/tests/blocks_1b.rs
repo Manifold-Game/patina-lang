@@ -477,6 +477,71 @@ fn a_roll_kept_in_a_local_is_a_list_whose_stacks_are_each_handed_on() {
     );
 }
 
+/// A roll made and only read, `Loot.roll(@t).count`: no one is given its stacks, so
+/// the build says they vanish (P0706), where the roll is made and naming what is
+/// read, rather than leaving it to the engine's backstop when the run ends holding
+/// them. Read inside text or through `first`, the same; kept with `let`, read and
+/// handed on, nothing is said.
+#[test]
+fn a_roll_only_read_through_a_property_vanishes_where_it_is_made() {
+    const ROLL: &str = "Loot.roll(@game:sprout_pick)";
+    for (body, read) in [
+        (
+            format!(
+                "        let n = {ROLL}.count
+        print(\"{{n}}\")
+"
+            ),
+            "count",
+        ),
+        (
+            format!(
+                "        print(\"{{{ROLL}.count}} stacks\")
+"
+            ),
+            "count",
+        ),
+        (
+            format!(
+                "        if let one = {ROLL}.first {{
+            print(\"{{one.count}}\")
+        }}
+"
+            ),
+            "first",
+        ),
+    ] {
+        let src = placed(&body);
+        let b = built(&src);
+        let vanished: Vec<_> = b.diagnostics.iter().filter(|d| d.code == "P0706").collect();
+        assert_eq!(vanished.len(), 1, "{body}: {:?}", b.diagnostics);
+        let d = vanished[0];
+        assert_eq!(
+            d.message,
+            format!(
+                "`{ROLL}` would vanish here: only its `{read}` is read, and it's never given to anyone."
+            ),
+            "{body}"
+        );
+        let at = src.find(ROLL).unwrap() as u32;
+        assert_eq!(
+            (d.range.start, d.range.end),
+            (at, at + ROLL.len() as u32),
+            "{body}"
+        );
+    }
+    // Kept, read, and handed on.
+    let kept = placed(&format!(
+        "        let drops = {ROLL}
+        print(\"{{drops.count}} stacks\")
+        for stack in drops {{
+            world.drop(stack, at: block.position)
+        }}
+"
+    ));
+    assert_eq!(errors(&kept), Vec::<&str>::new());
+}
+
 /// A sprout that needs `Jar`, and the jar `jar` (its members).
 fn needing(jar: &str, sprout: &str) -> String {
     format!("component Jar {{\n{jar}}}\n\nblock Sprout {{\n    needs jar: Jar\n{sprout}}}\n")
@@ -545,4 +610,144 @@ fn a_component_kept_on_a_cell_runs_only_when_its_block_calls_it() {
         "",
     );
     assert!(errors(&entity).contains(&"P0465"), "{:?}", errors(&entity));
+}
+
+/// A jar that keeps a count, coins and a map of stacks, needed by the sprout, with
+/// `jar`'s other members `extra` [B3].
+fn holding(extra: &str) -> String {
+    format!(
+        "pub amount Coins\n\n{}",
+        needing(
+            &format!(
+                "    var count = 0\n    var coins: Coins = Coins.zero\n    var stacks: [int: ItemStack] = [:]\n{extra}\n    pub fn fill() {{\n        coins.merge(Coins.mint(3, reason: \"jar\"))\n        stacks[count] = ItemStack.mint(@game:petal, count: 2, reason: \"jar\")\n        count += 1\n    }}\n"
+            ),
+            "    on placed(by: Player?) {\n        jar.fill()\n    }\n",
+        )
+    )
+}
+
+/// The build of `src` with a petal to mint.
+fn built_with_petal(
+    src: &str,
+    backend: std::sync::Arc<patina_manifold::Backend>,
+) -> patina_db::Build {
+    let mut db = patina_db::Db::new(backend);
+    let mut assets = sprout_assets();
+    assets.add("item", "game:petal");
+    db.set_assets(assets);
+    db.set_uses(vec!["build.state".into(), "item.give".into()]);
+    db.set_file("scripts/sprout.pta", src.to_string());
+    db.build(MOD, &Default::default())
+}
+
+/// B3: coins and a map of items or coins in a component a block needs are kept in
+/// the engine's item cells on the block. The cell's record keeps the rest, the
+/// maps' rows last as one opaque field; the coins are not in it. The component's
+/// cell ops are the block forms, and its record has codecs of its own.
+#[test]
+fn items_and_coins_a_block_needs_are_kept_in_its_cells() {
+    let backend = backend().expect("an engine checkout");
+    let b = built_with_petal(&holding(""), backend);
+    let linked = linked(b);
+    let (path, text) = linked
+        .data_files
+        .iter()
+        .find(|(p, _)| p.starts_with("data/block_components/"))
+        .expect("the jar's declaration");
+    assert_eq!(path, "data/block_components/jar.ron");
+    let count = text.find("(name: \"count\", kind: I64)").expect(text);
+    let rows = text.find("(name: \"stacks\", kind: Opaque)").expect(text);
+    assert!(count < rows, "the rows last: {text}");
+    assert!(
+        !text.contains("\"coins\""),
+        "no coins in the record: {text}"
+    );
+    let names: Vec<&str> = linked
+        .pir
+        .functions
+        .iter()
+        .map(|f| f.name.as_str())
+        .collect();
+    for want in [
+        "patina.amount.block.put",
+        "patina.amount.block.put_at",
+        "patina.part.decode.game:jar#block",
+        "patina.part.encode.game:jar#block",
+    ] {
+        assert!(names.contains(&want), "{want} in {names:?}");
+    }
+}
+
+/// B3: the undo choice. A cell component that keeps only values is brought back by
+/// an editor's revert (`undo: Include`, the engine's default, written out); one that
+/// keeps items or coins is not (`undo: Exclude`), as the engine keeps its item cells
+/// and every container's contents out of undo.
+#[test]
+fn a_cell_component_holding_items_is_kept_out_of_undo() {
+    let undo_of = |linked: &patina_manifold::Linked| {
+        let (_, text) = linked
+            .data_files
+            .iter()
+            .find(|(p, _)| p.starts_with("data/block_components/"))
+            .expect("the jar's declaration");
+        let at = text.find("undo: ").expect(text);
+        text[at..].lines().next().unwrap().to_string()
+    };
+    let values = linked(built(&needing(
+        "    sync var count = 0\n\n    pub fn add() {\n        count += 1\n    }\n",
+        "    on placed(by: Player?) {\n        jar.add()\n    }\n",
+    )));
+    assert_eq!(undo_of(&values), "undo: Include,");
+    let backend = backend().expect("an engine checkout");
+    let items = linked(built_with_petal(&holding(""), backend));
+    assert_eq!(undo_of(&items), "undo: Exclude,");
+}
+
+/// B3: a component a block needs that keeps only coins has no record on the cell,
+/// so no declaration; a `sync var` of coins and a map of plain values are refused
+/// (P0456); and an engine without block cells keeps none (a build error).
+#[test]
+fn coins_alone_have_no_record_and_what_a_cell_cant_keep_is_refused() {
+    let backend = backend().expect("an engine checkout");
+    let coins = format!(
+        "pub amount Coins\n\n{}",
+        needing(
+            "    var coins: Coins = Coins.zero\n\n    pub fn fill() {\n        coins.merge(Coins.mint(3, reason: \"jar\"))\n    }\n",
+            "    on placed(by: Player?) {\n        jar.fill()\n    }\n",
+        )
+    );
+    let linked = linked(built_with_petal(&coins, backend.clone()));
+    assert!(
+        !linked
+            .data_files
+            .iter()
+            .any(|(p, _)| p.starts_with("data/block_components/")),
+        "no record"
+    );
+    for (jar, why) in [
+        (
+            "    sync var coins: Coins = Coins.zero\n",
+            "players' machines are not sent",
+        ),
+        ("    var seen: [int: int] = [:]\n", "type a block's cell"),
+    ] {
+        let src = format!("pub amount Coins\n\n{}", needing(jar, ""));
+        let b = built_with_petal(&src, backend.clone());
+        assert!(
+            b.diagnostics
+                .iter()
+                .any(|d| d.code == "P0456" && d.message.contains(why)),
+            "{why}: {:#?}",
+            b.diagnostics
+        );
+    }
+    let older = without(&["block_cells"]).expect("an engine checkout");
+    let b = built_with_petal(&holding(""), older);
+    assert!(
+        b.diagnostics
+            .iter()
+            .any(|d| d.is_error() && d.message.contains("block_cells")),
+        "{:#?}",
+        b.diagnostics
+    );
 }

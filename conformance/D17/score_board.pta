@@ -1,0 +1,14 @@
+// D17: plain numbers are `int` (whole numbers) and `float` (decimals). Written out whole from examples/decisions/D17/01-int-and-float.decided.pta.
+
+component Tally {
+    var score = 0          // int: whole numbers
+    let multiplier = 1.5   // float: decimals
+
+    var best = 0.0
+
+    on use(by) {
+        score += 1
+        let points = score * multiplier      // an int used where a float is wanted becomes that float
+        if points > best { best = points }
+    }
+}

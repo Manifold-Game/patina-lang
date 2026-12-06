@@ -1,0 +1,16 @@
+// C6: `+=`, `-=`, `*=` and `/=` exist; `++` and `--` don't. Written out whole from examples/decisions/C6/01-snippet.decided.pta.
+
+component Runner {
+    var coins = 0
+    var health = 20
+    var speed = 4m/s
+
+    pub fn collect(amount: int) {
+        coins += amount
+    }
+
+    on touch(other: Entity) {
+        health -= 5
+        speed *= 2
+    }
+}

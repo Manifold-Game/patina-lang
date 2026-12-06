@@ -1,0 +1,23 @@
+// The shop (TIER-2 D7, D8): the charge, then a row for each of the shop's offers, its
+// button greyed while the charge is below the row's cost.
+UiDocument(format_version: 1, root: Screen(
+    title: Literal("Shop"),
+    subject: Me,
+    modal: false,
+    root: VBox(spacing: 4.0, align: Stretch, children: [
+        Label(text: Bind("me/patina-screen-rows:shop.charge")),
+        ForEach(binding: "me/patina-screen-rows:shop.offers", item_var: "o",
+            direction: Vertical, spacing: 2.0, template:
+            HBox(spacing: 6.0, align: Center, children: [
+                Button(label: Bind("o.name"),
+                    action: Request(request: "patina-screen-rows:shop.pick",
+                        args: [Bind("o.kind")]),
+                    enabled_when: Some(Ge(left: "me/patina-screen-rows:shop.charge",
+                        right: Bind("o.cost")))),
+                Label(text: Bind("o.cost")),
+            ])),
+        Label(text: Literal("Out of charge"),
+            visible_when: Some(Lt(left: "me/patina-screen-rows:shop.charge",
+                right: Literal(F32(50.0))))),
+    ]),
+))

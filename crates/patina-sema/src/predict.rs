@@ -76,7 +76,7 @@ struct Unsafe {
 struct Summary {
     unsafe_: Option<Unsafe>,
     /// The first call it makes through a trait, itself or through what it calls:
-    /// not built in a predicted handler, inside `server { }` or out.
+    /// the server's, so another mod's predicted code doesn't call it.
     through_trait: Option<Unsafe>,
     /// The first synced var its code changes, itself or through what it calls:
     /// fine in predicted code, a disagreement inside `server { }` (which only the
@@ -98,7 +98,10 @@ struct Summary {
 }
 
 /// `CoinPurse` to `coin_purse`, as part keys spell a component.
+/// A dependency's component held under its mod's name (`beltworks.Conveyor`, X1)
+/// is keyed by its own name.
 pub fn snake(name: &str) -> String {
+    let name = name.rsplit('.').next().unwrap_or(name);
     let mut out = String::new();
     for (i, c) in name.chars().enumerate() {
         if c.is_ascii_uppercase() {
@@ -184,6 +187,9 @@ enum Op {
     Start,
     /// `world.all(…)`: a question of the server's world.
     Query,
+    /// `if mod x`: whether a dependency loaded, which the engine answers the server
+    /// alone (`calls.is-loaded`, E2).
+    ModLoaded(String),
     /// A call through a trait, by its name (`Freezable.freeze`).
     Trait(String),
     Amount,
@@ -578,7 +584,8 @@ impl Pass<'_> {
                     }
                     let key = args.first().and_then(|a| match &a.kind {
                         ExprKind::Str(s) | ExprKind::Asset(s) => Some(s.clone()),
-                        // A motion's kind is its struct's name in the mod's.
+                        // A motion's kind: its struct's name in the struct's mod's
+                        // (`base-player:dash`), as the checker named it (K1c).
                         ExprKind::ToTrait { name, .. } => Some(name.clone()),
                         _ => None,
                     });
@@ -648,18 +655,12 @@ impl Pass<'_> {
                 w.stmt,
             ),
             ExprKind::Query { .. } => (w.found)(Op::Query, at, w.in_server, w.stmt),
-            ExprKind::TraitCall { name, .. } => {
-                (w.found)(Op::Trait(name.clone()), at, w.in_server, w.stmt)
-            }
-            ExprKind::Mint { .. } | ExprKind::AmountVar { .. } | ExprKind::AmountHeld { .. } => {
-                (w.found)(Op::Amount, at, w.in_server, w.stmt)
-            }
-            ExprKind::Wait(_) => (w.found)(Op::Wait, at, w.in_server, w.stmt),
-            // A draw from the world's seed is the server's [T4].
-            ExprKind::Random { .. } => (w.found)(
+            // A `Script` another mod's data names runs in that mod, which offers it
+            // to the server's calls only [Q1; the owner's decision, 2026-12-05].
+            ExprKind::ScriptCall { .. } => (w.found)(
                 Op::Host {
-                    name: "random".to_string(),
-                    class: crate::prelude::Predicted::Server,
+                    name: "a `Script` another mod's data names".into(),
+                    class: Predicted::Server,
                     target: None,
                     key: None,
                 },
@@ -667,6 +668,19 @@ impl Pass<'_> {
                 w.in_server,
                 w.stmt,
             ),
+            ExprKind::ModLoaded(id) => {
+                (w.found)(Op::ModLoaded(id.clone()), at, w.in_server, w.stmt)
+            }
+            ExprKind::TraitCall { name, .. } => {
+                (w.found)(Op::Trait(name.clone()), at, w.in_server, w.stmt)
+            }
+            ExprKind::Mint { .. } | ExprKind::AmountVar { .. } | ExprKind::AmountHeld { .. } => {
+                (w.found)(Op::Amount, at, w.in_server, w.stmt)
+            }
+            ExprKind::Wait(_) => (w.found)(Op::Wait, at, w.in_server, w.stmt),
+            // A draw in predicted code is the run's, seeded from the call's seed (the
+            // world's prediction salt, the player, the input tick and the handler),
+            // the same on both machines: nothing to refuse [P7].
             ExprKind::Call {
                 component,
                 func,
@@ -685,7 +699,8 @@ impl Pass<'_> {
         match target? {
             "Reaction.start_cooldown_of" => Some((1, cooldown_key(self.mod_id, key?), 0)),
             "Client.play_sound" => Some((5, key?.to_string(), 0)),
-            "Entity.start_motion" => Some((3, format!("{}:{}", self.mod_id, key?), 0)),
+            // The kind as the call names it: the struct's mod's (K1c).
+            "Entity.start_motion" => Some((3, key?.to_string(), 0)),
             "Entity.stop_motion" => Some((4, String::new(), 0)),
             "Client.play_fx" => Some((6, key?.to_string(), 0)),
             _ => None,
@@ -822,6 +837,7 @@ pub fn check(
                     Op::Emit(e) => Some(format!("emits `{e}`")),
                     Op::Start => Some("starts a task".into()),
                     Op::Query => Some("asks `world.all`".into()),
+                    Op::ModLoaded(id) => Some(format!("asks whether `{id}` loaded")),
                     Op::Trait(f) => {
                         let what = format!("calls `{f}` through a trait");
                         if s.through_trait.is_none() {
@@ -1312,19 +1328,32 @@ pub fn check(
                         )
                         .help("The player's machine has only what it can see."),
                     )),
+                    // Whether a mod loaded is the engine's answer to the server
+                    // (`calls.is-loaded`, E2): the player's machine isn't asked.
+                    Op::ModLoaded(id) if !in_server => out.push(wrap_fix(
+                        Diagnostic::error(
+                            "P0835",
+                            at,
+                            format!(
+                                "`if mod` asks the engine whether `{id}` loaded, which only the server answers, so in predicted code it goes in `server {{ }}`"
+                            ),
+                        )
+                        .help("Wrap it in `server { }`, so the player's machine skips it and the server runs it once."),
+                    )),
                     // A thing may be another mod's, and the engine gives a predicted
-                    // run only the presser's own components: not built in either
-                    // half of a predicted handler in this compiler.
-                    Op::Trait(f) => out.push(
+                    // run only the presser's own components: outside `server { }`
+                    // it is the server's to call. Inside, code has a server
+                    // handler's powers [P3; the owner's decision, 2026-12-04].
+                    Op::Trait(f) if !in_server => out.push(wrap_fix(
                         Diagnostic::error(
                             "P0849",
                             at,
                             format!(
-                                "`{f}` is called through a trait, which isn't built in a `predicted` handler in this compiler yet."
+                                "`{f}` is called through a trait, and the thing may be another mod's, which only the server has: in predicted code it goes in `server {{ }}`"
                             ),
                         )
-                        .help("Make the call from a handler that isn't predicted: `emit` an event in `server { }` and call from its handler."),
-                    ),
+                        .help("The player's machine predicts only its own body's components; inside `server { }` the call is the server's."),
+                    )),
                     Op::Amount if !in_server => out.push(wrap_fix(Diagnostic::error(
                         "P0837",
                         at,
@@ -1384,24 +1413,8 @@ pub fn check(
                     // itself would.
                     Op::Call(c, f, _) => {
                         let callee = &components[c as usize].fns[f];
-                        // A call through a trait is not built in either half.
-                        if let Some(u) = summaries
-                            .get(&(c as usize, f))
-                            .and_then(|s| s.through_trait.as_ref())
-                        {
-                            let line = line_of(&u.file, u.range);
-                            out.push(
-                                Diagnostic::error(
-                                    "P0849",
-                                    at,
-                                    format!(
-                                        "`{}` {} ({} line {line}), which isn't built in a `predicted` handler in this compiler yet.",
-                                        callee.name, u.what, u.file
-                                    ),
-                                )
-                                .help("Make the call from a handler that isn't predicted: `emit` an event in `server { }` and call from its handler."),
-                            );
-                        }
+                        // A call through a trait is the server's here, as in a
+                        // server handler [the owner's decision, 2026-12-04].
                         if let Some(u) = summaries
                             .get(&(c as usize, f))
                             .and_then(|s| s.synced.as_ref())

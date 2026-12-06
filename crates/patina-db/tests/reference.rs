@@ -9,7 +9,9 @@
 //!   `data/quests/harvest.ron`, `ui/screens/board.ui.ron`, the shape ledger
 //!   `.patina/shapes.txt` its build is given); `uses=` lists the mod's
 //!   permissions; `id=` is its mod id (`game` when not given); `deps=` names other
-//!   groups of the page whose `pub` surfaces it is built against.
+//!   groups of the page whose `pub` surfaces it is built against; `without=` names
+//!   engine contract flags it is built as if the engine lacked (what an older
+//!   engine says).
 //!   ```` ```ron ````, ```` ```text ```` and ```` ```toml ```` blocks are checked only as
 //!   files of a group (`mod=`); a group's `mod.toml` gives its permissions, which its
 //!   calls are held against (P0445), whether it is a contract mod (P0448), and which
@@ -90,6 +92,7 @@ struct Example {
     warns: BTreeSet<String>,
     uses: Vec<String>,
     deps: Vec<String>,
+    without: Vec<String>,
 }
 
 /// The examples of a page, in order of first line: each lone ```` ```patina ````
@@ -142,6 +145,7 @@ fn examples(page: &str) -> Result<Vec<Example>, String> {
                 "warns" => g.warns.extend(list()),
                 "uses" => g.uses.extend(list()),
                 "deps" => g.deps.extend(list()),
+                "without" => g.without.extend(list()),
                 _ => return Err(format!("line {}: unknown attribute `{k}`", f.line)),
             }
         }
@@ -158,7 +162,10 @@ fn examples(page: &str) -> Result<Vec<Example>, String> {
 /// kind the scripts declare.
 fn build(backend: &Arc<Backend>, ex: &Example, deps: Vec<Interface>) -> Db {
     use patina_manifold::{assets as host_assets, block_defs, brain_defs};
-    let mut db = Db::new(Arc::clone(backend));
+    let mut db = Db::new(match ex.without.is_empty() {
+        true => Arc::clone(backend),
+        false => review_backend_support::without(&ex.without).expect("an engine"),
+    });
     let mut known = base_assets().clone();
     db.set_uses(ex.uses.clone());
     db.set_interfaces(deps);
@@ -239,6 +246,7 @@ fn base_assets() -> &'static patina_sema::Assets {
     BASE.get_or_init(|| {
         let mut known =
             patina_sema::Assets::parse(&review_backend_support::read("examples/assets.txt"));
+        review_backend_support::add_base_sockets(&mut known);
         let engine = review_backend_support::engine().expect("an engine");
         let content = patina_host::read_engine_content(&engine).expect("the engine's content list");
         patina_manifold::assets::add_engine(&mut known, &content);

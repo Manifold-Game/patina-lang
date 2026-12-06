@@ -364,9 +364,14 @@ impl Host for Stub {
                 self.event(name.clone(), args);
                 vals(vec![])
             }
-            // `print(…)`: the line, at its level.
-            n if n.starts_with(patina_ir::PRINT) => {
-                let level = n[patina_ir::PRINT.len()..].parse().unwrap_or(0);
+            // `print(…)`: the line, at its level; text for each reader as its
+            // message's bytes.
+            n if n.starts_with(patina_ir::PRINT) || n.starts_with(patina_ir::PRINT_TEXT) => {
+                let level = n
+                    .rsplit('.')
+                    .next()
+                    .and_then(|l| l.parse().ok())
+                    .unwrap_or(0);
                 let text = mem.read(args[0].i32() as u32, args[1].i32() as u32)?;
                 self.printed
                     .push((level, String::from_utf8_lossy(text).into_owned()));
@@ -705,13 +710,42 @@ impl<'m> World<'m> {
                 }
                 vec![Val::I32(rows as i32), Val::I32(items.len() as i32)]
             }
+            // A struct setting: each field's values in turn.
+            // A place setting: its three axes [A2].
+            Const::Struct(axes) if matches!(inner, Ty::Host(h) if h.repr == patina_sema::Repr::Point) => {
+                axes.iter()
+                    .flat_map(|c| self.const_vals(Ty::Distance, c))
+                    .collect()
+            }
+            Const::Struct(fields) => {
+                let Ty::Struct(st) = inner else {
+                    panic!("a struct's type: {ty:?}")
+                };
+                let mut v = Vec::new();
+                for (c, (_, t)) in fields.iter().zip(&st.fields) {
+                    v.extend(self.const_vals(*t, c));
+                }
+                v
+            }
             Const::Int(n) => vec![Val::I64(*n)],
             Const::Bool(b) => vec![Val::I32(i32::from(*b))],
             Const::Float(b) => vec![Val::F64(f64::from_bits(*b))],
             Const::Enum(_, case) => vec![Val::I32(i32::from(*case))],
-            Const::Case(case) => {
-                let mut v: Vec<Val> = flat(inner).into_iter().map(Val::zero).collect();
-                v[0] = Val::I32(i32::from(*case));
+            // Its case, then every case's values: its own as written, the others'
+            // at zero [A3; Q45].
+            Const::Case(case, values) => {
+                let Ty::Payload(p) = inner else {
+                    panic!("a case's type: {ty:?}")
+                };
+                let mut v = vec![Val::I32(i32::from(*case))];
+                for (ci, (_, fields)) in p.cases.iter().enumerate() {
+                    for (k, (_, t)) in fields.iter().enumerate() {
+                        match values.get(k).filter(|_| ci == usize::from(*case)) {
+                            Some(c) => v.extend(self.const_vals(*t, c)),
+                            None => v.extend(flat(*t).into_iter().map(Val::zero)),
+                        }
+                    }
+                }
                 v
             }
             Const::Str(s) | Const::Asset(s) | Const::Part(s) => {

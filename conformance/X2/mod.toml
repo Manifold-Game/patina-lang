@@ -1,0 +1,26 @@
+# X2: contracts between mods live below both: the base library, or a contract mod.
+# Written out whole from examples/decisions/X2/01-below-both-the-base-library-or-a-contract-mod.decided.toml.
+
+# frostcraft/mod.toml
+[mod]
+id = "frostcraft"
+version = "1.4.0"
+
+[dependencies]
+base = "0.3"            # Freezable lives here
+power-grid = "1"
+
+# beltworks/mod.toml
+[mod]
+id = "beltworks"
+version = "2.1.0"
+
+[dependencies]
+base = "0.3"            # Freezable lives here
+power-grid = "1"
+
+# a community contract mod
+[mod]
+id = "power-grid"
+version = "1.0.0"
+kind = "contract"       # traits, events, enums, structs: no behaviour

@@ -1,0 +1,9 @@
+// C8: types are Capitalized and values lowercase, and the compiler enforces it. Written out whole from examples/decisions/C8/01-a-rule-the-compiler-enforces.decided.pta.
+
+component CoinPurse {   // types: Capitalized
+    var coins = 0       // values: lowercase
+
+    pub fn add(amount: int) {
+        coins += amount
+    }
+}

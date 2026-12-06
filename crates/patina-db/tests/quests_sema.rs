@@ -761,7 +761,7 @@ component Book {
                 5,
                 "float".to_string(),
                 "P0920",
-                "a map's keys are ints, strings, players, entities, enum cases or teams in this compiler, and this is a float"
+                "a map's keys are ints, strings, players, entities, enum cases, teams or item ids in this compiler, and this is a float"
                     .to_string()
             ),
             (

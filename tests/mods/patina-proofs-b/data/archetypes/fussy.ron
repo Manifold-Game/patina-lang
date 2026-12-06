@@ -1,0 +1,7 @@
+// A Fussy: its start fails until a Mark is in the world.
+Archetype(id: "patina-proofs-b:fussy", persistence: Saved,
+    components: {
+        "manifold-sim:position": (),
+        "patina-proofs-b:fussy": (),
+        "patina-proofs-b:fussy--public": (),
+    })

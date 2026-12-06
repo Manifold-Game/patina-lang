@@ -30,6 +30,9 @@ use crate::wire;
 
 /// `position(handle) -> (x, y, z)`: where an entity is.
 pub const POSITION: &str = "patina.host.position";
+/// `world_place(entity: i64, x, y, z: f64) -> (f64, f64, f64)`: a place in the
+/// entity's frame, in its world [A2; r8/lang].
+pub const WORLD_PLACE: &str = "patina.host.world_place";
 /// `owner(handle) -> Player?`: the player an entity belongs to (whether there is
 /// one, then the player's five values).
 pub const OWNER: &str = "patina.host.entity.owner";
@@ -109,23 +112,70 @@ impl Glue<'_> {
 
     /// [`POSITION`]: the entity's row, read for its pose.
     pub fn position_fn(&self, m: &mut Module) -> Result<Function, String> {
+        let mut b = FnBuilder::new(
+            POSITION,
+            vec![ValTy::I64],
+            vec![ValTy::F64, ValTy::F64, ValTy::F64],
+        );
+        let first = self.pose_row(&mut b, m)?;
+        let x = b.load(MemTy::F64, l(first), 32);
+        let y = b.load(MemTy::F64, l(first), 40);
+        let z = b.load(MemTy::F64, l(first), 48);
+        b.ret(vec![l(x), l(y), l(z)]);
+        Ok(b.finish())
+    }
+
+    /// [`WORLD_PLACE`]: the entity's row, read for its pose; the place written in
+    /// the entity's frame (x east, y up, z south as it was placed) turned about
+    /// the up axis by its yaw, as the engine turns it (`Quat::from_rotation_y`: a
+    /// positive yaw turns left), and moved to its feet [A2; r8/lang]. The sine and
+    /// cosine are the language's own, the engine's bits on every host [P7].
+    pub fn world_place_fn(&self, m: &mut Module) -> Result<Function, String> {
+        use patina_ir::maths::{COS, SIN};
+        let mut b = FnBuilder::new(
+            WORLD_PLACE,
+            vec![ValTy::I64, ValTy::F64, ValTy::F64, ValTy::F64],
+            vec![ValTy::F64, ValTy::F64, ValTy::F64],
+        );
+        let (ox, oy, oz) = (b.param(1), b.param(2), b.param(3));
+        let first = self.pose_row(&mut b, m)?;
+        let x = b.load(MemTy::F64, l(first), 32);
+        let y = b.load(MemTy::F64, l(first), 40);
+        let z = b.load(MemTy::F64, l(first), 48);
+        // The yaw is an `f32` in radians, read as its bits.
+        let yaw = b.load(MemTy::I32, l(first), 56);
+        let yaw = b.un(UnOp::F32BitsToF64, ValTy::I32, l(yaw));
+        let s = b.call_fn(SIN, vec![l(yaw)], &[ValTy::F64])[0];
+        let c = b.call_fn(COS, vec![l(yaw)], &[ValTy::F64])[0];
+        // x' = x·cos + z·sin, z' = z·cos − x·sin.
+        let xc = b.set(ValTy::F64, Expr::Bin(BinOp::Mul, ValTy::F64, l(ox), l(c)));
+        let zs = b.set(ValTy::F64, Expr::Bin(BinOp::Mul, ValTy::F64, l(oz), l(s)));
+        let tx = b.set(ValTy::F64, Expr::Bin(BinOp::Add, ValTy::F64, l(xc), l(zs)));
+        let zc = b.set(ValTy::F64, Expr::Bin(BinOp::Mul, ValTy::F64, l(oz), l(c)));
+        let xs = b.set(ValTy::F64, Expr::Bin(BinOp::Mul, ValTy::F64, l(ox), l(s)));
+        let tz = b.set(ValTy::F64, Expr::Bin(BinOp::Sub, ValTy::F64, l(zc), l(xs)));
+        let wx = b.set(ValTy::F64, Expr::Bin(BinOp::Add, ValTy::F64, l(x), l(tx)));
+        let wy = b.set(ValTy::F64, Expr::Bin(BinOp::Add, ValTy::F64, l(y), l(oy)));
+        let wz = b.set(ValTy::F64, Expr::Bin(BinOp::Add, ValTy::F64, l(z), l(tz)));
+        b.ret(vec![l(wx), l(wy), l(wz)]);
+        Ok(b.finish())
+    }
+
+    /// The first parameter's entity's row, read for its pose: where the row is. A
+    /// gone entity fails the run.
+    fn pose_row(&self, b: &mut FnBuilder, m: &mut Module) -> Result<Local, String> {
         let iface = self.entity_if();
         let (read, sig) = self.import(m, &iface, "read-entities")?;
         let ret = self.types.result_of(&iface, "read-entities")?;
         let (po, _, _) = self.types.result_payload(&ret)?;
         let gone = "the entity is gone, so it has no position";
         let (gp, gl) = (m.data(gone.as_bytes().to_vec()), gone.len() as i32);
-        let mut b = FnBuilder::new(
-            POSITION,
-            vec![ValTy::I64],
-            vec![ValTy::F64, ValTy::F64, ValTy::F64],
-        );
-        let handles = Self::alloc(&mut b, 8, 8);
+        let handles = Self::alloc(b, 8, 8);
         b.store(MemTy::I64, l(handles), 0, l(b.param(0)));
-        let rp = Self::alloc(&mut b, self.types.size(&ret).max(16), 8);
+        let rp = Self::alloc(b, self.types.size(&ret).max(16), 8);
         // fields: pose (bit 0).
         let args = vec![l(handles), i32c(8), i32c(1), l(rp)];
-        self.checked_read(&sig, &args, &b)?;
+        self.checked_read(&sig, &args, b)?;
         b.emit(Inst::Call {
             callee: read,
             args,
@@ -133,16 +183,9 @@ impl Glue<'_> {
         });
         // (In a timer's code, one of the tick's limits stops the timers.)
         let zero = Operand::F64(0f64.to_bits());
-        self.tick_limit(
-            &mut b,
-            m,
-            &ret,
-            rp,
-            None,
-            vec![zero.clone(), zero.clone(), zero],
-        )?;
+        self.tick_limit(b, m, &ret, rp, None, vec![zero.clone(), zero.clone(), zero])?;
         self.refuse_saying(
-            &mut b,
+            b,
             m,
             &ret,
             rp,
@@ -151,7 +194,7 @@ impl Glue<'_> {
             &[("too-large", Self::TOO_MUCH)],
         )?;
         let rows = b.load(MemTy::I32, l(rp), po);
-        let (first, count) = Self::rows_of(&mut b, rows);
+        let (first, count) = Self::rows_of(b, rows);
         let present = b.set(ValTy::I32, Expr::Op(i32c(0)));
         b.if_(l(count), |b| {
             let fields = b.load(MemTy::I32, l(first), 16);
@@ -168,11 +211,7 @@ impl Glue<'_> {
                 &[],
             );
         });
-        let x = b.load(MemTy::F64, l(first), 32);
-        let y = b.load(MemTy::F64, l(first), 40);
-        let z = b.load(MemTy::F64, l(first), 48);
-        b.ret(vec![l(x), l(y), l(z)]);
-        Ok(b.finish())
+        Ok(first)
     }
 
     /// [`OWNER`]: the entity's row, read for its owner alone (so a row with nothing
@@ -303,6 +342,7 @@ impl Glue<'_> {
         let by_components = self.types.case(&which, "components")?;
         let which_at = at[0] + self.types.variant_payload(&which)?;
         let (shape_some, a_shape) = self.types.option_payload(&shape)?;
+        let (space_some, _) = self.types.option_payload(&space)?;
         let sphere = self.types.case(&a_shape, "sphere")?;
         let sphere_at = at[2] + shape_some + self.types.variant_payload(&a_shape)?;
         let (players_at, _) = self.types.field(&filter, "include-players")?;
@@ -347,9 +387,13 @@ impl Glue<'_> {
                 b.store(MemTy::I64, l(args), which_at + 8, l(second));
             },
         );
+        // A region is in the world the code's entity is in [O8; reach].
+        let (space_hi, space_lo) = self.run_space(m, &mut b);
         b.if_(l(has_region), |b| {
-            // space: some(the default space); shape: some(sphere(centre, radius)).
+            // space: some(the run's world); shape: some(sphere(centre, radius)).
             b.store(MemTy::U8, l(args), at[1], i32c(1));
+            b.store(MemTy::I64, l(args), at[1] + space_some, l(space_hi));
+            b.store(MemTy::I64, l(args), at[1] + space_some + 8, l(space_lo));
             b.store(MemTy::U8, l(args), at[2], i32c(1));
             b.store(MemTy::U8, l(args), at[2] + shape_some, i32c(sphere as i32));
             for (k, c) in centre.iter().enumerate() {

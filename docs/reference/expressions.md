@@ -32,7 +32,7 @@ globals. The language gives these values:
 |---|---|
 | `entity` | the entity the component is on |
 | `block` | in a `block`'s code, the block the run is about |
-| `self` | in a struct's or an extension's function, the whole value; in a component, the component, to pass on |
+| `self` | in a struct's or an extension's function, the whole value; in a component, the component, to pass on: kept as `entity.Door` is, or handed where a trait it offers is wanted, as the thing of it |
 | `holder` | whoever carries the component: the body it is on |
 | `world` | the world the code's entity or block is in (`world.players`, `world.clock`) |
 | `data` | the mod's data files (`data.all(Chapter)`) |
@@ -80,7 +80,37 @@ day. `x in range` asks whether a range holds `x`. `!`, `&&` and `||` take `bool`
 ## Optionals
 
 `a ?? b` is `a` when it is there, else `b`; `b` may be `return`, `continue`, `break` or
-`fail …`. `a?.name` reads through an optional, giving `none` when it is missing.
+`fail …`. `a?.name` reads through an optional, giving `none` when it is missing: an
+optional chain gives an optional (`party?.players` is a `[Player]?`), not wrapped again
+when the member is optional itself. The members and calls after a `?.` go on in the
+chain, so `foes.first?.Health.current` reads `.current` only when there is a first foe;
+a chain in parentheses ends there. `x?.f()` of a function that gives nothing does
+nothing when `x` is missing.
+
+`x.Name?` asks entity `x` for its component `Name` (the mod's or a dependency's), or for
+the thing on it that offers a `pub` trait `Name`, giving `none` when it has none; so do
+`x.Name?.f()` and `if let c = x.Name { … }`.
+
+```patina
+component Purse {
+    var coins = 0
+
+    pub fn add(n: int) {
+        coins += n
+    }
+}
+
+component Fountain {
+    var tossed = 0
+
+    on use(by: Player) {
+        by.Purse?.add(1)
+        if let purse = by.Purse {
+            tossed += 1
+        }
+    }
+}
+```
 
 ## Calls
 
@@ -100,7 +130,7 @@ A function of the component is called bare (`flip()`); a `needs` name's, through
 ## Members and indexing
 
 `v.name` reads a field, a property or a host member. `v.Component` is a component on an
-entity. `xs[i]` and `m[k]` give an item or `none`; `m[k, or: d]` gives `d` for a missing
+entity that says it carries one; `v.Component?` is one it may not carry. `xs[i]` and `m[k]` give an item or `none`; `m[k, or: d]` gives `d` for a missing
 key.
 
 ## Building values
@@ -159,8 +189,23 @@ component Scores {
 
 `random(in: a..b)` gives a whole number (both ends in) or a quantity in a range, and
 `random(from: list)` an item. Draws are seeded by the world, the run and the call's place,
-so replays match. Code that computes only (a score, a closure, a struct's function) can't
-draw.
+so replays match. In predicted code (a `predicted` handler and the functions it calls) a
+draw is the press's instead: seeded from the world's prediction salt, the player, the
+press's input tick and the handler, so the player's machine and the server draw the same
+and the prediction stands. A draw inside its `server { }` is the world's, as in server
+code. Code that computes only (a score, a closure, a struct's function) can't draw.
+
+```patina
+component Staff {
+    sync var power = 1.0
+    sync var crit = false
+
+    predicted on press(@game:cast) {
+        power = random(in: 0.9..1.1)     // the same on both machines
+        crit = random(in: 1..20) == 20
+    }
+}
+```
 
 ## Expressions that can't be used as values
 

@@ -60,15 +60,20 @@ fn shipped(files: &[(&str, &str)]) -> i64 {
 /// `42525c6d6d`): on main the bare mod they are measured against is 186 bytes larger
 /// (batch C's defects), and a gizmo's mod already held 79 of them, so a gizmo adds 79
 /// bytes less (the mod with one is 107 bytes larger, 9,386).
+///
+/// Re-set 2026-12-05 after the owner-approved handle kinds (`handle.arrow`, gizmo wire
+/// 1.1; `handle.point` and `handle.box`, wire 1.2) grew the editor's kernel: the first
+/// use measured 4,119 (was 3,720) and beside a brush 3,781 (was 3,382); a further gizmo
+/// is 1,191, smaller than before.
 const GATES: &[(&str, i64, i64)] = &[
-    // 3,720 / 1,202
+    // 4,119 / 1,191
     (
         "a gizmo (the kernel, the call's codec, its members; a further one)",
-        4_092,
-        1_322,
+        4_530,
+        1_310,
     ),
-    // 3,382: the brushes' exports, shared
-    ("a gizmo beside a brush", 3_720, 0),
+    // 3,781: the brushes' exports, shared
+    ("a gizmo beside a brush", 4_159, 0),
 ];
 
 #[test]

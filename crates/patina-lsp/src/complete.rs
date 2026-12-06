@@ -76,7 +76,7 @@ impl Item {
         }
     }
 
-    fn doc(mut self, doc: Option<String>) -> Self {
+    pub(crate) fn doc(mut self, doc: Option<String>) -> Self {
         self.doc = doc.filter(|d| !d.is_empty());
         self
     }
@@ -700,7 +700,7 @@ pub fn names(a: &Analysis, rel: &str, offset: u32) -> Vec<Item> {
         .iter()
         .filter(|(_, which, b, f)| {
             f == rel
-                && !matches!(which, BodyRef::Getter(_))
+                && !matches!(which, BodyRef::Getter(_) | BodyRef::Check(_))
                 && holds(b.range.cover(b.header), offset)
         })
         .min_by_key(|(_, _, b, _)| b.range.len());
@@ -843,7 +843,7 @@ pub(crate) fn arms_type(a: &Analysis, scrutinee: &patina_sema::thir::Expr) -> Ty
     let fails = match &scrutinee.kind {
         ExprKind::Call { fails, .. } | ExprKind::RemoteCall { fails, .. } => *fails,
         ExprKind::HostCall { binding, .. } => a.prelude.binding(*binding).and_then(|m| m.fails),
-        ExprKind::Wait(w) if matches!(w.kind, WaitKind::Fill(_)) => a.prelude.ty("FillError"),
+        ExprKind::Wait(w) if matches!(w.kind, WaitKind::Fill(_)) => a.prelude.host_ty("FillError"),
         _ => None,
     };
     fails.unwrap_or(scrutinee.ty)
@@ -1132,7 +1132,7 @@ pub fn sig_named(a: &Analysis, rel: &str, offset: u32, name: &str) -> Option<Sig
     if let Some(m) = a.prelude.globals.iter().find(|m| m.name == name) {
         return Some(host_call_sig(a, format!("fn {}", m.name), m));
     }
-    if let Some(s) = a.prelude.structs.iter().find(|s| s.name == name)
+    if let Some(s) = a.prelude.structs.iter().rev().find(|s| s.name == name)
         && let Ty::Struct(shape) = s.ty
     {
         return Some(sig_of(

@@ -1,0 +1,9 @@
+// The chest's definition: whether it stands open, that players can use it, and the
+// layout of the container its cell holds (the base library's chest: 27 slots).
+Block(
+    name: "game:chest",
+    properties: [
+        (name: "open", kind: Bool, default: false),
+    ],
+    traits: { "manifold:usable": true, "manifold:container_layout": "base:chest" },
+)

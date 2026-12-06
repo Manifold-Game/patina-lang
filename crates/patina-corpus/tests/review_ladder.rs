@@ -33,22 +33,8 @@ fn engine() -> Option<PathBuf> {
     );
 }
 
-fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
-    for e in std::fs::read_dir(dir).unwrap().flatten() {
-        let p = e.path();
-        if p.is_dir() {
-            walk(&p, out);
-        } else {
-            out.push(p);
-        }
-    }
-}
-
 fn examples() -> Vec<PathBuf> {
-    let mut files = Vec::new();
-    walk(&root().join("examples"), &mut files);
-    files.sort();
-    files
+    ladder::corpus_files(&root())
 }
 
 const COMMITTED: &str = "# Conformance ladder

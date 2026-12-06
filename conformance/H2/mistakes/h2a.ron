@@ -1,0 +1,34 @@
+// H2 mistake: the brain file names a script function that isn't there (`is_hungy`); the
+// brain file is checked against the script both ways, so this is an error in the brain file.
+
+Brain(
+    id: "game:magpie",
+    senses: [
+        Items(radius: 16.0, interval_ticks: 20, write: "game:shiny_drop", filter: Unreserved),
+    ],
+    memories: ["game:shiny_drop", "game:friend"],
+    impulses: [
+        (on: Event([Script("befriended")]), activity: Some("game:follow_friend"), rank: 4),  // an event the component declares
+    ],
+    kind: Some(Full(keep_ratio: 0.9, activities: [
+        (id: "game:steal", tree: "game:magpie_steal", rank: Fixed(2),
+         targets: Memory("game:shiny_drop"),
+         considerations: [
+             (input: Script("shininess"), max: 1.0, curve: Preset("manifold:linear")),    // a score: compute-only, -> number
+             (input: Script("world.Seasons.grazing_factor"), max: 1.0, curve: Preset("manifold:linear")),   // a world component
+         ]),
+        (id: "game:follow_friend", tree: "base:follow", rank: Fixed(1),
+         targets: Memory("game:friend")),
+    ])),
+)
+
+StateTree(
+    id: "game:magpie_steal",
+    root: Sequence(name: "steal", hold: true, steps: [
+        State(name: "grab", enter: Some(Script("is_hungy")), tasks: [                    // a condition: compute-only, -> bool
+            PickUp(item: Memory("game:shiny_drop"), reach: 1.2, socket: "mouth"),
+        ]),
+        State(name: "fly_home", tasks: [MoveTo(target: Script("nest"), stop_within: 1.0)]),   // a setting, var or compute fn
+        State(name: "hide", tasks: [Script("hide_treasure")]),                             // a step: -> Outcome
+    ]),
+)

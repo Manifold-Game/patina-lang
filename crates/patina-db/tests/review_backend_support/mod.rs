@@ -17,7 +17,7 @@ use patina_sema::Assets;
 #[path = "../review_driver_support/engine.rs"]
 mod engine;
 #[allow(unused_imports)]
-pub use engine::{backend, engine, root};
+pub use engine::{add_base_sockets, backend, engine, root, without};
 
 pub fn read(rel: &str) -> String {
     std::fs::read_to_string(root().join(rel)).unwrap()
@@ -42,6 +42,7 @@ pub fn read_base(rel: &str) -> String {
 /// The corpus's catalog: the examples' assets, actions and player components.
 pub fn assets() -> Assets {
     let mut a = Assets::parse(&read("examples/assets.txt"));
+    engine::add_base_sockets(&mut a);
     // And the engine's blocks, as the driver adds them [rung 16].
     patina_manifold::assets::add_engine(&mut a, &engine::engine_content());
     patina_manifold::assets::finish(&mut a);
@@ -146,6 +147,11 @@ pub enum Trigger {
 
 /// A postcard `ReactionCallWire` for body `entity`.
 pub fn reaction(server: bool, entity: u64, trigger: Trigger) -> Vec<u8> {
+    reaction_seeded(server, entity, trigger, 9)
+}
+
+/// [`reaction`] with the call's `seed`, which `random` in the run draws from (P7).
+pub fn reaction_seeded(server: bool, entity: u64, trigger: Trigger, seed: u64) -> Vec<u8> {
     let mut out = Vec::new();
     varint(100, &mut out); // input_tick
     varint(0, &mut out); // seq
@@ -164,7 +170,7 @@ pub fn reaction(server: bool, entity: u64, trigger: Trigger) -> Vec<u8> {
             varint(u64::from(reason), &mut out);
         }
     }
-    varint(9, &mut out); // seed
+    varint(seed, &mut out);
     for x in [0.0f64, 64.0, 0.0] {
         out.extend_from_slice(&x.to_le_bytes());
     }
@@ -216,8 +222,19 @@ impl<'m> Run<'m> {
         entity: u64,
         trigger: Trigger,
     ) -> Result<(), Trap> {
+        self.predicted_seeded(qualified, entity, trigger, 9)
+    }
+
+    /// [`Self::predicted`], the call carrying `seed`.
+    pub fn predicted_seeded(
+        &mut self,
+        qualified: &str,
+        entity: u64,
+        trigger: Trigger,
+        seed: u64,
+    ) -> Result<(), Trap> {
         let server = self.m.host.server;
-        let bytes = reaction(server, entity, trigger);
+        let bytes = reaction_seeded(server, entity, trigger, seed);
         self.m.mem.ensure(INPUT + bytes.len() as u32 + 8);
         self.m.mem.write(INPUT, &bytes).unwrap();
         self.m.host.predicted = true;

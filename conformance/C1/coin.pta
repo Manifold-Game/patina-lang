@@ -1,0 +1,10 @@
+// C1: every player carries CoinPurse, so a `Player` reaches it with no `with`. Written out whole from examples/decisions/C1/01-a-component-on-every-player.decided.pta.
+
+component Coin {
+    let value = 1
+
+    on touch(player: Player) {
+        player.CoinPurse.add(value)
+        entity.despawn()
+    }
+}

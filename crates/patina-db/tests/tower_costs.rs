@@ -407,7 +407,12 @@ fn what_each_new_thing_costs_in_bytes() {
     gate("a first timer in a mod that does not wait", first, 1_905);
     gate("each further timer, there", further, 284);
     let (first, second) = row("world.spawn");
-    gate("a first spawn", first, 2_250);
+    // reach (O8, 2026-12-04): measured 2,142 before; a spawn goes into the world the
+    // code's entity is in, so the first one brings the engine's `world-spaces`
+    // import and the lookup (`patina.host.here.space`, `here.set`, two globals), and
+    // writes the world's id: 2,744. Re-gated at measured + 10% under the owner's
+    // delegation.
+    gate("a first spawn", first, 3_020);
     gate("a second spawn", second, 60);
 }
 

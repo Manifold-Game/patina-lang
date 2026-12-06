@@ -410,6 +410,139 @@ fn x6_a_release_whose_version_understates_its_change_is_refused() {
     assert!(!kept.contains("count"), "{kept}");
 }
 
+/// Q40: a release's interface says what each `pub fn` reads and changes, on a
+/// comment line just above it, and a change to what it says alone grades internal.
+/// Q44: below 1.0 an addition needs a new patch version, and the refusal names the
+/// least version that says it.
+#[test]
+fn q40_q44_a_release_says_what_each_fn_reads_and_changes_and_an_addition_is_a_patch() {
+    let Some(backend) = backend() else { return };
+    let frost = frost_with();
+    let frost: Vec<&str> = frost.iter().map(String::as_str).collect();
+    let (disk, mut s) = open(&backend, "patina-frost", &frost);
+    disk.put(
+        "mod/scripts/tally.pta",
+        "pub component Tally {
+    var n = 0
+
+    pub fn count() -> int {
+        return n
+    }
+}
+",
+    );
+    let packer = FakePacker::new(&disk, &backend);
+    let p = s.publish(&packer).unwrap();
+    assert!(p.archive.is_some(), "{}", p.summary);
+    let kept = String::from_utf8(disk.get(INTERFACE).unwrap()).unwrap();
+    assert!(
+        kept.contains(
+            "    // reads n; changes nothing
+    pub fn count() -> int"
+        ),
+        "{kept}"
+    );
+
+    // A function added at the same version: refused, naming the patch it needs.
+    edit(
+        &disk,
+        "mod/scripts/tally.pta",
+        "    pub fn count(",
+        "    pub fn bump() {
+        n += 1
+    }
+
+    pub fn count(",
+    );
+    let p = s.publish(&packer).unwrap();
+    assert_eq!(p.archive, None);
+    assert!(
+        p.summary
+            .contains("which needs a new patch version: 0.1.1 at least; nothing published"),
+        "{}",
+        p.summary
+    );
+    edit(
+        &disk,
+        "mod/mod.toml",
+        "version = \"0.1.0\"",
+        "version = \"0.1.1\"",
+    );
+    let p = s.publish(&packer).unwrap();
+    assert!(p.archive.is_some(), "{}", p.summary);
+    let kept = String::from_utf8(disk.get(INTERFACE).unwrap()).unwrap();
+    assert!(
+        kept.contains(
+            "    // reads n; changes n
+    pub fn bump()"
+        ),
+        "{kept}"
+    );
+
+    // `bump` comes to change another var too: what its line says changed, and that
+    // alone is internal, so a patch publishes.
+    edit(
+        &disk,
+        "mod/scripts/tally.pta",
+        "        n += 1
+",
+        "        n += 1
+        m = n
+",
+    );
+    edit(
+        &disk,
+        "mod/scripts/tally.pta",
+        "    var n = 0
+",
+        "    var n = 0
+    var m = 0
+",
+    );
+    edit(
+        &disk,
+        "mod/mod.toml",
+        "version = \"0.1.1\"",
+        "version = \"0.1.2\"",
+    );
+    let p = s.publish(&packer).unwrap();
+    assert!(p.archive.is_some(), "{}", p.summary);
+    let kept = String::from_utf8(disk.get(INTERFACE).unwrap()).unwrap();
+    assert!(
+        kept.contains(
+            "    // reads n; changes m, n
+    pub fn bump()"
+        ),
+        "{kept}"
+    );
+
+    // `count` coming to change something loses `// computes only`, which a dependent
+    // may rely on: that breaks, below 1.0 a minor bump.
+    edit(
+        &disk,
+        "mod/scripts/tally.pta",
+        "        return n
+",
+        "        m = 0
+        return n
+",
+    );
+    edit(
+        &disk,
+        "mod/mod.toml",
+        "version = \"0.1.2\"",
+        "version = \"0.1.3\"",
+    );
+    let p = s.publish(&packer).unwrap();
+    assert_eq!(p.archive, None);
+    assert!(
+        p.summary
+            .contains("which needs a new minor version: 0.2.0 at least; nothing published"),
+        "{}",
+        p.summary
+    );
+}
+
 /// D09: a ledger that can't be written takes the archive with it, so no shipped
 /// component carries a version the ledger lacks. And a publish whose ledger is
 /// missing where a release is known is refused before anything is built (Q9).
@@ -458,6 +591,41 @@ fn d09_a_ledger_not_written_removes_the_archive_and_a_lost_one_is_refused() {
     let p = s.publish(&packer).unwrap();
     assert!(p.archive.is_some(), "{}", p.summary);
     assert!(disk.get(LEDGER).is_some());
+}
+
+/// Q9 with every part a draft: a component whose parts are all drafts of 2 had a
+/// release that recorded the 1s, so a publish without its ledger would number them
+/// from 1 again, and is refused like one with a released part. (It checked only for
+/// a part that isn't a draft, and published.)
+#[test]
+fn q9_a_component_of_drafts_past_1_without_its_ledger_is_refused() {
+    const COUNTER: &str = "mod/patina_counter.component.wasm";
+    let Some(backend) = backend() else { return };
+    let (disk, mut s) = open(&backend, "patina-counter", &[]);
+    disk.put(
+        LEDGER,
+        "counter 1 old:int
+counter--public 1 old:int
+",
+    );
+    assert!(s.build(true, false).unwrap().built);
+    assert_eq!(
+        review_driver_support::declared(&disk, COUNTER, "counter"),
+        (2, true)
+    );
+    assert_eq!(
+        review_driver_support::declared(&disk, COUNTER, "counter--public"),
+        (2, true)
+    );
+    disk.remove(LEDGER);
+    let packer = FakePacker::new(&disk, &backend);
+    let before = snapshot(&disk);
+    let e = s.publish(&packer).err().expect("the publish is refused");
+    assert_eq!(
+        e,
+        "mod/.patina/shapes.txt is missing, but mod/patina_counter.component.wasm carries released persist versions: a publish would number the parts again from 1, and a world saved by that release would refuse this one. Restore the file (it belongs in version control); nothing published"
+    );
+    assert!(snapshot(&disk) == before, "nothing written");
 }
 
 #[test]

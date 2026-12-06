@@ -81,8 +81,9 @@ fn target<'a>(a: &'a Analysis, rel: &str, offset: u32) -> Option<Target<'a>> {
         }
     };
     for (_, which, body, file) in &a.bodies {
-        // A getter or a held call is made by the compiler: no code of its own.
-        if file != rel || matches!(which, BodyRef::Getter(_)) {
+        // A getter, a held call or a world check is made by the compiler: no code of
+        // its own (a check's code is its timer's, found there).
+        if file != rel || matches!(which, BodyRef::Getter(_) | BodyRef::Check(_)) {
             continue;
         }
         let whole = body.range.cover(body.header);
@@ -338,6 +339,7 @@ fn is_decl(a: &Analysis, rel: &str, tok: &SyntaxToken) -> bool {
         .any(|e| named(e.name()) || e.cases().any(|c| named(c.name())))
         || sf.amounts().any(|x| named(x.name()))
         || sf.data_kinds().any(|x| named(x.name()))
+        || sf.type_aliases().any(|x| named(x.name()))
         || sf.structs().any(|x| x.fields().any(|f| named(f.name())))
         || sf.traits().any(|t| t.fns().any(|f| named(f.name())))
 }
@@ -400,8 +402,17 @@ pub fn hover(
                 out.markdown.push_str("\n\n");
                 out.markdown.push_str(&doc);
             }
-            if let Some(m) = a.prelude.origins.get(&tok.text) {
-                from_mod(m, version_of, &mut out.markdown);
+            // A dependency's type by its name, or its component, unless the mod's own
+            // of the name wins [X1].
+            let module = a.prelude.origins.get(&tok.text).cloned().or_else(|| {
+                let named = || a.components.iter().filter(|c| c.name == tok.text);
+                if named().any(|c| c.foreign.is_none()) {
+                    return None;
+                }
+                named().find_map(|c| c.foreign.clone())
+            });
+            if let Some(m) = module {
+                from_mod(&m, version_of, &mut out.markdown);
             }
             deprecated_note(a, &tok.text, &mut out.markdown);
         }
@@ -510,6 +521,16 @@ fn expr_sig(
                 Some(v) => (
                     Some(format!("{}.{}", c.name, var_sig(v, &cx))),
                     member_doc(a, &c.file, v.name_range),
+                ),
+                None => (None, None),
+            }
+        }
+        ExprKind::NeedSetting { component, setting } => {
+            let c = &a.components[*component as usize];
+            match c.settings.get(*setting) {
+                Some(s) => (
+                    Some(format!("{}.{}", c.name, setting_sig(s, &cx))),
+                    setting_doc(c, s),
                 ),
                 None => (None, None),
             }
@@ -959,6 +980,8 @@ pub(crate) fn var_sig(v: &patina_sema::VarSig, cx: &dyn Names) -> String {
         patina_sema::Audience::Server => "var",
         patina_sema::Audience::Public => "sync var",
         patina_sema::Audience::Owner => "sync(owner) var",
+        patina_sema::Audience::Viewers => "sync(viewers) var",
+        patina_sema::Audience::Team(_) => "sync(team) var",
     };
     format!("{word} {}: {}", v.name, v.ty.name(cx))
 }
@@ -1138,6 +1161,8 @@ pub(crate) fn const_text(
                 Ty::Time => (x, "s"),
                 Ty::Distance => (x, "m"),
                 Ty::Speed => (x, "m/s"),
+                Ty::Acceleration => (x, "m/s/s"),
+                Ty::Spin => (x.to_degrees(), "deg/s"),
                 Ty::Angle => (x.to_degrees(), "deg"),
                 Ty::Float => (x, ""),
                 _ => return None,
@@ -1152,8 +1177,20 @@ pub(crate) fn const_text(
             ".{}",
             prelude.enums.get(*e as usize)?.cases.get(*c as usize)?
         ),
-        Const::Case(c) => match ty {
-            Ty::Payload(pl) => format!(".{}", pl.cases.get(*c as usize)?.0),
+        Const::Case(c, values) => match ty {
+            Ty::Payload(pl) => {
+                let (name, fields) = pl.cases.get(*c as usize)?;
+                if values.is_empty() {
+                    format!(".{name}")
+                } else {
+                    let mut parts = Vec::new();
+                    for (k, (v, (n, t))) in values.iter().zip(fields).enumerate() {
+                        let text = const_text(prelude, v, *t)?;
+                        parts.push(if k == 0 { text } else { format!("{n}: {text}") });
+                    }
+                    format!(".{name}({})", parts.join(", "))
+                }
+            }
             _ => return None,
         },
         Const::Empty => "[:]".into(),
@@ -1374,7 +1411,17 @@ fn name_sig(a: &Analysis, rel: &str, tok: &SyntaxToken) -> Option<(String, Optio
             .flatten();
         return Some((item_sig(c), doc));
     }
-    if let Some(s) = a.prelude.structs.iter().find(|s| s.name == name) {
+    // A type alias, as it is declared [F12].
+    if let Some(t) = a.prelude.alias(name) {
+        let doc = t
+            .origin
+            .is_none()
+            .then(|| member_doc(a, &t.file, t.name_range))
+            .flatten();
+        let public = if t.public { "pub " } else { "" };
+        return Some((format!("{public}type {} = {}", t.name, t.written), doc));
+    }
+    if let Some(s) = a.prelude.structs.iter().rev().find(|s| s.name == name) {
         let fields: Vec<String> = s
             .shape()
             .fields
@@ -1389,7 +1436,7 @@ fn name_sig(a: &Analysis, rel: &str, tok: &SyntaxToken) -> Option<(String, Optio
             doc,
         ));
     }
-    if let Some(t) = a.prelude.traits.iter().find(|t| t.name == name) {
+    if let Some(t) = a.prelude.traits.iter().rev().find(|t| t.name == name) {
         let fns: Vec<String> = t.fns.iter().map(|f| format!("    fn {}", f.name)).collect();
         let doc = (!t.file.is_empty())
             .then(|| member_doc(a, &t.file, t.name_range))
@@ -1693,6 +1740,14 @@ fn elsewhere_expr(a: &Analysis, e: &patina_sema::thir::Expr) -> Option<Place> {
                 Decl::Member(c.name.clone(), v.name.clone()),
             ))
         }
+        ExprKind::NeedSetting { component, setting } => {
+            let c = a.components.get(*component as usize)?;
+            let s = c.settings.get(*setting)?;
+            Some(Place::Dep(
+                c.foreign.clone()?,
+                Decl::Member(c.name.clone(), s.name.clone()),
+            ))
+        }
         ExprKind::StructLit { .. } => {
             let Ty::Struct(s) = e.ty else { return None };
             elsewhere(a, &s.name, Decl::Type(s.name.clone()))
@@ -1871,6 +1926,10 @@ fn expr_def(
         ExprKind::NeedVar { component, var } => {
             let c = a.components.get(*component as usize)?;
             member(c, c.vars.get(*var)?.name_range)
+        }
+        ExprKind::NeedSetting { component, setting } => {
+            let c = a.components.get(*component as usize)?;
+            member(c, c.settings.get(*setting)?.name_range)
         }
         ExprKind::Call {
             component, func, ..

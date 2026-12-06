@@ -55,24 +55,34 @@ path         = word { ( '/' | '.' ) word } ;
 ## Files and items
 
 ```ebnf
-file         = { item } ;
-item         = component | block | brush | gizmo | struct | enum | trait | extend
-             | data_kind | amount ;
+file         = { import | item } ;
+import       = 'import' name '.' Name [ 'as' Name ] NL ;           (* D6, X1 *)
+item         = deprecated? ( component | block | item_kind | brush | gizmo | struct
+             | enum | trait | extend | data_kind | amount | type_alias | function
+             | constant ) ;
+deprecated   = 'deprecated' '(' text_lit ')' ;                     (* X6: its line or the one before *)
+constant     = ( 'pub' | 'internal' )? 'let' name [ ':' type ] '=' expr NL ;  (* D4 *)
+(* `pub` or `internal` on a constant or a function at the top of a file is read, and   *)
+(* refused by the checker (P0419): neither is offered to other mods yet.              *)
 
 component    = 'pub'? 'client'? 'component' Name traits? '{' { member } '}' ;
 block        = 'pub'? 'block' Name traits? '{' { member } '}' ;
+item_kind    = 'pub'? 'item' Name traits? '{' { member } '}' ;     (* O6 *)
 brush        = 'pub'? 'brush' Name '{' { member } '}' ;
 gizmo        = 'gizmo' 'for' type '{' { member } '}' ;
 traits       = ':' Name { ',' Name } ;
 
-struct       = 'pub'? 'struct' Name traits? '{' { field | function } '}' ;
-field        = name ':' type [ '=' expr ] NL ;
+struct       = 'pub'? 'unique'? 'struct' Name traits? [ 'was' Name { ',' Name } ]
+               '{' { field | function } '}' ;                       (* unique: A6 *)
+field        = deprecated? 'any'? name ':' type [ '=' expr ] ( ',' | NL ) ;
+                                         (* A4; any: a one-of list of refs, Q39 *)
 enum         = 'pub'? 'enum' Name '{' { case ( ',' | NL ) } '}' ;
 case         = name [ '(' params ')' ] ;
-trait        = 'pub'? 'trait' Name '{' { function | event } '}' ;
+trait        = 'pub'? 'trait' Name '{' { deprecated? ( function | event ) } '}' ;
 extend       = 'extend' Name { '.' Name } traits? '{' { function } '}' ;
 data_kind    = 'pub'? 'data' Name 'in' text_lit NL ;
 amount       = 'pub'? 'amount' Name NL ;
+type_alias   = 'pub'? 'type' Name '=' type NL ;                     (* F6, F12 *)
 ```
 
 The checker says which members each item takes: a block has no `var` (its state is its
@@ -82,10 +92,10 @@ properties) and no `on tick`; a brush has settings, `on stroke` and `fn cell`; a
 ## Members
 
 ```ebnf
-member       = setting | state | needs | event | function | handler | upgrade ;
+member       = deprecated? ( setting | state | needs | event | function | handler | upgrade ) ;
 
-setting      = 'let' name [ ':' type ] [ '=' expr ] NL ;
-state        = sync? 'var' name [ ':' type ] [ '=' expr ] [ 'was' name { ',' name } ] NL ;
+setting      = 'pub'? 'let' name [ ':' type ] [ '=' expr ] [ 'was' name { ',' name } ] NL ;
+state        = 'pub'? sync? 'var' name [ ':' type ] [ '=' expr ] [ 'was' name { ',' name } ] NL ;
 sync         = 'sync' [ '(' name ')' ] ;                          (* owner, viewers *)
 needs        = 'needs' name ':' type NL ;
 event        = 'pub'? sync? 'event' name [ '(' params ')' ] NL ;
@@ -116,7 +126,7 @@ trigger      = 'every' '~'? expr [ ',' 'chance' ':' expr ]        (* timers *)
 
 ```ebnf
 block        = '{' { statement } '}' ;
-statement    = local | assign | if_stmt | for | while
+statement    = local | assign | if_stmt | mod_block | for | while
              | 'break' NL | 'continue' NL | return | fail | emit | defer | server
              | expr NL ;
 
@@ -124,7 +134,8 @@ local        = ( 'let' | 'var' ) name [ ':' type ] '=' expr NL ;
 assign       = expr ( '=' | '+=' | '-=' | '*=' | '/=' ) expr NL ;
 if_stmt      = 'if' ( 'let' name [ ':' type ] '=' expr | expr ) block
                [ 'else' ( if_stmt | block ) ] ;
-for          = 'for' name [ ',' name ] 'in' expr block ;
+mod_block    = 'if' 'mod' name block ;                             (* X5: `mod` is no keyword *)
+for          = 'for' name [ ',' name | ':' type ] 'in' expr block ;  (* a type filters: M8 *)
 while        = 'while' expr block ;
 return       = 'return' [ expr ] NL ;
 fail         = 'fail' expr NL ;
@@ -145,7 +156,7 @@ From loosest to tightest; binary operators of one level group to the left:
 | Level | Form |
 |---|---|
 | 0 | `x => e`, `(a, b) => e` (closures) |
-| 1 | `a ?? b`, where `b` may be `return [e]`, `fail e`, `continue` or `break` |
+| 1 | `a ?? b`, where `b` may be `return [e]`, `fail e`, `continue` or `break`; a bare `return` ends at a closing bracket too (`f(x ?? return)`) |
 | 2 | `\|\|` |
 | 3 | `&&` |
 | 4 | `==` `!=` `<` `<=` `>` `>=` `in` (not chained: a second is an error) |
@@ -167,7 +178,8 @@ race_arm     = 'until'? expr '=>' ( expr | block ) ( ',' | NL ) ;
 (* other reading. The checker says what a plain `wait e` or a race arm waits for: *)
 (* a time (`wait 7s`), an event (`wait door.opened`) or a call (`wait ring()`).    *)
 
-postfix      = primary { args | '.' name | '?.' name | '[' index_args ']' } ;
+postfix      = primary { args | '.' name [ '?' ] | '?.' name | '[' index_args ']' } ;
+(* `.Name?`, glued: the component of that kind on the entity, or none (C2). *)
 primary      = literal | name | '.' name | if_expr | match
              | '[' [ expr { ',' expr } ] ']'                        (* list *)
              | '[' ':' ']' | '[' expr ':' expr { ',' expr ':' expr } ']'   (* map *)
@@ -217,6 +229,10 @@ range_type   = '-'? number '..' '-'? number [ 'step' number ] ;    (* a setting'
 - `ref T` is a data field naming a record of `T` by its id. A range type is a setting's or
   an option's only.
 - `Entity? with Counter` is an error that says where the `?` goes (`Entity with Counter?`).
+- A `with` list ends before a comma followed by what starts a parameter (`name:` or `label
+  name:`): `fn chill(target: Entity with Effects, for length: time)` has two parameters.
+- `type` is a keyword only at the start of a top-level line followed by a name; `where` in
+  a type alias is an error (a value filter goes on a match arm or in an `if`).
 
 ## Data files
 
@@ -233,26 +249,13 @@ of a string is never data) and checks them against the scripts:
 
 ## Decided, not in the grammar yet
 
-These are decided in [decisions.md](decisions.md) and the parser does not take them:
-
-```ebnf
-import       = 'import' name '.' Name [ 'as' Name ] NL ;           (* X1 *)
-type_alias   = 'pub'? 'type' Name '=' type NL ;                     (* F6, F12 *)
-unique       = 'unique' struct ;                                    (* A6 *)
-item_kind    = 'pub'? 'item' Name traits? '{' { member } '}' ;     (* O6 *)
-deprecated   = 'deprecated' '(' text_lit ')' item ;                 (* X6 *)
-mod_block    = 'if' 'mod' name block ;                              (* X5 *)
-pub_var      = 'pub' state ;                                        (* C3 *)
-for          = 'for' name [ ':' type ] … ;                          (* M8: a type filters *)
-postfix      = … | '.' Name '?' ;                                   (* C2: a component that may be missing *)
-```
+None today: every construct decided in [decisions.md](decisions.md) is in the grammar
+above.
 
 ## Open
 
 - **Number literals:** hexadecimal, exponents and character literals.
 - **Strings:** multi-line literals.
-- **Constants:** whether files can declare top-level constants, or settings cover it.
-- **Functions outside a component** shared between a mod's components.
 - **Generics:** only the host's types are generic, and a parameter whose type is a trait
   takes any struct offering it; whether creators write generic functions or structs.
 - **Tests:** a way to write tests in Patina (`test "…" { }`).

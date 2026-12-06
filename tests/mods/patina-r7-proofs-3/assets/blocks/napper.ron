@@ -1,0 +1,7 @@
+// Placed, it waits ten minutes (scripts/tasks.pta).
+Block(
+    name: "patina-r7-proofs-3:napper",
+    is_solid: true,
+    render_pass: Opaque,
+    textures: All("patina-r7-proofs-3:block/plain"),
+)

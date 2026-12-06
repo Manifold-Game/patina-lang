@@ -1,0 +1,26 @@
+// B7: new items come only from `ItemStack.mint` with a fixed reason or `Loot.roll` of a data table; `player.receive` follows the experience's delivery rule, `inventory.give` fails `.full`, `world.drop` and `burn` are the explicit forms. Written out whole from examples/decisions/B7/01-mint-with-a-fixed-reason-loot-roll-receive.decided.pta.
+
+block Nightbloom {
+    let petal = @game:night_petal
+
+    on use(player: Player) {
+        if block.stage < 4 { return }
+        let petals = ItemStack.mint(petal, count: 3, reason: "nightbloom picked")
+        player.receive(petals)                // the experience's delivery rule
+
+        let drops = Loot.roll(@game:nightbloom_pick)   // tuned in data
+        let spot = block.position.above
+        for stack in drops {
+            if stack.count > 8 {
+                stack.burn("composted")       // a named sink
+                continue
+            }
+            if !player.inventory.has_room_for(stack) {
+                world.drop(stack, at: spot)
+                continue
+            }
+            player.inventory.give(stack) ?? world.drop(stack, at: spot)   // fails .full: to react to a full bag
+        }
+        block.stage = 1
+    }
+}

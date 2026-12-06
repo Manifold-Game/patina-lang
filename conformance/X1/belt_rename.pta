@@ -1,0 +1,11 @@
+// X1: a clash between two dependencies: rename one for this file with `import … as`. Written out whole from examples/decisions/X1/01-bare-names-from-your-mod-and-its-dependencies-qu.decided.pta.
+
+import beltworks.Conveyor as Belt        // or rename it for this file
+
+component BeltFreeze {
+    on use(player: Player) {
+        for belt in world.all(Belt) {
+            belt.Belt.slow()
+        }
+    }
+}

@@ -221,12 +221,69 @@ fn held(
     })
 }
 
+/// What each dependency's surface declares `pub`, by mod: what an `import` may name
+/// [D6, X1].
+fn surface_names(
+    surfaces: &[(String, String, String, Arc<Parse>)],
+) -> BTreeMap<String, BTreeSet<String>> {
+    let mut out: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for (_, module, _, parse) in surfaces {
+        let names = out.entry(module.clone()).or_default();
+        if let Some(sf) = ast::SourceFile::cast(&parse.tree) {
+            names.extend(
+                sf.components()
+                    .filter_map(|c| c.name())
+                    .chain(sf.blocks().filter_map(|b| b.name()))
+                    .chain(sf.enums().filter_map(|e| e.name()))
+                    .chain(sf.structs().filter_map(|x| x.name()))
+                    .chain(sf.traits().filter_map(|t| t.name()))
+                    .chain(sf.amounts().filter_map(|a| a.name()))
+                    .map(|n| n.text.clone()),
+            );
+        }
+    }
+    out
+}
+
 /// The body of the function that reads a var for another entity's code
 /// ([`patina_sema::FnSig::getter`]): it gives the var back.
 fn getter(ci: usize, comp: &ComponentSig, fi: usize, got: patina_sema::Got) -> TypedBody {
-    use patina_sema::thir::{AmountOp, BodyKind, Expr, ExprKind, Stmt};
+    use patina_sema::thir::{AmountOp, BodyKind, Expr, ExprKind, Local, LocalId, Place, Stmt};
     let f = &comp.fns[fi];
     let range = patina_syntax::TextRange::empty(f.name_range.start);
+    // The function that changes a `pub var` for another component of its mod: the
+    // var, changed by its one value as an assignment in its own code would [C3].
+    if let patina_sema::Got::Set(var, op) = got {
+        let ty = f.params.first().map_or(patina_sema::Ty::Error, |p| p.ty);
+        return TypedBody {
+            qualified: f.qualified.clone(),
+            component: comp.name.clone(),
+            component_index: ci as u16,
+            kind: BodyKind::Fn,
+            event: String::new(),
+            locals: vec![Local {
+                name: "value".into(),
+                ty,
+                mutable: false,
+                range,
+            }],
+            params: vec![LocalId(0)],
+            ret: patina_sema::Ty::Unit,
+            fails: None,
+            stmts: vec![Stmt::Assign {
+                place: Place::Var(var),
+                op,
+                value: Expr {
+                    kind: ExprKind::Local(LocalId(0)),
+                    ty,
+                    range,
+                },
+                range,
+            }],
+            range,
+            header: range,
+        };
+    }
     let kind = match got {
         // An amount is read as how much its cell holds [O7].
         patina_sema::Got::Var(i) if matches!(comp.vars[i].ty, patina_sema::Ty::Amount(_)) => {
@@ -237,7 +294,7 @@ fn getter(ci: usize, comp: &ComponentSig, fi: usize, got: patina_sema::Got) -> T
                 args: Vec::new(),
             }
         }
-        patina_sema::Got::Var(i) => ExprKind::Var(i),
+        patina_sema::Got::Var(i) | patina_sema::Got::Set(i, _) => ExprKind::Var(i),
         patina_sema::Got::Setting(i) => ExprKind::Setting(i),
     };
     TypedBody {
@@ -565,6 +622,18 @@ pub struct Analysis {
     pub amounts: Vec<String>,
     /// Every checked body: its component, which body, the body, its file.
     pub bodies: Vec<(usize, BodyRef, TypedBody, String)>,
+    /// The mod's screen and HUD files as this check read them, by path in the mod
+    /// (`assets/ui/hud/counter.ui.ron`): what a rename follows into [C5].
+    pub screens: Vec<(String, String)>,
+    /// The mod's archetype files and patches of archetypes as this check read them,
+    /// by path in the mod (`data/archetypes/magpie.ron`): a renamed component's keys
+    /// follow into them [the owner's decision, 2026-12-05].
+    pub archetypes: Vec<(String, String)>,
+    /// Every `Script("…")` the mod's data files write (a quest's
+    /// `Check(Script("world.Homes.has_bed"))`), by file and where inside its quotes:
+    /// a renamed function, or its component, follows into them, as into brain files
+    /// [Q1; the owner's decision, 2026-12-05].
+    pub scripts: Vec<patina_sema::data::ScriptUse>,
 }
 
 impl Analysis {
@@ -625,6 +694,10 @@ pub struct Db {
     /// The last build's functions that compute only, by component and function
     /// name [H3]: what the mod's surface marks ([`Db::interface`]).
     computes_only: BTreeSet<(String, String)>,
+    /// What each of the last build's functions reads and changes, as its published
+    /// interface says it, by component and function name [X6; Q40]
+    /// ([`Db::published_interface`]).
+    effects: BTreeMap<(String, String), String>,
     /// The last build's functions predicted code in another mod may call, by
     /// holder and function name [K3; base-lib-4]: what the surface marks.
     predictable: BTreeMap<(String, String), patina_sema::items::Predictable>,
@@ -643,6 +716,9 @@ pub struct Db {
     /// written: the component and member it was, its place's shape, and its line
     /// [H2]. An edit that takes the member away is also the script's error.
     brain_names: BTreeMap<(String, String), BrainName>,
+    /// What the last build's screen files showed of the mod's vars [C5]: an edit
+    /// that takes one away, or makes it no longer `sync`, is also the script's error.
+    screen_vars: Vec<screens::Shown>,
     /// Keep what a check-only build knows ([`Db::set_keep_analysis`]).
     keep_analysis: bool,
     /// Build a release: no part declares a draft ([`Db::set_release`]).
@@ -689,12 +765,14 @@ impl Db {
             verify: std::env::var_os("PATINA_VERIFY_REUSE").is_some_and(|v| v == "1"),
             interfaces: BTreeMap::new(),
             computes_only: BTreeSet::new(),
+            effects: BTreeMap::new(),
             predictable: BTreeMap::new(),
             waiting: BTreeSet::new(),
             optional_deps: BTreeSet::new(),
             contract: false,
             check_only: false,
             brain_names: BTreeMap::new(),
+            screen_vars: Vec::new(),
             keep_analysis: false,
             release: false,
             adopted_kinds: BTreeMap::new(),
@@ -758,6 +836,17 @@ impl Db {
         self.files.values().any(|t| t.contains("pub "))
     }
 
+    /// The mod's surface as a release publishes it (`.patina/interface.pta`): its
+    /// [`Db::interface`], each `pub fn` with the line that says what it reads and
+    /// changes just above it [X6; Q40]. A dependent builds against the surface without
+    /// them; the line is for the people who read the release.
+    pub fn published_interface(&mut self, mod_id: &str) -> Interface {
+        let mut surface = self.interface(mod_id);
+        let effects = std::mem::take(&mut self.effects);
+        surface.text = patina_sema::effects::mark(&surface.text, &effects);
+        surface
+    }
+
     pub fn interface(&mut self, mod_id: &str) -> Interface {
         self.check_only = true;
         let checked = self.build(mod_id, &ShapeLedger::default());
@@ -785,8 +874,20 @@ impl Db {
             .iter()
             .map(|(path, text, parse)| (path.as_str(), text.as_str(), &parse.tree))
             .collect();
+        // Each `pub block`'s type key, from the definition its script is typed from
+        // (the one whose name is the block's, as `patina_sema::blocks` finds it): a
+        // dependent asks a found block by it [X5].
+        let assets = &self.assets;
         Interface::of_marked(mod_id, &files, &computes, &waits, &predictable)
             .in_namespace(self.namespace.as_deref())
+            .with_block_keys(|name| {
+                let local = patina_sema::predict::snake(name);
+                let mut found = assets.blocks().filter(|d| d.local_name() == local);
+                match (found.next(), found.next()) {
+                    (Some(d), None) => Some(d.key.clone()),
+                    _ => None,
+                }
+            })
     }
 
     /// Check the database's own reuse: every result a build takes from a cache is
@@ -1013,6 +1114,7 @@ impl Db {
                 assets: &self.assets,
                 src: text,
                 amounts,
+                file: path,
             },
         ));
         self.items.insert(key, Arc::clone(&i), self.builds);
@@ -1134,6 +1236,64 @@ impl Db {
         // The files of the kinds of data the scripts declare, checked against the
         // mod's structs [Q2, Q6].
         let namespace = self.namespace.clone().unwrap_or_else(|| mod_id.to_string());
+        // Each dependency's `pub` component, and the name it is held under: one the
+        // mod's own components or another dependency's also have is held qualified
+        // (`beltworks.Conveyor`), and named so or through an `import` [X1].
+        let mut own_names: BTreeSet<String> = BTreeSet::new();
+        {
+            let mut own: BTreeSet<String> = BTreeSet::new();
+            for (_, _, parse) in &parses {
+                if let Some(sf) = ast::SourceFile::cast(&parse.tree) {
+                    own.extend(
+                        sf.components()
+                            .filter_map(|c| c.name())
+                            .chain(sf.blocks().filter_map(|b| b.name()))
+                            .chain(sf.item_kinds().filter_map(|i| i.name()))
+                            .map(|n| n.text.clone()),
+                    );
+                    own_names.extend(
+                        sf.enums()
+                            .filter_map(|e| e.name())
+                            .chain(sf.structs().filter_map(|x| x.name()))
+                            .chain(sf.traits().filter_map(|t| t.name()))
+                            .chain(sf.amounts().filter_map(|a| a.name()))
+                            .map(|n| n.text.clone()),
+                    );
+                }
+            }
+            own_names.extend(own.iter().cloned());
+            let mut theirs: Vec<(String, String)> = Vec::new();
+            for (_, module, _, parse) in &surfaces {
+                if let Some(sf) = ast::SourceFile::cast(&parse.tree) {
+                    // Its `pub block`s too: a block type is named as a component
+                    // is, so one two dependencies share is P0609 written bare [X5].
+                    let blocks = sf.blocks().filter(|b| b.is_pub()).filter_map(|b| b.name());
+                    for n in sf.components().filter_map(|c| c.name()).chain(blocks) {
+                        theirs.push((module.clone(), n.text.clone()));
+                    }
+                }
+            }
+            for (m, n) in &theirs {
+                let shared = own.contains(n) || theirs.iter().any(|(m2, n2)| n2 == n && m2 != m);
+                let held = if shared {
+                    format!("{m}.{n}")
+                } else {
+                    n.clone()
+                };
+                prelude.dep_components.push((m.clone(), n.clone(), held));
+            }
+        }
+        // Each dependency's `sync(viewers)` vars, by its components' keys [A5].
+        for (_, module, text, _) in &surfaces {
+            for (c, v) in patina_sema::interface::viewers_vars(text) {
+                let key = format!(
+                    "{}:{}.{v}",
+                    prelude.key_ns(module),
+                    patina_sema::predict::snake(&c)
+                );
+                prelude.dep_viewers.insert(key);
+            }
+        }
         // Each component's key, in its mod's key namespace: a team kind's entry is
         // keyed like its component [M6; rung 13].
         for (_, module, _, parse) in &surfaces {
@@ -1145,10 +1305,25 @@ impl Db {
                             prelude.key_ns(module),
                             patina_sema::predict::snake(&n.text)
                         );
-                        prelude.component_keys.insert(n.text.clone(), key);
+                        let held = prelude.component_name("", Some(module), &n.text);
+                        prelude.component_keys.insert(held, key);
                     }
                 }
             }
+        }
+        // Each file's `import`s, checked against the dependencies' surfaces [D6, X1].
+        for (path, _, parse) in &parses {
+            let found = patina_sema::items::imports_of(
+                &prelude,
+                path,
+                &parse.tree,
+                &surface_names(&surfaces),
+                &own_names,
+            );
+            for d in found.diagnostics {
+                diagnostics.push(d.in_file(path));
+            }
+            prelude.imports.extend(found.imports);
         }
         for (_, _, parse) in &parses {
             if let Some(sf) = patina_syntax::ast::SourceFile::cast(&parse.tree) {
@@ -1165,6 +1340,25 @@ impl Db {
         // The words its data files write for `text` fields: the mod's catalog's
         // [data-text-keys].
         let data_texts = data_check.texts;
+        // Its `Script("…")`s, checked once the components are known [Q1]. Their
+        // names are what its code's `Script` values can be: a call of one picks
+        // among them [the owner's decision, 2026-12-04].
+        let data_scripts = data_check.scripts;
+        prelude.data_scripts = data_scripts
+            .iter()
+            .map(|u| u.name.clone())
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        // Those in a dependency's struct: the dependency calls them through the
+        // engine, so the mod offers each [Q1; the owner's decision, 2026-12-05].
+        prelude.scripts_offered = data_scripts
+            .iter()
+            .filter(|u| u.held_by.is_some())
+            .map(|u| u.name.clone())
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
         // The types every file sees, positions aside: what a file's items read.
         let types_shape = {
             let mut sides = Sides::default();
@@ -1182,7 +1376,14 @@ impl Db {
                 }
             }
             let items = self.file_items(path, &text, &parse, &amounts, &prelude, types_shape);
-            diagnostics.extend(items.diagnostics.iter().cloned().map(|d| d.or_file(path)));
+            diagnostics.extend(
+                items
+                    .diagnostics
+                    .iter()
+                    .filter(|d| !broken_by_syntax(&text, &parse.errors, d))
+                    .cloned()
+                    .map(|d| d.or_file(path)),
+            );
             for a in &items.amounts {
                 amount_ranges.push((a.name.clone(), a.name_range, path.clone()));
             }
@@ -1231,10 +1432,12 @@ impl Db {
                 .iter()
                 .filter(|c| c.is_component() && c.public)
             {
+                // Held under its own name, or qualified where another has it [X1].
+                let held = prelude.component_name("", Some(module), &c.name);
                 // A glue mod's holder for it shares its name [crossmod-1 G].
                 if components
                     .iter()
-                    .any(|x| x.name == c.name && x.glue_for.is_none())
+                    .any(|x| x.name == held && x.glue_for.is_none())
                 {
                     continue;
                 }
@@ -1256,6 +1459,17 @@ impl Db {
                     .collect();
                 let holder = c.name.clone();
                 for f in &mut c.fns {
+                    // Its surface names its own mod's components bare: each `with`
+                    // is the one the mod holds as that mod's [X1].
+                    for w in f.params.iter_mut().flat_map(|p| p.with.iter_mut()) {
+                        if let Some((.., held)) = prelude
+                            .dep_components
+                            .iter()
+                            .find(|(m, n, _)| m == module && n == w)
+                        {
+                            *w = held.clone();
+                        }
+                    }
                     f.qualified = format!("{module}::{}", f.qualified);
                     // As its own wait: what `mark_waits` starts from.
                     f.waits_itself = waits.contains(&(holder.clone(), f.name.clone()));
@@ -1263,6 +1477,26 @@ impl Db {
                     f.predictable =
                         patina_sema::interface::predictable_mark(text, &holder, &f.name);
                 }
+                c.name = held;
+                components.push(c);
+            }
+            // Its `pub block`s: the dependent asks a block a query found whether it
+            // is one (`thing.block?.Conveyor`) [X5]. Only their names and the type
+            // keys their surface names: their code and definitions stay with their
+            // mod.
+            for c in items.components.iter().filter(|c| c.is_block() && c.public) {
+                let mut c = c.clone();
+                c.foreign = Some(module.clone());
+                c.offers.clear();
+                c.fns.clear();
+                c.handlers.clear();
+                c.needs.clear();
+                if let Some(b) = &mut c.block {
+                    b.def = None;
+                    b.key = patina_sema::interface::block_key(text, &c.name);
+                }
+                // Held under its own name, or qualified where another has it [X1].
+                c.name = prelude.component_name("", Some(module), &c.name);
                 components.push(c);
             }
             // Its `extend` blocks' `pub` functions: called on the dependent's own
@@ -1298,6 +1532,11 @@ impl Db {
         // A glue mod's `extend dep.Component: Trait`, on the dependency's component
         // [X3; crossmod-1 G].
         for (file, d) in patina_sema::items::glue_targets(&prelude, &mut components) {
+            diagnostics.push(d.in_file(&file));
+        }
+        // A function's parameter that takes one of the mod's components (`d: Door`)
+        // [the owner's decision, 2026-12-05].
+        for (file, d) in patina_sema::items::component_params(&prelude, &mut components) {
             diagnostics.push(d.in_file(&file));
         }
         // What each component leaves to its traits' defaults is its own function,
@@ -1408,6 +1647,9 @@ impl Db {
         // Each part's declared kinds, a field each, by local id.
         let mut part_kinds: BTreeMap<String, Vec<String>> = BTreeMap::new();
         let mut olds: Vec<Vec<(String, patina_sema::Ty)>> = Vec::new();
+        // By component, each synced optional of a niche an older release saved by
+        // its value, which the upgrade carries as `None` when it was 0 [R9-4].
+        let mut niche_carries: BTreeMap<usize, Vec<(String, usize)>> = BTreeMap::new();
         // The enums an upgrade reads as a release saved them, where their cases have
         // changed since: each a type of its own, after the prelude's [O5; versioning-2].
         let mut saved_enums: Vec<(String, Vec<String>)> = Vec::new();
@@ -1462,7 +1704,23 @@ impl Db {
                             .map(|(_, kind)| patina_manifold::package::kind_text(kind))
                             .collect(),
                     );
-                    let v = match ledger_before.version(&part.local_id, &shape.join(","), &kinds) {
+                    // A struct renamed with `was` is the struct a row names by an old
+                    // name: the rename changes no version [Q7].
+                    let renamed = &prelude.struct_were;
+                    // A synced optional of a niche is the engine's `Option` now, which a
+                    // row without kinds declared as its value [R9-4].
+                    let retagged = part.screen_reads()
+                        && part
+                            .vars
+                            .iter()
+                            .any(|&i| patina_manifold::decls::tagged_niche(part.member(c, i).1));
+                    let v = match ledger_before.version_retagged(
+                        &part.local_id,
+                        &shape.join(","),
+                        &kinds,
+                        renamed,
+                        retagged,
+                    ) {
                         Ok(p) => {
                             if p.draft {
                                 drafts.push(part.local_id.clone());
@@ -1474,7 +1732,13 @@ impl Db {
                                     .insert(part.local_id.clone(), (p.version, kinds.clone()));
                             }
                             // It is the version the lookup gave.
-                            let _ = ledger.record(&part.local_id, &shape.join(","), &kinds);
+                            let _ = ledger.record_retagged(
+                                &part.local_id,
+                                &shape.join(","),
+                                &kinds,
+                                renamed,
+                                retagged,
+                            );
                             p.version
                         }
                         Err(why) => {
@@ -1485,6 +1749,13 @@ impl Db {
                         }
                     };
                     versions.insert(part.local_id.clone(), v);
+                    if retagged && c.foreign.is_none() {
+                        let carried =
+                            patina_manifold::upgrade::niche_carries(c, &part, ledger_before, v);
+                        if !carried.is_empty() {
+                            niche_carries.entry(olds.len()).or_default().extend(carried);
+                        }
+                    }
                     if part.settings {
                         continue;
                     }
@@ -1610,6 +1881,8 @@ impl Db {
                     .filter(|e| named(e.path().last().copied()))
                     .flat_map(|e| e.members())
                     .collect(),
+                // The functions at the top of the file [D4].
+                patina_sema::Holder::Free => sf.top_fns().map(ast::Member::Fn).collect(),
             };
             // Each body with the file its code is in: the component's own, but for
             // a trait's default, whose code is where the trait is declared.
@@ -1832,14 +2105,86 @@ impl Db {
             }
         }
         diagnostics.append(&mut stale);
+        // A trait's defaults that nothing of the mod offers yet: checked as an
+        // offering component's are, and never built [X3].
+        for holder in patina_sema::items::unoffered_trait_holders(&prelude, &components) {
+            let mut all = components.clone();
+            all.push(holder);
+            let hi = all.len() - 1;
+            let h = &all[hi];
+            for (fi, f) in h.fns.iter().enumerate() {
+                let Some(d) = &f.default_of else { continue };
+                let Some(fs) =
+                    parsed
+                        .iter()
+                        .find(|(p, ..)| *p == d.file)
+                        .and_then(|(_, _, parse)| {
+                            ast::SourceFile::cast(&parse.tree)?
+                                .traits()
+                                .find(|t| t.name().is_some_and(|n| n.text == d.trait_name))?
+                                .fns()
+                                .find(|x| x.name().is_some_and(|n| n.text == f.name))
+                        })
+                else {
+                    continue;
+                };
+                // A default already refused for what it reads (P0435) is said once.
+                let span = fs.syntax().range;
+                if diagnostics.iter().any(|x| {
+                    x.is_error()
+                        && x.file == d.file
+                        && span.start <= x.range.start
+                        && x.range.end <= span.end
+                }) {
+                    continue;
+                }
+                let checked = check_body(
+                    CheckCx {
+                        components: &all,
+                        prelude: &prelude,
+                        assets: &self.assets,
+                        amounts: &amounts,
+                    },
+                    hi,
+                    BodySyntax::Fn(fi, fs),
+                );
+                diagnostics.extend(checked.diagnostics.into_iter().map(|d| d.in_file(&h.file)));
+            }
+        }
         // What the compiler makes for a target a brain names that is a setting or
         // a `var` [H2]: a body of its component, lowered with the others.
-        for (k, (ci, body)) in patina_sema::brains::target_getters(&components)
+        for (k, (ci, body)) in patina_sema::brains::target_getters(&prelude, &components)
             .into_iter()
             .enumerate()
         {
             let file = components[ci].file.clone();
             bodies.push((ci, BodyRef::Getter(k), body, file));
+        }
+        // A block timer whose code opens with a check that reads only the world: the
+        // check, a function of its own, which the block system asks once for the
+        // type's blocks due in one world in one tick (the engine note of B4).
+        let checks: Vec<(usize, usize, TypedBody)> = bodies
+            .iter()
+            .filter_map(|(ci, which, body, _)| {
+                let BodyRef::Fn(fi) = which else {
+                    return None;
+                };
+                let c = &components[*ci];
+                let hi = c.fns.get(*fi)?.timer?;
+                if !c.is_block() {
+                    return None;
+                }
+                let check = patina_sema::blocks::world_check_body(
+                    body,
+                    &c.handlers.get(hi)?.qualified,
+                    &prelude,
+                )?;
+                Some((*ci, hi, check))
+            })
+            .collect();
+        for (ci, hi, body) in checks {
+            let file = components[ci].file.clone();
+            bodies.push((ci, BodyRef::Check(hi), body, file));
         }
         // A dependency's function that waits, started or raced: a function of the
         // caller's component that makes the call and waits with it [lists-seams S4,
@@ -1932,9 +2277,10 @@ impl Db {
                     which: match which {
                         BodyRef::Handler(h) => patina_sema::predict::Which::Handler(*h),
                         BodyRef::Fn(f) => patina_sema::predict::Which::Fn(*f),
-                        BodyRef::Upgrade | BodyRef::Getter(_) | BodyRef::Instance(..) => {
-                            patina_sema::predict::Which::Other
-                        }
+                        BodyRef::Upgrade
+                        | BodyRef::Getter(_)
+                        | BodyRef::Check(_)
+                        | BodyRef::Instance(..) => patina_sema::predict::Which::Other,
                     },
                     body,
                     file,
@@ -1992,6 +2338,29 @@ impl Db {
                 .collect();
             diagnostics.extend(patina_sema::editor::check(&components, &prelude, &ins));
         }
+        // A request's values came from a player's screen: kept unchecked is P0519 [A7].
+        {
+            let ins: Vec<patina_sema::screen_values::BodyIn<'_>> = bodies
+                .iter()
+                .map(
+                    |(ci, which, body, file)| patina_sema::screen_values::BodyIn {
+                        component: *ci,
+                        which: match which {
+                            BodyRef::Handler(h) => patina_sema::screen_values::Which::Handler(*h),
+                            BodyRef::Fn(f) => patina_sema::screen_values::Which::Fn(*f),
+                            _ => patina_sema::screen_values::Which::Other,
+                        },
+                        body,
+                        file,
+                    },
+                )
+                .collect();
+            diagnostics.extend(patina_sema::screen_values::check(
+                &components,
+                &prelude,
+                &ins,
+            ));
+        }
         // A brain's hooks: a score, a condition and a target compute only; a task
         // neither waits until something is true nor starts a task [H3, H4].
         let hooks = {
@@ -2014,9 +2383,15 @@ impl Db {
                 deps: &dep_fns,
                 in_read: self.backend.resolved.calls_in_read,
             };
+            self.effects = patina_sema::effects::lines(&components, &prelude, &ins, remote);
             patina_sema::hooks::check(&components, &prelude, &ins, &texts, remote)
         };
         diagnostics.extend(hooks.diagnostics);
+        diagnostics.extend(patina_sema::data::check_scripts(
+            &data_scripts,
+            &components,
+            &hooks.computes_only,
+        ));
         self.waiting = components
             .iter()
             .filter(|c| c.foreign.is_none())
@@ -2053,20 +2428,58 @@ impl Db {
                 &scripts,
             ));
         }
+        // Both ways [C5]: a var the last build's screens showed, taken away or made
+        // no longer `sync` since (in `patina watch` and the studio, which hold the
+        // last build), is the script's error too, at its component or its var.
+        let standing = {
+            let scripts = |file: &str| self.files.get(file).map(String::as_str);
+            let screen_text = |file: &str| self.screens.get(file).map(String::as_str);
+            let (said, standing) = screens::gone(
+                &self.screen_vars,
+                prelude.key_ns(mod_id),
+                &components,
+                &screen_text,
+                &scripts,
+            );
+            diagnostics.extend(said);
+            standing
+        };
+        // What the next build holds to: what this one's screens show, and the vars
+        // still in error, until they are back or no screen binds them.
+        self.screen_vars = self
+            .screens
+            .iter()
+            .flat_map(|(path, text)| {
+                screens::shown(path, text, prelude.key_ns(mod_id), &components)
+            })
+            .chain(standing)
+            .collect();
 
         // What the mod's calls need of the platform, against what its `mod.toml`
         // asks for in `uses` [FL C09]: in a build that read one (a mod folder's, the
         // language server's). With none there is nothing to hold the calls against.
         if let Some(manifest) = self.manifest.as_deref() {
+            use patina_sema::permissions::Of;
             let ins: Vec<patina_sema::permissions::BodyIn<'_>> = bodies
                 .iter()
-                .map(|(_, _, body, file)| patina_sema::permissions::BodyIn { body, file })
+                .map(|(ci, which, body, file)| patina_sema::permissions::BodyIn {
+                    body,
+                    file,
+                    component: *ci,
+                    of: match which {
+                        BodyRef::Handler(hi) => Of::Handler(*hi),
+                        BodyRef::Fn(fi) | BodyRef::Instance(fi, _) => Of::Fn(*fi),
+                        _ => Of::Other,
+                    },
+                })
                 .collect();
             diagnostics.extend(patina_sema::permissions::check(
                 &prelude,
+                &components,
                 &ins,
                 &patina_sema::permissions::Asked {
                     uses: &self.uses,
+                    held: patina_manifold::package::held_without_asking(manifest),
                     manifest: Some(manifest),
                     block_state: patina_manifold::blocks::BUILD_STATE,
                 },
@@ -2116,6 +2529,18 @@ impl Db {
                     assets: self.assets.clone(),
                     amounts,
                     bodies,
+                    screens: self
+                        .screens
+                        .iter()
+                        .map(|(p, t)| (p.clone(), t.clone()))
+                        .collect(),
+                    archetypes: self
+                        .data
+                        .iter()
+                        .filter(|(p, _)| p.starts_with("archetypes/") && p.ends_with(".ron"))
+                        .map(|(p, t)| (format!("data/{p}"), t.clone()))
+                        .collect(),
+                    scripts: data_scripts,
                 }));
             }
             return Build {
@@ -2222,7 +2647,19 @@ impl Db {
             let own_offers_searched = components
                 .iter()
                 .any(|c| c.is_block() && c.offers.iter().any(|(t, _)| searched.contains(t)));
-            names.wide_things = kept || own_offers_searched;
+            // A thing asked the block it is (`thing.block`) needs its cell [X5].
+            let mut blocks_asked = false;
+            for (_, _, body, _) in &bodies {
+                patina_sema::thir::walk(&body.stmts, &mut |n| {
+                    if let Node::Expr(e) = n
+                        && let ExprKind::ThingBlock(_) = &e.kind
+                    {
+                        blocks_asked = true;
+                    }
+                    true
+                });
+            }
+            names.wide_things = kept || own_offers_searched || blocks_asked;
         }
         // The callees whose guard reads a caller's frame table, so a call on
         // another entity passes it them.
@@ -2411,6 +2848,7 @@ impl Db {
             persist: &persist,
             drafts: declared_drafts,
             uses: &self.uses,
+            manifest: self.manifest.as_deref(),
             amounts: &amounts,
             amount_owners: &amount_owners,
             foreign: &foreign,
@@ -2438,9 +2876,19 @@ impl Db {
             memory_types: self.assets.memory_types(),
             data_texts: &data_texts,
             data: &self.data,
+            player_frame_kept: ledger_before
+                .newest(patina_manifold::tasks::PLAYER_FRAME_ROW)
+                .is_some(),
+            niche_carries,
         };
         match self.backend.link(&input) {
             Ok(mut linked) => {
+                // A release that keeps the run's player at a paused task's bottom
+                // says so in the ledger: every later release keeps reading it
+                // there [B6; the owner's Q36, 2026-12-05].
+                if linked.player_frame {
+                    let _ = ledger.record(patina_manifold::tasks::PLAYER_FRAME_ROW, "frame", "-");
+                }
                 // What the save does to the running game [O5].
                 let names = CheckCx {
                     components: &components,
@@ -2506,6 +2954,7 @@ impl Db {
                     &names,
                     &amount_ranges,
                     &upgraded,
+                    reload::Live::of(&self.backend.bundle.description.features),
                 );
                 let mut warnings = said.diagnostics;
                 warnings.sort_by(|a, b| {
@@ -2563,3 +3012,23 @@ impl Db {
 #[cfg(test)]
 #[path = "../tests/src/lib_test.rs"]
 mod tests;
+
+/// Whether `d`, a value that isn't written out (P0408, P0409, P0419), is about a value
+/// a syntax error cut short: one between the value and the first word of the line
+/// after it (`let fee = 5%`, `var f = 5.`). The syntax error is said; the value it
+/// broke isn't said again (independent audit, 2026-12-05, finding 12).
+fn broken_by_syntax(text: &str, errors: &[patina_syntax::TreeSyntaxError], d: &Diagnostic) -> bool {
+    if !matches!(d.code, "P0408" | "P0409" | "P0419") {
+        return false;
+    }
+    let from = d.range.end as usize;
+    let rest = text.get(from..).unwrap_or("");
+    let line_end = rest.find('\n').map_or(text.len(), |i| from + i + 1);
+    let next = text
+        .get(line_end..)
+        .and_then(|r| r.find(|c: char| !c.is_whitespace()))
+        .map_or(text.len(), |i| line_end + i);
+    errors
+        .iter()
+        .any(|e| d.range.start <= e.range.start && e.range.start as usize <= next)
+}

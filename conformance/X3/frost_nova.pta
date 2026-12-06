@@ -1,0 +1,22 @@
+// X3: a trait is used wherever a component works: queries, `entity.Freezable?`, a var's type. Written out whole from examples/decisions/X3/01-trait-offered-with-name-used-like-a-component.decided.pta.
+
+component FrostNova {
+    var target: Freezable? = none
+
+    on press(@frostcraft:nova) {
+        let p = entity.position
+        for thing in world.all(Freezable, within: 6m, of: p) {   // like a component (T1)
+            thing.freeze(5s)
+            target = thing
+        }
+    }
+
+    on use(player: Player) {
+        if let e = player.entity_within(4m) {
+            e.Freezable?.freeze(5s)                               // like a component (C2)
+        }
+        if let kept = target {
+            if kept.is_frozen() { kept.thaw() }
+        }
+    }
+}

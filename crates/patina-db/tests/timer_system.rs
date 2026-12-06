@@ -9,6 +9,9 @@
 //!   whose code searches and reads nothing has no nested run.
 //! - `a_starting_timer_runs_no_code`: a row the engine is only starting is answered
 //!   its interval, and its code does not run.
+//! - `on_start_runs_on_the_starting_row_alone` [D5]: `on start`'s code runs on
+//!   the row the engine is starting, and on no other; either way the timer is
+//!   answered the longest interval the engine keeps.
 //! - `an_interval_that_is_no_time_runs_no_code`: it is said, where the interval is
 //!   written, and answered a second.
 //! - `the_timers_stop_at_one_of_the_ticks_limits`: a search the engine refuses for
@@ -170,6 +173,48 @@ fn a_starting_timer_runs_no_code() {
         run.host().parts[&(A.0, part("beacon--public"))],
         Bytes::default().int(0).done(),
         "no beat"
+    );
+}
+
+const LANTERN: &str = "component Lantern {
+    sync var lit = 0
+    on start {
+        lit += 1
+    }
+}
+";
+
+#[test]
+fn on_start_runs_on_the_starting_row_alone() {
+    let Some(backend) = backend() else { return };
+    let linked = linked(build(&backend, &[("l.pta", LANTERN)]));
+    let decls = declared(&backend, &linked);
+    let named: Vec<String> = timers(&decls).into_iter().map(|t| t.2).collect();
+    assert_eq!(named, ["Lantern.start"]);
+    let id = timers(&decls)[0].0;
+    let lit = |run: &mut Run<'_>| {
+        run.host()
+            .written(A.0, part("lantern--public"))
+            .last()
+            .map(|w| w.bytes.clone())
+    };
+    // The starting row: the code runs, once.
+    let h = host(&decls, &[A.0], row(A, part("lantern"), id, true));
+    let mut run = Run::new(&linked, h);
+    system(&mut run).unwrap();
+    assert_eq!(lit(&mut run), Some(Bytes::default().int(1).done()));
+    assert_eq!(
+        ran(run.host()),
+        [(A.0, part("lantern"), id, i32::MAX as u32)]
+    );
+    // Any later row: nothing runs.
+    let h = host(&decls, &[A.0], row(A, part("lantern"), id, false));
+    let mut run = Run::new(&linked, h);
+    system(&mut run).unwrap();
+    assert_eq!(lit(&mut run), None, "no write");
+    assert_eq!(
+        ran(run.host()),
+        [(A.0, part("lantern"), id, i32::MAX as u32)]
     );
 }
 

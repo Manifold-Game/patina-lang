@@ -428,7 +428,7 @@ fn a_mod_with_no_host_bundle_says_so_once_and_gives_syntax_errors() {
 fn the_protocol_rules_hold() {
     let mut c = Client::start(None, json!({}));
     // An unknown method.
-    let r = c.request("textDocument/semanticTokens/full", json!({}));
+    let r = c.request("textDocument/documentColor", json!({}));
     assert_eq!(r["error"]["code"], -32601, "{r:#}");
     // A request cancelled before it is worked is answered as cancelled.
     c.send(&json!({ "jsonrpc": "2.0", "method": "$/cancelRequest", "params": { "id": 99 } }));
@@ -761,6 +761,126 @@ fn a_block_property_hovers_with_its_states() {
     assert_eq!(c.stop(), 0);
 }
 
+/// Inside a block definition (blocks E6, dec:2149/2158): a property hovers where it
+/// is declared and where a state's `when` names it, as `block.stage` does in the
+/// script; the key says the script typed from it; a state's loot table says the
+/// catalog has it; a `settings` key is the script's setting. Completion offers a
+/// `when`'s properties and their values, the script's settings not yet given and the
+/// loot tables.
+#[test]
+fn a_block_definition_hovers_and_completes() {
+    let Some(engine) = engine() else { return };
+    let dir = folder("block-def-hover");
+    let m = dir.join("patina-crops");
+    copy_test_mod("patina-crops", &m);
+    let mut c = Client::start(Some(&engine), json!({}));
+    let def = c.open(&m.join("assets/blocks/glowcap.ron"));
+    let night = c.open(&m.join("assets/blocks/nightbloom.ron"));
+    let md = |h: &Value| h["contents"]["value"].as_str().unwrap_or("").to_string();
+
+    // The property, where it is declared and where a state names it.
+    for at in [
+        c.pos(&def, "(name: \"stage\"", 0, 9),
+        c.pos(&def, "(props: {\"stage\": \"0\"}), shape", 0, 11),
+        c.pos(&def, "(props: {\"stage\": \"2\"}), light", 0, 19),
+    ] {
+        let said = md(&c.hover(&def, at));
+        for want in [
+            "block.stage: int",
+            "A property of `patina-crops:glowcap`, from 0 to 2 (glowcap.ron).",
+            "- `stage 2`: light 10 `#40C0FF`, loot `patina-crops:glowcap`",
+            "Its default is `0`.",
+        ] {
+            assert!(said.contains(want), "{want} in {said}");
+        }
+    }
+    // The key, and a state's loot table.
+    let at = c.pos(
+        &def,
+        "\"patina-crops:glowcap\",
+",
+        0,
+        3,
+    );
+    let said = md(&c.hover(&def, at));
+    assert!(said.contains("block @patina-crops:glowcap"), "{said}");
+    assert!(
+        said.contains("Typed from this definition: `block Glowcap` (glowcap.pta)."),
+        "{said}"
+    );
+    let at = c.pos(&def, "loot: Some(\"patina-crops:glowcap", 0, 14);
+    let said = md(&c.hover(&def, at));
+    assert!(said.contains("A `loot_table` the catalog has"), "{said}");
+    // A setting the definition gives a value: the script's, and its value here.
+    let at = c.pos(&night, "\"grow_time\"", 0, 3);
+    let said = md(&c.hover(&night, at.clone()));
+    assert!(said.contains("let grow_time: time = 8min"), "{said}");
+    assert!(said.contains("A setting of `block Nightbloom`"), "{said}");
+    assert!(
+        said.contains("This definition gives it its value"),
+        "{said}"
+    );
+    let got = c.request(
+        "textDocument/definition",
+        json!({ "textDocument": { "uri": night }, "position": at }),
+    )["result"]
+        .clone();
+    assert!(
+        got["uri"]
+            .as_str()
+            .unwrap_or("")
+            .ends_with("scripts/nightbloom.pta"),
+        "{got:#}"
+    );
+
+    // Completion, between the quotes an editor closes: a `when`'s property, then its
+    // values.
+    let labels = |items: &[Value]| -> Vec<String> {
+        items
+            .iter()
+            .map(|i| i["label"].as_str().unwrap_or("").to_string())
+            .collect()
+    };
+    let text = c.text(&def).replacen(
+        "    states: [
+",
+        "    states: [
+        (when: (props: {\"\"})),
+",
+        1,
+    );
+    c.change(&def, &text);
+    let at = c.pos(&def, "{\"\"}", 0, 2);
+    assert_eq!(labels(&c.completion(&def, at)), ["stage"]);
+    let text = c.text(&def).replacen("{\"\"}", "{\"stage\": \"\"}", 1);
+    c.change(&def, &text);
+    let at = c.pos(&def, "\"stage\": \"\"", 0, 10);
+    assert_eq!(labels(&c.completion(&def, at)), ["0", "1", "2"]);
+    // A state's loot table.
+    let text = c.text(&def).replacen(
+        "{\"stage\": \"\"}))",
+        "{\"stage\": \"1\"}), loot: Some(\"\"))",
+        1,
+    );
+    c.change(&def, &text);
+    let at = c.pos(&def, "loot: Some(\"\")", 0, 12);
+    let items = labels(&c.completion(&def, at));
+    assert!(
+        items.contains(&"patina-crops:glowcap".to_string()),
+        "{items:?}"
+    );
+    // The script's settings the definition doesn't give yet.
+    let text = c.text(&night).replacen(
+        "settings: { \"grow_time\": 1.0 }",
+        "settings: { \"grow_time\": 1.0, \"\" }",
+        1,
+    );
+    c.change(&night, &text);
+    let at = c.pos(&night, "1.0, \"\"", 0, 6);
+    assert_eq!(labels(&c.completion(&night, at)), ["petal"]);
+    assert_eq!(c.stop(), 0);
+}
+
 #[test]
 fn the_code_in_text_hovers_goes_to_its_names_and_completes() {
     // FL C33: a `{…}` of text is in the syntax tree where it stands, so the server
@@ -893,7 +1013,7 @@ fn a_dependencys_deprecated_function_warns_and_hover_says_why() {
     write(
         &dir,
         "game/scripts/clerk.pta",
-        "component Clerk {\n    needs ledger: Ledger\n    var got = 0\n\n    on use(by: Player) {\n        got = ledger.tally()\n    }\n}\n",
+        "component Clerk {\n    needs book: Ledger\n    var got = 0\n\n    on use(by: Player) {\n        got = book.tally()\n    }\n}\n",
     );
     let mut c = Client::start(Some(&engine), json!({}));
     let u = c.open(&dir.join("game/scripts/clerk.pta"));
@@ -963,7 +1083,7 @@ fn if_mod_completes_the_dependencies() {
 
 /// world-fill: `world.fill` hovers as a function that waits, with its failure, and
 /// a mod that waits for one has no error in the editor (the crops' test-only mason,
-/// `scripts/mason.pta`).
+/// `scripts/mason.pta`). Its signature carries `undo` since TIER-2 A6.
 #[test]
 fn a_fill_hovers_as_a_wait() {
     let Some(engine) = engine() else { return };
@@ -978,7 +1098,9 @@ fn a_fill_hovers_as_a_wait() {
     let h = c.hover(&mason, at);
     let said = md(&h);
     assert!(
-        said.contains("fn World.fill(area: Area, with: Block) -> int fails FillError"),
+        said.contains(
+            "fn World.fill(area: Area, with: Block, undo: bool = false) -> int fails FillError"
+        ),
         "{h:#}"
     );
     assert!(said.contains("// waits"), "{h:#}");

@@ -238,6 +238,7 @@ pub fn typed(src: &str, assets: &Assets) -> Typed {
             assets,
             src,
             amounts: &amounts,
+            file: "",
         },
     );
     diagnostics.extend(items.diagnostics.iter().cloned());
@@ -247,6 +248,9 @@ pub fn typed(src: &str, assets: &Assets) -> Typed {
         .map(|a| (a.name.clone(), a.name_range, FILE.to_string()))
         .collect();
     let mut components: Vec<ComponentSig> = items.components.clone();
+    for (_, d) in patina_sema::items::component_params(&prelude, &mut components) {
+        diagnostics.push(d);
+    }
     for (_, d) in patina_sema::items::check_mod(&prelude, &components, &amount_ranges) {
         diagnostics.push(d);
     }
@@ -297,6 +301,8 @@ pub fn typed(src: &str, assets: &Assets) -> Typed {
                 .filter(|e| named(e.path().last().copied()))
                 .flat_map(|e| e.members())
                 .collect(),
+            // The functions at the top of the file [D4].
+            patina_sema::Holder::Free => sf.top_fns().map(ast::Member::Fn).collect(),
         };
         let mut todo: Vec<(BodySyntax<'_>, bool)> = Vec::new();
         for (hi, h) in comp.handlers.iter().enumerate() {
@@ -346,7 +352,7 @@ pub fn typed(src: &str, assets: &Assets) -> Typed {
     }
     // What the compiler makes for a target a brain names that is a setting or a
     // `var` [H2].
-    for (ci, body) in patina_sema::brains::target_getters(&components) {
+    for (ci, body) in patina_sema::brains::target_getters(&prelude, &components) {
         bodies.push((ci, body, false));
     }
     Typed {
@@ -413,6 +419,8 @@ fn lower_all(
     module.functions.extend(patina_ir::maps::functions());
     module.functions.extend(patina_ir::lists::functions());
     module.functions.extend(patina_ir::strings::functions());
+    let maths = patina_ir::maths::functions(&mut module);
+    module.functions.extend(maths);
     // A mod's own generic functions: a copy for each struct type its calls give one
     // [X3; generics per type].
     let copies: Vec<(usize, TypedBody, bool)> = patina_sema::instances::all(

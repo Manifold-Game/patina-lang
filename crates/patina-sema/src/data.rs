@@ -29,6 +29,38 @@ use crate::items::{Assets, closest};
 use crate::prelude::{HostPrelude, StructSig};
 use crate::ty::{Repr, Ty};
 
+/// What a data file's time is written as: code's spelling, in a string.
+const TIME_HELP: &str = "a time in a data file is written as code writes one, in a string: a number and `ms`, `s`, `min`, `h` or `d`, as \"1d\", \"12h\" or \"1.5s\"";
+
+/// A time as a data file writes it, in seconds: a number (digits, `_` between them
+/// as code allows, and at most one `.`) and a unit, `ms`, `s`, `min`, `h` or `d`
+/// (`"1d"`, `"12h"`, `"1.5s"`); none for any other text. Ticks (`t`) are the world's,
+/// so no time a file can hold. The guest reads the same spelling
+/// (`patina_manifold::data_time`) [R8-5].
+pub fn data_time(text: &str) -> Option<f64> {
+    let split = text.find(|c: char| c.is_ascii_alphabetic())?;
+    let (num, unit) = text.split_at(split);
+    let well_formed = num.chars().any(|c| c.is_ascii_digit())
+        && num.chars().filter(|c| *c == '.').count() <= 1
+        && num
+            .chars()
+            .all(|c| c.is_ascii_digit() || c == '_' || c == '.')
+        && !num.starts_with(['_', '.']);
+    if !well_formed {
+        return None;
+    }
+    let n: f64 = num.replace('_', "").parse().ok()?;
+    let per = match unit {
+        "ms" => 0.001,
+        "s" => 1.0,
+        "min" => 60.0,
+        "h" => 3600.0,
+        "d" => 86400.0,
+        _ => return None,
+    };
+    Some(n * per)
+}
+
 /// A value of a data file, where it is written.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Node {
@@ -224,7 +256,14 @@ fn tokens(text: &str) -> Result<Vec<Token>, ReadError> {
             continue;
         }
         if c.is_ascii_alphabetic() || c == b'_' {
-            while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'_') {
+            // A name, qualified by its mod or not: `Pos`, `one.Pos` [X1].
+            while i < b.len()
+                && (b[i].is_ascii_alphanumeric()
+                    || b[i] == b'_'
+                    || (b[i] == b'.'
+                        && b.get(i + 1)
+                            .is_some_and(|n| n.is_ascii_alphabetic() || *n == b'_')))
+            {
                 i += 1;
             }
             out.push(Token {
@@ -456,6 +495,27 @@ pub struct DataCheck {
     /// them: words for players, which the build keys by their words in the mod's
     /// catalog, as the engine keys them at load as their writer's [data-text-keys].
     pub texts: Vec<DataText>,
+    /// Every `Script("…")` the files write: checked against the mod's components
+    /// once they are known ([`check_scripts`]) [Q1].
+    pub scripts: Vec<ScriptUse>,
+}
+
+/// The dependency's struct that holds a `Script`, and the dependency: none for the
+/// mod's own struct [Q1].
+type HeldBy = Option<(String, String)>;
+
+/// A `Script("world.Homes.has_bed")` a data file writes: the name, inside its quotes,
+/// and the file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ScriptUse {
+    pub name: String,
+    pub range: TextRange,
+    pub file: String,
+    /// The struct that holds it and the dependency it is from, when it is a
+    /// dependency's: that dependency's code calls it through the engine
+    /// (`calls.call-script`), so this mod offers the function for it [Q1; the
+    /// owner's decision, 2026-12-05].
+    pub held_by: HeldBy,
 }
 
 /// Words a data file writes for a `text` field, and where.
@@ -529,6 +589,94 @@ struct Rec {
     depth: usize,
 }
 
+/// The `id` a record in a list writes, when it writes one as a string.
+fn written_id(item: &Node) -> Option<String> {
+    let Value::Record { fields, .. } = &item.value else {
+        return None;
+    };
+    fields.iter().find_map(|(f, _, v)| match &v.value {
+        Value::Str(s) if f == "id" => Some(s.clone()),
+        _ => None,
+    })
+}
+
+/// The id a record that leaves its out is given by P0613's fix, made once from what
+/// it writes [Q7]: its `title` (`"Seeds of Change"` is `seeds_of_change`), else the
+/// struct of its first value of a trait's (a task's `kind: Collect(…)` is
+/// `collect`), else its own struct's name. Letters and digits are kept, in lower
+/// case; an apostrophe goes; anything else separates words.
+fn made_id(fields: &[(String, TextRange, Node)], struct_name: &str) -> Option<String> {
+    let from_title = fields.iter().find_map(|(f, _, v)| match &v.value {
+        Value::Str(s) if f == "title" => Some(s.clone()),
+        _ => None,
+    });
+    let from_kind = || {
+        fields.iter().find_map(|(_, _, v)| match &v.value {
+            Value::Record {
+                name: Some((n, _)), ..
+            } => Some(n.clone()),
+            Value::Call { name, .. } if name.0 != "Some" => Some(name.0.clone()),
+            _ => None,
+        })
+    };
+    [
+        from_title,
+        from_kind(),
+        Some(HostPrelude::bare(struct_name).to_string()),
+    ]
+    .into_iter()
+    .flatten()
+    .map(|words| slug(&words))
+    .find(|s| !s.is_empty())
+}
+
+/// `words` as an id: ASCII letters and digits in lower case, a capital starting a
+/// new word (`CoinReward` is `coin_reward`), an apostrophe dropped, and any other
+/// run of characters one `_`.
+fn slug(words: &str) -> String {
+    let mut out = String::new();
+    let mut gap = false;
+    let mut prev_lower = false;
+    for c in words.chars() {
+        if c == '\'' || c == '\u{2019}' {
+            continue;
+        }
+        if c.is_ascii_alphanumeric() {
+            if (gap || (c.is_ascii_uppercase() && prev_lower)) && !out.is_empty() {
+                out.push('_');
+            }
+            gap = false;
+            prev_lower = c.is_ascii_lowercase() || c.is_ascii_digit();
+            out.push(c.to_ascii_lowercase());
+        } else {
+            gap = true;
+            prev_lower = false;
+        }
+    }
+    out
+}
+
+/// [`Diagnostic`] `d` with the fix that writes `id: "<id>"` first in `node`'s record,
+/// when it is one written in brackets.
+fn with_made_id(d: Diagnostic, node: &Node, id: &str) -> Diagnostic {
+    let (at, text) = match &node.value {
+        Value::Record { fields, .. } if !fields.is_empty() => {
+            (fields[0].1.start, format!("id: \"{id}\", "))
+        }
+        Value::Record {
+            name: Some((_, r)), ..
+        } => (r.end + 1, format!("id: \"{id}\"")),
+        Value::Record { name: None, .. } => (node.range.start + 1, format!("id: \"{id}\"")),
+        _ => return d,
+    };
+    d.help("an id is made once, from the title, and kept when the title changes: progress is saved by it")
+        .fix(
+            format!("Add `id: \"{id}\"`"),
+            TextRange::new(at, at),
+            text,
+        )
+}
+
 fn plural(words: &str) -> String {
     match words.strip_suffix('y') {
         Some(stem) => format!("{stem}ies"),
@@ -548,6 +696,8 @@ struct RefUse {
     target: String,
     id: String,
     range: TextRange,
+    /// Written in a field marked `any`: one of the field's records is enough [Q39].
+    any: bool,
 }
 
 struct Cx<'a> {
@@ -565,8 +715,16 @@ struct Cx<'a> {
     refs: Vec<RefUse>,
     /// The words of each `text` value read, and where [data-text-keys].
     texts: Vec<(String, TextRange)>,
+    /// Each `Script("…")`'s name, and where, inside its quotes, and the
+    /// dependency's struct that holds it, when it is one's [Q1].
+    scripts: Vec<(String, TextRange, HeldBy)>,
     /// How many records the value being read is inside.
     depth: usize,
+    /// The ids written in each list being read, innermost last: an id a missing
+    /// one's fix makes is none of its siblings' [Q7].
+    taken: Vec<Vec<String>>,
+    /// Whether the field being read is marked `any` [Q39].
+    any: bool,
 }
 
 /// The kinds a data file of the mod may be: its own, then its dependencies'
@@ -724,7 +882,10 @@ pub fn check(
                 recs: Vec::new(),
                 refs: Vec::new(),
                 texts: Vec::new(),
+                scripts: Vec::new(),
                 depth: 0,
+                taken: Vec::new(),
+                any: false,
             };
             if let Some(key) = cx.root(&node, root) {
                 cx.entry = key.clone();
@@ -762,6 +923,16 @@ pub fn check(
             out.diagnostics
                 .extend(cx.diags.into_iter().map(|d| d.in_file(&file)));
             refs.extend(cx.refs);
+            out.scripts.extend(
+                cx.scripts
+                    .into_iter()
+                    .map(|(name, range, held_by)| ScriptUse {
+                        name,
+                        range,
+                        file: file.clone(),
+                        held_by,
+                    }),
+            );
             out.texts
                 .extend(cx.texts.into_iter().map(|(words, at)| DataText {
                     words,
@@ -806,19 +977,24 @@ impl Cx<'_> {
             self.err(
                 "P0611",
                 node.range,
-                format!("a file in this folder is one `{}(…)`", root.name),
+                format!(
+                    "a file in this folder is one `{}(…)`",
+                    HostPrelude::bare(&root.name)
+                ),
             );
             return None;
         };
+        // Named by its own name, as the engine's schema names it, though the mod
+        // holds it as `mod.Name` [X1].
         if let Some((n, r)) = name
-            && *n != root.name
+            && *n != HostPrelude::bare(&root.name)
         {
             self.err(
                 "P0611",
                 *r,
                 format!(
                     "a file in this folder is one `{}(…)`, and this is `{n}`",
-                    root.name
+                    HostPrelude::bare(&root.name)
                 ),
             );
             return None;
@@ -827,11 +1003,18 @@ impl Cx<'_> {
         let key = match fields.iter().find(|(f, _, _)| f == "id") {
             None => {
                 let at = name.as_ref().map_or(node.range, |(_, r)| *r);
-                self.err(
+                let made = made_id(fields, &root.name).map(|id| format!("{module}:{id}"));
+                let d = self.err(
                     "P0613",
                     at,
-                    format!("`{}` needs its `id`: `\"{module}:<name>\"`", root.name),
+                    format!(
+                        "`{}` needs its `id`: `\"{module}:<name>\"`",
+                        HostPrelude::bare(&root.name)
+                    ),
                 );
+                if let Some(id) = made {
+                    *d = with_made_id(d.clone(), node, &id);
+                }
                 None
             }
             Some((_, _, v)) => {
@@ -871,13 +1054,45 @@ impl Cx<'_> {
         key
     }
 
-    /// A record of struct `sig`: every field it needs and none it hasn't.
+    /// A record of struct `sig`: every field it needs and none it hasn't. A struct of
+    /// one field may be written with its value alone, `Every("1d")` [Q6].
     fn record(&mut self, node: &Node, sig: &StructSig, root: bool) {
+        let one: Vec<(String, TextRange, Node)>;
         let fields: &[(String, TextRange, Node)] = match &node.value {
             Value::Record { fields, .. } => fields,
-            Value::Ident(n) if *n == sig.name => &[],
+            Value::Ident(n) if *n == HostPrelude::bare(&sig.name) => &[],
+            Value::Call { name, items } if name.0 == HostPrelude::bare(&sig.name) => {
+                let shape = sig.shape();
+                match (shape.fields.as_slice(), items.as_slice()) {
+                    ([(field, _)], [value]) if !(root && field == "id") => {
+                        one = vec![(field.clone(), name.1, value.clone())];
+                        &one
+                    }
+                    _ => {
+                        let want = HostPrelude::bare(&sig.name).to_string();
+                        let named: Vec<String> = shape
+                            .fields
+                            .iter()
+                            .map(|(f, _)| format!("{f}: …"))
+                            .collect();
+                        let d = self.err(
+                            "P0611",
+                            node.range,
+                            format!(
+                                "`{want}` has {} fields: write each by name, `{want}({})`",
+                                shape.fields.len(),
+                                named.join(", ")
+                            ),
+                        );
+                        *d = d
+                            .clone()
+                            .help("a struct of one field may be written with its value alone");
+                        return;
+                    }
+                }
+            }
             _ => {
-                let want = sig.name.clone();
+                let want = HostPrelude::bare(&sig.name).to_string();
                 self.err(
                     "P0611",
                     node.range,
@@ -904,7 +1119,7 @@ impl Cx<'_> {
             let Some((i, ty)) = shape.field(fname) else {
                 let near = closest(fname, shape.fields.iter().map(|(f, _)| f.as_str()))
                     .map(str::to_string);
-                let sname = sig.name.clone();
+                let sname = HostPrelude::bare(&sig.name).to_string();
                 let d = self.err(
                     "P0612",
                     *frange,
@@ -940,8 +1155,20 @@ impl Cx<'_> {
                     })
                     .collect();
             }
+            if sig.scripts.get(i).copied().unwrap_or(false) {
+                let held_by = self
+                    .prelude
+                    .origins
+                    .get(&sig.name)
+                    .map(|m| (sig.name.clone(), m.clone()));
+                self.script(v, ty, fname, held_by.as_ref());
+                continue;
+            }
             let target = sig.refs.get(i).cloned().flatten();
+            let any = sig.any_of.get(i).copied().unwrap_or(false);
+            let outer = std::mem::replace(&mut self.any, any);
             self.value(v, ty, fname, target.as_deref(), sig);
+            self.any = outer;
         }
         for (i, (fname, ty)) in shape.fields.iter().enumerate() {
             if seen.contains(&fname.as_str()) || (root && fname == "id") {
@@ -957,8 +1184,29 @@ impl Cx<'_> {
                 } => *r,
                 _ => TextRange::new(node.range.start, node.range.start + 1),
             };
-            let sname = sig.name.clone();
-            self.err("P0613", at, format!("`{sname}` needs `{fname}`"));
+            let sname = HostPrelude::bare(&sig.name).to_string();
+            // A record's id, made once from its title (or its kind) by the fix and
+            // kept in the file, so a retitle changes nothing [Q7].
+            let made = (fname == "id" && *ty == Ty::Str)
+                .then(|| made_id(fields, &sig.name))
+                .flatten()
+                .map(|id| {
+                    let taken = self.taken.last().cloned().unwrap_or_default();
+                    let mut unique = id.clone();
+                    let mut n = 2;
+                    while taken.contains(&unique) {
+                        unique = format!("{id}_{n}");
+                        n += 1;
+                    }
+                    if let Some(t) = self.taken.last_mut() {
+                        t.push(unique.clone());
+                    }
+                    unique
+                });
+            let d = self.err("P0613", at, format!("`{sname}` needs `{fname}`"));
+            if let Some(id) = made {
+                *d = with_made_id(d.clone(), node, &id);
+            }
         }
         self.depth -= 1;
         if let Some((id, range)) = &id
@@ -972,7 +1220,8 @@ impl Cx<'_> {
         }
         if let Some((id, range)) = id {
             self.recs.push(Rec {
-                ty: sig.name.clone(),
+                // By its own name, as a `ref` to it is written [X1].
+                ty: HostPrelude::bare(&sig.name).to_string(),
                 id: id.clone(),
                 was,
                 range,
@@ -982,7 +1231,7 @@ impl Cx<'_> {
             for r in self
                 .refs
                 .iter_mut()
-                .filter(|r| r.from_ty == sig.name && r.from_id.is_none())
+                .filter(|r| r.from_ty == HostPrelude::bare(&sig.name) && r.from_id.is_none())
             {
                 r.from_id = Some(id.clone());
             }
@@ -1004,9 +1253,12 @@ impl Cx<'_> {
             Ty::List(inner) => match &v.value {
                 Value::List(items) => {
                     let from = self.recs.len();
+                    self.taken
+                        .push(items.iter().filter_map(written_id).collect());
                     for item in items {
                         self.value(item, *inner, field, target, owner);
                     }
+                    self.taken.pop();
                     self.siblings(from, &owner.name);
                 }
                 _ => wrong(self, "a list, `[…]`"),
@@ -1026,6 +1278,29 @@ impl Cx<'_> {
                     wrong(self, "`true` or `false`");
                 }
             }
+            // A time, written as code writes one, in a string: `"1d"`, `"12h"`,
+            // `"1.5s"`. A spelling that is no time is an error here, never a value
+            // the reading code finds wrong at run time [R8-5; the owner's decision,
+            // 2026-12-05].
+            Ty::Time => match &v.value {
+                Value::Str(s) if data_time(s).is_some() => {}
+                Value::Str(s) => {
+                    let d = self.err(
+                        "P0611",
+                        v.inner(),
+                        format!("`{field}` is a time, and `{s}` is no time"),
+                    );
+                    *d = d.clone().help(TIME_HELP);
+                }
+                _ => {
+                    let d = self.err(
+                        "P0611",
+                        v.range,
+                        format!("`{field}` is a time, as a string"),
+                    );
+                    *d = d.clone().help(TIME_HELP);
+                }
+            },
             Ty::Str | Ty::Text => match &v.value {
                 Value::Str(s) => {
                     // Words for players: the catalog's, keyed by their words. An
@@ -1038,12 +1313,13 @@ impl Cx<'_> {
                             file: self.file.clone(),
                             entry: self.entry.clone(),
                             root: self.root.clone(),
-                            from_ty: owner.name.clone(),
+                            from_ty: HostPrelude::bare(&owner.name).to_string(),
                             from_id: None,
                             field: field.to_string(),
                             target: t.to_string(),
                             id: s.clone(),
                             range: v.inner(),
+                            any: self.any,
                         });
                     }
                 }
@@ -1221,6 +1497,8 @@ impl Cx<'_> {
                         name: Some((n, r)), ..
                     } => Some((n.clone(), *r)),
                     Value::Ident(n) => Some((n.clone(), v.range)),
+                    // A struct of one field with its value alone: `Check(Script(…))`.
+                    Value::Call { name, .. } if name.0 != "Some" => Some(name.clone()),
                     _ => None,
                 };
                 let Some((n, r)) = name else {
@@ -1232,11 +1510,56 @@ impl Cx<'_> {
                 };
                 let prelude = self.prelude;
                 let offering: Vec<&StructSig> = offering(prelude, self.origin.as_deref(), t);
-                match prelude
+                // A data file names a struct by its own name: the engine reads the
+                // file as it is, its reader has no name qualified by a mod, and it
+                // takes the struct of the name in the kind's mod's schema first,
+                // then the others the field takes [X1; K5].
+                if let Some((q, bare)) = n.split_once('.') {
+                    let d = self.err(
+                        "P0610",
+                        r,
+                        format!("a data file names a struct by its own name: `{bare}`, not `{n}`"),
+                    );
+                    *d = d.clone().help(format!(
+                        "the engine reads `{bare}` in the schema of the kind's mod first, then in this mod's and the trait's; `{q}.` is no name to it"
+                    ));
+                    return;
+                }
+                let schemas = |s: &StructSig| match self.origin.as_deref() {
+                    Some(kind) => prelude.is_foreign(&s.name) && prelude.mod_of(&s.name) == kind,
+                    None => !prelude.is_foreign(&s.name),
+                };
+                let named: Vec<&StructSig> = prelude
                     .structs
                     .iter()
-                    .find(|x| x.name == n && !x.file.is_empty())
-                {
+                    .filter(|x| !x.file.is_empty() && HostPrelude::bare(&x.name) == n)
+                    .collect();
+                let taken: Vec<&StructSig> = named
+                    .iter()
+                    .copied()
+                    .filter(|x| offering.iter().any(|o| o.name == x.name))
+                    .collect();
+                // Two the field takes, neither the kind's mod's: the engine can't say
+                // which, and neither can this [X1].
+                if taken.len() > 1 && !taken.iter().any(|x| schemas(x)) {
+                    let d = crate::items::clash_error(
+                        &n,
+                        "struct",
+                        prelude.mod_of(&taken[0].name),
+                        prelude.mod_of(&taken[1].name),
+                        r,
+                    )
+                    .help("a data file has no way to say which: one of the two has to be renamed");
+                    self.diags.push(d);
+                    return;
+                }
+                let pick = taken
+                    .iter()
+                    .find(|x| schemas(x))
+                    .or(taken.first())
+                    .or(named.first())
+                    .copied();
+                match pick {
                     Some(sig) if offering.iter().any(|o| o.name == sig.name) => {
                         // The mod's own struct is read in the mod's own schema, and
                         // what it holds is the mod's [K5]; a dependency's in the mod's
@@ -1254,9 +1577,11 @@ impl Cx<'_> {
                         }
                     }
                     found => {
-                        let names: Vec<String> =
-                            offering.iter().map(|s| format!("`{}`", s.name)).collect();
-                        let near = closest(&n, offering.iter().map(|s| s.name.as_str()))
+                        let names: Vec<String> = offering
+                            .iter()
+                            .map(|s| format!("`{}`", HostPrelude::bare(&s.name)))
+                            .collect();
+                        let near = closest(&n, offering.iter().map(|s| HostPrelude::bare(&s.name)))
                             .map(str::to_string);
                         let msg = match found {
                             // Another mod's: the engine reads this field in the
@@ -1265,18 +1590,18 @@ impl Cx<'_> {
                             Some(sig) if sig.traits.contains(&t) => match self.origin.as_deref() {
                                 Some(kind) => format!(
                                     "`{n}` is `{}`'s: here `{tname}` is a struct of `{kind}`'s or of this mod's",
-                                    prelude.mod_of(&n)
+                                    prelude.mod_of(&sig.name)
                                 ),
                                 // A struct of a third mod: the engine reads the
                                 // field in this mod's schema and the trait's mod's.
                                 None if prelude.is_foreign(&tname) => format!(
                                     "`{n}` is `{}`'s: here `{tname}` is a struct of this mod's or of `{}`'s",
-                                    prelude.mod_of(&n),
+                                    prelude.mod_of(&sig.name),
                                     prelude.mod_of(&tname)
                                 ),
                                 None => format!(
                                     "`{n}` is `{}`'s: here `{tname}` is a struct of this mod's",
-                                    prelude.mod_of(&n)
+                                    prelude.mod_of(&sig.name)
                                 ),
                             },
                             Some(_) => format!("`{n}` doesn't offer `{tname}`"),
@@ -1317,6 +1642,54 @@ impl Cx<'_> {
         }
     }
 
+    /// A field of type `Script`: `Script("world.Homes.has_bed")`, a world component's
+    /// function, whose name is checked once the components are known [Q1].
+    fn script(&mut self, v: &Node, ty: Ty, field: &str, held_by: Option<&(String, String)>) {
+        match (ty, &v.value) {
+            (Ty::Opt(_), Value::Ident(n)) if n == "None" => {}
+            (Ty::Opt(inner), Value::Call { name, items })
+                if name.0 == "Some" && items.len() == 1 =>
+            {
+                self.script(&items[0], *inner, field, held_by);
+            }
+            (Ty::Opt(inner), _) => self.script(v, *inner, field, held_by),
+            (Ty::List(inner), Value::List(items)) => {
+                for item in items {
+                    self.script(item, *inner, field, held_by);
+                }
+            }
+            (Ty::List(_), _) => {
+                self.err("P0611", v.range, format!("`{field}` is a list, `[…]`"));
+            }
+            (_, Value::Call { name, items })
+                if name.0 == crate::prelude::SCRIPT && items.len() == 1 =>
+            {
+                match &items[0].value {
+                    Value::Str(s) => {
+                        self.scripts
+                            .push((s.clone(), items[0].inner(), held_by.cloned()))
+                    }
+                    _ => {
+                        self.err(
+                            "P0611",
+                            items[0].range,
+                            "`Script(…)` names a function in a string: `Script(\"world.Homes.has_bed\")`",
+                        );
+                    }
+                }
+            }
+            _ => {
+                self.err(
+                    "P0611",
+                    v.range,
+                    format!(
+                        "`{field}` is a world component's function, written `Script(\"world.<Component>.<function>\")`"
+                    ),
+                );
+            }
+        }
+    }
+
     /// The records a list just added (from `from` on, its own items only, not
     /// what they hold): their ids unique among them, the second the mistake. A
     /// quest's id is its chapter's, a task's its quest's [Q7].
@@ -1343,6 +1716,260 @@ impl Cx<'_> {
             self.err("P0617", range, msg);
         }
     }
+}
+
+/// A function of the mod's own a `Script` can name: one its source writes (not one
+/// the build makes).
+fn own_script_fn(f: &crate::items::FnSig) -> bool {
+    f.getter.is_none() && f.held.is_none() && f.default_of.is_none() && f.of_handler.is_none()
+}
+
+/// Whether `f` is what code calls a `Script` as: given a `Player`, it gives a `bool`
+/// [Q1; the owner's decision, 2026-12-04].
+fn script_shaped(f: &crate::items::FnSig) -> bool {
+    f.ret == Ty::Bool && matches!(f.params.as_slice(), [p] if p.ty == Ty::Player)
+}
+
+/// The functions a `Script` value can be in a run of this build: each name the mod's
+/// data writes (`world.Homes.has_bed`) that is one of its own components' functions
+/// given a `Player` and giving a `bool`, as `(name, component, function)` by index,
+/// in name order, once each. What code calls a `Script` with is one of these, or a
+/// function another mod's data names, which the engine calls in that mod
+/// (`calls.call-script`) [Q1; the owner's decisions, 2026-12-04 and 2026-12-05].
+pub fn script_targets(
+    names: &[String],
+    components: &[crate::items::ComponentSig],
+) -> Vec<(String, usize, usize)> {
+    let mut out: Vec<(String, usize, usize)> = Vec::new();
+    for written in names {
+        let Some((comp, name)) = written
+            .strip_prefix("world.")
+            .and_then(|r| r.split_once('.'))
+        else {
+            continue;
+        };
+        let Some(ci) = components
+            .iter()
+            .position(|c| c.is_component() && c.foreign.is_none() && c.name == comp)
+        else {
+            continue;
+        };
+        let Some(fi) = components[ci]
+            .fns
+            .iter()
+            .position(|f| own_script_fn(f) && f.name == name && script_shaped(f))
+        else {
+            continue;
+        };
+        if !out.iter().any(|(w, ..)| w == written) {
+            out.push((written.clone(), ci, fi));
+        }
+    }
+    out.sort();
+    out
+}
+
+/// What calling a `Script` value is in a run (`condition(player)`): the value's name,
+/// held in local `name`, against each of `targets` ([`script_targets`]) in turn; the
+/// one it is, called on the world's carrier with the player in local `player`, as
+/// `world.Homes.has_bed(player)` would be. A name none of them is goes to the host
+/// ([`crate::thir::ExprKind::ScriptCall`]): a name another mod's data wrote, keyed by
+/// that mod (`<mod>::world.Farm.ripe`), is that mod's function, which the engine
+/// calls in it; any other gives `false`. None on a host whose world has no carrier
+/// [Q1; the owner's decisions, 2026-12-04 and 2026-12-05].
+pub fn script_call(
+    prelude: &HostPrelude,
+    components: &[crate::items::ComponentSig],
+    targets: &[(String, usize, usize)],
+    name: crate::thir::LocalId,
+    player: crate::thir::LocalId,
+    at: TextRange,
+) -> Option<crate::thir::Expr> {
+    use crate::thir::{BinOp, Expr, ExprKind};
+    let world = prelude.global("world")?;
+    let carrier = prelude.member(world.result, "carrier")?;
+    let expr = |kind, ty| Expr {
+        kind,
+        ty,
+        range: at,
+    };
+    let mut out = expr(
+        ExprKind::ScriptCall {
+            name: Box::new(expr(ExprKind::Local(name), Ty::Str)),
+            player: Box::new(expr(ExprKind::Local(player), Ty::Player)),
+        },
+        Ty::Bool,
+    );
+    for (written, ci, fi) in targets.iter().rev() {
+        let f = &components[*ci].fns[*fi];
+        let world = expr(
+            ExprKind::HostCall {
+                binding: world.id,
+                receiver: Box::new(expr(ExprKind::Error, Ty::Unit)),
+                args: Vec::new(),
+                missing: None,
+            },
+            world.result,
+        );
+        let on = expr(
+            ExprKind::HostCall {
+                binding: carrier.id,
+                receiver: Box::new(world),
+                args: Vec::new(),
+                missing: None,
+            },
+            Ty::Entity,
+        );
+        let call = expr(
+            ExprKind::RemoteCall {
+                entity: Box::new(on),
+                component: *ci as u16,
+                func: *fi,
+                qualified: f.qualified.clone(),
+                args: vec![expr(ExprKind::Local(player), Ty::Player)],
+                fails: f.fails,
+                waits: None,
+            },
+            Ty::Bool,
+        );
+        let cond = expr(
+            ExprKind::Binary(
+                BinOp::Eq,
+                Box::new(expr(ExprKind::Local(name), Ty::Str)),
+                Box::new(expr(ExprKind::Str(written.clone()), Ty::Str)),
+            ),
+            Ty::Bool,
+        );
+        out = expr(
+            ExprKind::If {
+                cond: Box::new(cond),
+                then: Vec::new(),
+                then_value: Box::new(call),
+                otherwise: Vec::new(),
+                else_value: Box::new(out),
+            },
+            Ty::Bool,
+        );
+    }
+    Some(out)
+}
+
+/// Each `Script("…")` the mod's data files write, against its components [Q1]: a
+/// world component's function (`world.Homes.has_bed`) that computes only, by H3's
+/// rule, as `computes_only` says, `(component, function)` by index, given a `Player`
+/// and giving a `bool`, as code calls it [the owner's decision, 2026-12-04]. The
+/// data file is checked against the scripts it names, both ways: a function deleted
+/// or renamed is an error in the data file. Errors are P0624, at the name. A `Script`
+/// in a dependency's struct is checked alike: it names this mod's function, which the
+/// dependency's code calls through the engine [Q1; the owner's decision,
+/// 2026-12-05].
+pub fn check_scripts(
+    uses: &[ScriptUse],
+    components: &[crate::items::ComponentSig],
+    computes_only: &BTreeSet<(usize, usize)>,
+) -> Vec<Diagnostic> {
+    let mut out = Vec::new();
+    let comps: Vec<usize> = (0..components.len())
+        .filter(|&i| components[i].is_component() && components[i].foreign.is_none())
+        .collect();
+    let own = own_script_fn;
+    for u in uses {
+        let (written, at) = (u.name.as_str(), u.range);
+        let mut say = |d: Diagnostic| out.push(d.in_file(&u.file));
+        let Some(rest) = written.strip_prefix("world.") else {
+            // A bare name: the world component that has it, when one does.
+            let has: Vec<&str> = comps
+                .iter()
+                .filter(|&&ci| {
+                    components[ci]
+                        .fns
+                        .iter()
+                        .any(|f| own(f) && f.name == written)
+                })
+                .map(|&ci| components[ci].name.as_str())
+                .collect();
+            let d = Diagnostic::error(
+                "P0624",
+                at,
+                format!(
+                    "`{written}` isn't a world component's function: data names one `world.<Component>.<function>`"
+                ),
+            );
+            say(match has.as_slice() {
+                [c] => d.fix(
+                    format!("Use world.{c}.{written}"),
+                    at,
+                    format!("world.{c}.{written}"),
+                ),
+                _ => d,
+            });
+            continue;
+        };
+        let Some((comp, name)) = rest.split_once('.') else {
+            say(Diagnostic::error(
+                "P0624",
+                at,
+                format!(
+                    "`{written}` names no function: data names one `world.<Component>.<function>`"
+                ),
+            ));
+            continue;
+        };
+        let Some(&ci) = comps.iter().find(|&&ci| components[ci].name == comp) else {
+            let close = closest(comp, comps.iter().map(|&ci| components[ci].name.as_str()));
+            let d = Diagnostic::error("P0624", at, format!("this mod has no component `{comp}`"));
+            say(match close {
+                Some(c) => d.help(format!("did you mean `{c}`?")).fix(
+                    format!("Use world.{c}.{name}"),
+                    at,
+                    format!("world.{c}.{name}"),
+                ),
+                None => d,
+            });
+            continue;
+        };
+        let c = &components[ci];
+        let Some(fi) = c.fns.iter().position(|f| own(f) && f.name == name) else {
+            let close = closest(
+                name,
+                c.fns.iter().filter(|f| own(f)).map(|f| f.name.as_str()),
+            );
+            let d = Diagnostic::error("P0624", at, format!("`{comp}` has no function `{name}`"))
+                .help("data files are checked against the scripts they name, both ways");
+            say(match close {
+                Some(f) => d
+                    .help(format!("did you mean `{f}`? Data files are checked against the scripts they name, both ways."))
+                    .fix(format!("Use world.{comp}.{f}"), at, format!("world.{comp}.{f}")),
+                None => d,
+            });
+            continue;
+        };
+        let f = &c.fns[fi];
+        if !script_shaped(f) && !f.ret.is_error() && f.params.iter().all(|p| !p.ty.is_error()) {
+            say(
+                Diagnostic::error(
+                    "P0624",
+                    at,
+                    format!(
+                        "code calls a `Script` with a player for a `bool`, and `{comp}.{name}` isn't `fn {name}(player: Player) -> bool`"
+                    ),
+                )
+                .help("give it one parameter, a `Player`, and make it return a `bool`"),
+            );
+            continue;
+        }
+        if !computes_only.contains(&(ci, fi)) {
+            say(
+                Diagnostic::error(
+                    "P0624",
+                    at,
+                    format!("`{comp}.{name}` changes something, and a function data names may only work things out"),
+                )
+                .help("it is asked whenever its holder looks, so its answer can't depend on how often: read the world and change nothing (no `wait`, var changes, `emit`, `start` or `random`)"),
+            );
+        }
+    }
+    out
 }
 
 /// Old ids to today's, by (entry key, type).
@@ -1430,6 +2057,69 @@ fn circles(
         }
         edges.push((node(&r.entry, &r.from_ty, from), to, i));
     }
+    // A field marked `any` waits on one of its records, not all [Q39]: a record can
+    // come first once every other `ref` of it can and one of each `any` field's.
+    // Those that never can are stuck, and only the edges that hold them (every
+    // other `ref` to a stuck record, and an `any` field's whose records are all
+    // stuck) can make a circle; a circle with a way out is none. With no `any`
+    // field the stuck records are those in a circle or waiting on one, and the
+    // circles found are the same.
+    let group = |i: usize| refs[i].any.then(|| refs[i].field.as_str());
+    let froms: BTreeSet<Rec> = edges.iter().map(|(f, _, _)| f.clone()).collect();
+    // Records that can come first: at the start, those that wait on nothing.
+    let mut can: BTreeSet<Rec> = edges
+        .iter()
+        .map(|(_, t, _)| t)
+        .filter(|t| !froms.contains(*t))
+        .cloned()
+        .collect();
+    // Each record's `ref`s: the record each names, and its `any` field, if marked.
+    let mut out: BTreeMap<&Rec, Vec<(&Rec, Option<&str>)>> = BTreeMap::new();
+    for (f, t, i) in &edges {
+        out.entry(f).or_default().push((t, group(*i)));
+    }
+    loop {
+        let ready: Vec<Rec> = out
+            .iter()
+            .filter(|(from, _)| !can.contains(**from))
+            .filter(|(_, named)| {
+                let all_of = named
+                    .iter()
+                    .filter(|(_, g)| g.is_none())
+                    .all(|(t, _)| can.contains(*t));
+                let one_of = named
+                    .iter()
+                    .filter_map(|(_, g)| *g)
+                    .all(|g| named.iter().any(|(t, h)| *h == Some(g) && can.contains(*t)));
+                all_of && one_of
+            })
+            .map(|(from, _)| (*from).clone())
+            .collect();
+        if ready.is_empty() {
+            break;
+        }
+        can.extend(ready);
+    }
+    drop(out);
+    let stuck = |r: &Rec| !can.contains(r);
+    let holding: Vec<bool> = edges
+        .iter()
+        .map(|(f, t, i)| {
+            stuck(f)
+                && match group(*i) {
+                    None => stuck(t),
+                    Some(g) => edges
+                        .iter()
+                        .filter(|(f2, _, i2)| f2 == f && group(*i2) == Some(g))
+                        .all(|(_, t2, _)| stuck(t2)),
+                }
+        })
+        .collect();
+    let edges: Vec<(Rec, Rec, usize)> = edges
+        .into_iter()
+        .zip(holding)
+        .filter_map(|(e, h)| h.then_some(e))
+        .collect();
     // The path from `a` to `b` along the edges, earliest edges first: the refs taken.
     let path = |a: &Rec, b: &Rec| -> Option<Vec<usize>> {
         let mut prev: BTreeMap<Rec, usize> = BTreeMap::new();

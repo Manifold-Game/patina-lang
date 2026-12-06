@@ -1,0 +1,7 @@
+// What runs put.
+Block(
+    name: "patina-r8-harness:stone",
+    is_solid: true,
+    render_pass: Opaque,
+    textures: All("patina-r8-harness:block/plain"),
+)

@@ -36,7 +36,9 @@ fn run(line: &str, extra: &str) -> (Vec<(String, Vec<Val>)>, i64) {
         .map(|t| Val::zero(*t))
         .collect();
     let mut w = World::new(&c);
-    // The nest is full: `put` fails, its status first (anything but -1).
+    // The nest is set (read unset, a placed thing's setting fails the run) and full:
+    // `put` fails, its status first (anything but -1).
+    w.set_var("Magpie", "nest", &[Val::I64(77)]);
     w.m.host.hook = Some(Box::new(|name, _, _| match name {
         "Container.put" => Some(vec![Val::I32(0)]),
         _ => None,

@@ -1201,6 +1201,133 @@ fn a_with_names_a_trait_where_a_component_would_go() {
     server.shutdown().unwrap();
 }
 
+/// A trait in a loop's filter [M8, X3; the owner's decision 3, 2026-12-04]: `for w:
+/// Watched in [user, entity]` runs for the items that offer it, `w` the thing on each;
+/// `for e: Entity with Watched in …` likewise with `e.Watched`; `if let w: Watched =
+/// user` binds the thing when the user offers it. Ada's body and the rig carry the
+/// vault; the lump carries nothing, so its use runs the loops for the rig alone.
+#[test]
+fn a_loops_filter_runs_for_the_items_that_offer_its_trait() {
+    home();
+    let tmp = tempfile::tempdir().unwrap();
+    let vault = tmp.path().join(VAULT);
+    a_mod(&vault, VAULT, "", VAULT_SCRIPT);
+    let poker = tmp.path().join(POKER);
+    a_mod(
+        &poker,
+        POKER,
+        &format!(
+            "{VAULT} = \"^0.1\"
+"
+        ),
+        "component Poker {
+    sync var looped = 0
+    sync var filtered = 0
+    sync var asked = 0
+
+    on use(user: Entity) {
+        for w: Watched in [user, entity] {
+            looped += 1
+            w.poke()
+        }
+        for e: Entity with Watched in [user] {
+            filtered += 1
+            e.Watched.poke()
+        }
+        if let w: Watched = user {
+            asked += 1
+        }
+    }
+}
+",
+    );
+    Session::open(&vault, &[])
+        .build()
+        .expect("the vault builds");
+    Session::open(&poker, std::slice::from_ref(&vault))
+        .build()
+        .expect("the poker builds");
+    let (vault_part, vault_public) = (format!("{VAULT}:vault"), format!("{VAULT}:vault--public"));
+    let players = tmp.path().join(PACK);
+    player_pack(&players, PACK, &[&vault_part, &vault_public], false);
+    write(
+        &players,
+        "data/archetypes/rig.ron",
+        &format!(
+            "Archetype(id: \"{PACK}:rig\", persistence: External,
+    components: {{
+        \"manifold-sim:position\": (),
+        \"{POKER}:poker\": (),
+        \"{POKER}:poker--public\": (),
+        \"{vault_part}\": (),
+        \"{vault_public}\": (),
+    }})
+"
+        ),
+    );
+    write(
+        &players,
+        "data/archetypes/lump.ron",
+        &format!(
+            "Archetype(id: \"{PACK}:lump\", persistence: External,
+    components: {{
+        \"manifold-sim:position\": (),
+    }})
+"
+        ),
+    );
+    let booted = ModTest::at(&poker)
+        .with_dev_mod(&vault)
+        .with_dev_mod(&players)
+        .boot()
+        .expect("the mods boot");
+    let mut server = booted
+        .serve_with(ServeOptions::default().development())
+        .expect("a development session");
+    let mut ada = server.join("ada").expect("ada joins");
+    let mut body = None;
+    for _ in 0..400 {
+        body = ada
+            .player_id()
+            .and_then(|p| support::body_of(&mut server, p));
+        if body.is_some() {
+            break;
+        }
+        server.step_with(&mut [&mut ada], 1).unwrap();
+    }
+    let body = body.expect("ada's body");
+    let at = support::position(&mut server, body);
+    let rig = support::spawn(&mut server, &format!("{PACK}:rig"), at);
+    let lump = support::spawn(&mut server, &format!("{PACK}:lump"), at);
+    server.step_with(&mut [&mut ada], 2).unwrap();
+    support::use_entity(&mut server, body, rig);
+    server.step_with(&mut [&mut ada], 4).unwrap();
+    support::use_entity(&mut server, lump, rig);
+    server.step_with(&mut [&mut ada], 4).unwrap();
+    let problems = support::notices(&mut server);
+    assert_eq!(
+        ints(&support::part(
+            &mut server,
+            rig,
+            &format!("{POKER}:poker--public"),
+        )),
+        [3, 1, 1],
+        "ada's use looped over both and asked her; the lump's looped over the rig alone: {problems:#?}"
+    );
+    assert_eq!(
+        ints(&support::part(&mut server, body, &vault_public)),
+        [2],
+        "ada's vault poked by each loop"
+    );
+    assert_eq!(
+        ints(&support::part(&mut server, rig, &vault_public)),
+        [2],
+        "the rig's vault poked once by each use's first loop"
+    );
+    assert!(problems.is_empty(), "no problem: {problems:#?}");
+    server.shutdown().unwrap();
+}
+
 #[test]
 fn a_trait_function_that_fails_crosses_its_failure() {
     home();
@@ -1836,6 +1963,173 @@ fn an_if_mod_block_runs_only_when_the_mod_is_there() {
     assert_eq!(with, [vec![1]], "the block run with it");
 }
 
+/// X5: an optional dependency installed at a version its range doesn't take is
+/// reported and skipped, not a refused load. The poker takes the pump at `^0.1` and
+/// is built against 0.1.0; with the pump's 0.2.0 installed, the mods boot, the
+/// poker's `if mod` block is skipped as when the pump is missing, and the pump's mod
+/// loads on its own.
+#[test]
+fn x5_an_optional_dependency_installed_outside_its_range_is_skipped() {
+    home();
+    let tmp = tempfile::tempdir().unwrap();
+    let pump = tmp.path().join(PUMP);
+    a_mod(
+        &pump,
+        PUMP,
+        "",
+        "pub component Pump {\n    sync var rate = 1\n}\n",
+    );
+    let poker = tmp.path().join(POKER);
+    a_mod(
+        &poker,
+        POKER,
+        &format!("{PUMP} = {{ version = \"^0.1\", optional = true }}\n"),
+        "component Poker {
+    sync var uses = 0
+
+    on use(user: Entity) {
+        if mod patina_e2e_pump {
+            uses += 1
+        } else {
+            uses = -1
+        }
+    }
+}
+",
+    );
+    Session::open(&pump, &[]).build().expect("the pump builds");
+    Session::open(&poker, std::slice::from_ref(&pump))
+        .build()
+        .expect("the poker builds against it");
+    let part = format!("{POKER}:poker--public");
+    let poker_parts = [format!("{POKER}:poker"), part.clone()];
+    let parts: Vec<&str> = poker_parts.iter().map(String::as_str).collect();
+    let within = used_once(tmp.path(), &poker, &[&pump], &parts, &[&part]);
+    assert_eq!(within, [vec![1]], "the block runs with the pump at 0.1.0");
+
+    // The pump's next major version, which the poker's range doesn't take.
+    let toml = std::fs::read_to_string(pump.join("mod.toml")).unwrap();
+    write(
+        &pump,
+        "mod.toml",
+        &toml.replace("version = \"0.1.0\"", "version = \"0.2.0\""),
+    );
+    Session::open(&pump, &[]).build().expect("the pump 0.2.0 builds");
+    let outside = used_once(tmp.path(), &poker, &[&pump], &parts, &[&part]);
+    assert_eq!(
+        outside,
+        [vec![-1]],
+        "the block is skipped with the pump at 0.2.0, as without it"
+    );
+}
+
+const SHOP: &str = "patina-e2e-shop";
+
+/// X4 (b) [the owner's decision, 2026-12-04]: a trait's call carries a list, a map and
+/// a thing between two mods, and its event carries them back. The shop's mod declares
+/// `Stocked` and offers it; the clerk's mod, depending on it, stocks whatever offers
+/// it (a list of items, a map of prices, and the thing itself as where they came
+/// from), reads its shelf back as a list, and hears `restocked` with the same values
+/// from whatever offers the trait (a trait's event carries its values, 2026-12-04).
+#[test]
+fn a_trait_call_and_its_event_carry_lists_maps_and_things() {
+    home();
+    let tmp = tempfile::tempdir().unwrap();
+    let shop = tmp.path().join(SHOP);
+    a_mod(
+        &shop,
+        SHOP,
+        "",
+        "pub trait Stocked {
+    fn stock(items: [int], prices: [int: int], from: Stocked?) acts
+    fn shelf() -> [int]
+    event restocked(items: [int], prices: [int: int], from: Stocked?)
+}
+
+pub component Shop: Stocked {
+    sync var total = 0
+    sync var priced = 0
+    sync var handed = 0
+
+    fn stock(items: [int], prices: [int: int], from: Stocked?) acts {
+        for i in items {
+            total += i
+        }
+        for _, p in prices {
+            priced += p
+        }
+        if let f = from {
+            handed += 1
+        }
+        emit restocked(items, prices: prices, from: from)
+    }
+
+    fn shelf() -> [int] {
+        return [total, priced]
+    }
+}
+",
+    );
+    let clerk = tmp.path().join(POKER);
+    a_mod(
+        &clerk,
+        POKER,
+        &format!(
+            "{SHOP} = \"^0.1\"
+"
+        ),
+        "component Clerk {
+    sync var reached = 0
+    sync var shelved = 0
+    sync var heard = 0
+    sync var heard_values = 0
+
+    on use(user: Entity) {
+        for s in world.all(Stocked) {
+            s.stock([1, 2, 3], prices: [1: 10, 2: 20], from: s)
+            let shelf = s.shelf()
+            shelved = (shelf[0] ?? 0) * 1000 + (shelf[1] ?? 0)
+            reached += 1
+        }
+    }
+
+    on Stocked.restocked(thing: Stocked, items: [int], prices: [int: int], from: Stocked?) {
+        heard += 1
+        heard_values = items.count * 100 + prices.count * 10
+        if let f = from {
+            heard_values += 1000
+        }
+    }
+}
+",
+    );
+    Session::open(&shop, &[]).build().expect("the shop builds");
+    Session::open(&clerk, std::slice::from_ref(&shop))
+        .build()
+        .expect("the clerk builds against it");
+    let clerk_part = format!("{POKER}:clerk--public");
+    let shop_part = format!("{SHOP}:shop--public");
+    let names = [
+        format!("{POKER}:clerk"),
+        clerk_part.clone(),
+        format!("{SHOP}:shop"),
+        shop_part.clone(),
+    ];
+    let parts: Vec<&str> = names.iter().map(String::as_str).collect();
+    let got = used_once(
+        tmp.path(),
+        &clerk,
+        &[&shop],
+        &parts,
+        &[&clerk_part, &shop_part],
+    );
+    assert_eq!(
+        got,
+        [vec![1, 6030, 1, 1320], vec![6, 30, 1]],
+        "the call carried the list, the map and the thing, the shelf came back as a          list, and the event carried them back"
+    );
+}
+
 #[test]
 fn a_trait_event_is_heard_from_a_mod_not_depended_on() {
     home();
@@ -2276,4 +2570,407 @@ pub component Shelf {
     let problems = support::notices(&mut server);
     assert!(problems.is_empty(), "no problem: {problems:#?}");
     server.shutdown().unwrap();
+}
+/// A mod with a `pub block Rail` (its definition under `assets/`) and no code on it:
+/// the type a glue offers a trait for.
+const RAILS: &str = "patina-e2e-rails";
+/// The trait's mod: `pub trait Shiny`, and a finder that searches by it.
+const FINDER: &str = "patina-e2e-finder";
+
+fn rails(dir: &std::path::Path) {
+    write(
+        dir,
+        "mod.toml",
+        &format!(
+            "[package]
+id = \"{RAILS}\"
+name = \"{RAILS}\"
+display_name = \"{RAILS}\"
+version = \"0.1.0\"
+sdk = \"0.2\"
+side = \"both\"
+kind = \"game-module\"
+wasm = \"{}.component.wasm\"
+data_format = 1
+
+[assets]
+dir = \"assets\"
+
+[runtime]
+memory = \"scratch\"
+",
+            RAILS.replace('-', "_")
+        ),
+    );
+    write(
+        dir,
+        "assets/blocks/rail.ron",
+        &format!(
+            "Block(
+    name: \"{RAILS}:rail\",
+    is_solid: true,
+    render_pass: Opaque,
+    textures: All(\"{RAILS}:block/rail\"),
+    properties: [(name: \"worn\", kind: Bool, default: false)],
+)
+"
+        ),
+    );
+    write(
+        dir,
+        "data/declarations/blocks.ron",
+        "[\n    \"blocks/rail.ron\",\n]\n",
+    );
+    write(dir, "scripts/main.pta", "pub block Rail {\n}\n");
+}
+
+/// A glue mod `id` offering `Shiny` for the rails' block type, its `shine` the
+/// block's centre's height doubled, plus `plus`.
+fn rail_glue(dir: &std::path::Path, id: &str, plus: i64) {
+    a_mod(
+        dir,
+        id,
+        &format!("{RAILS} = \"^0.1\"\n{FINDER} = \"^0.1\"\n"),
+        &format!(
+            "extend patina_e2e_rails.Rail: Shiny {{
+    fn shine() -> int {{
+        if let rail = self.Rail {{
+            return round(rail.position.y / 1m * 2) + {plus}
+        }}
+        return -1
+    }}
+}}
+"
+        ),
+    );
+}
+
+/// The finder used once, with a rail two cells from it, and each glue in `glues`
+/// loaded after the rails and the finder: what the finder found and summed, and the
+/// problems told.
+fn rails_shone(tmp: &std::path::Path, glues: &[&std::path::Path]) -> (Vec<i64>, i64, Vec<String>) {
+    let rails_dir = tmp.join(RAILS);
+    rails(&rails_dir);
+    let finder = tmp.join(FINDER);
+    a_mod(
+        &finder,
+        FINDER,
+        "",
+        "pub trait Shiny {
+    fn shine() -> int
+}
+
+component Finder {
+    sync var found = 0
+    sync var total = 0
+
+    on use(user: Entity) {
+        for s in world.all(Shiny, within: 8m, of: entity.position) {
+            found += 1
+            total += s.shine()
+        }
+    }
+}
+",
+    );
+    Session::open(&rails_dir, &[])
+        .build()
+        .expect("the rails build");
+    Session::open(&finder, &[])
+        .build()
+        .expect("the finder builds");
+    for g in glues {
+        Session::open(g, &[rails_dir.clone(), finder.clone()])
+            .build()
+            .expect("the glue builds against both");
+    }
+    let players = tmp.join(PACK);
+    player_pack(&players, PACK, &[], true);
+    write(
+        &players,
+        "data/archetypes/rig.ron",
+        &format!(
+            "Archetype(id: \"{PACK}:rig\", persistence: External,
+    components: {{
+        \"manifold-sim:position\": (),
+        \"{FINDER}:finder\": (),
+        \"{FINDER}:finder--public\": (),
+    }})
+"
+        ),
+    );
+    let mut test = ModTest::at(&finder).with_dev_mod(&rails_dir);
+    for g in glues {
+        test = test.with_dev_mod(g);
+    }
+    let booted = test.with_dev_mod(&players).boot().expect("the mods boot");
+    let mut server = booted
+        .serve_with(
+            ServeOptions::default()
+                .development()
+                .fill_block(format!("{PACK}:floor")),
+        )
+        .expect("a development session");
+    let mut ada = server.join("ada").expect("ada joins");
+    let mut body = None;
+    for _ in 0..400 {
+        body = ada
+            .player_id()
+            .and_then(|p| support::body_of(&mut server, p));
+        if body.is_some() {
+            break;
+        }
+        server.step_with(&mut [&mut ada], 1).unwrap();
+    }
+    // The chunks around the body load before a block is set in them.
+    server.step_with(&mut [&mut ada], 60).unwrap();
+    let body = body.expect("ada's body");
+    let at = support::position(&mut server, body);
+    let near = [
+        at.x.floor() as i32 + 2,
+        at.y.floor() as i32,
+        at.z.floor() as i32,
+    ];
+    let rail = format!("{RAILS}:rail");
+    server.set_block(near, &rail).unwrap();
+    let rig = support::spawn(&mut server, &format!("{PACK}:rig"), at);
+    server.step_with(&mut [&mut ada], 2).unwrap();
+    assert_eq!(
+        server.block_at(near).unwrap().as_deref(),
+        Some(rail.as_str())
+    );
+    support::use_entity(&mut server, body, rig);
+    server.step_with(&mut [&mut ada], 4).unwrap();
+    let got = ints(&support::part(
+        &mut server,
+        rig,
+        &format!("{FINDER}:finder--public"),
+    ));
+    let problems = support::notices(&mut server);
+    server.shutdown().unwrap();
+    (got, i64::from(near[1]) * 2 + 1, problems)
+}
+
+/// A glue mod offers a trait for another mod's block type (X3; the owner's decision,
+/// 2026-12-05): a search by the trait finds the rail, which offers nothing itself,
+/// and the call runs the glue's function on it, `self` the rail where it is.
+#[test]
+fn a_glue_mod_offers_a_trait_for_another_mods_block_type() {
+    home();
+    let tmp = tempfile::tempdir().unwrap();
+    let glue = tmp.path().join(GLUE);
+    rail_glue(&glue, GLUE, 1000);
+    let (got, centre, problems) = rails_shone(tmp.path(), &[&glue]);
+    assert_eq!(
+        got,
+        [1, centre + 1000],
+        "the rail found by the trait and shone by the glue: {problems:#?}"
+    );
+    assert!(problems.is_empty(), "no problem: {problems:#?}");
+}
+
+/// Two glue mods offering one trait for one block type (X3: "each type offers a
+/// trait once per server; clashes are refused at load", the engine's E5): the mod
+/// later in load order is refused, named with the other, and the first offer keeps
+/// working.
+#[test]
+fn a_second_glue_mods_clashing_offer_for_a_block_type_is_refused_at_load() {
+    home();
+    let tmp = tempfile::tempdir().unwrap();
+    let glue = tmp.path().join(GLUE);
+    rail_glue(&glue, GLUE, 1000);
+    const GLUE_TOO: &str = "patina-e2e-glue-too";
+    let glue_too = tmp.path().join(GLUE_TOO);
+    rail_glue(&glue_too, GLUE_TOO, 2000);
+    let (got, centre, problems) = rails_shone(tmp.path(), &[&glue, &glue_too]);
+    assert_eq!(got[0], 1, "the rail found once: {problems:#?}");
+    assert!(
+        got[1] == centre + 1000 || got[1] == centre + 2000,
+        "one glue's offer ran on the rail, not both: {got:?} {problems:#?}"
+    );
+    assert!(
+        problems.iter().any(|p| p.contains("offered by both")
+            && p.contains(&format!("`{GLUE}`"))
+            && p.contains(&format!("`{GLUE_TOO}`"))),
+        "the clash refused at load, both mods named: {problems:#?}"
+    );
+}
+
+/// Inside a glue on another mod's block type there is no entity (A6; the owner's
+/// decision, 2026-12-05): a bare `play_cue(…, at: self.position)` reaches the world,
+/// heard by the player near the rail, and `self.cell` is the rail's `BlockPos`, the
+/// cell `world.is_empty` reads. The trait's function is `acts`, so it may play a
+/// sound.
+#[test]
+fn a_glue_on_a_block_plays_a_cue_at_it_and_knows_its_cell() {
+    home();
+    const ANSWERS_FINDER: &str = "patina-r7-answers-finder";
+    const ANSWERS_GLUE: &str = "patina-r7-answers-glue";
+    let tmp = tempfile::tempdir().unwrap();
+    let content = support::repo().join("tests/mods/test-patina");
+    let rails_dir = tmp.path().join(RAILS);
+    rails(&rails_dir);
+    let finder = tmp.path().join(ANSWERS_FINDER);
+    a_mod(
+        &finder,
+        ANSWERS_FINDER,
+        "",
+        "pub trait Flares {
+    fn flare() -> int acts
+}
+
+component Finder {
+    sync var found = 0
+    sync var total = 0
+
+    on use(user: Entity) {
+        for s in world.all(Flares, within: 8m, of: entity.position) {
+            found += 1
+            total += s.flare()
+        }
+    }
+}
+",
+    );
+    let glue = tmp.path().join(ANSWERS_GLUE);
+    write(
+        &glue,
+        "mod.toml",
+        &format!(
+            "[package]
+id = \"{ANSWERS_GLUE}\"
+name = \"{ANSWERS_GLUE}\"
+display_name = \"{ANSWERS_GLUE}\"
+version = \"0.1.0\"
+sdk = \"0.2\"
+side = \"both\"
+kind = \"game-module\"
+wasm = \"{}.component.wasm\"
+data_format = 1
+
+[deps]
+{RAILS} = \"^0.1\"
+{ANSWERS_FINDER} = \"^0.1\"
+test-patina = \"^0.1\"
+
+[permissions]
+uses = [\"gameplay.presentation\"]
+
+[runtime]
+memory = \"scratch\"
+",
+            ANSWERS_GLUE.replace('-', "_")
+        ),
+    );
+    write(
+        &glue,
+        "scripts/main.pta",
+        "extend patina_e2e_rails.Rail: Flares {
+    fn flare() -> int acts {
+        play_cue(@test:door_creak, at: self.position)
+        if world.is_empty(self.cell) {
+            return -1
+        }
+        return self.cell.x * 1000 + self.cell.y
+    }
+}
+",
+    );
+    Session::open(&rails_dir, &[])
+        .build()
+        .expect("the rails build");
+    Session::open(&finder, &[])
+        .build()
+        .expect("the finder builds");
+    Session::open(&glue, &[rails_dir.clone(), finder.clone(), content.clone()])
+        .build()
+        .expect("the glue builds against all three");
+    let players = tmp.path().join(PACK);
+    player_pack(&players, PACK, &[], true);
+    write(
+        &players,
+        "data/archetypes/rig.ron",
+        &format!(
+            "Archetype(id: \"{PACK}:rig\", persistence: External,
+    components: {{
+        \"manifold-sim:position\": (),
+        \"{ANSWERS_FINDER}:finder\": (),
+        \"{ANSWERS_FINDER}:finder--public\": (),
+    }})
+"
+        ),
+    );
+    let booted = ModTest::at(&finder)
+        .with_dev_mod(&content)
+        .with_dev_mod(&rails_dir)
+        .with_dev_mod(&glue)
+        .with_dev_mod(&players)
+        .boot()
+        .expect("the mods boot");
+    let mut server = booted
+        .serve_with(
+            ServeOptions::default()
+                .development()
+                .fill_block(format!("{PACK}:floor")),
+        )
+        .expect("a development session");
+    let creak = server
+        .sound_event_id("test:door_creak")
+        .unwrap()
+        .expect("the creak is a sound event");
+    let mut ada = server.join("ada").expect("ada joins");
+    let mut body = None;
+    for _ in 0..400 {
+        body = ada
+            .player_id()
+            .and_then(|p| support::body_of(&mut server, p));
+        if body.is_some() {
+            break;
+        }
+        server.step_with(&mut [&mut ada], 1).unwrap();
+    }
+    // The chunks around the body load before a block is set in them.
+    server.step_with(&mut [&mut ada], 60).unwrap();
+    let body = body.expect("ada's body");
+    let at = support::position(&mut server, body);
+    let near = [
+        at.x.floor() as i32 + 2,
+        at.y.floor() as i32,
+        at.z.floor() as i32,
+    ];
+    let rail = format!("{RAILS}:rail");
+    server.set_block(near, &rail).unwrap();
+    let rig = support::spawn(&mut server, &format!("{PACK}:rig"), at);
+    server.step_with(&mut [&mut ada], 2).unwrap();
+    assert_eq!(
+        server.block_at(near).unwrap().as_deref(),
+        Some(rail.as_str())
+    );
+    let heard_before = ada
+        .sound_events()
+        .iter()
+        .filter(|s| s.event == creak)
+        .count();
+    support::use_entity(&mut server, body, rig);
+    server.step_with(&mut [&mut ada], 10).unwrap();
+    let got = ints(&support::part(
+        &mut server,
+        rig,
+        &format!("{ANSWERS_FINDER}:finder--public"),
+    ));
+    let heard = ada
+        .sound_events()
+        .iter()
+        .filter(|s| s.event == creak)
+        .count()
+        - heard_before;
+    let problems = support::notices(&mut server);
+    server.shutdown().unwrap();
+    assert!(problems.is_empty(), "no problem: {problems:#?}");
+    assert_eq!(
+        got,
+        [1, i64::from(near[0]) * 1000 + i64::from(near[1])],
+        "the rail found, and its cell is where it was set"
+    );
+    assert_eq!(heard, 1, "the glue's cue, played at the rail, reached ada");
 }

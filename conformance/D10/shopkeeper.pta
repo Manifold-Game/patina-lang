@@ -1,0 +1,28 @@
+// D10: game time is an API, not a unit: `on dawn`, `world.clock.now > 20:00` (a time of day), `world.clock.day_length` (a real `time`). Written out whole from examples/decisions/D10/02-game-time-as-an-api-not-a-unit.decided.pta.
+
+component Shop {
+    var is_open = false
+
+    pub fn open() {
+        is_open = true
+    }
+
+    pub fn close() {
+        is_open = false
+    }
+}
+
+// A world component (data/scope_components/market.ron): `on dawn` is heard by a world's components.
+component Market {
+    needs shop: Shop
+
+    var night_length = 0s
+
+    on dawn { shop.open() }
+
+    on every 1min {
+        if world.clock.now > 20:00 { shop.close() }       // time of day
+        let night = world.clock.day_length / 2           // a real `time`
+        night_length = night
+    }
+}

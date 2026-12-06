@@ -85,8 +85,9 @@ fn host(backend: &Backend, linked: &Linked, seen: i64, naps: i64) -> Scripted {
     );
     h.parts.insert(
         (AGENT, part("bird--settings")),
-        // A placed thing's lasting id is an `I64`.
-        Bytes::default().int(77).done(),
+        // A placed thing is the engine's entity reference: a handle (none here),
+        // then its lasting id.
+        Bytes::default().uint(0).uint(77).done(),
     );
     h.on("manifold:entity/entity#ref-of", |cx, args| {
         let rp = args[1].i32() as u32;
@@ -286,6 +287,50 @@ fn hooks_are_declared_with_their_functions() {
     );
     // No task of the task system: a brain task's frames are the engine's.
     assert!(linked.pir.function("patina.sys.tasks").is_none());
+}
+
+/// H3: a score, a condition and a target compute only, so each runs with its mod's
+/// platform domains to read only (it may look at the world, never change it), as a
+/// data entry's `Script` does; a task acts, with a system's domains, written too.
+#[test]
+fn a_score_and_a_target_run_with_their_domains_to_read_only() {
+    let Some(backend) = backend() else { return };
+    let linked = bird(&backend);
+    let decls = declared(&backend, &linked);
+    let id = |f: &str| type_id(&format!("{MOD}::Bird.{f}"));
+    let domains = items(at(&decls, "script.function_domains"));
+    let of = |f: &str| -> Vec<(String, bool, bool)> {
+        let row = domains
+            .iter()
+            .find(|d| uint(at(d, "function")) == id(f))
+            .unwrap_or_else(|| panic!("{f} declares its domains: {domains:?}"));
+        items(at(row, "domains"))
+            .iter()
+            .map(|d| {
+                let name = match at(d, "domain") {
+                    Value::Variant(n, None) => n.clone(),
+                    other => format!("{other:?}"),
+                };
+                let flag = |k: &str| matches!(at(d, k), Value::Bool(true));
+                (name, flag("read"), flag("write"))
+            })
+            .collect()
+    };
+    for f in ["weigh#hook", "tired#hook", "perch#hook"] {
+        let ds = of(f);
+        assert!(!ds.is_empty(), "{f}");
+        assert!(
+            ds.iter().all(|(_, read, write)| *read && !*write),
+            "{f} reads only: {ds:?}"
+        );
+    }
+    for f in ["fetch#start", "fetch#resume", "fetch#stop", "nap#start"] {
+        let ds = of(f);
+        assert!(
+            ds.iter().all(|(_, read, write)| *read && *write),
+            "{f} acts: {ds:?}"
+        );
+    }
 }
 
 /// Engine final list D13, D15: each hook names the component it belongs to (its
@@ -509,6 +554,76 @@ fn an_agent_without_the_component_is_told_in_words() {
     );
 }
 
+// ---- A world component's function [H2] -----------------------------------------------
+
+const SEASONS: &str = "component Seasons {
+    sync var day = 0
+    fn grazing_factor() -> float {
+        if day < 180 { return 1.0 }
+        return 0.25
+    }
+}
+";
+
+/// A brain file names a world component's function with `world.`: the hook is
+/// declared by that name on no component, so any creature links it, and its
+/// function calls the world component's on the world's carrier, as
+/// `world.Seasons.grazing_factor()` in a score does [H2].
+#[test]
+fn a_world_components_function_is_a_hook_on_no_component() {
+    let Some(backend) = backend() else { return };
+    let brain = BRAIN.replace(
+        "Script(\"tired\")",
+        "Script(\"world.Seasons.grazing_factor\")",
+    );
+    let mut a: Assets = assets();
+    for (file, text) in [
+        ("bird.brain.ron", brain.as_str()),
+        ("bird.memories.ron", MEMORIES),
+    ] {
+        a.add_brain_data(patina_manifold::brain_defs::read(
+            file,
+            text,
+            &backend.slots,
+        ));
+    }
+    patina_manifold::brain_defs::add_engine_kinds(&mut a);
+    let linked = linked(build_with(
+        &backend,
+        &[("bird.pta", BIRD), ("seasons.pta", SEASONS)],
+        a,
+    ));
+    let decls = declared(&backend, &linked);
+    let row = items(at(&decls, "script.brain_hooks"))
+        .iter()
+        .find(|r| text(at(r, "name")) == "world.Seasons.grazing_factor")
+        .expect("the world hook is declared by the name the brain file writes");
+    assert!(matches!(at(row, "shape"), Value::Variant(n, _) if n == "Score"));
+    assert_eq!(
+        uint(at(row, "function")),
+        type_id(&format!("{MOD}::world.Seasons.grazing_factor#hook"))
+    );
+    if row.field("component").is_some() {
+        assert_eq!(uint(at(row, "component")), 0, "linked on any creature");
+    }
+    // The function made for it calls the world component's on another entity.
+    let made = linked
+        .pir
+        .function("world.Seasons.grazing_factor")
+        .expect("the function made for the hook");
+    let body = format!("{:?}", made.body);
+    assert!(
+        body.contains(&patina_ir::remote_entry("Seasons.grazing_factor")),
+        "{body}"
+    );
+    // The entry asks nothing of the creature's components.
+    let entry = linked
+        .pir
+        .function("patina.hook.world.Seasons.grazing_factor#hook")
+        .expect("the hook's entry");
+    assert!(!format!("{:?}", entry.body).contains("has no `Seasons`"));
+}
+
 // ---- The magpie --------------------------------------------------------------------
 
 const FOLDER: &str = "examples/scripts/07-creature-hook";
@@ -622,11 +737,11 @@ fn magpie_host(backend: &Backend, linked: &Linked) -> Scripted {
         cx.list_at(rp + 4, 1, 4, b"base:gold_nugget");
         Ok(vec![])
     });
-    // The nest is the placed thing 77: the settings part's first field.
+    // The nest is the placed thing 77: the settings part's first field, a handle
+    // (none here) and then its lasting id.
     let decls = declared(backend, linked);
     let mut settings = default_of(&decls, "magpie--settings");
-    settings[0] = 154;
-    settings.insert(1, 1);
+    settings[1] = 77;
     h.parts.insert((AGENT, part("magpie--settings")), settings);
     h
 }
@@ -744,7 +859,7 @@ fn crow_host(backend: &Backend, linked: &Linked, room: bool) -> Scripted {
     fresh(&mut h, &declared(backend, linked), AGENT, false);
     h.parts.insert(
         (AGENT, part("crow--settings")),
-        Bytes::default().int(77).done(),
+        Bytes::default().uint(0).uint(77).done(),
     );
     h.on("manifold:entity/brain#carried", |cx, args| {
         let rp = args[1].i32() as u32;
@@ -1041,4 +1156,44 @@ fn a_drop_read_before_a_wait_is_the_one_read_after_it() {
         1,
         "`hid` raised"
     );
+}
+
+/// [H2, X4] A `pub` component's `pub` function another mod's brain may name is
+/// declared as a hook by its own name: one taking the drop a brain noticed (an
+/// `ItemDrop`, as the brain check takes it) is offered as a score, so the engine
+/// links `Script("taste:keen")` to it; one taking any other value is no hook.
+#[test]
+fn a_pub_score_taking_a_drop_is_offered_to_other_mods() {
+    let Some(backend) = backend() else { return };
+    let linked = linked(build(
+        &backend,
+        &[(
+            "taste.pta",
+            "pub component Taste {
+    let liking = 1.0
+
+    pub fn keen(drop: ItemDrop) -> float {
+        return liking
+    }
+
+    pub fn near(thing: Entity) -> float {
+        return liking
+    }
+
+    pub fn of(team: Team) -> float {
+        return liking
+    }
+}
+",
+        )],
+    ));
+    let decls = declared(&backend, &linked);
+    let names: Vec<String> = items(at(&decls, "script.brain_hooks"))
+        .iter()
+        .map(|r| text(at(r, "name")).to_string())
+        .collect();
+    for offered in ["keen", "Taste.keen", "near", "Taste.near"] {
+        assert!(names.iter().any(|n| n == offered), "{offered}: {names:?}");
+    }
+    assert!(!names.iter().any(|n| n == "of"), "{names:?}");
 }

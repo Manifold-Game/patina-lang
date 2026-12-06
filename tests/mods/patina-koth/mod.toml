@@ -5,7 +5,7 @@
 # the three on every world (Studio › Experience › World components). The drill
 # (drill.pta) is test-only: a placed thing whose uses race a wait against a time and
 # cancel a waiting call, so its `defer`s run. The referee (referee.pta) is test-only
-# too: a world component with no synced var, for an edit the engine refuses.
+# too: a world component with no synced var, whose first a live edit adds.
 [package]
 id = "patina-koth"
 name = "patina-koth"
@@ -20,7 +20,7 @@ data_format = 1
 # The round's Scoreboard and Sides, and its hill's Zone.
 [deps]
 base-teams = "^0.1"
-base-logic = "^0.3"
+base-logic = "^0.5"
 
 [assets]
 dir = "assets"

@@ -1,0 +1,22 @@
+// T1: queries name what they want by component and the engine answers from its indexes: `entity.nearby(Enemy, within: 12m)` (closest first), `world.all(Enemy)`, `world.count(Enemy)`, already typed. Written out whole from examples/decisions/T1/01-ask-by-component-the-engine-keeps-an-index.decided.pta.
+
+component Enemy {
+    needs health: Health
+    let bounty = 5
+}
+
+component Tower {
+    let damage = 5.0
+    sync var seen = 0
+
+    on every 1s {
+        let foes = entity.nearby(Enemy, within: 12m)   // [Entity with Enemy], closest first
+        if let foe = foes.first {
+            foe.Health.hurt(damage, by: entity)
+        }
+        for foe in world.all(Enemy) {
+            if foe.Enemy.bounty > 10 { foe.Health.hurt(1.0, by: entity) }
+        }
+        seen = world.count(Enemy)
+    }
+}

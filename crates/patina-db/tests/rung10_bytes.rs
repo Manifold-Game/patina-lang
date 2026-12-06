@@ -143,7 +143,41 @@ fn the_coin_mod_and_the_towers_are_as_they_were() {
     // `component_catch_ups` (catchup-countdown E-C1), an empty list: one byte each.
     // m3-waiting-calls (editor-r16, batch U; 70,096 before): the towers 15 bytes fewer,
     // measured at its merge against bulk-20; a shrink, taken as measured.
-    assert_eq!((coin, towers), (33_557, 70_081));
+    // reach (O8, 2026-12-04; 70,081 before): `world` is the world the towers' entity
+    // is in, asked of the engine's `space-of` once (`patina.host.here.space`) for
+    // the entity each run keeps, and a spawn writes that world's id: 875 bytes more
+    // (the `world-spaces` import, the lookup, and each world read's call); the coin
+    // reads no world. Re-pinned under the owner's delegation.
+    // gaps/engine-backed M7 (2026-12-04; 33,557 and 70,956 before): a player's `tell`
+    // takes a style (`as:`) and a time (`for:`, turned into the engine's
+    // milliseconds) as the world's and a team's do, its glue built the same way: the
+    // coin 234 bytes more, the towers 100.
+    // r5/engine-fixes (2026-12-05; 71,056 before): a setting pointing at a placed
+    // thing is the engine's entity reference, decoded as a handle and then the lasting
+    // id, and a read of one unset or gone fails the run naming it: the towers, whose
+    // waves read a marker, a road and a lever, 370 bytes more; the coin has none.
+    // r8/quests (Q37, 2026-12-05; 71,426 before): a call to a dependency's component
+    // asks first whether the entity carries it, and fails the run in the engine's
+    // words when it doesn't (the engine refuses one only once the run has read the
+    // component): the towers, which call base-vitals', base-logic's and base-items'
+    // components, 181 bytes more; the coin calls none.
+    // r8/run-actor (B6, the owner's Q34, 2026-12-05; 33,791 and 71,426 before): both
+    // call other mods' functions, so a use's run keeps its player (`player-of`), each
+    // call carries them (`calls.carry-player`), and the entries other mods call take
+    // the player they carry (`calls.run-player`): the coin 147 bytes more, the towers
+    // 992.
+    // The r8 integration (2026-12-05): both merged, each mod's growth the sum of the
+    // two, measured: the coin 147 (run-actor's alone), the towers 181 + 992.
+    // r9/answers (R8-4, owner 2026-12-05; 72,599 before): the engine refuses a call to
+    // a component the entity lacks whether or not the run read it, so r8/quests'
+    // has-check before the call is gone: the towers 181 bytes fewer; the coin as it was.
+    // r9/calls (2026-12-05; 33,938 before): the coin's calls are of its own
+    // components on other entities, which are no calls into another mod, so it keeps
+    // no player for them: 147 bytes fewer, run-actor's growth undone. The towers call
+    // other mods and are as they were.
+    // The r9 integration (2026-12-05): both merged, each its own mod's change: the
+    // coin r9/calls' 147 fewer, the towers r9/answers' 181 fewer, measured.
+    assert_eq!((coin, towers), (33_791, 72_418));
 }
 
 /// E13 (feature `player_lookup`): a mod built against an engine that finds one

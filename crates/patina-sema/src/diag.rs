@@ -56,11 +56,21 @@ pub fn engines(name: &str) -> String {
 
 const ENGINES: &str = "engine's ";
 
+/// Code naming a type [`engines`] marked, as it is written: `engine.Body` for
+/// "engine's Body" [the owner's decision, 2026-12-04].
+pub fn as_code(text: &str) -> String {
+    text.replace(ENGINES, "engine.")
+}
+
 /// A message as it is shown: `` `engine's Aim` `` reads "the engine's `Aim`".
 fn said(text: String) -> String {
     if !text.contains(ENGINES) {
         return text;
     }
+    // "a `engine's Motion`" reads "the engine's `Motion`": the article goes.
+    let text = text
+        .replace(&format!("an `{ENGINES}"), &format!("`{ENGINES}"))
+        .replace(&format!("a `{ENGINES}"), &format!("`{ENGINES}"));
     let mut out = String::with_capacity(text.len() + 8);
     let mut rest = text.as_str();
     let marked = format!("`{ENGINES}");

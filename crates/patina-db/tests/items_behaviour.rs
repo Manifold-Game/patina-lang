@@ -9,6 +9,7 @@ mod review_backend_support;
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use patina_host::Value;
 use patina_interp::Val;
 use patina_interp::scripted::Scripted;
 use patina_manifold::decls::type_id;
@@ -426,7 +427,13 @@ const TORCH: &str = "item Torch: Carried {
 
 /// A `ReactionCallWire` for body `entity` naming the `ordinal`th active item.
 fn item_press(server: bool, entity: u64, ordinal: u8) -> Vec<u8> {
-    let mut out = reaction(server, entity, Trigger::Press);
+    item_reaction(server, entity, ordinal, Trigger::Press)
+}
+
+/// A `ReactionCallWire` of `trigger` for body `entity` naming the `ordinal`th active
+/// item.
+fn item_reaction(server: bool, entity: u64, ordinal: u8, trigger: Trigger) -> Vec<u8> {
+    let mut out = reaction(server, entity, trigger);
     // `item: Option<u8>` follows input_tick, seq, server, player and entity, each
     // a varint or a byte; `reaction` writes none there.
     let mut at = 0;
@@ -484,6 +491,34 @@ type Pressed = (Vec<(String, String)>, Writes, Cooldowns);
 
 /// [`press_torch`] of the torch `src`, with the cooldown calls it made.
 fn press_torch_with(server: bool, src: &str) -> Option<Pressed> {
+    press_torch_hosted(server, src, |_, _| {})
+}
+
+/// [`press_torch_with`], the host given more answers by `more` first.
+fn press_torch_hosted(
+    server: bool,
+    src: &str,
+    more: impl FnOnce(&mut Scripted, &patina_manifold::Backend),
+) -> Option<Pressed> {
+    run_torch(
+        server,
+        src,
+        "patina.predicted.Torch.press@game:cast",
+        item_press(server, 4, 0),
+        more,
+    )
+}
+
+/// A predicted torch handler's run, `entry` called with the reaction `bytes`, on the
+/// machine `server` names, the host given more answers by `more` first: as
+/// [`press_torch_with`].
+fn run_torch(
+    server: bool,
+    src: &str,
+    entry: &str,
+    bytes: Vec<u8>,
+    more: impl FnOnce(&mut Scripted, &patina_manifold::Backend),
+) -> Option<Pressed> {
     let backend = backend()?;
     let features = &backend.bundle.description.features;
     if features.get("item_predicted") != Some(&true)
@@ -494,6 +529,7 @@ fn press_torch_with(server: bool, src: &str) -> Option<Pressed> {
     let linked = linked(build(&backend, &[("torch.pta", src)]));
     let mut h = Scripted::new();
     h.server = server;
+    more(&mut h, &backend);
     h.on("manifold:core/diagnostics#enter", |_, _| Ok(vec![]));
     h.on("manifold:core/diagnostics#leave", |_, _| Ok(vec![]));
     h.on("manifold:entity/entity#ref-of", |cx, args| {
@@ -556,14 +592,33 @@ fn press_torch_with(server: bool, src: &str) -> Option<Pressed> {
             },
         );
     }
+    // An item's own cooldown [O6]: on which body, by which key, for which item
+    // (`key@item`), and a start's ticks.
+    for call in ["item-cooldown-ready-of", "start-item-cooldown-of"] {
+        let seen = Rc::clone(&cooldowns);
+        h.on(
+            &format!("manifold:entity/predicted#{call}"),
+            move |cx, args| {
+                let mut said = format!("{}@{}", cx.text(args[2], args[3]), args[1].i64());
+                if call == "start-item-cooldown-of" {
+                    said.push_str(&format!(" for {}", args[4].i32()));
+                }
+                seen.borrow_mut()
+                    .push((call.to_string(), args[0].i64(), said));
+                Ok(match call {
+                    "item-cooldown-ready-of" => vec![Val::I32(1)],
+                    _ => vec![],
+                })
+            },
+        );
+    }
     let mut run = Run::new(&linked, h);
-    let bytes = item_press(server, 4, 0);
     let input = 3u32 << 20;
     run.m.mem.ensure(input + bytes.len() as u32 + 8);
     run.m.mem.write(input, &bytes).unwrap();
     run.m.host.predicted = true;
     run.call(
-        "patina.predicted.Torch.press@game:cast",
+        entry,
         &[
             Val::I32(1),
             Val::I32(input as i32),
@@ -575,6 +630,76 @@ fn press_torch_with(server: bool, src: &str) -> Option<Pressed> {
     assert!(run.host().failing.is_empty(), "{:?}", run.host().failing);
     let reads = reads.borrow().clone();
     Some((reads, writes, cooldowns))
+}
+
+/// Q42 (owner, 2026-12-05): an item's code may hear the end of a motion, as a
+/// predicted handler. Its build declares the handler on the item's kind, heard on a
+/// motion's end (the engine hands an end to the item whose reaction started the
+/// motion, for that item alone), and its run is the stack's, as a press's is: it is
+/// told why, and reads and writes the stack's synced state on both machines.
+#[test]
+fn an_item_hears_the_end_of_a_motion_its_reaction_started() {
+    let Some(backend) = backend() else { return };
+    if !item_engine(&backend) {
+        return;
+    }
+    let src = "struct Zip: Motion {
+    speed: speed
+
+    fn step(body: Body, input: StepInput) -> Step {
+        let east: Vec3 = .east
+        return .keep(east * speed)
+    }
+}
+
+item Torch: Carried {
+    sync var fuel = 10.0
+    predicted on press(@game:cast) {
+        holder.motion.start(Zip(speed: 1m/s), until: .after(1s))
+    }
+    predicted on entity.motion.ended(why: MotionEnd) {
+        if why == .timed_out {
+            fuel -= 2.0
+        }
+    }
+}
+";
+    let linked = linked(build(&backend, &[("torch.pta", src)]));
+    let decls = declared(&backend, &linked);
+    let handlers = items(at(at(&decls, "script"), "predicted_handlers"));
+    let ended: Vec<&Value> = handlers
+        .iter()
+        .filter(|h| at(h, "trigger") == &Value::unit("MotionEnded"))
+        .collect();
+    assert_eq!(ended.len(), 1, "{handlers:#?}");
+    assert_eq!(
+        at(ended[0], "target"),
+        &Value::variant("Item", Value::str("game:torch")),
+        "heard for the item's stacks"
+    );
+    assert_eq!(text(at(ended[0], "name")), "Torch.on entity.motion.ended");
+    // The end, timed out (6), for the presser's first active torch: its synced
+    // fuel is written on both machines.
+    for server in [false, true] {
+        let Some((_, writes, _)) = run_torch(
+            server,
+            src,
+            "patina.predicted.Torch.entity.motion.ended",
+            item_reaction(server, 4, 0, Trigger::MotionEnded { reason: 6 }),
+            |_, _| {},
+        ) else {
+            return;
+        };
+        assert_eq!(
+            writes
+                .borrow()
+                .iter()
+                .find(|(k, _)| k == "game:torch--public")
+                .map(|(_, v)| v.clone()),
+            Some(Bytes::default().float(8.0).done()),
+            "server {server}"
+        );
+    }
 }
 
 /// R12.4: a predicted press reads the item's synced state as each machine shows it,
@@ -676,6 +801,68 @@ fn a_plain_item_press_runs_on_the_server_in_its_reaction() {
     );
 }
 
+/// B6, the owner's Q35 (2026-12-05): an item's plain press is its presser's run, so its
+/// edit acts as them, by their connection and durable id, not as the mod.
+#[test]
+fn a_plain_item_presss_edit_acts_as_the_presser() {
+    const EDITS: &str = "item Torch: Carried {
+    sync var fuel = 10.0
+    var lit = 0
+    on press(@game:cast) {
+        world.set_block(BlockPos(x: 1, y: 2, z: 3), to: @base:stone) ?? return
+        lit += 1
+    }
+}
+";
+    type Actor = (i32, i64, i64, i64);
+    let actors: Rc<RefCell<Vec<Actor>>> = Rc::default();
+    let seen = Rc::clone(&actors);
+    let Some((_, writes, _)) = press_torch_hosted(true, EDITS, move |h, backend| {
+        players_mocks(h, backend, || {
+            vec![Connected {
+                peer: 9,
+                high: 0x0101,
+                low: 0x0202,
+                body: Some((4, 40)),
+            }]
+        });
+        h.on("manifold:entity/entity#asset-id", |cx, args| {
+            let rp = args[4].i32() as u32;
+            cx.u8(rp, 0);
+            cx.u8(rp + 4, 1);
+            cx.u32(rp + 8, 7);
+            Ok(vec![])
+        });
+        h.on("manifold:world/block-values#default-value", |cx, args| {
+            let rp = args[1].i32() as u32;
+            cx.u8(rp, 0);
+            cx.u32(rp + 4, 700);
+            Ok(vec![])
+        });
+        h.on("manifold:world/world-edit#set-block", move |cx, args| {
+            seen.borrow_mut()
+                .push((args[0].i32(), args[1].i64(), args[2].i64(), args[3].i64()));
+            cx.u8(args[args.len() - 1].i32() as u32, 0);
+            Ok(vec![])
+        });
+    }) else {
+        return;
+    };
+    assert_eq!(
+        actors.borrow().as_slice(),
+        [(0, 9, 0x0101, 0x0202)],
+        "as the player who pressed, not the mod"
+    );
+    assert!(
+        writes
+            .borrow()
+            .iter()
+            .any(|(k, b)| k == "game:torch" && *b == Bytes::default().int(1).done()),
+        "{:?}",
+        writes.borrow()
+    );
+}
+
 /// R5: `item.cooldown_ready` and `item.start_cooldown` are the holder's reaction
 /// cooldown, keyed for the item alone by its identity within the session
 /// (`active-item.shared`, 5 here), which both machines know: the presser's machine
@@ -703,6 +890,46 @@ fn an_items_cooldown_is_its_holders_keyed_by_the_item() {
                 ("start-cooldown-of".to_string(), 4, "zap#5".to_string()),
             ],
             "on the {} ",
+            if server {
+                "server"
+            } else {
+                "presser's machine"
+            }
+        );
+    }
+}
+
+/// O6 (the owner's decision, 2026-12-04): an item's own cooldown, read and started
+/// on the body the item is active on (`holder.item_cooldown_ready(key, item:
+/// item.id)`), by the item's id, on both machines alike: the engine keeps its time
+/// on the item and gives it to whichever body the item is active on.
+#[test]
+fn an_items_own_cooldown_is_read_and_started_on_its_body_by_its_id() {
+    const WAND: &str = "item Torch: Carried {
+    sync var charges = 3
+    predicted on press(@game:cast) {
+        if holder.item_cooldown_ready(\"zap\", item: item.id) {
+            holder.start_item_cooldown(\"zap\", item: item.id, for: 2s)
+        }
+    }
+}
+";
+    for server in [false, true] {
+        let Some((_, writes, cooldowns)) = press_torch_with(server, WAND) else {
+            return;
+        };
+        assert!(writes.borrow().is_empty(), "{:?}", writes.borrow());
+        assert_eq!(
+            *cooldowns.borrow(),
+            vec![
+                ("item-cooldown-ready-of".to_string(), 4, "zap@5".to_string()),
+                (
+                    "start-item-cooldown-of".to_string(),
+                    4,
+                    "zap@5 for 80".to_string()
+                ),
+            ],
+            "on the {}",
             if server {
                 "server"
             } else {
@@ -1000,4 +1227,112 @@ item Rod: Carried {
     let b = build(&backend, &[("rod.pta", &giving)]);
     let (code, msg) = first_error(&b);
     assert_eq!(code, "P0908", "{msg}");
+}
+
+// ---- O6: an item's id ----------------------------------------------------------------
+
+/// O6 (the owner's decision, 2026-12-04): `item.id` is the item's identity within the
+/// session (`active-item.shared`, 55 in the record), and another mod's `pub fn` takes
+/// it as a value: the call carries the number, though the script never sees one. It
+/// compares with `==` and keys a map.
+#[test]
+fn an_items_id_crosses_to_another_mods_function_as_its_value() {
+    let Some(backend) = backend() else { return };
+    let mut lib = patina_db::Db::new(std::sync::Arc::clone(&backend));
+    lib.set_assets(assets());
+    lib.set_namespace(Some("tracking".to_string()));
+    lib.set_file(
+        "scripts/tracker.pta",
+        "pub component Tracker {
+    sync var seen = 0
+    pub fn saw(item id: ItemId) {
+        let again = [id: 1]
+        seen += again[id] ?? 0
+    }
+}
+"
+        .to_string(),
+    );
+    let b = lib.build("tracking-lib", &Default::default());
+    let errors: Vec<_> = b.diagnostics.iter().filter(|d| d.is_error()).collect();
+    assert!(errors.is_empty(), "the tracker builds: {errors:#?}");
+    let surface = lib.interface("tracking-lib");
+    assert!(surface.text.contains("item id: ItemId"), "{}", surface.text);
+    let rod = "item Rod: Carried {
+    on equipped(slot: Slot) {
+        let id = item.id
+        if id == item.id {
+            holder.Tracker.saw(item: id)
+        }
+    }
+}
+";
+    let mut db = patina_db::Db::new(std::sync::Arc::clone(&backend));
+    db.set_assets(assets());
+    db.set_file("scripts/rod.pta", rod.to_string());
+    db.set_interfaces(vec![surface]);
+    let linked = linked(db.build(MOD, &Default::default()));
+    let rec = activity_of(&backend, "game:rod", true, 0);
+    let mut h = Scripted::new();
+    h.on("manifold:core/host-events#handled", |_, _| Ok(vec![]));
+    h.on("manifold:core/journal#begin", |_, _| Ok(vec![Val::I32(1)]));
+    h.on("manifold:core/journal#commit", |_, _| Ok(vec![Val::I32(1)]));
+    h.on("manifold:core/diagnostics#enter", |_, _| Ok(vec![]));
+    h.on("manifold:core/diagnostics#leave", |_, _| Ok(vec![]));
+    h.on("manifold:core/host-events#take-events", move |cx, args| {
+        let rp = args[0].i32() as u32;
+        let at = cx.alloc(&rec);
+        cx.u32(rp, at);
+        cx.u32(rp + 4, rec.len() as u32);
+        Ok(vec![])
+    });
+    h.on("manifold:item/amounts#read-state", |cx, args| {
+        let rp = args[5].i32() as u32;
+        for k in 0..3 {
+            cx.u64(rp + 8 * k, 0);
+        }
+        Ok(vec![])
+    });
+    let calls: Rc<RefCell<Vec<Vec<u8>>>> = Rc::default();
+    let seen = Rc::clone(&calls);
+    h.on("manifold:interop/calls#call", move |cx, args| {
+        seen.borrow_mut().push(cx.bytes(args[4], args[5]));
+        cx.list_at(args[6].i32() as u32, 0, 4, &[]);
+        Ok(vec![])
+    });
+    let mut run = Run::new(&linked, h);
+    run.call("patina.sys.entity", &[Val::I32(1)]).unwrap();
+    assert!(run.host().failing.is_empty(), "{:?}", run.host().failing);
+    // `item: 55`, its value as a varint, as a placed thing's id crosses.
+    assert_eq!(*calls.borrow(), vec![vec![55]], "the id, by its value");
+}
+
+/// O6: an item's id lasts the session, so a server component's var keeps neither one
+/// nor a map by them (P0407, which says why); a client component's var, which never
+/// saves, keeps one. It is no number (P0301 where an int is wanted).
+#[test]
+fn an_items_id_is_kept_only_where_a_reload_cannot_outlive_it() {
+    let Some(backend) = backend() else { return };
+    for (src, says) in [
+        (
+            "component Log {\n    var last: ItemId? = none\n}\n",
+            "lasts the session",
+        ),
+        (
+            "component Log {\n    var uses: [ItemId: int] = [:]\n}\n",
+            "lasts the session",
+        ),
+    ] {
+        let b = build(&backend, &[("log.pta", src)]);
+        let (code, msg) = first_error(&b);
+        assert_eq!(code, "P0407", "{src}: {msg}");
+        assert!(msg.contains(says), "{src}: {msg}");
+    }
+    let client = "client component Seen {\n    var last: ItemId? = none\n}\n";
+    linked(build(&backend, &[("seen.pta", client)]));
+    let number =
+        "item Torch {\n    on equipped(slot: Slot) {\n        let n: int = item.id\n    }\n}\n";
+    let b = build(&backend, &[("torch.pta", number)]);
+    let (code, msg) = first_error(&b);
+    assert_eq!(code, "P0301", "{msg}");
 }

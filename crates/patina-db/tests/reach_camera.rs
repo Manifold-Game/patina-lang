@@ -708,6 +708,97 @@ fn yaw_ninety_looks_west() {
     // West is -X in the language (`Vec3.west`).
 }
 
+/// A camera that looks along `forward`, in spectator: [`camera_view_in`]'s, turned.
+fn view_looking(forward: [f32; 3]) -> Vec<u8> {
+    let mut b = camera_view_in(1.0, 1);
+    for (k, x) in forward.iter().enumerate() {
+        b[24 + 4 * k..28 + 4 * k].copy_from_slice(&x.to_le_bytes());
+    }
+    b
+}
+
+const LOOKER: &str = "component Hook {
+    sync var at: Vec3? = none
+}
+
+client component Looker {
+    needs hook: Hook
+    var k = 0
+
+    on frame {
+        k += 1
+        if k == 1 {
+            camera.move_to(camera.position, pitch: -30deg)
+        } else if k == 2 {
+            camera.move_to(camera.position, yaw: 90deg, fov: 70deg)
+        } else {
+            camera.move_to(camera.position)
+        }
+    }
+}
+";
+
+/// A `yaw` or `pitch` left out of `camera.move_to` keeps the camera's own, worked out
+/// by the compiled code from where it looks this frame: the engine is handed the
+/// angles it would look along `forward` with (yaw 0 along -Z, turning left; pitch
+/// up), to the last bits of an `f32`, whichever way it faces.
+#[test]
+fn an_angle_left_out_keeps_the_cameras_own() {
+    use patina_interp::Val::{F32, I32};
+    let Some(backend) = backend() else { return };
+    let linked = linked(build(&backend, &[("looker.pta", LOOKER)]));
+    let decls = declared(&backend, &linked);
+    let camera_id = backend.bundle.description.resources["camera_view"].type_id;
+    let view = Rc::new(RefCell::new(camera_view_in(1.0, 1)));
+    let (h, _, reported) = camera_host(&decls, camera_id, &view, &Rc::default());
+    let mut run = Run::new(&linked, h);
+    begin(&mut run);
+    one_frame(&mut run);
+    one_frame(&mut run);
+    let looks: [(f64, f64); 8] = [
+        (0.0, 0.0),
+        (30.0, -30.0),
+        (90.0, 45.0),
+        (135.0, -60.0),
+        (-45.0, 10.0),
+        (-120.0, -89.0),
+        (179.0, 0.0),
+        (-90.0, 80.0),
+    ];
+    for (yaw, pitch) in looks {
+        let (y, p) = (yaw.to_radians(), pitch.to_radians());
+        let forward = [
+            (-y.sin() * p.cos()) as f32,
+            p.sin() as f32,
+            (-y.cos() * p.cos()) as f32,
+        ];
+        *view.borrow_mut() = view_looking(forward);
+        one_frame(&mut run);
+    }
+    assert!(reported.borrow().is_empty(), "{:?}", reported.borrow());
+    let asked = run.host().asked(POSE_CALL);
+    assert_eq!(asked.len(), 2 + looks.len());
+    let angles = |k: usize| match (&asked[k].args[3], &asked[k].args[4]) {
+        (F32(y), F32(p)) => (f64::from(*y), f64::from(*p)),
+        a => panic!("{a:?}"),
+    };
+    // The view's own forward, (0, 0.5, -1): north, tilted up by atan(1/2).
+    assert_eq!(asked[0].args[3..5], [F32(0.0), rad(-30.0)]);
+    assert_eq!(asked[1].args[3], rad(90.0));
+    let (_, pitch) = angles(1);
+    assert!((pitch - 0.5f64.atan()).abs() < 1e-6, "{pitch}");
+    assert_eq!(asked[1].args[5..7], [I32(1), rad(70.0)]);
+    for (k, (yaw, pitch)) in looks.into_iter().enumerate() {
+        let (y, p) = angles(2 + k);
+        assert!(
+            (y - yaw.to_radians()).abs() < 1e-6 && (p - pitch.to_radians()).abs() < 1e-6,
+            "({yaw}, {pitch}) came back as ({}, {})",
+            y.to_degrees(),
+            p.to_degrees()
+        );
+    }
+}
+
 const MOVER: &str = "component Hook {
     sync var at: Vec3? = none
 }

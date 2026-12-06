@@ -1,0 +1,60 @@
+// Q6: dependencies are data: `requires` (all) and `requires_any` (one), across chapters, and chapters can wait on quests; `visible`, `optional`, `repeat: Every("1d")` and a place on the map. Written out whole from examples/decisions/Q6/01-requires-in-data-checked-at-load-drawn-on-the-ma.decided.pta.
+// Two refinements, from decisions.md's rung-13 notes: a place on the map is a named
+// struct (`at: (x: 2, y: 0)`, Patina has no tuples), and `visible`'s values are an
+// enum's cases (`when_open`).
+
+pub data Chapter in "quests/"
+
+pub struct Chapter {
+    id: string
+    title: text
+    requires: [ref Quest] = []           // a chapter waits on quests
+    quests: [Quest]
+}
+
+pub struct MapAt {
+    x: int
+    y: int
+}
+
+pub enum Visible { always, when_open, when_done }   // when_done: a secret
+
+// Dailies, on real time (A8): the period a time, written as code writes one
+// (`Every("1d")`), so a period that is no time is the build's error [R8-5].
+pub struct Every {
+    period: time
+}
+
+pub struct Quest {
+    id: string
+    title: text
+    at: MapAt                            // its place on the map
+    requires: [ref Quest] = []           // all of these first
+    requires_any: [ref Quest] = []       // any one
+    visible: Visible = .always
+    optional: bool = false               // doesn't count toward its chapter
+    repeat: Every? = none
+}
+
+component Questbook {
+    sync(owner) var done: [string: Moment] = [:]
+    sync var open = 0
+
+    // Which quests are open: every one of `requires` done, and one of `requires_any`
+    // when it names any, in a chapter whose own requirements are done.
+    on player_joined(player: Player) {
+        var n = 0
+        for chapter in data.all(Chapter) {
+            if chapter.requires.any(r => !done.contains(r)) { continue }
+            for quest in chapter.quests {
+                if quest.requires.any(r => !done.contains(r)) { continue }
+                if quest.requires_any.count > 0 && !quest.requires_any.any(r => done.contains(r)) {
+                    continue
+                }
+                if quest.optional || quest.visible == .when_done { continue }
+                n += 1
+            }
+        }
+        open = n
+    }
+}

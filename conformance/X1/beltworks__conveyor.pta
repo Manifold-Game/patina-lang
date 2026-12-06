@@ -1,0 +1,9 @@
+// X1: beltworks' conveyor, one of the two `Conveyor`s frostcraft sees. Written out whole from examples/decisions/X1/01-bare-names-from-your-mod-and-its-dependencies-qu.decided.pta.
+
+pub component Conveyor {
+    pub var speed = 2
+
+    pub fn slow() {
+        if speed > 0 { speed -= 1 }
+    }
+}

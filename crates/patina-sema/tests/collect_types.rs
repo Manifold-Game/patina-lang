@@ -10,6 +10,7 @@ fn point() -> Ty {
         name: "Point".into(),
         fields: vec![("x".into(), Ty::Int), ("y".into(), Ty::Int)],
         unique: false,
+        host: false,
     })
 }
 

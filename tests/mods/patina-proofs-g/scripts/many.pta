@@ -1,0 +1,266 @@
+// At most 32 predicted handlers run for one input tick of one player [P2]: 33
+// components each hear the same press, and one of them is not run on either machine.
+
+component Ant {
+    sync var n = 0
+
+    predicted on press(@patina-proofs-g:many) {
+        n += 1
+    }
+}
+
+component Bee {
+    sync var n = 0
+
+    predicted on press(@patina-proofs-g:many) {
+        n += 1
+    }
+}
+
+component Cat {
+    sync var n = 0
+
+    predicted on press(@patina-proofs-g:many) {
+        n += 1
+    }
+}
+
+component Dog {
+    sync var n = 0
+
+    predicted on press(@patina-proofs-g:many) {
+        n += 1
+    }
+}
+
+component Eel {
+    sync var n = 0
+
+    predicted on press(@patina-proofs-g:many) {
+        n += 1
+    }
+}
+
+component Fox {
+    sync var n = 0
+
+    predicted on press(@patina-proofs-g:many) {
+        n += 1
+    }
+}
+
+component Gnu {
+    sync var n = 0
+
+    predicted on press(@patina-proofs-g:many) {
+        n += 1
+    }
+}
+
+component Hen {
+    sync var n = 0
+
+    predicted on press(@patina-proofs-g:many) {
+        n += 1
+    }
+}
+
+component Ibis {
+    sync var n = 0
+
+    predicted on press(@patina-proofs-g:many) {
+        n += 1
+    }
+}
+
+component Jay {
+    sync var n = 0
+
+    predicted on press(@patina-proofs-g:many) {
+        n += 1
+    }
+}
+
+component Kiwi {
+    sync var n = 0
+
+    predicted on press(@patina-proofs-g:many) {
+        n += 1
+    }
+}
+
+component Lark {
+    sync var n = 0
+
+    predicted on press(@patina-proofs-g:many) {
+        n += 1
+    }
+}
+
+component Mole {
+    sync var n = 0
+
+    predicted on press(@patina-proofs-g:many) {
+        n += 1
+    }
+}
+
+component Newt {
+    sync var n = 0
+
+    predicted on press(@patina-proofs-g:many) {
+        n += 1
+    }
+}
+
+component Owl {
+    sync var n = 0
+
+    predicted on press(@patina-proofs-g:many) {
+        n += 1
+    }
+}
+
+component Pig {
+    sync var n = 0
+
+    predicted on press(@patina-proofs-g:many) {
+        n += 1
+    }
+}
+
+component Quail {
+    sync var n = 0
+
+    predicted on press(@patina-proofs-g:many) {
+        n += 1
+    }
+}
+
+component Rat {
+    sync var n = 0
+
+    predicted on press(@patina-proofs-g:many) {
+        n += 1
+    }
+}
+
+component Seal {
+    sync var n = 0
+
+    predicted on press(@patina-proofs-g:many) {
+        n += 1
+    }
+}
+
+component Toad {
+    sync var n = 0
+
+    predicted on press(@patina-proofs-g:many) {
+        n += 1
+    }
+}
+
+component Urchin {
+    sync var n = 0
+
+    predicted on press(@patina-proofs-g:many) {
+        n += 1
+    }
+}
+
+component Vole {
+    sync var n = 0
+
+    predicted on press(@patina-proofs-g:many) {
+        n += 1
+    }
+}
+
+component Wasp {
+    sync var n = 0
+
+    predicted on press(@patina-proofs-g:many) {
+        n += 1
+    }
+}
+
+component Yak {
+    sync var n = 0
+
+    predicted on press(@patina-proofs-g:many) {
+        n += 1
+    }
+}
+
+component Zebu {
+    sync var n = 0
+
+    predicted on press(@patina-proofs-g:many) {
+        n += 1
+    }
+}
+
+component Asp {
+    sync var n = 0
+
+    predicted on press(@patina-proofs-g:many) {
+        n += 1
+    }
+}
+
+component Bat {
+    sync var n = 0
+
+    predicted on press(@patina-proofs-g:many) {
+        n += 1
+    }
+}
+
+component Cod {
+    sync var n = 0
+
+    predicted on press(@patina-proofs-g:many) {
+        n += 1
+    }
+}
+
+component Doe {
+    sync var n = 0
+
+    predicted on press(@patina-proofs-g:many) {
+        n += 1
+    }
+}
+
+component Elk {
+    sync var n = 0
+
+    predicted on press(@patina-proofs-g:many) {
+        n += 1
+    }
+}
+
+component Frog {
+    sync var n = 0
+
+    predicted on press(@patina-proofs-g:many) {
+        n += 1
+    }
+}
+
+component Gull {
+    sync var n = 0
+
+    predicted on press(@patina-proofs-g:many) {
+        n += 1
+    }
+}
+
+component Hare {
+    sync var n = 0
+
+    predicted on press(@patina-proofs-g:many) {
+        n += 1
+    }
+}

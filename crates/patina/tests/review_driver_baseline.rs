@@ -11,6 +11,7 @@ use std::sync::Arc;
 use patina::disk::MemDisk;
 use patina::driver::Outcome;
 use patina_db::ReloadShape;
+use patina_db::reload::Live;
 use patina_manifold::Backend;
 use review_driver_support::{backend, copy_mod, edit, session, withs};
 
@@ -46,6 +47,21 @@ fn counter(backend: &Arc<Backend>) -> Rc<MemDisk> {
 
 const COUNTER: &str = "mod/scripts/counter.pta";
 
+/// What the engine's development reload takes live, beyond code: an edit it takes is
+/// no restart (`reload_adds_components`, `reload_reapproves_uses`).
+fn live(backend: &Arc<Backend>) -> Live {
+    Live::of(&backend.bundle.description.features)
+}
+
+/// `restart` said once, unless the engine takes the edit live (`taken`): then
+/// nothing.
+fn restart_unless(taken: bool, restart: &str) -> Vec<(&'static str, String)> {
+    match taken {
+        true => vec![],
+        false => vec![("P0970", restart.to_string())],
+    }
+}
+
 #[test]
 fn r8_a_part_that_went_away_is_said_once_and_comes_back_as_new() {
     let Some(backend) = backend() else { return };
@@ -67,7 +83,8 @@ fn r8_a_part_that_went_away_is_said_once_and_comes_back_as_new() {
     assert_eq!(said(&build(&disk, &backend, &[])), []);
     edit(&disk, COUNTER, "\"Ten more!\"", "\"Ten more.\"");
     assert_eq!(said(&build(&disk, &backend, &[])), []);
-    // A synced var again: the part the game no longer has is a new part.
+    // A synced var again: the part the game no longer has is a new part, which an
+    // engine that adds parts live takes without a restart.
     edit(
         &disk,
         COUNTER,
@@ -76,10 +93,10 @@ fn r8_a_part_that_went_away_is_said_once_and_comes_back_as_new() {
     );
     assert_eq!(
         said(&build(&disk, &backend, &[])),
-        [(
-            "P0970",
-            "this edit needs a restart: `shown` is `Counter`'s first var for this audience, which adds a part (`counter--public`) to the component".into()
-        )]
+        restart_unless(
+            live(&backend).adds_components,
+            "this edit needs a restart: `shown` is `Counter`'s first var for this audience, which adds a part (`counter--public`) to the component"
+        )
     );
 }
 
@@ -97,12 +114,13 @@ fn r8_permissions_and_amounts_are_compared_by_a_one_shot_build() {
         "uses = [\"gameplay.presentation\", \"entity.others\"]",
         "uses = [\"gameplay.presentation\"]",
     );
+    // An engine that re-approves the uses live takes it without a restart.
     assert_eq!(
         said(&build(&disk, &backend, &with)),
-        [(
-            "P0970",
-            "this edit needs a restart: the mod's permissions (`[permissions] uses` in mod.toml) changed".into()
-        )]
+        restart_unless(
+            live(&backend).reapproves_uses,
+            "this edit needs a restart: the mod's permissions (`[permissions] uses` in mod.toml) changed"
+        )
     );
     assert_eq!(said(&build(&disk, &backend, &with)), [], "said once");
     // A new amount type.

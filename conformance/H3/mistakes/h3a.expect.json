@@ -1,0 +1,7 @@
+{
+  "line": 10,
+  "token": "tell",
+  "message": "`shininess` is a consideration (magpie.brain.ron), so it can only work things out, not change anything.",
+  "help": "It runs for every drop the magpie sees, often several times a second, and its answer must not depend on how often. Do this in a task instead.",
+  "fix": "Remove the change"
+}

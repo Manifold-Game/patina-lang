@@ -53,11 +53,16 @@ pub(crate) fn trace_results() -> Vec<ValTy> {
     results.extend([ValTy::I32, ValTy::I64, ValTy::I64]);
     results.extend([ValTy::F64; 3]);
     results.extend([ValTy::I32, ValTy::I64, ValTy::I64, ValTy::I64]);
+    // The region it hit, a `HitRegion?`: whether there is one, its key's text and
+    // length [P5; the owner's decision 6, 2026-12-04].
+    results.extend([ValTy::I32, ValTy::I32, ValTy::I32]);
     results
 }
 pub const PLAY_CUE: &str = "patina.host.play_cue";
 pub const COOLDOWN_READY: &str = "patina.host.cooldown_ready";
 pub const START_COOLDOWN: &str = "patina.host.start_cooldown";
+pub const ITEM_COOLDOWN_READY: &str = "patina.host.item_cooldown_ready";
+pub const START_ITEM_COOLDOWN: &str = "patina.host.start_item_cooldown";
 pub const ENTITY_WITHIN: &str = "patina.host.player.entity_within";
 /// `patina.predicted.server_side() -> bool`: whether host functions only the server
 /// answers may be called here: always outside a predicted run, and inside one only
@@ -66,10 +71,19 @@ pub const SERVER_SIDE: &str = "patina.predicted.server_side";
 /// Where a predicted run's state block says whether it is the server's run.
 pub(crate) const SERVER_RUN: u32 = 48;
 /// Where a predicted run's state block keeps how many `server { }` blocks are open.
-const BLOCK_DEPTH: u32 = 52;
+pub(crate) const BLOCK_DEPTH: u32 = 52;
 /// Where a predicted run's state block keeps its frame table, once the frames are
 /// open: what the outermost `server { }` block's opening works on.
 const FRAMES: u32 = 56;
+/// Where a predicted run's state block counts its own draws (`random` outside
+/// `server { }`), from 0 at the run's start [P7].
+pub(crate) const DRAWS: u32 = 60;
+/// Where a predicted run's state block keeps the call's seed, which its draws
+/// mix with their site and count [P7].
+pub(crate) const SEED: u32 = 64;
+/// A predicted run's state block: the body's position and velocity, then the four
+/// words above, then the seed.
+const STATE_BYTES: u32 = 72;
 
 /// A predicted handler, ready to link.
 pub struct Handler<'a> {
@@ -257,6 +271,79 @@ impl Glue<'_> {
             );
             let ticks32 = b.un(UnOp::Wrap, ValTy::I64, l(ticks));
             let args = vec![l(b.param(0)), l(b.param(2)), l(b.param(3)), l(ticks32)];
+            self.checked(&sig, &args, &b)?;
+            b.call(callee, args, &[]);
+            b.ret(vec![]);
+            out.push(b.finish());
+        }
+        Ok(out)
+    }
+
+    /// An item's own cooldown on the body it is active on [O6]:
+    /// `entity.item_cooldown_ready(key, item:)` ([`ITEM_COOLDOWN_READY`],
+    /// `predicted.item-cooldown-ready-of`) and `entity.start_item_cooldown(key,
+    /// item:, for:)` ([`START_ITEM_COOLDOWN`], `start-item-cooldown-of`). The
+    /// host keeps the time on the item, so it follows the item to its next
+    /// holder; the body is the presser's own in predicted code, as a body's
+    /// cooldown is. Their parameters: the entity (two values), the key, the
+    /// item's id, and the start's time.
+    pub fn item_cooldown_fns(
+        &self,
+        m: &mut Module,
+        ready: Option<&(String, String)>,
+        start: Option<HostFnPair<'_>>,
+    ) -> Result<Vec<Function>, String> {
+        let mut out = Vec::new();
+        if let Some(func) = ready {
+            let (callee, sig) = self.import(m, &func.0, &func.1)?;
+            let mut b = FnBuilder::new(
+                ITEM_COOLDOWN_READY,
+                vec![ValTy::I64, ValTy::I64, ValTy::I32, ValTy::I32, ValTy::I64],
+                vec![ValTy::I32],
+            );
+            // The key goes as the script wrote it: the host keeps it under
+            // the calling mod's id, as a body's.
+            let args = vec![l(b.param(0)), l(b.param(4)), l(b.param(2)), l(b.param(3))];
+            self.checked(&sig, &args, &b)?;
+            let r = b.call(callee, args, &[ValTy::I32]);
+            b.ret(vec![l(r[0])]);
+            out.push(b.finish());
+        }
+        if let Some((func, rate)) = start {
+            let (callee, sig) = self.import(m, &func.0, &func.1)?;
+            let (rate_c, _) = self.import(m, &rate.0, &rate.1)?;
+            let mut b = FnBuilder::new(
+                START_ITEM_COOLDOWN,
+                vec![
+                    ValTy::I64,
+                    ValTy::I64,
+                    ValTy::I32,
+                    ValTy::I32,
+                    ValTy::I64,
+                    ValTy::F64,
+                ],
+                vec![],
+            );
+            // The time in ticks at the session's rate, as a body's cooldown
+            // counts it.
+            let hz = b.call(rate_c, vec![], &[ValTy::I32]);
+            let time = l(b.param(5));
+            let ticks = crate::glue::ticks(
+                &mut b,
+                time,
+                l(hz[0]),
+                crate::glue::Round::Nearest,
+                0,
+                i64::from(u32::MAX),
+            );
+            let ticks32 = b.un(UnOp::Wrap, ValTy::I64, l(ticks));
+            let args = vec![
+                l(b.param(0)),
+                l(b.param(4)),
+                l(b.param(2)),
+                l(b.param(3)),
+                l(ticks32),
+            ];
             self.checked(&sig, &args, &b)?;
             b.call(callee, args, &[]);
             b.ret(vec![]);
@@ -472,7 +559,8 @@ impl Glue<'_> {
         let empty = b.un(UnOp::Eqz, ValTy::I32, l(count));
         b.if_(l(empty), |b| b.ret(none.clone()));
         // TraceHitWire: point [f64; 3], normal [f32; 3], distance f32, block
-        // Option<([i32; 3], u32)>, entity Option<(u64, u64)>, region Option<u16>.
+        // Option<([i32; 3], u32)>, entity Option<(u64, u64)>, region Option<String>
+        // (the region's key, the owner's decision 6).
         let px = b.load(MemTy::F64, l(p), 0);
         let py = b.load(MemTy::F64, l(p), 8);
         let pz = b.load(MemTy::F64, l(p), 16);
@@ -510,6 +598,19 @@ impl Glue<'_> {
             b.assign(eh, Expr::Op(l(h)));
             b.assign(eid, Expr::Op(l(i)));
         });
+        // The region's key: a tag, then its length and bytes, read in place.
+        let has_region = b.load(MemTy::U8, l(p), 0);
+        b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), i32c(1)));
+        let (region_at, region_len) = (
+            b.set(ValTy::I32, Expr::Op(i32c(0))),
+            b.set(ValTy::I32, Expr::Op(i32c(0))),
+        );
+        b.if_(l(has_region), |b| {
+            let len = read_varint32(b, p);
+            b.assign(region_at, Expr::Op(l(p)));
+            b.assign(region_len, Expr::Op(l(len)));
+            b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), l(len)));
+        });
         let mut out = vec![
             i32c(1),
             l(px),
@@ -523,6 +624,7 @@ impl Glue<'_> {
         out.extend(normal);
         out.push(l(block));
         out.extend(cell.iter().map(|c| l(*c)));
+        out.extend([l(has_region), l(region_at), l(region_len)]);
         b.ret(out);
         Ok(())
     }
@@ -741,7 +843,7 @@ impl Glue<'_> {
             vec![],
         );
         let (bundle, args) = (b.param(0), b.param(1));
-        let s = Self::alloc(&mut b, 64, 8);
+        let s = Self::alloc(&mut b, STATE_BYTES, 8);
         let p = b.set(ValTy::I32, Expr::Op(l(args)));
         // ReactionCallWire { input_tick, seq, server, player, entity, item, trigger,
         // seed, position, velocity, on_ground, yaw, pitch, eye, dir }.
@@ -797,7 +899,8 @@ impl Glue<'_> {
                 )
             });
         });
-        read_varint(&mut b, p);
+        // The call's seed, which `random` in the run draws from [P7].
+        let seed = read_varint(&mut b, p);
         // position [f64; 3], velocity [f32; 3], on_ground, yaw f32, pitch f32.
         b.assign(
             p,
@@ -815,6 +918,12 @@ impl Glue<'_> {
         b.store(MemTy::I32, l(s), SERVER_RUN, l(server));
         b.store(MemTy::I32, l(s), BLOCK_DEPTH, i32c(0));
         b.store(MemTy::I32, l(s), FRAMES, i32c(0));
+        // Only a mod whose code draws keeps the seed and the count: in another,
+        // nothing reads them [P7; rung 12].
+        if m.function(crate::world::RANDOM).is_some() {
+            b.store(MemTy::I32, l(s), DRAWS, i32c(0));
+            b.store(MemTy::I64, l(s), SEED, l(seed));
+        }
         b.emit(Inst::SetGlobal(pred, l(s)));
         b.emit(Inst::SetGlobal(self.bundle_global, l(bundle)));
         self.no_timer_runs(&mut b);
@@ -860,6 +969,27 @@ impl Glue<'_> {
             b.call_fn(SERVER_END, vec![], &[]);
         });
 
+        // A press is its presser's run: on the server, its edits act as them, and on
+        // the player's machine nothing edits [B6; the owner's Q35, 2026-12-05].
+        let acting = match self.acts {
+            true => {
+                let g = self.actor_global(m);
+                let before = b.set(ValTy::I32, Expr::Op(Operand::Global(g)));
+                let on_server = b.call_fn(SERVER_BEGIN, vec![], &[ValTy::I32])[0];
+                b.if_(l(on_server), |b| {
+                    let r = b.call_fn(
+                        crate::glue::FIND_PLAYER,
+                        vec![l(entity)],
+                        &[ValTy::I32, ValTy::I64, ValTy::I64, ValTy::I64],
+                    );
+                    Self::run_player_to(g, b, l(r[0]), [l(r[1]), l(r[2]), l(r[3])]);
+                    b.call_fn(SERVER_END, vec![], &[]);
+                });
+                Some((g, before))
+            }
+            false => None,
+        };
+
         // An item's plain press: on the server alone, the whole handler in one server
         // block, its stack read and written as the server's [items-1, R8].
         if h.server_only {
@@ -900,6 +1030,9 @@ impl Glue<'_> {
                 b.call_fn(SERVER_END, vec![], &[]);
             });
             failure?;
+            if let Some((g, before)) = acting {
+                b.emit(Inst::SetGlobal(g, l(before)));
+            }
             b.emit(Inst::SetGlobal(pred, i32c(0)));
             b.ret(vec![]);
             return Ok(b.finish());
@@ -953,6 +1086,9 @@ impl Glue<'_> {
                 crate::item_kinds::ReadVia::Predicted,
             )?,
             None => Self::flush_frames(&mut b, ctx),
+        }
+        if let Some((g, before)) = acting {
+            b.emit(Inst::SetGlobal(g, l(before)));
         }
         b.emit(Inst::SetGlobal(pred, i32c(0)));
         b.ret(vec![]);

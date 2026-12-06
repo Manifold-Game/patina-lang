@@ -122,10 +122,15 @@ const ORCHARD: &str = "Chapter(
 
 /// The pack, built as `base-quests` keyed in `base`, and its surface.
 fn pack(backend: &Arc<Backend>) -> Interface {
+    pack_of(backend, PACK)
+}
+
+/// [`pack`], its scripts `scripts`.
+fn pack_of(backend: &Arc<Backend>, scripts: &str) -> Interface {
     let mut db = Db::new(Arc::clone(backend));
     db.set_assets(assets());
     db.set_namespace(Some("base".to_string()));
-    db.set_file("scripts/quests.pta", PACK.to_string());
+    db.set_file("scripts/quests.pta", scripts.to_string());
     let b = db.build("base-quests", &Default::default());
     let errors: Vec<_> = b.diagnostics.iter().filter(|d| d.is_error()).collect();
     assert!(errors.is_empty(), "the pack builds: {errors:#?}");
@@ -134,7 +139,16 @@ fn pack(backend: &Arc<Backend>) -> Interface {
 
 /// The game of `scripts`, with `data` (path under `data/`, text), against the pack.
 fn game(backend: &Arc<Backend>, scripts: &str, data: &[(&str, &str)]) -> Build {
-    let surface = pack(backend);
+    game_on(backend, pack(backend), scripts, data)
+}
+
+/// [`game`], against the pack whose surface is `surface`.
+fn game_on(
+    backend: &Arc<Backend>,
+    surface: Interface,
+    scripts: &str,
+    data: &[(&str, &str)],
+) -> Build {
     let mut db = Db::new(Arc::clone(backend));
     db.set_verify(true);
     db.set_assets(assets());
@@ -618,4 +632,311 @@ component Tally {{
             text(at(system, "system"))
         );
     }
+}
+
+/// A pack's struct that holds a `Script`, named by a dependent's chapter: the pack's
+/// schema says the field is a `Script`, so the engine keys the value by the game
+/// that wrote it (`game::world.Farm.ripe`); the game's data is checked against its
+/// own functions, and the game offers the function under the script's key
+/// (`script_offer_id`) for the shape the pack's code calls it with, as a function
+/// that reads and writes nothing: what the pack's `calls.call-script` reaches [Q1;
+/// the owner's decision, 2026-12-05].
+#[test]
+fn a_dependents_script_in_a_dependencys_struct_is_offered_for_the_engines_call() {
+    let Some(backend) = backend() else { return };
+    let pack_text = format!(
+        "{PACK}
+pub struct Check: QuestTask {{
+    condition: Script
+
+    fn counts(what: Happened) -> int => 0
+}}
+"
+    );
+    let surface = {
+        let mut db = Db::new(Arc::clone(&backend));
+        db.set_assets(assets());
+        db.set_namespace(Some("base".to_string()));
+        db.set_file("scripts/quests.pta", pack_text);
+        let b = db.build("base-quests", &Default::default());
+        assert_eq!(errors(&b), [], "the pack builds");
+        let linked = linked(b);
+        let (_, schema) = linked
+            .data_files
+            .iter()
+            .find(|(p, _)| p == "data/declarations/data_kinds.ron")
+            .expect("the pack writes its schema");
+        assert!(
+            schema.contains("(name: \"condition\", ty: Script)"),
+            "{schema}"
+        );
+        db.interface("base-quests")
+    };
+    assert!(
+        surface.text.contains("condition: Script"),
+        "{}",
+        surface.text
+    );
+    let game = |chapter: &str| {
+        let mut db = Db::new(Arc::clone(&backend));
+        db.set_assets(assets());
+        db.set_interfaces(vec![surface.clone()]);
+        db.set_file(
+            "scripts/farm.pta",
+            "component Farm {
+    fn ripe(player: Player) -> bool => true
+}
+"
+            .to_string(),
+        );
+        db.set_data("quests/orchard.ron", chapter.to_string());
+        db.build(MOD, &Default::default())
+    };
+    let chapter = |name: &str| {
+        format!(
+            "Chapter(
+    id: \"game:orchard\",
+    title: \"The Orchard\",
+    icon: \"game:wheat\",
+    tasks: [(id: \"ripe\", kind: Check(Script(\"{name}\")))],
+)
+"
+        )
+    };
+    let b = game(&chapter("world.Farm.ripe"));
+    assert_eq!(errors(&b), [], "the game's chapter builds");
+    let linked = linked(b);
+    let offer = type_id(&format!("{MOD}::world.Farm.ripe#script"));
+    let shape = type_id("patina::Script(here: Entity, player: Player) -> bool");
+    let name = format!("{MOD}::script.world.Farm.ripe");
+    assert!(
+        offers(&backend, &linked).contains(&(offer, shape, name.clone())),
+        "{:x?}",
+        offers(&backend, &linked)
+    );
+    // It computes only: it declares no write, so the engine runs it.
+    let decls = declared(&backend, &linked);
+    let f = items(at(at(&decls, "calls"), "functions"))
+        .iter()
+        .find(|f| text(at(f, "name")) == name)
+        .expect("the script's function is declared");
+    assert_eq!(uint(at(f, "signature")), shape);
+    for writes in ["writes", "write_components"] {
+        let w = f
+            .field(writes)
+            .or_else(|| f.field("access").and_then(|a| a.field(writes)));
+        if let Some(w) = w {
+            assert!(
+                matches!(w, patina_host::Value::List(l) if l.is_empty()),
+                "{writes}: {f:#?}"
+            );
+        }
+    }
+    // It looks at the world and changes nothing: it runs with the entity domain
+    // to read only, where a function another mod calls has it to write.
+    let script = items(at(at(&decls, "script"), "function_domains"))
+        .iter()
+        .find(|d| uint(at(d, "function")) == uint(at(f, "id")))
+        .map(|d| items(at(d, "domains")).to_vec())
+        .expect("the script's domains are declared");
+    assert_eq!(script.len(), 1, "{script:?}");
+    assert!(
+        matches!(at(&script[0], "domain"), patina_host::Value::Variant(n, None) if n == "Entity"),
+        "{script:?}"
+    );
+    assert!(matches!(
+        at(&script[0], "read"),
+        patina_host::Value::Bool(true)
+    ));
+    assert!(
+        matches!(at(&script[0], "write"), patina_host::Value::Bool(false)),
+        "a script writes nothing: {script:?}"
+    );
+    // The name is still checked against the game's own functions.
+    let b = game(&chapter("world.Farm.rip"));
+    assert_eq!(
+        errors(&b),
+        [(
+            "data/quests/orchard.ron".to_string(),
+            "P0624",
+            "`Farm` has no function `rip`".to_string()
+        )]
+    );
+}
+
+/// The mods of `e2e/manifold/tests/script_dependents.rs` build: the library's kind
+/// of data whose `check` is a `Script`, called from its `Badge`; and the game, whose
+/// rule names its own world component's function, offered for the library's call
+/// [Q1; the owner's decision, 2026-12-05].
+#[test]
+fn the_e2e_script_dependents_mods_build() {
+    let text = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../e2e/manifold/tests/script_dependents.rs"),
+    )
+    .expect("the e2e test");
+    // Its sources, as the test writes them.
+    let src = |name: &str| {
+        text.split(&format!("const {name}: &str = \""))
+            .nth(1)
+            .and_then(|s| s.split("\";\n").next())
+            .expect("its source")
+            .replace("\\\"", "\"")
+    };
+    let Some(backend) = backend() else { return };
+    let lib = "patina-e2e-scriptlib";
+    let game = "patina-e2e-scriptgame";
+    let surface = {
+        let mut db = Db::new(Arc::clone(&backend));
+        let mut a = assets();
+        a.add("action", format!("{lib}:go"));
+        db.set_assets(a);
+        db.set_file("scripts/rules.pta", src("LIB_SRC"));
+        let b = db.build(lib, &Default::default());
+        assert_eq!(errors(&b), [], "the library builds");
+        let linked = linked(b);
+        let badge: Vec<String> = linked
+            .pir
+            .functions
+            .iter()
+            .filter(|f| f.name.starts_with("Badge."))
+            .map(patina_ir::print::function)
+            .collect();
+        assert!(
+            badge
+                .iter()
+                .any(|f| f.contains("call patina.data.call_script(")),
+            "{badge:#?}"
+        );
+        db.interface(lib)
+    };
+    let mut db = Db::new(Arc::clone(&backend));
+    let mut a = assets();
+    a.add("item", format!("{game}:pebble"));
+    db.set_assets(a);
+    db.set_interfaces(vec![surface]);
+    db.set_file("scripts/homes.pta", src("GAME_SRC"));
+    db.set_data(
+        "rules/pebble.ron",
+        format!("Rule(id: \"{game}:pebble\", check: Script(\"world.Homes.has_pebble\"))\n"),
+    );
+    let b = db.build(game, &Default::default());
+    assert_eq!(errors(&b), [], "the game builds");
+    let linked = linked(b);
+    let offer = type_id(&format!("{game}::world.Homes.has_pebble#script"));
+    assert!(
+        offers(&backend, &linked)
+            .iter()
+            .any(|(c, _, n)| *c == offer && *n == format!("{game}::script.world.Homes.has_pebble")),
+        "{:x?}",
+        offers(&backend, &linked)
+    );
+}
+
+/// Q11 [the owner's decision, 2026-12-05]: a call of a `Script` a data entry names
+/// counts as server-only in predicted code: outside `server { }` it is refused at the
+/// call, as a host call only the server answers is, and inside it builds.
+#[test]
+fn a_script_call_is_the_servers_in_predicted_code() {
+    let Some(backend) = backend() else { return };
+    let lib = |body: &str| {
+        format!(
+            "pub data Rule in \"rules/\"
+
+pub struct Rule {{
+    id: string
+    check: Script
+}}
+
+component Badge {{
+    var met = 0
+    sync var presses = 0
+
+    predicted on press(@game:go) {{
+        presses += 1
+        {body}
+    }}
+}}
+"
+        )
+    };
+    let build = |src: String| {
+        let mut db = Db::new(Arc::clone(&backend));
+        let mut a = assets();
+        a.add("action", "game:go".to_string());
+        db.set_assets(a);
+        db.set_file("scripts/rules.pta", src);
+        db.build(MOD, &Default::default())
+    };
+    let outside = build(lib("for p in entity.players {
+            for r in data.all(Rule) {
+                if r.check(p) { presses += 1 }
+            }
+        }"));
+    let errs = errors(&outside);
+    assert!(
+        errs.iter()
+            .any(|(_, _, m)| m.contains("a `Script` another mod's data names")),
+        "{errs:#?}"
+    );
+    let inside = build(lib("server {
+            for p in entity.players {
+                for r in data.all(Rule) {
+                    if r.check(p) { met += 1 }
+                }
+            }
+        }"));
+    assert_eq!(
+        errors(&inside),
+        [],
+        "inside `server {{ }}` it is the server's"
+    );
+}
+
+/// Q39: a field the pack marks `any` (`any after_one: [ref TaskEntry]`) is on its
+/// surface as written, so a dependent's chapter is checked by it as the pack's own: a
+/// circle with a way out through it builds, and one without is refused at its circle.
+#[test]
+fn a_dependencys_any_field_is_a_way_out_of_a_circle_in_the_dependents_data() {
+    let Some(backend) = backend() else { return };
+    let marked = PACK.replace(
+        "    after: [ref TaskEntry] = []
+",
+        "    after: [ref TaskEntry] = []
+    any after_one: [ref TaskEntry] = []
+",
+    );
+    let surface = pack_of(&backend, &marked);
+    assert!(
+        surface.text.contains("any after_one: [ref TaskEntry] = []"),
+        "{}",
+        surface.text
+    );
+    let chapter = |fence: &str| {
+        ORCHARD.replace(
+            "(id: \"fence\", kind: Fence()),",
+            &format!(
+                "(id: \"fence\", kind: Fence(), after_one: [\"gate\"{fence}]),
+        (id: \"gate\", kind: Fence(), after: [\"fence\"]),"
+            ),
+        )
+    };
+    let out = chapter(", \"seeds\"");
+    let b = game_on(
+        &backend,
+        surface.clone(),
+        GAME,
+        &[("quests/orchard.ron", &out)],
+    );
+    assert_eq!(errors(&b), []);
+    let shut = chapter("");
+    let b = game_on(&backend, surface, GAME, &[("quests/orchard.ron", &shut)]);
+    assert_eq!(
+        errors(&b),
+        [(
+            "data/quests/orchard.ron".to_string(),
+            "P0619",
+            "fence after_one gate, which after fence.".to_string()
+        )]
+    );
 }

@@ -1,0 +1,5 @@
+Archetype(id: "patina-proofs-e:stall", persistence: Saved,
+    components: {
+        "manifold-sim:position": (),
+        "patina-proofs-e:stall": (),
+    })

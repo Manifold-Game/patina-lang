@@ -1,0 +1,90 @@
+// Runs that fail, and what of them stays (proofs_f_runs.rs).
+
+// A thing kept across a wait that is gone when the call wakes: using it fails the run
+// at that line.
+component Dummy {
+    sync var n = 0
+}
+
+component Keeper {
+    sync var stage = 0
+    var running: Task? = none
+
+    on request keep(player: Player) {
+        running = start watch()
+    }
+
+    fn watch() {
+        let foe = world.spawn(@patina-proofs-f:dummy, at: entity.position + 3m * .east)
+        stage = 1
+        wait 2s
+        stage = 2
+        let p = foe.position
+        stage = 3
+    }
+}
+
+// A move happens at the call and stays: the run fails after it, and the move is
+// kept while the rest of the run is undone.
+component Mover {
+    sync var tried = 0
+    var zero = 0
+
+    on request go(player: Player) {
+        tried = 1
+        let feet = player.teleport(to: entity.position + 6m * .east) ?? return
+        tried = 2
+        let n = 1 div zero
+        tried = 3
+    }
+}
+
+// A paused call whose stretch runs out of fuel: undone back to its wait, then
+// cancelled there, its defer run.
+component Burner {
+    sync var stage = 0
+    sync var cleaned = 0
+
+    on request burn(player: Player) {
+        start burn_on()
+    }
+
+    fn burn_on() {
+        defer {
+            cleaned += 1
+        }
+        stage = 1
+        wait 1s
+        stage = 2
+        var n = 0
+        while n >= 0 {
+            n = (n + 1) % 1000
+        }
+        stage = 3
+    }
+}
+
+// The same, but its defer runs out of fuel too: the call is dropped.
+component Stuck {
+    sync var stage = 0
+
+    on request burn(player: Player) {
+        start burn_on()
+    }
+
+    fn burn_on() {
+        defer {
+            var n = 0
+            while n >= 0 {
+                n = (n + 1) % 1000
+            }
+        }
+        stage = 1
+        wait 1s
+        stage = 2
+        var m = 0
+        while m >= 0 {
+            m = (m + 1) % 1000
+        }
+    }
+}

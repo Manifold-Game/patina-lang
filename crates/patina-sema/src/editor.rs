@@ -20,7 +20,8 @@
 //! - a brush hears `on stroke`, or has `fn cell`, not both and not neither: P0943;
 //!   `cell`'s parameters and result are `(at: BlockPos, now: Block) -> Block?`, and a
 //!   `mask`'s `(at: BlockPos, now: Block) -> bool`: P0944; a `cell` brush's own `fn mask`
-//!   narrows where it paints, and an `on stroke` brush has none: P0953 [E3; brush-mask];
+//!   narrows where it paints, and an `on stroke` brush has none, nor is a brush only a
+//!   mask: P0953 [E3; brush-mask];
 //! - editor code's members (`edit`, `BrushArea`, `handle`, a part's `position`, a
 //!   label) outside editor code, and a gizmo's in a brush or a brush's in a gizmo:
 //!   P0949;
@@ -66,6 +67,9 @@ pub const BRUSH_TARGETS: &[&str] = &[
 pub const GIZMO_TARGETS: &[&str] = &[
     "guest:handle",
     "guest:handle.arc",
+    "guest:handle.arrow",
+    "guest:handle.point",
+    "guest:handle.box",
     "guest:handle.drag",
     "guest:part.position",
     "guest:draw.label",
@@ -171,7 +175,7 @@ pub fn check_brushes(
         let cell = b.fns.iter().find(|f| f.name == "cell");
         let mask = b.fns.iter().find(|f| f.name == "mask");
         // The stroke resolves a list of blueprints, an option; one blueprint isn't.
-        let blueprint = prelude.ty("Blueprint");
+        let blueprint = prelude.host_ty("Blueprint");
         for s in b
             .settings
             .iter()
@@ -205,6 +209,22 @@ pub fn check_brushes(
                 .help("decide in `on stroke` where it writes (`area.contains`, `world.block_at`), or answer each position with `fn cell`"),
             ));
         }
+        // A brush of only a mask: a mask narrows a `cell` brush, and Enki's own masks
+        // aren't written in Patina yet (they stay Lua) [E3; decisions, brush code].
+        if let (Some(mask), None, None) = (mask, stroke, cell) {
+            out.push((
+                b.file.clone(),
+                Diagnostic::error(
+                    "P0953",
+                    mask.name_range,
+                    format!(
+                        "`{}` has only a `mask`: a mask narrows where a `cell` brush paints, and Enki's own masks aren't written in Patina yet",
+                        b.name
+                    ),
+                )
+                .help("give the brush `fn cell(at: BlockPos, now: Block) -> Block?`, which the mask narrows; a mask of its own stays an Enki Lua mask for now"),
+            ));
+        }
         match (stroke, cell) {
             (Some(s), Some(c)) => out.push((
                 b.file.clone(),
@@ -219,7 +239,7 @@ pub fn check_brushes(
                 .label(s.event_range, "the stroke's handler")
                 .help("`fn cell` paints every position under the brush; `on stroke` works out the whole stroke"),
             )),
-            (None, None) => out.push((
+            (None, None) if mask.is_none() => out.push((
                 b.file.clone(),
                 Diagnostic::error(
                     "P0943",
@@ -230,8 +250,8 @@ pub fn check_brushes(
             )),
             _ => {}
         }
-        let pos = prelude.ty("BlockPos");
-        let block = prelude.ty("Block");
+        let pos = prelude.host_ty("BlockPos");
+        let block = prelude.host_ty("Block");
         let params_ok = |f: &crate::items::FnSig| {
             f.params.len() == 2
                 && f.params
@@ -406,7 +426,7 @@ pub fn check(
                         }
                         // `cell` and `mask` are given their position and the block
                         // there: what is around it isn't read in this compiler [E3].
-                        if cell && receiver.ty == prelude.ty("World").unwrap_or(Ty::Error) {
+                        if cell && receiver.ty == prelude.host_ty("World").unwrap_or(Ty::Error) {
                             refuse(
                                 "P0954",
                                 e.range,
@@ -512,7 +532,7 @@ pub fn check(
                     }
                     // A blueprint is named in a brush's settings, as a list option.
                     ExprKind::Asset(_)
-                        if comp.is_brush() && Some(e.ty) == prelude.ty("Blueprint") =>
+                        if comp.is_brush() && Some(e.ty) == prelude.host_ty("Blueprint") =>
                     {
                         refuse(
                             "P0958",
@@ -524,7 +544,7 @@ pub fn check(
                     }
                     ExprKind::Interp(parts)
                         if comp.is_brush()
-                            && parts.iter().any(|p| matches!(p, crate::thir::InterpPart::Value(v) if Some(v.ty) == prelude.ty("Block") || Some(v.ty) == prelude.ty("Blueprint"))) =>
+                            && parts.iter().any(|p| matches!(p, crate::thir::InterpPart::Value(v) if Some(v.ty) == prelude.host_ty("Block") || Some(v.ty) == prelude.host_ty("Blueprint"))) =>
                     {
                         refuse(
                             "P0958",

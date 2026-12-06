@@ -4157,6 +4157,7 @@ dependencies = [
  "manifold-model-fixture-gen",
  "manifold-modloader",
  "manifold-net",
+ "manifold-platform-types",
  "manifold-player",
  "manifold-replay",
  "manifold-server",
@@ -4170,6 +4171,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tokio",
+ "uuid",
 ]
 
 [[package]]

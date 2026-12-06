@@ -1,0 +1,28 @@
+// F16: up to three components go inline in one `with`, a comma list; a longer combination is named with `type`. Written out whole from examples/decisions/F16/01-inline-up-to-three-then-name-it.decided.pta.
+
+// longer: the editor offers "Name this combination"
+type Freezable = Entity with Effects, Health, Temperature, Physics
+
+component Temperature {
+    pub var degrees = 20.0
+}
+
+component Physics {
+    pub var mass = 1.0
+}
+
+component FrostStaff {
+    let range = 20m
+    let slow = @base:effect/slowness
+
+    on use(caster: Player) {
+        // one `with`, a comma list
+        if let target: Entity with Effects, Health = caster.entity_within(range) {
+            target.Effects.apply(slow, for: 5s)
+        }
+
+        if let target: Freezable = caster.entity_within(range) {
+            target.Effects.apply(slow, for: 8s)
+        }
+    }
+}

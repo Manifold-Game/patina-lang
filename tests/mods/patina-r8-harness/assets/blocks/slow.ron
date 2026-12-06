@@ -1,0 +1,10 @@
+// An exact timer every 2 s, counting in its state (scripts/harness.pta).
+Block(
+    name: "patina-r8-harness:slow",
+    is_solid: true,
+    render_pass: Opaque,
+    textures: All("patina-r8-harness:block/plain"),
+    properties: [
+        (name: "count", kind: Int(min: 0, max: 63), default: 0),
+    ],
+)

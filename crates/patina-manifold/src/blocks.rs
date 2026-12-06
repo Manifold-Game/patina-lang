@@ -15,10 +15,18 @@
 //! | [`CELL_TYPE`] | the block's type, its asset id under `manifold:block` | `u32` |
 //! | [`CELL_BY`] | 1 when a player caused the run (a use), else 0 | `u32` |
 //! | [`CELL_PEER`], [`CELL_PLAYER_HIGH`], [`CELL_PLAYER_LOW`] | that player's connection and durable id | `u64` each |
+//! | [`CELL_BROKEN`] | 1 in the `on broken` of the block that stood there, else 0 | `u32` |
 //!
 //! A write to a property sets the cell and the record's value, so the run reads
 //! back what it wrote. `world.set_block` in a run a player caused acts as that
 //! player; in any other, as the mod [B6].
+//!
+//! Whom a run's edits act as is the run's player record, whose address the global
+//! [`Glue::actor_global`] holds (0 in a run nobody caused): [`ACTOR_PEER`],
+//! [`ACTOR_HIGH`] and [`ACTOR_LOW`], the player's connection and durable id. A block's
+//! handler sets it from the player its event names, a request's from its sender,
+//! a use's from its user, and a resumed call from the player its stack keeps
+//! ([`crate::tasks`]); each puts back what it held after its run.
 
 use patina_ir::build::{FnBuilder, i32c, i64c, l};
 use patina_ir::lower::flat;
@@ -32,6 +40,12 @@ use crate::glue_ext::{CallWords, FAIL_HERE, Gives};
 /// properties: a block whose properties aren't its type's defaults needs it, and the
 /// engine refuses the write without it. The build says so first (P0445, FL C09).
 pub const BUILD_STATE: &str = "build.state";
+/// `(handle)`: the entity `world` and `realm` are of in this run, kept for
+/// [`Glue::run_space`] [O8; reach].
+pub const HERE_SET: &str = "patina.host.here.set";
+/// `() -> (high, low)`: the world the run's entity is in, `(0, 0)` for the default
+/// world; one function for every place that reads the run's world [O8; reach].
+pub const HERE_SPACE: &str = "patina.host.here.space";
 
 pub const CELL_SPACE_HIGH: u32 = 0;
 pub const CELL_SPACE_LOW: u32 = 8;
@@ -45,7 +59,17 @@ pub const CELL_PEER: u32 = 40;
 pub const CELL_PLAYER_HIGH: u32 = 48;
 pub const CELL_PLAYER_LOW: u32 = 56;
 /// The record's size in bytes.
-pub const CELL_SIZE: u32 = 64;
+/// 1 when the run is the `on broken` of the block that broke there: its items and
+/// coins are what that block held, which the engine keeps for this run [B3].
+pub const CELL_BROKEN: u32 = 64;
+pub const CELL_SIZE: u32 = 72;
+
+/// The run's player record: their connection (0 when they have left since a call
+/// that keeps them paused), and their durable id's two halves [B6].
+pub const ACTOR_PEER: u32 = 0;
+pub const ACTOR_HIGH: u32 = 8;
+pub const ACTOR_LOW: u32 = 16;
+pub const ACTOR_SIZE: u32 = 24;
 
 /// A component a block needs, kept on its cell in a block component of the mod's
 /// (`data/block_components/`) [B3; blocks-1b]: its place in the run's frame table,
@@ -58,6 +82,20 @@ pub struct HeldNeed {
     pub encode: String,
     pub key: String,
     pub default: Vec<u8>,
+    /// Whether the cell keeps a record of it: a component holding only coins has
+    /// none (they are in the engine's cells on the block), and its frame starts
+    /// empty [B3].
+    pub record: bool,
+}
+
+/// The names of the codecs of the part a block's cell keeps of a component it
+/// needs, when that part isn't the component's own (its coins left out, its maps
+/// of items or coins last) [B3].
+pub fn held_codec_names(key_ns: &str, part: &crate::decls::Part) -> (String, String) {
+    (
+        format!("{}#block", crate::glue::decode_name(key_ns, part)),
+        format!("{}#block", crate::glue::encode_name(key_ns, part)),
+    )
 }
 
 /// `(kind, len, within) -> bool`: whether a block of the kind is within `within`
@@ -115,6 +153,94 @@ impl Glue<'_> {
     /// block's run), made the first time a block's code needs it.
     pub(crate) fn cell_global(&self, m: &mut Module) -> patina_ir::GlobalId {
         *self.cell.borrow_mut().get_or_insert_with(|| m.global(0))
+    }
+
+    /// How this mod's block edits' refusals are said: [`ACTING_EDIT_WORDS`] when its
+    /// code acts as the run's player, so a refusal may be the player's, else
+    /// [`EDIT_WORDS`]; a mod that never acts pays for no word of it [B6; rung 12].
+    pub(crate) fn edit_words(&self, m: &Module) -> &'static [(&'static str, &'static str)] {
+        if self.acts || edits_as_player(self.fills, m) {
+            &ACTING_EDIT_WORDS
+        } else {
+            &EDIT_WORDS
+        }
+    }
+
+    /// The global that holds the address of the run's player record (0 in a run
+    /// nobody caused) [B6].
+    pub(crate) fn actor_global(&self, m: &mut Module) -> patina_ir::GlobalId {
+        *self.actor.borrow_mut().get_or_insert_with(|| m.global(0))
+    }
+
+    /// The run's player made `(peer, high, low)` when `has` (else nobody), in a mod
+    /// whose code acts as the run's player: what it was before, for
+    /// [`Glue::restore_run_player`] [B6].
+    pub(crate) fn set_run_player(
+        &self,
+        m: &mut Module,
+        b: &mut FnBuilder,
+        has: Operand,
+        who: [Operand; 3],
+    ) -> Option<Local> {
+        if !self.acts {
+            return None;
+        }
+        let g = self.actor_global(m);
+        Some(Self::run_player_to(g, b, has, who))
+    }
+
+    /// [`Glue::set_run_player`] with the global made: what it held before.
+    pub(crate) fn run_player_to(
+        g: patina_ir::GlobalId,
+        b: &mut FnBuilder,
+        has: Operand,
+        who: [Operand; 3],
+    ) -> Local {
+        let before = b.set(ValTy::I32, Expr::Op(Operand::Global(g)));
+        let rec = Self::alloc(b, ACTOR_SIZE, 8);
+        for (at, v) in [ACTOR_PEER, ACTOR_HIGH, ACTOR_LOW].into_iter().zip(who) {
+            b.store(MemTy::I64, l(rec), at, v);
+        }
+        let to = b.set(ValTy::I32, Expr::Op(i32c(0)));
+        b.if_(has, |b| b.assign(to, Expr::Op(l(rec))));
+        b.emit(Inst::SetGlobal(g, l(to)));
+        before
+    }
+
+    /// The run's player put back as it was before [`Glue::set_run_player`].
+    pub(crate) fn restore_run_player(
+        &self,
+        m: &mut Module,
+        b: &mut FnBuilder,
+        before: Option<Local>,
+    ) {
+        if let Some(before) = before {
+            let g = self.actor_global(m);
+            b.emit(Inst::SetGlobal(g, l(before)));
+        }
+    }
+
+    /// The globals that hold the entity `world` and `realm` were last used of
+    /// ([`Glue::here`]), its handle's low and high halves, made the first time it
+    /// is set or read [O8; reach].
+    pub(crate) fn here_global(&self, m: &mut Module) -> (patina_ir::GlobalId, patina_ir::GlobalId) {
+        *self
+            .here
+            .borrow_mut()
+            .get_or_insert_with(|| (m.global(0), m.global(0)))
+    }
+
+    /// [`HERE_SET`]: the handle kept, in its two halves [O8; reach].
+    pub(crate) fn here_set_fn(&self, m: &mut Module) -> Function {
+        let (lo, hi) = self.here_global(m);
+        let mut b = FnBuilder::new(HERE_SET, vec![ValTy::I64], vec![]);
+        let h = b.param(0);
+        let low = b.un(UnOp::Wrap, ValTy::I64, l(h));
+        let up = b.bin64(BinOp::ShrU, l(h), i64c(32));
+        let high = b.un(UnOp::Wrap, ValTy::I64, l(up));
+        b.emit(Inst::SetGlobal(lo, l(low)));
+        b.emit(Inst::SetGlobal(hi, l(high)));
+        b.finish()
     }
 
     fn values_if(&self) -> String {
@@ -336,6 +462,7 @@ impl Glue<'_> {
             args,
             results: vec![],
         });
+        let words = self.edit_words(m);
         self.refuse_saying(
             &mut b,
             m,
@@ -343,7 +470,7 @@ impl Glue<'_> {
             ep,
             &format!("the block's `{name}` was not set"),
             &[],
-            &EDIT_WORDS,
+            words,
         )?;
         b.store(MemTy::I32, l(c), CELL_VALUE, l(new));
         b.ret(vec![]);
@@ -434,15 +561,8 @@ impl Glue<'_> {
             args,
             results: vec![],
         });
-        self.refuse_saying(
-            &mut b,
-            m,
-            &ret,
-            rp,
-            "`near` was not answered",
-            &[],
-            &EDIT_WORDS,
-        )?;
+        let words = self.edit_words(m);
+        self.refuse_saying(&mut b, m, &ret, rp, "`near` was not answered", &[], words)?;
         let found = b.load(MemTy::I32, l(rp), po + found_off);
         let any = b.bin32(BinOp::Ne, l(found), i32c(0));
         b.ret(vec![l(any)]);
@@ -528,15 +648,8 @@ impl Glue<'_> {
             args,
             results: vec![],
         });
-        self.refuse_saying(
-            b,
-            m,
-            &ret,
-            rp,
-            "the block's cell was not read",
-            &[],
-            &EDIT_WORDS,
-        )?;
+        let words = self.edit_words(m);
+        self.refuse_saying(b, m, &ret, rp, "the block's cell was not read", &[], words)?;
         let rec = Self::alloc(b, CELL_SIZE.next_multiple_of(8), 8);
         b.store(MemTy::I64, l(rec), CELL_SPACE_HIGH, l(hi));
         b.store(MemTy::I64, l(rec), CELL_SPACE_LOW, l(lo));
@@ -547,6 +660,7 @@ impl Glue<'_> {
         b.store(MemTy::I32, l(rec), CELL_VALUE, l(value));
         b.store(MemTy::I32, l(rec), CELL_TYPE, ty);
         b.store(MemTy::I32, l(rec), CELL_BY, i32c(0));
+        b.store(MemTy::I32, l(rec), CELL_BROKEN, i32c(0));
         b.emit(Inst::SetGlobal(g, l(rec)));
         b.ret(vec![l(before)]);
         Ok(builder.finish())
@@ -606,6 +720,79 @@ impl Glue<'_> {
         // A function that can fail answers its error's value, its length marked
         // ([`crate::xcalls::FAILED_BIT`]): the export says `failed`, and the host
         // undoes what the call staged [crossmod-1; trait-remainders].
+        let reply = crate::xcalls::answer_bytes(&mut b, tf.ret, tf.fails, &r);
+        b.ret(reply.to_vec());
+        Ok(b.finish())
+    }
+
+    /// The function the host runs for another mod's call of `o`, a glue mod's offer
+    /// for a dependency's block type, on a cell of that type [X3, E7; the owner's
+    /// decision, 2026-12-05]: `(bundle, space, space, x, y, z, type, args, len) ->
+    /// (bytes, len)`, as [`Self::block_offer_entry`]'s. The block is the dependency's,
+    /// so the glue reads none of its state: its function is handed the block as a
+    /// search finds it (`self`: its type's offer id and its cell), and has no
+    /// frames.
+    pub fn glue_block_offer_entry(
+        &self,
+        o: &crate::offers::Offered<'_>,
+        prelude: &patina_sema::HostPrelude,
+    ) -> Result<Function, String> {
+        let tf = &prelude.traits[o.trait_id as usize].fns[o.method];
+        let key = o.comp.glue_for.as_ref().and_then(|g| g.block.as_ref());
+        let key = key.ok_or_else(|| format!("`{}` names no block type's key", o.comp.name))?;
+        let mut b = FnBuilder::new(
+            block_entry_name(&o.func.qualified),
+            vec![
+                ValTy::I32,
+                ValTy::I64,
+                ValTy::I64,
+                ValTy::I32,
+                ValTy::I32,
+                ValTy::I32,
+                ValTy::I32,
+                ValTy::I32,
+                ValTy::I32,
+            ],
+            vec![ValTy::I32, ValTy::I32],
+        );
+        let bundle = b.param(0);
+        let cell = [b.param(1), b.param(2), b.param(3), b.param(4), b.param(5)];
+        let args = b.param(7);
+        b.emit(Inst::SetGlobal(self.bundle_global, l(bundle)));
+        self.no_timer_runs(&mut b);
+        let subject = cell_subject(&mut b, cell);
+        // The block as a search finds it: its type's offer id, its world's two
+        // halves, x and y in one value, z and the mark that it is a cell in the last.
+        let [hi, lo, x, y, z] = cell;
+        let x = b.un(UnOp::ExtendU, ValTy::I32, l(x));
+        let y = b.un(UnOp::ExtendU, ValTy::I32, l(y));
+        let y = b.bin64(BinOp::Shl, l(y), i64c(32));
+        let xy = b.bin64(BinOp::Or, l(x), l(y));
+        let z = b.un(UnOp::ExtendU, ValTy::I32, l(z));
+        let zc = b.bin64(BinOp::Or, l(z), i64c(1 << 32));
+        let offer = block_offer_id(key) as i64;
+        let p = b.set(ValTy::I32, Expr::Op(l(args)));
+        // No frame table, no entity: the glue holds nothing of its own on the block.
+        let mut call_args = vec![
+            i32c(0),
+            i64c(0),
+            l(subject),
+            i64c(offer),
+            l(hi),
+            l(lo),
+            l(xy),
+            l(zc),
+        ];
+        for (_, ty) in &tf.params {
+            let outs: Vec<Local> = flat(*ty).into_iter().map(|t| b.local(t)).collect();
+            crate::wire::decode(&mut b, *ty, &outs, &mut 0, p);
+            call_args.extend(outs.into_iter().map(l));
+        }
+        let r = b.call_fn(
+            &o.func.qualified,
+            call_args,
+            &patina_ir::lower::flat_result(tf.ret, tf.fails),
+        );
         let reply = crate::xcalls::answer_bytes(&mut b, tf.ret, tf.fails, &r);
         b.ret(reply.to_vec());
         Ok(b.finish())
@@ -778,7 +965,7 @@ impl Glue<'_> {
         let (fid, site, layout, ptr, len) =
             (b.param(0), b.param(1), b.param(2), b.param(3), b.param(4));
         let c = b.set(ValTy::I32, Expr::Op(Operand::Global(cell)));
-        let room = b.bin32(BinOp::Add, l(len), i32c(96));
+        let room = b.bin32(BinOp::Add, l(len), i32c(96 + self.player_frame_room()));
         let buf = b.call_fn(
             patina_ir::runtime::ALLOC,
             vec![l(room), i32c(1)],
@@ -806,8 +993,9 @@ impl Glue<'_> {
         let ty = b.load(MemTy::I32, l(c), CELL_TYPE);
         let ty = b.un(UnOp::ExtendU, ValTy::I32, l(ty));
         w(&mut b, l(ty));
-        // The stack: one frame (function, site, layout, the frame's bytes).
-        w(&mut b, i64c(1));
+        // The stack: one frame (function, site, layout, the frame's bytes), the
+        // run's player kept at its bottom [B6].
+        self.stack_head(m, &mut b, p, 1);
         for v in [fid, site] {
             let wide = b.un(UnOp::ExtendU, ValTy::I32, l(v));
             w(&mut b, l(wide));
@@ -886,7 +1074,9 @@ pub(crate) fn read_owner_cell(b: &mut FnBuilder, p: Local) -> [Local; 5] {
 }
 
 /// How a block edit's refusals are said (`edit-error`); `protected` and
-/// `not-permitted` carry the engine's own words after these.
+/// `not-permitted` carry the engine's own words after these. These are a mod's
+/// whose code never acts as the run's player; [`ACTING_EDIT_WORDS`] one's whose
+/// code does ([`Glue::edit_words`]) [B6].
 const EDIT_WORDS: [(&str, &str); 7] = [
     ("unloaded", "the block's chunk is not loaded"),
     ("protected", "a protection covers the block"),
@@ -900,6 +1090,32 @@ const EDIT_WORDS: [(&str, &str); 7] = [
     ("actor-unknown", "the player is not connected"),
 ];
 
+/// [`EDIT_WORDS`] in a mod whose code acts as the run's player
+/// ([`edits_as_player`]), whose refusals may be the player's: only such a mod
+/// carries these longer words [B6; rung 12].
+const ACTING_EDIT_WORDS: [(&str, &str); 7] = [
+    EDIT_WORDS[0],
+    EDIT_WORDS[1],
+    EDIT_WORDS[2],
+    (
+        "not-permitted",
+        "the mod, or the player whose run it acts as, has no permission for it (the mod's `[permissions] uses` in mod.toml, or the player's own)",
+    ),
+    EDIT_WORDS[4],
+    EDIT_WORDS[5],
+    EDIT_WORDS[6],
+];
+
+/// Whether a mod's code edits as the run's player (`set_block`, `break_block`,
+/// `can_edit`, or a fill or revert): what [`Glue::acts`] says, read from the
+/// module's code once its host calls are lowered [B6].
+pub(crate) fn edits_as_player(fills: bool, m: &Module) -> bool {
+    fills
+        || [SET_BLOCK, BREAK_BLOCK, CAN_EDIT]
+            .iter()
+            .any(|name| m.functions.iter().any(|f| crate::calls(&f.body, name)))
+}
+
 /// `() -> (x, y, z)`: where the run's block is [B6].
 pub const POSITION: &str = "patina.block.position";
 /// `(x, y, z) -> Block?`: the type at a place, through this tick's drafts [B6].
@@ -911,6 +1127,18 @@ pub const IS_EMPTY: &str = "patina.world.is_empty";
 /// `(x, y, z, key, len) -> (found, value)`: the cell's value when it holds a
 /// block of the type `key` [B6; blocks-1].
 pub const BLOCK_AS: &str = "patina.world.block_as";
+/// `(key, len, area…) -> i64`: how many of an area's cells hold a block of the
+/// type `key`, through this tick's drafts [TIER-2 A1].
+pub const AREA_COUNT: &str = "patina.world.count";
+/// `(key, len, area…, at_most) -> (rows, n)`: those cells, at most `at_most`, as
+/// a list of places in the run's memory [TIER-2 A1].
+pub const AREA_FIND: &str = "patina.world.find";
+
+/// How an area's read refuses a cell, after "the area was not read".
+const AREA_WORDS: [(&str, &str); 2] = [
+    ("unloaded", "part of it is not loaded"),
+    ("unknown-space", "its world is not open"),
+];
 
 /// The function that reads property `name` of a block read as type `key`:
 /// `(value) -> value`, a whole number an `i64`, a bool an `i32` [B6; blocks-1].
@@ -948,7 +1176,86 @@ impl Glue<'_> {
             b.assign(hi, Expr::Op(l(h)));
             b.assign(lo, Expr::Op(l(w)));
         });
+        // Not a block's run: the world the code's entity is in, as the engine says
+        // (`world-spaces.space-of`, asked in [`HERE_SPACE`]); the save's own world when
+        // it names none, or on an engine that can't say [O8; reach].
+        if self.knows_space_of() {
+            let none = b.un(UnOp::Eqz, ValTy::I32, l(c));
+            b.if_(l(none), |b| {
+                let r = b.call_fn(HERE_SPACE, vec![], &[ValTy::I64, ValTy::I64]);
+                b.assign(hi, Expr::Op(l(r[0])));
+                b.assign(lo, Expr::Op(l(r[1])));
+            });
+        }
         (hi, lo)
+    }
+
+    /// Whether the engine says which world an entity is in (`Entity.world_space`).
+    fn knows_space_of(&self) -> bool {
+        self.bundle
+            .description
+            .member("Entity", "world_space")
+            .is_ok()
+    }
+
+    /// [`HERE_SPACE`]: `space-of` of the entity [`HERE_SET`] kept, `(0, 0)` (the
+    /// default world) when there is none, the engine names no world, or this run
+    /// may not ask: only the server answers, so a predicted run outside `server { }`
+    /// reads the default world on both machines, and the two agree [O8; reach].
+    pub(crate) fn here_space_fn(&self, m: &mut Module) -> Result<Function, String> {
+        let (space_of, sig, opo) = self
+            .space_of(m)
+            .ok_or("the engine says no entity's world (`Entity.world_space`)")?;
+        let (lo_g, hi_g) = self.here_global(m);
+        let mut b = FnBuilder::new(HERE_SPACE, vec![], vec![ValTy::I64, ValTy::I64]);
+        let low = b.un(UnOp::ExtendU, ValTy::I32, Operand::Global(lo_g));
+        let high = b.un(UnOp::ExtendU, ValTy::I32, Operand::Global(hi_g));
+        let up = b.bin64(BinOp::Shl, l(high), i64c(32));
+        let h = b.bin64(BinOp::Or, l(up), l(low));
+        let none = b.bin64(BinOp::Eq, l(h), i64c(0));
+        b.if_(l(none), |b| b.ret(vec![i64c(0), i64c(0)]));
+        let server = b.call_fn(crate::predicted::SERVER_SIDE, vec![], &[ValTy::I32])[0];
+        let client = b.un(UnOp::Eqz, ValTy::I32, l(server));
+        b.if_(l(client), |b| b.ret(vec![i64c(0), i64c(0)]));
+        let rp = Self::alloc(&mut b, 24, 8);
+        let args = vec![l(h), l(rp)];
+        self.checked_read(&sig, &args, &b)?;
+        b.emit(Inst::Call {
+            callee: space_of,
+            args,
+            results: vec![],
+        });
+        let has = b.load(MemTy::U8, l(rp), 0);
+        let named = b.un(UnOp::Eqz, ValTy::I32, l(has));
+        b.if_(l(named), |b| b.ret(vec![i64c(0), i64c(0)]));
+        let h = b.load(MemTy::I64, l(rp), opo);
+        let w = b.load(MemTy::I64, l(rp), opo + 8);
+        b.ret(vec![l(h), l(w)]);
+        Ok(b.finish())
+    }
+
+    /// [`HERE_SPACE`] in a mod whose code keeps no entity: always the default world.
+    pub(crate) fn here_space_default_fn(&self) -> Function {
+        let mut b = FnBuilder::new(HERE_SPACE, vec![], vec![ValTy::I64, ValTy::I64]);
+        b.ret(vec![i64c(0), i64c(0)]);
+        b.finish()
+    }
+
+    /// `world-spaces.space-of`, its signature and where its answer's id is, on an
+    /// engine that publishes it (`Entity.world_space`) [O8; reach].
+    fn space_of(
+        &self,
+        m: &mut Module,
+    ) -> Option<(patina_ir::Callee, patina_wasm::abi::CoreSig, u32)> {
+        self.bundle
+            .description
+            .member("Entity", "world_space")
+            .ok()?;
+        let iface = format!("manifold:world/world-spaces@{}", self.resolved.version);
+        let (callee, sig) = self.import(m, &iface, "space-of").ok()?;
+        let ret = self.types.result_of(&iface, "space-of").ok()?;
+        let (po, _) = self.types.option_payload(&ret).ok()?;
+        Some((callee, sig, po))
     }
 
     /// `world-edit.block-at` of the place `(x, y, z)` (whole numbers, as a place's
@@ -997,7 +1304,8 @@ impl Glue<'_> {
         let refused = b.bin32(BinOp::And, l(failed), l(read));
         let mut said = Ok(());
         b.if_(l(refused), |b| {
-            said = self.refuse_saying(b, m, &ret, rp, "the block was not read", &[], &EDIT_WORDS);
+            let words = self.edit_words(m);
+            said = self.refuse_saying(b, m, &ret, rp, "the block was not read", &[], words);
         });
         said?;
         let value = b.set(ValTy::I32, Expr::Op(i32c(0)));
@@ -1160,6 +1468,238 @@ impl Glue<'_> {
         Ok(b.finish())
     }
 
+    /// [`AREA_COUNT`] and, with `find`, [`AREA_FIND`]: an area's cells, from its
+    /// smaller corner along `x`, then `z`, then up `y` (as `area.cells` lists them),
+    /// each read with `world-edit.block-at` through this tick's drafts, its type
+    /// (`block-values.type-of`) asked only when the value differs from the cell
+    /// before. An area of more than [`patina_ir::lower::AREA_CELLS`] cells, a cell
+    /// not read (not loaded, no open world) and a type the game lacks fail the run:
+    /// an area is read whole or not at all [TIER-2 A1].
+    pub fn area_scan_fn(&self, m: &mut Module, find: bool) -> Result<Function, String> {
+        let area = self.area.clone();
+        let entity_if = format!("manifold:entity/entity@{}", self.resolved.version);
+        let (asset_id, id_sig) = self.import(m, &entity_if, "asset-id")?;
+        let id_ret = self.types.result_of(&entity_if, "asset-id")?;
+        let (id_po, id_ok, _) = self.types.result_payload(&id_ret)?;
+        let (some_po, _) = self
+            .types
+            .option_payload(&id_ok.ok_or("`entity.asset-id` gives nothing")?)?;
+        let edit = self.edit_if();
+        let (block_at, at_sig) = self.import(m, &edit, "block-at")?;
+        let at_ret = self.types.result_of(&edit, "block-at")?;
+        let (at_po, _, _) = self.types.result_payload(&at_ret)?;
+        let values = self.values_if();
+        let (type_of, ty_sig) = self.import(m, &values, "type-of")?;
+        let ty_ret = self.types.result_of(&values, "type-of")?;
+        let (ty_po, _, _) = self.types.result_payload(&ty_ret)?;
+        let name = if find { "find" } else { "count" };
+        let (reg, reg_len) = Self::text(m, BLOCK_REGISTRY);
+        let (lacks, lacks_len) = Self::text(
+            m,
+            &format!("the game has no block of the type `{name}` names"),
+        );
+        let (big, big_len) = Self::text(
+            m,
+            &format!(
+                "an area is read {} cells at most, and this one holds more",
+                patina_ir::lower::AREA_CELLS
+            ),
+        );
+        let mut params = vec![ValTy::I32, ValTy::I32];
+        params.extend(area.iter().copied());
+        if find {
+            params.push(ValTy::I64);
+        }
+        let results = if find {
+            vec![ValTy::I32, ValTy::I32]
+        } else {
+            vec![ValTy::I64]
+        };
+        let mut b = FnBuilder::new(if find { AREA_FIND } else { AREA_COUNT }, params, results);
+        let (key, key_len) = (b.param(0), b.param(1));
+        let shape: Vec<Local> = (0..area.len()).map(|k| b.param(2 + k)).collect();
+        // The area's bounds and each axis' width; a span past the cap is refused
+        // before the product, which then can't wrap. A sphere or a column is read
+        // over its bounds, each cell it holds.
+        let bounds = crate::shapes::ends(&mut b, &shape)?;
+        let mut lo = Vec::new();
+        let mut width = Vec::new();
+        let too_big = b.set(ValTy::I32, Expr::Op(i32c(0)));
+        for (a, z) in bounds {
+            let span = b.bin64(BinOp::Sub, l(z), l(a));
+            let over = b.bin64(BinOp::GeU, l(span), i64c(patina_ir::lower::AREA_CELLS));
+            b.assign(
+                too_big,
+                Expr::Bin(BinOp::Or, ValTy::I32, l(too_big), l(over)),
+            );
+            lo.push(a);
+            width.push(b.bin64(BinOp::Add, l(span), i64c(1)));
+        }
+        let xz = b.bin64(BinOp::Mul, l(width[0]), l(width[2]));
+        let n = b.bin64(BinOp::Mul, l(xz), l(width[1]));
+        let over = b.bin64(BinOp::LtU, i64c(patina_ir::lower::AREA_CELLS), l(n));
+        b.assign(
+            too_big,
+            Expr::Bin(BinOp::Or, ValTy::I32, l(too_big), l(over)),
+        );
+        b.if_(l(too_big), |b| {
+            b.call_fn(FAIL_HERE, vec![big.clone(), big_len.clone()], &[]);
+        });
+        // The kind's type, once.
+        let ip = Self::alloc(&mut b, self.types.size(&id_ret).max(16), 8);
+        let args = vec![reg, reg_len, l(key), l(key_len), l(ip)];
+        self.checked_read(&id_sig, &args, &b)?;
+        b.emit(Inst::Call {
+            callee: asset_id,
+            args,
+            results: vec![],
+        });
+        self.refuse_unless_ok(
+            &mut b,
+            m,
+            &id_ret,
+            ip,
+            &format!("the type `{name}` names was not looked up"),
+        )?;
+        let some = b.load(MemTy::U8, l(ip), id_po);
+        let none = b.un(UnOp::Eqz, ValTy::I32, l(some));
+        b.if_(l(none), |b| {
+            b.call_fn(FAIL_HERE, vec![lacks.clone(), lacks_len.clone()], &[]);
+        });
+        let want = b.load(MemTy::I32, l(ip), id_po + some_po);
+        // A find's list, room for as many as it may give.
+        let (rows, cap) = (b.local(ValTy::I32), b.local(ValTy::I64));
+        if find {
+            let at_most = b.param(2 + area.len());
+            let neg = b.bin64(BinOp::LtS, l(at_most), i64c(0));
+            b.assign(cap, Expr::Op(l(at_most)));
+            b.if_(l(neg), |b| b.assign(cap, Expr::Op(i64c(0))));
+            let less = b.bin64(BinOp::LtS, l(n), l(cap));
+            b.if_(l(less), |b| b.assign(cap, Expr::Op(l(n))));
+            let cap32 = b.un(UnOp::Wrap, ValTy::I64, l(cap));
+            let bytes = b.bin32(BinOp::Mul, l(cap32), i32c(24));
+            let at = b.call_fn(
+                patina_ir::runtime::ALLOC,
+                vec![l(bytes), i32c(8)],
+                &[ValTy::I32],
+            )[0];
+            b.assign(rows, Expr::Op(l(at)));
+        }
+        let (hi, lo_space) = self.run_space(m, &mut b);
+        let rp = Self::alloc(&mut b, self.types.size(&at_ret).max(16), 8);
+        let tp = Self::alloc(&mut b, self.types.size(&ty_ret).max(16), 8);
+        let (i, found) = (
+            b.set(ValTy::I64, Expr::Op(i64c(0))),
+            b.set(ValTy::I64, Expr::Op(i64c(0))),
+        );
+        // The value read last and whether its type matched; none read yet.
+        let (seen, last, hit) = (
+            b.set(ValTy::I32, Expr::Op(i32c(0))),
+            b.set(ValTy::I32, Expr::Op(i32c(0))),
+            b.set(ValTy::I32, Expr::Op(i32c(0))),
+        );
+        let mut said: Result<(), String> = Ok(());
+        b.loop_(|b| {
+            let done = b.bin64(BinOp::GeS, l(i), l(n));
+            b.emit(Inst::BrIf(l(done), 1));
+            if find {
+                let full = b.bin64(BinOp::GeS, l(found), l(cap));
+                b.emit(Inst::BrIf(l(full), 1));
+            }
+            let along = |b: &mut FnBuilder, v: Local, w: Local, lo: Local| {
+                let off = b.bin64(BinOp::RemU, l(v), l(w));
+                b.bin64(BinOp::Add, l(lo), l(off))
+            };
+            let x = along(b, i, width[0], lo[0]);
+            let rest = b.bin64(BinOp::DivU, l(i), l(width[0]));
+            let z = along(b, rest, width[2], lo[2]);
+            let up = b.bin64(BinOp::DivU, l(i), l(xz));
+            let y = b.bin64(BinOp::Add, l(lo[1]), l(up));
+            // Only the cells the shape holds are read.
+            let held = crate::shapes::holds(b, &shape, [x, y, z]);
+            b.if_(l(held), |b| {
+                let mut args = vec![l(hi), l(lo_space)];
+                for v in [x, y, z] {
+                    args.push(l(b.un(UnOp::Wrap, ValTy::I64, l(v))));
+                }
+                args.push(l(rp));
+                if let Err(e) = self.checked_read(&at_sig, &args, b) {
+                    said = Err(e);
+                    return;
+                }
+                b.emit(Inst::Call {
+                    callee: block_at.clone(),
+                    args,
+                    results: vec![],
+                });
+                if let Err(e) =
+                    self.refuse_saying(b, m, &at_ret, rp, "the area was not read", &[], &AREA_WORDS)
+                {
+                    said = Err(e);
+                    return;
+                }
+                let value = b.load(MemTy::I32, l(rp), at_po);
+                let same = b.bin32(BinOp::Eq, l(value), l(last));
+                let known = b.bin32(BinOp::And, l(same), l(seen));
+                let fresh = b.un(UnOp::Eqz, ValTy::I32, l(known));
+                let mut inner: Result<(), String> = Ok(());
+                b.if_(l(fresh), |b| {
+                    let args = vec![l(value), l(tp)];
+                    if let Err(e) = self.checked_read(&ty_sig, &args, b) {
+                        inner = Err(e);
+                        return;
+                    }
+                    b.emit(Inst::Call {
+                        callee: type_of.clone(),
+                        args,
+                        results: vec![],
+                    });
+                    if let Err(e) = self.refuse_saying(
+                        b,
+                        m,
+                        &ty_ret,
+                        tp,
+                        "the area was not read",
+                        &[],
+                        &[("unknown-value", "a cell holds no block the game knows")],
+                    ) {
+                        inner = Err(e);
+                        return;
+                    }
+                    let ty = b.load(MemTy::I32, l(tp), ty_po);
+                    b.assign(hit, Expr::Bin(BinOp::Eq, ValTy::I32, l(ty), l(want)));
+                    b.assign(last, Expr::Op(l(value)));
+                    b.assign(seen, Expr::Op(i32c(1)));
+                });
+                if let Err(e) = inner {
+                    said = Err(e);
+                    return;
+                }
+                b.if_(l(hit), |b| {
+                    if find {
+                        let k = b.un(UnOp::Wrap, ValTy::I64, l(found));
+                        let off = b.bin32(BinOp::Mul, l(k), i32c(24));
+                        let row = b.bin32(BinOp::Add, l(rows), l(off));
+                        b.store(MemTy::I64, l(row), 0, l(x));
+                        b.store(MemTy::I64, l(row), 8, l(y));
+                        b.store(MemTy::I64, l(row), 16, l(z));
+                    }
+                    b.assign(found, Expr::Bin(BinOp::Add, ValTy::I64, l(found), i64c(1)));
+                });
+            });
+            b.assign(i, Expr::Bin(BinOp::Add, ValTy::I64, l(i), i64c(1)));
+            b.emit(Inst::Br(0));
+        });
+        said?;
+        if find {
+            let n32 = b.un(UnOp::Wrap, ValTy::I64, l(found));
+            b.ret(vec![l(rows), l(n32)]);
+        } else {
+            b.ret(vec![l(found)]);
+        }
+        Ok(b.finish())
+    }
+
     /// A block read as type `key`: its property `name`'s slot for that type and
     /// its lowest value, asked once and kept (`slot`), and its value on a block
     /// value (`get`) [B6; blocks-1]. A property the engine now gives another kind
@@ -1277,7 +1817,6 @@ impl Glue<'_> {
         let mod_self = self.types.case(&actor, "mod-self")?;
         let player_case = self.types.case(&actor, "player")?;
         let actor_flat = self.types.flat(&actor)?;
-        let cell = self.cell_global(m);
         let (reg, reg_len) = Self::text(m, BLOCK_REGISTRY);
         let (lacks, lacks_len) =
             Self::text(m, "the game has no block of the type `set_block` names");
@@ -1313,27 +1852,7 @@ impl Glue<'_> {
         let value = b.load(MemTy::I32, l(vp), vpo);
         let (hi, lo) = self.run_space(m, &mut b);
         // `actor`: the player who caused the run, else the mod.
-        let who = b.set(ValTy::I32, Expr::Op(i32c(mod_self as i32)));
-        let peer = b.set(ValTy::I64, Expr::Op(i64c(0)));
-        let (ph, pl) = (
-            b.set(ValTy::I64, Expr::Op(i64c(0))),
-            b.set(ValTy::I64, Expr::Op(i64c(0))),
-        );
-        let c = b.set(ValTy::I32, Expr::Op(Operand::Global(cell)));
-        b.if_(l(c), |b| {
-            let by = b.load(MemTy::I32, l(c), CELL_BY);
-            b.if_(l(by), |b| {
-                b.assign(who, Expr::Op(i32c(player_case as i32)));
-                for (to, at) in [
-                    (peer, CELL_PEER),
-                    (ph, CELL_PLAYER_HIGH),
-                    (pl, CELL_PLAYER_LOW),
-                ] {
-                    let v = b.load(MemTy::I64, l(c), at);
-                    b.assign(to, Expr::Op(l(v)));
-                }
-            });
-        });
+        let [who, peer, ph, pl] = self.run_actor(m, &mut b, mod_self, player_case);
         let mut args = fill(vec![l(who), l(peer), l(ph), l(pl)], &actor_flat);
         args.extend([l(hi), l(lo)]);
         for v in place {
@@ -1367,22 +1886,17 @@ impl Glue<'_> {
                 });
             }
         });
-        self.refuse_saying(
-            &mut b,
-            m,
-            &ret,
-            rp,
-            "the block was not set",
-            &[],
-            &EDIT_WORDS,
-        )?;
+        let words = self.edit_words(m);
+        self.refuse_saying(&mut b, m, &ret, rp, "the block was not set", &[], words)?;
         b.ret(vec![i32c(-1), i32c(0), i32c(0)]);
         Ok(b.finish())
     }
 
     /// Who the run's edits act as (`world-edit.actor`'s case and a player's
-    /// connection and durable id): the player who caused the run, else the mod
-    /// [B6].
+    /// connection and durable id): the player who caused the run (a use, a request,
+    /// a block's event that names them, or the run that started a call), else the
+    /// mod [B6]. A player who has left since a call that keeps them paused is asked
+    /// for by no connection, which the engine refuses.
     pub(crate) fn run_actor(
         &self,
         m: &mut Module,
@@ -1390,27 +1904,20 @@ impl Glue<'_> {
         mod_self: u32,
         player_case: u32,
     ) -> [Local; 4] {
-        let cell = self.cell_global(m);
+        let g = self.actor_global(m);
         let who = b.set(ValTy::I32, Expr::Op(i32c(mod_self as i32)));
         let peer = b.set(ValTy::I64, Expr::Op(i64c(0)));
         let (ph, pl) = (
             b.set(ValTy::I64, Expr::Op(i64c(0))),
             b.set(ValTy::I64, Expr::Op(i64c(0))),
         );
-        let c = b.set(ValTy::I32, Expr::Op(Operand::Global(cell)));
-        b.if_(l(c), |b| {
-            let by = b.load(MemTy::I32, l(c), CELL_BY);
-            b.if_(l(by), |b| {
-                b.assign(who, Expr::Op(i32c(player_case as i32)));
-                for (to, at) in [
-                    (peer, CELL_PEER),
-                    (ph, CELL_PLAYER_HIGH),
-                    (pl, CELL_PLAYER_LOW),
-                ] {
-                    let v = b.load(MemTy::I64, l(c), at);
-                    b.assign(to, Expr::Op(l(v)));
-                }
-            });
+        let rec = b.set(ValTy::I32, Expr::Op(Operand::Global(g)));
+        b.if_(l(rec), |b| {
+            b.assign(who, Expr::Op(i32c(player_case as i32)));
+            for (to, at) in [(peer, ACTOR_PEER), (ph, ACTOR_HIGH), (pl, ACTOR_LOW)] {
+                let v = b.load(MemTy::I64, l(rec), at);
+                b.assign(to, Expr::Op(l(v)));
+            }
         });
         [who, peer, ph, pl]
     }
@@ -1520,15 +2027,8 @@ impl Glue<'_> {
                 });
             }
         });
-        self.refuse_saying(
-            &mut b,
-            m,
-            &ret,
-            rp,
-            "the block was not broken",
-            &[],
-            &EDIT_WORDS,
-        )?;
+        let words = self.edit_words(m);
+        self.refuse_saying(&mut b, m, &ret, rp, "the block was not broken", &[], words)?;
         b.ret(vec![i32c(-1), i32c(0), i32c(0)]);
         Ok(b.finish())
     }
@@ -1732,9 +2232,8 @@ pub struct BlockRuns<'a> {
     pub key: String,
     /// `on use(player: Player)`, and its label.
     pub on_use: Option<(&'a patina_sema::HandlerSig, u32)>,
-    /// Each `on every`: its timer's key (`<mod>:<name>`), the function its code
-    /// is (`…#run`), and its label.
-    pub timers: Vec<(String, String, u32)>,
+    /// Each `on every` ([`BlockTimer`]).
+    pub timers: Vec<BlockTimer>,
     /// `on catch_up(missed:, away:)`, and its label.
     pub catch_up: Option<(&'a patina_sema::HandlerSig, u32)>,
     /// Each `on <event>` of an event the block raises on its cells (`emit`): the
@@ -1746,14 +2245,42 @@ pub struct BlockRuns<'a> {
     pub placed: Option<(&'a patina_sema::HandlerSig, u32)>,
     pub broken: Option<(&'a patina_sema::HandlerSig, u32)>,
     pub neighbour: Option<(&'a patina_sema::HandlerSig, u32)>,
+    /// `on screen_closed(player:, screen:)`: a screen about one of its cells
+    /// closed, and its label [C5; screens-text-1 E3].
+    pub screen_closed: Option<(&'a patina_sema::HandlerSig, u32)>,
     /// The components the block needs, kept on its cells [B3; blocks-1b].
     pub held: Vec<HeldNeed>,
 }
 
+/// One `on every` of a block, as the block system runs it.
+pub struct BlockTimer {
+    /// Its timer's key (`<mod>:<name>`).
+    pub key: String,
+    /// The function its code is (`…#run`).
+    pub function: String,
+    /// Its label.
+    pub label: u32,
+    /// The check its code opens with when that reads only the world, made a
+    /// function (`…#check`, [`patina_sema::blocks::world_check`]): asked once for
+    /// the type's blocks due in one world in a record, whose code runs only where
+    /// it says the code goes on (the engine note of B4).
+    pub check: Option<String>,
+    /// Its name (the handler's), when the engine holds it in a world where its
+    /// check is false (block-timer guards): `block-ticks.pause-in` there, and
+    /// `resume-in` once the check, asked again when the engine says the timer
+    /// would have run there (`HostEvent::BlockTimerHeld`), lets the code go on.
+    /// Never a range timer's.
+    pub guard: Option<String>,
+}
+
 impl BlockRuns<'_> {
-    /// Whether the type hears a placement, a break or a neighbour's change.
+    /// Whether the type hears a placement, a break, a neighbour's change or its
+    /// screen's close: record 27's every `what` ([`Glue::block_changes`]).
     pub fn hears_changes(&self) -> bool {
-        self.placed.is_some() || self.broken.is_some() || self.neighbour.is_some()
+        self.placed.is_some()
+            || self.broken.is_some()
+            || self.neighbour.is_some()
+            || self.screen_closed.is_some()
     }
 }
 
@@ -1821,6 +2348,105 @@ impl Glue<'_> {
         Ok(builder.finish())
     }
 
+    /// Whether a timer's code goes on at `cell` (of type `ty`), by the world check
+    /// it opens with (`check`, [`patina_sema::blocks::world_check`]): asked in the
+    /// cell's world, once for each world in turn (`asked`: whether it was asked
+    /// yet, the world's two halves, and what it said), and the answer kept for the
+    /// cells after it in that world. A record's cells come in the engine's queue
+    /// order, a world's together, so a record is asked once for each world its
+    /// cells are in, not once for each cell (the engine note of B4). Every cell's
+    /// code still opens with the check, so a cell that goes on reads it again.
+    ///
+    /// `hold`: on an engine with block-timer guards, `block-ticks.pause-in` and
+    /// the timer's name, called where the check returns, so the engine holds the
+    /// timer in that world until the check, asked again, lets it go
+    /// ([`Glue::held_timer`]).
+    #[allow(clippy::too_many_arguments)]
+    fn world_check(
+        &self,
+        m: &mut Module,
+        b: &mut FnBuilder,
+        check: &str,
+        asked: [Local; 4],
+        cell: [Local; 5],
+        ty: Local,
+        ctx: Local,
+        hold: Option<(&patina_ir::Callee, &(Operand, Operand))>,
+    ) -> Result<Local, String> {
+        let [known, hi, lo, returns] = asked;
+        let same_hi = b.bin64(BinOp::Eq, l(cell[0]), l(hi));
+        let same_lo = b.bin64(BinOp::Eq, l(cell[1]), l(lo));
+        let same = b.bin32(BinOp::And, l(same_hi), l(same_lo));
+        let same = b.bin32(BinOp::And, l(same), l(known));
+        let new = b.un(UnOp::Eqz, ValTy::I32, l(same));
+        let mut said = Ok(());
+        b.if_(l(new), |b| {
+            let before = match self.enter_cell(m, b, cell, l(ty)) {
+                Ok(before) => before,
+                Err(e) => {
+                    said = Err(e);
+                    return;
+                }
+            };
+            let subject = cell_subject(b, cell);
+            let r = b.call_fn(check, vec![l(ctx), i64c(0), l(subject)], &[ValTy::I32])[0];
+            b.assign(returns, Expr::Op(l(r)));
+            let g = self.cell_global(m);
+            b.emit(Inst::SetGlobal(g, l(before)));
+            if let Some((pause_in, (name, len))) = hold {
+                b.if_(l(r), |b| {
+                    let args = vec![name.clone(), len.clone(), l(cell[0]), l(cell[1])];
+                    b.call(pause_in.clone(), args, &[ValTy::I32]);
+                });
+            }
+            b.assign(known, Expr::Op(i32c(1)));
+            b.assign(hi, Expr::Op(l(cell[0])));
+            b.assign(lo, Expr::Op(l(cell[1])));
+        });
+        said?;
+        Ok(b.un(UnOp::Eqz, ValTy::I32, l(returns)))
+    }
+
+    /// A timer held in world (`hi`, `lo`) would have run there
+    /// (`HostEvent::BlockTimerHeld`, block-timer guards): its check (`check`),
+    /// asked in that world, and where it now lets the code go on,
+    /// `block-ticks.resume-in` (`resume_in`, with the timer's name) so the timer
+    /// runs there again. The check reads only the world: the cell it is asked in
+    /// is the world's, at no place, of type `ty`, read from no chunk.
+    #[allow(clippy::too_many_arguments)]
+    fn held_timer(
+        &self,
+        m: &mut Module,
+        b: &mut FnBuilder,
+        check: &str,
+        space: (Local, Local),
+        ty: Local,
+        ctx: Local,
+        resume_in: (&patina_ir::Callee, &(Operand, Operand)),
+    ) {
+        let (hi, lo) = space;
+        let g = self.cell_global(m);
+        let before = b.set(ValTy::I32, Expr::Op(Operand::Global(g)));
+        let rec = Self::alloc(b, CELL_SIZE.next_multiple_of(8), 8);
+        b.store(MemTy::I64, l(rec), CELL_SPACE_HIGH, l(hi));
+        b.store(MemTy::I64, l(rec), CELL_SPACE_LOW, l(lo));
+        for at in [CELL_X, CELL_Y, CELL_Z, CELL_VALUE, CELL_BY, CELL_BROKEN] {
+            b.store(MemTy::I32, l(rec), at, i32c(0));
+        }
+        b.store(MemTy::I32, l(rec), CELL_TYPE, l(ty));
+        b.emit(Inst::SetGlobal(g, l(rec)));
+        let zero = b.set(ValTy::I32, Expr::Op(i32c(0)));
+        let subject = cell_subject(b, [hi, lo, zero, zero, zero]);
+        let r = b.call_fn(check, vec![l(ctx), i64c(0), l(subject)], &[ValTy::I32])[0];
+        b.emit(Inst::SetGlobal(g, l(before)));
+        let goes = b.un(UnOp::Eqz, ValTy::I32, l(r));
+        let (resume_in, (name, len)) = resume_in;
+        b.if_(l(goes), |b| {
+            let args = vec![name.clone(), len.clone(), l(hi), l(lo)];
+            b.call(resume_in.clone(), args, &[ValTy::I32]);
+        });
+    }
+
     /// One handler of a block's, on `cell` of type `ty`: the cell entered, the
     /// handler's code (`function`) called with its values, the cell left [B1, B4,
     /// B5].
@@ -1856,6 +2482,8 @@ impl Glue<'_> {
             let g = self.cell_global(m);
             let rec = b.set(ValTy::I32, Expr::Op(Operand::Global(g)));
             b.store(MemTy::I32, l(rec), CELL_VALUE, l(was));
+            // Its items and coins are what the broken block held [B3].
+            b.store(MemTy::I32, l(rec), CELL_BROKEN, i32c(1));
         }
         // The player who caused it: whom `set_block` acts as.
         let (flag, by) = match by {
@@ -1863,13 +2491,15 @@ impl Glue<'_> {
             By::Player(p) => (Some(i32c(1)), Some(p)),
             By::Maybe(has, p) => (Some(l(has)), Some(p)),
         };
+        let mut acting = None;
         if let (Some(flag), Some([peer, hi, lo])) = (flag, by) {
             let g = self.cell_global(m);
             let rec = b.set(ValTy::I32, Expr::Op(Operand::Global(g)));
-            b.store(MemTy::I32, l(rec), CELL_BY, flag);
+            b.store(MemTy::I32, l(rec), CELL_BY, flag.clone());
             b.store(MemTy::I64, l(rec), CELL_PEER, l(peer));
             b.store(MemTy::I64, l(rec), CELL_PLAYER_HIGH, l(hi));
             b.store(MemTy::I64, l(rec), CELL_PLAYER_LOW, l(lo));
+            acting = self.set_run_player(m, b, flag, [l(peer), l(hi), l(lo)]);
         }
         // The components it needs, kept on its cell: read before its code, written
         // after it when they changed [B3; blocks-1b].
@@ -1877,19 +2507,22 @@ impl Glue<'_> {
         let (ctx, started) = if needs.is_empty() {
             (ctx, Vec::new())
         } else {
-            self.held_read(m, b, needs, component, frames, ctx)?
+            self.held_read(m, b, needs, component, frames, ctx, was.is_some())?
         };
         let subject = cell_subject(b, cell);
         let mut args = vec![ctx, i64c(0), l(subject)];
         args.extend(values);
         b.call_fn(function, args, &[]);
         // A broken block's cell holds what replaced it, and its records went with
-        // it: nothing is written back.
+        // it (its run read them as the engine kept them): nothing is written back.
         if was.is_none() {
             for (h, (fr, sp, sl)) in needs.iter().zip(started) {
-                self.held_write(m, b, h, fr, sp, sl)?;
+                if h.record {
+                    self.held_write(m, b, h, fr, sp, sl)?;
+                }
             }
         }
+        self.restore_run_player(m, b, acting);
         let g = self.cell_global(m);
         b.emit(Inst::SetGlobal(g, l(before)));
         b.emit(Inst::Call {
@@ -1904,7 +2537,12 @@ impl Glue<'_> {
     /// cell's record (`world-edit.component-at`, through this tick's drafts), else
     /// the part's starting values. Gives the table and, for each, its frame and the
     /// bytes it started from [B3; blocks-1b].
-    #[allow(clippy::type_complexity)]
+    ///
+    /// In the `on broken` of the block that stood there (`broken`), the record is
+    /// the one the block held when it broke, which the engine keeps for that run
+    /// (`world-edit.broken-component-at`) [B3]. An engine that keeps none
+    /// (no `features.broken_records`) gives the cell's, as before.
+    #[allow(clippy::type_complexity, clippy::too_many_arguments)]
     fn held_read(
         &self,
         m: &mut Module,
@@ -1913,14 +2551,21 @@ impl Glue<'_> {
         component: usize,
         frames: &[crate::glue::Frame<'_>],
         ctx: Operand,
+        broken: bool,
     ) -> Result<(Operand, Vec<(Local, Local, Local)>), String> {
         let edit = self.edit_if();
-        let (at, sig) = self.import(m, &edit, "component-at")?;
-        let ret = self.types.result_of(&edit, "component-at")?;
+        let kept = broken && self.bundle.description.features.get("broken_records") == Some(&true);
+        let read = if kept {
+            "broken-component-at"
+        } else {
+            "component-at"
+        };
+        let (at, sig) = self.import(m, &edit, read)?;
+        let ret = self.types.result_of(&edit, read)?;
         let (po, ok, _) = self.types.result_payload(&ret)?;
         let (opt_po, _) = self
             .types
-            .option_payload(&ok.ok_or("`world-edit.component-at` gives nothing")?)?;
+            .option_payload(&ok.ok_or(format!("`world-edit.{read}` gives nothing"))?)?;
         let top = needs
             .iter()
             .map(|h| h.index)
@@ -1950,7 +2595,22 @@ impl Glue<'_> {
                 .get(h.index as usize)
                 .ok_or_else(|| format!("`{}` has no frame", h.name))?
                 .layout;
-            let fr = Self::alloc(b, layout.size.max(8), 8);
+            let size = layout.size.max(8).next_multiple_of(8);
+            let fr = Self::alloc(b, size, 8);
+            // Only coins, kept in the engine's cells: no record, an empty frame [B3].
+            if !h.record {
+                for at in (0..size).step_by(8) {
+                    b.store(MemTy::I64, l(fr), at, i64c(0));
+                }
+                b.store(
+                    MemTy::I32,
+                    l(table),
+                    patina_ir::lower::ctx_offset(h.index),
+                    l(fr),
+                );
+                out.push((fr, fr, fr));
+                continue;
+            }
             let (hi, lo) = self.run_space(m, b);
             let c = b.set(ValTy::I32, Expr::Op(Operand::Global(self.cell_global(m))));
             let (key, key_len) = Self::text(m, &h.key);
@@ -1966,6 +2626,7 @@ impl Glue<'_> {
                 args,
                 results: vec![],
             });
+            let words = self.edit_words(m);
             self.refuse_saying(
                 b,
                 m,
@@ -1973,7 +2634,7 @@ impl Glue<'_> {
                 rp,
                 &format!("the block's `{}` was not read from its cell", h.name),
                 &[],
-                &EDIT_WORDS,
+                words,
             )?;
             let (def, def_len) = (
                 Operand::Data(m.data(h.default.clone())),
@@ -2049,6 +2710,7 @@ impl Glue<'_> {
                 args,
                 results: vec![],
             });
+            let words = self.edit_words(m);
             failed = self.refuse_saying(
                 b,
                 m,
@@ -2056,7 +2718,7 @@ impl Glue<'_> {
                 rp,
                 &format!("the block's `{}` was not kept on its cell", h.name),
                 &[],
-                &EDIT_WORDS,
+                words,
             );
         });
         failed
@@ -2105,6 +2767,38 @@ impl Glue<'_> {
         let (commit, _) = self.import(m, &journal, "commit")?;
         let (enter, _) = self.import(m, &diag, "enter")?;
         let (leave, _) = self.import(m, &diag, "leave")?;
+        // Block-timer guards: a timer held in a world where its check is false.
+        let guarded = runs
+            .iter()
+            .any(|r| r.timers.iter().any(|t| t.guard.is_some()));
+        let guards = if guarded {
+            let ticks = format!("manifold:world/block-ticks@{v}");
+            let (pause_in, pause_sig) = self.import(m, &ticks, "pause-in")?;
+            let (resume_in, resume_sig) = self.import(m, &ticks, "resume-in")?;
+            // `(name, len, space high, space low) -> bool`.
+            for sig in [&pause_sig, &resume_sig] {
+                if sig.params != [ValTy::I32, ValTy::I32, ValTy::I64, ValTy::I64]
+                    || sig.results != [ValTy::I32]
+                {
+                    return Err(format!(
+                        "the host's {}#{} changed shape: this compiler's glue does not call it (a compiler bug)",
+                        sig.module, sig.name
+                    ));
+                }
+            }
+            Some((pause_in, resume_in))
+        } else {
+            None
+        };
+        let guard_names: Vec<Vec<Option<(Operand, Operand)>>> = runs
+            .iter()
+            .map(|r| {
+                r.timers
+                    .iter()
+                    .map(|t| t.guard.as_ref().map(|name| Self::text(m, name)))
+                    .collect()
+            })
+            .collect();
         let catch_ups = runs.iter().any(|r| r.catch_up.is_some());
         let rate = if catch_ups {
             Some(self.import(m, &time, "tick-rate")?.0)
@@ -2114,7 +2808,7 @@ impl Glue<'_> {
         let keys: Vec<(Operand, Operand)> = runs.iter().map(|r| Self::text(m, &r.key)).collect();
         let timer_keys: Vec<Vec<(Operand, Operand)>> = runs
             .iter()
-            .map(|r| r.timers.iter().map(|(k, _, _)| Self::text(m, k)).collect())
+            .map(|r| r.timers.iter().map(|t| Self::text(m, &t.key)).collect())
             .collect();
         let event_keys: Vec<Vec<(Operand, Operand)>> = runs
             .iter()
@@ -2138,6 +2832,12 @@ impl Glue<'_> {
         ]
         .into_iter()
         .filter_map(|(v, heard)| heard.then_some(v))
+        .chain(
+            self.resolved
+                .block_timer_held
+                .filter(|_| guarded)
+                .map(|(_, v)| v),
+        )
         .collect();
         skips.only.insert("HostEvent".into(), declared);
         let mut b = FnBuilder::new(SYSTEM_BLOCKS_FN, vec![ValTy::I32], vec![]);
@@ -2340,7 +3040,7 @@ impl Glue<'_> {
                     b.if_(l(timed), |b| {
                         let (name, n) = text_at(b, p);
                         for (k, r) in runs.iter().enumerate() {
-                            for (t, (_, function, label)) in r.timers.iter().enumerate() {
+                            for (t, timer) in r.timers.iter().enumerate() {
                                 let this = same(b, name, n, &timer_keys[k][t]);
                                 b.if_(l(this), |b| {
                                     let id = match self.block_type_id(m, b, &runs[k].key) {
@@ -2361,6 +3061,16 @@ impl Glue<'_> {
                                     let ctx = b.set(ValTy::I32, Expr::Op(ctx));
                                     let cells = read_varint32(b, p);
                                     let j = b.set(ValTy::I32, Expr::Op(i32c(0)));
+                                    // The world its check was last asked in, and what
+                                    // it said (`returns`: the code returns there).
+                                    let asked = timer.check.as_ref().map(|_| {
+                                        [
+                                            b.set(ValTy::I32, Expr::Op(i32c(0))),
+                                            b.set(ValTy::I64, Expr::Op(i64c(0))),
+                                            b.set(ValTy::I64, Expr::Op(i64c(0))),
+                                            b.set(ValTy::I32, Expr::Op(i32c(0))),
+                                        ]
+                                    });
                                     part_runs_open(b, &commit, parts.as_ref());
                                     b.loop_(|b| {
                                         let done = b.bin32(BinOp::GeS, l(j), l(cells));
@@ -2372,27 +3082,99 @@ impl Glue<'_> {
                                         let cell = read_owner_cell(b, p);
                                         read_varint(b, p);
                                         b.call(begin.clone(), vec![], &[ValTy::I32]);
-                                        if let Err(e) = self.run_block_handler(
-                                            m,
-                                            b,
-                                            &enter,
-                                            &leave,
-                                            function,
-                                            *label,
-                                            cell,
-                                            id,
-                                            vec![],
-                                            By::Nobody,
-                                            l(ctx),
-                                            None,
-                                            (&r.held, r.component, frames),
-                                        ) {
-                                            failure = Err(e);
+                                        let hold = guards
+                                            .as_ref()
+                                            .zip(guard_names[k][t].as_ref())
+                                            .map(|((pause_in, _), name)| (pause_in, name));
+                                        let goes = match (&timer.check, asked) {
+                                            (Some(check), Some(asked)) => {
+                                                match self.world_check(
+                                                    m, b, check, asked, cell, id, ctx, hold,
+                                                ) {
+                                                    Ok(goes) => Some(goes),
+                                                    Err(e) => {
+                                                        failure = Err(e);
+                                                        return;
+                                                    }
+                                                }
+                                            }
+                                            _ => None,
+                                        };
+                                        let mut run = |b: &mut FnBuilder| {
+                                            if let Err(e) = self.run_block_handler(
+                                                m,
+                                                b,
+                                                &enter,
+                                                &leave,
+                                                &timer.function,
+                                                timer.label,
+                                                cell,
+                                                id,
+                                                vec![],
+                                                By::Nobody,
+                                                l(ctx),
+                                                None,
+                                                (&r.held, r.component, frames),
+                                            ) {
+                                                failure = Err(e);
+                                            }
+                                        };
+                                        match goes {
+                                            Some(goes) => b.if_(l(goes), |b| run(b)),
+                                            None => run(b),
                                         }
                                         part_run_close(b, &commit, parts.as_ref(), j);
                                         b.emit(Inst::Br(0));
                                     });
                                     b.call(begin.clone(), vec![], &[ValTy::I32]);
+                                });
+                            }
+                        }
+                    });
+                }
+                // `BlockTimerHeld { timer, space }` (block-timer guards, 34): the
+                // timer, held in that world, would have run there; its check is
+                // asked again in it.
+                if let (Some((_, resume_in)), Some((_, held))) =
+                    (&guards, self.resolved.block_timer_held)
+                {
+                    let is_held = is(b, held as i32);
+                    b.if_(l(is_held), |b| {
+                        let (name, n) = text_at(b, p);
+                        let hi = crate::requests::read_be64(b, p);
+                        let lo = crate::requests::read_be64(b, p);
+                        for (k, r) in runs.iter().enumerate() {
+                            for (t, timer) in r.timers.iter().enumerate() {
+                                let (Some(check), Some(guard)) =
+                                    (&timer.check, guard_names[k][t].as_ref())
+                                else {
+                                    continue;
+                                };
+                                let this = same(b, name, n, &timer_keys[k][t]);
+                                b.if_(l(this), |b| {
+                                    let id = match self.block_type_id(m, b, &runs[k].key) {
+                                        Ok(id) => id,
+                                        Err(e) => {
+                                            failure = Err(e);
+                                            return;
+                                        }
+                                    };
+                                    let ctx = match self.block_ctx(m, b, frames, r.component) {
+                                        Ok(ctx) => b.set(ValTy::I32, Expr::Op(ctx)),
+                                        Err(e) => {
+                                            failure = Err(e);
+                                            return;
+                                        }
+                                    };
+                                    self.held_timer(
+                                        m,
+                                        b,
+                                        check,
+                                        (hi, lo),
+                                        id,
+                                        ctx,
+                                        (resume_in, guard),
+                                    );
                                 });
                             }
                         }
@@ -2559,7 +3341,10 @@ impl Glue<'_> {
     /// types hear a placement, a break or a neighbour's change [B1, B3; blocks-1]:
     /// `what` 0 `Placed { old, by }`, 1 `Broken { new, by }`, 2
     /// `NeighbourChanged { neighbour, old, new, by }`, 3 `Used { peer, player,
-    /// body, body_id }`; `by` an `Option<BlockActorWire>`, a player (0: `{ peer,
+    /// body, body_id }`, 4 `ScreenClosed { peer, player, screen, reason }` (its
+    /// handler is given the player, found again by their lasting id, and the
+    /// screen's key; its run acts as the mod, as a component's close does);
+    /// `by` an `Option<BlockActorWire>`, a player (0: `{ peer,
     /// player, body }`) or an entity (1: `{ entity }`). The value's type picks the
     /// handlers. A player who did it is the handler's `by` (found again by their
     /// connection: one gone by now is none), and the run's edits act as them.
@@ -2634,7 +3419,8 @@ impl Glue<'_> {
                 v.truncate(n);
                 v
             };
-            // The handler of `what` code `code`: placed, broken, neighbour, used.
+            // The handler of `what` code `code`: placed, broken, neighbour, used,
+            // screen closed.
             fn pick<'a>(
                 r: &BlockRuns<'a>,
                 code: u32,
@@ -2643,10 +3429,11 @@ impl Glue<'_> {
                     0 => r.placed,
                     1 => r.broken,
                     2 => r.neighbour,
-                    _ => r.on_use,
+                    3 => r.on_use,
+                    _ => r.screen_closed,
                 }
             }
-            for code in 0..4u32 {
+            for code in 0..5u32 {
                 if !runs.iter().any(|r| pick(r, code).is_some()) {
                     continue;
                 }
@@ -2656,6 +3443,7 @@ impl Glue<'_> {
                     let mut at = None;
                     let mut was_now = None;
                     let mut used = None;
+                    let mut closed = None;
                     match code {
                         0 | 1 => {
                             read_varint32(b, p);
@@ -2679,13 +3467,31 @@ impl Glue<'_> {
                             was_now = Some((old, new));
                             read_by(b);
                         }
-                        _ => {
+                        3 => {
                             let peer = read_varint(b, p);
                             let hi = crate::requests::read_be64(b, p);
                             let lo = crate::requests::read_be64(b, p);
                             let body = read_varint(b, p);
                             let body_id = read_varint(b, p);
                             used = Some([peer, hi, lo, body, body_id]);
+                        }
+                        _ => {
+                            // `{ peer, player, screen, reason }`: the player as they
+                            // are now (their body, when they are here) and the key.
+                            let peer = read_varint(b, p);
+                            let hi = crate::requests::read_be64(b, p);
+                            let lo = crate::requests::read_be64(b, p);
+                            let n = read_varint32(b, p);
+                            let key = b.set(ValTy::I32, Expr::Op(l(p)));
+                            b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), l(n)));
+                            // `reason`, one byte.
+                            b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), i32c(1)));
+                            let found = b.call_fn(
+                                patina_ir::lower::task_rt::PLAYER_AGAIN,
+                                vec![l(hi), l(lo)],
+                                &[ValTy::I64, ValTy::I64, ValTy::I64],
+                            );
+                            closed = Some(([peer, hi, lo, found[1], found[2]], key, n));
                         }
                     }
                     for (k, r) in runs.iter().enumerate() {
@@ -2710,6 +3516,18 @@ impl Glue<'_> {
                             };
                             let n = h.params.len();
                             let (values, by) = match (code, used, at, was_now) {
+                                (4, ..) => {
+                                    let mut v: Vec<Operand> = Vec::new();
+                                    if let Some((player, key, n_key)) = closed {
+                                        if n > 0 {
+                                            v.extend(player.iter().map(|x| l(*x)));
+                                        }
+                                        if n > 1 {
+                                            v.extend([l(key), l(n_key)]);
+                                        }
+                                    }
+                                    (v, By::Nobody)
+                                }
                                 (3, Some(u), ..) => {
                                     let v = if n == 0 {
                                         vec![]

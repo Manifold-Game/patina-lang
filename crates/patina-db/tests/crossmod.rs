@@ -132,11 +132,11 @@ fn w_a_dependencys_function_that_waits_is_offered_and_waited_on() {
     let d = dependent(
         &backend,
         "component Potter {
-    needs kiln: Kiln
+    needs oven: Kiln
     var got = 0
 
     on use(by: Player) {
-        got = kiln.fire(5)
+        got = oven.fire(5)
     }
 }
 ",
@@ -156,17 +156,17 @@ fn w_a_dependencys_function_that_waits_is_offered_and_waited_on() {
     let d = dependent(
         &backend,
         "component Potter {
-    needs kiln: Kiln
+    needs oven: Kiln
     var firing: Task? = none
     var got = 0
 
     on use(by: Player) {
-        firing = start kiln.fire(5)
+        firing = start oven.fire(5)
     }
 
     fn race() {
         wait first {
-            kiln.fire(6) => { got = 1 }
+            oven.fire(6) => { got = 1 }
             3s => { got = 2 }
         }
     }
@@ -1214,26 +1214,69 @@ fn t_a_dependencys_trait_is_asked_of_one_entity() {
     );
     assert!(errors(&b).is_empty(), "{:#?}", errors(&b));
     assert!(b.linked.is_some(), "it links");
-    // A component, or a trait only this mod can name, is no trait to ask for.
-    for (text, why) in [
-        ("entity.Conveyor?", "is no trait"),
-        ("entity.Quiet?", "is no trait"),
-    ] {
-        let b = dependent(
-            &backend,
-            &format!(
-                "component Freezer {{\n    var n = 0\n\n    on use(by: Player) {{\n        if let f = {text} {{\n            n = 1\n        }}\n    }}\n}}\n"
-            ),
-            belts(),
-        );
-        assert!(
-            errors(&b)
-                .iter()
-                .any(|(c, m)| *c == "P0229" && m.contains(why)),
-            "{text}: {:#?}",
-            errors(&b)
-        );
+    // A dependency's component is asked for as a trait's thing is [C2].
+    let b = dependent(
+        &backend,
+        "component Freezer {
+    var n = 0
+
+    on use(by: Player) {
+        if let c = entity.Conveyor? {
+            n = 1
+        }
     }
+}
+",
+        belts(),
+    );
+    assert!(errors(&b).is_empty(), "{:#?}", errors(&b));
+    // A trait only its mod can name is neither a component nor a trait to ask for.
+    let b = dependent(
+        &backend,
+        "component Freezer {\n    var n = 0\n\n    on use(by: Player) {\n        if let f = entity.Quiet? {\n            n = 1\n        }\n    }\n}\n",
+        belts(),
+    );
+    assert!(
+        errors(&b)
+            .iter()
+            .any(|(c, m)| *c == "P0229" && m.contains("is neither")),
+        "{:#?}",
+        errors(&b)
+    );
+}
+
+/// `let golem: Prefab with Conveyor` names a dependency's component, declared to
+/// the engine by its key in that mod's namespace; a var keeps one as `Conveyor?`
+/// [M1; gaps-optionals].
+#[test]
+fn m1_a_prefab_and_a_var_name_a_dependencys_component() {
+    let Some(backend) = backend() else { return };
+    let belts = || vec![belts(&backend, BELTS)];
+    let yard = |with: &str| {
+        format!(
+            "component Yard {{
+    let belt: Prefab{with} = @game:goblin
+    var kept: Conveyor? = none
+
+    on use(by: Player) {{
+        kept = world.spawn(belt, at: entity.position).Conveyor
+        if let k = kept {{
+            k.nudge(1)
+        }}
+    }}
+}}
+"
+        )
+    };
+    let b = dependent(&backend, &yard(" with Conveyor"), belts());
+    assert!(errors(&b).is_empty(), "{:#?}", errors(&b));
+    let decls = format!("{:?}", declared(&backend, &linked(b)));
+    let plain = dependent(&backend, &yard(""), belts());
+    let plain = format!("{:?}", declared(&backend, &linked(plain)));
+    // The picker's requirement, by the dependency's key.
+    let with = "(\"with\", List([Str(\"belts:conveyor\")]))";
+    assert!(decls.contains(with), "{decls}");
+    assert!(!plain.contains(with), "{plain}");
 }
 
 #[test]
@@ -1421,4 +1464,527 @@ component Ice: Freezable {
         "{:#?}",
         own.diagnostics
     );
+}
+
+/// A dependency's `pub block`, named on a block a query found
+/// (`thing.block?.Conveyor`) [X5]: inside `if mod` it builds; outside, it is
+/// P0621, as the dependency's other names are.
+#[test]
+fn x5_a_dependencys_block_is_asked_of_a_found_block() {
+    let Some(backend) = backend() else { return };
+    let beltworks = || vec![beltworks_surface()];
+    let nova = |inside: bool| {
+        let lp = "for thing in world.all(Freezable, within: 6m, of: entity.position) {
+            if let belt = thing.block?.Conveyor {
+                play_cue(@game:arrow_shot, at: belt.position)
+            }
+        }";
+        let body = if inside {
+            format!("if mod beltworks {{\n        {lp}\n        }}")
+        } else {
+            lp.to_string()
+        };
+        format!("component FrostNova {{\n    on use(by: Player) {{\n        {body}\n    }}\n}}\n")
+    };
+    let b = with_optional(&backend, &nova(true), beltworks(), &["beltworks"]);
+    assert!(errors(&b).is_empty(), "{:#?}", b.diagnostics);
+    assert!(b.linked.is_some(), "it links");
+    let b = with_optional(&backend, &nova(false), beltworks(), &["beltworks"]);
+    assert!(
+        b.diagnostics
+            .iter()
+            .any(|d| d.code == "P0621" && d.message.contains("`Conveyor`")),
+        "{:#?}",
+        b.diagnostics
+    );
+}
+
+/// beltworks' surface: its trait, and its conveyor block, whose type's key it names
+/// (`yard:belt_segment`: neither its namespace nor its name's).
+fn beltworks_surface() -> patina_sema::Interface {
+    keyed_surface("beltworks", Some("yard:belt_segment"))
+}
+
+/// The surface of `module`: the trait `Freezable` and `pub block Conveyor`, keyed
+/// `key` (none: a surface written before blocks' keys were).
+fn keyed_surface(module: &str, key: Option<&str>) -> patina_sema::Interface {
+    let key = key.map_or(String::new(), |k| format!("    // key {k}\n"));
+    patina_sema::Interface {
+        module: module.into(),
+        text: format!(
+            "pub trait Freezable {{\n    fn freeze(duration: time) acts\n}}\n\npub block Conveyor: Freezable {{\n{key}}}\n"
+        ),
+        namespace: Some("belts".into()),
+    }
+}
+
+/// `FrostNova`, asking each thing it finds whether it is a `name`, after `head`.
+fn nova(head: &str, name: &str) -> String {
+    format!(
+        "{head}component FrostNova {{
+    on use(by: Player) {{
+        for thing in world.all(Freezable, within: 6m, of: entity.position) {{
+            if let belt = thing.block?.{name} {{
+                play_cue(@game:arrow_shot, at: belt.position)
+            }}
+        }}
+    }}
+}}
+"
+    )
+}
+
+/// Whether `b` linked, comparing a found block's offer with `key`'s.
+fn compares_with(b: &Build, key: &str) -> bool {
+    let id = patina_manifold::blocks::block_offer_id(key) as i64;
+    let linked = b.linked.as_ref().expect("it links");
+    format!("{:?}", linked.pir).contains(&format!("I64({id})"))
+}
+
+/// The found block asks its type by the offer id of the key the dependency's
+/// surface names: what the engine declares a block type's offers under.
+#[test]
+fn x5_a_dependencys_block_is_keyed_as_its_surface_says() {
+    let Some(backend) = backend() else { return };
+    let b = dependent(&backend, &nova("", "Conveyor"), vec![beltworks_surface()]);
+    assert!(errors(&b).is_empty(), "{:#?}", b.diagnostics);
+    assert!(compares_with(&b, "yard:belt_segment"), "the surface's key");
+    assert!(
+        !compares_with(&b, "belts:conveyor"),
+        "not a key made from names"
+    );
+}
+
+/// A dependency's surface that names no key for its block (written before
+/// surfaces did): asking a found block whether it is one says so [X5].
+#[test]
+fn x5_a_block_its_surface_names_no_key_for_is_refused() {
+    let Some(backend) = backend() else { return };
+    let b = dependent(
+        &backend,
+        &nova("", "Conveyor"),
+        vec![keyed_surface("beltworks", None)],
+    );
+    assert!(
+        errors(&b).iter().any(|(c, m)| *c == "P0438"
+            && m == "`beltworks` doesn't say which block type its `Conveyor` is."),
+        "{:#?}",
+        b.diagnostics
+    );
+}
+
+/// Two dependencies with a `pub block Conveyor`: written bare it is P0609, as a
+/// component's or a type's name two dependencies share is; an `import` says which
+/// [X1, X5].
+#[test]
+fn x5_a_block_name_two_dependencies_share_says_which() {
+    let Some(backend) = backend() else { return };
+    let two = || {
+        vec![
+            beltworks_surface(),
+            // Its own trait: only the block's name is shared.
+            {
+                let mut s = keyed_surface("rollers", Some("rollers:conveyor"));
+                s.text = s.text.replace("Freezable", "Rollable");
+                s
+            },
+        ]
+    };
+    let b = dependent(&backend, &nova("", "Conveyor"), two());
+    assert!(
+        errors(&b).iter().any(|(c, m)| *c == "P0609"
+            && m.contains("`Conveyor` is a block type of both `beltworks` and `rollers`")),
+        "{:#?}",
+        b.diagnostics
+    );
+    let b = dependent(
+        &backend,
+        &nova("import rollers.Conveyor as Roller\n\n", "Roller"),
+        two(),
+    );
+    assert!(errors(&b).is_empty(), "{:#?}", b.diagnostics);
+    assert!(compares_with(&b, "rollers:conveyor"), "the one imported");
+    assert!(!compares_with(&b, "yard:belt_segment"), "not the other");
+}
+
+/// A block type two dependencies share, named by its mod in the found block's
+/// question (`thing.block?.rollers.Conveyor`), as P0609's fix says: that mod's,
+/// asked by its key. A mod with no such block, or a name that is no mod's, says so
+/// [X1, X5; the owner's decision, 2026-12-04].
+#[test]
+fn x5_a_shared_block_name_is_said_by_its_mod() {
+    let Some(backend) = backend() else { return };
+    let two = || {
+        vec![beltworks_surface(), {
+            let mut s = keyed_surface("rollers", Some("rollers:conveyor"));
+            s.text = s.text.replace("Freezable", "Rollable");
+            s
+        }]
+    };
+    let b = dependent(&backend, &nova("", "rollers.Conveyor"), two());
+    assert!(errors(&b).is_empty(), "{:#?}", b.diagnostics);
+    assert!(
+        compares_with(&b, "rollers:conveyor"),
+        "the one its mod names"
+    );
+    assert!(!compares_with(&b, "yard:belt_segment"), "not the other");
+    let b = dependent(&backend, &nova("", "beltworks.Conveyor"), two());
+    assert!(errors(&b).is_empty(), "{:#?}", b.diagnostics);
+    assert!(compares_with(&b, "yard:belt_segment"), "beltworks' own key");
+    assert!(!compares_with(&b, "rollers:conveyor"), "not the other");
+    // Its mod's name with no `pub block` of that name.
+    let b = dependent(&backend, &nova("", "rollers.Belt"), two());
+    assert_eq!(
+        errors(&b),
+        vec![("P0438", "`rollers` has no block type `Belt`.".to_string())],
+    );
+    // A dependency named by its mod where only one has the block: the same.
+    let b = dependent(
+        &backend,
+        &nova("", "beltworks.Conveyor"),
+        vec![beltworks_surface()],
+    );
+    assert!(errors(&b).is_empty(), "{:#?}", b.diagnostics);
+    assert!(compares_with(&b, "yard:belt_segment"));
+}
+
+/// A provider of a `pub component Gauge`, its `level` starting at `level`.
+fn gauges(level: i64) -> String {
+    format!(
+        "pub component Gauge {{
+    pub var level = {level}
+
+    pub fn bump() {{
+        level += 1
+    }}
+}}
+"
+    )
+}
+
+/// The names of what `b` calls of other mods (its `calls.uses`).
+fn uses(backend: &Arc<Backend>, b: Build) -> Vec<String> {
+    let linked = b.linked.expect("it links");
+    let decls = declared(backend, &linked);
+    items(at(&decls, "calls.uses"))
+        .iter()
+        .map(|u| text(at(u, "name")).to_string())
+        .collect()
+}
+
+/// A component two dependencies share, named by its mod on an entity
+/// (`by.belta.Gauge`), as P0609's fix says: that mod's, read, called and asked for
+/// (`by.rollers.Gauge?`) [X1; the owner's decision, 2026-12-05].
+#[test]
+fn x1_a_component_two_dependencies_share_is_named_by_its_mod_on_an_entity() {
+    let Some(backend) = backend() else { return };
+    let two = || {
+        vec![
+            provider(&backend, "belta", &gauges(3)),
+            provider(&backend, "rollers", &gauges(5)),
+        ]
+    };
+    let b = dependent(
+        &backend,
+        "component Reader {
+    var got = 0
+    var kept: rollers.Gauge? = none
+
+    on use(by: Entity with belta.Gauge) {
+        got = by.belta.Gauge.level
+        by.belta.Gauge.bump()
+        if let g = by.rollers.Gauge? {
+            got += g.level
+            kept = g
+        }
+    }
+}
+",
+        two(),
+    );
+    assert!(errors(&b).is_empty(), "{:#?}", errors(&b));
+    let used = uses(&backend, b);
+    assert!(
+        used.iter().any(|u| u == "belta::Gauge.bump"),
+        "belta's bump: {used:?}"
+    );
+    assert!(
+        !used.iter().any(|u| u == "rollers::Gauge.bump"),
+        "not rollers': {used:?}"
+    );
+    assert!(
+        used.iter().any(|u| u.starts_with("belta::Gauge."))
+            && used
+                .iter()
+                .any(|u| u.starts_with("rollers::Gauge.") && u != "rollers::Gauge.bump"),
+        "each mod's level read through its own function: {used:?}"
+    );
+    // Written bare, it is still the clash.
+    let b = dependent(
+        &backend,
+        "component Reader {
+    var got = 0
+
+    on use(by: Entity) {
+        if let g = by.Gauge? {
+            got = 1
+        }
+    }
+}
+",
+        two(),
+    );
+    assert_eq!(
+        errors(&b).into_iter().map(|(c, _)| c).collect::<Vec<_>>(),
+        vec!["P0229"],
+        "{:#?}",
+        b.diagnostics
+    );
+}
+
+/// A mod named on an entity with no `pub component` of that name is P0438, read or
+/// asked for; a mod's own component is named by its own name too.
+#[test]
+fn x1_a_mod_named_on_an_entity_with_no_such_component_is_p0438() {
+    let Some(backend) = backend() else { return };
+    let b = dependent(
+        &backend,
+        "component Reader {
+    var got = 0
+
+    on use(by: Entity) {
+        got = by.belta.Gage.level
+        if let g = by.belta.Gage? {
+            got = 2
+        }
+    }
+}
+",
+        vec![provider(&backend, "belta", &gauges(3))],
+    );
+    assert_eq!(
+        errors(&b),
+        vec![
+            ("P0438", "`belta` has no component `Gage`.".to_string()),
+            ("P0438", "`belta` has no component `Gage`.".to_string()),
+        ],
+    );
+    let b = dependent(
+        &backend,
+        "component Reader {
+    var got = 0
+
+    on use(by: Entity with Reader) {
+        got = by.game.Reader.got
+    }
+}
+",
+        vec![provider(&backend, "belta", &gauges(3))],
+    );
+    assert!(errors(&b).is_empty(), "{:#?}", errors(&b));
+}
+
+/// A trait's provider: `Shiny`, whose function gives a number.
+const SHINE: &str = "pub trait Shiny {
+    fn shine() -> int
+}
+";
+
+/// A glue mod offers a trait for a dependency's `pub block` (`extend
+/// beltworks.Conveyor: Shiny`), as for a dependency's component: under the block
+/// type's offer id, the key its surface names, called through the mod's block export,
+/// `self` the block as a search finds it [X3; the owner's decision, 2026-12-05].
+#[test]
+fn g_a_glue_mod_offers_a_trait_for_a_dependencys_block_type() {
+    let Some(backend) = backend() else { return };
+    let surfaces = || vec![beltworks_surface(), provider(&backend, "sheen", SHINE)];
+    for written in ["Conveyor", "beltworks.Conveyor"] {
+        let b = dependent(
+            &backend,
+            &format!(
+                "extend {written}: Shiny {{
+    fn shine() -> int {{
+        if let belt = self.beltworks.Conveyor {{
+            return round(belt.position.y / 1m)
+        }}
+        return 0
+    }}
+}}
+"
+            ),
+            surfaces(),
+        );
+        assert!(errors(&b).is_empty(), "{written}: {:#?}", errors(&b));
+        let linked = b.linked.expect("it links");
+        // The offer is the block type's, by the key beltworks' surface names.
+        let decls = declared(&backend, &linked);
+        let offers = items(at(&decls, "calls.offers"));
+        let conveyor = patina_manifold::blocks::block_offer_id("yard:belt_segment");
+        assert!(
+            offers.iter().any(|o| uint(at(o, "component")) == conveyor),
+            "{written}: {offers:?}"
+        );
+        let functions = items(at(&decls, "calls.functions"));
+        let shine = functions
+            .iter()
+            .find(|f| text(at(f, "name")) == "game::Conveyor.shine")
+            .unwrap_or_else(|| panic!("{written}: {functions:?}"));
+        // It holds nothing of its own on the block.
+        assert!(items(at(shine, "access.writes")).is_empty(), "{shine:?}");
+        // Called on a cell, through the mod's block export.
+        let pir = format!("{:?}", linked.pir);
+        assert!(pir.contains("patina.export.block_call"), "{written}");
+        assert!(
+            pir.contains("patina.block_offer.Conveyor.shine"),
+            "{written}"
+        );
+    }
+}
+
+/// Inside a glue on a dependency's block type there is no entity: a found block's
+/// `self.cell` is where it is, a `BlockPos` (`world.set_block` takes it), and a bare
+/// `play_cue(…, at:)` reaches the world, as it would from an entity, through the
+/// host's sound at a place [A6; the owner's decision, 2026-12-05]. A function that
+/// acts on an entity is still no block's (P0438), and `.cell` is no function.
+#[test]
+fn g_a_glue_on_a_block_has_its_cell_and_plays_a_cue_at_a_place() {
+    let Some(backend) = backend() else { return };
+    const FLARE: &str = "pub trait Flares {
+    fn flare() acts
+}
+";
+    let surfaces = || {
+        vec![
+            beltworks_surface(),
+            provider(&backend, "sheen", SHINE),
+            provider(&backend, "flaring", FLARE),
+        ]
+    };
+    let b = dependent(
+        &backend,
+        "extend Conveyor: Shiny {
+    fn shine() -> int {
+        let at: BlockPos = self.cell
+        if let belt = self.beltworks.Conveyor {
+            return belt.cell.y * 10 + at.above.y
+        }
+        return 0
+    }
+}
+
+extend Conveyor: Flares {
+    fn flare() acts {
+        play_cue(@game:arrow_shot, at: self.position)
+        world.tell(\"A conveyor at {self.cell.y} flares.\")
+    }
+}
+",
+        surfaces(),
+    );
+    assert!(errors(&b).is_empty(), "{:#?}", errors(&b));
+    let linked = b.linked.expect("it links");
+    let pir = format!("{:?}", linked.pir);
+    assert!(
+        pir.contains("patina.host.play_cue"),
+        "the world's sound at a place"
+    );
+    assert!(
+        linked.contract_toml.contains("name = \"play-sound\"")
+            || linked.contract_toml.contains("play_sound")
+            || linked.contract_toml.contains("play-sound"),
+        "{}",
+        linked.contract_toml
+    );
+
+    // An entity's own function is still no block's; `.cell` is no function.
+    let got = errors(&dependent(
+        &backend,
+        "extend Conveyor: Flares {
+    fn flare() acts {
+        make_noise(3)
+    }
+}
+",
+        surfaces(),
+    ));
+    assert_eq!(got.len(), 1, "{got:#?}");
+    assert_eq!(got[0].0, "P0438", "{got:#?}");
+    assert_eq!(got[0].1, "A block has no `make_noise`.");
+}
+
+/// What a glue mod's `extend` of a dependency's block names and writes: a block no
+/// dependency gives (P0424), one whose surface names no key (P0424), the trait's
+/// function (P0425), and the block's state, which stays its own mod's (P0438).
+#[test]
+fn g_a_glue_mod_names_a_dependencys_pub_block_and_writes_the_trait() {
+    let Some(backend) = backend() else { return };
+    let codes = |text: &str, surface: patina_sema::Interface| -> Vec<(&'static str, String)> {
+        errors(&dependent(
+            &backend,
+            text,
+            vec![surface, provider(&backend, "sheen", SHINE)],
+        ))
+    };
+    let shine = |name: &str, body: &str| {
+        format!("extend {name}: Shiny {{\n    fn shine() -> int {{\n        {body}\n    }}\n}}\n")
+    };
+    assert_eq!(
+        codes(&shine("beltworks.Belt", "return 1"), beltworks_surface()),
+        vec![(
+            "P0424",
+            "`beltworks` gives no `pub component Belt` or `pub block Belt`".to_string()
+        )],
+    );
+    let got = codes(
+        &shine("Conveyor", "return 1"),
+        keyed_surface("beltworks", None),
+    );
+    assert_eq!(got.len(), 1, "{got:#?}");
+    assert_eq!(got[0].0, "P0424", "{got:#?}");
+    assert!(got[0].1.contains("key"), "{got:#?}");
+    assert_eq!(
+        codes("extend Conveyor: Shiny {\n}\n", beltworks_surface())
+            .into_iter()
+            .map(|(c, _)| c)
+            .collect::<Vec<_>>(),
+        vec!["P0425"],
+    );
+    assert_eq!(
+        codes(
+            &shine("Conveyor", "if self.frozen { return 1 }\n        return 0"),
+            beltworks_surface()
+        )
+        .into_iter()
+        .map(|(c, _)| c)
+        .collect::<Vec<_>>(),
+        vec!["P0438"],
+    );
+}
+
+/// A dependency's component is no parameter's type: the parameter takes the entity
+/// that carries it [the owner's decision, 2026-12-05].
+#[test]
+fn a_dependencys_component_is_no_parameters_type() {
+    let Some(backend) = backend() else { return };
+    let b = dependent(
+        &backend,
+        "fn level(g: Gauge) -> int => 1
+
+component Reader {
+    var got = 0
+}
+",
+        vec![provider(&backend, "belta", &gauges(3))],
+    );
+    let got = errors(&b);
+    assert_eq!(got.len(), 1, "{got:#?}");
+    assert_eq!(got[0].0, "P0201");
+    assert!(got[0].1.contains("`belta`'s component"), "{got:#?}");
+    let help = b
+        .diagnostics
+        .iter()
+        .find(|d| d.is_error())
+        .and_then(|d| d.help.clone())
+        .unwrap_or_default();
+    assert!(help.contains("Entity with Gauge"), "{help}");
 }

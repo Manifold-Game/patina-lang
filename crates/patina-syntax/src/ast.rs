@@ -53,7 +53,9 @@ view!(EmitStmt, EmitStmt);
 view!(IfExpr, IfExpr);
 view!(HostItem, HostItem);
 view!(AmountItem, AmountItem);
+view!(ImportItem, ImportItem);
 view!(DataItem, DataItem);
+view!(TypeAlias, TypeAlias);
 view!(MatchExpr, MatchExpr);
 view!(MatchArm, MatchArm);
 view!(Pattern, Pattern);
@@ -149,6 +151,10 @@ impl<'a> SourceFile<'a> {
     pub fn amounts(self) -> impl Iterator<Item = AmountItem<'a>> {
         self.0.nodes().filter_map(AmountItem::cast)
     }
+    /// `import beltworks.Conveyor as Belt` [D6, X1].
+    pub fn imports(self) -> impl Iterator<Item = ImportItem<'a>> {
+        self.0.nodes().filter_map(ImportItem::cast)
+    }
     /// `pub data Chapter in "quests/"` [Q2].
     pub fn data_kinds(self) -> impl Iterator<Item = DataItem<'a>> {
         self.0.nodes().filter_map(DataItem::cast)
@@ -156,12 +162,46 @@ impl<'a> SourceFile<'a> {
     pub fn structs(self) -> impl Iterator<Item = StructItem<'a>> {
         self.0.nodes().filter_map(StructItem::cast)
     }
+    /// `pub type Critter = Entity with Stats, Brain` [F12].
+    pub fn type_aliases(self) -> impl Iterator<Item = TypeAlias<'a>> {
+        self.0.nodes().filter_map(TypeAlias::cast)
+    }
     pub fn traits(self) -> impl Iterator<Item = TraitItem<'a>> {
         self.0.nodes().filter_map(TraitItem::cast)
     }
     pub fn extends(self) -> impl Iterator<Item = ExtendItem<'a>> {
         self.0.nodes().filter_map(ExtendItem::cast)
     }
+    /// The functions written at the top of the file [D4], in order.
+    pub fn top_fns(self) -> impl Iterator<Item = FnMember<'a>> {
+        self.0.nodes().filter_map(FnMember::cast)
+    }
+    /// The constants written at the top of the file (`let`) [D4], in order.
+    pub fn top_lets(self) -> impl Iterator<Item = SettingMember<'a>> {
+        self.0.nodes().filter_map(SettingMember::cast)
+    }
+}
+
+/// The trait names after a type's name, each with what qualifies it: `(Some(engine),
+/// Motion)` of `: engine.Motion` [X1, X3].
+fn trait_names_qualified(node: &SyntaxNode) -> Vec<(Option<&SyntaxToken>, &SyntaxToken)> {
+    let mut out = Vec::new();
+    let Some(l) = node.node(K::TraitList) else {
+        return out;
+    };
+    let mut module = None;
+    for n in l.nodes() {
+        match n.kind {
+            K::ModQualifier => module = n.token_kind(K::Ident),
+            K::Name => {
+                if let Some(t) = n.token_kind(K::Ident) {
+                    out.push((module.take(), t));
+                }
+            }
+            _ => {}
+        }
+    }
+    out
 }
 
 /// The trait names after a type's name: `: Motion, Freezable` [X3].
@@ -202,6 +242,10 @@ impl<'a> StructItem<'a> {
     pub fn traits(self) -> Vec<&'a SyntaxToken> {
         trait_names(self.0)
     }
+    /// [`Self::traits`], each with the word that qualifies it (`engine.Motion`).
+    pub fn traits_qualified(self) -> Vec<(Option<&'a SyntaxToken>, &'a SyntaxToken)> {
+        trait_names_qualified(self.0)
+    }
     /// `struct Gather: QuestTask was Collect`: the names it had, newest first
     /// [Q7; versioning-1].
     pub fn was(self) -> Vec<&'a SyntaxToken> {
@@ -225,6 +269,11 @@ impl<'a> FieldMember<'a> {
     }
     pub fn default(self) -> Option<Expr<'a>> {
         self.0.nodes().find_map(Expr::cast)
+    }
+    /// `any` before its name: a list of `ref`s of which one is enough
+    /// (`any requires_any: [ref Quest]`) [Q39].
+    pub fn any(self) -> Option<&'a SyntaxToken> {
+        self.0.token_text("any")
     }
 }
 
@@ -255,8 +304,42 @@ impl<'a> ExtendItem<'a> {
     pub fn traits(self) -> Vec<&'a SyntaxToken> {
         trait_names(self.0)
     }
+    /// [`Self::traits`], each with the word that qualifies it (`engine.Motion`).
+    pub fn traits_qualified(self) -> Vec<(Option<&'a SyntaxToken>, &'a SyntaxToken)> {
+        trait_names_qualified(self.0)
+    }
     pub fn members(self) -> impl Iterator<Item = Member<'a>> {
         fn_members(self.0)
+    }
+}
+
+impl<'a> ImportItem<'a> {
+    /// The words written after `import`: the mod, then its name.
+    fn words(self) -> Vec<&'a SyntaxToken> {
+        self.0
+            .nodes()
+            .filter(|n| n.kind == K::Name)
+            .filter_map(|n| n.token_kind(K::Ident))
+            .collect()
+    }
+    /// `beltworks` of `import beltworks.Conveyor`.
+    pub fn module(self) -> Option<&'a SyntaxToken> {
+        self.words().first().copied()
+    }
+    /// `Conveyor` of `import beltworks.Conveyor`.
+    pub fn name(self) -> Option<&'a SyntaxToken> {
+        (self.0.token_text(".").is_some())
+            .then(|| self.words().get(1).copied())
+            .flatten()
+    }
+    /// `Belt` of `import beltworks.Conveyor as Belt`.
+    pub fn alias(self) -> Option<&'a SyntaxToken> {
+        self.0.token_text("as")?;
+        self.words().last().copied()
+    }
+    /// What this file calls it: the alias, else its name.
+    pub fn called(self) -> Option<&'a SyntaxToken> {
+        self.alias().or_else(|| self.name())
     }
 }
 
@@ -266,6 +349,20 @@ impl<'a> AmountItem<'a> {
     }
     pub fn is_pub(self) -> bool {
         has_pub(self.0)
+    }
+}
+
+impl<'a> TypeAlias<'a> {
+    /// The name it gives: `Critter`.
+    pub fn name(self) -> Option<&'a SyntaxToken> {
+        name_token(self.0)
+    }
+    pub fn is_pub(self) -> bool {
+        has_pub(self.0)
+    }
+    /// The type it names: `Entity with Stats, Brain`.
+    pub fn ty(self) -> Option<TypeRef<'a>> {
+        self.0.nodes().find_map(TypeRef::cast)
     }
 }
 
@@ -529,16 +626,22 @@ impl<'a> HostItem<'a> {
             .node(K::FailsClause)
             .and_then(|r| r.nodes().find_map(TypeRef::cast))
     }
-    /// The permission node a call needs (`needs "item.give"`), and the parameter
-    /// whose argument, when given, is what needs it (`when owner`) [FL C09].
-    pub fn needs(self) -> Option<(String, Option<&'a SyntaxToken>)> {
-        let clause = self.0.node(K::NeedsClause)?;
-        let node = clause
-            .node(K::Literal)
-            .and_then(|l| l.token_kind(K::Str))
-            .map(string_value)?;
-        let when = clause.node(K::Name).and_then(|n| n.token_kind(K::Ident));
-        Some((node, when))
+    /// Each permission node a call needs (`needs "item.give"`), and the parameter
+    /// whose argument, when given, is what needs it (`when owner`) [FL C09], in
+    /// the order written.
+    pub fn needs(self) -> Vec<(String, Option<&'a SyntaxToken>)> {
+        self.0
+            .nodes()
+            .filter(|n| n.kind == K::NeedsClause)
+            .filter_map(|clause| {
+                let node = clause
+                    .node(K::Literal)
+                    .and_then(|l| l.token_kind(K::Str))
+                    .map(string_value)?;
+                let when = clause.node(K::Name).and_then(|n| n.token_kind(K::Ident));
+                Some((node, when))
+            })
+            .collect()
     }
     /// The host target, as written in its string.
     pub fn target(self) -> Option<String> {
@@ -744,6 +847,10 @@ impl<'a> Component<'a> {
     pub fn traits(self) -> Vec<&'a SyntaxToken> {
         trait_names(self.0)
     }
+    /// [`Self::traits`], each with the word that qualifies it (`engine.Motion`).
+    pub fn traits_qualified(self) -> Vec<(Option<&'a SyntaxToken>, &'a SyntaxToken)> {
+        trait_names_qualified(self.0)
+    }
     pub fn members(self) -> impl Iterator<Item = Member<'a>> {
         members_of(self.0)
     }
@@ -767,6 +874,10 @@ impl<'a> BlockItem<'a> {
     pub fn name(self) -> Option<&'a SyntaxToken> {
         name_token(self.0)
     }
+    /// `pub block Conveyor`: other mods can name it [X5].
+    pub fn is_pub(self) -> bool {
+        has_pub(self.0)
+    }
     /// The `block` word, where what is said of the item as a whole points.
     pub fn keyword(self) -> Option<&'a SyntaxToken> {
         self.0.token_text("block")
@@ -780,6 +891,10 @@ impl<'a> BlockItem<'a> {
     }
     pub fn traits(self) -> Vec<&'a SyntaxToken> {
         trait_names(self.0)
+    }
+    /// [`Self::traits`], each with the word that qualifies it (`engine.Motion`).
+    pub fn traits_qualified(self) -> Vec<(Option<&'a SyntaxToken>, &'a SyntaxToken)> {
+        trait_names_qualified(self.0)
     }
     /// Its members, read as a component's are: the checker says which a block may
     /// have (`var` is not one) [B2].
@@ -807,6 +922,10 @@ impl<'a> ItemItem<'a> {
     pub fn traits(self) -> Vec<&'a SyntaxToken> {
         trait_names(self.0)
     }
+    /// [`Self::traits`], each with the word that qualifies it (`engine.Motion`).
+    pub fn traits_qualified(self) -> Vec<(Option<&'a SyntaxToken>, &'a SyntaxToken)> {
+        trait_names_qualified(self.0)
+    }
     /// Its members, read as a component's: the checker says which an item may have.
     pub fn members(self) -> impl Iterator<Item = Member<'a>> {
         members_of(self.0)
@@ -831,6 +950,10 @@ impl<'a> BrushItem<'a> {
     /// Traits after its name, which a brush can't offer.
     pub fn traits(self) -> Vec<&'a SyntaxToken> {
         trait_names(self.0)
+    }
+    /// [`Self::traits`], each with the word that qualifies it (`engine.Motion`).
+    pub fn traits_qualified(self) -> Vec<(Option<&'a SyntaxToken>, &'a SyntaxToken)> {
+        trait_names_qualified(self.0)
     }
     /// Its members, read as a component's are: the checker says which a brush may
     /// have (settings, `on stroke`, `fn cell`, `fn mask` and its own functions) [E2, E3].
@@ -952,11 +1075,27 @@ impl<'a> SettingMember<'a> {
     pub fn name(self) -> Option<&'a SyntaxToken> {
         name_token(self.0)
     }
+    /// `pub let speed = 2m/s`: other mods read it [X4].
+    pub fn is_pub(self) -> bool {
+        has_pub(self.0)
+    }
+    /// `internal let` at the top of a file, which the checker refuses [D4].
+    pub fn internal(self) -> Option<&'a SyntaxToken> {
+        self.0
+            .tokens()
+            .take_while(|t| t.text != "let")
+            .find(|t| t.kind == K::Ident && t.text == "internal")
+    }
     pub fn ty(self) -> Option<TypeRef<'a>> {
         self.0.nodes().find_map(TypeRef::cast)
     }
     pub fn init(self) -> Option<Expr<'a>> {
         self.0.nodes().find_map(Expr::cast)
+    }
+    /// Its old names, newest first: `let reach = 4m was range` [A1; the owner's
+    /// decision, 2026-12-05].
+    pub fn was(self) -> Vec<&'a SyntaxToken> {
+        was_names(self.0)
     }
 }
 
@@ -1101,6 +1240,27 @@ impl<'a> TypeRef<'a> {
         self.0.node(K::RefMark).is_some()
     }
     /// The components a `with` clause names: `Player with CoinPurse`.
+    /// The `with` list's components, each with the mod that qualifies it:
+    /// `(Some(beltworks), Conveyor)` of `with beltworks.Conveyor` [X1].
+    pub fn with_qualified(self) -> Vec<(Option<&'a SyntaxToken>, &'a SyntaxToken)> {
+        let mut out = Vec::new();
+        let Some(w) = self.0.node(K::WithClause) else {
+            return out;
+        };
+        let mut module = None;
+        for n in w.nodes() {
+            match n.kind {
+                K::ModQualifier => module = n.token_kind(K::Ident),
+                K::Name => {
+                    if let Some(t) = n.token_kind(K::Ident) {
+                        out.push((module.take(), t));
+                    }
+                }
+                _ => {}
+            }
+        }
+        out
+    }
     pub fn with(self) -> Vec<&'a SyntaxToken> {
         self.0
             .node(K::WithClause)
@@ -1650,6 +1810,11 @@ impl<'a> ForStmt<'a> {
             .filter(|n| n.kind == K::Name)
             .nth(1)
             .and_then(|n| n.token_kind(K::Ident))
+    }
+    /// The type after the loop's name, `Entity with Effects` of `for foe: Entity with
+    /// Effects in entities`: the loop runs for the items that match [M8].
+    pub fn filter(self) -> Option<TypeRef<'a>> {
+        self.0.nodes().find_map(TypeRef::cast)
     }
     pub fn list(self) -> Option<Expr<'a>> {
         self.0.nodes().find_map(Expr::cast)

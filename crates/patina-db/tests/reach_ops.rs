@@ -239,6 +239,101 @@ fn predicted_code_puts_them_in_server_blocks() {
     linked(build_with(&backend, &[("zap.pta", &fixed)], a));
 }
 
+// ---- An exact hit [P5; owner-hits] -----------------------------------------------------
+
+const STRIKE: &str = "component Trap {
+    sync var sprung = 0
+    on use(other) {
+        sprung += 1
+        other.damage(3.0, kind: @base:fire, by: entity, region: @base:head)
+        let missed: HitRegion? = none
+        other.damage(1.0, kind: @base:fire, region: missed)
+        other.damage(2.0, kind: @base:fire)
+    }
+}
+";
+
+/// `entity.damage(…, region:)`: with a region it is the engine's exact hit,
+/// `EntityOp::DealHit`, `DealDamage`'s fields and the region's key, which the
+/// engine's own schema reads back; a region that is `none` when the call runs is
+/// area damage, and a call that leaves it out is the area damage it always was.
+#[test]
+fn damage_given_a_region_is_an_exact_hit() {
+    let Some(backend) = backend() else { return };
+    let mut a = trap_assets();
+    a.add("hit_region", "base:head");
+    let linked = linked(build_with(&backend, &[("trap.pta", STRIKE)], a));
+    for name in ["patina.host.entity.damage", "patina.host.entity.damage_at"] {
+        assert!(linked.pir.function(name).is_some(), "no `{name}`");
+    }
+    let seen: Seen = Default::default();
+    let mut run = Run::new(&linked, host(&seen));
+    run.dispatch("Trap", "use", POST, USER).unwrap();
+    assert_eq!(run.host().journal.last(), Some(&"commit"));
+    let ops: Vec<Value> = seen
+        .0
+        .borrow()
+        .iter()
+        .map(|o| decode(&backend, o))
+        .collect();
+    assert_eq!(ops.len(), 3, "{ops:#?}");
+
+    let (name, hit) = variant(&ops[0]);
+    assert_eq!(name, "DealHit");
+    let d = at(hit, "damage");
+    assert_eq!(entity(at(d, "target")), USER.0);
+    assert_eq!(by(d.field("attacker").unwrap()), Some(POST.1));
+    assert_eq!(uint(at(d, "damage_type")), 7);
+    assert_eq!(f32_of(at(d, "amount")), 3.0);
+    assert_eq!(at(hit, "region"), &Value::Str("base:head".into()));
+
+    // `none` when the call runs: area damage.
+    let (name, d) = variant(&ops[1]);
+    assert_eq!(name, "DealDamage");
+    assert_eq!(by(d.field("attacker").unwrap()), None);
+    assert_eq!(f32_of(at(d, "amount")), 1.0);
+
+    // No `region:` at all: the plain damage call.
+    let (name, d) = variant(&ops[2]);
+    assert_eq!(name, "DealDamage");
+    assert_eq!(f32_of(at(d, "amount")), 2.0);
+}
+
+/// A mod that never gives a region has no code for one: `region: none` written
+/// out is the plain call, byte for byte, as leaving it out is.
+#[test]
+fn damage_without_a_region_is_unchanged() {
+    let Some(backend) = backend() else { return };
+    let mut a = trap_assets();
+    a.add("hit_region", "base:head");
+    let build = |body: &str| {
+        linked(build_with(
+            &backend,
+            &[("trap.pta", &trap(body))],
+            a.clone(),
+        ))
+    };
+    let plain = build(
+        "        other.damage(1.0, kind: @base:fire)
+",
+    );
+    let none = build(
+        "        other.damage(1.0, kind: @base:fire, region: none)
+",
+    );
+    assert!(plain.pir.function("patina.host.entity.damage_at").is_none());
+    let names = |l: &patina_manifold::Linked| -> Vec<String> {
+        l.pir.functions.iter().map(|f| f.name.clone()).collect()
+    };
+    assert_eq!(names(&plain), names(&none), "`region: none` is no region");
+    let exact = build(
+        "        other.damage(1.0, kind: @base:fire, region: @base:head)
+",
+    );
+    assert!(exact.pir.function("patina.host.entity.damage_at").is_some());
+    assert!(exact.pir.function("patina.host.entity.damage").is_none());
+}
+
 // ---- What they cost in a mod's bytes ------------------------------------------------
 
 /// The shipped bytes (the component without its two names sections) of mod `game`

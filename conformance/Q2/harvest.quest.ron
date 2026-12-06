@@ -1,0 +1,10 @@
+// Q2: a chapter; `Collect(…)` builds the pub struct of that name.
+Chapter(
+    id: "game:harvest",
+    title: "The First Harvest",
+    quests: [
+        (id: "first_seeds", title: "Seeds of Change", at: (x: 0, y: 0),
+         tasks: [(id: "seeds", kind: Collect(item: "base:wheat_seeds", count: 16)),
+                 (id: "bread", kind: Collect(item: "base:bread"))]),   // count: the default, 1
+    ],
+)

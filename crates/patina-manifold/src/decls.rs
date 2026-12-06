@@ -14,7 +14,10 @@ use patina_host::{HostBundle, Value};
 use patina_sema::{Audience, ComponentSig, Const, HostPrelude, Repr, Ty};
 
 /// `CoinPurse` → `coin_purse`.
+/// A dependency's component held under its mod's name (`beltworks.Conveyor`, X1)
+/// is keyed by its own name.
 pub fn snake(name: &str) -> String {
+    let name = name.rsplit('.').next().unwrap_or(name);
     let mut out = String::new();
     for (i, c) in name.chars().enumerate() {
         if c.is_ascii_uppercase() {
@@ -34,6 +37,15 @@ pub fn snake(name: &str) -> String {
 /// data is then `Words` in its schema and read as the engine's message.
 pub fn data_words(bundle: &HostBundle) -> bool {
     bundle.description.features.get("data_words") == Some(&true)
+}
+
+/// Whether a data kind clients load may name an entry of a registry only servers
+/// load (a loot table, a team kind), checked on the server at load and kept
+/// unchecked on a client (`data_server_keys`; Patina question 25, the owner's
+/// decision of 2026-12-05): such a field is then a `Key` in the mod's schema, else
+/// its key as a `String`.
+pub fn data_server_keys(bundle: &HostBundle) -> bool {
+    bundle.description.features.get("data_server_keys") == Some(&true)
 }
 
 /// Whether the engine makes words written in data for a component field with the
@@ -83,6 +95,30 @@ impl Part {
     pub fn slot(&self, c: &ComponentSig, i: usize) -> usize {
         if self.settings { c.vars.len() + i } else { i }
     }
+
+    /// Whether a screen can read the part: a synced var's (a screen shows only a
+    /// `sync` var, P0603). An optional whose none is a value its type never takes
+    /// (`Task?`, a placed thing's, a handle's) travels in it as the engine's
+    /// `Option`, so a screen reads none as nothing, not as that value [R9-4; the
+    /// owner's decision, 2026-12-05].
+    pub fn screen_reads(&self) -> bool {
+        !self.settings && self.audience != Audience::Server
+    }
+
+    /// Whether member type `ty` of the part travels in the cell format
+    /// ([`crate::start::in_cells`]): an optional of a niche tags itself in a part a
+    /// screen reads ([`Self::screen_reads`]).
+    pub fn in_cells(&self, ty: Ty) -> bool {
+        crate::start::in_cells(ty) || (self.screen_reads() && tagged_niche(ty))
+    }
+}
+
+/// Whether `ty` is an optional carried as its value, none being the value its type
+/// never takes (`Task?`, `Team?`, `Cue?`), that is not an enum's: an optional enum
+/// is the engine's `Option` wherever it is. In a part a screen reads it is an `Option`
+/// too ([`Part::screen_reads`]) [R9-4].
+pub fn tagged_niche(ty: Ty) -> bool {
+    matches!(ty, Ty::Opt(t) if t.has_niche() && !matches!(*t, Ty::Enum(_)))
 }
 
 /// A component's parts: the base part first, then each synced audience in use, then
@@ -312,9 +348,14 @@ fn field_kind(ty: Ty, prelude: &HostPrelude, registries: &BTreeMap<String, Strin
         // its machine gave it [tags-and-cues].
         Ty::Host(h) if matches!(h.repr, Repr::Placed | Repr::Handle) => Value::unit("I64"),
         Ty::Bool => Value::unit("Bool"),
-        Ty::Float | Ty::Angle | Ty::Time | Ty::Distance | Ty::Speed | Ty::Rate => {
-            Value::unit("F64")
-        }
+        Ty::Float
+        | Ty::Angle
+        | Ty::Time
+        | Ty::Distance
+        | Ty::Speed
+        | Ty::Acceleration
+        | Ty::Spin
+        | Ty::Rate => Value::unit("F64"),
         // A list setting: the engine's list of its items' kind, an asset's
         // reference too [T3].
         Ty::List(item) => Value::variant("List", field_kind(*item, prelude, registries)),
@@ -412,6 +453,20 @@ pub fn part_schema(
             } else {
                 ty
             };
+            // A placed thing a setting points at: the engine's entity reference, which
+            // its `Reference` control needs [M1].
+            if part.settings && c.settings[i].placed {
+                return (name.to_string(), Value::unit("EntityRef"));
+            }
+            // An optional of a niche a screen reads: the engine's `Option` of its
+            // value, so none is nothing there [R9-4].
+            if let Ty::Opt(inner) = ty
+                && part.in_cells(ty)
+                && tagged_niche(ty)
+            {
+                let kind = field_kind(*inner, prelude, registries);
+                return (name.to_string(), Value::variant("Option", kind));
+            }
             (name.to_string(), field_kind(ty, prelude, registries))
         })
         .collect()
@@ -445,6 +500,12 @@ pub fn default_bytes(
     };
     for &i in &part.vars {
         let (name, ty, init) = part.member(c, i);
+        // A placed thing a setting points at: unset, an entity reference to nothing
+        // (its handle and its lasting id, both 0) [M1].
+        if part.settings && c.settings[i].placed {
+            out.extend([0, 0]);
+            continue;
+        }
         // An asset, or a list of them: no reference (a dense id of 0, a list of
         // none), with the keys in [`default_data`].
         if asset_registry(ty, prelude, registries).is_some()
@@ -467,7 +528,8 @@ pub fn default_bytes(
             continue;
         }
         let cells = crate::start::cells(ty, init, text).map_err(|e| format!("`{name}`: {e}"))?;
-        crate::start::encode(ty, &cells, &mut out).map_err(|e| format!("`{name}`: {e}"))?;
+        crate::start::encode_as(ty, &cells, part.in_cells(ty), &mut out)
+            .map_err(|e| format!("`{name}`: {e}"))?;
     }
     Ok(out)
 }
@@ -530,6 +592,7 @@ fn map_record(kv: patina_sema::ty::Interned<(Ty, Ty)>) -> Ty {
         name: String::new(),
         fields: vec![("key".into(), kv.0), ("value".into(), kv.1)],
         unique: false,
+        host: false,
     })
 }
 
@@ -607,9 +670,14 @@ fn record_bytes(
 /// kind ([`field_kind`]): 0, false, the first case, empty text, none, no items.
 fn zero_bytes(ty: Ty, out: &mut Vec<u8>) {
     match ty {
-        Ty::Float | Ty::Angle | Ty::Time | Ty::Distance | Ty::Speed | Ty::Rate => {
-            out.extend_from_slice(&0f64.to_le_bytes())
-        }
+        Ty::Float
+        | Ty::Angle
+        | Ty::Time
+        | Ty::Distance
+        | Ty::Speed
+        | Ty::Acceleration
+        | Ty::Spin
+        | Ty::Rate => out.extend_from_slice(&0f64.to_le_bytes()),
         Ty::Host(h) if h.repr == Repr::Point => out.extend_from_slice(&[0; 24]),
         // A block's place: three varints of 0 [B6; areas].
         Ty::Host(h) if h.repr == Repr::BlockPos => out.extend_from_slice(&[0; 3]),
@@ -679,30 +747,51 @@ pub fn default_data(
 fn setting_meta(c: &ComponentSig, i: usize, input: &DeclInput<'_>) -> Value {
     let (prelude, registries) = (input.prelude, input.asset_registries);
     let s = &c.settings[i];
+    // A component (the mod's or a dependency's) by its key, in its mod's namespace
+    // (`base:zone`) [M1].
+    let key_of = |name: &str| {
+        let c = input
+            .components
+            .iter()
+            .chain(input.foreign)
+            .find(|c| c.is_component() && c.name == name)?;
+        let ns = input
+            .prelude
+            .key_ns(c.foreign.as_deref().unwrap_or(input.mod_id));
+        Some(Value::str(format!("{ns}:{}", snake(name))))
+    };
     let control = match s.ty {
+        // A placed thing an editor picks in the viewport (`let hill: Zone`): the
+        // engine's reference, to a placed thing in the same world carrying what the
+        // type names (`Zone`, or a `with` list). The engine refuses code's despawn of
+        // the thing while the setting points at it, and clears the setting when the
+        // thing is destroyed (`on settings_changed(.cleared)`). It is not `required`:
+        // the engine would fail every read of the settings while it is unset, and
+        // only a read of this one fails, naming it [M1].
+        _ if s.placed => {
+            let mut with: Vec<Value> = Vec::new();
+            let named = s.named.as_ref().map(|(n, _)| n.as_str());
+            for name in named
+                .into_iter()
+                .chain(s.with.iter().map(|(n, _)| n.as_str()))
+            {
+                if let Some(key) = key_of(name)
+                    && !with.contains(&key)
+                {
+                    with.push(key);
+                }
+            }
+            Value::variant("Reference", Value::record([("with", Value::List(with))]))
+        }
         // A picker of the registry's assets, in the inspector. `Prefab with Enemy`
         // names the mod's `Enemy`: the picker offers the prefabs that carry it, and
         // the engine refuses one that does not, at start-up (the setting's default)
         // and when the setting is changed. (From engine `29b90ac58`; before it the
         // engine checked the requirement against the wrong prefab.)
         t if asset_registry(t, prelude, registries).is_some() => {
-            let with = s
-                .with
-                .iter()
-                .filter(|(name, _)| {
-                    input
-                        .components
-                        .iter()
-                        .any(|c| c.is_component() && c.name == *name)
-                })
-                .map(|(name, _)| {
-                    Value::str(format!(
-                        "{}:{}",
-                        input.prelude.key_ns(input.mod_id),
-                        snake(name)
-                    ))
-                })
-                .collect();
+            // A dependency's component (`Prefab with Zone`) is keyed in its mod's
+            // namespace (`base:zone`) [M1].
+            let with = s.with.iter().filter_map(|(name, _)| key_of(name)).collect();
             Value::variant("Asset", Value::record([("with", Value::List(with))]))
         }
         // How often, a second [T5]: the engine's `Rate(Plain)`.
@@ -932,6 +1021,9 @@ pub struct DeclInput<'a> {
     pub brains: bool,
     pub mod_id: &'a str,
     pub components: &'a [ComponentSig],
+    /// The dependencies' `pub` components the mod names: a `Prefab with Zone`
+    /// setting's requirement is keyed in its mod's namespace [M1].
+    pub foreign: &'a [ComponentSig],
     pub prelude: &'a HostPrelude,
     pub systems: &'a [SystemDecl],
     /// The client side's systems: client code's frame system [P6; rung 14].
@@ -944,6 +1036,8 @@ pub struct DeclInput<'a> {
     pub drafts: &'a [String],
     /// `[permissions] uses`.
     pub uses: &'a [String],
+    /// The nodes and limits the mod's `mod.toml` declares [TIER-2 A2].
+    pub declared: &'a crate::package::Declared,
     /// The mod's amount types, by index.
     pub amounts: &'a [String],
     /// The amount types of `amounts` that are a dependency's, by index, each with
@@ -1225,11 +1319,24 @@ pub struct FunctionDecl {
     /// The other mods that may call it (`FunctionDecl::callers`, declarations v18):
     /// none, any dependent; an empty list, its own mod alone (`internal fn`).
     pub callers: Option<Vec<String>>,
-    /// It runs with the platform domains a system of the mod has ([`domains`]): a
-    /// predicted handler, whose `server { }` blocks have an ordinary handler's
-    /// powers. A function the engine calls compute-only (an upgrade, a motion's
-    /// step) declares none.
-    pub domains: bool,
+    /// The platform domains it runs with ([`domains`]).
+    pub domains: FnDomains,
+}
+
+/// The platform domains a function the engine or another mod calls runs with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FnDomains {
+    /// None: a function the engine calls compute-only (an upgrade, a motion's
+    /// step), which reaches nothing through the host.
+    None,
+    /// A system's domains, to read only: a function that computes only but may
+    /// look at the world (a `Script` a data entry names [Q1], a creature's score,
+    /// condition or target hook [H3]), and the calls of the mod's own code.
+    Read,
+    /// The domains a system of the mod has: a predicted handler, whose
+    /// `server { }` blocks have an ordinary handler's powers, a function another
+    /// mod calls, a creature's task.
+    System,
 }
 
 /// The platform domains the mod's code runs with (`DomainAccess`), for a system and
@@ -1238,13 +1345,18 @@ pub struct FunctionDecl {
 ///
 /// `brains`: the mod's code tells an entity's brain something (the path
 /// follower), which is the engine's `Ai` domain; a mod that does not declares the
-/// one domain it always did.
+/// one domain it always did. `write`: each domain is written as well as read.
 fn domains(brains: bool) -> Value {
+    domains_to(brains, true)
+}
+
+/// [`domains`], written too or read only.
+fn domains_to(brains: bool, write: bool) -> Value {
     let domain = |name: &str| {
         Value::record([
             ("domain", Value::unit(name)),
             ("read", Value::Bool(true)),
-            ("write", Value::Bool(true)),
+            ("write", Value::Bool(write)),
         ])
     };
     let mut all = vec![domain("Entity")];
@@ -1295,10 +1407,40 @@ pub fn amount_kind_files(key_ns: &str, mod_id: &str, amounts: &[String]) -> Vec<
 
 /// The part of a component a block needs that its cell keeps: the part of its vars
 /// (one audience: the checker holds it), none when it has no vars [B3; blocks-1b].
+/// Its coins are not in it (they are in the engine's cells on the block, nothing
+/// of them in the record), and a map of items or coins is last: the record's
+/// schema declares the maps' rows as one opaque field, which the engine takes only
+/// last [B3].
 pub fn held_part(c: &ComponentSig) -> Option<Part> {
-    parts(c)
+    let kept = |i: &usize| !matches!(c.vars[*i].ty, Ty::Amount(_));
+    let mut part = parts(c)
         .into_iter()
-        .find(|p| !p.settings && !p.vars.is_empty())
+        .find(|p| !p.settings && p.vars.iter().any(kept))?;
+    let (rows, mut plain): (Vec<usize>, Vec<usize>) = part
+        .vars
+        .iter()
+        .copied()
+        .filter(kept)
+        .partition(|&i| patina_sema::blocks::held_in_cells(c.vars[i].ty));
+    plain.extend(rows);
+    part.vars = plain;
+    Some(part)
+}
+
+/// Whether a component a block needs keeps anything in the engine's item cells on
+/// the block: coins, or a map of items or coins [B3].
+pub fn holds_cells(c: &ComponentSig) -> bool {
+    c.vars
+        .iter()
+        .any(|v| patina_sema::blocks::held_in_cells(v.ty))
+}
+
+/// Whether the held part is the component's own part as it is (no coins left out,
+/// nothing moved last): then its codecs are that part's.
+pub fn held_part_is_own(c: &ComponentSig, part: &Part) -> bool {
+    parts(c)
+        .iter()
+        .any(|p| p.local_id == part.local_id && p.vars == part.vars)
 }
 
 /// The block component a component the mod's blocks need is kept in, by the part's
@@ -1311,7 +1453,8 @@ pub fn held_key(key_ns: &str, part: &Part) -> String {
 /// cells (`data/block_components/<part>.ron`, the engine's `manifold:block_component`)
 /// [B3; blocks-1b]: its vars as the part's codec writes them, at the part's persist
 /// version, sent with the chunk when they are `sync`, on the cells of the blocks that
-/// need it, at most 64 KB a record.
+/// need it, at most 64 KB a record, brought back by an editor's revert unless it
+/// keeps items or coins (`undo`).
 pub fn block_component_files(
     key_ns: &str,
     components: &[ComponentSig],
@@ -1331,7 +1474,7 @@ pub fn block_component_files(
             continue;
         }
         let Some(part) = held_part(c) else { continue };
-        let schema: Vec<String> = part
+        let mut schema: Vec<String> = part
             .vars
             .iter()
             .filter_map(|&i| {
@@ -1340,10 +1483,34 @@ pub fn block_component_files(
                 Some(format!("        (name: \"{}\", kind: {kind}),\n", v.name))
             })
             .collect();
+        // The rows of its maps of items or coins, last and opaque to the engine,
+        // named after the first: each entry's value is in a cell of its own [B3].
+        if let Some(&first) = part
+            .vars
+            .iter()
+            .find(|&&i| patina_sema::blocks::held_in_cells(c.vars[i].ty))
+        {
+            schema.push(format!(
+                "        (name: \"{}\", kind: Opaque),\n",
+                c.vars[first].name
+            ));
+        }
         let replicate = match part.audience {
             Audience::Server => "None",
             _ => "ToAll",
         };
+        // A `sync(viewers)` record reaches the players with a screen open on its
+        // cell [C4]; the rest, everyone with its chunk.
+        let audience = match part.audience {
+            Audience::Viewers => "Viewers",
+            _ => "Public",
+        };
+        // What an editor's revert brings back with the block: the record of a
+        // component that keeps only values, as the engine's default does; never
+        // that of one keeping items or coins, whose cells the engine keeps out of
+        // undo as it keeps every container's contents, so a revert can't bring back
+        // rows whose items have dropped [B3].
+        let undo = if holds_cells(c) { "Exclude" } else { "Include" };
         let needing: Vec<String> = components
             .iter()
             .filter(|b| b.is_block() && b.needs.iter().any(|n| n.component == c.name))
@@ -1352,7 +1519,7 @@ pub fn block_component_files(
         out.push((
             format!("data/block_components/{}.ron", part.local_id),
             format!(
-                "// Generated by patina from `{}`, kept on the cells of the blocks that need it ({}).\nBlockComponent(\n    id: \"{}\",\n    codec: Dynamic,\n    schema: [\n{}    ],\n    persist: {},\n    audience: Public,\n    replicate: {replicate},\n    applies_to: \"{}\",\n    max_bytes: 65536,\n)\n",
+                "// Generated by patina from `{}`, kept on the cells of the blocks that need it ({}).\nBlockComponent(\n    id: \"{}\",\n    codec: Dynamic,\n    schema: [\n{}    ],\n    persist: {},\n    audience: {audience},\n    replicate: {replicate},\n    applies_to: \"{}\",\n    max_bytes: 65536,\n    undo: {undo},\n)\n",
                 c.name,
                 needing.join(", "),
                 held_key(key_ns, &part),
@@ -1493,22 +1660,29 @@ pub fn encode(bundle: &HostBundle, input: &DeclInput<'_>) -> Result<Vec<u8>, Str
                             "version",
                             Value::Uint(u64::from((input.persist)(&p.local_id))),
                         ),
-                        // A var's old names, newest first (`was`) [O5].
+                        // A var's old names, newest first (`was`) [O5], and a
+                        // setting's in the settings part, so a placed thing's saved
+                        // value carries over [A1; the owner's decision, 2026-12-05].
                         (
                             "was",
                             Value::list(
                                 p.vars
                                     .iter()
-                                    .filter(|_| !p.settings)
-                                    .map(|&i| &c.vars[i])
-                                    .filter(|v| !v.was.is_empty())
-                                    .map(|v| {
+                                    .map(|&i| {
+                                        if p.settings {
+                                            (&c.settings[i].name, &c.settings[i].was)
+                                        } else {
+                                            (&c.vars[i].name, &c.vars[i].was)
+                                        }
+                                    })
+                                    .filter(|(_, was)| !was.is_empty())
+                                    .map(|(name, was)| {
                                         Value::record([
-                                            ("path", Value::str(v.name.clone())),
+                                            ("path", Value::str(name.clone())),
                                             (
                                                 "names",
                                                 Value::list(
-                                                    v.was.iter().map(|w| Value::str(w.clone())),
+                                                    was.iter().map(|w| Value::str(w.clone())),
                                                 ),
                                             ),
                                         ])
@@ -1832,10 +2006,35 @@ pub fn encode(bundle: &HostBundle, input: &DeclInput<'_>) -> Result<Vec<u8>, Str
         ("client", Value::list([manifest(client_systems)])),
         (
             "permissions",
-            Value::record([(
-                "uses",
-                Value::list(input.uses.iter().map(|u| Value::str(u.clone()))),
-            )]),
+            Value::record([
+                (
+                    "uses",
+                    Value::list(input.uses.iter().map(|u| Value::str(u.clone()))),
+                ),
+                (
+                    "declare",
+                    Value::list(input.declared.nodes.iter().map(|(name, admin)| {
+                        Value::record([
+                            ("name", Value::str(name.clone())),
+                            (
+                                "default",
+                                Value::unit(if *admin { "Admin" } else { "Player" }),
+                            ),
+                        ])
+                    })),
+                ),
+                (
+                    "limits",
+                    Value::list(input.declared.limits.iter().map(|l| {
+                        Value::record([
+                            ("name", Value::str(l.name.clone())),
+                            ("default_player", Value::Int(l.player)),
+                            ("default_admin", Value::Int(l.admin)),
+                            ("max", Value::Int(l.max)),
+                        ])
+                    })),
+                ),
+            ]),
         ),
         (
             "runtime",
@@ -1975,12 +2174,19 @@ pub fn encode(bundle: &HostBundle, input: &DeclInput<'_>) -> Result<Vec<u8>, Str
                     ),
                     (
                         "function_domains",
-                        Value::list(input.functions.iter().filter(|f| f.domains).map(|f| {
-                            Value::record([
-                                ("function", Value::Uint(f.id)),
-                                ("domains", domains(input.brains)),
-                            ])
-                        })),
+                        Value::list(
+                            input
+                                .functions
+                                .iter()
+                                .filter(|f| f.domains != FnDomains::None)
+                                .map(|f| {
+                                    let write = f.domains == FnDomains::System;
+                                    Value::record([
+                                        ("function", Value::Uint(f.id)),
+                                        ("domains", domains_to(input.brains, write)),
+                                    ])
+                                }),
+                        ),
                     ),
                     (
                         "brain_hooks",
@@ -2122,7 +2328,7 @@ pub fn encode(bundle: &HostBundle, input: &DeclInput<'_>) -> Result<Vec<u8>, Str
                                 // what that code calls.
                                 (
                                     "calls",
-                                    if f.domains {
+                                    if f.domains != FnDomains::None {
                                         methods()
                                     } else {
                                         Value::List(vec![])

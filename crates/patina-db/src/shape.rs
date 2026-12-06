@@ -99,9 +99,16 @@ fn param(p: &HandlerParam, s: &mut Sides) {
         with_at,
         with_ranges,
         default,
+        held,
     } = p;
     s.what(&(name, label, ty, filter, with, default));
     s.place(&(name_range, with_at, with_ranges));
+    // The component a parameter takes (`d: Door`) [the owner's decision,
+    // 2026-12-05].
+    if let Some((c, at)) = held {
+        s.what(c);
+        s.place(at);
+    }
 }
 
 fn var(v: &VarSig, s: &mut Sides) {
@@ -113,9 +120,15 @@ fn var(v: &VarSig, s: &mut Sides) {
         init,
         was,
         public,
+        held,
     } = v;
     s.what(&(name, ty, audience, init, was, public));
     s.place(name_range);
+    // The component a var keeps (`var hill: Zone?`) [M1].
+    if let Some((c, at)) = held {
+        s.what(c);
+        s.place(at);
+    }
 }
 
 fn setting(x: &SettingSig, s: &mut Sides) {
@@ -132,8 +145,21 @@ fn setting(x: &SettingSig, s: &mut Sides) {
         named,
         carries,
         range,
+        public,
+        placed,
+        was,
     } = x;
-    s.what(&(name, ty, init, init_text, plain_number, tooltip));
+    s.what(&(
+        name,
+        ty,
+        init,
+        init_text,
+        plain_number,
+        tooltip,
+        public,
+        placed,
+        was,
+    ));
     s.what(&range.as_ref().map(|r| (&r.low, &r.high, &r.step, &r.text)));
     s.what(&(
         with.iter().map(|w| &w.0).collect::<Vec<_>>(),
@@ -291,6 +317,7 @@ fn component(c: &ComponentSig, s: &mut Sides) {
         internal_fns,
         gizmo_for,
         glue_for,
+        consts,
     } = c;
     // An item's merge rules and `Carried` [items-1]: said only for an item.
     if let Some(item) = item {
@@ -349,6 +376,12 @@ fn component(c: &ComponentSig, s: &mut Sides) {
     s.place(&(name_range, client));
     vars.iter().for_each(|v| var(v, s));
     settings.iter().for_each(|x| setting(x, s));
+    // A file's top-level constants [D4]: said only when there are some, so every
+    // other shape is what it was.
+    if !consts.is_empty() {
+        s.what(&consts.len());
+        consts.iter().for_each(|x| setting(x, s));
+    }
     needs.iter().for_each(|n| need(n, s));
     events.iter().for_each(|e| event(e, s));
     fns.iter().for_each(|f| function(f, s));
@@ -370,8 +403,12 @@ fn strukt(x: &StructSig, s: &mut Sides) {
         file,
         name_range,
         refs,
+        scripts,
+        any_of,
     } = x;
-    s.what(&(name, ty, defaults, broken, traits, public, file, refs));
+    s.what(&(
+        name, ty, defaults, broken, traits, public, file, refs, scripts, any_of,
+    ));
     s.place(&(field_ranges, name_range));
 }
 
@@ -383,8 +420,9 @@ fn trait_sig(t: &TraitSig, s: &mut Sides) {
         public,
         file,
         name_range,
+        data_held,
     } = t;
-    s.what(&(name, events, public, file, fns.len()));
+    s.what(&(name, events, public, file, fns.len(), data_held));
     s.place(name_range);
     for f in fns {
         let TraitFn {
@@ -423,8 +461,13 @@ pub fn host(prelude: &HostPrelude) -> Key {
         publics: _,
         deprecated: _,
         clashes: _,
+        held_types: _,
+        type_files: _,
         shadowed: _,
         host_enums: _,
+        host_payloads: _,
+        host_structs: _,
+        host_traits: _,
         // Hashed with the payloads they belong to ([`types`]).
         case_defaults: _,
         case_sums: _,
@@ -434,7 +477,13 @@ pub fn host(prelude: &HostPrelude) -> Key {
         component_keys: _,
         screens: _,
         key_namespaces: _,
+        aliases: _,
         text_per_reader,
+        imports: _,
+        dep_components: _,
+        dep_viewers: _,
+        data_scripts: _,
+        scripts_offered: _,
     } = prelude;
     // These hold no source positions of the mod, and their `Debug` text names every
     // field they have.
@@ -466,8 +515,13 @@ pub fn types(prelude: &HostPrelude, host: Key, s: &mut Sides) {
         publics,
         deprecated,
         clashes,
+        held_types,
+        type_files,
         shadowed,
         host_enums: _,
+        host_payloads: _,
+        host_structs: _,
+        host_traits: _,
         case_defaults,
         case_sums,
         data_kinds,
@@ -475,7 +529,13 @@ pub fn types(prelude: &HostPrelude, host: Key, s: &mut Sides) {
         component_keys,
         screens,
         key_namespaces,
+        aliases,
         text_per_reader: _,
+        imports,
+        dep_components,
+        dep_viewers,
+        data_scripts,
+        scripts_offered,
     } = prelude;
     // Whose the mod is, what it depends on, and whose each type is: a body's check
     // names them and resolves by them. And the screens it knows: where a close is
@@ -494,7 +554,19 @@ pub fn types(prelude: &HostPrelude, host: Key, s: &mut Sides) {
         component_keys,
         screens,
         key_namespaces,
+        // And a dependency's `sync(viewers)` vars: which screens client code opens
+        // [A5].
+        (
+            imports,
+            dep_components,
+            data_scripts,
+            scripts_offered,
+            dep_viewers,
+        ),
     ));
+    // The mod's table of its dependencies' types held by their mod's name, and which
+    // file is whose surface [X1].
+    s.what(&(held_types, type_files));
     // A mod's files add only enums, structs, traits and enums with values; the rest
     // is the host's, hashed once. Their lengths say so if that ever changes.
     s.what(&(
@@ -551,6 +623,25 @@ pub fn types(prelude: &HostPrelude, host: Key, s: &mut Sides) {
         s.what(&(name, cases, public));
     }
     structs.iter().for_each(|x| strukt(x, s));
+    // Type aliases, spelled out: a file's code reads them as their types [F12].
+    for a in aliases {
+        let patina_sema::prelude::AliasSig {
+            name,
+            ty,
+            base,
+            with,
+            own_with,
+            public,
+            file,
+            name_range,
+            origin,
+            written,
+        } = a;
+        let own: Vec<&String> = own_with.iter().map(|(w, _)| w).collect();
+        s.what(&(name, ty, base, with, own, public, file, origin, written));
+        let ranges: Vec<&patina_syntax::TextRange> = own_with.iter().map(|(_, r)| r).collect();
+        s.place(&(name_range, ranges));
+    }
     traits.iter().for_each(|t| trait_sig(t, s));
 }
 

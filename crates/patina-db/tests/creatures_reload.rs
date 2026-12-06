@@ -148,6 +148,8 @@ fn compile(backend: &Backend, src: &str) -> Compiled {
 /// frames and wake.
 fn paused_on(old: &Compiled) -> (Vec<patina_interp::world::FrameRec>, i64) {
     let mut w = World::new(old);
+    // Its nest is set (a placed thing's setting read unset fails the run).
+    w.set_var("Magpie", "nest", &[Val::I64(9000)]);
     let creature = Creature::install(&mut w);
     creature.borrow_mut().carry = Some(nugget());
     let hide = qualified(old, "Magpie.hide_treasure");

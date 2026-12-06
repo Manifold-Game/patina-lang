@@ -1,0 +1,26 @@
+// A ring: active only in the ring slot its kind lists (`manifold:equippable`), a
+// slot this mod declares in data. It counts its equips, and says which slot it was
+// put on: 1 for the ring slot, 2 another equipment slot, 3 carried. Taken off (moved
+// back into the bag), it counts that on its stack where it is now, and is on nothing.
+item Ring {
+    sync var worn = 0
+    sync var at = 0
+    sync var off = 0
+
+    on equipped(slot: Slot) {
+        worn += 1
+        match slot {
+            .equipment(key) => {
+                at = if key == "patina-r7-proofs-4-e:ring" { 1 } else { 2 }
+            }
+            .carried => {
+                at = 3
+            }
+        }
+    }
+
+    on unequipped {
+        off += 1
+        at = 0
+    }
+}

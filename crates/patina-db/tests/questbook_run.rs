@@ -547,6 +547,8 @@ const ANNE: Player = Player {
 enum Seen<'a> {
     Picked(&'a str, i64),
     Killed(&'a str),
+    /// base's `Happened.entered(zone, amount)`: a zone of this archetype entered.
+    Entered(&'a str, i64),
 }
 
 /// `happened(player, what)` heard by the questbook on the carrier. A pickup is in
@@ -570,6 +572,7 @@ fn happened(run: &mut Run<'_>, world: &Rc<RefCell<World>>, p: Player, what: Seen
     let b = match what {
         Seen::Picked(kind, amount) => b.uint(0).text(kind).int(amount),
         Seen::Killed(kind) => b.uint(1).text(kind),
+        Seen::Entered(zone, amount) => b.uint(6).text(zone).int(amount),
     };
     let bytes = b.done();
     const AT: u32 = 3 << 20;
@@ -2634,6 +2637,101 @@ fn the_pipelines_events_are_heard_through_vitals() {
     );
 }
 
+/// The owner's decision 6 (2026-12-04): where an exact hit landed is heard through
+/// `Vitals` as `on vitals.hit(region, by, killed)`, the region of the rig by its key
+/// (the engine's `HitRegion` record, straight after the hit's `DamageApplied`). A
+/// handler names as many of the three as it wants.
+#[test]
+fn a_hit_is_heard_through_vitals_by_its_regions_key() {
+    let Some(backend) = backend() else { return };
+    let mut db = Db::new(Arc::clone(&backend));
+    let mut known = assets();
+    patina_manifold::assets::add_hit_regions(
+        &mut known,
+        "(regions: [(\"head\", \"game:head\"), (\"hips\", \"game:torso\")])",
+    );
+    db.set_assets(known);
+    db.set_file(
+        "scripts/hp.pta",
+        "component Hp {
+    needs vitals: Vitals
+    pub event head()
+    pub event body()
+    pub event by_who(who: Entity)
+    pub event finished()
+    on vitals.hit(region: HitRegion, by: Entity?, killed: bool) {
+        if region == @game:head { emit head() } else { emit body() }
+        if let who = by { emit by_who(who) }
+        if killed { emit finished() }
+    }
+}
+
+component Plain {
+    needs vitals: Vitals
+    pub event struck()
+    on vitals.hit() { emit struck() }
+}
+"
+        .to_string(),
+    );
+    let linked = linked(db.build(MOD, &Default::default()));
+    let s = &backend.bundle.schemas;
+    let entity = s.variant("HostEvent", "Entity").unwrap().index as u64;
+    let batch = |event: Vec<u8>| {
+        let mut out = Bytes::default()
+            .uint(1)
+            .uint(1)
+            .uint(entity)
+            .uint(event.len() as u64);
+        out.0.extend_from_slice(&event);
+        out.done()
+    };
+    let hit = s.variant("EntityEvent", "HitRegion").unwrap().index as u64;
+    let record = |region: &str, by: bool, killed: bool| {
+        let mut event = Bytes::default()
+            .uint(hit)
+            .uint(ANNE.body)
+            .uint(ANNE.body_id);
+        event = match by {
+            true => event.byte(1).uint(CARRIER.0).uint(CARRIER.1),
+            false => event.byte(0),
+        };
+        event.text(region).byte(u8::from(killed)).done()
+    };
+    // The carrier's shot struck Anne's head, and killed her.
+    let raised = entity_system_of(
+        &backend,
+        &linked,
+        &[(ANNE.body, "hp"), (ANNE.body, "plain")],
+        batch(record("game:head", true, true)),
+    );
+    let mut got = raised.borrow().clone();
+    got.sort();
+    let mut want = vec![
+        (ANNE.body_id, "hp.head".to_string(), Vec::new()),
+        (
+            ANNE.body_id,
+            "hp.by_who".to_string(),
+            Bytes::default().uint(CARRIER.0).uint(CARRIER.1).done(),
+        ),
+        (ANNE.body_id, "hp.finished".to_string(), Vec::new()),
+        (ANNE.body_id, "plain.struck".to_string(), Vec::new()),
+    ];
+    want.sort();
+    assert_eq!(got, want);
+    // The world's doing struck her torso, and she lived.
+    let raised = entity_system_of(
+        &backend,
+        &linked,
+        &[(ANNE.body, "hp")],
+        batch(record("game:torso", false, false)),
+    );
+    assert_eq!(
+        raised.borrow().as_slice(),
+        [(ANNE.body_id, "hp.body".to_string(), Vec::new())]
+    );
+}
+
 /// What a body crafted, placed and broke (base-lib-4, the engine's E16): a component
 /// on the body hears each and says it again.
 const TALLY: &str = "component Tally {
@@ -2899,4 +2997,1579 @@ fn a_bodys_zone_kinds_are_entity_kinds_35_and_36() {
         other => panic!("kinds: {other:?}"),
     };
     assert_eq!(kinds >> shift, 0b11 << 35, "entered and left: {kinds:#x}");
+}
+
+// ---- base-quests' own questbook: rewards at a claim, auto_claim, reopen (Q5, Q7) ------
+
+/// base-quests' questbook as the pack ships it, in one mod with the base scripts it
+/// names (the purse, the stream, the party), as [`scripts`] has the example's.
+fn base_scripts() -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = [
+        "questbook",
+        "quests",
+        "tasks",
+        "progress",
+        "rewards",
+        "happenings",
+    ]
+    .iter()
+    .map(|f| {
+        (
+            format!("base__{f}.pta"),
+            read_base(&format!("base-quests/scripts/{f}.pta")),
+        )
+    })
+    .collect();
+    out.push((
+        "base__coins.pta".into(),
+        read_base("base-items/scripts/coins.pta"),
+    ));
+    out.push((
+        "base__teams.pta".into(),
+        read_base("base-teams/scripts/teams.pta"),
+    ));
+    out
+}
+
+/// A chapter of base's kind, checked at the build, with each kind of reward and the
+/// options this section runs: what the build checks; the runs read [`base_chapter`]'s
+/// bytes.
+const BASE_CHAPTER: &str = "Chapter(
+    id: \"game:harvest\",
+    title: \"The First Harvest\",
+    icon: \"game:wheat\",
+    version: 1,
+    quests: [
+        (id: \"harvest\", title: \"Harvest\", at: (x: 0, y: 0), reopen: 1, auto_claim: true,
+         tasks: [(id: \"seeds\", kind: Collect(item: \"base:wheat_seeds\"))],
+         rewards: [(id: \"pick\", kind: Choice(of: [Items(item: \"base:bread\", count: 2),
+                                                    Items(item: \"game:apple\")])),
+                   (id: \"roll\", kind: LootReward(table: \"game:chest\")),
+                   (id: \"gate\", kind: TeamUnlock(name: \"orchard_gate\"))]),
+    ],
+)
+";
+
+/// base-quests' questbook, built with [`BASE_CHAPTER`].
+fn base_questbook(backend: &Arc<patina_manifold::Backend>) -> patina_manifold::Linked {
+    let mut db = Db::new(Arc::clone(backend));
+    let mut a = questbook_assets();
+    a.add("loot_table", "game:chest");
+    a.add("item", "game:apple");
+    db.set_assets(a);
+    for (path, text) in base_scripts() {
+        db.set_file(&format!("scripts/{path}"), text);
+    }
+    db.set_data("data/quests/harvest.ron", BASE_CHAPTER.to_string());
+    db.set_data(
+        "scope_components/realm.ron",
+        read("tests/mods/patina-quests/data/scope_components/realm.ron"),
+    );
+    linked(db.build(MOD, &Default::default()))
+}
+
+/// A reward as a chapter's bytes hold a trait's value: its struct's name, then its
+/// fields.
+#[derive(Clone)]
+enum R {
+    Items(&'static str, i64),
+    Choice(Vec<R>),
+    Loot(&'static str),
+    Unlock(&'static str),
+    /// base's `CoinReward(amount:)`: coins earned into the player's purse.
+    Coins(i64),
+    /// The test's `HolderNote(name:)`: given to the holder, it says so.
+    Note(&'static str),
+}
+
+fn reward_bytes(b: Bytes, r: &R) -> Bytes {
+    match r {
+        R::Items(item, n) => b.text("Items").text(item).int(*n),
+        R::Choice(of) => {
+            let mut b = b.text("Choice").uint(of.len() as u64);
+            for r in of {
+                b = reward_bytes(b, r);
+            }
+            b
+        }
+        R::Loot(table) => b.text("LootReward").text(table),
+        R::Unlock(name) => b.text("TeamUnlock").text(name),
+        R::Coins(n) => b.text("CoinReward").int(*n),
+        R::Note(name) => b.text("HolderNote").text(name),
+    }
+}
+
+/// A quest of base's `Quest`: its `Collect` tasks (id, item, count) and `Kill` tasks
+/// (id, creature, count), its rewards and its options: what it requires (all, and one
+/// of), its `visible` (the case's place: 0 `always`, 1 `when_open`, 2 `when_done`),
+/// `optional` and `repeat` (its `Every`'s period).
+#[derive(Clone, Default)]
+struct Bq {
+    id: &'static str,
+    tasks: Vec<(&'static str, &'static str, i64)>,
+    kills: Vec<(&'static str, &'static str, i64)>,
+    rewards: Vec<(&'static str, R)>,
+    auto_claim: bool,
+    reopen: Option<i64>,
+    requires: Vec<&'static str>,
+    requires_any: Vec<&'static str>,
+    visible: u64,
+    optional: bool,
+    repeat: Option<&'static str>,
+}
+
+/// base's `Chapter` at `version`, as the engine's data stage freezes it: no `was`,
+/// every quest at `(0, 0)`, not retired.
+fn base_chapter(version: i64, quests: &[Bq]) -> Vec<u8> {
+    let mut b = Bytes::default()
+        .text("The First Harvest")
+        .text("game:wheat")
+        .int(0)
+        .int(version)
+        .uint(quests.len() as u64);
+    for q in quests {
+        b = b.text(q.id).uint(0).text(q.id).int(0).int(0);
+        for list in [&q.requires, &q.requires_any] {
+            b = b.uint(list.len() as u64);
+            for r in list {
+                b = b.text(r);
+            }
+        }
+        b = b
+            .uint(q.visible)
+            .byte(u8::from(q.optional))
+            .uint((q.tasks.len() + q.kills.len()) as u64);
+        for (id, item, n) in &q.tasks {
+            b = b.text(id).text("Collect").text(item).int(*n);
+        }
+        for (id, creature, n) in &q.kills {
+            b = b.text(id).text("Kill").text(creature).int(*n);
+        }
+        b = b.uint(q.rewards.len() as u64);
+        for (id, r) in &q.rewards {
+            b = reward_bytes(b.text(id), r);
+        }
+        b = b.byte(u8::from(q.auto_claim));
+        b = match q.reopen {
+            None => b.byte(0),
+            Some(v) => b.byte(1).int(v),
+        };
+        b = b.byte(0);
+        b = match q.repeat {
+            None => b.byte(0),
+            Some(period) => b.byte(1).text(period),
+        };
+    }
+    b.done()
+}
+
+/// A book read back: its open quests, counts (`<task>=<n>`), done quests, who may
+/// claim and who has, each sorted.
+#[derive(Debug, PartialEq)]
+struct Book {
+    open: Vec<String>,
+    counts: Vec<String>,
+    done: Vec<String>,
+    eligible: Vec<String>,
+    claimed: Vec<String>,
+    /// base's picker rows (base-quests 0.4.3), after `claimed`: each done quest's
+    /// `Choice` options, its full id, the option's place and its label. None in a book
+    /// that has no such var.
+    options: Vec<(String, i64, String)>,
+    /// What the questbook screen lists of the quests not done (Q6), after `options`:
+    /// each one's full id, `open` or `waiting`, and `optional` or empty.
+    shown: Vec<(String, String, String)>,
+    /// Each chapter's count, after `shown`: its key, its done quests that count and how
+    /// many count.
+    chapters: Vec<(String, i64, i64)>,
+    /// A repeating quest's rounds a player hadn't claimed when it reset (Patina R8-5),
+    /// after `chapters`: the quest's full id, the player's id and how many rounds.
+    owed: Vec<(String, String, i64)>,
+}
+
+fn book_of(bytes: &[u8]) -> Book {
+    fn uint(b: &[u8], at: &mut usize) -> u64 {
+        let (mut n, mut shift) = (0u64, 0);
+        loop {
+            let x = b[*at];
+            *at += 1;
+            n |= u64::from(x & 0x7f) << shift;
+            shift += 7;
+            if x < 0x80 {
+                return n;
+            }
+        }
+    }
+    fn int(b: &[u8], at: &mut usize) -> i64 {
+        let n = uint(b, at);
+        ((n >> 1) as i64) ^ -((n & 1) as i64)
+    }
+    fn text(b: &[u8], at: &mut usize) -> String {
+        let n = uint(b, at) as usize;
+        let s = String::from_utf8(b[*at..*at + n].to_vec()).unwrap();
+        *at += n;
+        s
+    }
+    fn keys(b: &[u8], at: &mut usize) -> Vec<String> {
+        let mut out: Vec<String> = (0..uint(b, at))
+            .map(|_| {
+                let k = text(b, at);
+                int(b, at);
+                k
+            })
+            .collect();
+        out.sort();
+        out
+    }
+    let mut at = 0;
+    let open = keys(bytes, &mut at);
+    let mut counts: Vec<String> = (0..uint(bytes, &mut at))
+        .map(|_| {
+            let k = text(bytes, &mut at);
+            let n = int(bytes, &mut at);
+            text(bytes, &mut at);
+            format!("{k}={n}")
+        })
+        .collect();
+    counts.sort();
+    let done = keys(bytes, &mut at);
+    let eligible = keys(bytes, &mut at);
+    let claimed = keys(bytes, &mut at);
+    let mut options = Vec::new();
+    if at < bytes.len() {
+        for _ in 0..uint(bytes, &mut at) {
+            let quest = text(bytes, &mut at);
+            let choice = int(bytes, &mut at);
+            options.push((quest, choice, text(bytes, &mut at)));
+        }
+    }
+    let (mut shown, mut chapters) = (Vec::new(), Vec::new());
+    if at < bytes.len() {
+        for _ in 0..uint(bytes, &mut at) {
+            let quest = text(bytes, &mut at);
+            let state = text(bytes, &mut at);
+            shown.push((quest, state, text(bytes, &mut at)));
+        }
+        for _ in 0..uint(bytes, &mut at) {
+            let chapter = text(bytes, &mut at);
+            let done = int(bytes, &mut at);
+            chapters.push((chapter, done, int(bytes, &mut at)));
+        }
+    }
+    let mut owed = Vec::new();
+    if at < bytes.len() {
+        for _ in 0..uint(bytes, &mut at) {
+            let quest = text(bytes, &mut at);
+            let player = text(bytes, &mut at);
+            owed.push((quest, player, int(bytes, &mut at)));
+        }
+    }
+    assert_eq!(at, bytes.len(), "the book read whole");
+    Book {
+        open,
+        counts,
+        done,
+        eligible,
+        claimed,
+        options,
+        shown,
+        chapters,
+        owed,
+    }
+}
+
+/// What base's questbook runs against: `players` connected, in [`PARTY`] when
+/// `party` holds them (members who may be away), the chapter `chapter`; the loot
+/// tables each roll names, kept in `rolled`, each giving two stacks held as 50, 51.
+struct BaseRig<'m> {
+    world: Rc<RefCell<World>>,
+    rolled: Rc<RefCell<Vec<String>>>,
+    /// What `take-events` hands the world system next.
+    batch: Rc<RefCell<Vec<u8>>>,
+    run: Run<'m>,
+}
+
+fn base_rig<'m>(
+    backend: &patina_manifold::Backend,
+    linked: &'m patina_manifold::Linked,
+    chapter: Vec<u8>,
+    players: Vec<Player>,
+    party: &[Player],
+) -> BaseRig<'m> {
+    let decls = declared(backend, linked);
+    let mut handles: BTreeMap<u64, u64> = [(CARRIER.1, CARRIER.0), (PARTY.1, PARTY.0)].into();
+    for p in &players {
+        handles.insert(p.body_id, p.body);
+    }
+    let world = Rc::new(RefCell::new(World {
+        now_ms: 1_000,
+        revision: 3,
+        chapters: vec![("game:harvest".into(), chapter)],
+        players: players.clone(),
+        handles,
+        ..World::default()
+    }));
+    if !party.is_empty() {
+        let mut w = world.borrow_mut();
+        w.teams
+            .insert(PARTY.1, party.iter().map(|p| (p.high, p.low)).collect());
+        for p in party {
+            w.team_of
+                .insert((p.high, p.low, "game:party".to_string()), PARTY.1);
+        }
+    }
+    let mut h = Scripted::new();
+    engine(&mut h, backend, Rc::clone(&world));
+    let t = Types::new(&backend.resolve);
+    let ret = t
+        .result_of(
+            &format!("manifold:item/amounts@{}", backend.resolved.version),
+            "roll-loot",
+        )
+        .unwrap();
+    let (lpo, _, _) = t.result_payload(&ret).unwrap();
+    let rolled = Rc::new(RefCell::new(Vec::new()));
+    let r = Rc::clone(&rolled);
+    h.on("manifold:item/amounts#roll-loot", move |cx, args| {
+        r.borrow_mut().push(cx.text(args[0], args[1]));
+        let rp = args[args.len() - 1].i32() as u32;
+        let held = cx.alloc(&[50, 0, 0, 0, 51, 0, 0, 0]);
+        cx.u8(rp, 0);
+        cx.u32(rp + lpo, held);
+        cx.u32(rp + lpo + 4, 2);
+        Ok(vec![])
+    });
+    // A rolled stack's kind and count, as the loop reads them: three petals each.
+    let ret = t
+        .result_of(
+            &format!("manifold:item/amounts@{}", backend.resolved.version),
+            "held-kind",
+        )
+        .unwrap();
+    let (kpo, _, _) = t.result_payload(&ret).unwrap();
+    h.on("manifold:item/amounts#held-kind", move |cx, args| {
+        let rp = args[args.len() - 1].i32() as u32;
+        let kind = cx.alloc(b"game:night_petal");
+        cx.u8(rp, 0);
+        cx.u32(rp + kpo, kind);
+        cx.u32(rp + kpo + 4, 16);
+        Ok(vec![])
+    });
+    let ret = t
+        .result_of(
+            &format!("manifold:item/amounts@{}", backend.resolved.version),
+            "held-value",
+        )
+        .unwrap();
+    let (vpo, _, _) = t.result_payload(&ret).unwrap();
+    h.on("manifold:item/amounts#held-value", move |cx, args| {
+        let rp = args[args.len() - 1].i32() as u32;
+        cx.u8(rp, 0);
+        cx.u64(rp + vpo, 3);
+        Ok(vec![])
+    });
+    realm(&mut h, backend, Rc::new(RefCell::new(Vec::new())));
+    let batch = Rc::new(RefCell::new(Vec::new()));
+    let events = Rc::clone(&batch);
+    h.on("manifold:core/host-events#take-events", move |cx, args| {
+        let rp = args[args.len() - 1].i32() as u32;
+        let bytes = events.borrow().clone();
+        let at = cx.alloc(&bytes);
+        cx.u32(rp, at);
+        cx.u32(rp + 4, bytes.len() as u32);
+        Ok(vec![])
+    });
+    h.on("manifold:core/host-events#handled", |_, _| Ok(vec![]));
+    give(&mut h, &decls, CARRIER.0, "questbook");
+    for p in &players {
+        give(&mut h, &decls, p.body, "quest_progress");
+    }
+    if !party.is_empty() {
+        give(&mut h, &decls, PARTY.0, "party");
+    }
+    BaseRig {
+        world,
+        rolled,
+        batch,
+        run: Run::new(linked, h),
+    }
+}
+
+impl BaseRig<'_> {
+    fn book(&mut self, entity: u64) -> Book {
+        book_of(&progress(&mut self.run, entity))
+    }
+
+    /// `claim(quest, choice:)`: the quest's full id, then the choice, there.
+    fn claim_choosing(&mut self, p: Player, quest: &str, choice: i64) {
+        let bytes = Bytes::default().text(quest).byte(1).int(choice).done();
+        const AT: u32 = 3 << 20;
+        self.run.m.mem.ensure(AT + bytes.len() as u32 + 8);
+        self.run.m.mem.write(AT, &bytes).unwrap();
+        self.run
+            .call(
+                "patina.request.Questbook.claim",
+                &[
+                    Val::I32(1),
+                    Val::I64(CARRIER.0 as i64),
+                    Val::I64(CARRIER.1 as i64),
+                    Val::I64(p.peer as i64),
+                    Val::I64(p.high as i64),
+                    Val::I64(p.low as i64),
+                    Val::I32(AT as i32),
+                    Val::I32(bytes.len() as i32),
+                    Val::I32(0),
+                ],
+            )
+            .unwrap();
+        self.run.call("patina.rt.post", &[Val::I32(0)]).unwrap();
+    }
+
+    /// What `entity`'s `Unlocks` holds, by name; none when it has none.
+    fn unlocks(&mut self, entity: u64) -> Option<Vec<u8>> {
+        self.run
+            .host()
+            .parts
+            .get(&(entity, part("unlocks--owner")))
+            .cloned()
+    }
+
+    /// Writes and inserts to `entity`'s `Unlocks` so far.
+    fn unlock_writes(&mut self, entity: u64) -> usize {
+        self.run
+            .host()
+            .writes
+            .iter()
+            .filter(|w| w.entity == entity && w.type_id == part("unlocks--owner"))
+            .count()
+    }
+}
+
+const HARVEST: &str = "game:harvest/harvest";
+
+/// Q5: a claim gives every reward or none. A `Choice` takes the option the claim
+/// picked; a claim with no choice, or one that isn't there, gives nothing and marks
+/// nothing, so the player claims again with one. `LootReward` rolls its table for
+/// the claimer; `TeamUnlock` gives the holder (Anne alone: her own body) its name.
+/// A second claim gives nothing.
+#[test]
+fn base_choice_loot_and_team_rewards_are_given_at_a_claim() {
+    let Some(backend) = backend() else { return };
+    let linked = base_questbook(&backend);
+    let quest = Bq {
+        id: "harvest",
+        tasks: vec![("seeds", "base:wheat_seeds", 1)],
+        rewards: vec![
+            (
+                "pick",
+                R::Choice(vec![R::Items("base:bread", 2), R::Items("game:apple", 1)]),
+            ),
+            ("roll", R::Loot("game:chest")),
+            ("gate", R::Unlock("orchard_gate")),
+        ],
+        ..Bq::default()
+    };
+    let mut r = base_rig(
+        &backend,
+        &linked,
+        base_chapter(0, &[quest]),
+        vec![ANNE],
+        &[],
+    );
+    let world = Rc::clone(&r.world);
+    happened(
+        &mut r.run,
+        &world,
+        ANNE,
+        Seen::Picked("base:wheat_seeds", 1),
+    );
+    assert_eq!(r.book(ANNE.body).done, [HARVEST]);
+
+    // No choice, and one the Choice hasn't: refused whole.
+    claim(&mut r.run, ANNE, HARVEST);
+    r.claim_choosing(ANNE, HARVEST, 2);
+    r.claim_choosing(ANNE, HARVEST, -1);
+    assert!(world.borrow().minted.is_empty(), "nothing given");
+    assert!(r.rolled.borrow().is_empty(), "no roll");
+    assert!(r.book(ANNE.body).claimed.is_empty(), "nothing marked");
+    assert_eq!(r.unlocks(ANNE.body), None);
+
+    // The second option: the apple, the table's two stacks, and the gate, Anne's.
+    r.claim_choosing(ANNE, HARVEST, 1);
+    assert_eq!(
+        world.borrow().minted,
+        [("game:apple".to_string(), 1, "quest reward".to_string())]
+    );
+    assert_eq!(*r.rolled.borrow(), ["game:chest"]);
+    assert_eq!(
+        world.borrow().received,
+        [
+            (1, ANNE.high, ANNE.low),
+            (50, ANNE.high, ANNE.low),
+            (51, ANNE.high, ANNE.low)
+        ]
+    );
+    assert_eq!(
+        r.unlocks(ANNE.body),
+        Some(Bytes::default().uint(1).text("orchard_gate").done())
+    );
+    assert_eq!(
+        r.book(ANNE.body).claimed,
+        [format!("{HARVEST}/{}", ANNE.id())]
+    );
+
+    // Once.
+    r.claim_choosing(ANNE, HARVEST, 0);
+    assert_eq!(world.borrow().minted.len(), 1);
+    assert_eq!(r.rolled.borrow().len(), 1);
+}
+
+/// The questbook screen's picker (base-quests 0.4.3): a done quest whose rewards hold
+/// a `Choice` lists each option in the book's synced `options`, its place (the claim's
+/// `choice`) and its label, for the screen's buttons; a refused claim leaves them, and
+/// Anne's claim, the last owed, takes them away. A quest without a choice lists none.
+#[test]
+fn base_a_choices_options_are_listed_until_its_players_have_claimed() {
+    let Some(backend) = backend() else { return };
+    let linked = base_questbook(&backend);
+    let quests = [
+        Bq {
+            id: "harvest",
+            tasks: vec![("seeds", "base:wheat_seeds", 1)],
+            rewards: vec![
+                ("roll", R::Loot("game:chest")),
+                (
+                    "pick",
+                    R::Choice(vec![R::Items("base:bread", 2), R::Loot("game:chest")]),
+                ),
+            ],
+            ..Bq::default()
+        },
+        Bq {
+            id: "plain",
+            tasks: vec![("seeds", "base:wheat_seeds", 1)],
+            rewards: vec![("bread", R::Items("base:bread", 1))],
+            ..Bq::default()
+        },
+    ];
+    let mut r = base_rig(&backend, &linked, base_chapter(0, &quests), vec![ANNE], &[]);
+    let world = Rc::clone(&r.world);
+    assert!(r.book(ANNE.body).options.is_empty(), "nothing done yet");
+    happened(
+        &mut r.run,
+        &world,
+        ANNE,
+        Seen::Picked("base:wheat_seeds", 1),
+    );
+    let listed = vec![
+        (HARVEST.to_string(), 0, "1. Items".to_string()),
+        (HARVEST.to_string(), 1, "2. LootReward".to_string()),
+    ];
+    let book = r.book(ANNE.body);
+    assert_eq!(book.done.len(), 2, "{:?}", book.done);
+    assert_eq!(
+        book.options, listed,
+        "the choice's options, the plain quest none"
+    );
+
+    claim(&mut r.run, ANNE, HARVEST);
+    assert_eq!(r.book(ANNE.body).options, listed, "refused: still listed");
+
+    r.claim_choosing(ANNE, HARVEST, 0);
+    let book = r.book(ANNE.body);
+    assert_eq!(book.claimed, [format!("{HARVEST}/{}", ANNE.id())]);
+    assert!(
+        book.options.is_empty(),
+        "claimed by all it was owed to: {:?}",
+        book.options
+    );
+}
+
+/// Q5: a team reward is given once, to the holder: Anne's claim from her party's book
+/// unlocks the gate on the party's team, not on her; Cara's claim gives him his own
+/// bread and the party nothing more.
+#[test]
+fn base_a_team_reward_is_given_once_to_the_partys_team() {
+    let Some(backend) = backend() else { return };
+    let linked = base_questbook(&backend);
+    let quest = Bq {
+        id: "harvest",
+        tasks: vec![("seeds", "base:wheat_seeds", 1)],
+        rewards: vec![
+            ("bread", R::Items("base:bread", 1)),
+            ("gate", R::Unlock("orchard_gate")),
+        ],
+        ..Bq::default()
+    };
+    let mut r = base_rig(
+        &backend,
+        &linked,
+        base_chapter(0, &[quest]),
+        vec![ANNE, CARA],
+        &[ANNE, CARA],
+    );
+    let world = Rc::clone(&r.world);
+    happened(
+        &mut r.run,
+        &world,
+        ANNE,
+        Seen::Picked("base:wheat_seeds", 1),
+    );
+    let book = r.book(PARTY.0);
+    assert_eq!(book.done, [HARVEST]);
+    let mut both = vec![
+        format!("{HARVEST}/{}", ANNE.id()),
+        format!("{HARVEST}/{}", CARA.id()),
+    ];
+    both.sort();
+    assert_eq!(book.eligible, both);
+
+    claim(&mut r.run, ANNE, HARVEST);
+    assert_eq!(world.borrow().minted.len(), 1);
+    assert_eq!(
+        r.unlocks(PARTY.0),
+        Some(Bytes::default().uint(1).text("orchard_gate").done()),
+        "the party's team holds the unlock"
+    );
+    assert_eq!(r.unlocks(ANNE.body), None, "not Anne");
+    let writes = r.unlock_writes(PARTY.0);
+
+    claim(&mut r.run, CARA, HARVEST);
+    assert_eq!(world.borrow().minted.len(), 2, "Cara's own bread");
+    assert_eq!(
+        world.borrow().received.last(),
+        Some(&(2, CARA.high, CARA.low))
+    );
+    assert_eq!(
+        r.unlock_writes(PARTY.0),
+        writes,
+        "the team reward isn't given again"
+    );
+    assert_eq!(r.book(PARTY.0).claimed, both);
+}
+
+/// Q5: `auto_claim: true` gives a quest's rewards when it completes, to its eligible
+/// players online, as their claims would: Anne is given her bread and her claim is
+/// marked in the party's book and her own; Cara, a member away, is eligible and
+/// claims later. A quest whose rewards want a choice waits for the claim.
+#[test]
+fn base_auto_claim_gives_at_once_to_the_eligible_online() {
+    let Some(backend) = backend() else { return };
+    let linked = base_questbook(&backend);
+    let daily = Bq {
+        id: "daily",
+        tasks: vec![("seeds", "base:wheat_seeds", 1)],
+        rewards: vec![("bread", R::Items("base:bread", 3))],
+        auto_claim: true,
+        ..Bq::default()
+    };
+    let pick = Bq {
+        id: "pick",
+        tasks: vec![("seeds", "base:wheat_seeds", 1)],
+        rewards: vec![(
+            "pick",
+            R::Choice(vec![R::Items("game:apple", 1), R::Items("base:bread", 1)]),
+        )],
+        auto_claim: true,
+        ..Bq::default()
+    };
+    let mut r = base_rig(
+        &backend,
+        &linked,
+        base_chapter(0, &[daily, pick]),
+        vec![ANNE],
+        &[ANNE, CARA],
+    );
+    let world = Rc::clone(&r.world);
+    happened(
+        &mut r.run,
+        &world,
+        ANNE,
+        Seen::Picked("base:wheat_seeds", 1),
+    );
+    let (daily, pick) = ("game:harvest/daily", "game:harvest/pick");
+    let anne = format!("{daily}/{}", ANNE.id());
+    let book = r.book(PARTY.0);
+    assert_eq!(book.done, [daily, pick]);
+    assert_eq!(
+        world.borrow().minted,
+        [("base:bread".to_string(), 3, "quest reward".to_string())],
+        "the daily's bread, at once; the pick waits"
+    );
+    assert_eq!(
+        book.claimed,
+        std::slice::from_ref(&anne),
+        "Anne's, not Cara's"
+    );
+    assert!(
+        book.eligible.contains(&format!("{daily}/{}", CARA.id())),
+        "Cara may still claim"
+    );
+    assert_eq!(
+        r.book(ANNE.body).claimed,
+        [anne],
+        "kept in her own book too"
+    );
+
+    // The pick, claimed with a choice.
+    r.claim_choosing(ANNE, pick, 0);
+    assert_eq!(world.borrow().minted.len(), 2);
+    assert_eq!(world.borrow().minted[1].0, "game:apple");
+    // A later happening gives nothing more.
+    happened(
+        &mut r.run,
+        &world,
+        ANNE,
+        Seen::Picked("base:wheat_seeds", 1),
+    );
+    assert_eq!(world.borrow().minted.len(), 2);
+}
+
+/// Q7: a quest marked `reopen: 1` opens again once in a book that completed it
+/// before the chapter's version 1: done no more, opened as any quest opens (crediting
+/// what Anne holds), its added task to do. Who may claim and who has stay, so the
+/// reward isn't given twice. Another edit at version 1 leaves it done.
+#[test]
+fn base_reopen_opens_a_done_quest_once_for_its_version() {
+    let Some(backend) = backend() else { return };
+    let linked = base_questbook(&backend);
+    let before = Bq {
+        id: "harvest",
+        tasks: vec![("seeds", "base:wheat_seeds", 1)],
+        rewards: vec![("bread", R::Items("base:bread", 1))],
+        ..Bq::default()
+    };
+    let mut r = base_rig(
+        &backend,
+        &linked,
+        base_chapter(0, std::slice::from_ref(&before)),
+        vec![ANNE],
+        &[],
+    );
+    let world = Rc::clone(&r.world);
+    happened(
+        &mut r.run,
+        &world,
+        ANNE,
+        Seen::Picked("base:wheat_seeds", 1),
+    );
+    claim(&mut r.run, ANNE, HARVEST);
+    assert_eq!(world.borrow().minted.len(), 1);
+    let claimed = r.book(ANNE.body).claimed;
+
+    // Release 1: an added task, and the quest reopened for it.
+    let after = Bq {
+        tasks: vec![
+            ("seeds", "base:wheat_seeds", 1),
+            ("petals", "game:night_petal", 2),
+        ],
+        reopen: Some(1),
+        ..before.clone()
+    };
+    let edit_to = |world: &Rc<RefCell<World>>, version: i64, q: &Bq| {
+        let mut w = world.borrow_mut();
+        w.chapters = vec![(
+            "game:harvest".into(),
+            base_chapter(version, std::slice::from_ref(q)),
+        )];
+        w.revision += 1;
+    };
+    edit_to(&world, 1, &after);
+    nudge(&mut r.run, &world);
+    let book = r.book(ANNE.body);
+    assert_eq!(book.open, [HARVEST], "{book:?}");
+    assert!(book.done.is_empty(), "{book:?}");
+    assert_eq!(
+        book.counts,
+        [format!("{HARVEST}/seeds=1")],
+        "credited with the seed Anne holds"
+    );
+    assert_eq!(book.claimed, claimed, "her claim stays");
+
+    // The petals: done again, and her claim gives nothing twice.
+    happened(
+        &mut r.run,
+        &world,
+        ANNE,
+        Seen::Picked("game:night_petal", 2),
+    );
+    assert_eq!(r.book(ANNE.body).done, [HARVEST]);
+    claim(&mut r.run, ANNE, HARVEST);
+    assert_eq!(world.borrow().minted.len(), 1);
+
+    // Another edit at version 1: once per book, so it stays done.
+    edit_to(&world, 1, &after);
+    nudge(&mut r.run, &world);
+    assert_eq!(r.book(ANNE.body).done, [HARVEST]);
+    // Version 2 without a mark for it: still done.
+    edit_to(&world, 2, &after);
+    nudge(&mut r.run, &world);
+    assert_eq!(r.book(ANNE.body).done, [HARVEST]);
+}
+
+/// Q7: a book's first look follows the versions it finds. Anne completes the quest
+/// at release 1, then founds a party: its new book adopts her progress and, looking
+/// for the first time, leaves the quest done, though it never followed a version
+/// before 1.
+#[test]
+fn base_reopen_leaves_a_book_new_to_the_version_alone() {
+    let Some(backend) = backend() else { return };
+    let linked = base_questbook(&backend);
+    let quest = Bq {
+        id: "harvest",
+        tasks: vec![("seeds", "base:wheat_seeds", 1)],
+        reopen: Some(1),
+        ..Bq::default()
+    };
+    let mut r = base_rig(
+        &backend,
+        &linked,
+        base_chapter(1, std::slice::from_ref(&quest)),
+        vec![ANNE],
+        &[],
+    );
+    let world = Rc::clone(&r.world);
+    happened(
+        &mut r.run,
+        &world,
+        ANNE,
+        Seen::Picked("base:wheat_seeds", 1),
+    );
+    assert_eq!(r.book(ANNE.body).done, [HARVEST]);
+    // The seed is spent: a quest opened again now would wait for another.
+    {
+        let mut w = world.borrow_mut();
+        w.bags.clear();
+        w.teams.insert(PARTY.1, vec![(ANNE.high, ANNE.low)]);
+        w.team_of
+            .insert((ANNE.high, ANNE.low, "game:party".into()), PARTY.1);
+    }
+    let decls = declared(&backend, &linked);
+    give(r.run.host(), &decls, PARTY.0, "party");
+    *r.batch.borrow_mut() = joined_batch(&backend, PARTY.1, ANNE);
+    world_system(&mut r.run);
+    assert_eq!(r.book(PARTY.0).done, [HARVEST], "the party's book, adopted");
+    assert!(r.book(PARTY.0).open.is_empty());
+    assert_eq!(r.book(ANNE.body).done, [HARVEST]);
+}
+
+// ---- decision proofs, round 6 (r6/proofs-2) -------------------------------------
+
+/// Opening [Q3]: after it opens, a quest counts only happenings after that. The golem
+/// Anne kills before Night Gardener opens isn't counted for it (a kill is nothing she
+/// holds, so no credit brings it in); the one after is.
+#[test]
+fn a_quest_counts_only_happenings_after_it_opened() {
+    let Some(backend) = backend() else { return };
+    let linked = questbook(&backend);
+    let decls = declared(&backend, &linked);
+    let (world, mut run) = alone(&backend, &linked, &decls);
+    arrive(&mut run, &world, &backend);
+    happened(&mut run, &world, ANNE, Seen::Killed("frostcraft:ice_golem"));
+    happened(&mut run, &world, ANNE, Seen::Picked("base:wheat_seeds", 16));
+    let first = format!("{FIRST}/{}", ANNE.id());
+    let opened = |tally: &[(&str, i64, &str)]| {
+        let want = rows(Bytes::default(), &[(NEXT, 3)]);
+        let want = tallies(want, tally);
+        let want = rows(want, &[(FIRST, 1_000)]);
+        let want = rows(want, &[(first.as_str(), 1_000)]);
+        rows(want, &[]).done()
+    };
+    assert_eq!(
+        progress(&mut run, ANNE.body),
+        opened(&[]),
+        "the golem killed before it opened isn't counted"
+    );
+    happened(&mut run, &world, ANNE, Seen::Killed("frostcraft:ice_golem"));
+    assert_eq!(
+        progress(&mut run, ANNE.body),
+        opened(&[("game:harvest/night_gardener/golem", 1, "Kill")]),
+        "the one after it opened is"
+    );
+}
+
+/// Rewards [Q5]: a `CoinReward` claimed by a player without a purse fails the claim
+/// in the engine's words (the experience's setup error), so nothing of it is kept.
+#[test]
+fn a_coins_reward_for_a_player_without_a_purse_fails_the_claim() {
+    let Some(backend) = backend() else { return };
+    let linked = questbook(&backend);
+    let decls = declared(&backend, &linked);
+    let world = Rc::new(RefCell::new(World {
+        now_ms: 1_000,
+        revision: 3,
+        chapters: vec![("game:harvest".into(), chapter_bytes())],
+        players: vec![ANNE],
+        handles: [(ANNE.body_id, ANNE.body), (CARRIER.1, CARRIER.0)].into(),
+        ..World::default()
+    }));
+    let mut h = Scripted::new();
+    engine(&mut h, &backend, Rc::clone(&world));
+    give(&mut h, &decls, CARRIER.0, "questbook");
+    give(&mut h, &decls, ANNE.body, "quest_progress");
+    let raised = Rc::new(RefCell::new(Vec::new()));
+    realm(&mut h, &backend, Rc::clone(&raised));
+    let mut run = Run::new(&linked, h);
+    let next = "game:harvest/night_gardener";
+    happened(&mut run, &world, ANNE, Seen::Picked("base:wheat_seeds", 16));
+    happened(&mut run, &world, ANNE, Seen::Picked("game:night_petal", 8));
+    happened(&mut run, &world, ANNE, Seen::Killed("frostcraft:ice_golem"));
+    assert!(run.host().failing.is_empty(), "{:?}", run.host().failing);
+    // The claim's run fails at the reward's line (`to.CoinPurse` of a player who has
+    // none), so the engine applies nothing it did and reports it at that line.
+    let bytes = Bytes::default().text(next).done();
+    const AT: u32 = 3 << 20;
+    run.m.mem.ensure(AT + bytes.len() as u32 + 8);
+    run.m.mem.write(AT, &bytes).unwrap();
+    let failed = run.call(
+        "patina.request.Questbook.claim",
+        &[
+            Val::I32(1),
+            Val::I64(CARRIER.0 as i64),
+            Val::I64(CARRIER.1 as i64),
+            Val::I64(ANNE.peer as i64),
+            Val::I64(ANNE.high as i64),
+            Val::I64(ANNE.low as i64),
+            Val::I32(AT as i32),
+            Val::I32(bytes.len() as i32),
+            Val::I32(0),
+        ],
+    );
+    let reward = read("examples/scripts/11-questbook/rewards.pta")
+        .lines()
+        .position(|l| l.contains("to.CoinPurse.earn"))
+        .unwrap() as u32
+        + 1;
+    assert!(
+        matches!(failed, Err(patina_interp::Trap::Unreachable { line }) if line == reward),
+        "the claim fails at the reward's line {reward}: {failed:?}"
+    );
+    assert!(world.borrow().put.is_empty(), "{:?}", world.borrow().put);
+}
+
+/// Progress [Q4]: changing `shared_by` mid-world loses nothing. Anne's party's
+/// progress stays on its team while the questbook keeps each player's own, and
+/// Anne's own, kept untouched meanwhile, is hers again.
+#[test]
+fn changing_shared_by_mid_world_loses_nothing() {
+    let Some(backend) = backend() else { return };
+    let linked = questbook(&backend);
+    let decls = declared(&backend, &linked);
+    let world = Rc::new(RefCell::new(World {
+        now_ms: 1_000,
+        revision: 3,
+        chapters: vec![("game:harvest".into(), chapter_bytes())],
+        players: vec![ANNE],
+        handles: [
+            (ANNE.body_id, ANNE.body),
+            (CARRIER.1, CARRIER.0),
+            (PARTY.1, PARTY.0),
+        ]
+        .into(),
+        teams: [(PARTY.1, vec![(ANNE.high, ANNE.low), (BOB.high, BOB.low)])].into(),
+        team_of: [((ANNE.high, ANNE.low, "game:party".to_string()), PARTY.1)].into(),
+        ..World::default()
+    }));
+    let mut h = Scripted::new();
+    engine(&mut h, &backend, Rc::clone(&world));
+    give(&mut h, &decls, CARRIER.0, "questbook");
+    give(&mut h, &decls, ANNE.body, "quest_progress");
+    give(&mut h, &decls, PARTY.0, "party");
+    let mut run = Run::new(&linked, h);
+    let settings = part("questbook--settings");
+    let party = run.host().parts[&(CARRIER.0, settings)].clone();
+
+    // Shared by the party: the seeds are the party's.
+    happened(&mut run, &world, ANNE, Seen::Picked("base:wheat_seeds", 10));
+    let party_then = progress(&mut run, PARTY.0);
+    let anne_then = progress(&mut run, ANNE.body);
+    assert_ne!(party_then, anne_then);
+
+    // Everyone on their own: Anne's own book counts, the party's is kept as it was.
+    run.host()
+        .parts
+        .insert((CARRIER.0, settings), Bytes::default().byte(0).done());
+    happened(&mut run, &world, ANNE, Seen::Picked("base:wheat_seeds", 3));
+    assert_eq!(progress(&mut run, PARTY.0), party_then, "the party's kept");
+    let anne_alone = progress(&mut run, ANNE.body);
+    assert_ne!(anne_alone, anne_then, "Anne's own counted");
+
+    // Shared again: the party's carries on from where it was, Anne's own kept.
+    run.host().parts.insert((CARRIER.0, settings), party);
+    happened(&mut run, &world, ANNE, Seen::Picked("base:wheat_seeds", 6));
+    assert_eq!(progress(&mut run, ANNE.body), anne_alone, "Anne's own kept");
+    let first = "game:harvest/first_seeds";
+    let next = "game:harvest/night_gardener";
+    let anne = format!("{first}/{}", ANNE.id());
+    let bob = format!("{first}/{}", BOB.id());
+    // 10 then 6: the party's sixteen complete its first quest.
+    let want = rows(Bytes::default(), &[(next, 3)]);
+    let want = rows(want, &[]);
+    let want = rows(want, &[(first, 1_000)]);
+    let want = rows(want, &[(anne.as_str(), 1_000), (bob.as_str(), 1_000)]);
+    let want = rows(want, &[]).done();
+    assert_eq!(progress(&mut run, PARTY.0), want);
+}
+
+/// The stream's zones [Patina 1.0 item 657]: base-quests' `Visit(zone:, count:)` names a
+/// zone by its archetype, and counts the entries of a zone of that archetype only.
+#[test]
+fn base_a_visit_counts_entering_a_zone_of_its_archetype() {
+    let Some(backend) = backend() else { return };
+    let linked = base_questbook(&backend);
+    // One quest of one `Visit` task: twice into a well.
+    let chapter = Bytes::default()
+        .text("The First Harvest")
+        .text("game:wheat")
+        .int(0)
+        .int(0)
+        .uint(1)
+        .text("wells")
+        .uint(0)
+        .text("wells")
+        .int(0)
+        .int(0)
+        .uint(0)
+        .uint(0)
+        .uint(0)
+        .byte(0)
+        .uint(1)
+        .text("visits")
+        .text("Visit")
+        .text("game:well")
+        .int(2)
+        .uint(0)
+        .byte(0)
+        .byte(0)
+        .byte(0)
+        // Its repeat: none.
+        .byte(0)
+        .done();
+    let mut r = base_rig(&backend, &linked, chapter, vec![ANNE], &[]);
+    let world = Rc::clone(&r.world);
+    let wells = "game:harvest/wells";
+    happened(&mut r.run, &world, ANNE, Seen::Entered("game:well", 1));
+    assert_eq!(r.book(ANNE.body).open, [wells]);
+    assert_eq!(r.book(ANNE.body).counts, [format!("{wells}/visits=1")]);
+    // A zone of another archetype counts nothing.
+    happened(&mut r.run, &world, ANNE, Seen::Entered("game:mill", 1));
+    assert_eq!(r.book(ANNE.body).counts, [format!("{wells}/visits=1")]);
+    happened(&mut r.run, &world, ANNE, Seen::Entered("game:well", 1));
+    assert_eq!(r.book(ANNE.body).done, [wells]);
+}
+
+// ---- base-quests 0.4.4: a purse on every player, visibility, optional, repeat ------
+
+/// `claim(quest)` from `p`'s client, its run's answer as it is: a run that fails is
+/// the engine's to report, at its line.
+fn try_claim(run: &mut Run<'_>, p: Player, quest: &str) -> Result<Vec<Val>, patina_interp::Trap> {
+    let bytes = Bytes::default().text(quest).done();
+    const AT: u32 = 3 << 20;
+    run.m.mem.ensure(AT + bytes.len() as u32 + 8);
+    run.m.mem.write(AT, &bytes).unwrap();
+    run.call(
+        "patina.request.Questbook.claim",
+        &[
+            Val::I32(1),
+            Val::I64(CARRIER.0 as i64),
+            Val::I64(CARRIER.1 as i64),
+            Val::I64(p.peer as i64),
+            Val::I64(p.high as i64),
+            Val::I64(p.low as i64),
+            Val::I32(AT as i32),
+            Val::I32(bytes.len() as i32),
+            Val::I32(0),
+        ],
+    )
+}
+
+/// The line, from 1, of base-quests' file `file` that holds `text`.
+fn base_line(file: &str, text: &str) -> u32 {
+    read_base(&format!("base-quests/scripts/{file}"))
+        .lines()
+        .position(|l| l.contains(text))
+        .unwrap_or_else(|| panic!("`{text}` in {file}")) as u32
+        + 1
+}
+
+/// Q37 (the owner's decision, 2026-12-05): base-quests' `CoinReward` reaches the purse
+/// every player carries (base-quests' patch puts base-items' there), with no check of
+/// its own: a player without one fails the claim at the reward's line, so nothing of
+/// it is given and it isn't marked; with one, the coins are earned into it.
+#[test]
+fn base_a_coin_reward_for_a_player_without_a_purse_fails_the_claim() {
+    let Some(backend) = backend() else { return };
+    let linked = base_questbook(&backend);
+    let quest = Bq {
+        id: "harvest",
+        tasks: vec![("seeds", "base:wheat_seeds", 1)],
+        rewards: vec![("coins", R::Coins(5)), ("bread", R::Items("base:bread", 1))],
+        ..Bq::default()
+    };
+    let mut r = base_rig(
+        &backend,
+        &linked,
+        base_chapter(0, &[quest]),
+        vec![ANNE],
+        &[],
+    );
+    let world = Rc::clone(&r.world);
+    happened(
+        &mut r.run,
+        &world,
+        ANNE,
+        Seen::Picked("base:wheat_seeds", 1),
+    );
+    assert_eq!(r.book(ANNE.body).done, [HARVEST]);
+    let failed = try_claim(&mut r.run, ANNE, HARVEST);
+    let line = base_line("rewards.pta", "to.CoinPurse.earn(amount");
+    assert!(
+        matches!(failed, Err(patina_interp::Trap::Unreachable { line: at }) if at == line),
+        "the claim fails at the reward's line {line}: {failed:?}"
+    );
+    assert!(world.borrow().coined.is_empty(), "no coins");
+    assert!(world.borrow().minted.is_empty(), "nor the bread after them");
+
+    // With a purse, as every player's body has it: the coins, then the bread.
+    let decls = declared(&backend, &linked);
+    give(r.run.host(), &decls, ANNE.body, "coin_purse");
+    claim(&mut r.run, ANNE, HARVEST);
+    assert_eq!(
+        world.borrow().coined,
+        [("game:coins".to_string(), 5, "quest reward".to_string())]
+    );
+    assert_eq!(world.borrow().minted.len(), 1);
+    assert_eq!(
+        r.book(ANNE.body).claimed,
+        [format!("{HARVEST}/{}", ANNE.id())]
+    );
+}
+
+const PREY: &str = "game:prey";
+
+/// Q6, `visible` and `optional` at run time: the book lists for the questbook screen
+/// each quest not done that its `visible` shows, and counts each chapter without its
+/// optional quests. `a` (always) is open; `b` (always) waits on `a` and is listed so;
+/// `c` (when_open) waits on `a` unlisted; `d` (when_done) is open but a secret; `e` is
+/// optional. A kill completes `a` and `d`: `d` is now with the done, `b` and `c` open.
+/// A second completes `b` and `c`, and the chapter's four that count are done though
+/// `e` isn't.
+#[test]
+fn base_visible_quests_are_listed_and_optional_ones_not_counted() {
+    let Some(backend) = backend() else { return };
+    let linked = base_questbook(&backend);
+    let kill = vec![("kill", PREY, 1)];
+    let q = |id, requires: Vec<&'static str>, visible, optional| Bq {
+        id,
+        kills: if optional { vec![] } else { kill.clone() },
+        tasks: if optional {
+            vec![("apple", "game:apple", 1)]
+        } else {
+            vec![]
+        },
+        requires,
+        visible,
+        optional,
+        ..Bq::default()
+    };
+    let quests = [
+        q("a", vec![], 0, false),
+        q("b", vec!["a"], 0, false),
+        q("c", vec!["a"], 1, false),
+        q("d", vec![], 2, false),
+        q("e", vec![], 0, true),
+    ];
+    let mut r = base_rig(&backend, &linked, base_chapter(0, &quests), vec![ANNE], &[]);
+    let world = Rc::clone(&r.world);
+    let id = |q: &str| format!("game:harvest/{q}");
+    let row = |q: &str, state: &str, note: &str| (id(q), state.to_string(), note.to_string());
+    let chapter = |done| vec![("game:harvest".to_string(), done, 4)];
+    nudge(&mut r.run, &world);
+    let book = r.book(ANNE.body);
+    assert_eq!(
+        book.open,
+        [id("a"), id("e")],
+        "d is open, a secret kept off Anne's machine (R8-6)"
+    );
+    assert_eq!(
+        book.shown,
+        [
+            row("a", "open", ""),
+            row("b", "waiting", ""),
+            row("e", "open", "optional")
+        ],
+        "c waits unlisted, and d is a secret while open"
+    );
+    assert_eq!(book.chapters, chapter(0));
+
+    happened(&mut r.run, &world, ANNE, Seen::Killed(PREY));
+    let book = r.book(ANNE.body);
+    assert_eq!(book.done, [id("a"), id("d")]);
+    assert_eq!(
+        book.shown,
+        [
+            row("b", "open", ""),
+            row("c", "open", ""),
+            row("e", "open", "optional")
+        ]
+    );
+    assert_eq!(book.chapters, chapter(2));
+
+    happened(&mut r.run, &world, ANNE, Seen::Killed(PREY));
+    let book = r.book(ANNE.body);
+    assert_eq!(book.shown, [row("e", "open", "optional")]);
+    assert_eq!(book.chapters, chapter(4), "done without the optional `e`");
+}
+
+/// Q6, `repeat: Every(...)` on real time (the engine's clock, `now()`): `daily`, done
+/// and claimed at 1 s, is still done a moment before its hour is up. At the hour the
+/// book's next look resets it: open again (listed so), who may claim it and who has
+/// gone with the round, so a claim gives nothing until Anne does it again, and then
+/// gives again. A period that is no time is the build's error now (R8-5,
+/// `quests_options`); `zero`, of no length, never resets.
+#[test]
+fn base_a_repeating_quest_resets_on_real_time_and_is_claimed_again() {
+    let Some(backend) = backend() else { return };
+    let linked = base_questbook(&backend);
+    let quest = |id, period| Bq {
+        id,
+        kills: vec![("kill", PREY, 1)],
+        rewards: vec![("bread", R::Items("base:bread", 1))],
+        repeat: Some(period),
+        ..Bq::default()
+    };
+    let mut r = base_rig(
+        &backend,
+        &linked,
+        base_chapter(0, &[quest("daily", "1h"), quest("zero", "0s")]),
+        vec![ANNE],
+        &[],
+    );
+    let world = Rc::clone(&r.world);
+    let daily = "game:harvest/daily";
+    let odd = "game:harvest/zero";
+    let claim_key = format!("{daily}/{}", ANNE.id());
+    happened(&mut r.run, &world, ANNE, Seen::Killed(PREY));
+    claim(&mut r.run, ANNE, daily);
+    let book = r.book(ANNE.body);
+    assert_eq!(book.done, [daily, odd]);
+    assert_eq!(book.claimed, std::slice::from_ref(&claim_key));
+    assert_eq!(world.borrow().minted.len(), 1);
+
+    // A moment before the hour: still done.
+    world.borrow_mut().now_ms = 1_000 + 3_600_000 - 1;
+    nudge(&mut r.run, &world);
+    assert_eq!(r.book(ANNE.body).done, [daily, odd]);
+
+    // The hour: done no more, open again, its round's claims gone.
+    world.borrow_mut().now_ms = 1_000 + 3_600_000;
+    nudge(&mut r.run, &world);
+    let book = r.book(ANNE.body);
+    assert_eq!(book.open, [daily]);
+    assert_eq!(book.done, [odd], "a period of no length: zero stays done");
+    assert!(book.claimed.is_empty(), "{book:?}");
+    assert!(
+        book.eligible.iter().all(|k| !k.starts_with(daily)),
+        "{book:?}"
+    );
+    assert_eq!(
+        book.shown,
+        [(daily.to_string(), "open".to_string(), String::new())]
+    );
+    claim(&mut r.run, ANNE, daily);
+    assert_eq!(world.borrow().minted.len(), 1, "not done: nothing to claim");
+
+    // Done again, and claimed again.
+    happened(&mut r.run, &world, ANNE, Seen::Killed(PREY));
+    claim(&mut r.run, ANNE, daily);
+    let book = r.book(ANNE.body);
+    assert_eq!(book.done, [daily, odd]);
+    assert_eq!(book.claimed, [claim_key]);
+    assert_eq!(world.borrow().minted.len(), 2);
+}
+
+/// R8-5 (the owner's decision, 2026-12-05): a repeating quest's round a player hadn't
+/// claimed when it reset stays theirs, one claim a round. Anne does `daily` and claims
+/// nothing; it resets on the hour and she is owed that round, listed so; she does it
+/// again and lets it reset again, owed two; done a third time, her claims take the two
+/// rounds owed first, oldest first, then the round done now, each giving its bread, and
+/// a fourth gives nothing.
+#[test]
+fn base_a_rounds_unclaimed_rewards_stay_claimable_after_it_resets() {
+    let Some(backend) = backend() else { return };
+    let linked = base_questbook(&backend);
+    let quest = Bq {
+        id: "daily",
+        kills: vec![("kill", PREY, 1)],
+        rewards: vec![("bread", R::Items("base:bread", 1))],
+        repeat: Some("1h"),
+        ..Bq::default()
+    };
+    let mut r = base_rig(
+        &backend,
+        &linked,
+        base_chapter(0, &[quest]),
+        vec![ANNE],
+        &[],
+    );
+    let world = Rc::clone(&r.world);
+    let daily = "game:harvest/daily";
+    let owed = |n: i64| vec![(daily.to_string(), ANNE.id(), n)];
+    let hour = 3_600_000;
+    let at = |world: &Rc<RefCell<World>>, ms: i64| world.borrow_mut().now_ms = ms;
+
+    // Round 1, done at 1 s and not claimed; it resets at the hour, and is owed.
+    happened(&mut r.run, &world, ANNE, Seen::Killed(PREY));
+    assert_eq!(r.book(ANNE.body).done, [daily]);
+    at(&world, 1_000 + hour);
+    nudge(&mut r.run, &world);
+    let book = r.book(ANNE.body);
+    assert_eq!(book.open, [daily], "open again: {book:?}");
+    assert!(book.done.is_empty() && book.eligible.is_empty(), "{book:?}");
+    assert_eq!(book.owed, owed(1), "her round 1 stays hers");
+
+    // Round 2, done and left to reset too: two owed.
+    happened(&mut r.run, &world, ANNE, Seen::Killed(PREY));
+    at(&world, 1_000 + 3 * hour);
+    nudge(&mut r.run, &world);
+    assert_eq!(r.book(ANNE.body).owed, owed(2));
+
+    // Round 3, done now: the two owed first, then this one.
+    happened(&mut r.run, &world, ANNE, Seen::Killed(PREY));
+    assert_eq!(r.book(ANNE.body).done, [daily]);
+    claim(&mut r.run, ANNE, daily);
+    assert_eq!(world.borrow().minted.len(), 1);
+    let book = r.book(ANNE.body);
+    assert_eq!(book.owed, owed(1), "the oldest round's claim");
+    assert!(book.claimed.is_empty(), "round 3 still to claim: {book:?}");
+    claim(&mut r.run, ANNE, daily);
+    assert_eq!(world.borrow().minted.len(), 2);
+    assert!(
+        r.book(ANNE.body).owed.is_empty(),
+        "every round owed claimed"
+    );
+    claim(&mut r.run, ANNE, daily);
+    assert_eq!(world.borrow().minted.len(), 3, "round 3's own claim");
+    assert_eq!(
+        r.book(ANNE.body).claimed,
+        [format!("{daily}/{}", ANNE.id())]
+    );
+    claim(&mut r.run, ANNE, daily);
+    assert_eq!(world.borrow().minted.len(), 3, "nothing more");
+}
+
+/// A reward kind of the test's, beside base's: given to the holder, it says so
+/// (`print.warn`), so each giving is seen.
+const HOLDER_NOTE: &str = "pub struct HolderNote: QuestReward {
+    name: string
+
+    fn give(to: Player, choice: int?) acts {}
+
+    fn give_holder(holder: Holder) acts {
+        print.warn(\"holder given {name}\")
+    }
+}
+";
+
+/// R8-5: a round's rewards for the holder (`give_holder`) are given once a round, at
+/// its first claim, also when that claim comes after the quest reset. Anne and Cara's
+/// party does `daily`; Anne claims round 1 (its holder's reward given), Cara doesn't.
+/// It resets, Cara owing round 1, whose holder's reward a claim gave. Round 2: nobody
+/// claims, and it resets, Anne and Cara each owing it and its holder's reward owed
+/// too. Cara's two claims (round 1, then round 2) give it once; Anne's claim of round
+/// 2 gives it no more. Round 3's own claim from the party's book gives its own.
+#[test]
+fn base_a_rounds_holder_rewards_are_given_once_at_its_first_claim_after_a_reset() {
+    let Some(backend) = backend() else { return };
+    let mut db = Db::new(Arc::clone(&backend));
+    let mut a = questbook_assets();
+    a.add("loot_table", "game:chest");
+    a.add("item", "game:apple");
+    db.set_assets(a);
+    for (path, text) in base_scripts() {
+        db.set_file(&format!("scripts/{path}"), text);
+    }
+    db.set_file("scripts/note.pta", HOLDER_NOTE.to_string());
+    db.set_data("data/quests/harvest.ron", BASE_CHAPTER.to_string());
+    db.set_data(
+        "scope_components/realm.ron",
+        read("tests/mods/patina-quests/data/scope_components/realm.ron"),
+    );
+    let linked = linked(db.build(MOD, &Default::default()));
+    let quest = Bq {
+        id: "daily",
+        kills: vec![("kill", PREY, 1)],
+        rewards: vec![("note", R::Note("gate"))],
+        repeat: Some("1h"),
+        ..Bq::default()
+    };
+    let mut r = base_rig(
+        &backend,
+        &linked,
+        base_chapter(0, &[quest]),
+        vec![ANNE, CARA],
+        &[ANNE, CARA],
+    );
+    let world = Rc::clone(&r.world);
+    let daily = "game:harvest/daily";
+    let given = |world: &Rc<RefCell<World>>| {
+        world
+            .borrow()
+            .warnings
+            .iter()
+            .filter(|w| w.contains("holder given gate"))
+            .count()
+    };
+    let hour = 3_600_000;
+
+    // Round 1: Anne's claim gives the holder's reward; Cara leaves hers.
+    happened(&mut r.run, &world, ANNE, Seen::Killed(PREY));
+    claim(&mut r.run, ANNE, daily);
+    assert_eq!(given(&world), 1);
+    world.borrow_mut().now_ms = 1_000 + hour;
+    nudge(&mut r.run, &world);
+    assert_eq!(
+        r.book(PARTY.0).owed,
+        [(daily.to_string(), CARA.id(), 1)],
+        "Cara owes round 1"
+    );
+
+    // Round 2, claimed by nobody, resets: both owe it, and the holder's reward with it.
+    happened(&mut r.run, &world, ANNE, Seen::Killed(PREY));
+    world.borrow_mut().now_ms = 1_000 + 3 * hour;
+    nudge(&mut r.run, &world);
+    let mut owed = vec![
+        (daily.to_string(), ANNE.id(), 1),
+        (daily.to_string(), CARA.id(), 2),
+    ];
+    owed.sort();
+    let mut book_owed = r.book(PARTY.0).owed;
+    book_owed.sort();
+    assert_eq!(book_owed, owed);
+
+    claim(&mut r.run, CARA, daily);
+    claim(&mut r.run, CARA, daily);
+    assert_eq!(given(&world), 2, "round 2's holder's reward, once");
+    claim(&mut r.run, ANNE, daily);
+    assert_eq!(given(&world), 2, "not again for Anne's claim of round 2");
+    assert!(r.book(PARTY.0).owed.is_empty());
+
+    // Round 3, done now: Anne's claim of round 1, recorded in her own book too, doesn't
+    // refuse her this round's (the record counts where her own book made her
+    // eligible), and its first claim gives the holder's reward.
+    happened(&mut r.run, &world, ANNE, Seen::Killed(PREY));
+    claim(&mut r.run, ANNE, daily);
+    assert_eq!(given(&world), 3, "round 3's holder's reward");
+    assert_eq!(r.book(PARTY.0).claimed, [format!("{daily}/{}", ANNE.id())]);
+}
+
+/// R8-6 (the owner's decision, 2026-12-05): a secret quest's id doesn't reach the
+/// player's machine until it is done. `s` (`when_done`) and `a` both open at once and
+/// each takes two kills: after one, Anne's synced book has `a` open and counted, and
+/// nothing of `s`, which the server counts all the same; the second completes both,
+/// and `s` is with the done, revealed. An edit that makes `s` shown (`always`) while it
+/// is open puts it, and its count, on her machine at the next look.
+#[test]
+fn base_a_secrets_id_stays_off_the_players_machine_until_it_is_done() {
+    let Some(backend) = backend() else { return };
+    let linked = base_questbook(&backend);
+    let q = |id, visible| Bq {
+        id,
+        kills: vec![("kill", PREY, 2)],
+        visible,
+        ..Bq::default()
+    };
+    let quests = [q("a", 0), q("s", 2)];
+    let mut r = base_rig(&backend, &linked, base_chapter(0, &quests), vec![ANNE], &[]);
+    let world = Rc::clone(&r.world);
+    let a = "game:harvest/a";
+    let secret = "game:harvest/s";
+    happened(&mut r.run, &world, ANNE, Seen::Killed(PREY));
+    let book = r.book(ANNE.body);
+    assert_eq!(book.open, [a]);
+    assert_eq!(book.counts, [format!("{a}/kill=1")]);
+    let synced = progress(&mut r.run, ANNE.body);
+    assert!(
+        !String::from_utf8_lossy(&synced).contains("harvest/s"),
+        "the secret's id is nowhere in what reaches Anne's machine"
+    );
+
+    // An edit shows `s` while it is open: its row and count reach her machine.
+    {
+        let mut w = world.borrow_mut();
+        w.chapters = vec![(
+            "game:harvest".into(),
+            base_chapter(0, &[q("a", 0), q("s", 0)]),
+        )];
+        w.revision += 1;
+    }
+    nudge(&mut r.run, &world);
+    let book = r.book(ANNE.body);
+    assert_eq!(book.open, [a, secret]);
+    assert_eq!(
+        book.counts,
+        [format!("{a}/kill=1"), format!("{secret}/kill=1")],
+        "counted while it was a secret"
+    );
+    // And a secret again: off her machine once more, still counted.
+    {
+        let mut w = world.borrow_mut();
+        w.chapters = vec![("game:harvest".into(), base_chapter(0, &quests))];
+        w.revision += 1;
+    }
+    nudge(&mut r.run, &world);
+    assert_eq!(r.book(ANNE.body).open, [a]);
+
+    // The second kill completes both: the secret is done, so revealed.
+    happened(&mut r.run, &world, ANNE, Seen::Killed(PREY));
+    let book = r.book(ANNE.body);
+    assert_eq!(book.done, [a, secret]);
+    assert!(book.open.is_empty() && book.counts.is_empty(), "{book:?}");
+}
+
+/// R8-5: a data file's time is checked at the build; a data pack no build checked can
+/// still hold one that is no time (`"1dd"`), and reading it fails the run in words,
+/// never a quest that silently can't repeat.
+#[test]
+fn base_a_time_no_build_checked_that_is_no_time_fails_the_read() {
+    let Some(backend) = backend() else { return };
+    let linked = base_questbook(&backend);
+    let quest = Bq {
+        id: "daily",
+        kills: vec![("kill", PREY, 1)],
+        repeat: Some("1dd"),
+        ..Bq::default()
+    };
+    let mut r = base_rig(
+        &backend,
+        &linked,
+        base_chapter(0, &[quest]),
+        vec![ANNE],
+        &[],
+    );
+    let b = Bytes::default()
+        .uint(ANNE.peer)
+        .uint(ANNE.high)
+        .uint(ANNE.low)
+        .uint(ANNE.body)
+        .uint(ANNE.body_id)
+        .uint(1)
+        .text(PREY)
+        .done();
+    const AT: u32 = 3 << 20;
+    r.run.m.mem.ensure(AT + b.len() as u32 + 8);
+    r.run.m.mem.write(AT, &b).unwrap();
+    let failed = r.run.call(
+        "patina.dispatch.Questbook.on.game:happenings.happened",
+        &[
+            Val::I32(1),
+            Val::I64(CARRIER.0 as i64),
+            Val::I64(CARRIER.1 as i64),
+            Val::I64(i64::from(AT)),
+            Val::I64(0),
+        ],
+    );
+    assert!(failed.is_err(), "{failed:?}");
+    let said = format!("{:?}", r.run.host().failing);
+    assert!(said.contains("is no time"), "{said}");
 }

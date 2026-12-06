@@ -1,0 +1,15 @@
+// C7: the entity a component sits on is reached through `entity.`: `entity.despawn()`, `entity.position`, `entity.model.part("hinge")`. Written out whole from examples/decisions/C7/01-through-entity.decided.pta.
+
+component Door {
+    let hinge = entity.model.part("hinge")
+
+    on use(user: Entity) {
+        let at = entity.position
+        if at.y < 0m { return }
+        hinge.turn(.yaw, to: 90deg, over: 0.4s, ease: .out)
+    }
+
+    on touch(other: Entity) {
+        entity.despawn()
+    }
+}

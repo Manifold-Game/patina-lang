@@ -1,0 +1,7 @@
+{
+  "line": 7,
+  "token": "item",
+  "message": "`item` was given to the buyer above, so it can't be used here.",
+  "help": "Read what you need before handing it over: `let item = item` on a line before it.",
+  "fix": ""
+}

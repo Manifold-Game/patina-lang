@@ -39,7 +39,9 @@ truthiness. An `if` with an `else` can be a value ([Expressions](expressions.md#
 
 `if let name = optional { … } else { … }` runs the first block when the value is there,
 with `name` holding it. `if let name: Type = value` runs it when the value is of that
-type, or carries the components named: `if let p: Player with Purse = who`.
+type, or carries the components named: `if let p: Player with Purse = who`. A trait
+alone binds the thing on the entity that offers it: `if let f: Freezable = who` runs
+when `who` offers `Freezable`, with `f` the thing.
 
 ```patina
 component Purse {
@@ -68,7 +70,8 @@ component Fountain {
 `if mod pumps { … } else { … }` runs its block when the optional dependency `pumps` is
 loaded, and its `else` when it isn't; the dependency's names exist only in the first
 block. Whether it loaded is the engine's answer for the load
-([Mods and dependencies](mods.md#dependencies)).
+([Mods and dependencies](mods.md#dependencies)), which only the server is given: in a
+`predicted` handler an `if mod` goes in `server { }` (P0835).
 
 ## `match`
 
@@ -116,17 +119,23 @@ component Forecast {
 `for name in list { … }` runs once for each item; `for key, value in map { … }` for each
 entry; `for n in a..b { … }` for each whole number from `a` to `b`, both in (none when
 `b` is below `a`). A loop goes over the list as it was when it began, so changing the
-list (or despawning what's in it) inside the loop is safe. (A type after the loop's name,
-to skip items of other types, `for foe: Entity with Health in found`, is decided and not
-built.)
+list (or despawning what's in it) inside the loop is safe. A type after the loop's name
+skips the items that don't match it: `for foe: Entity with Health in found` runs only for
+the entities that carry `Health`. The filter names the type of the list's items, or
+`Entity` with components when they are entities (P0906). A trait works where a component
+does: over entities, `for f: Freezable in found` runs for those that offer it, `f` the
+thing on each that does, and `for e: Entity with Freezable in found` the same with
+`e.Freezable` the thing.
 
 `while condition { … }` runs while the condition holds. A `while` that nothing in it can
-end (nothing inside changes what its condition reads) is an error. `break` leaves the
-innermost loop and `continue` goes to its next turn. There is no `loop`, C-style `for`
-or `repeat`; fuel metering stops any loop that runs too long, and the rest of the world
-keeps running.
+end (nothing inside changes what its condition reads) is an error (P0821). One none of
+whose turns waits is a warning (P0890), where a wait could stand: all its turns run in
+one tick, so a loop that waits for something should pause, and one that counts reads
+better as a `for`. `break` leaves the innermost loop and `continue` goes to its next
+turn. There is no `loop`, C-style `for` or `repeat`; fuel metering stops any loop that
+runs too long, and the rest of the world keeps running.
 
-```patina
+```patina warns=P0890
 component Countdown {
     var shown: [int] = []
 
@@ -238,4 +247,5 @@ component Forge {
 
 `wait …` and `start f()` are covered in [Waits and tasks](waits-and-tasks.md). Any
 expression may stand as a statement (a call). `print(…)`, `print.warn(…)` and
-`print.error(…)` write a line to the script log with the file and line.
+`print.error(…)` write a line to the script log with the file and line; text printed
+shows its key and its arguments.

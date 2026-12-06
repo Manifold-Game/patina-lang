@@ -31,6 +31,12 @@ GATES=(
     "15|--test browser_load|"
     "15|--test browser_grapple||unpinned"
     "15|--test browser_dev||unpinned"
+    # Builds the call bench's page in the web tree, measures a call through a trait in
+    # the browser (bench/browser-calls/calls.mjs), and gives the tree its no-game page back.
+    "15|--test proofs_r7_e_browser_calls|"
+    # Builds the overflow's page in the web tree (e2e/browser/overflow), reads its
+    # server's `/scripts problems` in the browser, and gives the tree its no-game page back.
+    "15|--test proofs_r8_harness_browser_overflow||unpinned"
     # Prints what publishing takes (jco's and Chromium's time); gates nothing.
     "15|--test publish_costs|"
     # The strings of the standard library (final list C02): fuel per operation.

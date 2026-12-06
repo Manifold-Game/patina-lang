@@ -132,13 +132,24 @@ pub const INPUT_HELD: &str = "patina.host.entity.input_held";
 /// `(handle, id, key, len) -> (x, y, z)`: `entity.input-value` [P1, D5; client-team].
 pub const INPUT_VALUE: &str = "patina.host.entity.input_value";
 pub const DESPAWN: &str = "patina.host.entity.despawn";
+/// `(handle, id, key, len) -> (there, value)`: `entity.stat(@s)`, the entity's final
+/// value of the stat; not there where the engine gives NaN (no such stat on it, or
+/// gone) [reach: bulk-14's E10].
+pub const STAT: &str = "patina.host.entity.stat";
 /// `damage(handle, id, amount, kind, len, has_by, by_handle, by_id)` [reach-1].
 pub const DAMAGE: &str = "patina.host.entity.damage";
+/// `damage_at(handle, id, amount, kind, len, has_by, by_handle, by_id, has_region,
+/// region, len)`: [`DAMAGE`] given a region, an exact hit (`EntityOp::DealHit`)
+/// when there is one, area damage when it is `none` [P5; owner-hits].
+pub const DAMAGE_AT: &str = "patina.host.entity.damage_at";
 /// `heal(handle, id, amount, has_by, by_handle, by_id)` [reach-1].
 pub const HEAL: &str = "patina.host.entity.heal";
 /// `apply_effect(handle, id, effect, len, has_for, for, has_by, by_handle, by_id)`
 /// [reach-1].
 pub const APPLY_EFFECT: &str = "patina.host.entity.apply_effect";
+/// `remove_effect(handle, id, effect, len)`: every instance of the effect ended now
+/// [reach: bulk-14's E9].
+pub const REMOVE_EFFECT: &str = "patina.host.entity.remove_effect";
 pub const EMIT: &str = "patina.host.emit";
 /// `emit_with(subject, key, len, public, values, len)`: [`EMIT`] for an event that
 /// carries values, as their bytes.
@@ -619,26 +630,40 @@ impl Glue<'_> {
     /// applies) and the asset's dense id (`entity.asset-id` under the op's
     /// registry), checked and submitted as the mod [reach-1]. An effect given a time
     /// is `ApplyEffectFor`, its time in ticks at the world's rate, at least one.
+    /// `exact` is [`DAMAGE_AT`]: damage with a `HitRegion?` after its values, an
+    /// exact hit on the region when there is one [P5; owner-hits].
     pub fn gameplay(
         &self,
         m: &mut Module,
         g: &crate::bindings::GameplayOp,
+        exact: bool,
     ) -> Result<Function, String> {
         use crate::bindings::Gameplay;
+        let damage = vec![
+            ValTy::I64,
+            ValTy::I64,
+            ValTy::F64,
+            ValTy::I32,
+            ValTy::I32,
+            ValTy::I32,
+            ValTy::I64,
+            ValTy::I64,
+        ];
+        let hit_op = match (exact, g.exact) {
+            (false, _) => None,
+            (true, Some(op)) => Some(op),
+            (true, None) => {
+                return Err("this engine deals no exact hit (`Entity.hit`): damage given a                             `region:` needs a newer engine"
+                    .into());
+            }
+        };
         let (name, params) = match g.what {
-            Gameplay::Damage => (
-                DAMAGE,
-                vec![
-                    ValTy::I64,
-                    ValTy::I64,
-                    ValTy::F64,
-                    ValTy::I32,
-                    ValTy::I32,
-                    ValTy::I32,
-                    ValTy::I64,
-                    ValTy::I64,
-                ],
-            ),
+            Gameplay::Damage if exact => (DAMAGE_AT, {
+                let mut p = damage;
+                p.extend([ValTy::I32, ValTy::I32, ValTy::I32]);
+                p
+            }),
+            Gameplay::Damage => (DAMAGE, damage),
             Gameplay::Heal => (
                 HEAL,
                 vec![
@@ -664,6 +689,10 @@ impl Glue<'_> {
                     ValTy::I64,
                 ],
             ),
+            Gameplay::RemoveEffect => (
+                REMOVE_EFFECT,
+                vec![ValTy::I64, ValTy::I64, ValTy::I32, ValTy::I32],
+            ),
         };
         // The asset's dense id, where the op names one.
         let lookup = if g.registry.is_empty() {
@@ -678,7 +707,7 @@ impl Glue<'_> {
                 .option_payload(&id_ok.ok_or("`entity.asset-id` gives nothing")?)?;
             let (reg, reg_len) = Self::text(m, &g.registry);
             let what = match g.what {
-                Gameplay::Effect => "effect",
+                Gameplay::Effect | Gameplay::RemoveEffect => "effect",
                 _ => "damage type",
             };
             let lacks = Self::text(m, &format!("the game has no {what} of that key"));
@@ -695,11 +724,13 @@ impl Glue<'_> {
             Gameplay::Damage => (b.param(0), (b.param(5), b.param(7))),
             Gameplay::Heal => (b.param(0), (b.param(3), b.param(5))),
             Gameplay::Effect => (b.param(0), (b.param(6), b.param(8))),
+            // No one is named: the by-slots are never read.
+            Gameplay::RemoveEffect => (b.param(0), (b.param(0), b.param(0))),
         };
         let id = match &lookup {
             Some((asset_id, id_sig, id_ret, id_po, some_po, reg, reg_len, lacks, what)) => {
                 let (key, len) = match g.what {
-                    Gameplay::Effect => (b.param(2), b.param(3)),
+                    Gameplay::Effect | Gameplay::RemoveEffect => (b.param(2), b.param(3)),
                     _ => (b.param(3), b.param(4)),
                 };
                 let ip = Self::alloc(&mut b, self.types.size(id_ret).max(16), 8);
@@ -727,8 +758,20 @@ impl Glue<'_> {
             }
             None => None,
         };
-        // `[u32 length][postcard EntityOp]`: no field is longer than 10 bytes.
-        let buf = Self::alloc(&mut b, 64, 4);
+        // `[u32 length][postcard EntityOp]`: no field is longer than 10 bytes, and
+        // an exact hit's region is its key's length and bytes after them.
+        let buf = match hit_op {
+            Some(_) => {
+                let len = b.param(10);
+                let size = b.bin32(BinOp::Add, l(len), i32c(64 + 10));
+                b.call_fn(
+                    patina_ir::runtime::ALLOC,
+                    vec![l(size), i32c(4)],
+                    &[ValTy::I32],
+                )[0]
+            }
+            None => Self::alloc(&mut b, 64, 4),
+        };
         let p = b.bin32(BinOp::Add, l(buf), i32c(4));
         let varint = |b: &mut FnBuilder, v: Operand| {
             let next = b.call_fn(codec::VARINT_WRITE, vec![l(p), v], &[ValTy::I32])[0];
@@ -765,11 +808,36 @@ impl Glue<'_> {
         match g.what {
             Gameplay::Damage => {
                 let amount = b.param(2);
-                varint(&mut b, i64c(i64::from(g.op)));
+                // An exact hit when a region is given: `DealHit`, whose first
+                // field is the `DealDamage` written here.
+                match hit_op {
+                    Some(hit) => {
+                        let has = b.param(8);
+                        let op = b.set(ValTy::I64, Expr::Op(i64c(i64::from(g.op))));
+                        b.if_(l(has), |b| b.assign(op, Expr::Op(i64c(i64::from(hit)))));
+                        varint(&mut b, l(op));
+                    }
+                    None => varint(&mut b, i64c(i64::from(g.op))),
+                }
                 target(&mut b);
                 by_field(&mut b);
                 varint(&mut b, l(id.expect("a damage type")));
                 f32_(&mut b, l(amount));
+                // The region's key: its length, then its bytes.
+                if hit_op.is_some() {
+                    let (has, key, len) = (b.param(8), b.param(9), b.param(10));
+                    b.if_(l(has), |b| {
+                        let wide = b.un(UnOp::ExtendU, ValTy::I32, l(len));
+                        let next =
+                            b.call_fn(codec::VARINT_WRITE, vec![l(p), l(wide)], &[ValTy::I32])[0];
+                        b.emit(Inst::Copy {
+                            dst: l(next),
+                            src: l(key),
+                            len: l(len),
+                        });
+                        b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(next), l(len)));
+                    });
+                }
             }
             Gameplay::Heal => {
                 let amount = b.param(2);
@@ -805,6 +873,12 @@ impl Glue<'_> {
                     let next = b.call_fn(codec::VARINT_WRITE, vec![l(p), l(t)], &[ValTy::I32])[0];
                     b.assign(p, Expr::Op(l(next)));
                 });
+            }
+            // `RemoveEffect { target, effect }`.
+            Gameplay::RemoveEffect => {
+                varint(&mut b, i64c(i64::from(g.op)));
+                target(&mut b);
+                varint(&mut b, l(id.expect("an effect")));
             }
         }
         let total = b.bin32(BinOp::Sub, l(p), l(buf));
@@ -947,6 +1021,78 @@ impl Glue<'_> {
             let held = b.load(MemTy::U8, l(rp), po);
             b.ret(vec![l(held)]);
         }
+        Ok(b.finish())
+    }
+
+    /// [`STAT`]: the stat's id by its key (`gameplay.stat-id`; a key the game has no
+    /// stat of fails the run), then `gameplay.read-stats` of the one entity (its
+    /// handle, eight bytes) and the one stat: one `f32`, NaN for none. A refusal
+    /// fails the run with the engine's code [reach: bulk-14's E10].
+    pub fn stat_fn(
+        &self,
+        m: &mut Module,
+        id: &(String, String),
+        read: &(String, String),
+    ) -> Result<Function, String> {
+        let (id_callee, id_sig) = self.import(m, &id.0, &id.1)?;
+        let id_ret = self.types.result_of(&id.0, &id.1)?;
+        let (id_po, id_ok, _) = self.types.result_payload(&id_ret)?;
+        let (some_po, _) = self
+            .types
+            .option_payload(&id_ok.ok_or("`gameplay.stat-id` gives nothing")?)?;
+        let (read_callee, read_sig) = self.import(m, &read.0, &read.1)?;
+        let read_ret = self.types.result_of(&read.0, &read.1)?;
+        let (read_po, _, _) = self.types.result_payload(&read_ret)?;
+        let lacks = Self::text(m, "the game has no stat of that key");
+        let mut b = FnBuilder::new(
+            STAT,
+            vec![ValTy::I64, ValTy::I64, ValTy::I32, ValTy::I32],
+            vec![ValTy::I32, ValTy::F64],
+        );
+        let (handle, key, len) = (b.param(0), b.param(2), b.param(3));
+        let ip = Self::alloc(&mut b, self.types.size(&id_ret).max(16), 8);
+        let args = vec![l(key), l(len), l(ip)];
+        self.checked_read(&id_sig, &args, &b)?;
+        b.emit(Inst::Call {
+            callee: id_callee,
+            args,
+            results: vec![],
+        });
+        self.refuse_unless_ok(&mut b, m, &id_ret, ip, "the stat was not looked up")?;
+        let some = b.load(MemTy::U8, l(ip), id_po);
+        let none = b.un(UnOp::Eqz, ValTy::I32, l(some));
+        b.if_(l(none), |b| {
+            b.call_fn(FAIL_HERE, vec![lacks.0.clone(), lacks.1.clone()], &[]);
+        });
+        let stat = b.load(MemTy::I32, l(ip), id_po + some_po);
+        // One handle (eight bytes, little-endian) and one stat id.
+        let ents = Self::alloc(&mut b, 8, 8);
+        b.store(MemTy::I64, l(ents), 0, l(handle));
+        let stats = Self::alloc(&mut b, 4, 4);
+        b.store(MemTy::I32, l(stats), 0, l(stat));
+        let rp = Self::alloc(&mut b, self.types.size(&read_ret).max(16), 8);
+        // `entities` is packed bytes (its length is eight); `stats` a list of ids.
+        let args = vec![l(ents), i32c(8), l(stats), i32c(1), l(rp)];
+        self.checked_read(&read_sig, &args, &b)?;
+        b.emit(Inst::Call {
+            callee: read_callee,
+            args,
+            results: vec![],
+        });
+        self.refuse_unless_ok(&mut b, m, &read_ret, rp, "the stat was not read")?;
+        // The answer's bytes: four, or none at all for an engine that answers
+        // nothing for a gone entity.
+        let at = b.load(MemTy::I32, l(rp), read_po);
+        let n = b.load(MemTy::I32, l(rp), read_po + 4);
+        let short = b.bin32(BinOp::LtU, l(n), i32c(4));
+        b.if_(l(short), |b| {
+            b.ret(vec![i32c(0), Operand::F64(0f64.to_bits())]);
+        });
+        let bits = b.load(MemTy::I32, l(at), 0);
+        let v = b.un(UnOp::F32BitsToF64, ValTy::I32, l(bits));
+        // NaN is the one value not equal to itself.
+        let there = b.set(ValTy::I32, Expr::Bin(BinOp::Eq, ValTy::F64, l(v), l(v)));
+        b.ret(vec![l(there), l(v)]);
         Ok(b.finish())
     }
 
@@ -1105,8 +1251,9 @@ impl Glue<'_> {
 
     /// [`crate::glue::emit_trait_name`]: each trait's event a component raises when
     /// it emits `event`, through `raise-trait` with the component's offer id and the
-    /// trait's key. A trait's event carries no values [X3; crossmod-1 E1]. A raise
-    /// the engine refuses fails the run, as [`Self::emit`]'s does.
+    /// trait's key, and the bytes of its values (`(subject, values, len)`), written
+    /// as a component's event's are [X3; crossmod-1 E1; trait events, 2026-12-04].
+    /// A raise the engine refuses fails the run, as [`Self::emit`]'s does.
     pub fn emit_trait_fn(
         &self,
         m: &mut Module,
@@ -1119,10 +1266,10 @@ impl Glue<'_> {
         let ret = self.types.result_of(&iface, "raise-trait")?;
         let mut b = FnBuilder::new(
             crate::glue::emit_trait_name(component, event),
-            vec![ValTy::I64],
+            vec![ValTy::I64, ValTy::I32, ValTy::I32],
             vec![],
         );
-        let subject = b.param(0);
+        let (subject, values, len) = (b.param(0), b.param(1), b.param(2));
         let rp = Self::alloc(&mut b, self.types.size(&ret).max(16), 8);
         let ev = m.data(event.as_bytes().to_vec());
         for (offer, key) in raises {
@@ -1134,8 +1281,8 @@ impl Glue<'_> {
                 i32c(key.len() as i32),
                 Operand::Data(ev),
                 i32c(event.len() as i32),
-                i32c(0),
-                i32c(0),
+                l(values),
+                l(len),
                 l(rp),
             ];
             self.checked_read(&sig, &args, &b)?;

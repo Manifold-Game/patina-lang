@@ -1,0 +1,3 @@
+# emberrails: the sounds a burning conveyor makes.
+sound emberrails:crackle
+sound emberrails:hiss

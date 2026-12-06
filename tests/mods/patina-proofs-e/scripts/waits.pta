@@ -1,0 +1,131 @@
+// Waits across reloads, saves and restarts (proofs_e_waits.rs).
+
+// A handler that waits: its own event's handler is a task, paused through a reload and
+// a save as any paused call is.
+component Ringer {
+    sync var rung = 0
+    sync var done = 0
+    var beats = 0
+
+    event ring
+
+    on every 1s {
+        beats += 1
+        if beats == 1 {
+            emit ring
+        }
+    }
+
+    on ring {
+        rung += 1
+        wait 6s
+        done += 1
+    }
+}
+
+// A moment kept in a var across a restart, and `now()` read twice in one run.
+component Stamp {
+    var at: Moment? = none
+    sync var since = 0s
+    sync var same = 0
+    sync var differ = 0
+
+    on start {
+        at = now()
+    }
+
+    on every 1s {
+        if let a = at {
+            since = now() - a
+        }
+        let first = now()
+        var n = 0
+        for i in 0..300000 {
+            n += i % 7
+        }
+        if now() == first {
+            same += 1
+        } else {
+            differ += 1
+        }
+    }
+}
+
+// A call that waits 10s of play time.
+component Sleeper {
+    var running: Task? = none
+    sync var waited = 0
+    sync var beats = 0
+
+    on start {
+        running = start long_wait()
+    }
+
+    fn long_wait() {
+        wait 10s
+        waited = 1
+    }
+
+    on every 1s {
+        beats += 1
+    }
+}
+
+// `on load` runs only for a component that lost a paused call; the lost call's `Task?`
+// var still holds it, and cancelling it does nothing.
+component Loader {
+    var running: Task? = none
+    sync var loads = 0
+    sync var finished = 0
+    sync var held = 0
+    sync var marks = 0
+
+    on start {
+        running = start long()
+    }
+
+    fn long() {
+        wait 8s
+        finished += 1
+    }
+
+    on load {
+        loads += 1
+        if let t = running {
+            held = 1
+            t.cancel()
+        }
+    }
+
+    on every 1s {
+        marks = 1
+    }
+}
+
+// A call paused in `inner`, whose wait an edit changes: it finishes `inner` on the old
+// code, and once its next wait is in `outer`, which the edit left alone, it carries on
+// in the new code.
+component Nested {
+    var running: Task? = none
+    sync var a = 0
+    sync var b = 0
+
+    on start {
+        running = start outer()
+    }
+
+    fn outer() {
+        inner()
+        a = mark()
+        wait 4s
+        b = mark()
+    }
+
+    fn inner() {
+        wait 3s
+    }
+
+    fn mark() -> int {
+        return 1
+    }
+}

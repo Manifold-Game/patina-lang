@@ -1,0 +1,15 @@
+// D8: Patina files end in `.pta`. Written out whole from examples/decisions/D8/01-pta.decided.pta: the sketch's three file names, each a script of this mod.
+
+component LockedDoor {
+    needs hinge: Hinge
+    needs purse: CoinPurse
+
+    let key = @base:brass_key
+
+    on use(player: Player) {
+        if player.inventory.has(key) {
+            hinge.toggle()
+            purse.add(1)
+        }
+    }
+}

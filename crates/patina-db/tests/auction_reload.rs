@@ -249,9 +249,12 @@ fn a_save_that_moves_a_maps_items_to_other_cells_is_refused() {
 /// one, and so does an edit to a body. The kit's edit (`let listing_time = 24h` to
 /// `1min`) changes a setting's default, which the settings part
 /// (`auction_house--settings`) declares as its `default`, and nothing else: a
-/// component change the server migrates live. The refusal is the client's
-/// (`ModOrchestrator::reload_backend` refuses any change to a component on any
-/// side, the engine's `manifold-wasm-host-core/src/reload.rs`), not the compiler's.
+/// component change the server migrates live. The refusal was the client's
+/// (`ModOrchestrator::reload_backend` refused any change to a component on any
+/// side, the engine's `manifold-wasm-host-core/src/reload.rs`), not the compiler's;
+/// the engine's fix (a client reload compares only the components the client runs,
+/// `a_client_reload_ignores_a_change_to_server_only_components`) is on its
+/// `incoming/live-reload`, unlanded at 2026-12-04.
 #[test]
 fn kit_finding_7_a_settings_edit_changes_only_its_default() {
     use review_driver_support::{edit, scripts, session_of};

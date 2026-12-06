@@ -1,0 +1,14 @@
+// H5: `defer { … }` runs when its block ends, however it ends: a `return`, the end, or being stopped at a wait. Written out whole from examples/decisions/H5/01-defer.decided.pta.
+
+component Magpie {
+    needs beak: Carrier
+    let nest: Container
+
+    fn hide_treasure() -> Outcome {
+        defer { beak.drop_here() }
+        let loot = beak.held ?? return .failed
+        wait 0.6s
+        nest.put(beak.take()) ?? return .failed(.full)
+        return .done
+    }
+}

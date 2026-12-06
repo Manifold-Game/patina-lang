@@ -128,6 +128,21 @@ pub enum ExprKind {
         component: u16,
         var: usize,
     },
+    /// A needed component's setting, read by client code [D2]: its settings part
+    /// goes to every machine that sees the entity.
+    NeedSetting {
+        component: u16,
+        setting: usize,
+    },
+    /// A synced var (or, with `setting`, a setting) of component `component` on
+    /// another entity, read by client code as this machine holds it: `tower.Part.reach`,
+    /// `world.Board.playing` [D3]. `member` is the var's or the setting's index.
+    RemoteRead {
+        entity: Box<Expr>,
+        component: u16,
+        member: usize,
+        setting: bool,
+    },
     /// A player's body: a `Player` where an `Entity` is wanted.
     BodyOf(Box<Expr>),
     /// A placed thing or a team where an `Entity` is wanted: the entity its lasting
@@ -269,6 +284,16 @@ pub enum ExprKind {
         /// [X4, M3; crossmod-1 W]. None for any other.
         waits: Option<String>,
     },
+    /// A `Script` value none of the mod's own functions answers to, called with a
+    /// player for a `bool` [Q1; the owner's decision, 2026-12-05]: a name another
+    /// mod's data wrote, keyed by that mod (`<mod>::world.Farm.ripe`), is that mod's
+    /// function, which the engine calls in it (`calls.call-script`); any other name,
+    /// and a call the engine can't make, gives `false`. It computes only, as the
+    /// function it calls must.
+    ScriptCall {
+        name: Box<Expr>,
+        player: Box<Expr>,
+    },
     /// `block.stage`: a property of the block this run is about, by its index in
     /// the block's definition [B2].
     BlockProp(u16),
@@ -336,6 +361,9 @@ pub enum ExprKind {
     OldField(String),
     /// `round(x)`, `floor(x)`, `ceil(x)`: a float made a whole number [B8].
     ToInt(RoundMode, Box<Expr>),
+    /// `sin(angle)`, `atan2(y, x)`, …: one of the maths functions, the engine's
+    /// deterministic version on every host [P7], of its one or two arguments.
+    Maths(Maths, Vec<Expr>),
     /// An int as the float of the same value: `/` divides exactly, and a quantity
     /// is scaled by a plain number, whole or not (`total / among`, `t * n`) [B8].
     ToFloat(Box<Expr>),
@@ -401,10 +429,35 @@ pub enum ExprKind {
     },
     /// The entity a thing is on: `thing.entity` [X3].
     ThingEntity(Box<Expr>),
+    /// The block a thing is, or none when it is an entity's: `thing.block` [X3,
+    /// X5]. A [`crate::Ty::FoundBlock`].
+    ThingBlock(Box<Expr>),
+    /// A found block when it is of block type `key` (`belt.Conveyor`), else none
+    /// [X5].
+    BlockAs {
+        value: Box<Expr>,
+        key: String,
+    },
+    /// Where a found block is: its cell's centre (`belt.position`) [X5].
+    BlockCentre(Box<Expr>),
+    /// A found block's cell (`self.cell`), a `BlockPos` [A6; the owner's decision,
+    /// 2026-12-05].
+    BlockCell(Box<Expr>),
     /// `entity.Freezable?`: the thing on the entity that offers trait `.1` (by its
     /// index in the prelude's traits), or none, as the engine answers
     /// (`entity.offering-on`) [C2, X3; crossmod-1 T, the engine's E6].
     ThingOn(Box<Expr>, u16),
+    /// `self` where a trait the component offers is wanted: the thing of the
+    /// component on `entity` (its own), whose offer is the component's type id
+    /// (the `fnv1a` of its key), as a kept thing's is.
+    OwnThing {
+        entity: Box<Expr>,
+        offer: u64,
+    },
+    /// `player.CoinPurse?`: the entity (a player's body) when it carries the
+    /// component named `.1` (the mod's or a dependency's), else none: a
+    /// `Remote?` [C2].
+    ComponentOn(Box<Expr>, String),
     /// How many a list holds: `things.count`.
     Count(Box<Expr>),
     /// `random(from: list)`: the list's item at `index` (a place drawn from 0 to
@@ -581,6 +634,10 @@ pub enum StrOp {
     /// Not written: a text's key, where only words can go (client code's label,
     /// screens-text-1 ask E6) [C11].
     TextKey,
+    /// `s[i]` (written in brackets, not by name): the character at place `i`, from
+    /// 0, as a one-character string; `none` outside the string [the owner's
+    /// decision, 2026-12-05].
+    At,
 }
 
 impl StrOp {
@@ -615,7 +672,7 @@ impl StrOp {
             StrOp::Split => "split",
             StrOp::Lowercased => "lowercased",
             StrOp::Uppercased => "uppercased",
-            StrOp::MomentText | StrOp::ClockText | StrOp::TextKey => "",
+            StrOp::MomentText | StrOp::ClockText | StrOp::TextKey | StrOp::At => "",
         }
     }
 
@@ -639,6 +696,7 @@ impl StrOp {
             StrOp::First => "fn string.first(n: int) -> string",
             StrOp::Last => "fn string.last(n: int) -> string",
             StrOp::Split => "fn string.split(by: string) -> [string]",
+            StrOp::At => "string[i: int] -> string?",
             StrOp::MomentText | StrOp::ClockText | StrOp::TextKey => "",
         }
     }
@@ -680,6 +738,11 @@ impl StrOp {
                  `[\"a\", \"\", \"b\"]`. Each character on its own when `by` is `\"\"`. A list as \
                  a query's: looped over, counted, kept in a `let`; not kept in a `var` or across \
                  a `wait`."
+            }
+            StrOp::At => {
+                "The character at place `i`, counted from 0 in characters (Unicode scalar \
+                 values), as a string of that one character: `\"Zoë\"[2]` is `\"ë\"`. `none` \
+                 when `i` is outside the string."
             }
             StrOp::MomentText | StrOp::ClockText | StrOp::TextKey => "",
         }
@@ -802,6 +865,10 @@ impl Clone for ExprKind {
                 component: *component,
                 var: *var,
             },
+            K::NeedSetting { component, setting } => K::NeedSetting {
+                component: *component,
+                setting: *setting,
+            },
             K::DataAll { kind } => K::DataAll { kind: *kind },
             K::DataRevision { kind } => K::DataRevision { kind: *kind },
             K::EmptyList => K::EmptyList,
@@ -814,17 +881,26 @@ impl Clone for ExprKind {
             | K::Unary(..)
             | K::BodyOf(_)
             | K::PlacedEntity(_)
+            | K::RemoteRead { .. }
             | K::EnumName(_)
             | K::TraitName(_)
             | K::TraitNames(_)
             | K::Try(_)
             | K::ToInt(..)
+            | K::Maths(..)
             | K::ToFloat(_)
             | K::Some(_)
             | K::VecOp(..)
             | K::VecWith(..)
+            | K::ScriptCall { .. }
             | K::ThingEntity(_)
+            | K::ThingBlock(_)
+            | K::BlockAs { .. }
+            | K::BlockCentre(_)
+            | K::BlockCell(_)
             | K::ThingOn(..)
+            | K::OwnThing { .. }
+            | K::ComponentOn(..)
             | K::Count(_)
             | K::ListDraw { .. }
             | K::AddComponent { .. }
@@ -890,16 +966,44 @@ fn clone_nested(k: &ExprKind) -> ExprKind {
         K::BodyOf(x) => K::BodyOf(x.clone()),
         K::PlacedEntity(x) => K::PlacedEntity(x.clone()),
         K::EnumName(x) => K::EnumName(x.clone()),
+        K::RemoteRead {
+            entity,
+            component,
+            member,
+            setting,
+        } => K::RemoteRead {
+            entity: entity.clone(),
+            component: *component,
+            member: *member,
+            setting: *setting,
+        },
         K::TraitName(x) => K::TraitName(x.clone()),
         K::TraitNames(x) => K::TraitNames(x.clone()),
         K::Try(x) => K::Try(x.clone()),
         K::ToInt(mode, x) => K::ToInt(*mode, x.clone()),
+        K::Maths(f, x) => K::Maths(*f, x.clone()),
         K::ToFloat(x) => K::ToFloat(x.clone()),
         K::Some(x) => K::Some(x.clone()),
         K::VecOp(op, x) => K::VecOp(*op, x.clone()),
         K::VecWith(op, a, b) => K::VecWith(*op, a.clone(), b.clone()),
+        K::ScriptCall { name, player } => K::ScriptCall {
+            name: name.clone(),
+            player: player.clone(),
+        },
         K::ThingEntity(x) => K::ThingEntity(x.clone()),
+        K::ThingBlock(x) => K::ThingBlock(x.clone()),
+        K::BlockAs { value, key } => K::BlockAs {
+            value: value.clone(),
+            key: key.clone(),
+        },
+        K::BlockCentre(x) => K::BlockCentre(x.clone()),
+        K::BlockCell(x) => K::BlockCell(x.clone()),
         K::ThingOn(x, t) => K::ThingOn(x.clone(), *t),
+        K::OwnThing { entity, offer } => K::OwnThing {
+            entity: entity.clone(),
+            offer: *offer,
+        },
+        K::ComponentOn(x, c) => K::ComponentOn(x.clone(), c.clone()),
         K::Count(x) => K::Count(x.clone()),
         K::ListDraw { list, index } => K::ListDraw {
             list: list.clone(),
@@ -1272,6 +1376,35 @@ pub enum VecWith {
     /// `v.without(along: w)`: `v` less its part along `w` (all of `v` when `w` is
     /// zero): a swing that doesn't stretch a rope.
     Without,
+}
+
+/// A maths function of the language [P7]. Each compiles to a port of the engine's
+/// deterministic version (`manifold-det`, libm's), generated into the module, so every
+/// host computes the same bits; none is a std transcendental.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Maths {
+    /// `sin(angle)`: the sine of an angle, a plain number.
+    Sin,
+    /// `cos(angle)`: its cosine.
+    Cos,
+    /// `tan(angle)`: its tangent.
+    Tan,
+    /// `asin(x)`: the angle whose sine is `x`.
+    Asin,
+    /// `acos(x)`: the angle whose cosine is `x`.
+    Acos,
+    /// `atan(x)`: the angle whose tangent is `x`.
+    Atan,
+    /// `atan2(y, x)`: the angle of the point (x, y) from the x axis.
+    Atan2,
+    /// `exp(x)`: e to the `x`.
+    Exp,
+    /// `ln(x)`: the natural logarithm.
+    Ln,
+    /// `pow(x, y)`: `x` to the `y`.
+    Pow,
+    /// `sqrt(x)`: the square root.
+    Sqrt,
 }
 
 /// How `round`, `floor` and `ceil` make a whole number [B8].
@@ -1846,6 +1979,7 @@ pub fn children<'e>(e: &'e Expr, ex: &mut dyn FnMut(&'e Expr), st: &mut dyn FnMu
         ExprKind::Unary(_, a)
         | ExprKind::BodyOf(a)
         | ExprKind::PlacedEntity(a)
+        | ExprKind::RemoteRead { entity: a, .. }
         | ExprKind::EnumName(a)
         | ExprKind::TraitName(a)
         | ExprKind::TraitNames(a)
@@ -1853,10 +1987,17 @@ pub fn children<'e>(e: &'e Expr, ex: &mut dyn FnMut(&'e Expr), st: &mut dyn FnMu
         | ExprKind::ToInt(_, a)
         | ExprKind::ToFloat(a)
         | ExprKind::ThingEntity(a)
+        | ExprKind::ThingBlock(a)
+        | ExprKind::BlockAs { value: a, .. }
+        | ExprKind::BlockCentre(a)
+        | ExprKind::BlockCell(a)
         | ExprKind::ThingOn(a, _)
+        | ExprKind::OwnThing { entity: a, .. }
+        | ExprKind::ComponentOn(a, _)
         | ExprKind::Count(a)
         | ExprKind::Some(a)
         | ExprKind::MapKey { key: a, .. } => ex(a),
+        ExprKind::Maths(_, xs) => xs.iter().for_each(&mut *ex),
         ExprKind::ListFn { list, arg, .. } => {
             ex(list);
             if let Some(a) = arg {
@@ -1953,7 +2094,7 @@ pub fn children<'e>(e: &'e Expr, ex: &mut dyn FnMut(&'e Expr), st: &mut dyn FnMu
             ex(entity);
             args.iter().for_each(&mut *ex);
         }
-        ExprKind::VecWith(_, a, b) => {
+        ExprKind::VecWith(_, a, b) | ExprKind::ScriptCall { name: a, player: b } => {
             ex(a);
             ex(b);
         }
@@ -2060,6 +2201,7 @@ pub fn children<'e>(e: &'e Expr, ex: &mut dyn FnMut(&'e Expr), st: &mut dyn FnMu
         | ExprKind::EmptyList
         | ExprKind::Need(_)
         | ExprKind::NeedVar { .. }
+        | ExprKind::NeedSetting { .. }
         | ExprKind::None
         | ExprKind::OldField(_)
         | ExprKind::MapAll { .. }
@@ -2130,6 +2272,7 @@ pub fn watched_reads(e: &Expr) -> Option<Watched> {
             | K::TraitName(_)
             | K::TraitNames(_)
             | K::ToInt(..)
+            | K::Maths(..)
             | K::ToFloat(_)
             | K::Count(_)
             | K::Some(_)
@@ -2313,7 +2456,13 @@ fn map_expr(e: &mut Expr, f: &mut dyn FnMut(Mut<'_>)) {
         | ExprKind::BodyOf(a)
         | ExprKind::PlacedEntity(a)
         | ExprKind::ThingEntity(a)
+        | ExprKind::ThingBlock(a)
+        | ExprKind::BlockAs { value: a, .. }
+        | ExprKind::BlockCentre(a)
+        | ExprKind::BlockCell(a)
         | ExprKind::ThingOn(a, _)
+        | ExprKind::OwnThing { entity: a, .. }
+        | ExprKind::ComponentOn(a, _)
         | ExprKind::Count(a)
         | ExprKind::MapKey { key: a, .. } => map_expr(a, f),
         ExprKind::ListFn { list, arg, .. } => {
@@ -2405,7 +2554,7 @@ fn map_expr(e: &mut Expr, f: &mut dyn FnMut(Mut<'_>)) {
         | ExprKind::CaseField { value: x, .. }
         | ExprKind::Has { value: x, .. }
         | ExprKind::RandomIn(x) => map_expr(x, f),
-        ExprKind::VecWith(_, a, b) => {
+        ExprKind::VecWith(_, a, b) | ExprKind::ScriptCall { name: a, player: b } => {
             map_expr(a, f);
             map_expr(b, f);
         }
@@ -2424,7 +2573,10 @@ fn map_expr(e: &mut Expr, f: &mut dyn FnMut(Mut<'_>)) {
             map_expr(value, f);
             map_expr(then, f);
         }
-        ExprKind::EnumName(x) | ExprKind::TraitName(x) | ExprKind::TraitNames(x) => map_expr(x, f),
+        ExprKind::EnumName(x)
+        | ExprKind::TraitName(x)
+        | ExprKind::TraitNames(x)
+        | ExprKind::RemoteRead { entity: x, .. } => map_expr(x, f),
         ExprKind::Interp(parts) => {
             for p in parts {
                 if let InterpPart::Value(x) = p {
@@ -2477,6 +2629,7 @@ fn map_expr(e: &mut Expr, f: &mut dyn FnMut(Mut<'_>)) {
         ExprKind::Try(x) | ExprKind::ToInt(_, x) | ExprKind::ToFloat(x) | ExprKind::Some(x) => {
             map_expr(x, f)
         }
+        ExprKind::Maths(_, xs) => xs.iter_mut().for_each(|x| map_expr(x, f)),
         ExprKind::OptOr { value, default } => {
             map_expr(value, f);
             map_expr(default, f);

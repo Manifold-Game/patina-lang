@@ -8,12 +8,17 @@
 //! brush API's (`brushes.rs`), and versioned by its first two varints: a host reads a
 //! reply of its major, and a later minor appends to the end only.
 //!
+//! The kernel keeps nothing between calls: each `invoke` is one drawing of each row,
+//! from the row alone, so the editor calls it each editor tick and a drag's value,
+//! given in the row, draws at once [E5; the owner, 2026-11-20].
+//!
 //! - **`describe(POINT)`** lists the mod's gizmos, each:
 //!   - its id, `<mod>:<snake component>` (`game:hinge`);
 //!   - the settings component it reads, `<mod>:<snake component>--settings`;
 //!   - the settings its handles tie, in field order: each field's index, its name,
-//!     its kind (0 an angle in radians, 1 a distance in metres, 2 a number), its
-//!     range (an option of two `f64`s) and its step (an option of an `f64`);
+//!     its kind (0 an angle in radians, 1 a distance in metres, 2 a number, 3 a
+//!     place: three distances in metres, x y z in the entity's frame, since 1.2),
+//!     its range (an option of two `f64`s) and its step (an option of an `f64`);
 //!
 //!   then a list of extensions (none in 1.0).
 //! - **`invoke(POINT, id, request)`** runs the gizmo once for each row. The request
@@ -24,15 +29,24 @@
 //!     `f64`s, metres);
 //!   - whether it is selected (a byte);
 //!   - an option of a handle being dragged: the field it ties and its value (`f64`,
-//!     canonical units), read in place of the stored one, so the drawing follows the
-//!     drag;
+//!     canonical units; a place's three `f64`s), read in place of the stored one, so
+//!     the drawing follows the drag;
 //!
 //!   then a list of extensions. The reply is its version, then a row for each:
 //!   the entity, then
-//!   - `0`, drawn: the labels (text, and where, three `f64`s), then the handles. An
-//!     arc (`0`) is where it turns about, its axis (three `f64`s each), from and to
-//!     (radians), its radius (metres), and an option of the field it ties with its
-//!     snap (radians; 0 is the field's step, from `describe`, or none);
+//!   - `0`, drawn: the labels (text, and where, three `f64`s), then the handles,
+//!     each its case and its numbers, then an option of the field it ties with its
+//!     snap (in the field's unit; 0 is the field's step, from `describe`, or none):
+//!     - an arc (`0`): where it turns about, its axis (three `f64`s each), from and
+//!       to (radians, in the entity's frame: 0 is its facing about the axis, which
+//!       the editor turns by; the request carries no facing), its radius (metres);
+//!     - an arrow (`1`, since 1.1): where it starts, its direction (three `f64`s
+//!       each, as written), its length (metres), the tip dragged along it;
+//!     - a point (`2`, since 1.2): its place (three `f64`s, metres, in the entity's
+//!       frame, as a place setting is: the editor places it by the entity's
+//!       position and facing, which the request doesn't carry), dragged anywhere;
+//!     - a box (`3`, since 1.2): its centre and its size (three `f64`s each, metres,
+//!       in the entity's frame), a face dragged with its opposite moving with it;
 //!   - `1`, wants: the names of the parts it read and was given no pose for. The
 //!     host calls again with them: nothing is drawn until it has every one;
 //!   - `2`, a fault: `file:line: reason`. Nothing is drawn for that entity.
@@ -43,9 +57,10 @@
 //! the component's own codec. A setting that names an asset is left at its declared
 //! value: the sandbox can't look its key up, so the checker refuses reading one
 //! (P0969). A gizmo reads no var (P0959). Its code calls only its members
-//! (`handle.arc(…).drag(sets:)`, a part's `position`, `draw.label`) and what the
-//! compiled code works out itself; the editor runs it in a sandbox (the `pure`
-//! kernel profile) where the host has nothing else to answer.
+//! (`handle.arc(…)`, `handle.arrow(…)`, `handle.point(…)` and `handle.box(…)`, each
+//! `.drag(sets:)`, a part's `position`,
+//! `draw.label`) and what the compiled code works out itself; the editor runs it in a
+//! sandbox (the `pure` kernel profile) where the host has nothing else to answer.
 
 use std::collections::BTreeMap;
 
@@ -69,7 +84,10 @@ use crate::glue::{self, Glue};
 pub const POINT: &str = "enki:gizmo";
 /// The gizmo calls' version this compiler writes and reads.
 pub const API_MAJOR: u64 = 1;
-pub const API_MINOR: u64 = 0;
+/// 1.1 adds the arrow, a handle's case 1 [r6/editor]: a reply with no arrow is 1.0's.
+/// 1.2 adds the point and the box, cases 2 and 3, and a place setting's kind 3 [A2]:
+/// a gizmo that ties no place describes and replies as 1.1's.
+pub const API_MINOR: u64 = 2;
 
 const APPLY: &str = "patina.gizmo.apply.";
 const DECODE: &str = "patina.gizmo.decode.";
@@ -79,16 +97,32 @@ const NO_KEY: &str = "patina.gizmo.no_key";
 const RESERVE: &str = "patina.gizmo.reserve";
 const ROW_REPLY: &str = "patina.gizmo.row_reply";
 const ARC: &str = "patina.gizmo.arc";
+const ARROW: &str = "patina.gizmo.arrow";
+const POINT_FN: &str = "patina.gizmo.point";
+const BOX: &str = "patina.gizmo.box";
 const DRAG: &str = "patina.gizmo.drag";
 const PART_POSITION: &str = "patina.gizmo.part_position";
 const LABEL: &str = "patina.gizmo.label";
 
-/// A handle as a row keeps it until its reply: the arc's nine numbers (where it
-/// turns about, its axis, from, to, its radius), the field it ties (-1: none) at
-/// [`TIED`], and its snap at [`SNAP`].
+/// A handle as a row keeps it until its reply: its numbers (an arc's nine: where it
+/// turns about, its axis, from, to, its radius; an arrow's seven: where it starts,
+/// its direction, its length; a point's three: its place; a box's six: its centre
+/// and its size), the field it ties (-1: none) at [`TIED`], its case at [`CASE`],
+/// its snap at [`SNAP`] and its numbers' bytes at [`BYTES`].
 const HANDLE: i32 = 96;
 const TIED: u32 = 72;
+const CASE: u32 = 76;
 const SNAP: u32 = 80;
+const BYTES: u32 = 88;
+/// A handle's cases on the wire, and how many numbers each is.
+const ARC_CASE: i32 = 0;
+const ARROW_CASE: i32 = 1;
+const POINT_CASE: i32 = 2;
+const BOX_CASE: i32 = 3;
+const ARC_NUMBERS: u32 = 9;
+const ARROW_NUMBERS: u32 = 7;
+const POINT_NUMBERS: u32 = 3;
+const BOX_NUMBERS: u32 = 6;
 /// Most bytes a handle takes in a reply: its case, nine `f64`s, the option's byte,
 /// the field's varint and the snap.
 const HANDLE_MAX: i32 = 1 + 72 + 1 + 5 + 8;
@@ -163,8 +197,15 @@ fn kind_of(ty: Ty) -> Option<u64> {
         Ty::Angle => Some(0),
         Ty::Distance => Some(1),
         Ty::Float => Some(2),
+        // A place, in the entity's frame [A2].
+        Ty::Host(h) if h.repr == patina_sema::Repr::Point => Some(3),
         _ => None,
     }
+}
+
+/// Whether a setting a handle ties is a place: its dragged value is three numbers.
+fn is_place(ty: Ty) -> bool {
+    kind_of(ty) == Some(3)
 }
 
 /// The fields gizmo `gz`'s code ties a handle to: each `drag`'s first argument, the
@@ -315,6 +356,9 @@ fn rewrite(
                         continue;
                     }
                     Some(Lowering::Editor(EditorMember::Arc)) => ARC,
+                    Some(Lowering::Editor(EditorMember::Arrow)) => ARROW,
+                    Some(Lowering::Editor(EditorMember::Point)) => POINT_FN,
+                    Some(Lowering::Editor(EditorMember::Box)) => BOX,
                     Some(Lowering::Editor(EditorMember::Drag)) => DRAG,
                     Some(Lowering::Editor(EditorMember::PartPosition)) => PART_POSITION,
                     Some(Lowering::Editor(EditorMember::Label)) => LABEL,
@@ -365,7 +409,7 @@ pub fn export(m: &mut Module, gizmos: &[Gizmo<'_>]) -> Result<Point, String> {
             })?;
             if kind_of(s.ty).is_none() {
                 return Err(format!(
-                    "gizmo `{}` ties a handle to `{}`, which isn't a number",
+                    "gizmo `{}` ties a handle to `{}`, which isn't a number or a place",
                     gz.sig.name, s.name
                 ));
             }
@@ -410,7 +454,12 @@ pub fn export(m: &mut Module, gizmos: &[Gizmo<'_>]) -> Result<Point, String> {
     crate::client::drop_unused_fault(m);
     m.functions.push(note_fn(st));
     m.functions.push(reserve_fn());
-    m.functions.push(arc_fn(st));
+    m.functions.push(handle_fn(st, ARC, ARC_CASE, ARC_NUMBERS));
+    m.functions
+        .push(handle_fn(st, ARROW, ARROW_CASE, ARROW_NUMBERS));
+    m.functions
+        .push(handle_fn(st, POINT_FN, POINT_CASE, POINT_NUMBERS));
+    m.functions.push(handle_fn(st, BOX, BOX_CASE, BOX_NUMBERS));
     m.functions.push(drag_fn(st));
     m.functions.push(part_position_fn(st));
     m.functions.push(label_fn(st));
@@ -576,17 +625,20 @@ fn bump(b: &mut FnBuilder, n: GlobalId) {
     b.emit(Inst::SetGlobal(n, l(next)));
 }
 
-/// `arc(around x y z, axis x y z, from, to, radius)`: a handle drawn, tied to
-/// nothing yet.
-fn arc_fn(st: State) -> Function {
-    let mut b = FnBuilder::new(ARC, vec![ValTy::F64; 9], vec![]);
+/// A handle drawn, tied to nothing yet: `arc(around x y z, axis x y z, from, to,
+/// radius)`, `arrow(from x y z, along x y z, length)`, `point(at x y z)` or
+/// `box(at x y z, size x y z)`, its `numbers` as given.
+fn handle_fn(st: State, name: &str, case: i32, numbers: u32) -> Function {
+    let mut b = FnBuilder::new(name, vec![ValTy::F64; numbers as usize], vec![]);
     let at = reserve(&mut b, g(st.handles), i32c(HANDLE));
-    for k in 0..9u32 {
+    for k in 0..numbers {
         let v = b.param(k as usize);
         b.store(MemTy::F64, l(at), k * 8, l(v));
     }
     b.store(MemTy::I32, l(at), TIED, i32c(-1));
+    b.store(MemTy::I32, l(at), CASE, i32c(case));
     b.store(MemTy::F64, l(at), SNAP, Operand::F64(0f64.to_bits()));
+    b.store(MemTy::I32, l(at), BYTES, i32c((numbers * 8) as i32));
     let end = b.bin32(BinOp::Add, l(at), i32c(HANDLE));
     commit(&mut b, g(st.handles), end);
     bump(&mut b, st.handles_n);
@@ -743,8 +795,12 @@ fn row_reply_fn(st: State, sites: &Sites) -> Function {
     b.loop_(|b| {
         let done = b.bin32(BinOp::GeU, l(k), g(st.handles_n));
         b.emit(Inst::BrIf(l(done), 1));
-        write_byte(b, w, i32c(0)); // an arc
-        write_bytes(b, w, l(rec), i32c(72));
+        // Its case, and its numbers: an arc's nine, an arrow's seven, a point's
+        // three, a box's six.
+        let case = b.load(MemTy::I32, l(rec), CASE);
+        write_byte(b, w, l(case));
+        let bytes = b.load(MemTy::I32, l(rec), BYTES);
+        write_bytes(b, w, l(rec), l(bytes));
         let field = b.load(MemTy::I32, l(rec), TIED);
         let tied = b.bin32(BinOp::LeS, i32c(0), l(field));
         b.if_else(
@@ -827,7 +883,13 @@ fn apply_fn(
     commit(&mut b, l(reply), w);
     let frame_size = gz.layout.size.max(8) as i32;
     let k = b.set(ValTy::I32, Expr::Op(i32c(0)));
-    let dval = b.set(ValTy::F64, Expr::Op(Operand::F64(0f64.to_bits())));
+    // Where the dragged value is in the request: a number's `f64`, a place's three.
+    let dval = b.set(ValTy::I32, Expr::Op(i32c(0)));
+    let places: Vec<usize> = tied
+        .iter()
+        .copied()
+        .filter(|&f| gz.sig.settings.get(f).is_some_and(|s| is_place(s.ty)))
+        .collect();
     let mut fail = None;
     b.loop_(|b| {
         let done = b.bin32(BinOp::GeU, l(k), l(rows));
@@ -856,9 +918,13 @@ fn apply_fn(
         b.if_(l(dtag), |b| {
             let f = read_varint32(b, p);
             b.assign(dfield, Expr::Op(l(f)));
-            let v = b.load(MemTy::F64, l(p), 0);
-            b.assign(dval, Expr::Op(l(v)));
-            advance(b, p, i32c(8));
+            b.assign(dval, Expr::Op(l(p)));
+            let size = b.set(ValTy::I32, Expr::Op(i32c(8)));
+            for &pf in &places {
+                let is = b.bin32(BinOp::Eq, l(f), i32c(pf as i32));
+                b.if_(l(is), |b| b.assign(size, Expr::Op(i32c(24))));
+            }
+            advance(b, p, l(size));
         });
         let past = b.bin32(BinOp::LtU, l(end), l(p));
         b.if_(l(past), |b| {
@@ -910,7 +976,13 @@ fn apply_fn(
         for &f in tied {
             let is = b.bin32(BinOp::Eq, l(dfield), i32c(f as i32));
             let off = gz.layout.setting(f).offset;
-            b.if_(l(is), |b| b.store(MemTy::F64, l(frame), off, l(dval)));
+            let axes = if places.contains(&f) { 3 } else { 1 };
+            b.if_(l(is), |b| {
+                for k in 0..axes {
+                    let v = b.load(MemTy::F64, l(dval), k * 8);
+                    b.store(MemTy::F64, l(frame), off + k * 8, l(v));
+                }
+            });
         }
         let table = b.call_fn(
             runtime::ALLOC,

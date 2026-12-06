@@ -413,23 +413,31 @@ const GATES: &[(&str, i64)] = &[
     // theirs, which every mod's shared walker held before. Each mod is smaller:
     // 9,318, 10,949 and 12,350 bytes shipped (a timer only, with a catch-up, with a
     // use), from 12,997, 14,348 and 15,492.
-    ("on catch_up", 1794),                       // measured 1631 (1343 before)
-    ("a block's on use(player)", 3335),          // measured 3032 (2493 before)
-    ("world.block_at, first", 2354),             // measured 2140
-    ("world.block_at, further", 79),             // measured 72
-    ("world.is_empty, first", 613),              // measured 558
-    ("world.is_empty, further", 39),             // measured 36
-    ("world.set_block, first", 2638),            // measured 2399
-    ("world.set_block, further", 71),            // measured 65
-    ("block.near, first", 1272),                 // measured 1157
-    ("block.near, further", 27),                 // measured 25
-    ("world.clock.is_night, first", 478),        // measured 435
-    ("world.clock.is_night, further", 19),       // measured 18
-    ("random(in:), first", 572),                 // measured 520
-    ("random(in:), further", 75),                // measured 69
-    ("random_offset", 602),                      // measured 548
+    ("on catch_up", 1794),              // measured 1631 (1343 before)
+    ("a block's on use(player)", 3335), // measured 3032 (2493 before)
+    ("world.block_at, first", 2354),    // measured 2140
+    ("world.block_at, further", 79),    // measured 72
+    ("world.is_empty, first", 613),     // measured 558
+    ("world.is_empty, further", 39),    // measured 36
+    ("world.set_block, first", 2638),   // measured 2399
+    ("world.set_block, further", 71),   // measured 65
+    ("block.near, first", 1272),        // measured 1157
+    ("block.near, further", 27),        // measured 25
+    // r5/blocks, 2026-12-05: a timer opening with a check of the world alone has
+    // the check made a function of its own, asked once for each world in a record
+    // before the cells run (Blocks' engine note, docs/decisions.md): 347 bytes more than
+    // the check read in each cell's code alone (435, gate 478 before). r6/block-pause,
+    // 2026-12-05: the engine holds the timer in a world where the check returns
+    // (`block-ticks.pause-in`), and the check is asked again when the held timer
+    // would have run (`BlockTimerHeld`; `resume-in`): 1,321 bytes more (782, gate
+    // 860 before).
+    ("world.clock.is_night, first", 2314), // measured 2103
+    ("world.clock.is_night, further", 19), // measured 18
+    ("random(in:), first", 572),           // measured 520
+    ("random(in:), further", 75),          // measured 69
+    ("random_offset", 602),                // measured 548
     ("ItemStack.mint and player.receive", 1837), // measured 1670
-    ("a block offering a trait", 4082),          // measured 3711
+    ("a block offering a trait", 4082),    // measured 3711
     // N06 (batch A, 2026-11-19): a block's task claims the payload shapes it reads,
     // `block-task-spawn`, `due-block-tasks`, `due-tasks`, `task-pause` and
     // `task-spawn` (255 bytes, 8,769 before them; gate 8,906 before).
@@ -440,9 +448,15 @@ const GATES: &[(&str, i64)] = &[
     // blocks-1: measured against engine `7dca445032`. A timer's cells each run in a
     // nested run of their own since blocks-1 (D06): "a block timer, further" 1,014
     // and "on catch_up" 1,661 (986 and 1,631 before).
-    ("world.can_edit, first", 702),                   // measured 639
+    // r8 (2026-12-05): an edit's refusals say "the mod, or the player whose run it
+    // acts as" (B6) only in a mod whose code acts as the run's player (`set_block`,
+    // `break_block`, `can_edit`, a fill); any other block mod says the mod's words
+    // as before B6. Those longer words, 69 bytes, moved from every block mod (the
+    // handler system's first 3,479 before) into these three rows: `can_edit` 675 and
+    // `break_block` 1,049 before (`set_block`, 2,421 before, is within its gate).
+    ("world.can_edit, first", 818),                   // measured 744
     ("world.can_edit, further", 56),                  // measured 51
-    ("world.break_block, first", 1114),               // measured 1013
+    ("world.break_block, first", 1229),               // measured 1118
     ("world.break_block, further", 52),               // measured 48
     ("a block read as a type, first", 3467),          // measured 3152
     ("a block read as a type, further", 74),          // measured 68

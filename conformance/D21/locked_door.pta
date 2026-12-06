@@ -1,0 +1,18 @@
+// D21: when several handlers could run for one event, only the most specific one runs, and none if nothing fits. Written out whole from examples/decisions/D21/01-the-most-specific-one-runs.decided.pta.
+
+component LockedDoor {
+    needs hinge: Hinge
+    let key = @base:brass_key
+
+    on use(player: Player) {   // a player runs this one
+        if player.inventory.has(key) {
+            hinge.toggle()
+        }
+    }
+
+    on use(user) {             // everything else runs this one
+        if user.tags.contains(@base:tag/opens_doors) {
+            hinge.toggle()
+        }
+    }
+}

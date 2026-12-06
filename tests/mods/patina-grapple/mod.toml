@@ -22,7 +22,7 @@ data_format = 1
 base-standins = "^0.1"
 # The grapple's recharge and its pull: the base library's (base-logic's Cooldown,
 # base-player's Pull and `motion.pull`; ladder-on-base).
-base-logic = "^0.3"
+base-logic = "^0.5"
 base-player = "^0.1"
 
 [assets]

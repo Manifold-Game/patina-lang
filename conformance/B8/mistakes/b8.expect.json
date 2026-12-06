@@ -1,0 +1,7 @@
+{
+  "line": 9,
+  "token": "/",
+  "message": "`/` divides exactly, which gives a float; on ints use `div`",
+  "help": "for whole-number division, use `div` (`7 div 2` is 3)",
+  "fix": "use `div`"
+}

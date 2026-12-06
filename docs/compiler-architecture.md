@@ -505,9 +505,10 @@ to the new layout, and the swap happens at a tick boundary. The compiler's part:
 parser guarantees for every tree it returns (deeper code is P0102), so no later stage
 has a depth error of its own: each recurses at most that deep. Every host gives the
 compiler `patina_syntax::COMPILER_STACK` (16 MiB): the command line and the language
-server run it on a thread of that size (`BUILD_STACK`), and a wasm build of the compiler
-is linked with it (`-C link-arg=-zstack-size=16777216`; the stack comes first in
-rustc's wasm layout, so running out traps rather than writes over data). Each stage
+server run it on a thread of that size (`BUILD_STACK`), and the compiler's wasm build
+(`crates/patina-web`, for `wasm32-unknown-unknown`; `tools/web/build.sh`) is linked with
+it by its `build.rs` (`-zstack-size=16777216`; the stack comes first in rustc's wasm
+layout, so running out traps rather than writes over data). Each stage
 may use a quarter of it, `STAGE_STACK`, on the deepest code, in a debug build:
 `crates/patina-depth/tests/every_stage.rs` measures every stage on every deep shape
 against it natively, and `crates/patina-depth/probe-wasm.sh` on wasm32. Measured on
@@ -552,6 +553,11 @@ against it natively, and `crates/patina-depth/probe-wasm.sh` on wasm32. Measured
 
   `patina-corpus` reports, per rung, how many files pass. A rung's count only goes up;
   a drop fails the build. The pass rate across rungs is the compiler's progress.
+- **Fuzzing and differential testing** (`crates/patina-fuzz`, [fuzzing.md](fuzzing.md)):
+  no stage, the language server included, panics, hangs or overflows its stack on random
+  and mutated text; generated programs give the same bits in the interpreter, with the
+  optimiser off, as wasm in a second wasm interpreter, and as an oracle written from the
+  reference. A bounded run is part of the tests; a long run is one variable away.
 - **End to end in the engine.** A test crate outside the compiler's workspace (it pulls
   in the engine) compiles a mod, loads it in a headless server through the engine's mod
   test harness (`manifold-mod-test`, as an outside mod's tests do), and drives it: events

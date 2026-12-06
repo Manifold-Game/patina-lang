@@ -1,0 +1,22 @@
+// X6: published interfaces are graded at publish; `deprecated("…")` keeps an old item working, with a warning to its users, until the next major version. Written out whole from examples/decisions/X6/01-published-interfaces-graded-at-publish-checked-a.decided.pta.
+// The sketch's grading (`beltworks 2.1.0 → ?`, breaking, added, used by) is
+// `patina publish`'s output, not code. The sketch kept an old `reset()` beside a new
+// `reset(hard:)`; there is no overloading by label (the owner's decision, 2026-12-04),
+// so the new form is the one function with a default, `reset(hard: bool = false)`,
+// which every old call's source still fits. The deprecated item is the old name
+// `clear()`, kept working with a warning to its users.
+
+pub component Conveyor {
+    pub var load = 0
+
+    pub event jammed()                       // added
+
+    pub fn reset(hard: bool = false) {       // `hard:` added, with a default
+        load = 0
+        if hard { emit jammed() }
+    }
+
+    deprecated("use reset()") pub fn clear() {
+        reset()
+    }
+}

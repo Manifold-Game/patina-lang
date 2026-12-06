@@ -127,6 +127,15 @@ pub enum ClientMember {
     Device,
     /// `me.gamepad`: its pad's family [tier 1].
     Gamepad,
+    /// `me.notify(text, level:)`: `client-ui.notify-bytes` [TIER-2 A3].
+    Notify,
+    /// `crosshair`: the block under the crosshair this frame
+    /// (`manifold:cursor_target_view`), carried as nothing [reach].
+    Crosshair,
+    /// `crosshair.block`: the block hit, what breaking acts on.
+    CrosshairBlock,
+    /// `crosshair.place`: the cell in front of the face hit, where placing puts one.
+    CrosshairPlace,
 }
 
 impl ClientMember {
@@ -172,6 +181,10 @@ impl ClientMember {
             "guest:client.would_use" => Self::WouldUse,
             "guest:client.device" => Self::Device,
             "guest:client.gamepad" => Self::Gamepad,
+            "guest:client.notify" => Self::Notify,
+            "guest:crosshair" => Self::Crosshair,
+            "guest:crosshair.block" => Self::CrosshairBlock,
+            "guest:crosshair.place" => Self::CrosshairPlace,
             _ => return None,
         })
     }
@@ -207,6 +220,12 @@ pub enum EditorMember {
     Handle,
     /// `handle.arc(around:, axis:, from:, to:, radius:)`.
     Arc,
+    /// `handle.arrow(from:, along:, length:)` [r6/editor].
+    Arrow,
+    /// `handle.point(at:)` [A2].
+    Point,
+    /// `handle.box(at:, size:)` [A2].
+    Box,
     /// `….drag(sets:, snap:)`: the setting's index, and the snap.
     Drag,
     /// A part's `position`, as the editor draws the model.
@@ -229,6 +248,9 @@ impl EditorMember {
             "guest:edit.get" => Self::Get,
             "guest:handle" => Self::Handle,
             "guest:handle.arc" => Self::Arc,
+            "guest:handle.arrow" => Self::Arrow,
+            "guest:handle.point" => Self::Point,
+            "guest:handle.box" => Self::Box,
             "guest:handle.drag" => Self::Drag,
             "guest:part.position" => Self::PartPosition,
             "guest:draw.label" => Self::Label,
@@ -240,7 +262,14 @@ impl EditorMember {
     pub fn brush(self) -> bool {
         !matches!(
             self,
-            Self::Handle | Self::Arc | Self::Drag | Self::PartPosition | Self::Label
+            Self::Handle
+                | Self::Arc
+                | Self::Arrow
+                | Self::Point
+                | Self::Box
+                | Self::Drag
+                | Self::PartPosition
+                | Self::Label
         )
     }
 }
@@ -253,10 +282,14 @@ pub enum Lowering {
     /// A brush's own members [rung 16]: lowered in its code only, before the host's
     /// ([`crate::brushes::lower_members`]).
     Editor(EditorMember),
-    /// `messages.tell` to one player, the text as a `LocalizedText`.
+    /// `messages.tell` to a player, the world or a team, the text as a
+    /// `LocalizedText`, in a style and for a time [M7].
     Tell {
         iface: String,
         func: String,
+        /// The `Style` cases, by index.
+        styles: Vec<String>,
+        to: crate::tasks::TellTo,
     },
     /// A player's inventory: the containers its body carries (the body).
     Inventory,
@@ -271,9 +304,26 @@ pub enum Lowering {
     ItemCount,
     ItemKindKey,
     ItemSlot,
+    /// The run's item's id (`item.id`): its identity within the session, which
+    /// both machines know [O6, the owner's decision of 2026-12-04].
+    ItemId,
     BlockNear,
+    /// What a player may do: `player.may`, `is_admin`, `limit` [TIER-2 A2].
+    Perm(crate::perms::PermCall),
+    /// The world's day: `world.clock.day`, `day_length` and `set` [TIER-2 A5].
+    ClockDay,
+    ClockDayLength,
+    ClockSet,
+    /// `world.protect` (`false`) and `world.unprotect` (`true`) [TIER-2 A7].
+    Protect(bool),
+    /// `analytics` (`false`: nothing) and `analytics.emit` (`true`: its call's own
+    /// glue, by the checker's string) [TIER-2 A4].
+    Analytics(bool),
     /// The world's blocks, through this tick's edits [B6].
     BlockAt,
+    /// `world.count(kind, in:)` (`false`) and `world.find(kind, in:, at_most:)`
+    /// (`true`): an area's cells read through this tick's edits [TIER-2 A1].
+    AreaScan(bool),
     IsEmpty,
     SetBlock,
     /// Whether a place may be edited now, and a block broken [B6; blocks-1].
@@ -352,21 +402,20 @@ pub enum Lowering {
     Unit,
     /// `entity.position`: the entity's row, read for its pose.
     Position,
+    /// `entity.world_place(of:)`: the entity's row, read for its pose, and a place
+    /// in its frame turned by its facing and moved to it [A2; r8/lang].
+    WorldPlace,
     /// `world.players`: the world's players as a list, from `entity.players-in` for
     /// the world [FL C01; ladder-on-base 2].
     WorldPlayers,
-    /// `world.tell(text, as:)`: `messages.tell` to the world's space, in a style.
-    WorldTell {
-        iface: String,
-        func: String,
-        /// The `Style` cases, by index.
-        styles: Vec<String>,
-    },
     /// `task.cancel()`: `tasks.cancel` [M3].
     TaskCancel,
     /// `entity.timer_runs(interval)`: a timer's interval, read before its code,
     /// and whether the code runs [T5] ([`crate::timers`]).
     TimerRuns,
+    /// `entity.timer_starts()`: whether `on start`'s code runs, on the timer's
+    /// starting row alone [D5] ([`crate::timers`]).
+    TimerStarts,
     /// `marker.position`: where a placed thing a setting points at is [M1].
     PlacedPosition,
     /// `world.spawn(prefab, at:)`: a reserved lasting id and a spawn op [T1].
@@ -400,6 +449,18 @@ pub enum Lowering {
         value: bool,
         func: (String, String),
     },
+    /// `entity.stat(@base:stat/max_health)`: the stat's id (`gameplay.stat-id`, `id`),
+    /// then the entity's final value of it (`Entity.stat`, `gameplay.read-stats`,
+    /// `read`); `none` where the engine gives NaN [reach: bulk-14's E10].
+    Stat {
+        id: (String, String),
+        read: (String, String),
+    },
+    /// `zone.area`: the cells the entity's trigger volume holds where it stands
+    /// (`Entity.area`, `entity.zone-of`), an `Area?` box [B6; text-areas].
+    ZoneArea {
+        read: (String, String),
+    },
     /// `player.realm`: the carrier of the player's realm, as an entity [O8].
     PlayerRealm,
     /// `entity.players`: a team's members (`teams.members`), or the connected
@@ -416,6 +477,10 @@ pub enum Lowering {
     /// `player.walk_speed`, `sprint_speed`, `sneak_speed` (0, 1, 2):
     /// `player-body.body-speeds` [tier 1].
     PlayerSpeeds(u8),
+    /// `entity.movement.gravity`, read and set: `motion.gravity-scale` and
+    /// `set-gravity-scale` (P4's movement settings).
+    MovementGravity,
+    SetMovementGravity,
     /// `thing.path`: the entity as a path, when it carries the engine's
     /// `manifold-nav:path` (`entity.offering-on` by that one component) [tier 1].
     EntityPath,
@@ -439,6 +504,9 @@ pub enum Lowering {
     HitDistance,
     HitNormal,
     HitBlock,
+    /// `Hit.region`: the region of the rig it hit, a `HitRegion?` [P5; the owner's
+    /// decision 6, 2026-12-04].
+    HitRegion,
     /// `play_cue(sound, at:)`: a local cue in predicted code, else a sound event
     /// at the point.
     PlayCue {
@@ -451,6 +519,17 @@ pub enum Lowering {
         func: (String, String),
     },
     StartCooldown {
+        func: (String, String),
+        tick_rate: (String, String),
+    },
+    /// An item's own cooldown, read and started on the body it is active on
+    /// (`entity.item_cooldown_ready(key, item:)`, `start_item_cooldown`): the
+    /// host keeps its time on the item, which follows it to its next holder
+    /// [O6].
+    EntityItemCooldownReady {
+        func: (String, String),
+    },
+    EntityStartItemCooldown {
         func: (String, String),
         tick_rate: (String, String),
     },
@@ -498,6 +577,10 @@ pub enum Lowering {
     ItemTake,
     ItemRoom,
     ItemGive,
+    /// A block's own container, and every stack of one laid on the ground
+    /// ([`crate::block_inventory`]) [B3].
+    BlockInventory,
+    InventoryDropAll,
     /// This host has nothing for it: the call fails the run.
     Missing,
     /// One of a creature's members [H6, `crate::creature`].
@@ -529,6 +612,10 @@ pub struct Resolved {
     /// Items offer traits on their stacks: `plugin-item-calls`,
     /// `calls.call-on-item` (`features.item_offers`; items-1, R12.5).
     pub item_offers: bool,
+    /// A data kind's field may be a `Script`, keyed by its writer when that is not
+    /// the kind's mod, and `calls.call-script` calls a function a dependent's data
+    /// names (`features.script_calls`; Q1, the owner's decision of 2026-12-05).
+    pub script_calls: bool,
     /// The engine refuses a search past its 4,096 instead of cutting it, and says
     /// a tick's limits as `other("tick-limit")`, not `too-large`
     /// (`features.tick_limit_refused`; engine D01 + D44).
@@ -616,6 +703,12 @@ pub struct Resolved {
     /// `timer_runs`, `catch_ups` and `script_event`, from the bundle; `None` from
     /// an engine with no block events [B3, B4, B5; reach-1].
     pub block_bits: Option<BlockBits>,
+    /// Block-timer guards (feature `block_timer_guards`): `Block.timer_held`'s
+    /// host bit and `HostEvent::BlockTimerHeld`'s variant. A block timer whose
+    /// code opens with a check of the world is then held in a world where the
+    /// check is false (`block-ticks.pause-in`), and asked again when the engine
+    /// says it would have run there. `None` on an engine without it.
+    pub block_timer_held: Option<(u32, u32)>,
     /// `on screen_closed`: the prelude's event and `HostEvent::ScreenClosed`'s
     /// variant [C5; items-screens-1].
     pub screen_closed: Option<(BindingId, u32)>,
@@ -735,6 +828,9 @@ const EDITOR_READS: &[&str] = &[
     "guest:part.position",
     "guest:handle",
     "guest:handle.arc",
+    "guest:handle.arrow",
+    "guest:handle.point",
+    "guest:handle.box",
     "guest:vec.up",
     "guest:vec.down",
     "guest:vec.north",
@@ -761,6 +857,9 @@ pub const EDITOR_TARGETS: &[&str] = &[
     "guest:draw.label",
     "guest:handle",
     "guest:handle.arc",
+    "guest:handle.arrow",
+    "guest:handle.point",
+    "guest:handle.box",
     "guest:handle.drag",
     "guest:vec.up",
     "guest:vec.down",
@@ -788,6 +887,7 @@ fn guest_reads(target: &str, read_mode: &dyn Fn(&str) -> bool) -> bool {
         | "guest:hit.distance"
         | "guest:hit.normal"
         | "guest:hit.block"
+        | "guest:hit.region"
         | "guest:model"
         | "guest:motion"
         | "guest:part"
@@ -801,13 +901,16 @@ fn guest_reads(target: &str, read_mode: &dyn Fn(&str) -> bool) -> bool {
         | "guest:stack.count"
         | "guest:player.id"
         | "guest:block.position"
+        | "guest:block.inventory"
         | "guest:item.count"
         | "guest:item.kind"
         | "guest:item.slot"
+        | "guest:item.id"
         | "guest:entity.pending"
         | "guest:input"
         | "guest:player.input"
-        | "guest:tags" => true,
+        | "guest:tags"
+        | "guest:movement" => true,
         "guest:item.cooldown_ready" => read_mode("manifold:entity/predicted#cooldown-ready-of"),
         "guest:input.held" => read_mode("manifold:entity/entity#input-held"),
         // A tag's question: the server's, or a press's [P3; tags-and-cues].
@@ -817,9 +920,11 @@ fn guest_reads(target: &str, read_mode: &dyn Fn(&str) -> bool) -> bool {
         }
         "guest:input.value" => read_mode("manifold:entity/entity#input-value"),
         "guest:world.players" => read_mode("manifold:entity/entity#players-in"),
-        "guest:position" | "guest:placed.position" | "guest:owner" | "guest:player.online" => {
-            read_mode("manifold:entity/entity#read-entities")
-        }
+        "guest:position"
+        | "guest:entity.world_place"
+        | "guest:placed.position"
+        | "guest:owner"
+        | "guest:player.online" => read_mode("manifold:entity/entity#read-entities"),
         "guest:now" | "guest:clock.is_night" | "guest:clock.now" => {
             read_mode("manifold:world/world-time#now-ms")
         }
@@ -853,11 +958,20 @@ fn guest_reads(target: &str, read_mode: &dyn Fn(&str) -> bool) -> bool {
         "guest:item.name"
         | "guest:inventory.room_for"
         | "guest:timer.runs"
+        | "guest:timer.starts"
         | "guest:block.near"
         | "guest:world.block_at"
+        | "guest:world.count"
+        | "guest:world.find"
         | "guest:world.block_as"
         | "guest:world.is_empty" => true,
         "guest:world.can_edit" => read_mode("manifold:world/world-edit#may-edit"),
+        "guest:clock.day" | "guest:clock.day_length" => {
+            read_mode("manifold:world/world-time#day-of")
+        }
+        "guest:player.may" => read_mode("manifold:perms/permissions#has"),
+        "guest:player.is_admin" => read_mode("manifold:perms/permissions#level"),
+        "guest:player.limit" => read_mode("manifold:perms/permissions#limit"),
         "guest:world.trace" => read_mode("manifold:entity/entity#trace"),
         "guest:screen.is_open" => read_mode("manifold:ui/screens#is-open"),
         t => CREATURE_CALLS
@@ -870,13 +984,17 @@ fn guest_reads(target: &str, read_mode: &dyn Fn(&str) -> bool) -> bool {
 /// Which op of the gameplay pipeline a [`Lowering::Gameplay`] submits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Gameplay {
-    /// `entity.damage(amount, kind:, by:)`: `EntityOp::DealDamage`.
+    /// `entity.damage(amount, kind:, by:)`: `EntityOp::DealDamage`; with a
+    /// `region:`, `EntityOp::DealHit` [P5; owner-hits].
     Damage,
     /// `entity.heal(amount, by:)`: `EntityOp::Heal`.
     Heal,
     /// `entity.apply_effect(effect, for:, by:)`: `EntityOp::ApplyEffect`, or
     /// `ApplyEffectFor` with a time.
     Effect,
+    /// `entity.remove_effect(effect)`: `EntityOp::RemoveEffect`, every instance of
+    /// the effect the entity has, ended now [reach: bulk-14's E9].
+    RemoveEffect,
 }
 
 /// What a gameplay op's glue writes, every number the bundle's [reach-1].
@@ -896,6 +1014,10 @@ pub struct GameplayOp {
     pub registry: String,
     /// `world-time.tick-rate`, for an effect's time in ticks.
     pub tick_rate: (String, String),
+    /// `EntityOp::DealHit`'s variant, for damage given a region (an exact hit, the
+    /// engine's `Entity.hit`): `DealDamage`'s fields, then the region's key. None for
+    /// the other ops, and on an engine without it [P5; owner-hits].
+    pub exact: Option<u32>,
 }
 
 /// The gameplay op `target` (`Entity.damage`, `heal`, `apply_effect`) submits,
@@ -917,6 +1039,12 @@ fn gameplay_op(bundle: &HostBundle, target: &str, version: &str) -> Result<Gamep
             Gameplay::Effect,
             "apply_effect",
             "ApplyEffect",
+            Some("effect"),
+        ),
+        "Entity.remove_effect" => (
+            Gameplay::RemoveEffect,
+            "remove_effect",
+            "RemoveEffect",
             Some("effect"),
         ),
         other => return Err(format!("`{other}` is no gameplay op")),
@@ -982,6 +1110,26 @@ fn gameplay_op(bundle: &HostBundle, target: &str, version: &str) -> Result<Gamep
             want(record, &fields)?;
             fields.push(("ticks", u32_.clone()));
             want("ApplyEffectFor", &fields)?;
+        } // A struct variant: its fields are the variant's own, not a record's.
+        Gameplay::RemoveEffect => {
+            let v = s.variant("EntityOp", record)?;
+            let want_fields = [("target", target_ty.clone()), ("effect", u32_.clone())];
+            let same = match &v.payload {
+                patina_host::schema::Payload::Struct(fields) => {
+                    fields.len() == want_fields.len()
+                        && fields
+                            .iter()
+                            .zip(&want_fields)
+                            .all(|(h, (n, t))| h.name == *n && h.ty == *t)
+                }
+                _ => false,
+            };
+            if !same {
+                return Err(format!(
+                    "the engine's `EntityOp::RemoveEffect` carries {:?}, not a target and an effect",
+                    v.payload
+                ));
+            }
         }
     }
     let one_tuple = |variant: &str, inner: &str| -> Result<u32, String> {
@@ -1003,7 +1151,10 @@ fn gameplay_op(bundle: &HostBundle, target: &str, version: &str) -> Result<Gamep
     };
     Ok(GameplayOp {
         what,
-        op: one_tuple(record, record)?,
+        op: match what {
+            Gameplay::RemoveEffect => s.variant("EntityOp", record)?.index,
+            _ => one_tuple(record, record)?,
+        },
         timed: match what {
             Gameplay::Effect => one_tuple("ApplyEffectFor", "ApplyEffectFor")?,
             _ => 0,
@@ -1012,7 +1163,53 @@ fn gameplay_op(bundle: &HostBundle, target: &str, version: &str) -> Result<Gamep
         target_stable: s.variant("Target", "Stable")?.index,
         registry,
         tick_rate: split_function("manifold:world/world-time#tick-rate", version)?,
+        exact: match what {
+            Gameplay::Damage => exact_hit(bundle)?,
+            _ => None,
+        },
     })
+}
+
+/// The engine's exact hit, `Entity.hit` (`EntityOp::DealHit`): its variant, after
+/// checking it carries `DealDamage` and the region's key as this compiler writes
+/// them. None on an engine without it (a mod that gives a region is refused there
+/// when it is built) [P5; owner-hits].
+fn exact_hit(bundle: &HostBundle) -> Result<Option<u32>, String> {
+    use patina_host::schema::{Prim, Ty as S};
+    let Ok(m) = bundle.description.member("Entity", "hit") else {
+        return Ok(None);
+    };
+    if m.record != "EntityOp::DealHit" {
+        return Err(format!(
+            "`Entity.hit` is `{}`, not `EntityOp::DealHit`",
+            m.record
+        ));
+    }
+    let v = bundle.schemas.variant("EntityOp", "DealHit")?;
+    if !matches!(&v.payload, patina_host::schema::Payload::Tuple(t) if t == &[S::Ref("DealHit".into())])
+    {
+        return Err(format!(
+            "the engine's `EntityOp::DealHit` carries {:?}, not `DealHit`",
+            v.payload
+        ));
+    }
+    let have = bundle.schemas.fields("DealHit")?;
+    let want = [
+        ("damage", S::Ref("DealDamage".into())),
+        ("region", S::Prim(Prim::String)),
+    ];
+    let same = have.len() == want.len()
+        && have
+            .iter()
+            .zip(&want)
+            .all(|(h, (n, t))| h.name == *n && h.ty == *t);
+    if !same {
+        return Err(format!(
+            "the engine's `DealHit` is {:?}, which this compiler does not write",
+            have.iter().map(|f| &f.name).collect::<Vec<_>>()
+        ));
+    }
+    Ok(Some(v.index))
 }
 
 fn split_function(function: &str, version: &str) -> Result<(String, String), String> {
@@ -1132,8 +1329,9 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
         let c = match m.target.as_deref() {
             None => false,
             Some(t) if ClientMember::of_target(t).is_some() => true,
-            // A screen client code opens or closes on its own machine [P6].
-            Some("guest:screen.open" | "guest:screen.close") => true,
+            // A screen client code opens or closes on its own machine [P6], and whether
+            // this machine has one open [decided under the owner's delegation, 2026-12-04].
+            Some("guest:screen.open" | "guest:screen.close" | "guest:screen.is_open") => true,
             // A hit's parts: worked out from the hit itself, which in client code is
             // `camera.trace`'s [tier 1].
             Some("guest:hit.point" | "guest:hit.distance" | "guest:hit.entity") => true,
@@ -1142,6 +1340,27 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
                 "guest:input" | "guest:player.input" | "guest:input.held" | "guest:input.value",
             ) => true,
             Some("guest:world.random_offset") => false,
+            // Where an entity is drawn this frame [D2].
+            Some("guest:position") => true,
+            // What this machine's player may do, as the server last said [TIER-2 A2].
+            Some("guest:player.may" | "guest:player.is_admin" | "guest:player.limit") => true,
+            // Analytics events: the engine sends a client's to its server [TIER-2 A4].
+            Some("guest:analytics" | "guest:analytics.emit") => true,
+            // This machine's world, realm and experience, and their carriers [D3].
+            Some(
+                "guest:world"
+                | "guest:realm"
+                | "guest:experience"
+                | "guest:world.carrier"
+                | "guest:realm.carrier"
+                | "guest:experience.carrier",
+            ) => true,
+            // Real time, where the host answers `world-time.now-ms` on a player's
+            // machine too: that machine's clock [P6; the owner's decision,
+            // 2026-12-05].
+            Some("guest:now") => d
+                .member("World", "now")
+                .is_ok_and(|x| x.sides == "client" || x.sides == "both"),
             Some(t) if patina_ir::lower::Pure::of_target(t).is_some() => true,
             Some(t) if t.starts_with("guest:") => false,
             Some(t) => match t.split_once('.') {
@@ -1167,18 +1386,23 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
                 // Both machines trace the same blocks [P5].
                 | "guest:hit.normal"
                 | "guest:hit.block"
+                // Both machines name the region by its key [the owner's decision 6].
+                | "guest:hit.region"
                 | "guest:model"
                 | "guest:motion"
                 | "guest:part"
                 | "guest:input"
                 | "guest:player.input"
                 | "guest:tags"
+                // A body's movement settings are the body [P4].
+                | "guest:movement"
                 // The run's stack: the presser's machine has its record too
                 // [items-1, I-E5].
                 | "guest:item"
                 | "guest:item.count"
                 | "guest:item.kind"
-                | "guest:item.slot",
+                | "guest:item.slot"
+                | "guest:item.id",
             ) => Predicted::Read,
             // The presser's own body's tags, as both machines have them, and changed
             // through the press's reaction [P3; tags-and-cues].
@@ -1242,7 +1466,7 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
                 crate::worlds::WorldsCall::of_target(t).expect("one of the worlds' calls"),
             ),
             Some("guest:world.players") => Lowering::WorldPlayers,
-            Some("guest:world.tell") => {
+            Some(t @ ("guest:world.tell" | "guest:team.tell" | "Player.tell")) => {
                 let (iface, func) = member_fn("Player", "tell")?;
                 let styles = prelude
                     .enums
@@ -1251,13 +1475,20 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
                     .ok_or("the prelude has no `Style`")?
                     .cases
                     .clone();
-                Lowering::WorldTell {
+                let to = match t {
+                    "guest:world.tell" => crate::tasks::TellTo::World,
+                    "guest:team.tell" => crate::tasks::TellTo::Team,
+                    _ => crate::tasks::TellTo::Player,
+                };
+                Lowering::Tell {
                     iface,
                     func,
                     styles,
+                    to,
                 }
             }
             Some("guest:position") => Lowering::Position,
+            Some("guest:entity.world_place") => Lowering::WorldPlace,
             Some("guest:task.cancel") => Lowering::TaskCancel,
             Some("guest:aim") => Lowering::Aim,
             Some("Player.aim") => Lowering::EntityWithin {
@@ -1271,6 +1502,7 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
             Some("guest:hit.distance") => Lowering::HitDistance,
             Some("guest:hit.normal") => Lowering::HitNormal,
             Some("guest:hit.block") => Lowering::HitBlock,
+            Some("guest:hit.region") => Lowering::HitRegion,
             Some("Client.play_sound") => Lowering::PlayCue {
                 local: any_fn("Client", "play_sound")?,
                 emit: member_fn("Entity", "play_sound")?,
@@ -1280,6 +1512,13 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
             },
             Some("Reaction.start_cooldown_of") => Lowering::StartCooldown {
                 func: any_fn("Reaction", "start_cooldown_of")?,
+                tick_rate: split_function("manifold:world/world-time#tick-rate", &version)?,
+            },
+            Some("Reaction.item_cooldown_ready_of") => Lowering::EntityItemCooldownReady {
+                func: any_fn("Reaction", "item_cooldown_ready_of")?,
+            },
+            Some("Reaction.start_item_cooldown_of") => Lowering::EntityStartItemCooldown {
+                func: any_fn("Reaction", "start_item_cooldown_of")?,
                 tick_rate: split_function("manifold:world/world-time#tick-rate", &version)?,
             },
             Some("guest:motion") => Lowering::Model,
@@ -1305,7 +1544,10 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
             Some("guest:inventory.take") => Lowering::ItemTake,
             Some("guest:inventory.room_for") => Lowering::ItemRoom,
             Some("guest:inventory.give") => Lowering::ItemGive,
+            Some("guest:block.inventory") => Lowering::BlockInventory,
+            Some("guest:inventory.drop_all") => Lowering::InventoryDropAll,
             Some("guest:timer.runs") => Lowering::TimerRuns,
+            Some("guest:timer.starts") => Lowering::TimerStarts,
             Some("guest:placed.position") => Lowering::PlacedPosition,
             Some("guest:spawn") => Lowering::Spawn,
             Some("guest:entity.pending") => Lowering::Pending,
@@ -1328,6 +1570,16 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
                 value: true,
                 func: member_fn("Entity", "input_value")?,
             },
+            Some("Entity.area") => Lowering::ZoneArea {
+                read: member_fn("Entity", "area")?,
+            },
+            Some("Entity.stat") => {
+                let read = member_fn("Entity", "stat")?;
+                Lowering::Stat {
+                    id: (read.0.clone(), "stat-id".to_string()),
+                    read,
+                }
+            }
             Some("guest:player.realm") => Lowering::PlayerRealm,
             Some("guest:entity.players") => Lowering::EntityPlayers,
             // A follower is the entity that has it.
@@ -1340,18 +1592,20 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
             Some("guest:player.walk_speed") => Lowering::PlayerSpeeds(0),
             Some("guest:player.sprint_speed") => Lowering::PlayerSpeeds(1),
             Some("guest:player.sneak_speed") => Lowering::PlayerSpeeds(2),
+            // A body's movement settings are the body; its gravity is the engine's
+            // gravity scale [P4's second lever].
+            Some("guest:movement") => Lowering::Model,
+            Some("Entity.movement_gravity") => Lowering::MovementGravity,
+            Some("Entity.set_movement_gravity") => Lowering::SetMovementGravity,
             Some("guest:entity.path") => Lowering::EntityPath,
             Some("guest:path.points") => Lowering::PathPoints,
-            Some("Player.tell") => {
-                let (iface, func) = member_fn("Player", "tell")?;
-                Lowering::Tell { iface, func }
-            }
             Some("guest:inventory") => Lowering::Inventory,
             Some(t) if patina_ir::lower::Pure::of_target(t).is_some() => Lowering::Lowered,
             Some("guest:block.position") => Lowering::BlockPosition,
             Some("guest:item.count") => Lowering::ItemCount,
             Some("guest:item.kind") => Lowering::ItemKindKey,
             Some("guest:item.slot") => Lowering::ItemSlot,
+            Some("guest:item.id") => Lowering::ItemId,
             Some("guest:item.cooldown_ready") => Lowering::ItemCooldownReady {
                 func: any_fn("Reaction", "cooldown_ready_of")?,
             },
@@ -1361,6 +1615,18 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
             },
             Some("guest:block.near") => Lowering::BlockNear,
             Some("guest:world.block_at") => Lowering::BlockAt,
+            Some(t) if crate::perms::PermCall::of_target(t).is_some() => {
+                Lowering::Perm(crate::perms::PermCall::of_target(t).expect("a call"))
+            }
+            Some("guest:clock.day") => Lowering::ClockDay,
+            Some("guest:clock.day_length") => Lowering::ClockDayLength,
+            Some("guest:clock.set") => Lowering::ClockSet,
+            Some("guest:world.protect") => Lowering::Protect(false),
+            Some("guest:world.unprotect") => Lowering::Protect(true),
+            Some("guest:analytics") => Lowering::Analytics(false),
+            Some("guest:analytics.emit") => Lowering::Analytics(true),
+            Some("guest:world.count") => Lowering::AreaScan(false),
+            Some("guest:world.find") => Lowering::AreaScan(true),
             Some("guest:world.is_empty") => Lowering::IsEmpty,
             Some("guest:world.set_block") => Lowering::SetBlock,
             Some("guest:world.can_edit") => Lowering::CanEdit,
@@ -1380,7 +1646,9 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
             Some("guest:stack.burn") => Lowering::StackBurn,
             Some("guest:loot.roll") => Lowering::LootRoll,
             // Only waited (`wait world.fill(…)`): the wait's site calls it [world-fill].
-            Some("guest:world.fill") => Lowering::Lowered,
+            Some("guest:world.fill" | "guest:world.replace" | "guest:edit.revert") => {
+                Lowering::Lowered
+            }
             Some("guest:model") => Lowering::Model,
             Some("guest:part") => Lowering::Part,
             Some("Inventory.count") => Lowering::InventoryHas {
@@ -1426,9 +1694,12 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
                 }
             }
             // The gameplay pipeline's ops [reach-1].
-            Some(t @ ("Entity.damage" | "Entity.heal" | "Entity.apply_effect")) => {
-                Lowering::Gameplay(gameplay_op(bundle, t, &version)?)
-            }
+            Some(
+                t @ ("Entity.damage"
+                | "Entity.heal"
+                | "Entity.apply_effect"
+                | "Entity.remove_effect"),
+            ) => Lowering::Gameplay(gameplay_op(bundle, t, &version)?),
             Some("guest:part.turn") => {
                 let ease_enum = prelude
                     .enums
@@ -1514,6 +1785,8 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
         (crate::glue::Vital::Died, "Entity.died"),
         (crate::glue::Vital::Damaged, "Entity.damaged"),
         (crate::glue::Vital::Healed, "Entity.healed"),
+        // Where an exact hit landed, by the region's key [the owner's decision 6].
+        (crate::glue::Vital::Hit, "Entity.hit_region"),
     ] {
         let Some(g) = prelude
             .events
@@ -1695,6 +1968,17 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
         }),
         _ => None,
     };
+    let block_timer_held = if d.features.get("block_timer_guards") == Some(&true) {
+        match (
+            d.event("Block", "timer_held"),
+            bundle.schemas.variant("HostEvent", "BlockTimerHeld"),
+        ) {
+            (Ok(ev), Ok(v)) => Some((ev.bit, v.index)),
+            _ => None,
+        }
+    } else {
+        None
+    };
     let script_event = bundle
         .schemas
         .variant("HostEvent", "ScriptEvent")
@@ -1783,6 +2067,7 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
         component_catch_up,
         request_event,
         block_bits,
+        block_timer_held,
         screen_closed,
         asset_registries: d.assets.clone(),
         server_assets: d
@@ -1824,6 +2109,7 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
         item_predicted: d.features.get("item_predicted") == Some(&true),
         item_predicted_writes: d.features.get("item_predicted_writes") == Some(&true),
         item_offers: d.features.get("item_offers") == Some(&true),
+        script_calls: d.features.get("script_calls") == Some(&true),
         tick_limit_refused: d.features.get("tick_limit_refused") == Some(&true),
         equipped_bit: d.event("Entity", "equipped").map_or(0, |e| e.bit),
         unequipped_bit: d.event("Entity", "unequipped").map_or(0, |e| e.bit),

@@ -43,9 +43,32 @@ pub fn engine_content() -> Vec<(String, String)> {
         .unwrap_or_default()
 }
 
+/// The sockets of the base library's player model (base-humanoid's
+/// `assets/base/models/player/default.model.ron`) that these tests name: `hand_r`. A
+/// build learns a socket from a dependency's models, and the corpus's catalog lists
+/// none; these tests build without the base checkout, so they read this stand-in of
+/// the model as a build reads the model.
+pub fn add_base_sockets(assets: &mut patina_sema::Assets) {
+    patina_manifold::assets::add_model_sockets(
+        assets,
+        "assets/base/models/player/default.model.ron",
+        "(sockets: { \"hand_r\": (node: \"rightItem\") })",
+    );
+}
+
 pub fn backend() -> Option<Arc<Backend>> {
     let engine = engine()?;
     let bundle = HostBundle::read_manifold_checkout(&engine).expect("the host bundle");
+    Some(Arc::new(Backend::new(bundle).expect("the backend")))
+}
+
+/// The engine's backend as an engine without the contract flags `flags` would be
+/// (what an older engine says).
+pub fn without<S: AsRef<str>>(flags: &[S]) -> Option<Arc<Backend>> {
+    let mut bundle = HostBundle::read_manifold_checkout(&engine()?).expect("the host bundle");
+    for f in flags {
+        bundle.description.features.remove(f.as_ref());
+    }
     Some(Arc::new(Backend::new(bundle).expect("the backend")))
 }
 

@@ -143,12 +143,14 @@ fn a_blocks_screen_shows_a_component_its_blocks_need() {
 }
 
 #[test]
-fn a_block_doesnt_hear_its_screen_close() {
-    // The engine sends a block screen's close to no block (screens-text-1 ask E3).
+fn a_block_hears_its_screen_close() {
+    // The engine sends a block screen's close to the block it was opened on (screens-text-1 E3).
     let src = jar("player.open_screen(@game:jar, on: block)").replace(
         "    on use(player: Player) {",
         "    on screen_closed(player: Player, screen: Screen) {\n        contents.fill()\n    }\n\n    on use(player: Player) {",
     );
-    let got = errors(&src, None);
-    assert!(!got.is_empty(), "refused: {got:?}");
+    assert_eq!(errors(&src, None), Vec::<&str>::new());
+    // A misspelt event is still refused.
+    let typo = src.replace("on screen_closed(", "on screen_close(");
+    assert!(!errors(&typo, None).is_empty());
 }

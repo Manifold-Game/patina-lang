@@ -1,0 +1,28 @@
+// Q4: progress is a `QuestProgress` component on its holder: the player, or their team of the kind a setting names (`shared_by: TeamKind? = Party`); on a team's component `sync(owner)` means its members. Written out whole from examples/decisions/Q4/01-on-a-holder-a-player-or-a-team-of-one-kind.decided.pta.
+
+component QuestProgress {
+    sync(owner) var heard = 0            // on a team's component: its members
+
+    pub fn hear(what: Happened) {
+        heard += 1
+    }
+}
+
+component Questbook {
+    let shared_by: TeamKind? = Party     // or Guild, Side… or none
+
+    on realm.happened(player: Player, what: Happened) {
+        holder_for(player).QuestProgress.hear(what)
+    }
+
+    // The progress: a QuestProgress component on the party (M6), or on the player.
+    fn holder_for(player: Player) -> Holder {
+        if let kind = shared_by {
+            if let team = player.team(kind) {
+                team.add(QuestProgress)  // a party's progress is on its team
+                return team
+            }
+        }
+        return player
+    }
+}

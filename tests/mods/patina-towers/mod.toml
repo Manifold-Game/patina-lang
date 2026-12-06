@@ -26,7 +26,7 @@ data_format = 1
 test-patina = "^0.1"
 # The enemies' Health, the waves' start Button and the players' CoinPurse.
 base-vitals = "^0.1"
-base-logic = "^0.3"
+base-logic = "^0.5"
 base-items = "^0.1"
 
 # The waves spawn enemies and tell the world what wave it is; an enemy that dies

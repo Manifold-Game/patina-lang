@@ -31,6 +31,22 @@ block Jar {
     }
 }
 
+// A crock: nothing written when placed, so its first use writes its record and opens
+// its screen on it in the same run (the engine's screens-text-1 E2). It hears its screen
+// close (E3), and fills once more for it.
+block Crock {
+    needs contents: Contents
+
+    on use(player: Player) {
+        contents.fill()
+        player.open_screen(@patina-screens-text:jar, on: block)
+    }
+
+    on screen_closed(player: Player, screen: Screen) {
+        contents.fill()
+    }
+}
+
 // The player's brew: when it is ready, which a screen about the player counts down to
 // on their own machine, from its clock (screens-text-1 E4). A `Moment` can't be kept in
 // a block's cell, so it is the player's.
@@ -39,6 +55,18 @@ component Brew {
 
     pub fn start() {
         ready_at = now() + 30s
+    }
+}
+
+// The player's own machine marks that it has the brew's countdown open: client code
+// asks this machine (`me.has_screen_open`, the engine's `is-open-local`), here about a
+// screen the server opened.
+client component BrewHud {
+    on frame {
+        if entity != me { return }
+        if me.has_screen_open(@patina-screens-text:brew) {
+            draw.marker(at: 1m * .up, colour: .yellow, size: 0.5m)
+        }
     }
 }
 

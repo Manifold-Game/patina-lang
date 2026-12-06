@@ -1,0 +1,13 @@
+// D6: imports use `import` (Rust's `use` would clash with the engine's `use` event). Written out whole from examples/decisions/D6/01-import.decided.pta.
+// The sketch's `import helpers.shake` is written in its current form (X1, docs/grammar.md):
+// `import <mod>.<Name>`, a dependency's `pub` name, here the helpers mod's `Shake`.
+
+import helpers.Shake
+
+component Tremor {
+    needs shake: Shake
+
+    on use(by) {
+        shake.shake()
+    }
+}

@@ -11,6 +11,7 @@ king_of_the_hill 1 rounds:Task? I64
 king_of_the_hill--public 1 phase:Phase,time_left:time Enum(waiting|countdown|playing|results);F64
 king_of_the_hill--settings 1 hill:Zone,min_players:int,round_length:time,points_to_win:int
 king_of_the_hill--settings 2 hill:Marker,min_players:int,round_length:time,points_to_win:int I64;I64;F64;I64
+king_of_the_hill--settings 3 hill:Marker,min_players:int,round_length:time,points_to_win:int EntityRef;I64;F64;I64
 party 1 founded:int I64
 referee 1 joins:int I64
 scoreboard 1  -

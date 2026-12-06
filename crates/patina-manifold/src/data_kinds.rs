@@ -33,6 +33,36 @@ fn registry_of(kind: &str) -> Option<&'static str> {
     })
 }
 
+/// Whether only servers load the registry (the engine's `Sides::Server`). Clients
+/// load every kind of a mod's data, and an engine with `data_server_keys` checks a
+/// `Key` field naming one of its entries on the server at load and leaves it
+/// unchecked on a client: the entry's bytes are the key either way (Patina question
+/// 25, the owner's decision of 2026-12-05). An engine without it refuses such a
+/// field, so there it is a `String`, the key itself: the build checks that it names
+/// an entry (P0615), and the server resolves it where the code uses it
+/// (`Loot.roll(table)` for a quest's loot reward at its claim).
+fn server_only(registry: &str) -> bool {
+    matches!(registry, "manifold:loot-table" | "manifold:team-kind")
+}
+
+/// What the engine's data stage takes, from its `features`.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Takes {
+    /// `data_words`: a data file's words are a message at load, keyed as their
+    /// writer's (data-text-keys E1), so a `text` field is `Words`; else it is
+    /// `String`, words the reading code shows as written.
+    pub words: bool,
+    /// `script_calls`: a data type for a function its writer names, which it keys
+    /// by its writer when that is not the kind's mod, so a `Script` field is
+    /// `Script`; else it is a struct of its name alone, which the mod's own code
+    /// alone can call [Q1; the owner's decision, 2026-12-05].
+    pub scripts: bool,
+    /// `data_server_keys`: a kind clients load may name an entry of a registry only
+    /// servers load, checked on the server ([`server_only`]); else such a field is
+    /// its key as a `String`.
+    pub server_keys: bool,
+}
+
 /// Text for a RON string.
 fn quoted(s: &str) -> String {
     format!("{s:?}")
@@ -47,10 +77,8 @@ fn quoted(s: &str) -> String {
 /// mod's files of the dependency's kind in the dependency's schema, and such a
 /// struct in the mod's own, with the types its fields reach [K5; base-lib-4 E5].
 ///
-/// `words`: the engine makes a data file's words a message at load, keyed as their
-/// writer's (`data_words`, data-text-keys E1), so a `text` field is `Words`; else
-/// it is `String`, words the reading code shows as written.
-pub fn file(prelude: &HostPrelude, words: bool) -> Option<(String, String)> {
+/// `takes`: what the engine's data stage takes ([`Takes`]).
+pub fn file(prelude: &HostPrelude, takes: Takes) -> Option<(String, String)> {
     let Schema {
         structs,
         enums,
@@ -72,13 +100,29 @@ pub fn file(prelude: &HostPrelude, words: bool) -> Option<(String, String)> {
         );
     }
     out.push_str("    ],\n    types: [\n");
-    for i in structs {
+    for &i in &structs {
         let s = &prelude.structs[i];
         let offered = offers(prelude, s, &traits, &dependency);
-        struct_decl(&mut out, prelude, s, &offered, roots.contains(&i), words);
+        struct_decl(&mut out, prelude, s, &offered, roots.contains(&i), takes);
+    }
+    // A world component's function data names, `Script("world.Homes.has_bed")`: a
+    // struct of its name alone, written with its value alone [Q1, Q6], on an engine
+    // without the data type for one.
+    if !takes.scripts
+        && structs
+            .iter()
+            .any(|&i| prelude.structs[i].scripts.iter().any(|s| *s))
+    {
+        let _ = writeln!(
+            out,
+            "        Struct(name: {}, fields: [
+            (name: \"name\", ty: String),
+        ]),",
+            quoted(patina_sema::prelude::SCRIPT)
+        );
     }
     for e in enums {
-        enum_decl(&mut out, prelude, e, words);
+        enum_decl(&mut out, prelude, e, takes);
     }
     // A dependency's trait is named by its namespace and declared in its own
     // schema.
@@ -113,7 +157,10 @@ pub fn text_defaults(prelude: &HostPrelude) -> Vec<(String, String)> {
             if let Some(Some(patina_sema::items::Const::Str(words))) = s.defaults.get(f)
                 && !words.is_empty()
             {
-                out.push((format!("{}.{name}", s.name), words.clone()));
+                out.push((
+                    format!("{}.{name}", HostPrelude::bare(&s.name)),
+                    words.clone(),
+                ));
             }
         }
     }
@@ -212,7 +259,12 @@ fn schema(prelude: &HostPrelude) -> Option<Schema> {
 fn trait_name(prelude: &HostPrelude, t: u16) -> String {
     let name = &prelude.traits[t as usize].name;
     if prelude.is_foreign(name) {
-        format!("{}::{name}", crate::offers::owner(prelude, t))
+        // By its own name, though the mod holds it as `mod.Name` [X1].
+        format!(
+            "{}::{}",
+            crate::offers::owner(prelude, t),
+            HostPrelude::bare(name)
+        )
     } else {
         name.clone()
     }
@@ -239,7 +291,7 @@ fn offers(
             out.push(trait_name(prelude, *t));
         }
         for module in dependency.get(t).into_iter().flatten() {
-            let key = format!("{}::{name}", prelude.key_ns(module));
+            let key = format!("{}::{}", prelude.key_ns(module), HostPrelude::bare(name));
             if !out.contains(&key) {
                 out.push(key);
             }
@@ -254,10 +306,16 @@ fn struct_decl(
     s: &StructSig,
     offers: &[String],
     root: bool,
-    words: bool,
+    takes: Takes,
 ) {
     let offers: Vec<String> = offers.iter().map(|o| quoted(o)).collect();
-    let _ = write!(out, "        Struct(name: {}", quoted(&s.name));
+    // By its own name, as a data file writes it, though the mod holds a dependency's
+    // as `mod.Name` [X1].
+    let _ = write!(
+        out,
+        "        Struct(name: {}",
+        quoted(HostPrelude::bare(&s.name))
+    );
     if !offers.is_empty() {
         let _ = write!(out, ", offers: [{}]", offers.join(", "));
     }
@@ -267,12 +325,12 @@ fn struct_decl(
         if root && name == "id" {
             continue;
         }
-        let _ = write!(
-            out,
-            "            (name: {}, ty: {}",
-            quoted(name),
-            data_type(prelude, *ty, words)
-        );
+        let ty_text = if s.scripts.get(i).copied().unwrap_or(false) {
+            script_type(*ty, takes.scripts)
+        } else {
+            data_type(prelude, *ty, takes)
+        };
+        let _ = write!(out, "            (name: {}, ty: {ty_text}", quoted(name),);
         if let Some(Some(d)) = s.defaults.get(i) {
             let _ = write!(
                 out,
@@ -285,7 +343,7 @@ fn struct_decl(
     out.push_str("        ]),\n");
 }
 
-fn enum_decl(out: &mut String, prelude: &HostPrelude, e: Ty, words: bool) {
+fn enum_decl(out: &mut String, prelude: &HostPrelude, e: Ty, takes: Takes) {
     match e {
         Ty::Enum(i) => {
             let en = &prelude.enums[i as usize];
@@ -297,7 +355,7 @@ fn enum_decl(out: &mut String, prelude: &HostPrelude, e: Ty, words: bool) {
             let _ = writeln!(
                 out,
                 "        Enum(name: {}, cases: [{}]),",
-                quoted(&en.name),
+                quoted(HostPrelude::bare(&en.name)),
                 cases.join(", ")
             );
         }
@@ -310,7 +368,7 @@ fn enum_decl(out: &mut String, prelude: &HostPrelude, e: Ty, words: bool) {
                         format!(
                             "(name: {}, ty: {})",
                             quoted(n),
-                            data_type(prelude, *t, words)
+                            data_type(prelude, *t, takes)
                         )
                     })
                     .collect();
@@ -323,7 +381,7 @@ fn enum_decl(out: &mut String, prelude: &HostPrelude, e: Ty, words: bool) {
             let _ = writeln!(
                 out,
                 "        Enum(name: {}, cases: [{}]),",
-                quoted(&p.name),
+                quoted(HostPrelude::bare(&p.name)),
                 cases.join(", ")
             );
         }
@@ -331,20 +389,24 @@ fn enum_decl(out: &mut String, prelude: &HostPrelude, e: Ty, words: bool) {
     }
 }
 
-/// A field's type as the schema writes it. `words`: a `text` field is the engine's
-/// `Words`, a message it makes at load ([`file`]).
-fn data_type(prelude: &HostPrelude, ty: Ty, words: bool) -> String {
+/// A field's type as the schema writes it, for an engine that takes `takes`
+/// ([`file`]).
+fn data_type(prelude: &HostPrelude, ty: Ty, takes: Takes) -> String {
     match ty {
-        Ty::Opt(t) => format!("Option({})", data_type(prelude, *t, words)),
-        Ty::List(t) => format!("List({})", data_type(prelude, *t, words)),
+        Ty::Opt(t) => format!("Option({})", data_type(prelude, *t, takes)),
+        Ty::List(t) => format!("List({})", data_type(prelude, *t, takes)),
         Ty::Int => "Int".into(),
         Ty::Float => "Float".into(),
         Ty::Bool => "Bool".into(),
         // Words for players, keyed at load as their writer's [data-text-keys E1].
-        Ty::Text if words => "Words".into(),
+        Ty::Text if takes.words => "Words".into(),
         // Words the reading code shows as written, on an engine without
         // `data_words` [rung 13, question 9; C11].
         Ty::Str | Ty::Text => "String".into(),
+        // A time, written as code writes one in a string (`"1d"`): the engine holds
+        // the text, the build checks its spelling (P0611) and the guest reads it as
+        // a time (`crate::data_time`) [R8-5].
+        Ty::Time => "String".into(),
         Ty::Host(h) if h.repr == Repr::Asset => {
             let kind = prelude
                 .types
@@ -352,16 +414,30 @@ fn data_type(prelude: &HostPrelude, ty: Ty, words: bool) -> String {
                 .and_then(|t| t.asset_kind.as_deref())
                 .unwrap_or_default();
             match registry_of(kind) {
-                Some(r) => format!("Key({})", quoted(r)),
-                None => "String".into(),
+                Some(r) if takes.server_keys || !server_only(r) => format!("Key({})", quoted(r)),
+                _ => "String".into(),
             }
         }
-        Ty::Enum(i) => format!("Named({})", quoted(&prelude.enums[i as usize].name)),
-        Ty::Payload(p) => format!("Named({})", quoted(&p.name)),
-        Ty::Struct(s) => format!("Named({})", quoted(&s.name)),
+        Ty::Enum(i) => format!(
+            "Named({})",
+            quoted(HostPrelude::bare(&prelude.enums[i as usize].name))
+        ),
+        Ty::Payload(p) => format!("Named({})", quoted(HostPrelude::bare(&p.name))),
+        Ty::Struct(s) => format!("Named({})", quoted(HostPrelude::bare(&s.name))),
         Ty::Trait(t) => format!("Trait({})", quoted(&trait_name(prelude, t))),
         // The checker refuses every other type in a data struct.
         _ => "String".into(),
+    }
+}
+
+/// A `Script` field's type, inside the field's lists and options: the engine's
+/// `Script`, or on an engine without it the struct of its name [Q1].
+fn script_type(ty: Ty, scripts: bool) -> String {
+    match ty {
+        Ty::Opt(t) => format!("Option({})", script_type(*t, scripts)),
+        Ty::List(t) => format!("List({})", script_type(*t, scripts)),
+        _ if scripts => "Script".to_string(),
+        _ => format!("Named({})", quoted(patina_sema::prelude::SCRIPT)),
     }
 }
 
@@ -375,11 +451,29 @@ fn const_ron(prelude: &HostPrelude, c: &patina_sema::items::Const, ty: Ty) -> St
     match c {
         Const::Int(n) => n.to_string(),
         Const::Bool(b) => b.to_string(),
+        // A time's default as a file writes one: its seconds, `"86400s"` [R8-5].
+        Const::Float(bits) if inner == Ty::Time => quoted(&format!("{}s", f64::from_bits(*bits))),
         Const::Str(s) | Const::Asset(s) | Const::Part(s) => quoted(s),
         Const::Float(bits) => format!("{:?}", f64::from_bits(*bits)),
         Const::Enum(e, c) => prelude.enums[*e as usize].cases[*c as usize].clone(),
-        Const::Case(c) => match inner {
-            Ty::Payload(p) => p.cases[*c as usize].0.clone(),
+        // A case, with its values when it carries some: `running(left: 3)` [Q45].
+        Const::Case(c, values) => match inner {
+            Ty::Payload(p) => {
+                let (name, fields) = &p.cases[*c as usize];
+                if values.is_empty() {
+                    name.clone()
+                } else {
+                    format!(
+                        "{name}({})",
+                        values
+                            .iter()
+                            .zip(fields)
+                            .map(|(v, (n, t))| format!("{n}: {}", const_ron(prelude, v, *t)))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    )
+                }
+            }
             _ => String::new(),
         },
         Const::None => "None".into(),
@@ -392,5 +486,17 @@ fn const_ron(prelude: &HostPrelude, c: &patina_sema::items::Const, ty: Ty) -> St
                 .collect::<Vec<_>>()
                 .join(", ")
         ),
+        Const::Struct(fields) => match inner {
+            Ty::Struct(s) => format!(
+                "({})",
+                fields
+                    .iter()
+                    .zip(&s.fields)
+                    .map(|(c, (n, t))| format!("{n}: {}", const_ron(prelude, c, *t)))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+            _ => String::new(),
+        },
     }
 }

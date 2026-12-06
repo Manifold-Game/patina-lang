@@ -417,6 +417,14 @@ pub fn part_decoder(
         within(&mut b, p);
         let slot = frame.slots[part.slot(c, i)];
         let (_, ty, _) = part.member(c, i);
+        // A placed thing a setting points at: the engine's entity reference, this
+        // session's handle and then the lasting id; code keeps the id [M1].
+        if part.settings && c.settings[i].placed {
+            read_varint(&mut b, p);
+            let id = read_varint(&mut b, p);
+            b.store(MemTy::I64, l(f), slot.offset, l(id));
+            continue;
+        }
         // An asset setting holds a dense id: its key comes from the host, when code
         // reads it (`keep_ids`) or now.
         if let Some(glue) = asset_glue(ty) {
@@ -486,8 +494,8 @@ pub fn part_decoder(
             continue;
         }
         // A place, a struct, an optional that says whether it is there, an
-        // optional enum: the cell format.
-        if crate::start::in_cells(ty) {
+        // optional enum, an optional of a niche a screen reads: the cell format.
+        if part.in_cells(ty) {
             let mut k = 0;
             decode_cells(&mut b, ty, p, f, slot.offset, &mut k);
             continue;
@@ -575,7 +583,7 @@ pub fn part_encoder(
             // A tag or a value per cell, at most ten bytes each.
             Stored::Cells(n) => i32c(11 * n as i32 + 2),
             // An optional enum: its tag and its case.
-            _ if crate::start::in_cells(ty) => i32c(13),
+            _ if part.in_cells(ty) => i32c(13),
             Stored::I64 => i32c(10),
             Stored::F64 => i32c(8),
             Stored::I32 => i32c(5),
@@ -614,7 +622,7 @@ pub fn part_encoder(
             encode_rows(&mut b, *item, p, rows, n, words);
             continue;
         }
-        if crate::start::in_cells(ty) {
+        if part.in_cells(ty) {
             let mut k = 0;
             encode_cells(&mut b, ty, p, f, slot.offset, &mut k);
             continue;
@@ -1128,6 +1136,14 @@ pub fn cells_size(b: &mut FnBuilder, ty: Ty, f: Local, offset: u32, k: &mut u32)
             let inner = cells_size(b, *t, f, offset, k);
             b.bin32(BinOp::Add, l(inner), i32c(1))
         }
+        // A data file's time, as its text: at most [`crate::data_time::MOST`].
+        Ty::Time if crate::data_time::on() => {
+            *k += 1;
+            b.set(
+                ValTy::I32,
+                patina_ir::Expr::Op(i32c(crate::data_time::MOST)),
+            )
+        }
         other => {
             let cells = patina_ir::lower::flat(other).len() as u32;
             *k += cells;
@@ -1557,6 +1573,7 @@ pub fn data_bytes_fn(t: u16, offers: &[(String, Ty)]) -> Function {
         vec![ValTy::I32, ValTy::I32],
     );
     let (offer, cells) = (b.param(0), b.param(1));
+    let _wire = crate::data_time::data_wire();
     for (i, (_, sty)) in offers.iter().enumerate() {
         let is = b.bin32(BinOp::Eq, l(offer), i32c(i as i32));
         b.if_(l(is), |b| {
@@ -1585,6 +1602,7 @@ pub fn data_decoder(name: &str, ty: Ty) -> Function {
     let (bytes, cells) = (b.param(0), b.param(2));
     let p = b.set(ValTy::I32, patina_ir::Expr::Op(l(bytes)));
     let mut k = 0;
+    let _wire = crate::data_time::data_wire();
     decode_cells(&mut b, ty, p, cells, 0, &mut k);
     b.finish()
 }
@@ -1630,6 +1648,7 @@ pub fn data_skipper(
     );
     let (name, nlen, start) = (b.param(0), b.param(1), b.param(2));
     let p = b.set(ValTy::I32, patina_ir::Expr::Op(l(start)));
+    let _wire = crate::data_time::data_wire();
     for (sname, sty) in offers {
         let d = m.data(sname.as_bytes().to_vec());
         let eq = b.call_fn(
@@ -1872,7 +1891,7 @@ pub fn decode_cells_as(
         // A moment is milliseconds, an `I64` [A8].
         // A team (a placed thing) is its lasting id, an int [lang-core-2]; a time of
         // day is coded as an int too [lang-core-3].
-        t if matches!(t, Ty::Int | Ty::Moment | Ty::TimeOfDay)
+        t if matches!(t, Ty::Int | Ty::Task | Ty::Moment | Ty::TimeOfDay)
             || matches!(t, Ty::Host(h) if matches!(h.repr, patina_sema::Repr::Placed | patina_sema::Repr::Handle)) =>
         {
             let u = read_varint(b, p);
@@ -2007,6 +2026,14 @@ pub fn decode_cells_as(
         Ty::Enum(_) => {
             let v = read_varint32(b, p);
             b.store(MemTy::I32, l(f), at(*k), l(v));
+            *k += 1;
+        }
+        // A data file's time: its text, read as a time [R8-5].
+        Ty::Time if crate::data_time::on() => {
+            let n = read_varint32(b, p);
+            let v = b.call_fn(crate::data_time::READ, vec![l(p), l(n)], &[ValTy::F64])[0];
+            advance(b, p, l(n));
+            b.store(MemTy::F64, l(f), at(*k), l(v));
             *k += 1;
         }
         t if t.is_floating() => {
@@ -2179,7 +2206,7 @@ pub fn encode_cells(b: &mut FnBuilder, ty: Ty, p: Local, f: Local, offset: u32, 
         }
         // A team (a placed thing) is its lasting id, an int [lang-core-2]; a time of
         // day is coded as an int too [lang-core-3].
-        t if matches!(t, Ty::Int | Ty::Moment | Ty::TimeOfDay)
+        t if matches!(t, Ty::Int | Ty::Task | Ty::Moment | Ty::TimeOfDay)
             || matches!(t, Ty::Host(h) if matches!(h.repr, patina_sema::Repr::Placed | patina_sema::Repr::Handle)) =>
         {
             let v = b.load(MemTy::I64, l(f), at(*k));
@@ -2240,6 +2267,25 @@ pub fn encode_cells(b: &mut FnBuilder, ty: Ty, p: Local, f: Local, offset: u32, 
             let v64 = b.un(UnOp::ExtendU, ValTy::I32, l(v));
             let next = b.call_fn(VARINT_WRITE, vec![l(p), l(v64)], &[ValTy::I32])[0];
             b.assign(p, patina_ir::Expr::Op(l(next)));
+            *k += 1;
+        }
+        // A data file's time: as a file writes one, its text [R8-5].
+        Ty::Time if crate::data_time::on() => {
+            let v = b.load(MemTy::F64, l(f), at(*k));
+            let text = b.call_fn(
+                crate::data_time::WRITE,
+                vec![l(v)],
+                &[ValTy::I32, ValTy::I32],
+            );
+            let n64 = b.un(UnOp::ExtendU, ValTy::I32, l(text[1]));
+            let next = b.call_fn(VARINT_WRITE, vec![l(p), l(n64)], &[ValTy::I32])[0];
+            b.assign(p, patina_ir::Expr::Op(l(next)));
+            b.emit(Inst::Copy {
+                dst: l(p),
+                src: l(text[0]),
+                len: l(text[1]),
+            });
+            advance(b, p, l(text[1]));
             *k += 1;
         }
         t if t.is_floating() => {

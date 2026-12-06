@@ -1,0 +1,29 @@
+// P6: a `client component` exists on every machine that sees its entity; its vars are that machine's alone, never synced or saved, and it only changes looks. Written out whole from examples/decisions/P6/01-client-components-every-machine-looks-only.decided.pta.
+
+component Grapple {
+    sync var anchor: Vec3? = none
+
+    predicted on press(@game:grapple) {
+        let hit = entity.aim.trace(within: 30m, hits: .blocks) ?? return
+        anchor = hit.point
+    }
+
+    predicted on release(@game:grapple) {
+        anchor = none
+    }
+}
+
+client component GrappleRope {
+    needs grapple: Grapple
+    var wobble = 0.0             // this machine only: never synced, never saved
+    on frame(dt: time) {
+        wobble += dt / 1s
+        if let point = grapple.anchor {
+            if entity == me {    // the player at this machine
+                draw.rope(from: entity.socket(@base:hand_r), to: point, sag: 0.05)
+            } else {
+                draw.rope(from: entity.socket(@base:hand_r), to: point, sag: 0.15)
+            }
+        }
+    }
+}

@@ -26,6 +26,7 @@ fn check(src: &str) -> (Vec<(u32, &'static str, String)>, Vec<Diagnostic>) {
             assets: &assets,
             src,
             amounts: &[],
+            file: "",
         },
     );
     let mut all = items.diagnostics.clone();
@@ -77,6 +78,7 @@ fn the_counter_checks() {
             assets: &assets,
             src: COUNTER,
             amounts: &[],
+            file: "",
         },
     );
     let c = &items.components[0];
@@ -130,6 +132,19 @@ fn exact_division_is_not_whole_number_division() {
     let (d, all) = check(&COUNTER.replace("clicks += 1", "clicks = clicks / 10"));
     assert_eq!(d[0].1, "P0304");
     assert_eq!(all[0].fixes[0].edits[0].insert, "div");
+}
+
+/// A whole-number literal beside a float takes it (B8, call G), and the float may be
+/// an exact division: `1 + clicks / 2` is a float, not a `/` that should be `div`
+/// (found by the fuzzer, `crates/patina-fuzz`).
+#[test]
+fn a_literal_int_beside_an_exact_division_is_a_float() {
+    let (d, _) = check(&COUNTER.replace(
+        "clicks += 1",
+        "if 1 + clicks / 2 > 3.0 { clicks += 1 }
+        if 2 - clicks / 4 < 0.5 { clicks += 1 }",
+    ));
+    assert!(d.is_empty(), "{d:?}");
 }
 
 #[test]
@@ -283,4 +298,62 @@ fn a_diagnostic_moved_before_the_file_is_none() {
     let d = Diagnostic::error("P0101", TextRange::new(2, 5), "x");
     assert!(d.clone().shifted(-3).is_none());
     assert_eq!(d.shifted(-2).map(|d| d.range), Some(TextRange::new(0, 3)));
+}
+
+/// A quantity times its own kind is squared, adds, compares and scales as its kind
+/// does, and `sqrt` of it is its kind again; `atan2` of two of one unit is an angle
+/// [P7; the owner's decision, 2026-12-05].
+#[test]
+fn a_quantity_times_its_kind_is_squared_and_sqrt_gives_it_back() {
+    let src = "component Tape {
+    var reach = 0m
+    var heading = 0deg
+    var turns = 0.0
+
+    on use(by: Player) {
+        let dx = 3m
+        let dz = 4m
+        let area = dx * dx + dz * dz * 2
+        if area > 1m * 1m {
+            reach = sqrt(area) + area / dx
+        }
+        heading = atan2(dz, dx) + atan2(area, area)
+        turns = area / (1m * 1m)
+    }
+}
+";
+    let (d, _) = check(src);
+    assert!(d.is_empty(), "{d:?}");
+    // What `sqrt` gives of a squared distance is a distance, no number.
+    let (d, _) = check(&src.replace("turns = area / (1m * 1m)", "turns = sqrt(area)"));
+    assert_eq!(d.len(), 1, "{d:?}");
+    assert_eq!(d[0].1, "P0301", "{d:?}");
+    assert!(d[0].2.contains("this is a distance"), "{d:?}");
+}
+
+#[test]
+fn atan2_takes_two_values_of_one_unit() {
+    let src = "component Aim {
+    var heading = 0deg
+
+    on use(by: Player) {
+        let dx = 3m
+        let dt = 4s
+        heading = atan2(dx, dt)
+    }
+}
+";
+    let (d, _) = check(src);
+    assert_eq!(d.len(), 1, "{d:?}");
+    assert_eq!(d[0].1, "P0311", "{d:?}");
+    assert!(d[0].2.contains("a distance and a time"), "{d:?}");
+    // A bare `0` takes the other's unit; two plain numbers are plain.
+    let (d, _) = check(&src.replace(
+        "atan2(dx, dt)",
+        "atan2(0, dx) + atan2(1, 2.5) + atan2(dt, 0)",
+    ));
+    assert!(d.is_empty(), "{d:?}");
+    // `sqrt` of a quantity not squared is made plain first.
+    let (d, _) = check(&src.replace("heading = atan2(dx, dt)", "let r = sqrt(dx)"));
+    assert_eq!(d[0].1, "P0217", "{d:?}");
 }

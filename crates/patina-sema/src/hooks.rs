@@ -215,6 +215,10 @@ fn events(
                         name = Some(f.name.clone());
                         match &c.foreign {
                             None => Some(Act::Call(*component as usize, *func)),
+                            // Reading another mod's `pub var` or `pub let`: the
+                            // function its mod makes for it reads and changes
+                            // nothing [K2b, X4].
+                            Some(_) if remote.in_read && f.getter.is_some() => None,
                             Some(module)
                                 if remote.in_read
                                     && remote.deps.iter().any(|d| {
@@ -743,7 +747,10 @@ pub fn check(
         // A component's or a block type's function that offers a trait's function
         // the trait doesn't mark `acts` computes only as well: what a score may call
         // through the trait counts on it [H3, C16; trait-remainders].
-        let is_struct = matches!(c.holder, crate::items::Holder::Struct(_));
+        let is_struct = matches!(
+            c.holder,
+            crate::items::Holder::Struct(_) | crate::items::Holder::Free
+        );
         for (fi, f) in c.fns.iter().enumerate() {
             if f.acts || f.default_of.is_some() {
                 continue;

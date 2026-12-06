@@ -152,3 +152,41 @@ fn what_a_mods_brushes_cost_in_bytes() {
         );
     }
 }
+
+/// Rung 16, cost: a brush mod's heap is one page past its data, until the engine's
+/// reset of a metered instance is cheaper than making a new one (each stroke's lane
+/// makes one): the core module's memory starts at its data's pages and one more.
+#[test]
+fn a_brush_mods_heap_is_one_page() {
+    use wasmparser::{DataKind, Operator, Parser, Payload};
+    let src = format!("{BARE}{}{}", fill("Stone"), mark("Mark"));
+    let Some(o) = build(&[("brushes.pta", &src)]) else {
+        return;
+    };
+    o.clean();
+    let linked = o.build.linked.as_ref().expect("it links");
+    let (mut initial, mut end) = (None, 0u64);
+    for p in Parser::new(0).parse_all(&linked.core) {
+        match p.unwrap() {
+            Payload::MemorySection(r) => {
+                for m in r {
+                    initial = Some(m.unwrap().initial);
+                }
+            }
+            Payload::DataSection(r) => {
+                for d in r {
+                    let d = d.unwrap();
+                    if let DataKind::Active { offset_expr, .. } = d.kind {
+                        let mut ops = offset_expr.get_operators_reader();
+                        if let Operator::I32Const { value } = ops.read().unwrap() {
+                            end = end.max(value as u64 + d.data.len() as u64);
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    let data_pages = end.next_multiple_of(16).div_ceil(65536).max(1);
+    assert_eq!(initial, Some(data_pages + 1), "data ends at {end}");
+}

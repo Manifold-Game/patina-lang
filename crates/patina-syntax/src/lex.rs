@@ -193,6 +193,13 @@ fn raw(src: &str, base: u32) -> Vec<SyntaxToken> {
                         && let Some(len2) = unit_at(&chars, j + 1)
                     {
                         j += 1 + len2;
+                        // A speed over a time: an acceleration (`9.8m/s/s`) [P4,
+                        // revised 2026-12-01].
+                        if ch(j) == Some('/')
+                            && let Some(len3) = unit_at(&chars, j + 1)
+                        {
+                            j += 1 + len3;
+                        }
                     }
                 } else {
                     // `5x`: a number glued to a word that is no unit. One error token,

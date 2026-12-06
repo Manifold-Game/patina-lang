@@ -23,11 +23,10 @@ use crate::codec::{self, Skips, read_varint, read_varint32};
 use crate::decls::Part;
 
 pub const SYSTEM_ENTITY: &str = "entity_events";
-const FIND_PLAYER: &str = "patina.host.find_player";
+pub(crate) const FIND_PLAYER: &str = "patina.host.find_player";
 /// `given_lift(handle, id, section, section_len, slot) -> held`: a gift's stack,
 /// lifted from where it landed [H6].
 const GIVEN_LIFT: &str = "patina.host.given.lift";
-const TELL: &str = "patina.host.player.tell";
 pub(crate) const FAULT: &str = "patina.host.fault";
 /// `patina.host.report(reason, len, site, subject)`: a problem the run reports and
 /// goes on (`diagnostics.report`, E8): client code's faults [rung 14].
@@ -81,6 +80,8 @@ pub struct Glue<'a> {
     /// Code of the mod waits for a fill (`wait world.fill`): a woken `FillDone` is
     /// kept by its job [world-fill]. A mod with none has the code it always had.
     pub fills: bool,
+    /// The prelude's `Area`'s flat values: what an area's read takes [TIER-2 A1].
+    pub area: Vec<ValTy>,
     /// The mod's components its data lists for a realm's scope, by their snake
     /// names: they hear `player_joined` on the player's realm's carrier [O8].
     pub realm_listed: BTreeSet<String>,
@@ -125,6 +126,18 @@ pub struct Glue<'a> {
     pub in_client: std::cell::Cell<bool>,
     /// The mod's client components, by name.
     pub client_components: std::cell::RefCell<Vec<String>>,
+    /// The mod's block components, by name: a block's run is in its cell's world,
+    /// so its `world` needs no entity's [O8; reach].
+    pub block_components: std::cell::RefCell<Vec<String>>,
+    /// Whether the function being lowered is a block component's [O8; reach].
+    pub in_block: std::cell::Cell<bool>,
+    /// The mod's components a block needs that keep items or coins, by name: their
+    /// cells are the block's in a block's run ([`crate::block_cells`]) [B3].
+    pub block_cells: std::cell::RefCell<BTreeSet<String>>,
+    /// Whether the mod's code names a block's own container (`needs storage:
+    /// Inventory` in a block): its inventory functions begin with the block's
+    /// form ([`crate::block_inventory`]) [B3].
+    pub block_inventory: std::cell::Cell<bool>,
     /// The screens the mod knows that are about the world: a close of one is heard
     /// on the world's carrier [C5; items-screens-1].
     pub world_screens: std::cell::RefCell<Vec<String>>,
@@ -134,6 +147,18 @@ pub struct Glue<'a> {
     /// The address of a block's run's cell record ([`crate::blocks`]), when the
     /// mod has a block's code that needs it.
     pub cell: std::cell::RefCell<Option<patina_ir::GlobalId>>,
+    /// The address of the run's player record (0 in a run nobody caused): whom
+    /// the run's edits act as ([`crate::blocks::ACTOR_PEER`]) [B6].
+    pub actor: std::cell::RefCell<Option<patina_ir::GlobalId>>,
+    /// The mod's code edits as the run's player (`set_block`, `break_block`,
+    /// `can_edit`, a fill, a revert): its runs a player caused keep them, and its
+    /// started calls carry them [B6]. A mod with none has the code it always had.
+    pub acts: bool,
+    /// The entity whose world and realm `world` and `realm` were last used of in the
+    /// run (its handle; 0 before one is) [O8; reach]: [`crate::blocks`]'s
+    /// `run_space` asks the engine which world it is in.
+    /// Its two halves, low then high: a global holds an `i32`.
+    pub here: std::cell::RefCell<Option<(patina_ir::GlobalId, patina_ir::GlobalId)>>,
     /// The record of the stack an item's run is about [items-1].
     pub item_rec: std::cell::RefCell<Option<patina_ir::GlobalId>>,
     /// The mod's block types, by name: what one emits is raised on its cell [E8].
@@ -174,6 +199,8 @@ pub struct Used {
     pub amounts: bool,
     /// A map entry's item or coins is put in its cell [A5]: its own glue.
     pub cells: bool,
+    /// A block-held component's cell op: the block forms ([`crate::block_cells`]).
+    pub block_cells: bool,
     pub emit: bool,
     pub runs: bool,
     pub submit: bool,
@@ -251,6 +278,10 @@ pub enum Vital {
     Damaged,
     /// `EntityEvent::HealApplied`: the amount, its healer, the resource left.
     Healed,
+    /// `EntityEvent::HitRegion`: where an exact hit landed, the region of the rig
+    /// by its key, its attacker and whether it killed [P5; the owner's decision 6,
+    /// 2026-12-04].
+    Hit,
 }
 
 impl Vital {
@@ -260,6 +291,7 @@ impl Vital {
             Vital::Died => "Died",
             Vital::Damaged => "DamageApplied",
             Vital::Healed => "HealApplied",
+            Vital::Hit => "HitRegion",
         }
     }
 
@@ -268,6 +300,7 @@ impl Vital {
             Vital::Died => "died",
             Vital::Damaged => "damaged",
             Vital::Healed => "healed",
+            Vital::Hit => "hit",
         }
     }
 }
@@ -298,6 +331,9 @@ pub struct UseDispatch<'a> {
     pub player: Option<(&'a HandlerSig, u32)>,
     pub other: Option<(&'a HandlerSig, u32)>,
     pub reach: Vec<usize>,
+    /// A plain press's relay: the presser's body raised it, and its run is theirs
+    /// [B6; the owner's Q35, 2026-12-05].
+    pub pressed: bool,
 }
 
 fn zero(t: ValTy) -> Operand {
@@ -388,6 +424,7 @@ impl<'a> Glue<'a> {
             call_waits: false,
             serves_waits: false,
             fills: false,
+            area: Vec::new(),
             realm_listed: BTreeSet::new(),
             pred_global: bundle_global,
             part_states: false,
@@ -402,9 +439,16 @@ impl<'a> Glue<'a> {
             device_seen: Default::default(),
             in_client: Default::default(),
             client_components: Default::default(),
+            block_components: Default::default(),
+            in_block: Default::default(),
+            block_cells: Default::default(),
+            block_inventory: Default::default(),
             world_screens: Default::default(),
             creature_fns: Default::default(),
             cell: Default::default(),
+            actor: Default::default(),
+            acts: false,
+            here: Default::default(),
             item_rec: Default::default(),
             blocks: BTreeSet::new(),
             settings_read: BTreeSet::new(),
@@ -569,6 +613,12 @@ impl<'a> Glue<'a> {
             vec![ValTy::I64, ValTy::I64, ValTy::I32, ValTy::I32],
             vec![if sum { ValTy::I64 } else { ValTy::I32 }],
         );
+        let block = match sum {
+            true => crate::block_inventory::BLOCK_COUNT,
+            false => crate::block_inventory::BLOCK_HAS,
+        };
+        let gives = [if sum { ValTy::I64 } else { ValTy::I32 }];
+        self.or_block(m, &mut b, block, 4, &gives);
         let (handle, id, key, len) = (b.param(0), b.param(1), b.param(2), b.param(3));
         let rp = Self::alloc(&mut b, 8, 4);
         let args = vec![l(handle), l(id), l(rp)];
@@ -813,17 +863,23 @@ impl<'a> Glue<'a> {
         let mut used = Used::default();
         let mut functions = std::mem::take(&mut m.functions);
         let client = self.client_components.borrow().clone();
+        let blocks = self.block_components.borrow().clone();
         for f in &mut functions {
             // Client code is a client component's own: its handlers and functions.
-            self.in_client.set(client.iter().any(|c| {
-                f.name
-                    .strip_prefix(c.as_str())
-                    .is_some_and(|rest| rest.starts_with('.'))
-            }));
+            let of = |names: &[String]| {
+                names.iter().any(|c| {
+                    f.name
+                        .strip_prefix(c.as_str())
+                        .is_some_and(|rest| rest.starts_with('.'))
+                })
+            };
+            self.in_client.set(of(&client));
+            self.in_block.set(of(&blocks));
             let body = std::mem::take(&mut f.body);
             f.body = self.rewrite(body, m, &mut needed, &mut used, &f.locals)?;
         }
         self.in_client.set(false);
+        self.in_block.set(false);
         m.functions = functions;
         let add = |m: &mut Module, f: Function| {
             if m.function(&f.name).is_none() {
@@ -842,12 +898,24 @@ impl<'a> Glue<'a> {
         }
         for binding in needed {
             let f = match &self.resolved.lowerings[&binding] {
-                Lowering::Tell { iface, func } => self.tell(m, iface, func)?,
+                Lowering::Tell {
+                    iface,
+                    func,
+                    styles,
+                    to,
+                } => self.tell_to(m, iface, func, styles, *to)?,
                 Lowering::InventoryHas {
                     containers_of,
                     count,
                     sum,
-                } => self.inventory_has(m, containers_of, count, *sum)?,
+                } => {
+                    let block = self.block_inventory_fns(m, false, false, false, !*sum, *sum)?;
+                    used.fail |= !block.is_empty();
+                    for f in block {
+                        add(m, f);
+                    }
+                    self.inventory_has(m, containers_of, count, *sum)?
+                }
                 Lowering::TurnPart {
                     submit,
                     tick_rate,
@@ -879,13 +947,35 @@ impl<'a> Glue<'a> {
                     used.fail = true;
                     self.input_fn(m, *value, func)?
                 }
+                Lowering::Stat { id, read } => {
+                    used.fail = true;
+                    self.stat_fn(m, id, read)?
+                }
+                Lowering::ZoneArea { read } => {
+                    used.fail = true;
+                    self.zone_area_fn(m, read)?
+                }
                 Lowering::Despawn { op, target_entity } => {
                     used.submit = true;
                     self.despawn(*op, *target_entity)
                 }
+                // Damage given a region is an exact hit [P5; owner-hits]: one
+                // function for each form a mod calls.
+                Lowering::Gameplay(g) if g.what == crate::bindings::Gameplay::Damage => {
+                    used.submit = true;
+                    let called = |m: &Module, name: &str| {
+                        m.functions.iter().any(|f| crate::calls(&f.body, name))
+                    };
+                    let exact = called(m, crate::glue_ext::DAMAGE_AT);
+                    if exact && called(m, crate::glue_ext::DAMAGE) {
+                        let plain = self.gameplay(m, g, false)?;
+                        add(m, plain);
+                    }
+                    self.gameplay(m, g, exact)?
+                }
                 Lowering::Gameplay(g) => {
                     used.submit = true;
-                    self.gameplay(m, g)?
+                    self.gameplay(m, g, false)?
                 }
                 Lowering::NowMs { func } => self.now_ms(m, &func.0, &func.1)?,
                 Lowering::StackMint => {
@@ -896,20 +986,40 @@ impl<'a> Glue<'a> {
                     used.fail = true;
                     self.loot_roll_fn(m)?
                 }
-                Lowering::ItemTake => self.item_take(m)?,
-                Lowering::ItemRoom => self.item_room(m)?,
-                Lowering::ItemGive => self.item_give(m)?,
+                Lowering::ItemTake => {
+                    for f in self.block_inventory_fns(m, true, false, false, false, false)? {
+                        add(m, f);
+                    }
+                    self.item_take(m)?
+                }
+                Lowering::ItemRoom => {
+                    for f in self.block_inventory_fns(m, false, true, false, false, false)? {
+                        add(m, f);
+                    }
+                    self.item_room(m)?
+                }
+                Lowering::ItemGive => {
+                    for f in self.block_inventory_fns(m, false, false, true, false, false)? {
+                        add(m, f);
+                    }
+                    self.item_give(m)?
+                }
+                Lowering::BlockInventory => self.block_inventory_fn(m)?,
+                Lowering::InventoryDropAll => {
+                    used.fail = true;
+                    self.inventory_drop_all_fn(m)?
+                }
                 Lowering::Position => {
                     used.fail = true;
                     self.position_fn(m)?
                 }
-                Lowering::WorldTell {
-                    iface,
-                    func,
-                    styles,
-                } => self.world_tell(m, iface, func, styles)?,
+                Lowering::WorldPlace => {
+                    used.fail = true;
+                    self.world_place_fn(m)?
+                }
                 Lowering::TaskCancel => self.task_cancel(m)?,
                 Lowering::TimerRuns => self.timer_runs_fn()?,
+                Lowering::TimerStarts => self.timer_starts_fn()?,
                 Lowering::PlayerId => crate::world::player_id_fn(),
                 Lowering::PlacedPosition
                 | Lowering::WorldCarrier
@@ -981,6 +1091,11 @@ impl<'a> Glue<'a> {
                     self.player_teleport_fn(m)?
                 }
                 Lowering::PlayerSpeeds(_) => self.player_speeds_fn(m)?,
+                Lowering::MovementGravity => self.movement_gravity_fn(m)?,
+                Lowering::SetMovementGravity => {
+                    used.fail = true;
+                    self.set_movement_gravity_fn(m)?
+                }
                 Lowering::WorldTrace { func } => self.world_trace_fn(m, func)?,
                 Lowering::Trace { func } => {
                     for f in
@@ -1024,6 +1139,18 @@ impl<'a> Glue<'a> {
                     }
                     continue;
                 }
+                Lowering::EntityItemCooldownReady { func } => {
+                    for f in self.item_cooldown_fns(m, Some(func), None)? {
+                        add(m, f);
+                    }
+                    continue;
+                }
+                Lowering::EntityStartItemCooldown { func, tick_rate } => {
+                    for f in self.item_cooldown_fns(m, None, Some((func, tick_rate)))? {
+                        add(m, f);
+                    }
+                    continue;
+                }
                 Lowering::StartMotion {
                     start,
                     released,
@@ -1046,6 +1173,7 @@ impl<'a> Glue<'a> {
                 Lowering::ItemCount => self.item_count_fn(m),
                 Lowering::ItemKindKey => self.item_kind_fn(m),
                 Lowering::ItemSlot => self.item_slot_fn(m),
+                Lowering::ItemId => self.item_id_fn(m),
                 // The holder's cooldown glue, then the item's over it.
                 Lowering::ItemCooldownReady { func } => {
                     for f in
@@ -1073,6 +1201,14 @@ impl<'a> Glue<'a> {
                     used.fail = true;
                     self.block_at_fn(m)?
                 }
+                Lowering::AreaScan(find) => {
+                    used.fail = true;
+                    self.area_scan_fn(m, *find)?
+                }
+                Lowering::Perm(p) => {
+                    used.fail = true;
+                    self.perm_fn(m, *p)?
+                }
                 Lowering::IsEmpty => {
                     used.fail = true;
                     self.is_empty_fn(m)?
@@ -1096,6 +1232,16 @@ impl<'a> Glue<'a> {
                 }
                 Lowering::IsNight => self.is_night_fn(m)?,
                 Lowering::ClockNow => self.clock_now_fn(m)?,
+                Lowering::ClockDay => self.day_fn(m, false)?,
+                Lowering::ClockDayLength => self.day_fn(m, true)?,
+                Lowering::ClockSet => {
+                    used.fail = true;
+                    self.clock_set_fn(m)?
+                }
+                Lowering::Protect(un) => {
+                    used.fail = true;
+                    self.protect_fn(m, *un)?
+                }
                 _ => continue,
             };
             add(m, f);
@@ -1140,6 +1286,11 @@ impl<'a> Glue<'a> {
         if used.cells {
             let f = self.amount_put_at(m)?;
             add(m, f);
+        }
+        if used.block_cells {
+            for f in self.block_amount_fns(m, used.cells)? {
+                add(m, f);
+            }
         }
         if used.random {
             let f = self.random_fn(m)?;
@@ -1356,14 +1507,41 @@ impl<'a> Glue<'a> {
                                 .insert((*member, shape.to_string()));
                             out.push(call(&member.name(&shape), args, results));
                         }
-                        // A player: peer, durable id, body; then the text.
-                        Lowering::Tell { .. } => {
+                        // A player: peer, durable id, body; then the text, the
+                        // style and `for:`. The world is nothing, a team its id
+                        // [M7].
+                        Lowering::Tell { to, .. } => {
                             needed.insert(binding);
-                            let mut a = args[0..3].to_vec();
-                            a.extend_from_slice(&args[5..7]);
-                            out.push(call(TELL, a, results));
+                            let a = match to {
+                                crate::tasks::TellTo::Player => {
+                                    let mut a = args[0..3].to_vec();
+                                    a.extend_from_slice(&args[5..]);
+                                    a
+                                }
+                                _ => args.clone(),
+                            };
+                            out.push(call(to.glue(), a, results));
                         }
                         Lowering::Inventory => copy(out, &args[3..5], &results),
+                        // A block's own container [B3].
+                        Lowering::BlockInventory => {
+                            needed.insert(binding);
+                            self.block_inventory.set(true);
+                            out.push(call(
+                                crate::block_inventory::BLOCK_INVENTORY,
+                                Vec::new(),
+                                results,
+                            ));
+                        }
+                        Lowering::InventoryDropAll => {
+                            needed.insert(binding);
+                            used.fail = true;
+                            out.push(call(
+                                crate::block_inventory::INVENTORY_DROP_ALL,
+                                args,
+                                results,
+                            ));
+                        }
                         Lowering::Model | Lowering::Part => copy(out, &args, &results),
                         Lowering::InventoryHas { sum, .. } => {
                             needed.insert(binding);
@@ -1419,16 +1597,93 @@ impl<'a> Glue<'a> {
                             needed.insert(binding);
                             out.push(call(crate::glue_ext::DESPAWN, args, results));
                         }
+                        // The entity, then the stat's key [reach: bulk-14's E10].
+                        Lowering::Stat { .. } => {
+                            needed.insert(binding);
+                            out.push(call(crate::glue_ext::STAT, args, results));
+                        }
+                        // The entity's handle and id [B6; text-areas].
+                        Lowering::ZoneArea { .. } => {
+                            needed.insert(binding);
+                            out.push(call(crate::zones::ZONE_AREA, args, results));
+                        }
+                        // Damage given a region (its flag not a written `none`)
+                        // is an exact hit; without one, the area damage it always
+                        // was, byte for byte [P5; owner-hits].
+                        Lowering::Gameplay(g)
+                            if g.what == crate::bindings::Gameplay::Damage
+                                && matches!(args.get(8), Some(flag) if *flag != Operand::I32(0)) =>
+                        {
+                            needed.insert(binding);
+                            out.push(call(crate::glue_ext::DAMAGE_AT, args, results));
+                        }
+                        Lowering::Gameplay(g) if g.what == crate::bindings::Gameplay::Damage => {
+                            needed.insert(binding);
+                            out.push(call(
+                                crate::glue_ext::DAMAGE,
+                                args[..8.min(args.len())].to_vec(),
+                                results,
+                            ));
+                        }
                         Lowering::Gameplay(g) => {
                             needed.insert(binding);
                             let name = match g.what {
                                 crate::bindings::Gameplay::Damage => crate::glue_ext::DAMAGE,
                                 crate::bindings::Gameplay::Heal => crate::glue_ext::HEAL,
                                 crate::bindings::Gameplay::Effect => crate::glue_ext::APPLY_EFFECT,
+                                crate::bindings::Gameplay::RemoveEffect => {
+                                    crate::glue_ext::REMOVE_EFFECT
+                                }
                             };
                             out.push(call(name, args, results));
                         }
+                        // `world` and `realm` are handed the run's entity: whose
+                        // world they are, kept for `run_space` [O8; reach]. Client
+                        // code's world is this machine's.
+                        // (Of the unit bindings, only these are handed anything.)
+                        Lowering::Unit
+                            if !self.in_client.get()
+                                && !self.in_block.get()
+                                && !args.is_empty() =>
+                        {
+                            self.here_global(m);
+                            out.push(call(crate::blocks::HERE_SET, vec![args[0].clone()], vec![]));
+                        }
                         Lowering::Unit => {}
+                        // In client code: this machine's carriers [D3].
+                        Lowering::WorldCarrier if self.in_client.get() => {
+                            out.push(call(
+                                crate::client::CARRIER,
+                                vec![Operand::I32(crate::client::SCOPE_WORLD)],
+                                results,
+                            ));
+                        }
+                        Lowering::Worlds(
+                            c @ (crate::worlds::WorldsCall::RealmCarrier
+                            | crate::worlds::WorldsCall::ExperienceCarrier),
+                        ) if self.in_client.get() => {
+                            let scope = if *c == crate::worlds::WorldsCall::RealmCarrier {
+                                crate::client::SCOPE_REALM
+                            } else {
+                                crate::client::SCOPE_EXPERIENCE
+                            };
+                            out.push(call(
+                                crate::client::CARRIER,
+                                vec![Operand::I32(scope)],
+                                results,
+                            ));
+                        }
+                        // In client code: where it is drawn this frame [D2].
+                        Lowering::Position if self.in_client.get() => {
+                            out.push(call(crate::client::DRAWN, vec![args[0].clone()], results));
+                        }
+                        // The entity's handle, then the place's three axes.
+                        Lowering::WorldPlace => {
+                            needed.insert(binding);
+                            let mut with = vec![args[0].clone()];
+                            with.extend(args.iter().skip(2).cloned());
+                            out.push(call(crate::calling::WORLD_PLACE, with, results));
+                        }
                         // An entity is its handle and its lasting id.
                         Lowering::Position => {
                             needed.insert(binding);
@@ -1437,10 +1692,6 @@ impl<'a> Glue<'a> {
                                 vec![args[0].clone()],
                                 results,
                             ));
-                        }
-                        Lowering::WorldTell { .. } => {
-                            needed.insert(binding);
-                            out.push(call(crate::tasks::WORLD_TELL, args, results));
                         }
                         Lowering::TaskCancel => {
                             needed.insert(binding);
@@ -1456,6 +1707,10 @@ impl<'a> Glue<'a> {
                                 args[2.min(args.len())..].to_vec(),
                                 results,
                             ));
+                        }
+                        Lowering::TimerStarts => {
+                            needed.insert(binding);
+                            out.push(call(crate::timers::STARTS, Vec::new(), results));
                         }
                         // An entity spawned in this run has its lasting id and no
                         // handle yet.
@@ -1485,6 +1740,30 @@ impl<'a> Glue<'a> {
                         // A spawn with no owner written (the last six values are
                         // an owner that is not there) is the plain spawn, and a
                         // mod that never names an owner has no code for one.
+                        // With `with:`, after the owner: how many components, each
+                        // one's index and the mask of its vars given, then their
+                        // values [TIER-2 D6; reach; the owner's decision 7].
+                        Lowering::Spawn if matches!(args.get(11), Some(Operand::I64(_))) => {
+                            needed.insert(binding);
+                            let Some(Operand::I64(n)) = args.get(11) else {
+                                unreachable!("matched above")
+                            };
+                            let n = usize::try_from(*n).unwrap_or(0);
+                            let groups: Vec<(i64, i64)> = (0..n)
+                                .filter_map(|k| {
+                                    match (args.get(12 + 2 * k), args.get(13 + 2 * k)) {
+                                        (Some(Operand::I64(ci)), Some(Operand::I64(mask))) => {
+                                            Some((*ci, *mask))
+                                        }
+                                        _ => None,
+                                    }
+                                })
+                                .collect();
+                            let name = crate::world::spawn_with_name(&groups);
+                            let mut with = args[..11].to_vec();
+                            with.extend_from_slice(&args[(12 + 2 * n).min(args.len())..]);
+                            out.push(call(&name, with, results));
+                        }
                         Lowering::Spawn => {
                             needed.insert(binding);
                             let owner =
@@ -1563,6 +1842,15 @@ impl<'a> Glue<'a> {
                                 results,
                             ));
                         }
+                        // The body, and for a set the value [P4].
+                        Lowering::MovementGravity => {
+                            needed.insert(binding);
+                            out.push(call(crate::body::MOVEMENT_GRAVITY, args, results));
+                        }
+                        Lowering::SetMovementGravity => {
+                            needed.insert(binding);
+                            out.push(call(crate::body::SET_MOVEMENT_GRAVITY, args, results));
+                        }
                         // A player: peer, durable id, body; then the range.
                         Lowering::EntityWithin { .. } => {
                             needed.insert(binding);
@@ -1631,6 +1919,7 @@ impl<'a> Glue<'a> {
                         // Then the way the surface faces and the block's cell [P5].
                         Lowering::HitNormal => copy(out, &args[7..10], &results),
                         Lowering::HitBlock => copy(out, &args[10..14], &results),
+                        Lowering::HitRegion => copy(out, &args[14..17], &results),
                         // In client code, a sound on this machine only
                         // [items-screens-1].
                         Lowering::PlayCue { .. } if self.in_client.get() => {
@@ -1647,6 +1936,14 @@ impl<'a> Glue<'a> {
                         Lowering::StartCooldown { .. } => {
                             needed.insert(binding);
                             out.push(call(crate::predicted::START_COOLDOWN, args, results));
+                        }
+                        Lowering::EntityItemCooldownReady { .. } => {
+                            needed.insert(binding);
+                            out.push(call(crate::predicted::ITEM_COOLDOWN_READY, args, results));
+                        }
+                        Lowering::EntityStartItemCooldown { .. } => {
+                            needed.insert(binding);
+                            out.push(call(crate::predicted::START_ITEM_COOLDOWN, args, results));
                         }
                         Lowering::StartMotion { .. } => {
                             needed.insert(binding);
@@ -1681,7 +1978,14 @@ impl<'a> Glue<'a> {
                             use crate::bindings::ClientMember as C;
                             needed.insert(binding);
                             match member {
-                                C::Draw | C::Camera | C::Requests | C::Pointer => {}
+                                C::Draw | C::Camera | C::Requests | C::Pointer | C::Crosshair => {}
+                                // Each of the crosshair's members reads the frame's
+                                // cursor target [reach].
+                                C::CrosshairBlock | C::CrosshairPlace => {
+                                    let name = crate::client::crosshair_fn_name(*member)
+                                        .expect("a crosshair member");
+                                    out.push(call(name, vec![], results));
+                                }
                                 // The request, `Component.name`, then its values and
                                 // the entity's handle and id.
                                 C::Request => {
@@ -1759,7 +2063,7 @@ impl<'a> Glue<'a> {
                                 C::CameraSetMode | C::CameraMoveTo | C::CameraFlySpeed => {
                                     let (name, n) = match member {
                                         C::CameraSetMode => (crate::client::CAMERA_SET_MODE, 3),
-                                        C::CameraMoveTo => (crate::client::CAMERA_MOVE_TO, 10),
+                                        C::CameraMoveTo => (crate::client::CAMERA_MOVE_TO, 12),
                                         _ => (crate::client::CAMERA_FLY_SPEED, 3),
                                     };
                                     let a = args[args.len() - n..].to_vec();
@@ -1775,6 +2079,8 @@ impl<'a> Glue<'a> {
                                 C::Gamepad => {
                                     out.push(call(crate::client::GAMEPAD, vec![], results))
                                 }
+                                // The player, its text and the level [TIER-2 A3].
+                                C::Notify => out.push(call(crate::client::NOTIFY, args, results)),
                                 // The strengths and the time, after the player.
                                 C::Rumble => {
                                     let a = args[args.len() - 3..].to_vec();
@@ -1829,6 +2135,67 @@ impl<'a> Glue<'a> {
                             needed.insert(binding);
                             out.push(call(crate::blocks::NEAR, args, results));
                         }
+                        // The world's day: no receiver (the clock is nothing); `set`
+                        // takes the time of day [TIER-2 A5].
+                        Lowering::ClockDay | Lowering::ClockDayLength | Lowering::ClockSet => {
+                            needed.insert(binding);
+                            let name = match lowering {
+                                Lowering::ClockDay => crate::day::CLOCK_DAY,
+                                Lowering::ClockDayLength => crate::day::CLOCK_DAY_LENGTH,
+                                _ => crate::day::CLOCK_SET,
+                            };
+                            out.push(call(name, args, results));
+                        }
+                        // An area protected or not: its values, then the node and
+                        // the reason [TIER-2 A7].
+                        Lowering::Protect(un) => {
+                            needed.insert(binding);
+                            let name = if *un {
+                                crate::protect::UNPROTECT
+                            } else {
+                                crate::protect::PROTECT
+                            };
+                            out.push(call(name, args, results));
+                        }
+                        // `analytics` is nothing; an event, the checker's string
+                        // (name and keys), then its values: the glue made for that
+                        // string [TIER-2 A4].
+                        Lowering::Analytics(false) => {}
+                        Lowering::Analytics(true) => {
+                            let Some(Operand::Data(d)) = args.first() else {
+                                return Err("`analytics.emit` carries no event".into());
+                            };
+                            let desc = m
+                                .data
+                                .get(d.0 as usize)
+                                .and_then(|b| String::from_utf8(b.clone()).ok())
+                                .ok_or("`analytics.emit`'s event is not text")?;
+                            out.push(call(
+                                &format!("{}{desc}", crate::analytics::EMIT),
+                                args[2..].to_vec(),
+                                results,
+                            ));
+                        }
+                        // The player's five values, then the node's or the limit's
+                        // name; client code asks for its own player [TIER-2 A2].
+                        Lowering::Perm(p) if self.in_client.get() => {
+                            out.push(call(p.client_glue(), args, results));
+                        }
+                        Lowering::Perm(p) => {
+                            needed.insert(binding);
+                            out.push(call(p.glue(), args, results));
+                        }
+                        // The kind's key, the area's flat values, then (a find)
+                        // how many at most: `world` carries none [TIER-2 A1].
+                        Lowering::AreaScan(find) => {
+                            needed.insert(binding);
+                            let name = if *find {
+                                crate::blocks::AREA_FIND
+                            } else {
+                                crate::blocks::AREA_COUNT
+                            };
+                            out.push(call(name, args, results));
+                        }
                         // The player's five values, then the stack's four.
                         Lowering::PlayerReceive => {
                             needed.insert(binding);
@@ -1846,11 +2213,13 @@ impl<'a> Glue<'a> {
                         Lowering::ItemCount
                         | Lowering::ItemKindKey
                         | Lowering::ItemSlot
+                        | Lowering::ItemId
                         | Lowering::ItemCooldownReady { .. }
                         | Lowering::ItemStartCooldown { .. } => {
                             needed.insert(binding);
                             let name = match lowering {
                                 Lowering::ItemCount => crate::item_kinds::ITEM_COUNT,
+                                Lowering::ItemId => crate::item_kinds::ITEM_ID,
                                 Lowering::ItemKindKey => crate::item_kinds::ITEM_KIND,
                                 Lowering::ItemCooldownReady { .. } => {
                                     crate::item_kinds::ITEM_COOLDOWN_READY
@@ -1911,10 +2280,17 @@ impl<'a> Glue<'a> {
                             a.extend(text(&key));
                             a.extend(text(var));
                             a.extend_from_slice(&args[1..]);
-                            let name = match op {
-                                A::Take { .. } => AMOUNT_TAKE,
-                                A::Put { .. } => AMOUNT_PUT,
-                                _ => AMOUNT_VALUE_OF,
+                            // A component a block keeps items or coins of: its cells
+                            // are the block's, in a block's run [B3].
+                            let on_block = self.block_cells.borrow().contains(component);
+                            used.block_cells |= on_block;
+                            let name = match (op, on_block) {
+                                (A::Take { .. }, false) => AMOUNT_TAKE,
+                                (A::Put { .. }, false) => AMOUNT_PUT,
+                                (_, false) => AMOUNT_VALUE_OF,
+                                (A::Take { .. }, true) => crate::block_cells::BLOCK_TAKE,
+                                (A::Put { .. }, true) => crate::block_cells::BLOCK_PUT,
+                                (_, true) => crate::block_cells::BLOCK_VALUE_OF,
                             };
                             (name, a)
                         }
@@ -1927,13 +2303,21 @@ impl<'a> Glue<'a> {
                             let mut a = vec![args[0].clone()];
                             a.extend(text(&key));
                             a.extend_from_slice(&args[1..]);
-                            let name = match op {
-                                A::TakeAt { .. } => AMOUNT_TAKE,
-                                A::PutAt { .. } => {
+                            let on_block = self.block_cells.borrow().contains(component);
+                            used.block_cells |= on_block;
+                            let name = match (op, on_block) {
+                                (A::TakeAt { .. }, false) => AMOUNT_TAKE,
+                                (A::PutAt { .. }, false) => {
                                     used.cells = true;
                                     AMOUNT_PUT_AT
                                 }
-                                _ => AMOUNT_VALUE_OF,
+                                (_, false) => AMOUNT_VALUE_OF,
+                                (A::TakeAt { .. }, true) => crate::block_cells::BLOCK_TAKE,
+                                (A::PutAt { .. }, true) => {
+                                    used.cells = true;
+                                    crate::block_cells::BLOCK_PUT_AT
+                                }
+                                (_, true) => crate::block_cells::BLOCK_VALUE_OF,
                             };
                             (name, a)
                         }
@@ -2041,13 +2425,17 @@ impl<'a> Glue<'a> {
                     }
                     // An event a trait promises is the trait's event too, heard
                     // by any mod that names the trait [X3; crossmod-1 E1].
+                    // One with values is raised with them, by the function that
+                    // writes them out (below) [trait events, 2026-12-04].
                     let pair = (component.clone(), event.clone());
                     if self.trait_raises.contains_key(&pair) {
-                        out.push(crate::glue_ext::call(
-                            &emit_trait_name(&component, &event),
-                            vec![subject.clone()],
-                            vec![],
-                        ));
+                        if args.is_empty() {
+                            out.push(crate::glue_ext::call(
+                                &emit_trait_name(&component, &event),
+                                vec![subject.clone(), i32c(0), i32c(0)],
+                                vec![],
+                            ));
+                        }
                         self.trait_emits.borrow_mut().insert(pair);
                     }
                     // An event with values, or one players' machines hear: a
@@ -2137,42 +2525,6 @@ impl<'a> Glue<'a> {
             }
         }
         Ok(())
-    }
-
-    /// `patina.host.player.tell(peer, hi, lo, text, len)`: one chat line for one player,
-    /// the text the engine's message as it is (a key and its arguments, translated
-    /// on the player's machine) [M7; C11, screens-text-1].
-    fn tell(&self, m: &mut Module, iface: &str, func: &str) -> Result<Function, String> {
-        let (callee, sig) = self.import(m, iface, func)?;
-        let to = self.types.param_of(iface, func, "to")?;
-        let player_case = self.types.case(&to, "player")?;
-        let ret = self.types.result_of(iface, func)?;
-
-        let mut b = FnBuilder::new(
-            TELL,
-            vec![ValTy::I64, ValTy::I64, ValTy::I64, ValTy::I32, ValTy::I32],
-            vec![],
-        );
-        let (hi, lo, buf, n) = (b.param(1), b.param(2), b.param(3), b.param(4));
-        let rp = Self::alloc(&mut b, self.types.size(&ret).max(16), 8);
-        // to: player(id), text, style: none, lifetime: none, the return area.
-        let mut args = vec![i32c(player_case as i32), l(hi), l(lo), l(buf), l(n)];
-        let rest = sig.params.len().saturating_sub(args.len() + 1);
-        args.extend(
-            sig.params[args.len()..args.len() + rest]
-                .iter()
-                .map(|t| zero(*t)),
-        );
-        args.push(l(rp));
-        self.checked_read(&sig, &args, &b)?;
-        b.emit(Inst::Call {
-            callee,
-            args,
-            results: vec![],
-        });
-        self.refuse_unless_ok(&mut b, m, &ret, rp, "the message was not sent")?;
-        b.ret(vec![]);
-        Ok(b.finish())
     }
 
     /// `patina.host.fault(reason, len, site, subject)`: say why the run is about to
@@ -2280,6 +2632,69 @@ impl<'a> Glue<'a> {
             vec![],
         );
         // level; message; at: mapped(site).
+        let mut args = vec![
+            i32c(case as i32),
+            l(b.param(0)),
+            l(b.param(1)),
+            i32c(mapped as i32),
+            l(b.param(2)),
+        ];
+        args.extend(
+            sig.params[args.len().min(sig.params.len())..]
+                .iter()
+                .map(|t| zero(*t)),
+        );
+        self.checked(&sig, &args, &b)?;
+        b.emit(Inst::Call {
+            callee,
+            args,
+            results: vec![],
+        });
+        b.ret(vec![]);
+        Ok(b.finish())
+    }
+
+    /// [`patina_ir::PRINT_TEXT`] at `level`: a message (text for each reader) to
+    /// `diagnostics.log-text`, which writes its key and arguments (screens-text-1
+    /// E5); on a host without it, the message's key to `diagnostics.log`.
+    pub fn print_text_fn(&self, m: &mut Module, level: u8) -> Result<Function, String> {
+        let iface = self.iface("manifold:core/diagnostics");
+        if abi::import_sig(self.types.resolve, &iface, "log-text").is_err() {
+            // The log takes words only: the message's key, then `print`.
+            let words = format!("{}{level}", patina_ir::PRINT);
+            if m.function(&words).is_none() {
+                let f = self.print_fn(m, level)?;
+                m.functions.push(f);
+            }
+            let mut b = FnBuilder::new(
+                format!("{}{level}", patina_ir::PRINT_TEXT),
+                vec![ValTy::I32, ValTy::I32, ValTy::I32],
+                vec![],
+            );
+            let (ptr, len, site) = (b.param(0), b.param(1), b.param(2));
+            let key = b.call_fn(
+                patina_ir::text::KEY,
+                vec![l(ptr), l(len)],
+                &[ValTy::I32, ValTy::I32],
+            );
+            b.call_fn(&words, vec![l(key[0]), l(key[1]), l(site)], &[]);
+            b.ret(vec![]);
+            return Ok(b.finish());
+        }
+        let (callee, sig) = self.import(m, &iface, "log-text")?;
+        let levels = self.types.param_of(&iface, "log-text", "level")?;
+        let case = self.types.case(
+            &levels,
+            ["info", "warn", "error"][usize::from(level.min(2))],
+        )?;
+        let at = self.types.param_of(&iface, "log-text", "at")?;
+        let mapped = self.types.case(&at, "mapped")?;
+        let mut b = FnBuilder::new(
+            format!("{}{level}", patina_ir::PRINT_TEXT),
+            vec![ValTy::I32, ValTy::I32, ValTy::I32],
+            vec![],
+        );
+        // level; text; at: mapped(site).
         let mut args = vec![
             i32c(case as i32),
             l(b.param(0)),
@@ -3310,9 +3725,23 @@ impl<'a> Glue<'a> {
         let mut other = None;
         let mut amount = None;
         let mut left = None;
+        // A hit's region (its key's text and length) and whether it killed.
+        let mut region = None;
+        let mut killed = None;
         for f in fields {
             match (f.name.as_str(), &f.ty) {
                 ("entity" | "target", STy::Ref(r)) => subject = Some(read_ref(b, r, skips)?),
+                ("region", STy::Prim(Prim::String)) if vital == Vital::Hit => {
+                    let len = read_varint32(b, p);
+                    let at = b.set(ValTy::I32, Expr::Op(l(p)));
+                    b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), l(len)));
+                    region = Some((at, len));
+                }
+                ("killed", STy::Prim(Prim::Bool)) if vital == Vital::Hit => {
+                    let k = b.load(MemTy::U8, l(p), 0);
+                    b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), i32c(1)));
+                    killed = Some(k);
+                }
                 ("killer" | "attacker" | "healer", STy::Option(inner)) => {
                     let STy::Ref(r) = inner.as_ref() else {
                         return Err(format!("`{}` is not an entity reference", f.name));
@@ -3345,6 +3774,34 @@ impl<'a> Glue<'a> {
         let Some(other) = other else {
             return Err(format!("a `{}` event lacks who did it", vital.word()));
         };
+        if vital == Vital::Hit {
+            let (Some(region), Some(killed)) = (region, killed) else {
+                return Err("a hit's region event lacks its region or whether it killed".into());
+            };
+            for d in dispatches
+                .iter()
+                .filter(|d| d.event == DispatchEvent::Vital(vital))
+            {
+                b.call_fn(
+                    &dispatch_name(&frames[d.component], &d.event),
+                    vec![
+                        l(handle),
+                        l(subject.0),
+                        l(subject.1),
+                        i64c(0),
+                        i64c(0),
+                        l(region.0),
+                        l(region.1),
+                        l(other.0),
+                        l(other.1),
+                        l(other.2),
+                        l(killed),
+                    ],
+                    &[],
+                );
+            }
+            return Ok(());
+        }
         let zero = |b: &mut FnBuilder| b.set(ValTy::F64, Expr::Op(Operand::F64(0f64.to_bits())));
         let amount = match amount {
             Some(a) => a,
@@ -4142,7 +4599,8 @@ impl<'a> Glue<'a> {
     /// A trait's event (`HostEvent::TraitEvent`: `entity`, `id`, `key`,
     /// `component`, `args`) to the dispatch of each component that hears its key,
     /// handed the entity and its component that offers the trait, from which the
-    /// handler's thing is made. A trait's event carries no values [crossmod-1 E1].
+    /// handler's thing is made, and the bytes of the values the event carries
+    /// [crossmod-1 E1; trait events, 2026-12-04].
     #[allow(clippy::too_many_arguments)]
     fn trait_event(
         &self,
@@ -4156,6 +4614,7 @@ impl<'a> Glue<'a> {
         keys: &[(String, patina_ir::DataId)],
     ) -> Result<(), String> {
         let (mut entity, mut id, mut key, mut component) = (None, None, None, None);
+        let mut values = None;
         for f in fields {
             match f.name.as_str() {
                 "entity" => entity = Some(read_varint(b, p)),
@@ -4167,9 +4626,22 @@ impl<'a> Glue<'a> {
                     b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), l(n)));
                     key = Some((at, n));
                 }
+                "args" => {
+                    let n = read_varint32(b, p);
+                    let at = b.set(ValTy::I32, Expr::Op(l(p)));
+                    b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), l(n)));
+                    values = Some((at, n));
+                }
                 _ => skips.skip(b, &f.ty, p),
             }
         }
+        let (vp, vn) = match values {
+            Some((at, n)) => (
+                l(b.un(UnOp::ExtendU, ValTy::I32, l(at))),
+                l(b.un(UnOp::ExtendU, ValTy::I32, l(n))),
+            ),
+            None => (i64c(0), i64c(0)),
+        };
         let (Some(entity), Some(id), Some((kp, kn)), Some(component)) =
             (entity, id, key, component)
         else {
@@ -4190,7 +4662,15 @@ impl<'a> Glue<'a> {
             b.if_(l(same[0]), |b| {
                 b.call_fn(
                     &dispatch_name(&frames[d.component], &d.event),
-                    vec![l(handle), l(entity), l(id), l(component), i64c(0)],
+                    vec![
+                        l(handle),
+                        l(entity),
+                        l(id),
+                        l(component),
+                        i64c(0),
+                        vp.clone(),
+                        vn.clone(),
+                    ],
                     &[],
                 );
             });
@@ -4211,8 +4691,15 @@ impl<'a> Glue<'a> {
         text: Option<&patina_ir::text::TextForm>,
     ) -> Result<(), String> {
         use crate::start::Cell;
-        for (k, cell) in crate::start::cells(ty, c, text)?.into_iter().enumerate() {
-            let at = offset + patina_ir::frame::SLOT * k as u32;
+        use patina_ir::frame::{SLOT, Stored};
+        // In the cell format (a struct, an optional) text takes two cells, where
+        // its bytes are and how many, as the part's decoder leaves it; alone in its
+        // slot, both share the one.
+        let in_cells = matches!(patina_ir::frame::stored(ty), Stored::Cells(_));
+        let mut k = 0u32;
+        for cell in crate::start::cells(ty, c, text)? {
+            let at = offset + SLOT * k;
+            k += 1;
             match cell {
                 Cell::I32(n) => b.store(MemTy::I32, l(frame), at, i32c(n)),
                 Cell::I64(n) => b.store(MemTy::I64, l(frame), at, i64c(n)),
@@ -4221,7 +4708,12 @@ impl<'a> Glue<'a> {
                     let n = s.len() as i32;
                     let d = m.data(s);
                     b.store(MemTy::I32, l(frame), at, Operand::Data(d));
-                    b.store(MemTy::I32, l(frame), at + 4, i32c(n));
+                    if in_cells {
+                        b.store(MemTy::I32, l(frame), at + SLOT, i32c(n));
+                        k += 1;
+                    } else {
+                        b.store(MemTy::I32, l(frame), at + 4, i32c(n));
+                    }
                 }
                 // A list setting's declared items, built in this run's memory as a
                 // list's rows are: each item's flat values eight bytes apart, a
@@ -4330,11 +4822,13 @@ impl<'a> Glue<'a> {
             vec![],
         );
         let locals: Vec<Local> = (2..params.len()).map(|i| b.param(i)).collect();
+        // A list's or a map's bytes, a text's and a trait value's are known only
+        // when it runs [X4 (b)].
         let mut texts = Vec::new();
         let mut fixed = 0;
         let mut k = 0;
         for (_, ty) in &event.params {
-            fixed += crate::wire::room(*ty, &locals, &mut k, &mut texts);
+            fixed += crate::wire::sized(&mut b, *ty, &locals, &mut k, &mut texts);
         }
         let size = b.set(ValTy::I32, Expr::Op(i32c(fixed.max(1))));
         for text in texts {
@@ -4364,6 +4858,18 @@ impl<'a> Glue<'a> {
             }
         }
         let len = b.bin32(BinOp::Sub, l(q), l(buf));
+        // A trait's event goes with the same bytes, heard by any mod that names
+        // the trait [X3; trait events, 2026-12-04].
+        if self
+            .trait_raises
+            .contains_key(&(component.name.clone(), event.name.clone()))
+        {
+            b.call_fn(
+                &emit_trait_name(&component.name, &event.name),
+                vec![l(b.param(0)), l(buf), l(len)],
+                &[],
+            );
+        }
         let key = format!("{}.{}", crate::decls::snake(&component.name), event.name);
         let d = m.data(key.as_bytes().to_vec());
         // A block's is raised on its cell, the run's: the subject is no entity.
@@ -4490,7 +4996,14 @@ impl<'a> Glue<'a> {
                 | DispatchEvent::ZoneEntered
                 | DispatchEvent::ZoneLeft
         );
-        let mut b = if matches!(d.event, DispatchEvent::Vital(_)) {
+        let mut b = if d.event == DispatchEvent::Vital(Vital::Hit) {
+            // No other entity: the region (its key), who did it (an `Entity?`) and
+            // whether it killed [P5; the owner's decision 6, 2026-12-04].
+            let mut params = vec![ValTy::I32, ValTy::I64, ValTy::I64, ValTy::I64, ValTy::I64];
+            params.extend([ValTy::I32, ValTy::I32, ValTy::I32, ValTy::I64, ValTy::I64]);
+            params.push(ValTy::I32);
+            FnBuilder::new(name, params, vec![])
+        } else if matches!(d.event, DispatchEvent::Vital(_)) {
             // No other entity: the amount, who did it (an `Entity?`) and what is left
             // [base-lib-2].
             let mut params = vec![ValTy::I32, ValTy::I64, ValTy::I64, ValTy::I64, ValTy::I64];
@@ -4524,6 +5037,12 @@ impl<'a> Glue<'a> {
             // the victim's kind, whether there is one and its key.
             let mut params = vec![ValTy::I32, ValTy::I64, ValTy::I64, ValTy::I64, ValTy::I64];
             params.extend([ValTy::I32; 3]);
+            FnBuilder::new(name, params, vec![])
+        } else if matches!(d.event, DispatchEvent::Trait(_)) {
+            // The thing's entity and its offering component, then where the bytes
+            // of the event's values are and how many [trait events, 2026-12-04].
+            let mut params = vec![ValTy::I32, ValTy::I64, ValTy::I64, ValTy::I64, ValTy::I64];
+            params.extend([ValTy::I64, ValTy::I64]);
             FnBuilder::new(name, params, vec![])
         } else if from {
             FnBuilder::new(
@@ -4569,6 +5088,27 @@ impl<'a> Glue<'a> {
                 vec![l(b.param(5)), l(b.param(6)), l(count)],
             )
         });
+        // A use, a touch or a gift is a run its user (the toucher, the giver) caused,
+        // when they are a player, and a plain press's relay is its presser's (the
+        // body it is raised on): its edits act as them [B6; the owner's Q35,
+        // 2026-12-05].
+        let caused_by = match &d.event {
+            DispatchEvent::Use | DispatchEvent::Touch | DispatchEvent::Given => Some(user),
+            DispatchEvent::Script(_) if d.pressed => Some(target),
+            _ => None,
+        };
+        let used_by = match (caused_by, self.acts) {
+            (Some(who), true) => {
+                let g = self.actor_global(m);
+                let r = b.call_fn(
+                    FIND_PLAYER,
+                    vec![l(who)],
+                    &[ValTy::I32, ValTy::I64, ValTy::I64, ValTy::I64],
+                );
+                Some((g, [r[0], r[1], r[2], r[3]]))
+            }
+            _ => None,
+        };
         let run = |b: &mut FnBuilder, h: &HandlerSig, label: u32, args: Vec<Operand>| {
             let with = h.params.first().map(|p| p.with.clone()).unwrap_or_default();
             let fits = self.has_components(b, frames, &with, l(handle), user);
@@ -4589,7 +5129,16 @@ impl<'a> Glue<'a> {
                     call_args.extend(stack.iter().cloned());
                 }
                 call_args.extend(args);
+                let acting = used_by.map(|(g, [found, peer, hi, lo])| {
+                    (
+                        g,
+                        Self::run_player_to(g, b, l(found), [l(peer), l(hi), l(lo)]),
+                    )
+                });
                 b.call_fn(&h.qualified, call_args, &[]);
+                if let Some((g, before)) = acting {
+                    b.emit(Inst::SetGlobal(g, l(before)));
+                }
                 Self::flush_frames(b, ctx);
                 b.emit(Inst::Call {
                     callee: leave.clone(),
@@ -4604,7 +5153,28 @@ impl<'a> Glue<'a> {
         // A player's event goes to the handler for players; anything else's, or a
         // player's when there is none (or it doesn't fit), to the handler for
         // anything [D21].
-        if let Some((h, label)) = d.player {
+        let script = matches!(d.event, DispatchEvent::Script(_) | DispatchEvent::From(..));
+        let of_trait = matches!(d.event, DispatchEvent::Trait(_));
+        if let (Some((h, label)), true) = (d.player, of_trait) {
+            // A value of a trait's event that a `Player` filters, as of the mod's own
+            // events: the handler runs when each such value is a player's body
+            // [T7; P0503].
+            let (args, found) = Self::trait_values(&mut b, h, target, target_id, user);
+            match found {
+                Some(found) => b.if_(l(found), |b| run(b, h, label, args)),
+                None => run(&mut b, h, label, args),
+            }
+        } else if let (Some((h, label)), true) = (d.player, script) {
+            // A value of the mod's own event that a `Player` filters: the entity it
+            // names is looked for among the players, and the handler runs when each
+            // such value is one's body; else the handler for anything does
+            // [T7; P0503].
+            let (args, found) = self.script_values(m, &mut b, d, h, raiser, user, from);
+            match found {
+                Some(found) => b.if_(l(found), |b| run(b, h, label, args)),
+                None => run(&mut b, h, label, args),
+            }
+        } else if let Some((h, label)) = d.player {
             // A gift's handler that names no giver is handed none.
             let names_giver = !given || h.params.len() >= 2;
             let r = b.call_fn(
@@ -4654,6 +5224,12 @@ impl<'a> Glue<'a> {
                     .take(3 * h.params.len().min(1))
                     .map(|i| l(b.param(i)))
                     .collect(),
+                // A hit: the region, who did it and whether it killed, as many as
+                // the handler names [the owner's decision 6].
+                DispatchEvent::Vital(Vital::Hit) => {
+                    let flat = [0, 2, 5, 6][h.params.len().min(3)];
+                    (5..11).take(flat).map(|i| l(b.param(i))).collect()
+                }
                 // Damage and healing: the amount, who did it and what is left, as
                 // many as the handler names [base-lib-2].
                 DispatchEvent::Vital(_) => {
@@ -4669,43 +5245,16 @@ impl<'a> Glue<'a> {
                 // they are), each into its flat values, in the handler's order. The
                 // raiser of a placed thing's event goes first.
                 DispatchEvent::Script(_) | DispatchEvent::From(..) => {
-                    let mut args: Vec<Operand> = raiser.iter().map(|r| l(*r)).collect();
-                    let values = &h.params[usize::from(from)..];
-                    if !values.is_empty() {
-                        let p = b.un(UnOp::Wrap, ValTy::I64, l(user));
-                        for param in values {
-                            let outs: Vec<Local> = patina_ir::lower::flat(param.ty)
-                                .into_iter()
-                                .map(|t| b.local(t))
-                                .collect();
-                            // A summed record's total stands for its summed value.
-                            let summing = self.sums_of(param.ty).filter(|_| {
-                                d.event.key().is_some_and(|k| self.summed_keys.contains(k))
-                            });
-                            match summing {
-                                Some(sums) => {
-                                    let g = self.sum_global(m);
-                                    let at = b.set(ValTy::I32, Expr::Op(Operand::Global(g)));
-                                    crate::wire::decode_summed(
-                                        &mut b, param.ty, &outs, &mut 0, p, &sums, at,
-                                    );
-                                }
-                                None => crate::wire::decode(&mut b, param.ty, &outs, &mut 0, p),
-                            }
-                            args.extend(outs.into_iter().map(l));
-                        }
-                    }
-                    args
+                    self.script_values(m, &mut b, d, h, raiser, user, from).0
                 }
                 DispatchEvent::Arrived => vec![],
                 // The thing that raised a trait's event: the entity, as its
                 // component that offers the trait, which `user` carries
                 // [crossmod-1 E1].
                 DispatchEvent::Trait(_) if h.params.is_empty() => vec![],
-                DispatchEvent::Trait(_) if patina_ir::lower::wide_things() => {
-                    vec![l(target), l(user), l(target_id), i64c(0), i64c(0), i64c(0)]
-                }
-                DispatchEvent::Trait(_) => vec![l(target), l(target_id), l(user)],
+                // Then the event's values, read from their bytes in the handler's
+                // order, as many as it names [trait events, 2026-12-04].
+                DispatchEvent::Trait(_) => Self::trait_values(&mut b, h, target, target_id, user).0,
                 // As many as the handler names, by name: `away` the time, any other
                 // the missed runs, as a block's [B5].
                 DispatchEvent::CatchUp => h
@@ -4721,6 +5270,118 @@ impl<'a> Glue<'a> {
         }
         b.ret(vec![]);
         Ok(b.finish())
+    }
+
+    /// A trait's event's values for handler `h`: the thing that raised it (its
+    /// entity, `target`, as its component that offers the trait, which `user`
+    /// carries), then the event's values, read from their bytes (where the
+    /// dispatch's sixth parameter says) in the handler's order, as many as it names
+    /// [crossmod-1 E1; trait events, 2026-12-04]. A value a `Player` filters is read
+    /// as the entity the event gives and handed on as the player whose body it is;
+    /// with any such value, the local that says whether each was a player's body
+    /// [T7; P0503].
+    fn trait_values(
+        b: &mut FnBuilder,
+        h: &HandlerSig,
+        target: Local,
+        target_id: Local,
+        user: Local,
+    ) -> (Vec<Operand>, Option<Local>) {
+        let mut args = match patina_ir::lower::wide_things() {
+            true => vec![l(target), l(user), l(target_id), i64c(0), i64c(0), i64c(0)],
+            false => vec![l(target), l(target_id), l(user)],
+        };
+        let mut found: Option<Local> = None;
+        let values = h.params.get(1..).unwrap_or_default();
+        if values.is_empty() {
+            return (args, found);
+        }
+        let p = b.un(UnOp::Wrap, ValTy::I64, l(b.param(5)));
+        for param in values {
+            let filtered = param.filter == Some(Ty::Player);
+            let ty = if filtered { Ty::Entity } else { param.ty };
+            let outs: Vec<Local> = patina_ir::lower::flat(ty)
+                .into_iter()
+                .map(|t| b.local(t))
+                .collect();
+            crate::wire::decode(b, ty, &outs, &mut 0, p);
+            if filtered {
+                let r = b.call_fn(
+                    FIND_PLAYER,
+                    vec![l(outs[0])],
+                    &[ValTy::I32, ValTy::I64, ValTy::I64, ValTy::I64],
+                );
+                found = Some(match found {
+                    Some(f) => b.set(ValTy::I32, Expr::Bin(BinOp::And, ValTy::I32, l(f), l(r[0]))),
+                    None => r[0],
+                });
+                args.extend([l(r[1]), l(r[2]), l(r[3]), l(outs[0]), l(outs[1])]);
+            } else {
+                args.extend(outs.into_iter().map(l));
+            }
+        }
+        (args, found)
+    }
+
+    /// A script event's values for handler `h`: read from their bytes (`user` is
+    /// where they are), each into its flat values, in the handler's order, the
+    /// raiser of a placed thing's event first. A value a `Player` filters is read
+    /// as the entity the event gives and handed on as the player whose body it is;
+    /// with any such value, the local that says whether each was a player's body
+    /// [T7; P0503].
+    #[allow(clippy::too_many_arguments)]
+    fn script_values(
+        &self,
+        m: &mut Module,
+        b: &mut FnBuilder,
+        d: &UseDispatch<'_>,
+        h: &HandlerSig,
+        raiser: Option<Local>,
+        user: Local,
+        from: bool,
+    ) -> (Vec<Operand>, Option<Local>) {
+        let mut args: Vec<Operand> = raiser.iter().map(|r| l(*r)).collect();
+        let mut found: Option<Local> = None;
+        let values = &h.params[usize::from(from)..];
+        if values.is_empty() {
+            return (args, found);
+        }
+        let p = b.un(UnOp::Wrap, ValTy::I64, l(user));
+        for param in values {
+            let filtered = param.filter == Some(Ty::Player);
+            let ty = if filtered { Ty::Entity } else { param.ty };
+            let outs: Vec<Local> = patina_ir::lower::flat(ty)
+                .into_iter()
+                .map(|t| b.local(t))
+                .collect();
+            // A summed record's total stands for its summed value.
+            let summing = self
+                .sums_of(ty)
+                .filter(|_| d.event.key().is_some_and(|k| self.summed_keys.contains(k)));
+            match summing {
+                Some(sums) => {
+                    let g = self.sum_global(m);
+                    let at = b.set(ValTy::I32, Expr::Op(Operand::Global(g)));
+                    crate::wire::decode_summed(b, ty, &outs, &mut 0, p, &sums, at);
+                }
+                None => crate::wire::decode(b, ty, &outs, &mut 0, p),
+            }
+            if filtered {
+                let r = b.call_fn(
+                    FIND_PLAYER,
+                    vec![l(outs[0])],
+                    &[ValTy::I32, ValTy::I64, ValTy::I64, ValTy::I64],
+                );
+                found = Some(match found {
+                    Some(f) => b.set(ValTy::I32, Expr::Bin(BinOp::And, ValTy::I32, l(f), l(r[0]))),
+                    None => r[0],
+                });
+                args.extend([l(r[1]), l(r[2]), l(r[3]), l(outs[0]), l(outs[1])]);
+            } else {
+                args.extend(outs.into_iter().map(l));
+            }
+        }
+        (args, found)
     }
 
     /// `patina.remote.<Component>.<fn>(target, target_id, params…)`: a function of a

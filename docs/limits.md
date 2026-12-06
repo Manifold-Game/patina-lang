@@ -17,9 +17,9 @@ reports say why, and `docs/slice-17-report.md` is the latest.
 Syntax and features [decisions.md](decisions.md) settles that this compiler does not take.
 Each is an error today, with the code it gives.
 
-- **Declarations:** `import` (renaming a dependency's name), type aliases
-  (`type Critter = Entity with Health`), and functions or constants outside a component.
-  None of them parses (P0101).
+- **Declarations:** `import` (renaming a dependency's name) and type aliases
+  (`type Critter = Entity with Health`). Neither parses (P0101).
+- **A `pub` function or constant at the top of a file** (P0419): one is its own mod's.
 - **`if mod name { … }`** runs its block when the optional dependency loaded, as the engine
   says for the load (its names exist only inside, P0621). It stands where a statement
   does; a whole handler or component kept only when a mod is there isn't built.
@@ -42,18 +42,24 @@ Each is an error today, with the code it gives.
   default yet (P0409). An enum case's values may have defaults too.
 - **A var starts at a literal**: a number, a quantity, a bool, text, an enum case, `none`,
   `[]` or `[:]`. A struct or a worked-out value is refused (P0409): start it at `none`.
-- **Text takes in `{…}`** an int, a float, a time (a span), a string, text, an angle
-  (whole degrees), a moment, a time of day or an enum case. A distance, a speed, a rate
-  or a bool is refused (P0328): `round` it, or divide it by its unit first. A setting's
-  text is fixed: `{…}` in a setting's value isn't filled in (P0479).
+- **Text takes in `{…}`** an int, a float, a time (a span), a distance, a speed, an
+  acceleration, a rate, a string, text, an angle (whole degrees), a moment, a time of day
+  (`HH:MM`, the same for every reader) or an enum case. A quantity reads as its number,
+  written for the reader, and its unit (`12.5 m`, `4 m/s`, `9.8 m/s²`, `2/s`), never
+  converted; another unit is the mod's to write (`"{far / 1cm} cm"`). A bool is never
+  shown in text (P0328): choose the words. In a `string` a quantity is refused (P0328):
+  `round` it, or divide it by its unit first. A setting's text is fixed: `{…}` in a
+  setting's value isn't filled in (P0479).
 - **A name two dependencies share** is in scope from neither (P0609); naming which one
   (`beltworks.Conveyor`) isn't built.
 - **A trait function that `fails`** is offered by a struct, a component or a block type
   (its failure crosses as its error's value, crossmod-1; a block's through its cell
   export's `failed`, trait-remainders).
 - **A block's `needs` of a component that hears events, has settings, raises events or
-  waits**, or holds an optional, a struct, a map, an asset or a place, is refused
-  (P0456): the component a block needs keeps plain vars on its cell (blocks-1b).
+  waits**, or holds an optional, a struct, a map of plain values, an asset or a place,
+  or a `sync var` of coins, is refused (P0456): the component a block needs keeps plain
+  vars on its cell (blocks-1b), and coins and int-keyed maps of items or coins in the
+  engine's item cells on the block (block-cells, B3).
 - **A dependency's function that waits** can't be started (P0215): call it where the
   caller may wait, and the caller waits with it.
 - **Not in the host's prelude yet** (P0206 "has no function", or P0205 for the name):
@@ -109,17 +115,27 @@ A timer is the engine's: the engine keeps when each runs next, with the entity.
   runs keeps its time. Rewriting the interval (`1 / fire_rate` to `2 / fire_rate`)
   makes it a new timer, which starts as a new entity's does.
 - A timer survives a save and a restart and runs on at the tick it was due.
+- **`on start`** runs once for each entity, on its component's first tick (after a
+  spawn, an add, or a live edit that adds the component or the handler), and not again
+  when a save restores it. An entity saved before its mod had `on start` runs it once
+  when it loads. It is a timer of the component's that runs code on its first run
+  alone, and it counts against the 4,096 timers as any timer does. A start that fails
+  is undone and tried again a second later; a start that waits runs as a task, as a
+  timer's code does. It is given nothing (P0506). A block has none (P0475), nor a
+  client component. A world component's start (and its timers' first runs) waits until
+  the ground around where the world's players arrive is loaded; the engine loads it for
+  the start. Ground beyond that is not waited for.
 - **A component's `on catch_up(missed: int, away: time)`** runs once when its entity
   comes back after being saved away: a restart (with the world's
   `manifold:offline-credit`, the server-off time counts too, up to its cap), its world
-  or space opened again, or an entity unloaded and loaded again. `away` is the play time
+  or space opened again, an entity unloaded and loaded again, a player's body when they
+  join again, or an entity waking from dormancy (a creature the AI put down).
+  Asleep, `away` is the time asleep. `away` is the play time
   (and credited server-off time) since its save; `missed` the runs of the component's
   one timer in it (P0459 with none or several), which the timer itself does not run
   again. It runs before the entity's timers, as the only run on it that tick, and it
   can't wait (P0885). An entity saved before this compiler has no stamp and hears
-  none. Not built: a player's body (a component on a player hears no catch-up when they
-  rejoin), and a creature waking from dormancy (H7, which waits on the engine's
-  dormancy hook). It needs `component_catch_ups` from the engine.
+  none. It needs `component_catch_ups` from the engine.
 - A problem that repeats is shown once, with a count: a hundred towers that fail the
   same way are one line, and it does not say which.
 - A mod may declare 4,096 timers, and its timers that are due on one tick run 4,096
@@ -198,6 +214,15 @@ Limits are for each mod, each tick:
   component's function that the entity has no such component yet.
 - A mod may have 512 things of its own making alive, and make 64 in a tick, unless its
   `mod.toml` asks for more (`entity.live.max`, `entity.spawns-per-tick.max`).
+- **`with:` gives the new thing its components' first values** (TIER-2 D6; a list,
+  the owner's decision 7, 2026-12-04): `world.spawn(kind, at: place, with: Bug(speed:
+  2.0))`, or several, `with: [Bug(speed: 2.0), Glow(level: 3)]`. Each component is one
+  of the mod's own server components (P0332), given once (P0333), and names its vars,
+  each once (P0333), up to its first 64; every other var starts as its component
+  declares it, over what the prefab's data gave it, and its settings are the prefab's.
+  The engine takes at most 64 parts a spawn, one or more a component: a list past that
+  fails the build. The thing still exists from the next tick, as above. An engine
+  without `EntityOp::SpawnWith` builds no `with:`, and says so.
 - `world.spawn(kind, at: place, owner: player)` makes the new entity that player's
   own; without `owner:` it is the mod's. Spawning for a player needs `entity.others`
   under `[permissions] uses` in the mod's `mod.toml`; without it the run fails at the
@@ -281,12 +306,19 @@ Limits are for each mod, each tick:
   library's `Health` (base-vitals) is written on them; `Effects` isn't yet (reach-1,
   base-lib-2).
 - An effect is applied at level 1; a time is rounded to whole ticks, at least one.
-  Nothing removes an effect, or reads what an entity has.
+  `entity.remove_effect(effect)` ends every instance of it the entity has, at once
+  (reach); nothing reads which effects an entity has.
+- `entity.stat(of: @base:max_health)` is the entity's final value of a stat now, after
+  its modifiers and effects (a resource stat's current value), a `float?`: `none` when
+  the entity has no such stat or is gone. A key the game has no stat of fails the run.
+  Server code only (predicted code reads one inside `server { }`); it reads one entity
+  at a time, each read a host call (reach). The stats a script names are its mod's and
+  its dependencies' `data/stats/` entries, as effects are their `data/effects/`.
 - An entity's own hits, heals and death are heard through the `Vitals` host part
   (`needs vitals: Vitals`, then `on vitals.damaged(amount, by, left)`, `healed`, and
   `died(by)`, `by` an `Entity?`), which base's `Health` re-raises as
   `on health.died(by:)`; a plain `on died` is no event (T7). What is left is the hit's
-  or heal's own report: no script reads a stat yet (engine ask E10).
+  or heal's own report, or `entity.stat` (above).
 - A damage type or an effect the game doesn't have fails the run at the call; so does
   an op the engine's checks refuse (a negative heal, a mod without the permission).
 
@@ -341,9 +373,10 @@ Limits are for each mod, each tick:
 - A `sync var` that names an entity (or a thing, or a list of them) is sent to
   players' machines, and each reads it as its own entity, `none` when it has none
   (the engine's E1).
-- A save whose reload the engine refuses (a new component or part, a change of who a
-  part is sent to or of the mod's permissions: P0970) leaves the game running the code
-  it had, and `patina watch` compares the next save with that: the same edit warns
+- A save whose reload the engine refuses (a change of who a part is sent to, and on
+  an engine without `reload_adds_components` or `reload_reapproves_uses` a new
+  component or part or a `uses` change: P0970) leaves the game running the code it
+  had, and `patina watch` compares the next save with that: the same edit warns
   again, and taking it back says nothing. Two cases still compare with the refused
   build: a game restarted while `watch` keeps running (its saves warn until `watch`
   restarts too), and a one-shot `patina build`, which compares with the folder's
@@ -393,8 +426,8 @@ Limits are for each mod, each tick:
   code is a level, so `a + b + c` is two. Deeper code is P0102 at the place it goes too
   deep; split it with a `let` or a function.
 - The compiler runs on 16 MiB of stack wherever it runs, and the deepest code the
-  language allows needs at most a quarter of that in any one stage. A wasm build of the
-  compiler must be linked with that stack (`-C link-arg=-zstack-size=16777216`).
+  language allows needs at most a quarter of that in any one stage. The compiler's wasm
+  build (`crates/patina-web`) is linked with that stack (`-zstack-size=16777216`).
 
 ## Names
 
@@ -435,9 +468,10 @@ Limits are for each mod, each tick:
 
 ## Maps
 
-- A map's keys are `int`s, `string`s, `Player`s, entities, enum cases or teams: "a
-  map's keys are ints, strings, players, entities, enum cases or teams in this
-  compiler". A string key is found by its bytes (`"{quest}/{task}"` made twice is one
+- A map's keys are `int`s, `string`s, `Player`s, entities, enum cases, teams or item
+  ids: "a map's keys are ints, strings, players, entities, enum cases, teams or item
+  ids in this compiler". A map a server component's var keeps has no item-id keys (an
+  item's id lasts the session, P0407). A string key is found by its bytes (`"{quest}/{task}"` made twice is one
   key), a player by their lasting id, an entity and a team by theirs; `player.id` is
   that id as text, for a key that joins it with something else. An entity key whose
   entity is gone drops out when a run reads the map from its var. Floats, quantities,
@@ -477,7 +511,7 @@ Limits are for each mod, each tick:
   back only if it changed it, and then encodes only the entries from the first one it
   changed: adding an entry encodes that one. A run reading one key of an int map of
   65,536 entries costs 22.5 million fuel, a fifth of a mod's tick budget (100 million
-  by default). Changes are not sent entry by entry (E4).
+  by default). What a synced map sends is the entries that changed (below).
 - Finding a key in a map of fewer than 8 entries looks through them. In a larger one,
   a run's first lookups look through the entries too, until they have looked at twice
   as many as the map holds; then the run makes an index (about two looks through'
@@ -503,7 +537,13 @@ Limits are for each mod, each tick:
   more memory than a run may have: its maps hold too much to read and write in one
   run". A handler's run that fails this way is one of the engine's three strikes
   against the mod ("strike 1 of 3"). Its fuel is the limit to watch long before.
-- A `sync var` map is sent whole to those who see it, whenever it changes.
+- **A `sync var` map sends only the entries that changed** to those who see it: its
+  part is a list of `{ key, value }` rows, which the engine sends row by row (a player
+  who starts to see it is sent it whole once). An entry changed or added is that row;
+  an entry taken out moves the rows after it up one, and those are sent as changed;
+  a change touching more than half the map is sent whole. A part that holds an entity
+  in a value (`[int: Entity]`, or a struct with one) is sent whole, as every part with
+  an entity in it is: its bytes differ for each player.
 - **A map that holds items or coins** keeps each entry's in a cell of the entity's
   own, named after the var and the key (`listings/7`). An entity has 256 cells at
   most, across every component and mod: a put into the 257th fails the run at the
@@ -565,6 +605,24 @@ Limits are for each mod, each tick:
   session>`: two stacks of one kind and the same data share one, two Unique items never
   do, and they count toward the mod's cooldowns on that body. They aren't saved. A task
   whose item is gone reads its cooldowns as ready and starts none.
+- **A cooldown per item (base's `Cooldown`, `per: .item`, O6):** the time is the
+  item's, kept on its stack by the engine in server ticks (`manifold:cooldowns`, at most
+  32 keys a stack; a start past that is refused, a problem naming the key). It runs down
+  wherever the item is and follows it to its next holder; a stack moved onto another
+  keeps the longer time, a split gives both halves the same. A give, a quick move or a
+  drop on the ground merges only stacks whose times are equal: others go side by side.
+  The holder's machine predicts it from the holder's body, under
+  `<mod>:<group>#<item.id>`: stacks of one kind and data, sharing an `item.id`, share
+  that key while held together, and a start is kept on the first of them. When an item
+  reaches a holder, the server gives their body the time left, from their next input
+  tick: a press in that same tick is corrected once. A crash rolls the time back to the
+  last save, as all of a stack's state. A call that names no `item:` counts as
+  `.player`.
+- **`item.id` (`ItemId`, O6):** that identity as a value: the same as the item moves
+  between slots and players, and on the server and the holder's machine. `==`, a map's
+  key and a `pub fn`'s argument to another mod; no number, no text (P0301). It lasts the
+  session: a server component's var keeps neither one nor a map by them (P0407), a
+  `client component`'s var may. A task whose item is gone reads `item.id` as no item's.
 - **`upgrade(old)`** runs once for each part of a stack saved by an older release, when
   the stack loads (a chest's stacks when its chunk loads), with no world, as a
   component's does. Between releases a development build's vars carry over by name and
@@ -672,8 +730,11 @@ Limits are for each mod, each tick:
   a trait value's functions only for its own structs (a struct it doesn't know fails the
   call in words, as a data value's does). A list or a map of what crosses may be
   missing (`[int]?`, `[Player]?`), and an enum's case may hold one in a struct (a case's
-  own value can't be a list), in a call to a `pub fn` both ways (X4 batch). Not yet: a
-  list, a map, a thing or a trait value in an event's values or a trait's call.
+  own value can't be a list), in a call to a `pub fn` both ways (X4 batch). A `pub`
+  trait's call and an event's values (a component's own and a trait's) carry the same:
+  lists and maps, a thing alone or optional, and a struct's trait value (X4 (b), the
+  owner's decision, 2026-12-04). Not in a trait's call or an event: a unique value (an
+  amount, an item stack, P0443 and P0511), and in an event a `text` (P0511).
 - A loop whose body only calls a trait's function on each thing of a list (`for t in
   things { t.warm(by) }`), with constant or local arguments and no failure, is one
   `calls.call-each` for other mods' things, the mod's own called directly between them, in
@@ -689,7 +750,10 @@ Limits are for each mod, each tick:
   (`on belt.thawed`), as its `pub event`s are. A trait's event is also heard from whatever
   offers the trait, in any mod (`on Watched.changed(thing: Watched)`, crossmod-1's E1): a
   component offering the trait raises it with each `emit`, and the handler runs on the
-  entity it was raised on, given the thing. A trait's event carries no values. Until the
+  entity it was raised on, given the thing, then the values the trait declares its event
+  carries, in order (`on Powered.power_changed(thing: Powered, state: bool)`; 2026-12-04).
+  An offerer raises it with them (`emit power_changed(state)`); one that declares the
+  event itself declares the same values (P0511). Until the
   engine widens its host-event mask, it shares the script events' bit (25).
 - A contract mod (`kind = "contract"`) holds traits, enums and structs only (P0448). It
   builds no component: its package holds its surface (`interface.pta`), and `patina
@@ -828,8 +892,11 @@ Limits are for each mod, each tick:
 - **A text var** is kept as the engine's message (a list of bytes to the engine, with the
   role `Text`). The kind changed with this compiler, so a part with a text var takes a
   new persist version; what an older save of it becomes is the engine's migration's.
-- **Printed text** (`print(title)`) shows its key: the log takes words only (asked of
-  the engine, screens-text-1 E5). Words written in the call are the log's own.
+- **Printed text** (`print(title)`) shows its key and its arguments, language-neutral:
+  `game.text.t1a2b3c4d {n: 3}`, a text in it as its own key, words shown as written as
+  the words (the engine's `log-text`, screens-text-1 E5). Text over 1,024 bytes shows
+  its key alone. On an engine built before `log-text`, its key alone. Words written in
+  the call are the log's own.
 - **Client code's `draw.text`** draws its words in the mod's own language when they are
   written at the call; a text value from elsewhere draws its key. The engine's world label
   takes words only (asked, E6).
@@ -860,12 +927,15 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
     looped over, counted, asked `first`, `last`, `contains` and the closure functions,
     kept in a `let` and returned, but not indexed, kept across a `wait`, handed to a
     task, or kept in a `var`.
+- **Indexed:** `s[i]` is a `string?`, the one character at place `i` counted from 0, and
+  `none` when `i` is below 0 or past the last (`"Zoë"[2]` is `"ë"`). It is read, never
+  set, and walks the string up to `i`.
 - **Characters are Unicode scalar values** (`"Zoë".length` is 3, `"😀".length` is 1),
   not bytes and not what a reader sees as one letter: `"é"` written as `e` and a
   combining accent is 2. No count or slice ever cuts a character in half. Searches
   (`contains`, `split`, the prefixes and suffixes) compare the bytes.
-- **Nothing here fails a run.** No operation takes a position, a count clamps, and what
-  may not be there is a `?`. Every string a script holds is UTF-8: a request's, the one
+- **Nothing here fails a run.** A count clamps, a place outside the string gives
+  `none`, and what may not be there is a `?`. Every string a script holds is UTF-8: a request's, the one
   kind that comes from a client's bytes, is checked before its handler runs (see
   Requests). Each operation would still read bytes that aren't UTF-8 without failing.
 - **Costs**, in fuel per operation, measured at release
@@ -1026,7 +1096,17 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
 
 - `on request name(player: Player, …)`: who sent it first, then the values it carries,
   each an `int`, `float`, `bool`, `string` (256 bytes at most) or a case of an enum
-  whose cases carry nothing, or one of those with `?`, or a record of a kind of data.
+  whose cases carry nothing, or one of those with `?`, a `Vec3`, a `BlockPos`, an
+  `Entity`, or a record of a kind of data.
+- A `Vec3` is sent as its three numbers, each finite: one that isn't (NaN, an
+  infinity) drops the request, with the warning below. A `BlockPos` is three whole
+  numbers inside 32 bits. An `Entity` is sent as the id this connection's server knows
+  it by (`client-ids`), and found again in the sender's view on arrival: one the sender
+  no longer sees, or that is gone, lets the request go without a word, as that is a
+  race and not a broken client. Client code holding an entity the server did not send
+  (a client-only one) sends nothing. An `Entity with Health` is let go the same way
+  when the entity lacks `Health`. None of the three may be `?` or have a default, and a
+  screen sends none of them [D1].
 - A record is sent as its id, found in its kind's entries: a root's id is its entry's
   key, a record directly in an entry `<entry key>/<id>` (`game:harvest/first_seeds`).
   A record type found in no kind, deeper than that, or in two places is not carried.
@@ -1074,6 +1154,17 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   the countdown off by as much. Anything else is refused (P0605). A bound `Moment` by
   itself still shows its date and time. In text a `time` is a span written for each
   reader, fixed when it is sent: `player.tell("Full again in {left}")`.
+- **Rows over a list** (TIER-2 D8): a `sync var` list of structs (`sync(owner) var
+  offers: [Offer] = []`) is a screen's `ForEach` source, a row per item, each row
+  reading the struct's fields by their names (`o.name`, `o.cost`) and a button asking
+  with the row's own value (`args: [Bind("o.kind")]`). The list is sent whole when it
+  changes; a var starts at `[]`, so fill it in `on start` or later. A number reaches the
+  screen as a float.
+- **A screen's conditions compare numbers** (TIER-2 D7, the engine's): `Lt`, `Le`, `Gt`
+  and `Ge` beside `Eq` and `Ne`, a binding on the left and a literal or a binding on
+  the right: `enabled_when: Some(Ge(left: "me/game:wallet.charge", right:
+  Bind("o.cost")))`. Only two numbers are ordered; anything else, or a side with no
+  value, is false.
 - `player.open_screen(@s, on:)` opens when the run succeeds, not if it fails; the
   engine checks it at the call (the screen, the player connected, the permission it
   `requires`, the subject) and a refusal fails the run in its words. At most 8 open
@@ -1082,12 +1173,26 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   nothing back; `has_screen_open` is a read.
 - In client code, `me.open_screen(@s, on:)` and `me.close_screen(@s)` open and close
   on this machine at once: never a team's screen, and the server hears no close of
-  it. `has_screen_open` is the server's.
+  it. `me.has_screen_open(@s)` asks this machine (the engine's `is-open-local`):
+  whether it has the screen open now, one the server opened for its player or one
+  client code opened here. A server's open reaches the machine a moment after the run
+  that opened it, so for that moment it is not open here yet.
 - `on screen_closed(player: Player, screen: Screen)` is heard by the mod's components
   on what the screen was about: the entity or the team's entity (found by its lasting
   id), the world's carrier for a screen the mod knows is about the world, else the
   player's body (a screen about them, the realm or the experience: those two are
-  heard there too, PROVISIONAL). A handler runs whichever mod opened the screen.
+  heard there too, PROVISIONAL). A handler runs whichever mod opened the screen. A
+  block's screen is heard by the block (below).
+- **Rename** (the language server's): a component, a component's var, setting or
+  function, from a script, from a screen's binding or from a brain file's
+  `Script("…")`. It follows into the mod's own scripts, its screens' bound paths (and a
+  block's `subject: Block(with: …)`) and its brain files' and state trees' `Script("…")`
+  names (a bare name the new name would make two components' is written with its
+  component), and adds `was <old>` to a renamed var or setting. It doesn't follow into other mods,
+  a data file's `Script("world.…")` or component key, or a name written with escapes in
+  its string; a renamed component's saved values start again (the engine keeps them by
+  its name). Events, locals and other types can't be renamed yet: the editor is told
+  so.
 
 ## Client code (rung 14)
 
@@ -1108,12 +1213,32 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   they stood at the last input tick; another player's or entity's input reads nothing
   held. Each read finds the action by its key in the catalog (a reload that adds an
   action renumbers them), so it costs a walk of the session's action keys.
-- It reads its settings, the `sync` and `sync(owner)` vars of what it `needs`, its
-  `entity`, `dt` and `me`. A run loads only the parts its body reads, and writes back
-  its own vars only when its body changes one (criterion 4's C07): an entity walked
-  with an empty `on frame` costs its needs' check and the call. A need's server-only
-  var is refused (P0856). Server code, other entities' code, `emit`, `start`, `wait`,
-  amounts and adding a component are refused (P0854).
+- It reads its settings, the `sync` and `sync(owner)` vars and the settings of what it
+  `needs`, its `entity`, `dt` and `me`. A run loads only the parts its body reads, and
+  writes back its own vars only when its body changes one (criterion 4's C07): an
+  entity walked with an empty `on frame` costs its needs' check and the call. A need's
+  server-only var is refused (P0856). Server code, other entities' code, `emit`,
+  `start`, `wait`, amounts and adding a component are refused (P0854).
+- A need's settings part goes to every machine that sees the entity when any client
+  code of the mod reads one of its settings, and stays the server's otherwise (D2).
+  Server code still reads another component's settings only through its functions
+  (P0213).
+- It reads the `sync` and `sync(owner)` vars and the settings of a component of the
+  mod's own on another entity (`tower.Part.reach`), and on its world's, realm's and
+  experience's carriers (`world.Board.wave`) (D3). Each read asks the engine for the
+  part as this machine holds it (`component-reads`) and decodes it into a fresh frame:
+  a read costs a call and a decode, every time, with nothing kept between reads. A
+  carrier is found by the engine's `manifold:scope-carrier` marker, a walk of the
+  carriers this machine holds (three) each time `world`, `realm` or `experience` is
+  read. A part this machine doesn't hold ends the entity's run quietly, as `me` does
+  before a body. Not yet: another mod's component (P0909), another world's carrier
+  (`crypt.Waves`), and writing to any of them (client code asks with a request). The
+  component's settings part goes to clients when any client code reads its settings.
+- `entity.position` (of its own entity or one it holds) is where the entity is drawn
+  this frame: its model's root, as the engine's `model-pose.frame-of` answers it on a
+  client (D2). An entity with no model, or out of view, has no drawn place: the read
+  ends that entity's run quietly, as `me` does before a body. Not yet: the place of a
+  model-less entity, which needs a client read of the engine's interpolated transform.
 - A need's `sync(owner)` var is read on the machine that has it (the owner's rule,
   2026-11-24). The engine sends a component's `--owner` part to the client
   controlling the entity (a team's own entity: to its members) and to no other, so a
@@ -1215,6 +1340,12 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   `.third_person`, `.third_person_front`; tier 1). Its aspect, viewport size and the mod
   controlling it aren't read. Before the camera exists there is none, and reading `camera` ends that
   entity's frame, as `me` does.
+- `crosshair.block` and `crosshair.place` are what this machine's player aims at with
+  the crosshair (the engine's `manifold:cursor_target_view`, reach): the block breaking
+  acts on and the cell in front of its face, where placing puts a block. They are cast
+  from the eye along the view within the world's reach, as breaking is; an entity nearer
+  along the view, nothing in reach, or no camera yet makes both `none`, and the run
+  goes on. Client code's; server code is refused them (P0859), and asks with a request.
 - `pointer` is this machine's pointer this client tick (the engine's
   `manifold:pointer_view`; tier 1). `pointer.free` is whether the cursor is free, not
   grabbed for looking around, and `pointer.over_view` whether it is over the game's view,
@@ -1260,9 +1391,11 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   from the mod whose exclusive input context holds the input, or from any mod when none
   does. `set_mode` asks for `.first_person` (giving the camera back), `.spectator` or
   `.top_down`; a third-person mode is the player's to pick and is refused by the
-  compiled code before the engine is asked. `move_to`'s `yaw` and `pitch` are required:
-  the camera's own can't be worked out exactly from `camera.forward` without the
-  trigonometry the language doesn't have. Yaw 0deg looks north (-z), positive turns
+  compiled code before the engine is asked. `move_to`'s `yaw` and `pitch` may each be
+  left out, and the camera keeps its own: the compiled code works it out from the
+  frame's `camera.forward` (an `atan2` of its own, to the last bits of the engine's
+  `f32`), and ends the handler as a read of `camera` does when there is no camera.
+  Looking straight up or down, the yaw it keeps is 0deg. Yaw 0deg looks north (-z), positive turns
   left (90deg is west); pitch positive looks up. They are passed as the engine's `f32`
   radians, unheld (the engine clamps the pitch). `fov` is held to 10deg..150deg (none
   keeps the player's), `over` to 0..10 s (0, the default, jumps), and the fly speed to
@@ -1326,10 +1459,22 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   component, and can't draw (it sets a var `on frame` draws). It doesn't run on a frame
   after a reload: the device seen before is the module's and starts over. P0852 in a
   server component.
-- What client code does with what it points at is held by limits that were here before
-  it: a request carries no `BlockPos` and no `Vec3` (P0512), so a click sends a block's
-  `x`, `y` and `z` as ints or a place's as floats (`spot.x / 1m`), and server code makes
-  the `BlockPos` again: `BlockPos(x: x, y: y, z: z)`.
+- What client code points at goes to the server as it is: a request carries a
+  `BlockPos`, a `Vec3` and an `Entity` (D1, under Requests).
+
+- **A notice** (`me.notify(text, level: .warn)`, TIER-2 A3) goes in the status bar of
+  this machine's screen: client code's, of `me` (another player faults the run). The
+  engine keeps a few of a mod's at once and drops the rest, and says notices are not for
+  routine results: the server tells a player with `tell`. There is no `success` level.
+- **An analytics event** (`analytics.emit("wave.end", wave: 3)`, TIER-2 A4) is
+  recorded by the engine as `<mod id>:<name>`, from server or client code (a client's
+  goes to its server, as its player's). The name is written out (P0886, 64 characters
+  at most of lowercase letters, digits and `_ . -`); each field is labelled with its
+  key (P0887: lowercase letters, digits and `_`, 40 at most, 32 fields at most) and is
+  a `bool`, an `int`, a number or a `string` (P0888); a unit's number goes in its base
+  unit. Best effort: an event the engine refuses (a string over 256 characters, a
+  number that isn't finite) or one past 100 a second a side is dropped, and the run
+  goes on.
 
 ## In the browser (rung 15)
 
@@ -1380,13 +1525,15 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   Which components sit on which carrier is the experience's data,
   `data/scope_components/<name>.ron` (`scope: World`, `Realm("<key>")` or `Experience`).
   Reading another component's var isn't built (P0909): its `pub fn`s are called.
-- **`world` and `realm` are the save's own world and its realm** in this compiler, not
-  the world the code's entity is in (that needs an engine call for an entity's world;
-  `world-spaces` has only `realm-of-player`). `realm.Comp` is the component on the
-  carrier of the realm the save's own world is in: `world-info` of that world names the
-  realm, and `scope-carrier` of the realm is the carrier, each asked at the read. A
-  world the engine names no realm of, or a realm with no components of its own, fails
-  the run in words. `player.realm.Comp` is the player's realm's.
+- **`world` and `realm` are the world the code's entity is in and its realm**
+  (`space-of`; reach): a body sent into a crypt reads the crypt's `world.Waves`,
+  `world.players` and `world.space`, and spawns there. Code with no entity's world to
+  ask (an entity already gone, or client code, whose machine has no such answer) has
+  the save's own world. `realm.Comp` is the component on the carrier of that world's
+  realm: `world-info` of the world names the realm, and `scope-carrier` of the realm is
+  the carrier, each asked at the read. A world the engine names no realm of, or a realm
+  with no components of its own, fails the run in words. `player.realm.Comp` is the
+  player's realm's.
 - **A world opened by code**, `realm.open_world(@game:crypt)`, is a `WorldSpace`: safe to
   keep in any component's var. It opens when the run succeeds, at the tick's end; a
   failed run opens nothing. It joins its kind's realm (the kind's data says which).
@@ -1400,8 +1547,11 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   players), is reported then, and the run's other changes stand. None is a `fails` the
   code handles.
 - **Another world's components**, `crypt.Waves`, are on its carrier while it is open;
-  reading one of a world that isn't open fails the run (the decision has it read
-  `none`, which waits on `.Name?`, P0212).
+  reading one of a world that isn't open fails the run. `crypt.Waves?.start()`, as a
+  statement, is the call while the world is open and nothing when it isn't (reach);
+  read as a value (`crypt.Waves?.count()` in an expression) it is the limit an
+  entity's `?.` has (P0908). `world.Waves?.f()` is refused (P0327): the code's own
+  world is always open.
 - **Events**: `on opened` and `on closing` are heard by a world's own components, on its
   carrier; `on world_closed(world:)` and `on player_changed_world(player:, from:, to:)` by
   the experience's components, on its carrier. Not built: sending an entity that isn't a
@@ -1419,7 +1569,14 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   components on the world. They come for the world's own space, not a world a realm
   opened, at most one a clock update, and none while the clock is frozen or in a polar
   day or night. A component on any other entity doesn't hear them.
-- The world's day length is not something code can read.
+- **The day** (TIER-2 A5, server code): `world.clock.day` is which day it is, the
+  world's first being day 0 (as the engine's `/time` counts); `world.clock.day_length`
+  is how long one lasts at the normal time scale (the planet's day). Both are 0 in a
+  world with no day. `world.clock.set(.noon)` (or `set(20:30)`) sets the time of day
+  and keeps the day; it needs `world.set-time` in mod.toml (P0445), lands after the
+  tick's scripts (the next run reads it), and a failed run's is dropped. A time of day
+  may be named where one is wanted: `.midnight`, `.dawn` (06:00), `.noon`, `.dusk`
+  (18:00). There is no going to a later day: the clock's day moves on as it runs.
 - A player kept in a map is their id. Comparing two never looks them up; telling
   them, or reaching their components or their bag, finds them first. One who is away
   is still who they are: `online` is false, and their bag and purse can't be reached.
@@ -1477,12 +1634,53 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
 - A `Hit`'s `normal` (a `Vec3`, the engine's `f32`s) and `block` (the cell, a
   `BlockPos?`, none for an entity) are the engine's `TraceHitWire`'s; the block's value
   is not read (`world.block_at(hit.block)` reads it). Predicted code reads both outside
-  `server { }`. Its `region` (an entity's hit volume) isn't bound: the engine gives
-  the region's index in the model's own list, not its key (`mymod:head`), and no host
-  call turns one into the other. Client code's `camera.trace` gives neither a normal nor
-  a block (P0854 to read them).
+  `server { }`, and its `region` too: a `HitRegion?`, the key of the hit region the
+  trace met (a rig's `@base:head`, or a model's own `@mymod:tail`), none for a block.
+  Client code's `camera.trace` gives none of a normal, a block or a region (P0854 to
+  read them).
 - A server `on release(@a, held: time)` is given how long the key was held, as a
   predicted one is (its relay raises it). A press is given nothing (P0502).
+
+## What a player may do (`player.may`, `is_admin`, `limit`, TIER-2 A2)
+
+- **Asked by the player's connection.** A player who isn't connected holds no node, is
+  no admin and has no limit (none). Any other refusal of the engine fails the run.
+- **The mod's own nodes and limits are declared in `mod.toml`** (`[[permissions.declare]]`
+  with `name` and `default = "player"` or `"admin"`; `[[limits]]` with `name`, `default =
+  { player = …, admin = … }` and `max`, each on a line of its own) and go in the mod's
+  declarations, where the engine reads them. Their names start with the mod's id
+  (`circuit.start`), a limit's end in `.max`; the engine refuses others when it loads
+  the mod. A node or limit written as text in the call that the mod neither declares
+  nor lists under `uses` is P0442.
+- **A local host holds every node and each limit's ceiling**, whatever its level.
+- **Client code asks of `me` alone** (`me.may("x")`), from what the server last sent
+  this machine: for greying a button, while the server checks again. Asked of another
+  player, the run faults.
+
+## Protected areas (`world.protect`, `world.unprotect`, TIER-2 A7)
+
+- **`world.protect(area, unless: "node", reason: "…", until_restart: false)`** keeps an area of the run's
+  world from edits by any actor that holds neither the node nor
+  `world.protected-bypass`: a player's own edit is refused and shown the reason, and
+  so is another mod's edit made for a player or for itself. The mod's own edits made
+  as itself pass; one it makes for the player who caused the run is that player's.
+  The node is the mod's own or one it lists (P0442). Server code; a refusal fails the
+  run (a node no mod or program declares, more than the engine's 4,096 boxes for the
+  mod).
+- **An area is boxes to the engine**: a box is one; a sphere or a column is its
+  cells as runs along `z`, merged up `y` (a column is one box for each `x`), its
+  bounds at most 32,768 cells, as a fill's.
+- **One protection for each area**: protecting an area already protected (the same
+  shape and values) gives it the new node and reason; `world.unprotect(area)` lets
+  go of the protection made for exactly that area, and is nothing for any other.
+  Two areas that overlap are two protections.
+- **Saved with the world**: the engine writes a protection into the world's save and
+  restores it when the world loads, so a mod needn't protect again at start.
+  `until_restart: true` keeps one only while the server runs, for one tied to something
+  a restart ends. A paused call is saved too, so a round that seals its board and waits
+  carries on after a restart still sealed, and its own `unprotect` lets go: such a seal
+  wants the default. Protecting the same area again sets this too. A saved protection of a mod no longer loaded is kept, unenforced, for when it
+  comes back.
 
 ## Moving a player (`player.teleport`, tier 1)
 
@@ -1548,23 +1746,32 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   `[permissions] uses` in its `mod.toml`: a block whose properties aren't its type's
   defaults needs it. Without it the run fails at the line, in the engine's words, and
   the build of a mod folder says so first (P0445).
-- **`world.set_block` in a run a player caused** (a block's `on use`, or an
-  `on placed`, `on broken` or `on neighbour_changed` whose `by` is a player) acts as
-  that player: the mod needs `build.act-as-player` and `build.edit` in its `uses` (the
-  edit is lent the mod's nodes as well as the player's), and the player's own rights and
-  the protections they pass are checked. In any other run it acts as the mod. So do
-  `world.break_block` and `world.can_edit` without `by:`. The build doesn't ask for
-  either node, since who caused a run is known only when it runs: a run that lacks one
-  fails at the call, in the engine's words.
+- **`world.set_block` in a run a player caused** (an entity's or a block's `on use`, a
+  request's handler, or a block's `on placed`, `on broken` or `on neighbour_changed`
+  whose `by` is a player) acts as that player: the mod needs `build.act-as-player` and
+  `build.edit` in its `uses` (the edit is lent the mod's nodes as well as the
+  player's), and the player's own rights and the protections they pass are checked. A
+  call such a run makes, or `start`s, acts as them too, a fill included, however many
+  waits later; a player who has left by then is asked for by no connection, which the
+  engine refuses (`actor-unknown`). In any other run it acts as the mod. So do
+  `world.break_block`, `wait world.fill`, `wait world.replace`, `wait edit.revert()` and
+  `world.can_edit` without `by:`. The build asks for both nodes (only
+  `build.act-as-player` for `can_edit`) at the first such edit code a player's run can
+  reach (P0445); an edit only a timer's run reaches needs neither.
+  `world.can_edit(at, by: player)` always asks as that player, so there the build asks
+  for `build.act-as-player` (P0445): without it every answer is `false`.
 - **A screen about a block** (`subject: Block(with: …)` in its document) opens for one
   player from that block's own code, `player.open_screen(@game:oven, on: block)`;
   anywhere else it is P0869.
   - Its `with:` names a component the mod's blocks need, by the engine's key
     (`game:heat--public` for one of `sync` vars), and its `subject/…` bindings that
     component's synced vars (P0601, P0602, P0603). `sync(viewers)` stays P0406.
-  - The block's record of it must be there when it opens: an earlier run of the block
-    wrote the component (asked of the engine, screens-text-1 E2).
-  - The block doesn't hear its screen close (asked, E3).
+  - It opens on the record the run writes: the first `on use` of a block that wrote
+    nothing yet may fill its component and open the screen in the same run.
+  - The block hears its screen close: `on screen_closed(player: Player, screen: Screen)`
+    in the block, run on the block the screen was on, as its type is at the close. It
+    runs as the mod (`By::Nobody`), not the player, and needs an engine with
+    `block_screen_closed`.
 - **`world.can_edit(p)`** is `false` for any refusal, a place not loaded included;
   it says nothing of why. **`world.break_block`** gives nothing back: read
   `world.block_at` before it to know what was there.
@@ -1590,10 +1797,16 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   its vars aren't read from the block (C3). The component hears no events, has no
   settings, raises no event and doesn't wait, and its code has no `entity`; its
   vars are numbers, bools, text, plain enums, entities or lists of them, all of one
-  audience (P0456, P0465). A block that needs one offers no trait and doesn't wait.
+  audience, or coins (`var`) and int-keyed maps of items or coins (P0456, P0465). A
+  block that needs one offers no trait and doesn't wait.
 - **A needed component's record goes with its block:** a break removes it, and `on
-  broken` reads the starting values; what `on broken` changes in it is not kept. Items kept in it, dropping on a break, wait on
-  the engine (blocks-1 E3(c)). A change of its vars' types needs its persist version
+  broken` reads it as it was when the block broke (the engine keeps it for that run,
+  B3, broken-record); what `on broken` changes in it is not kept. Its coins and its
+  maps' items or coins are in the engine's item cells on the block (B3, block-cells):
+  `on broken` reads and takes from what the block held, and the engine drops the rest
+  once it has run, stacks on the ground and coins to lost-and-found. Against an engine
+  without `broken_records`, `on broken` reads the starting values, and a map's entries
+  read empty there. A change of its vars' types needs its persist version
   to rise, as an entity's part does (O5).
 - **A block's looks, light and loot per state** are its definition's `states` and its
   model's parts' `when`s (blocks E6). No script says them.
@@ -1639,8 +1852,29 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   too-large`, `not-permitted: build.edit`); a refusal at the call doesn't pause.
   At most 32,768 cells, every chunk loaded, and 64 of a mod's fills at once. It
   needs `world_fill` and `task_event_waits` from the engine.
-- **An `Area` is a box only**, `Area.box(a, to: b)`, either corner first. A
-  `match` over one needs `else` (P0715): shapes come as cases. It is made, handed
+- **Area edits** (TIER-2 A6, server code). A fill takes any shape: a sphere's or a
+  column's cells are a mask of its bounds, and the 32,768 cells are its bounds'
+  (a sphere of radius 15 fits, 16 doesn't; refused in words, at the call).
+  `wait world.replace(@a, with: @b, in: area)` gives every cell holding a block of
+  `@a`'s type `@b`'s default value, the rest kept, matched as the edit applies.
+  `undo: true` on either makes the wait give an `Edit` (`changed`, and the engine's
+  `id`), written `true` or `false` at the call (P0889); a var keeps one (`var kept:
+  Edit? = none`). `wait edit.revert()` gives the cells back as one edit over ticks and
+  how many it changed; it fails `conflict`, writing nothing, when another edit has
+  changed one of them since, and `refused` (`other: no-record`) for an edit with
+  nothing to undo (reverted already, made without `undo`, or another mod's). The
+  engine keeps what an edit undoes in the mod's world storage, charged to its quota,
+  until it is reverted; there is no letting one go yet. These need the engine's
+  `world-edit.edit-area` and `revert`; on an engine without them, a box filled
+  without undo still works, and anything else is refused in words. Placing a
+  blueprint (`world.place`) is not built: the engine has no blueprint it can read.
+- **An `Area` is a box, a sphere or a column**: `Area.box(a, to: b)`, either corner
+  first; `Area.sphere(centre, radius: r)`, the cells no further from the centre cell
+  than `r` (`dx² + dy² + dz² <= r²`); `Area.column(base, radius: r, height: h)`, the
+  cells from the base up `h` high no further from its axis than `r`. A negative
+  radius is 0 and a height under 1 is 1. `contains`, `cells`, `bounds`, `==` and the
+  reads (`world.count`, `world.find`) take every shape; two of different shapes are
+  never `==`. A `match` over one needs `else` (P0715): more shapes may come. It is made, handed
   to functions and matched, and a var keeps one that may be missing (`var zone:
   Area? = none`), saved and synced, as it keeps a `BlockPos?`; a plain `Area` or
   `BlockPos` var is refused, as a plain `Vec3` one is (P0407). An event or a call to
@@ -1664,6 +1898,14 @@ listing a larger area fails the run. Any code makes a `BlockPos` from its number
   the blocks that offer the trait as well as entities, nearest first, in any region
   a search may take (up to 256 m). A block of a type no loaded mod offers the trait
   on is not found. A search everywhere finds entities only.
+- **What an area holds** (`world.count(@kind, in: area)`, `world.find(@kind, in: area,
+  at_most: n)`) is read cell by cell through this tick's edits, as `world.block_at`
+  reads, so a run counts its own edits. An area is read whole or not at all: more
+  than 32,768 cells, a cell not loaded, or a type the game lacks fails the run. A
+  find gives the cells in the order `area.cells` lists them, at most `at_most`. Server
+  code's: the engine reads blocks for a world's own runs. `place.block` is the cell a
+  place is in (each number rounded down, so feet standing on a floor at `y = 16` are
+  in the cell at 16), and `cell.centre` the place at a cell's middle [TIER-2 A1].
 - **`block.near`** looks from 1 to 16 blocks away; a cell not loaded is not near.
 - **`world.is_empty(p)`** is false for a place not loaded; `world.block_at(p)` is none.
 - **Under a large garden** (measured, `docs/slice-11-report.md` section 7): 99,200
@@ -1747,7 +1989,8 @@ listing a larger area fails the run. Any code makes a `BlockPos` from its number
 - **Gizmos compile, and no editor calls them yet.** A `gizmo for` compiles to a kernel
   the editor calls on the editing player's machine (`enki:gizmo`, a provisional name).
   It is given the component's settings, the poses of the parts it reads and whether the
-  entity is selected, and answers labels and arcs, each arc with the setting it ties.
+  entity is selected, and answers labels and handles (arcs, arrows, points and boxes), each with the
+  setting it ties.
   Gizmos wait for the Manifold Studio, which will host them (the owner's call): until
   then nothing calls the kernel, `patina build` writes no `[[extends]]` for it, and a
   drag sets nothing. The engine's half is built (a mod's settings edits for a player,
@@ -1756,8 +1999,15 @@ listing a larger area fails the run. Any code makes a `BlockPos` from its number
 - **A gizmo reads its component's settings, not its vars** (P0959): the editor's machine
   has what a designer types in the inspector, not the running game's state. Nor does it
   read a setting that names an asset (P0969): the editor's sandbox can't look a key up.
-- **A handle is tied where it is drawn**: `handle.arc(…).drag(sets: …)` (P0968). Only
-  `handle.arc` is built: `point`, `arrow` and `box` aren't in this compiler yet.
+- **A handle is tied where it is drawn**: `handle.arc(…).drag(sets: …)` (P0968). An arc
+  sets an angle, an arrow (`handle.arrow(from:, along:, length:)`) a distance, and a
+  point (`handle.point(at:)`) or a box (`handle.box(at:, size:)`) a place setting
+  (`Vec3(x:, y:, z:)`): the point its place, the box its size, centred on its place.
+- **A point's place and a box's are in the entity's frame**, as a place setting is: the
+  kernel answers them as written, and the editor places them by the entity's position
+  and facing. Game code reads a place setting as written, an offset from the entity:
+  nothing turns it by the entity's facing yet. `Vec3(x:, y:, z:)` is written only as a
+  place setting's default: no expression builds a `Vec3` from its axes.
 - **A gizmo draws each editor tick**, not each frame: the editor drags a handle at frame
   rate, and a label follows the drag a tick late. The game sees a drag's value on
   release (one edit, one undo step), not while dragging.

@@ -1,0 +1,7 @@
+{
+  "line": 9,
+  "token": "now",
+  "message": "`now` only happens on the server, and this handler is `predicted`: it also runs on the player's machine.",
+  "help": "Wrap it in `server { }`, so the player's machine skips it and the server does it once.",
+  "fix": "Wrap in server { }"
+}

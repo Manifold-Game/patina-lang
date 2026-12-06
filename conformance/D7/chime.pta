@@ -1,0 +1,9 @@
+// D7: calls default sensibly: `play_sound(sound)` plays from this entity unless told otherwise. Written out whole from examples/decisions/D7/01-default-to-this-entity.decided.pta.
+
+component Chime {
+    let sound = @base:door_creak
+
+    on use(by) {
+        play_sound(sound)
+    }
+}

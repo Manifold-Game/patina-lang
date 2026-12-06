@@ -8,7 +8,8 @@
 //! bool one byte, an enum's case a varint (followed, for a case with values, by
 //! that case's values and no other's), a string its length and bytes (a `text` too:
 //! its message's bytes, a `pub fn`'s argument or result; rung 18, V), a struct its
-//! fields in order, a place three floats, and an entity its handle and its lasting
+//! fields in order, a place three floats, a block's place three whole numbers (an
+//! `Area` is an enum of them), and an entity its handle and its lasting
 //! id as two varints. A unique value, an amount or an item stack, is the handle the
 //! run holds it by, which the callee holds from then on; a stack then its kind's key
 //! and its count. A list is postcard's sequence (its length, then each item) and
@@ -49,7 +50,14 @@ pub fn room(ty: Ty, vals: &[Local], k: &mut usize, texts: &mut Vec<Local>) -> i3
             *k += 1;
             10
         }
-        Ty::Float | Ty::Angle | Ty::Time | Ty::Distance | Ty::Speed | Ty::Rate => {
+        Ty::Float
+        | Ty::Angle
+        | Ty::Time
+        | Ty::Distance
+        | Ty::Speed
+        | Ty::Acceleration
+        | Ty::Spin
+        | Ty::Rate => {
             *k += 1;
             8
         }
@@ -114,8 +122,14 @@ pub fn room(ty: Ty, vals: &[Local], k: &mut usize, texts: &mut Vec<Local>) -> i3
             *k += 3;
             24
         }
-        // A placed thing or a team, by its lasting id; `none` of one is 0 [K2g].
-        Ty::Host(h) if h.repr == Repr::Placed => {
+        // A block's place: three whole numbers [areas].
+        Ty::Host(h) if h.repr == Repr::BlockPos => {
+            *k += 3;
+            30
+        }
+        // A placed thing or a team, by its lasting id; `none` of one is 0 [K2g]. An
+        // item's id (the one handle that crosses) by its value [O6].
+        Ty::Host(h) if matches!(h.repr, Repr::Placed | Repr::Handle) => {
             *k += 1;
             10
         }
@@ -155,7 +169,14 @@ pub fn encode(b: &mut FnBuilder, ty: Ty, vals: &[Local], k: &mut usize, p: Local
             put_varint(b, p, l(zz));
             *k += 1;
         }
-        Ty::Float | Ty::Angle | Ty::Time | Ty::Distance | Ty::Speed | Ty::Rate => {
+        Ty::Float
+        | Ty::Angle
+        | Ty::Time
+        | Ty::Distance
+        | Ty::Speed
+        | Ty::Acceleration
+        | Ty::Spin
+        | Ty::Rate => {
             b.store(MemTy::F64, l(p), 0, l(vals[*k]));
             advance(b, p, 8);
             *k += 1;
@@ -247,6 +268,11 @@ pub fn encode(b: &mut FnBuilder, ty: Ty, vals: &[Local], k: &mut usize, p: Local
             advance(b, p, 24);
             *k += 3;
         }
+        Ty::Host(h) if h.repr == Repr::BlockPos => {
+            for _ in 0..3 {
+                encode(b, Ty::Int, vals, k, p);
+            }
+        }
         // A unique value: the handle the run holds it by, a varint, which the
         // callee holds from then on [X4; rung 13].
         Ty::Amount(_) => {
@@ -265,8 +291,9 @@ pub fn encode(b: &mut FnBuilder, ty: Ty, vals: &[Local], k: &mut usize, p: Local
             encode(b, Ty::Str, vals, k, p);
             encode(b, Ty::Int, vals, k, p);
         }
-        // A placed thing or a team: its lasting id, a varint [K2g].
-        Ty::Host(h) if h.repr == Repr::Placed => {
+        // A placed thing or a team: its lasting id, a varint [K2g]; an item's id, its
+        // value [O6].
+        Ty::Host(h) if matches!(h.repr, Repr::Placed | Repr::Handle) => {
             put_varint(b, p, l(vals[*k]));
             *k += 1;
         }
@@ -327,7 +354,14 @@ pub fn decode(b: &mut FnBuilder, ty: Ty, outs: &[Local], k: &mut usize, p: Local
             );
             *k += 1;
         }
-        Ty::Float | Ty::Angle | Ty::Time | Ty::Distance | Ty::Speed | Ty::Rate => {
+        Ty::Float
+        | Ty::Angle
+        | Ty::Time
+        | Ty::Distance
+        | Ty::Speed
+        | Ty::Acceleration
+        | Ty::Spin
+        | Ty::Rate => {
             let v = b.load(MemTy::F64, l(p), 0);
             b.assign(outs[*k], Expr::Op(l(v)));
             advance(b, p, 8);
@@ -418,6 +452,11 @@ pub fn decode(b: &mut FnBuilder, ty: Ty, outs: &[Local], k: &mut usize, p: Local
             advance(b, p, 24);
             *k += 3;
         }
+        Ty::Host(h) if h.repr == Repr::BlockPos => {
+            for _ in 0..3 {
+                decode(b, Ty::Int, outs, k, p);
+            }
+        }
         Ty::Amount(_) => {
             let v = read_varint(b, p);
             b.assign(outs[*k], Expr::Un(UnOp::Wrap, ValTy::I64, l(v)));
@@ -430,7 +469,7 @@ pub fn decode(b: &mut FnBuilder, ty: Ty, outs: &[Local], k: &mut usize, p: Local
             decode(b, Ty::Str, outs, k, p);
             decode(b, Ty::Int, outs, k, p);
         }
-        Ty::Host(h) if h.repr == Repr::Placed => {
+        Ty::Host(h) if matches!(h.repr, Repr::Placed | Repr::Handle) => {
             let v = read_varint(b, p);
             b.assign(outs[*k], Expr::Op(l(v)));
             *k += 1;
@@ -961,11 +1000,15 @@ pub fn spell(ty: Ty, prelude: &patina_sema::HostPrelude) -> String {
             .collect::<Vec<_>>()
             .join(",")
     };
+    // A type by its name as its own mod declares it: the mod holds a dependency's
+    // type whose name another also has as `beltworks.Speed`, and both sides of a call
+    // spell it alike [X1].
+    let bare = patina_sema::HostPrelude::bare;
     match ty {
-        Ty::Struct(s) => format!("struct {}{{{}}}", s.name, fields(&s.fields)),
+        Ty::Struct(s) => format!("struct {}{{{}}}", bare(&s.name), fields(&s.fields)),
         Ty::Payload(p) => format!(
             "enum {}{{{}}}",
-            p.name,
+            bare(&p.name),
             p.cases
                 .iter()
                 .map(|(c, values)| format!("{c}({})", fields(values)))
@@ -973,7 +1016,7 @@ pub fn spell(ty: Ty, prelude: &patina_sema::HostPrelude) -> String {
                 .join(",")
         ),
         Ty::Enum(e) => match prelude.enums.get(e as usize) {
-            Some(sig) => format!("enum {}{{{}}}", sig.name, sig.cases.join(",")),
+            Some(sig) => format!("enum {}{{{}}}", bare(&sig.name), sig.cases.join(",")),
             None => "enum ?".into(),
         },
         Ty::Host(h) => prelude.type_name(h.id),

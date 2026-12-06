@@ -42,8 +42,8 @@ under.
 | [P0213](p02.md#p0213-another-components-state-is-changed-directly) | error | Another component's state is changed directly | `patina-sema/check.rs` |
 | [P0214](p02.md#p0214-the-function-is-private-to-its-component) | error | The function is private to its component | `patina-sema/check.rs` |
 | [P0215](p02.md#p0215-a-dependencys-function-cant-be-called-from-another-mod) | error | A dependency's function can't be called from another mod | `patina-sema/check.rs` |
-| [P0216](p02.md#p0216-round-floor-or-ceil-is-given-more-or-fewer-than-one-number) | error | `round`, `floor` or `ceil` is given more or fewer than one number | `patina-sema/check.rs` |
-| [P0217](p02.md#p0217-round-floor-or-ceil-is-given-a-quantity) | error | `round`, `floor` or `ceil` is given a quantity | `patina-sema/check.rs` |
+| [P0216](p02.md#p0216-a-rounding-or-maths-function-is-given-the-wrong-number-of-values) | error | a rounding or maths function is given the wrong number of values | `patina-sema/check.rs` |
+| [P0217](p02.md#p0217-a-rounding-or-maths-function-is-given-a-quantity) | error | a rounding or maths function is given a quantity | `patina-sema/check.rs` |
 | [P0218](p02.md#p0218-min-or-max-is-given-fewer-than-two-numbers) | error | `min` or `max` is given fewer than two numbers | `patina-sema/check.rs` |
 | [P0219](p02.md#p0219-a-component-is-named-as-a-teams-kind-the-data-doesnt-declare) | error | A component is named as a team's kind the data doesn't declare | `patina-sema/items.rs` |
 | [P0220](p02.md#p0220-add-is-given-something-it-cant-add) | error | `add` is given something it can't add | `patina-sema/check.rs` |
@@ -55,8 +55,10 @@ under.
 | [P0226](p02.md#p0226-a-value-the-engine-is-only-told-is-read) | error | A value the engine is only told is read | `patina-sema/check.rs` |
 | [P0227](p02.md#p0227-a-value-the-engine-is-only-told-is-changed-with-) | error | A value the engine is only told is changed with `+=` | `patina-sema/check.rs` |
 | [P0228](p02.md#p0228-realms-function-isnt-given-its-player-first) | error | `realm`'s function isn't given its player first | `patina-sema/check.rs` |
-| [P0229](p02.md#p0229-name-asks-for-something-other-than-a-pub-traits-thing-on-an-entity) | error | `.Name?` asks for something other than a `pub` trait's thing on an entity | `patina-sema/check.rs` |
+| [P0229](p02.md#p0229-name-asks-for-something-other-than-a-component-or-a-pub-traits-thing-on-an-entity) | error | `.Name?` asks for something other than a component or a `pub` trait's thing on an entity | `patina-sema/check.rs` |
 | [P0230](p02.md#p0230-a-mod-calls-a-dependencys-internal-fn) | error | A mod calls a dependency's `internal fn` | `patina-sema/check.rs` |
+| [P0231](p02.md#p0231-another-mod-reads-a-setting-that-isnt-pub) | error | Another mod reads a setting that isn't `pub` | `patina-sema/check.rs` |
+| [P0232](p02.md#p0232-a-name-is-a-mods) | error | A name is a mod's | `patina-sema/items.rs` |
 | [P0301](p03.md#p0301-the-value-is-not-the-type-wanted) | error | The value is not the type wanted | `patina-sema/check.rs`, `patina-sema/items.rs`, `patina-sema/prelude.rs` |
 | [P0302](p03.md#p0302-a-number-or-time-of-day-is-out-of-range) | error | A number or time of day is out of range | `patina-sema/check.rs`, `patina-sema/items.rs` |
 | [P0303](p03.md#p0303-a-let-keeps-a-call-that-gives-nothing) | error | A `let` keeps a call that gives nothing | `patina-sema/check.rs` |
@@ -71,8 +73,8 @@ under.
 | [P0312](p03.md#p0312-a-comparisons-sides-are-of-different-types) | error | A comparison's sides are of different types | `patina-sema/check.rs` |
 | [P0313](p03.md#p0313-a-call-leaves-out-an-argument) | error | A call leaves out an argument | `patina-sema/check.rs` |
 | [P0314](p03.md#p0314-the-first-argument-has-a-label-it-doesnt-take) | error | The first argument has a label it doesn't take | `patina-sema/check.rs` |
-| [P0315](p03.md#p0315-an-argument-after-the-first-has-no-label) | error | An argument after the first has no label | `patina-sema/check.rs` |
-| [P0316](p03.md#p0316-an-arguments-label-is-not-the-parameters) | error | An argument's label is not the parameter's | `patina-sema/check.rs` |
+| [P0315](p03.md#p0315-an-argument-after-the-first-has-no-label) | error | An argument after the first has no label | `patina-sema/check.rs`, `patina-sema/items.rs` |
+| [P0316](p03.md#p0316-an-arguments-label-is-not-the-parameters) | error | An argument's label is not the parameter's | `patina-sema/check.rs`, `patina-sema/items.rs` |
 | [P0317](p03.md#p0317-a-string-is-given-where-players-read-text) | error | A string is given where players read text | `patina-sema/check.rs` |
 | [P0318](p03.md#p0318-a-call-gives-more-arguments-than-the-function-takes) | error | A call gives more arguments than the function takes | `patina-sema/check.rs` |
 | [P0319](p03.md#p0319-a-function-that-gives-a-value-can-end-without-one) | error | A function that gives a value can end without one | `patina-sema/check.rs`, `patina-sema/items.rs` |
@@ -88,6 +90,8 @@ under.
 | [P0329](p03.md#p0329-a-value-that-might-be-none-is-used-as-if-it-were-there) | error | A value that might be `none` is used as if it were there | `patina-sema/check.rs` |
 | [P0330](p03.md#p0330-a-count-with-decimals-is-given-to-an-amount) | error | A count with decimals is given to an amount | `patina-sema/check.rs` |
 | [P0331](p03.md#p0331-if-let-names-a-type-the-value-isnt) | error | `if let` names a type the value isn't | `patina-sema/check.rs` |
+| [P0332](p03.md#p0332-with-gives-a-components-first-values) | error | `with:` gives a component's first values | `patina-sema/check.rs` |
+| [P0333](p03.md#p0333-with-names-a-var-the-component-doesnt-have) | error | `with:` names a var the component doesn't have | `patina-sema/check.rs` |
 | [P0401](p04.md#p0401-a-types-name-starts-with-a-small-letter) | error | A type's name starts with a small letter | `patina-sema/items.rs` |
 | [P0402](p04.md#p0402-a-name-is-declared-twice-in-one-component-struct-or-enum) | error | A name is declared twice in one component, struct or enum | `patina-sema/items.rs`, `patina-sema/prelude.rs` |
 | [P0403](p04.md#p0403-a-component-handles-the-same-event-twice) | error | A component handles the same event twice | `patina-sema/items.rs` |
@@ -95,8 +99,8 @@ under.
 | [P0405](p04.md#p0405-a-values-name-starts-with-a-capital-letter) | error | A value's name starts with a capital letter | `patina-sema/items.rs` |
 | [P0406](p04.md#p0406-a-sync-asks-for-what-players-machines-cant-have) | error | A `sync` asks for what players' machines can't have | `patina-sema/items.rs` |
 | [P0407](p04.md#p0407-a-component-vars-type-cant-be-kept) | error | A component var's type can't be kept | `patina-sema/items.rs` |
-| [P0408](p04.md#p0408-a-var-has-neither-a-type-nor-a-starting-value) | error | A var has neither a type nor a starting value | `patina-sema/items.rs` |
-| [P0409](p04.md#p0409-a-starting-value-or-default-isnt-written-out) | error | A starting value or default isn't written out | `patina-sema/items.rs`, `patina-sema/prelude.rs` |
+| [P0408](p04.md#p0408-a-var-has-neither-a-type-nor-a-starting-value) | error | A var has neither a type nor a starting value | `patina-db/lib.rs`, `patina-sema/items.rs` |
+| [P0409](p04.md#p0409-a-starting-value-or-default-isnt-written-out) | error | A starting value or default isn't written out | `patina-db/lib.rs`, `patina-sema/items.rs`, `patina-sema/prelude.rs` |
 | [P0410](p04.md#p0410-a-setting-has-no-default) | error | A setting has no default | `patina-sema/items.rs` |
 | [P0411](p04.md#p0411-a-parameter-has-no-type) | error | A parameter has no type | `patina-sema/items.rs` |
 | [P0412](p04.md#p0412-a-value-that-starts-as-none-doesnt-say-its-type) | error | A value that starts as `none` doesn't say its type | `patina-sema/check.rs`, `patina-sema/items.rs` |
@@ -105,7 +109,9 @@ under.
 | [P0415](p04.md#p0415-two-names-are-one-key-to-the-engine) | error | Two names are one key to the engine | `patina-sema/items.rs` |
 | [P0416](p04.md#p0416-a-function-is-named-like-an-event-its-component-handles) | error | A function is named like an event its component handles | `patina-sema/items.rs` |
 | [P0417](p04.md#p0417-a-pub-declaration-names-a-type-that-isnt-pub) | error | A `pub` declaration names a type that isn't `pub` | `patina-sema/prelude.rs` |
-| [P0418](p04.md#p0418-a-list-setting-holds-what-cant-be-written-out) | error | A list setting holds what can't be written out | `patina-sema/items.rs` |
+| [P0418](p04.md#p0418-a-list-or-struct-setting-holds-what-cant-be-written-out) | error | A list or struct setting holds what can't be written out | `patina-sema/items.rs` |
+| [P0419](p04.md#p0419-a-function-or-constant-at-the-top-of-a-file-is-one-that-isnt-built-there) | error | A function or constant at the top of a file is one that isn't built there | `patina-db/lib.rs`, `patina-sema/items.rs` |
+| [P0420](p04.md#p0420-a-name-at-the-top-of-a-file-is-taken) | error | A name at the top of a file is taken | `patina-sema/items.rs` |
 | [P0421](p04.md#p0421-a-component-or-struct-offers-a-trait-that-doesnt-exist) | error | A component or struct offers a trait that doesn't exist | `patina-sema/items.rs`, `patina-sema/prelude.rs` |
 | [P0422](p04.md#p0422-a-structs-function-has-no-body) | error | A struct's function has no body | `patina-sema/items.rs` |
 | [P0423](p04.md#p0423-a-struct-passed-for-a-trait-doesnt-offer-it) | error | A struct passed for a trait doesn't offer it | `patina-sema/check.rs` |
@@ -115,15 +121,16 @@ under.
 | [P0427](p04.md#p0427-a-struct-offering-an-engine-trait-holds-what-the-engine-cant-carry) | error | A struct offering an engine trait holds what the engine can't carry | `patina-sema/items.rs` |
 | [P0428](p04.md#p0428-an-offered-function-returns-another-type-than-its-traits) | error | An offered function returns another type than its trait's | `patina-sema/items.rs` |
 | [P0429](p04.md#p0429-a-traits-function-is-marked-internal) | error | A trait's function is marked `internal` | `patina-sema/items.rs` |
-| [P0430](p04.md#p0430-a-struct-values-argument-doesnt-name-its-field) | error | A struct value's argument doesn't name its field | `patina-sema/check.rs` |
-| [P0431](p04.md#p0431-a-struct-value-names-a-field-the-struct-doesnt-have) | error | A struct value names a field the struct doesn't have | `patina-sema/check.rs` |
-| [P0432](p04.md#p0432-a-struct-value-gives-one-field-twice) | error | A struct value gives one field twice | `patina-sema/check.rs` |
-| [P0433](p04.md#p0433-a-struct-value-leaves-out-a-field-that-has-no-default) | error | A struct value leaves out a field that has no default | `patina-sema/check.rs` |
-| [P0434](p04.md#p0434-an-enum-case-that-carries-values-is-written-without-them) | error | An enum case that carries values is written without them | `patina-sema/check.rs` |
+| [P0430](p04.md#p0430-a-struct-values-argument-doesnt-name-its-field) | error | A struct value's argument doesn't name its field | `patina-sema/check.rs`, `patina-sema/items.rs` |
+| [P0431](p04.md#p0431-a-struct-value-names-a-field-the-struct-doesnt-have) | error | A struct value names a field the struct doesn't have | `patina-sema/check.rs`, `patina-sema/items.rs` |
+| [P0432](p04.md#p0432-a-struct-value-gives-one-field-twice) | error | A struct value gives one field twice | `patina-sema/check.rs`, `patina-sema/items.rs` |
+| [P0433](p04.md#p0433-a-struct-value-leaves-out-a-field-that-has-no-default) | error | A struct value leaves out a field that has no default | `patina-sema/check.rs`, `patina-sema/items.rs` |
+| [P0434](p04.md#p0434-an-enum-case-that-carries-values-is-written-without-them) | error | An enum case that carries values is written without them | `patina-sema/check.rs`, `patina-sema/items.rs` |
 | [P0435](p04.md#p0435-a-traits-default-uses-what-the-trait-doesnt-promise) | error | A trait's default uses what the trait doesn't promise | `patina-sema/prelude.rs` |
 | [P0437](p04.md#p0437-a-struct-is-passed-where-a-thing-found-in-the-world-is-wanted) | error | A struct is passed where a thing found in the world is wanted | `patina-sema/check.rs` |
 | [P0438](p04.md#p0438-a-trait-value-is-asked-for-what-its-trait-doesnt-promise) | error | A trait value is asked for what its trait doesn't promise | `patina-sema/check.rs` |
 | [P0441](p04.md#p0441-code-that-computes-only-reads-entity) | error | Code that computes only reads `entity` | `patina-sema/check.rs` |
+| [P0442](p04.md#p0442-a-permission-or-limit-the-mod-neither-declares-nor-uses) | error | A permission or limit the mod neither declares nor uses | `patina-sema/permissions.rs` |
 | [P0443](p04.md#p0443-a-pub-traits-function-takes-or-gives-what-cant-cross-between-mods) | error | A `pub` trait's function takes or gives what can't cross between mods | `patina-sema/prelude.rs` |
 | [P0444](p04.md#p0444-acts-on-a-function-that-offers-no-acting-trait-function) | error | `acts` on a function that offers no acting trait function | `patina-sema/items.rs` |
 | [P0445](p04.md#p0445-a-call-needs-a-permission-the-mods-modtoml-doesnt-ask-for) | error | A call needs a permission the mod's `mod.toml` doesn't ask for | `patina-sema/permissions.rs` |
@@ -165,7 +172,7 @@ under.
 | [P0481](p04.md#p0481-a-brain-file-names-something-two-components-have) | error | A brain file names something two components have | `patina-sema/brains.rs` |
 | [P0482](p04.md#p0482-a-brain-file-names-something-of-the-wrong-shape-for-its-place) | error | A brain file names something of the wrong shape for its place | `patina-sema/brains.rs` |
 | [P0483](p04.md#p0483-a-brain-file-names-a-mod-this-one-doesnt-depend-on) | error | A brain file names a mod this one doesn't depend on | `patina-sema/brains.rs` |
-| [P0484](p04.md#p0484-a-brain-file-names-a-world-components-hook-or-hears-a-scripts-event) | error | A brain file names a world component's hook, or hears a script's event | `patina-sema/brains.rs` |
+| [P0484](p04.md#p0484-a-brain-file-names-a-world-components-task-or-setting-or-hears-a-scripts-event) | error | A brain file names a world component's task or setting, or hears a script's event | `patina-sema/brains.rs` |
 | [P0485](p04.md#p0485-a-score-returns-a-quantity) | error | A score returns a quantity | `patina-sema/brains.rs` |
 | [P0486](p04.md#p0486-a-hook-takes-values-the-brain-doesnt-give) | error | A hook takes values the brain doesn't give | `patina-sema/brains.rs` |
 | [P0487](p04.md#p0487-a-script-uses-a-memory-its-creatures-brain-doesnt-list) | error | A script uses a memory its creature's brain doesn't list | `patina-sema/check.rs` |
@@ -191,7 +198,7 @@ under.
 | [P0508](p05.md#p0508-a-handlers-brackets-hold-a-value-instead-of-a-name) | error | A handler's brackets hold a value instead of a name | `patina-sema/items.rs` |
 | [P0509](p05.md#p0509-on-press-or-on-release-doesnt-say-which-input-action) | error | `on press` or `on release` doesn't say which input action | `patina-sema/items.rs` |
 | [P0510](p05.md#p0510-on-every-is-given-something-other-than-a-time) | error | `on every` is given something other than a time | `patina-sema/check.rs` |
-| [P0511](p05.md#p0511-an-event-carries-a-value-of-a-type-it-cant-send) | error | An event carries a value of a type it can't send | `patina-sema/items.rs` |
+| [P0511](p05.md#p0511-an-event-carries-a-value-of-a-type-it-cant-send) | error | An event carries a value of a type it can't send | `patina-sema/items.rs`, `patina-sema/prelude.rs` |
 | [P0512](p05.md#p0512-a-requests-value-is-of-a-kind-a-request-cant-carry) | error | A request's value is of a kind a request can't carry | `patina-sema/items.rs` |
 | [P0513](p05.md#p0513-a-requests-first-value-isnt-the-player-who-sent-it) | error | A request's first value isn't the player who sent it | `patina-sema/items.rs` |
 | [P0514](p05.md#p0514-a-local-action-is-heard-outside-client-code) | error | A Local action is heard outside client code | `patina-sema/items.rs` |
@@ -199,6 +206,7 @@ under.
 | [P0516](p05.md#p0516-client-codes-press-is-marked-predicted) | error | Client code's press is marked `predicted` | `patina-sema/items.rs` |
 | [P0517](p05.md#p0517-client-codes-release-names-how-long-it-was-held) | error | Client code's release names how long it was held | `patina-sema/items.rs` |
 | [P0518](p05.md#p0518-a-block-timers-chance-is-written-as-an-if) | warning | A block timer's chance is written as an `if` | `patina-sema/blocks.rs` |
+| [P0519](p05.md#p0519-a-value-from-a-players-screen-is-kept-without-being-checked) | warning | A value from a player's screen is kept without being checked | `patina-sema/screen_values.rs` |
 | [P0601](p06.md#p0601-there-is-no-asset-or-no-component-by-that-name) | error | There is no asset, or no component, by that name | `patina-manifold/screens.rs`, `patina-sema/items.rs` |
 | [P0602](p06.md#p0602-a-screen-names-a-var-the-component-doesnt-have) | error | A screen names a var the component doesn't have | `patina-manifold/screens.rs`, `patina-sema/items.rs` |
 | [P0603](p06.md#p0603-a-screen-shows-a-var-that-isnt-sync) | error | A screen shows a var that isn't `sync` | `patina-manifold/screens.rs` |
@@ -206,7 +214,7 @@ under.
 | [P0605](p06.md#p0605-a-screen-counts-down-to-something-that-isnt-a-moment) | error | A screen counts down to something that isn't a `Moment` | `patina-manifold/screens.rs` |
 | [P0606](p06.md#p0606-an-asset-is-declared-only-by-a-mod-this-one-doesnt-depend-on) | error | An asset is declared only by a mod this one doesn't depend on | `patina-sema/items.rs` |
 | [P0608](p06.md#p0608-a-type-is-named-from-a-mod-this-one-doesnt-depend-on) | error | A type is named from a mod this one doesn't depend on | `patina-sema/items.rs` |
-| [P0609](p06.md#p0609-two-dependencies-both-have-a-type-by-that-name) | error | Two dependencies both have a type by that name | `patina-sema/items.rs` |
+| [P0609](p06.md#p0609-two-dependencies-both-have-a-type-by-that-name) | error | Two dependencies both have a type by that name | `patina-sema/check.rs`, `patina-sema/items.rs`, `patina-sema/prelude.rs` |
 | [P0610](p06.md#p0610-a-data-file-cant-be-read) | error | A data file can't be read | `patina-sema/data.rs` |
 | [P0611](p06.md#p0611-a-data-files-value-is-not-of-the-fields-type) | error | A data file's value is not of the field's type | `patina-sema/data.rs` |
 | [P0612](p06.md#p0612-a-data-file-writes-a-field-the-struct-doesnt-have) | error | A data file writes a field the struct doesn't have | `patina-sema/data.rs` |
@@ -221,8 +229,14 @@ under.
 | [P0621](p06.md#p0621-an-optional-dependencys-name-is-used-outside-if-mod) | error | An optional dependency's name is used outside `if mod` | `patina-sema/interface.rs` |
 | [P0622](p06.md#p0622-if-mod-names-a-mod-that-isnt-a-dependency) | error | `if mod` names a mod that isn't a dependency | `patina-sema/check.rs` |
 | [P0623](p06.md#p0623-if-mod-names-a-required-dependency) | warning | `if mod` names a required dependency | `patina-sema/check.rs` |
+| [P0624](p06.md#p0624-a-data-files-script-names-no-world-components-function-that-computes-only) | error | A data file's `Script` names no world component's function that computes only | `patina-sema/data.rs` |
 | [P0625](p06.md#p0625-a-blocks-state-names-a-property-or-value-its-definition-doesnt-declare) | error | A block's state names a property or value its definition doesn't declare | `patina-sema/blocks.rs` |
 | [P0626](p06.md#p0626-a-screen-shows-an-owners-var-under-another-subject) | warning | A screen shows an owner's var under another subject | `patina-manifold/screens.rs` |
+| [P0628](p06.md#p0628-a-brain-names-something-a-creature-running-it-doesnt-carry) | error | A brain names something a creature running it doesn't carry | `patina-sema/brains.rs` |
+| [P0629](p06.md#p0629-a-block-needs-an-inventory-and-its-definition-names-no-layout) | error | A block needs an `Inventory` and its definition names no layout | `patina-sema/blocks.rs` |
+| [P0630](p06.md#p0630-a-script-removes-or-un-syncs-a-var-a-screen-shows) | error | A script removes or un-syncs a var a screen shows | `patina-manifold/screens.rs` |
+| [P0631](p06.md#p0631-any-marks-a-field-that-isnt-a-list-of-refs) | error | `any` marks a field that isn't a list of refs | `patina-sema/prelude.rs` |
+| [P0632](p06.md#p0632-a-kind-of-data-holds-a-trait-no-struct-can-offer) | error | A kind of data holds a trait no struct can offer | `patina-sema/data_traits.rs` |
 | [P0701](p07.md#p0701-an-amounts-var-doesnt-start-at-zero) | error | An amount's var doesn't start at zero | `patina-sema/items.rs` |
 | [P0702](p07.md#p0702-a-function-fails-with-something-other-than-an-enum) | error | A function fails with something other than an enum | `patina-sema/items.rs` |
 | [P0703](p07.md#p0703-a-call-that-can-fail-isnt-handled) | error | A call that can fail isn't handled | `patina-sema/check.rs` |
@@ -267,7 +281,7 @@ under.
 | [P0815](p08.md#p0815-a-structs-function-or-one-added-with-extend-waits) | error | A struct's function, or one added with `extend`, waits | `patina-sema/check.rs` |
 | [P0816](p08.md#p0816-a-defer-tries-to-leave-its-block-or-decide-the-result) | error | A `defer` tries to leave its block or decide the result | `patina-sema/check.rs` |
 | [P0817](p08.md#p0817-two-waiting-functions-or-two-waits-got-one-id) | error | Two waiting functions, or two waits, got one id | `patina-db/lib.rs` |
-| [P0818](p08.md#p0818-a-traits-function-waits) | error | A trait's function waits | `patina-sema/items.rs` |
+| [P0818](p08.md#p0818-a-traits-function-waits) | error | A trait's function waits | `patina-sema/items.rs`, `patina-sema/prelude.rs` |
 | [P0819](p08.md#p0819-a-loop-over-entities-or-a-map-waits-inside-it) | error | A loop over entities or a map waits inside it | `patina-sema/check.rs` |
 | [P0820](p08.md#p0820-a-wait-for-an-event-this-compiler-doesnt-wait-for) | error | A wait for an event this compiler doesn't wait for | `patina-sema/check.rs` |
 | [P0821](p08.md#p0821-a-loop-never-waits-and-never-ends) | error | A loop never waits and never ends | `patina-sema/check.rs` |
@@ -295,12 +309,12 @@ under.
 | [P0846](p08.md#p0846-predicted-code-reads-a-setting-only-the-server-can-resolve) | error | Predicted code reads a setting only the server can resolve | `patina-sema/predict.rs` |
 | [P0847](p08.md#p0847-predicted-code-passes-on-the-entity-the-aim-hit) | error | Predicted code passes on the entity the aim hit | `patina-sema/predict.rs` |
 | [P0848](p08.md#p0848-predicted-code-asks-worldall) | error | Predicted code asks `world.all` | `patina-sema/predict.rs` |
-| [P0849](p08.md#p0849-a-call-through-a-trait-in-a-predicted-handler) | error | A call through a trait in a predicted handler | `patina-sema/predict.rs` |
+| [P0849](p08.md#p0849-a-call-through-a-trait-outside-server---in-a-predicted-handler) | error | A call through a trait outside `server { }` in a predicted handler | `patina-sema/predict.rs` |
 | [P0850](p08.md#p0850-client-code-changes-a-needed-components-var) | error | Client code changes a needed component's var | `patina-sema/check.rs` |
 | [P0851](p08.md#p0851-a-motions-values-are-too-large-for-the-engine) | error | A motion's values are too large for the engine | `patina-sema/items.rs` |
 | [P0852](p08.md#p0852-on-frame-in-a-server-component) | error | `on frame` in a server component | `patina-sema/items.rs` |
 | [P0853](p08.md#p0853-client-code-hears-an-event-it-cant) | error | Client code hears an event it can't | `patina-sema/items.rs` |
-| [P0854](p08.md#p0854-client-code-does-what-only-the-server-does) | error | Client code does what only the server does | `patina-sema/client.rs` |
+| [P0854](p08.md#p0854-client-code-does-what-only-the-server-does) | error | Client code does what only the server does | `patina-sema/check.rs`, `patina-sema/client.rs` |
 | [P0856](p08.md#p0856-client-code-reads-a-var-only-the-server-has) | error | Client code reads a var only the server has | `patina-sema/check.rs` |
 | [P0857](p08.md#p0857-a-client-components-var-is-sync) | error | A client component's var is `sync` | `patina-sema/client.rs` |
 | [P0858](p08.md#p0858-a-server-component-needs-a-client-component) | error | A server component needs a client component | `patina-sema/client.rs` |
@@ -329,24 +343,31 @@ under.
 | [P0883](p08.md#p0883-an-items-held-state-read-outside-client-code) | error | An item's held state read outside client code | `patina-sema/check.rs` |
 | [P0884](p08.md#p0884-client-code-reads-an-items-plain-var) | error | Client code reads an item's plain var | `patina-sema/check.rs` |
 | [P0885](p08.md#p0885-on-catch_up-waits) | error | `on catch_up` waits | `patina-sema/check.rs` |
-| [P0902](p09.md#p0902-a-quantity-is-counted-in-ticks-or-in-a-unit-the-compiler-doesnt-know) | error | A quantity is counted in ticks, or in a unit the compiler doesn't know | `patina-sema/items.rs` |
+| [P0886](p08.md#p0886-an-events-name-isnt-written-out) | error | an event's name isn't written out | `patina-sema/check.rs` |
+| [P0887](p08.md#p0887-an-events-field-has-no-key-or-has-it-twice) | error | an event's field has no key, or has it twice | `patina-sema/check.rs` |
+| [P0888](p08.md#p0888-an-events-field-isnt-a-scalar) | error | an event's field isn't a scalar | `patina-sema/check.rs` |
+| [P0889](p08.md#p0889-undo-isnt-written-at-the-call) | error | `undo:` isn't written at the call | `patina-sema/check.rs` |
+| [P0890](p08.md#p0890-a-loop-never-waits) | warning | A loop never waits | `patina-sema/check.rs` |
+| [P0891](p08.md#p0891-client-code-opens-a-screen-that-shows-syncviewers-state) | error | Client code opens a screen that shows `sync(viewers)` state | `patina-sema/check.rs` |
+| [P0902](p09.md#p0902-a-quantity-is-counted-in-ticks-or-in-a-unit-the-compiler-doesnt-know) | error | A quantity is counted in ticks, or in a unit the compiler doesn't know | `patina-sema/items.rs`, `patina-syntax/grammar.rs` |
 | [P0903](p09.md#p0903-values-of-this-kind-cant-be-compared-or-matched) | error | Values of this kind can't be compared or matched | `patina-sema/check.rs` |
 | [P0904](p09.md#p0904-only-a-function-named-by-its-name-can-be-called) | error | Only a function named by its name can be called | `patina-sema/check.rs` |
 | [P0905](p09.md#p0905-a-host-function-this-host-doesnt-build-yet-is-called) | warning | A host function this host doesn't build yet is called | `patina-sema/check.rs` |
 | [P0906](p09.md#p0906-a-list-cant-be-made-or-looped-over-like-this) | error | A list can't be made or looped over like this | `patina-sema/check.rs` |
 | [P0907](p09.md#p0907-a-for-loops-over-an-empty-list-written-in-place) | error | A `for` loops over an empty list written in place | `patina-sema/check.rs` |
-| [P0908](p09.md#p0908--gives-a-value-or-at_most-limits-a-wait-other-than-wait-until) | error | `?.` gives a value, or `at_most:` limits a wait other than `wait until` | `patina-sema/check.rs` |
-| [P0909](p09.md#p0909-another-components-var-is-read-directly) | error | Another component's var is read directly | `patina-sema/check.rs` |
+| [P0908](p09.md#p0908--on-an-items-own-stack-or-another-worlds-component-gives-a-value-or-at_most-limits-a-wait-other-than-wait-until) | error | `?.` on an item's own stack or another world's component gives a value, or `at_most:` limits a wait other than `wait until` | `patina-sema/check.rs` |
+| [P0909](p09.md#p0909-another-mods-component-is-read-in-client-code) | error | Another mod's component is read in client code | `patina-sema/check.rs` |
 | [P0910](p09.md#p0910-with-narrows-the-success-of-a-call-that-can-fail) | error | `with` narrows the success of a call that can fail | `patina-sema/check.rs` |
 | [P0912](p09.md#p0912-a-query-names-no-component-trait-or-kind-of-data) | error | A query names no component, trait or kind of data | `patina-sema/check.rs` |
 | [P0913](p09.md#p0913-a-query-is-given-the-wrong-arguments) | error | A query is given the wrong arguments | `patina-sema/check.rs` |
 | [P0914](p09.md#p0914-a-closure-stands-where-a-value-goes) | error | A closure stands where a value goes | `patina-sema/check.rs` |
 | [P0916](p09.md#p0916-a-list-function-is-given-the-wrong-arguments) | error | A list function is given the wrong arguments | `patina-sema/check.rs` |
 | [P0917](p09.md#p0917-a-list-is-ordered-by-something-with-no-order) | error | A list is ordered by something with no order | `patina-sema/check.rs` |
-| [P0918](p09.md#p0918-a-lists-index-isnt-one-bare-value-or-a-parameter-is-written-look) | error | A list's index isn't one bare value, or a parameter is written `look` | `patina-sema/check.rs`, `patina-sema/items.rs` |
+| [P0918](p09.md#p0918-a-lists-or-a-strings-index-isnt-one-bare-value-or-a-parameter-is-written-look) | error | A list's or a string's index isn't one bare value, or a parameter is written `look` | `patina-sema/check.rs`, `patina-sema/items.rs` |
 | [P0919](p09.md#p0919-break-or-continue-isnt-inside-a-loop-it-can-leave) | error | `break` or `continue` isn't inside a loop it can leave | `patina-sema/check.rs` |
 | [P0920](p09.md#p0920-a-map-is-written-or-used-in-a-way-that-isnt-built) | error | A map is written or used in a way that isn't built | `patina-sema/check.rs`, `patina-sema/items.rs` |
 | [P0921](p09.md#p0921-a-range-is-written-or-used-in-a-way-it-cant-be) | error | A range is written or used in a way it can't be | `patina-sema/check.rs` |
+| [P0922](p09.md#p0922-a-range-to-a-lists-count-counts-one-past-its-end) | warning | A range to a list's count counts one past its end | `patina-sema/check.rs` |
 | [P0930](p09.md#p0930-editor-code-is-written-with-pub-or-another-modifier) | error | Editor code is written with `pub` or another modifier | `patina-sema/items.rs` |
 | [P0931](p09.md#p0931-a-brush-offers-a-trait) | error | A brush offers a trait | `patina-sema/items.rs` |
 | [P0933](p09.md#p0933-a-range-is-the-type-of-something-other-than-a-setting) | error | A range is the type of something other than a setting | `patina-sema/items.rs` |
@@ -369,14 +390,14 @@ under.
 | [P0950](p09.md#p0950-a-gizmo-changes-something) | error | A gizmo changes something | `patina-sema/editor.rs` |
 | [P0951](p09.md#p0951-editor-code-waits-starts-a-task-or-emits) | error | Editor code waits, starts a task or emits | `patina-sema/editor.rs` |
 | [P0952](p09.md#p0952-sets-doesnt-name-a-setting) | error | `sets:` doesn't name a setting | `patina-sema/check.rs` |
-| [P0953](p09.md#p0953-an-on-stroke-brush-has-a-fn-mask) | error | An `on stroke` brush has a `fn mask` | `patina-sema/editor.rs` |
+| [P0953](p09.md#p0953-a-brushs-fn-mask-has-no-cell-to-narrow) | error | A brush's `fn mask` has no `cell` to narrow | `patina-sema/editor.rs` |
 | [P0954](p09.md#p0954-a-brushs-cell-reads-the-world-around-it) | error | A brush's `cell` reads the world around it | `patina-sema/editor.rs` |
 | [P0955](p09.md#p0955-randomfrom-isnt-given-a-list-by-its-name) | error | `random(from:)` isn't given a list by its name | `patina-sema/check.rs` |
 | [P0958](p09.md#p0958-editor-code-calls-what-its-sandbox-doesnt-have) | error | Editor code calls what its sandbox doesn't have | `patina-sema/editor.rs` |
 | [P0959](p09.md#p0959-a-gizmo-reads-its-components-var) | error | A gizmo reads its component's var | `patina-sema/editor.rs` |
 | [P0960](p09.md#p0960-a-component-has-two-upgrades) | error | A component has two upgrades | `patina-sema/items.rs` |
 | [P0961](p09.md#p0961-was-names-a-member-the-component-still-has) | error | `was` names a member the component still has | `patina-sema/items.rs` |
-| [P0962](p09.md#p0962-two-vars-give-the-same-old-name) | error | Two vars give the same old name | `patina-sema/items.rs` |
+| [P0962](p09.md#p0962-two-members-give-the-same-old-name) | error | Two members give the same old name | `patina-sema/items.rs` |
 | [P0963](p09.md#p0963-old-is-asked-for-a-var-no-earlier-release-saved) | error | `old` is asked for a var no earlier release saved | `patina-sema/check.rs` |
 | [P0964](p09.md#p0964-an-older-copys-var-is-read-as-if-it-is-always-there) | error | An older copy's var is read as if it is always there | `patina-sema/check.rs` |
 | [P0965](p09.md#p0965-old-is-used-as-a-value) | error | `old` is used as a value | `patina-sema/check.rs` |

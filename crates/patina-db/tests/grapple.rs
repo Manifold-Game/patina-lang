@@ -31,6 +31,7 @@ fn read(rel: &str) -> String {
 
 fn assets() -> Assets {
     let mut a = Assets::parse(&read("examples/assets.txt"));
+    engine::add_base_sockets(&mut a);
     patina_manifold::assets::finish(&mut a);
     a
 }
@@ -127,7 +128,8 @@ fn the_grapple_links_with_its_motion() {
     assert!(has("patina.predicted.Grapple.entity.motion.ended"));
     // `Pull.step` takes the struct's flat values: toward (three floats) and speed,
     // after the body's seven and the step's three (its length, its number and the
-    // body's gravity, E1; base-lib-4), and gives a `Step`: its case,
+    // body's gravity, E1; base-lib-4) and the player's eleven (move and look three
+    // each, rise, four buttons; P4 revised 2026-12-01), and gives a `Step`: its case,
     // `keep`'s velocity and `end`'s reason.
     let step = pir
         .functions
@@ -138,7 +140,8 @@ fn the_grapple_links_with_its_motion() {
     assert_eq!(
         step.params,
         vec![
-            I32, I64, I64, F64, F64, F64, F64, F64, F64, F64, F64, F64, F64, I32, F64, I64, F64
+            I32, I64, I64, F64, F64, F64, F64, F64, F64, F64, F64, F64, F64, I32, F64, I64, F64,
+            F64, F64, F64, F64, F64, F64, F64, I32, I32, I32, I32
         ]
     );
     assert_eq!(step.results, vec![I32, F64, F64, F64, I32]);
@@ -427,9 +430,21 @@ fn the_cost_of_a_motion_in_code() {
     // P5 (night/traces `acbab745`, 2026-12-01; 26,193 and 15,107 before): `aim.trace`'s hit
     // decodes its normal and block and is seven values wider, and the call takes the
     // trace's shape: 253 bytes, all of it core.
+    // P4 revised (motion-input, 2026-12-01; 26,446 and 15,360 before): the step's entry
+    // decodes the player's input after gravity (32 bytes of the call, eleven values)
+    // and passes it to the step: 256 bytes, all of it core.
+    // K1c (motions, 2026-12-04): the checker names a motion's kind whole (`game:pull`), so
+    // the start no longer copies the mod's prefix before it: 45 bytes fewer, all of it core.
+    // hits-spawns (the owner's decision 6, 2026-12-04): the trace's hit carries the region
+    // of the rig it hit, by its key: its tag and text read from the answer, three values
+    // wider, 92 bytes, all of it core. (26,702 and 15,616 before both.)
+    // r7/predicted (P7, 2026-12-05; 26,749 and 15,663 before): the predicted entry keeps
+    // the call's seed and a count of the run's draws in its state block, for `random`
+    // there: 28 bytes, all of it core. r8 (2026-12-05): only a mod whose code draws
+    // keeps them (rung 12); the grapple draws nothing, so the 28 are gone again.
     assert_eq!(
         (one.component.len(), one.core.len()),
-        (26_446, 15_360),
+        (26_749, 15_663),
         "the grapple"
     );
     let s1 = sizes(&one.core);

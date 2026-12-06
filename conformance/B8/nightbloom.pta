@@ -1,0 +1,23 @@
+// B8: `/` always divides exactly (`7 / 2` is 3.5); whole-number division is `div` and the remainder `%`, both rounding down; fractions are plain decimals. Written out whole from examples/decisions/B8/01-is-exact-div-and-for-whole-numbers.decided.pta.
+
+block Nightbloom {
+    let fee = 0.05             // fractions are decimals
+
+    on every ~8min {
+        if block.stage < 4 { block.stage += 1 }
+    }
+
+    on catch_up(missed: int, away: time) {
+        block.stage = min(block.stage + missed div 2, 4)
+    }
+
+    on use(player: Player) {
+        let half = 7 / 2       // 3.5: always the true answer
+        let whole = 7 div 2    // 3
+        let rest = 7 % 2       // 1
+        let cell = -1 div 16   // -1: rounds down, so grids work
+        let place = -1 % 16    // 15
+        let cut = round(100 * fee)
+        player.tell("{half} {whole} {rest} {cell} {place} {cut}")
+    }
+}

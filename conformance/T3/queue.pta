@@ -1,0 +1,31 @@
+// T3: a list's type and value both use square brackets; an empty list is the one place you write the type; anything that might not be there gives a `?`; lists are values; closures compute and loops act. Written out whole from examples/decisions/T3/01-t-and-an-empty-list-says-its-type.decided.pta.
+
+component Enemy {
+    needs health: Health
+}
+
+component Arena {
+    let sizes = [5, 8, 12]            // [int]
+    var queue: [Player] = []          // empty: write the type
+    var backup: [Player] = []
+    sync var waiting = 0
+
+    on player_joined(player: Player) {
+        queue.add(player)
+        waiting = queue.count
+        if let first = queue.first {  // Player? (none when empty)
+            first.tell("You're first in line.")
+        }
+        if let third = queue[2] {     // Player? (never a crash)
+            third.tell("You're third in line.")
+        }
+        backup = queue                // a copy: changing queue leaves it alone
+    }
+
+    on every 2s {
+        // closures compute; loops act
+        let foes = world.all(Enemy).filter(foe => foe.Health.current < 10)
+        for foe in foes { foe.Health.hurt(1.0, by: entity) }
+        if let size = sizes.first { waiting = size }
+    }
+}

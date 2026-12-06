@@ -1,0 +1,45 @@
+// A race over a call that waits for an event: the event comes two seconds in, and
+// the race sees it at once, not at its time arm a minute later. And an event raised
+// before its wait began is not seen.
+component Bell {
+    var running: Task? = none
+    var late: Task? = none
+    var beats = 0
+
+    sync var won = 0
+    sync var won_at = 0
+    sync var early_seen = 0
+
+    event rang
+    event early
+
+    on start {
+        emit early
+        running = start listen()
+        late = start listen_late()
+    }
+
+    fn hear() {
+        wait rang
+    }
+
+    fn listen() {
+        won = wait first {
+            hear() => 1
+            60s => 2
+        }
+        won_at = beats
+    }
+
+    fn listen_late() {
+        let came = wait early, at_most: 3s
+        if came { early_seen = 1 } else { early_seen = 2 }
+    }
+
+    on every 0.1s {
+        beats += 1
+        if beats == 20 {
+            emit rang
+        }
+    }
+}

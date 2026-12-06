@@ -205,6 +205,8 @@ fn set_setting(
                 world,
                 Entity::from_bits(entity).unwrap(),
             );
+            // The hill: a placed thing, by the engine's entity reference.
+            let value = support::placed_reference(world, KOTH_SETTINGS, field, value);
             let batch = manifold_server_state::settings::SettingsBatch {
                 editor: manifold_server_state::settings::Editor::Host,
                 edits: vec![manifold_server_state::settings::SettingEdit {

@@ -38,12 +38,19 @@ as left out on purpose.
 | `manifold:ecs/plugin-systems` | `run-system` | Every handler runs in a system. |
 | `manifold:ecs/resource-bundle` | `read-resource`, `query-entities`, `read-entity-component`, `write-entity-component`, `insert-entity-component`, `read-entity-components` | A component's vars and parts, read and written by a run. |
 | `manifold:ecs/plugin-calls` | `call` | A `pub fn` another mod calls. |
+| `manifold:perms/permissions` | `has`, `level`, `limit`, `own-has`, `own-level`, `own-limit` | `player.may`, `player.is_admin` and `player.limit`, from the server and of `me` from client code (TIER-2 A2). |
+| `manifold:ui/client-ui` | `notify-bytes` | `me.notify` (TIER-2 A3). |
+| `manifold:core/analytics` | `emit` | `analytics.emit` (TIER-2 A4). |
+| `manifold:core/diagnostics` | `log-text` | `print` of a `text`: the log shows its key and arguments (screens-text-1 E5). |
+| `manifold:world/protections` | `protections-of-bytes`, `set-protections-bytes` | `world.protect` and `world.unprotect`: the mod's set read, changed by one area and set again (TIER-2 A7). |
+| `manifold:world/world-edit` | `broken-component-at` | A component a block needs, read in the `on broken` of the block that stood there as it was when the block broke (B3). |
 | `manifold:ecs/plugin-block-calls` | `call-on-block` | A trait a block type offers. |
 | `manifold:ecs/plugin-item-calls` | `call-on-item` | A trait an item offers. |
-| `manifold:interop/calls` | `call`, `offers`, `call-waiting`, `wait-in`, `finish-waiting`, `call-struct` | Calls between mods, the ones that wait, and a dependent's struct. |
+| `manifold:interop/calls` | `call`, `offers`, `call-waiting`, `wait-in`, `finish-waiting`, `call-struct`, `call-script`, `carry-player`, `run-player` | Calls between mods, the ones that wait, a dependent's struct, and a `Script` a dependent's data names; the player whose run a call is part of, carried to the callee and taken there (B6, Q34). |
 | `manifold:interop/plugin-extensions` | `describe`, `invoke` | A `brush`, compiled as an extender of the editor's point. |
 | `manifold:entity/entity` | `archetype-id`, `players`, `submit`, `take-results`, `take-events` | Entity ops as a run's batch, their results, and the engine's events. |
 | `manifold:entity/teams` | `create` | `world.create_team`. |
+| `manifold:entity/brain` | `has-brain` | `Entity with Brain`: whether an entity has a brain (F12, F13). |
 | `manifold:item/containers` | `submit`, `take-results` | Item ops as a run's batch. |
 
 ## Not for a game's script
@@ -54,6 +61,8 @@ as left out on purpose.
 | `manifold:internal/plugin-probe` | `run`, `name` | The same probe's export. |
 | `manifold:ui/plugin-draw` | `plugin-manifest`, `build`, `handle-interaction` | The export of a client plugin, another kind of mod. |
 | `manifold:ui/plugin-ui` | `ui-manifest`, `build-ui-state`, `handle-ui-event` | The export of a UI backend written as code. A Patina mod's screens are data. |
+| `manifold:ui/client-ui` | `notify`, `open`, `close`, `mark-dirty`, `is-open` | The plain-string notice (`me.notify` sends the engine's text, which is translated), and UIs the client owns written as code. A Patina mod's screens are data. |
+| `manifold:world/protections` | `set-protections`, `protections-of` | The plain-string reasons: `world.protect` sends the engine's text, which is translated. |
 | `manifold:ui/ui` | `read-entity-component`, `read-resource`, `write-entity-component`, `write-resource` | What that UI backend reads and writes. |
 | `manifold:entity/gameplay` | `stat-id`, `damage-type-id`, `effect-id` | Id lookups: a script names a stat, damage type or effect by its key, and the compiler resolves it. |
 | `manifold:world/plugin-content-reload` | `content-reload` | A development session's block content reload, followed by the mods that own block content in code. |
@@ -66,16 +75,14 @@ as left out on purpose.
 | `manifold:render/camera` | `set-camera-bindings` | 1 | Drags of the detached camera (look, orbit, pan, dolly) on the mod's own actions. |
 | `manifold:render/world-overlay` | `apply`, `take-events`, `supports-op` | 1 | Shapes that stay, and clicks and hovers on them. |
 | `manifold:entity/settings` | `submit`, `take-results` | 2 | Changing another entity's settings from code. |
-| `manifold:perms/permissions` | `level`, `has`, `limit`, `actor-has`, `own-level`, `own-has`, `own-limit`, `declared` | 2 | Whether a player may do something, and how much. |
+| `manifold:perms/permissions` | `actor-has`, `declared` | 2 | Whether the player behind a run may do something, and the permissions every mod declares. |
 | `manifold:world/block-read` | `get-block`, `read-region`, `chunk-states`, `registry-snapshot`, `registry-hash`, `tables-snapshot` | 2 | Reading many blocks at once, on either side. |
 | `manifold:world/block-transaction` | `submit`, `take-results`, `cancel`, `supports-op`, `hold-chunks`, `release-chunks`, `set-detail-focus` | 2 | Many block edits as one that lands whole or not at all. |
 | `manifold:world/props-view` | `kinds`, `kind`, `get`, `query-box`, `raycast` | 2 | Reading the props placed in the world. |
-| `manifold:world/protections` | `set-protections` | 2 | Areas only some players may edit. |
 | `manifold:world/plugin-edit-policy` | `decide` | 2 | Deciding or refusing each block edit a player asks for. |
 | `manifold:world/plugin-review` | `review-transaction` | 2 | Refusing another mod's or player's bulk edit. |
 | `manifold:world/block-world` | `take-results` | 2 | What the edit policy's own proposals came to. |
 | `manifold:storage/blob-store` | `read`, `write`, `delete`, `list`, `take-completions`, `quota` | 2 | Data kept in the save beyond a component's vars. |
-| `manifold:ui/client-ui` | `notify`, `notify-bytes`, `open`, `close`, `mark-dirty`, `is-open` | 2 | A notice on the player's screen, and UIs the client owns. |
 | `manifold:ui/hud-catalog` | `enumerate-hookable-layers` | 2 | Which built-in HUD layers there are. |
 | `manifold:ui/hud-layout` | `apply-layout` | 2 | Moving or hiding a built-in HUD layer. |
 | `manifold:ui/hud-reskin` | `apply-reskin` | 2 | Restyling a built-in HUD layer. |
@@ -83,7 +90,6 @@ as left out on purpose.
 | `manifold:ui/client-command` | `submit-command` | 2 | A few commands of the player's client. |
 | `manifold:item/items` | `kind-component`, `view` | 2 | An item kind's data, and a stack as it is shown. |
 | `manifold:core/clock` | `now-instant`, `now-system-millis` | 2 | The host's clock. |
-| `manifold:core/analytics` | `emit` | 2 | Recording what happens in a game for its makers. |
 | `manifold:physics/physics` | `raycast`, `cast-rays`, `shape-cast`, `overlap`, `body-state`, `body-mass-properties`, `read-bodies`, `joint-state`, `resolve-id`, `usage`, `submit`, `take-results`, `supports-op` | 3 | Rigid bodies, joints, and asking the physics world what is where. |
 | `manifold:interop/jobs` | `submit`, `submit-kernel`, `cancel`, `cancel-group`, `take-completed`, `take-completed-ext`, `lane-count` | 3 | Work done off the tick. |
 | `manifold:interop/plugin-jobs` | `run-job` | 3 | The export that runs such a job. |

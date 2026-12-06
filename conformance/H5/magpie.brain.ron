@@ -1,0 +1,25 @@
+// H5: a step's clean-up is a `defer`, run however the step ends. Written out whole from
+// examples/decisions/H5/01-defer.decided.pta.
+// magpie.brain.ron: senses, activities, how it chooses, its steps.
+
+Brain(
+    id: "game:magpie",
+    senses: [
+        Items(radius: 16.0, interval_ticks: 20, write: "game:shiny_drop", filter: Unreserved),
+    ],
+    memories: ["game:shiny_drop"],
+    kind: Some(Full(keep_ratio: 0.9, activities: [
+        (id: "game:steal", tree: "game:magpie_steal", rank: Fixed(2),
+         targets: Memory("game:shiny_drop")),
+    ])),
+)
+
+StateTree(
+    id: "game:magpie_steal",
+    root: Sequence(name: "steal", hold: true, steps: [
+        State(name: "grab", tasks: [
+            PickUp(item: Memory("game:shiny_drop"), reach: 1.2, socket: "mouth"),
+        ]),
+        State(name: "hide", tasks: [Script("hide_treasure")]),
+    ]),
+)

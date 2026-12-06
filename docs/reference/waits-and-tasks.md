@@ -103,9 +103,10 @@ component Porter {
 }
 ```
 
-Waiting for another mod's component's events, for a host event other than
-`PathFollower.arrived`, or from a block's code is refused (P0820), and
-waiting for a placed thing's event (`wait listing.bought`) isn't built either. A brain's
+Waiting for another mod's component's events, for a placed thing's event
+(`wait listing.bought`), for a host event other than `PathFollower.arrived`, or from a
+block's code is refused (P0820): a handler hears each (`on listing.bought`), and a task
+that needs one waits `until` a var the handler sets. A brain's
 task can't wait for an event (P0492). A mod that waits for an event needs an engine with `task_event_waits`, or it
 doesn't build.
 
@@ -161,7 +162,10 @@ A call to a function that waits makes the caller wait with it, as one task: if t
 is stopped, every function in it stops. The function must be the component's own, or a
 `needs` component's on the same entity: a waiting function of a component on another
 entity, or of another mod, can't be called yet. Calls that wait nest at most 32 deep; the call
-that would make the 33rd fails the run at that call.
+that would make the 33rd fails the run at that call. In a mod that edits the world or calls
+another mod's functions, a task a player caused keeps that player as one of the 32, so its
+calls nest at most 31 deep. Calling the mod's own components on other entities is not
+calling another mod.
 
 ## `start` and `Task`
 
@@ -208,6 +212,12 @@ component Round {
 A handler or a timer whose code waits runs that code as a task its event starts, in the
 same way: its first lines run in the task system, not inside the event's run.
 
+A task started in a run a player caused (a use, a request, or a call one of those
+started) keeps that player: its edits (`world.set_block`, a fill) act as them, however
+many waits later, as the run's own would, so a script can't make an edit for them that
+they couldn't make. A player who has left by then is asked for by no connection, and the
+engine refuses the edit. A task a timer's run starts edits as the mod.
+
 ## When a resume fails
 
 A paused call runs in stretches: from its start to its first wait, then from one wait to
@@ -219,7 +229,7 @@ it comes in the next. If the last run fails too, the call is dropped without the
 its `defer`s, and the problem says the call is gone. Other paused calls of the same
 function go on.
 
-```patina
+```patina warns=P0890
 component Kiln {
     let turns = 1000
     sync var firing = false
@@ -239,7 +249,8 @@ component Kiln {
 ```
 
 If `turns` is set so high that the loop runs out of fuel, `fired` stays as it was, and
-the cancelled call's `defer` puts `firing` back to `false`.
+the cancelled call's `defer` puts `firing` back to `false`. The loop never waits, so the
+build warns about it (P0890).
 
 ## Paused calls through saves and edits
 

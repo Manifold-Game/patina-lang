@@ -52,6 +52,8 @@ pub const SYS_FN: &str = "patina.sys.timers";
 pub const RUNS: &str = "patina.timer.runs";
 /// `patina.timer.bad(site)`: an interval that is no time above zero is said.
 pub const BAD: &str = "patina.timer.bad";
+/// `on start`'s question to its timer [D5]: whether this is the starting row.
+pub const STARTS: &str = "patina.timer.starts";
 /// The most due timers asked for in one run: the engine hands no more.
 const MOST: i32 = 4096;
 /// A due timer's row: the entity's handle, its lasting id, the component's type
@@ -111,6 +113,9 @@ pub struct Timer {
     pub at: Option<SrcPos>,
     /// Whether its code can meet one of the tick's limits.
     pub limited: bool,
+    /// `on start`'s timer [D5]: a missing need leaves it starting, asked again next
+    /// tick, so the start waits for what it needs.
+    pub starts: bool,
 }
 
 /// A timer's id: the low 32 bits of its name's hash.
@@ -175,6 +180,18 @@ impl Glue<'_> {
         Ok(b.finish())
     }
 
+    /// [`STARTS`]: on the engine's starting row, `on start`'s code runs; on any
+    /// row the timer is answered the longest interval the engine keeps, so it
+    /// comes back long after any world has stopped and runs nothing then.
+    pub fn timer_starts_fn(&self) -> Result<Function, String> {
+        let st = self.timers.ok_or("`on start` with no timer")?;
+        let mut b = FnBuilder::new(STARTS, vec![], vec![ValTy::I32]);
+        b.emit(Inst::SetGlobal(st.interval, i32c(i32::MAX)));
+        let starting = b.set(ValTy::I32, Expr::Op(Operand::Global(st.starting)));
+        b.ret(vec![l(starting)]);
+        Ok(b.finish())
+    }
+
     /// [`BAD`]: the words for an interval that is no time above zero, where the
     /// interval is written, and one second for the interval.
     pub fn timer_bad_fn(&self, m: &mut Module) -> Result<Function, String> {
@@ -232,13 +249,17 @@ impl Glue<'_> {
         let (handle, entity, id) = (b.param(0), b.param(1), b.param(2));
         // The engine hands a timer only for an entity that carries its component.
         // Something that component needs is missing: nothing runs, and the timer
-        // looks again in a second.
+        // looks again in a second. `on start`'s is left unanswered, so it stays
+        // starting and is asked again next tick.
         for &c in t.reach.iter().skip(1) {
             let present = self.carries(&mut b, frames, c, l(handle), l(entity));
             let absent = b.un(UnOp::Eqz, ValTy::I32, l(present));
+            let starts = t.starts;
             b.if_(l(absent), |b| {
-                let rate = b.set(ValTy::I32, Expr::Op(Operand::Global(st.rate)));
-                b.emit(Inst::SetGlobal(st.interval, l(rate)));
+                if !starts {
+                    let rate = b.set(ValTy::I32, Expr::Op(Operand::Global(st.rate)));
+                    b.emit(Inst::SetGlobal(st.interval, l(rate)));
+                }
                 b.ret(vec![]);
             });
         }

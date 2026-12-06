@@ -1,0 +1,54 @@
+// A1: a function that can fail says `fails E` and gives the value; callers match every case, `?? return` or `try`. Written out whole from examples/decisions/A1/01-value-fails-error.decided.pta.
+
+enum BuyError { gone, own_listing, too_poor(need: int), bag_full }
+
+struct Listing {
+    seller: Player
+    item: ItemStack
+    price: int
+}
+
+component Shop {
+    var listings: [int: Listing] = [:]
+    var next_id = 1
+
+    on request sell(player: Player, slot: int, price: int) {
+        if price < 1 { return }
+        let item = player.inventory.take(slot) ?? return
+        listings[next_id] = Listing(seller: player, item, price)
+        next_id += 1
+    }
+
+    pub fn purchase(id: int, buyer: Player) -> Item fails BuyError {
+        let listing = listings.remove(id) ?? fail .gone
+        if listing.seller == buyer { fail .own_listing }
+        let payment = buyer.CoinPurse.withdraw(listing.price) ?? fail .too_poor(listing.price)
+        let kind = listing.item.kind
+        buyer.inventory.give(listing.item) ?? fail .bag_full
+        world.Mail.send_coins(payment, to: listing.seller)
+        return kind
+    }
+
+    // handle every case
+    on request buy(player: Player, id: int) {
+        match purchase(id, buyer: player) {
+            kind: Item      => player.tell("You bought {kind.name}.")
+            .gone           => player.tell("Someone else got there first.")
+            .own_listing    => player.tell("That's your own listing.")
+            .too_poor(need) => player.tell("That costs {need} coins.")
+            .bag_full       => player.tell("Make room in your bag first.")
+        }
+    }
+
+    // or give up quietly
+    on request buy_quietly(player: Player, id: int) {
+        let kind = purchase(id, buyer: player) ?? return
+        player.tell("You bought {kind.name}.")
+    }
+
+    // or fail the same way
+    pub fn buy_for(id: int, player: Player) -> Item fails BuyError {
+        let kind = try purchase(id, buyer: player)
+        return kind
+    }
+}

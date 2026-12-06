@@ -603,7 +603,7 @@ fn what_a_request_cannot_carry() {
                 3,
                 "TaskEntry".to_string(),
                 "P0512",
-                "a request's values are numbers, bools, strings, enum cases, optionals of those, and data records in this compiler".to_string()
+                "a request's values are numbers, bools, strings, enum cases, optionals of those, places, entities and data records in this compiler".to_string()
             ),
             (
                 4,
@@ -894,4 +894,241 @@ pub struct Marker {
         (e.code, e.message.as_str()),
         ("P0615", "there is no tag `base:opens_gates`")
     );
+}
+
+// ---- ids made once from the title (Q7) ---------------------------------------------
+
+/// Q7: a quest written without its `id` is P0613, whose fix writes one made from its
+/// title. Once written, it is the file's: retitling the quest keeps it, and the
+/// chapter checks.
+#[test]
+fn a_quest_without_an_id_is_given_one_made_from_its_title() {
+    let Some(o) = build(&[(
+        "quests/one.ron",
+        &with("(title: \"Seeds of Change\", at: (x: 1, y: 0), tasks: []),"),
+    )]) else {
+        return;
+    };
+    let e = o.only();
+    assert_eq!(
+        said(&e),
+        (
+            7,
+            "(",
+            "P0613",
+            "`Quest` needs `id`",
+            "an id is made once, from the title, and kept when the title changes: progress is saved by it",
+            "Add `id: \"seeds_of_change\"`"
+        )
+    );
+    let fixed = o.fixed();
+    assert!(
+        fixed.contains("(id: \"seeds_of_change\", title: \"Seeds of Change\", at:"),
+        "{fixed}"
+    );
+    // Retitled after: the id stays, and the chapter checks.
+    let retitled = fixed.replace("\"Seeds of Change\"", "\"Seeds of Plenty\"");
+    let Some(o) = build(&[("quests/one.ron", &retitled)]) else {
+        return;
+    };
+    assert!(o.errors().is_empty(), "{:#?}", o.errors());
+    assert!(retitled.contains("id: \"seeds_of_change\""));
+}
+
+/// Q7: a made id is none of its list's others (`a` is taken, so a quest titled "A"
+/// is `a_2`); an apostrophe goes and other marks separate words. A task or a reward,
+/// which has no title, is named by its kind (`Collect` is `collect`, `CoinReward`
+/// `coin_reward`), two of one kind apart. A chapter's own id is its key, in the mod's
+/// namespace.
+#[test]
+fn a_made_id_is_none_of_its_siblings_and_a_task_is_named_by_its_kind() {
+    let fixes = |text: &str| -> Vec<(String, String)> {
+        let Some(o) = build(&[("quests/one.ron", text)]) else {
+            return Vec::new();
+        };
+        o.build
+            .diagnostics
+            .iter()
+            .filter(|d| d.is_error())
+            .map(|d| {
+                (
+                    d.message.clone(),
+                    d.fixes.first().map(|f| f.title.clone()).unwrap_or_default(),
+                )
+            })
+            .collect()
+    };
+    let got = fixes(&with(
+        "(title: \"A\", at: (x: 1, y: 0), tasks: []),
+        (title: \"Night's Watch!\", at: (x: 2, y: 0),
+         tasks: [(kind: Collect(item: \"base:bread\")), (kind: Collect(item: \"base:bread\"))],
+         rewards: [(kind: CoinReward(amount: 5))]),",
+    ));
+    if got.is_empty() && backend().is_none() {
+        return;
+    }
+    let want = |m: &str, f: &str| (m.to_string(), f.to_string());
+    assert_eq!(
+        got,
+        [
+            want("`Quest` needs `id`", "Add `id: \"a_2\"`"),
+            want("`Quest` needs `id`", "Add `id: \"nights_watch\"`"),
+            want("`TaskEntry` needs `id`", "Add `id: \"collect\"`"),
+            want("`TaskEntry` needs `id`", "Add `id: \"collect_2\"`"),
+            want("`Reward` needs `id`", "Add `id: \"coin_reward\"`"),
+        ]
+    );
+    let root = ONE
+        .replace("    id: \"game:one\",\n", "")
+        .replace("QUEST", "");
+    let got = fixes(&root);
+    assert_eq!(
+        got,
+        [want(
+            "`Chapter` needs its `id`: `\"game:<name>\"`",
+            "Add `id: \"game:one\"`"
+        )]
+    );
+}
+
+/// [Q6] A quest that can never open is refused at build. Every `ref` resolves (a missing
+/// one is P0618), so a quest can never open only when it waits on a circle: on one itself
+/// (one requiring itself included), or on a quest that does. The build stops at the
+/// circle, and a chapter with none, however long its chains, builds: each of its quests
+/// opens once those before it are done.
+#[test]
+fn a_quest_that_can_never_open_stops_the_build() {
+    // Waits on itself.
+    let own = "(id: \"b\", title: \"B\", at: (x: 1, y: 0), tasks: [], requires: [\"b\"]),";
+    let Some(o) = build(&[("quests/one.ron", &with(own))]) else {
+        return;
+    };
+    let e = o.only();
+    assert_eq!((e.code, e.message.as_str()), ("P0619", "b requires b."));
+    // Waits on a circle it isn't part of: `e` needs `c`, which `c` and `d` hold in a
+    // circle; the build is refused at the circle that keeps all three shut.
+    let waits = "(id: \"c\", title: \"C\", at: (x: 1, y: 0), tasks: [], requires: [\"d\"]),
+        (id: \"d\", title: \"D\", at: (x: 2, y: 0), tasks: [], requires: [\"c\"]),
+        (id: \"e\", title: \"E\", at: (x: 3, y: 0), tasks: [], requires_any: [\"c\"]),";
+    let Some(o) = build(&[("quests/one.ron", &with(waits))]) else {
+        return;
+    };
+    let e = o.only();
+    assert_eq!(
+        (e.code, e.message.as_str()),
+        ("P0619", "c requires d, which requires c.")
+    );
+    // No circle: a chain through `requires` and `requires_any`, across two chapters,
+    // builds with nothing said.
+    let chain = "(id: \"c\", title: \"C\", at: (x: 1, y: 0), tasks: [], requires: [\"a\"]),
+        (id: \"d\", title: \"D\", at: (x: 2, y: 0), tasks: [], requires_any: [\"a\", \"c\"]),
+        (id: \"e\", title: \"E\", at: (x: 3, y: 0), tasks: [], requires: [\"c\", \"game:two/z\"]),";
+    let two = "Chapter(id: \"game:two\", title: \"Two\", icon: \"game:wheat\", quests: [
+        (id: \"z\", title: \"Z\", at: (x: 0, y: 0), tasks: [], requires: [\"game:one/d\"]),
+    ])";
+    let Some(o) = build(&[("quests/one.ron", &with(chain)), ("quests/two.ron", two)]) else {
+        return;
+    };
+    assert!(o.errors().is_empty(), "{:#?}", o.errors());
+}
+
+/// [`TYPES`] with `requires_any` marked `any`: one of the quests it names is enough
+/// [Q39; the owner's decision, 2026-12-05].
+fn marked() -> String {
+    TYPES.replace("    requires_any:", "    any requires_any:")
+}
+
+/// Q39: a circle with a way out builds once `requires_any` is marked `any`. `b` needs
+/// `c` or `a`, and `c` needs `b`: `a` waits on nothing, so `b` opens after it and `c`
+/// after `b`. Unmarked, the same chapter is refused at its circle, the check taking
+/// `requires_any` as a hard edge.
+#[test]
+fn a_circle_with_a_way_out_through_an_any_field_builds() {
+    let escape =
+        "(id: \"b\", title: \"B\", at: (x: 1, y: 0), tasks: [], requires_any: [\"c\", \"a\"]),
+        (id: \"c\", title: \"C\", at: (x: 2, y: 0), tasks: [], requires: [\"b\"]),";
+    let Some(o) = build_types(&marked(), &[("quests/one.ron", &with(escape))]) else {
+        return;
+    };
+    assert!(o.errors().is_empty(), "{:#?}", o.errors());
+    let Some(o) = build(&[("quests/one.ron", &with(escape))]) else {
+        return;
+    };
+    let e = o.only();
+    assert_eq!(
+        (e.code, e.message.as_str()),
+        ("P0619", "b requires_any c, which requires b.")
+    );
+    // A way out further off: `d` needs `e` or `f`, `e` needs `d`, and `f` needs `a`.
+    let longer =
+        "(id: \"d\", title: \"D\", at: (x: 1, y: 0), tasks: [], requires_any: [\"e\", \"f\"]),
+        (id: \"e\", title: \"E\", at: (x: 2, y: 0), tasks: [], requires: [\"d\"]),
+        (id: \"f\", title: \"F\", at: (x: 3, y: 0), tasks: [], requires: [\"a\"]),";
+    let Some(o) = build_types(&marked(), &[("quests/one.ron", &with(longer))]) else {
+        return;
+    };
+    assert!(o.errors().is_empty(), "{:#?}", o.errors());
+}
+
+/// Q39: an `any` field whose every quest waits on the record is no way out. `b` needs
+/// `c` or `d`, and both need `b`: the circle through the first is said, then the one
+/// through the second, each once. A hard `requires` beside the `any` field still holds
+/// alone: `g` needs `a` or `h`, and `h`, which needs `g`.
+#[test]
+fn a_circle_whose_any_field_has_no_way_out_is_refused() {
+    let none_out =
+        "(id: \"b\", title: \"B\", at: (x: 1, y: 0), tasks: [], requires_any: [\"c\", \"d\"]),
+        (id: \"c\", title: \"C\", at: (x: 2, y: 0), tasks: [], requires: [\"b\"]),
+        (id: \"d\", title: \"D\", at: (x: 3, y: 0), tasks: [], requires: [\"b\"]),";
+    let Some(o) = build_types(&marked(), &[("quests/one.ron", &with(none_out))]) else {
+        return;
+    };
+    let got: Vec<(&str, String)> = o
+        .errors()
+        .into_iter()
+        .map(|e| (e.code, e.message))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            ("P0619", "b requires_any c, which requires b.".to_string()),
+            ("P0619", "d requires b, which requires_any d.".to_string()),
+        ]
+    );
+    let hard = "(id: \"g\", title: \"G\", at: (x: 1, y: 0), tasks: [], requires: [\"h\"], requires_any: [\"a\", \"h\"]),
+        (id: \"h\", title: \"H\", at: (x: 2, y: 0), tasks: [], requires: [\"g\"]),";
+    let Some(o) = build_types(&marked(), &[("quests/one.ron", &with(hard))]) else {
+        return;
+    };
+    let e = o.only();
+    assert_eq!(
+        (e.code, e.message.as_str()),
+        ("P0619", "g requires h, which requires g.")
+    );
+}
+
+/// Q39: `any` marks a list of `ref`s; on any other field it is an error at the word.
+#[test]
+fn any_marks_only_a_list_of_refs() {
+    for (field, name) in [
+        ("any tags: [string] = []", "tags"),
+        ("any count: int = 0", "count"),
+    ] {
+        let types = TYPES.replace(
+            "    optional: bool = false\n",
+            &format!("    optional: bool = false\n    {field}\n"),
+        );
+        let Some(o) = build_types(&types, &[]) else {
+            return;
+        };
+        let e = o.only();
+        assert_eq!(
+            (e.code, e.token.as_str(), e.message.clone()),
+            (
+                "P0631",
+                "any",
+                format!("`any` marks a list of `ref`s, and `{name}` isn't one")
+            )
+        );
+    }
 }

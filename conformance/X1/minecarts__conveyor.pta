@@ -1,0 +1,9 @@
+// X1: minecarts' conveyor, the other `Conveyor` frostcraft sees. Written out whole from examples/decisions/X1/01-bare-names-from-your-mod-and-its-dependencies-qu.decided.pta.
+
+pub component Conveyor {
+    pub var carts = 0
+
+    pub fn slow() {
+        carts = 0
+    }
+}

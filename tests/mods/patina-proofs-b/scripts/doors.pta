@@ -1,0 +1,48 @@
+// Two doors raise one event; a listener races an arm on each, and the raising
+// door's arm wins: the arms are told apart by the raise's entity. The test arms one
+// door (its `armed` setting), which opens a second later.
+component Door {
+    let armed = 0
+
+    sync var hits = 0
+    var beats = 0
+
+    event opened
+
+    on every 1s {
+        beats += 1
+        if armed == 1 && beats == 3 {
+            emit opened
+        }
+    }
+
+    pub fn hit() {
+        hits += 1
+    }
+}
+
+component Listener {
+    var running: Task? = none
+    var started = false
+    sync var won = 0
+
+    on every 1s {
+        if !started && world.all(Door).count == 2 {
+            started = true
+            running = start listen()
+        }
+    }
+
+    fn listen() {
+        let doors = world.all(Door)
+        if let a = doors.first {
+            if let b = doors.last {
+                won = wait first {
+                    a.Door.opened => 1
+                    b.Door.opened => 2
+                }
+                if won == 1 { a.Door.hit() } else { b.Door.hit() }
+            }
+        }
+    }
+}

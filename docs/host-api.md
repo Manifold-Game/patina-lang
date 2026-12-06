@@ -29,7 +29,9 @@ already reached most of it, and the script-host-access layer (engine spec
 | `World.players` (all), what a player aims at | `entity.players`, `entity.aim-of` |
 | Server `on press` and `on release` (not predicted) | bridged resource `manifold:played_input_view` |
 | `World.block_at` (committed state) | `block-read.get-block` |
-| `wait world.fill(area, with:)` | `world-edit.fill`; `tasks.pause-on` on its job until `World.fill_done` |
+| `wait world.fill(area, with:)` | `world-edit.fill`, or `world-edit.edit-area` where the engine has it (a shape's mask, `undo:`); `tasks.pause-on` on its job until `World.fill_done` |
+| `wait world.replace(@a, with: @b, in: area)` | `world-edit.edit-area` with `replace`; paused as a fill |
+| `wait edit.revert()` | `world-edit.revert` of the edit's job; paused as a fill |
 | Rays against physics bodies | `physics.raycast`, `shape-cast`, `overlap` |
 | `Player.receive`, `Container.put`, count | `containers.submit`, `containers.count` |
 | `play_sound` from the server | `sound-events.emit` |
@@ -71,8 +73,9 @@ Later layers add their own rows to `host.json`: `print`, faults and costs
 
 ## Still missing or different
 
-- **Five partial rows** stay follow-ups outside these layers: `Loot.roll`, `make_noise`,
-  `Inventory.drop_all`, `Mail.send_item` and `Carrier.take` / `drop_here`.
+- **Four partial rows** stay follow-ups outside these layers: `Loot.roll`, `make_noise`,
+  `Mail.send_item` and `Carrier.take` / `drop_here`. `Inventory.drop_all` drops a block's
+  own container (B3); an entity's inventory isn't dropped, and the run fails in words.
 - **Teams:** a team created in a run can't be used by that run (its id is reserved at
   the call, and the team exists from the next tick); joins, leaves and disbands are seen
   at once.
@@ -101,7 +104,8 @@ language rules are in [decisions](decisions.md); these are the compiler's side o
 - **Components compile to parts**, one engine component per audience in use: the base
   part `<mod>:<component>` holds the server-only vars, and each synced audience is
   `<mod>:<component>--<audience>` (`--public`, `--owner`, `--party`, `--viewers`,
-  `--team-<kind>`). Bindings, the inspector and diagnostics use the component's own name.
+  `--team-<kind>`, where `<kind>` is the team kind's type id, the FNV-1a of its key, in
+  16 lowercase hex digits: `sync(Party)` with `Party` keyed `base:party`). Bindings, the inspector and diagnostics use the component's own name.
   `--` in a component key is reserved for parts: the engine refuses a declared key
   containing `--` that names no part. A var whose audience changes moves to another part
   and starts again from its starting value (reported as unconvertible in the persist
@@ -212,10 +216,12 @@ Names are `Kind.name`; a bare name takes the kind before it.
 |---|---|
 | `Amount.burn`, `merge`, `split`, `mint`, `held_value` | An amount held in a run: `x.burn(reason:)`, `held.merge(other)`, `held.split(n)`, `Coins.mint(n, reason:)`, `.value` [O7]. |
 | `Amount.put`, `take`, `value_of` | An amount kept in a var, or a map entry holding one: `self.coins.merge(x)`, `.split(n)`, `.value` [O7]. |
+| `Amount.take_from_block`, `put_into_block`, `block_value_of` | Coins, or a map of items or coins, in a component a block needs: its cell ops in a block's run are the run's own cell's, in the engine's item cells on the block, and in the `on broken` of the block that stood there what it held when it broke (`crates/patina-manifold/src/block_cells.rs`) [B3]. |
 | `Amount.held_kind`, `lift` | `inventory.take(slot)`, `carrier.take()`, a `given` stack [A6, H6]. |
 | `Amount.mint_stack` | `ItemStack.mint(kind, count:, reason:)`. |
 | `Amount.roll_loot` | `Loot.roll(@table)`, a loop's list or a local's (`let drops = …`), each stack read with `held_kind` and `held_value` [B7; blocks-1b]. |
 | `Amount.place` | `inventory.give(stack)`, `container.put`, `put_or_drop`, `world.drop`. |
+| `Block.pause_timer_in`, `resume_timer_in` | A block's `on every` whose code opens with a check of the world: held in a world where the check returns, and let go there once the check, asked again, goes on (feature `block_timer_guards`; owner, 2026-12-05) [B4]. |
 | `Block.default_value` | `world.set_block(at, to: @…)` [B6]. |
 | `Block.prop`, `prop_slot`, `with_prop` | Reading and writing a block's properties: `block.lit`, `block.lit = true` [B1]. |
 | `Block.raise` | `emit` inside a block's code [B3]. |
@@ -232,11 +238,13 @@ Names are `Kind.name`; a bare name takes the kind before it.
 | `Diagnostics.enter`, `leave`, `failing`, `print`, `report` | Every run's frame, its failure, `print`, and a fault in client code [D11]. |
 | `Entity.apply_effect_for` | `entity.apply_effect(effect, for: 3s)`, and base's `Effects.apply(e, for:)`: the `ApplyEffectFor` op the glue writes for an effect given a time (reach-1); its own member since bulk-14 (base-lib-1's ask E9). |
 | `Entity.asset_id`, `asset_key` | An asset named or read as a setting: `@base:stone`, `world.set_block(at, to:)`, `block.near`. |
+| `Entity.call_each` | A loop whose body only calls one trait function on each thing it found, with arguments that don't change in the loop (`for t in world.all(Counted) { t.tick(3) }`): one `call-each` for other mods' things, in the order given, an outcome a thing (lists-seams S6, `c43bebeb`; e2e `crossmod::a_loop_of_trait_calls_is_one_call_each`). The owner's batch call, `specs/trait-calls.md` B1 (2026-11-15), is this loop: no form of its own is written [reach, 2026-12-04]. |
 | `Entity.call_on` | A call on a thing found by `world.all(Trait, within:, of:)`, or on a cell [X3]. |
 | `Entity.check_ops` | Every entity op, checked at the call before it is submitted [A2]. |
 | `Entity.emit` | `emit` of a `sync` event [C9]. |
 | `Entity.face` | `entity.look_at(at)` [H6]. |
 | `Entity.frame_of` | `entity.socket(@…)` in client code [P6]. |
+| `Entity.hit` | `entity.damage(amount, kind:, by:, region: r)` with a region: an exact hit on that region of the entity's rig, `DealDamage` and the region's key (`EntityOp::DealHit`); its tag and per-region resource apply and the entity's `Vitals.hit` follows its `damaged`. A region that is `none` when the call runs is area damage, and a call that leaves `region:` out is the area damage it always was, byte for byte [P5; owner-hits, 2026-12-05]. |
 | `Entity.input_held`, `input_value` | `entity.input.held(@a)` and `entity.input.value(@a)` (and `player.input`'s) in server and predicted code; client code's reads are this machine's own action states [P1, D5; client-team]. |
 | `Entity.offering`, `offering_near` | `world.all(Component)`, `world.all(Trait, within:, of:)` [dec:1459-1461]. |
 | `Entity.play` | `entity.play_animation(@…)` [H6]. |
@@ -245,15 +253,18 @@ Names are `Kind.name`; a bare name takes the kind before it.
 | `Entity.read_drop` | `drop.kind`, `drop.count`, `drop.dropped_by` [H6]. |
 | `Entity.ref_of` | `world.carrier`, `player.realm`. |
 | `Entity.reserve_ids`, `spawn_as` | `world.spawn(prefab, at:)`, which keeps the entity it will be [dec:369-372]. |
+| `Entity.spawn_with` | `world.spawn(prefab, at:, with: Bug(speed: 2.0))`: the spawn, its new thing carrying the mod's component `Bug` from its first tick, each var as given or as declared, written as the run writes the component's parts back (`EntityOp::SpawnWith`) [TIER-2 D6; reach, 2026-12-04]. |
+| `Entity.world_space` | `world`, `realm` and what reads them (`world.space`, `world.players`, `world.carrier`, `world.spawn`, `world.tell`, a query's region): the world the code's entity is in (`space-of`, `manifold:world/world-spaces`), the default world for code with none [O8; reach, 2026-12-04]. |
 | `Entity.resolve` | An entity kept across a `wait`, found again [T6]. |
 | `Entity.start_motion_until_released` | `entity.motion.start(m, until: .released(@action))` [P4]. |
 | `Events.take`, `handled`, `handled_parts` | Every declared handler's events; a block's timer and catch-up cells, each run alone [D06]. |
 | `Inventory.of`, `layout`, `room_for` | `inventory.has`, `count`, `take(slot)`, `has_room_for` [A6]. |
+| `Inventory.block_count`, `block_room_for`, `lift_from_block`, `place_into_block`, `drop_all_from_block` | A block's container, which its code names by needing an `Inventory` (`needs storage: Inventory`), its layout the definition's (`manifold:container_layout`): `has`, `count`, `has_room_for`, `take(slot)`, `give` and `drop_all()` on it in a block's run are the run's own cell's, and in the `on broken` of the block that stood there read and take what it held when it broke (`crates/patina-manifold/src/block_inventory.rs`) [B3; the owner's decision, 2026-12-04]. |
 | `Item.read_state`, `write_state` | An item's vars (`item Lantern { var fuel = … }`): read from the run's stack when it starts, each changed part written back when it ends [O6; items-1]. |
 | `Item.active_with`, `state_of` | The run's item found among its holder's active items: an item task's by its lasting identity, a predicted handler's by the call's ordinal; a predicted handler's synced vars read as the player's machine shows them [O6; items-1]. |
 | `Item.call_on` | `item.Trait?.f(…)` in an item's code: a trait's function on the run's own stack, through the one item component of its kind that offers it; nothing when none does [items-1, R12.5]. |
 | `Client.held_items`, `held_state` | `me.Wand` in client code: the local player's first active wand and its synced vars, as their machine shows them [items-1, R12.3]. |
-| `Camera.set_mode`, `set_pose`, `set_fly_speed` | `camera.set_mode(.top_down)`, `camera.move_to(place, yaw:, pitch:, fov:, over:)` and `camera.set_fly_speed(speed)` in client code [tier 1]: angles in radians as the engine takes them, the field of view held to 10..150 degrees, the blend to 10 s, the speed to 1,000. A refusal is a problem in the script log with its line and the engine's reason, and ends the handler. |
+| `Camera.set_mode`, `set_pose`, `set_fly_speed` | `camera.set_mode(.top_down)`, `camera.move_to(place, yaw:, pitch:, fov:, over:)` and `camera.set_fly_speed(speed)` in client code [tier 1]: angles in radians as the engine takes them (a `yaw` or `pitch` left out is the camera's own, worked out from the view's forward), the field of view held to 10..150 degrees, the blend to 10 s, the speed to 1,000. A refusal is a problem in the script log with its line and the engine's reason, and ends the handler. |
 | `Input.push_context`, `pop_context`, `context_active` | `me.input.enter(@game:placing)`, `leave` and `in` in client code: the context's key, an `InputContext` asset of the mod's `data/declarations/contexts.ron` [tier 1]. A refused `enter` is a problem in the script log with its line and the engine's reason, and ends the handler. |
 | `Client.trace` | `camera.trace(toward:, within:, hits:)` and `pointer.entity(within:)` in client code [tier 1]: from the camera's eye or along the pointer's ray, the direction made one long, `within` held to 4,096 blocks, overlays not asked for; the hit's point worked out from the distance, its entity by this machine's handle. |
 | `Input.rumble` | `me.rumble(low:, high:, for:)` in client code: a `rumble`, each motor held to 0..1 and the time to a `u16` of milliseconds [tier 1]. No host plays one yet. |
@@ -263,15 +274,16 @@ Names are `Kind.name`; a bare name takes the kind before it.
 | `Player.receive` | `player.receive(stack)`. |
 | `Reaction.server_begin`, `server_end` | `server { }` in predicted code [P2]. |
 | `Reaction.has_tag`, `set_tag` | `entity.tags.contains(@t)` in predicted code outside `server { }`, and `entity.tags.add(@t)` and `remove(@t)`, only on its own body [P3; owner 2026-11-21; tags-and-cues]. |
-| `Screen.open`, `open_for`, `open_local`, `close`, `close_local`, `is_open` | `player.open_screen(@s, on:)`, `team.open_screen`, `world.open_screen` (`open_for`), `me.open_screen` and `me.close_screen` in client code (`open_local`, `close_local`), `close_screen`, `has_screen_open` [C5; items-screens-1]. |
+| `Screen.open`, `open_for`, `open_local`, `close`, `close_local`, `is_open`, `is_open_local` | `player.open_screen(@s, on:)`, `team.open_screen`, `world.open_screen` (`open_for`), `me.open_screen`, `me.close_screen` and `me.has_screen_open` in client code (`open_local`, `close_local`, `is_open_local`), `close_screen`, `has_screen_open` [C5; items-screens-1; client-screen-open]. |
 | `Team.members` | `entity.players` on a team's entity [M6]. |
 | `World.block_at`, `set_block`, `break_block`, `can_edit`, `count_near` | `world.block_at`, `is_empty`, `set_block`, `break_block`, `can_edit`, `block.near` [B6]. |
 | `Entity.offering_on` | `entity.Trait?`: the entity's offering component for a `pub` trait, as a thing, or none [C2, X3; crossmod-1 T, the engine's E6]. |
 | `Mods.loaded` | `if mod name { … }`: whether an optional dependency loaded, as the engine says for the load [X5; crossmod-1 O, the engine's E2]. |
 | `Entity.raise_trait` | `emit` of an event a trait other mods can name promises, by a component offering the trait: the trait's event too, keyed `<trait key>.<event>` (feature `trait_events`) [X3; crossmod-1 E1]. |
-| `World.fill` | `wait world.fill(area, with: @kind)`: the area's box filled over ticks, the task paused on the job until `World.fill_done`, given the count changed or failing `FillError` [B6; world-fill]. |
+| `World.fill`, `edit_area`, `revert` | `wait world.fill(area, with: @kind)`: the area's cells filled over ticks, the task paused on the job until `World.fill_done`, given the count changed or failing `FillError` [B6; world-fill]. Where the engine has `edit_area`, every fill goes through it: a sphere's or a column's cells as a mask of its bounds, `undo: true` (given an `Edit`), and `wait world.replace(@a, with: @b, in: area)`, each cell holding a block of the first type given the second. `wait edit.revert()` is `revert`: the edit undone over ticks, the count changed back [TIER-2 A6]. |
 | `World.component_at`, `set_component` | A block's `needs`: the component's record on the cell, read when a run starts and written back when it changed [B3; blocks-1b]. |
 | `World.now`, `tick`, `tick_rate`, `sun`, `random` | `now()`, `wait`, `on every`, `world.clock`, `random` [A8, T5]. |
+| `World.day`, `set_time_of_day` | `world.clock.day`, `world.clock.day_length` and `world.clock.set(.noon)` (needs `world.set-time`) [TIER-2 A5]. |
 | `World.player_by_id`, `player_by_peer`, `player_of` | A player kept across a `wait`, or handed by an event (feature `player_lookup`). |
 | `World.players`, `scope_carrier` | `world.players`, a list of the world's players (`.count`, `for p in world.players`) [FL C01], and `world.carrier`; `experience.Ledger` and `crypt.Waves` on the experience's and a world's carriers [O8; experience-worlds]. |
 
@@ -280,6 +292,7 @@ Names are `Kind.name`; a bare name takes the kind before it.
 | Event | What reaches it |
 |---|---|
 | `Block.event`, `timer_runs`, `catch_ups`, `script_event` | A block's `on use`, `placed`, `broken`, `neighbour_changed`, `on every`, `on catch_up` and its own events, in their whole-id shapes [B3, B4, B5]. |
+| `Block.timer_held` | A held block timer would have run in a world: its check is asked again there (feature `block_timer_guards`) [B4]. |
 | `Entity.motion_ended` | `predicted on entity.motion.ended(why:)`, a predicted handler's trigger [P4]. |
 | `Entity.equipped`, `unequipped` | An item's `on equipped`, `on unequipped` and `on load`: the bits of its item scope, whose records are `EntityEvent::ItemActive` [O6; items-1]. |
 | `Entity.request`, `Screen.request` | A component's `request` handler, from client code or a screen [A7]. |
@@ -296,6 +309,7 @@ Names are `Kind.name`; a bare name takes the kind before it.
 | `local_player` | `me` in client code [P6]. |
 | `camera_view` | `camera` in client code: its `position`, `forward`, `up` and `fov` [P6; reach-1], and its `mode` [tier 1]. |
 | `pointer_view` | `pointer` in client code: its `free`, `over_view`, `origin`, `direction`, `block` and `face`, and `on_ground(at:)`, worked out from the ray. Its buttons, wheel, modifiers and the cursor's pixels aren't read [P6; tier 1]. |
+| `cursor_target` | `crosshair` in client code: its `block` (the block hit, what breaking acts on) and `place` (the cell in front of the face hit, what placing acts on), each `none` with nothing in reach [reach, 2026-12-04]. |
 | `input_device` | `me.device` (its `prompt_device`, a `Device`) and `me.gamepad` (its `family`, a `Gamepad?`) in client code, and a client component's `on device_changed(to:)`, heard in the frame system on a frame the device differs from the one before. A number past the cases reads as the first `Device` and as `Gamepad.other`; `ui_mode` and `bindings_generation` are not read [tier 1]. |
 | `action_catalog`, `action_states` | Client code's `on press(@a)` and `on release(@a)`, once per input tick, and `me.input.held(@a)` and `.value(@a)`: an action's view handle found by its key in the catalog, its bits and value in the tick's states [P1, P6; client-team]. |
 
@@ -312,21 +326,17 @@ Names are `Kind.name`; a bare name takes the kind before it.
 | `Item.offering_on` | left out | Which item component of a stack's kind offers a trait's function: `item.Trait?.f()` calls it and does nothing when none does, so nothing asks first; no stack is kept as a thing. |
 | `Reaction.cooldown_ready`, `start_cooldown` | left out | The `_of` forms, which name the entity. |
 | `Brain.hold_look` | left out | `entity.look_at` turns a creature's head; a task's look is let go when the task ends (dec:1121-1123). A look held past every task is the brain's data, not a script's (creatures-1). |
-| `Amount.read` | left out | An amount is read where it is kept (a var's `.value`, a held one's); an amount in a block's cell isn't decided. PROVISIONAL, reach-1. |
+| `Amount.read`, `read_block` | left out | An amount is read where it is kept (a var's `.value`, a held one's, a block's cell's through `block_value_of`); a cell's whole value as bytes has no construct. PROVISIONAL, reach-1; `read_block` B3, 2026-12-04. |
 | `Block.pause_timer`, `resume_timer` | left out | A block's timers run while its chunk is loaded and are the engine's (B4, dec:962-963, 893-896); no decision pauses one from a script. PROVISIONAL, reach-1. |
 | `Block.sim_clock` | left out | Time away reaches block code as `on catch_up(missed:, away:)` (B5). PROVISIONAL, reach-1. |
 | `Data.entry` | left out | Code reads a kind's files with `data.all(Chapter)` (dec:1795-1796); no decision reads one by key. PROVISIONAL, reach-1. |
 | `Entity.motion` | left out | No decision reads which motion runs: `on entity.motion.ended(why:)` says when one ends, and the engine answers a kind's key, which no Patina value is. PROVISIONAL, reach-1. |
 | `Entity.play_effect`, `stop_effect` | left out | No decision plays a particle cue from server code: client code plays local effects (P6, dec:1292-1293), and `host.json`'s assets have no particle kind, so a script couldn't name one checked. PROVISIONAL, reach-1. |
-| `Entity.remove_effect` | waits | Ending an effect early: no form is decided (base-lib-1's spec 3.2: no `remove`); the engine's member since bulk-14 (base-lib-1's ask E9). |
-| `Entity.stat` | waits | An entity's final value of one stat (a `stat` asset), a resource stat's current value; server code only (predicted code reads one in `server { }`). In the engine since bulk-14 (base-lib-3's ask E10), not bound yet: base-vitals' `Health` reads its current value through it (base-lib-4). |
-| `Entity.call_each` | waits | One call of a trait's function onto each of a list of things (the batch call, `specs/trait-calls.md` B1): decided by the owner 2026-11-15, to build when a rung needs it; in the engine since bulk-16 (crossmod-1's ask E4); not bound yet. |
 | `Player.allied` | left out | Which teams are allied is the team kinds' data; no decision asks it of a script. PROVISIONAL, reach-1. |
 | `Player.teams` | left out | Every team of any kind: no decision asks it. `player.teams(Party)` (M6) is `Player.teams_of_kind`, bound (client-team). |
 | `World.send_entity` | left out | A world is sent its players (`player.send_to(world)`); no decision moves another entity between worlds from a script. PROVISIONAL, experience-worlds. |
 | `World.downtime` | left out | How long the server was off is `now()` against a kept `Moment` (dec:477-485); code that was away is handed `away:` in `on catch_up`. PROVISIONAL, reach-1. |
 | `World.seed` | left out | Randomness is `random`, seeded by the engine (dec:962-963); predicted code never sees the terrain seed (dec:1359-1360). |
-| `World.set_time_of_day` | left out | The time of day is read (`world.clock.now`, `on dawn`; A8, dec:841-843); no decision sets it from a script, and `/time` is the admin's. PROVISIONAL, reach-1. |
 | `World.remove_component` | left out | A needed component's record goes with its block (the engine removes it on a break); no decision removes one from a script while the block stands (blocks-1b). |
 | `World.surface_at` | left out | In a brush, `world.surface_at` reads the stroke's own area (rung 16), never the live world; no decision reads the surface from server code. PROVISIONAL, reach-1. |
 
@@ -337,9 +347,8 @@ Names are `Kind.name`; a bare name takes the kind before it.
 | `Block.timer` | left out | A block's `on every` hears `timer_runs`, its whole-id shape. |
 | `Entity.ability_started`, `ability_ended` | left out | Abilities are the engine's verbs, declared in data; no decision hears one from a script. PROVISIONAL, reach-1. |
 | `Entity.block_hit` | left out | No decision hears a hit stopping on a block. PROVISIONAL, reach-1. |
-| `Entity.hit_region` | waits | Which region of a body a hit struck: the base library's `Health` (criterion 3) once it tells hits apart. `Entity.died`, `damaged` and `healed` are bound as the `Vitals` host part's events (base-lib-2), which `Health` re-raises (`on health.died(by:)`, dec:146-150); a plain `on died` is no event (T7). |
 | `Entity.despawned` | left out | A despawned entity drops out of every list and var on its own (dec:701-702); no decision has a component hear its own end. PROVISIONAL, reach-1. |
-| `Entity.lod_changed` | waits | A creature's components get `on catch_up` on waking (H7, dec:1203-1205; B5); the reload half is `Entity.catch_up`, and waking waits on the engine's dormancy hook. |
+| `Entity.lod_changed` | left out | A creature's components hear its wake as `on catch_up` (H7; B5): the engine delivers a wake from dormancy as `Entity.catch_up`, as it does a reload (catch-ups). No decision hears a detail tier itself. |
 | `Entity.spawned` | left out | No decided form hears it: the examples that wrote `on spawned` are rejected (T5, T7), and a component starts from its vars' values. PROVISIONAL, reach-1. |
 | `Team.created`, `disbanded` | left out | A team is made and ended by its own kind's code (M6, dec:387), which knows; no decision hears it elsewhere. PROVISIONAL, reach-1. |
 | `World.player_changed_realm` | left out | `on player_entered_realm` is the same move, with the player's lasting id. |
@@ -348,9 +357,7 @@ Names are `Kind.name`; a bare name takes the kind before it.
 
 ### Resources
 
-| Resource | Status | Why |
-|---|---|---|
-| `cursor_target` | waits | The block under the crosshair and the cell in front of its face (published by the engine since `0d694b25df`; `~/Documents/circuit-td/TIER-1.md`'s engine changes ask for it beside the pointer view): not yet reached; no binding has been approved for it. |
+None: every resource client code is given is read.
 
 ## Checking the corpus against the host
 

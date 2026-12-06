@@ -16,6 +16,7 @@
 //! - `a_cue_in_a_server_block_is_heard_by_another_player` (P9)
 //! - `a_tuned_asset_setting_reads_as_its_default_in_predicted_code` (a known gap)
 //! - `a_predicted_release_agrees_on_both_machines`
+//! - `a_server_block_calls_through_a_trait` (a trait call in `server { }`, 2026-12-04)
 
 mod support;
 
@@ -668,6 +669,47 @@ fn a_predicted_release_agrees_on_both_machines() {
         (short - 12.0 * tick).abs() <= tick + 1e-9,
         "twelve ticks, give or take the tick it is counted from: {short} s"
     );
+    support::quiet(&mut presser);
+    no_problems(&mut server);
+    server.shutdown().unwrap();
+}
+
+/// A call through a trait inside `server { }` of a predicted handler is the server's,
+/// as in a server handler (the owner's decision, 2026-12-04): the presser's body is
+/// a `Cell` that offers `Chargeable`, and its `Charger` charges every one near. The
+/// presser's machine counts the cast at once and skips the block; the server charges
+/// the cell, and the presser's machine is sent it.
+#[test]
+fn a_server_block_calls_through_a_trait() {
+    const CASTS: &str = "patina-probes:charger--public";
+    const CHARGES: &str = "patina-probes:cell--public";
+    let Rig {
+        mut server,
+        mut presser,
+        me,
+        _tmp,
+    } = rig(&[
+        "patina-probes:charger",
+        CASTS,
+        "patina-probes:cell",
+        CHARGES,
+    ]);
+    support::watch(&mut server, &mut presser, &mut []);
+
+    presser.press("patina-probes:recharge").unwrap();
+    assert_eq!(shown(&presser, CASTS), [1], "the cast, at once");
+    assert_eq!(shown(&presser, CHARGES), [0], "the block is the server's");
+    support::until_answered(&mut server, &mut presser, &mut []);
+    assert_eq!(held(&mut server, me, CASTS), [1]);
+    assert_eq!(
+        held(&mut server, me, CHARGES),
+        [1],
+        "the server called through the trait"
+    );
+    server
+        .step_with_pressers(&mut [], &mut [&mut presser], 2 * LATENCY + 4)
+        .unwrap();
+    assert_eq!(shown(&presser, CHARGES), [1], "and sent it");
     support::quiet(&mut presser);
     no_problems(&mut server);
     server.shutdown().unwrap();

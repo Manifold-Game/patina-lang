@@ -1962,9 +1962,28 @@ fn what_a_mods_bytes_are() {
     // base-logic 0.3.0 (perf-opt-1, batch W; 37,947 and 28,766 before): the owner's
     // item 683 makes `Freezable.thaw` required, so the puddle offers it: one more
     // offered function, exported and declared, 378 bytes, 339 shipped.
+    // reach (O8, 2026-12-04; 38,325 and 29,105 before): `world` is the world the
+    // code's entity is in, so the nova's world reads ask the engine's `space-of` once
+    // (`patina.host.here.space`) for the entity its runs keep: 125 bytes, 101
+    // shipped. Re-pinned under the owner's delegation.
+    // r3/types (X3, X5; 38,450 and 29,206 before): the census reads `thing.position`,
+    // a block thing's cell centre, so its things are wide (handle, offer, lasting
+    // form) to tell a cell from an entity: 2,047 bytes, 1,670 shipped.
+    // r3/types-fix (40,497 and 30,876 before): a wide thing's handle is the search's
+    // for the tick, so its entity is found again by its lasting id
+    // (`patina.var.entity.found`): 311 bytes, 212 shipped.
+    // r7/predicted (P7, 2026-12-05; 40,808 and 31,088 before): a predicted entry keeps
+    // the call's seed and a count of the run's draws in its state block, for `random`
+    // there: 42 bytes, the same shipped. r8 (2026-12-05): only a mod whose code draws
+    // keeps them (rung 12); the nova draws nothing, so the 42 are gone again.
+    // r8/run-actor (B6, the owner's Q34 and Q35, 2026-12-05; 40,808 and 31,088
+    // before): the nova calls other mods' things, so its press's run keeps its presser
+    // (`player-of`), each call carries them (`calls.carry-player`), and the entry other
+    // mods call takes the player they carry (`calls.run-player`): 1,281 bytes, 978
+    // shipped.
     assert_eq!(
         (nova.component.len(), shipped(&nova)),
-        (38_325, 29_105),
+        (42_089, 32_066),
         "patina-nova"
     );
     // The belt likewise (31,034 and 23,484 before).
@@ -1997,9 +2016,12 @@ fn what_a_mods_bytes_are() {
     // base-logic 0.3.0 (perf-opt-1, batch W; 28,779 and 21,234 before): the conveyor
     // and the crate offer the now required `Freezable.thaw`, the conveyor's `thaw_in`
     // calling it: 671 bytes, 591 shipped.
+    // lang/traits (29,450 and 21,825 before; a trait's event carries its values,
+    // 2026-12-04): the trait's raise takes the bytes of the event's values, none for
+    // `thawed`: 10 bytes, the same shipped.
     assert_eq!(
         (belt.component.len(), shipped(&belt)),
-        (29_450, 21_825),
+        (29_460, 21_835),
         "patina-belt"
     );
     gate("patina-nova, shipped", shipped(&nova), 33_500);
@@ -2015,10 +2037,15 @@ fn what_a_mods_bytes_are() {
     // glue: against the same caster with neither, core +1,418 -> +2,118 and component
     // +2,703 -> +3,813 at lists-seams' head; the batch 15 more (+2,133 / +3,828), against
     // bulk-20. Budget the measurement (3,081 shipped; 2,300 before), held to a tenth over it.
+    // r8/run-actor (B6, the owner's Q34, 2026-12-05): a call through a `pub` trait may
+    // reach another mod, so the caster's first one also keeps the run's player
+    // (`player-of` in its press's run), carries it (`calls.carry-player`) and takes it
+    // in the entry other mods call (`calls.run-player`): 3,463 shipped, budgeted as
+    // measured (3,081 before).
     gate(
         "the caller's first trait call",
         shipped(&one) - shipped(&none),
-        3_081,
+        3_463,
     );
     gate(
         "a second trait function called",

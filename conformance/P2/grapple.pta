@@ -1,0 +1,40 @@
+// P2: code runs on the server by default; `predicted on` also runs on the presser's machine at once, `server { }` inside it is the server's only, and `client` code runs on every machine and only changes looks. Written out whole from examples/decisions/P2/01-server-by-default-predicted-client.decided.pta.
+
+component Signal {
+    sync var rung = 0
+
+    on press(@game:cast) {                  // the server (the default)
+        rung += 1
+        make_noise(loudness: 8)
+    }
+}
+
+component Grapple {
+    needs recharge: Cooldown
+    let range = 30m
+    let speed = 18m/s
+    sync var anchor: Vec3? = none
+
+    predicted on press(@game:grapple) {     // your machine at once, then the server
+        if !recharge.ready_for(entity) { return }
+        let hit = entity.aim.trace(within: range, hits: .blocks) ?? return
+        recharge.start_for(entity)
+        anchor = hit.point
+        entity.motion.pull(toward: hit.point, speed: speed, until: .released(@game:grapple))
+        server { make_noise(loudness: 24) } // inside predicted: the server only
+    }
+
+    predicted on entity.motion.ended {
+        anchor = none
+    }
+}
+
+client component GrappleRope {              // every machine: looks only
+    needs grapple: Grapple
+
+    on frame {
+        if let point = grapple.anchor {
+            draw.rope(from: entity.socket(@base:hand_r), to: point, sag: 0.15)
+        }
+    }
+}

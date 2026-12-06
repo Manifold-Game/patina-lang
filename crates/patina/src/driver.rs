@@ -308,6 +308,20 @@ fn carries_release(component: &[u8]) -> bool {
     }
 }
 
+/// The moment a build starts, to say how long it took: none in the compiler's wasm
+/// build (`crates/patina-web`), whose platform has no clock (`Instant::now` panics
+/// there), so its summary says 0 ms.
+fn clock() -> Option<Instant> {
+    #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+    {
+        None
+    }
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    {
+        Some(Instant::now())
+    }
+}
+
 /// Where the host bundle comes from, and whether it changed.
 pub trait Host {
     /// A number that changes when the bundle's files do.
@@ -729,12 +743,30 @@ impl Session {
         if let Ok(Text::Utf8(list)) =
             reads.text(&dir.join("data").join("declarations").join("blocks.ron"))
         {
-            for file in patina_manifold::block_defs::declared(&list) {
+            let files = patina_manifold::block_defs::declared(&list);
+            // A list that names no file isn't said silently: its blocks would have
+            // no definitions (independent audit, 2026-12-05, finding 18).
+            let empty = list
+                .chars()
+                .all(|c| c.is_whitespace() || c == '[' || c == ']');
+            if k == 0 && files.is_empty() && !empty {
+                notes.push(format!(
+                    "patina: warning: {} names no file: it is a list of paths under `assets/` (`[\"blocks/lantern.block.ron\"]`)",
+                    shown(&dir.join("data/declarations/blocks.ron"))
+                ));
+            }
+            for file in files {
                 let p = dir.join(&file);
                 match reads.text(&p) {
                     Ok(Text::Utf8(text)) => {
                         let Some(def) = patina_manifold::block_defs::read(&file, &text)
                         else {
+                            if k == 0 {
+                                notes.push(format!(
+                                    "patina: warning: {} has no `name:` at its top: its block's script has no definition",
+                                    shown(&p)
+                                ));
+                            }
                             continue;
                         };
                         if k == 0 {
@@ -817,6 +849,32 @@ impl Session {
             };
             let mut file = patina_sema::Assets::default();
             patina_manifold::assets::add_model_sockets(&mut file, &rel(dir, &p), &text);
+            // And the hit regions its `body_regions` names (`mymod:tail`) [P5].
+            patina_manifold::assets::add_hit_regions(&mut file, &text);
+            for (key, kind) in file.iter() {
+                let entry = (key.to_string(), kind.to_string());
+                match &stranger {
+                    Some(id) => {
+                        theirs.entry(entry).or_insert_with(|| id.clone());
+                    }
+                    None => {
+                        known.insert(entry);
+                    }
+                }
+            }
+            assets.extend(&file);
+        }
+        // Its skeleton profiles' hit regions (`base:head`): what `Hit.region` and a
+        // hit heard on `Vitals` are [P5; the owner's decision 6, 2026-12-04].
+        for p in reads.walk(&dir.join("assets"), ".ron") {
+            if !rel(dir, &p).contains("/skeleton_profiles/") {
+                continue;
+            }
+            let Ok(Text::Utf8(text)) = reads.text(&p) else {
+                continue;
+            };
+            let mut file = patina_sema::Assets::default();
+            patina_manifold::assets::add_hit_regions(&mut file, &text);
             for (key, kind) in file.iter() {
                 let entry = (key.to_string(), kind.to_string());
                 match &stranger {
@@ -1176,6 +1234,65 @@ impl Session {
         result
     }
 
+    /// Build a provider in a development session with the dependents the session
+    /// has, each opened with this mod's folder among its `--with` [X6; Q40]. The
+    /// provider is checked, then each dependent against what it has now: one that no
+    /// longer compiles refuses the edit, its errors at its own call sites, and
+    /// nothing is written, so the game keeps the last provider and dependents that
+    /// compiled. Otherwise the provider is written, then each dependent: one whose
+    /// component comes out the same is not touched ([`Session::write`]), so an edit
+    /// that changes nothing a dependent uses swaps the provider in alone, and one
+    /// that does swaps it with the dependents it changed, which the engine takes
+    /// together.
+    pub fn build_with_dependents(&mut self, dependents: &mut [Session]) -> Result<Outcome, String> {
+        if dependents.is_empty() {
+            return self.build(true, false);
+        }
+        let mut out = self.check_for_editor(EditorCheck::Full)?;
+        if !out.built {
+            return Ok(out);
+        }
+        let mut broken = Vec::new();
+        for d in dependents.iter_mut() {
+            let checked = d.check_for_editor(EditorCheck::Full)?;
+            if !checked.built {
+                out.notes.push(format!(
+                    "patina: {} uses {} and no longer compiles against it ({} error(s), at its call sites below)",
+                    d.m.id,
+                    self.m.id,
+                    checked.errors()
+                ));
+                out.raw.extend(checked.raw);
+                out.diagnostics.extend(checked.diagnostics);
+                broken.push(d.m.id.clone());
+            }
+        }
+        if !broken.is_empty() {
+            out.built = false;
+            out.component = None;
+            out.summary = format!(
+                "patina: this {} breaks {}, which use it; nothing written, so the game keeps the last {} and its dependents that compiled",
+                self.m.id,
+                broken.join(", "),
+                self.m.id
+            );
+            return Ok(out);
+        }
+        let mut out = self.build(true, false)?;
+        for d in dependents.iter_mut() {
+            let before = d.disk.read(&d.component_path()).ok();
+            let built = d.build(true, false)?;
+            let after = d.disk.read(&d.component_path()).ok();
+            if before != after {
+                out.notes.push(format!(
+                    "patina: {} built again against it, to swap in with it: {}",
+                    d.m.id, built.summary
+                ));
+            }
+        }
+        Ok(out)
+    }
+
     /// Check the mod as an editor does, writing nothing: the front end on every edit,
     /// or what `patina check` does on a save ([`EditorCheck`]). The disk is read as
     /// [`Session::build`] reads it, so a disk that lays the editor's open buffers
@@ -1314,7 +1431,7 @@ impl Session {
         }
         // The interface graded against the last release's: a version that
         // understates the change is refused [X6; crossmod-1].
-        let surface = self.db.interface(&id);
+        let surface = self.db.published_interface(&id);
         let graded_text = self.graded_interface(&surface.text);
         let released = self.mod_version();
         if let Some((last, text)) = self.last_interface()
@@ -1415,7 +1532,7 @@ impl Session {
                 archive: None,
             });
         }
-        let surface = self.db.interface(&id);
+        let surface = self.db.published_interface(&id);
         let graded_text = self.graded_interface(&surface.text);
         let released = self.mod_version();
         if let Some((last, text)) = self.last_interface()
@@ -1524,8 +1641,9 @@ impl Session {
 
     /// Refuse a publish whose shape ledger is missing when the folder's component
     /// or archive carries released persist versions (Q9): the ledger was their only
-    /// record, and a publish would number the parts again from 1. A component every
-    /// part of which is a draft, or none, knows no release.
+    /// record, and a publish would number the parts again from 1. A component whose
+    /// parts are all drafts of 1, or that has none, knows no release; a draft past 1
+    /// had a release before it (`carries_release`).
     fn released_without_ledger(&self) -> Result<(), String> {
         let ledger = self.ledger_path();
         if self.disk.stamp(&ledger).is_some() {
@@ -1537,15 +1655,7 @@ impl Session {
             Some(archive)
         } else {
             match self.disk.read(&component) {
-                Ok(bytes) => {
-                    let released = match ReloadShape::from_component(&bytes) {
-                        // A format-1 shape, or none, is a build from before D09,
-                        // when every build was recorded.
-                        Some(shape) => shape.parts.values().any(|p| !p.draft),
-                        None => true,
-                    };
-                    released.then_some(component)
-                }
+                Ok(bytes) => carries_release(&bytes).then_some(component),
                 Err(_) => None,
             }
         };
@@ -1652,7 +1762,7 @@ impl Session {
                 None => self.db.set_running(Some(ReloadShape::default())),
             }
         }
-        let started = Instant::now();
+        let started = clock();
         // What the game runs until this build is written.
         let running = self.db.running().cloned();
         let build = match self.editor {
@@ -1664,7 +1774,7 @@ impl Session {
             // with the game too, not with this.
             self.db.set_running(running.clone());
         }
-        let took = started.elapsed();
+        let took = started.map(|s| s.elapsed()).unwrap_or_default();
         let diagnostics: Vec<String> = build.diagnostics.iter().map(|d| self.render(d)).collect();
         let mut out = Outcome {
             built: false,
@@ -1783,6 +1893,9 @@ fn half_saved(built: &Record, now: &Record) -> bool {
 /// whole. A save in which a script is empty or gone waits [`HALF_SAVED_WAIT`].
 pub struct Watcher {
     pub session: Session,
+    /// The session's mods that depend on this one, built again with it
+    /// ([`Session::build_with_dependents`]).
+    pub dependents: Vec<Session>,
     host_looked: Duration,
     /// The change the last poll saw, and when it was first seen.
     seen: Option<(Record, Duration)>,
@@ -1795,6 +1908,7 @@ impl Watcher {
     pub fn new(session: Session) -> Self {
         Watcher {
             session,
+            dependents: Vec::new(),
             host_looked: Duration::ZERO,
             seen: None,
             failed: None,
@@ -1809,7 +1923,7 @@ impl Watcher {
             return None;
         }
         self.seen = None;
-        match self.session.build(true, false) {
+        match self.session.build_with_dependents(&mut self.dependents) {
             Ok(out) => {
                 self.failed = None;
                 Some(Ok(out))

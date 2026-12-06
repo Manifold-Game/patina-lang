@@ -1,0 +1,42 @@
+// A shove: a motion pushing its body east at a fixed speed, started by predicted code,
+// and what its end's handler saw. For the undo of a prediction (the motion leaves the
+// presser's timeline, its steps are predicted again, and the press's `defer` doesn't
+// run again) and for which body an end's handler sees.
+
+struct Shove: Motion {
+    speed: speed
+
+    fn step(body: Body, input: StepInput) -> Step {
+        let east: Vec3 = .east
+        return .keep(east * speed)
+    }
+}
+
+component Hook {
+    sync var shoves = 0
+    // Where the end's handler's aim met the floor: it looks down to the east, so this
+    // is where its body was, a fixed step on.
+    sync var ended_at: Vec3? = none
+    sync var last: MotionEnd? = none
+
+    // Half a second of shove, ended by the engine when its time runs out.
+    predicted on press(@patina-r7-proofs-4-a:shove) {
+        // The server's own cooldown `gate`, which the test starts there: a press the
+        // player's machine predicts and the server refuses.
+        if !entity.cooldown_ready("gate") { return }
+        let hit = entity.aim.trace(within: 30m, hits: .blocks) ?? return
+        defer { play_cue(@base:hook_thunk, at: hit.point) }
+        shoves += 1
+        entity.motion.start(Shove(speed: 4m/s), until: .after(0.5s))
+    }
+
+    // A shove for as long as the key is held, ended by its release.
+    predicted on press(@patina-r7-proofs-4-a:hold) {
+        entity.motion.start(Shove(speed: 4m/s), until: .released(@patina-r7-proofs-4-a:hold))
+    }
+
+    predicted on entity.motion.ended(why: MotionEnd) {
+        ended_at = entity.aim.trace(within: 30m, hits: .blocks)?.point
+        last = why
+    }
+}

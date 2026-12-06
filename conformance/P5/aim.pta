@@ -1,0 +1,26 @@
+// P5: `entity.aim` is the press's eye and view, so both machines cast the same ray; the server rewinds entities and wins; `world.trace` is for rays not from a player. Written out whole from examples/decisions/P5/01-entity-aim-trace-rewound-on-the-server-the-serve.decided.pta.
+
+component Bow {
+    let range = 30m
+    sync var marked: Vec3? = none
+    sync var struck: Vec3? = none
+
+    predicted on press(@game:grapple) {
+        let hit = entity.aim.trace(within: range, hits: .blocks) ?? return
+        marked = hit.point
+    }
+
+    predicted on press(@game:cast) {
+        let hit = entity.aim.trace(within: 40m, hits: .entities, shape: .sphere(0.3m)) ?? return   // forgiving aim
+        struck = hit.point
+    }
+
+    on every 1s {
+        let down: Vec3 = .down
+        let a = entity.position
+        let b = entity.position + down * 10
+        if let ground = world.trace(from: a, to: b, hits: .anything) {   // not from a player
+            marked = ground.point
+        }
+    }
+}

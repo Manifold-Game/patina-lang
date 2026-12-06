@@ -1,0 +1,10 @@
+// A range timer, every 6 to 10 ticks (scripts/timers.pta).
+Block(
+    name: "patina-r7-proofs-3:ranged",
+    is_solid: true,
+    render_pass: Opaque,
+    textures: All("patina-r7-proofs-3:block/plain"),
+    properties: [
+        (name: "count", kind: Int(min: 0, max: 15), default: 0),
+    ],
+)

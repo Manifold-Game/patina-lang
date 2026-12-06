@@ -1,0 +1,27 @@
+# X1: three mods, as the sketchbook writes them one after another.
+
+# frostcraft/mod.toml
+[mod]
+id = "frostcraft"
+version = "1.4.0"
+
+[dependencies]
+base = "0.3"
+beltworks = "2"
+minecarts = "1"
+
+# beltworks/mod.toml
+[mod]
+id = "beltworks"
+version = "2.1.0"
+
+[dependencies]
+base = "0.3"
+
+# minecarts/mod.toml: another mod with a `Conveyor` of its own
+[mod]
+id = "minecarts"
+version = "1.0.0"
+
+[dependencies]
+base = "0.3"

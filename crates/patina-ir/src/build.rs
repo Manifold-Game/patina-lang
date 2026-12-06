@@ -87,6 +87,7 @@ impl FnBuilder {
             | UnOp::FCeil
             | UnOp::FSqrt
             | UnOp::I64ToF64
+            | UnOp::F64FromBits
             | UnOp::F32BitsToF64 => ValTy::F64,
         };
         self.set(out, Expr::Un(op, ty, a))

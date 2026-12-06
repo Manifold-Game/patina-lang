@@ -275,19 +275,19 @@ fn p0328_says_what_text_takes_and_how_to_show_the_rest() {
         .map(|e| (e.code, e.line, e.help.as_str()))
         .collect();
     // A float and a time are written for each reader now (C11; screens-text-1): a
-    // bool still isn't.
+    // bool never is (the owner's decision, 2026-12-04).
     assert_eq!(
         got,
         [(
             "P0328",
             9,
-            "choose the words with the value: `if x { … } else { … }`"
+            "a yes or no is never shown in text, so each reader reads words the mod chose (the owner's decision of 2026-12-04, decisions.md): choose them with the value, `if x { \"open\" } else { \"shut\" }`"
         )],
         "{e:#?}"
     );
     assert_eq!(
         e[0].message,
-        "text shows ints, floats, times, strings, text, enum cases, angles, moments, times of day and actions, but this is a bool"
+        "text shows ints, floats, times, distances, speeds, accelerations, rates, strings, text, enum cases, angles, moments, times of day and actions, but this is a bool"
     );
 }
 

@@ -43,7 +43,7 @@ mods="$repo/target/browser-calls-mods"
 rm -rf "$mods"
 mkdir -p "$mods"
 # The compiler is this checkout's, in its own target directory, not the web build's.
-(cd "$repo" && env -u CARGO_TARGET_DIR cargo build -q --release -p patina)
+(cd "$repo" && env -u CARGO_TARGET_DIR cargo build -q --release -p patina --target-dir "$repo/target")
 patina="$repo/target/release/patina"
 for m in patina-callee patina-calls-store patina-calls-answer patina-calls-none \
     patina-calls-trait-store patina-calls-trait-answer patina-calls-trait-none; do

@@ -1,0 +1,28 @@
+# Test-only: decided rules only a running engine shows (decision-proofs, unit
+# r7/proofs-3; its e2e tests are e2e/manifold/tests/proofs_r7_3_*.rs). One component
+# or block per rule, each spawned or placed by the test that needs it.
+[package]
+id = "patina-r7-proofs-3"
+name = "patina-r7-proofs-3"
+display_name = "Patina R7 Proofs 3"
+version = "0.1.0"
+sdk = "0.2"
+side = "both"
+kind = "game-module"
+wasm = "patina_r7_proofs_3.component.wasm"
+data_format = 1
+
+[assets]
+dir = "assets"
+
+# Patina modules keep nothing in their own memory between calls.
+[runtime]
+memory = "scratch"
+
+# Spawned things act on others and spawn; blocks set blocks and their states as the
+# mod, and a use's edit as its player (`build.act-as-player`), which the engine refuses
+# when that player may not build; cells and containers mint and take. Runs open, close
+# and reopen worlds and send players to them (`world.manage`), so an edit that applies
+# was made as the mod (`By::Nobody`).
+[permissions]
+uses = ["entity.others", "entity.spawn", "build.edit", "build.state", "build.act-as-player", "item.give", "item.edit", "world.manage"]

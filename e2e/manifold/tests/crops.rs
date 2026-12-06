@@ -45,6 +45,17 @@
 //!   through its script's `world.break_block` (the engine's fix, bulk-15).
 //! - `a_timer_in_ticks_runs_every_so_many_ticks` (blocks-1b, E4): the test-only
 //!   tally's `on every 2t` runs about every second tick.
+//! - `a_world_check_stops_a_types_cells_at_night` (the engine note of B4): the
+//!   test-only sprig's code opens with `if world.clock.is_night { return }`, a check
+//!   of the world the compiled code asks once for a record's world: by day two sprigs
+//!   count on, at night neither does, and by day again both go on.
+//! - `a_world_check_holds_the_types_timer_while_it_returns` (block-timer guards,
+//!   owner 2026-12-05): where the sprig's check returns, the engine holds its timer
+//!   in that world (`pause-in`) and runs it no more there; when it would have run,
+//!   the mod asks the check again, and by day lets it go (`resume-in`).
+//! - `a_paused_game_holds_block_timers` (Time and waiting): `/time freeze` holds a
+//!   block's `on every`: a sprig counts on by day, stands while the game is paused,
+//!   and counts on after the resume.
 //! - `a_broken_pinata_drops_its_loot_tables_stacks` (blocks-1b, E2): the test-only
 //!   piñata's `on broken` rolls its loot table (`Loot.roll`) and drops the stack it
 //!   gives, minted under the table.
@@ -55,6 +66,22 @@
 //! - `a_needed_component_is_kept_on_the_cell` (blocks-1b, E3b): the test-only
 //!   keeper's `needs counter: Counter` is a record on its cell, which its timer's runs
 //!   count on in turn, and which goes with the block when it breaks.
+//! - `a_cell_component_holding_items_is_kept_out_of_undo` (B3, the undo choice): the
+//!   keeper's record comes back with an editor's revert (`undo: Include`); the jar's,
+//!   which keeps coins and stacks, does not (`undo: Exclude`).
+//! - `a_broken_jar_gives_part_of_what_it_held_and_drops_the_rest` (B3): the test-only
+//!   jar keeps coins and two stacks of petals (one and two) in the engine's item cells
+//!   on its cell, the map's entries in its record (a use fills it). The player breaks
+//!   it: its `on broken` reads its map as it was when it broke, takes the stack of one
+//!   into the player's bag and four of the coins into their purse, and the engine
+//!   drops the rest where it stood, the stack of two on the ground and the coins to
+//!   lost-and-found. Nothing is made or lost.
+//! - `a_broken_chest_gives_its_first_slot_and_spills_the_rest` (B3): the test-only
+//!   chest's cell holds the container its definition names. A use puts two stacks
+//!   into it from code (three petals, two dew). The player breaks it: the engine holds
+//!   its stacks for its `on broken`, which takes the first slot's into the player's
+//!   bag, and spills the rest (the dew) on the ground where it stood once that ran.
+//!   Nothing is made or lost.
 //! - `a_fill_is_waited_for_and_gives_its_count` (world-fill): the test-only mason's
 //!   `wait world.fill` fills the box above it with grass over ticks, and its task
 //!   wakes with the count changed.
@@ -93,9 +120,13 @@ const TICKER: &str = "patina-crops:ticker";
 const WATCHER: &str = "patina-crops:watcher";
 const BREAKER: &str = "patina-crops:breaker";
 const TALLY: &str = "patina-crops:tally";
+const SPRIG: &str = "patina-crops:sprig";
 const PINATA: &str = "patina-crops:pinata";
 const KEEPER: &str = "patina-crops:keeper";
 const HOARD: &str = "patina-crops:hoard";
+const JAR: &str = "patina-crops:jar";
+const CHEST: &str = "patina-crops:chest";
+const COINS: &str = "patina-crops:coins";
 const MASON: &str = "patina-crops:mason";
 const PETAL: &str = "patina-crops:night_petal";
 const DEW: &str = "patina-crops:dew";
@@ -165,9 +196,11 @@ fn rig() -> Rig {
     player_pack(
         &pack,
         PACK,
-        &[&format!(
-            "\"manifold-item:container\": (layout: \"{POUCH}\")"
-        )],
+        &[
+            format!("\"manifold-item:container\": (layout: \"{POUCH}\")").as_str(),
+            // The jar's break pays into it (`scripts/jar.pta`, B3).
+            "patina-crops:purse",
+        ],
         true,
     );
     support::write(&pack, "data/container_layouts/pouch.ron", POUCH_LAYOUT);
@@ -366,6 +399,37 @@ impl Rig {
                     manifold_server_state::script_edit::block_at(world, WorldSpaceId::DEFAULT, at)
                         .expect("a block there");
                 let by = CellBreaker::Rule("patina-e2e");
+                submit_cell_break(world, by, WorldSpaceId::DEFAULT, at, now, true)
+            })
+            .unwrap();
+        assert!(submitted, "the break was submitted");
+        self.step(4);
+        assert_eq!(
+            self.server.block_at(pos).unwrap().as_deref(),
+            Some("manifold:air"),
+            "broken"
+        );
+    }
+
+    /// The player breaks the cell at `pos` (`submit_cell_break` as them, as a hit's
+    /// break is), its yield dropping [B3].
+    fn break_as_player(&mut self, pos: [i32; 3]) {
+        let peer = self.peer;
+        let submitted = self
+            .server
+            .with_world(move |world| {
+                use manifold_server_state::items::use_::{CellBreaker, submit_cell_break};
+                let at = BlockPos::new(pos[0], pos[1], pos[2]);
+                let now =
+                    manifold_server_state::script_edit::block_at(world, WorldSpaceId::DEFAULT, at)
+                        .expect("a block there");
+                let uuid = world
+                    .resource::<manifold_server_state::items::ItemConnections>()
+                    .conns
+                    .get(&peer)
+                    .expect("the player's item session")
+                    .uuid;
+                let by = CellBreaker::Player { peer, uuid };
                 submit_cell_break(world, by, WorldSpaceId::DEFAULT, at, now, true)
             })
             .unwrap();
@@ -647,6 +711,7 @@ fn a_spread_into_a_claim_is_left_alone() {
                     key: "patina-e2e-crops.claim".into(),
                     args: Vec::new(),
                 },
+                until_restart: false,
             };
             if !world.contains_resource::<Protections>() {
                 world.insert_resource(Protections::default());
@@ -1153,6 +1218,146 @@ fn a_timer_in_ticks_runs_every_so_many_ticks() {
     r.server.shutdown().unwrap();
 }
 
+/// The engine note of B4: the test-only sprig's code (`scripts/sprig.pta`) opens
+/// with `if world.clock.is_night { return }`, which the compiled code asks once for
+/// the world of a record's cells. Two sprigs, both in one record each tick they are
+/// due: by day both count on; at night neither does, and nothing is said.
+#[test]
+fn a_world_check_stops_a_types_cells_at_night() {
+    let mut r = rig();
+    assert!(!r.time_of_day(0.5), "noon is day");
+    let (a, b) = (r.cell(5), r.cell(6));
+    r.put(a, SPRIG);
+    r.put(b, SPRIG);
+    r.step(10);
+    let count = |r: &mut Rig, at: [i32; 3]| -> i64 {
+        r.prop(at, "count").expect("a sprig").parse().unwrap()
+    };
+    let (day_a, day_b) = (count(&mut r, a), count(&mut r, b));
+    assert!(
+        (3..=9).contains(&day_a) && (3..=9).contains(&day_b),
+        "by day, about one run in 2 ticks: {day_a}, {day_b}"
+    );
+    assert!(r.time_of_day(0.0), "midnight is night");
+    let (night_a, night_b) = (count(&mut r, a), count(&mut r, b));
+    r.step(20);
+    assert_eq!(
+        (count(&mut r, a), count(&mut r, b)),
+        (night_a, night_b),
+        "at night neither counts"
+    );
+    // By day again, both count on from where they stopped.
+    assert!(!r.time_of_day(0.5), "noon again");
+    r.step(20);
+    assert!(
+        count(&mut r, a) > night_a && count(&mut r, b) > night_b,
+        "by day again both count on"
+    );
+    r.no_problems();
+    r.server.shutdown().unwrap();
+}
+
+/// The sprig's timer, as the engine registered it.
+const SPRIG_TIMER: &str = "patina-crops:Sprig.every 2t";
+
+/// The worlds the engine holds the sprig's timer in.
+fn sprig_held_in(r: &mut Rig) -> Vec<WorldSpaceId> {
+    r.server
+        .with_world(|world| {
+            let ticks = world.resource::<manifold_server_state::block_ticks::BlockTicks>();
+            let id = ticks
+                .timer_by_key(SPRIG_TIMER)
+                .unwrap_or_else(|| panic!("the engine registered {SPRIG_TIMER}"));
+            ticks.paused_in(id)
+        })
+        .unwrap()
+}
+
+/// Block-timer guards (owner, 2026-12-05): the sprig's code opens with a check of
+/// the world. At night it returns, and the engine holds the timer in this world
+/// (`block-ticks.pause-in`): no sprig counts, and the engine hands the mod no runs
+/// of it. When a sprig would have run, the mod asks the check again; by day it goes
+/// on, the timer is let go (`resume-in`), and both sprigs count on.
+#[test]
+fn a_world_check_holds_the_types_timer_while_it_returns() {
+    let mut r = rig();
+    assert!(!r.time_of_day(0.5), "noon is day");
+    let (a, b) = (r.cell(5), r.cell(6));
+    r.put(a, SPRIG);
+    r.put(b, SPRIG);
+    r.step(10);
+    assert!(sprig_held_in(&mut r).is_empty(), "by day it runs");
+    let count = |r: &mut Rig, at: [i32; 3]| -> i64 {
+        r.prop(at, "count").expect("a sprig").parse().unwrap()
+    };
+    assert!(r.time_of_day(0.0), "midnight is night");
+    r.step(4);
+    assert_eq!(
+        sprig_held_in(&mut r),
+        [WorldSpaceId::DEFAULT],
+        "held where its check returns"
+    );
+    let night = (count(&mut r, a), count(&mut r, b));
+    r.step(20);
+    assert_eq!((count(&mut r, a), count(&mut r, b)), night, "held: none counts");
+    assert!(!r.time_of_day(0.5), "noon again");
+    r.step(6);
+    assert!(sprig_held_in(&mut r).is_empty(), "let go by day");
+    r.step(10);
+    assert!(
+        count(&mut r, a) > night.0 && count(&mut r, b) > night.1,
+        "by day again both count on"
+    );
+    r.no_problems();
+    r.server.shutdown().unwrap();
+}
+
+/// Time and waiting: a paused game (`/time freeze`) holds a block's `on every` as
+/// it holds waits and entity timers. A sprig counts on by day, stands still for as
+/// long as the game is paused, and counts on after the resume.
+#[test]
+fn a_paused_game_holds_block_timers() {
+    let mut r = rig();
+    assert!(!r.time_of_day(0.5), "noon is day");
+    let a = r.cell(5);
+    r.put(a, SPRIG);
+    r.step(10);
+    let count = |r: &mut Rig| -> i64 { r.prop(a, "count").expect("a sprig").parse().unwrap() };
+    let pause = |r: &mut Rig, paused: bool| {
+        r.server
+            .with_world(move |world| {
+                if !world.contains_resource::<manifold_engine::sim::SimulationControl>() {
+                    world.insert_resource(manifold_engine::sim::SimulationControl::default());
+                }
+                world
+                    .resource_mut::<manifold_engine::sim::SimulationControl>()
+                    .paused = paused;
+            })
+            .unwrap();
+    };
+    let before = count(&mut r);
+    assert!(before > 0, "it counts by day: {before}");
+    pause(&mut r, true);
+    r.step(2);
+    let paused = count(&mut r);
+    r.step(30);
+    assert_eq!(count(&mut r), paused, "a paused game holds it");
+    let held = r
+        .server
+        .with_world(|world| {
+            world
+                .resource::<manifold_server_state::block_ticks::BlockTicks>()
+                .held_ticks()
+        })
+        .unwrap();
+    assert!(held >= 30, "the timers' clock stood: {held}");
+    pause(&mut r, false);
+    r.step(10);
+    assert!(count(&mut r) > paused, "it counts on after the resume");
+    r.no_problems();
+    r.server.shutdown().unwrap();
+}
+
 /// blocks-1b, E2: the test-only piñata (`scripts/pinata.pta`) rolls its loot table
 /// when it breaks (`Loot.roll`) and drops what it gives where it stood: two petals,
 /// made under the table.
@@ -1249,6 +1454,190 @@ fn a_needed_component_is_kept_on_the_cell() {
     r.server.shutdown().unwrap();
 }
 
+/// B3, the undo choice: the engine took the declarations the compiler wrote for
+/// the components blocks need. The keeper's `Counter`, which keeps only a number,
+/// is brought back by an editor's revert (`undo: Include`); the jar's `Stash`,
+/// which keeps coins and stacks, is not (`undo: Exclude`), as the engine keeps its
+/// item cells and every container's contents out of undo.
+#[test]
+fn a_cell_component_holding_items_is_kept_out_of_undo() {
+    use manifold_world::block_model::component::{BlockComponentTable, UndoPolicy};
+    let mut r = rig();
+    let undo = r
+        .server
+        .with_world(|world| {
+            let table = world.resource::<Arc<BlockComponentTable>>();
+            ["patina-crops:counter", "patina-crops:stash"].map(|key| {
+                table
+                    .get(key)
+                    .map(|(_, decl)| decl.undo)
+                    .unwrap_or_else(|| panic!("the engine declares {key}"))
+            })
+        })
+        .unwrap();
+    assert_eq!(undo, [UndoPolicy::Include, UndoPolicy::Exclude]);
+    r.no_problems();
+    r.server.shutdown().unwrap();
+}
+
+/// B3: the test-only jar (`scripts/jar.pta`) keeps coins and a stack in its cells.
+/// Broken by the player, its `on broken` takes four of the coins from what it held
+/// into the player's purse; the engine drops the rest where it stood: the stack on
+/// the ground, the six coins to lost-and-found custody.
+#[test]
+fn a_broken_jar_gives_part_of_what_it_held_and_drops_the_rest() {
+    let mut r = rig();
+    let at = r.cell(5);
+    r.put(at, JAR);
+    let before = r.ledger().len();
+    r.use_block(at);
+    r.step(4);
+    let filled = r.ledger();
+    for e in &filled[before..] {
+        eprintln!("fill: {e}");
+    }
+    let mut minted: Vec<_> = r
+        .minted()
+        .into_iter()
+        .filter(|(_, _, source)| source.contains("jar"))
+        .map(|(kind, count, _)| (kind, count))
+        .collect();
+    minted.sort();
+    assert_eq!(
+        minted,
+        [(PETAL.to_string(), 1), (PETAL.to_string(), 2)],
+        "the use's two stacks"
+    );
+    assert!(
+        filled[before..]
+            .iter()
+            .any(|e| e.contains(COINS) && e.contains("10")),
+        "the use's ten coins: {:#?}",
+        &filled[before..]
+    );
+    r.no_problems();
+    r.break_as_player(at);
+    r.step(8);
+    let after = r.ledger();
+    for e in &after[filled.len()..] {
+        eprintln!("break: {e}");
+    }
+    let broke = &after[filled.len()..];
+    assert_eq!(r.petals(), 1, "the stack of one, in the bag: {broke:#?}");
+    let landed: Vec<&String> = broke
+        .iter()
+        .filter(|e| e.contains("Ground") && e.contains(PETAL))
+        .collect();
+    assert_eq!(landed.len(), 1, "one stack on the ground: {broke:#?}");
+    assert!(
+        landed[0].contains("count: 2"),
+        "the other two: {}",
+        landed[0]
+    );
+    let paid: Vec<&String> = broke
+        .iter()
+        .filter(|e| e.contains("purse") && e.contains("count: 4"))
+        .collect();
+    assert_eq!(paid.len(), 1, "four coins into the purse: {broke:#?}");
+    let custody = r
+        .server
+        .with_world(|world| {
+            let store = world.resource::<manifold_server_state::items::ItemCustodyStore>();
+            let store = store.0.lock().unwrap();
+            store
+                .records()
+                .map(|rec| format!("{:?} {:?}", rec.spec.purpose, rec))
+                .collect::<Vec<_>>()
+        })
+        .unwrap();
+    for c in &custody {
+        eprintln!("custody: {c}");
+    }
+    assert!(
+        custody
+            .iter()
+            .any(|c| c.starts_with("LostAndFound") && c.contains(COINS) && c.contains('6')),
+        "the six coins left, in lost-and-found: {custody:#?}"
+    );
+    r.no_problems();
+    r.server.shutdown().unwrap();
+}
+
+/// B3: the test-only chest (`scripts/chest.pta`) holds the container its definition
+/// names (`patina-crops:chest`, three slots). A use fills it from code: three petals,
+/// then two dew. Broken by the player, its `on broken` takes the first slot's stack
+/// from what it held into the player's bag; the engine spills the rest, the dew, on
+/// the ground where it stood.
+#[test]
+fn a_broken_chest_gives_its_first_slot_and_spills_the_rest() {
+    let mut r = rig();
+    let at = r.cell(5);
+    r.put(at, CHEST);
+    let before = r.ledger().len();
+    r.use_block(at);
+    r.step(4);
+    let filled = r.ledger();
+    for e in &filled[before..] {
+        eprintln!("fill: {e}");
+    }
+    let mut minted: Vec<_> = r
+        .minted()
+        .into_iter()
+        .filter(|(_, _, source)| source.contains("chest"))
+        .map(|(kind, count, _)| (kind, count))
+        .collect();
+    minted.sort();
+    assert_eq!(
+        minted,
+        [(DEW.to_string(), 2), (PETAL.to_string(), 3)],
+        "the use's two stacks"
+    );
+    assert_eq!(r.petals(), 0, "into the chest, not the bag");
+    assert!(
+        !filled[before..].iter().any(|e| e.contains("Ground")),
+        "nothing on the ground: {:#?}",
+        &filled[before..]
+    );
+    // A second use finds the petals there (`storage.has`) and adds nothing.
+    r.use_block(at);
+    r.step(4);
+    assert_eq!(
+        r.minted()
+            .iter()
+            .filter(|(_, _, source)| source.contains("chest"))
+            .count(),
+        2,
+        "the chest holds its petals"
+    );
+    r.no_problems();
+    let filled = r.ledger();
+    r.break_as_player(at);
+    r.step(8);
+    let after = r.ledger();
+    for e in &after[filled.len()..] {
+        eprintln!("break: {e}");
+    }
+    let broke = &after[filled.len()..];
+    assert_eq!(
+        r.petals(),
+        3,
+        "the first slot's stack, in the bag: {broke:#?}"
+    );
+    // The chest's own drop is its break's loot; what it held is moved, not made.
+    let landed: Vec<&String> = broke
+        .iter()
+        .filter(|e| e.starts_with("Transfer") && e.contains("Ground"))
+        .collect();
+    assert_eq!(landed.len(), 1, "one stack spilled: {broke:#?}");
+    assert!(
+        landed[0].contains(DEW) && landed[0].contains("count: 2") && landed[0].contains("spill"),
+        "the two dew: {}",
+        landed[0]
+    );
+    r.no_problems();
+    r.server.shutdown().unwrap();
+}
+
 /// The box a mason at `at` fills: the two cells above it, and those one east and one
 /// north of them (`scripts/mason.pta`).
 fn mason_box(at: [i32; 3]) -> Vec<[i32; 3]> {
@@ -1322,6 +1711,7 @@ fn a_refused_fill_fails_its_wait() {
                     key: "patina-e2e-crops.claim".into(),
                     args: Vec::new(),
                 },
+                until_restart: false,
             };
             if !world.contains_resource::<Protections>() {
                 world.insert_resource(Protections::default());

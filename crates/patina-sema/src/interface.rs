@@ -10,7 +10,9 @@
 //! marked `// computes only` when it and everything it calls changes nothing
 //! [H3]: what a dependent's brain file may name as `Script("mod:name")`, checked
 //! there by its shape and that verdict [H2, X4]; and `// waits` when it waits, so a
-//! dependent's call knows it must wait with it [M3].
+//! dependent's call knows it must wait with it [M3]. Each `pub block`, with the `pub`
+//! traits it offers and its type's key (`// key belts:conveyor`), so other mods can
+//! name it and ask a block whether it is one [X5].
 //! A dependent reads this text as one more file whose types are in scope
 //! ([`crate::prelude::declare_types_from`]); it never sees the dependency's trees,
 //! bodies or private items. Today the text is made from the dependency's scripts
@@ -34,6 +36,60 @@ pub const WAITS: &str = "// waits";
 /// dependent's checker reads it back ([`internal_fns`]) to say why a call of it is
 /// refused (P0230).
 pub const INTERNAL: &str = "// internal fn ";
+
+/// How the surface names a `pub block`'s type key, on a line of its own inside it:
+/// the key the engine declares the type's offers under, which a dependent asks a
+/// found block by (`thing.block?.Conveyor`) [X5]. A comment, not a declaration; a
+/// release that changes it is graded breaking ([`crate::grade`]).
+pub const BLOCK_KEY: &str = "// key ";
+
+/// How the surface marks a `sync(viewers)` var of any of the mod's components, `pub`
+/// or not, on a line of its own after the declarations: `// viewers Auction.bids`.
+/// Only the players the server opened a screen for have one, so a dependent's client
+/// code opening a screen that shows it is refused (P0891) [A5; the owner's decision,
+/// 2026-12-05]. A comment: it names a var, never declares one.
+pub const VIEWERS: &str = "// viewers ";
+
+/// The `sync(viewers)` vars a surface marks ([`VIEWERS`]), by component and var name.
+pub fn viewers_vars(text: &str) -> BTreeSet<(String, String)> {
+    text.lines()
+        .filter_map(|l| l.trim().strip_prefix(VIEWERS))
+        .filter_map(|rest| {
+            let (c, v) = rest.trim().split_once('.')?;
+            Some((c.to_string(), v.to_string()))
+        })
+        .collect()
+}
+
+/// The name of the `pub block` whose head is `line` (`pub block Conveyor: Freezable {`,
+/// maybe after `deprecated("…") `), at the start of a line of the surface.
+fn block_head(line: &str) -> Option<&str> {
+    let t = line.trim_end();
+    if line.starts_with(char::is_whitespace) || !t.ends_with('{') {
+        return None;
+    }
+    let at = t.find("pub block ")? + "pub block ".len();
+    t[at..]
+        .split(|c: char| !c.is_alphanumeric() && c != '_')
+        .next()
+        .filter(|n| !n.is_empty())
+}
+
+/// The type key the surface names for its `pub block` `name` ([`BLOCK_KEY`]); `None`
+/// when it names none (a surface written before blocks' keys were).
+pub fn block_key(text: &str, name: &str) -> Option<String> {
+    let mut inside = false;
+    for line in text.lines() {
+        if !line.starts_with(char::is_whitespace) {
+            inside = block_head(line) == Some(name);
+            continue;
+        }
+        if inside && let Some(k) = line.trim().strip_prefix(BLOCK_KEY) {
+            return Some(k.trim().to_string());
+        }
+    }
+    None
+}
 
 /// The `internal fn`s a surface names, by component and function name.
 pub fn internal_fns(text: &str) -> BTreeSet<(String, String)> {
@@ -181,20 +237,11 @@ impl Interface {
     ) -> Interface {
         let mut text = String::new();
         // The mod's own traits that aren't `pub`: a dependent can't name them, so a
-        // component's offer of one stays off its surface.
+        // component's or a struct's offer of one stays off its surface.
         let private_traits: BTreeSet<String> = files
             .iter()
             .filter_map(|(_, _, tree)| ast::SourceFile::cast(tree))
             .flat_map(|sf| sf.traits().filter(|t| !t.is_pub()).collect::<Vec<_>>())
-            .filter_map(|t| t.name().map(|n| n.text.clone()))
-            .collect();
-        // The mod's own `pub` traits: what its `pub` structs offer of them is on the
-        // surface, so a dependent's data file fills a field of one with them [K5;
-        // base-lib-4].
-        let public_traits: BTreeSet<String> = files
-            .iter()
-            .filter_map(|(_, _, tree)| ast::SourceFile::cast(tree))
-            .flat_map(|sf| sf.traits().filter(|t| t.is_pub()).collect::<Vec<_>>())
             .filter_map(|t| t.name().map(|n| n.text.clone()))
             .collect();
         for (_, src, tree) in files {
@@ -212,6 +259,10 @@ impl Interface {
             for e in sf.enums().filter(|e| e.is_pub()) {
                 items.push((e.range().start, slice(e.syntax()).to_string()));
             }
+            // A `pub` type alias: a dependent names the combination too [F12].
+            for a in sf.type_aliases().filter(|a| a.is_pub()) {
+                items.push((a.syntax().range.start, slice(a.syntax()).to_string()));
+            }
             // A `pub` amount type: a dependent names it, mints it where the owner
             // grants that, and passes it to the owner's functions [X4; rung 13].
             for a in sf.amounts().filter(|a| a.is_pub()) {
@@ -222,14 +273,17 @@ impl Interface {
             }
             for s in sf.structs().filter(|s| s.is_pub()) {
                 let Some(name) = s.name() else { continue };
-                // Its fields, with their defaults, and the mod's own `pub` traits it
-                // offers: a dependent's data names it where one of those is wanted
-                // [Q2; K5]. Its functions are code, which stays with its mod.
+                // Its fields, with their defaults, and the traits it offers but the
+                // mod's private ones: a dependent's data names it where one of its
+                // `pub` traits is wanted [Q2; K5], and a game starts a dependency's
+                // motion itself, a struct offering the host's `Motion` (K1c; the
+                // owner's decisions, 2026-12-04). Its functions are code, which
+                // stays with its mod.
                 let offers: Vec<&str> = s
                     .traits()
                     .into_iter()
                     .map(|t| t.text.as_str())
-                    .filter(|t| public_traits.contains(*t))
+                    .filter(|t| !private_traits.contains(*t))
                     .collect();
                 let offers = if offers.is_empty() {
                     String::new()
@@ -360,6 +414,32 @@ impl Interface {
                     ),
                 ));
             }
+            // A `pub block`, with the `pub` traits it offers: other mods name it
+            // [X5]. Its code, and its definition, stay with its mod; its type's key
+            // is named in it once the mod's definitions are known
+            // ([`Interface::with_block_keys`]).
+            for b in sf.blocks().filter(|b| b.is_pub()) {
+                let Some(name) = b.name() else { continue };
+                let traits: Vec<&str> = b
+                    .traits()
+                    .into_iter()
+                    .map(|t| t.text.as_str())
+                    .filter(|t| !private_traits.contains(*t))
+                    .collect();
+                let offers = if traits.is_empty() {
+                    String::new()
+                } else {
+                    format!(": {}", traits.join(", "))
+                };
+                items.push((
+                    b.range().start,
+                    format!(
+                        "{}pub block {}{offers} {{\n}}",
+                        deprecated(b.syntax()),
+                        name.text
+                    ),
+                ));
+            }
             // An `extend` block's `pub` functions, as signatures: a dependent calls
             // them on its own values, and they run as their mod (base's motion
             // shortcuts, `entity.motion.pull(…)`) [K2c; base-lib-4, Q8].
@@ -402,6 +482,30 @@ impl Interface {
                 text.push_str("\n\n");
             }
         }
+        // Each component's `sync(viewers)` vars, `pub` or not: a dependent's client
+        // code opens no screen that shows one [A5].
+        let mut viewers: Vec<String> = Vec::new();
+        for (_, _, tree) in files {
+            let Some(sf) = ast::SourceFile::cast(tree) else {
+                continue;
+            };
+            for c in sf.components().filter(|c| c.client().is_none()) {
+                let Some(name) = c.name() else { continue };
+                for m in c.members() {
+                    if let ast::Member::Var(v) = m
+                        && v.sync().and_then(|s| s.audience).as_deref() == Some("viewers")
+                        && let Some(vn) = v.name()
+                    {
+                        viewers.push(format!("{VIEWERS}{}.{}\n", name.text, vn.text));
+                    }
+                }
+            }
+        }
+        viewers.sort();
+        viewers.dedup();
+        for line in viewers {
+            text.push_str(&line);
+        }
         Interface {
             module: module.to_string(),
             text: fill_marks(&text, predictable),
@@ -415,6 +519,22 @@ impl Interface {
         self.namespace = namespace
             .filter(|ns| *ns != self.module)
             .map(str::to_string);
+        self
+    }
+
+    /// This surface with each `pub block`'s type key named inside it ([`BLOCK_KEY`]):
+    /// `key_of` gives a block's, by its name, from the mod's block definitions; a
+    /// block it gives none for (no definition: its mod's build refused it, P0453)
+    /// names none [X5].
+    pub fn with_block_keys(mut self, key_of: impl Fn(&str) -> Option<String>) -> Interface {
+        let mut out = String::with_capacity(self.text.len());
+        for line in self.text.split_inclusive('\n') {
+            out.push_str(line);
+            if let Some(k) = block_head(line).and_then(&key_of) {
+                out.push_str(&format!("    {BLOCK_KEY}{k}\n"));
+            }
+        }
+        self.text = out;
         self
     }
 }
@@ -617,7 +737,7 @@ pub fn optional_uses(
             .or_else(|| {
                 components
                     .iter()
-                    .find(|c| c.is_component() && c.name == name)
+                    .find(|c| (c.is_component() || c.is_block()) && c.name == name)
                     .and_then(|c| c.foreign.clone())
             })
             .filter(|m| prelude.optional.contains(m))
@@ -629,6 +749,8 @@ pub fn optional_uses(
         f: &mut dyn FnMut(&'a SyntaxToken, bool, &[String]),
     ) {
         use patina_syntax::{SyntaxElement as E, SyntaxKind as K};
+        // A name declares, except one a `with` lists: that names a component
+        // (`Player with Purse`).
         let inside = inside || node.kind == K::Name;
         // `if mod x { … }`: its block, and nothing after it, is x's.
         let opened = (node.kind == K::IfStmt)
@@ -645,6 +767,16 @@ pub fn optional_uses(
                     }
                     if opens {
                         scope.push(opened.clone().unwrap_or_default());
+                    }
+                    if node.kind == K::WithClause && n.kind == K::Name {
+                        for c in &n.children {
+                            match c {
+                                E::Token(t) if t.kind == K::Ident => f(t, inside, scope),
+                                E::Node(m) => walk(m, inside, scope, f),
+                                E::Token(_) => {}
+                            }
+                        }
+                        continue;
                     }
                     walk(n, inside, scope, f);
                     if opens {

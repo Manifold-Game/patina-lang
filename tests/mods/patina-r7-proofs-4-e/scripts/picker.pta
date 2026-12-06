@@ -1,0 +1,41 @@
+// On every player's body: what its player asks of the mod's items.
+component Picker {
+    sync var took = 0
+    sync var gave = 0
+
+    // Lifts the bag's first slot and puts it back.
+    on request take_one(player: Player) {
+        took += lift(player) ?? 0
+    }
+
+    // Makes a gem and puts it in the bag.
+    on request give_one(player: Player) {
+        match make(player) {
+            n: int => {
+                gave += n
+            }
+            .full => {
+                print("the bag is full")
+            }
+        }
+    }
+
+    // Tells the player a gem's name, as text each reader reads in their language.
+    on request name(player: Player) {
+        let k: Item = @patina-r7-proofs-4-e:gem
+        player.tell(k.name)
+    }
+
+    fn lift(player: Player) -> int fails BagFull {
+        let s = player.inventory.take(0) ?? return 0
+        let n = s.count
+        player.inventory.give(s) ?? fail .full
+        return n
+    }
+
+    fn make(player: Player) -> int fails BagFull {
+        let s = ItemStack.mint(@patina-r7-proofs-4-e:gem, count: 1, reason: "r7 proofs")
+        player.inventory.give(s) ?? fail .full
+        return 1
+    }
+}

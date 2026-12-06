@@ -212,6 +212,76 @@ fn a_version_that_understates_its_grade_is_refused() {
     assert!(understated("1.2.0", "one", &internal).is_some());
 }
 
+/// Q44: below 1.0 an addition is a patch bump and a removal or a change a minor one,
+/// and a release that says less is told the least version that says it.
+#[test]
+fn below_one_an_addition_is_a_patch_and_a_break_a_minor_and_the_refusal_names_the_version() {
+    let breaking = grade(V1, &V1.replace("empty, few(left: int) }", "empty }"));
+    let compatible = grade(
+        V1,
+        &V1.replace(
+            "    event changed()
+",
+            "    event changed()
+    event moved()
+",
+        ),
+    );
+    // Below 1.0: a patch says an addition, a minor a break.
+    assert!(understated("0.4.1", "0.4.2", &compatible).is_none());
+    assert!(understated("0.4.1", "0.5.0", &compatible).is_none());
+    assert!(understated("0.4.1", "0.5.0", &breaking).is_none());
+    let short = understated("0.4.1", "0.4.1", &compatible).expect("an addition needs a patch");
+    assert!(
+        short.ends_with("which needs a new patch version: 0.4.2 at least"),
+        "{short}"
+    );
+    let short = understated("0.4.1", "0.4.2", &breaking).expect("a break needs a minor");
+    assert!(
+        short.ends_with("which needs a new minor version: 0.5.0 at least"),
+        "{short}"
+    );
+    // From 1.0: a minor says an addition, a major a break.
+    let short = understated("1.4.1", "1.4.2", &compatible).expect("an addition needs a minor");
+    assert!(
+        short.ends_with("which needs a new minor version: 1.5.0 at least"),
+        "{short}"
+    );
+    let short = understated("1.4.1", "1.5.0", &breaking).expect("a break needs a major");
+    assert!(
+        short.ends_with("which needs a new major version: 2.0.0 at least"),
+        "{short}"
+    );
+}
+
+/// Q40: the line a published interface says what each `pub fn` reads and changes on
+/// is a comment, so a function that comes to read or change something else grades
+/// internal, and one gone with its line still breaks.
+#[test]
+fn what_a_function_reads_and_changes_grades_internal() {
+    let said = |line: &str| {
+        V1.replace(
+            "    pub fn take(n: int) -> int fails Short
+",
+            &format!(
+                "    {line}
+    pub fn take(n: int) -> int fails Short
+"
+            ),
+        )
+    };
+    let old = said("// reads stock; changes stock");
+    let new = said("// reads stock, Entity.position; changes stock, event changed");
+    assert_eq!(grade(&old, &new).grade, Grade::Internal);
+    assert_eq!(grade(V1, &new).grade, Grade::Internal);
+    let gone = new.replace(
+        "    pub fn take(n: int) -> int fails Short
+",
+        "",
+    );
+    assert_eq!(grade(&new, &gone).grade, Grade::Breaking);
+}
+
 /// X6's "public data keys": a release's record lists them, and a key gone is
 /// breaking unless its entry keeps it as an alias; one added is compatible.
 #[test]
@@ -316,4 +386,131 @@ fn deprecating_a_field_or_a_trait_function_is_compatible() {
         );
         assert_eq!(grade(&marked, &marked).grade, Grade::Internal, "{to}");
     }
+}
+
+/// A surface with `pub type` aliases [F12, F16].
+const TYPES: &str = "pub type Critter = Entity with Stats, Mood
+pub type Stony = Critter with Stone
+
+pub component Stats {
+    pub var health = 100
+}
+";
+
+#[test]
+fn a_pub_type_added_is_compatible_and_one_gone_breaks() {
+    let added = format!("{TYPES}pub type Maybe = Critter?\n");
+    assert_eq!(grade(TYPES, &added).grade, Grade::Compatible);
+    // Gone, or made private: a dependent named it.
+    let gone = TYPES.replace("pub type Stony = Critter with Stone\n", "");
+    let g = grade(TYPES, &gone);
+    assert_eq!(g.grade, Grade::Breaking);
+    assert_eq!(g.why.as_deref(), Some("the type alias `Stony` is gone"));
+}
+
+#[test]
+fn a_pub_type_naming_another_type_breaks_and_one_written_another_way_does_not() {
+    for to in [
+        "pub type Critter = Entity with Stats",
+        "pub type Critter = Player with Stats, Mood",
+        "pub type Critter = Entity with Stats, Mood, Brain",
+        "pub type Critter = Entity? with Stats, Mood",
+        "pub type Critter = [Entity]",
+    ] {
+        let v2 = TYPES.replace("pub type Critter = Entity with Stats, Mood", to);
+        let g = grade(TYPES, &v2);
+        assert_eq!(g.grade, Grade::Breaking, "{to}");
+        assert_eq!(
+            g.why.as_deref(),
+            Some("the type alias `Critter` changed"),
+            "{to}"
+        );
+    }
+    // Spelled out the same: its components a set, an alias it names spelled out.
+    for (from, to) in [
+        (
+            "pub type Critter = Entity with Stats, Mood",
+            "pub type Critter = Entity with Mood, Stats",
+        ),
+        (
+            "pub type Stony = Critter with Stone",
+            "pub type Stony = Entity with Stone, Mood, Stats",
+        ),
+        (
+            "pub type Stony = Critter with Stone",
+            "pub type Stony = Critter with Stone, Stats",
+        ),
+    ] {
+        let v2 = TYPES.replace(from, to);
+        let g = grade(TYPES, &v2);
+        assert_eq!(g.grade, Grade::Compatible, "{to}");
+        assert!(
+            g.why
+                .as_deref()
+                .is_some_and(|w| w.ends_with("is written another way")),
+            "{to}: {g:?}"
+        );
+    }
+}
+
+/// A mod a type is qualified by is graded by its id: `base_logic.Zone` and
+/// `base-logic.Zone` are one type of `base-logic` [X1; the owner's decision,
+/// 2026-12-04].
+#[test]
+fn a_qualifier_is_graded_by_the_mods_id() {
+    let old = "pub struct Hold {
+    zone: base-logic.Zone
+}
+
+pub type Hill = base-logic.Zone
+
+pub component Keeper {
+    pub fn at(z: base-logic.Zone) -> int
+}
+";
+    let new = old.replace("base-logic.", "base_logic.");
+    assert_eq!(grade(old, &new).grade, Grade::Internal);
+    // Another mod's type is still another type.
+    let other = old.replace("base-logic.", "base_items.");
+    assert_eq!(grade(old, &other).grade, Grade::Breaking);
+}
+
+/// A `pub block`'s type key is what a dependent asks a found block by
+/// (`thing.block?.Conveyor`): another key is breaking; one first named, by a
+/// surface written before keys were, is compatible [X5].
+#[test]
+fn a_blocks_key_is_graded() {
+    let keyed = |k: &str| format!("pub block Conveyor: Freezable {{\n    // key {k}\n}}\n");
+    let unkeyed = "pub block Conveyor: Freezable {\n}\n";
+    let (a, b) = (keyed("belts:conveyor"), keyed("belts:belt"));
+    assert_eq!(grade(&a, &a).grade, Grade::Internal);
+    let changed = grade(&a, &b);
+    assert_eq!(changed.grade, Grade::Breaking);
+    assert_eq!(
+        changed.why.as_deref(),
+        Some("`Conveyor`'s `key` changed"),
+        "{changed:?}"
+    );
+    assert_eq!(grade(unkeyed, &a).grade, Grade::Compatible);
+    assert_eq!(grade(&a, unkeyed).grade, Grade::Breaking);
+}
+
+/// Q39: a list of refs marked `any` is a way out of a circle, so a dependent's data
+/// that built still builds: the mark gained is compatible, and lost is breaking.
+#[test]
+fn a_field_gaining_any_is_compatible_and_losing_it_breaks() {
+    let unmarked = "pub struct Quest {\n    id: string\n    after: [ref Quest] = []\n}\n";
+    // A comment written with the mark changes nothing a dependent built against.
+    let marked =
+        "pub struct Quest {\n    id: string\n    any after: [ref Quest] = []  // one done\n}\n";
+    let gained = grade(unmarked, marked);
+    assert_eq!(gained.grade, Grade::Compatible, "{gained:?}");
+    assert_eq!(
+        gained.why.as_deref(),
+        Some("`Quest`'s `after` gained `any`")
+    );
+    assert_eq!(understated("0.4.3", "0.4.4", &gained), None);
+    let lost = grade(marked, unmarked);
+    assert_eq!(lost.grade, Grade::Breaking, "{lost:?}");
+    assert_eq!(lost.why.as_deref(), Some("`Quest`'s `after` changed"));
 }

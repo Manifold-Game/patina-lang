@@ -17,6 +17,7 @@ pub mod frame;
 pub mod lists;
 pub mod lower;
 pub mod maps;
+pub mod maths;
 pub mod opt;
 pub mod print;
 pub mod runtime;
@@ -130,6 +131,9 @@ pub enum UnOp {
     /// An `f64`'s bits as an `i64` (where the canonical ABI joins a float with an
     /// integer in one slot).
     F64Bits,
+    /// An `i64`'s bits as the `f64` they are (the maths runtime builds floats from
+    /// their bits, as libm does).
+    F64FromBits,
     /// An `f64` rounded to the nearest `f32`.
     F64ToF32,
 }
@@ -590,6 +594,14 @@ pub const DATA_OFFER: &str = "patina.data.offer.";
 /// trait-remainders]. A bare name the mod doesn't know fails the run in words. The
 /// backend makes one for each such call.
 pub const DATA_CALL_STRUCT: &str = "patina.data.call_struct.";
+/// `patina.data.call_script(name, len, entity, id, player…) -> bool`: a `Script`
+/// value none of the mod's own functions answers to, with the run's entity (whose
+/// world the script reads) [Q1; the owner's decision, 2026-12-05]. A
+/// name keyed by another mod (`<mod>::world.Farm.ripe`), as the engine keys a
+/// script its dependent's data wrote, is that mod's function, called through the
+/// host's `calls.call-script`; any other name, and a call the host can't make, is
+/// `false`. The backend makes it.
+pub const DATA_CALL_SCRIPT: &str = "patina.data.call_script";
 /// `patina.data.all.<kind>() -> (items, count)`: every entry of the mod's kind of
 /// data `kind`, decoded, as a list (the backend makes one for each kind read).
 pub const DATA_ALL: &str = "patina.data.all.";
@@ -610,12 +622,29 @@ pub const ASSET_ID_MARK: i32 = i32::MIN;
 /// `patina.print.<level>(text, len, site)`: a line in the script log, at level 0
 /// (info), 1 (warn) or 2 (error), with the print's site.
 pub const PRINT: &str = "patina.print.";
+/// `patina.print_text.<level>(message, len, site)`: [`PRINT`] of text for each
+/// reader, the host's message (its key and arguments, in the host's wire form). The
+/// host backend writes it to the log as its key and arguments where the host takes
+/// text, else as its key [C11; screens-text-1 E5].
+pub const PRINT_TEXT: &str = "patina.print_text.";
 /// `patina.client.owners.<c>(ctx)`: client code is about to read a `sync(owner)` var
 /// of the needed component `c` (by index), which only its owner's machine is sent.
 /// The host backend provides it, since it knows what the run's table says of the
 /// part: on a machine that doesn't have the part it ends the run, as reading `me`
 /// before there is one does [P6; the owner's rule, 2026-11-24].
 pub const OWNERS_PART: &str = "patina.client.owners.";
+/// `patina.client.remote.<c>.<part>(handle) -> frame`: component `c`'s part on another
+/// entity as this machine holds it, decoded into a fresh frame of `c`, for client
+/// code's `other.Part.reach` [D3]. `<part>` is `sync`, `owner` or `settings`. The
+/// host backend provides it; when the machine doesn't hold the part (the entity is
+/// out of view or lacks the component, or the part is its owner's) it ends the run
+/// quietly, as reading `me` before there is one does.
+pub const REMOTE_PART: &str = "patina.client.remote.";
+
+/// [`REMOTE_PART`]'s name for component `c`'s part `part`.
+pub fn remote_part_name(c: u16, part: &str) -> String {
+    format!("{REMOTE_PART}{c}.{part}")
+}
 /// `patina.add.<c>(handle, id)`: the mod's component `c` (by index) added to the
 /// entity with its starting values when the entity has none (the backend makes one
 /// for each component code adds) [rung 13].

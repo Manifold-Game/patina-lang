@@ -1,7 +1,9 @@
 # Items
 
-A script is a list of **items**: declarations at the top level of a file. Each item's
-name is Capitalized, and the mod's items make one namespace across its files.
+A script is a list of **items**: declarations at the top level of a file. Each type's
+name is Capitalized, and the mod's items make one namespace across its files. A file may
+also declare functions and constants at its top, named in lowercase
+([below](#functions-and-constants-at-the-top-of-a-file)).
 
 | Item | Declares |
 |---|---|
@@ -14,14 +16,16 @@ name is Capitalized, and the mod's items make one namespace across its files.
 | `amount Name` | a conserved amount, such as a currency |
 | `data Name in "folder/"` | a kind of data file |
 | `extend Type { … }` | functions added to a type |
+| `type Name = Type` | a name for a type and its components |
 | `brush Name { … }`, `gizmo for Name { … }` | editor code ([Editor code](editor.md)) |
+| `fn name(…) { … }`, `let name = value` | a function or a constant any of the mod's code names |
 
 `pub` before an item puts it on the mod's public surface, for mods that depend on it
-([Mods and dependencies](mods.md)).
+([Mods and dependencies](mods.md)). `import beltworks.Conveyor`, or `import
+beltworks.Conveyor as Belt`, at a file's top names a dependency's `pub` component or type
+in that file ([Mods and dependencies](mods.md#dependencies)).
 
-**Not built yet:** `import`, type aliases (`type Critter = Entity with Health`),
-`item Name { … }` (an item kind's behaviour),
-and functions and constants outside a component. They are decided and parse in no file
+**Not built yet:** `item Name { … }` (an item kind's behaviour). It is decided and parses in no file
 today. (`if mod name { … }` is built: [Mods and dependencies](mods.md).)
 
 ## Components and blocks
@@ -66,7 +70,9 @@ owning player only, and `sync(viewers)` to players with a screen open on it. A v
 starting value is a literal: a number, a quantity, a bool, text, an enum case, `none`,
 `[]` or `[:]`.
 
-A var is read anywhere in its mod, and changed only by its own component's code.
+A var is read anywhere in its mod, and changed only by its own component's code. A
+`pub var` is changed by any component of the mod (`purse.coins += 5`), and only read by
+other mods.
 
 `var load = 0.0 was items_on_belt` renames a var while keeping its saved values
 ([saved state](components-and-data.md#saved-state-across-versions)).
@@ -74,8 +80,9 @@ A var is read anywhere in its mod, and changed only by its own component's code.
 ### Needs
 
 `needs hinge: Hinge` declares that the component works with a sibling component on the
-same entity, reached by the name given. The studio adds the needed component when this
-one is added.
+same entity, reached by the name given: its `pub fn`s are called (`hinge.toggle()`) and
+its vars and settings read (`hinge.open`). The studio adds the needed component when
+this one is added.
 
 ```patina
 component Hinge {
@@ -119,6 +126,12 @@ players' machines. See [Events](events.md).
   body reads: `fn hold(for length: time)` is called `hold(for: 2s)`, and its body reads
   `length`.
 - `name: ..T` takes any number of `T`s, given bare, as a list: `fn min(values: ..int)`.
+- A parameter's type may be one of the mod's own components, `fn take(d: Door)` or `d:
+  Door?`: it takes the component on an entity (`take(by.Door)`, `take(self)`, a `var
+  kept: Door?`), and the body uses it as `entity.Door` is used: its `pub fn`s called, its
+  vars read, its `pub var`s changed, and handed on where a trait it offers is wanted, as
+  the thing of it. A dependency's component isn't one (P0201): take the entity that
+  carries it, `e: Entity with Gauge`, and reach it as `e.Gauge`.
 - `-> T` gives a value: every way out of the body is a `return` of one, or a `fail`.
 - `fails E` says the function can fail with a case of the enum `E`
   ([Statements](statements.md#fail)).
@@ -181,8 +194,9 @@ function that can fail can't wait.
 
 ## Structs
 
-A struct is plain data: named fields, one per line, each with a type and, optionally, a
-default. It is built by labelling every field (`Listing(seller: by, price: 5)`), and a
+A struct is plain data: named fields, each with a type and, optionally, a default. A `,`
+or the end of the line parts them, as it parts an enum's cases, so a short struct fits on
+one line (`struct Pos { x: int, y: int }`). It is built by labelling every field (`Listing(seller: by, price: 5)`), and a
 local with a field's name is written once (`Listing(seller, price)`). A struct is a
 value, compared field by field with `==`.
 
@@ -191,6 +205,8 @@ names (`self` is the whole value), and change nothing. A struct offers traits af
 `:`, with each function the trait promises.
 
 ```patina
+struct Pos { x: int, y: int }
+
 struct Listing {
     seller: Player
     price: int
@@ -307,6 +323,45 @@ component Purse {
 is a `Chapter`, a struct the mod declares. Code reads them with `data.all(Chapter)`. See
 [data files](components-and-data.md#data-files).
 
+## Type aliases
+
+`type Critter = Entity with Stats, Mood` names a type and its components. The name stands
+wherever a type is written: a parameter, a `var`, an `if let`, a match arm, a loop's
+filter, a struct's field, an enum case's value. An alias may build on another (`type
+StoneCritter = Critter with Stone`), may be optional (`type Maybe = Critter?`) and may
+name a struct whose fields name aliases, in any order in any file. Its `with` list is checked once, where it
+is declared. `pub type` puts it on the mod's surface, and a dependent names it like a
+dependency's struct; what it names is `pub` too, its components included (P0417). An alias names no value filter: `where` goes on a match arm
+(P0101 at a `where` in an alias).
+
+```patina
+type Critter = Entity with Stats, Mood
+
+component Stats {
+    pub var health = 100
+
+    pub fn hurt(by amount: int) {
+        health -= amount
+    }
+}
+
+component Mood {
+    pub var calm = true
+}
+
+component Trainer {
+    on use(trainer: Player) {
+        if let foe: Critter = trainer.entity_within(8m) {
+            foe.Stats.hurt(by: 10)
+        }
+    }
+}
+```
+
+An alias takes a name no other type of the mod has (P0404) and can't name itself,
+through other aliases or through a struct that holds it (P0201):
+`type Chain = Link` with `struct Link { next: Chain? }` names no type.
+
 ## Extending a type
 
 `extend Type { … }` adds functions to a type of the host's or a struct. Inside, the value
@@ -330,3 +385,30 @@ component Board {
     }
 }
 ```
+
+## Functions and constants at the top of a file
+
+A file may declare `fn` and `let` at its top. Any of the mod's code, in any of its files,
+calls the function and reads the constant by its bare name.
+
+```patina
+let base_cost = 40
+
+fn cost(level: int) -> int => base_cost + level * 10
+
+component Tower {
+    var spent = 0
+
+    on use(by: Player) {
+        spent += cost(2)
+    }
+}
+```
+
+- A function there only computes: it has no `self` and no `entity`, and it can't wait.
+- A constant is a value written out: a number (with its unit), a word, a yes or no, an
+  asset or an enum case. A value a creator changes is a component's setting.
+- The closest name wins: a component's own function or setting before the top of a file.
+- A name is declared once in the mod, and not as one of the language's own functions
+  (`min`, `max`, `random`, `print`, …).
+- Neither is offered to other mods: `pub` is refused.

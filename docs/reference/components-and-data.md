@@ -27,7 +27,9 @@ run undoes it. Nothing is ever created by reaching it.
 ## Settings
 
 A setting (`let`) is tuned for each placed thing in the inspector, and code reads it but
-never changes it. Its type picks the inspector's control:
+never changes it. Other components of the mod read it too (`turret.reach`); other mods
+read only a `pub let` ([Mods and dependencies](mods.md#what-crosses-between-mods)). Its
+type picks the inspector's control:
 
 | Setting | Control |
 |---|---|
@@ -38,6 +40,8 @@ never changes it. Its type picks the inspector's control:
 | `let sound = @base:door_creak` | a picker of that kind of asset |
 | `let hill: Zone`, `let spawn: Marker` | a thing placed in the world, chosen in the viewport |
 | `let ids: [int] = [1, 2]` | a list of written-out values |
+| `let rule: Rule = Rule(count: 3, delay: 2s)` | a struct, field by field |
+| `let spawn_at = Vec3(x: 0m, y: 1m, z: 2m)` | a place in the entity's frame |
 
 A setting with no value points at a placed thing. The studio flags it until it is set,
 and the engine won't let code despawn a thing a setting points at. Its type stays `Zone`,
@@ -45,6 +49,43 @@ never `Zone?`: reading one that is unset, or whose thing is gone, fails the run 
 message naming the setting. `let goblin: Prefab with Enemy` holds a prefab to what its
 things must carry. A setting may be a list of numbers, asset keys, bools or enum cases;
 a list of placed things, entities or text is refused.
+
+A setting may be a struct whose fields are values written out (numbers with their units,
+bools, enum cases, strings, ones that may be `none`, and structs of those). Its default
+is the struct written out, each field labelled: `let rule: Rule = Rule(count: 3, delay:
+2s)`, and a field left out takes the struct's default; a field with no default must be
+given (P0433). A struct holding anything else, such as a place or an asset, isn't a
+setting (P0418), and a struct setting is never `none` (P0414). The engine keeps it as a
+record of its fields, which data sets like any setting; the inspector's form for one
+comes with the Studio.
+
+A setting may be a place: `let spawn_at = Vec3(x: 0m, y: 1m, z: 2m)`, each axis
+labelled and a distance, all three given (P0433). It is in the entity's frame: x east, y
+up and z south of the entity as it was placed, turned with it. Code reads it as written,
+an offset from the entity; `entity.world_place(of: spawn_at)` is where it is in the world
+now, turned about the up axis by the way the entity faces and moved to its feet (server
+code's). The engine keeps it as a record of three distances in metres; a gizmo's
+`handle.point` and `handle.box` drag one ([The editor](editor.md#gizmos)).
+
+```patina
+struct Wave {
+    count: int
+    gap: time = 2s
+    boss: bool = false
+}
+
+component Gate {
+    let first: Wave = Wave(count: 3)
+    let last = Wave(count: 10, boss: true)
+    let spawn_at = Vec3(x: 0m, y: 1m, z: 2m)
+    var sent = 0
+
+    on use(by: Player) {
+        sent += first.count + last.count
+        by.look_at(at: entity.world_place(of: spawn_at))
+    }
+}
+```
 
 A setting tuned while the game runs takes effect at once: code reads the new value next
 time, and timers re-read their intervals. The component then hears `on settings_changed`
@@ -69,9 +110,16 @@ component Spawner {
 
 A `var` stays on the server. `sync var` is sent to every player who can see the entity,
 `sync(owner)` only to the player who owns it, and `sync(viewers)` only to players with a
-screen open on it. A synced value notifies players' machines when it changes; screens bind
-to synced vars only. [Client code](events.md#client-code) reads the `sync` vars of what it
-needs on every machine, and the `sync(owner)` vars on the owner's machine.
+screen open on it (on a block, its cell). `sync(Party)`, where `Party` is a [team
+kind](types.md#entities-players-and-teams), is sent to the owner and to the players who
+share a team of that kind with them; on a team's own entity, to its members. Each
+audience is a part of its own (`hall--viewers`, `hall--team-…`). An item's vars are
+`sync` or `sync(owner)`, and a block's cell has no owner and no team (P0406, P0456). A
+synced value notifies players' machines when it changes; screens bind to synced vars
+only. [Client code](events.md#client-code) reads the `sync` vars and the settings of
+what it needs on every machine, and the `sync(owner)` vars on the owner's machine (not
+the `sync(viewers)` or `sync(Party)` ones, P0856); it reads them too on an entity it holds (`tower.Part.reach`) and on its world's,
+realm's and experience's carriers (`world.Board.wave`).
 
 A var's starting value is a literal. A var of an entity, player or thing type is kept by
 lasting id and reads `none` once the thing is gone. A var may be optional (`var anchor:
@@ -86,8 +134,13 @@ the trait counts). A struct's offered functions are called directly, with no tab
 component's are reached through **things**.
 
 A value whose type is a trait is a thing: one component of one entity, or one block,
-that offers it. A thing can be asked what the trait promises, plus `.entity` and
-`.position`. `world.all(Trait)` finds every thing that offers it in loaded mods, nearest
+that offers it. A thing can be asked what the trait promises, plus `.entity`,
+`.position` (an entity's position, or a block's cell centre) and `.block`: the block it
+is, `none` when it is an entity's component. A
+block is asked whether it is a block type by the type's name, the mod's own or a
+dependency's `pub block` (two dependencies' blocks of one name are told apart by the
+mod's name, `thing.block?.rollers.Conveyor`, or an `import`), giving the same block or `none` (`thing.block?.Conveyor`),
+and where it is (`.position`, its cell's centre). `world.all(Trait)` finds every thing that offers it in loaded mods, nearest
 first with `within:` and `of:`; a thing may be kept in a `var`, a list or across a wait,
 and reads `none` once its entity is gone.
 
@@ -118,7 +171,23 @@ component Thermometer {
 
 `block Name { … }` is behaviour for one type of block. One script serves every block of
 the type and costs nothing until something happens to one. Inside, `block` is the block
-the run is about (`block.position`).
+the run is about (`block.position`). `pub block` puts it on the mod's surface with the
+traits it offers and its type's key, for mods that depend on it.
+
+A block type's definition is a file under the mod's `assets/` (`assets/blocks/lantern.block.ron`),
+listed in the mod's `data/declarations/blocks.ron`, a list of paths under `assets/`:
+
+```ron
+["blocks/lantern.block.ron", "blocks/crop.block.ron"]
+```
+
+The definition is the engine's block RON, `Block(name: "game:lantern", properties: [ … ],
+settings: { … }, traits: { … }, states: [ … ], …)`. The script is matched to it by its name
+in snake case (`block Lantern` is `…:lantern`). The compiler reads `name`, `properties`,
+`settings` and `traits`, and of `states` and the model's parts each `when` and a state's
+loot table; every other field is the engine's to check. A listed file that isn't there, or
+that has no `name:` at its top, is a warning, and the block's script has no definition
+(P0453).
 
 - **State** is the block's **properties**, declared in its definition (the `.block.ron`
   file), where its models, collision and light switch on them. Code reads and changes a
@@ -152,11 +221,27 @@ the run is about (`block.position`).
   warns (P0446). A chance written as an `if` that is the whole handler, or its
   opening line that leaves it (`if random(in: 0..99) < 5 { … }`), is rolled every time the
   timer runs: the build warns, and its fix moves the chance into the header (P0518).
+  A timer whose code opens with a check that reads only the world
+  (`if !world.clock.is_night { return }`: the world's own values, such as its clock's,
+  values written out and comparisons) has the check asked once for the blocks due in one
+  world in one tick, and the code of those blocks runs only where it goes on. Where the
+  check returns, the timer is held in that world: none of its blocks there runs, and the
+  check is asked again, once a tick, when some of them would have run; once it goes on,
+  the timer runs there again. A random wait (`on every 6min..10min`) is not held: its
+  check is asked each tick it has blocks due. Every timer of a block stops while the
+  game is paused, and each block keeps the time it had left.
 - **`needs` on a block** keeps a component of the mod on the block's cell, read when the
   block's run starts and written back when it changed; the block calls its functions. The
-  component keeps plain vars only, hears no events, has no settings and doesn't wait
-  (P0456), and its code names no `entity` (P0465). In `on broken` it reads its starting
-  values: its record went with the block.
+  component keeps plain vars, hears no events, has no settings and doesn't wait (P0456),
+  and its code names no `entity` (P0465). In `on broken` it reads as it was when the
+  block broke; what `on broken` changes in it is not kept, since the block is gone. It
+  may also keep coins (`var coins: Coins`) and maps of items or coins keyed by ints
+  (`var stacks: [int: ItemStack]`), in the engine's item cells on the block: `on
+  broken` reads and takes what the block held (`stacks.remove(0)`), and the engine
+  drops what is left once it has run, stacks on the ground and coins to
+  lost-and-found. An editor's revert of the block brings back a component that keeps
+  only plain vars; one that keeps coins or items comes back with its starting values,
+  as a container comes back empty.
 - **`Loot.roll(@table)`** rolls a loot table (`data/loot_tables/`) and gives its stacks,
   a list: a `for` loop's list, where each turn holds one stack and hands it on and the
   loop can't `break`, `return` or `wait` (P0726), or kept in a local
@@ -185,7 +270,13 @@ the run is about (`block.position`).
   can `fail EditError` (`.unloaded`, `.protected(reason)`, `.busy`); `break_block` gives
   nothing back, so read `world.block_at` first to know what was there.
   `world.can_edit(pos, by: Player? = none)` asks without editing: `false` for any
-  refusal, a place not loaded included. `world.drop(stack, at: pos)` puts items on the
+  refusal, a place not loaded included. Asking `by:` a player needs
+  `build.act-as-player` in `mod.toml`'s `uses`. An edit in a run a player caused (a
+  use, a touch, a gift, a press, a request, and every call those make or `start`)
+  acts as that player: the mod needs `build.act-as-player`, and `build.edit` to lend
+  them, and the build says so (P0445). A call into another mod's function runs under
+  that mod's permissions, and the player follows it: the callee's edits act as the
+  player too, so a function another mod can call that edits needs the same nodes. `world.drop(stack, at: pos)` puts items on the
   ground at the place's middle; ground that can't take them fails the run, which is
   undone. A run's edits are drafts that every later run this tick sees,
   and apply together when it succeeds.
@@ -377,6 +468,10 @@ item Lantern: Carried {
   it or takes it back. Its plain vars are read and changed only inside `server { }`.
   A plain `on press` is server code: it runs on the server, in the press's own
   reaction, for that stack.
+- Its predicted code may start a motion on its holder (`holder.motion.start(…)`), and
+  its `predicted on entity.motion.ended(why:)` hears the end of a motion its own
+  handlers started, for the stack that started it alone: not its holder's own motions,
+  nor another item's.
 - It offers traits as a component does (`item Lamp: Carried, Glowing { … }`). Another
   mod's call runs the function on one stack, as `item`, inside the caller's run: it
   reads and changes that stack's vars. Inside an item's code, `item.Glowing?.glow()`
@@ -387,6 +482,21 @@ item Lantern: Carried {
   cooldown on the holder for this item alone: two stacks of one kind and the same data
   share it, and two Unique items never do. In predicted code the presser sees it at
   once.
+- `item.id` is the item's id (`ItemId`): the same for that item as it moves between
+  slots and between players, and the same on the server and the holder's machine, so
+  predicted code may hand it on. It compares with `==`, keys a map and crosses to
+  another mod's `pub fn` (`holder.Tracker.saw(item: item.id)`); it is no number. It
+  lasts the session (a reload may change it), so a server component's var keeps neither
+  one nor a map by them (P0407); a `client component`'s var may.
+- A cooldown kept on the item itself, which follows it to its next holder, is base's
+  `Cooldown` with `per: .item`, given the item's id:
+  `holder.Cooldown.ready_for(holder, item: item.id)` and
+  `holder.Cooldown.start_for(holder, for: 2s, item: item.id)`. The engine keeps the
+  time on the stack: it runs down wherever the item is (a chest, the ground, another
+  player's hands), a merged stack keeps the longer time, and a split gives both halves
+  the same. The holder's machine still sees it at once. Underneath are the body's
+  `holder.item_cooldown_ready("zap", item: id)` and
+  `holder.start_item_cooldown("zap", item: id, for: 2s)`.
 
 ```patina
 item Candle: Carried {
@@ -494,7 +604,11 @@ amount). A run's amount and item moves are drafted and apply together when it su
 Items: `ItemStack.mint(kind, count:, reason:)` makes a stack under a fixed reason,
 `player.receive(stack)` puts it in the player's bag (the rest at their feet, or kept for
 them if the ground refuses), `inventory.give(stack)` fails `BagFull` when it doesn't fit,
-and `stack.burn(reason)` ends one.
+and `stack.burn(reason)` ends one. A stack splits and merges as an amount does, and keeps
+its count: `stack.split(n)` gives a new stack of `n` of its kind and leaves the stack `n`
+fewer (asking for all it holds, or more, fails the run), and `stack.merge(other)` hands
+`other` over into it, which must be the same kind of item (a stack kept in a `var` is
+taken out first).
 
 ```patina
 pub amount Coins
@@ -530,10 +644,47 @@ each file against it, with errors at line and column; code reads them with
 - A record is the struct's fields in brackets: `(id: "a", count: 3)`. A field with a
   default may be left out.
 - Where a field's type is a trait, the data names the struct it builds:
-  `kind: Collect(item: "base:wheat_seeds", count: 16)`.
-- An asset is its key as a string (`icon: "game:wheat"`), an enum case its name.
+  `kind: Collect(item: "base:wheat_seeds", count: 16)`. It names it by its own name,
+  never by its mod, even where code names it `base_quests.Collect`: the struct of the
+  name in the kind's mod comes first (P0610 on a qualified name).
+- A `time` is written as code writes one, in a string: a number and `ms`, `s`, `min`,
+  `h` or `d` (`"1d"`, `"12h"`, `"1.5s"`). Code reads it as a `time`. Text that is no
+  time (`"1dd"`, `"1x"`, ticks) is an error at the build (P0611); a data pack no build
+  checked that holds one fails the run that reads it, in words. Handed to another mod
+  inside a struct a trait value names, a time keeps whole milliseconds.
+- An asset is its key as a string (`icon: "game:wheat"`), an enum case its name. The
+  compiler checks the key (P0615), and the engine checks it again when it loads the
+  data. A kind's files reach every player's machine, and a loot table or a team kind
+  only the server's: the server checks such a key, and a key that names none fails its
+  load, at the file and field (a data pack's, which no build checked).
 - A `ref T` field names a record of the same kind by its `id`; a reference to nothing, a
   duplicate id, or a circle of references is an error at the reference.
+- A list of `ref`s marked `any` before its name (`any requires_any: [ref Quest] = []`)
+  is one-of: a record comes first once each of its other references can and one of each
+  `any` list can, so a circle through an `any` list with a way out is no error, and one
+  without is (P0619). `any` on a field that isn't a list of `ref`s is P0631. Marking a
+  field `any` in a release is compatible, and taking it off breaking.
+- A record whose struct has an `id: string` and leaves it out is an error (P0613) whose
+  fix writes one, made once from the record's `title` (`"Seeds of Change"` is
+  `seeds_of_change`), else from the struct it builds in a trait's field (a task's
+  `kind: Collect(…)` is `collect`), and none of its list's others (`collect_2`). Once
+  written it is the file's, so a retitle keeps it: saved progress is keyed by ids.
+- A struct of one field may be written with its value alone: `repeat: Every("1d")` is
+  `Every(period: "1d")`. A struct of more fields names each.
+- A `Script` field names a world component's function that computes only, given a
+  `Player` and giving a `bool`, as `Script("world.Homes.has_bed")`: a quest's one-off
+  condition. The data file is checked against the scripts it names, both ways: a
+  misspelled or deleted function, one that changes something, or one of another shape is
+  an error in the data file (P0624). Code calls the field with a player for a `bool`,
+  `condition(player)` in the struct's own function or `check.condition(player)` on a
+  value: the function the data names, on the world's carrier, as
+  `world.Homes.has_bed(player)` would be. The value read alone is the name, a `string`.
+- A dependent's data may put a `Script` in a dependency's struct: it names the
+  dependent's own world component's function, checked as above, and the dependency's
+  code calls it the same way, `condition(player)`. The engine keys the value by the mod
+  that wrote it and runs the call in that mod, on the world the calling code's entity is
+  in, given the player, for a `bool`; the function changes nothing. A name no mod offers
+  as a script, and an engine that can't make the call, give `false`.
 
 ```patina mod=book file=scripts/book.pta
 pub data Chapter in "quests/"
@@ -572,14 +723,59 @@ Chapter(
 )
 ```
 
+A quest's one-off condition, a task of one field written with its value alone:
+
+```patina mod=homes file=scripts/quests.pta
+pub data Chapter in "quests/"
+
+pub struct Chapter {
+    id: string
+    title: text
+    tasks: [TaskEntry]
+}
+
+pub struct TaskEntry {
+    id: string
+    kind: QuestTask
+}
+
+pub trait QuestTask {
+    fn goal() -> int => 1
+}
+
+pub struct Check: QuestTask {
+    condition: Script
+
+    // Code calls it with a player, for a `bool`.
+    fn met(player: Player) -> bool => condition(player)
+}
+
+component Homes {
+    let bed = @base:bread
+
+    fn has_bed(player: Player) -> bool => player.inventory.count(bed) > 0
+}
+```
+
+```ron mod=homes file=data/quests/home.ron
+Chapter(
+    id: "game:home",
+    title: "A Place to Sleep",
+    tasks: [
+        (id: "bed", kind: Check(Script("world.Homes.has_bed"))),
+    ],
+)
+```
+
 A dependency's `pub data` kind is the mod's to write too. A game that depends on a pack
 declaring `pub data Chapter in "quests/"` writes chapters in its own `data/quests/`,
 each checked against the pack's structs as the pack's own are, its id in the game's own
 namespace (`"game:orchard"`). A field whose type is one of the pack's traits takes the
 pack's `pub` structs that offer it and the game's own structs that do; a field of the
 game's own kinds takes only the game's. The game offers such a struct's functions for
-the pack's code to call on the game's record; the pack's side of that call isn't built
-yet.
+the pack's code to call on the game's record, which the pack's code calls through the
+engine. Such a trait is a value even when no struct of the pack offers it: a `pub` trait
+a `pub data` kind's records hold is one any mod that depends on the pack may offer.
 
 ```patina mod=questbook id=questbook file=scripts/quests.pta
 pub data Chapter in "quests/"
@@ -640,11 +836,16 @@ to the var. A `sync(owner)` var reaches its owner only, so binding one under a s
 other than the reader (`me`, or a team of theirs, whose members own it) is a warning
 (P0626). A `client component`'s vars are each machine's own, kept on the entity there,
 so a HUD layer or a screen on that machine binds them too (`me/game:scope.zooms`): they
-show what client code counts on that machine and never reach the server. Scripts never push to a screen; the screen follows the state. A player's screen reaches
+show what client code counts on that machine and never reach the server. A synced
+optional that holds none is nothing on a screen, whatever it holds when it holds a value
+(a `Task?`, a `Team?` or a `WorldSpace?` as much as an `int?`): a comparison with it is
+false and `Present` is false. Scripts never push to a screen; the screen follows the state. A player's screen reaches
 the server only through [requests](events.md#requests).
 
 A script opens a screen for a player with `player.open_screen(@game:board)`, for each
 player on a team with `team.open_screen`, or for every player with `world.open_screen`;
+a zone has none, so a game opens one for each player standing in it (`for p in
+hill.players() { p.open_screen(@game:score) }`, base-logic's `Zone.players()`);
 `close_screen` and `has_screen_open` complete the set. The screen is written out, and its
 file's `subject:` says what it is about: a screen about an entity is opened `on:` that
 entity, one about a team only on the team, and one about the player, the world, the realm
@@ -670,7 +871,7 @@ component Stall {
 }
 ```
 
-```ron mod=stall file=ui/screens/stall.ui.ron
+```ron mod=stall file=assets/ui/screens/stall.ui.ron
 UiDocument(format_version: 1, root: Screen(
     title: Literal("Stall"),
     subject: Entity(with: "game:stall"),
@@ -711,7 +912,15 @@ at their starting values, removed vars are dropped, and a safe widening (`int` t
 starts it again, since each audience is saved separately. A var that holds items or coins
 can't be removed: empty it in one release, remove it in the next.
 
-- `var load = 0.0 was items_on_belt` renames a var and keeps its values.
+- `var load = 0.0 was items_on_belt` renames a var and keeps its values. The editor's
+  Rename writes the `was` for you, and the new name everywhere the mod writes the old
+  one: its scripts, its screens' bindings, its brain files' and data files'
+  `Script("…")`s, and its archetypes' fields that set the var
+  (`"game:belt--public": (load: 2.0)`). Renaming a component renames its keys in the
+  archetypes too, and warns that things a game already saved keep the old key.
+- `let reach = 4m was range` renames a setting the same way: a placed thing's saved
+  value of `range` loads into `reach`. The editor's Rename writes it, and the new name
+  in the archetypes' fields of the settings part (`"game:lamp--settings": (reach: 6m)`).
 - `rain was drizzle` in an enum renames a case and keeps its saved values, wherever the
   mod's vars hold the enum (in a list, a map, an optional or a struct's field). Several old names go in brackets, newest first: `storm was [gale, squall]`.
 - `struct Plate: Shape was Square` renames a struct. A struct's name is saved only as
@@ -797,6 +1006,23 @@ the brain file with `Script("name")`:
 | a target | a setting, a var, or a function that computes only | an entity or a place |
 | a condition | a function that computes only | `-> bool` |
 | an impulse | an `event` | |
+
+A name is a function, setting or var of one of the creature's components (`shininess`,
+or `Magpie.shininess` when two have it), another mod's `pub` function
+(`Script("base-logic:flee_score")`), or a world component's function, written with
+`world.` (`Script("world.Seasons.grazing_factor")`): a score, a condition or a target that
+the hook calls on the world's carrier, as `world.Seasons.grazing_factor()` in a score
+would. A world component's task, setting or var isn't built yet (P0484).
+
+A brain is checked per creature. It runs on each archetype that names it
+(`"manifold-ai:brain": (def: "game:owl")`, or a patch of the archetype that changes it),
+and on each archetype running a brain that extends it (`parent: "game:bird"`): the child
+is its parent merged with what the child changes, as the engine merges it (an activity
+the child writes again patches the parent's field by field, `"-game:rest"` drops one,
+memories add up). A name in the brain, or in the state tree one of its activities runs,
+must be on a component every such archetype carries (P0628); an `abstract` brain runs
+only through the brains that extend it. A brain no archetype runs yet is checked against
+all the mod's components.
 
 Code that **computes only** may read anything (settings, vars, the target, memories,
 world queries) and change nothing: no `wait`, var changes, `emit`, edits, items, `tell`,

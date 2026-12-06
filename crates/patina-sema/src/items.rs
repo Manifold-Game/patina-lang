@@ -22,16 +22,38 @@ pub enum Audience {
     Public,
     /// `sync(owner)`: the owning player.
     Owner,
+    /// `sync(viewers)`: the players with a screen open on the entity (or the block's
+    /// cell) [C4; the engine's `Audience::Viewers`].
+    Viewers,
+    /// `sync(Party)`: the owner and the players who share a team of that kind with
+    /// the owner's player; on a team's own entity, its members [M6; the engine's
+    /// `Audience::Team`]. The kind by its key's type id (FNV-1a of `base:party`), as
+    /// the engine's `TeamKind` is.
+    Team(u64),
 }
 
 impl Audience {
-    /// The part suffix the engine names it by (host-api, "Components compile to parts").
-    pub fn part_suffix(self) -> Option<&'static str> {
+    /// The part suffix the engine names it by (host-api, "Components compile to parts"):
+    /// a team kind's is `team-` and its type id in 16 hex digits.
+    pub fn part_suffix(self) -> Option<String> {
         match self {
             Audience::Server => None,
-            Audience::Public => Some("public"),
-            Audience::Owner => Some("owner"),
+            Audience::Public => Some("public".into()),
+            Audience::Owner => Some("owner".into()),
+            Audience::Viewers => Some("viewers".into()),
+            Audience::Team(kind) => Some(format!("team-{kind:016x}")),
         }
+    }
+
+    /// The audience of `sync(Party)` for the team kind keyed `key` [M6].
+    pub fn team(key: &str) -> Audience {
+        Audience::Team(patina_host::fnv1a(key.as_bytes(), patina_host::FNV_OFFSET))
+    }
+
+    /// Whether every machine that sees the entity has the var (`sync`), or its
+    /// owner's (`sync(owner)`): what client code may read [P6].
+    pub fn client_readable(self) -> bool {
+        matches!(self, Audience::Public | Audience::Owner)
     }
 }
 
@@ -47,9 +69,11 @@ pub enum Const {
     Asset(String),
     /// A case of a prelude enum.
     Enum(u16, u16),
-    /// A case with no values of an enum whose other cases carry some
-    /// (`until: Until = .arrived`) [A3].
-    Case(u16),
+    /// A case of an enum whose cases carry values, with its values in the case's
+    /// order (none for a case that carries nothing: `until: Until = .arrived`)
+    /// [A3]; a var may start at a case with its values written out
+    /// (`var phase: Phase = .running(3)`) [Q45; the owner's decision, 2026-12-05].
+    Case(u16, Vec<Const>),
     /// A part of the entity's model, by name.
     Part(String),
     /// `none`: an optional var that starts empty [F1].
@@ -60,6 +84,10 @@ pub enum Const {
     /// (`let liked: [Item] = [@base:diamond, @base:glass_bead]`) [T3; rung 12,
     /// decided A under the owner's delegation, 2026-11-16].
     List(Vec<Const>),
+    /// A struct written out, each field's value in the struct's declared order,
+    /// those left out at their defaults: a struct setting (`let rule: Rule =
+    /// Rule(count: 3, delay: 2s)`) [the owner's decision, 2026-12-05].
+    Struct(Vec<Const>),
 }
 
 impl Const {
@@ -175,6 +203,11 @@ impl Assets {
     /// The mod's own brains, in key order.
     pub fn brains(&self) -> impl Iterator<Item = &crate::brains::BrainDef> {
         self.brains.values()
+    }
+
+    /// The mod's own brain `key`, as its file writes it.
+    pub fn brain(&self, key: &str) -> Option<&crate::brains::BrainDef> {
+        self.brains.get(key)
     }
 
     /// The mod's own state trees, in key order.
@@ -334,6 +367,11 @@ pub struct VarSig {
     /// `pub var`: other mods read it, through the function its mod makes for it
     /// [C3, X4; K2b].
     pub public: bool,
+    /// `var hill: Zone? = none`: the component (the mod's or a dependency's) on the
+    /// entity it keeps, and where its name is written [M1]. Kept as an `Entity?` is
+    /// (`ty`), by the entity's lasting id, `none` once it is gone; code reads it as
+    /// the component on that entity.
+    pub held: Option<(String, TextRange)>,
 }
 
 /// `upgrade(old) { … }`: how a saved copy of the component from an older release
@@ -385,6 +423,16 @@ pub struct SettingSig {
     /// A range as its type (`0.0..0.2`, `0..100 step 5`): a slider's ends and its
     /// notches, in canonical units [E6].
     pub range: Option<SettingRange>,
+    /// `pub let`: other mods' code reads it [X4].
+    pub public: bool,
+    /// It points at a placed thing an editor picks in the viewport (`let hill: Zone`,
+    /// `let road: Path`, `let lever: Button`), not a team [M1]: the engine's
+    /// `Reference`, which protects what it points at from code's despawns and is
+    /// cleared when the thing is destroyed. Read unset, it fails the run naming it.
+    pub placed: bool,
+    /// Its old names, newest first: `let reach = 4m was range`, so a placed thing's
+    /// saved value of it carries over [A1; the owner's decision, 2026-12-05].
+    pub was: Vec<String>,
 }
 
 /// A setting's range [E6]: inclusive ends and the notches values snap to, counted
@@ -472,6 +520,11 @@ pub struct HandlerParam {
     pub with_ranges: Vec<TextRange>,
     /// A request's value the sender may leave out: what it is then [rung 13].
     pub default: Option<Const>,
+    /// `d: Door`: a parameter that takes one of the mod's components, the component
+    /// on the entity a call passes, and where its name is written. Its `ty` is that
+    /// component's ([`Ty::Remote`]), set for the whole mod by
+    /// [`component_params`] [the owner's decision, 2026-12-05].
+    pub held: Option<(String, TextRange)>,
 }
 
 impl HandlerParam {
@@ -616,9 +669,11 @@ impl HandlerSig {
         }
     }
 
-    /// The handler's filter: the narrower type its first parameter names.
+    /// The handler's filter: the narrower type a parameter names (an engine
+    /// event's first value, a gift's giver, or a value of one of the mod's own
+    /// events, P0503).
     pub fn filter(&self) -> Option<Ty> {
-        self.params.first().and_then(|p| p.filter)
+        self.params.iter().find_map(|p| p.filter)
     }
 }
 
@@ -748,6 +803,9 @@ impl Held {
 pub enum Got {
     Var(usize),
     Setting(usize),
+    /// Not a getter: the function changes var `.0` by its one value, the way `.1`
+    /// does (`None` sets it), for another component of its mod [C3].
+    Set(usize, Option<crate::thir::BinOp>),
 }
 
 /// The start of the name of the hidden var a timer's paused call was kept in, when
@@ -791,6 +849,10 @@ pub enum Holder {
     /// stack at a time, which its code names `item`, held by `holder`. Its vars are
     /// per stack, kept in the mod's item components.
     Item,
+    /// The functions and constants written at the top of one file [D4]: any of the
+    /// mod's code calls and reads them by their bare names. Its functions take no
+    /// `self` and run on no entity; its constants are its `consts`.
+    Free,
 }
 
 /// What a stack merged from two holds of an item var [items-1, R2].
@@ -836,9 +898,12 @@ impl Holder {
     /// The type of `self` in the holder's functions, if they have one.
     pub fn self_ty(self) -> Option<Ty> {
         match self {
-            Holder::Component | Holder::Block | Holder::Brush | Holder::Gizmo | Holder::Item => {
-                None
-            }
+            Holder::Component
+            | Holder::Block
+            | Holder::Brush
+            | Holder::Gizmo
+            | Holder::Item
+            | Holder::Free => None,
             Holder::Struct(t) | Holder::Extend(t) => Some(t),
         }
     }
@@ -849,6 +914,9 @@ impl Holder {
 pub struct BlockSig {
     /// Its definition, when the mod has one for it.
     pub def: Option<crate::blocks::BlockDef>,
+    /// Its type's key: its definition's, or, for a dependency's `pub block`, the key
+    /// its surface names [X5]. What a found block is asked whether it is one by.
+    pub key: Option<String>,
     /// The `block` word.
     pub keyword: TextRange,
 }
@@ -910,6 +978,9 @@ pub struct ComponentSig {
     /// it adds functions to, and offers the traits for [X3; crossmod-1 G]. Its
     /// holder is `Extend(Remote(c))` once [`glue_targets`] finds the component.
     pub glue_for: Option<Glue>,
+    /// The constants written at the top of the file (`let`), for a [`Holder::Free`]
+    /// [D4]. Each is its value, which code reads in place. Empty for anything else.
+    pub consts: Vec<SettingSig>,
 }
 
 /// What a glue mod's `extend` names [X3; crossmod-1 G].
@@ -922,9 +993,22 @@ pub struct Glue {
     pub module: Option<String>,
     /// The traits it offers for that component, as written.
     pub traits: Vec<(String, TextRange)>,
+    /// The type key of the dependency's `pub block` it names, as that mod's surface
+    /// names it, when it names a block type and not a component: its offers are
+    /// declared under that type's offer id [X3; the owner's decision, 2026-12-05].
+    /// Set by [`glue_targets`].
+    pub block: Option<String>,
 }
 
 impl ComponentSig {
+    /// Its name in its own mod: `Conveyor` of a dependency's component the mod holds
+    /// as `beltworks.Conveyor` ([`HostPrelude::dep_components`]) [X1].
+    pub fn local_name(&self) -> &str {
+        match &self.foreign {
+            Some(_) => self.name.rsplit('.').next().unwrap_or(&self.name),
+            None => &self.name,
+        }
+    }
     /// A component the engine runs on entities (not a struct's functions).
     pub fn is_component(&self) -> bool {
         self.holder == Holder::Component
@@ -944,6 +1028,14 @@ impl ComponentSig {
     /// A gizmo for a component [E5].
     pub fn is_gizmo(&self) -> bool {
         self.holder == Holder::Gizmo
+    }
+    /// A file's top-level functions and constants [D4].
+    pub fn is_free(&self) -> bool {
+        self.holder == Holder::Free
+    }
+    /// The top-level constant `name` [D4].
+    pub fn constant(&self, name: &str) -> Option<&SettingSig> {
+        self.consts.iter().find(|s| s.name == name)
     }
     /// Editor code: a brush or a gizmo [E1]. It runs in the editor only.
     pub fn is_editor(&self) -> bool {
@@ -984,6 +1076,7 @@ impl ComponentSig {
             .or_else(|| self.need(name).map(|(_, n)| n.name_range))
             .or_else(|| self.func(name).map(|(_, f)| f.name_range))
             .or_else(|| self.event(name).map(|(_, e)| e.name_range))
+            .or_else(|| self.constant(name).map(|s| s.name_range))
     }
 }
 
@@ -1013,6 +1106,10 @@ impl FileItems {
             }
             for s in &c.settings {
                 put(&s.name);
+                put(&format!("{:?}{:?}", s.ty, s.init));
+            }
+            for s in &c.consts {
+                put(&format!("const {}", s.name));
                 put(&format!("{:?}{:?}", s.ty, s.init));
             }
             for n in &c.needs {
@@ -1059,12 +1156,14 @@ pub struct ItemCx<'a> {
     pub src: &'a str,
     /// The mod's amount types, from every file (`pub amount Coins`), by index.
     pub amounts: &'a [String],
+    /// The file being read: what its `import`s name is its own [X1].
+    pub file: &'a str,
 }
 
 impl ItemCx<'_> {
     /// A written type, `T?` included: `None` (reported) when it names nothing.
     pub fn type_ref(&self, t: ast::TypeRef<'_>, diags: &mut Vec<Diagnostic>) -> Option<Ty> {
-        written_type(self.prelude, self.amounts, t, diags).filter(|ty| !ty.is_error())
+        written_type_in(self.prelude, self.file, self.amounts, t, diags).filter(|ty| !ty.is_error())
     }
 
     /// A type named in source: a built-in, the prelude's, or one of the mod's amounts.
@@ -1284,6 +1383,7 @@ pub fn held_calls(
             with_at: at.end,
             with_ranges: Vec::new(),
             default: None,
+            held: None,
         };
         let mut all = vec![param("on#".to_string(), Ty::Entity)];
         all.extend(params.into_iter().map(|(n, ty, _)| param(n, ty)));
@@ -1490,10 +1590,13 @@ pub fn remote_reads(files: &[&SyntaxNode], components: &mut [ComponentSig]) {
                 continue;
             };
             for m in c.members() {
-                if let ast::Member::Var(v) = m
-                    && v.is_pub()
-                    && let Some(var) = v.name()
-                {
+                // And a `pub let` [X4].
+                let var = match m {
+                    ast::Member::Var(v) if v.is_pub() => v.name(),
+                    ast::Member::Setting(s) if s.is_pub() => s.name(),
+                    _ => None,
+                };
+                if let Some(var) = var {
                     let pair = (name.text.clone(), var.text.clone());
                     if !read.contains(&pair) {
                         read.push(pair);
@@ -1503,10 +1606,80 @@ pub fn remote_reads(files: &[&SyntaxNode], components: &mut [ComponentSig]) {
         }
     }
     for c in components.iter().filter(|c| c.foreign.is_some()) {
-        for v in &c.vars {
-            let pair = (c.name.clone(), v.name.clone());
+        let settings = c.settings.iter().filter(|s| s.public).map(|s| &s.name);
+        for v in c.vars.iter().map(|v| &v.name).chain(settings) {
+            let pair = (c.name.clone(), v.clone());
             if !read.contains(&pair) {
                 read.push(pair);
+            }
+        }
+    }
+    // What a component reads of one it needs by the name it gave it (`belt.load`),
+    // and the `pub var`s other components of the mod change (`player.Wallet.coins
+    // += 1`, `wallet.coins = 0`) [C3, X4].
+    let mut written: Vec<(String, String, Option<crate::thir::BinOp>)> = Vec::new();
+    for tree in files {
+        let Some(sf) = ast::SourceFile::cast(tree) else {
+            continue;
+        };
+        let holders = sf
+            .components()
+            .map(|c| (c.name(), c.syntax()))
+            .chain(sf.blocks().map(|b| (b.name(), b.syntax())))
+            .chain(sf.item_kinds().map(|i| (i.name(), i.syntax())));
+        for (holder, node) in holders {
+            let needs: Vec<(String, String)> = holder
+                .and_then(|h| {
+                    components
+                        .iter()
+                        .find(|c| c.foreign.is_none() && c.name == h.text)
+                })
+                .map(|c| {
+                    c.needs
+                        .iter()
+                        .map(|n| (n.name.clone(), n.component.clone()))
+                        .collect()
+                })
+                .unwrap_or_default();
+            let needed = |base: ast::Expr<'_>| match base.kind() {
+                ExprKind::Name(t) => needs
+                    .iter()
+                    .find(|(n, _)| *n == t.text)
+                    .map(|(_, c)| c.clone()),
+                ExprKind::Field {
+                    name: Some(component),
+                    ..
+                } => Some(component.text.clone()),
+                _ => None,
+            };
+            for d in node.descendants() {
+                if let Some(e) = ast::Expr::cast(d)
+                    && let ExprKind::Field {
+                        base: Some(base),
+                        name: Some(member),
+                    } = e.kind()
+                    && matches!(base.kind(), ExprKind::Name(_))
+                    && let Some(component) = needed(base)
+                {
+                    let pair = (component, member.text.clone());
+                    if !read.contains(&pair) {
+                        read.push(pair);
+                    }
+                }
+                if let Some(a) = ast::AssignStmt::cast(d)
+                    && let Some(place) = a.place()
+                    && let ExprKind::Field {
+                        base: Some(base),
+                        name: Some(var),
+                    } = place.kind()
+                    && let Some(component) = needed(base)
+                    && let Some(op) = a.op().and_then(|o| set_op(&o.text))
+                {
+                    let w = (component, var.text.clone(), op);
+                    if !written.contains(&w) {
+                        written.push(w);
+                    }
+                }
             }
         }
     }
@@ -1515,17 +1688,27 @@ pub fn remote_reads(files: &[&SyntaxNode], components: &mut [ComponentSig]) {
             let Some(e) = ast::Expr::cast(node) else {
                 continue;
             };
-            let ExprKind::Field {
+            // `foe.Health.current`, and through an optional chain:
+            // `foes.first?.Health.current`, `foe?.Health?.current`.
+            let (ExprKind::Field {
                 base: Some(base),
                 name: Some(var),
-            } = e.kind()
+            }
+            | ExprKind::OptField {
+                base: Some(base),
+                name: Some(var),
+            }) = e.kind()
             else {
                 continue;
             };
-            let ExprKind::Field {
+            let (ExprKind::Field {
                 name: Some(component),
                 ..
-            } = base.kind()
+            }
+            | ExprKind::OptField {
+                name: Some(component),
+                ..
+            }) = base.kind()
             else {
                 continue;
             };
@@ -1535,20 +1718,103 @@ pub fn remote_reads(files: &[&SyntaxNode], components: &mut [ComponentSig]) {
             }
         }
     }
+    // What a function reads and changes of a component it takes (`fn take(d: Door)`,
+    // then `d.opens`), by the parameter's name [the owner's decision, 2026-12-05]: a
+    // name that is no component's makes nothing.
+    for tree in files {
+        for node in tree.descendants() {
+            let Some(f) = ast::FnMember::cast(node) else {
+                continue;
+            };
+            let mut taken: Vec<(String, String)> = f
+                .params()
+                .filter_map(|p| {
+                    let t = p.ty()?;
+                    if t.is_list() || t.is_map() || t.qualifier().is_some() {
+                        return None;
+                    }
+                    let name = p.inner().or(p.name())?;
+                    Some((name.text.clone(), t.name()?.text.clone()))
+                })
+                .collect();
+            if taken.is_empty() {
+                continue;
+            }
+            // And a name given one of them (`if let x = d`, `let x = d`).
+            for d in node.descendants() {
+                let bound = match (ast::IfStmt::cast(d), ast::LetStmt::cast(d)) {
+                    (Some(i), _) => i.let_binding().and_then(|(n, v)| Some((n?, v?))),
+                    (_, Some(l)) => l.name().zip(l.init()),
+                    _ => None,
+                };
+                if let Some((name, value)) = bound
+                    && let ExprKind::Name(from) = value.kind()
+                    && let Some((_, c)) = taken.iter().find(|(p, _)| *p == from.text)
+                {
+                    let alias = (name.text.clone(), c.clone());
+                    if !taken.contains(&alias) {
+                        taken.push(alias);
+                    }
+                }
+            }
+            let component = |base: ast::Expr<'_>| match base.kind() {
+                ExprKind::Name(t) => taken
+                    .iter()
+                    .find(|(p, _)| *p == t.text)
+                    .map(|(_, c)| c.clone()),
+                _ => None,
+            };
+            for d in node.descendants() {
+                if let Some(e) = ast::Expr::cast(d)
+                    && let ExprKind::Field {
+                        base: Some(base),
+                        name: Some(var),
+                    }
+                    | ExprKind::OptField {
+                        base: Some(base),
+                        name: Some(var),
+                    } = e.kind()
+                    && let Some(c) = component(base)
+                {
+                    let pair = (c, var.text.clone());
+                    if !read.contains(&pair) {
+                        read.push(pair);
+                    }
+                }
+                if let Some(a) = ast::AssignStmt::cast(d)
+                    && let Some(place) = a.place()
+                    && let ExprKind::Field {
+                        base: Some(base),
+                        name: Some(var),
+                    } = place.kind()
+                    && let Some(c) = component(base)
+                    && let Some(op) = a.op().and_then(|o| set_op(&o.text))
+                {
+                    let w = (c, var.text.clone(), op);
+                    if !written.contains(&w) {
+                        written.push(w);
+                    }
+                }
+            }
+        }
+    }
     for c in components.iter_mut().filter(|c| c.is_component()) {
         for (_, var) in read.iter().filter(|(component, _)| *component == c.name) {
             let name = getter_name(var);
             let (got, ty, at) = match (c.var(var), c.setting(var)) {
                 (Some((i, v)), _) => (Got::Var(i), v.ty, v.name_range),
-                (None, Some((i, s))) => (Got::Setting(i), s.ty, s.name_range),
-                (None, None) => continue,
+                // A dependency's setting that isn't `pub` is its own [X4].
+                (None, Some((i, s))) if c.foreign.is_none() || s.public => {
+                    (Got::Setting(i), s.ty, s.name_range)
+                }
+                _ => continue,
             };
             if c.func(&name).is_some() || c.func(var).is_some() || ty.is_error() {
                 continue;
             }
             // A dependency's is named by its mod, as its other functions are [X4].
             let qualified = match &c.foreign {
-                Some(module) => format!("{module}::{}.{name}", c.name),
+                Some(module) => format!("{module}::{}.{name}", c.local_name()),
                 None => format!("{}.{name}", c.name),
             };
             // An amount read from another entity is how much it holds: reading it
@@ -1584,6 +1850,99 @@ pub fn remote_reads(files: &[&SyntaxNode], components: &mut [ComponentSig]) {
             });
         }
     }
+    // A `pub var` another component of its mod changes: a function of its own
+    // component that changes it, one for each way it is changed (`=`, `+=`, …), as
+    // its own code would [C3]. Another mod's code never does (X4).
+    for c in components
+        .iter_mut()
+        .filter(|c| c.is_component() && c.foreign.is_none())
+    {
+        for (_, var, op) in written
+            .iter()
+            .filter(|(component, ..)| *component == c.name)
+        {
+            let Some((i, v)) = c.var(var) else { continue };
+            if !v.public || v.ty.is_error() || matches!(v.ty, Ty::Amount(_)) {
+                continue;
+            }
+            let name = setter_name(var, *op);
+            if c.func(&name).is_some() {
+                continue;
+            }
+            // `*=` and `/=` scale a float or a quantity by a plain number.
+            let ty = match op {
+                Some(crate::thir::BinOp::Mul | crate::thir::BinOp::FDiv) if v.ty.is_floating() => {
+                    Ty::Float
+                }
+                _ => v.ty,
+            };
+            let at = v.name_range;
+            c.fns.push(FnSig {
+                predictable: Predictable::No,
+                qualified: format!("{}.{name}", c.name),
+                name,
+                name_range: at,
+                public: true,
+                internal: false,
+                params: vec![HandlerParam {
+                    name: "value".into(),
+                    name_range: at,
+                    label: None,
+                    ty,
+                    filter: None,
+                    with: Vec::new(),
+                    with_at: at.end,
+                    with_ranges: Vec::new(),
+                    default: None,
+                    held: None,
+                }],
+                ret: Ty::Unit,
+                fails: None,
+                mints: None,
+                member_index: usize::MAX,
+                waits: false,
+                waits_itself: false,
+                calls: Vec::new(),
+                of_handler: None,
+                ret_range: at,
+                wait_at: None,
+                acts: false,
+                default_of: None,
+                timer: None,
+                getter: Some(Got::Set(i, *op)),
+                held: None,
+                rest: false,
+            });
+        }
+    }
+}
+
+/// The way an assignment changes its place: `None` for `=`, the operation for `+=`
+/// and the rest.
+fn set_op(text: &str) -> Option<Option<crate::thir::BinOp>> {
+    use crate::thir::BinOp;
+    Some(match text {
+        "=" => None,
+        "+=" => Some(BinOp::Add),
+        "-=" => Some(BinOp::Sub),
+        "*=" => Some(BinOp::Mul),
+        "/=" => Some(BinOp::FDiv),
+        _ => return None,
+    })
+}
+
+/// The name of the function that changes a `pub var` for another component of its
+/// mod, the way `op` does ([`Got::Set`]): no source can write it [C3].
+pub fn setter_name(var: &str, op: Option<crate::thir::BinOp>) -> String {
+    use crate::thir::BinOp;
+    let how = match op {
+        None => "set",
+        Some(BinOp::Add) => "add",
+        Some(BinOp::Sub) => "sub",
+        Some(BinOp::Mul) => "mul",
+        Some(_) => "div",
+    };
+    format!("{var}#{how}")
 }
 
 /// The name of the parameter that tells a handler which placed thing raised the
@@ -1658,7 +2017,7 @@ pub fn event_values(
             }
             // A trait's event gives the thing that raised it [crossmod-1 E1]. It is
             // raised on the server.
-            let of_trait = owner_trait(&owner).and_then(|t| traits.iter().position(|x| *x == t));
+            let of_trait = owner_trait(&owner).and_then(|t| traits.iter().rposition(|x| *x == t));
             if client && of_trait.is_some() {
                 out.push((
                     file.clone(),
@@ -1677,8 +2036,15 @@ pub fn event_values(
                 }
                 continue;
             }
+            // Then the values the trait's event carries [trait events, 2026-12-04].
             let gives = match of_trait {
-                Some(t) => Some(vec![("thing".to_string(), Ty::Thing(t as u16))]),
+                Some(t) => {
+                    let mut gives = vec![("thing".to_string(), Ty::Thing(t as u16))];
+                    if let Some(ev) = prelude.traits[t].events.iter().find(|e| e.name == event) {
+                        gives.extend(ev.params.iter().cloned());
+                    }
+                    Some(gives)
+                }
                 None => declared
                     .iter()
                     .find(|(o, e, _, _)| *o == owner && *e == event)
@@ -1709,18 +2075,38 @@ pub fn event_values(
                     p.ty = Ty::Error;
                     continue;
                 };
+                // A `Player` where the event gives an `Entity` filters: the handler
+                // runs for a player's body, given the player, and the most specific
+                // handler runs [T7; P0503]. Client code takes the event's values as
+                // they come.
+                // A trait's event's value narrows too: what its offerers raise is the
+                // trait's to say, and a hearer filters it as it would one of the
+                // mod's own [T7; P0503].
+                if p.ty == Ty::Player && *ty == Ty::Entity && !client {
+                    p.filter = Some(Ty::Player);
+                    continue;
+                }
+                p.filter = None;
                 if p.ty != Ty::None && p.ty != *ty && !p.ty.is_error() && !ty.is_error() {
+                    let narrowing = p.ty == Ty::Player && *ty == Ty::Entity;
+                    let help = narrowing.then_some(
+                        "client code takes a `sync` event's values as the event gives them: write `Entity`, and match the value for a player",
+                    );
+                    let d = Diagnostic::error(
+                        "P0503",
+                        p.name_range,
+                        format!(
+                            "`{event_name}`'s {value} is {}, so it can't be {}",
+                            ty.a(),
+                            p.ty.a()
+                        ),
+                    );
                     out.push((
                         file.clone(),
-                        Diagnostic::error(
-                            "P0503",
-                            p.name_range,
-                            format!(
-                                "`{event_name}`'s {value} is {}, so it can't be {}",
-                                ty.a(),
-                                p.ty.a()
-                            ),
-                        ),
+                        match help {
+                            Some(h) => d.help(h),
+                            None => d,
+                        },
                     ));
                     p.ty = Ty::Error;
                     continue;
@@ -1746,6 +2132,7 @@ pub fn event_values(
                         with_at: at.end,
                         with_ranges: Vec::new(),
                         default: None,
+                        held: None,
                     },
                 );
             }
@@ -1753,6 +2140,29 @@ pub fn event_values(
                 if f.timer.is_none() {
                     f.params = params.clone();
                 }
+            }
+        }
+        // Two handlers of one of the mod's events that filter alike, now that the
+        // event says which `Player` filters (`on died(by: Player)` beside `on
+        // died(by)` where `by` is a `Player`): the second would never run.
+        for (hi, h) in c.handlers.iter().enumerate() {
+            if h.script.is_none() {
+                continue;
+            }
+            if let Some(first) = c.handlers[..hi]
+                .iter()
+                .find(|x| x.script == h.script && x.filter() == h.filter() && x.action == h.action)
+            {
+                out.push((
+                    file.clone(),
+                    Diagnostic::error(
+                        "P0403",
+                        h.event_range,
+                        format!("`{}` already handles `{}`", c.name, h.event),
+                    )
+                    .label(first.event_range, "handled here first")
+                    .help("put both in one handler; the most specific handler runs, so a second one for the same filter would never run"),
+                ));
             }
         }
     }
@@ -1889,6 +2299,7 @@ pub fn waiting_timers(components: &mut [ComponentSig]) {
                     init: Const::None,
                     was: Vec::new(),
                     public: false,
+                    held: None,
                 },
             ));
         }
@@ -2141,7 +2552,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
             holder: Holder::Block,
             gizmo_for: None,
             keyword: None,
-            public: false,
+            public: b.is_pub(),
         }))
         .chain(sf.item_kinds().map(|i| Runs {
             name: i.name(),
@@ -2245,6 +2656,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
             internal_fns: Vec::new(),
             gizmo_for: comp.gizmo_for.clone(),
             glue_for: None,
+            consts: Vec::new(),
         };
         // An item's `Carried` is no trait: where it is active [O6; items-1]. The
         // traits an item offers are offered on its stacks [items-1, R12.5]. It
@@ -2265,7 +2677,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
         }
         // What it says it offers [X3]. A trait's events are the offerer's own.
         for t in traits.iter().copied() {
-            match cx.prelude.traits.iter().position(|x| x.name == t.text) {
+            match cx.prelude.trait_named(&t.text).map(usize::from) {
                 Some(i) if sig.offers.iter().any(|(have, _)| *have == i as u16) => {
                     out.diagnostics.push(Diagnostic::error(
                         "P0402",
@@ -2357,6 +2769,26 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                 Member::Var(v) => {
                     match var_sig(v, cx, sig.client.is_some(), &mut out.diagnostics) {
                         Some(var) => {
+                            // An item's vars go where its stack goes: to everyone who
+                            // sees it, or to its holder [O6]. Neither a screen nor a
+                            // team is about an item [C4, M6].
+                            if (sig.is_item() || sig.client.is_some())
+                                && matches!(var.audience, Audience::Viewers | Audience::Team(_))
+                                && let Some(s) = v.sync()
+                            {
+                                out.diagnostics.push(
+                                    Diagnostic::error(
+                                        "P0406",
+                                        s.range,
+                                        format!(
+                                            "{} var is `sync` or `sync(owner)`: no screen and no team is about {}",
+                                            if sig.is_item() { "an item's" } else { "client code's" },
+                                            if sig.is_item() { "an item" } else { "one machine's state" }
+                                        ),
+                                    )
+                                    .help("write `sync var` or `sync(owner) var`"),
+                                );
+                            }
                             if let Some(item) = sig.item.as_mut() {
                                 item.merge.push(item_var(
                                     v,
@@ -2385,6 +2817,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                                 init: Const::Int(0),
                                 was: Vec::new(),
                                 public: false,
+                                held: None,
                             }))
                         }
                     }
@@ -2404,6 +2837,9 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                         named: None,
                         carries: false,
                         range: None,
+                        public: s.is_pub(),
+                        placed: false,
+                        was: s.was().iter().map(|t| t.text.clone()).collect(),
                     })),
                 },
                 Member::Needs(n) => {
@@ -2414,10 +2850,15 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                     }
                     if let (Some(nm), Some(ty)) = (n.name(), n.ty().and_then(|t| t.name())) {
                         lower_name_check(nm, &mut out.diagnostics);
+                        mod_name_check(cx.prelude, nm, &mut out.diagnostics);
                         sig.needs.push(NeedSig {
                             name: nm.text.clone(),
                             name_range: nm.range,
-                            component: ty.text.clone(),
+                            component: cx.prelude.component_name(
+                                cx.file,
+                                n.ty().and_then(|t| t.qualifier()).map(|q| q.text.as_str()),
+                                &ty.text,
+                            ),
                             component_range: ty.range,
                         });
                     }
@@ -2425,6 +2866,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                 Member::Event(e) => {
                     if let Some(nm) = e.name() {
                         lower_name_check(nm, &mut out.diagnostics);
+                        mod_name_check(cx.prelude, nm, &mut out.diagnostics);
                         let mut params = Vec::new();
                         for p in e.params() {
                             let Some(pn) = p.name() else { continue };
@@ -2528,19 +2970,52 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                 Member::Fn(_) | Member::Handler(_) | Member::Upgrade(_) => {}
             }
         }
-        // The events its traits promise are its own to raise [X3]. One the
-        // component declares itself is that event.
+        // The events its traits promise are its own to raise, with the values the
+        // trait says they carry [X3; trait events, 2026-12-04]. One the component
+        // declares itself is that event, and carries the same values.
         for &(t, at) in &sig.offers {
             let tr = &cx.prelude.traits[t as usize];
             for ev in &tr.events {
-                if sig.events.iter().all(|e| e.name != *ev) {
-                    sig.events.push(EventDecl {
-                        name: ev.clone(),
+                match sig.events.iter().find(|e| e.name == ev.name) {
+                    None => sig.events.push(EventDecl {
+                        name: ev.name.clone(),
                         name_range: at,
                         public: tr.public || cx.prelude.is_foreign(&tr.name),
-                        params: Vec::new(),
+                        params: ev.params.clone(),
                         synced: None,
-                    });
+                    }),
+                    Some(own) => {
+                        let types =
+                            |p: &[(String, Ty)]| p.iter().map(|(_, t)| *t).collect::<Vec<_>>();
+                        if types(&own.params) != types(&ev.params)
+                            && !own
+                                .params
+                                .iter()
+                                .chain(&ev.params)
+                                .any(|(_, t)| t.is_error())
+                        {
+                            out.diagnostics.push(
+                                Diagnostic::error(
+                                    "P0511",
+                                    own.name_range,
+                                    format!(
+                                        "`{}` is `{}`'s event, which carries ({}): it can't carry other values here",
+                                        ev.name,
+                                        tr.name,
+                                        ev.params
+                                            .iter()
+                                            .map(|(n, t)| format!("{n}: {}", a_type(cx.prelude, *t)))
+                                            .collect::<Vec<_>>()
+                                            .join(", ")
+                                    ),
+                                )
+                                .help(format!(
+                                    "declare it as `{}` does, or leave it out: offering `{}` declares it",
+                                    tr.name, tr.name
+                                )),
+                            );
+                        }
+                    }
                 }
             }
         }
@@ -2709,13 +3184,15 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                 _ => {}
             }
         }
-        // Old names [O5]: a var's old name is free, and given once.
+        // Old names [O5]: a var's or a setting's old name is free, and given once
+        // [A1; the owner's decision, 2026-12-05].
         let mut olds: Vec<(String, TextRange)> = Vec::new();
-        for member in members.iter().filter_map(|m| match m {
-            Member::Var(v) => Some(v),
+        for was in members.iter().filter_map(|m| match m {
+            Member::Var(v) => Some(v.was()),
+            Member::Setting(s) => Some(s.was()),
             _ => None,
         }) {
-            for t in member.was() {
+            for t in was {
                 if let Some(r) = sig.member_range(&t.text) {
                     out.diagnostics.push(
                         Diagnostic::error(
@@ -2724,14 +3201,14 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                             format!("`{}` is still a member of `{}`, so it can't be an old name", t.text, sig.name),
                         )
                         .label(r, "declared here")
-                        .help("`was` names what a var was called before; a var of that name now would take its saved value"),
+                        .help("`was` names what a var or a setting was called before; a member of that name now would take its saved value"),
                     );
                 } else if let Some((_, first)) = olds.iter().find(|(n, _)| *n == t.text) {
                     out.diagnostics.push(
                         Diagnostic::error(
                             "P0962",
                             t.range,
-                            format!("`{}` is already an old name of another var", t.text),
+                            format!("`{}` is already an old name of another member", t.text),
                         )
                         .label(*first, "here"),
                     );
@@ -2884,6 +3361,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                             at: name.range,
                             module,
                             traits,
+                            block: None,
                         }),
                     )),
                 }
@@ -2944,6 +3422,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
             internal_fns: Vec::new(),
             gizmo_for: None,
             glue_for: None,
+            consts: Vec::new(),
         };
         let me = holder.self_ty().unwrap_or(Ty::Error);
         let mut named: Vec<(String, TextRange)> = members
@@ -2992,6 +3471,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                         with_at: fs.name_range.end,
                         with_ranges: Vec::new(),
                         default: None,
+                        held: None,
                     },
                 );
                 if let Some(first) = sig.fns.iter().find(|x| x.name == fs.name) {
@@ -3011,16 +3491,293 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
         sig.glue_for = glue;
         out.components.push(sig);
     }
+    if let Some(free) = top_level(file, sf, cx, &mut out.diagnostics) {
+        out.components.push(free);
+    }
     // Error nodes at the item level were reported by the parser.
     let _ = SyntaxKind::Error;
+    for c in &mut out.components {
+        held_names(cx.prelude, file, c);
+    }
     out
+}
+
+/// The components a component's signature names (what its `with`s ask, what its
+/// settings point at), as the mod holds them: a dependency's this file imports
+/// under another name is named by the mod's name for it [X1].
+fn held_names(prelude: &HostPrelude, file: &str, c: &mut ComponentSig) {
+    if prelude.imports.iter().all(|i| i.file != file) {
+        return;
+    }
+    let held = |w: &mut String| *w = prelude.component_name(file, None, w);
+    let params = c
+        .handlers
+        .iter_mut()
+        .flat_map(|h| h.params.iter_mut())
+        .chain(c.fns.iter_mut().flat_map(|f| f.params.iter_mut()));
+    for p in params {
+        p.with.iter_mut().for_each(held);
+    }
+    for s in &mut c.settings {
+        for (w, _) in &mut s.with {
+            held(w);
+        }
+        if let Some((n, _)) = &mut s.named {
+            held(n);
+        }
+    }
+}
+
+/// A top-level function or constant [D4] whose name another file of the mod
+/// declares at its top too: any code reads them by their bare names, so each is
+/// the mod's one. Said where the later file declares it.
+fn top_level_clashes(components: &[ComponentSig]) -> Vec<(String, Diagnostic)> {
+    let mut seen: Vec<(&str, &str)> = Vec::new();
+    let mut out = Vec::new();
+    for c in components.iter().filter(|c| c.is_free()) {
+        let names = c
+            .fns
+            .iter()
+            .map(|f| (f.name.as_str(), f.name_range))
+            .chain(c.consts.iter().map(|s| (s.name.as_str(), s.name_range)));
+        for (name, at) in names {
+            match seen.iter().find(|(n, file)| *n == name && *file != c.file) {
+                Some((_, file)) => out.push((
+                    c.file.clone(),
+                    Diagnostic::error(
+                        "P0420",
+                        at,
+                        format!("`{name}` is declared at the top of `{file}` already"),
+                    )
+                    .help("the mod's code names it alone, so it is declared once: rename one"),
+                )),
+                None => seen.push((name, &c.file)),
+            }
+        }
+    }
+    out
+}
+
+/// The prelude's free functions, called by their bare names in any code: a
+/// top-level function may not take one's name [D4].
+pub const FREE_NAMES: &[&str] = &[
+    "max",
+    "min",
+    "random",
+    "now",
+    "random_offset",
+    "after",
+    "print",
+    "round",
+    "floor",
+    "ceil",
+    "sin",
+    "cos",
+    "tan",
+    "asin",
+    "acos",
+    "atan",
+    "atan2",
+    "exp",
+    "ln",
+    "pow",
+    "sqrt",
+];
+
+/// The functions and constants written at the top of file `file`, as one holder
+/// [D4], or `None` when it has neither. A function takes no `self` and runs on no
+/// entity; a constant is a value written out, as a setting's default is.
+fn top_level(
+    file: &str,
+    sf: ast::SourceFile<'_>,
+    cx: &ItemCx<'_>,
+    diags: &mut Vec<Diagnostic>,
+) -> Option<ComponentSig> {
+    let fns: Vec<ast::FnMember<'_>> = sf.top_fns().collect();
+    let lets: Vec<ast::SettingMember<'_>> = sf.top_lets().collect();
+    let first = fns
+        .first()
+        .and_then(|f| f.name())
+        .or_else(|| lets.first().and_then(|l| l.name()))?;
+    let mut sig = ComponentSig {
+        // A name no type or value can have, as a gizmo's.
+        name: format!("top of {file}"),
+        name_range: first.range,
+        file: file.to_string(),
+        vars: Vec::new(),
+        settings: Vec::new(),
+        needs: Vec::new(),
+        events: Vec::new(),
+        fns: Vec::new(),
+        handlers: Vec::new(),
+        upgrade: None,
+        holder: Holder::Free,
+        client: None,
+        offers: Vec::new(),
+        unknown_offers: false,
+        block: None,
+        item: None,
+        brains: Vec::new(),
+        hooks: Vec::new(),
+        brain_events: Vec::new(),
+        public: false,
+        foreign: None,
+        internal_fns: Vec::new(),
+        gizmo_for: None,
+        glue_for: None,
+        consts: Vec::new(),
+    };
+    let reserved = |name: &SyntaxToken, diags: &mut Vec<Diagnostic>| {
+        if FREE_NAMES.contains(&name.text.as_str()) {
+            diags.push(
+                Diagnostic::error(
+                    "P0420",
+                    name.range,
+                    format!("`{}` is the language's own function", name.text),
+                )
+                .help("give it a name of its own"),
+            );
+            return true;
+        }
+        false
+    };
+    for l in &lets {
+        let Some(name) = l.name() else { continue };
+        if reserved(name, diags) {
+            continue;
+        }
+        // Not offered to other mods yet, as a top-level function isn't [D4].
+        if l.is_pub() || l.internal().is_some() {
+            diags.push(
+                Diagnostic::error(
+                    "P0419",
+                    name.range,
+                    format!(
+                        "`{}` is written at the top of a file: it is its own mod's, and isn't offered to others yet",
+                        name.text
+                    ),
+                )
+                .help("leave out `pub` and `internal`; another mod reads a `pub` component's settings"),
+            );
+            continue;
+        }
+        // A value that isn't written out is this place's mistake: a constant at the
+        // top of a file is a value written out (P0419), not a setting's default.
+        let mut said = Vec::new();
+        let s = setting_sig(*l, cx, &mut said);
+        diags.extend(said.into_iter().map(|d| match d.code {
+            "P0409" => Diagnostic::error(
+                "P0419",
+                d.range,
+                format!(
+                    "`{}` is a constant at the top of a file, and its value must be written out: a number with its unit, a word, a yes or no, an asset or an enum case",
+                    name.text
+                ),
+            )
+            .help("work the value out where it is read, or write it out here"),
+            _ => d,
+        }));
+        let Some(s) = s else {
+            continue;
+        };
+        if s.named.is_some()
+            || s.range.is_some()
+            || matches!(
+                s.init,
+                Const::Part(_) | Const::None | Const::Empty | Const::List(_) | Const::Struct(_)
+            )
+        {
+            diags.push(
+                Diagnostic::error(
+                    "P0419",
+                    s.name_range,
+                    format!(
+                        "`{}` is a constant: a number, a time, a word, a yes or no, an asset or a case, written out",
+                        s.name
+                    ),
+                )
+                .help("a list, a slider or a placed thing is a component's setting: write the `let` inside it"),
+            );
+            continue;
+        }
+        if let Some(prev) = sig.consts.iter().find(|c| c.name == s.name) {
+            diags.push(
+                Diagnostic::error(
+                    "P0420",
+                    s.name_range,
+                    format!("`{}` is declared twice at the top of this file", s.name),
+                )
+                .label(prev.name_range, "declared here first"),
+            );
+            continue;
+        }
+        sig.consts.push(s);
+    }
+    // A parameter may share a top-level function's name: it is a value, called
+    // by no one.
+    let named: Vec<(String, TextRange)> = Vec::new();
+    for (member_index, f) in fns.iter().enumerate() {
+        let Some(name) = f.name() else { continue };
+        if reserved(name, diags) {
+            continue;
+        }
+        if f.body().is_none() && f.arrow_value().is_none() {
+            diags.push(Diagnostic::error(
+                "P0422",
+                name.range,
+                format!("`{}` needs a body here: write it with `{{ … }}`", name.text),
+            ));
+            continue;
+        }
+        let Some(mut fs) = fn_sig(&sig, &named, *f, member_index, cx, diags) else {
+            continue;
+        };
+        if fs.public || fs.internal {
+            diags.push(
+                Diagnostic::error(
+                    "P0419",
+                    fs.name_range,
+                    format!(
+                        "`{}` is written at the top of a file: it is its own mod's, and isn't offered to others yet",
+                        fs.name
+                    ),
+                )
+                .help("leave out `pub`; another mod calls a `pub` component's functions"),
+            );
+        }
+        // It only computes: the checker refuses a wait in it.
+        fs.waits = false;
+        fs.waits_itself = false;
+        if let Some(prev) = sig
+            .fns
+            .iter()
+            .map(|x| (&x.name, x.name_range))
+            .chain(sig.consts.iter().map(|c| (&c.name, c.name_range)))
+            .find(|(n, _)| **n == fs.name)
+        {
+            diags.push(
+                Diagnostic::error(
+                    "P0420",
+                    fs.name_range,
+                    format!("`{}` is declared twice at the top of this file", fs.name),
+                )
+                .label(prev.1, "declared here first"),
+            );
+            continue;
+        }
+        sig.fns.push(fs);
+    }
+    Some(sig)
 }
 
 /// Each glue mod's `extend dep.Component: Trait { … }` [X3; crossmod-1 G]: the
 /// dependency's `pub` component it names, which its functions' `self` is (its `pub`
 /// functions and vars, through the host, as a needed one's are), and the traits it
-/// offers for that component's type. A name no dependency gives a `pub` component
-/// is P0424, and the mod's own component offers its traits where it is declared.
+/// offers for that component's type. Or a dependency's `pub block`, whose blocks its
+/// functions run on, `self` the block as a search finds it (its type and its
+/// `.position`) [the owner's decision, 2026-12-05]. A name no dependency gives a
+/// `pub` component or block is P0424, and the mod's own component or block type
+/// offers its traits where it is declared.
 pub fn glue_targets(
     prelude: &HostPrelude,
     components: &mut [ComponentSig],
@@ -3040,24 +3797,61 @@ pub fn glue_targets(
             })
         };
         let found = components.iter().position(|c| {
-            c.is_component() && c.foreign.is_some() && c.name == glue.name && of_module(c)
+            c.is_component() && c.foreign.is_some() && c.local_name() == glue.name && of_module(c)
         });
-        let Some(ci) = found else {
-            let own = components
-                .iter()
-                .any(|c| c.name == glue.name && c.runs() && c.foreign.is_none());
-            let what = match &glue.module {
-                _ if own => format!(
-                    "`{}` is this mod's own component: it declares its functions and offers its traits where it is declared",
-                    glue.name
-                ),
-                Some(m) => format!("`{m}` gives no `pub component {}`", glue.name),
-                None => format!("there is no type `{}` to extend here", glue.name),
-            };
-            out.push((file, Diagnostic::error("P0424", glue.at, what)));
-            continue;
+        // Or a dependency's `pub block`: its functions run on one of the type's
+        // blocks, `self`, found as a search finds it [X3; the owner's decision,
+        // 2026-12-05].
+        let block = components.iter().position(|c| {
+            c.is_block() && c.foreign.is_some() && c.local_name() == glue.name && of_module(c)
+        });
+        let ty = match (found, block) {
+            (Some(ci), _) => Ty::Remote(ci as u16),
+            (None, Some(bi)) => {
+                let key = components[bi].block.as_ref().and_then(|b| b.key.clone());
+                let Some(key) = key else {
+                    // A surface written before blocks' keys were.
+                    let m = components[bi].foreign.clone().unwrap_or_default();
+                    out.push((
+                        file,
+                        Diagnostic::error(
+                            "P0424",
+                            glue.at,
+                            format!(
+                                "`{m}`'s surface doesn't name the key of its block type `{}`",
+                                glue.name
+                            ),
+                        )
+                        .help(format!(
+                            "build `{m}` again with this compiler, then this mod"
+                        )),
+                    ));
+                    continue;
+                };
+                if let Some(g) = &mut components[gi].glue_for {
+                    g.block = Some(key);
+                }
+                Ty::FoundBlock
+            }
+            (None, None) => {
+                let own = components
+                    .iter()
+                    .any(|c| c.name == glue.name && c.runs() && c.foreign.is_none());
+                let what = match &glue.module {
+                    _ if own => format!(
+                        "`{}` is this mod's own: it declares its functions and offers its traits where it is declared",
+                        glue.name
+                    ),
+                    Some(m) => format!(
+                        "`{m}` gives no `pub component {0}` or `pub block {0}`",
+                        glue.name
+                    ),
+                    None => format!("there is no type `{}` to extend here", glue.name),
+                };
+                out.push((file, Diagnostic::error("P0424", glue.at, what)));
+                continue;
+            }
         };
-        let ty = Ty::Remote(ci as u16);
         let c = &mut components[gi];
         c.holder = Holder::Extend(ty);
         for f in &mut c.fns {
@@ -3066,8 +3860,8 @@ pub fn glue_targets(
             }
         }
         for (t, at) in &glue.traits {
-            match prelude.traits.iter().position(|x| x.name == *t) {
-                Some(i) => c.offers.push((i as u16, *at)),
+            match prelude.trait_named(t) {
+                Some(i) => c.offers.push((i, *at)),
                 None => {
                     c.unknown_offers = true;
                     out.push((
@@ -3081,10 +3875,105 @@ pub fn glue_targets(
     out
 }
 
+/// Each function's parameter that takes one of the mod's components (`fn take(d:
+/// Door)`): its type is that component on the entity a call passes, as `entity.Door`
+/// and `self` are ([`Ty::Remote`]) [the owner's decision, 2026-12-05]. Only the
+/// mod's own: a dependency's component is reached on the entity that carries it
+/// (`e: Entity with Gauge`, then `e.Gauge`), and a name no component of the mod has
+/// is P0201. A dependency's function, from its surface, takes its own mod's.
+pub fn component_params(
+    prelude: &HostPrelude,
+    components: &mut [ComponentSig],
+) -> Vec<(String, Diagnostic)> {
+    let mut out = Vec::new();
+    for gi in 0..components.len() {
+        let foreign = components[gi].foreign.clone();
+        let file = components[gi].file.clone();
+        for fi in 0..components[gi].fns.len() {
+            for pi in 0..components[gi].fns[fi].params.len() {
+                let Some((name, at)) = components[gi].fns[fi].params[pi].held.clone() else {
+                    continue;
+                };
+                // As the mod holds it: a dependency's surface names its own mod's
+                // components bare [X1].
+                let held = match &foreign {
+                    Some(m) => prelude.component_name("", Some(m), &name),
+                    None => name.clone(),
+                };
+                let found = components
+                    .iter()
+                    .position(|c| c.is_component() && c.name == held && c.foreign == foreign);
+                let ty = match found {
+                    Some(ci) => Ty::Remote(ci as u16),
+                    None => {
+                        if foreign.is_none() {
+                            out.push((
+                                file.clone(),
+                                no_component_param(prelude, components, &name, at),
+                            ));
+                        }
+                        Ty::Error
+                    }
+                };
+                let p = &mut components[gi].fns[fi].params[pi];
+                p.ty = match p.ty {
+                    Ty::Opt(_) if !ty.is_error() => Ty::opt(ty),
+                    Ty::List(_) if !ty.is_error() => Ty::list(ty),
+                    _ => ty,
+                };
+            }
+        }
+    }
+    out
+}
+
+/// P0201 for a parameter's type `name` that is none of the mod's components: a
+/// dependency's component, which a parameter doesn't take, or no component at all.
+fn no_component_param(
+    prelude: &HostPrelude,
+    components: &[ComponentSig],
+    name: &str,
+    at: TextRange,
+) -> Diagnostic {
+    if let Some(c) = components
+        .iter()
+        .find(|c| c.is_component() && c.foreign.is_some() && c.name == name)
+    {
+        let m = c.foreign.as_deref().unwrap_or_default().replace('-', "_");
+        let local = c.local_name().to_string();
+        return Diagnostic::error(
+            "P0201",
+            at,
+            format!("`{name}` is `{m}`'s component, and a parameter takes only this mod's own"),
+        )
+        .help(format!(
+            "take the entity that carries it, `e: Entity with {name}`, and reach it there as `e.{local}`"
+        ));
+    }
+    let mut d = Diagnostic::error("P0201", at, format!("there is no type `{name}`"));
+    // The mod's own components, and its types a parameter may name.
+    let known = components
+        .iter()
+        .filter(|c| c.is_component() && c.foreign.is_none())
+        .map(|c| c.name.as_str())
+        .chain(prelude.structs.iter().map(|s| s.name.as_str()));
+    if let Some(close) = closest(name, known) {
+        d = d.help(format!("did you mean `{close}`?"));
+    }
+    d
+}
+
 /// Whether `c` is a glue mod's holder for a dependency's component that was found:
 /// what offers its traits for that component's type [X3; crossmod-1 G].
 pub fn is_glue(c: &ComponentSig) -> bool {
-    c.glue_for.is_some() && matches!(c.holder, Holder::Extend(Ty::Remote(_)))
+    c.glue_for.is_some() && matches!(c.holder, Holder::Extend(Ty::Remote(_) | Ty::FoundBlock))
+}
+
+/// Whether `c` is a glue mod's holder for a dependency's block type: what offers
+/// its traits for that type, run on one of its blocks [X3; the owner's decision,
+/// 2026-12-05]. Its type's key is its [`Glue::block`].
+pub fn is_glue_block(c: &ComponentSig) -> bool {
+    is_glue(c) && c.holder == Holder::Extend(Ty::FoundBlock)
 }
 
 /// What only the whole mod can say of its declarations: each struct has what its
@@ -3117,6 +4006,7 @@ pub fn check_mod(
             ));
         }
     }
+    out.extend(top_level_clashes(components));
     out.extend(key_collisions(prelude, components, amounts));
     out.extend(carried_fields(prelude));
     out.extend(needs_and_events(prelude, components));
@@ -3266,9 +4156,10 @@ fn key_collisions(
     let kinds: [(&str, Keyed<'_>); 3] = [
         (
             "component",
+            // A dependency's is keyed in its own mod's namespace.
             components
                 .iter()
-                .filter(|c| c.is_component())
+                .filter(|c| c.is_component() && c.foreign.is_none())
                 .map(|c| (c.name.as_str(), c.name_range, c.file.as_str()))
                 .collect(),
         ),
@@ -3344,6 +4235,41 @@ fn needs_and_events(
     components: &[ComponentSig],
 ) -> Vec<(String, Diagnostic)> {
     let mut out = Vec::new();
+    // Each component a type alias of the mod's names: one of the mod's or a
+    // dependency's, a part of the engine's an entity may have, or a `pub` trait.
+    // Said at the alias, once, and not where it is used [F12, F16].
+    let public_trait = |name: &str| {
+        prelude.traits.iter().any(|t| t.name == name)
+            && (prelude.is_foreign(name) || prelude.publics.contains(name))
+    };
+    let aliased = |name: &str| {
+        prelude
+            .aliases
+            .iter()
+            .any(|a| a.origin.is_none() && a.own_with.iter().any(|(w, _)| w == name))
+    };
+    for a in prelude.aliases.iter().filter(|a| a.origin.is_none()) {
+        for (name, range) in &a.own_with {
+            if components
+                .iter()
+                .any(|x| x.is_component() && x.name == *name)
+                || host_part(prelude, name)
+                || public_trait(name)
+            {
+                continue;
+            }
+            let known = components
+                .iter()
+                .filter(|c| c.is_component())
+                .map(|c| c.name.as_str());
+            let mut d =
+                Diagnostic::error("P0210", *range, format!("there is no component `{name}`"));
+            if let Some(close) = closest(name, known) {
+                d = d.help(format!("did you mean `{close}`?"));
+            }
+            out.push((a.file.clone(), d));
+        }
+    }
     // The mod's own: a dependency's is named only on another entity [X4].
     let real = |name: &str| {
         components
@@ -3351,6 +4277,39 @@ fn needs_and_events(
             .find(|c| c.is_component() && c.foreign.is_none() && c.name == name)
     };
     for c in components {
+        // What a var keeps (`var hill: Zone?`) is a component, the mod's or a
+        // dependency's [M1].
+        for v in &c.vars {
+            let Some((name, range)) = &v.held else {
+                continue;
+            };
+            if components
+                .iter()
+                .any(|x| x.is_component() && x.name == *name)
+            {
+                if !matches!(v.ty, Ty::Opt(_)) {
+                    out.push((
+                        c.file.clone(),
+                        Diagnostic::error(
+                            "P0407",
+                            *range,
+                            format!("a component var keeps a `{name}` as `{name}?`: it is `none` until code sets it, and again once its entity is gone"),
+                        )
+                        .help(format!("write `var {}: {name}? = none`", v.name)),
+                    ));
+                }
+                continue;
+            }
+            let known = components
+                .iter()
+                .filter(|c| c.is_component())
+                .map(|c| c.name.as_str());
+            let mut d = Diagnostic::error("P0201", *range, format!("there is no type `{name}`"));
+            if let Some(close) = closest(name, known) {
+                d = d.help(format!("did you mean `{close}`?"));
+            }
+            out.push((c.file.clone(), d));
+        }
         // What a setting's thing must carry is a component of the mod; so is the
         // type of a setting that points at a placed thing, unless it is one of the
         // engine's (`Marker`).
@@ -3362,7 +4321,11 @@ fn needs_and_events(
                     .map(|c| c.name.as_str())
             };
             for (name, range) in &s.with {
-                if real(name).is_some() {
+                // `Prefab with Zone`: the mod's component or a dependency's [M1].
+                if components
+                    .iter()
+                    .any(|x| x.is_component() && x.name == *name)
+                {
                     continue;
                 }
                 let mut d =
@@ -3404,6 +4367,7 @@ fn needs_and_events(
                     .iter()
                     .any(|x| x.is_component() && x.name == *name)
                     || host_part(prelude, name)
+                    || (aliased(name) && !public_trait(name))
                 {
                     continue;
                 }
@@ -3443,6 +4407,10 @@ fn needs_and_events(
                         ),
                     )
                     .help("`with` names components: what an entity carries"),
+                    None if prelude.component_clash(name).is_some() => {
+                        let (a, b) = prelude.component_clash(name).unwrap_or_default();
+                        clash_error(name, "component", a, b, *range)
+                    }
                     None => {
                         let known = components
                             .iter()
@@ -3469,6 +4437,16 @@ fn needs_and_events(
                 // Kept on the block's cell [B3; blocks-1b].
                 out.extend(
                     crate::blocks::needed_by_block(c, n, held)
+                        .into_iter()
+                        .map(|d| (c.file.clone(), d)),
+                );
+                continue;
+            }
+            // The container its cell hosts [B3; the owner's decision, 2026-12-04]:
+            // its definition names the layout.
+            if c.is_block() && block_part(prelude, &n.component) {
+                out.extend(
+                    crate::blocks::container_need(c, n)
                         .into_iter()
                         .map(|d| (c.file.clone(), d)),
                 );
@@ -3522,6 +4500,13 @@ fn needs_and_events(
                         )),
                     ));
                 }
+                continue;
+            }
+            if let Some((a, b)) = prelude.component_clash(&n.component) {
+                out.push((
+                    c.file.clone(),
+                    clash_error(&n.component, "component", a, b, n.component_range),
+                ));
                 continue;
             }
             let known = components
@@ -3743,6 +4728,8 @@ pub fn check_traits(
             let Some(tr) = prelude.traits.get(t as usize) else {
                 continue;
             };
+            // "the engine's `Motion`" where the mod has a trait of the name.
+            let tname = prelude.trait_name(t);
             for tf in &tr.fns {
                 let found = holder
                     .and_then(|h| h.func(&tf.name))
@@ -3766,6 +4753,8 @@ pub fn check_traits(
                         None => String::new(),
                     }
                 ) + if tf.acts { " acts" } else { "" };
+                // Code, as it is written: `engine.Body` for the engine's hidden type.
+                let want = crate::diag::as_code(&want);
                 match found {
                     None if tf.has_default => {}
                     None => out.push((
@@ -3773,10 +4762,7 @@ pub fn check_traits(
                         Diagnostic::error(
                             "P0425",
                             s.at,
-                            format!(
-                                "`{}` offers `{}`, so it needs `{}`",
-                                s.name, tr.name, tf.name
-                            ),
+                            format!("`{}` offers `{}`, so it needs `{}`", s.name, tname, tf.name),
                         )
                         .help(format!("add `{want} {{ … }}` to `{}`", s.name)),
                     )),
@@ -3791,12 +4777,12 @@ pub fn check_traits(
                             f.name_range,
                             format!(
                                 "`{}` is `{}`'s `{}`, so it can't be `internal`",
-                                f.name, tr.name, tf.name
+                                f.name, tname, tf.name
                             ),
                         )
                         .help(format!(
                             "drop `internal`: any mod that names `{}` calls `{}` through it",
-                            tr.name, tf.name
+                            tname, tf.name
                         )),
                     )),
                     Some(f) => {
@@ -3813,32 +4799,32 @@ pub fn check_traits(
                                     f.name_range,
                                     format!(
                                         "`{}` must be exactly as `{}` says: `{want}`",
-                                        f.name, tr.name
+                                        f.name, tname
                                     ),
                                 ),
                             ));
                         } else if f.ret != tf.ret && !f.ret.is_error() && !tf.ret.is_error() {
                             // Only what it gives back differs: say that, where the
                             // result's type is written.
-                            let gives = type_name(prelude, tf.ret);
+                            let gives = crate::diag::as_code(&type_name(prelude, tf.ret));
                             let d = Diagnostic::error(
                                 "P0428",
                                 f.ret_range,
                                 if tf.ret == Ty::Unit {
                                     format!(
                                         "`{}` must return nothing, as `{}` says.",
-                                        f.name, tr.name
+                                        f.name, tname
                                     )
                                 } else {
                                     format!(
                                         "`{}` must return `{gives}`, as `{}` says.",
-                                        f.name, tr.name
+                                        f.name, tname
                                     )
                                 },
                             )
                             .help(format!(
                                 "A trait's functions are a promise: every type that says it is {} has them, with exactly these types.",
-                                tr.name
+                                tname
                             ));
                             // Where a result's type is written, the fix writes the
                             // trait's there.
@@ -3940,51 +4926,130 @@ pub fn offered_defaults(prelude: &HostPrelude, components: &mut [ComponentSig]) 
                     Holder::Struct(ty) | Holder::Extend(ty) => Some(("self".to_string(), ty)),
                     _ => None,
                 };
-                c.fns.push(FnSig {
-                    predictable: Predictable::No,
-                    name: tf.name.clone(),
-                    name_range: at,
-                    public: false,
-                    internal: false,
-                    params: me
-                        .into_iter()
-                        .chain(tf.params.iter().cloned())
-                        .map(|(n, ty)| HandlerParam {
-                            name: n,
-                            name_range: at,
-                            label: None,
-                            ty,
-                            filter: None,
-                            with: Vec::new(),
-                            with_at: at.end,
-                            with_ranges: Vec::new(),
-                            default: None,
-                        })
-                        .collect(),
-                    ret: tf.ret,
-                    acts: tf.acts,
-                    fails: tf.fails,
-                    mints: None,
-                    qualified,
-                    member_index: usize::MAX,
-                    waits: false,
-                    waits_itself: false,
-                    calls: Vec::new(),
-                    of_handler: None,
-                    ret_range: at,
-                    wait_at: None,
-                    default_of: Some(DefaultOf {
-                        file: tr.file.clone(),
-                        trait_name: tr.name.clone(),
-                    }),
-                    timer: None,
-                    getter: None,
-                    held: None,
-                    rest: false,
-                });
+                c.fns.push(trait_fn_sig(tr, tf, at, qualified, me));
             }
         }
     }
+}
+
+/// Trait `tr`'s function `tf` as a function of an offerer that leaves it out (its
+/// default) or of a holder that stands for every offerer: its own code is the trait's.
+fn trait_fn_sig(
+    tr: &crate::prelude::TraitSig,
+    tf: &crate::prelude::TraitFn,
+    at: TextRange,
+    qualified: String,
+    me: Option<(String, Ty)>,
+) -> FnSig {
+    FnSig {
+        predictable: Predictable::No,
+        name: tf.name.clone(),
+        name_range: at,
+        public: false,
+        internal: false,
+        params: me
+            .into_iter()
+            .chain(tf.params.iter().cloned())
+            .map(|(n, ty)| HandlerParam {
+                name: n,
+                name_range: at,
+                label: None,
+                ty,
+                filter: None,
+                with: Vec::new(),
+                with_at: at.end,
+                with_ranges: Vec::new(),
+                default: None,
+                held: None,
+            })
+            .collect(),
+        ret: tf.ret,
+        acts: tf.acts,
+        fails: tf.fails,
+        mints: None,
+        qualified,
+        member_index: usize::MAX,
+        waits: false,
+        waits_itself: false,
+        calls: Vec::new(),
+        of_handler: None,
+        ret_range: at,
+        wait_at: None,
+        default_of: Some(DefaultOf {
+            file: tr.file.clone(),
+            trait_name: tr.name.clone(),
+        }),
+        timer: None,
+        getter: None,
+        held: None,
+        rest: false,
+    }
+}
+
+/// A holder for each of the mod's own traits with a default that nothing of the mod
+/// offers: its defaults copied in, as an offering component's are, so their code is
+/// checked though nothing runs it yet [X3]. A holder of its own, checked beside the
+/// mod's components and never built.
+pub fn unoffered_trait_holders(
+    prelude: &HostPrelude,
+    components: &[ComponentSig],
+) -> Vec<ComponentSig> {
+    let mut out = Vec::new();
+    for (t, tr) in prelude.traits.iter().enumerate() {
+        let t = t as u16;
+        if tr.file.is_empty()
+            || crate::interface::Interface::is_surface(&tr.file)
+            || prelude.is_foreign(&tr.name)
+            || !tr.fns.iter().any(|f| f.has_default)
+        {
+            continue;
+        }
+        let offered = components
+            .iter()
+            .any(|c| c.offers.iter().any(|(o, _)| *o == t))
+            || prelude.structs.iter().any(|s| s.traits.contains(&t));
+        if offered {
+            continue;
+        }
+        let mut sig = ComponentSig {
+            // A name no type or value can have, as a gizmo's.
+            name: format!("{} as offered", tr.name),
+            name_range: tr.name_range,
+            file: tr.file.clone(),
+            vars: Vec::new(),
+            settings: Vec::new(),
+            needs: Vec::new(),
+            events: Vec::new(),
+            fns: Vec::new(),
+            handlers: Vec::new(),
+            upgrade: None,
+            holder: Holder::Component,
+            client: None,
+            offers: vec![(t, tr.name_range)],
+            unknown_offers: false,
+            block: None,
+            item: None,
+            brains: Vec::new(),
+            hooks: Vec::new(),
+            brain_events: Vec::new(),
+            public: false,
+            foreign: None,
+            internal_fns: Vec::new(),
+            gizmo_for: None,
+            glue_for: None,
+            consts: Vec::new(),
+        };
+        offered_defaults(prelude, std::slice::from_mut(&mut sig));
+        // The trait's other functions, which every offerer has and a default calls.
+        for tf in tr.fns.iter().filter(|f| !f.has_default) {
+            let qualified = format!("{}.{}", sig.name, tf.name);
+            let mut f = trait_fn_sig(tr, tf, tr.name_range, qualified, None);
+            f.default_of = None;
+            sig.fns.push(f);
+        }
+        out.push(sig);
+    }
+    out
 }
 
 /// A trait's function can't `wait` [X3]: whoever calls it through the trait is in
@@ -4052,6 +5117,9 @@ pub(crate) fn type_name(prelude: &HostPrelude, ty: Ty) -> String {
         fn trait_name(&self, id: u16) -> String {
             self.0.trait_name(id)
         }
+        fn hidden(&self, ty: Ty) -> bool {
+            self.0.hidden_payload(ty)
+        }
     }
     ty.name(&N(prelude))
 }
@@ -4104,6 +5172,41 @@ pub(crate) fn lower_name_check(name: &SyntaxToken, diags: &mut Vec<Diagnostic>) 
     }
 }
 
+/// A name code reads bare is no mod's name: not the mod's own, nor a dependency's
+/// as code writes it (`base_logic` for `base-logic`), since `base_logic.Zone` names
+/// the mod's type [X1]. A var, a setting, a function, a parameter, a local, a
+/// `needs` name, an event. A field, a case and a label are read after a `.` or a
+/// value, so they may be any word. P0232.
+pub(crate) fn mod_name_check(
+    prelude: &HostPrelude,
+    name: &SyntaxToken,
+    diags: &mut Vec<Diagnostic>,
+) {
+    let Some(&id) = prelude.mods_written(&name.text).first() else {
+        return;
+    };
+    let whose = if id == prelude.module {
+        "this mod's".to_string()
+    } else {
+        format!("the name of `{id}`, a mod this one depends on, and")
+    };
+    let said = if id == prelude.module {
+        format!(
+            "`{}` is {whose} own name, which code uses to name its things (`{}.…`)",
+            name.text, name.text
+        )
+    } else {
+        format!(
+            "`{}` is {whose} code names its things by it (`{}.…`)",
+            name.text, name.text
+        )
+    };
+    diags.push(
+        Diagnostic::error("P0232", name.range, said)
+            .help("a mod's name stays its own wherever code is written: give this another name"),
+    );
+}
+
 /// A capitalized value's name in snake case, as a value's name is written [C8]:
 /// `MaxHeight` is `max_height`, `HTTPPort` is `http_port`, `X` is `x`.
 fn snake_name(name: &str) -> String {
@@ -4153,7 +5256,32 @@ fn client_hears(range: TextRange, event: &str) -> Diagnostic {
 
 /// A var's signature. `client`: the component is a `client component`, whose vars
 /// are each machine's own (a cue may be kept in one) [P6; tags-and-cues].
+/// Whether a declaration holds a syntax error, which the parser has said: what else
+/// is wrong with it follows from that, and is not said again (one mistake, said
+/// once; docs/compiler-architecture.md, "Error reporting").
+fn broken(node: &SyntaxNode) -> bool {
+    node.descendants()
+        .into_iter()
+        .any(|n| n.kind == SyntaxKind::Error)
+        || node
+            .descendant_tokens()
+            .iter()
+            .any(|t| t.kind == SyntaxKind::ErrorToken)
+}
+
 fn var_sig(
+    v: ast::VarMember<'_>,
+    cx: &ItemCx<'_>,
+    client: bool,
+    diags: &mut Vec<Diagnostic>,
+) -> Option<VarSig> {
+    if broken(v.syntax()) {
+        return var_sig_in(v, cx, client, &mut Vec::new());
+    }
+    var_sig_in(v, cx, client, diags)
+}
+
+fn var_sig_in(
     v: ast::VarMember<'_>,
     cx: &ItemCx<'_>,
     client: bool,
@@ -4161,27 +5289,71 @@ fn var_sig(
 ) -> Option<VarSig> {
     let name = v.name()?;
     lower_name_check(name, diags);
+    mod_name_check(cx.prelude, name, diags);
     let audience = match v.sync() {
         None => Audience::Server,
         Some(s) => match s.audience.as_deref() {
             None => Audience::Public,
             Some("owner") => Audience::Owner,
+            // Players with a screen open on it [C4].
+            Some("viewers") => Audience::Viewers,
+            // Players who share a team of that kind: a team kind's component, as
+            // `player.team(Party)` names it [M6].
+            Some(kind) if cx.prelude.component_keys.contains_key(kind) => {
+                let key = &cx.prelude.component_keys[kind];
+                if !cx.assets.has(key, "team_kind") {
+                    let file = key.split_once(':').map_or(key.as_str(), |(_, n)| n);
+                    diags.push(
+                        Diagnostic::error(
+                            "P0406",
+                            s.range,
+                            format!(
+                                "`sync({kind})` shows a value to players who share a team of a kind, and `{kind}` is a team's kind only where the data declares the team kind `{key}`"
+                            ),
+                        )
+                        .help(format!(
+                            "declare `data/team_kinds/{file}.ron` with `id: \"{key}\"`, or use `sync`, `sync(owner)` or `sync(viewers)`"
+                        )),
+                    );
+                }
+                Audience::team(key)
+            }
             Some(other) => {
                 diags.push(
                     Diagnostic::error(
                         "P0406",
                         s.range,
-                        format!("`sync({other})` isn't supported by this compiler yet"),
+                        format!("`sync({other})` names no audience: no team kind is called `{other}`"),
                     )
-                    .help("use `sync` (everyone who can see it) or `sync(owner)`"),
+                    .help("use `sync` (everyone who can see it), `sync(owner)`, `sync(viewers)` (players with a screen open on it) or `sync(Party)`, a team kind"),
                 );
                 Audience::Public
             }
         },
     };
+    // `var hill: Zone? = none`: a name no type has may be a component, the mod's or
+    // a dependency's, on an entity the var keeps; whether there is one is checked
+    // with the whole mod in view ([`needs_and_events`]) [M1].
+    // It starts as `none`: a var written with another starting value names no type.
+    // One written without `?` is kept as the entity, and refused there.
+    let starts_none = v
+        .init()
+        .is_none_or(|e| matches!(e.kind(), ExprKind::Name(t) if t.text == "none"));
+    let held = v
+        .ty()
+        .filter(|_| starts_none)
+        .and_then(|t| held_component(cx, t));
     let declared = v.ty().and_then(|t| {
         // A list has no name of its own: the whole of it is where it is written.
         let at = t.name().map_or(t.range(), |n| n.range);
+        if held.is_some() {
+            let kept = if t.optional() {
+                Ty::opt(Ty::Entity)
+            } else {
+                Ty::Entity
+            };
+            return Some((kept, at));
+        }
         match cx.type_ref(t, diags) {
             // The engine keeps composites at most 8 deep [lang-core-2].
             Some(ty) if var_type_ok(ty) && composite_depth(ty) > 8 => {
@@ -4205,6 +5377,22 @@ fn var_sig(
                 if client || !machine_local(cx.prelude, ty) {
                     return Some((ty, at));
                 }
+                // An item's id lasts the session, and a server component's vars
+                // save: a reload may give the item another id [O6].
+                if is_item_id(cx.prelude, ty) {
+                    diags.push(
+                        Diagnostic::error(
+                            "P0407",
+                            at,
+                            format!(
+                                "a component var can't be {}: an item's id lasts the session, and a reload may change it",
+                                a_type(cx.prelude, ty)
+                            ),
+                        )
+                        .help("pass it on as you run (`holder.Tracker.saw(item: item.id)`), or keep it in a `client component`'s var, which doesn't save"),
+                    );
+                    return None;
+                }
                 diags.push(
                     Diagnostic::error(
                         "P0407",
@@ -4215,6 +5403,23 @@ fn var_sig(
                         ),
                     )
                     .help("keep it in a `client component`'s var, where client code plays and stops it"),
+                );
+                None
+            }
+            // A map keyed by an item's id: the ids last the session, so a server
+            // component's var can't keep one; a client component's, which doesn't
+            // save, may [O6; item-id].
+            Some(ty) if matches!(ty, Ty::Map(kv) if is_item_id(cx.prelude, kv.0)) => {
+                if client {
+                    return Some((ty, at));
+                }
+                diags.push(
+                    Diagnostic::error(
+                        "P0407",
+                        at,
+                        "a component var can't keep a map by item ids: an item's id lasts the session, and a reload may change it",
+                    )
+                    .help("pass the id on as you run (`holder.Tracker.saw(item: item.id)`)"),
                 );
                 None
             }
@@ -4275,6 +5480,7 @@ fn var_sig(
             init: Const::Int(0),
             was: v.was().iter().map(|t| t.text.clone()).collect(),
             public: v.is_pub(),
+            held: None,
         });
     }
     let init = v
@@ -4297,7 +5503,40 @@ fn var_sig(
                 (ty, default_of(ty))
             }
         },
-        (Some((ty, _)), None) => (ty, default_of(ty)),
+        (Some((ty, _)), None) => {
+            // An enum whose cases carry values starts at its first case, when that
+            // one carries nothing: no value is made up for one [A9]. Otherwise the
+            // case it starts at is written out, with its values [Q45].
+            if let Ty::Payload(p) = ty
+                && let Some((first, values)) = p.cases.first()
+                && !values.is_empty()
+            {
+                let empty = p.cases.iter().find(|(_, fs)| fs.is_empty());
+                let ty_name = HostPrelude::bare(&p.name);
+                diags.push(
+                    Diagnostic::error(
+                        "P0434",
+                        name.range,
+                        format!(
+                            "`{}` would start at `{first}`, whose values nothing gives: write the case it starts at",
+                            name.text
+                        ),
+                    )
+                    .help(match empty {
+                        Some((c, _)) => format!(
+                            "write the case it starts at, with its values if it carries some: `var {}: {ty_name} = .{c}` or `= .{first}(…)`",
+                            name.text
+                        ),
+                        None => format!(
+                            "write the case it starts at, with its values: `var {}: {ty_name} = .{first}(…)`",
+                            name.text
+                        ),
+                    }),
+                );
+                return None;
+            }
+            (ty, default_of(ty))
+        }
         (None, Some((value, vty, range))) => {
             if vty == Ty::None {
                 diags.push(
@@ -4345,7 +5584,44 @@ fn var_sig(
         init,
         was: v.was().iter().map(|t| t.text.clone()).collect(),
         public: v.is_pub(),
+        held,
     })
+}
+
+/// The component a var's written type names (`Zone?`): a single capitalised name
+/// that is no type, no amount and no list, map or range, or a dependency's
+/// component named by its mod (`belta.Gauge?`), and its place [M1, X1].
+fn held_component(cx: &ItemCx<'_>, t: ast::TypeRef<'_>) -> Option<(String, TextRange)> {
+    if t.is_map() || t.is_list() || t.range_type().is_some() {
+        return None;
+    }
+    let n = t.name()?;
+    // `belta.Gauge?`: a dependency's component named by its mod, as the mod holds it
+    // [X1; the owner's decision, 2026-12-05].
+    if let Some(q) = t.qualifier() {
+        let prelude = cx.prelude;
+        let [id] = prelude.mods_written(&q.text)[..] else {
+            return None;
+        };
+        let theirs = prelude
+            .dep_components
+            .iter()
+            .any(|(m, c, _)| m == id && *c == n.text);
+        return theirs.then(|| (prelude.component_name("", Some(id), &n.text), n.range));
+    }
+    let capital = n
+        .text
+        .chars()
+        .next()
+        .is_some_and(|c| c.is_ascii_uppercase());
+    // A type the file names under another name (`import beltworks.Speed as Pace`) is
+    // that type.
+    let named = cx.prelude.type_written(cx.file, t).unwrap_or(&n.text);
+    (capital
+        && cx.ty(&n.text).is_none()
+        && cx.ty(named).is_none()
+        && cx.prelude.clash(&n.text).is_none())
+    .then(|| (n.text.clone(), n.range))
 }
 
 /// The types a component var may have in this compiler.
@@ -4354,9 +5630,16 @@ fn holds_handle(ty: Ty) -> bool {
     matches!(ty.inner().unwrap_or(ty), Ty::Host(h) if h.repr == crate::ty::Repr::Handle)
 }
 
+/// Whether a handle is an item's id (`ItemId`), which lasts the session [O6].
+fn is_item_id(prelude: &HostPrelude, ty: Ty) -> bool {
+    matches!(ty.inner().unwrap_or(ty), Ty::Host(h) if prelude.type_name(h.id) == "ItemId")
+}
+
 /// Whether a handle names something of one machine's (a cue it played), which only
-/// that machine's client code keeps; any other handle (a `WorldSpace`, the server's)
-/// a component var may keep [P6; O8, experience-worlds].
+/// that machine's client code keeps, or lasts only the session (an item's id), which
+/// only a client component's var keeps, since those don't save; any other handle (a
+/// `WorldSpace`, the server's) a component var may keep [P6; O8, experience-worlds;
+/// O6].
 fn machine_local(prelude: &HostPrelude, ty: Ty) -> bool {
     match ty.inner().unwrap_or(ty) {
         Ty::Host(h) => prelude.type_name(h.id) != "WorldSpace",
@@ -4377,6 +5660,8 @@ fn var_type_ok(ty: Ty) -> bool {
         | Ty::Time
         | Ty::Distance
         | Ty::Speed
+        | Ty::Acceleration
+        | Ty::Spin
         | Ty::Rate
         | Ty::Moment
         | Ty::TimeOfDay
@@ -4384,9 +5669,16 @@ fn var_type_ok(ty: Ty) -> bool {
         // A map of ints to what a map's value may be [A5].
         // A map of ints, strings or players to what a map's value may be [A5;
         // rung 13].
-        Ty::Map(kv) if map_key_ok(kv.0) => map_value_ok(kv.1),
+        Ty::Map(kv) if saved_map_key_ok(kv.0) => map_value_ok(kv.1),
         // A list of what a kept list may hold [T3; lang-core-2].
         Ty::List(t) => list_item_ok(*t),
+        // An enum whose cases carry values: saved and synced as its case, then that
+        // case's values, as one that may be missing is [A9; the owner's decision,
+        // 2026-12-05].
+        Ty::Payload(p) => p
+            .cases
+            .iter()
+            .all(|(_, fs)| fs.iter().all(|(_, f)| case_value_ok(*f))),
         // A place, or a struct of plain values, that may be missing: saved and
         // synced as an optional record [A4, F1].
         Ty::Opt(t) => match *t {
@@ -4419,6 +5711,8 @@ fn var_type_ok(ty: Ty) -> bool {
             | Ty::Time
             | Ty::Distance
             | Ty::Speed
+            | Ty::Acceleration
+            | Ty::Spin
             | Ty::Rate
             | Ty::Moment
             | Ty::TimeOfDay
@@ -4473,13 +5767,20 @@ fn map_value_ok(ty: Ty) -> bool {
     }
 }
 
-/// A map's key: an int, a string (`<quest>/<task>`), a player, an enum's case or a
-/// team (a placed thing, by its lasting id) [A5; rung 13; lang-core-2].
+/// A map's key: an int, a string (`<quest>/<task>`), a player, an enum's case, a
+/// team (a placed thing, by its lasting id) or a handle (an item's id, by its value)
+/// [A5; rung 13; lang-core-2; O6].
 pub(crate) fn map_key_ok(ty: Ty) -> bool {
     matches!(
         ty,
         Ty::Int | Ty::Str | Ty::Player | Ty::Entity | Ty::Enum(_)
-    ) || matches!(ty, Ty::Host(h) if h.repr == crate::ty::Repr::Placed)
+    ) || matches!(ty, Ty::Host(h) if matches!(h.repr, crate::ty::Repr::Placed | crate::ty::Repr::Handle))
+}
+
+/// A key of a map a var keeps: what [`map_key_ok`] takes but a handle, which a
+/// save would outlive (an item's id lasts the session) [O6].
+fn saved_map_key_ok(ty: Ty) -> bool {
+    map_key_ok(ty) && !matches!(ty, Ty::Host(h) if h.repr == crate::ty::Repr::Handle)
 }
 
 /// What a list kept in a var may hold [T3; lang-core-2]: what a saved record's
@@ -4493,7 +5794,7 @@ fn list_item_ok(ty: Ty) -> bool {
         Ty::Str | Ty::Text | Ty::Player | Ty::Entity | Ty::Thing(_) => true,
         Ty::List(t) => list_item_ok(*t),
         // A map of what a kept list may hold [A5; lang-core-2].
-        Ty::Map(kv) => map_key_ok(kv.0) && !kv.1.is_unique() && list_item_ok(kv.1),
+        Ty::Map(kv) => saved_map_key_ok(kv.0) && !kv.1.is_unique() && list_item_ok(kv.1),
         Ty::Struct(s) => s.fields.iter().all(|(_, f)| match f {
             Ty::Str | Ty::Text | Ty::Player => true,
             Ty::List(t) => list_item_ok(**t),
@@ -4555,6 +5856,8 @@ fn record_field_ok(ty: Ty) -> bool {
         | Ty::Time
         | Ty::Distance
         | Ty::Speed
+        | Ty::Acceleration
+        | Ty::Spin
         | Ty::Rate
         | Ty::Moment
         | Ty::TimeOfDay => true,
@@ -4795,10 +6098,11 @@ pub(crate) fn written(
             base: Some(base),
             name: Some(case),
         } => {
-            let ExprKind::Name(en) = base.kind() else {
-                return Written::Not;
+            let (en, found) = match enum_named(base, prelude, diags) {
+                Ok(found) => found,
+                Err(w) => return w,
             };
-            match prelude.ty(&en.text) {
+            match found {
                 Some(Ty::Enum(id)) => {
                     let cases = &prelude.enums[id as usize].cases;
                     match cases.iter().position(|c| *c == case.text) {
@@ -4813,13 +6117,19 @@ pub(crate) fn written(
                 }
                 Some(ty @ Ty::Payload(p)) => match p.case(&case.text) {
                     Some(i) if p.cases[i].1.is_empty() => {
-                        Written::Value(Const::Case(i as u16), ty, e.range())
+                        Written::Value(Const::Case(i as u16, Vec::new()), ty, e.range())
                     }
                     _ => Written::Not,
                 },
                 _ => Written::Not,
             }
         }
+        // `Phase.running(3)`, `.running(3, at: …)`: a case with its values written
+        // out [A3; Q45, the owner's decision, 2026-12-05].
+        ExprKind::Call {
+            callee: Some(callee),
+            args,
+        } => written_case(callee, &args, e.range(), want, prelude, diags),
         ExprKind::DotCase(Some(case)) => match want.map(|t| t.inner().unwrap_or(t)) {
             Some(Ty::Enum(id)) => {
                 let en = &prelude.enums[id as usize];
@@ -4833,13 +6143,285 @@ pub(crate) fn written(
             }
             Some(ty @ Ty::Payload(p)) => match p.case(&case.text) {
                 Some(i) if p.cases[i].1.is_empty() => {
-                    Written::Value(Const::Case(i as u16), ty, e.range())
+                    Written::Value(Const::Case(i as u16, Vec::new()), ty, e.range())
                 }
                 _ => Written::Not,
             },
             _ => Written::BareCase(case.text.clone(), case.range),
         },
         _ => Written::Not,
+    }
+}
+
+/// The type an enum's name written before a case names: `Style`, `engine.Style` or
+/// `beltworks.Speed`, the enum named bare or by its mod [X1; the owner's decision,
+/// 2026-12-04]: its name, and its type when there is one. `Err` is what the value
+/// written is when it names none.
+fn enum_named<'a>(
+    base: ast::Expr<'a>,
+    prelude: &HostPrelude,
+    diags: &mut Vec<Diagnostic>,
+) -> Result<(&'a SyntaxToken, Option<Ty>), Written> {
+    match base.kind() {
+        ExprKind::Name(en) => Ok((en, prelude.ty(&en.text))),
+        ExprKind::Field {
+            base: Some(q),
+            name: Some(en),
+        } => {
+            let ExprKind::Name(q) = q.kind() else {
+                return Err(Written::Not);
+            };
+            if q.text == crate::prelude::ENGINE && prelude.mods_written(&q.text).is_empty() {
+                Ok((en, prelude.host_ty(&en.text)))
+            } else {
+                match prelude.mod_named(q) {
+                    Ok(id) => {
+                        let held = prelude.type_of_mod(id, &en.text);
+                        Ok((en, prelude.ty(held).filter(|_| prelude.mod_of(held) == id)))
+                    }
+                    Err(d) => {
+                        diags.push(*d);
+                        Err(Written::Reported)
+                    }
+                }
+            }
+        }
+        _ => Err(Written::Not),
+    }
+}
+
+/// A case of an enum whose cases carry values, written with its values
+/// (`Phase.running(3, at: Vec3(x: 0m, y: 2m, z: 0m))`, or `.running(3)` where the
+/// enum is wanted): the first value bare or labelled, the rest labelled, each a
+/// value written out, and one left out at the default its case gives it [A3, H4].
+/// A var starts there, saved and synced as that case and its values [Q45; the
+/// owner's decision, 2026-12-05].
+fn written_case(
+    callee: ast::Expr<'_>,
+    args: &[ast::Arg<'_>],
+    range: TextRange,
+    want: Option<Ty>,
+    prelude: &HostPrelude,
+    diags: &mut Vec<Diagnostic>,
+) -> Written {
+    let (ty, case) = match callee.kind() {
+        ExprKind::DotCase(Some(case)) => match want.map(|t| t.inner().unwrap_or(t)) {
+            Some(ty @ Ty::Payload(_)) => (ty, case),
+            _ => return Written::Not,
+        },
+        ExprKind::Field {
+            base: Some(base),
+            name: Some(case),
+        } => match enum_named(base, prelude, diags) {
+            Ok((_, Some(ty @ Ty::Payload(_)))) => (ty, case),
+            Ok(_) => return Written::Not,
+            Err(w) => return w,
+        },
+        _ => return Written::Not,
+    };
+    let Ty::Payload(p) = ty else {
+        return Written::Not;
+    };
+    let Some(i) = p.case(&case.text) else {
+        let mut d = Diagnostic::error(
+            "P0207",
+            case.range,
+            format!("`{}` has no case `{}`", p.name, case.text),
+        );
+        if let Some(c) = closest(&case.text, p.cases.iter().map(|(c, _)| c.as_str())) {
+            d = d.help(format!("did you mean `{c}`?")).fix(
+                format!("change it to `{c}`"),
+                case.range,
+                c.to_string(),
+            );
+        }
+        diags.push(d);
+        return Written::Reported;
+    };
+    let fields = &p.cases[i].1;
+    let defaults = prelude.case_defaults(ty, i);
+    let mut given: Vec<Option<Const>> = vec![None; fields.len()];
+    let mut ok = true;
+    for (k, a) in args.iter().enumerate() {
+        // The first by its place when it has no label; the rest by their labels.
+        let at = match a.label() {
+            Some(l) => match fields.iter().position(|(f, _)| *f == l.text) {
+                Some(at) => at,
+                None => {
+                    let mut d = Diagnostic::error(
+                        "P0316",
+                        l.range,
+                        format!("`.{}` has no value `{}`", case.text, l.text),
+                    );
+                    if let Some(c) = closest(&l.text, fields.iter().map(|(f, _)| f.as_str())) {
+                        d = d.help(format!("did you mean `{c}`?"));
+                    }
+                    diags.push(d);
+                    ok = false;
+                    continue;
+                }
+            },
+            None if k == 0 => 0,
+            None => {
+                diags.push(
+                    Diagnostic::error(
+                        "P0315",
+                        a.range(),
+                        "after the first, each value says which it is",
+                    )
+                    .help(match fields.get(k) {
+                        Some((f, _)) => format!("write `{f}: …`"),
+                        None => format!("`.{}` carries {} values", case.text, fields.len()),
+                    }),
+                );
+                ok = false;
+                continue;
+            }
+        };
+        let Some((field, fty)) = fields.get(at) else {
+            diags.push(Diagnostic::error(
+                "P0316",
+                a.range(),
+                format!("`.{}` carries no values", case.text),
+            ));
+            ok = false;
+            continue;
+        };
+        if given[at].is_some() {
+            diags.push(Diagnostic::error(
+                "P0432",
+                a.range(),
+                format!("`{field}` is given twice"),
+            ));
+            ok = false;
+            continue;
+        }
+        let Some(v) = a.value() else {
+            ok = false;
+            continue;
+        };
+        match case_value_written(v, *fty, field, prelude, diags) {
+            Some(c) => given[at] = Some(c),
+            None => ok = false,
+        }
+    }
+    if !ok {
+        return Written::Reported;
+    }
+    let mut values = Vec::with_capacity(fields.len());
+    for (k, c) in given.into_iter().enumerate() {
+        match c.or_else(|| defaults.get(k).cloned().flatten()) {
+            Some(c) => values.push(c),
+            None => {
+                diags.push(
+                    Diagnostic::error(
+                        "P0433",
+                        range,
+                        format!("this `.{}` needs its `{}`", case.text, fields[k].0),
+                    )
+                    .help("a case written out gives each value it carries"),
+                );
+                return Written::Reported;
+            }
+        }
+    }
+    Written::Value(Const::Case(i as u16, values), ty, range)
+}
+
+/// One value a case written out carries, as a value of `want`: a value written out
+/// ([`written`]), or a place as `Vec3(x: 0m, y: 2m, z: 0m)`, every axis labelled
+/// [Q45].
+fn case_value_written(
+    v: ast::Expr<'_>,
+    want: Ty,
+    field: &str,
+    prelude: &HostPrelude,
+    diags: &mut Vec<Diagnostic>,
+) -> Option<Const> {
+    if matches!(want, Ty::Host(h) if h.repr == crate::ty::Repr::Point)
+        && let ExprKind::Call {
+            callee: Some(c),
+            args,
+        } = v.kind()
+        && matches!(c.kind(), ExprKind::Name(t) if prelude.host_ty(&t.text) == Some(want))
+    {
+        let mut axes: [Option<Const>; 3] = [None, None, None];
+        for a in &args {
+            let at = a
+                .label()
+                .and_then(|l| PLACE_AXES.iter().position(|x| *x == l.text));
+            let (Some(at), Some(x)) = (at, a.value()) else {
+                diags.push(
+                    Diagnostic::error(
+                        "P0430",
+                        a.range(),
+                        "each value of a `Vec3` says which axis it is",
+                    )
+                    .help("write `x: 1m`, `y: 1m` or `z: 1m`"),
+                );
+                return None;
+            };
+            axes[at] = Some(case_value_written(
+                x,
+                Ty::Distance,
+                PLACE_AXES[at],
+                prelude,
+                diags,
+            )?);
+        }
+        let mut out = Vec::with_capacity(3);
+        for (axis, c) in PLACE_AXES.iter().zip(axes) {
+            let Some(c) = c else {
+                diags.push(Diagnostic::error(
+                    "P0433",
+                    v.range(),
+                    format!("this `Vec3` needs its `{axis}`"),
+                ));
+                return None;
+            };
+            out.push(c);
+        }
+        return Some(Const::Struct(out));
+    }
+    match written(v, Some(want), prelude, diags) {
+        Written::Value(c, vty, range) => match fit(c, vty, want) {
+            Some((c, _)) => Some(c),
+            None => {
+                diags.push(Diagnostic::error(
+                    "P0301",
+                    range,
+                    format!(
+                        "`{field}` is {}, and this is {}",
+                        a_type(prelude, want),
+                        a_type(prelude, vty)
+                    ),
+                ));
+                None
+            }
+        },
+        Written::Reported => None,
+        Written::BareCase(case, range) => {
+            diags.push(
+                Diagnostic::error(
+                    "P0209",
+                    range,
+                    format!("`.{case}` doesn't say which enum it comes from."),
+                )
+                .help("write the enum's name before it: `Phase.waiting`"),
+            );
+            None
+        }
+        Written::Not => {
+            diags.push(
+                Diagnostic::error(
+                    "P0409",
+                    v.range(),
+                    format!("`{field}` is a value written out here"),
+                )
+                .help("write the value itself: a number with its unit, a bool, an enum case or a string"),
+            );
+            None
+        }
     }
 }
 
@@ -4890,6 +6472,9 @@ fn default_of(ty: Ty) -> Const {
         t if t.is_floating() => Const::float(0.0),
         // An enum's first case.
         Ty::Enum(id) => Const::Enum(id, 0),
+        // The first case of an enum whose cases carry values, when it carries none
+        // (the var's check says so otherwise) [A9].
+        Ty::Payload(_) => Const::Case(0, Vec::new()),
         _ => Const::Int(0),
     }
 }
@@ -4964,6 +6549,8 @@ pub(crate) fn list_item_written(item: Ty) -> bool {
             | Ty::Time
             | Ty::Distance
             | Ty::Speed
+            | Ty::Acceleration
+            | Ty::Spin
             | Ty::Rate
     ) || matches!(item, Ty::Host(h) if h.repr == crate::ty::Repr::Asset)
 }
@@ -5032,8 +6619,20 @@ fn setting_sig(
     cx: &ItemCx<'_>,
     diags: &mut Vec<Diagnostic>,
 ) -> Option<SettingSig> {
+    if broken(s.syntax()) {
+        return setting_sig_in(s, cx, &mut Vec::new());
+    }
+    setting_sig_in(s, cx, diags)
+}
+
+fn setting_sig_in(
+    s: ast::SettingMember<'_>,
+    cx: &ItemCx<'_>,
+    diags: &mut Vec<Diagnostic>,
+) -> Option<SettingSig> {
     let name = s.name()?;
     lower_name_check(name, diags);
+    mod_name_check(cx.prelude, name, diags);
     let mut named: Option<(String, TextRange)> = None;
     let mut range: Option<SettingRange> = None;
     let declared = s.ty().and_then(|t| {
@@ -5054,7 +6653,8 @@ fn setting_sig(
             // value written out (a number, an asset, an enum case) [rung 13].
             Some(ty)
                 if t.optional()
-                    && !matches!(ty, Ty::Host(h) if h.repr != crate::ty::Repr::Asset) =>
+                    && !matches!(ty, Ty::Host(h) if h.repr != crate::ty::Repr::Asset)
+                    && !matches!(ty, Ty::Struct(_)) =>
             {
                 Some(Ty::opt(ty))
             }
@@ -5113,10 +6713,7 @@ fn setting_sig(
     if declared.is_none() && s.ty().is_some_and(|t| t.is_list()) {
         return None;
     }
-    let with: Vec<(String, TextRange)> = s
-        .ty()
-        .map(|t| t.with().iter().map(|w| (w.text.clone(), w.range)).collect())
-        .unwrap_or_default();
+    let with: Vec<(String, TextRange)> = s.ty().map(|t| cx.prelude.with_of(t)).unwrap_or_default();
     // A setting that points at a placed thing starts unset: the creator picks it in
     // the viewport (`let hill: Zone`) [M1].
     if let Some(ty) = declared
@@ -5145,6 +6742,12 @@ fn setting_sig(
             named,
             carries: false,
             range: None,
+            public: s.is_pub(),
+            // A team's lasting id is kept as a placed thing's is, but no editor
+            // places a team.
+            placed: !matches!(ty, Ty::Host(h)
+                if cx.prelude.types.get(h.id as usize).is_some_and(|t| t.name == "Team")),
+            was: s.was().iter().map(|t| t.text.clone()).collect(),
         });
     }
     let Some(e) = s.init() else {
@@ -5163,7 +6766,31 @@ fn setting_sig(
     if declared.is_none() && s.ty().is_some_and(|t| t.range_type().is_some()) {
         return None;
     }
-    let (init, ty, plain) = setting_value(e, declared, cx, diags)?;
+    // A struct setting: its default written out, field by field [the owner's
+    // decision, 2026-12-05].
+    let as_struct = match declared {
+        Some(d @ Ty::Struct(_)) => Some(d),
+        Some(_) => None,
+        None => struct_named(e, cx),
+    };
+    // A place setting: `Vec3(x: 0m, y: 2m, z: 0m)`, in the entity's frame [A2; the
+    // owner's decision, 2026-12-05].
+    let as_place = match declared {
+        Some(d @ Ty::Host(h)) if h.repr == crate::ty::Repr::Point => Some(d),
+        Some(_) => None,
+        None => place_named(e, cx),
+    };
+    let (init, ty, plain) = match (as_struct, as_place) {
+        (Some(sty), _) => {
+            let c = struct_setting(e, sty, &name.text, cx, diags)?;
+            (c, sty, false)
+        }
+        (None, Some(pty)) => {
+            let c = place_setting(e, &name.text, cx, diags)?;
+            (c, pty, false)
+        }
+        (None, None) => setting_value(e, declared, cx, diags)?,
+    };
     let (init, ty) = match declared {
         None => (init, ty),
         Some(d) => match fit(init.clone(), ty, d) {
@@ -5205,6 +6832,9 @@ fn setting_sig(
         named: None,
         carries: false,
         range,
+        public: s.is_pub(),
+        placed: false,
+        was: s.was().iter().map(|t| t.text.clone()).collect(),
     })
 }
 
@@ -5581,6 +7211,363 @@ pub(crate) fn no_team_kind(name: &SyntaxToken, key: &str) -> Diagnostic {
     ))
 }
 
+/// The struct a setting's default names by building one (`Rule(count: 3)`), when
+/// no type is written.
+fn struct_named(e: ast::Expr<'_>, cx: &ItemCx<'_>) -> Option<Ty> {
+    let ExprKind::Call {
+        callee: Some(c), ..
+    } = e.kind()
+    else {
+        return None;
+    };
+    let ExprKind::Name(t) = c.kind() else {
+        return None;
+    };
+    cx.prelude.strukt(&t.text).map(|sig| sig.ty)
+}
+
+/// The place a setting's default names by writing one (`Vec3(x: 1m, y: 0m, z: 0m)`),
+/// when no type is written: the prelude's `Vec3`.
+fn place_named(e: ast::Expr<'_>, cx: &ItemCx<'_>) -> Option<Ty> {
+    let ExprKind::Call {
+        callee: Some(c), ..
+    } = e.kind()
+    else {
+        return None;
+    };
+    let ExprKind::Name(t) = c.kind() else {
+        return None;
+    };
+    cx.prelude
+        .host_ty(&t.text)
+        .filter(|ty| matches!(ty, Ty::Host(h) if h.repr == crate::ty::Repr::Point))
+}
+
+/// The three axes of a place setting, in order.
+const PLACE_AXES: [&str; 3] = ["x", "y", "z"];
+
+/// A place setting's default, `Vec3(x: 1m, y: 2m, z: 0m)`: each axis labelled and a
+/// distance written out, in the entity's frame (x east, y up, z south of the entity
+/// as it was placed, turned with it). Every axis is given: a place has no default
+/// of its own [A2; the owner's decision, 2026-12-05].
+fn place_setting(
+    e: ast::Expr<'_>,
+    setting: &str,
+    cx: &ItemCx<'_>,
+    diags: &mut Vec<Diagnostic>,
+) -> Option<Const> {
+    let (callee, args) = match e.kind() {
+        ExprKind::Paren(Some(inner)) => return place_setting(inner, setting, cx, diags),
+        ExprKind::Call {
+            callee: Some(c),
+            args,
+        } => (c, args),
+        _ => {
+            diags.push(
+                Diagnostic::error(
+                    "P0409",
+                    e.range(),
+                    "a place setting's default is the place written out: `Vec3(x: 0m, y: 0m, z: 0m)`",
+                )
+                .help("each axis labelled, a distance from the entity in its own frame"),
+            );
+            return None;
+        }
+    };
+    let named_vec3 = matches!(callee.kind(), ExprKind::Name(t)
+        if cx.prelude.host_ty(&t.text).is_some_and(|ty| matches!(ty, Ty::Host(h) if h.repr == crate::ty::Repr::Point)));
+    if !named_vec3 {
+        diags.push(Diagnostic::error(
+            "P0301",
+            e.range(),
+            format!(
+                "`{setting}` is a `Vec3`, and its default isn't one: write `Vec3(x: 0m, y: 0m, z: 0m)`"
+            ),
+        ));
+        return None;
+    }
+    let mut given: [Option<Const>; 3] = [None, None, None];
+    let mut ok = true;
+    for a in args {
+        let (Some(label), Some(v)) = (a.label(), a.value()) else {
+            diags.push(
+                Diagnostic::error(
+                    "P0430",
+                    a.range(),
+                    "each value of a `Vec3` says which axis it is",
+                )
+                .help("write `x: 1m`, `y: 1m` or `z: 1m`"),
+            );
+            ok = false;
+            continue;
+        };
+        let Some(i) = PLACE_AXES.iter().position(|x| *x == label.text) else {
+            diags.push(
+                Diagnostic::error(
+                    "P0431",
+                    label.range,
+                    format!("`Vec3` has no field `{}`", label.text),
+                )
+                .help("its axes are `x`, `y` and `z`"),
+            );
+            ok = false;
+            continue;
+        };
+        if given[i].is_some() {
+            diags.push(Diagnostic::error(
+                "P0432",
+                label.range,
+                format!("`{}` is given twice", label.text),
+            ));
+            ok = false;
+            continue;
+        }
+        match field_setting_value(v, Ty::Distance, &label.text, cx, diags) {
+            Some(c) => given[i] = Some(c),
+            None => ok = false,
+        }
+    }
+    if !ok {
+        return None;
+    }
+    let mut out = Vec::with_capacity(3);
+    for (axis, c) in PLACE_AXES.iter().zip(given) {
+        match c {
+            Some(c) => out.push(c),
+            None => {
+                diags.push(
+                    Diagnostic::error(
+                        "P0433",
+                        e.range(),
+                        format!("this `Vec3` needs its `{axis}`"),
+                    )
+                    .help("a place setting writes all three axes: `Vec3(x: 0m, y: 2m, z: 0m)`"),
+                );
+                return None;
+            }
+        }
+    }
+    Some(Const::Struct(out))
+}
+
+/// Whether a field of a struct setting holds a value written out: a number (with
+/// its unit), a bool, an enum case, a string, one of those that may be `none`, or
+/// a struct of those.
+pub(crate) fn struct_setting_field(ty: Ty) -> bool {
+    match ty {
+        Ty::Int
+        | Ty::Float
+        | Ty::Bool
+        | Ty::Enum(_)
+        | Ty::Str
+        | Ty::Angle
+        | Ty::Time
+        | Ty::Distance
+        | Ty::Speed
+        | Ty::Acceleration
+        | Ty::Spin
+        | Ty::Rate => true,
+        Ty::Opt(t) => !matches!(*t, Ty::Opt(_) | Ty::Struct(_)) && struct_setting_field(*t),
+        Ty::Struct(s) => s.fields.iter().all(|(_, t)| struct_setting_field(*t)),
+        _ => false,
+    }
+}
+
+/// A struct setting's default, `Rule(count: 3, delay: 2s)`: each field labelled
+/// and written out, a field left out at the struct's default, the fields in the
+/// struct's order. A field with no default must be given; a struct of anything
+/// but values written out isn't a setting [the owner's decision, 2026-12-05].
+fn struct_setting(
+    e: ast::Expr<'_>,
+    ty: Ty,
+    setting: &str,
+    cx: &ItemCx<'_>,
+    diags: &mut Vec<Diagnostic>,
+) -> Option<Const> {
+    let Some(sig) = cx.prelude.struct_of(ty) else {
+        return not_constant(e, diags);
+    };
+    let shape = sig.shape();
+    if let Some((f, fty)) = shape.fields.iter().find(|(_, t)| !struct_setting_field(*t)) {
+        diags.push(
+            Diagnostic::error(
+                "P0418",
+                e.range(),
+                format!(
+                    "a struct setting holds values written out: numbers, bools, enum cases, strings and structs of those, and `{}`'s `{f}` holds {}",
+                    sig.name,
+                    a_type(cx.prelude, *fty)
+                ),
+            )
+            .help(format!("keep `{setting}` in a `var`, or give it a setting of its own for each value")),
+        );
+        return None;
+    }
+    let (callee, args) = match e.kind() {
+        ExprKind::Paren(Some(inner)) => return struct_setting(inner, ty, setting, cx, diags),
+        ExprKind::Call {
+            callee: Some(c),
+            args,
+        } => (c, args),
+        _ => {
+            diags.push(
+                Diagnostic::error(
+                    "P0409",
+                    e.range(),
+                    format!(
+                        "a struct setting's default is the struct written out: `{}(field: value, …)`",
+                        sig.name
+                    ),
+                )
+                .help("each field labelled and written out; one left out takes the struct's default"),
+            );
+            return None;
+        }
+    };
+    match callee.kind() {
+        ExprKind::Name(t) if cx.prelude.strukt(&t.text).is_some_and(|s| s.ty == ty) => {}
+        _ => {
+            diags.push(Diagnostic::error(
+                "P0301",
+                e.range(),
+                format!(
+                    "`{setting}` is {}, and its default isn't one: write `{}(field: value, …)`",
+                    a_type(cx.prelude, ty),
+                    sig.name
+                ),
+            ));
+            return None;
+        }
+    }
+    let mut given: Vec<Option<Const>> = vec![None; shape.fields.len()];
+    let mut ok = true;
+    for a in args {
+        let (Some(label), Some(v)) = (a.label(), a.value()) else {
+            diags.push(
+                Diagnostic::error(
+                    "P0430",
+                    a.range(),
+                    format!("each value of a `{}` says which field it is", sig.name),
+                )
+                .help(format!(
+                    "write `field: value`; the fields are {}",
+                    shape
+                        .fields
+                        .iter()
+                        .map(|(f, _)| format!("`{f}`"))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )),
+            );
+            ok = false;
+            continue;
+        };
+        let Some((i, want)) = shape.field(&label.text) else {
+            let mut d = Diagnostic::error(
+                "P0431",
+                label.range,
+                format!("`{}` has no field `{}`", sig.name, label.text),
+            );
+            if let Some(c) = closest(&label.text, shape.fields.iter().map(|(f, _)| f.as_str())) {
+                d = d.help(format!("did you mean `{c}`?"));
+            }
+            diags.push(d);
+            ok = false;
+            continue;
+        };
+        if given[i].is_some() {
+            diags.push(Diagnostic::error(
+                "P0432",
+                label.range,
+                format!("`{}` is given twice", label.text),
+            ));
+            ok = false;
+            continue;
+        }
+        match field_setting_value(v, want, &label.text, cx, diags) {
+            Some(c) => given[i] = Some(c),
+            None => ok = false,
+        }
+    }
+    if !ok {
+        return None;
+    }
+    let mut out = Vec::with_capacity(given.len());
+    for (i, slot) in given.into_iter().enumerate() {
+        match slot.or_else(|| sig.defaults.get(i).cloned().flatten()) {
+            Some(c) => out.push(c),
+            // Its default is a mistake, reported where it is written.
+            None if sig.broken.get(i) == Some(&true) => return None,
+            None => {
+                diags.push(
+                    Diagnostic::error(
+                        "P0433",
+                        e.range(),
+                        format!("this `{}` needs its `{}`", sig.name, shape.fields[i].0),
+                    )
+                    .help("a field with no default is written in the setting's default"),
+                );
+                return None;
+            }
+        }
+    }
+    Some(Const::Struct(out))
+}
+
+/// One field's value in a struct setting's default: written out, as the field's
+/// type; a struct field is itself written out.
+fn field_setting_value(
+    v: ast::Expr<'_>,
+    want: Ty,
+    field: &str,
+    cx: &ItemCx<'_>,
+    diags: &mut Vec<Diagnostic>,
+) -> Option<Const> {
+    if let Ty::Struct(_) = want {
+        return struct_setting(v, want, field, cx, diags);
+    }
+    match written(v, Some(want), cx.prelude, diags) {
+        Written::Value(c, vty, range) => match fit(c, vty, want) {
+            Some((c, _)) => Some(c),
+            None => {
+                diags.push(Diagnostic::error(
+                    "P0301",
+                    range,
+                    format!(
+                        "`{field}` is {}, and this is {}",
+                        a_type(cx.prelude, want),
+                        a_type(cx.prelude, vty)
+                    ),
+                ));
+                None
+            }
+        },
+        Written::Reported => None,
+        Written::BareCase(case, range) => {
+            diags.push(
+                Diagnostic::error(
+                    "P0209",
+                    range,
+                    format!("`.{case}` doesn't say which enum it comes from."),
+                )
+                .help("write the enum's name before it: `Phase.waiting`"),
+            );
+            None
+        }
+        Written::Not => {
+            diags.push(
+                Diagnostic::error(
+                    "P0409",
+                    v.range(),
+                    "a struct setting's fields are values written out in this compiler",
+                )
+                .help("write the value itself: a number with its unit, a bool, an enum case or a string"),
+            );
+            None
+        }
+    }
+}
+
 fn not_constant<T>(e: ast::Expr<'_>, diags: &mut Vec<Diagnostic>) -> Option<T> {
     diags.push(
         Diagnostic::error(
@@ -5767,6 +7754,28 @@ pub fn quantity(text: &str) -> Option<(f64, Ty)> {
         .unwrap_or(text.len());
     let (num, unit) = text.split_at(split);
     let n: f64 = num.replace('_', "").parse().ok()?;
+    // A distance over a time over a time: an acceleration, kept in metres a second
+    // squared (`9.8m/s/s`) [P4, revised 2026-12-01].
+    if let Some((d, rest)) = unit.split_once('/')
+        && let Some((per, per2)) = rest.split_once('/')
+    {
+        let metres = match d {
+            "m" => 1.0,
+            "cm" => 0.01,
+            _ => return None,
+        };
+        return Some((
+            n * metres / (seconds_of(per)? * seconds_of(per2)?),
+            Ty::Acceleration,
+        ));
+    }
+    // An angle over a time: a spin, kept in radians a second (`180deg/s`,
+    // `0.5turn/s`) [D10].
+    if let Some((a, per)) = unit.split_once('/')
+        && let Some(angle) = radians(n, a)
+    {
+        return Some((angle / seconds_of(per)?, Ty::Spin));
+    }
     // A distance over a time: a speed, kept in metres a second (`5m/min`).
     if let Some((d, per)) = unit.split_once('/')
         && !matches!(unit, "m/s" | "cm/s" | "km/h")
@@ -5778,10 +7787,10 @@ pub fn quantity(text: &str) -> Option<(f64, Ty)> {
         };
         return Some((n * metres / seconds_of(per)?, Ty::Speed));
     }
+    if let Some(angle) = radians(n, unit) {
+        return Some((angle, Ty::Angle));
+    }
     Some(match unit {
-        "deg" => (n * std::f64::consts::PI / 180.0, Ty::Angle),
-        "rad" => (n, Ty::Angle),
-        "turn" => (n * std::f64::consts::TAU, Ty::Angle),
         "ms" => (n / 1000.0, Ty::Time),
         "s" => (n, Ty::Time),
         "min" => (n * 60.0, Ty::Time),
@@ -5793,6 +7802,16 @@ pub fn quantity(text: &str) -> Option<(f64, Ty)> {
         "m/s" => (n, Ty::Speed),
         "cm/s" => (n / 100.0, Ty::Speed),
         "km/h" => (n / 3.6, Ty::Speed),
+        _ => return None,
+    })
+}
+
+/// `n` of an angle unit (`deg`, `rad`, `turn`) in radians.
+fn radians(n: f64, unit: &str) -> Option<f64> {
+    Some(match unit {
+        "deg" => n * std::f64::consts::PI / 180.0,
+        "rad" => n,
+        "turn" => n * std::f64::consts::TAU,
         _ => return None,
     })
 }
@@ -5931,7 +7950,7 @@ fn param_type(
     cx: &ItemCx<'_>,
     diags: &mut Vec<Diagnostic>,
 ) -> Option<Ty> {
-    written_type(cx.prelude, cx.amounts, t?, diags)
+    written_type_in(cx.prelude, cx.file, cx.amounts, t?, diags)
 }
 
 /// What a type written in a mod's own code is: a built-in, one of the prelude's,
@@ -5945,6 +7964,22 @@ pub fn written_type(
     t: ast::TypeRef<'_>,
     diags: &mut Vec<Diagnostic>,
 ) -> Option<Ty> {
+    written_type_in(prelude, "", amounts, t, diags)
+}
+
+/// [`written_type`], in file `file`, whose `import`s rename types [X1].
+pub fn written_type_in(
+    prelude: &HostPrelude,
+    file: &str,
+    amounts: &[String],
+    t: ast::TypeRef<'_>,
+    diags: &mut Vec<Diagnostic>,
+) -> Option<Ty> {
+    let written_type =
+        |prelude: &HostPrelude,
+         amounts: &[String],
+         t: ast::TypeRef<'_>,
+         diags: &mut Vec<Diagnostic>| { written_type_in(prelude, file, amounts, t, diags) };
     let optional = |ty: Ty| if t.optional() { Ty::opt(ty) } else { ty };
     // `[int: Listing]` [A5]. Its keys are ints, strings or players [rung 13].
     if t.is_map() {
@@ -5959,7 +7994,7 @@ pub fn written_type(
                 "P0920",
                 key_ref.range(),
                 format!(
-                    "a map's keys are ints, strings, players, entities, enum cases or teams in this compiler, and this is {}",
+                    "a map's keys are ints, strings, players, entities, enum cases, teams or item ids in this compiler, and this is {}",
                     a_type(prelude, key)
                 ),
             ));
@@ -6001,19 +8036,26 @@ pub fn written_type(
         return Some(Ty::Error);
     }
     let tn = t.name()?;
-    let found = prelude.ty(&tn.text).or_else(|| {
-        amounts
-            .iter()
-            .position(|a| *a == tn.text)
-            .map(|i| Ty::Amount(i as u16))
-    });
+    // As the mod holds it: by its mod when qualified, as the file names it bare
+    // otherwise [X1].
+    let named = prelude.type_written(file, t).unwrap_or(&tn.text);
+    let found = if prelude.engine_qualified(t) {
+        // `engine.Aim` [the owner's decision, 2026-12-04].
+        prelude.host_ty(named)
+    } else {
+        prelude.ty(named).or_else(|| {
+            amounts
+                .iter()
+                .position(|a| *a == named)
+                .map(|i| Ty::Amount(i as u16))
+        })
+    };
     Some(match found {
-        // A trait some struct offers is a value of any struct offering it: a
-        // function taking one is the mod's own generic function [X3; lang-core-4].
-        // Any other trait is a thing found in the world (PROVISIONAL).
-        Some(Ty::Trait(i)) if prelude.structs.iter().any(|s| s.traits.contains(&i)) => {
-            optional(Ty::Trait(i))
-        }
+        // A trait some struct offers, or a `pub data` kind's records hold, is a value
+        // of any struct offering it: a function taking one is the mod's own generic
+        // function [X3; lang-core-4; R9-1]. Any other trait is a thing found in the
+        // world (PROVISIONAL).
+        Some(Ty::Trait(i)) if prelude.is_value_trait(i) => optional(Ty::Trait(i)),
         Some(Ty::Trait(i)) => optional(Ty::Thing(i)),
         Some(ty) => optional(ty),
         None => {
@@ -6021,6 +8063,142 @@ pub fn written_type(
             Ty::Error
         }
     })
+}
+
+/// A file's `import`s, checked ([`imports_of`]).
+#[derive(Default)]
+pub struct Imports {
+    pub imports: Vec<crate::prelude::Import>,
+    pub diagnostics: Vec<Diagnostic>,
+}
+
+/// The `import`s of file `file`: each names a mod this one depends on and a `pub`
+/// component or type of it (`import beltworks.Conveyor`), which the file then calls
+/// by that name or by the one after `as` (`as Belt`) [D6, X1]. `surfaces` is what
+/// each dependency declares `pub`, and `own` the names the mod's own code declares:
+/// an import never takes one of them, as the mod's own names win.
+pub fn imports_of(
+    prelude: &HostPrelude,
+    file: &str,
+    tree: &SyntaxNode,
+    surfaces: &BTreeMap<String, std::collections::BTreeSet<String>>,
+    own: &std::collections::BTreeSet<String>,
+) -> Imports {
+    let mut out = Imports::default();
+    let Some(sf) = ast::SourceFile::cast(tree) else {
+        return out;
+    };
+    for i in sf.imports() {
+        let (Some(m), Some(n), Some(called)) = (i.module(), i.name(), i.called()) else {
+            continue;
+        };
+        // The mod's id, its `-`s written `_` (`import base_logic.Zone`) [the
+        // owner's decision, 2026-12-04].
+        let id = match prelude.mod_named(m) {
+            Ok(id) => id.to_string(),
+            Err(d) => {
+                out.diagnostics.push(*d);
+                continue;
+            }
+        };
+        if id == prelude.module {
+            out.diagnostics.push(
+                Diagnostic::error(
+                    "P0608",
+                    m.range,
+                    format!("`{}` is this mod: its own names need no `import`", m.text),
+                )
+                .fix("Remove the import", i.range(), ""),
+            );
+            continue;
+        }
+        let names = surfaces.get(&id);
+        if !names.is_some_and(|ns| ns.contains(&n.text)) {
+            let mut d = Diagnostic::error(
+                "P0201",
+                n.range,
+                format!("`{id}` has nothing `pub` named `{}`", n.text),
+            );
+            if let Some(c) = names.and_then(|ns| closest(&n.text, ns.iter().map(String::as_str))) {
+                d = d.help(format!("did you mean `{c}`?"));
+            }
+            out.diagnostics.push(d);
+            continue;
+        }
+        if !is_capitalized(&called.text) {
+            type_name_check("Imported", called, &mut out.diagnostics);
+            continue;
+        }
+        if own.contains(&called.text) {
+            out.diagnostics.push(
+                Diagnostic::error(
+                    "P0404",
+                    called.range,
+                    format!(
+                        "`{}` is this mod's own name: import `{}.{}` under another with `as`",
+                        called.text, m.text, n.text
+                    ),
+                )
+                .help("the mod's own names win, so an import never takes one"),
+            );
+            continue;
+        }
+        if out.imports.iter().any(|x| x.called == called.text) {
+            out.diagnostics.push(Diagnostic::error(
+                "P0404",
+                called.range,
+                format!("`{}` is imported twice in this file", called.text),
+            ));
+            continue;
+        }
+        let component = prelude
+            .dep_components
+            .iter()
+            .any(|(dm, dn, _)| *dm == id && *dn == n.text);
+        let held = prelude.type_of_mod(&id, &n.text);
+        let ty = prelude.ty(held).is_some() && prelude.mod_of(held) == id;
+        if !component && !ty {
+            // A type of its that the mod's own, the engine's or another dependency's
+            // name keeps out of scope, or a block or an amount.
+            let d = if called.text == n.text {
+                None
+            } else {
+                Some(Diagnostic::error(
+                    "P0609",
+                    called.range,
+                    format!(
+                        "renaming `{id}`'s `{}` isn't built in this compiler yet: only a dependency's components and the types in scope are renamed",
+                        n.text
+                    ),
+                ))
+            };
+            out.diagnostics.extend(d);
+            continue;
+        }
+        out.imports.push(crate::prelude::Import {
+            file: file.to_string(),
+            called: called.text.clone(),
+            module: id,
+            name: n.text.clone(),
+        });
+    }
+    out
+}
+
+/// P0609: a component's name two dependencies share, written bare: which is
+/// meant? Qualifying it says, and so does an `import` [X1].
+pub fn clash_error(name: &str, kind: &str, a: &str, b: &str, at: TextRange) -> Diagnostic {
+    Diagnostic::error(
+        "P0609",
+        at,
+        format!("`{name}` is a {kind} of both `{a}` and `{b}`, so this can't say which."),
+    )
+    .help(format!(
+        "Say which: `{0}.{name}`, or name one for this file with `import {0}.{name} as …` at its top.",
+        // As code writes the mod's id: a `-` of it as `_` [the owner's decision,
+        // 2026-12-04].
+        a.replace('-', "_")
+    ))
 }
 
 /// "There is no type" for a name that names none; when two dependencies both
@@ -6035,7 +8213,11 @@ pub fn no_type(prelude: &HostPrelude, name: &SyntaxToken) -> Diagnostic {
                 name.text
             ),
         )
-        .help("Two of this mod's dependencies use the name. Saying which one is meant isn't built in this compiler yet."),
+        .help(format!(
+            "Say which: `{1}.{0}`, or name one for this file with `import {1}.{0} as …` at its top.",
+            name.text,
+            a.replace('-', "_")
+        )),
         None => Diagnostic::error(
             "P0201",
             name.range,
@@ -6049,13 +8231,34 @@ pub fn no_type(prelude: &HostPrelude, name: &SyntaxToken) -> Diagnostic {
 /// one error at the mod's name, and the type is read no further.
 pub fn mod_known(prelude: &HostPrelude, t: ast::TypeRef<'_>, diags: &mut Vec<Diagnostic>) -> bool {
     let Some(q) = t.qualifier() else { return true };
-    if !prelude.deps.contains(&q.text) && q.text != prelude.module {
-        diags.push(no_dependency(prelude, q));
-        return false;
+    // `engine.Loot`: the engine's type the mod's own of the name hides [the owner's
+    // decision, 2026-12-04].
+    if prelude.engine_qualified(t) {
+        if let Some(n) = t.name()
+            && prelude.host_ty(&n.text).is_none()
+        {
+            diags.push(Diagnostic::error(
+                "P0201",
+                n.range,
+                format!("the engine has no type `{}`", n.text),
+            ));
+            return false;
+        }
+        return true;
     }
+    // `base_logic.Zone`: the mod's id, its `-`s written `_` [the owner's decision,
+    // 2026-12-04].
+    let id = match prelude.mod_named(q) {
+        Ok(id) => id,
+        Err(d) => {
+            diags.push(*d);
+            return false;
+        }
+    };
     if let Some(n) = t.name()
-        && prelude.ty(&n.text).is_some()
-        && prelude.mod_of(&n.text) != q.text
+        && let held = prelude.type_of_mod(id, &n.text)
+        && prelude.ty(held).is_some()
+        && prelude.mod_of(held) != id
     {
         diags.push(Diagnostic::error(
             "P0201",
@@ -6156,6 +8359,7 @@ fn fn_sig(
 ) -> Option<FnSig> {
     let name = f.name()?;
     lower_name_check(name, diags);
+    mod_name_check(cx.prelude, name, diags);
     // The function's code: its block, or a one-line function's `=>` value [T2].
     let code: Option<&SyntaxNode> = f
         .body()
@@ -6188,6 +8392,7 @@ fn fn_sig(
             );
         }
         lower_name_check(pname, diags);
+        mod_name_check(cx.prelude, pname, diags);
         param_clash(sig, named, pname, code, diags);
         // A parameter of a mod's function takes what it is given [A6]: `look` is the
         // host prelude's word in this compiler (Q7).
@@ -6201,7 +8406,21 @@ fn fn_sig(
                 .help("a parameter of a mod's function takes what it is given: hand it on, put it somewhere, or give it back"),
             );
         }
-        let mut ty = match param_type(p.ty(), cx, diags) {
+        // `d: Door`: one of the mod's components, which the whole mod's
+        // [`component_params`] finds; kept as an entity until then [the owner's
+        // decision, 2026-12-05].
+        let held = p.ty().and_then(|t| held_component(cx, t));
+        let written = match &held {
+            Some(_) => p.ty().map(|t| {
+                if t.optional() {
+                    Ty::opt(Ty::Entity)
+                } else {
+                    Ty::Entity
+                }
+            }),
+            None => param_type(p.ty(), cx, diags),
+        };
+        let mut ty = match written {
             Some(t) => t,
             None => {
                 diags.push(
@@ -6248,11 +8467,10 @@ fn fn_sig(
             with: p
                 .ty()
                 .map(|t| {
-                    t.item()
-                        .unwrap_or(t)
-                        .with()
-                        .iter()
-                        .map(|w| w.text.clone())
+                    cx.prelude
+                        .with_of(t.item().unwrap_or(t))
+                        .into_iter()
+                        .map(|(w, _)| w)
                         .collect()
                 })
                 .unwrap_or_default(),
@@ -6260,11 +8478,10 @@ fn fn_sig(
             with_ranges: p
                 .ty()
                 .map(|t| {
-                    t.item()
-                        .unwrap_or(t)
-                        .with()
-                        .iter()
-                        .map(|w| w.range)
+                    cx.prelude
+                        .with_of(t.item().unwrap_or(t))
+                        .into_iter()
+                        .map(|(_, r)| r)
                         .collect()
                 })
                 .unwrap_or_default(),
@@ -6273,6 +8490,7 @@ fn fn_sig(
             // dependent alike (its surface writes the default) [base-lib-3; was
             // P0911].
             default: p.default().and_then(|d| param_default(d, ty, cx, diags)),
+            held,
         });
     }
     let ret = f
@@ -6336,6 +8554,16 @@ fn fn_sig(
 pub fn host_part(prelude: &HostPrelude, name: &str) -> bool {
     matches!(prelude.host_ty(name), Some(Ty::Host(h)) if h.repr == crate::ty::Repr::Entity)
         && prelude.member(Ty::Entity, name).is_some()
+}
+
+/// Whether `name` is something of the host's that a block has on its own cell and
+/// may need: a host type carried as an entity that `ThisBlock` has a member of by
+/// its name (`Inventory`, the container the cell hosts) [B3].
+pub fn block_part(prelude: &HostPrelude, name: &str) -> bool {
+    matches!(prelude.host_ty(name), Some(Ty::Host(h)) if h.repr == crate::ty::Repr::Entity)
+        && prelude
+            .host_ty("ThisBlock")
+            .is_some_and(|block| prelude.member(block, name).is_some())
 }
 
 /// Code as its words, spaces collapsed and comments left out: `1 / fire_rate`.
@@ -6432,8 +8660,10 @@ fn handler_sig(
         }
         // A press or a release of an action is heard by the item it is pressed for:
         // a predicted handler on both machines, a plain one on the server, in the
-        // press's own reaction [items-1, R8].
-        if !matches!(heard.as_str(), "press" | "release")
+        // press's own reaction [items-1, R8]. The end of a motion is heard, as a
+        // predicted handler, by the item whose reaction started the motion, for
+        // that item alone (owner, 2026-12-05, Q42).
+        if !matches!(heard.as_str(), "press" | "release" | "entity.motion.ended")
             && prelude.event(&format!("Item.{heard}")).is_none()
         {
             let known: Vec<&str> = prelude
@@ -6533,6 +8763,55 @@ fn handler_sig(
             action: None,
             source: None,
             every: Some("tick".to_string()),
+            block_timer: None,
+            request: None,
+        });
+    }
+    // `on start` [D5]: once, when the component first exists on its entity (a
+    // spawn, an add, a reload that adds it), on the engine's starting row of a
+    // timer of its own. A copy a save restores has started already, and doesn't.
+    if let ([_], None) = (words.as_slice(), h.interval())
+        && event_name == "start"
+        && prelude.event("start").is_none()
+        && sig.events.iter().all(|e| e.name != "start")
+    {
+        if let Some(p) = h.predicted() {
+            diags.push(predicted_on_wrong_event(p.range, &event_name));
+        }
+        if sig.is_block() {
+            diags.push(
+                Diagnostic::error(
+                    "P0475",
+                    range,
+                    "a block has no `on start`: its cells start at its block type's values",
+                )
+                .help("a block's code runs from its timers and the events its type hears"),
+            );
+            return None;
+        }
+        if sig.client.is_some() {
+            diags.push(client_hears(range, "start"));
+            return None;
+        }
+        if let Some(p) = h.params().next() {
+            diags.push(
+                Diagnostic::error("P0506", p.range(), "`on start` is given nothing").help(
+                    "write `on start { … }`: the component's own vars and `entity` are there",
+                ),
+            );
+        }
+        return Some(HandlerSig {
+            event: event_name,
+            event_id: BindingId(0),
+            script: None,
+            event_range: range,
+            params: Vec::new(),
+            qualified: format!("{component}.start"),
+            member_index,
+            predicted: None,
+            action: None,
+            source: None,
+            every: Some("start".to_string()),
             block_timer: None,
             request: None,
         });
@@ -6644,17 +8923,22 @@ fn handler_sig(
                 t.name == tr.text
                     && (prelude.is_foreign(&t.name) || prelude.publics.contains(&t.name))
             })
-            .filter(|t| t.events.contains(&ev.text))
+            .filter(|t| t.events.iter().any(|e| e.name == ev.text))
             .map(|t| (trait_owner(&t.name), ev.text.clone())),
         _ => None,
     });
     if let Some(script) = script {
         // The names it gives the event's values, each with the type it wrote, if it
-        // wrote one: the event says what they are ([`event_values`]).
+        // wrote one: the event says what they are ([`event_values`]). A `Player`
+        // written for a value of one of the mod's own events or of a trait's event
+        // filters, as it does an engine event's (`on health.died(by: Player)`):
+        // [`event_values`] keeps it where the event's value is an `Entity`, in
+        // server code [T7; P0503].
         let mut params = Vec::new();
         for p in h.params() {
             let Some(pn) = p.name() else { continue };
             lower_name_check(pn, diags);
+            mod_name_check(cx.prelude, pn, diags);
             param_clash(sig, members, pn, h.body().map(|b| b.syntax()), diags);
             let written = p.ty().and_then(|t| cx.type_ref(t, diags));
             params.push(HandlerParam {
@@ -6662,17 +8946,18 @@ fn handler_sig(
                 name_range: pn.range,
                 label: None,
                 ty: written.unwrap_or(Ty::None),
-                filter: None,
+                filter: (written == Some(Ty::Player)).then_some(Ty::Player),
                 with: p
                     .ty()
-                    .map(|t| t.with().iter().map(|w| w.text.clone()).collect())
+                    .map(|t| cx.prelude.with_of(t).into_iter().map(|(w, _)| w).collect())
                     .unwrap_or_default(),
                 with_at: p.ty().map_or(pn.range.end, |t| t.range().end),
                 with_ranges: p
                     .ty()
-                    .map(|t| t.with().iter().map(|w| w.range).collect())
+                    .map(|t| cx.prelude.with_of(t).into_iter().map(|(_, r)| r).collect())
                     .unwrap_or_default(),
                 default: None,
+                held: None,
             });
         }
         if let Some(p) = h.predicted() {
@@ -6699,7 +8984,12 @@ fn handler_sig(
     // never hears a block's.
     let found = if sig.is_block() {
         prelude.event(&format!("Block.{event_name}"))
-    } else if sig.is_item() && !matches!(event_name.as_str(), "press" | "release") {
+    } else if sig.is_item()
+        && !matches!(
+            event_name.as_str(),
+            "press" | "release" | "entity.motion.ended"
+        )
+    {
         prelude.event(&format!("Item.{event_name}"))
     } else if event_name.starts_with("Block.") || event_name.starts_with("Item.") {
         None
@@ -6837,16 +9127,17 @@ fn handler_sig(
             continue;
         };
         lower_name_check(pname, diags);
+        mod_name_check(cx.prelude, pname, diags);
         param_clash(sig, members, pname, h.body().map(|b| b.syntax()), diags);
         let base = ep.ty;
         let with: Vec<String> = p
             .ty()
-            .map(|t| t.with().iter().map(|w| w.text.clone()).collect())
+            .map(|t| cx.prelude.with_of(t).into_iter().map(|(w, _)| w).collect())
             .unwrap_or_default();
         let with_at = p.ty().map_or(pname.range.end, |t| t.range().end);
         let with_ranges: Vec<TextRange> = p
             .ty()
-            .map(|t| t.with().iter().map(|w| w.range).collect())
+            .map(|t| cx.prelude.with_of(t).into_iter().map(|(_, r)| r).collect())
             .unwrap_or_default();
         // The type as written, its `?` with it: a value the event may not have is
         // written `T?` (`on killed(kind: Archetype?)`).
@@ -6891,6 +9182,7 @@ fn handler_sig(
             with_at,
             with_ranges,
             default: None,
+            held: None,
         });
     }
     let predicted = h.predicted().map(|t| t.range);
@@ -7013,6 +9305,18 @@ fn handler_sig(
 /// [A7].
 fn request_plain(ty: Ty) -> bool {
     matches!(ty, Ty::Int | Ty::Float | Ty::Bool | Ty::Str | Ty::Enum(_))
+}
+
+/// A place or a thing a request may carry [D1]: a `Vec3` (three finite numbers), a
+/// `BlockPos` (three whole numbers) or an `Entity` (sent as the id its sender's
+/// client knows it by, and found again on arrival in that client's view). Neither
+/// optional nor with a default in this compiler.
+pub fn request_place(ty: Ty) -> bool {
+    match ty {
+        Ty::Entity => true,
+        Ty::Host(h) => matches!(h.repr, crate::ty::Repr::Point | crate::ty::Repr::BlockPos),
+        _ => false,
+    }
 }
 
 /// Where a record a request carries is found [rung 13, spec 1.11]: a kind's root,
@@ -7160,6 +9464,7 @@ fn request_sig(
     for (i, p) in h.params().enumerate() {
         let Some(pn) = p.name() else { continue };
         lower_name_check(pn, diags);
+        mod_name_check(cx.prelude, pn, diags);
         param_clash(sig, members, pn, h.body().map(|b| b.syntax()), diags);
         let written = p.ty().and_then(|t| cx.type_ref(t, diags));
         let at = p.ty().map_or(pn.range, |t| t.range());
@@ -7171,7 +9476,7 @@ fn request_sig(
                 diags.push(request_sender(&name.text, at));
                 Ty::Error
             }
-            (_, Some(t)) if request_plain(t) => t,
+            (_, Some(t)) if request_plain(t) || request_place(t) => t,
             // One that may be left out or sent as none [rung 13].
             (_, Some(t @ Ty::Opt(inner))) if request_plain(*inner) => t,
             // A data record, sent as its full id and found in its kind's entries
@@ -7182,9 +9487,9 @@ fn request_sig(
                     Diagnostic::error(
                         "P0512",
                         at,
-                        "a request's values are numbers, bools, strings, enum cases, optionals of those, and data records in this compiler",
+                        "a request's values are numbers, bools, strings, enum cases, optionals of those, places, entities and data records in this compiler",
                     )
-                    .help("`int`, `float`, `bool`, `string`, an enum whose cases carry nothing, one of those with `?`, or a record of a kind of data, sent by its id"),
+                    .help("`int`, `float`, `bool`, `string`, an enum whose cases carry nothing, one of those with `?`, a `Vec3`, a `BlockPos`, an `Entity`, or a record of a kind of data, sent by its id"),
                 );
                 Ty::Error
             }
@@ -7209,6 +9514,14 @@ fn request_sig(
                 None
             }
             (Some(_), _) if ty.is_error() => None,
+            (Some(d), _) if request_place(ty) => {
+                diags.push(Diagnostic::error(
+                    "P0512",
+                    d.range(),
+                    "a place or an entity a request carries takes no default: it is always sent",
+                ));
+                None
+            }
             (Some(d), _) => request_default(d, ty, cx, diags),
             (None, _) => None,
         };
@@ -7240,14 +9553,15 @@ fn request_sig(
             filter: None,
             with: p
                 .ty()
-                .map(|t| t.with().iter().map(|w| w.text.clone()).collect())
+                .map(|t| cx.prelude.with_of(t).into_iter().map(|(w, _)| w).collect())
                 .unwrap_or_default(),
             with_at: p.ty().map_or(pn.range.end, |t| t.range().end),
             with_ranges: p
                 .ty()
-                .map(|t| t.with().iter().map(|w| w.range).collect())
+                .map(|t| cx.prelude.with_of(t).into_iter().map(|(_, r)| r).collect())
                 .unwrap_or_default(),
             default,
+            held: None,
         });
     }
     if params.is_empty() {
@@ -7352,6 +9666,8 @@ pub fn item_keepable(ty: Ty) -> bool {
         | Ty::Time
         | Ty::Distance
         | Ty::Speed
+        | Ty::Acceleration
+        | Ty::Spin
         | Ty::Rate
         | Ty::Moment
         | Ty::TimeOfDay
@@ -7380,6 +9696,8 @@ fn item_number(ty: Ty) -> bool {
             | Ty::Time
             | Ty::Distance
             | Ty::Speed
+            | Ty::Acceleration
+            | Ty::Spin
             | Ty::Rate
             | Ty::Moment
             | Ty::TimeOfDay

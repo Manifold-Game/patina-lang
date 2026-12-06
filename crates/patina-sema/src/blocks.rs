@@ -53,7 +53,8 @@ pub fn block_sig(
     diags: &mut Vec<Diagnostic>,
 ) -> BlockSig {
     let keyword = b.keyword().map_or(b.range(), |t| t.range);
-    if let Some(m) = b.modifier() {
+    // `pub block Conveyor`: other mods can name it [X5]. `client` can't stand there.
+    if let Some(m) = b.modifier().filter(|m| m.text != "pub") {
         diags.push(
             Diagnostic::error(
                 "P0452",
@@ -61,10 +62,7 @@ pub fn block_sig(
                 if m.text == "client" {
                     "a block's code is the server's: `client` is for components".to_string()
                 } else {
-                    format!(
-                        "`{}` can't stand before `block`: other mods reach a block through the traits it offers",
-                        m.text
-                    )
+                    format!("`{}` can't stand before `block`", m.text)
                 },
             )
             .fix(format!("Remove `{}`", m.text), m.range, ""),
@@ -103,7 +101,8 @@ pub fn block_sig(
             Some((*first).clone())
         }
     };
-    BlockSig { def, keyword }
+    let key = def.as_ref().map(|d| d.key.clone());
+    BlockSig { def, key, keyword }
 }
 
 /// `var` in a block [B2]: its state belongs in its definition. The help says
@@ -415,6 +414,33 @@ pub fn check_catch_up(sig: &ComponentSig, diags: &mut Vec<Diagnostic>) {
     }
 }
 
+/// The trait a block's definition names its container's layout with [B3].
+pub const CONTAINER_LAYOUT: &str = "manifold:container_layout";
+
+/// What is said of a block's `needs` of the container its cell hosts
+/// (`needs storage: Inventory`) [B3; the owner's decision, 2026-12-04]: its
+/// definition names the layout, which says its slots.
+pub fn container_need(c: &ComponentSig, n: &crate::items::NeedSig) -> Option<Diagnostic> {
+    let def = c.block.as_ref()?.def.as_ref()?;
+    if def.traits.iter().any(|t| t == CONTAINER_LAYOUT) {
+        return None;
+    }
+    Some(
+        Diagnostic::error(
+            "P0629",
+            n.component_range,
+            format!(
+                "`{}` names the container the block's cell holds, and the block's definition names no layout for it",
+                n.component
+            ),
+        )
+        .help(format!(
+            "add `\"{CONTAINER_LAYOUT}\": \"base:chest\"` (or a layout of your own) to `traits` in {}",
+            def.file_name()
+        )),
+    )
+}
+
 /// What is said of a block once its members are read: its `use` and its
 /// definition's settings [B1]. Its `catch_up`'s count is [`check_catch_up`]'s.
 pub fn check_block(sig: &ComponentSig, diags: &mut Vec<Diagnostic>) {
@@ -627,7 +653,14 @@ fn fits(value: &str, ty: crate::ty::Ty) -> bool {
     let is_string = v.starts_with('"');
     match ty {
         Ty::Int => is_int,
-        Ty::Float | Ty::Time | Ty::Angle | Ty::Distance | Ty::Speed | Ty::Rate => is_number,
+        Ty::Float
+        | Ty::Time
+        | Ty::Angle
+        | Ty::Distance
+        | Ty::Speed
+        | Ty::Acceleration
+        | Ty::Spin
+        | Ty::Rate => is_number,
         Ty::Bool => v == "true" || v == "false",
         Ty::Str | Ty::Text => is_string,
         Ty::Host(_) => is_string || !is_number,
@@ -1028,6 +1061,19 @@ fn setting_value(sig: &ComponentSig, name: &str) -> Option<f64> {
     }
 }
 
+/// Whether a var of type `ty` of a component a block needs is kept in the engine's
+/// item cells on the block (`manifold-item:cells`), not in its record [B3]: coins,
+/// each in its own cell, and a map of items or coins (int keys), each entry's value
+/// in a cell of its own while the record keeps the map's rows (what each shows).
+pub fn held_in_cells(ty: crate::ty::Ty) -> bool {
+    use crate::ty::Ty;
+    match ty {
+        Ty::Amount(_) => true,
+        Ty::Map(kv) => kv.1.is_unique(),
+        _ => false,
+    }
+}
+
 /// The engine's block component schema kind (`data/block_components/*.ron`) of a var
 /// of type `ty`, as the mod's codec writes it: a whole number and the like a zigzag
 /// varint (`I64`), a float eight bytes (`F64`), a bool a byte, text a length and its
@@ -1038,7 +1084,14 @@ pub fn block_schema_kind(ty: crate::ty::Ty) -> Option<String> {
     use crate::ty::Ty;
     Some(match ty {
         Ty::Int | Ty::Moment | Ty::TimeOfDay => "I64".into(),
-        Ty::Float | Ty::Angle | Ty::Time | Ty::Distance | Ty::Speed | Ty::Rate => "F64".into(),
+        Ty::Float
+        | Ty::Angle
+        | Ty::Time
+        | Ty::Distance
+        | Ty::Speed
+        | Ty::Acceleration
+        | Ty::Spin
+        | Ty::Rate => "F64".into(),
         Ty::Bool => "Bool".into(),
         Ty::Str => "String".into(),
         // Text is its message's bytes, a key and its arguments [C11; screens-text-1].
@@ -1094,18 +1147,43 @@ pub fn needed_by_block(
             f.name
         ));
     }
-    if let Some(v) = held.vars.iter().find(|v| block_schema_kind(v.ty).is_none()) {
+    if let Some(v) = held
+        .vars
+        .iter()
+        .find(|v| block_schema_kind(v.ty).is_none() && !held_in_cells(v.ty))
+    {
         why.push(format!(
-            "`{name}.{}` is of a type a block's cell can't hold yet: a number, a bool, text, a plain enum, an entity, or a list of them",
+            "`{name}.{}` is of a type a block's cell can't hold yet: a number, a bool, text, a plain enum, an entity, a list of them, coins, or a map of items or coins",
             v.name
         ));
     }
-    let mut audiences = held.vars.iter().map(|v| v.audience);
+    // Coins are kept in the engine's cells on the block, which are not sent: a
+    // `sync var` of them would show players nothing [B3].
+    if let Some(v) = held.vars.iter().find(|v| {
+        matches!(v.ty, crate::ty::Ty::Amount(_)) && v.audience != crate::items::Audience::Server
+    }) {
+        why.push(format!(
+            "`{name}.{}` keeps coins on a block's cell, which players' machines are not sent: write `var`",
+            v.name
+        ));
+    }
+    // An amount isn't in the cell's record (it is in the engine's cells), so it has
+    // no audience of the record's.
+    let mut audiences = held
+        .vars
+        .iter()
+        .filter(|v| !matches!(v.ty, crate::ty::Ty::Amount(_)))
+        .map(|v| v.audience);
+    // A cell has no owner's machine and no team: its record is the server's, every
+    // player's with its chunk, or its viewers' [C4].
     if let Some(first) = audiences.next()
-        && (first == crate::items::Audience::Owner || audiences.any(|a| a != first))
+        && (matches!(
+            first,
+            crate::items::Audience::Owner | crate::items::Audience::Team(_)
+        ) || audiences.any(|a| a != first))
     {
         why.push(format!(
-            "`{name}`'s vars are all `sync var` or all `var` on a block's cell: one record has one audience"
+            "`{name}`'s vars are all `sync var`, all `sync(viewers) var` or all `var` on a block's cell: one record has one audience"
         ));
     }
     if !block.offers.is_empty() {
@@ -1463,4 +1541,130 @@ fn edit(range: TextRange, insert: impl Into<String>) -> Edit {
         insert: insert.into(),
         file: None,
     }
+}
+
+/// The name of the function the compiler makes for the world check a block timer's
+/// code opens with ([`world_check`]): the timer's handler's name and `#check`
+/// (`Bloom.every ~grow_time#check`), a name no function of a component can have.
+pub fn world_check_name(handler: &str) -> String {
+    format!("{handler}#check")
+}
+
+/// The check a block timer's code opens with, when it reads only the world: the
+/// condition of a first statement `if … { return }` with no `else`, made of the
+/// world's own values (`world.clock.is_night`, `world.clock.now`: a `host let` on
+/// the world or on a value the world gives that is nothing but a scope, like its
+/// clock), values written out, and `!`, `&&`, `||`, `min`, `max` and the
+/// comparisons. Nothing in it can fail, and it reads nothing of the block, its
+/// settings or the run, so every block of the type due in one world in one tick
+/// gets the same answer: it can be checked once for them all (the engine note of
+/// [B4]).
+///
+/// `None` for any other opening, or a check that reads anything else.
+pub fn world_check<'a>(
+    body: &'a crate::thir::TypedBody,
+    prelude: &crate::prelude::HostPrelude,
+) -> Option<&'a crate::thir::Expr> {
+    use crate::thir::Stmt;
+    let Some(Stmt::If {
+        cond,
+        then,
+        otherwise,
+        ..
+    }) = body.stmts.first()
+    else {
+        return None;
+    };
+    let returns = matches!(then.as_slice(), [Stmt::Return { value: None, .. }]);
+    (returns && otherwise.is_empty() && reads_only_the_world(cond, prelude)).then_some(cond)
+}
+
+/// The function [`world_check`]'s check is made into: of the timer's component,
+/// named [`world_check_name`], taking nothing and giving whether the timer's code
+/// would return there (`true`: its blocks in that world do nothing this tick).
+pub fn world_check_body(
+    timer_code: &crate::thir::TypedBody,
+    handler: &str,
+    prelude: &crate::prelude::HostPrelude,
+) -> Option<crate::thir::TypedBody> {
+    use crate::thir::{BodyKind, Stmt, TypedBody};
+    let cond = world_check(timer_code, prelude)?;
+    Some(TypedBody {
+        qualified: world_check_name(handler),
+        component: timer_code.component.clone(),
+        component_index: timer_code.component_index,
+        kind: BodyKind::Fn,
+        event: String::new(),
+        locals: Vec::new(),
+        params: Vec::new(),
+        ret: crate::ty::Ty::Bool,
+        fails: None,
+        stmts: vec![Stmt::Return {
+            value: Some(cond.clone()),
+            range: cond.range,
+        }],
+        range: cond.range,
+        header: timer_code.header,
+    })
+}
+
+/// Whether `e` reads only the world, and nothing in it can fail ([`world_check`]).
+fn reads_only_the_world(e: &crate::thir::Expr, prelude: &crate::prelude::HostPrelude) -> bool {
+    use crate::thir::{BinOp, ExprKind as K, UnOp};
+    match &e.kind {
+        K::Int(_) | K::Float(_) | K::Bool(_) | K::Str(_) | K::EnumCase(..) => true,
+        K::Unary(UnOp::Not, x) => reads_only_the_world(x, prelude),
+        // A number written below zero.
+        K::Unary(UnOp::Neg, x) => matches!(x.kind, K::Int(_) | K::Float(_)),
+        K::Binary(op, a, b) => {
+            matches!(
+                op,
+                BinOp::Eq
+                    | BinOp::Ne
+                    | BinOp::Lt
+                    | BinOp::Le
+                    | BinOp::Gt
+                    | BinOp::Ge
+                    | BinOp::And
+                    | BinOp::Or
+                    | BinOp::Min
+                    | BinOp::Max
+            ) && reads_only_the_world(a, prelude)
+                && reads_only_the_world(b, prelude)
+        }
+        K::HostCall { .. } => world_value(e, prelude),
+        _ => false,
+    }
+}
+
+/// Whether `e` is `world`, or a `host let` read on a value that is only a scope of
+/// it (`world.clock`, `world.clock.is_night`).
+fn world_value(e: &crate::thir::Expr, prelude: &crate::prelude::HostPrelude) -> bool {
+    use crate::prelude::MemberKind;
+    use crate::thir::ExprKind as K;
+    let K::HostCall {
+        binding,
+        receiver,
+        args,
+        missing: None,
+    } = &e.kind
+    else {
+        return false;
+    };
+    if !args.is_empty() {
+        return false;
+    }
+    if prelude.global("world").is_some_and(|w| w.id == *binding) {
+        return true;
+    }
+    let Some(m) = prelude.binding(*binding) else {
+        return false;
+    };
+    let scope = matches!(receiver.ty, crate::ty::Ty::Host(h) if h.repr == crate::ty::Repr::Unit);
+    m.kind == MemberKind::Let
+        && m.fails.is_none()
+        && !m.pending
+        && m.target.is_some()
+        && scope
+        && world_value(receiver, prelude)
 }

@@ -19,6 +19,9 @@ use crate::glue::{Glue, fill};
 pub const EXPERIENCE_CARRIER: &str = "patina.host.experience.carrier";
 /// `(world) -> (handle, id)`: a world's carrier; a world that isn't open fails the run.
 pub const SPACE_CARRIER: &str = "patina.host.space.carrier";
+/// `(world) -> (handle, id)`: a world's carrier while it is open; (0, 0), `none`, for
+/// a world that isn't [O8; reach].
+pub const OPEN_CARRIER: &str = "patina.host.space.open_carrier";
 /// `() -> (handle, id)`: the carrier of the realm this world (the save's own) is in.
 pub const REALM_CARRIER: &str = "patina.host.realm.carrier";
 /// `() -> world`: this world (the save's own).
@@ -41,6 +44,7 @@ pub const SEND_PLAYER: &str = "patina.host.world.send_player";
 pub enum WorldsCall {
     ExperienceCarrier,
     SpaceCarrier,
+    OpenCarrier,
     RealmCarrier,
     WorldSpace,
     OfKind,
@@ -57,6 +61,7 @@ impl WorldsCall {
         Some(match target {
             "guest:experience.carrier" => Self::ExperienceCarrier,
             "guest:space.carrier" => Self::SpaceCarrier,
+            "guest:space.open_carrier" => Self::OpenCarrier,
             "guest:realm.carrier" => Self::RealmCarrier,
             "guest:world.space" => Self::WorldSpace,
             "World.of_kind" => Self::OfKind,
@@ -74,6 +79,7 @@ impl WorldsCall {
         match self {
             Self::ExperienceCarrier => EXPERIENCE_CARRIER,
             Self::SpaceCarrier => SPACE_CARRIER,
+            Self::OpenCarrier => OPEN_CARRIER,
             Self::RealmCarrier => REALM_CARRIER,
             Self::WorldSpace => WORLD_SPACE,
             Self::OfKind => WORLDS_OF_KIND,
@@ -91,7 +97,7 @@ impl WorldsCall {
         let f = |name: &str| read_mode(&format!("manifold:world/world-spaces#{name}"));
         match self {
             Self::WorldSpace => true,
-            Self::ExperienceCarrier | Self::SpaceCarrier => {
+            Self::ExperienceCarrier | Self::SpaceCarrier | Self::OpenCarrier => {
                 f("scope-carrier") && read_mode("manifold:entity/entity#ref-of")
             }
             Self::RealmCarrier => {
@@ -132,13 +138,20 @@ impl Glue<'_> {
     /// The function behind one of this module's lowerings.
     pub fn worlds_fn(&self, m: &mut Module, call: WorldsCall) -> Result<Function, String> {
         match call {
-            WorldsCall::ExperienceCarrier => self.scope_carrier_fn(m, false),
-            WorldsCall::SpaceCarrier => self.scope_carrier_fn(m, true),
+            WorldsCall::ExperienceCarrier => self.scope_carrier_fn(m, false, false),
+            WorldsCall::SpaceCarrier => self.scope_carrier_fn(m, true, false),
+            WorldsCall::OpenCarrier => self.scope_carrier_fn(m, true, true),
             WorldsCall::RealmCarrier => self.world_realm_carrier_fn(m),
             WorldsCall::WorldSpace => {
                 let mut b = FnBuilder::new(WORLD_SPACE, vec![], vec![ValTy::I64]);
-                // The save's own world, `(0, 0)`.
-                b.ret(vec![i64c(1)]);
+                // The world the code's entity is in [O8; reach]: its id's low half
+                // plus one (the save's own world, `(0, 0)`, is 1).
+                let (_, lo) = self.run_space(m, &mut b);
+                let v = b.set(
+                    ValTy::I64,
+                    Expr::Bin(BinOp::Add, ValTy::I64, l(lo), i64c(1)),
+                );
+                b.ret(vec![l(v)]);
                 Ok(b.finish())
             }
             WorldsCall::OfKind => self.worlds_of_kind_fn(m),
@@ -152,8 +165,15 @@ impl Glue<'_> {
 
     /// [`EXPERIENCE_CARRIER`] (`world` false) or [`SPACE_CARRIER`]: `scope-carrier` of
     /// the experience, or of the world given, and the carrier's lasting id. One the
-    /// engine names none of fails the run.
-    fn scope_carrier_fn(&self, m: &mut Module, world: bool) -> Result<Function, String> {
+    /// engine names none of fails the run; or, `quiet` ([`OPEN_CARRIER`], an
+    /// `Entity?`: whether there is one, then the carrier), is `none`: a world that
+    /// isn't open has no components [O8; reach].
+    fn scope_carrier_fn(
+        &self,
+        m: &mut Module,
+        world: bool,
+        quiet: bool,
+    ) -> Result<Function, String> {
         let spaces = self.spaces_if();
         let (carrier, sig) = self.import(m, &spaces, "scope-carrier")?;
         let scope = self.types.param_of(&spaces, "scope-carrier", "scope")?;
@@ -161,11 +181,16 @@ impl Glue<'_> {
         let ret = self.types.result_of(&spaces, "scope-carrier")?;
         let (po, _) = self.types.option_payload(&ret)?;
         self.carrier_id_fn(m)?;
-        let (name, params) = match world {
-            true => (SPACE_CARRIER, vec![ValTy::I64]),
-            false => (EXPERIENCE_CARRIER, vec![]),
+        let (name, params) = match (world, quiet) {
+            (true, true) => (OPEN_CARRIER, vec![ValTy::I64]),
+            (true, false) => (SPACE_CARRIER, vec![ValTy::I64]),
+            (false, _) => (EXPERIENCE_CARRIER, vec![]),
         };
-        let mut b = FnBuilder::new(name, params, vec![ValTy::I64, ValTy::I64]);
+        let results = match quiet {
+            true => vec![ValTy::I32, ValTy::I64, ValTy::I64],
+            false => vec![ValTy::I64, ValTy::I64],
+        };
+        let mut b = FnBuilder::new(name, params, results);
         let values = match world {
             true => {
                 let case = self.types.case(&scope, "world")?;
@@ -192,20 +217,27 @@ impl Glue<'_> {
         };
         let d = m.data(why.as_bytes().to_vec());
         b.if_(l(none), |b| {
-            b.call_fn(
-                crate::glue_ext::FAIL_HERE,
-                vec![Operand::Data(d), i32c(why.len() as i32)],
-                &[],
-            );
+            if quiet {
+                b.ret(vec![i32c(0), i64c(0), i64c(0)]);
+            } else {
+                b.call_fn(
+                    crate::glue_ext::FAIL_HERE,
+                    vec![Operand::Data(d), i32c(why.len() as i32)],
+                    &[],
+                );
+            }
         });
         let handle = b.load(MemTy::I64, l(cr), po);
         let id = b.call_fn(crate::world::CARRIER_ID, vec![l(handle)], &[ValTy::I64])[0];
-        b.ret(vec![l(handle), l(id)]);
+        match quiet {
+            true => b.ret(vec![i32c(1), l(handle), l(id)]),
+            false => b.ret(vec![l(handle), l(id)]),
+        }
         Ok(b.finish())
     }
 
-    /// [`REALM_CARRIER`]: `world-info` of this world (the save's own, `(0, 0)`, as
-    /// `world.Waves` reads it), its realm's `scope-carrier`, and the carrier's lasting
+    /// [`REALM_CARRIER`]: `world-info` of this world (the one the code's entity is in,
+    /// as `world.Waves` reads it), its realm's `scope-carrier`, and the carrier's lasting
     /// id [O8]. A world the engine names no realm of, or a realm with no carrier,
     /// fails the run in words.
     fn world_realm_carrier_fn(&self, m: &mut Module) -> Result<Function, String> {
@@ -232,7 +264,9 @@ impl Glue<'_> {
             );
         };
         let ir = Self::alloc(&mut b, self.types.size(&info_ret).max(16), 8);
-        let args = vec![i64c(0), i64c(0), l(ir)];
+        // The world the code's entity is in [O8; reach].
+        let (hi, lo) = self.run_space(m, &mut b);
+        let args = vec![l(hi), l(lo), l(ir)];
         self.checked_read(&info_sig, &args, &b)?;
         b.emit(Inst::Call {
             callee: info,

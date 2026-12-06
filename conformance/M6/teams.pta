@@ -1,0 +1,21 @@
+// M6: `Team` is the one built-in group of players; its kinds (Party, Guild, Side) are components, and `sync(Party)` shows a value to players who share a team of that kind. Written out whole from examples/decisions/M6/01-one-built-in-team-kinds-are-components.decided.pta.
+
+component Hall {
+    needs sides: Sides                // base library kinds, written in Patina: Party, Guild, Side
+
+    // seen by players who share a team of that kind
+    sync(Party) var health = 20
+
+    on use(player: Player) {
+        if let guild = player.team(Guild) {       // (Team with Guild)?
+            player.tell("Your guild has {guild.players.count} players.")
+        }
+        for party in player.teams(Party) {        // every party they're in
+            for member in party.players {
+                member.tell("Your party is in the hall.")
+            }
+        }
+        sides.balance()
+        health -= 1
+    }
+}
