@@ -1,4 +1,5 @@
-// The predicted presses (Simulation) and the place click (Local, the left button).
+// The predicted presses and the caster's server-only `arm` (Simulation), and the place
+// click (Local, the left button).
 [
     (
         key: "patina-r7-proofs-3:cast",
@@ -42,6 +43,23 @@
         defaults: [(slot: KBM0, binding_ron: "Key(KeyQ)", host: Any)],
         category: Some("interaction"),
         order: 12,
+        sampling: State,
+        accumulation: None,
+        consume: true,
+        a11y: (toggle: false, repeat_to_hold: None),
+        remappable: true,
+        shares_with: [],
+        command: None,
+        processors_ron: [],
+    ),
+    (
+        key: "patina-r7-proofs-3:arm",
+        kind: Button,
+        scope: Simulation,
+        contexts: [],
+        defaults: [(slot: KBM0, binding_ron: "Key(Digit3)", host: Any)],
+        category: Some("interaction"),
+        order: 14,
         sampling: State,
         accumulation: None,
         consume: true,

@@ -5,14 +5,19 @@ component Caster {
     sync var casts = 0
     sync var spun = 0
     sync var cleanups = 0
+    sync var share = 0
 
+    // Server code alone: the presser's machine holds the new share only once the
+    // server's answer reaches it.
+    on press(@patina-r7-proofs-3:arm) {
+        share = 1
+    }
+
+    // Pressed right after `arm`: on the server the share is 1; on the presser's
+    // machine it is still 0, and `div` by zero fails the run there alone.
     predicted on press(@patina-r7-proofs-3:cast) {
         defer { cleanups += 1 }
-        var k = 0
-        for _ in 1..1000000 {
-            k += 1
-        }
-        spun = k
+        spun = 1000000 div share
         casts += 1
     }
 }
