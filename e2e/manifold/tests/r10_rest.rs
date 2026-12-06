@@ -54,7 +54,14 @@ fn an_installed_dependent_refuses_a_provider_edit_naming_what_it_uses() {
     support::home();
     let tmp = tempfile::tempdir().unwrap();
     let ledger_dir = tmp.path().join(LEDGER);
-    a_mod(&ledger_dir, LEDGER, "0.1.0", "", &ledger_src("n: int", "n"), false);
+    a_mod(
+        &ledger_dir,
+        LEDGER,
+        "0.1.0",
+        "",
+        &ledger_src("n: int", "n"),
+        false,
+    );
     // The clerk in a mods folder: loaded as the game loads an installed package.
     let installed = tmp.path().join("mods");
     let clerk_dir = installed.join(CLERK);
@@ -123,9 +130,7 @@ fn an_installed_dependent_refuses_a_provider_edit_naming_what_it_uses() {
         "{warnings:#?}"
     );
     assert!(
-        !warnings
-            .iter()
-            .any(|m| m.contains("when they are saved")),
+        !warnings.iter().any(|m| m.contains("when they are saved")),
         "nothing waits for the installed clerk's save: {warnings:#?}"
     );
     // `add(2)` gives 7, `take(1)` 10: the last code runs.
