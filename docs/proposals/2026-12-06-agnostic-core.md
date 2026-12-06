@@ -550,3 +550,106 @@ and base checkouts were the baseline's. The binary's sha256 was
   `link` are required: what the toy host (stage 7) needs.
 - The reload check compares only components' parts, as before (`is_component()`). An
   item's saved parts are versioned in the ledger but not reload-checked.
+
+### Stage 2: the surface (2026-12-06)
+
+**Built.**
+
+- **The parser is word-agnostic.** `KindItem`, `Modifier`, `ContextBlock`,
+  `TriggerFamily`, `TriggerOption` and `VarClause` replace the kind-specific nodes;
+  `SourceFile::kind_items()` is the one view. A run of non-reserved words before an item
+  decides it by the token after the run: `{` or `:` a body, `for` a `for` declaration,
+  `in` a folder, a line's end a bare one, and the run's words before the last are
+  modifiers. `struct`, `enum` and `trait` end a run, so `unique struct` stays a struct. A
+  member's modifiers are the words before its member keyword. A context block is a
+  non-reserved word followed by `{` as a statement. `on word name` is a trigger family
+  (after `every`, A1), `, word: value` after a timer is a trigger option, and `word .case`
+  after a var's value is a var clause. `component`, `sync` and `predicted` left the
+  parser's reserved words and recovery anchors; the core lexer and parser name no game
+  word outside tests.
+- **The recogniser is gone.** `parser.rs` and `lexer.rs` are deleted, with the gap report
+  that used them (`docs/gap-report.md`, `patina-corpus`'s default mode: the tool now needs
+  `--ladder` or `--proofs`). The fuzz stages and their regression tests use the tree
+  parser.
+- **The profile is data.** `SurfaceProfile` (`patina-host`) is read from host.json's
+  `surface`; Manifold ships it as `crates/patina-manifold/prelude/surface.json` and adds
+  it to a bundle without one. host.json's `kinds` reads as `types`.
+- **Sema reads words through the profile.** `HostPrelude.surface` carries it from the
+  backend; `Words` (`patina-sema/src/surface.rs`) answers a declaration's class, a
+  modifier's class, a context's side, a family, an option and a clause.
+  `surface::check` says what doesn't fit, as P0101: a word the profile doesn't declare
+  ("expected an item such as `component`, found `widget`"), a declaration in another
+  shape than its kind's, a modifier where it may not stand or with the wrong argument, an
+  unknown context, family, option or clause, and a name the profile reserves (today's
+  message). Every other message names the host's word. `runs.rs` reads the declarations
+  whose members run code, and `runs::members_of` replaces the two copies of the
+  holder-to-members match in db and the interpreter.
+- **The language server** reads the words too: semantic tokens colour each host word
+  `keyword`, by where it stands and, with a check, only if the profile declares it;
+  completion and hover say an item's kind with its profile word; rename refuses a name the
+  profile reserves. It has no keyword completion and no outline to port.
+- **The guard.** `patina-syntax/tests/corpus_lossless.rs` parses every source of
+  `examples/`, `conformance/` and `tests/mods/` but rejected fragments: each tree's text
+  is its file's, every script that is no mistake and no fragment parses with no error,
+  and every host-word node holds its word.
+
+**Commits.**
+
+- 08185cfe ``host: a surface profile in host.json, and `kinds` reads as `types` ``
+- adb6669d `syntax: a word-agnostic tree; sema reads the host's words through its surface profile`
+- 9822ebfb `lsp: the host's words are keyword tokens, by where they stand and what the profile declares`
+- 573e8fd1 `syntax: every corpus source round-trips through the generic tree (the stage-2 guard)`
+
+**Oracle.** `oracle.py compare tools/oracle/baseline-207b5c6a.json` against a capture with
+`cargo build --release -p patina` at 573e8fd1: "no difference in 261 cases", against the
+baseline's engine and base checkouts. The binary's sha256 was
+`1df610c622d6d3a7381cb4ddf36cb0368a797a4348acb89315b4068a96e25975`. No source changed
+how it parses or checks, so there is no list of differences.
+
+**Tests.**
+
+- `cargo test --workspace --no-fail-fast`: 2479 passed, 0 failed, 3 ignored (stage 1:
+  2474). New: three surface-profile tests and two bundle tests in `patina-host`, the
+  corpus guard, and the host-word tokens test; gone: two `lib_test` tests of the
+  recogniser.
+- No mistake fixture changed. Parser tests that read kind-specific nodes read the generic
+  ones. Five expectations changed, each because a word is now read by its shape:
+  - `format_rules`: `widget Scatter { }` is a declaration by its shape now and formats;
+    the malformed input is `struct { }`.
+  - `review_lines`: the first-line error's source is `42 Counter {` (a misspelt
+    `compnent` is a declaration by its shape, refused by the checker).
+  - `gaps_parser`: `fn f(sum amount: int)` reads `sum` as the parameter's label (A2); the
+    checker refuses it there (P0496), as before.
+  - `proofs_b_syntax`: `loop { }` is a context block by its shape; the checker refuses the
+    word, which no host lists. `repeat 3 {` still doesn't parse.
+  - `blocks_syntax`: a modifier before `block` is a `Modifier` node; `pub` is not one.
+- `docs/reference/errors/README.md` regenerated: P0930, P0931 and P0945 are raised in
+  `runs.rs`.
+- clippy `--workspace --all-targets -D warnings`, `cargo fmt --all`, `split_tests --check`
+  and `git diff --check`: clean.
+
+**Bridges left (each marked `// bridge(stage 4)`).**
+
+- `Holder` keeps its Manifold variants; `surface::holder_of` and `class_of_holder` map
+  classes to them.
+- The interface's text scanners (`block_head`, `internal_fns`, `marked`,
+  `predictable_mark`) read a generated surface in Manifold's words.
+- The language server's var signature spells `Audience` arguments (`owner`, `viewers`,
+  `team`).
+
+**Deferred, and why.**
+
+- The profile's `types` (handles, clock, units) are read and typed but not consumed:
+  `Ty::builtin` and the lexer's units stay core until stage 3 (types) decides them.
+- Implicit receivers (`block`, `item` named in code) and `thir`'s server statement stay as
+  they are; they belong to the checker's Dialect (stages 3–4).
+
+**Design calls for the next stages.**
+
+- Host-word errors are P0101 from sema, not parser errors: the parser can't know a word
+  is wrong.
+- A2 is positional in the tree: `Modifier` nodes stand only in an enum case's values; a
+  parameter's leading word is its label, and sema decides.
+- `pub` is core visibility, not a profile modifier.
+- `HostPrelude.surface` joins the host's shape key, so a profile change rebuilds every
+  mod.
