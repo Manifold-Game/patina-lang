@@ -20,7 +20,8 @@
 //! - **a segment of an identifier** (`is_block`, `block_property`, `BlockSig`,
 //!   `ThisBlock`, `BLOCK_STATES`, each split at `_` and at case changes, lowercased;
 //!   a plural counts as its word), **unless the whole identifier is one of the core's
-//!   own senses of the word** ([`CORE_SENSES`]).
+//!   own senses of the word** ([`CORE_SENSES`]) **or a segment of a path into Rust's
+//!   own libraries** (`std::sync`, after `std::`, `core::` or `alloc::`).
 //!
 //! A message that uses a word in its prose (`"a block's events stay on the
 //! server"`) is no literal that *is* the word, and doesn't count: a message's
@@ -344,6 +345,9 @@ fn what_counts_as_a_word() {
     );
     assert_eq!(found(r##"let r = r#"block"#;"##), ["block"]);
     assert_eq!(found("fn f<'a>(x: &'a str) {}"), Vec::<String>::new());
+    // A path into Rust's own libraries is Rust's.
+    assert_eq!(found("use std::sync::Mutex;"), Vec::<String>::new());
+    assert_eq!(found("use crate::sync::Mutex;"), ["sync"]);
     // The core's own senses don't count; a game sense beside one does.
     assert_eq!(found("fn f(b: ast::Block) {}"), Vec::<String>::new());
     assert_eq!(found("impl Iterator<Item = BlockSig> {}"), ["block"]);
@@ -442,7 +446,11 @@ fn words_in(krate: &str, text: &str) -> Vec<String> {
                 i += 1;
             }
             let id = &text[start..i];
-            if !core_sense(krate, id) {
+            // A segment of a path into Rust's own libraries (`std::sync`) is Rust's.
+            let rusts = ["std::", "core::", "alloc::"]
+                .iter()
+                .any(|p| text[..start].ends_with(p));
+            if !rusts && !core_sense(krate, id) {
                 identifier(id, &mut out);
             }
         } else if c.is_ascii_digit() {

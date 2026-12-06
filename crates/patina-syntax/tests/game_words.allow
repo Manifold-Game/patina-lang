@@ -8,7 +8,7 @@ patina-backend.old:component = 4
 patina-backend.realm = 1
 patina-backend.screen = 6
 
-# patina-db: 138 game words, 164 old names
+# patina-db: 137 game words, 164 old names
 patina-db.amount = 72
 patina-db.block = 24
 patina-db.client = 3
@@ -21,20 +21,18 @@ patina-db.realm = 3
 patina-db.request = 2
 patina-db.screen = 19
 patina-db.server = 4
-patina-db.sync = 1
 
 # patina-host: 14 game words, 0 old names
 patina-host.editor = 3
 patina-host.predicted = 10
 patina-host.server = 1
 
-# patina-interp: 51 game words, 45 old names
+# patina-interp: 50 game words, 45 old names
 patina-interp.amount = 31
 patina-interp.old:component = 45
 patina-interp.predicted = 9
 patina-interp.server = 9
 patina-interp.spawn = 1
-patina-interp.sync = 1
 
 # patina-ir: 255 game words, 99 old names
 patina-ir.amount = 85
@@ -52,7 +50,7 @@ patina-ir.spawn = 2
 patina-ir.sync = 1
 patina-ir.team = 1
 
-# patina-lsp: 103 game words, 176 old names
+# patina-lsp: 100 game words, 176 old names
 patina-lsp.amount = 4
 patina-lsp.block = 69
 patina-lsp.editor = 4
@@ -61,29 +59,28 @@ patina-lsp.loot = 2
 patina-lsp.old:component = 176
 patina-lsp.screen = 17
 patina-lsp.spawn = 1
-patina-lsp.sync = 3
 patina-lsp.team = 1
 
-# patina-sema: 848 game words, 843 old names
-patina-sema.amount = 162
-patina-sema.block = 323
+# patina-sema: 814 game words, 830 old names
+patina-sema.amount = 160
+patina-sema.block = 320
 patina-sema.brush = 15
-patina-sema.client = 47
+patina-sema.client = 46
 patina-sema.component = 6
-patina-sema.editor = 15
+patina-sema.editor = 14
 patina-sema.gizmo = 7
 patina-sema.guest: = 52
-patina-sema.item = 31
+patina-sema.item = 29
 patina-sema.loot = 8
-patina-sema.old:component = 843
-patina-sema.predicted = 32
+patina-sema.old:component = 830
+patina-sema.predicted = 24
 patina-sema.realm = 27
 patina-sema.request = 40
 patina-sema.screen = 1
-patina-sema.server = 40
+patina-sema.server = 27
 patina-sema.spawn = 5
-patina-sema.sync = 10
-patina-sema.team = 27
+patina-sema.sync = 8
+patina-sema.team = 25
 
 # patina-wasm: 2 game words, 0 old names
 patina-wasm.amount = 2
