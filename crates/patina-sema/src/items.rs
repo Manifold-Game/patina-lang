@@ -2910,13 +2910,22 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                             }
                         });
                         if let (Some(_), Some(s)) = (synced, cx.words().sync(e.modifiers())) {
-                            // bridge(stage 4b): the message names the host's kind;
-                            // the phrase table's markup fills it.
+                            // A per-handle kind's events (Manifold's block's) have no
+                            // entity to reach another machine on.
                             if sig.is(KindClass::PerHandle) {
+                                let words = cx.words();
+                                let a = crate::surface::a(
+                                    sig.kind().and_then(|k| k.word(words.0)).unwrap_or("kind"),
+                                );
                                 out.diagnostics.push(Diagnostic::error(
                                     "P0406",
                                     s.range,
-                                    "a block's events stay on the server: a block has no entity players' machines know",
+                                    format!(
+                                        "{a}'s events stay on {}: {a} has no {} {} know",
+                                        words.noun("authority"),
+                                        words.noun("carrier"),
+                                        words.noun("local machines")
+                                    ),
                                 ));
                             }
                             // Players' machines know the values, not this world's
@@ -5097,6 +5106,9 @@ pub fn type_name(prelude: &HostPrelude, ty: Ty) -> String {
         fn hidden(&self, ty: Ty) -> bool {
             self.0.hidden_payload(ty)
         }
+        fn host_named(&self, name: &str) -> String {
+            crate::diag::host_named(self.0.words().host(), name)
+        }
     }
     ty.name(&N(prelude))
 }
@@ -5205,31 +5217,6 @@ fn snake_name(name: &str) -> String {
         }
     }
     out
-}
-
-/// A Local action named outside client code (P0514): the server never hears it
-/// [P1, D5; client-team].
-// bridge(stage 4b): the checker's own use of it (`check.rs`) moves to the dialect.
-pub fn local_action(range: TextRange, action: &str, what: &str) -> Diagnostic {
-    Diagnostic::error(
-        "P0514",
-        range,
-        format!("`@{action}` is a Local action: only client code hears it, so `{what}` can't"),
-    )
-    .help("handle it in a `client component` (`on press(@…)`, `me.input.held(@…)`), or declare the action `scope: Simulation` for the server to hear it")
-}
-
-/// Client code hears `on frame` and the `sync` events of what it needs, and nothing
-/// else [P6; rung 14; dec: `sync` events]: what a request to client code says.
-pub fn client_hears(range: TextRange, event: &str) -> Diagnostic {
-    Diagnostic::error(
-        "P0853",
-        range,
-        format!(
-            "client code hears `on frame` and the `sync` events of what it needs, not `on {event}`"
-        ),
-    )
-    .help("draw each frame in `on frame(dt: time)`; the server's code hears the rest")
 }
 
 /// Whether a declaration holds a syntax error, which the parser has said: what else
@@ -6149,7 +6136,7 @@ fn enum_named<'a>(
             let ExprKind::Name(q) = q.kind() else {
                 return Err(Written::Not);
             };
-            if q.text == crate::prelude::ENGINE && prelude.mods_written(&q.text).is_empty() {
+            if q.text == prelude.host_qualifier() && prelude.mods_written(&q.text).is_empty() {
                 Ok((en, prelude.host_ty(&en.text)))
             } else {
                 match prelude.mod_named(q) {
@@ -8677,7 +8664,11 @@ fn handler_sig(
             .words()
             .marked(h.modifiers(), ModifierClass::Rollback)
         {
-            diags.push(predicted_on_wrong_event(p.range, &event_name));
+            diags.push(crate::diag::common::rollback_on_wrong_event(
+                prelude.words(),
+                p.range,
+                &event_name,
+            ));
         }
         if hears.is_none_or(|x| !x.forms.contains(form)) {
             diags.push(Diagnostic::error(
@@ -8717,7 +8708,11 @@ fn handler_sig(
             .words()
             .marked(h.modifiers(), ModifierClass::Rollback)
         {
-            diags.push(predicted_on_wrong_event(p.range, &event_name));
+            diags.push(crate::diag::common::rollback_on_wrong_event(
+                prelude.words(),
+                p.range,
+                &event_name,
+            ));
         }
         if let Some(p) = h.params().next() {
             diags.push(
@@ -8750,7 +8745,11 @@ fn handler_sig(
             .words()
             .marked(h.modifiers(), ModifierClass::Rollback)
         {
-            diags.push(predicted_on_wrong_event(p.range, &event_name));
+            diags.push(crate::diag::common::rollback_on_wrong_event(
+                prelude.words(),
+                p.range,
+                &event_name,
+            ));
         }
         // Named by how often as written, its form included: `every ~8min` and
         // `every 8min` are two timers [B4].
@@ -8875,7 +8874,11 @@ fn handler_sig(
             .words()
             .marked(h.modifiers(), ModifierClass::Rollback)
         {
-            diags.push(predicted_on_wrong_event(p.range, &event_name));
+            diags.push(crate::diag::common::rollback_on_wrong_event(
+                prelude.words(),
+                p.range,
+                &event_name,
+            ));
         }
         return Some(HandlerSig {
             event: event_name.clone(),
@@ -9091,7 +9094,11 @@ fn handler_sig(
     if let Some(p) = predicted
         && !rollback_hears(host, &event_name)
     {
-        diags.push(predicted_on_wrong_event(p, &event_name));
+        diags.push(crate::diag::common::rollback_on_wrong_event(
+            host,
+            p,
+            &event_name,
+        ));
     }
     let qualified = match &action {
         Some(a) => format!("{component}.{event_name}@{a}"),
@@ -9291,10 +9298,14 @@ fn request_sig(
         .map_or("request", |w| w.text.as_str());
     let event = format!("{family} {}", name.text);
     if let Some(p) = cx.words().marked(h.modifiers(), ModifierClass::Rollback) {
-        diags.push(predicted_on_wrong_event(p.range, &event));
+        diags.push(crate::diag::common::rollback_on_wrong_event(
+            cx.words(),
+            p.range,
+            &event,
+        ));
     }
     if sig.client.is_some() {
-        diags.push(client_hears(range, &event));
+        diags.push(crate::diag::common::local_hears(cx.words(), range, &event));
     }
     let mut params = Vec::new();
     for (i, p) in h.params().enumerate() {
@@ -9429,17 +9440,6 @@ fn request_sender(name: &str, at: TextRange) -> Diagnostic {
             "a request's first value is the player who sent it: `on request {name}(player: Player, …)`"
         ),
     )
-}
-
-/// `predicted` on an event the player's machine can't predict [P2].
-pub fn predicted_on_wrong_event(at: TextRange, event: &str) -> Diagnostic {
-    Diagnostic::error(
-        "P0830",
-        at,
-        format!("`{event}` can't be predicted: only `on press`, `on release` and `on entity.motion.ended` run on the player's machine"),
-    )
-    .help("other events, `use` among them, run on the server; remove `predicted`")
-    .fix("Remove predicted", TextRange::new(at.start, at.end + 1), String::new())
 }
 
 /// The candidate nearest `word` by edit distance, if it is near enough to be a typo.

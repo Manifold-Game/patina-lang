@@ -47,41 +47,114 @@ pub struct Diagnostic {
     pub fixes: Vec<Fix>,
 }
 
-/// How a type of the host's is named when the mod has a type of the same name
-/// ([`crate::prelude::HostPrelude::shadowed`]): a marked name, which a message's
-/// words turn into "the engine's `Aim`" ([`said`]).
-pub fn engines(name: &str) -> String {
-    format!("{ENGINES}{name}")
+/// How a host's type is named when the mod has a type of the same name
+/// ([`crate::prelude::HostPrelude::shadowed`]): marked with the host's words, which
+/// a message turns into "the engine's `Aim`" ([`said`]), code into `engine.Aim`
+/// ([`as_code`]) and anything else shown into "engine's Aim" ([`plain`]).
+///
+/// The host's phrases for itself (Manifold's `engine's` and `engine`: its profile's
+/// `host's` and `host` words, [`crate::surface::Words::host`]) travel in the mark, so
+/// a message names the host without the profile in reach.
+pub fn host_named(words: HostWords<'_>, name: &str) -> String {
+    format!(
+        "{MARK}{}{SEP}{}{END}{name}",
+        words.possessive, words.qualifier
+    )
 }
 
-const ENGINES: &str = "engine's ";
+/// Whether `name` is a host's type [`host_named`] marked.
+pub fn is_host_named(name: &str) -> bool {
+    name.starts_with(MARK)
+}
 
-/// Code naming a type [`engines`] marked, as it is written: `engine.Body` for
+/// The host's phrases for itself, which [`host_named`] marks a name with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HostWords<'a> {
+    /// The host as an owner: `engine's`.
+    pub possessive: &'a str,
+    /// The host as code names it before its own type: `engine`.
+    pub qualifier: &'a str,
+}
+
+impl HostWords<'static> {
+    /// The core's neutral words, for a host that gives none.
+    pub const NEUTRAL: HostWords<'static> = HostWords {
+        possessive: "host's",
+        qualifier: "host",
+    };
+}
+
+/// The mark's delimiters: private-use characters, which no source or message holds.
+const MARK: char = '\u{E000}';
+const SEP: char = '\u{E001}';
+const END: char = '\u{E002}';
+
+/// `text` with each [`host_named`] mark rewritten by `each(possessive, qualifier,
+/// out)`, which writes what stands for the mark up to the name onto `out`, the
+/// rewritten text so far.
+fn marks(text: &str, mut each: impl FnMut(&str, &str, &mut String)) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find(MARK) {
+        out.push_str(&rest[..at]);
+        let after = &rest[at + MARK.len_utf8()..];
+        let (Some(sep), Some(end)) = (after.find(SEP), after.find(END)) else {
+            out.push_str(&rest[at..]);
+            return out;
+        };
+        each(&after[..sep], &after[sep + SEP.len_utf8()..end], &mut out);
+        rest = &after[end + END.len_utf8()..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Code naming a type [`host_named`] marked, as it is written: `engine.Body` for
 /// "engine's Body" [the owner's decision, 2026-12-04].
 pub fn as_code(text: &str) -> String {
-    text.replace(ENGINES, "engine.")
+    if !text.contains(MARK) {
+        return text.to_string();
+    }
+    marks(text, |_, qualifier, out| {
+        out.push_str(qualifier);
+        out.push('.');
+    })
+}
+
+/// Text holding a [`host_named`] mark as it is shown outside a message (an editor's
+/// hover): "engine's Body".
+pub fn plain(text: &str) -> String {
+    if !text.contains(MARK) {
+        return text.to_string();
+    }
+    marks(text, |possessive, _, out| {
+        out.push_str(possessive);
+        out.push(' ');
+    })
 }
 
 /// A message as it is shown: `` `engine's Aim` `` reads "the engine's `Aim`".
 fn said(text: String) -> String {
-    if !text.contains(ENGINES) {
+    if !text.contains(MARK) {
         return text;
     }
     // "a `engine's Motion`" reads "the engine's `Motion`": the article goes.
     let text = text
-        .replace(&format!("an `{ENGINES}"), &format!("`{ENGINES}"))
-        .replace(&format!("a `{ENGINES}"), &format!("`{ENGINES}"));
-    let mut out = String::with_capacity(text.len() + 8);
-    let mut rest = text.as_str();
-    let marked = format!("`{ENGINES}");
-    while let Some(at) = rest.find(&marked) {
-        out.push_str(&rest[..at]);
-        out.push_str("the engine's `");
-        rest = &rest[at + marked.len()..];
-    }
-    out.push_str(rest);
-    // Not in backticks (inside a list's or an optional's name): as it is.
-    out
+        .replace(&format!("an `{MARK}"), &format!("`{MARK}"))
+        .replace(&format!("a `{MARK}"), &format!("`{MARK}"));
+    // In backticks, the host's words go before them; not in backticks (inside a
+    // list's or an optional's name), the name reads as it is.
+    marks(&text, |possessive, _, out| {
+        if out.ends_with('`') {
+            out.pop();
+            out.push_str("the ");
+            out.push_str(possessive);
+            out.push_str(" `");
+        } else {
+            out.push_str(possessive);
+            out.push(' ');
+        }
+    })
 }
 
 impl Diagnostic {
@@ -309,4 +382,85 @@ pub mod common {
     pub fn given_nothing(at: TextRange, handler: &str) -> Diagnostic {
         Diagnostic::error("P0506", at, format!("`{handler}` is given nothing"))
     }
+
+    /// P0830: a rollback modifier (Manifold's `predicted`, written at `at`) on a
+    /// handler of `event`, which isn't one of the events the profile lets it stand
+    /// on [P2]. The modifier, its events and the sides are the profile's words.
+    pub fn rollback_on_wrong_event(words: Words<'_>, at: TextRange, event: &str) -> Diagnostic {
+        let (word, events) = words
+            .0
+            .modifiers
+            .iter()
+            .find(|(_, m)| m.class == ModifierClass::Rollback)
+            .map_or(("rollback", &[][..]), |(w, m)| (w.as_str(), &m.events[..]));
+        let events: Vec<String> = events.iter().map(|e| format!("`on {e}`")).collect();
+        Diagnostic::error(
+            "P0830",
+            at,
+            format!(
+                "`{event}` can't be {word}: only {} run on {}",
+                and_list(&events),
+                words.noun("local machine")
+            ),
+        )
+        .help(format!(
+            "{} run on {}; remove `{word}`",
+            words.noun("rollback others"),
+            words.noun("authority")
+        ))
+        .fix(
+            format!("Remove {word}"),
+            TextRange::new(at.start, at.end + 1),
+            String::new(),
+        )
+    }
+
+    /// P0853: a handler of `event` in code on the local side, which hears only what
+    /// the host sends there [P6; rung 14; dec: `sync` events]. The profile's phrases
+    /// say what it hears.
+    pub fn local_hears(words: Words<'_>, range: TextRange, event: &str) -> Diagnostic {
+        Diagnostic::error(
+            "P0853",
+            range,
+            format!("{}, not `on {event}`", words.noun("local hears")),
+        )
+        .help(words.noun("local hears help").to_string())
+    }
+
+    /// P0514: a local-only action (`@{action}`) named outside local code, by `what`
+    /// (`on press`, `input.held`): the authority never hears it [P1, D5;
+    /// client-team]. The profile's phrases say what such an action is.
+    pub fn local_action(
+        words: Words<'_>,
+        range: TextRange,
+        action: &str,
+        what: &str,
+    ) -> Diagnostic {
+        Diagnostic::error(
+            "P0514",
+            range,
+            format!(
+                "`@{action}` is {}: only {} hears it, so `{what}` can't",
+                words.noun("local action"),
+                words.noun("local code")
+            ),
+        )
+        .help(words.noun("local action help").to_string())
+    }
+
+    /// `items` joined as a list is said: "a", "a and b", "a, b and c".
+    pub fn and_list(items: &[String]) -> String {
+        match items {
+            [] => String::new(),
+            [one] => one.clone(),
+            [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+        }
+    }
+
+    use crate::surface::Words;
+    use patina_host::surface::ModifierClass;
 }
+
+#[cfg(test)]
+#[path = "../tests/src/diag_test.rs"]
+mod tests;

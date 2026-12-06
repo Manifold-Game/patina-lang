@@ -91,6 +91,17 @@
     "declaration": "component",
     "holder": "component",
     "holders": "components",
-    "carrier": "entity"
+    "carrier": "entity",
+    "host": "engine",
+    "host's": "engine's",
+    "authority": "the server",
+    "local code": "client code",
+    "local machine": "the player's machine",
+    "local machines": "players' machines",
+    "rollback others": "other events, `use` among them,",
+    "local hears": "client code hears `on frame` and the `sync` events of what it needs",
+    "local hears help": "draw each frame in `on frame(dt: time)`; the server's code hears the rest",
+    "local action": "a Local action",
+    "local action help": "handle it in a `client component` (`on press(@…)`, `me.input.held(@…)`), or declare the action `scope: Simulation` for the server to hear it"
   }
 }

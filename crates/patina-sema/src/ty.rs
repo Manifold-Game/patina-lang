@@ -678,6 +678,47 @@ pub trait Names {
     fn hidden(&self, _ty: Ty) -> bool {
         false
     }
+    /// The name of the host's own type `name` where the mod's hides it, marked for
+    /// messages ([`crate::diag::host_named`]) in the host's words.
+    fn host_named(&self, name: &str) -> String {
+        crate::diag::host_named(crate::diag::HostWords::NEUTRAL, name)
+    }
+}
+
+/// [`Names`] as an editor shows them outside a message: a host's type the mod's own
+/// of its name hides reads "engine's Body" ([`crate::diag::plain`]), where a message
+/// reads "the engine's `Body`". Derefs to the names it shows.
+pub struct Shown<N>(pub N);
+
+impl<N> std::ops::Deref for Shown<N> {
+    type Target = N;
+    fn deref(&self) -> &N {
+        &self.0
+    }
+}
+
+impl<N: Names> Names for Shown<N> {
+    fn host_type_name(&self, id: u16) -> String {
+        crate::diag::plain(&self.0.host_type_name(id))
+    }
+    fn enum_name(&self, id: u16) -> String {
+        crate::diag::plain(&self.0.enum_name(id))
+    }
+    fn component_name(&self, id: u16) -> String {
+        self.0.component_name(id)
+    }
+    fn amount_name(&self, id: u16) -> String {
+        self.0.amount_name(id)
+    }
+    fn trait_name(&self, id: u16) -> String {
+        crate::diag::plain(&self.0.trait_name(id))
+    }
+    fn hidden(&self, ty: Ty) -> bool {
+        self.0.hidden(ty)
+    }
+    fn host_named(&self, name: &str) -> String {
+        crate::diag::plain(&self.0.host_named(name))
+    }
 }
 
 impl Ty {
@@ -694,8 +735,8 @@ impl Ty {
             Ty::Opt(t) => format!("{}?", t.name(n)),
             Ty::Range(t) => format!("range of {}s", t.name(n)),
             Ty::Squared(t) => format!("squared {}", t.name(n)),
-            Ty::Payload(p) if n.hidden(self) => crate::diag::engines(&p.name),
-            Ty::Struct(s) if n.hidden(self) => crate::diag::engines(&s.name),
+            Ty::Payload(p) if n.hidden(self) => n.host_named(&p.name),
+            Ty::Struct(s) if n.hidden(self) => n.host_named(&s.name),
             other => other.to_string(),
         }
     }
@@ -708,7 +749,7 @@ impl Ty {
                 let name = self.name(n);
                 // A host type whose name the mod's own type took
                 // (`HostPrelude::shadowed`): "the engine's Aim".
-                if name.starts_with("engine's ") {
+                if crate::diag::is_host_named(&name) {
                     return format!("the {name}");
                 }
                 let vowel = name

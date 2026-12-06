@@ -207,21 +207,64 @@ impl<'p> Words<'p> {
             .map_or("thing", |(_, n)| *n);
         self.0.word(role, neutral)
     }
+
+    /// The host's phrases for itself (its `host` and `host's` words): how code names
+    /// its own type where the mod's hides it (`engine.Aim`), and how messages say it
+    /// ("the engine's `Aim`", [`crate::diag::host_named`]).
+    pub fn host(self) -> crate::diag::HostWords<'p> {
+        crate::diag::HostWords {
+            possessive: self.noun("host's"),
+            qualifier: self.noun("host"),
+        }
+    }
 }
 
 /// The roles a core message names a host's things by, each with the core's neutral
-/// noun: what the message says when the host's profile (`words`) doesn't fill the
-/// role. A plural is a role of its own, since a host's noun may not take an `s`.
+/// noun or phrase: what the message says when the host's profile (`words`) doesn't
+/// fill the role. A plural is a role of its own, since a host's noun may not take an
+/// `s`; so is a noun with its article where the article isn't `a` or `an` by the
+/// noun's first letter.
 ///
 /// | Role | Neutral noun | What it is | Manifold's |
 /// |---|---|---|---|
 /// | `holder` | unit | a declaration whose members code runs on a carrier | component |
 /// | `holders` | units | the plural | components |
 /// | `carrier` | entity | what carries holders | entity |
+/// | `host` | host | the host, as code qualifies its own types (`engine.Aim`) | engine |
+/// | `host's` | host's | the host as an owner ("the engine's `Aim`") | engine's |
+/// | `authority` | the authority | where the world is decided | the server |
+/// | `local code` | local code | code on the local side | client code |
+/// | `local machine` | the local side | where local code runs | the player's machine |
+/// | `local machines` | local sides | the plural | players' machines |
+///
+/// Phrases, for messages whose words are the host's beyond a noun: a role says what
+/// the phrase completes, and the host writes it whole, so its grammar is its own.
+///
+/// | Role | Completes | Manifold's |
+/// |---|---|---|
+/// | `rollback others` | "… run on the server; remove `predicted`" (P0830's help) | other events, `use` among them, |
+/// | `local hears` | "…, not `on use`" (P0853) | client code hears `on frame` and the `sync` events of what it needs |
+/// | `local hears help` | P0853's help | draw each frame in `on frame(dt: time)`; the server's code hears the rest |
+/// | `local action` | "`@aim` is …: only client code hears it" (P0514) | a Local action |
+/// | `local action help` | P0514's help | handle it in a `client component` (…) |
 pub const NOUNS: &[(&str, &str)] = &[
     ("holder", "unit"),
     ("holders", "units"),
     ("carrier", "entity"),
+    ("host", "host"),
+    ("host's", "host's"),
+    ("authority", "the authority"),
+    ("local code", "local code"),
+    ("local machine", "the local side"),
+    ("local machines", "local sides"),
+    ("rollback others", "other events"),
+    (
+        "local hears",
+        "local code hears only the events its side is sent",
+    ),
+    ("local hears help", "handle it in the authority's code"),
+    ("local action", "a local action"),
+    ("local action help", "handle it in local code"),
 ];
 
 /// `noun` with its article, as a message says it: "a component", "an entity". A

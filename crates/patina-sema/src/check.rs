@@ -72,6 +72,9 @@ impl Names for CheckCx<'_> {
     fn hidden(&self, ty: Ty) -> bool {
         self.prelude.hidden_payload(ty)
     }
+    fn host_named(&self, name: &str) -> String {
+        crate::diag::host_named(self.prelude.words().host(), name)
+    }
 }
 
 /// The body to check: a handler or a function of component `component`.
@@ -11384,11 +11387,10 @@ impl Cx<'_> {
                 .host_ty(&s.name)
                 .is_some_and(|h| prelude.member(h, &n.text).is_some())
         {
+            let host = prelude.words().host();
             self.diags.push(d.help(format!(
-                "`{0}` here is this mod's own struct, which hides the engine's: write `{1}.{0}.{2}` for the engine's",
-                s.name,
-                crate::prelude::ENGINE,
-                n.text
+                "`{0}` here is this mod's own struct, which hides the {1}: write `{2}.{0}.{3}` for the {1}",
+                s.name, host.possessive, host.qualifier, n.text
             )));
             return;
         }
@@ -14961,7 +14963,7 @@ impl Cx<'_> {
             || self.component.var(&q.text).is_some()
             || self.component.setting(&q.text).is_some()
             || self.component.need(&q.text).is_some();
-        if q.text != crate::prelude::ENGINE || named_otherwise {
+        if q.text != self.cx.prelude.host_qualifier() || named_otherwise {
             return None;
         }
         self.cx.prelude.host_ty(&n.text)
@@ -15352,7 +15354,10 @@ impl Cx<'_> {
         let value = target == "guest:input.value";
         if self.component.client.is_none() && self.cx.assets.has(&key, "action_local") {
             let what = if value { "input.value" } else { "input.held" };
-            self.report(diag(|| crate::items::local_action(at, &key, what)));
+            let words = self.cx.prelude.words();
+            self.report(diag(|| {
+                crate::diag::common::local_action(words, at, &key, what)
+            }));
         }
         if value && self.cx.assets.has(&key, "action_button") {
             self.report(diag(|| {

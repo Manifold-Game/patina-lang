@@ -11,11 +11,10 @@
 //! and the unit once read (a block's `use` and states [B1, B2]).
 
 use patina_sema::blocks;
-use patina_sema::diag::Diagnostic;
+use patina_sema::diag::{Diagnostic, common};
 use patina_sema::dialect::{HandlerForm, HandlerHead, ItemApi, ItemStep};
 use patina_sema::items::{
-    Audience, HandlerSig, ItemSig, MergeRule, UnitSig, VarSig, a_type, client_hears, closest,
-    local_action, predicted_on_wrong_event,
+    Audience, HandlerSig, ItemSig, MergeRule, UnitSig, VarSig, a_type, closest,
 };
 use patina_sema::prelude::HostPrelude;
 use patina_sema::runs::first_mark;
@@ -518,7 +517,11 @@ fn handler(cx: &mut ItemApi<'_, '_>, head: &HandlerHead<'_>) -> bool {
         .words()
         .marked(h.modifiers(), ModifierClass::Rollback)
     {
-        cx.report(predicted_on_wrong_event(p.range, &head.event));
+        cx.report(common::rollback_on_wrong_event(
+            cx.prelude().words(),
+            p.range,
+            &head.event,
+        ));
     }
     if block {
         let (message, help) = if form == "tick" {
@@ -534,7 +537,7 @@ fn handler(cx: &mut ItemApi<'_, '_>, head: &HandlerHead<'_>) -> bool {
         };
         cx.report(Diagnostic::error("P0475", range, message).help(help));
     } else {
-        cx.report(client_hears(range, form));
+        cx.report(common::local_hears(cx.prelude().words(), range, form));
     }
     false
 }
@@ -664,7 +667,7 @@ fn heard(cx: &mut ItemApi<'_, '_>, h: ast::Handler<'_>, sig: &mut HandlerSig) {
         ),
         (true, "device_changed") => {}
         (true, "press" | "release") => client_press(cx, &event, sig),
-        (true, _) => cx.report(client_hears(range, &event)),
+        (true, _) => cx.report(common::local_hears(cx.prelude().words(), range, &event)),
         _ => {}
     }
     if !client
@@ -673,7 +676,7 @@ fn heard(cx: &mut ItemApi<'_, '_>, h: ast::Handler<'_>, sig: &mut HandlerSig) {
             .as_deref()
             .filter(|a| cx.cx().assets.has(a, "action_local"))
     {
-        let d = local_action(range, a, &format!("on {event}"));
+        let d = common::local_action(cx.prelude().words(), range, a, &format!("on {event}"));
         cx.report(d);
     }
 }

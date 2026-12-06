@@ -736,7 +736,7 @@ impl HostPrelude {
             || "?".into(),
             |t| {
                 if self.shadowed.contains(&t.name) && self.is_host_trait(id) {
-                    crate::diag::engines(&t.name)
+                    crate::diag::host_named(self.words().host(), &t.name)
                 } else {
                     t.name.clone()
                 }
@@ -830,7 +830,8 @@ impl HostPrelude {
     /// mod's type of the name hides [the owner's decision, 2026-12-04]. A mod the
     /// mod depends on called `engine` would be that mod.
     pub fn engine_qualified(&self, t: ast::TypeRef<'_>) -> bool {
-        t.qualifier().is_some_and(|q| q.text == ENGINE) && self.mods_written(ENGINE).is_empty()
+        let host = self.host_qualifier();
+        t.qualifier().is_some_and(|q| q.text == host) && self.mods_written(host).is_empty()
     }
 
     /// Whether the type named `name` came from a dependency.
@@ -1131,7 +1132,7 @@ impl HostPrelude {
             || "?".into(),
             |t| {
                 if self.shadowed.contains(&t.name) {
-                    crate::diag::engines(&t.name)
+                    crate::diag::host_named(self.words().host(), &t.name)
                 } else {
                     t.name.clone()
                 }
@@ -1147,7 +1148,7 @@ impl HostPrelude {
                 if self.shadowed.contains(&e.name)
                     && (id as usize) < self.host_enums.unwrap_or(self.enums.len())
                 {
-                    crate::diag::engines(&e.name)
+                    crate::diag::host_named(self.words().host(), &e.name)
                 } else {
                     e.name.clone()
                 }
@@ -1155,11 +1156,6 @@ impl HostPrelude {
         )
     }
 }
-
-/// The qualifier that names the engine's own type where the mod's type of the name
-/// hides it: `engine.Loot.roll(…)` under the mod's `struct Loot` [the owner's
-/// decision, 2026-12-04].
-pub const ENGINE: &str = "engine";
 
 /// What a `pub` trait's function may take and give, said where P0443 refuses one.
 pub(crate) const TRAIT_CARRIES: &str = "A `pub` trait's functions take and give plain values, places, entities, players, assets, texts, enums, structs of those, lists and maps of them, things, a struct's trait value, and any of them that may be missing; not an amount or an item stack, which is in one place at a time.";
@@ -1201,6 +1197,13 @@ impl HostPrelude {
     /// The host's words, read through its surface profile ([`crate::surface`]).
     pub fn words(&self) -> crate::surface::Words<'_> {
         crate::surface::Words(&self.surface)
+    }
+
+    /// The qualifier that names the host's own type where the mod's type of the name
+    /// hides it: Manifold's `engine.Loot.roll(…)` under the mod's `struct Loot` [the
+    /// owner's decision, 2026-12-04]. The profile's `host` word.
+    pub fn host_qualifier(&self) -> &str {
+        self.words().host().qualifier
     }
 }
 
@@ -2328,7 +2331,10 @@ pub fn declare_types_from(
                 let named = prelude.type_name_in(file, &t.text);
                 // `engine.Motion`: the engine's, which the mod's own of the name hides.
                 let found = match q {
-                    Some(q) if q.text == ENGINE && prelude.mods_written(ENGINE).is_empty() => {
+                    Some(q)
+                        if q.text == prelude.host_qualifier()
+                            && prelude.mods_written(&q.text).is_empty() =>
+                    {
                         prelude.host_trait(&t.text)
                     }
                     _ => prelude.trait_named(named),

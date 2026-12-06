@@ -644,15 +644,16 @@ pub struct Analysis {
 }
 
 impl Analysis {
-    /// The names messages spell types with: the mod's and the prelude's.
-    pub fn names(&self) -> CheckCx<'_> {
-        CheckCx {
+    /// The names an editor shows types with: the mod's and the prelude's, a host's
+    /// type the mod's hides as "engine's Body" ([`patina_sema::ty::Shown`]).
+    pub fn names(&self) -> patina_sema::ty::Shown<CheckCx<'_>> {
+        patina_sema::ty::Shown(CheckCx {
             components: &self.components,
             prelude: &self.prelude,
             assets: &self.assets,
             amounts: &self.amounts,
             dialect: self.backend.dialect(),
-        }
+        })
     }
 
     /// The text of the file `path` as this check read it.
