@@ -350,3 +350,103 @@ Two guard tests land with the stages that make them true:
 
 *(Each stage appends: what was built, the oracle result, the tests run, and any listed
 difference.)*
+
+### Stage 0: the oracle (2026-12-06)
+
+**Built.** `tools/oracle/` ([README](../../tools/oracle/README.md)): `oracle.py capture
+--patina <exe> --out <file>`, `compare <baseline> <new>` (differences by case; exit 1 on
+any) and `list`. It drives the `patina` CLI, `check` then `build`, over 261 cases at 12
+jobs in about 4.5 minutes:
+
+- `mods/*`: the 42 `tests/mods` mods, data packs included;
+- `base/*`: the 6 base packs with scripts, copied out of the base checkout;
+- `e2e/*`: 5 mods e2e builds from files (`e2e/browser/overflow/patina-overflow`, the three
+  `kept_unloaded` mods, the auction with `auction_load_bench.pta`);
+- `conformance/*` and `examples/scripts/*`: 208 cases. These are each folder written out
+  as the mods the ladder makes of it: whole mods, alternatives built apart, and every
+  mistake in place of what it stands for.
+
+Each case is built with its dependencies passed as `--with`.
+
+The CLI has no machine-readable output, so diagnostics are read from its text: code,
+severity, message, file, line, column, caret width, source line, notes, help and fixes.
+Every file a run writes is hashed. `check` writes none; `build` writes the component,
+`contract.toml` and the text catalogue.
+
+**Design calls the next stages need:**
+
+- The oracle drives the CLI's command line, never the compiler's crates, so it survives
+  every refactor up to stage 8's `main_with`. The Manifold `patina` binary must keep
+  `check`/`build <folder> --engine <checkout> --with <folder>...` and the text format of
+  diagnostics, or the oracle's reader (`runner.py`) changes with it.
+- Conformance and example folders are not mod folders. `corpus.py` writes them out
+  following the ladder, with two documented differences:
+  - every folder depends on every base pack;
+  - each mod asks for every permission node, a fixed list, because the ladder reads no
+    `mod.toml`.
+
+  `compare/` scripts, decision fragments and sources e2e assembles in Rust are not
+  covered.
+
+**Normalised, and nothing else:**
+
+- the capture's work folder (`$WORK`) and the engine checkout (`$ENGINE`), as absolute
+  paths in any line;
+- the milliseconds of `read in N ms` and `built <id> in N ms`.
+
+**Determinism.** Two pairs of captures with the same binary were each identical. The
+second pair was the baseline and a repeat in another work folder: `compare` reported "no difference in
+261 cases". A tampered record shows each kind of difference: exit code, diagnostic text
+and column, output hash, and a missing or new case.
+
+**Baseline.** `tools/oracle/baseline-207b5c6a.json` (809 KB, committed). It was
+captured with `E:/manifold-worktrees/patina-oracle/patina-207b5c6a.exe`, built with
+`cargo build --release -p patina` at f0557918 (207b5c6a plus documentation only):
+
+- sha256 of the binary: `487875d45c8c4ce9c1ce17b9ba5c397e090f4d37a4dcc0414d2c86fef969a07d`;
+- engine: `hit-region` at 71884f387c05;
+- base: `base-combined-r2` at 6d9a7c553e77.
+
+What the baseline holds:
+
+- 196 cases check and build clean. 65 have errors, which is their recorded behaviour:
+  - 64 are corpus cases, most of them mistakes;
+  - 1 is `mods/patina-quests`: `P0615 there is no item base:bread` against this base
+    checkout.
+- 109 diagnostics from `check`, and 492 files written by `build`.
+
+Compare against the same engine and base commits. `compare` treats a different engine
+or base commit as a difference.
+
+**Tests, pre-existing state.** Command:
+
+```sh
+PATINA_MANIFOLD_ENGINE=E:/manifold-worktrees/hit-region \
+PATINA_MANIFOLD_BASE=E:/manifold-worktrees/base-combined-r2 \
+RUSTUP_TOOLCHAIN=1.96.1-x86_64-pc-windows-msvc CARGO_BUILD_JOBS=12 \
+desk-lease --small --est 25m --label agn-s0 -- bellows local cargo test --workspace --no-fail-fast
+```
+
+Node v24 was present, so the corpus export test ran. Result:
+
+- 362 test binaries;
+- 2470 passed, 0 failed, 3 ignored;
+- the ignored tests are `#[ignore]` by design: `release_the_base_packs_that_hold_code`
+  (a tool), `questbook_costs` and `format_costs` (measurements).
+
+**The list of tests already failing is empty.** Later stages may not add to it.
+
+`split_tests.py --check .` is clean.
+
+`e2e/manifold` was not run. Its command, from `e2e/manifold/README.md`:
+
+```sh
+cd e2e/manifold
+MANIFOLD_HOME=<a fresh temp folder> CARGO_BUILD_JOBS=12 CARGO_TARGET_DIR=<a target folder outside the checkout> cargo test -- --nocapture
+```
+
+It needs the engine linked at `e2e/manifold/engine` (`tools/link-engine.ps1`) and
+`PATINA_MANIFOLD_BASE`.
+
+**Commits:** `oracle: a compatibility oracle for the agnostic-core split, and its baseline
+at 207b5c6a`; `proposal: stage 0 log`.
