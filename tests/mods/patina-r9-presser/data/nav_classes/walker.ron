@@ -1,0 +1,7 @@
+// What the walker fits through.
+NavClass(
+    id: "patina-r9-presser:walker",
+    width: 0.98,
+    height: 1.98,
+    medium: Walk(step: 0.5, jump: 1.0, max_drop: 3, gap: 1, can_swim: true, can_climb: true),
+)

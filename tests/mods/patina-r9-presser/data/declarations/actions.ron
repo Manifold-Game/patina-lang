@@ -1,0 +1,21 @@
+// The spotter's press: a Simulation button, so it reaches the server in the
+// player's input frames and the predicted handler hears it on both machines.
+[
+    (
+        key: "patina-r9-presser:spot",
+        kind: Button,
+        scope: Simulation,
+        contexts: [],
+        defaults: [(slot: KBM0, binding_ron: "Key(KeyF)", host: Any)],
+        category: Some("abilities"),
+        order: 22,
+        sampling: State,
+        accumulation: None,
+        consume: true,
+        a11y: (toggle: false, repeat_to_hold: None),
+        remappable: true,
+        shares_with: [],
+        command: None,
+        processors_ron: [],
+    ),
+]
