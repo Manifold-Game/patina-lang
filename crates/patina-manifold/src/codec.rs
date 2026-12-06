@@ -1139,7 +1139,10 @@ pub fn cells_size(b: &mut FnBuilder, ty: Ty, f: Local, offset: u32, k: &mut u32)
         // A data file's time, as its text: at most [`crate::data_time::MOST`].
         Ty::Time if crate::data_time::on() => {
             *k += 1;
-            b.set(ValTy::I32, patina_ir::Expr::Op(i32c(crate::data_time::MOST)))
+            b.set(
+                ValTy::I32,
+                patina_ir::Expr::Op(i32c(crate::data_time::MOST)),
+            )
         }
         other => {
             let cells = patina_ir::lower::flat(other).len() as u32;
@@ -2269,7 +2272,11 @@ pub fn encode_cells(b: &mut FnBuilder, ty: Ty, p: Local, f: Local, offset: u32, 
         // A data file's time: as a file writes one, its text [R8-5].
         Ty::Time if crate::data_time::on() => {
             let v = b.load(MemTy::F64, l(f), at(*k));
-            let text = b.call_fn(crate::data_time::WRITE, vec![l(v)], &[ValTy::I32, ValTy::I32]);
+            let text = b.call_fn(
+                crate::data_time::WRITE,
+                vec![l(v)],
+                &[ValTy::I32, ValTy::I32],
+            );
             let n64 = b.un(UnOp::ExtendU, ValTy::I32, l(text[1]));
             let next = b.call_fn(VARINT_WRITE, vec![l(p), l(n64)], &[ValTy::I32])[0];
             b.assign(p, patina_ir::Expr::Op(l(next)));

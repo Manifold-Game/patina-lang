@@ -1293,7 +1293,11 @@ impl Cx<'_> {
                     *d = d.clone().help(TIME_HELP);
                 }
                 _ => {
-                    let d = self.err("P0611", v.range, format!("`{field}` is a time, as a string"));
+                    let d = self.err(
+                        "P0611",
+                        v.range,
+                        format!("`{field}` is a time, as a string"),
+                    );
                     *d = d.clone().help(TIME_HELP);
                 }
             },

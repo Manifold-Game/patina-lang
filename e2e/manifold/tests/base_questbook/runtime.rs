@@ -228,7 +228,10 @@ fn a_repeating_quest_resets_on_the_engines_clock_and_is_claimed_again() {
     reset(&mut r);
     let book = r.whole();
     assert_eq!(book.owed.len(), 1, "{book:?}");
-    assert_eq!((book.owed[0].0.as_str(), book.owed[0].2), (quest.as_str(), 1));
+    assert_eq!(
+        (book.owed[0].0.as_str(), book.owed[0].2),
+        (quest.as_str(), 1)
+    );
     r.claim(&quest);
     assert_eq!(medals(&mut r), 8, "an unclaimed round's rewards stay hers");
     assert!(r.whole().owed.is_empty());
@@ -359,7 +362,11 @@ fn a_secret_quests_id_reaches_the_players_machine_only_once_it_is_done() {
     r.server.step_with(&mut [&mut r.ada], 10).unwrap();
     let book = r.whole();
     assert_eq!(book.open, [full("shown")], "{book:?}");
-    assert_eq!(book.counts, [(format!("{}/two", full("shown")), 1)], "{book:?}");
+    assert_eq!(
+        book.counts,
+        [(format!("{}/two", full("shown")), 1)],
+        "{book:?}"
+    );
     assert!(
         !support::sent(&mut r.server, &r.ada, "base:quest_progress--owner").is_empty(),
         "ada's client was sent her book"
@@ -371,7 +378,11 @@ fn a_secret_quests_id_reaches_the_players_machine_only_once_it_is_done() {
     let book = r.whole();
     let mut done = book.done.clone();
     done.sort();
-    assert_eq!(done, [secret.clone(), full("shown")], "counted on the server: {book:?}");
+    assert_eq!(
+        done,
+        [secret.clone(), full("shown")],
+        "counted on the server: {book:?}"
+    );
     assert!(names_secret(&mut r), "done, so revealed: sent");
     let problems = support::notices(&mut r.server);
     assert!(problems.is_empty(), "no problem: {problems:#?}");
@@ -382,9 +393,8 @@ fn a_secret_quests_id_reaches_the_players_machine_only_once_it_is_done() {
 /// (`Every("1dd")`) doesn't build: the build stops at the period's text (P0611).
 #[test]
 fn a_period_that_is_no_time_stops_the_games_build() {
-    let chapter = chapter_of(&[
-        "id: \"daily\", title: \"Daily\", at: (x: 0, y: 0), repeat: Every(\"1dd\")",
-    ]);
+    let chapter =
+        chapter_of(&["id: \"daily\", title: \"Daily\", at: (x: 0, y: 0), repeat: Every(\"1dd\")"]);
     let built = std::panic::catch_unwind(|| serve("hunt", &chapter, KINDS, &[]));
     let Err(failed) = built else {
         panic!("a period that is no time built");

@@ -88,7 +88,10 @@ pub fn read_fn(m: &mut patina_ir::Module) -> Function {
             let d64 = b.un(UnOp::ExtendU, ValTy::I32, l(d));
             let ten = b.bin64(BinOp::Mul, l(whole), i64c(10));
             b.assign(whole, Expr::Bin(BinOp::Add, ValTy::I64, l(ten), l(d64)));
-            b.assign(digits, Expr::Bin(BinOp::Add, ValTy::I32, l(digits), i32c(1)));
+            b.assign(
+                digits,
+                Expr::Bin(BinOp::Add, ValTy::I32, l(digits), i32c(1)),
+            );
             b.if_(l(point), |b| {
                 b.assign(scale, Expr::Bin(BinOp::Mul, ValTy::I64, l(scale), i64c(10)));
             });
@@ -103,10 +106,7 @@ pub fn read_fn(m: &mut patina_ir::Module) -> Function {
     let some = b.bin32(BinOp::GtS, l(digits), i32c(0));
     let n = b.un(UnOp::I64ToF64, ValTy::I64, l(whole));
     let s = b.un(UnOp::I64ToF64, ValTy::I64, l(scale));
-    let secs = b.set(
-        ValTy::F64,
-        Expr::Bin(BinOp::DivS, ValTy::F64, l(n), l(s)),
-    );
+    let secs = b.set(ValTy::F64, Expr::Bin(BinOp::DivS, ValTy::F64, l(n), l(s)));
     let units: [(&str, f64); 5] = [
         ("ms", 0.001),
         ("s", 1.0),
@@ -154,15 +154,29 @@ pub fn write_fn() -> Function {
     let secs = b.param(0);
     let ms = b.set(
         ValTy::F64,
-        Expr::Bin(BinOp::Mul, ValTy::F64, l(secs), Operand::F64(1000f64.to_bits())),
+        Expr::Bin(
+            BinOp::Mul,
+            ValTy::F64,
+            l(secs),
+            Operand::F64(1000f64.to_bits()),
+        ),
     );
     let up = b.set(
         ValTy::F64,
-        Expr::Bin(BinOp::Add, ValTy::F64, l(ms), Operand::F64(0.5f64.to_bits())),
+        Expr::Bin(
+            BinOp::Add,
+            ValTy::F64,
+            l(ms),
+            Operand::F64(0.5f64.to_bits()),
+        ),
     );
     let down = b.un(UnOp::FFloor, ValTy::F64, l(up));
     let whole = b.un(UnOp::F64ToI64, ValTy::F64, l(down));
-    let digits = b.call_fn(runtime::INT_TO_STR, vec![l(whole)], &[ValTy::I32, ValTy::I32]);
+    let digits = b.call_fn(
+        runtime::INT_TO_STR,
+        vec![l(whole)],
+        &[ValTy::I32, ValTy::I32],
+    );
     let n = b.bin32(BinOp::Add, l(digits[1]), i32c(2));
     let out = b.call_fn(runtime::ALLOC, vec![l(n), i32c(1)], &[ValTy::I32])[0];
     b.emit(Inst::Copy {

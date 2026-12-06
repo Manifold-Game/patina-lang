@@ -4344,7 +4344,10 @@ fn base_a_rounds_unclaimed_rewards_stay_claimable_after_it_resets() {
     assert!(book.claimed.is_empty(), "round 3 still to claim: {book:?}");
     claim(&mut r.run, ANNE, daily);
     assert_eq!(world.borrow().minted.len(), 2);
-    assert!(r.book(ANNE.body).owed.is_empty(), "every round owed claimed");
+    assert!(
+        r.book(ANNE.body).owed.is_empty(),
+        "every round owed claimed"
+    );
     claim(&mut r.run, ANNE, daily);
     assert_eq!(world.borrow().minted.len(), 3, "round 3's own claim");
     assert_eq!(
@@ -4457,10 +4460,7 @@ fn base_a_rounds_holder_rewards_are_given_once_at_its_first_claim_after_a_reset(
     happened(&mut r.run, &world, ANNE, Seen::Killed(PREY));
     claim(&mut r.run, ANNE, daily);
     assert_eq!(given(&world), 3, "round 3's holder's reward");
-    assert_eq!(
-        r.book(PARTY.0).claimed,
-        [format!("{daily}/{}", ANNE.id())]
-    );
+    assert_eq!(r.book(PARTY.0).claimed, [format!("{daily}/{}", ANNE.id())]);
 }
 
 /// R8-6 (the owner's decision, 2026-12-05): a secret quest's id doesn't reach the

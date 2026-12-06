@@ -376,7 +376,12 @@ fn a_struct_of_one_field_is_written_with_its_value_alone() {
         // Its one value is checked as the field's.
         (
             "(id: \"b\", title: \"B\", at: (x: 1, y: 0), repeat: Every(1)),",
-            (6, "1", "P0611", "`period` is a time, as a string".to_string()),
+            (
+                6,
+                "1",
+                "P0611",
+                "`period` is a time, as a string".to_string(),
+            ),
         ),
         // A struct of two fields is written by name.
         (
@@ -753,16 +758,25 @@ fn the_e2e_rules_mod_builds() {
 #[test]
 fn a_period_that_is_no_time_is_an_error_at_the_build() {
     for good in ["1d", "12h", "90min", "1.5s", "500ms", "3_600s", "0.5d"] {
-        let quest = format!("(id: \"b\", title: \"B\", at: (x: 1, y: 0), repeat: Every(\"{good}\")),");
-        let Some(o) = build(&with(&quest)) else { return };
+        let quest =
+            format!("(id: \"b\", title: \"B\", at: (x: 1, y: 0), repeat: Every(\"{good}\")),");
+        let Some(o) = build(&with(&quest)) else {
+            return;
+        };
         assert!(errors(&o).is_empty(), "{good}: {:#?}", errors(&o));
     }
-    for bad in ["1dd", "1x", "d", "1", "1t", "1.2.3h", "-1d", "1 d", "", ".5s", "1e3s"] {
-        let quest = format!("(id: \"b\", title: \"B\", at: (x: 1, y: 0), repeat: Every(\"{bad}\")),");
-        let Some(o) = build(&with(&quest)) else { return };
+    for bad in [
+        "1dd", "1x", "d", "1", "1t", "1.2.3h", "-1d", "1 d", "", ".5s", "1e3s",
+    ] {
+        let quest =
+            format!("(id: \"b\", title: \"B\", at: (x: 1, y: 0), repeat: Every(\"{bad}\")),");
+        let Some(o) = build(&with(&quest)) else {
+            return;
+        };
         let e = errors(&o);
         assert_eq!(
-            e.first().map(|(l, t, c, m)| (*l, t.as_str(), *c, m.clone())),
+            e.first()
+                .map(|(l, t, c, m)| (*l, t.as_str(), *c, m.clone())),
             Some((
                 6,
                 bad,
@@ -789,10 +803,16 @@ fn a_period_that_is_no_time_is_an_error_at_the_build() {
 /// write it, its seconds in a string [R8-5].
 #[test]
 fn a_times_default_is_written_as_a_file_writes_one() {
-    let types = TYPES.replace("    period: time
-", "    period: time = 1d
-");
-    let Some(o) = build_types(&types, &with("(id: \"b\", title: \"B\", at: (x: 1, y: 0), repeat: Every),")) else {
+    let types = TYPES.replace(
+        "    period: time
+",
+        "    period: time = 1d
+",
+    );
+    let Some(o) = build_types(
+        &types,
+        &with("(id: \"b\", title: \"B\", at: (x: 1, y: 0), repeat: Every),"),
+    ) else {
         return;
     };
     o.clean();
