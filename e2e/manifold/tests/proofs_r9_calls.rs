@@ -99,7 +99,7 @@ fn may_build(r: &mut Rig, edit: bool) {
     let has = r
         .server
         .with_world(move |world| {
-            let mut table = world.resource_mut::<ConnectionPermission>();
+            let table = world.resource_mut::<ConnectionPermission>();
             let mut grant = table.grant_of(peer).cloned().expect("ada's grant");
             grant.level = PermissionLevel::Player;
             grant.local_host = false;

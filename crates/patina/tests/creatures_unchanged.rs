@@ -403,12 +403,18 @@ fn mods_without_creatures_are_what_main_builds() {
 /// sum of the two above, byte for byte, but for the grapple's source, one byte under
 /// the sum (27,906, not 27,907; not traced: the two changes' source bytes are not
 /// strictly additive); shipped, the sum exactly (21,174).
+///
+/// r9/calls (2026-12-05): a call of the mod's own component on another entity
+/// (`player.CoinPurse.earn`) is no call into another mod, so a mod that makes no other
+/// keeps no player for one: the coin, which calls only its own components, 147 bytes
+/// fewer (147 shipped), r8/run-actor's growth undone, back to 33,697 / 25,166. Every
+/// other mod calls another mod and is byte for byte as it was.
 const MAIN: [(&str, (usize, usize)); 7] = [
     ("patina-nova", (40_842, 31_216)),
     ("patina-belt", (29_351, 21_719)),
     ("patina-grapple", (27_906, 21_174)),
     ("patina-towers", (72_678, 59_320)),
-    ("patina-coin", (33_844, 25_313)),
+    ("patina-coin", (33_697, 25_166)),
     ("patina-auction", (47_721, 37_069)),
     ("patina-beltworks", (35_528, 27_019)),
 ];
