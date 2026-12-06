@@ -4294,7 +4294,7 @@ except where marked]:
   rules, with one exception: a block property whose range narrows clamps (age 9 under
   `0..7` becomes 7) rather than resetting; components reset as above [O5; the clamp
   exception agreed with the save-migrations engine spec, 2026-11-08; drafts built
-  2026-11-19]. The studio's preview is not built. <!-- proof: test crates/patina-manifold/tests/src/package_test.rs::a_changed_shape_is_a_draft_of_the_next_version_and_the_ledger_is_unchanged; test crates/patina-db/tests/review_driver_versions.rs::d09_a_sessions_saves_share_one_draft_and_a_publish_records_it; test e2e/manifold/tests/proofs_r7_c_saves.rs::newer_saves_stay_offline_in_an_older_release; test e2e/manifold/tests/proofs_r7_c_saves.rs::a_block_property_whose_range_narrows_clamps; not-built the studio's release preview -->
+  2026-11-19]. The studio's preview is not built. <!-- proof: test crates/patina-backend/tests/src/ledger_test.rs::a_changed_shape_is_a_draft_of_the_next_version_and_the_ledger_is_unchanged; test crates/patina-db/tests/review_driver_versions.rs::d09_a_sessions_saves_share_one_draft_and_a_publish_records_it; test e2e/manifold/tests/proofs_r7_c_saves.rs::newer_saves_stay_offline_in_an_older_release; test e2e/manifold/tests/proofs_r7_c_saves.rs::a_block_property_whose_range_narrows_clamps; not-built the studio's release preview -->
 - A part's persist version rises when the names and types of its fields change, or when
   what the engine is told each field is changes: an enum's cases, a struct's fields, an
   optional. The shape ledger (`.patina/shapes.txt`) records both. The ledger is
