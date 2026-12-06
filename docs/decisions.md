@@ -3169,7 +3169,11 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
   an installed optional dependency loads first. Glue mods suit deep integration [X5].
   A dependency installed outside the range is skipped as a missing one is: a
   `Patch(optional: true)` aimed at its entries is skipped at the data stage, with a log
-  line, though its own data loads [R8-3; decided (owner, 2026-12-05)].
+  line, though its own data loads [R8-3; decided (owner, 2026-12-05)]. A patch without
+  `optional: true` aimed at a skipped dependency's entries is a missing target, as any
+  patch whose target doesn't exist: the load fails with an error at the patch's file and
+  line naming the target, the dependency, the range the mod takes and the version
+  installed [R9-2; decided (owner, 2026-12-05)].
   (Built since crossmod-1, the compiler's half: `if mod x { … } else { … }` is checked
   against the dependency's surface, its names exist only inside (P0621); since
   crossmod-unignore it runs, asking the engine whether the mod loaded (`calls.is-loaded`,
@@ -3177,7 +3181,7 @@ E1-E3; each call below PROVISIONAL, owner to confirm, with its alternative]:
   with its test (re-audit 2026-12-01).) A dependency's `pub block` named on a found block
   (`thing.block?.Conveyor`) is one of its names; its surface names its type's key, and a
   name two dependencies' blocks share is P0609 written bare, as a component's is [the
-  owner's decision, 2026-12-04]. <!-- proof: test crates/patina-db/tests/crossmod.rs::o_an_optional_dependencys_names_exist_only_inside_if_mod; error P0621; test crates/patina-db/tests/crossmod.rs::x5_a_dependencys_block_is_asked_of_a_found_block; test crates/patina-db/tests/crossmod.rs::x5_a_block_name_two_dependencies_share_says_which; test crates/patina-db/tests/crossmod.rs::x5_a_block_its_surface_names_no_key_for_is_refused; test crates/patina-db/tests/blocks_check.rs::a_pub_block_is_on_the_surface; test crates/patina-sema/tests/src/grade_test.rs::a_blocks_key_is_graded; test e2e/manifold/tests/crossmod.rs::an_if_mod_block_runs_only_when_the_mod_is_there; test e2e/manifold/tests/crossmod.rs::x5_an_optional_dependency_installed_outside_its_range_is_skipped; test e2e/manifold/tests/proofs_r7_c_load.rs::an_optional_dependency_loads_first_and_its_data_patch_applies_only_when_there; test e2e/manifold/tests/proofs_r9_answers.rs::an_optional_patch_of_a_dependency_outside_its_range_is_skipped; test crates/patina-db/tests/audit_deps.rs::an_optional_dependencys_component_in_a_with_is_inside_if_mod_only -->
+  owner's decision, 2026-12-04]. <!-- proof: test crates/patina-db/tests/crossmod.rs::o_an_optional_dependencys_names_exist_only_inside_if_mod; error P0621; test crates/patina-db/tests/crossmod.rs::x5_a_dependencys_block_is_asked_of_a_found_block; test crates/patina-db/tests/crossmod.rs::x5_a_block_name_two_dependencies_share_says_which; test crates/patina-db/tests/crossmod.rs::x5_a_block_its_surface_names_no_key_for_is_refused; test crates/patina-db/tests/blocks_check.rs::a_pub_block_is_on_the_surface; test crates/patina-sema/tests/src/grade_test.rs::a_blocks_key_is_graded; test e2e/manifold/tests/crossmod.rs::an_if_mod_block_runs_only_when_the_mod_is_there; test e2e/manifold/tests/crossmod.rs::x5_an_optional_dependency_installed_outside_its_range_is_skipped; test e2e/manifold/tests/proofs_r7_c_load.rs::an_optional_dependency_loads_first_and_its_data_patch_applies_only_when_there; test e2e/manifold/tests/proofs_r9_answers.rs::an_optional_patch_of_a_dependency_outside_its_range_is_skipped; test e2e/manifold/tests/proofs_r9_answers.rs::a_required_patch_of_a_dependency_outside_its_range_is_a_load_error; test crates/patina-db/tests/audit_deps.rs::an_optional_dependencys_component_in_a_with_is_inside_if_mod_only -->
 - Each release publishes its interface (everything `pub` with its types, trait contracts,
   event parameters and public data keys), written by the compiler. The studio grades
   changes against the last release as breaking, compatible or internal, and publishing
