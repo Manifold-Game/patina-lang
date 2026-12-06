@@ -1,11 +1,13 @@
 //! The host model (docs/compiler-architecture.md, "The host").
 //!
-//! A **host bundle** is four generated files from the engine: the host description
-//! (`host.json`), the WIT packages, the payload schemas (`contract.json`'s `payloads`)
-//! and the signature list (`signatures.txt`). [`HostBundle`] holds them as typed tables,
-//! with the engine's content list (`docs/engine-content`: the keys it ships).
-//! The bundle is read from text, never from a file system path, so the compiler runs
-//! the same in a browser worker; [`HostBundle::read_dir`] is the native convenience.
+//! A **host bundle** is what a host publishes of itself: the host description
+//! (`host.json`) and the WIT packages, which every host has, and two parts a host
+//! may add: the payload schemas (`contract.json`'s `payloads`) and the signature list
+//! (`signatures.txt`). Manifold publishes both, and its backend requires them.
+//! [`HostBundle`] holds them as typed tables, with the engine's content list
+//! (`docs/engine-content`: the keys it ships). The bundle is read from text, never
+//! from a file system path, so the compiler runs the same in a browser worker;
+//! [`HostBundle::read_dir`] is the native convenience.
 
 pub mod binding;
 pub mod description;
@@ -51,9 +53,12 @@ impl WitSources {
 #[derive(Clone, Debug)]
 pub struct HostBundle {
     pub description: HostDescription,
+    /// The payload schemas (`contract.json`'s `payloads`): empty when the host
+    /// publishes none.
     pub schemas: Schemas,
     pub wit: WitSources,
-    /// `manifold:core/logging.log` to `sig1:…`.
+    /// Each host function's signature hash (`manifold:core/logging.log` to
+    /// `sig1:…`): empty when the host publishes no signature list.
     pub signatures: BTreeMap<String, String>,
     /// The engine's content list (`docs/engine-content/<crate>.ron`, each file's name
     /// and text, by name): every key the engine ships with no packs loaded. The
@@ -76,20 +81,28 @@ pub fn fnv1a(bytes: &[u8], mut hash: u64) -> u64 {
 pub const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
 
 impl HostBundle {
-    /// Build a bundle from its files' text. `wit_order` is the WIT directory's `ORDER`
-    /// file (package directories, dependencies first).
+    /// Build a bundle from its files' text: the host description, the payload
+    /// schemas' `contract.json` and the signature list when the host publishes them,
+    /// and the WIT packages in dependency order. A host without a contract or a
+    /// signature list has empty [`HostBundle::schemas`] and
+    /// [`HostBundle::signatures`]; a backend that needs them says so when it is made.
     pub fn from_texts(
         host_json: &str,
-        contract_json: &str,
-        signatures_txt: &str,
+        contract_json: Option<&str>,
+        signatures_txt: Option<&str>,
         wit: WitSources,
     ) -> Result<Self, String> {
         let description = HostDescription::parse(host_json)?;
-        let contract: serde_json::Value =
-            serde_json::from_str(contract_json).map_err(|e| format!("contract.json: {e}"))?;
-        let schemas = Schemas::from_contract(&contract)?;
+        let schemas = match contract_json {
+            Some(text) => {
+                let contract: serde_json::Value =
+                    serde_json::from_str(text).map_err(|e| format!("contract.json: {e}"))?;
+                Schemas::from_contract(&contract)?
+            }
+            None => Schemas::default(),
+        };
         let mut signatures = BTreeMap::new();
-        for line in signatures_txt.lines() {
+        for line in signatures_txt.unwrap_or("").lines() {
             let line = line.trim();
             if line.is_empty() || line.starts_with('#') {
                 continue;
@@ -99,7 +112,10 @@ impl HostBundle {
             }
         }
         let mut digest = FNV_OFFSET;
-        for part in [host_json, contract_json, signatures_txt] {
+        for part in [Some(host_json), contract_json, signatures_txt]
+            .into_iter()
+            .flatten()
+        {
             digest = fnv1a(part.as_bytes(), digest);
         }
         for (_, files) in &wit.packages {
@@ -160,8 +176,8 @@ impl HostBundle {
         }
         HostBundle::from_texts(
             &read(&wit_dir.join("host.json"))?,
-            &read(&wit_dir.join("contract.json"))?,
-            &read(signatures)?,
+            Some(&read(&wit_dir.join("contract.json"))?),
+            Some(&read(signatures)?),
             wit,
         )
     }

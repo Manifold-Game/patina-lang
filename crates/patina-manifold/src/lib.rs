@@ -802,7 +802,16 @@ impl Backend {
         m.functions.iter().any(|f| any(&f.body, &ids))
     }
 
+    /// Manifold's backend over `bundle`. The parts a host bundle may leave out are
+    /// Manifold's to require: its payload schemas (`contract.json`), its signature
+    /// list (`signatures.txt`) and its brain hook tables.
     pub fn new(bundle: HostBundle) -> Result<Self, String> {
+        if bundle.schemas.payloads.is_empty() {
+            return Err("this engine's host bundle has no payload schemas (`contract.json`): Manifold's backend encodes every payload from them".into());
+        }
+        if bundle.signatures.is_empty() {
+            return Err("this engine's host bundle has no signature list (`signatures.txt`): Manifold's backend declares every host call by it".into());
+        }
         let hooks = bundle.description.brain_hooks.clone().ok_or(
             "this engine's host description lists no brain hook tables (`exports.brain_hooks`: E10, E12)",
         )?;

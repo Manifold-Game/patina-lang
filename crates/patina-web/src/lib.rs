@@ -109,8 +109,8 @@ pub fn host_from_files(files: &BTreeMap<String, String>, sdk: &str) -> Result<Ho
     }
     let bundle = HostBundle::from_texts(
         read(&format!("{WIT_DIR}/host.json"))?,
-        read(&format!("{WIT_DIR}/contract.json"))?,
-        read(SIGNATURES)?,
+        Some(read(&format!("{WIT_DIR}/contract.json"))?),
+        Some(read(SIGNATURES)?),
         wit,
     )?;
     let content = listed(files, &at(ENGINE_CONTENT), ".ron")
