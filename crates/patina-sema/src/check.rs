@@ -105,7 +105,6 @@ pub fn check_body(cx: CheckCx<'_>, component: usize, body: BodySyntax<'_>) -> Ch
         scopes: vec![Vec::new()],
         kept: Vec::new(),
         diags: Vec::new(),
-        player_only: Vec::new(),
         ret: Ty::Unit,
         fails: None,
         kind: BodyKind::Handler,
@@ -124,8 +123,7 @@ pub fn check_body(cx: CheckCx<'_>, component: usize, body: BodySyntax<'_>) -> Ch
         name_wants: None,
         old: None,
         old_ok: false,
-        predicted: false,
-        in_server: false,
+        contexts: Vec::new(),
         handler_fn: false,
         let_bound: Vec::new(),
         stmt_node: TextRange::default(),
@@ -133,17 +131,15 @@ pub fn check_body(cx: CheckCx<'_>, component: usize, body: BodySyntax<'_>) -> Ch
         waiting_loops: Vec::new(),
         timer: false,
         broken: false,
-        catch_up: false,
         pending: Vec::new(),
         closure: None,
         unwrapping: Vec::new(),
         closure_waits: false,
         loops: 0,
-        server_loops: 0,
+        context_loops: 0,
         map_ok: false,
         member_mod: None,
         taken: Vec::new(),
-        task: None,
         cell: false,
         mask: false,
         cell_at: None,
@@ -155,6 +151,9 @@ pub fn check_body(cx: CheckCx<'_>, component: usize, body: BodySyntax<'_>) -> Ch
         brush_fix: None,
         event: String::new(),
         host: Box::new(()),
+        host_waits: true,
+        ahead: false,
+        findings: 0,
     };
     // An `on every` timer's code [T5]: checked as the function it is, then given
     // its end (how long the interval is now).
@@ -168,6 +167,12 @@ pub fn check_body(cx: CheckCx<'_>, component: usize, body: BodySyntax<'_>) -> Ch
     let source = match &body {
         BodySyntax::Handler(i, _) => comp.handlers[*i].source,
         _ => None,
+    };
+    // Which body of the unit it is, as the host's rules know it.
+    let which = match &body {
+        BodySyntax::Handler(i, _) => crate::BodyRef::Handler(*i),
+        BodySyntax::Fn(i, _) | BodySyntax::HandlerFn(i, _) => crate::BodyRef::Fn(*i),
+        BodySyntax::Upgrade(_) => crate::BodyRef::Upgrade,
     };
     // A one-line function's code is its `=>` value [T2, call I].
     let arrow = match &body {
@@ -184,9 +189,7 @@ pub fn check_body(cx: CheckCx<'_>, component: usize, body: BodySyntax<'_>) -> Ch
     ) = match body {
         BodySyntax::Handler(i, h) => {
             let sig = &comp.handlers[i];
-            c.predicted = sig.predicted.is_some();
             c.broken = comp.is(KindClass::PerHandle) && sig.event == "broken";
-            c.catch_up = sig.event == "catch_up";
             (
                 &sig.params,
                 h.body(),
@@ -211,12 +214,6 @@ pub fn check_body(cx: CheckCx<'_>, component: usize, body: BodySyntax<'_>) -> Ch
             if c.cell && !c.mask {
                 c.cell_at = sig.params.first().map(|p| p.name.clone());
             }
-            if comp.hooks.iter().any(|h| {
-                h.shape == crate::brains::SlotShape::Task
-                    && h.member == crate::brains::HookMember::Fn(i)
-            }) {
-                c.task = Some(sig.name.clone());
-            }
             (
                 &sig.params,
                 f.body(),
@@ -230,9 +227,6 @@ pub fn check_body(cx: CheckCx<'_>, component: usize, body: BodySyntax<'_>) -> Ch
             let sig = &comp.fns[i];
             c.kind = BodyKind::Fn;
             c.handler_fn = true;
-            c.catch_up = sig
-                .of_handler
-                .is_some_and(|hi| comp.handlers[hi].event == "catch_up");
             (
                 &sig.params,
                 h.body(),
@@ -256,15 +250,20 @@ pub fn check_body(cx: CheckCx<'_>, component: usize, body: BodySyntax<'_>) -> Ch
         }
     };
     c.event = event.clone();
-    c.host = enter_body(
+    let start = enter_body(
         cx,
         &crate::dialect::BodyHead {
             unit: comp,
             unit_index: component,
+            which,
             kind: c.kind,
+            handler_fn: c.handler_fn,
             event: &event,
         },
     );
+    c.host = start.state;
+    c.host_waits = start.waits;
+    c.ahead = start.ahead;
     let mut params = Vec::new();
     for p in params_sig {
         let id = c.declare(&p.name, p.ty, false, p.name_range, None);
@@ -313,10 +312,6 @@ pub fn check_body(cx: CheckCx<'_>, component: usize, body: BodySyntax<'_>) -> Ch
         (None, Some(b), _) => c.block(b),
         (None, None, Some(v)) => c.arrow(v),
         (None, None, None) => Vec::new(),
-    };
-    let stmts = match timer {
-        Some(h) => c.timer_run(h, stmts),
-        None => stmts,
     };
     let stmts = match (source, params.first()) {
         (Some(setting), Some(from)) => {
@@ -369,35 +364,37 @@ pub fn check_body(cx: CheckCx<'_>, component: usize, body: BodySyntax<'_>) -> Ch
             }
             None => {
                 let at = block.map_or(syntax_range, |b| TextRange::empty(b.range().end - 1));
-                c.diags.push(match &c.task {
-                    Some(name) => task_way_out(name, at),
-                    None => Diagnostic::error(
-                        "P0319",
-                        at,
-                        format!("this function must give back {want}"),
-                    )
-                    .help("end it with `return` and the value"),
-                });
+                if !c.effect(crate::dialect::EffectAtom::NoValue { end: true }, at) {
+                    c.diags.push(
+                        Diagnostic::error(
+                            "P0319",
+                            at,
+                            format!("this function must give back {want}"),
+                        )
+                        .help("end it with `return` and the value"),
+                    );
+                }
             }
         }
     }
-    if c.kind == BodyKind::Handler {
-        c.player_only_errors(&event);
-    }
-    if c.kind == BodyKind::Upgrade {
-        upgrade_rules(&stmts, comp, &mut c.diags);
-    }
-    // The host's rules over the typed body (Manifold's block properties kept in
-    // range [B2]), then the core's own flow rules.
-    let typed = !c.diags.iter().any(|d| d.is_error());
+    // The host's rules at the body's end: the run its form's code is wrapped in
+    // (Manifold's timers), and its rules over the typed body (Manifold's handlers
+    // that use what only players have, and block properties kept in range [B2]).
+    let mut stmts = stmts;
     let code_node = block.map(|b| b.syntax()).or(arrow.map(|v| v.0));
     finish_body(
         cx,
-        crate::dialect::BodyApi::finished(&mut c, &params, &stmts, code_node, typed),
+        crate::dialect::BodyApi::finished(&mut c, &params, code_node, timer),
+        &mut stmts,
     );
-    // Unique values [A6], on a body with no other error: what it holds is handed on
-    // on every path, a look is only read, nothing is used once given.
-    if typed {
+    if c.kind == BodyKind::Upgrade {
+        upgrade_rules(&stmts, comp, &mut c.diags);
+    }
+    // Unique values [A6], on a body with no other error (a host's flow rule's
+    // findings are its own): what it holds is handed on on every path, a look is
+    // only read, nothing is used once given.
+    let errors = c.diags.iter().filter(|d| d.is_error()).count();
+    if errors == c.findings {
         let found = crate::unique::check(
             cx,
             &crate::unique::BodyIn {
@@ -437,18 +434,15 @@ pub fn check_body(cx: CheckCx<'_>, component: usize, body: BodySyntax<'_>) -> Ch
 /// The host's [`crate::dialect::Dialect::finish_body`], at the body's end: a leaf
 /// of its own, so the host's rules cost the checker's descent no stack.
 #[inline(never)]
-fn finish_body(cx: CheckCx<'_>, mut api: crate::dialect::BodyApi<'_>) {
-    cx.dialect.finish_body(&mut api);
+fn finish_body(cx: CheckCx<'_>, mut api: crate::dialect::BodyApi<'_>, stmts: &mut Vec<Stmt>) {
+    cx.dialect.finish_body(&mut api, stmts);
 }
 
-/// The host's [`crate::dialect::Dialect::enter_body`], at the body's start: the
-/// host's state for it.
+/// The host's [`crate::dialect::Dialect::enter_body`], at the body's start: what
+/// the host says of the body, and its state for it.
 #[inline(never)]
-fn enter_body(
-    cx: CheckCx<'_>,
-    head: &crate::dialect::BodyHead<'_>,
-) -> Box<dyn std::any::Any + Send> {
-    cx.dialect.enter_body(head).state
+fn enter_body(cx: CheckCx<'_>, head: &crate::dialect::BodyHead<'_>) -> crate::dialect::BodyStart {
+    cx.dialect.enter_body(head)
 }
 
 /// What the checker does for a host's body hooks ([`crate::dialect::BodyApi`]).
@@ -465,8 +459,40 @@ impl crate::dialect::BodyChecker for Cx<'_> {
         &self.event
     }
 
+    fn kind(&self) -> BodyKind {
+        self.kind
+    }
+
+    fn timer(&self) -> bool {
+        self.timer
+    }
+
+    fn handler_fn(&self) -> bool {
+        self.handler_fn
+    }
+
+    fn stmt_range(&self) -> TextRange {
+        self.stmt_node
+    }
+
+    fn in_context(&self) -> bool {
+        !self.contexts.is_empty()
+    }
+
+    fn typed(&self) -> bool {
+        !self.diags.iter().any(|d| d.is_error())
+    }
+
     fn report(&mut self, d: Diagnostic) {
         Cx::report(self, Box::new(d));
+    }
+
+    fn report_finding(&mut self, d: Diagnostic) {
+        let (before, error) = (self.diags.len(), d.is_error());
+        Cx::report(self, Box::new(d));
+        if error && self.diags.len() > before {
+            self.findings += 1;
+        }
     }
 
     fn host_state(&mut self) -> &mut (dyn std::any::Any + Send) {
@@ -475,6 +501,25 @@ impl crate::dialect::BodyChecker for Cx<'_> {
 
     fn expr(&mut self, e: ast::Expr<'_>, want: Option<Ty>) -> Expr {
         Cx::expr(self, e, want)
+    }
+
+    fn expr_ticks(&mut self, e: ast::Expr<'_>, want: Option<Ty>) -> Expr {
+        let outer = std::mem::replace(&mut self.ticks_ok, true);
+        let x = Cx::expr(self, e, want);
+        self.ticks_ok = outer;
+        x
+    }
+
+    fn blame_setting(&self, e: &Expr) -> Option<usize> {
+        Cx::blame_setting(self, e)
+    }
+
+    fn local(&self, id: LocalId) -> &Local {
+        &self.locals[id.0 as usize]
+    }
+
+    fn unfiltered_param(&self, e: &Expr) -> Option<LocalId> {
+        Cx::unfiltered_param(self, e)
     }
 
     fn args_alone(&mut self, args: &[ast::Arg<'_>]) {
@@ -607,9 +652,10 @@ struct Cx<'a> {
     /// is used, with the names of the place it was written [T2; lang-core-1].
     kept: Vec<(LocalId, Kept)>,
     diags: Vec<Diagnostic>,
-    /// Uses of members only players have on an unfiltered `Entity` parameter: the
-    /// parameter, the member and whether it was called.
-    player_only: Vec<(LocalId, String, bool)>,
+    /// How many of [`Self::diags`]' errors are a host's flow rule's findings
+    /// ([`crate::dialect::BodyApi::report_finding`]), which leave the body typed
+    /// for the core's own flow rule.
+    findings: usize,
     ret: Ty,
     /// What the body fails with, when it can [A1].
     fails: Option<Ty>,
@@ -663,12 +709,11 @@ struct Cx<'a> {
     /// The next `old.x` is the value of an `if let` or the left of `??`, where a
     /// missing value is handled.
     old_ok: bool,
-    /// A `predicted on` handler: `server { }` may stand in it [P2].
-    predicted: bool,
     /// Locals an `if let` bound (their `with` is written after a type there).
     let_bound: Vec<LocalId>,
-    /// Inside `server { }`.
-    in_server: bool,
+    /// The context blocks the code being checked is inside (`server { }`), by
+    /// their words, the innermost last.
+    contexts: Vec<String>,
     /// A handler whose code waits, checked as the function it runs as [M2].
     handler_fn: bool,
     /// The statement being checked, its line end and `;` included.
@@ -689,9 +734,6 @@ struct Cx<'a> {
     /// block's properties are read as they were and can't be written [B3;
     /// blocks-1].
     broken: bool,
-    /// The body is an `on catch_up`'s: it runs once, before anyone sees what came
-    /// back, so it can't wait [B5, dec:1342].
-    catch_up: bool,
     /// Statements the one being checked needs before it (a range's ends, worked out
     /// once before its loop): the block puts them first.
     pending: Vec<Stmt>,
@@ -706,8 +748,8 @@ struct Cx<'a> {
     /// How many loops the code being checked is inside, within its own body (a
     /// `defer` starts again from none): where `break` and `continue` may stand [M8].
     loops: u32,
-    /// Inside `server { }`: how many loops were around the block.
-    server_loops: u32,
+    /// Inside a context block: how many loops were around the block.
+    context_loops: u32,
     /// The next expression checked is where a map may stand: what it is asked of,
     /// an entry's key, or the map a loop goes over [A5]. Taken by [`Self::expr`].
     map_ok: bool,
@@ -720,9 +762,6 @@ struct Cx<'a> {
     /// of it is changed through them as through `entity.Door` [the owner's
     /// decision, 2026-12-05].
     taken: Vec<LocalId>,
-    /// The function is one a brain names as a task [H4]: its name. Every way out
-    /// says how it went.
-    task: Option<String>,
     /// A brush's `cell` or `mask` [E3]: it works out one position's answer (the
     /// block it becomes, or whether the brush paints it), and changes nothing.
     cell: bool,
@@ -752,6 +791,12 @@ struct Cx<'a> {
     event: String,
     /// The host's own state for the body ([`crate::dialect::Dialect::enter_body`]).
     host: Box<dyn std::any::Any + Send>,
+    /// Whether the body's code may wait at all, as the host says
+    /// ([`crate::dialect::BodyStart::waits`]).
+    host_waits: bool,
+    /// Whether the body's code runs ahead on a local machine outside its context
+    /// blocks ([`crate::dialect::BodyStart::ahead`]).
+    ahead: bool,
 }
 
 /// A diagnostic, built out of line: the steps of building one are temporaries, and in
@@ -1242,6 +1287,40 @@ impl Cx<'_> {
         self.diags.push(*d);
     }
 
+    /// Whether `atom`, written at `at`, is refused: by the profile's table for the
+    /// side the code is on ([`patina_host::surface::SideDecl::refuses`]), else by
+    /// the host's rules ([`crate::dialect::Dialect::effect`]). Either says why.
+    /// Out of line, as diagnostics are: it is asked on the expression path.
+    #[inline(never)]
+    fn effect(&mut self, atom: crate::dialect::EffectAtom<'_>, at: TextRange) -> bool {
+        if let Some(r) = self.side_refusal(atom.name()) {
+            let mut d = Diagnostic::error(crate::diag::code_of(&r.code), at, r.message.clone());
+            if let Some(h) = &r.help {
+                d = d.help(h.clone());
+            }
+            self.report(Box::new(d));
+            return true;
+        }
+        let dialect = self.cx.dialect;
+        let mut api = crate::dialect::BodyApi::new(self);
+        dialect.effect(&mut api, &atom, at) == crate::dialect::Verdict::Refused
+    }
+
+    /// What the profile's side table says of effect `name` for the code being
+    /// checked: on the innermost context block's side, else its unit's.
+    fn side_refusal(&self, name: &str) -> Option<&patina_host::surface::Refusal> {
+        let profile = &self.cx.prelude.surface;
+        let side = match self.contexts.last() {
+            Some(word) => profile.contexts.get(word).map(|c| c.side.as_str()),
+            None => profile
+                .sides
+                .iter()
+                .find(|(_, d)| d.role == self.component.side)
+                .map(|(k, _)| k.as_str()),
+        }?;
+        profile.sides.get(side)?.refuses.get(name)
+    }
+
     fn declare(
         &mut self,
         name: &str,
@@ -1382,15 +1461,10 @@ impl Cx<'_> {
     fn loop_exit(&mut self, node: &SyntaxNode, word: &str) -> Option<Stmt> {
         let at = TextRange::new(node.range.start, node.range.start + word.len() as u32);
         if self.loops == 0 {
-            if self.in_server && self.server_loops > 0 {
-                self.report(diag(|| {
-                    Diagnostic::error(
-                        "P0919",
-                        at,
-                        format!("`{word}` can't reach out of `server {{ }}` to the loop around it"),
-                    )
-                    .help("the player's machine skips the block, so the loop would go on there: decide in the loop, outside the block")
-                }));
+            if !self.contexts.is_empty()
+                && self.context_loops > 0
+                && self.effect(crate::dialect::EffectAtom::LeaveContext(word), at)
+            {
             } else if self.in_defer {
                 let what = if word == "break" {
                     "leave a loop"
@@ -1558,14 +1632,13 @@ impl Cx<'_> {
                 self.place(place_expr)?
             }
         };
-        if let Ty::Amount(am) = place_ty {
-            let coins = self.cx.amounts[am as usize].to_ascii_lowercase();
-            self.report(diag(|| Diagnostic::error(
-                            "P0707",
-                            place_expr.range(),
-                            format!("`{place_name}` holds {coins}, which can only be minted or merged, never added to or set."),
-                        )
-                        .help(format!("merge an amount into it: `{place_name}.merge(…)`"))));
+        if self.effect(
+            crate::dialect::EffectAtom::Assign {
+                ty: place_ty,
+                name: &place_name,
+            },
+            place_expr.range(),
+        ) {
             return None;
         }
         // `*=` and `/=` scale a float or a quantity by a plain number [C6, B8]; any
@@ -1800,6 +1873,9 @@ impl Cx<'_> {
         match self.component.event(&name.text) {
             Some((i, ev)) => {
                 let (ev_name, public, params) = (ev.name.clone(), ev.public, ev.params.clone());
+                if self.effect(crate::dialect::EffectAtom::Emit(i), name.range) {
+                    return None;
+                }
                 let args = self.args(&ev_name, &params, &e.args(), range);
                 Some(Stmt::Emit {
                     event: i,
@@ -1858,20 +1934,19 @@ impl Cx<'_> {
                     self.expect(e, ret, "the value given back");
                 }
             }
-            (None, BodyKind::Fn) if self.ret != Ty::Unit && !self.ret.is_error() => {
+            // The host's rules first (Manifold's tasks say how they went [H4]).
+            (None, BodyKind::Fn)
+                if self.ret != Ty::Unit
+                    && !self.ret.is_error()
+                    && !self.effect(crate::dialect::EffectAtom::NoValue { end: false }, range) =>
+            {
                 let want = self.a(self.ret);
-                let task = self.task.clone();
-                self.report(diag(|| match task.as_deref() {
-                    Some(name) => task_way_out(name, range).fix(
-                        "Return .failed",
-                        TextRange::empty(range.end),
-                        " .failed",
-                    ),
-                    None => Diagnostic::error(
+                self.report(diag(|| {
+                    Diagnostic::error(
                         "P0319",
                         range,
                         format!("this function must give back {want}"),
-                    ),
+                    )
                 }));
             }
             _ => {}
@@ -2061,11 +2136,9 @@ impl Cx<'_> {
     /// can, a loop that never waits is no mistake to warn about [M8].
     fn could_wait(&self) -> bool {
         self.component.is_attached()
-            && self.component.client.is_none()
-            && !self.predicted
+            && self.host_waits
             && self.closure.is_none()
             && !self.in_defer
-            && !self.catch_up
             && !self.start_args
             && self.fails.is_none()
     }
@@ -2836,35 +2909,17 @@ impl Cx<'_> {
     fn context_stmt(&mut self, sv: ast::ContextBlock<'_>, range: TextRange) -> Option<Stmt> {
         self.cx.prelude.words().context(sv)?;
         let at = sv.keyword().map_or(range, |k| k.range);
-        let word = sv
-            .keyword()
-            .map_or("server", |k| k.text.as_str())
-            .to_string();
-        if !self.predicted {
-            self.report(diag(|| Diagnostic::error(
-                            "P0831",
-                            at,
-                            format!("`{word} {{ }}` belongs in a predicted handler: everything else already runs only on the server"),
-                        )
-                        .help("take the block's lines out of it")));
-        } else if self.in_server {
-            self.report(diag(|| {
-                Diagnostic::error(
-                    "P0840",
-                    at,
-                    format!("this is already inside `{word} {{ }}`"),
-                )
-            }));
-        }
-        let before = std::mem::replace(&mut self.in_server, true);
-        // The player's machine skips the block, so a loop outside it can't be left
-        // or turned from inside it: the two machines would disagree [P3].
+        let word = sv.keyword()?.text.clone();
+        self.effect(crate::dialect::EffectAtom::Context(&word), at);
+        self.contexts.push(word);
+        // Code elsewhere skips the block, so a loop outside it is left or turned
+        // from inside it only as the host's rules say ([`EffectAtom::LeaveContext`]).
         let loops = std::mem::replace(&mut self.loops, 0);
-        let outer = std::mem::replace(&mut self.server_loops, loops);
+        let outer = std::mem::replace(&mut self.context_loops, loops);
         let body = sv.body().map(|b| self.block(b)).unwrap_or_default();
-        self.server_loops = outer;
+        self.context_loops = outer;
         self.loops = loops;
-        self.in_server = before;
+        self.contexts.pop();
         Some(Stmt::Server { body, range })
     }
 
@@ -5030,6 +5085,9 @@ impl Cx<'_> {
         let Some(inner) = inner else {
             return error_expr(range);
         };
+        if self.effect(crate::dialect::EffectAtom::Start, range) {
+            return error_expr(range);
+        }
         self.starting = true;
         let outer = std::mem::replace(&mut self.start_args, true);
         let x = self.expr(inner, None);
@@ -7262,15 +7320,10 @@ impl Cx<'_> {
         how: How,
     ) -> Expr {
         let member = f.member;
-        // A team's members change only in a team kind's code [M6; client-team]: here,
-        // after the arguments, not in `host_member`, whose frame is a level of every
-        // nested host call (batch K's review_depth; batch L).
-        if matches!(
-            member.target.as_deref(),
-            Some("Team.join" | "Team.leave" | "Team.disband")
-        ) {
-            self.team_change(&member.name, n.range);
-        }
+        // The host's rules for a call of its member: here, after the arguments, not
+        // in `host_member`, whose frame is a level of every nested host call (batch
+        // K's review_depth; batch L). The call is made whatever they say.
+        self.effect(crate::dialect::EffectAtom::HostCall(&member), n.range);
         let fails = member.fails.is_some();
         let e = self.host_call_of(receiver, member, checked, n.range, range);
         // A host function that can fail is handled as a mod's is [A1].
@@ -7748,6 +7801,9 @@ impl Cx<'_> {
                 ),
                 None,
             );
+        }
+        if self.effect(crate::dialect::EffectAtom::AddUnit(ci), t.range) {
+            return error_expr(range);
         }
         let entity = body_of(*receiver, Ty::Entity);
         Expr {
@@ -8639,9 +8695,9 @@ impl Cx<'_> {
     /// cost, so the entity is worked out once more for the call.
     fn held_call(&self, e: &Expr) -> Option<Stmt> {
         use crate::items::Held;
-        // Predicted code outside `server { }` spawns nothing, so nothing it calls on
-        // is still to come.
-        if self.predicted && !self.in_server {
+        // Code that runs ahead on a local machine, outside a context block, spawns
+        // nothing, so nothing it calls on is still to come.
+        if self.ahead && self.contexts.is_empty() {
             return None;
         }
         // The entity the call is on, what of it, and the call's own values.
@@ -10399,13 +10455,30 @@ impl Cx<'_> {
             .map(|m| Box::new(m.clone()))
     }
 
+    /// The host's rules asked of member `n` of `receiver`, which the host gives
+    /// its type no member of ([`crate::dialect::Query::Member`]): whether they
+    /// answered it (and said what is wrong).
+    #[inline(never)]
+    fn host_member_query(&mut self, receiver: &Expr, n: &SyntaxToken, called: bool) -> bool {
+        let dialect = self.cx.dialect;
+        let mut api = crate::dialect::BodyApi::new(self);
+        dialect
+            .resolve(
+                &mut api,
+                crate::dialect::Query::Member {
+                    receiver,
+                    name: n,
+                    called,
+                },
+            )
+            .is_some()
+    }
+
     /// The host gives `receiver`'s type no member `n` (see [`Self::member`]).
     fn no_member(&mut self, receiver: &Expr, n: &SyntaxToken, called: bool) {
-        // Something only players have, on a parameter that could be any entity.
-        if let Some(id) = self.unfiltered_param(receiver)
-            && self.cx.prelude.member(Ty::Player, &n.text).is_some()
-        {
-            self.player_only.push((id, n.text.clone(), called));
+        // A member the host's rules know (Manifold's: what only players have, on a
+        // parameter that could be any entity).
+        if self.host_member_query(receiver, n, called) {
             return;
         }
         let known: Vec<String> = self
@@ -11373,6 +11446,9 @@ impl Cx<'_> {
         range: TextRange,
         how: How,
     ) -> Expr {
+        if self.effect(crate::dialect::EffectAtom::RemoteCall, n.range) {
+            return error_expr(range);
+        }
         // Client code reads a synced var or a setting of a component on another
         // entity, or on its world's, realm's or experience's carrier, as this
         // machine holds it [D3].
@@ -14524,37 +14600,6 @@ impl Cx<'_> {
         }
     }
 
-    /// `team.join(p)`, `team.leave(p)` and `team.disband()` [M6; client-team]:
-    /// membership is the team's own state, so only its components change it: the
-    /// code of a component that is a team kind, its key declared in the mod's
-    /// `data/team_kinds/` (P0871).
-    #[inline(never)]
-    fn team_change(&mut self, name: &str, at: TextRange) {
-        let prelude = self.cx.prelude;
-        let key = format!(
-            "{}:{}",
-            prelude.key_ns(&prelude.module),
-            crate::items::snake(&self.component.name)
-        );
-        if self.component.is_attached() && self.cx.assets.has(&key, "team_kind") {
-            return;
-        }
-        let comp = self.component.name.clone();
-        let name = name.to_string();
-        self.report(diag(|| {
-            Diagnostic::error(
-                "P0871",
-                at,
-                format!(
-                    "`{name}` changes a team's members, which only a team kind's component does, and `{comp}` isn't one"
-                ),
-            )
-            .help(format!(
-                "declare `{key}` in `data/team_kinds/` to make `{comp}` a kind of team, or have that kind's component do it"
-            ))
-        }));
-    }
-
     /// `input.held(@a)` and `input.value(@a)` [P1, D5; client-team]: a Local action is
     /// client code's alone (P0514), and a button has no value to read (P0515). An
     /// action whose declaration says neither is let through.
@@ -14709,65 +14754,6 @@ impl Cx<'_> {
             },
             ty: item,
             range,
-        }
-    }
-
-    /// A block's `on every` [B4]: the engine's, set when the mod loads, so how
-    /// often (and the chance) may use only the block's settings and numbers. Its
-    /// code runs whenever the engine says: nothing reads the interval at a run.
-    fn block_timer(&mut self, h: ast::Handler<'_>) {
-        let Some(written) = h.interval() else {
-            return;
-        };
-        // `on every 6min..10min`: a wait drawn between two times.
-        let parts: Vec<ast::Expr<'_>> = match written.kind() {
-            AK::Binary {
-                lhs: Some(l),
-                op,
-                rhs: Some(r),
-            } if op.text == ".."
-                && h.every_random().is_none()
-                && self.cx.prelude.words().chance(h).is_none() =>
-            {
-                vec![l, r]
-            }
-            _ => vec![written],
-        };
-        for x in parts {
-            self.ticks_ok = true;
-            let e = self.expr(x, Some(Ty::Time));
-            self.ticks_ok = false;
-            if !e.ty.is_error() && e.ty != Ty::Time {
-                let what = self.a(e.ty);
-                let at = x.range();
-                self.report(diag(|| {
-                    Diagnostic::error(
-                        "P0510",
-                        at,
-                        format!("`every` takes a time, but this is {what}."),
-                    )
-                    .help("say how long between runs: `on every ~8min`")
-                }));
-            }
-        }
-        // A name that is no setting (P0471) and a chance outside 0 to 1 (P0470) leave
-        // the timer with no form, and are said where the item is read
-        // ([`crate::blocks::timer_refused`]). Said here: a chance whose value is in
-        // range but isn't a float.
-        let words = self.cx.prelude.words();
-        let formed = crate::blocks::timer_form(h, words, self.component).is_some();
-        if let Some(c) = words.chance(h) {
-            let e = self.expr(c, Some(Ty::Float));
-            if formed && !e.ty.is_error() && e.ty != Ty::Float {
-                let at = c.range();
-                self.report(diag(|| {
-                    Diagnostic::error(
-                        "P0470",
-                        at,
-                        "a chance is a number from 0 to 1: `chance: 0.05` is one roll in twenty",
-                    )
-                }));
-            }
         }
     }
 
@@ -15786,31 +15772,21 @@ impl Cx<'_> {
         binary_of(op, a, b, ty, range)
     }
 
-    /// P0882: an item's handler waits in its own code [items-1]. Out of line: `may_wait`
-    /// sits on the expression path, whose frames the depth tests bound.
-    #[inline(never)]
-    fn item_waits(&mut self, at: TextRange, what: &str) {
-        self.report(diag(|| {
-            Diagnostic::error(
-                "P0882",
-                at,
-                format!("{what}, and an item's handler doesn't wait in this compiler yet"),
-            )
-            .help("put the waiting part in a function and `start` it: the task belongs to the item, and ends when it stops being active")
-        }));
-    }
-
     /// Whether a wait may stand here: in a component's function (not a struct's or an
     /// extended type's), one that can't fail, or a handler's or a timer's own code,
     /// which runs as a task; never among a started call's arguments or inside `defer`
     /// [M2, A2, A4, H5, T5].
     fn may_wait(&mut self, at: TextRange, what: &str) {
-        // A task an item starts belongs to the item, and ends when the item stops
-        // being active; its handlers' own code doesn't wait yet [O6; items-1].
-        if self.component.is(KindClass::PerHandleWithState)
-            && (self.timer || self.kind == BodyKind::Handler || self.handler_fn)
-        {
-            self.item_waits(at, what);
+        use crate::dialect::{EffectAtom, WaitStage};
+        // The host's rules first where the body's code can't wait at all (a task
+        // Manifold's item starts belongs to the item [O6; items-1]).
+        if self.effect(
+            EffectAtom::Wait {
+                stage: WaitStage::Body,
+                what,
+            },
+            at,
+        ) {
             return;
         }
         // A closure computes a value and nothing else [T3]: said alone, since the
@@ -15864,15 +15840,15 @@ impl Cx<'_> {
                 }
             }
         }
-        if self.catch_up && (self.kind == BodyKind::Handler || self.handler_fn) {
-            self.report(diag(|| {
-                Diagnostic::error(
-                    "P0885",
-                    at,
-                    format!("{what}, and `on catch_up` can't wait: it runs once, as what was away comes back"),
-                )
-                .help("change the state at once, from `missed` and `away`; to do something over time, `start` a function that waits")
-            }));
+        // The host's rules where the body's own code can't wait (Manifold's `on
+        // catch_up` [B5]).
+        if self.effect(
+            EffectAtom::Wait {
+                stage: WaitStage::Code,
+                what,
+            },
+            at,
+        ) {
             return;
         }
         if let Holder::Struct(_) | Holder::Extend(_) | Holder::Free = self.component.holder {
@@ -15900,15 +15876,15 @@ impl Cx<'_> {
                 Diagnostic::error("P0805", at, format!("{what}, and a `defer` can't wait"))
                     .help("a `defer` cleans up at once, however its block ends")
             }));
-        } else if self.predicted {
-            // Designed (examples/scripts/08-grapple/mistakes/q2): the fix takes
-            // the wait's statement out.
-            self.report(diag(|| Diagnostic::error("P0838", at, "`predicted` code can't `wait`.")
-                    .help("If the server disagrees, the player's machine must undo it at once. For something over time, use an engine motion or a timer.")
-                    .fix("Remove the wait", self.stmt_node, String::new())));
-        } else if (self.timer || self.kind == BodyKind::Handler) && self.component.on_editor() {
-            // Editor code never waits [E4, E5]: the editor's check says so at the
-            // wait itself (P0951), as it does in an editor's function.
+        } else if self.effect(
+            EffectAtom::Wait {
+                stage: WaitStage::Statement,
+                what,
+            },
+            at,
+        ) {
+            // The host's rules for the statement's code (Manifold's predicted and
+            // editor code [P2, E4]).
         } else if (self.timer || self.kind == BodyKind::Handler) && self.start_args {
             // A handler or a timer whose own code waits runs as a task [M2, T5]. A
             // started call's arguments are worked out by the run that starts it,
@@ -15923,15 +15899,15 @@ impl Cx<'_> {
                 )
                 .help("make the waiting call inside the started function")
             }));
-        } else if self.timer && self.component.is(KindClass::PerHandle) {
-            self.report(diag(|| {
-                Diagnostic::error(
-                    "P0806",
-                    at,
-                    format!("{what}, and a block's timer can't wait in this compiler yet"),
-                )
-                .help("put the waiting part in a function and `start` it: the task is owned by the block's cell")
-            }));
+        } else if self.effect(
+            EffectAtom::Wait {
+                stage: WaitStage::Run,
+                what,
+            },
+            at,
+        ) {
+            // The host's rules for a run it keeps itself (Manifold's block timers
+            // [B4]).
         } else if self.timer || self.kind == BodyKind::Handler {
             // Every other handler or timer whose code waits runs it as a task: one
             // that reaches here waits where its run can't tell it does.
@@ -15955,177 +15931,6 @@ impl Cx<'_> {
                 )
             }));
         }
-    }
-
-    /// An `on every` timer's function [T5], around the handler's code `body`. The
-    /// engine keeps when each timer runs next and hands a mod its due timers; the
-    /// mod runs this for each and tells the engine how long until the next run.
-    /// So: the interval, read once and first, with the component's settings and
-    /// vars in reach; and the code, when the host says it runs. It does not for an
-    /// interval that is no time above zero, nor for a timer the engine is only
-    /// starting. The interval read is the one the engine is answered after the
-    /// code: code that changes its own interval is felt at the next run.
-    fn timer_run(&mut self, h: ast::Handler<'_>, body: Vec<Stmt>) -> Vec<Stmt> {
-        if self.component.is(KindClass::PerHandle) {
-            self.block_timer(h);
-            return body;
-        }
-        let Some(written) = h.interval() else {
-            if let [word] = h.event().as_slice()
-                && word.text == "start"
-            {
-                return self.start_run(h, body);
-            }
-            return self.tick_run(h, body);
-        };
-        let range = written.range();
-        let text = crate::items::site_words(written.0);
-        let x = self.expr(written, None);
-        let interval = if x.ty == Ty::Time || x.ty.is_error() {
-            x
-        } else if x.ty == Ty::Rate {
-            // Designed (examples/scripts/04-tower-defense/mistakes/t1): a rate is how
-            // often, and `every` takes how long between.
-            let fixed = match written.kind() {
-                AK::Name(_) | AK::Field { .. } | AK::Literal(_) | AK::Paren(_) => {
-                    format!("1 / {text}")
-                }
-                _ => format!("1 / ({text})"),
-            };
-            // With a setting's own default, what that comes to.
-            let example = self.blame_setting(&x).and_then(|i| {
-                let s = &self.component.settings[i];
-                match s.init {
-                    Const::Float(bits) if f64::from_bits(bits) > 0.0 => Some(format!(
-                        " With {}, that's every {}s.",
-                        s.init_text,
-                        seconds(1.0 / f64::from_bits(bits))
-                    )),
-                    _ => None,
-                }
-            });
-            self.report(diag(|| {
-                Diagnostic::error(
-                    "P0510",
-                    range,
-                    format!("`every` takes a time, but `{text}` is a rate (per second)."),
-                )
-                .help(format!(
-                    "The time between runs is one over the rate: `every {fixed}`.{}",
-                    example.unwrap_or_default()
-                ))
-                .fix(format!("Use {fixed}"), range, fixed.clone())
-            }));
-            error_expr(range)
-        } else {
-            let what = self.a(x.ty);
-            self.report(diag(|| {
-                Diagnostic::error(
-                    "P0510",
-                    range,
-                    format!("`every` takes a time, but this is {what}."),
-                )
-                .help("say how long between runs: `on every 0.5s`")
-            }));
-            error_expr(range)
-        };
-        let Some(runs) = self.cx.prelude.member(Ty::Entity, "timer_runs") else {
-            // A host with no timers: the code is checked, and never run.
-            return body;
-        };
-        let missing = runs
-            .target
-            .is_none()
-            .then(|| "this host has no timers".to_string());
-        // The statement is the interval's: a line of the function's own, where the
-        // interval is read and a failure reading it is said.
-        vec![Stmt::If {
-            cond: Expr {
-                kind: ExprKind::HostCall {
-                    binding: runs.id,
-                    receiver: Box::new(Expr {
-                        kind: ExprKind::SelfEntity,
-                        ty: Ty::Entity,
-                        range,
-                    }),
-                    args: vec![interval],
-                    missing,
-                },
-                ty: Ty::Bool,
-                range,
-            },
-            then: body,
-            otherwise: Vec::new(),
-            range,
-        }]
-    }
-
-    /// `on tick`'s run [T5; dec:803]: a timer whose interval is the shortest the
-    /// engine keeps, one tick (any time above zero shorter than a tick comes to one).
-    fn tick_run(&mut self, h: ast::Handler<'_>, body: Vec<Stmt>) -> Vec<Stmt> {
-        let range = h.event_range();
-        let Some(runs) = self.cx.prelude.member(Ty::Entity, "timer_runs") else {
-            return body;
-        };
-        let missing = runs
-            .target
-            .is_none()
-            .then(|| "this host has no timers".to_string());
-        vec![Stmt::If {
-            cond: Expr {
-                kind: ExprKind::HostCall {
-                    binding: runs.id,
-                    receiver: Box::new(Expr {
-                        kind: ExprKind::SelfEntity,
-                        ty: Ty::Entity,
-                        range,
-                    }),
-                    args: vec![Expr {
-                        kind: ExprKind::Float(1e-9f64.to_bits()),
-                        ty: Ty::Time,
-                        range,
-                    }],
-                    missing,
-                },
-                ty: Ty::Bool,
-                range,
-            },
-            then: body,
-            otherwise: Vec::new(),
-            range,
-        }]
-    }
-
-    /// `on start`'s run [D5]: its timer's code runs on the engine's starting row
-    /// alone, and the timer then waits longer than any world lasts.
-    fn start_run(&mut self, h: ast::Handler<'_>, body: Vec<Stmt>) -> Vec<Stmt> {
-        let range = h.event_range();
-        let Some(starts) = self.cx.prelude.member(Ty::Entity, "timer_starts") else {
-            return body;
-        };
-        let missing = starts
-            .target
-            .is_none()
-            .then(|| "this host has no timers".to_string());
-        vec![Stmt::If {
-            cond: Expr {
-                kind: ExprKind::HostCall {
-                    binding: starts.id,
-                    receiver: Box::new(Expr {
-                        kind: ExprKind::SelfEntity,
-                        ty: Ty::Entity,
-                        range,
-                    }),
-                    args: Vec::new(),
-                    missing,
-                },
-                ty: Ty::Bool,
-                range,
-            },
-            then: body,
-            otherwise: Vec::new(),
-            range,
-        }]
     }
 
     /// A waiting timer's run [T5; dec:806-808]: when the task its code is
@@ -16980,54 +16785,6 @@ impl Cx<'_> {
             }
         }
     }
-
-    /// One error per unfiltered `Entity` parameter used for what only players have.
-    fn player_only_errors(&mut self, event: &str) {
-        let mut seen: Vec<LocalId> = Vec::new();
-        for (id, _, _) in &self.player_only {
-            if !seen.contains(id) {
-                seen.push(*id);
-            }
-        }
-        for id in seen {
-            let local = &self.locals[id.0 as usize];
-            let mut uses: Vec<(bool, String)> = Vec::new();
-            for (x, m, called) in &self.player_only {
-                if *x == id && !uses.iter().any(|(_, u)| u == m) {
-                    uses.push((*called, m.clone()));
-                }
-            }
-            // Calls first, then fields.
-            uses.sort_by_key(|(called, _)| !*called);
-            let named: Vec<String> = uses
-                .iter()
-                .map(|(_, m)| format!("`{}.{m}`", local.name))
-                .collect();
-            let list = match named.as_slice() {
-                [one] => one.clone(),
-                [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
-                [] => continue,
-            };
-            let thing = noun(&self.component.name);
-            let verb = format!("{event}s");
-            self.report(diag(|| Diagnostic::error(
-                    "P0505",
-                    local.range,
-                    format!(
-                        "`{}` could be any entity, but this block calls {list}, which only players have.",
-                        local.name
-                    ),
-                )
-                .help(format!(
-                    "Add `: Player` so this block only runs when a player {verb} the {thing}."
-                ))
-                .fix(
-                    "Add : Player",
-                    TextRange::empty(local.range.end),
-                    ": Player".to_string(),
-                )));
-        }
-    }
 }
 
 /// The first statement of a handler that hears a placed thing's event
@@ -17147,17 +16904,6 @@ fn waits_in(body: &[Stmt]) -> bool {
         !waits
     });
     waits
-}
-
-/// A number of seconds as a message writes it: `0.5`, `2`, `0.333`.
-fn seconds(s: f64) -> String {
-    let text = format!("{s:.3}");
-    let text = text.trim_end_matches('0').trim_end_matches('.');
-    if text.is_empty() {
-        "0".into()
-    } else {
-        text.into()
-    }
 }
 
 /// The unit a plain number is offered where a quantity of type `want` is wanted.
@@ -17506,17 +17252,6 @@ fn noun_words(component: &str) -> String {
     out
 }
 
-/// What a component is, for messages: its name's last word (`LockedDoor` is a door).
-fn noun(component: &str) -> String {
-    let start = component
-        .char_indices()
-        .filter(|(_, c)| c.is_ascii_uppercase())
-        .map(|(i, _)| i)
-        .next_back()
-        .unwrap_or(0);
-    component[start..].to_ascii_lowercase()
-}
-
 /// A statement's range without its line end: from its first token to its last.
 fn statement_range(node: &patina_syntax::SyntaxNode) -> TextRange {
     let mut first = None;
@@ -17595,17 +17330,6 @@ const DIRECTIONS: &[&str] = &["up", "down", "north", "south", "east", "west"];
 
 fn computes_only(holder: Holder) -> bool {
     matches!(holder, Holder::Struct(_) | Holder::Extend(Ty::Struct(_)))
-}
-
-/// A way out of a task that doesn't say how it went: a bare `return`, or the end
-/// of its body [H4].
-fn task_way_out(name: &str, at: TextRange) -> Diagnostic {
-    Diagnostic::error(
-        "P0493",
-        at,
-        format!("`{name}` is a task: every way out says how it went."),
-    )
-    .help("Return `.done` or `.failed`, so the brain knows whether to carry on or choose again.")
 }
 
 /// What a text literal is checked as: where a `text?` or a `string?` is wanted, the

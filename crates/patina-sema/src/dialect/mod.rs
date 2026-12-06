@@ -95,6 +95,7 @@ pub use body::{BodyApi, HostCall, HostForm, HostFormCall};
 pub use api::{
     BodyHead, BodyIn, BodyStart, EffectAtom, EffectSite, HandlerEffects, HandlerForm, HandlerHead,
     ItemApi, ItemStep, MadeIn, Mark, ModBodies, ModOutputs, ModSigs, Query, Summaries, SurfaceItem,
+    Verdict, WaitStage,
 };
 pub use codes::{CORE_CODES, CodeInfo, check_codes};
 
@@ -172,21 +173,24 @@ pub trait Dialect: Send + Sync {
         None
     }
 
-    /// An effect the checker judges where it is written (a write, an `emit`, a wait,
-    /// a host call), after the core's own rules for the body's context.
-    ///
-    /// Not called yet (bridge(stage 4): the checker's game rules at each effect
-    /// move here).
+    /// An effect the checker judges where it is written (a wait, an assignment, an
+    /// `emit`, a host call, a context block: [`EffectAtom`]), after the profile's
+    /// side table refused nothing: [`Verdict::Refused`] when the host said why it
+    /// can't stand there, and the core says nothing more of it.
     #[inline(never)]
-    fn effect(&self, cx: &mut BodyApi<'_>, atom: &EffectAtom, at: TextRange) {
+    fn effect(&self, cx: &mut BodyApi<'_>, atom: &EffectAtom<'_>, at: TextRange) -> Verdict {
         let _ = (cx, atom, at);
+        Verdict::Pass
     }
 
-    /// A body's check ends, before the core's unique-value pass: per-body flow rules
-    /// over its typed code (Manifold's block properties kept in range [B2]).
+    /// A body's code is checked, before the core's unique-value pass: the run the
+    /// host wraps a handler form's code in (Manifold's timers), which may change
+    /// `stmts`, and per-body rules over the typed code (Manifold's handlers that
+    /// use what only players have [F2], and block properties kept in range [B2]).
+    /// A flow rule's finding is said with [`BodyApi::report_finding`].
     #[inline(never)]
-    fn finish_body(&self, cx: &mut BodyApi<'_>) {
-        let _ = cx;
+    fn finish_body(&self, cx: &mut BodyApi<'_>, stmts: &mut Vec<crate::thir::Stmt>) {
+        let _ = (cx, stmts);
     }
 
     /// Every body is checked: the bodies the host's rules make of them, each with

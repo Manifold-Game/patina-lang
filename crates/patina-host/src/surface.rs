@@ -340,6 +340,49 @@ pub struct ModifierArg {
 pub struct SideDecl {
     /// What the side is to the core.
     pub role: SideRole,
+    /// The effects code on this side can't make, by the effect's name
+    /// ([`EFFECTS`]), each with what the checker says where one is written. Code is
+    /// on its unit's side, or in a context block on the block's. The checker asks
+    /// this table before the host's own rules (its dialect), so a host whose sides
+    /// differ only in what they may do needs no code:
+    ///
+    /// ```json
+    /// "sides": {
+    ///   "host":    { "role": "authority" },
+    ///   "preview": { "role": "local", "refuses": {
+    ///     "wait": { "code": "T0001", "message": "preview code runs at once: it can't wait" }
+    ///   } }
+    /// }
+    /// ```
+    pub refuses: BTreeMap<String, Refusal>,
+}
+
+/// The effects a side's table may refuse ([`SideDecl::refuses`]), by name: a wait, an
+/// assignment, an `emit`, a `start`, a host call, a call on another carrier, adding a
+/// unit, opening a context block, leaving one by `break` or `continue`, and a
+/// function that gives back no value where it must.
+pub const EFFECTS: &[&str] = &[
+    "wait",
+    "assign",
+    "emit",
+    "start",
+    "host_call",
+    "remote_call",
+    "add_unit",
+    "context",
+    "leave_context",
+    "no_value",
+];
+
+/// What the checker says where a side refuses an effect ([`SideDecl::refuses`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Refusal {
+    /// The error's code: the host's own.
+    pub code: String,
+    /// The error's message.
+    pub message: String,
+    /// A line of help after it, if any.
+    pub help: Option<String>,
 }
 
 /// What a side is to the core.
@@ -527,6 +570,7 @@ impl SurfaceProfile {
                 word.clone(),
                 SideDecl {
                     role: tag(s, "role", &word, SideRole::parse)?,
+                    refuses: refusals(s, &word)?,
                 },
             );
         }
@@ -725,6 +769,39 @@ fn entries<'j>(
         Some(Json::Object(m)) => Ok(m.iter().map(|(w, v)| (w.clone(), v)).collect()),
         Some(_) => Err(format!("surface: `{key}` is not an object of words")),
     }
+}
+
+/// Side `word`'s table of refusals ([`SideDecl::refuses`]; none: empty).
+fn refusals(j: &Json, word: &str) -> Result<BTreeMap<String, Refusal>, String> {
+    let mut out = BTreeMap::new();
+    let table = match j.get("refuses") {
+        None | Some(Json::Null) => return Ok(out),
+        Some(Json::Object(m)) => m,
+        Some(_) => return Err(format!("surface: `{word}`: `refuses` is not an object")),
+    };
+    for (effect, r) in table {
+        if !EFFECTS.contains(&effect.as_str()) {
+            return Err(format!(
+                "surface: `{word}` refuses `{effect}`, which is no effect this compiler knows ({})",
+                EFFECTS.join(", ")
+            ));
+        }
+        let field = |key: &str| r.get(key).and_then(Json::as_str).map(str::to_string);
+        let (Some(code), Some(message)) = (field("code"), field("message")) else {
+            return Err(format!(
+                "surface: `{word}`'s refusal of `{effect}` needs a `code` and a `message`"
+            ));
+        };
+        out.insert(
+            effect.clone(),
+            Refusal {
+                code,
+                message,
+                help: field("help"),
+            },
+        );
+    }
+    Ok(out)
 }
 
 /// The tag `key` of entry `word`, read by `parse`.

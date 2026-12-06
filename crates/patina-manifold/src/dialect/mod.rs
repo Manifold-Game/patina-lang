@@ -24,6 +24,7 @@
 //!   without its owner's grant [E7].
 
 pub mod blocks;
+pub mod body;
 pub mod brain_getters;
 pub mod brain_names;
 pub mod brains;
@@ -40,13 +41,15 @@ pub mod predict;
 pub mod ranges;
 pub mod screen_values;
 pub mod scripts;
+pub mod timers;
 
 use crate::kinds::ManifoldKinds;
 use patina_sema::dialect::{
-    BodyApi, Dialect, DialectMemory, HostProfile, ItemApi, ItemStep, MadeIn, ModBodies, ModOutputs,
-    ModSigs, Query, Summaries,
+    BodyApi, BodyHead, BodyStart, Dialect, DialectMemory, EffectAtom, HostProfile, ItemApi,
+    ItemStep, MadeIn, ModBodies, ModOutputs, ModSigs, Query, Summaries, Verdict,
 };
 use patina_sema::{BodyRef, Diagnostic, TypedBody};
+use patina_syntax::TextRange;
 
 use brain_names::BrainNames;
 
@@ -111,27 +114,34 @@ impl Dialect for ManifoldDialect {
         match q {
             Query::HostForm(call) => forms::check(cx, call),
             Query::Name(t, range) => names::name(cx, t, range),
-            _ => None,
+            Query::Member {
+                receiver,
+                name,
+                called,
+            } => body::player_only(cx, receiver, name, called),
         }
     }
 
+    /// What Manifold keeps of a body ([`body::BodyState`]), and whether its code
+    /// may wait.
     #[inline(never)]
-    fn finish_body(&self, cx: &mut BodyApi<'_>) {
-        // A block's properties kept in range [B2], on a body with no other error.
-        if !cx.typed() || !cx.unit().is_block() {
-            return;
-        }
-        let found = ranges::check(&ranges::BodyIn {
-            component: cx.unit(),
-            event: cx.event(),
-            params: cx.params(),
-            stmts: cx.stmts(),
-            code: cx.code(),
-            prelude: cx.prelude(),
-        });
-        for d in found {
-            cx.report(d);
-        }
+    fn enter_body(&self, head: &BodyHead<'_>) -> BodyStart {
+        body::enter(head)
+    }
+
+    /// Manifold's rules where an effect is written ([`body::effect`]): waits in
+    /// predicted, item, `on catch_up`, editor and block timer code, `server { }`,
+    /// amounts assigned, a team's members changed and a brain task's ways out.
+    #[inline(never)]
+    fn effect(&self, cx: &mut BodyApi<'_>, atom: &EffectAtom<'_>, at: TextRange) -> Verdict {
+        body::effect(cx, atom, at)
+    }
+
+    /// A timer's run, the members only players have, and a block's properties kept
+    /// in range ([`body::finish`]).
+    #[inline(never)]
+    fn finish_body(&self, cx: &mut BodyApi<'_>, stmts: &mut Vec<patina_sema::thir::Stmt>) {
+        body::finish(cx, stmts);
     }
 
     #[inline(never)]

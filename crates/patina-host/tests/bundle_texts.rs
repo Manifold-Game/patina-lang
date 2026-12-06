@@ -80,3 +80,34 @@ fn a_surface_merged_in_is_in_the_digest() {
     assert!(merged.description.surface.kind("actor").is_some());
     assert_ne!(merged.digest, digest);
 }
+
+/// A side's table of refusals: the effects code on it can't have, each with the
+/// error it says. An effect the compiler doesn't know, or a refusal with no code or
+/// message, is refused when the profile is read.
+#[test]
+fn a_side_says_which_effects_it_refuses() {
+    use patina_host::surface::SurfaceProfile;
+    let profile = SurfaceProfile::parse(
+        r#"{ "sides": { "view": { "role": "local", "refuses": {
+            "wait": { "code": "T0001", "message": "view code can't wait", "help": "start a task" },
+            "emit": { "code": "T0002", "message": "view code can't emit" } } } } }"#,
+    )
+    .unwrap();
+    let view = profile.side("view").unwrap();
+    assert_eq!(view.refuses["wait"].code, "T0001");
+    assert_eq!(view.refuses["wait"].help.as_deref(), Some("start a task"));
+    assert_eq!(view.refuses["emit"].help, None);
+    let unknown = SurfaceProfile::parse(
+        r#"{ "sides": { "view": { "role": "local", "refuses": { "fly": { "code": "T", "message": "m" } } } } }"#,
+    )
+    .unwrap_err();
+    assert!(
+        unknown.contains("no effect this compiler knows"),
+        "{unknown}"
+    );
+    let bare = SurfaceProfile::parse(
+        r#"{ "sides": { "view": { "role": "local", "refuses": { "wait": { "code": "T" } } } } }"#,
+    )
+    .unwrap_err();
+    assert!(bare.contains("needs a `code` and a `message`"), "{bare}");
+}

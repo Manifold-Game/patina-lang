@@ -17,7 +17,7 @@ use crate::check::CheckCx;
 use crate::diag::Diagnostic;
 use crate::items::{Assets, Const, UnitSig};
 use crate::prelude::{HostMember, HostPrelude};
-use crate::thir::{Expr, LocalId, Stmt};
+use crate::thir::{BodyKind, Expr, Local, LocalId};
 use crate::ty::Ty;
 
 /// The checker's side of [`BodyApi`]: what it does for a host's body hooks. The
@@ -29,12 +29,36 @@ pub(crate) trait BodyChecker {
     fn unit(&self) -> &UnitSig;
     /// The event a handler hears; empty for a function.
     fn event(&self) -> &str;
+    /// What kind of body it is.
+    fn kind(&self) -> BodyKind;
+    /// The body is an `on every` timer's code [T5].
+    fn timer(&self) -> bool;
+    /// The body is a handler's code that waits, checked as its function [M2].
+    fn handler_fn(&self) -> bool;
+    /// The statement being checked, its line end included.
+    fn stmt_range(&self) -> TextRange;
+    /// The code being checked is inside a context block.
+    fn in_context(&self) -> bool;
+    /// Whether the body has no error so far.
+    fn typed(&self) -> bool;
     /// Report a diagnostic about the body.
     fn report(&mut self, d: Diagnostic);
+    /// Report a flow rule's finding, which doesn't keep the core's own flow rule
+    /// from the body.
+    fn report_finding(&mut self, d: Diagnostic);
     /// The host's per-body state ([`super::BodyStart::state`]).
     fn host_state(&mut self) -> &mut (dyn Any + Send);
     /// Check `e`, wanting `want` where that is known.
     fn expr(&mut self, e: ast::Expr<'_>, want: Option<Ty>) -> Expr;
+    /// Check `e` as [`Self::expr`] does, where a count of ticks (`20t`) is a time
+    /// the host keeps, which nothing in the code reads.
+    fn expr_ticks(&mut self, e: ast::Expr<'_>, want: Option<Ty>) -> Expr;
+    /// The unit's setting a checked value comes from, by its index.
+    fn blame_setting(&self, e: &Expr) -> Option<usize>;
+    /// The body's local `id`.
+    fn local(&self, id: LocalId) -> &Local;
+    /// The handler's parameter `e` is, when it is a carrier no type narrows.
+    fn unfiltered_param(&self, e: &Expr) -> Option<LocalId>;
     /// Check each argument for its own mistakes (a call already refused).
     fn args_alone(&mut self, args: &[ast::Arg<'_>]);
     /// Check arguments against parameters, by place and label, with defaults.
@@ -79,12 +103,12 @@ pub struct BodyApi<'a> {
     finished: Option<Finished<'a>>,
 }
 
-/// What [`super::Dialect::finish_body`] sees beside the checker: the typed body.
+/// What [`super::Dialect::finish_body`] sees beside the checker and the
+/// statements.
 struct Finished<'a> {
     params: &'a [LocalId],
-    stmts: &'a [Stmt],
     code: Option<&'a SyntaxNode>,
-    typed: bool,
+    timer: Option<ast::Handler<'a>>,
 }
 
 impl<'a> BodyApi<'a> {
@@ -93,22 +117,20 @@ impl<'a> BodyApi<'a> {
         BodyApi { ck, finished: None }
     }
 
-    /// The view at the body's end: its parameters, typed statements and code, and
-    /// whether it has no error so far (`typed`).
+    /// The view at the body's end: its parameters, its code, and the handler whose
+    /// timer it is the code of, if it is a timer's.
     pub(crate) fn finished(
         ck: &'a mut dyn BodyChecker,
         params: &'a [LocalId],
-        stmts: &'a [Stmt],
         code: Option<&'a SyntaxNode>,
-        typed: bool,
+        timer: Option<ast::Handler<'a>>,
     ) -> Self {
         BodyApi {
             ck,
             finished: Some(Finished {
                 params,
-                stmts,
                 code,
-                typed,
+                timer,
             }),
         }
     }
@@ -149,22 +171,66 @@ impl<'a> BodyApi<'a> {
         self.finished.as_ref().map_or(&[], |f| f.params)
     }
 
-    /// The body's typed statements (at [`super::Dialect::finish_body`]; empty
-    /// before).
-    pub fn stmts(&self) -> &[Stmt] {
-        self.finished.as_ref().map_or(&[], |f| f.stmts)
-    }
-
     /// The body's code, for the text of a line it names (at
     /// [`super::Dialect::finish_body`]).
     pub fn code(&self) -> Option<&SyntaxNode> {
         self.finished.as_ref().and_then(|f| f.code)
     }
 
+    /// The `on every` handler whose timer the body is the code of (at
+    /// [`super::Dialect::finish_body`]): the run a host wraps the code in reads
+    /// its interval [T5].
+    pub fn timer_handler(&self) -> Option<ast::Handler<'a>> {
+        self.finished.as_ref().and_then(|f| f.timer)
+    }
+
     /// Whether the body has no error so far: a flow rule over its code runs only
-    /// on one that typed (at [`super::Dialect::finish_body`]).
+    /// on one that typed.
     pub fn typed(&self) -> bool {
-        self.finished.as_ref().is_some_and(|f| f.typed)
+        self.ck.typed()
+    }
+
+    /// What kind of body it is.
+    pub fn kind(&self) -> BodyKind {
+        self.ck.kind()
+    }
+
+    /// Whether the body is an `on every` timer's code [T5].
+    pub fn is_timer(&self) -> bool {
+        self.ck.timer()
+    }
+
+    /// Whether the body is a handler's code that waits, checked as the function it
+    /// runs as [M2].
+    pub fn is_handler_fn(&self) -> bool {
+        self.ck.handler_fn()
+    }
+
+    /// The statement being checked, its line end included: what a fix that takes
+    /// the statement out replaces.
+    pub fn stmt_range(&self) -> TextRange {
+        self.ck.stmt_range()
+    }
+
+    /// Whether the code being checked is inside a context block (`server { }`).
+    pub fn in_context(&self) -> bool {
+        self.ck.in_context()
+    }
+
+    /// The body's local `id`: its name, type and where it is declared.
+    pub fn local(&self, id: LocalId) -> &Local {
+        self.ck.local(id)
+    }
+
+    /// The handler's parameter `e` names, when it is a carrier no type narrows
+    /// (`on use(by: Entity)`'s `by`, read as written).
+    pub fn unfiltered_param(&self, e: &Expr) -> Option<LocalId> {
+        self.ck.unfiltered_param(e)
+    }
+
+    /// The unit's setting checked value `e` comes from, by its index, when it does.
+    pub fn blame_setting(&self, e: &Expr) -> Option<usize> {
+        self.ck.blame_setting(e)
     }
 
     /// The host's state for the body ([`super::BodyStart::state`]), as the type it
@@ -178,10 +244,24 @@ impl<'a> BodyApi<'a> {
         self.ck.report(d);
     }
 
+    /// Report a finding of a flow rule over a body that typed. It is said as any
+    /// diagnostic is, but the body still counts as typed for the core's own flow
+    /// rule (unique values [A6]): each flow rule's findings are its own.
+    pub fn report_finding(&mut self, d: Diagnostic) {
+        self.ck.report_finding(d);
+    }
+
     /// Check expression `e`, wanting `want` where that is known: the typed
     /// expression, its mistakes reported.
     pub fn expr(&mut self, e: ast::Expr<'_>, want: Option<Ty>) -> Expr {
         self.ck.expr(e, want)
+    }
+
+    /// Check expression `e` as [`Self::expr`] does, where a count of ticks (`20t`)
+    /// is a time the host keeps and nothing in the code reads (a time zero): the
+    /// interval of a timer the host runs itself.
+    pub fn expr_ticks(&mut self, e: ast::Expr<'_>, want: Option<Ty>) -> Expr {
+        self.ck.expr_ticks(e, want)
     }
 
     /// Check each of `args` for its own mistakes, as the arguments of a call

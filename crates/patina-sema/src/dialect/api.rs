@@ -13,9 +13,10 @@ use crate::data::ScriptUse;
 use crate::diag::Diagnostic;
 use crate::interface::DepFn;
 use crate::items::{Assets, FnSig, HandlerSig, ItemCx, Predictable, UnitSig};
-use crate::prelude::HostPrelude;
+use crate::prelude::{HostMember, HostPrelude};
 use crate::purity::Purity;
 use crate::thir::{BodyKind, TypedBody};
+use crate::ty::Ty;
 
 // ---- Items ----------------------------------------------------------------------
 
@@ -237,23 +238,42 @@ pub struct BodyHead<'a> {
     pub unit: &'a UnitSig,
     /// The unit's place among the mod's units.
     pub unit_index: usize,
+    /// Which body of the unit it is.
+    pub which: BodyRef,
     /// What kind of body it is.
     pub kind: BodyKind,
+    /// The body is a handler's code that waits, checked as the function it runs as
+    /// (`which` is that function) [M2].
+    pub handler_fn: bool,
     /// The event a handler hears (`tick`); empty for a function.
     pub event: &'a str,
 }
 
-/// What [`super::Dialect::enter_body`] hands back: the host's own state for the
-/// body, which its other body hooks read through [`BodyApi::state`].
+/// What [`super::Dialect::enter_body`] hands back: what the host says of the body
+/// before its code is read, and the host's own state for it, which its other body
+/// hooks read through [`BodyApi::state`].
 pub struct BodyStart {
     /// The host's per-body state.
     pub state: Box<dyn std::any::Any + Send>,
+    /// Whether the body's code may wait at all, as the host's rules say (`false`
+    /// for Manifold's predicted handlers, its client code and `on catch_up`). The
+    /// host says why at the wait itself ([`EffectAtom::Wait`]); this only keeps the
+    /// core from a rule that matters where a wait could stand (a loop none of whose
+    /// turns waits, P0890).
+    pub waits: bool,
+    /// Whether the body's code runs ahead on a local machine outside its context
+    /// blocks, and again on the authority (Manifold's predicted handlers): a call
+    /// there on a carrier still to come is made as written, since nothing there
+    /// makes one.
+    pub ahead: bool,
 }
 
 impl Default for BodyStart {
     fn default() -> Self {
         BodyStart {
             state: Box::new(()),
+            waits: true,
+            ahead: false,
         }
     }
 }
@@ -276,33 +296,85 @@ pub enum Query<'a> {
     HostForm(super::HostFormCall<'a>),
 }
 
-/// An effect the checker meets in a body, as [`super::Dialect::effect`] is told it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum EffectAtom {
-    /// A var of the body's unit is read.
-    VarRead(usize),
-    /// A var of the body's unit is written.
-    VarWrite(usize),
-    /// A setting of the body's unit is read.
-    SettingRead(usize),
-    /// An event is emitted.
-    Emit,
-    /// A task is started.
+/// An effect the checker meets in a body, as [`super::Dialect::effect`] is told it
+/// (with where it is written). The core asks its profile's side table first
+/// ([`patina_host::surface::SideDecl::refuses`], by [`EffectAtom::name`]), then the
+/// dialect.
+#[derive(Clone, Copy, Debug)]
+pub enum EffectAtom<'a> {
+    /// The code waits here, at a stage of the core's own check of whether it may
+    /// ([`WaitStage`]); `what` says what waits, as a message starts it (`` `wait`
+    /// pauses here ``).
+    Wait { stage: WaitStage, what: &'a str },
+    /// A place is assigned to (not through a map, a host's setter or another
+    /// unit's function): its type, and its name as a message says it.
+    Assign { ty: Ty, name: &'a str },
+    /// An event of the body's unit is emitted, by its place in the unit's events.
+    Emit(usize),
+    /// A function is started as a task.
     Start,
-    /// The body waits.
-    Wait,
-    /// A function is called on another entity.
+    /// A host member is called, its arguments checked.
+    HostCall(&'a HostMember),
+    /// A function of a unit on another carrier is called (or its var read).
     RemoteCall,
-    /// A unit is added to an entity.
-    AddUnit,
-    /// A function is called through a trait.
-    TraitCall,
-    /// `random` is asked.
-    Random,
-    /// A host member is called, by its binding.
-    HostCall(patina_host::BindingId),
-    /// A unique value is moved.
-    LinearMove,
+    /// A unit is added to a carrier, by its place among the mod's units.
+    AddUnit(usize),
+    /// A context block opens: its word (`server`).
+    Context(&'a str),
+    /// `break` or `continue` (its word) inside a context block, with no loop of its
+    /// own inside the block but one around it.
+    LeaveContext(&'a str),
+    /// A function that gives back a value gives none: a bare `return` (`end`
+    /// false), or the end of its code (`end` true).
+    NoValue { end: bool },
+}
+
+impl EffectAtom<'_> {
+    /// The atom's name in a side's table of refusals
+    /// ([`patina_host::surface::SideDecl::refuses`]).
+    pub fn name(&self) -> &'static str {
+        match self {
+            EffectAtom::Wait { .. } => "wait",
+            EffectAtom::Assign { .. } => "assign",
+            EffectAtom::Emit(_) => "emit",
+            EffectAtom::Start => "start",
+            EffectAtom::HostCall(_) => "host_call",
+            EffectAtom::RemoteCall => "remote_call",
+            EffectAtom::AddUnit(_) => "add_unit",
+            EffectAtom::Context(_) => "context",
+            EffectAtom::LeaveContext(_) => "leave_context",
+            EffectAtom::NoValue { .. } => "no_value",
+        }
+    }
+}
+
+/// Where in the core's own check of a wait a host's rule is asked
+/// ([`EffectAtom::Wait`]): a refusal said at a stage is the only one said, so a
+/// host's rules keep their place among the core's. In order:
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WaitStage {
+    /// Before anything: the body's code can't wait wherever the wait is, even in a
+    /// closure (Manifold's item handlers).
+    Body,
+    /// After a closure's refusal and a loop's: the body's own code can't wait,
+    /// before what holds the body is asked (Manifold's `on catch_up`).
+    Code,
+    /// After a struct's or a file's function and a `defer` (Manifold's predicted
+    /// code, and editor code, which says why itself at the wait).
+    Statement,
+    /// After a started call's arguments, before a handler's or a timer's run that
+    /// can't pause (Manifold's block timers).
+    Run,
+}
+
+/// What a host's rule made of an effect ([`super::Dialect::effect`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Verdict {
+    /// Nothing to say: the core goes on with its own rules.
+    #[default]
+    Pass,
+    /// Refused, and said why: the core says nothing more of it.
+    Refused,
 }
 
 /// What [`super::Dialect::made_bodies`] sees: the mod's units and every body

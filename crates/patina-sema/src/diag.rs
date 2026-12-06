@@ -47,6 +47,25 @@ pub struct Diagnostic {
     pub fixes: Vec<Fix>,
 }
 
+/// The code `code` as a diagnostic holds one: a host's own code from its profile
+/// (a side's refusal, [`patina_host::surface::Refusal`]), kept once for the run, so
+/// each distinct code costs its text once.
+pub fn code_of(code: &str) -> &'static str {
+    use std::collections::BTreeSet;
+    use std::sync::{Mutex, OnceLock};
+    static CODES: OnceLock<Mutex<BTreeSet<&'static str>>> = OnceLock::new();
+    let mut codes = CODES
+        .get_or_init(|| Mutex::new(BTreeSet::new()))
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(c) = codes.get(code) {
+        return c;
+    }
+    let c: &'static str = Box::leak(code.to_string().into_boxed_str());
+    codes.insert(c);
+    c
+}
+
 /// How a host's type is named when the mod has a type of the same name
 /// ([`crate::prelude::HostPrelude::shadowed`]): marked with the host's words, which
 /// a message turns into "the engine's `Aim`" ([`said`]), code into `engine.Aim`

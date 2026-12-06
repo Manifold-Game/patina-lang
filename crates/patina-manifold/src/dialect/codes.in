@@ -80,6 +80,18 @@
         summary: "A task waits until something is true, or starts a task",
     },
     CodeInfo {
+        code: "P0493",
+        summary: "A way out of a task doesn't say how it went",
+    },
+    CodeInfo {
+        code: "P0505",
+        summary: "Code calls a player's member on a value that could be any entity",
+    },
+    CodeInfo {
+        code: "P0510",
+        summary: "`on every` is given something other than a time",
+    },
+    CodeInfo {
         code: "P0516",
         summary: "Client code's press is marked `predicted`",
     },
@@ -116,12 +128,20 @@
         summary: "A script removes or un-syncs a var a screen shows",
     },
     CodeInfo {
+        code: "P0707",
+        summary: "An amount's var is set or added to",
+    },
+    CodeInfo {
         code: "P0825",
         summary: "A tag is changed outside a press, or on another entity",
     },
     CodeInfo {
         code: "P0826",
         summary: "A tag is changed inside `server { }`",
+    },
+    CodeInfo {
+        code: "P0831",
+        summary: "`server { }` outside a predicted handler",
     },
     CodeInfo {
         code: "P0832",
@@ -148,8 +168,16 @@
         summary: "Predicted code emits an event, starts a task or moves amounts",
     },
     CodeInfo {
+        code: "P0838",
+        summary: "Predicted code waits",
+    },
+    CodeInfo {
         code: "P0839",
         summary: "`on entity.motion.ended` without `predicted`",
+    },
+    CodeInfo {
+        code: "P0840",
+        summary: "`server { }` inside `server { }`",
     },
     CodeInfo {
         code: "P0841",
@@ -240,6 +268,10 @@
         summary: "The screen opened isn't written out",
     },
     CodeInfo {
+        code: "P0871",
+        summary: "A team's members are changed outside a team kind's component",
+    },
+    CodeInfo {
         code: "P0872",
         summary: "An item has a timer",
     },
@@ -270,6 +302,14 @@
     CodeInfo {
         code: "P0881",
         summary: "An item has `pub` or `client`",
+    },
+    CodeInfo {
+        code: "P0882",
+        summary: "An item's handler waits",
+    },
+    CodeInfo {
+        code: "P0885",
+        summary: "`on catch_up` waits",
     },
     CodeInfo {
         code: "P0886",
