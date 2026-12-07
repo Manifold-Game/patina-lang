@@ -21,6 +21,7 @@
 //! | [`Dialect::resolve`] | a name, member or call: before the core's own reading, or where it found none | [`BodyApi`], [`Query`] |
 //! | [`Dialect::place`] | an assignment to `base.field` | [`BodyApi`], [`PlaceAnswer`] |
 //! | [`Dialect::wait_for`] | `wait e`, before the core reads `e` as an event | [`BodyApi`], [`WaitFor`] |
+//! | [`Dialect::call_member`] | a host member's call, before its arguments are checked: the member it is, typed by what they name | [`BodyApi`], [`HostMember`](crate::prelude::HostMember) |
 //! | [`Dialect::host_call`] | a host member's call, before and after its arguments are checked | [`BodyApi`], [`HostCallStep`] |
 //! | [`Dialect::effect`] | the checker meets an effect it judges at the site | [`BodyApi`], [`EffectAtom`] |
 //! | [`Dialect::finish_body`] | a body's check ends | [`BodyApi`] |
@@ -202,6 +203,22 @@ pub trait Dialect: Send + Sync {
     fn wait_for(&self, cx: &mut BodyApi<'_>, wait: WaitFor<'_>) -> Option<crate::thir::Expr> {
         let _ = (cx, wait);
         None
+    }
+
+    /// The member a call of host member `member` with `args` is, before its
+    /// arguments are checked: `member` itself, or the same member typed by what its
+    /// arguments name (Manifold's `world.block_at(p, as: @base:farmland)`, typed by
+    /// that block type's data, a [`crate::Ty::Keyed`]). `None` when the call is a
+    /// mistake, reported here: its arguments are then checked alone.
+    #[inline(never)]
+    fn call_member(
+        &self,
+        cx: &mut BodyApi<'_>,
+        member: Box<crate::prelude::HostMember>,
+        args: &[patina_syntax::ast::Arg<'_>],
+    ) -> Option<Box<crate::prelude::HostMember>> {
+        let _ = (cx, args);
+        Some(member)
     }
 
     /// A call of a host member, at each [`HostCallStep`]: before its arguments are

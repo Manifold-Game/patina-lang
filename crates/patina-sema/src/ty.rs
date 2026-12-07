@@ -286,7 +286,7 @@ static RANGES: Store<Ty> = store();
 static SQUARES: Store<Ty> = store();
 static STRUCTS: Store<StructTy> = store();
 static PAYLOADS: Store<PayloadTy> = store();
-static BLOCK_STATES: Store<String> = store();
+static KEYED: Store<String> = store();
 static NAMES: Store<String> = store();
 static LAYOUTS: Store<FlatLayout> = store();
 
@@ -345,7 +345,7 @@ pub fn interned() -> usize {
         + lock(&SQUARES).count
         + lock(&STRUCTS).count
         + lock(&PAYLOADS).count
-        + lock(&BLOCK_STATES).count
+        + lock(&KEYED).count
         + lock(&NAMES).count
         + lock(&LAYOUTS).count
 }
@@ -377,7 +377,7 @@ pub unsafe fn collect() {
         lock(&STRUCTS),
         lock(&PAYLOADS),
     );
-    let mut block_states = lock(&BLOCK_STATES);
+    let mut keyed = lock(&KEYED);
     let mut squares = lock(&SQUARES);
     let (mut names, mut layouts) = (lock(&NAMES), lock(&LAYOUTS));
     GENERATION.fetch_add(1, Ordering::Relaxed);
@@ -387,7 +387,7 @@ pub unsafe fn collect() {
     free(&mut ranges);
     free(&mut structs);
     free(&mut payloads);
-    free(&mut block_states);
+    free(&mut keyed);
     free(&mut squares);
     free(&mut names);
     free(&mut layouts);
@@ -473,10 +473,12 @@ pub enum Ty {
     Conserved(u16),
     /// A paused call running alongside (`start f()`), by its task id [M3].
     Task,
-    /// A block read as one type (`world.block_at(p, as: @base:farmland)`), by the
-    /// type's key: the cell's value as read, whose properties are read as the
-    /// type's definition gives them [B6; blocks-1]. No type a script writes.
-    BlockState(Interned<String>),
+    /// A host value read as the data type keyed `key` (Manifold's block read as
+    /// one type, `world.block_at(p, as: @base:farmland)`): one whole number the
+    /// host gives meaning, whose members its dialect gives, from the type's data
+    /// [B6; blocks-1]. A dialect makes it ([`crate::dialect::Dialect::call_member`]);
+    /// no type a script writes.
+    Keyed(Interned<String>),
     /// A unit of a per-handle kind ([`patina_host::surface::KindClass::PerHandle`])
     /// that a query found, as a thing's handle part (`thing.<kind word>`): its
     /// type's offer id and its cell, the thing's lasting form [X3, X5]. What else it
@@ -550,13 +552,13 @@ impl Ty {
         Ty::Map(intern(&MAPS, (key, value)))
     }
 
-    /// A range of `of`: ints, or a float or quantity. Range types are interned, so
-    /// a type stays `Copy` [T4].
-    /// A block read as the type `key` [B6; blocks-1].
-    pub fn block_state(key: &str) -> Ty {
-        Ty::BlockState(intern(&BLOCK_STATES, key.to_string()))
+    /// A host value read as the data type `key` ([`Ty::Keyed`]) [B6; blocks-1].
+    pub fn keyed(key: &str) -> Ty {
+        Ty::Keyed(intern(&KEYED, key.to_string()))
     }
 
+    /// A range of `of`: ints, or a float or quantity. Range types are interned, so
+    /// a type stays `Copy` [T4].
     pub fn range(of: Ty) -> Ty {
         if of.is_error() {
             return of;
@@ -990,7 +992,7 @@ impl fmt::Display for Ty {
             Ty::Component(_) | Ty::Remote(_) => "{component}",
             Ty::Conserved(_) => "{conserved}",
             Ty::Task => "Task",
-            Ty::BlockState(k) => return write!(f, "@{} as read", **k),
+            Ty::Keyed(k) => return write!(f, "@{} as read", **k),
             Ty::FoundHandle => "{found handle}",
             Ty::Opt(t) => return write!(f, "{t}?"),
             Ty::None => "none",

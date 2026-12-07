@@ -26,9 +26,9 @@ patina-host.predicted = 1
 # patina-interp: 0 game words, 35 old names
 patina-interp.old:component = 35
 
-# patina-ir: 17 game words, 85 old names
+# patina-ir: 15 game words, 85 old names
 patina-ir.amount = 1
-patina-ir.block = 9
+patina-ir.block = 7
 patina-ir.component = 1
 patina-ir.item = 5
 patina-ir.old:component = 85
@@ -38,16 +38,16 @@ patina-ir.sync = 1
 patina-link.block = 3
 patina-link.old:component = 5
 
-# patina-lsp: 62 game words, 176 old names
-patina-lsp.block = 43
+# patina-lsp: 61 game words, 176 old names
+patina-lsp.block = 42
 patina-lsp.item = 2
 patina-lsp.loot = 2
 patina-lsp.old:component = 176
 patina-lsp.screen = 14
 patina-lsp.team = 1
 
-# patina-sema: 252 game words, 786 old names
-patina-sema.block = 157
+# patina-sema: 236 game words, 786 old names
+patina-sema.block = 141
 patina-sema.component = 3
 patina-sema.editor = 4
 patina-sema.guest: = 8
