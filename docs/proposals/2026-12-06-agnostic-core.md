@@ -1154,3 +1154,125 @@ and 164, patina-lsp 100 and 176, patina-interp 50 and 45; the rest unchanged.
   (Manifold's), as is its interval check (P0510).
 - One `effect` hook with a typed atom, not a hook per effect: a host matches the
   atoms it cares about and passes the rest.
+
+### Stage 5a: types and the checker's typed tree (2026-12-06)
+
+This stage did items 1 and 2 of its brief, the mechanism of item 3 with its first
+node, and item 5's lowering of the guard. The rest of item 3 and item 4 are left
+(**Deferred**).
+
+**Built.**
+
+- **The profile's types (item 1).** `surface.types` (`patina-host/src/types.rs`)
+  declares the host's handle types by role (`"handles": { "Entity": "carrier",
+  "Player": "narrowed" }`; one of each at most, a narrowed one only with a carrier),
+  their other names (`"aliases": { "Holder": "Entity" }`), the clock literal's type
+  (`"clock": "TimeOfDay"`), the units the host adds (`"units": { "t": "ticks" }`)
+  and flat layouts for representation words (`"point": { "name": "Point", "flat":
+  ["f64", "f64", "f64"], "vector": true, "plain": true }`; `unique`, `vector`,
+  `plain`). `Ty::builtin` knows only the language's types; the prelude builds the
+  handles and the clock's type as host types (P0404 still refuses a mod type of a
+  built-in name, through `HostPrelude::is_built_in`). The core keeps the physical
+  units; `in_ticks` and `ticks_count` read the host's. The lexer's spelling table
+  is unchanged: the parser can't see a profile, and a unit it glues is only a
+  spelling until the checker reads it.
+- **`Ty::Host` (item 2).** `Ty::Entity`, `Ty::Player` and `Ty::TimeOfDay` are gone:
+  each is a `Ty::Host` whose `Repr` is `Carrier(name)`, `Narrowed(name)` or
+  `Clock(name)`, appended to the prelude's types after its declared ones (so their
+  ids are unchanged), and code asks roles (`is_carrier`, `is_narrowed`,
+  `is_a_carrier`, `is_clock`; `HostPrelude::carrier()`, `narrowed()`, `clock()`).
+  `Repr::Point`, `Hit`, `Stack` and `BlockPos` are `Repr::Flat(FlatLayout)`, read
+  through what the layout says (`is_unique_host`, `is_float_vector`,
+  `is_whole_vector`, `plain` for postcard sizes); the IR reads a layout's slots
+  for its flat values and shapes. `Ty::Amount` is `Ty::Conserved` (`Names::
+  conserved_name`). `Repr`'s `Debug` and the kept-frame type text are written out so
+  each says what it said before (a frame's layout hash reads them).
+- **Host nodes (item 3, the mechanism).** `ExprKind::Host(Box<HostExpr>)`: a node a
+  dialect builds from a `static HostNode { name, shown, steady }` it declares, with
+  its values in `args`. The core walks the args and reads the flags (`steady`: a
+  `wait until` needn't watch it, a loop reading it may never end; `shown`: how a
+  message names it); the unique pass reads its args and gives a plain value.
+  Manifold's nodes are in `patina-manifold/src/dialect/nodes.rs`; the first is
+  `TEAM` (was `ExprKind::OwnTeam`, which the dialect already built). The IR lowers a
+  host node by name in `expr_host` (`// bridge(stage 5b)`: the backend's hook
+  replaces it).
+- **The guard (item 5)** is lowered to the new counts (below).
+
+**Commits.**
+
+- c5e58237 `sema: host handles, the clock and flat layouts come from the profile (`Ty::Host`), and a conserved kind's unit is `Ty::Conserved``
+- 4d896718 `sema: a host's own node of typed code is `ExprKind::Host`, and Manifold's `team` is the first`
+- this entry
+
+**Oracle.** "no difference in 261 cases" at c5e58237 (binary sha256 prefix
+2a3d1a924877a948) and at 4d896718 (the same tree but for the guard's list, which the binary doesn't
+read).
+
+**Tests.** `cargo test --workspace --no-fail-fast` at c5e58237 and again at 4d896718:
+2513 passed, 0 failed, 3 ignored, once the guard's list was lowered (each run failed
+only the guard, whose counts had fallen; it passed after `PATINA_REGEN_GAME_WORDS=1`).
+Stage 4c: 2511; new: the profile's types (`types_test.rs`, two). clippy `-D warnings` (host,
+sema, ir, manifold, db, lsp, interp, syntax, `--all-targets`), `cargo fmt --all`,
+`split_tests --check` and `git diff --check`: clean; `review_depth` passes; the
+error index needed no change.
+
+**Size.** patina-sema `src`: 47,748 lines before, 48,055 after (+307: the layouts and
+role predicates in `ty.rs`, 815 to 977, and the prelude's accessors; no game rule
+left the checker this stage). `check.rs` 17,621 to 17,636. New files:
+`patina-host/src/types.rs` (254), Manifold's `dialect/nodes.rs` (15); none passes
+1,000 lines.
+
+**Guard counts** (game words, old names; by crate). Before: patina-sema 814 and 830,
+patina-ir 255 and 99, patina-db 137 and 164, patina-lsp 100 and 176, patina-interp 50
+and 45, patina-host 14 and 0, patina-backend 9 and 4, patina-wasm 2 and 0,
+patina-syntax 0. After: patina-sema **761** and **830** (amount 160 to 126 with
+`Ty::Conserved` and `conserved_name`, block 320 to 310 with the flat layouts, team 25
+to 16 with `TEAM`), patina-ir **239** and 99 (amount 85 to 74, block 74 to 69),
+patina-db **135** and 164 (amount 72 to 70); patina-lsp 100 and 176, patina-interp 50
+and 45, patina-host 14 and 0, patina-backend 9 and 4, patina-wasm 2 and 0 unchanged.
+The IR's host-node bridge names `"team"` once (counted), in place of `OwnTeam`.
+
+**Deferred, and why.**
+
+- **The rest of item 3.** Every other game node is still built by the checker
+  itself, so the dialect can't build it until its builder moves (item 4): `HeldItem`
+  (`held_member`, `held_item_expr`), `BlockProp` and `Place::BlockProp`
+  (`block_property`), `BlockOf`, `ThingBlock`, `BlockAs`, `BlockCentre` and
+  `BlockCell` (`thing_member`, `found_block_member`), `ScriptCall`, `WaitKind::Fill`,
+  `Pat::Player` and `Stmt::Server`. The way there: `Query::Member` is asked today
+  only to explain a missing member (`no_member`), and its answer is thrown away;
+  it must be asked *before* the core's own game branches of member lookup and its
+  expression used, and `Query::Name` likewise for `block`. A node then needs only the
+  flags its rules read: `reads` (the effect summary's `block`, for `BlockProp` and
+  `BlockOf`), `wide` (the db's `wide_things` for `ThingBlock`) and an LSP hover hook
+  (`BlockProp`, `BlockOf`). `Ty::FoundBlock` and `Ty::BlockState` become host types
+  with them.
+- **Amounts.** `Mint`, `AmountVar`, `AmountHeld` and `AmountOp` stay. They are the
+  operations of a conserved unit (make, merge, split, burn), which every host with a
+  conserved kind has: the end state is core nodes of `Ty::Conserved` whose words
+  (`mint`, `burn`) come from the profile, not host nodes. To settle with 5b's
+  `HostOp`, which replaces `Inst::Amount`.
+- **Item 4, moving the rules tied to Ty/THIR.** Not started: `on broken`'s P0498 and
+  `block.stage` (the block property place), the brush flags and P0946–P0948,
+  realm calls, amount places, world edits and `LOOT_ROLL` each sit in the checker's
+  member, place and loop code. They move with the builders above, which is the next
+  stage's work: one hook change (`Query::Member`/`Name` answered first, and a place
+  hook for `block.x = …`), then the builders and their rules move to Manifold
+  together, each `Diagnostic::error` verbatim.
+- `blocks.rs` still reads a tick literal by its `t` suffix (interval and timer
+  checks); the file is Manifold's and moves whole.
+- The hit layout's pieces (`shape`) and its frame text stay named in the IR (bridge,
+  stage 5b), as does the player's five-value flat form.
+
+**Design calls for the next stages.**
+
+- A host's types are its profile's: a handle has a role, not a name the core
+  knows; a flat layout is data the IR reads. The core asks roles and layout flags,
+  never a type's name.
+- Built-in host types are appended after the prelude's declared types, so the
+  prelude's own ids, and every frame and wire id that names them, are unchanged.
+- A host node is `ExprKind::Host` with a `static HostNode` the dialect declares;
+  the core reads only its flags, and a new flag is added when a moved node's rule
+  needs one. The backend tells nodes apart by name.
+- Units the core owns are physical; a host's units (ticks) are its profile's. The
+  lexer's spelling table stays whole: a spelling is not a meaning.
