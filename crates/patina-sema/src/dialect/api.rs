@@ -423,6 +423,18 @@ pub enum Verdict {
     Refused,
 }
 
+/// What an editor may offer in some code ([`super::Dialect::offers`]): a name the
+/// code could write there, which the host may say the code can't use.
+#[derive(Clone, Copy, Debug)]
+pub enum Offer<'a> {
+    /// A host member or global (`entity.position`, `world.time`).
+    Member(&'a HostMember),
+    /// A var of the unit whose members are listed.
+    Var(&'a crate::items::VarSig),
+    /// A setting of the unit whose members are listed.
+    Setting(&'a crate::items::SettingSig),
+}
+
 /// What [`super::Dialect::made_bodies`] sees: the mod's units and every body
 /// checked so far.
 pub struct MadeIn<'a> {

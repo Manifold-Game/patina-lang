@@ -11,7 +11,6 @@ pub mod data;
 mod data_traits;
 pub mod diag;
 pub mod dialect;
-pub mod editor;
 pub mod effects;
 pub mod grade;
 pub mod instances;

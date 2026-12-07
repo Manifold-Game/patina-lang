@@ -26,6 +26,7 @@
 //! | [`Dialect::finish_body`] | a body's check ends | [`BodyApi`] |
 //! | [`Dialect::made_bodies`] | every body is checked | [`MadeIn`] |
 //! | [`Dialect::mod_bodies`] | once over every checked body | [`ModBodies`], [`Summaries`] |
+//! | [`Dialect::offers`] | an editor lists what code may write | [`UnitSig`](crate::UnitSig), [`Offer`] |
 //!
 //! Every hook has a default that does nothing, so a host implements only the ones
 //! its rules need. Hooks are called at the leaves of the checker, never inside its
@@ -96,8 +97,8 @@ pub use body::{BodyApi, CallHow, HostCall, HostCallStep, HostForm, HostFormCall,
 
 pub use api::{
     BodyHead, BodyIn, BodyStart, EffectAtom, EffectSite, HandlerEffects, HandlerForm, HandlerHead,
-    ItemApi, ItemStep, MadeIn, ModBodies, ModOutputs, ModSigs, PlaceAnswer, Query, Summaries,
-    Verdict, WaitStage,
+    ItemApi, ItemStep, MadeIn, ModBodies, ModOutputs, ModSigs, Offer, PlaceAnswer, Query,
+    Summaries, Verdict, WaitStage,
 };
 pub use codes::{CORE_CODES, CodeInfo, check_codes};
 
@@ -280,6 +281,18 @@ pub trait Dialect: Send + Sync {
     #[inline(never)]
     fn mod_bodies(&self, m: &ModBodies<'_>, sums: &Summaries<'_>, out: &mut ModOutputs) {
         let _ = (m, sums, out);
+    }
+
+    /// Whether an editor's completion offers `offer` in code of unit `code` (`None`
+    /// for a struct's or a file's functions): `false` for what the host's rules would
+    /// refuse there, so an editor never suggests an error (Manifold's editor code
+    /// calls only what the editor's sandbox has, and a gizmo reads no vars). For a
+    /// [`Offer::Var`] or an [`Offer::Setting`], `code` is the unit whose members are
+    /// listed. The checker doesn't ask: its own rules refuse what was written. The
+    /// default offers everything.
+    fn offers(&self, code: Option<&crate::UnitSig>, offer: Offer<'_>) -> bool {
+        let _ = (code, offer);
+        true
     }
 }
 

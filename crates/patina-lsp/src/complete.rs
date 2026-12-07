@@ -26,9 +26,9 @@
 
 use patina_backend::BodyRef;
 use patina_db::Analysis;
-use patina_sema::editor;
-use patina_sema::kinds::KindClass;
+use patina_sema::dialect::Offer;
 use patina_sema::prelude::HostMember;
+use patina_sema::kinds::KindClass;
 use patina_sema::thir::StrOp;
 use patina_sema::{Names, Ty, UnitSig};
 use serde_json::{Value, json};
@@ -288,8 +288,9 @@ fn in_comment_or_string(text: &str, at: usize) -> bool {
     matches!(open.last(), Some(Open::Text))
 }
 
-/// The members a value of type `ty` has, that code of `holder` may call.
-pub fn members(a: &Analysis, ty: Ty, class: Option<KindClass>) -> Vec<Item> {
+/// The members a value of type `ty` has, that code of unit `code` (`None` for a
+/// struct's or a file's functions) may call.
+pub fn members(a: &Analysis, ty: Ty, code: Option<&UnitSig>) -> Vec<Item> {
     let cx = a.names();
     let mut out = Vec::new();
     let ty = ty.inner().unwrap_or(ty);
@@ -397,9 +398,8 @@ pub fn members(a: &Analysis, ty: Ty, class: Option<KindClass>) -> Vec<Item> {
     let host = |r: Ty| r == ty || (r.is_carrier() && ty.fits(r));
     for m in a.prelude.members.iter().filter(|m| {
         host(m.receiver)
-            && may_call(class, m)
-            && m.name != nav::BLOCK_AS
-            && m.name != nav::OPEN_BLOCK_SCREEN
+            && offers(a, code, Offer::Member(m))
+            && a.prelude.surface.written_as(&m.name).is_none()
     }) {
         let k = match m.kind {
             patina_sema::prelude::MemberKind::Fn => kind::METHOD,
@@ -456,10 +456,10 @@ fn op_item(op: nav::Op) -> Item {
 
 fn component_members(a: &Analysis, c: &UnitSig, out: &mut Vec<Item>) {
     let cx = a.names();
-    // A gizmo reads its component's settings and not its vars (P0959), nor a
-    // setting that names an asset (P0969) [rung 18].
-    let reader = c.class();
-    for v in c.vars.iter().filter(|_| editor::may_read_var(reader)) {
+    // What the host's rules let the unit's code read of its own (Manifold's gizmo
+    // reads its component's settings and not its vars, P0959, nor a setting that
+    // names an asset, P0969) [rung 18].
+    for v in c.vars.iter().filter(|v| offers(a, Some(c), Offer::Var(v))) {
         out.push(
             Item::new(
                 v.name.clone(),
@@ -472,7 +472,7 @@ fn component_members(a: &Analysis, c: &UnitSig, out: &mut Vec<Item>) {
     for s in c
         .settings
         .iter()
-        .filter(|s| editor::may_read_setting(reader, s.ty))
+        .filter(|s| offers(a, Some(c), Offer::Setting(s)))
     {
         out.push(
             Item::new(s.name.clone(), kind::CONSTANT, nav::setting_sig(s, &cx))
@@ -555,7 +555,7 @@ pub fn asset_kind(a: &Analysis, ty: Ty) -> Option<String> {
 }
 
 /// The component whose body holds `offset` in the file `rel`.
-fn component_at<'a>(a: &'a Analysis, rel: &str, offset: u32) -> Option<&'a UnitSig> {
+pub fn component_at<'a>(a: &'a Analysis, rel: &str, offset: u32) -> Option<&'a UnitSig> {
     a.bodies
         .iter()
         .filter(|(_, _, b, f)| f == rel && holds(b.range.cover(b.header), offset))
@@ -578,16 +578,11 @@ fn component_at<'a>(a: &'a Analysis, rel: &str, offset: u32) -> Option<&'a UnitS
         })
 }
 
-/// The class of the kind whose unit holds the code at `offset` in `rel` (a
-/// component's, a block's, a brush's, a gizmo's), if one does.
-pub fn class_at(a: &Analysis, rel: &str, offset: u32) -> Option<KindClass> {
-    component_at(a, rel, offset).and_then(UnitSig::class)
-}
-
-/// Whether code of a unit of `class` may call the host member `m`: the checker's
-/// rules (P0949, P0950, P0958), so completion never offers what it would refuse.
-fn may_call(class: Option<KindClass>, m: &HostMember) -> bool {
-    patina_sema::editor::may_call(class, m)
+/// Whether completion offers `offer` in code of unit `code`: the host's rules
+/// ([`patina_sema::dialect::Dialect::offers`]), so completion never offers what the
+/// checker would refuse.
+fn offers(a: &Analysis, code: Option<&UnitSig>, offer: Offer<'_>) -> bool {
+    a.backend.dialect().offers(code, offer)
 }
 
 /// The events a handler of the component around `offset` can hear: the host's, and
@@ -611,29 +606,31 @@ pub fn events(a: &Analysis, rel: &str, offset: u32) -> Vec<Item> {
         Some(own) => name == own,
         None => !alone.contains(&name),
     };
-    let block = comp.is_some_and(|c| c.is(KindClass::PerHandle));
-    // An item hears its own events by their short names [items-1].
-    let item = comp.is_some_and(|c| c.is(KindClass::PerHandleWithState));
+    // How the unit's kind hears the host's events (the profile's `hears`): under its
+    // prefix by their short names, and the ones it also hears by their full names.
+    let kind_hears = comp
+        .and_then(|c| surface.kind(c.kind()?.word(surface)?))
+        .map(|k| &k.hears);
+    let prefix = kind_hears.and_then(|h| h.prefix.as_deref());
     // The name a handler writes for a host event, as the checker finds it
-    // (`patina_sema::items`, handler_sig): a block hears `Block.placed` as `placed`, and
-    // nothing an entity hears [B1, B3]; a component hears an event of something of the
-    // host's it needs through that need (`brain.activity_changed` with `needs brain:
-    // Brain`, `mover.arrived`) [H6; creatures-1], and never a block's.
+    // (`patina_sema::items`, handler_sig): a kind with a prefix hears its events by
+    // their short names (Manifold's block hears `Block.placed` as `placed`) and
+    // nothing else but what it also hears; an event a prefix claims is no other
+    // kind's [B1, B3]; a unit hears an event of something of the host's it needs
+    // through that need (`brain.activity_changed` with `needs brain: Brain`,
+    // `mover.arrived`) [H6; creatures-1].
     let written = |name: &str| -> Vec<String> {
-        if item {
+        if let Some(prefix) = prefix {
+            if kind_hears.is_some_and(|h| h.also.iter().any(|x| x == name)) {
+                return vec![name.to_string()];
+            }
             return name
-                .strip_prefix("Item.")
+                .strip_prefix(prefix)
                 .map(|short| vec![short.to_string()])
                 .unwrap_or_default();
         }
-        if name.starts_with("Item.") {
+        if surface.claimed_by_a_prefix(name) {
             return Vec::new();
-        }
-        if block {
-            return name
-                .strip_prefix("Block.")
-                .map(|short| vec![short.to_string()])
-                .unwrap_or_default();
         }
         match name.split_once('.') {
             Some((of, ev)) if a.prelude.host_ty(of).is_some() => comp
@@ -742,8 +739,12 @@ pub fn names(a: &Analysis, rel: &str, offset: u32) -> Vec<Item> {
             ));
         }
     }
-    let class = comp.and_then(UnitSig::class);
-    for m in a.prelude.globals.iter().filter(|m| may_call(class, m)) {
+    for m in a
+        .prelude
+        .globals
+        .iter()
+        .filter(|m| offers(a, comp, Offer::Member(m)))
+    {
         let k = match m.kind {
             patina_sema::prelude::MemberKind::Fn => kind::FUNCTION,
             patina_sema::prelude::MemberKind::Let | patina_sema::prelude::MemberKind::Set => {
@@ -1080,15 +1081,13 @@ pub fn sig_on(a: &Analysis, ty: Ty, name: &str) -> Option<Sig> {
         .find(|m| m.name == name && host(m.receiver))?;
     let head = format!("fn {}.{}", m.receiver.name(&cx), m.name);
     let mut sig = host_call_sig(a, head.clone(), m);
-    // `world.block_at(p, as: @kind)`: the cell read as that type, through the binding
-    // `block_as`, a form of `block_at` [B6; blocks-1].
-    if let Some(read_as) = a
-        .prelude
-        .members
-        .iter()
-        .find(|b| b.name == nav::BLOCK_AS && b.receiver == m.receiver && name == "block_at")
-    {
-        sig.more.push(host_call_sig(a, head, read_as));
+    // The forms of the member that code writes under its name (the profile's
+    // `written_as`; Manifold's `world.block_at(p, as: @kind)`, the cell read as that
+    // type [B6; blocks-1]).
+    for form in a.prelude.members.iter().filter(|b| {
+        b.receiver == m.receiver && a.prelude.surface.written_as(&b.name) == Some(name)
+    }) {
+        sig.more.push(host_call_sig(a, head.clone(), form));
     }
     Some(sig)
 }

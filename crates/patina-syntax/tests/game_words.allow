@@ -7,9 +7,6 @@ patina-backend.old:component = 4
 patina-backend.realm = 1
 patina-backend.screen = 6
 
-# patina-cli: 1 game words, 0 old names
-patina-cli.spawn = 1
-
 # patina-db: 66 game words, 164 old names
 patina-db.amount = 1
 patina-db.block = 24
@@ -34,10 +31,9 @@ patina-interp.old:component = 35
 patina-interp.server = 3
 patina-interp.spawn = 1
 
-# patina-ir: 70 game words, 85 old names
+# patina-ir: 57 game words, 85 old names
 patina-ir.amount = 1
-patina-ir.block = 46
-patina-ir.brush = 11
+patina-ir.block = 44
 patina-ir.client = 3
 patina-ir.component = 1
 patina-ir.item = 5
@@ -50,24 +46,20 @@ patina-link.block = 10
 patina-link.item = 4
 patina-link.old:component = 5
 
-# patina-lsp: 81 game words, 176 old names
-patina-lsp.block = 54
-patina-lsp.editor = 4
+# patina-lsp: 64 game words, 176 old names
+patina-lsp.block = 45
 patina-lsp.item = 2
 patina-lsp.loot = 2
 patina-lsp.old:component = 176
-patina-lsp.screen = 17
-patina-lsp.spawn = 1
+patina-lsp.screen = 14
 patina-lsp.team = 1
 
-# patina-sema: 498 game words, 789 old names
+# patina-sema: 449 game words, 789 old names
 patina-sema.block = 254
-patina-sema.brush = 7
 patina-sema.client = 43
 patina-sema.component = 3
-patina-sema.editor = 7
-patina-sema.gizmo = 7
-patina-sema.guest: = 40
+patina-sema.editor = 4
+patina-sema.guest: = 8
 patina-sema.item = 17
 patina-sema.loot = 3
 patina-sema.old:component = 789

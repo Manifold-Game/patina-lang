@@ -95,6 +95,12 @@ pub struct SurfaceProfile {
     /// on a mod's published surface (`// predicted`), which a dependent reads back
     /// and a release is graded by, by their words ([`MarkDecl`]).
     pub marks: BTreeMap<String, MarkDecl>,
+    /// Host members that code writes under another member's name, by the member's
+    /// name: a form the host's dialect reads a call as (`"block_as": "block_at"`, a
+    /// call `world.block_at(p, as: @kind)` Manifold's dialect checks as the member
+    /// `block_as`). An editor never offers such a member by its own name; its hover
+    /// and signature help show it as written ([`SurfaceProfile::written_as`]).
+    pub written_as: BTreeMap<String, String>,
 }
 
 /// One surface mark: a comment (`// <word>`) the host's dialect puts after an
@@ -678,6 +684,7 @@ impl SurfaceProfile {
         p.reserved = strings(root, "reserved", "surface")?;
         p.words = string_map(root, "words", "surface")?;
         p.host_forms = strings(root, "host_forms", "surface")?;
+        p.written_as = string_map(root, "written_as", "surface")?;
         if let Some(l) = j.get("lowering").filter(|l| !l.is_null()) {
             p.lowering = LoweringSurface::from_json(l)?;
         }
@@ -762,6 +769,12 @@ impl SurfaceProfile {
     /// The handler form `word` is, if the host has it.
     pub fn handler_form(&self, word: &str) -> Option<&HandlerFormDecl> {
         self.handler_forms.get(word)
+    }
+
+    /// The name code writes host member `member` under, when it is a form of another
+    /// member ([`SurfaceProfile::written_as`]).
+    pub fn written_as(&self, member: &str) -> Option<&str> {
+        self.written_as.get(member).map(String::as_str)
     }
 
     /// Whether some kind hears the host's events under a prefix that `event` is named
