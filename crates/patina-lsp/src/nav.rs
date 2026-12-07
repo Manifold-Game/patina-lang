@@ -1407,7 +1407,7 @@ fn name_sig(a: &Analysis, rel: &str, tok: &SyntaxToken) -> Option<(String, Optio
             None,
         ));
     }
-    if a.amounts.iter().any(|x| x == name) {
+    if a.conserved.iter().any(|x| x == name) {
         let word = a.prelude.surface.kind_words(KindClass::Conserved).next();
         return Some((format!("{} {name}", word.unwrap_or_default()), None));
     }

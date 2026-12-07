@@ -215,7 +215,7 @@ fn run(body: &str, a: i64, b: i64) -> End {
             prelude: &prelude,
             assets: &assets,
             src: &src,
-            amounts: &[],
+            conserved: &[],
             file: "",
             dialect: patina_sema::dialect::data_only(),
         },

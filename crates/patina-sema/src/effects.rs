@@ -320,10 +320,10 @@ fn of_body(
                         out.reads.insert(named);
                     }
                 }
-                ExprKind::Mint { amount, .. } => {
+                ExprKind::Mint { kind, .. } => {
                     let kind = prelude
-                        .amount_names
-                        .get(usize::from(*amount))
+                        .conserved_names
+                        .get(usize::from(*kind))
                         .map_or("an amount".to_string(), |a| a.clone());
                     out.changes.insert(Thing::Named(format!("{kind}.mint")));
                 }

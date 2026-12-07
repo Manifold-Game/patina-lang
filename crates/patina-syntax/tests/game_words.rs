@@ -70,9 +70,6 @@
 //! edits, realm calls, the editor's cell rules, surface marks). Each entry the
 //! checker still has stays for a reason of its own, and leaves with what it names:
 //!
-//! - `amount`: the conserved unit's old name (`AmountSig`, `amounts_of`,
-//!   `amount_names`, `CheckCx::amounts`, `AmountError` in messages). The rules are
-//!   the core's (`KindClass::Conserved`); the names change as `old:component`'s do.
 //! - `block`: the block readers of `blocks.rs` (`BlockSig`, a definition's
 //!   properties and drops) and the found-block types and nodes (`Ty::FoundBlock`,
 //!   X5's queries, Q1's `Script` dispatch in `data.rs`), which move with their
@@ -101,6 +98,14 @@
 //! - `component`: the word `component` in the clash messages' kind of thing.
 //! - `loot` and `screen`: a block definition's drops (`blocks.rs`) and the
 //!   prelude's screens.
+//!
+//! # Entries that stay in other crates, and why
+//!
+//! - `patina-ir.amount`: the word a saved frame's layout text spells a conserved
+//!   type with (`amount Coins`, `suspend::type_text`). The text is hashed into every
+//!   frame's layout, so a new spelling would orphan each saved frame holding one.
+//! - `patina-db.amount`: the `amounts` line of the reload shape's text
+//!   (`reload::ReloadShape`), which a build reads back from the last one's.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
