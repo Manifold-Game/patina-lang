@@ -1004,10 +1004,10 @@ pub(crate) fn var_sig(v: &patina_sema::VarSig, cx: &dyn Names, surface: &Surface
     // the replicate modifier's declared arguments.
     let audience = match v.audience {
         patina_sema::Audience::Authority => None,
-        patina_sema::Audience::Public => Some(""),
-        patina_sema::Audience::Owner => Some("(owner)"),
-        patina_sema::Audience::Viewers => Some("(viewers)"),
-        patina_sema::Audience::Team(_) => Some("(team)"),
+        patina_sema::Audience::Public => Some(String::new()),
+        patina_sema::Audience::Owner => Some("(owner)".to_string()),
+        patina_sema::Audience::Viewers => Some("(viewers)".to_string()),
+        patina_sema::Audience::Group(_) => Some(format!("({})", surface.group_word())),
     };
     let word = match audience {
         None => "var".to_string(),

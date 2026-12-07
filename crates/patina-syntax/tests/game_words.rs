@@ -85,8 +85,6 @@
 //!   `world`/`world.players` receivers, `draw.text` and `spawn`, and `items.rs`'s
 //!   `part`: members the checker's own rules (tags, carried members, text, spawned
 //!   names, gizmo parts) still find by target; each wants a lowering flag.
-//! - `team`: team kinds (`TeamKind`, `team_kind_named`) and team checks in
-//!   `items.rs` and `check.rs`.
 //! - `realm`: realm components and their events (`items.rs`) and realm listing in
 //!   `data.rs`, which realm calls (now the dialect's) still read.
 //! - `item`: uses outside the core's senses (`ItemStack` in messages, the
@@ -98,7 +96,10 @@
 //!
 //! A call family's handlers (`on request` on Manifold) go by the core's name for
 //! them (`call_name`, `TriggerClass::Call`), and a host's view files by the core's
-//! (`ViewsIn`, `check_views`, `DataFiles::is_view`), so neither word is left.
+//! (`ViewsIn`, `check_views`, `DataFiles::is_view`), so neither word is left. A
+//! team is a group kind the profile declares (`SurfaceProfile::groups`,
+//! `Audience::Group`); the checker's messages take its word from there, and the
+//! part an audience compiles to is the backend's (`part_suffix`).
 //!
 //! # Entries that stay in other crates, and why
 //!

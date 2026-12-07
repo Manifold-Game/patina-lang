@@ -4294,20 +4294,21 @@ impl Cx<'_> {
         self.expr(inner, expected)
     }
 
-    /// A team's component named where a `TeamKind` is wanted: its kind's key, as if
-    /// written `@game:party`, when the mod's data declares it [M6; rung 13].
-    /// Out of line: [`Self::name`] is on every expression's path.
+    /// A group kind's component named where a value of the group kind's type is
+    /// wanted (Manifold's `TeamKind`): its kind's key, as if written `@game:party`,
+    /// when the mod's data declares it ([`patina_host::surface::SurfaceProfile::groups`])
+    /// [M6; rung 13]. Out of line: [`Self::name`] is on every expression's path.
     #[inline(never)]
-    fn team_kind_named(
+    fn group_kind_named(
         &mut self,
         t: &SyntaxToken,
         expected: Option<Ty>,
         range: TextRange,
     ) -> Option<Expr> {
-        let ty = crate::items::team_kind(self.cx.prelude, expected?)?;
+        let (ty, kind) = crate::items::group_kind(self.cx.prelude, expected?)?;
         let key = self.cx.prelude.component_keys.get(&t.text)?.clone();
-        if !self.cx.assets.has(&key, "team_kind") {
-            let d = crate::items::no_team_kind(t, &key);
+        if !self.cx.assets.has(&key, kind) {
+            let d = crate::items::no_group_kind(self.cx.prelude, kind, t, &key);
             self.report(diag(|| d));
             return Some(error_expr(range));
         }
@@ -6845,11 +6846,11 @@ impl Cx<'_> {
                 range,
             };
         }
-        // A team's component where a `TeamKind` is wanted: its kind, keyed like the
+        // A group kind's component where its kind is wanted: its kind, keyed like the
         // component (`player.team(Party)`) [M6; rung 13].
         if expected.is_some()
             && self.cx.prelude.component_keys.contains_key(&t.text)
-            && let Some(e) = self.team_kind_named(t, expected, range)
+            && let Some(e) = self.group_kind_named(t, expected, range)
         {
             return e;
         }
@@ -11559,13 +11560,16 @@ impl Cx<'_> {
                     }));
                 }
                 // Only the players with a screen open on it have it [C4], and only
-                // those who share the team its kind names [M6]: client code reads
+                // those who share the group its kind names [M6]: client code reads
                 // what every machine that sees the entity has, or its owner's.
-                crate::items::Audience::Viewers | crate::items::Audience::Team(_) => {
+                crate::items::Audience::Viewers | crate::items::Audience::Group(_) => {
                     let who = if v.audience == crate::items::Audience::Viewers {
-                        "the players with a screen open on it"
+                        "the players with a screen open on it".to_string()
                     } else {
-                        "the players who share its team"
+                        format!(
+                            "the players who share its {}",
+                            self.cx.prelude.surface.group_word()
+                        )
                     };
                     self.report(diag(|| {
                         Diagnostic::error(
