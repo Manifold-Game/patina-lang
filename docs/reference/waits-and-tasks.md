@@ -1,0 +1,219 @@
+# Waits and tasks
+
+Code that has to wait says so where it stands: `wait 7s`. Only that code pauses; the rest
+of the program runs on, and nothing else runs between two of its lines, so there are no
+races. There is no `async`: a function that waits is an ordinary function, and an
+editor marks it.
+
+## `wait`
+
+| Form | Pauses until | Gives |
+|---|---|---|
+| `wait 7s`, `wait 500ms` | that much of the host's time has passed | nothing |
+| `wait until condition` | the condition holds | nothing |
+| `wait until condition, at_most: 2min` | the condition holds, or the time is up | `true` if it held |
+| `wait first { arms }` | the first arm happens | the winning arm's value |
+| `wait f()` (a call) | the function returns | its result |
+| `wait opened`, `wait door.moved` | the event is raised | its values |
+
+A wait is given a time, a condition, a call or an event (P0808). Time is the host's: it
+counts in its own ticks, says how many make a second (`guest.tasks.rate`: the toy's
+ten, Bevy's thousand) and passes the time when it resumes paused calls
+([Writing a host](../hosts.md#paused-calls)). So `wait 1s` on the toy is ten ticks.
+`wait 0s` pauses until the next resume.
+
+`wait until c` checks `c` first and doesn't pause when it already holds; after that it
+is checked at every resume.
+
+```patina
+actor Ferry {
+    let crossing = 3s
+    var docked = true
+    var aboard = 0
+
+    on tick {
+        aboard += 1
+    }
+
+    fn sail() {
+        let full = wait until aboard >= 4, at_most: 2s
+        docked = false
+        wait crossing
+        docked = true
+        aboard = 0
+        if !full {
+            print("The ferry left half empty.")
+        }
+    }
+
+    on start {
+        sail()
+    }
+}
+```
+
+**Waiting for an event** (`wait opened`, `wait door.moved`) is the core's language, and
+it is the host's to wake: the generic backend refuses it at link, since a data-only host
+has no way yet to say an event came. A task that needs one waits `until` a var a handler
+sets. Manifold's engine wakes event waits; see its reference.
+
+## `wait first`
+
+`wait first { … }` waits for whichever arm happens first (P0810 for none). An arm is
+`until condition =>`, a time (`10s =>`), an event, or a call to a function that waits
+(`run() =>`), each followed by a value or a block (P0809). The winning arm gives the
+value, as a `match` does; the others are cancelled, so their `defer`s run. An arm that
+already holds when the wait is reached wins at once; ties go to the first arm listed.
+
+```patina
+actor Race {
+    var won = 0
+
+    fn slow() {
+        wait 3s
+    }
+
+    fn quick() {
+        wait 1s
+    }
+
+    fn go() {
+        won = wait first {
+            slow() => 1
+            quick() => 2
+            5s => 3
+        }
+        print("won {won} at {clock.now()}")
+    }
+
+    on start {
+        start go()
+    }
+}
+```
+
+## Where a wait may stand
+
+A wait stands on a line of its own: a statement, or the value of a `let`, an assignment
+or a `return`; also at the top of an arm of a `match` or `wait first` that is itself such
+a line (P0811). It can't be inside an operand, an argument, a condition, a loop's list, a
+struct literal, a branch of an `if` used as a value, or the way out of a `??`.
+
+These can't wait at all:
+
+- a function that can fail (`fails E`, P0807), so its half-done state is never seen;
+- a `defer` block (P0805);
+- a closure (P0822), a struct's function or an extension's (P0815), a trait's function
+  (P0818), or code that computes only;
+- a started call's arguments (`start ring(count_bells())`), worked out before its task
+  starts;
+- a loop over a map, which might change while it waits (P0819);
+- code holding a unique value: it must be put somewhere first (P0724);
+- code on a side or in a handler form the host says can't pause (P0806).
+
+## Calling a function that waits
+
+A call to a function that waits makes the caller wait with it, as one task: if the task
+is stopped, every function in it stops. Calls that wait nest at most 32 deep; the call
+that would make the 33rd fails the run at that call.
+
+## `start` and `Task`
+
+`start f()` runs a function that waits **alongside** the code that started it, and gives
+a `Task`. Its first lines run when the host next resumes paused calls, never inside the
+run that started it. Starting a function that doesn't wait is an error, since it would
+be the same as calling it (P0813); so is starting one that can fail (P0812) or that isn't
+a function of the mod (P0814).
+
+A task belongs to the unit's copy it was started in. `task.cancel()` stops it at its
+current wait; its `defer`s run. Keep a task in a `var` to stop it later.
+
+```patina
+enum Phase { waiting, playing }
+
+actor Round {
+    var phase = Phase.waiting
+    var timer: Task? = none
+    var ticks = 0
+
+    on tick {
+        match phase {
+            .waiting => {
+                phase = .playing
+                timer = start run()
+            }
+            .playing => {
+                if ticks >= 3 {
+                    timer?.cancel()
+                    phase = .waiting
+                }
+            }
+        }
+    }
+
+    fn run() {
+        defer { phase = .waiting }
+        while phase == .playing {
+            wait 1s
+            ticks += 1
+        }
+    }
+}
+```
+
+A handler or a timer whose code waits runs that code as a task its event starts, in the
+same way: its first lines run at the next resume, not inside the event's run. A timer
+skips its runs while its last task is still going.
+
+```patina
+actor Alarm {
+    on every 4t {
+        print("set at {clock.now()}")
+        wait 1s
+        print("rings at {clock.now()}")
+    }
+}
+```
+
+## When a resume fails
+
+A paused call runs in stretches: from its start to its first wait, then from one wait to
+the next. A stretch that faults is undone. What happens next is the host's: Manifold
+cancels the call and runs its `defer`s; on the generic backend the whole resume is
+undone and the call stays paused where it was, so the Bevy host stops resuming that
+entity and the toy ends the run.
+
+## Paused calls through saves and edits
+
+A paused call is kept with its unit's state, with the locals it still needs, and carries
+on after a save and a load: on a host of instances in the bytes the host keeps for the
+carrier, on a host of singletons in the module's own memory, carried out and back by the
+world's `save-state` and `load-state` ([Writing a host](../hosts.md#paused-calls)).
+
+```patina
+actor Saver {
+    var total = 0
+
+    fn count(from: int) {
+        var n = from
+        while n < from + 3 {
+            wait 0.5s
+            n += 1
+            total += n
+        }
+    }
+
+    on start {
+        start count(10)
+    }
+}
+```
+
+Each kept frame names its function, the place it paused and the shape of what it keeps.
+A new build that no longer has that place drops the call when the state is loaded, so a
+call never resumes into code that moved; the host is told the new wake. A change to a
+unit's vars starts the vars again but keeps the paused calls, whose frames are checked
+on their own.
+
+A host's own engine may do more: Manifold lets a call whose wait moved finish on its old
+code, and runs `on load` for a unit that lost one.
