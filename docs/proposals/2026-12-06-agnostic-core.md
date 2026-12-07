@@ -2875,3 +2875,122 @@ with `guest.instances`: drop that lack there, or make it conditional on instance
 - Loading only the units a nested call touches (today it loads all the target's
   units).
 - Readable link refusals (still P0990).
+
+### Integration: Bevy lane onto stage 12 (2026-12-07)
+
+The Bevy lane (`exp/agnostic-bevy`, ff4c68a6, branched at db64779f) rebased onto
+stage 12 (86093a43), and its cross-carrier paths put through stage 12's limits.
+`exp/agnostic-core` was fast-forwarded to the result; the remote `exp/agnostic-bevy`
+is left as it was.
+
+**The rebase.** Its commits, each rebased:
+
+| Lane | Rebased | Subject |
+|---|---|---|
+| 6808a448 | 18c8349a | bevy host: Bevy 0.20.1 on Rust 1.97, pinned in hosts/bevy alone |
+| 923ef6b9 | 5cc93af4 | core: the generic backend reaches another carrier's units on a host that keeps instances |
+| 33b4a81a | 5ba61181 | core: the generic remote test writes another carrier's pub var through its setter |
+| 634058c2 | 08603063 | core: `+=` and the other compound assignments on a host member both read and set |
+| d2e58fc8 | b86c430e | core: a var keeps an entity between runs on the generic backend |
+| 8b8dce3f | 1c5e2a09 | bevy host: several scripts an entity, another entity's scripts, and Transform fields set as properties |
+| 352bb8a3 | ed708031 | core: the generic remote entries name `patina.has.` themselves, not through a game word |
+| ff4c68a6 | bb8a38ac | proposal: the Bevy lane's stage log entry, and the status page brought up to it |
+
+Two conflicts, each resolved in the end state's terms:
+
+- `patina-link/src/state.rs`: stage 12 moved the generic backend's rule for what a var
+  keeps into `patina_sema::limits::kept_anywhere`, so the checker and the link judge a
+  var by one function. The lane's change to that rule (an entity, and an optional one,
+  kept as its handle) went there, not into the link's old copy; P0985's message, its
+  catalogue entry and `Lack::KeptVars`' doc name entities.
+- The proposal and the status page: both entries kept, stage 12's first.
+
+The conflict no text showed: stage 12's `Lack::RemoteCalls` (P0984) refused every call
+onto another carrier on every generic host, so the lane's cross-carrier code would
+never have reached its new entries.
+
+**The limits, by what the backend needs** (f2f286e3). `RemoteCalls` is split, and two
+lacks are new, each filled by `generic::limits` from what `host.json` declares:
+
+| Lack | Refused | On a generic host | Code |
+|---|---|---|---|
+| `ModCalls` | a call into another mod | always (it links one mod) | P0984 |
+| `OtherCarriers` | a call or `pub var` of a unit on another carrier, `other.Health?`, `with Health` | without `guest.instances` | P0984 |
+| `Finding` | `world.all(Unit)`, `world.count(Unit)`, `nearby` | without `guest.instances.all` | P0989 (new) |
+| `FindingNear` | finding by distance (`within:`/`of:`, `nearby`) | always (it knows no place) | P0989 |
+
+No host is special-cased: Bevy carries cross-carrier access because its `host.json`
+names `guest.instances` with `all`, and any host that does the same gets it. Where each
+is refused, at the line the script wrote:
+
+- a call onto another carrier, where stage 12 already refused it (`remote_call`, at the
+  function's name), now by which lack applies;
+- `other.Health?`, where the checker types it (`asked`, `asked_on`), over the whole
+  expression;
+- finding every carrier of a unit, where the checker reads what is found (`query_of`,
+  shared by `world.all`, `world.count` and `nearby`), at the unit's name;
+- `with` tests (match arms, `if let … with`, a loop's filter) and finding by distance, in
+  a walk over a body with no other error (`limits::reaches`), since the checker builds
+  those in several places.
+
+The walk and the inline refusals use no new old-name identifier: the game-word guard
+stayed at 565 game words and 789 old names in sema.
+
+A var keeping an entity needs no instance function (a generic host's handle is its
+lasting id), so it is allowed on every generic host with a carrier type, by
+`kept_anywhere`.
+
+The link's own refusals in `generic/remote.rs` stay as a second line (P0990), and the
+module's docs say what the checker refuses first. A run-together message in
+`generic/load.rs` (a missing line continuation in the snapshot refusal) is fixed.
+
+**Verified.**
+
+- Core `cargo test --workspace --no-fail-fast`: 470 passed, 0 failed (stage 12's 452,
+  the lane's 13 (`generic_remote` 8, `generic_host_set` 5), and `generic_reach_limits`
+  5: the limits by what the host declares; `world.all` refused at its unit on instances
+  with no `all` and linked with one; a `?` and a call through it each refused on a host
+  of singletons and linked on one of instances; a kept entity linked on singletons).
+  Toy conformance (in it): 27 programs and 17 mistakes, each on the interpreter, wasmi
+  and a wasmtime component, the same.
+- `hosts/bevy` on Rust 1.97.1 (the pin, no `RUSTUP_TOOLCHAIN`), Bevy 0.20.1: 22 passed,
+  0 failed (compile 4, headless 8, other_entities 5, several_scripts 5); the distance
+  test now asserts P0989 at its line, from the checker. Clippy `-D warnings` with and
+  without `window`; the windowed example built, never run.
+- Clippy `-D warnings` on the core workspace, `cargo fmt` on both, `split_tests.py
+  --check` and `git diff --check` clean. No new file over 1,000 lines (`limits.rs` is
+  now 433).
+- Manifold `cargo test --workspace --no-fail-fast` with the core linked: 2,117 passed,
+  0 failed, after regenerating its error index for P0989 (the one failure before it,
+  `every_error_code_is_explained_and_the_index_is_current`).
+- The oracle: Manifold's CLI built on the linked core (f2f286e3; this log's commit
+  changes only docs), 261 cases against `baseline-4311470b.json`: no difference.
+  Manifold declares no limits and no instances, so nothing it compiles is refused or
+  built differently.
+
+**Commits.** Core (`exp/agnostic-core`): the eight rebased above; f2f286e3 `limits:
+another carrier's unit needs instances, and finding every carrier their `all` (P0984,
+P0989)`; this log and the status page. Manifold (`exp/agnostic-core`): d645e2c `Error index: the core's new P0989
+(finding carriers the host can't find)`, then the pin on this log's commit (the
+core is not pushed, so the lock files' rev lines were edited by hand).
+
+**Deferred, and why.**
+
+- **A call onto another carrier whose code waits, starts a task or raises an event**
+  is still refused at link (P0990). The checker knows whether a function waits
+  (`FnSig::waits`), but not whether its code, or what it calls, starts a task or
+  emits; that wants a mod-wide pass over the typed bodies, which neither the database
+  nor the toy's front end has yet.
+- **Finding by a trait** (`world.all(Freezable)`) on a generic host: the generic
+  backend makes no `patina.query.trait.*`, so it reaches the link. No data-only host
+  offers traits on carriers yet.
+- The lane's other deferrals stand (hits, loading only what a nested call touches,
+  waits inside a nested call).
+
+**Design calls the next stage must know.**
+
+- A lack names what the backend needs, not a feature of the language: a backend fills
+  it from what its host declares, so a host that declares the functions gets the
+  feature, and none is special-cased.
+- A refusal the checker can make where it types a construct goes there; one built in
+  several places goes in `limits::reaches`, over a body with no other error.
