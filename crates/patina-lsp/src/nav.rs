@@ -586,7 +586,12 @@ fn expr_sig(
                 // blocks-1]).
                 Some(m) if a.prelude.surface.written_as(&m.name).is_some() => {
                     let mut written = m.clone();
-                    written.name = a.prelude.surface.written_as(&m.name).unwrap_or_default().into();
+                    written.name = a
+                        .prelude
+                        .surface
+                        .written_as(&m.name)
+                        .unwrap_or_default()
+                        .into();
                     written.result = e.ty;
                     (Some(host_sig(&written, &cx)), Some(m.doc.clone()))
                 }
@@ -998,7 +1003,7 @@ pub(crate) fn var_sig(v: &patina_sema::VarSig, cx: &dyn Names, surface: &Surface
     // bridge(stage 4): the audiences are still Manifold's; stage 4 reads them from
     // the replicate modifier's declared arguments.
     let audience = match v.audience {
-        patina_sema::Audience::Server => None,
+        patina_sema::Audience::Authority => None,
         patina_sema::Audience::Public => Some(""),
         patina_sema::Audience::Owner => Some("(owner)"),
         patina_sema::Audience::Viewers => Some("(viewers)"),
