@@ -137,6 +137,7 @@ pub fn merge<'s>(
     let mut narrow: Option<(String, &str)> = None;
     let mut reserved: Vec<String> = Vec::new();
     let mut host_forms: Vec<String> = Vec::new();
+    let mut scopes: Vec<String> = Vec::new();
     for (source, p) in sources {
         // Taken apart whole, so a table added to the profile stops this compiling
         // until it is joined here.
@@ -158,6 +159,7 @@ pub fn merge<'s>(
             events: ev,
             written_as: wa,
             groups: gr,
+            scopes: sc,
         } = p;
         let TypeSurface {
             reprs: rp,
@@ -227,6 +229,11 @@ pub fn merge<'s>(
                 reserved.push(word.clone());
             }
         }
+        for word in sc {
+            if !scopes.contains(word) {
+                scopes.push(word.clone());
+            }
+        }
         for target in hf2 {
             if !host_forms.contains(target) {
                 host_forms.push(target.clone());
@@ -249,6 +256,7 @@ pub fn merge<'s>(
         events: events.done(),
         written_as: written.done(),
         groups: groups.done(),
+        scopes,
         ..SurfaceProfile::default()
     };
     out.types.reprs = reprs.done();

@@ -528,43 +528,6 @@ pub struct DataText {
     pub line: u32,
 }
 
-/// The components the mod's data lists for a realm's scope, by key
-/// (`data/scope_components/<name>.ron`: `ScopeComponents(scope: Realm(…),
-/// components: ["game:questbook"])`, one or a list). A realm component hears
-/// `player_joined` on the carrier of the realm the player is in [O8; rung 13]. A
-/// file that doesn't read lists nothing here; the engine reports it at load.
-pub fn realm_listed(data: &BTreeMap<String, String>) -> BTreeSet<String> {
-    let mut out = BTreeSet::new();
-    for (path, text) in data {
-        if !is_entry_file("scope_components", path) {
-            continue;
-        }
-        let Ok(node) = read(text) else { continue };
-        let records = match node.value {
-            Value::List(items) => items,
-            _ => vec![node],
-        };
-        for r in records {
-            let Value::Record { fields, .. } = r.value else {
-                continue;
-            };
-            let realm = fields.iter().any(|(n, _, v)| {
-                n == "scope" && matches!(&v.value, Value::Call { name, .. } if name.0 == "Realm")
-            });
-            for (n, _, v) in fields.iter().filter(|_| realm) {
-                if let ("components", Value::List(items)) = (n.as_str(), &v.value) {
-                    for i in items {
-                        if let Value::Str(key) = &i.value {
-                            out.insert(key.clone());
-                        }
-                    }
-                }
-            }
-        }
-    }
-    out
-}
-
 /// Whether `path` (under `data/`) is a file of the kind in `dir`: a `.ron` in it,
 /// not another mod's patch (`*.update.ron`, `*.final.ron`).
 pub fn is_entry_file(dir: &str, path: &str) -> bool {

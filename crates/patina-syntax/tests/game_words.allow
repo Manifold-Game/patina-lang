@@ -2,18 +2,16 @@
 # that only shrinks. Written by `PATINA_REGEN_GAME_WORDS=1 cargo test -p
 # patina-syntax --test game_words`; see that test for what counts.
 
-# patina-backend: 1 game words, 4 old names
+# patina-backend: 0 game words, 4 old names
 patina-backend.old:component = 4
-patina-backend.realm = 1
 
-# patina-db: 33 game words, 164 old names
+# patina-db: 30 game words, 164 old names
 patina-db.amount = 1
 patina-db.block = 20
 patina-db.component = 1
 patina-db.editor = 5
 patina-db.item = 1
 patina-db.old:component = 164
-patina-db.realm = 3
 patina-db.server = 2
 
 # patina-host: 4 game words, 0 old names
@@ -41,15 +39,14 @@ patina-lsp.item = 2
 patina-lsp.loot = 2
 patina-lsp.old:component = 176
 
-# patina-sema: 189 game words, 786 old names
+# patina-sema: 178 game words, 786 old names
 patina-sema.block = 141
-patina-sema.component = 3
+patina-sema.component = 2
 patina-sema.editor = 4
 patina-sema.guest: = 8
 patina-sema.item = 15
 patina-sema.loot = 3
 patina-sema.old:component = 786
-patina-sema.realm = 10
 patina-sema.spawn = 5
 
 # patina-toy: 0 game words, 5 old names

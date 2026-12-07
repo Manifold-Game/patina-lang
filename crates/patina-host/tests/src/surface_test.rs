@@ -220,6 +220,16 @@ fn a_profile_declares_its_group_kinds() {
 }
 
 #[test]
+fn a_profile_declares_its_scope_words() {
+    let p = SurfaceProfile::parse(r#"{ "version": 1, "scopes": ["deck"] }"#).expect("a profile");
+    assert_eq!(p.scopes, ["deck"]);
+    let q = SurfaceProfile::parse(r#"{ "version": 1, "scopes": ["deck", "fleet"] }"#)
+        .expect("a profile");
+    let both = crate::words::merge([("a", &p), ("b", &q)]).expect("scope words join");
+    assert_eq!(both.scopes, ["deck", "fleet"]);
+}
+
+#[test]
 fn a_profile_declares_its_surface_marks() {
     let p = SurfaceProfile::parse(
         r#"{

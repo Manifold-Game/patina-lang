@@ -83,9 +83,6 @@ pub struct LinkInput<'a> {
     /// The holders (by index) whose code reads a setting while it runs: a block
     /// among them reads its kind settings for its runs [B1].
     pub settings_read: BTreeSet<usize>,
-    /// The components the mod's data lists for a realm's scope, by key
-    /// (`game:questbook`; [`patina_sema::data::realm_listed`]) [O8; rung 13].
-    pub realm_listed: BTreeSet<String>,
     /// Every memory kind's value type, by key (`Assets::memory_types`): how a
     /// creature's memory of a tick or a list is written and read [H6;
     /// creatures-1].
