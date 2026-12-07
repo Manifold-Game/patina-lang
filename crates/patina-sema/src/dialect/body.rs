@@ -55,6 +55,12 @@ pub(crate) trait BodyChecker {
     /// Check `e` as [`Self::expr`] does, where a count of ticks (`20t`) is a time
     /// the host keeps, which nothing in the code reads.
     fn expr_ticks(&mut self, e: ast::Expr<'_>, want: Option<Ty>) -> Expr;
+    /// Check `e`, wanting nothing known, where a call that can fail is handled.
+    fn expr_handled(&mut self, e: ast::Expr<'_>) -> Expr;
+    /// `e`, a call that can fail, stands where nothing handles it: P0703 if it can.
+    fn unhandled(&mut self, e: &Expr, fname: &str);
+    /// A wait's source text, as its site is named [M4].
+    fn wait_site(&self, w: ast::WaitExpr<'_>) -> String;
     /// The unit's setting a checked value comes from, by its index.
     fn blame_setting(&self, e: &Expr) -> Option<usize>;
     /// The body's local `id`.
@@ -93,6 +99,7 @@ pub(crate) trait BodyChecker {
     ) -> Expr;
     /// The mod's attached unit the code names `name`, by its index.
     fn unit_named(&self, name: &str) -> Option<usize>;
+
     /// `value` must carry `unit`: P0212 where it is known not to.
     fn must_carry(&mut self, value: &Expr, unit: &str, why: String);
     /// What a local was first given, when it was given a value.
@@ -272,6 +279,24 @@ impl<'a> BodyApi<'a> {
         self.ck.expr_ticks(e, want)
     }
 
+    /// Check expression `e`, wanting nothing known, where a call that can fail is
+    /// handled (the call a host's wait waits for, whose failure the wait gives).
+    pub fn expr_handled(&mut self, e: ast::Expr<'_>) -> Expr {
+        self.ck.expr_handled(e)
+    }
+
+    /// `e`, a call or a wait that can fail, stands where nothing handles it, called
+    /// `fname` in the message: the core's P0703 when it can fail.
+    pub fn unhandled(&mut self, e: &Expr, fname: &str) {
+        self.ck.unhandled(e, fname);
+    }
+
+    /// The name the core gives the site of wait `w` (its source text, spaces
+    /// collapsed): what a [`crate::thir::Wait`] a host builds carries [M4].
+    pub fn wait_site(&self, w: ast::WaitExpr<'_>) -> String {
+        self.ck.wait_site(w)
+    }
+
     /// Check each of `args` for its own mistakes, as the arguments of a call
     /// already refused are.
     pub fn args_alone(&mut self, args: &[ast::Arg<'_>]) {
@@ -415,5 +440,19 @@ pub struct HostForm<'a> {
     pub range: TextRange,
     /// Its failure is handled (`try`, `??`, `match`), so it may be a call that
     /// fails.
+    pub handled: bool,
+}
+
+/// A wait the core asks a host's dialect about ([`super::Dialect::wait_for`]):
+/// `wait <what>`, where `what` is no time, condition or race.
+pub struct WaitFor<'a> {
+    /// What is waited for, as written.
+    pub what: ast::Expr<'a>,
+    /// The whole wait, as written: [`BodyApi::wait_site`] names its site.
+    pub wait: ast::WaitExpr<'a>,
+    /// The whole wait expression.
+    pub range: TextRange,
+    /// What the wait gives is handled where it stands (`??`, `match`), so a wait
+    /// that can fail may stand there.
     pub handled: bool,
 }

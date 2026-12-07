@@ -1771,7 +1771,7 @@ impl Pass<'_> {
                         self.read(&v, None);
                         self.wait_check(e.range);
                     }
-                    WaitKind::Fill(call) => {
+                    WaitKind::Job(call) => {
                         let v = self.value(call);
                         self.read(&v, None);
                         self.wait_check(e.range);

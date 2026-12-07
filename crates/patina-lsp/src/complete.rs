@@ -848,7 +848,15 @@ pub(crate) fn arms_type(a: &Analysis, scrutinee: &patina_sema::thir::Expr) -> Ty
     let fails = match &scrutinee.kind {
         ExprKind::Call { fails, .. } | ExprKind::RemoteCall { fails, .. } => *fails,
         ExprKind::HostCall { binding, .. } => a.prelude.binding(*binding).and_then(|m| m.fails),
-        ExprKind::Wait(w) if matches!(w.kind, WaitKind::Fill(_)) => a.prelude.host_ty("FillError"),
+        ExprKind::Wait(w) => match &w.kind {
+            WaitKind::Job(call) => match &call.kind {
+                ExprKind::HostCall { binding, .. } => {
+                    a.prelude.binding(*binding).and_then(|m| m.fails)
+                }
+                _ => None,
+            },
+            _ => None,
+        },
         _ => None,
     };
     fails.unwrap_or(scrutinee.ty)

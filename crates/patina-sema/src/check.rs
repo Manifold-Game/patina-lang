@@ -145,7 +145,6 @@ pub fn check_body(cx: CheckCx<'_>, component: usize, body: BodySyntax<'_>) -> Ch
         quiet: None,
         drag_refused: false,
         ticks_ok: false,
-        fill_at: None,
         start_args: false,
         brush_fix: None,
         event: String::new(),
@@ -512,6 +511,18 @@ impl crate::dialect::BodyChecker for Cx<'_> {
         x
     }
 
+    fn expr_handled(&mut self, e: ast::Expr<'_>) -> Expr {
+        self.handled(e)
+    }
+
+    fn unhandled(&mut self, e: &Expr, fname: &str) {
+        Cx::unhandled(self, e, fname);
+    }
+
+    fn wait_site(&self, w: ast::WaitExpr<'_>) -> String {
+        Self::site_text(w.syntax())
+    }
+
     fn blame_setting(&self, e: &Expr) -> Option<usize> {
         Cx::blame_setting(self, e)
     }
@@ -775,9 +786,6 @@ struct Cx<'a> {
     /// Checking a block timer's interval, where a count of ticks (`20t`) is the
     /// engine's to time [B4; blocks-1b].
     ticks_ok: bool,
-    /// A `wait`'s operand being checked, where `world.fill(…)` may stand [B6;
-    /// world-fill].
-    fill_at: Option<TextRange>,
     /// Checking a started call's arguments, which the run works out before the
     /// task starts (`start ring(count_ropes())`).
     start_args: bool,
@@ -1160,19 +1168,6 @@ pub const WORLD_REACHING: &[&str] = &[PLAY_CUE];
 /// tags-and-cues].
 pub const TAGS_ADD: &str = "guest:tags.add";
 pub const TAGS_REMOVE: &str = "guest:tags.remove";
-/// `world.fill(area, with:)`'s target: only waited [B6; world-fill].
-pub const WORLD_FILL: &str = "guest:world.fill";
-/// `world.replace(@a, with: @b, in: area)` and `edit.revert()`: edits waited as a
-/// fill is [TIER-2 A6].
-pub const WORLD_REPLACE: &str = "guest:world.replace";
-pub const EDIT_REVERT: &str = "guest:edit.revert";
-
-/// Whether `target` is an edit of the world a script waits for: a fill, a replace or
-/// a revert [B6; world-fill; TIER-2 A6].
-pub fn is_world_edit(target: &str) -> bool {
-    matches!(target, WORLD_FILL | WORLD_REPLACE | EDIT_REVERT)
-}
-
 /// A time of day by its name, in seconds from midnight: `.midnight`, `.dawn`
 /// (06:00), `.noon` and `.dusk` (18:00), as the engine's sky has them [TIER-2 A5].
 pub fn time_of_day_named(name: &str) -> Option<i64> {
@@ -5252,9 +5247,11 @@ impl Cx<'_> {
                 op: ConservedUse::Split,
                 ..
             } => self.cx.prelude.host_ty("AmountError"),
-            ExprKind::Wait(w) if matches!(w.kind, WaitKind::Fill(_)) => {
-                self.cx.prelude.host_ty("FillError")
-            }
+            // A host job waited for fails as its call does.
+            ExprKind::Wait(w) => match &w.kind {
+                WaitKind::Job(call) => self.fails_of(call),
+                _ => None,
+            },
             _ => None,
         }
     }
@@ -7044,7 +7041,9 @@ impl Cx<'_> {
         self.host_fn_end(receiver, f, checked, n, range, how)
     }
 
-    /// A host call checked as a form of its own ([`Self::is_host_form`]).
+    /// A host call checked as a form of its own ([`Self::is_host_form`]): its
+    /// dialect checks the call (Manifold's `requests.send`, `Loot.roll`,
+    /// `analytics.emit`, `world.spawn`, `open_screen` and its world edits).
     #[inline(never)]
     fn host_form(
         &mut self,
@@ -7055,106 +7054,32 @@ impl Cx<'_> {
         range: TextRange,
         how: How,
     ) -> Expr {
-        match member.target.as_deref() {
-            // `world.fill(…)` takes ticks: only waited [B6; world-fill]. Waited, it is
-            // a host call as any other.
-            // bridge(stage 5): a waited host call is a member's attribute, and the
-            // wait's node (`WaitKind::Fill`) a host's.
-            Some(t) if is_world_edit(t) => {
-                if self.fill_at.take() != Some(range) {
-                    return self.fill_not_waited(&member.name, args, range);
-                }
-                let Some(f) = self.host_fn_head(member, args) else {
-                    return error_expr(range);
-                };
-                let checked = self.args_with(&f.member.name, &f.params, &f.defaults, args, range);
-                self.host_fn_end(receiver, f, checked, n, range, how)
-            }
-            // A form the host's profile lists: its dialect checks the call
-            // (Manifold's `requests.send`, `Loot.roll`, `analytics.emit`,
-            // `world.spawn` and `open_screen`).
-            _ => {
-                let dialect = self.cx.dialect;
-                let call = crate::dialect::HostFormCall {
-                    receiver,
-                    member,
-                    args,
-                    form: crate::dialect::HostForm {
-                        name: n,
-                        range,
-                        handled: how.handled,
-                    },
-                };
-                let mut api = crate::dialect::BodyApi::new(self);
-                dialect
-                    .resolve(&mut api, crate::dialect::Query::HostForm(call))
-                    .unwrap_or_else(|| error_expr(range))
-            }
-        }
+        let dialect = self.cx.dialect;
+        let call = crate::dialect::HostFormCall {
+            receiver,
+            member,
+            args,
+            form: crate::dialect::HostForm {
+                name: n,
+                range,
+                handled: how.handled,
+            },
+        };
+        let mut api = crate::dialect::BodyApi::new(self);
+        dialect
+            .resolve(&mut api, crate::dialect::Query::HostForm(call))
+            .unwrap_or_else(|| error_expr(range))
     }
 
-    /// Whether `member` is a host call the checker takes as a form of its own: an
-    /// edit of the world, only waited, or a form the host's profile lists
+    /// Whether `member` is a host call the checker takes as a form of its own: a
+    /// form the host's profile lists
     /// ([`patina_host::surface::SurfaceProfile::host_forms`]), which its dialect
     /// checks.
     fn is_host_form(&self, member: &crate::prelude::HostMember) -> bool {
         member
             .target
             .as_deref()
-            .is_some_and(|t| is_world_edit(t) || self.cx.prelude.surface.is_host_form(t))
-    }
-
-    /// Whether a fill's or a replace's `undo:` is `true`, written so at the call: it
-    /// says what the wait gives, so a value worked out at run time is P0889 [TIER-2
-    /// A6]. The last argument, as the prelude has it.
-    #[inline(never)]
-    fn undoes(&mut self, call: &Expr) -> bool {
-        let ExprKind::HostCall { binding, args, .. } = &call.kind else {
-            return false;
-        };
-        let undo_last = self
-            .cx
-            .prelude
-            .binding(*binding)
-            .is_some_and(|m| m.target.as_deref() != Some(EDIT_REVERT));
-        let Some(undo) = args.last().filter(|_| undo_last) else {
-            return false;
-        };
-        match undo.kind {
-            ExprKind::Bool(b) => b,
-            _ if undo.ty.is_error() => false,
-            _ => {
-                let at = undo.range;
-                self.report(diag(|| {
-                    Diagnostic::error(
-                        "P0889",
-                        at,
-                        "`undo:` says what the edit gives, so it is written `true` or `false` at the call",
-                    )
-                    .help("write `undo: true` to get the `Edit` back, to revert it")
-                }));
-                false
-            }
-        }
-    }
-
-    /// `world.fill(…)` called without `wait` (P0824), its arguments checked alone. Out
-    /// of line: [`Self::host_member`] is a level of every nested host call, and the
-    /// diagnostic held there took nested calls on a value past the 1 MiB stack
-    /// (call K; batch K).
-    #[inline(never)]
-    fn fill_not_waited(&mut self, name: &str, args: &[ast::Arg<'_>], range: TextRange) -> Expr {
-        let name = name.to_string();
-        self.report(diag(|| {
-            Diagnostic::error(
-                "P0824",
-                range,
-                format!("`{name}` edits the world over ticks: it is waited for, and gives how many cells changed"),
-            )
-            .help(format!("write `wait {name}(…) ?? 0`, as `wait world.fill(area, with: @base:stone) ?? 0`"))
-        }));
-        self.args_alone(Some(args));
-        error_expr(range)
+            .is_some_and(|t| self.cx.prelude.surface.is_host_form(t))
     }
 
     /// Words client code draws in the world, where the engine's label takes only
@@ -15752,17 +15677,12 @@ impl Cx<'_> {
     ) -> Expr {
         let at = w.keyword().map_or(range, |k| k.range);
         self.may_wait(at, "`wait` pauses here");
-        // `wait world.fill(area, with: @kind)`: the count it changed, or its failure
-        // [B6; world-fill].
+        // `wait world.fill(area, with: @kind)`: a wait the host's rules read, a job
+        // of its own (Manifold's world edits) [B6; world-fill].
         if let ast::WaitKind::For(Some(e)) = w.kind()
-            && let AK::Call {
-                callee: Some(callee),
-                ..
-            } = e.kind()
-            && matches!(callee.kind(), AK::Field { name: Some(n), .. }
-                if matches!(n.text.as_str(), "fill" | "replace" | "revert"))
+            && let Some(x) = self.host_wait(e, w, range, handled)
         {
-            return self.fill_wait(e, w, range, handled);
+            return x;
         }
         // `wait mover.arrived`: an event, its values given back [T6; I4c].
         if let ast::WaitKind::For(Some(e)) = w.kind()
@@ -16095,69 +16015,26 @@ impl Cx<'_> {
         Some(Ok((w, gives)))
     }
 
-    /// `wait world.fill(area, with: @kind)` [B6; world-fill]: the call checked where
-    /// it may stand, handled when the wait is. Its failure must be handled (P0703).
-    /// Out of line, so `wait`'s frame stays small (call K).
+    /// `wait e`, asked of the host's dialect before the core reads `e` as an event
+    /// ([`crate::dialect::Dialect::wait_for`]): the wait, when the host's rules read
+    /// it. Out of line, so `wait`'s frame stays small (call K).
     #[inline(never)]
-    fn fill_wait(
+    fn host_wait(
         &mut self,
         e: ast::Expr<'_>,
         w: ast::WaitExpr<'_>,
         range: TextRange,
         handled: bool,
-    ) -> Expr {
-        self.fill_at = Some(e.range());
-        self.handling = true;
-        let call = self.expr(e, None);
-        self.handling = false;
-        self.fill_at = None;
-        let target = match &call.kind {
-            ExprKind::HostCall { binding, .. } => self
-                .cx
-                .prelude
-                .binding(*binding)
-                .and_then(|m| m.target.clone()),
-            _ => None,
-        };
-        let fills = target.as_deref().is_some_and(is_world_edit);
-        if !fills {
-            // Some other `fill`: a time is wanted, as for any `wait`.
-            if !call.ty.is_error() {
-                let what = self.a(call.ty);
-                self.report(diag(|| {
-                    Diagnostic::error(
-                        "P0808",
-                        call.range,
-                        format!("`wait` takes a time, but this is {what}"),
-                    )
-                    .help("wait for a time (`wait 7s`), a condition (`wait until done`) or the first of several (`wait first { … }`)")
-                }));
-            }
-            return error_expr(range);
-        }
-        // `undo: true`: the edit, to revert; written at the call [TIER-2 A6].
-        let ty = if self.undoes(&call) {
-            self.cx.prelude.host_ty("Edit").unwrap_or(Ty::Int)
-        } else {
-            Ty::Int
-        };
-        let name = match target.as_deref() {
-            Some(WORLD_REPLACE) => "world.replace",
-            Some(EDIT_REVERT) => "revert",
-            _ => "world.fill",
-        };
-        let out = Expr {
-            kind: ExprKind::Wait(Box::new(Wait {
-                kind: WaitKind::Fill(Box::new(call)),
-                site: Self::site_text(w.syntax()),
-            })),
-            ty,
+    ) -> Option<Expr> {
+        let dialect = self.cx.dialect;
+        let wait = crate::dialect::WaitFor {
+            what: e,
+            wait: w,
             range,
+            handled,
         };
-        if !handled {
-            self.unhandled(&out, name);
-        }
-        out
+        let mut api = crate::dialect::BodyApi::new(self);
+        dialect.wait_for(&mut api, wait)
     }
 
     /// `wait e`, perhaps `at_most: t`: what the event gives, optional when it may not

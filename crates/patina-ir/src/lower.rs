@@ -4706,7 +4706,7 @@ impl Lw<'_> {
     /// What `wait world.fill(…)` fails with, when `e` is one [world-fill].
     fn fill_fails(&self, e: &TE) -> Option<Ty> {
         let TK::Wait(w) = &e.kind else { return None };
-        let WaitKind::Fill(call) = &w.kind else {
+        let WaitKind::Job(call) = &w.kind else {
             return None;
         };
         match &call.kind {
@@ -10475,7 +10475,7 @@ impl Lw<'_> {
             TK::OrElse { value: x, .. }
             | TK::OrExit { value: x, .. }
             | TK::Match { scrutinee: x, .. }
-                if suspend::is_fill_wait(x) =>
+                if suspend::is_job_wait(x) =>
             {
                 self.site_fill_handled(e)
             }
@@ -10564,7 +10564,7 @@ impl Lw<'_> {
             }
             WaitKind::First(arms) => self.race(e, arms),
             WaitKind::Event(ev) => self.site_event(e, ev),
-            WaitKind::Fill(call) => self.site_fill(e, call),
+            WaitKind::Job(call) => self.site_fill(e, call),
         }
     }
 

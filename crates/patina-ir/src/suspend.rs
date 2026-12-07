@@ -364,10 +364,10 @@ fn first_site_in(stmts: &[Stmt]) -> Option<TextRange> {
     found.get()
 }
 
-/// Whether `e` is `wait world.fill(…)`, whose failure is handled where it stands
-/// (`??`, `match`) [world-fill].
-pub fn is_fill_wait(e: &Expr) -> bool {
-    matches!(&e.kind, ExprKind::Wait(w) if matches!(w.kind, WaitKind::Fill(_)))
+/// Whether `e` is a host job waited for (`wait world.fill(…)`), whose failure is
+/// handled where it stands (`??`, `match`) [world-fill].
+pub fn is_job_wait(e: &Expr) -> bool {
+    matches!(&e.kind, ExprKind::Wait(w) if matches!(w.kind, WaitKind::Job(_)))
 }
 
 /// Whether `e` is a wait, or a call that waits, whose value a `??` right after it
@@ -402,7 +402,7 @@ pub fn misplaced_site(stmts: &[Stmt]) -> Option<TextRange> {
             ExprKind::OrElse { value: x, .. }
             | ExprKind::OrExit { value: x, .. }
             | ExprKind::Match { scrutinee: x, .. }
-                if is_fill_wait(x) =>
+                if is_job_wait(x) =>
             {
                 fill_top(e)
             }
@@ -417,7 +417,7 @@ pub fn misplaced_site(stmts: &[Stmt]) -> Option<TextRange> {
                 fill_top(e)
             }
             ExprKind::Wait(w) => match &w.kind {
-                WaitKind::Fill(_) => fill_top(e),
+                WaitKind::Job(_) => fill_top(e),
                 WaitKind::Time(x) | WaitKind::Until(x) => first_site(x),
                 WaitKind::Event(ev) => ev.on.iter().chain(&ev.limit).find_map(first_site),
                 WaitKind::First(arms) => arms.iter().find_map(|a| {
@@ -471,7 +471,7 @@ pub fn misplaced_site(stmts: &[Stmt]) -> Option<TextRange> {
                 })
             }),
             ExprKind::Wait(w) => match &w.kind {
-                WaitKind::Fill(call) => match &call.kind {
+                WaitKind::Job(call) => match &call.kind {
                     ExprKind::HostCall { args, .. } => args.iter().find_map(first_site),
                     _ => first_site(call),
                 },
@@ -867,7 +867,7 @@ impl Walk<'_> {
                     self.expr(x);
                     self.site(w.site.clone(), e.range, Vec::new());
                 }
-                WaitKind::Fill(call) => self.fill_site(call, &w.site, e.range),
+                WaitKind::Job(call) => self.fill_site(call, &w.site, e.range),
                 WaitKind::Event(ev) => {
                     // Worked out when the wait starts and kept: the entity's lasting
                     // id and when the limit runs out.

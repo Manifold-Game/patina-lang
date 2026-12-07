@@ -1204,10 +1204,16 @@ pub(crate) fn host_sig(
             if let Some(e) = m.fails {
                 s.push_str(&format!(" fails {}", e.name(cx)));
             }
-            // A fill is only waited, as a function that waits is marked [M2;
-            // world-fill].
-            if m.target.as_deref() == Some(patina_sema::check::WORLD_FILL) {
-                s.push_str("  // waits: `wait world.fill(…)`");
+            // A host's job is only waited, as a function that waits is marked [M2;
+            // world-fill]: `wait world.fill(…)`.
+            let job = m
+                .target
+                .as_deref()
+                .and_then(|t| cx.prelude.surface.lowering.member(t))
+                .is_some_and(|l| l.job.is_some());
+            if job {
+                let on = on.to_lowercase();
+                s.push_str(&format!("  // waits: `wait {on}{}(…)`", m.name));
             }
             s
         }

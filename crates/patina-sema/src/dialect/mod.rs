@@ -20,6 +20,7 @@
 //! | [`Dialect::enter_body`] | a body's check starts | [`BodyHead`] |
 //! | [`Dialect::resolve`] | a name, member or call: before the core's own reading, or where it found none | [`BodyApi`], [`Query`] |
 //! | [`Dialect::place`] | an assignment to `base.field` | [`BodyApi`], [`PlaceAnswer`] |
+//! | [`Dialect::wait_for`] | `wait e`, before the core reads `e` as an event | [`BodyApi`], [`WaitFor`] |
 //! | [`Dialect::effect`] | the checker meets an effect it judges at the site | [`BodyApi`], [`EffectAtom`] |
 //! | [`Dialect::finish_body`] | a body's check ends | [`BodyApi`] |
 //! | [`Dialect::made_bodies`] | every body is checked | [`MadeIn`] |
@@ -91,7 +92,7 @@ mod body;
 mod codes;
 
 pub(crate) use body::BodyChecker;
-pub use body::{BodyApi, HostCall, HostForm, HostFormCall};
+pub use body::{BodyApi, HostCall, HostForm, HostFormCall, WaitFor};
 
 pub use api::{
     BodyHead, BodyIn, BodyStart, EffectAtom, EffectSite, HandlerEffects, HandlerForm, HandlerHead,
@@ -188,6 +189,18 @@ pub trait Dialect: Send + Sync {
     ) -> PlaceAnswer {
         let _ = (cx, base, field, range);
         PlaceAnswer::Pass
+    }
+
+    /// `wait e` where `e` is no time, condition or race, before the core reads it as
+    /// an event: the whole wait, when the host's rules read it, or `None` for the
+    /// core's. A host's job is waited so ([`crate::thir::WaitKind::Job`]): the
+    /// dialect checks the call and builds the wait (Manifold's world edits,
+    /// `wait world.fill(area, with: @kind)`). The core has already said whether the
+    /// code may wait here.
+    #[inline(never)]
+    fn wait_for(&self, cx: &mut BodyApi<'_>, wait: WaitFor<'_>) -> Option<crate::thir::Expr> {
+        let _ = (cx, wait);
+        None
     }
 
     /// How a message names the list `e` is, where the host has a name for it

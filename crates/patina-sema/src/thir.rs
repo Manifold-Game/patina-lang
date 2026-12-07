@@ -1548,10 +1548,13 @@ pub enum WaitKind {
     /// `wait mover.arrived`, `wait foe.Health.died`: an event about an entity, its
     /// values given back [T6; lang-core-3 I4c].
     Event(Box<EventWait>),
-    /// `wait world.fill(area, with: @kind)`: the host's fill (its `HostCall`, the
-    /// area and the block), the count of cells it changed given back, or its
-    /// failure [B6; world-fill].
-    Fill(Box<Expr>),
+    /// A host job waited for: the call (a `HostCall`) of a member the profile's
+    /// lowering says is a `job` ([`patina_host::lowering::MemberLowering::job`]),
+    /// started when the wait starts, its result or its failure (the member's
+    /// `fails`) given back when the host says it is done. A host's dialect builds
+    /// it ([`crate::dialect::Dialect::wait_for`]): Manifold's world edits,
+    /// `wait world.fill(area, with: @kind)` [B6; world-fill].
+    Job(Box<Expr>),
 }
 
 /// An event a call waits on (`wait e`, or an arm `e => …` of `wait first`) [T6;
@@ -2274,7 +2277,7 @@ pub fn children<'e>(e: &'e Expr, ex: &mut dyn FnMut(&'e Expr), st: &mut dyn FnMu
         }
         ExprKind::Wait(w) => match &w.kind {
             WaitKind::Time(x) | WaitKind::Until(x) => ex(x),
-            WaitKind::Fill(call) => ex(call),
+            WaitKind::Job(call) => ex(call),
             WaitKind::Event(ev) => {
                 ev.on.iter().chain(&ev.limit).for_each(&mut *ex);
             }
@@ -2693,7 +2696,7 @@ fn map_expr(e: &mut Expr, f: &mut dyn FnMut(Mut<'_>)) {
         }
         ExprKind::Wait(w) => match &mut w.kind {
             WaitKind::Time(x) | WaitKind::Until(x) => map_expr(x, f),
-            WaitKind::Fill(call) => map_expr(call, f),
+            WaitKind::Job(call) => map_expr(call, f),
             WaitKind::Event(ev) => {
                 for x in ev.on.iter_mut().chain(&mut ev.limit) {
                     map_expr(x, f);
