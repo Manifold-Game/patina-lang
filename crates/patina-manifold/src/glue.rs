@@ -20,8 +20,8 @@ use patina_wasm::abi::{self, CoreSig, Types};
 use wit_parser::Resolve;
 
 use crate::bindings::{Lowering, Resolved};
-use crate::codec::{self, Skips, read_varint, read_varint32};
 use crate::decls::Part;
+use patina_link::codec::{self, Skips, read_varint, read_varint32};
 
 pub const SYSTEM_ENTITY: &str = "entity_events";
 pub(crate) const FIND_PLAYER: &str = "patina.host.find_player";
@@ -1356,8 +1356,9 @@ impl<'a> Glue<'a> {
     /// trap.
     ///
     /// Generated code nests about three instructions a source level (about 770
-    /// deep at the parser's limit), so the walk keeps its place in a stack of its
-    /// own, not the thread's: how deep code nests costs no stack here. Every
+    /// deep at the parser's limit), so the core's walk ([`patina_link::rewrite`])
+    /// keeps its place in a stack of its own, not the thread's: how deep code nests
+    /// costs no stack here. Every
     /// instruction that holds no others is rewritten by [`Self::rewrite_flat`].
     /// `locals` are the function's locals' types.
     fn rewrite(
@@ -1368,75 +1369,9 @@ impl<'a> Glue<'a> {
         used: &mut Used,
         locals: &[ValTy],
     ) -> Result<Vec<Inst>, String> {
-        /// What the instructions being rewritten become when they are done.
-        enum Wrap {
-            /// The whole body.
-            Root,
-            Block,
-            Loop,
-            /// An `if`'s first branch: its second is still to do.
-            Then {
-                cond: Operand,
-                otherwise: Vec<Inst>,
-            },
-            /// An `if`'s second branch.
-            Else {
-                cond: Operand,
-                then: Vec<Inst>,
-            },
-        }
-        struct Level {
-            rest: std::vec::IntoIter<Inst>,
-            out: Vec<Inst>,
-            wrap: Wrap,
-        }
-        let level = |body: Vec<Inst>, wrap: Wrap| Level {
-            out: Vec::with_capacity(body.len()),
-            rest: body.into_iter(),
-            wrap,
-        };
-        let mut stack = vec![level(body, Wrap::Root)];
-        loop {
-            let top = stack.last_mut().expect("the root is popped only to return");
-            match top.rest.next() {
-                Some(Inst::Block(b)) => stack.push(level(b, Wrap::Block)),
-                Some(Inst::Loop(b)) => stack.push(level(b, Wrap::Loop)),
-                Some(Inst::If {
-                    cond,
-                    then,
-                    otherwise,
-                }) => stack.push(level(then, Wrap::Then { cond, otherwise })),
-                Some(other) => self.rewrite_flat(other, &mut top.out, m, needed, used, locals)?,
-                None => {
-                    let done = stack.pop().expect("it was the top");
-                    let inst = match done.wrap {
-                        Wrap::Root => return Ok(done.out),
-                        Wrap::Block => Inst::Block(done.out),
-                        Wrap::Loop => Inst::Loop(done.out),
-                        Wrap::Then { cond, otherwise } => {
-                            stack.push(level(
-                                otherwise,
-                                Wrap::Else {
-                                    cond,
-                                    then: done.out,
-                                },
-                            ));
-                            continue;
-                        }
-                        Wrap::Else { cond, then } => Inst::If {
-                            cond,
-                            then,
-                            otherwise: done.out,
-                        },
-                    };
-                    stack
-                        .last_mut()
-                        .expect("only the root has no parent")
-                        .out
-                        .push(inst);
-                }
-            }
-        }
+        patina_link::rewrite::rewrite(body, |i, out| {
+            self.rewrite_flat(i, out, m, needed, used, locals)
+        })
     }
 
     /// One instruction that holds no others, rewritten onto `out`.
@@ -4688,7 +4623,7 @@ impl<'a> Glue<'a> {
     }
 
     /// Store a member's starting value into its frame slot: the cells
-    /// [`crate::start::cells`] gives, one every eight bytes. A value with no rule
+    /// [`patina_link::start::cells`] gives, one every eight bytes. A value with no rule
     /// is a build error.
     pub(crate) fn store_start(
         b: &mut FnBuilder,
@@ -4699,14 +4634,14 @@ impl<'a> Glue<'a> {
         c: &Const,
         text: Option<&patina_ir::text::TextForm>,
     ) -> Result<(), String> {
-        use crate::start::Cell;
         use patina_ir::frame::{SLOT, Stored};
+        use patina_link::start::Cell;
         // In the cell format (a struct, an optional) text takes two cells, where
         // its bytes are and how many, as the part's decoder leaves it; alone in its
         // slot, both share the one.
         let in_cells = matches!(patina_ir::frame::stored(ty), Stored::Cells(_));
         let mut k = 0u32;
-        for cell in crate::start::cells(ty, c, text)? {
+        for cell in patina_link::start::cells(ty, c, text)? {
             let at = offset + SLOT * k;
             k += 1;
             match cell {
@@ -4837,7 +4772,7 @@ impl<'a> Glue<'a> {
         let mut fixed = 0;
         let mut k = 0;
         for (_, ty) in &event.params {
-            fixed += crate::wire::sized(&mut b, *ty, &locals, &mut k, &mut texts);
+            fixed += patina_link::wire::sized(&mut b, *ty, &locals, &mut k, &mut texts);
         }
         let size = b.set(ValTy::I32, Expr::Op(i32c(fixed.max(1))));
         for text in texts {
@@ -4859,11 +4794,11 @@ impl<'a> Glue<'a> {
         for (i, (_, ty)) in event.params.iter().enumerate() {
             match self.sums_of(*ty).filter(|_| Some(i) == summing) {
                 Some(sums) => {
-                    summed = Some(crate::wire::encode_summed(
+                    summed = Some(patina_link::wire::encode_summed(
                         &mut b, *ty, &locals, &mut k, q, &sums,
                     ));
                 }
-                None => crate::wire::encode(&mut b, *ty, &locals, &mut k, q),
+                None => patina_link::wire::encode(&mut b, *ty, &locals, &mut k, q),
             }
         }
         let len = b.bin32(BinOp::Sub, l(q), l(buf));
@@ -5314,7 +5249,7 @@ impl<'a> Glue<'a> {
                 .into_iter()
                 .map(|t| b.local(t))
                 .collect();
-            crate::wire::decode(b, ty, &outs, &mut 0, p);
+            patina_link::wire::decode(b, ty, &outs, &mut 0, p);
             if filtered {
                 let r = b.call_fn(
                     FIND_PLAYER,
@@ -5372,9 +5307,9 @@ impl<'a> Glue<'a> {
                 Some(sums) => {
                     let g = self.sum_global(m);
                     let at = b.set(ValTy::I32, Expr::Op(Operand::Global(g)));
-                    crate::wire::decode_summed(b, ty, &outs, &mut 0, p, &sums, at);
+                    patina_link::wire::decode_summed(b, ty, &outs, &mut 0, p, &sums, at);
                 }
-                None => crate::wire::decode(b, ty, &outs, &mut 0, p),
+                None => patina_link::wire::decode(b, ty, &outs, &mut 0, p),
             }
             if filtered {
                 let r = b.call_fn(

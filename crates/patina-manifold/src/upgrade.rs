@@ -31,9 +31,9 @@ use patina_ir::{
 use patina_sema::{Ty, UnitSig};
 use patina_wasm::abi;
 
-use crate::codec::{VARINT_WRITE, read_varint, read_varint32};
 use crate::decls::{Part, parts, type_id};
 use crate::glue::{Frame, Glue};
+use patina_link::codec::{VARINT_WRITE, read_varint, read_varint32};
 
 const SKIP: &str = "patina.upgrade.skip";
 const SKIP_AFTER: &str = "patina.upgrade.skip_after";

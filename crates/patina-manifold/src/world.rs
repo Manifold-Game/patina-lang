@@ -1673,12 +1673,12 @@ impl Glue<'_> {
         // Kept, its trait values are decoded now too, once a revision
         // [trait-values-in-data].
         let traits = if kept.is_some() {
-            crate::codec::TraitValues::Decoded
+            patina_link::codec::TraitValues::Decoded
         } else {
-            crate::codec::TraitValues::Bytes
+            patina_link::codec::TraitValues::Bytes
         };
         // The engine's bytes of the entries: a time is its text [R8-5].
-        let _wire = crate::data_time::data_wire();
+        let _wire = patina_link::codec::data_time::data_wire();
         b.loop_(|b| {
             let done = b.bin32(BinOp::GeS, l(i), l(n));
             b.emit(Inst::BrIf(l(done), 1));
@@ -1697,7 +1697,7 @@ impl Glue<'_> {
                     b.store(MemTy::I32, l(item), 8 * (kc + 1), l(kn));
                     kc += 2;
                 } else {
-                    crate::codec::decode_cells_as(b, *ty, p, item, 0, &mut kc, traits);
+                    patina_link::codec::decode_cells_as(b, *ty, p, item, 0, &mut kc, traits);
                 }
             }
             let kp = b.load(MemTy::I32, l(e), key_off);
@@ -2379,7 +2379,11 @@ impl Glue<'_> {
         };
         let p = b.bin32(BinOp::Add, l(buf), i32c(4));
         for v in [i64c(i64::from(spawn_as)), l(id)] {
-            let next = b.call_fn(crate::codec::VARINT_WRITE, vec![l(p), v], &[ValTy::I32])[0];
+            let next = b.call_fn(
+                patina_link::codec::VARINT_WRITE,
+                vec![l(p), v],
+                &[ValTy::I32],
+            )[0];
             b.assign(p, Expr::Op(l(next)));
         }
         let (space_hi, space_lo) = self.run_space(m, &mut b);
@@ -2391,7 +2395,7 @@ impl Glue<'_> {
         b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), i32c(44)));
         let wide = b.un(UnOp::ExtendU, ValTy::I32, l(dense));
         let next = b.call_fn(
-            crate::codec::VARINT_WRITE,
+            patina_link::codec::VARINT_WRITE,
             vec![l(p), l(wide)],
             &[ValTy::I32],
         )[0];
@@ -2416,13 +2420,17 @@ impl Glue<'_> {
         // bytes, each after its length [TIER-2 D6].
         if with.is_some() {
             let count = i64c(starts.len() as i64);
-            let next = b.call_fn(crate::codec::VARINT_WRITE, vec![l(p), count], &[ValTy::I32])[0];
+            let next = b.call_fn(
+                patina_link::codec::VARINT_WRITE,
+                vec![l(p), count],
+                &[ValTy::I32],
+            )[0];
             b.assign(p, Expr::Op(l(next)));
             for (key, enc) in &starts {
                 let n = key.len() as i32;
                 let d = m.data(key.clone());
                 let next = b.call_fn(
-                    crate::codec::VARINT_WRITE,
+                    patina_link::codec::VARINT_WRITE,
                     vec![l(p), i64c(i64::from(n))],
                     &[ValTy::I32],
                 )[0];
@@ -2437,7 +2445,7 @@ impl Glue<'_> {
                     Some((ptr, len)) => {
                         let wide = b.un(UnOp::ExtendU, ValTy::I32, l(*len));
                         let next = b.call_fn(
-                            crate::codec::VARINT_WRITE,
+                            patina_link::codec::VARINT_WRITE,
                             vec![l(p), l(wide)],
                             &[ValTy::I32],
                         )[0];

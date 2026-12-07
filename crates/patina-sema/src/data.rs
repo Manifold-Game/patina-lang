@@ -36,7 +36,7 @@ const TIME_HELP: &str = "a time in a data file is written as code writes one, in
 /// as code allows, and at most one `.`) and a unit, `ms`, `s`, `min`, `h` or `d`
 /// (`"1d"`, `"12h"`, `"1.5s"`); none for any other text. Ticks (`t`) are the world's,
 /// so no time a file can hold. The guest reads the same spelling
-/// (`patina_manifold::data_time`) [R8-5].
+/// (`patina_link::codec::data_time`) [R8-5].
 pub fn data_time(text: &str) -> Option<f64> {
     let split = text.find(|c: char| c.is_ascii_alphabetic())?;
     let (num, unit) = text.split_at(split);

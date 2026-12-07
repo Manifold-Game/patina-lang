@@ -20,9 +20,9 @@
 use patina_ir::build::{FnBuilder, i32c, i64c, l};
 use patina_ir::{BinOp, Expr, Function, Inst, Local, MemTy, Module, Operand, UnOp, ValTy};
 
-use crate::codec::VARINT_WRITE;
 use crate::glue::{Glue, fill};
 use crate::glue_ext::{CallWords, FAIL_HERE, Gives};
+use patina_link::codec::VARINT_WRITE;
 
 /// `take(handle, id, slot) -> (there, held, kind, kind_len, count)`.
 pub const ITEM_TAKE: &str = "patina.item.take";
@@ -347,7 +347,7 @@ impl Glue<'_> {
         let p = b.bin32(BinOp::Add, l(buf), i32c(n));
         let len64 = b.un(UnOp::ExtendU, ValTy::I32, l(len));
         let p = b.call_fn(
-            crate::codec::VARINT_WRITE,
+            patina_link::codec::VARINT_WRITE,
             vec![l(p), l(len64)],
             &[ValTy::I32],
         )[0];

@@ -26,7 +26,7 @@ use patina_ir::{BinOp, Callee, Expr, Function, Inst, Local, MemTy, Module, Opera
 use patina_sema::HostPrelude;
 
 use crate::glue::{Glue, fill};
-use crate::wire;
+use patina_link::wire;
 
 /// `position(handle) -> (x, y, z)`: where an entity is.
 pub const POSITION: &str = "patina.host.position";

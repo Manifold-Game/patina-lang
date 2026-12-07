@@ -76,9 +76,9 @@ use patina_sema::{Ty, UnitSig};
 
 use crate::bindings::{ClientMember, EditorMember, Lowering};
 use crate::brushes::{Point, Sites, rewrite_faults_to, site_table};
-use crate::codec::{self, read_varint, read_varint32};
 use crate::decls::{self, Part};
 use crate::glue::{self, Glue};
+use patina_link::codec::{self, read_varint, read_varint32};
 
 /// The editor's kernel point a gizmo extends. Provisional: the host's (rung 18's
 /// open question 1).
@@ -419,7 +419,7 @@ pub fn export(m: &mut Module, gizmos: &[Gizmo<'_>]) -> Result<Point, String> {
     // Each gizmo's settings codec: its component's, with an asset's key left alone
     // and a short read a fault of the gizmo's.
     for gz in gizmos {
-        let mut decoder = codec::part_decoder(
+        let mut decoder = crate::codec::part_decoder(
             &format!("{DECODE}{}", gz.index),
             gz.sig,
             &gz.part,

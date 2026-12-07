@@ -46,11 +46,11 @@ use patina_ir::{
 use patina_sema::brains::{HookMember, SlotShape};
 use patina_sema::{HostPrelude, Repr, Ty, UnitSig};
 
-use crate::codec::{VARINT_WRITE, read_varint, read_varint32};
 use crate::decls::type_id;
 use crate::frames::Touch;
 use crate::glue::{Frame, Glue};
 use crate::tasks::{FRAME, begin_resume, read_stack, zero_op};
+use patina_link::codec::{VARINT_WRITE, read_varint, read_varint32};
 
 /// `state(now, frames, count, cancelled) -> where pushed frames go`: the task
 /// runtime's state for a task's call, shared by a mod's task hooks.

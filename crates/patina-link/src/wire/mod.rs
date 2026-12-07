@@ -1,23 +1,23 @@
 //! Values across a call between mods: the arguments and the result of a function a
 //! trait promises [X3, X4].
 //!
-//! The host carries them as bytes it never reads; caller and callee agree on what
-//! they are by the trait's shape ([`crate::offers::shape`]). The bytes are postcard,
-//! so a mod written against the engine's SDK reads and writes them with its own
-//! types: a whole number is a zigzag varint, a float or a quantity eight bytes, a
-//! bool one byte, an enum's case a varint (followed, for a case with values, by
-//! that case's values and no other's), a string its length and bytes (a `text` too:
+//! The host carries them as bytes it never reads; caller and callee agree on what they
+//! are by the trait's shape, which the backend spells (Manifold's `offers::shape`). The
+//! bytes are postcard, so a mod written against the engine's SDK reads and writes them
+//! with its own types: a whole number is a zigzag varint, a float or a quantity eight
+//! bytes, a bool one byte, an enum's case a varint (followed, for a case with values,
+//! by that case's values and no other's), a string its length and bytes (a `text` too:
 //! its message's bytes, a `pub fn`'s argument or result; rung 18, V), a struct its
 //! fields in order, a place three floats, a block's place three whole numbers (an
-//! `Area` is an enum of them), and an entity its handle and its lasting
-//! id as two varints. A unique value, an amount or an item stack, is the handle the
-//! run holds it by, which the callee holds from then on; a stack then its kind's key
-//! and its count. A list is postcard's sequence (its length, then each item) and
-//! a map a sequence of its entries in order, each its key then its value; each side
-//! builds its own rows from them [crossmod-1], a list of entities at an entity row's
-//! width [lists-seams S1]. In a call to a `pub fn` a thing is the engine's reference to
-//! it ([`encode_thing`]), and a struct's trait value its struct's name and its bytes,
-//! each a length and bytes [lists-seams S2, S3].
+//! `Area` is an enum of them), and an entity its handle and its lasting id as two
+//! varints. A unique value, an amount or an item stack, is the handle the run holds it
+//! by, which the callee holds from then on; a stack then its kind's key and its count.
+//! A list is postcard's sequence (its length, then each item) and a map a sequence of
+//! its entries in order, each its key then its value; each side builds its own rows
+//! from them [crossmod-1], a list of entities at an entity row's width [lists-seams
+//! S1]. In a call to a `pub fn` a thing is the engine's reference to it
+//! ([`encode_thing`]), and a struct's trait value its struct's name and its bytes, each
+//! a length and bytes [lists-seams S2, S3].
 //!
 //! Only what a `pub` trait's functions may take and give is here
 //! (`HostPrelude::crosses`), and what a component's event may carry besides
@@ -31,6 +31,10 @@ use patina_ir::{BinOp, Expr, Inst, Local, MemTy, UnOp, ValTy, runtime};
 use patina_sema::{Repr, Ty};
 
 use crate::codec::{VARINT_WRITE, read_varint, read_varint32};
+
+mod rows;
+
+pub use rows::*;
 
 fn advance(b: &mut FnBuilder, p: Local, by: i32) {
     b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), i32c(by)));
@@ -751,281 +755,5 @@ pub fn sized(
             5 + most
         }
         other => room(other, vals, k, extra),
-    }
-}
-
-/// [`sized`] of the value of `ty` at `vals[at..]`, what is known only when it runs
-/// added to `more`; gives the fixed part.
-fn counted(b: &mut FnBuilder, ty: Ty, vals: &[Local], at: usize, more: Local) -> i32 {
-    let (mut k, mut inner) = (at, Vec::new());
-    let fixed = sized(b, ty, vals, &mut k, &mut inner);
-    for x in inner {
-        b.assign(more, Expr::Bin(BinOp::Add, ValTy::I32, l(more), l(x)));
-    }
-    fixed
-}
-
-/// Whether a value of `ty` holds a list or a map, whose bytes are its rows'.
-fn holds_rows(ty: Ty) -> bool {
-    match ty {
-        Ty::List(_) | Ty::Map(_) => true,
-        Ty::Opt(t) => holds_rows(*t),
-        Ty::Struct(s) => s.fields.iter().any(|(_, t)| holds_rows(*t)),
-        Ty::Payload(p) => p
-            .cases
-            .iter()
-            .any(|(_, fields)| fields.iter().any(|(_, t)| holds_rows(*t))),
-        _ => false,
-    }
-}
-
-/// How wide a row of `parts` is, as a list's item or a map's key and value are kept:
-/// a list's item at its stride ([`patina_ir::lower::list_stride`]: an entity's row is
-/// wider than its flat values), a map's key and value as their flat values, eight
-/// bytes each ([`patina_ir::lower::map_stride`]).
-fn row_width(parts: &[Ty]) -> u32 {
-    match parts {
-        [item] => patina_ir::lower::list_stride(*item),
-        _ => parts.iter().map(|t| SLOT * flat(*t).len() as u32).sum(),
-    }
-}
-
-fn mem_of(t: ValTy) -> MemTy {
-    match t {
-        ValTy::I32 => MemTy::I32,
-        // A flat value is never an `f32` (only a host call's argument is).
-        ValTy::F64 | ValTy::F32 => MemTy::F64,
-        ValTy::I64 => MemTy::I64,
-    }
-}
-
-/// For each of the `n` rows of `parts` at `rows`: each part's flat values read into
-/// locals of their own, handed to `f`.
-fn each_row(
-    b: &mut FnBuilder,
-    parts: &[Ty],
-    rows: Local,
-    n: Local,
-    mut f: impl FnMut(&mut FnBuilder, &[Vec<Local>]),
-) {
-    let stride = row_width(parts) as i32;
-    let row = b.set(ValTy::I32, Expr::Op(l(rows)));
-    let i = b.set(ValTy::I32, Expr::Op(i32c(0)));
-    b.loop_(|b| {
-        let done = b.bin32(BinOp::GeS, l(i), l(n));
-        b.emit(Inst::BrIf(l(done), 1));
-        let mut at = 0;
-        let mut read = Vec::with_capacity(parts.len());
-        for part in parts {
-            let mut locals = Vec::new();
-            for t in flat(*part) {
-                locals.push(b.load(mem_of(t), l(row), at));
-                at += SLOT;
-            }
-            read.push(locals);
-        }
-        f(b, &read);
-        b.assign(row, Expr::Bin(BinOp::Add, ValTy::I32, l(row), i32c(stride)));
-        b.assign(i, Expr::Bin(BinOp::Add, ValTy::I32, l(i), i32c(1)));
-        b.emit(Inst::Br(0));
-    });
-}
-
-/// Read `n` rows of `parts` from the wire at `p` into the rows at `rows`. A slot
-/// holding less than eight bytes is zeroed first, as a map's key is compared whole,
-/// and so is what a row holds past its values (an entity row's component, which a
-/// list of entities never reads) [lists-seams S1].
-fn fill_rows(b: &mut FnBuilder, parts: &[Ty], rows: Local, n: Local, p: Local) {
-    let stride = row_width(parts) as i32;
-    let row = b.set(ValTy::I32, Expr::Op(l(rows)));
-    let i = b.set(ValTy::I32, Expr::Op(i32c(0)));
-    b.loop_(|b| {
-        let done = b.bin32(BinOp::GeS, l(i), l(n));
-        b.emit(Inst::BrIf(l(done), 1));
-        let mut at = 0;
-        for part in parts {
-            let types = flat(*part);
-            let outs: Vec<Local> = types.iter().map(|t| b.local(*t)).collect();
-            decode(b, *part, &outs, &mut 0, p);
-            for (t, v) in types.iter().zip(&outs) {
-                if *t != ValTy::I64 && *t != ValTy::F64 {
-                    b.store(MemTy::I64, l(row), at, i64c(0));
-                }
-                b.store(mem_of(*t), l(row), at, l(*v));
-                at += SLOT;
-            }
-        }
-        while at < stride as u32 {
-            b.store(MemTy::I64, l(row), at, i64c(0));
-            at += SLOT;
-        }
-        b.assign(row, Expr::Bin(BinOp::Add, ValTy::I32, l(row), i32c(stride)));
-        b.assign(i, Expr::Bin(BinOp::Add, ValTy::I32, l(i), i32c(1)));
-        b.emit(Inst::Br(0));
-    });
-}
-
-/// The bytes `n` rows of `parts` take on the wire: each part's, worked out row by
-/// row ([`sized`]), and five for the count.
-fn rows_bytes(b: &mut FnBuilder, parts: &[Ty], rows: Local, n: Local) -> Local {
-    let size = b.set(ValTy::I32, Expr::Op(i32c(0)));
-    each_row(b, parts, rows, n, |b, read| {
-        for (part, locals) in parts.iter().zip(read) {
-            let mut extra = Vec::new();
-            let fixed = sized(b, *part, locals, &mut 0, &mut extra);
-            b.assign(
-                size,
-                Expr::Bin(BinOp::Add, ValTy::I32, l(size), i32c(fixed)),
-            );
-            for x in extra {
-                b.assign(size, Expr::Bin(BinOp::Add, ValTy::I32, l(size), l(x)));
-            }
-        }
-    });
-    size
-}
-
-/// Each case's summed value, by its place among the case's values (`None`: the
-/// case sums nothing): `picked_up(kind: Item, sum amount: int)` sums its second
-/// [rung 13, E4].
-pub type CaseSums = [Option<usize>];
-
-/// [`encode`] of an enum value whose cases may sum, leaving the summed value out:
-/// a summed raise carries it apart from the bytes, and equal bytes merge. Returns
-/// whether the value's case sums and the summed value (0 when it doesn't).
-pub fn encode_summed(
-    b: &mut FnBuilder,
-    ty: Ty,
-    vals: &[Local],
-    k: &mut usize,
-    p: Local,
-    sums: &CaseSums,
-) -> (Local, Local) {
-    let summed = b.set(ValTy::I32, Expr::Op(i32c(0)));
-    let sum = b.set(ValTy::I64, Expr::Op(i64c(0)));
-    let Ty::Payload(pl) = ty else {
-        encode(b, ty, vals, k, p);
-        return (summed, sum);
-    };
-    let case = vals[*k];
-    *k += 1;
-    let case64 = b.un(UnOp::ExtendU, ValTy::I32, l(case));
-    put_varint(b, p, l(case64));
-    for (ci, (_, fields)) in pl.cases.iter().enumerate() {
-        let start = *k;
-        let width: usize = fields.iter().map(|(_, t)| flat(*t).len()).sum();
-        let summed_field = sums.get(ci).copied().flatten();
-        if width > 0 {
-            let is = b.bin32(BinOp::Eq, l(case), i32c(ci as i32));
-            b.if_(l(is), |b| {
-                let mut inner = start;
-                for (fi, (_, t)) in fields.iter().enumerate() {
-                    if Some(fi) == summed_field {
-                        b.assign(summed, Expr::Op(i32c(1)));
-                        b.assign(sum, Expr::Op(l(vals[inner])));
-                        inner += 1;
-                        continue;
-                    }
-                    encode(b, *t, vals, &mut inner, p);
-                }
-            });
-        }
-        *k = start + width;
-    }
-    (summed, sum)
-}
-
-/// [`decode`] of an enum value whose cases may sum: when `at` is not 0 the record
-/// was summed, its total the `i64` at `at`, and the bytes lack the summed value,
-/// which takes the total.
-pub fn decode_summed(
-    b: &mut FnBuilder,
-    ty: Ty,
-    outs: &[Local],
-    k: &mut usize,
-    p: Local,
-    sums: &CaseSums,
-    at: Local,
-) {
-    let Ty::Payload(pl) = ty else {
-        decode(b, ty, outs, k, p);
-        return;
-    };
-    let v = read_varint(b, p);
-    let case = outs[*k];
-    b.assign(case, Expr::Un(UnOp::Wrap, ValTy::I64, l(v)));
-    *k += 1;
-    for (ci, (_, fields)) in pl.cases.iter().enumerate() {
-        let start = *k;
-        let width: usize = fields.iter().map(|(_, t)| flat(*t).len()).sum();
-        let summed_field = sums.get(ci).copied().flatten();
-        if width > 0 {
-            let is = b.bin32(BinOp::Eq, l(case), i32c(ci as i32));
-            b.if_(l(is), |b| {
-                let mut inner = start;
-                for (fi, (_, t)) in fields.iter().enumerate() {
-                    if Some(fi) == summed_field {
-                        let out = outs[inner];
-                        b.if_else(
-                            l(at),
-                            |b| {
-                                let total = b.load(MemTy::I64, l(at), 0);
-                                b.assign(out, Expr::Op(l(total)));
-                            },
-                            |b| {
-                                let mut one = inner;
-                                decode(b, *t, outs, &mut one, p);
-                            },
-                        );
-                        inner += 1;
-                        continue;
-                    }
-                    decode(b, *t, outs, &mut inner, p);
-                }
-            });
-        }
-        *k = start + width;
-    }
-}
-
-/// How a type is spelled in a trait's shape: its structure all the way down, so
-/// two mods agree on the bytes exactly when they agree on this. A struct is its
-/// fields and an enum its cases with their values, each by name and in order:
-/// adding a case to an enum a function takes changes the shape.
-pub fn spell(ty: Ty, prelude: &patina_sema::HostPrelude) -> String {
-    let fields = |fields: &[(String, Ty)]| {
-        fields
-            .iter()
-            .map(|(n, t)| format!("{n}:{}", spell(*t, prelude)))
-            .collect::<Vec<_>>()
-            .join(",")
-    };
-    // A type by its name as its own mod declares it: the mod holds a dependency's
-    // type whose name another also has as `beltworks.Speed`, and both sides of a call
-    // spell it alike [X1].
-    let bare = patina_sema::HostPrelude::bare;
-    match ty {
-        Ty::Struct(s) => format!("struct {}{{{}}}", bare(&s.name), fields(&s.fields)),
-        Ty::Payload(p) => format!(
-            "enum {}{{{}}}",
-            bare(&p.name),
-            p.cases
-                .iter()
-                .map(|(c, values)| format!("{c}({})", fields(values)))
-                .collect::<Vec<_>>()
-                .join(",")
-        ),
-        Ty::Enum(e) => match prelude.enums.get(e as usize) {
-            Some(sig) => format!("enum {}{{{}}}", bare(&sig.name), sig.cases.join(",")),
-            None => "enum ?".into(),
-        },
-        Ty::Host(h) => prelude.type_name(h.id),
-        Ty::Opt(t) => format!("{}?", spell(*t, prelude)),
-        Ty::List(t) => format!("[{}]", spell(*t, prelude)),
-        Ty::Map(kv) => format!("[{}:{}]", spell(kv.0, prelude), spell(kv.1, prelude)),
-        // A thing by its trait's key, as a search names it [lists-seams S2].
-        Ty::Thing(t) => format!("thing {}", crate::offers::trait_key(prelude, t)),
-        Ty::Trait(t) => format!("trait {}", crate::offers::trait_key(prelude, t)),
-        other => other.to_string(),
     }
 }

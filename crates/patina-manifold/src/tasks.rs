@@ -33,9 +33,9 @@ use patina_ir::{
 };
 use patina_sema::UnitSig;
 
-use crate::codec::{VARINT_WRITE, read_varint, read_varint32};
 use crate::decls::type_id;
 use crate::glue::{Frame, Glue, fill};
+use patina_link::codec::{VARINT_WRITE, read_varint, read_varint32};
 
 pub const SYSTEM_TASKS: &str = "patina_tasks";
 pub const SYSTEM_WORLD: &str = "world_events";
@@ -1577,7 +1577,7 @@ impl Glue<'_> {
 
         let schemas = &self.bundle.schemas;
         let record = schemas.fields("HostEventRecord")?.to_vec();
-        let mut skips = crate::codec::Skips::new(schemas);
+        let mut skips = patina_link::codec::Skips::new(schemas);
         let mut b = FnBuilder::new("patina.sys.world", vec![ValTy::I32], vec![]);
         let handle = b.param(0);
         b.emit(Inst::SetGlobal(self.bundle_global, l(handle)));
@@ -2151,7 +2151,7 @@ impl Glue<'_> {
                     // The inbox holds only the kinds the system declares, which it
                     // reads above; another's payload can't be walked [rung 13].
                     |b| {
-                        b.call_fn(crate::codec::UNKNOWN, vec![], &[]);
+                        b.call_fn(patina_link::codec::UNKNOWN, vec![], &[]);
                         b.emit(Inst::Trap);
                     },
                 );

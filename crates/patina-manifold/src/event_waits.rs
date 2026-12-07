@@ -27,8 +27,8 @@ use patina_ir::{
 };
 use patina_sema::UnitSig;
 
-use crate::codec::{Skips, read_varint, read_varint32};
 use crate::glue::Glue;
+use patina_link::codec::{Skips, read_varint, read_varint32};
 
 /// Where the woken event's key is.
 pub(crate) const WOKE_KEY: u32 = 320;
@@ -278,7 +278,7 @@ impl Glue<'_> {
 
     /// The decoders of the events the mod's code waits for
     /// ([`task_rt::EVENT_TAKE`], each by the name after it): a raise's values read
-    /// as its handlers read them ([`crate::wire::decode`]); `PathFollower.arrived`,
+    /// as its handlers read them ([`patina_link::wire::decode`]); `PathFollower.arrived`,
     /// whether the entity event is a `PathDone` that arrived.
     pub fn event_decoders(
         &self,
@@ -310,7 +310,7 @@ impl Glue<'_> {
                     .into_iter()
                     .map(|v| b.local(v))
                     .collect();
-                crate::wire::decode(&mut b, t, &outs, &mut 0, p);
+                patina_link::wire::decode(&mut b, t, &outs, &mut 0, p);
                 rets.extend(outs.into_iter().map(l));
             }
             b.ret(rets);
@@ -452,6 +452,10 @@ pub(crate) fn events_bytes(b: &mut FnBuilder, s: Local) -> (Local, Local) {
 }
 
 fn put(b: &mut FnBuilder, q: Local, v: Operand) {
-    let next = b.call_fn(crate::codec::VARINT_WRITE, vec![l(q), v], &[ValTy::I32])[0];
+    let next = b.call_fn(
+        patina_link::codec::VARINT_WRITE,
+        vec![l(q), v],
+        &[ValTy::I32],
+    )[0];
     b.assign(q, Expr::Op(l(next)));
 }

@@ -41,7 +41,7 @@ fn answer(kinds: &[u32], bytes: &[u8], screen: bool, text: bool) -> (i32, Vec<(i
             .chain(patina_ir::strings::functions())
             .chain([
                 values_fn(true, text, true),
-                patina_manifold::codec::varint_read(),
+                patina_link::codec::varint_read(),
             ])
             .collect(),
         globals: vec![0, 0],

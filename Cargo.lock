@@ -231,6 +231,7 @@ dependencies = [
  "patina-host",
  "patina-interp",
  "patina-ir",
+ "patina-link",
  "patina-manifold",
  "patina-sema",
  "patina-syntax",
@@ -301,6 +302,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "patina-link"
+version = "0.0.0"
+dependencies = [
+ "patina-backend",
+ "patina-host",
+ "patina-ir",
+ "patina-sema",
+ "patina-wasm",
+ "wit-parser",
+]
+
+[[package]]
 name = "patina-lsp"
 version = "0.0.0"
 dependencies = [
@@ -318,6 +331,7 @@ dependencies = [
  "patina-backend",
  "patina-host",
  "patina-ir",
+ "patina-link",
  "patina-sema",
  "patina-syntax",
  "patina-wasm",

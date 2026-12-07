@@ -1,5 +1,5 @@
 //! R9-3 (the owner's decision, 2026-12-05, accepting r9/quests' calls): a time a data
-//! file holds, as the guest reads and writes it (`patina_manifold::data_time`). Handed
+//! file holds, as the guest reads and writes it (`patina_link::codec::data_time`). Handed
 //! to another mod inside a struct's canonical bytes, a time keeps whole milliseconds,
 //! the nearest; read back, it is that many. Text that is no time, which only a data
 //! pack no build checked can hold, fails the read. Run by the IR interpreter.
@@ -7,7 +7,7 @@
 use patina_interp::{Machine, NoHost, Trap, Val};
 use patina_ir::build::FnBuilder;
 use patina_ir::{Inst, Module, ValTy};
-use patina_manifold::data_time::{READ, WRITE, read_fn, write_fn};
+use patina_link::codec::data_time::{READ, WRITE, read_fn, write_fn};
 
 /// A module of the two functions, and the runtime they call. A failed read's host
 /// call traps.

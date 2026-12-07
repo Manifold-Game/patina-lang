@@ -32,9 +32,9 @@ use patina_ir::build::{FnBuilder, i32c, i64c, l};
 use patina_ir::lower::flat;
 use patina_ir::{BinOp, Expr, Function, Inst, Local, MemTy, Module, Operand, UnOp, ValTy};
 
-use crate::codec::{VARINT_WRITE, read_varint, read_varint32};
 use crate::glue::{Glue, fill};
 use crate::glue_ext::{CallWords, FAIL_HERE, Gives};
+use patina_link::codec::{VARINT_WRITE, read_varint, read_varint32};
 
 /// The platform node a mod lists under `[permissions] uses` to change a block's
 /// properties: a block whose properties aren't its type's defaults needs it, and the
@@ -707,7 +707,7 @@ impl Glue<'_> {
         let mut call_args = vec![ctx, i64c(0), l(subject)];
         for (_, ty) in &tf.params {
             let outs: Vec<Local> = flat(*ty).into_iter().map(|t| b.local(t)).collect();
-            crate::wire::decode(&mut b, *ty, &outs, &mut 0, p);
+            patina_link::wire::decode(&mut b, *ty, &outs, &mut 0, p);
             call_args.extend(outs.into_iter().map(l));
         }
         let r = b.call_fn(
@@ -785,7 +785,7 @@ impl Glue<'_> {
         ];
         for (_, ty) in &tf.params {
             let outs: Vec<Local> = flat(*ty).into_iter().map(|t| b.local(t)).collect();
-            crate::wire::decode(&mut b, *ty, &outs, &mut 0, p);
+            patina_link::wire::decode(&mut b, *ty, &outs, &mut 0, p);
             call_args.extend(outs.into_iter().map(l));
         }
         let r = b.call_fn(
@@ -984,7 +984,7 @@ impl Glue<'_> {
         for at in [CELL_X, CELL_Y, CELL_Z] {
             let x = b.load(MemTy::I32, l(c), at);
             let wide = b.un(UnOp::ExtendS, ValTy::I32, l(x));
-            crate::codec::write_zigzag(&mut b, p, wide);
+            patina_link::codec::write_zigzag(&mut b, p, wide);
         }
         let w = |b: &mut FnBuilder, v: Operand| {
             let next = b.call_fn(VARINT_WRITE, vec![l(p), v], &[ValTy::I32])[0];
@@ -1063,7 +1063,7 @@ pub(crate) fn read_owner_cell(b: &mut FnBuilder, p: Local) -> [Local; 5] {
     let mut place = [hi; 3];
     for v in &mut place {
         // zigzag: (u >> 1) ^ -(u & 1)
-        let u = crate::codec::read_varint(b, p);
+        let u = patina_link::codec::read_varint(b, p);
         let half = b.bin64(BinOp::ShrU, l(u), i64c(1));
         let bit = b.bin64(BinOp::And, l(u), i64c(1));
         let neg = b.bin64(BinOp::Sub, i64c(0), l(bit));
@@ -2817,7 +2817,7 @@ impl Glue<'_> {
 
         let schemas = &self.bundle.schemas;
         let record = schemas.fields("HostEventRecord")?.to_vec();
-        let mut skips = crate::codec::Skips::new(schemas);
+        let mut skips = patina_link::codec::Skips::new(schemas);
         skips.wanted.insert("HostEvent".into());
         // Walked only for the kinds this system declares (`HostEvent` variants 26
         // to 29, as `lib.rs` declares them): the inbox holds nothing else.
@@ -2889,7 +2889,7 @@ impl Glue<'_> {
                 // Where the next record starts, whatever this one is.
                 let at = b.set(ValTy::I32, Expr::Op(l(p)));
                 let next = b.call_fn(
-                    &crate::codec::skip_name("HostEvent"),
+                    &patina_link::codec::skip_name("HostEvent"),
                     vec![l(at)],
                     &[ValTy::I32],
                 )[0];
@@ -3008,7 +3008,9 @@ impl Glue<'_> {
                                                 .into_iter()
                                                 .map(|t| b.local(t))
                                                 .collect();
-                                            crate::wire::decode(b, param.ty, &outs, &mut 0, q);
+                                            patina_link::wire::decode(
+                                                b, param.ty, &outs, &mut 0, q,
+                                            );
                                             values.extend(outs.into_iter().map(l));
                                         }
                                         if let Err(e) = self.run_block_handler(

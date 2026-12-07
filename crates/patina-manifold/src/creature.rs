@@ -44,9 +44,9 @@
 use patina_ir::build::{FnBuilder, i32c, i64c, l};
 use patina_ir::{BinOp, Expr, Function, Inst, Local, MemTy, Module, Operand, UnOp, ValTy};
 
-use crate::codec::VARINT_WRITE;
 use crate::glue::Glue;
 use crate::glue_ext::{CallWords, FAIL_HERE, Gives};
+use patina_link::codec::VARINT_WRITE;
 
 /// What a run that meets a carried drop with no lasting id says.
 pub const NO_LASTING_ID: &str =
@@ -409,7 +409,7 @@ impl Glue<'_> {
                 let mut failure: Result<(), String> = Ok(());
                 b.if_(l(some), |b| {
                     let q = b.set(ValTy::I32, Expr::Op(l(p)));
-                    let tag = crate::codec::read_varint32(b, q);
+                    let tag = patina_link::codec::read_varint32(b, q);
                     let want = match shape {
                         "entity" => 6,
                         "place" => 5,
@@ -428,7 +428,7 @@ impl Glue<'_> {
                                 // Its entities, each in a row as a list of
                                 // entities has them: handle, lasting id, and an
                                 // offer it doesn't read.
-                                let n = crate::codec::read_varint32(b, q);
+                                let n = patina_link::codec::read_varint32(b, q);
                                 let size =
                                     b.bin32(BinOp::Mul, l(n), i32c(patina_ir::ENTITY_BYTES as i32));
                                 let rows = b.call_fn(
@@ -441,8 +441,8 @@ impl Glue<'_> {
                                 b.loop_(|b| {
                                     let done = b.bin32(BinOp::GeS, l(i), l(n));
                                     b.emit(Inst::BrIf(l(done), 1));
-                                    let h = crate::codec::read_varint(b, q);
-                                    let id = crate::codec::read_varint(b, q);
+                                    let h = patina_link::codec::read_varint(b, q);
+                                    let id = patina_link::codec::read_varint(b, q);
                                     b.store(MemTy::I64, l(row), 0, l(h));
                                     b.store(MemTy::I64, l(row), 8, l(id));
                                     b.store(MemTy::I64, l(row), 16, i64c(0));
@@ -463,7 +463,7 @@ impl Glue<'_> {
                             }
                             "tick" => {
                                 // How long ago, on the play clock.
-                                let t = crate::codec::read_varint(b, q);
+                                let t = patina_link::codec::read_varint(b, q);
                                 let (tick, rate) = clock.clone().expect("the clock's imports");
                                 let now = b.call(tick, vec![], &[ValTy::I64])[0];
                                 let r = b.call(rate, vec![], &[ValTy::I32])[0];
@@ -477,8 +477,8 @@ impl Glue<'_> {
                                 );
                             }
                             "entity" => {
-                                let h = crate::codec::read_varint(b, q);
-                                let id = crate::codec::read_varint(b, q);
+                                let h = patina_link::codec::read_varint(b, q);
+                                let id = patina_link::codec::read_varint(b, q);
                                 b.assign(vals[0], Expr::Op(l(h)));
                                 b.assign(vals[1], Expr::Op(l(id)));
                             }
@@ -487,7 +487,7 @@ impl Glue<'_> {
                                 // tag of that id.
                                 let (callee, sig, po, some_po, size, (reg, reg_len)) =
                                     tag_key.clone().expect("the tag's imports");
-                                let id = crate::codec::read_varint32(b, q);
+                                let id = patina_link::codec::read_varint32(b, q);
                                 let rp = Self::alloc(b, size, 8);
                                 let args = vec![reg, reg_len, l(id), l(rp)];
                                 if let Err(e) = self.checked_read(&sig, &args, b) {
@@ -518,7 +518,7 @@ impl Glue<'_> {
                                 }
                             }
                             "int" => {
-                                let z = crate::codec::read_varint(b, q);
+                                let z = patina_link::codec::read_varint(b, q);
                                 // Zigzag: (z >> 1) ^ -(z & 1).
                                 let half = b.bin64(BinOp::ShrU, l(z), i64c(1));
                                 let low = b.bin64(BinOp::And, l(z), i64c(1));

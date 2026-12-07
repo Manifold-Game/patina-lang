@@ -8,16 +8,12 @@ use patina_ir::build::{FnBuilder, i32c, i64c, l};
 use patina_ir::{BinOp, Callee, Expr, Function, Inst, Local, MemTy, Module, Operand, UnOp, ValTy};
 use wit_parser::Type;
 
-use crate::codec::{self, Skips, read_varint, read_varint32};
 use crate::glue::{Frame, Glue, fill};
+use patina_link::codec::{self, Skips, read_varint, read_varint32};
 
-pub const FAIL_HERE: &str = "patina.host.fail_here";
-/// `fail_joined(a, a_len, b, b_len, c, c_len)`: [`FAIL_HERE`] with the three texts
-/// one after another as the reason. What was refused, how, and the host's own
-/// words are each kept once in the module and joined only when a run fails: one
-/// sentence for every host function and every way it can refuse was most of a
-/// mod's text.
-pub const FAIL_JOINED: &str = "patina.host.fail_joined";
+/// How a run fails with a reason: the core's entries, which Manifold defines
+/// ([`Glue::fail_here`] and [`fail_joined_fn`]).
+pub use patina_link::entries::{FAIL_HERE, FAIL_JOINED};
 
 /// `fail_refused(what, what_len, reason, reason_len, words, words_len)`:
 /// [`FAIL_HERE`] saying `<what>the engine refused it (<reason>)`, and after it

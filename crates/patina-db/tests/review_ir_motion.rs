@@ -14,7 +14,7 @@ use patina_interp::{Machine, NoHost};
 use patina_ir::build::{FnBuilder, l};
 use patina_ir::lower::flat;
 use patina_ir::{Expr, MemTy, Module, ValTy};
-use patina_manifold::codec;
+use patina_link::codec;
 
 /// Motions holding every kind of value a motion may: numbers, quantities, bools,
 /// enum cases, places, and structs, `?` and enums-with-values of those. Three of

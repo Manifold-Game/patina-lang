@@ -137,7 +137,7 @@ pub fn read_fn(m: &mut patina_ir::Module) -> Function {
     }
     let why = m.data(NO_TIME.as_bytes().to_vec());
     b.call_fn(
-        crate::glue_ext::FAIL_HERE,
+        crate::entries::FAIL_HERE,
         vec![Operand::Data(why), i32c(NO_TIME.len() as i32)],
         &[],
     );

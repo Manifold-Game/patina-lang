@@ -8,6 +8,7 @@ members = [
     "crates/patina-interp",
     "crates/patina-wasm",
     "crates/patina-backend",
+    "crates/patina-link",
     "crates/patina-manifold",
     "crates/patina-db",
     "crates/patina-lsp",

@@ -255,7 +255,7 @@ fn only_a_mod_with_maps_carries_the_faster_map_part_reader() {
         let linked = linked(build(&backend, &[("m.pta", src)]));
         linked
             .pir
-            .function(patina_manifold::codec::VARINT_READ_ROWS)
+            .function(patina_link::codec::VARINT_READ_ROWS)
             .is_some()
     };
     assert!(carries(ORDER), "a mod with a map carries it");

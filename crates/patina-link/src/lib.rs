@@ -1,0 +1,25 @@
+//! The generic half of a host backend: what any backend links a mod with, whatever
+//! its host (docs/compiler-architecture.md, "The backend").
+//!
+//! The core lowers a mod's bodies to PIR ([`patina_ir`]) and encodes PIR as wasm
+//! ([`patina_wasm`]). Between the two a backend binds the host: it rewrites host
+//! instructions into calls, makes the glue its runtime calls, and links the module.
+//! Most of that is the host's, but some is the same for every host, and lives here:
+//!
+//! - [`codec`]: postcard codecs as PIR, from a host's payload schemas and the
+//!   language's types;
+//! - [`wire`]: language values across a call between mods, as postcard;
+//! - [`start`]: a member's starting value, as cells and as bytes;
+//! - [`finish`]: the end of a link, before the module is encoded;
+//! - [`rewrite`]: a walk that rewrites a body's host instructions, at any depth;
+//! - [`entries`]: the functions this crate's code calls that a backend provides.
+//!
+//! This crate sits above `patina-wasm` and `patina-backend` and below every backend,
+//! so that the database and the language server, which only check, need none of it.
+
+pub mod codec;
+pub mod entries;
+pub mod finish;
+pub mod rewrite;
+pub mod start;
+pub mod wire;

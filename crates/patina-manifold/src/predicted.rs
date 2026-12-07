@@ -35,9 +35,9 @@ use patina_ir::lower::has_component;
 use patina_ir::{BinOp, Expr, Function, GlobalId, Inst, MemTy, Module, Operand, UnOp, ValTy};
 use patina_sema::{HandlerSig, UnitSig};
 
-use crate::codec::{read_varint, read_varint32};
 use crate::decls::type_id;
 use crate::glue::{Frame, Glue, fill};
+use patina_link::codec::{read_varint, read_varint32};
 
 /// `server { }` begins: true on the server, where the block runs; false on the
 /// presser's machine, which skips it [P2]. The surface profile names it as the

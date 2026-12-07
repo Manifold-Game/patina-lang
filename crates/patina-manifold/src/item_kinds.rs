@@ -310,9 +310,9 @@ pub fn kind_patch(key_ns: &str, c: &UnitSig) -> (String, String) {
 use patina_ir::build::{FnBuilder, i32c, i64c, l};
 use patina_ir::{BinOp, Expr, Function, Inst, Local, MemTy, Module, Operand, UnOp, ValTy};
 
-use crate::codec::{read_varint, read_varint32};
 use crate::glue::{Frame, Glue, fill};
 use crate::glue_ext::FAIL_HERE;
+use patina_link::codec::{read_varint, read_varint32};
 
 /// The record of the stack an item's run is about, at the item global while the run
 /// lasts:
@@ -1255,7 +1255,7 @@ impl Glue<'_> {
                 .into_iter()
                 .map(|t| b.local(t))
                 .collect();
-            crate::wire::decode(&mut b, *ty, &outs, &mut 0, at);
+            patina_link::wire::decode(&mut b, *ty, &outs, &mut 0, at);
             call_args.extend(outs.into_iter().map(l));
         }
         let r = b.call_fn(
@@ -1684,7 +1684,7 @@ impl Glue<'_> {
         handle: Local,
         runs: &[ItemRun<'_>],
         keys: &[(Operand, Operand)],
-        skips: &mut crate::codec::Skips<'_>,
+        skips: &mut patina_link::codec::Skips<'_>,
     ) -> Result<(), String> {
         use patina_host::schema::{Prim, Ty as STy};
         let text = |b: &mut FnBuilder| {

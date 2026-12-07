@@ -842,10 +842,10 @@ impl Glue<'_> {
         bundle: Local,
         closes: &[CloseDispatch<'_>],
         frames: &[crate::glue::Frame<'_>],
-        skips: &mut crate::codec::Skips<'_>,
+        skips: &mut patina_link::codec::Skips<'_>,
         names: &[(patina_ir::DataId, usize)],
     ) -> Result<(), String> {
-        use crate::codec::{read_varint, read_varint32};
+        use patina_link::codec::{read_varint, read_varint32};
         let (mut peer, mut player, mut subject, mut screen) = (None, None, None, None);
         for f in fields {
             match f.name.as_str() {

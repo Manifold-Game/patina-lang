@@ -22,7 +22,6 @@ pub mod client;
 pub mod codec;
 pub mod creature;
 pub mod data_kinds;
-pub mod data_time;
 pub mod decls;
 pub mod dialect;
 pub mod effect_records;
@@ -50,11 +49,9 @@ pub mod requests;
 pub mod ron;
 pub mod screens;
 pub mod shapes;
-pub mod start;
 pub mod tasks;
 pub mod timers;
 pub mod upgrade;
-pub mod wire;
 pub mod world;
 pub mod worlds;
 pub mod xcalls;
@@ -63,6 +60,8 @@ pub mod zones;
 use crate::kinds::ManifoldKinds;
 use patina_host::HostBundle;
 use patina_ir::{Module, frame, runtime};
+use patina_link::codec::data_time;
+use patina_link::wire;
 use patina_sema::{HostPrelude, Ty, UnitSig};
 use wit_parser::{Resolve, WorldId};
 
@@ -202,8 +201,8 @@ fn data_fns(
                         || n.starts_with(patina_ir::DATA_REVISION)
                         || n.starts_with(patina_ir::DATA_OFFER)
                         || n.starts_with(world::DATA_FIND)
-                        || n.starts_with(codec::DATA_SKIP)
-                        || n.starts_with(codec::DATA_BYTES)
+                        || n.starts_with(patina_link::codec::DATA_SKIP)
+                        || n.starts_with(patina_link::codec::DATA_BYTES)
                         || n.starts_with(patina_ir::DATA_CALL_STRUCT)
                         || n == patina_ir::DATA_CALL_SCRIPT
                         || n == data_time::READ
@@ -258,24 +257,26 @@ fn data_fns(
                     .iter()
                     .find(|s| s.name == sname)
                     .ok_or_else(|| format!("no struct `{sname}` to decode"))?;
-                m.functions.push(codec::data_decoder(sname, s.ty));
+                m.functions
+                    .push(patina_link::codec::data_decoder(sname, s.ty));
             } else if let Some(t) = n.strip_prefix(patina_ir::TRAIT_NAMES) {
                 let t: u16 = t.parse().map_err(|_| format!("`{n}` names no trait"))?;
-                let f = codec::trait_names_fn(t, prelude, m);
+                let f = patina_link::codec::trait_names_fn(t, prelude, m);
                 m.functions.push(f);
-            } else if let Some(t) = n.strip_prefix(codec::DATA_SKIP) {
+            } else if let Some(t) = n.strip_prefix(patina_link::codec::DATA_SKIP) {
                 let t: u16 = t.parse().map_err(|_| format!("`{n}` names no trait"))?;
                 let offers = patina_ir::lower::trait_offers(prelude, t);
-                let f = codec::data_skipper(t, &offers, glue.delimited(), m);
+                let f = patina_link::codec::data_skipper(t, &offers, glue.delimited(), m);
                 m.functions.push(f);
-            } else if let Some(t) = n.strip_prefix(codec::DATA_BYTES) {
+            } else if let Some(t) = n.strip_prefix(patina_link::codec::DATA_BYTES) {
                 let t: u16 = t.parse().map_err(|_| format!("`{n}` names no trait"))?;
                 let offers = patina_ir::lower::trait_offers(prelude, t);
-                m.functions.push(codec::data_bytes_fn(t, &offers));
+                m.functions
+                    .push(patina_link::codec::data_bytes_fn(t, &offers));
             } else if let Some(t) = n.strip_prefix(patina_ir::DATA_OFFER) {
                 let t: u16 = t.parse().map_err(|_| format!("`{n}` names no trait"))?;
                 let offers = patina_ir::lower::trait_offers(prelude, t);
-                let f = codec::data_offer_fn(t, &offers, m);
+                let f = patina_link::codec::data_offer_fn(t, &offers, m);
                 m.functions.push(f);
             } else if let Some(tm) = n.strip_prefix(patina_ir::DATA_CALL_STRUCT) {
                 // Another mod's struct in a trait value, called through the host
@@ -878,8 +879,8 @@ impl Backend {
         m.files = input.files.clone();
         m.host_records = input.effects.iter().map(effect_records::encode).collect();
         m.functions.extend(runtime::functions());
-        m.functions.push(codec::varint_read());
-        m.functions.push(codec::varint_write());
+        m.functions.push(patina_link::codec::varint_read());
+        m.functions.push(patina_link::codec::varint_write());
 
         let bundle_global = m.global(0);
         let pred_global = m.global(0);
@@ -1313,7 +1314,7 @@ impl Backend {
             patina_ir::Operand::Data(m.data(unknown.as_bytes().to_vec())),
             patina_ir::Operand::I32(unknown.len() as i32),
         );
-        m.functions.push(codec::unknown_fn(unknown));
+        m.functions.push(patina_link::codec::unknown_fn(unknown));
         // Part codecs for every component: a run may reach any of them (through
         // calls on other entities, too).
         let text = |m: &mut Module, s: &str| {
@@ -1328,7 +1329,8 @@ impl Backend {
         {
             let before = text(&mut m, "the engine's bytes for `");
             let after = text(&mut m, "` are shorter than its declared fields");
-            m.functions.push(codec::short_fn(before, after));
+            m.functions
+                .push(patina_link::codec::short_fn(before, after));
         }
         // Each part with its codecs' names; then the part a block's cell keeps of a
         // component it needs, when it differs from the component's own (its coins
@@ -1385,12 +1387,12 @@ impl Backend {
                 .iter()
                 .any(|&i| !part.settings && matches!(fr.component.vars[i].ty, Ty::Map(_)))
             {
-                codec::rename_calls(
+                patina_link::codec::rename_calls(
                     &mut decoder.body,
-                    codec::VARINT_READ,
-                    codec::VARINT_READ_ROWS,
+                    patina_link::codec::VARINT_READ,
+                    patina_link::codec::VARINT_READ_ROWS,
                 );
-                glue::add_once(&mut m, codec::varint_read_rows());
+                glue::add_once(&mut m, patina_link::codec::varint_read_rows());
             }
             m.functions.push(decoder);
             if !part.settings {
@@ -1431,11 +1433,12 @@ impl Backend {
         if item_frames
             .iter()
             .any(|fr| fr.component.vars.iter().any(|_| true))
-            && m.function(codec::SHORT).is_none()
+            && m.function(patina_link::codec::SHORT).is_none()
         {
             let before = text(&mut m, "the engine's bytes for `");
             let after = text(&mut m, "` are shorter than its declared fields");
-            m.functions.push(codec::short_fn(before, after));
+            m.functions
+                .push(patina_link::codec::short_fn(before, after));
         }
         for fr in item_frames {
             for part in item_kinds::item_parts(fr.component) {
@@ -4574,9 +4577,9 @@ impl Backend {
             }
         }
         // A trait value a call between mods carries, as bytes again when a data row
-        // decoded it (`codec::DATA_BYTES`): the calls' and offers' glue above asks for
+        // decoded it (`patina_link::codec::DATA_BYTES`): the calls' and offers' glue above asks for
         // it after the bodies' data functions were made [lists-seams S3].
-        if !calling::called_with_prefix(&m, codec::DATA_BYTES).is_empty() {
+        if !calling::called_with_prefix(&m, patina_link::codec::DATA_BYTES).is_empty() {
             data_fns(&mut m, &glue, input.prelude)?;
         }
         // A `pub fn` that waits hands its task to the host [crossmod-1 W].
@@ -4984,7 +4987,7 @@ impl Backend {
             let glue_name = self
                 .kept_asset_glue(id)
                 .ok_or_else(|| format!("asset setting `{rest}` names no kept type"))?;
-            m.functions.push(codec::asset_setting_fn(
+            m.functions.push(patina_link::codec::asset_setting_fn(
                 &format!("{}{rest}", patina_ir::ASSET_SETTING),
                 form,
                 &glue_name,
@@ -5207,28 +5210,13 @@ impl Backend {
                     .is_none_or(|(c, _)| !client_components.contains(&c))
             })
             .collect();
-        patina_ir::opt::inline(&mut m, &source, &source);
-        // The string functions the code calls, and no others [C02].
-        let strings = patina_ir::strings::used(&m.functions);
-        m.functions.extend(strings);
-        // The maths functions the code calls [P7].
-        let maths = patina_ir::maths::used(&mut m);
-        m.functions.extend(maths);
-        // The map functions the code calls, and no others.
-        let maps = patina_ir::maps::used(&m.functions);
-        m.functions.extend(maps);
-        // The list functions the code calls, and no others [lang-core-2].
-        let mut lists = patina_ir::lists::used(&m.functions);
-        // Where the heap goes around kept memory, a row goes after a list's rows only
-        // when the next allocation is there (criterion 4's C06).
-        if keeps_memory {
-            for f in &mut lists {
-                if f.name == patina_ir::lists::PUSH {
-                    *f = patina_ir::lists::kept_push();
-                }
-            }
-        }
-        m.functions.extend(lists);
+        patina_link::finish::finish(
+            &mut m,
+            patina_link::finish::Finish {
+                inline: &source,
+                keeps_memory,
+            },
+        );
 
         let core = patina_wasm::assemble(&m, &ASSEMBLY)?;
         // A mod that declares no system exports no `plugin-systems` [rung 15]; a mod

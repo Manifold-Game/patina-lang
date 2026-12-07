@@ -107,10 +107,10 @@ impl Part {
     }
 
     /// Whether member type `ty` of the part travels in the cell format
-    /// ([`crate::start::in_cells`]): an optional of a niche tags itself in a part a
+    /// ([`patina_link::start::in_cells`]): an optional of a niche tags itself in a part a
     /// screen reads ([`Self::screen_reads`]).
     pub fn in_cells(&self, ty: Ty) -> bool {
-        crate::start::in_cells(ty) || (self.screen_reads() && tagged_niche(ty))
+        patina_link::start::in_cells(ty) || (self.screen_reads() && tagged_niche(ty))
     }
 }
 
@@ -529,8 +529,9 @@ pub fn default_bytes(
             }
             continue;
         }
-        let cells = crate::start::cells(ty, init, text).map_err(|e| format!("`{name}`: {e}"))?;
-        crate::start::encode_as(ty, &cells, part.in_cells(ty), &mut out)
+        let cells =
+            patina_link::start::cells(ty, init, text).map_err(|e| format!("`{name}`: {e}"))?;
+        patina_link::start::encode_as(ty, &cells, part.in_cells(ty), &mut out)
             .map_err(|e| format!("`{name}`: {e}"))?;
     }
     Ok(out)
@@ -656,8 +657,8 @@ fn record_bytes(
             for (i, (_, t)) in s.fields.iter().enumerate() {
                 match defaults.as_ref().and_then(|d| d.get(i).cloned().flatten()) {
                     Some(c) => {
-                        let cells = crate::start::cells(*t, &c, text)?;
-                        crate::start::encode(*t, &cells, out)?;
+                        let cells = patina_link::start::cells(*t, &c, text)?;
+                        patina_link::start::encode(*t, &cells, out)?;
                     }
                     None => record_bytes(*t, prelude, text, out)?,
                 }

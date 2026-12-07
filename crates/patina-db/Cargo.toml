@@ -15,6 +15,8 @@ patina-wasm = { path = "../patina-wasm" }
 
 [dev-dependencies]
 patina-interp = { path = "../patina-interp" }
+# The core's codecs, which the tests read generated functions of.
+patina-link = { path = "../patina-link" }
 # The tests build Manifold mods: the backend the database is used with today.
 patina-manifold = { path = "../patina-manifold" }
 serde_json = { workspace = true }

@@ -47,8 +47,8 @@ use patina_ir::{
 use patina_sema::{Const, HostPrelude, Ty, UnitSig};
 use patina_wasm::abi;
 
-use crate::codec::{self, read_varint, read_varint32};
 use crate::glue::{self, Glue};
+use patina_link::codec::{self, read_varint, read_varint32};
 
 mod area;
 pub(crate) use area::SCATTER;

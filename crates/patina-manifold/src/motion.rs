@@ -25,9 +25,9 @@ use patina_ir::build::{FnBuilder, i32c, i64c, l};
 use patina_ir::{BinOp, Expr, Function, Inst, MemTy, Module, Operand, UnOp, ValTy};
 use patina_sema::Ty;
 
-use crate::codec::{decode_cells, read_varint, read_varint32};
 use crate::decls::{snake, type_id};
 use crate::glue::Glue;
+use patina_link::codec::{decode_cells, read_varint, read_varint32};
 
 pub const MOTION_START: &str = "patina.host.motion.start";
 pub const MOTION_STOP: &str = "patina.host.motion.stop";

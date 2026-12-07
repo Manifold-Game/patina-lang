@@ -21,8 +21,8 @@ use patina_ir::{
 use patina_sema::items::Const;
 use patina_sema::{HandlerSig, Ty};
 
-use crate::codec::{Skips, read_varint, read_varint32};
 use crate::glue::{Frame, Glue};
+use patina_link::codec::{Skips, read_varint, read_varint32};
 
 /// A request handler of a component [A7].
 pub struct RequestDispatch<'a> {

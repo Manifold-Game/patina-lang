@@ -1072,18 +1072,18 @@ impl Glue<'_> {
         let (has, p, _) = self.resource_bytes(&mut b, m, me)?;
         let none = b.un(UnOp::Eqz, ValTy::I32, l(has));
         b.if_(l(none), |b| b.ret(vec![i32c(-1)]));
-        let body = crate::codec::read_varint(&mut b, p);
+        let body = patina_link::codec::read_varint(&mut b, p);
         let other = b.bin64(BinOp::Ne, l(body), l(handle));
         b.if_(l(other), |b| b.ret(vec![i32c(-1)]));
         let (has, p, _) = self.resource_bytes(&mut b, m, catalog)?;
         let none = b.un(UnOp::Eqz, ValTy::I32, l(has));
         b.if_(l(none), |b| b.ret(vec![i32c(-1)]));
-        let count = crate::codec::read_varint32(&mut b, p);
+        let count = patina_link::codec::read_varint32(&mut b, p);
         let i = b.set(ValTy::I32, Expr::Op(i32c(0)));
         b.loop_(|b| {
             let done = b.bin32(BinOp::GeS, l(i), l(count));
             b.if_(l(done), |b| b.ret(vec![i32c(-1)]));
-            let n = crate::codec::read_varint32(b, p);
+            let n = patina_link::codec::read_varint32(b, p);
             let same = b.call_fn(
                 patina_ir::runtime::STR_EQ,
                 vec![l(p), l(n), l(key), l(len)],
@@ -1115,17 +1115,17 @@ impl Glue<'_> {
         let (has, p, _) = self.resource_bytes(&mut b, m, states)?;
         let none = b.un(UnOp::Eqz, ValTy::I32, l(has));
         b.if_(l(none), |b| b.ret(vec![i32c(0)]));
-        let _tick = crate::codec::read_varint(&mut b, p);
+        let _tick = patina_link::codec::read_varint(&mut b, p);
         let k = b.set(ValTy::I32, Expr::Op(i32c(0)));
         b.loop_(|b| {
             let done = b.bin32(BinOp::GeS, l(k), l(which));
             b.emit(Inst::BrIf(l(done), 1));
-            let n = crate::codec::read_varint32(b, p);
+            let n = patina_link::codec::read_varint32(b, p);
             b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), l(n)));
             b.assign(k, Expr::Bin(BinOp::Add, ValTy::I32, l(k), i32c(1)));
             b.emit(Inst::Br(0));
         });
-        let n = crate::codec::read_varint32(&mut b, p);
+        let n = patina_link::codec::read_varint32(&mut b, p);
         let byte = b.bin32(BinOp::ShrU, l(h), i32c(3));
         let past = b.bin32(BinOp::GeU, l(byte), l(n));
         b.if_(l(past), |b| b.ret(vec![i32c(0)]));
@@ -1169,28 +1169,28 @@ impl Glue<'_> {
         let (has, p, _) = self.resource_bytes(&mut b, m, states)?;
         let none = b.un(UnOp::Eqz, ValTy::I32, l(has));
         b.if_(l(none), |b| b.ret(zero()));
-        let _tick = crate::codec::read_varint(&mut b, p);
+        let _tick = patina_link::codec::read_varint(&mut b, p);
         for _ in 0..3 {
-            let n = crate::codec::read_varint32(&mut b, p);
+            let n = patina_link::codec::read_varint32(&mut b, p);
             b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), l(n)));
         }
         // `press_counts`: a view handle and a byte each.
-        let counts = crate::codec::read_varint32(&mut b, p);
+        let counts = patina_link::codec::read_varint32(&mut b, p);
         let i = b.set(ValTy::I32, Expr::Op(i32c(0)));
         b.loop_(|b| {
             let done = b.bin32(BinOp::GeS, l(i), l(counts));
             b.emit(Inst::BrIf(l(done), 1));
-            let _ = crate::codec::read_varint(b, p);
+            let _ = patina_link::codec::read_varint(b, p);
             b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), i32c(1)));
             b.assign(i, Expr::Bin(BinOp::Add, ValTy::I32, l(i), i32c(1)));
             b.emit(Inst::Br(0));
         });
-        let values = crate::codec::read_varint32(&mut b, p);
+        let values = patina_link::codec::read_varint32(&mut b, p);
         b.assign(i, Expr::Op(i32c(0)));
         b.loop_(|b| {
             let done = b.bin32(BinOp::GeS, l(i), l(values));
             b.emit(Inst::BrIf(l(done), 1));
-            let which = crate::codec::read_varint32(b, p);
+            let which = patina_link::codec::read_varint32(b, p);
             let this = b.bin32(BinOp::Eq, l(which), l(h));
             b.if_(l(this), |b| {
                 let v: Vec<Operand> = (0..3u32)
@@ -2928,7 +2928,7 @@ impl Glue<'_> {
         let empty = b.un(UnOp::Eqz, ValTy::I32, l(len));
         b.if_(l(empty), |b| b.ret(vec![]));
         let p = b.set(ValTy::I32, Expr::Op(l(ptr)));
-        let count = crate::codec::read_varint32(&mut b, p);
+        let count = patina_link::codec::read_varint32(&mut b, p);
         let i = b.set(ValTy::I32, Expr::Op(i32c(0)));
         let mut failure: Result<(), String> = Ok(());
         b.loop_(|b| {
@@ -2936,15 +2936,15 @@ impl Glue<'_> {
             b.emit(Inst::BrIf(l(done), 1));
             b.assign(i, Expr::Bin(BinOp::Add, ValTy::I32, l(i), i32c(1)));
             // `HostEventRecord { tick, event }`: only synced events come here.
-            let _tick = crate::codec::read_varint(b, p);
-            let which = crate::codec::read_varint32(b, p);
+            let _tick = patina_link::codec::read_varint(b, p);
+            let which = patina_link::codec::read_varint32(b, p);
             let other = b.bin32(BinOp::Ne, l(which), i32c(variant as i32));
             b.if_(l(other), |b| b.ret(vec![]));
-            let entity = crate::codec::read_varint(b, p);
-            let klen = crate::codec::read_varint32(b, p);
+            let entity = patina_link::codec::read_varint(b, p);
+            let klen = patina_link::codec::read_varint32(b, p);
             let kat = b.set(ValTy::I32, Expr::Op(l(p)));
             b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), l(klen)));
-            let alen = crate::codec::read_varint32(b, p);
+            let alen = patina_link::codec::read_varint32(b, p);
             let aat = b.set(ValTy::I32, Expr::Op(l(p)));
             b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), l(alen)));
             for (run, (data, n)) in runs.iter().zip(&keys) {
@@ -3005,7 +3005,7 @@ impl Glue<'_> {
                                 .into_iter()
                                 .map(|t| b.local(t))
                                 .collect();
-                            crate::wire::decode(b, param.ty, &outs, &mut 0, q);
+                            patina_link::wire::decode(b, param.ty, &outs, &mut 0, q);
                             args.extend(outs.into_iter().map(l));
                         }
                         b.call_fn(&run.handler.qualified, args, &[]);
@@ -3058,7 +3058,7 @@ impl Glue<'_> {
         let (has, p, _) = self.resource_bytes(&mut b, m, me)?;
         let none = b.un(UnOp::Eqz, ValTy::I32, l(has));
         b.if_(l(none), |b| b.ret(vec![]));
-        let body = crate::codec::read_varint(&mut b, p);
+        let body = patina_link::codec::read_varint(&mut b, p);
         let mut failure: Result<(), String> = Ok(());
         for (run, (data, n)) in runs.iter().zip(&keys) {
             let fr = &frames[run.component];
@@ -3980,9 +3980,9 @@ impl Glue<'_> {
             ValTy::I32,
             Expr::Bin(BinOp::Add, ValTy::I32, l(cur), i32c(24 + 12 + 12 + 4 + 4)),
         );
-        let _w = crate::codec::read_varint(&mut b, p);
-        let _h = crate::codec::read_varint(&mut b, p);
-        let mode = crate::codec::read_varint32(&mut b, p);
+        let _w = patina_link::codec::read_varint(&mut b, p);
+        let _h = patina_link::codec::read_varint(&mut b, p);
+        let mode = patina_link::codec::read_varint32(&mut b, p);
         b.ret(vec![l(mode)]);
         Ok(b.finish())
     }
@@ -4445,7 +4445,7 @@ impl Glue<'_> {
         b.if_(l(absent), |b| b.ret(none.clone()));
         let at = b.load(MemTy::I32, l(rp), po);
         let cur = b.set(ValTy::I32, Expr::Op(l(at)));
-        let case = crate::codec::read_varint32(&mut b, cur);
+        let case = patina_link::codec::read_varint32(&mut b, cur);
         let dist = b.set(ValTy::F64, Expr::Op(Operand::F64(0)));
         let hit = b.set(ValTy::I64, Expr::Op(i64c(0)));
         let f32_at = |b: &mut FnBuilder, cur: patina_ir::Local| {
@@ -4456,19 +4456,19 @@ impl Glue<'_> {
         let is_block = b.bin32(BinOp::Eq, l(case), i32c(0));
         b.if_(l(is_block), |b| {
             for _ in 0..3 {
-                crate::codec::read_varint(b, cur);
+                patina_link::codec::read_varint(b, cur);
             }
             b.assign(cur, Expr::Bin(BinOp::Add, ValTy::I32, l(cur), i32c(3)));
-            crate::codec::read_varint(b, cur);
+            patina_link::codec::read_varint(b, cur);
             let d = f32_at(b, cur);
             b.assign(dist, Expr::Op(l(d)));
         });
         // An entity: its session handle, its durable id (unread), its distance.
         let is_entity = b.bin32(BinOp::Eq, l(case), i32c(2));
         b.if_(l(is_entity), |b| {
-            let h = crate::codec::read_varint(b, cur);
+            let h = patina_link::codec::read_varint(b, cur);
             b.assign(hit, Expr::Op(l(h)));
-            crate::codec::read_varint(b, cur);
+            patina_link::codec::read_varint(b, cur);
             let d = f32_at(b, cur);
             b.assign(dist, Expr::Op(l(d)));
         });

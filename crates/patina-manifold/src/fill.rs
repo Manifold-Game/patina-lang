@@ -20,9 +20,9 @@ use patina_ir::lower::{AREA_CELLS, FILL_DONE};
 use patina_ir::{BinOp, Expr, Function, Inst, Local, MemTy, Module, Operand, UnOp, ValTy};
 use patina_wasm::abi::CoreSig;
 
-use crate::codec::{read_varint, read_varint32};
 use crate::glue::{Glue, fill};
 use crate::glue_ext::FAIL_HERE;
+use patina_link::codec::{read_varint, read_varint32};
 
 /// `patina.world.fill(area…, key, len) -> (status, job, words, len)`: the engine
 /// asked to fill an area with a block, as a `world.fill` acts; -1 and the job, or

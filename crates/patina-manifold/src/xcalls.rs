@@ -23,7 +23,7 @@ use patina_sema::{HostPrelude, Ty, UnitSig};
 
 use crate::decls::{snake, type_id};
 use crate::glue::Glue;
-use crate::wire;
+use patina_link::wire;
 
 /// `xcall(handle, component type, function id, args, len) -> (bytes, len)`:
 /// `calls.call` on a `component` target.
@@ -61,12 +61,12 @@ pub fn function_id(qualified: &str) -> u64 {
 }
 
 /// What a function's signature is, for a call between mods: its parameters' and
-/// result's types spelled out ([`wire::spell`]), an amount by its kind's key.
+/// result's types spelled out ([`crate::offers::spell`]), an amount by its kind's key.
 /// `amount` gives an amount type's key (`cash:gold`).
 pub fn signature(prelude: &HostPrelude, f: &FnSig, amount: &dyn Fn(u16) -> String) -> u64 {
     let spell = |t: Ty| match t {
         Ty::Conserved(a) => format!("amount {}", amount(a)),
-        t => wire::spell(t, prelude),
+        t => crate::offers::spell(t, prelude),
     };
     let params: Vec<String> = f.params.iter().map(|p| spell(p.ty)).collect();
     let name = f.qualified.rsplit('.').next().unwrap_or(&f.qualified);
@@ -341,7 +341,7 @@ impl Glue<'_> {
         let (name, nlen) = (b.param(0), b.param(1));
         let (entity, id) = (b.param(2), b.param(3));
         let player: Vec<Local> = (4..9).map(|i| b.param(i)).collect();
-        let other = crate::codec::keyed(&mut b, name, nlen);
+        let other = patina_link::codec::keyed(&mut b, name, nlen);
         let bare = b.un(patina_ir::UnOp::Eqz, ValTy::I32, l(other));
         b.if_(l(bare), |b| b.ret(vec![i32c(0)]));
         // The run's entity, its handle then its lasting id; then the player.
@@ -419,7 +419,7 @@ impl Glue<'_> {
             b.ret(outs.iter().map(|o| l(*o)).collect());
             return Ok(b.finish());
         }
-        let other = crate::codec::keyed(&mut b, name, nlen);
+        let other = patina_link::codec::keyed(&mut b, name, nlen);
         let bare = b.un(patina_ir::UnOp::Eqz, ValTy::I32, l(other));
         b.if_(l(bare), |b| {
             b.call_fn(crate::glue_ext::FAIL_HERE, vec![said, said_len], &[]);
@@ -427,7 +427,7 @@ impl Glue<'_> {
         });
         // The struct's fields, after their length.
         let p = b.set(ValTy::I32, Expr::Op(l(value)));
-        let n = crate::codec::read_varint32(&mut b, p);
+        let n = patina_link::codec::read_varint32(&mut b, p);
         let locals: Vec<Local> = (4..params.len()).map(|i| b.param(i)).collect();
         let (mut texts, mut fixed, mut k) = (Vec::new(), 0, 0);
         for (_, ty) in &tf.params {
@@ -1075,8 +1075,8 @@ impl Glue<'_> {
             results.clone(),
         );
         let p = b.set(ValTy::I32, Expr::Op(l(b.param(0))));
-        let tag = crate::codec::read_varint32(&mut b, p);
-        let n = crate::codec::read_varint32(&mut b, p);
+        let tag = patina_link::codec::read_varint32(&mut b, p);
+        let n = patina_link::codec::read_varint32(&mut b, p);
         let failed = b.bin32(BinOp::Eq, l(tag), i32c(1));
         let marked = b.bin32(BinOp::Or, l(n), i32c(FAILED_BIT));
         let len = b.local(ValTy::I32);

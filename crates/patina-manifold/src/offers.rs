@@ -27,11 +27,11 @@ use patina_ir::build::{FnBuilder, i32c, l};
 use patina_ir::lower::flat;
 use patina_ir::{BinOp, Expr, Function, Inst, MemTy, Module, Operand, ValTy};
 use patina_sema::items::FnSig;
-use patina_sema::{HostPrelude, UnitSig};
+use patina_sema::{HostPrelude, Ty, UnitSig};
 
 use crate::decls::type_id;
 use crate::glue::{Frame, Glue};
-use crate::wire;
+use patina_link::wire;
 
 /// The name a trait's key and its functions' ids give its mod: the namespace that
 /// mod keys things in (a dependency's or the mod being built's), so a trait keeps
@@ -58,7 +58,7 @@ pub fn method_id(owner: &str, name: &str, method: &str) -> u64 {
 }
 
 /// A trait's shape: every function it promises with what it takes and gives, and
-/// its events, each type spelled out all the way down ([`wire::spell`]). Parameter
+/// its events, each type spelled out all the way down ([`spell`]). Parameter
 /// names are labels at a call, not part of the bytes, so they are left out.
 pub fn shape(prelude: &HostPrelude, t: u16) -> String {
     let tr = &prelude.traits[t as usize];
@@ -77,7 +77,7 @@ pub fn shape(prelude: &HostPrelude, t: u16) -> String {
                 e.name,
                 e.params
                     .iter()
-                    .map(|(_, ty)| wire::spell(*ty, prelude))
+                    .map(|(_, ty)| spell(*ty, prelude))
                     .collect::<Vec<_>>()
                     .join(",")
             )),
@@ -92,16 +92,16 @@ fn signature_text(prelude: &HostPrelude, f: &patina_sema::prelude::TraitFn) -> S
         f.name,
         f.params
             .iter()
-            .map(|(_, ty)| wire::spell(*ty, prelude))
+            .map(|(_, ty)| spell(*ty, prelude))
             .collect::<Vec<_>>()
             .join(","),
-        wire::spell(f.ret, prelude)
+        spell(f.ret, prelude)
     );
     // What it fails with, only when it can: a caller built against another error,
     // or none, reads a failure's bytes wrong, so the two must disagree [crossmod-1].
     // A function that can't fail keeps the text, and every shape its bytes.
     if let Some(e) = f.fails {
-        text.push_str(&format!(" fails {}", wire::spell(e, prelude)));
+        text.push_str(&format!(" fails {}", spell(e, prelude)));
     }
     text
 }
@@ -340,8 +340,8 @@ impl Glue<'_> {
         let mut k = 0;
         {
             // The struct's canonical bytes: a time is its text [R8-5].
-            let _wire = crate::data_time::data_wire();
-            crate::codec::decode_cells(&mut b, o.strukt.ty, p, cells, 0, &mut k);
+            let _wire = patina_link::codec::data_time::data_wire();
+            patina_link::codec::decode_cells(&mut b, o.strukt.ty, p, cells, 0, &mut k);
         }
         // No entity: a struct's function computes from its values and its arguments.
         let mut call_args = vec![
@@ -596,4 +596,46 @@ pub(crate) fn reply_bytes(
     wire::encode(b, ret, r, &mut 0, q);
     let len = b.bin32(BinOp::Sub, l(q), l(buf));
     [l(buf), l(len)]
+}
+
+/// How a type is spelled in a trait's shape: its structure all the way down, so
+/// two mods agree on the bytes exactly when they agree on this. A struct is its
+/// fields and an enum its cases with their values, each by name and in order:
+/// adding a case to an enum a function takes changes the shape.
+pub fn spell(ty: Ty, prelude: &patina_sema::HostPrelude) -> String {
+    let fields = |fields: &[(String, Ty)]| {
+        fields
+            .iter()
+            .map(|(n, t)| format!("{n}:{}", spell(*t, prelude)))
+            .collect::<Vec<_>>()
+            .join(",")
+    };
+    // A type by its name as its own mod declares it: the mod holds a dependency's
+    // type whose name another also has as `beltworks.Speed`, and both sides of a call
+    // spell it alike [X1].
+    let bare = patina_sema::HostPrelude::bare;
+    match ty {
+        Ty::Struct(s) => format!("struct {}{{{}}}", bare(&s.name), fields(&s.fields)),
+        Ty::Payload(p) => format!(
+            "enum {}{{{}}}",
+            bare(&p.name),
+            p.cases
+                .iter()
+                .map(|(c, values)| format!("{c}({})", fields(values)))
+                .collect::<Vec<_>>()
+                .join(",")
+        ),
+        Ty::Enum(e) => match prelude.enums.get(e as usize) {
+            Some(sig) => format!("enum {}{{{}}}", bare(&sig.name), sig.cases.join(",")),
+            None => "enum ?".into(),
+        },
+        Ty::Host(h) => prelude.type_name(h.id),
+        Ty::Opt(t) => format!("{}?", spell(*t, prelude)),
+        Ty::List(t) => format!("[{}]", spell(*t, prelude)),
+        Ty::Map(kv) => format!("[{}:{}]", spell(kv.0, prelude), spell(kv.1, prelude)),
+        // A thing by its trait's key, as a search names it [lists-seams S2].
+        Ty::Thing(t) => format!("thing {}", trait_key(prelude, t)),
+        Ty::Trait(t) => format!("trait {}", trait_key(prelude, t)),
+        other => other.to_string(),
+    }
 }

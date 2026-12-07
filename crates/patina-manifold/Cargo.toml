@@ -9,6 +9,7 @@ publish.workspace = true
 patina-backend = { path = "../patina-backend" }
 patina-host = { path = "../patina-host" }
 patina-ir = { path = "../patina-ir" }
+patina-link = { path = "../patina-link" }
 patina-sema = { path = "../patina-sema" }
 patina-syntax = { path = "../patina-syntax" }
 patina-wasm = { path = "../patina-wasm" }

@@ -179,7 +179,7 @@ pub fn encode(ty: Ty, cells: &[Cell], out: &mut Vec<u8>) -> Result<(), String> {
 }
 
 /// [`encode`], in the cell format when `in_cell_format` says so: a part says which
-/// of its members are ([`crate::decls::Part::in_cells`]; an optional of a niche a
+/// of its members are (Manifold's `decls::Part::in_cells`: an optional of a niche a
 /// screen reads [R9-4]).
 pub fn encode_as(
     ty: Ty,
