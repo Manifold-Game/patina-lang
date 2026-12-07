@@ -3042,8 +3042,7 @@ impl Lw<'_> {
             TK::Var(i) => self.expr_var(*i),
             TK::Setting(i) => self.expr_setting(*i, e.range),
             TK::SelfEntity => vec![Operand::Local(SELF_HANDLE), Operand::Local(SELF_ID)],
-            // A team is its entity by lasting id [base-lib-4].
-            TK::OwnTeam => vec![Operand::Local(SELF_ID)],
+            TK::Host(h) => self.expr_host(h),
             TK::Need(_) => vec![],
             // Client code's read of a needed component's var: client components are
             // not built yet (the build refuses them before lowering), so this never
@@ -7857,6 +7856,17 @@ impl Lw<'_> {
         let t = self.out.pop().expect("the branch");
         self.emit_if(some, t, vec![]);
         out.into_iter().map(Operand::Local).collect()
+    }
+
+    /// A node of the host's own, by its name. bridge(stage 5b): lowered here until
+    /// the backend lowers its own nodes through the lowering's host hook.
+    #[inline(never)]
+    fn expr_host(&mut self, h: &patina_sema::thir::HostExpr) -> Vec<Operand> {
+        match h.node.name {
+            // A team is its entity by lasting id [base-lib-4].
+            "team" => vec![Operand::Local(SELF_ID)],
+            other => unreachable!("no lowering for the host's node `{other}`"),
+        }
     }
 
     /// `me.Wand` [items-1, R12.3]: the backend's function for the item answers its

@@ -2187,6 +2187,7 @@ impl Cx<'_> {
             match &e.kind {
                 ExprKind::Local(id) => locals.push(*id),
                 ExprKind::Var(i) => vars.push(*i),
+                ExprKind::Host(h) if h.node.steady => {}
                 ExprKind::Int(_)
                 | ExprKind::Float(_)
                 | ExprKind::Bool(_)
@@ -2194,7 +2195,6 @@ impl Cx<'_> {
                 | ExprKind::EnumCase(..)
                 | ExprKind::Setting(_)
                 | ExprKind::SelfEntity
-                | ExprKind::OwnTeam
                 | ExprKind::Binary(..)
                 | ExprKind::Unary(..)
                 | ExprKind::Query { .. }

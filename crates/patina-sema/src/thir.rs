@@ -130,9 +130,9 @@ pub enum ExprKind {
     Setting(usize),
     /// The entity the component is on: `entity`.
     SelfEntity,
-    /// `team`: in a team kind's component, the team it is on (its entity's lasting
-    /// id as a `Team`) [base-lib-4; the owner's Sides decision].
-    OwnTeam,
+    /// A node of the host's own ([`HostExpr`]): its dialect builds it, its backend
+    /// lowers it.
+    Host(Box<HostExpr>),
     /// A needed component (`hinge`), by its index in the mod: only a call's receiver.
     Need(u16),
     /// A synced var of a needed component, read by client code [P6].
@@ -852,6 +852,35 @@ pub enum QueryOf {
     Component(u16),
 }
 
+/// A node of a host's own in typed code: something its scripts write that only it
+/// gives meaning (Manifold's `team`, the team a team kind's component is on). The
+/// host's dialect builds it and its backend lowers it; the core walks its `args` and
+/// reads what its [`HostNode`] says of it, and nothing else.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct HostExpr {
+    /// Which of the host's nodes it is.
+    pub node: &'static HostNode,
+    /// The values it works on, worked out first, in order.
+    pub args: Vec<Expr>,
+}
+
+/// What the core's passes need to know of a kind of host node ([`HostExpr`]). A
+/// dialect declares each of its nodes as a `static` and builds them with it; its
+/// backend tells them apart by [`HostNode::name`].
+#[derive(Debug, PartialEq, Eq, Hash)]
+pub struct HostNode {
+    /// Its name, one of the host's own: what the backend lowers it by.
+    pub name: &'static str,
+    /// How a message names a value of it, where the core says what code reads
+    /// (`team`).
+    pub shown: &'static str,
+    /// Whether its value, given its `args`' values, can't change while a run lasts
+    /// (the entity a component is on, the team it is on): a `wait until` reading it
+    /// needn't watch it, and a loop whose condition reads only such values never
+    /// ends unless its code changes one.
+    pub steady: bool,
+}
+
 // Written out, not derived: a derived `clone` is one function holding the temporaries
 // of every variant (about 1.9 KiB a level in a debug build), and a typed body is
 // cloned as deep as code nests (call K; `tests/review_depth.rs`). Here only the
@@ -871,7 +900,7 @@ impl Clone for ExprKind {
             K::BlockProp(i) => K::BlockProp(*i),
             K::Setting(i) => K::Setting(*i),
             K::SelfEntity => K::SelfEntity,
-            K::OwnTeam => K::OwnTeam,
+            K::Host(h) => K::Host(h.clone()),
             K::Need(c) => K::Need(*c),
             K::NeedVar { component, var } => K::NeedVar {
                 component: *component,
@@ -1984,6 +2013,7 @@ pub struct TypedBody {
 /// the upgrade rules once missed the default of a `??`.
 pub fn children<'e>(e: &'e Expr, ex: &mut dyn FnMut(&'e Expr), st: &mut dyn FnMut(&'e [Stmt])) {
     match &e.kind {
+        ExprKind::Host(h) => h.args.iter().for_each(ex),
         ExprKind::Binary(_, a, b) => {
             ex(a);
             ex(b);
@@ -2207,7 +2237,6 @@ pub fn children<'e>(e: &'e Expr, ex: &mut dyn FnMut(&'e Expr), st: &mut dyn FnMu
         | ExprKind::Var(_)
         | ExprKind::Setting(_)
         | ExprKind::SelfEntity
-        | ExprKind::OwnTeam
         | ExprKind::DataAll { .. }
         | ExprKind::DataRevision { .. }
         | ExprKind::EmptyList
@@ -2265,6 +2294,8 @@ pub fn watched_reads(e: &Expr) -> Option<Watched> {
             {
                 w.vars.insert(*var);
             }
+            // A host's node that can't change while a run lasts, its values aside.
+            K::Host(h) if h.node.steady => {}
             K::Int(_)
             | K::Float(_)
             | K::Bool(_)
@@ -2277,7 +2308,6 @@ pub fn watched_reads(e: &Expr) -> Option<Watched> {
             | K::EmptyList
             | K::EmptyMap
             | K::SelfEntity
-            | K::OwnTeam
             | K::Binary(..)
             | K::Unary(..)
             | K::EnumName(_)
@@ -2460,6 +2490,7 @@ pub fn visit_mut(stmts: &mut [Stmt], f: &mut dyn FnMut(Mut<'_>)) {
 
 fn map_expr(e: &mut Expr, f: &mut dyn FnMut(Mut<'_>)) {
     match &mut e.kind {
+        ExprKind::Host(h) => h.args.iter_mut().for_each(|a| map_expr(a, f)),
         ExprKind::Binary(_, a, b) => {
             map_expr(a, f);
             map_expr(b, f);

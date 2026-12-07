@@ -36,6 +36,7 @@ pub mod forms;
 pub mod hooks;
 pub mod mint_grants;
 pub mod names;
+pub mod nodes;
 pub mod permissions;
 pub mod predict;
 pub mod ranges;

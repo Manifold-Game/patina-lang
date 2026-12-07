@@ -61,7 +61,7 @@ patina-lsp.screen = 17
 patina-lsp.spawn = 1
 patina-lsp.team = 1
 
-# patina-sema: 770 game words, 830 old names
+# patina-sema: 761 game words, 830 old names
 patina-sema.amount = 126
 patina-sema.block = 310
 patina-sema.brush = 15
@@ -80,7 +80,7 @@ patina-sema.screen = 1
 patina-sema.server = 27
 patina-sema.spawn = 5
 patina-sema.sync = 8
-patina-sema.team = 25
+patina-sema.team = 16
 
 # patina-wasm: 2 game words, 0 old names
 patina-wasm.amount = 2

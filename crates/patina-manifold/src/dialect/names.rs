@@ -6,7 +6,7 @@
 use patina_sema::Diagnostic;
 use patina_sema::dialect::BodyApi;
 use patina_sema::kinds::KindClass;
-use patina_sema::thir::{Expr, ExprKind};
+use patina_sema::thir::{Expr, ExprKind, HostExpr};
 use patina_syntax::{SyntaxToken, TextRange};
 
 /// What name `t` is in the body `api` checks, when it is one of Manifold's: `None`
@@ -20,7 +20,10 @@ pub fn name(api: &mut BodyApi<'_>, t: &SyntaxToken, range: TextRange) -> Option<
         "team" if unit.is_attached() && own_team_kind(api) => {
             let ty = api.prelude().host_ty("Team")?;
             Some(Expr {
-                kind: ExprKind::OwnTeam,
+                kind: ExprKind::Host(Box::new(HostExpr {
+                    node: &super::nodes::TEAM,
+                    args: Vec::new(),
+                })),
                 ty,
                 range,
             })

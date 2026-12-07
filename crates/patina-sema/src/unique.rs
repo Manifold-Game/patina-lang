@@ -419,7 +419,7 @@ impl Pass<'_> {
             ExprKind::Var(i) => self.b.component.vars[*i].name.clone(),
             ExprKind::Setting(i) => self.b.component.settings[*i].name.clone(),
             ExprKind::SelfEntity => "entity".into(),
-            ExprKind::OwnTeam => "team".into(),
+            ExprKind::Host(h) => h.node.shown.into(),
             _ => "…".into(),
         }
     }
@@ -2101,6 +2101,14 @@ impl Pass<'_> {
                 self.read(&v, Some(e));
                 Val::Plain
             }
+            // A host's node reads its values, and gives a plain one.
+            ExprKind::Host(h) => {
+                for x in &h.args {
+                    let v = self.value(x);
+                    self.read(&v, Some(e));
+                }
+                Val::Plain
+            }
             ExprKind::Maths(_, xs) => {
                 for x in xs {
                     let v = self.value(x);
@@ -2180,7 +2188,6 @@ impl Pass<'_> {
             | ExprKind::Var(_)
             | ExprKind::Setting(_)
             | ExprKind::SelfEntity
-            | ExprKind::OwnTeam
             | ExprKind::DataAll { .. }
             | ExprKind::DataRevision { .. }
             | ExprKind::EmptyList

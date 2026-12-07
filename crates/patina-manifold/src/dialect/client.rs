@@ -574,7 +574,11 @@ fn does(b: &BodyIn<'_>, components: &[UnitSig], prelude: &HostPrelude) -> Vec<Do
                     ExprKind::SelfEntity => {
                         Some("uses `entity`, the entity its component is on".to_string())
                     }
-                    ExprKind::OwnTeam => Some("uses `team`, the team it is on".to_string()),
+                    ExprKind::Host(h) if *h.node == super::nodes::TEAM => {
+                        Some("uses `team`, the team it is on".to_string())
+                    }
+                    // A node of Manifold's not said here to compute.
+                    ExprKind::Host(h) => Some(format!("uses `{}`", h.node.shown)),
                     ExprKind::Need(_) | ExprKind::NeedVar { .. } | ExprKind::NeedSetting { .. } => {
                         Some("reads a component it needs".to_string())
                     }
