@@ -11211,7 +11211,7 @@ impl Cx<'_> {
         };
         let units = match am {
             Some(am) => self.cx.conserved[am as usize].to_lowercase(),
-            None => "items".to_string(),
+            None => receiver.ty.count_word(),
         };
         if am.is_none()
             && let ExprKind::Var(_) = receiver.kind

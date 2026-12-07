@@ -36,7 +36,7 @@ pub struct EnumSig {
 }
 
 /// What predicted code may do with a host binding (P3; the host description's
-/// `predicted` column): the backend fills it in from its host.
+/// `rollback` column): the backend fills it in from its host.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum RollbackUse {
     /// Answered by the press's reaction on the presser's own body (motion, cues,

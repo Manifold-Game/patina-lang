@@ -50,8 +50,9 @@ pub struct Member {
     /// `server`, `client` or `both`.
     pub sides: String,
     pub call_modes: Vec<String>,
-    /// What predicted code may do with it: `route`, `read` or `server`
-    /// (script-host-predicted §3); empty from a host that doesn't say.
+    /// What code under the rollback modifier may do with it, in the host's words
+    /// (`host.json`'s `rollback`: Manifold's `route`, `read` or `server`, which its
+    /// dialect reads); empty from a host that doesn't say.
     pub rollback: String,
 }
 
@@ -80,10 +81,7 @@ pub struct HostType {
 pub struct HostDescription {
     pub contract_version: String,
     pub contract_hash: String,
-    /// The host's built-in types, by name: `host.json`'s `types`, or `kinds` in a
-    /// description written before the surface profile took that word (Manifold's
-    /// engine still writes `kinds`, and its `types` table is its WIT type
-    /// documentation, so `kinds` is read first when both are there).
+    /// The host's built-in types, by name: `host.json`'s `types`.
     pub types: BTreeMap<String, HostType>,
     /// The words the host adds to the language (`host.json`'s `surface`): empty
     /// when it adds none.
@@ -92,10 +90,10 @@ pub struct HostDescription {
     /// Each asset type a script names, and the registry an asset reference of
     /// that type resolves in (`sound` → `manifold-audio:sound-event`).
     pub assets: BTreeMap<String, String>,
-    /// For each asset kind, whether the player's machine knows its registry too,
-    /// so predicted code resolves an asset of that kind alike on both machines
-    /// (`rollback_assets`). `None` when the description has no such table: an
-    /// engine from before it, where only the server resolves any.
+    /// For each asset kind, whether the local machine knows its registry too, so
+    /// code under the rollback modifier resolves an asset of that kind alike on both
+    /// machines (`host.json`'s `assets_rollback`). `None` when the description has
+    /// no such table: then only the authority resolves any.
     pub rollback_assets: Option<BTreeMap<String, bool>>,
     /// What the host says of brain hooks (`exports.brain_hooks`, E10, E12); `None`
     /// from a host that publishes no tables.
@@ -326,10 +324,9 @@ impl HostDescription {
                 );
             }
         }
-        let types = j["kinds"]
+        let types = j["types"]
             .as_object()
-            .or_else(|| j["types"].as_object())
-            .ok_or("host.json: `types` (or `kinds`), the host's built-in types")?;
+            .ok_or("host.json: `types`, the host's built-in types")?;
         for (name, kind) in types {
             let mut k = HostType::default();
             if let Some(members) = kind["members"].as_object() {
@@ -345,7 +342,7 @@ impl HostDescription {
                             record: m["record"].as_str().unwrap_or("").to_string(),
                             effect: Effect::parse(m["effect"].as_str().unwrap_or("")),
                             sides: m["sides"].as_str().unwrap_or("").to_string(),
-                            rollback: m["predicted"].as_str().unwrap_or("").to_string(),
+                            rollback: m["rollback"].as_str().unwrap_or("").to_string(),
                             call_modes: m["call_modes"]
                                 .as_array()
                                 .map(|a| {
@@ -381,7 +378,7 @@ impl HostDescription {
                 }
             }
         }
-        if let Some(table) = j["assets_predicted"].as_object() {
+        if let Some(table) = j["assets_rollback"].as_object() {
             out.rollback_assets = Some(
                 table
                     .iter()

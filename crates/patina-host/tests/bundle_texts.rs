@@ -6,7 +6,7 @@ use patina_host::{HostBundle, WitSources};
 
 const HOST_JSON: &str = r#"{
   "contract_version": "0.1.0",
-  "kinds": {
+  "types": {
     "Console": { "members": { "print": { "function": "toy:host/console.print", "effect": "write" } } }
   }
 }"#;

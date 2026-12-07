@@ -6,7 +6,7 @@
 //!
 //! | The edit | The engine | Here |
 //! |---|---|---|
-//! | a new unit, or a unit's first synced var or first setting (a new part) | adds it live where it says `reload_adds_components`; before that, refuses: "a unit was added", needs a restart | nothing; before that flag, warning `P0970` at the unit or member |
+//! | a new unit, or a unit's first synced var or first setting (a new part) | adds it live where it says `reload_adds_units`; before that, refuses: "a unit was added", needs a restart | nothing; before that flag, warning `P0970` at the unit or member |
 //! | a part that starts or stops being sent to players' machines (predicted code reaches a unit's settings, or no longer does) | refuses: its replication changed, needs a restart | warning `P0970` at the unit |
 //! | a node added to or dropped from `[permissions] uses` | re-approves it live where it says `reload_reapproves_uses`; before that, refuses: needs a restart | nothing; before that flag, warning `P0970` at the unit |
 //! | a new amount type | its data file loads at the next start | warning `P0970` at the amount |
@@ -51,11 +51,9 @@ use patina_sema::{Diagnostic, Names, UnitSig};
 /// The custom section a component carries its [`ReloadShape`] in.
 pub const SECTION: &str = "patina:reload-shape";
 
-/// The first line of the section's text; the number is the format's version. Format
-/// 2 gives each part its persist version and whether it is a draft (D09); format 1,
-/// still read, gives neither.
-const HEADER: &str = "patina-reload-shape 2";
-const HEADER_1: &str = "patina-reload-shape 1";
+/// The first line of the section's text; the number is the format's version. Only
+/// this version is read: a component carrying another is read as carrying none.
+const HEADER: &str = "patina-reload-shape 3";
 
 /// A field of a part.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -94,7 +92,7 @@ fn holds(ty: patina_sema::Ty, conserved: &[String]) -> Option<String> {
         Ty::Map(kv) => holds(kv.1, conserved),
         Ty::Struct(s) => s.fields.iter().find_map(|(_, t)| holds(*t, conserved)),
         Ty::Opt(t) => holds(*t, conserved),
-        t if t.is_unique() => Some("items".into()),
+        t if t.is_unique() => Some(t.count_word()),
         _ => None,
     }
 }
@@ -151,8 +149,7 @@ pub struct PartShape {
     /// Whether it is sent to players' machines; `None` when not known (a shape
     /// read from the ledger).
     pub replicated: Option<bool>,
-    /// Its persist version; `None` when not known (a component built before format
-    /// 2).
+    /// Its persist version; `None` when the build declares none for it.
     pub version: Option<u16>,
     /// Whether that version is a development draft (D09): saved copies of it are
     /// carried over by name, and no upgrade runs for them.
@@ -309,19 +306,20 @@ impl ReloadShape {
     }
 
     /// The shape as the text a component carries ([`SECTION`]): a header line, then
-    /// a line each for the permissions (`uses`), the amount types (`amounts`), every
-    /// unit (`component <base part> <Name> <file>`), and every part (`part
-    /// <local id> <replicated|server|?> <version|?>`, then `draft` when it is one)
-    /// followed by its fields (`field <name>
-    /// <type> <kind|?>`, then what it holds when it holds items or coins). Names,
-    /// types and kinds hold no spaces; a file may.
+    /// a line each for the permissions (`uses`), the conserved types (`conserved`),
+    /// what is offered (`offers`), every unit (`unit <base part> <Name> <file>`),
+    /// every handler the host takes at load (`load_form <form> <name>`), and every
+    /// part (`part <local id> <replicated|authority|?> <version|?>`, then `draft`
+    /// when it is one) followed by its fields (`field <name> <type> <kind|?>`, then
+    /// what it holds when it holds a conserved or unique value). Names, types and
+    /// kinds hold no spaces; a file and a handler's name may.
     pub fn to_text(&self) -> String {
         let mut out = format!("{HEADER}\n");
         if let Some(uses) = &self.uses {
             let _ = writeln!(out, "uses {}", uses.join(" "));
         }
         if let Some(conserved) = &self.conserved {
-            let _ = writeln!(out, "amounts {}", conserved.join(" "));
+            let _ = writeln!(out, "conserved {}", conserved.join(" "));
         }
         // Written only when something is offered: a unit that offers nothing
         // carries the shape it always did.
@@ -329,16 +327,16 @@ impl ReloadShape {
             let _ = writeln!(out, "offers {}", self.offers.join(" "));
         }
         for (base, (name, file)) in &self.units {
-            let _ = writeln!(out, "component {base} {name} {file}");
+            let _ = writeln!(out, "unit {base} {name} {file}");
         }
-        // A timer's name may hold spaces: it comes last.
+        // A handler's name may hold spaces: it comes last.
         for (name, form) in &self.load_forms {
-            let _ = writeln!(out, "timer {form} {name}");
+            let _ = writeln!(out, "load_form {form} {name}");
         }
         for (id, part) in &self.parts {
             let sent = match part.replicated {
                 Some(true) => "replicated",
-                Some(false) => "server",
+                Some(false) => "authority",
                 None => "?",
             };
             let version = part.version.map_or("?".to_string(), |v| v.to_string());
@@ -369,11 +367,9 @@ impl ReloadShape {
     /// version of the format, or damaged).
     pub fn from_text(text: &str) -> Option<Self> {
         let mut lines = text.lines();
-        let format = match lines.next()? {
-            HEADER => 2,
-            HEADER_1 => 1,
-            _ => return None,
-        };
+        if lines.next()? != HEADER {
+            return None;
+        }
         let mut out = ReloadShape::default();
         let mut part: Option<String> = None;
         let words = |rest: &str| -> Vec<String> {
@@ -386,13 +382,13 @@ impl ReloadShape {
             let (what, rest) = line.split_once(' ').unwrap_or((line, ""));
             match what {
                 "uses" => out.uses = Some(words(rest)),
-                "amounts" => out.conserved = Some(words(rest)),
+                "conserved" => out.conserved = Some(words(rest)),
                 "offers" => out.offers = words(rest),
-                "timer" => {
+                "load_form" => {
                     let (form, name) = rest.split_once(' ')?;
                     out.load_forms.insert(name.to_string(), form.to_string());
                 }
-                "component" => {
+                "unit" => {
                     let mut it = rest.splitn(3, ' ');
                     let (base, name) = (it.next()?, it.next()?);
                     out.units.insert(
@@ -403,27 +399,21 @@ impl ReloadShape {
                 "part" => {
                     let mut it = rest.split(' ');
                     let (id, sent) = (it.next()?, it.next()?);
-                    let (version, draft) = match format {
-                        1 => (None, false),
-                        _ => {
-                            let version = match it.next()? {
-                                "?" => None,
-                                v => Some(v.parse().ok()?),
-                            };
-                            let draft = match it.next() {
-                                None => false,
-                                Some("draft") => true,
-                                Some(_) => return None,
-                            };
-                            (version, draft)
-                        }
+                    let version = match it.next()? {
+                        "?" => None,
+                        v => Some(v.parse().ok()?),
+                    };
+                    let draft = match it.next() {
+                        None => false,
+                        Some("draft") => true,
+                        Some(_) => return None,
                     };
                     if it.next().is_some() {
                         return None;
                     }
                     let replicated = match sent {
                         "replicated" => Some(true),
-                        "server" => Some(false),
+                        "authority" => Some(false),
                         "?" => None,
                         _ => return None,
                     };
@@ -571,7 +561,7 @@ fn carried(old: &FieldShape, ty: &str, kind: Option<&str>) -> Carried {
 /// flags, so an edit it takes isn't said to need a restart.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Live {
-    /// A new unit, or a new part of one (`reload_adds_components`).
+    /// A new unit, or a new part of one (`reload_adds_units`).
     pub adds_units: bool,
     /// A node added to or dropped from `[permissions] uses`
     /// (`reload_reapproves_uses`).
@@ -580,7 +570,7 @@ pub struct Live {
 
 impl Live {
     /// The engine's flag for [`Live::adds_units`].
-    pub const ADDS_UNITS: &str = "reload_adds_components";
+    pub const ADDS_UNITS: &str = "reload_adds_units";
     /// The engine's flag for [`Live::reapproves_uses`].
     pub const REAPPROVES_USES: &str = "reload_reapproves_uses";
 

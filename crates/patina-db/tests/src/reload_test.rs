@@ -75,30 +75,21 @@ fn a_shape_reads_back_from_its_text() {
     let text = shape.to_text();
     assert_eq!(
         text,
-        "patina-reload-shape 2\nuses gameplay.presentation entity.others\namounts \ncomponent door_log DoorLog scripts/my door log.pta\npart door_log server ?\npart door_log--public replicated 3 draft\nfield openings int I64\nfield phase Phase? Option(Enum(a|b))\nfield old time ?\n"
+        "patina-reload-shape 3\nuses gameplay.presentation entity.others\nconserved \nunit door_log DoorLog scripts/my door log.pta\npart door_log authority ?\npart door_log--public replicated 3 draft\nfield openings int I64\nfield phase Phase? Option(Enum(a|b))\nfield old time ?\n"
     );
-    assert_eq!(ReloadShape::from_text(&text), Some(shape.clone()));
-    // Format 1, from before D09, gives no versions.
-    let one = text
-        .replace("patina-reload-shape 2", "patina-reload-shape 1")
-        .replace(" server ?", " server")
-        .replace(" replicated 3 draft", " replicated");
-    let mut unversioned = shape;
-    for part in unversioned.parts.values_mut() {
-        part.version = None;
-        part.draft = false;
-    }
-    assert_eq!(ReloadShape::from_text(&one), Some(unversioned));
+    assert_eq!(ReloadShape::from_text(&text), Some(shape));
     assert_eq!(
-        ReloadShape::from_text("patina-reload-shape 2\npart a server 1 drafted\n"),
+        ReloadShape::from_text("patina-reload-shape 3\npart a authority 1 drafted\n"),
         None
     );
     // Permissions not known are not "none".
     let unknown = ReloadShape::default();
     assert_eq!(ReloadShape::from_text(&unknown.to_text()), Some(unknown));
-    assert_eq!(ReloadShape::from_text("patina-reload-shape 3\n"), None);
+    // Only this format is read: an older one, or a newer, is no shape.
+    assert_eq!(ReloadShape::from_text("patina-reload-shape 2\n"), None);
+    assert_eq!(ReloadShape::from_text("patina-reload-shape 4\n"), None);
     assert_eq!(
-        ReloadShape::from_text("patina-reload-shape 1\nwhat\n"),
+        ReloadShape::from_text("patina-reload-shape 3\nwhat\n"),
         None
     );
 }
@@ -112,7 +103,7 @@ fn a_shape_says_which_cells_a_var_keeps_its_items_in() {
         name: name.into(),
         ty: "[int:Sale]".into(),
         kind: Some("List(Record(key:I64|value:U64))".into()),
-        holds: Some("items".into()),
+        holds: Some("pieces".into()),
         cells: Some(cells.iter().map(|c| c.to_string()).collect()),
     };
     let mut shape = ReloadShape::default();
@@ -128,7 +119,7 @@ fn a_shape_says_which_cells_a_var_keeps_its_items_in() {
     let text = shape.to_text();
     assert_eq!(
         text,
-        "patina-reload-shape 2\npart house server 1\nfield lots [int:Sale] List(Record(key:I64|value:U64)) items\nfield sales [int:Sale] List(Record(key:I64|value:U64)) items @price,item\n"
+        "patina-reload-shape 3\npart house authority 1\nfield lots [int:Sale] List(Record(key:I64|value:U64)) pieces\nfield sales [int:Sale] List(Record(key:I64|value:U64)) pieces @price,item\n"
     );
     assert_eq!(ReloadShape::from_text(&text), Some(shape));
     let named = |cells: &[&str]| cells.iter().map(|c| c.to_string()).collect::<Vec<_>>();

@@ -713,7 +713,7 @@ pub fn lower_handler(
 /// `patina.upgrade.mark(var)`: an upgrade set unit var `var` [O5].
 pub const UPGRADE_MARK: &str = "patina.upgrade.mark";
 
-/// `patina.upgrade.old.<Component>.<name>() -> (there, value…)`: an older copy's
+/// `patina.upgrade.old.<Unit>.<name>() -> (there, value…)`: an older copy's
 /// var [O5].
 pub fn upgrade_old(unit: &str, name: &str) -> String {
     format!("patina.upgrade.old.{unit}.{name}")
@@ -1125,7 +1125,7 @@ impl Lw<'_> {
     /// `stmt_plain`, `block`): each keeps only what it needs across the level
     /// below, and what a statement emits before and after is built in functions
     /// that have returned by then (call K).
-    fn block_here(&mut self, stmts: &[Stmt]) {
+    fn statements_here(&mut self, stmts: &[Stmt]) {
         self.open_block();
         for s in stmts {
             self.stmt(s);
@@ -1177,11 +1177,11 @@ impl Lw<'_> {
         match labels.cont {
             Some(id) => {
                 self.out.push(vec![label_mark(id)]);
-                self.block_here(body);
+                self.statements_here(body);
                 let b = self.out.pop().expect("the body");
                 self.emit(Inst::Block(b));
             }
-            None => self.block_here(body),
+            None => self.statements_here(body),
         }
         self.loops.pop();
     }
@@ -5564,7 +5564,7 @@ impl Lw<'_> {
         } else if self.names.need_owners.contains(&(*unit, *member)) {
             (layout.var(*member), "owner")
         } else {
-            (layout.var(*member), "sync")
+            (layout.var(*member), "replicated")
         };
         let frame = self.temp(ValTy::I32);
         self.emit(Inst::Call {
@@ -7345,7 +7345,7 @@ impl Lw<'_> {
                 };
                 let units = match e.ty {
                     Ty::Conserved(a) => self.names.conserved.get(a as usize).cloned(),
-                    t if t.is_unique_host() => Some("items".to_string()),
+                    t if t.is_unique_host() => Some(t.count_word()),
                     _ => None,
                 }
                 .map_or(String::new(), |n| n.to_lowercase());
@@ -8807,9 +8807,9 @@ pub fn display_name(case: &str) -> String {
     }
 }
 
-/// `start(component, owner, function, site, layout, locals, len) -> task`: the
+/// `start(unit, owner, function, site, layout, locals, len) -> task`: the
 /// host backend's entry that starts a task (`start f()`).
-pub const START_TASK: &str = "patina.task.spawn";
+pub const START_TASK: &str = "patina.task.start";
 
 /// The task runtime the host backend provides (module docs of [`crate::suspend`]).
 pub mod task_rt {

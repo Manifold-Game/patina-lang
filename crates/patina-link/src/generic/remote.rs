@@ -64,7 +64,7 @@ use crate::{guards, scan};
 const REMOTE: &str = "patina.remote.";
 const GUARD: &str = "patina.guard.remote.";
 const HAS: &str = "patina.has.";
-const QUERY: &str = "patina.query.component.";
+const QUERY: &str = "patina.query.unit.";
 const BULK: &str = "patina.bulk.";
 /// The core task runtime's entries: code that calls one waits.
 const TASK_RT: &str = "patina.task.";

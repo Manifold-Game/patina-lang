@@ -529,14 +529,14 @@ fn decode_thing(b: &mut FnBuilder, outs: &[Local], p: Local) {
     let case = read_varint32(b, p);
     let handle = read_varint(b, p);
     let offer = read_varint(b, p);
-    let block = b.bin32(BinOp::Ne, l(case), i32c(0));
+    let on_cell = b.bin32(BinOp::Ne, l(case), i32c(0));
     if !patina_ir::lower::wide_things() {
         let (o_handle, o_id, o_offer) = (outs[0], outs[1], outs[2]);
         b.assign(o_handle, Expr::Op(l(handle)));
         b.assign(o_offer, Expr::Op(l(offer)));
         b.assign(o_id, Expr::Op(i64c(0)));
         b.if_else(
-            l(block),
+            l(on_cell),
             |b| {
                 for _ in 0..5 {
                     read_varint(b, p);
@@ -556,7 +556,7 @@ fn decode_thing(b: &mut FnBuilder, outs: &[Local], p: Local) {
         b.assign(*x, Expr::Op(i64c(0)));
     }
     b.if_else(
-        l(block),
+        l(on_cell),
         |b| {
             let hi = read_varint(b, p);
             b.assign(o[2], Expr::Op(l(hi)));

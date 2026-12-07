@@ -83,11 +83,9 @@
 //! `makes_carrier`, `label` and `part`), and the tags' targets are the dialect's. The
 //! run's own handle (`block` in a block's code, `item` in an item's) is the global
 //! the unit's kind names as its receiver (`Receiver::Global`), and how long a handle
-//! type's value lasts is the profile's (`TypeSurface::lasting`).
-//!
-//! - `item`: the count word `items` in the split messages of a unique host value,
-//!   which has no conserved type to name its units (`conserved_op`). It goes when the
-//!   profile names a unique handle's units.
+//! type's value lasts is the profile's (`TypeSurface::lasting`), and what a unique
+//! value's count is in (`items` on Manifold) is its layout's `counts` word
+//! (`Ty::count_word`, `pieces` when it names none).
 //!
 //! A call family's handlers (`on request` on Manifold) go by the core's name for
 //! them (`call_name`, `TriggerClass::Call`), and a host's view files by the core's
@@ -100,33 +98,18 @@
 //!
 //! # Entries that stay in other crates, and why
 //!
-//! - `patina-ir.amount`: the word a saved frame's layout text spells a conserved
-//!   type with (`amount Coins`, `suspend::type_text`). The text is hashed into every
-//!   frame's layout, so a new spelling would orphan each saved frame holding one.
-//! - `patina-db.amount`: the `amounts` line of the reload shape's text
-//!   (`reload::ReloadShape`), which a build reads back from the last one's.
-//! - `patina-host.predicted`: the `predicted` column of a host's description
-//!   (`description.rs`), a key the host writes; the core reads it into
-//!   `Member::rollback`, the rollback modifier's rules.
-//! - `patina-db.server`: the `server` sent-to word of the reload shape's part
-//!   lines (`reload::ReloadShape`), which a build reads back from the last one's,
-//!   as with `amounts`.
-//! - `patina-ir.sync`: the remote part a guest reads a synced var's frame from
-//!   (`remote_part_name(component, "sync")`), beside `owner` and `settings`: the
-//!   import the host names; it leaves when remote parts are named by the profile.
-//! - `patina-ir.item` and `patina-db.item`: the same count word `items`, in the
-//!   runtime message a failed split prints (`lower.rs`) and in the reload shape's
-//!   words for what a var holds (`reload::holds`).
-//! - `patina-ir.component` and `patina-db.component`: the `component` lines of a
-//!   saved frame's layout text (`suspend::type_text`) and of the reload shape's text,
-//!   saved formats read back as `amount` and `server` are.
+//! Stage 16 renamed the words the core kept in its saved and built formats: a
+//! frame's layout text says `conserved` and `unit`, the reload shape `conserved`,
+//! `unit`, `load_form` and `authority`, a host's description `rollback` and
+//! `assets_rollback`, the remote part a guest reads a replicated var from
+//! `replicated`, and a unique value counts in its layout's word. What is left is the
+//! core's own:
+//!
 //! - `patina-lsp.item`: the Language Server Protocol's `items` field of a completion
 //!   list, the protocol's spelling.
-//! - `block` in `patina-ir`, `patina-link` and `patina-lsp`: the core's own sense, a
-//!   braced list of statements or a structured block of code (`SyntaxKind::Block`,
-//!   `block_here`, `end_context_blocks`, the IR printer's and builder's `"block"`,
-//!   the wire's branch condition `block`), which the guard's segment rule can't tell
-//!   from Manifold's.
+//! - `patina-ir.block`: the IR printer's `"block"`, the name of the IR's (and
+//!   wasm's) block instruction.
+
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -293,6 +276,7 @@ const CORE_SENSES: &[Sense] = &[
             "emit_block",
             "clone_block",
             "binary_blocks",
+            "end_context_blocks",
         ],
         why: "a block of code: the syntax tree's `{ }` (`ast::Block`, `Else::Block`), a \
               context block (`ContextBlock`, the core's node for any host's), and the \
@@ -300,8 +284,9 @@ const CORE_SENSES: &[Sense] = &[
     },
     Sense {
         crates: &["patina-lsp"],
-        idents: &["ContextBlock"],
-        why: "the syntax tree's context block, the core's node for any host's `<word> { }`",
+        idents: &["ContextBlock", "Block"],
+        why: "the syntax tree's `{ }` (`SyntaxKind::Block`) and its context block, the \
+              core's node for any host's `<word> { }`",
     },
     Sense {
         crates: &["patina-syntax"],

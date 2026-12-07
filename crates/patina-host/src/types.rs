@@ -8,7 +8,7 @@
 //!     "thing": "entity",
 //!     "spot": { "flat": ["f64", "f64", "f64"], "vector": true, "plain": true,
 //!               "wire": ["float", "float", "float"] },
-//!     "bag": { "flat": ["i32", "i64"], "unique": true }
+//!     "bag": { "flat": ["i32", "i64"], "unique": true, "counts": "beans" }
 //!   },
 //!   "handles": { "Actor": "carrier", "Pilot": "narrowed" },
 //!   "narrow": "toy.find_pilot",
@@ -114,6 +114,10 @@ pub struct FlatDecl {
     pub slots: Vec<Slot>,
     /// A value can't be copied, only handed over, and can't vanish (`"unique"`).
     pub unique: bool,
+    /// What a unique value's count is in, as messages and the reload shape say it
+    /// (`"counts": "items"`: "splits 3 items"); the core says `pieces` when the
+    /// layout gives no word.
+    pub counts: Option<String>,
     /// A vector of three numbers (`"vector"`): it adds, subtracts and compares axis
     /// by axis, as floats when its slots are floats and as whole numbers when they
     /// are whole.
@@ -346,6 +350,7 @@ fn repr(word: &str, v: &Json) -> Result<ReprDecl, String> {
         name: v.get("name").and_then(Json::as_str).map(str::to_string),
         slots,
         unique: flag("unique"),
+        counts: v.get("counts").and_then(Json::as_str).map(str::to_string),
         vector: flag("vector"),
         plain: flag("plain"),
         kept,

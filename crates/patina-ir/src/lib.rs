@@ -597,11 +597,10 @@ pub fn trait_entry(name: &str) -> String {
 }
 /// The entry the host backend provides for a function a trait promises, called on
 /// the run's own handle (Manifold's item stack) through the one unit of its kind
-/// that offers it [items-1, R12.5]: `patina.item_trait.Glowing.glow(params…)`,
-/// which does nothing when none does. The entry's name is the host's import, and
-/// keeps its spelling.
+/// that offers it [items-1, R12.5]: `patina.own_handle_trait.Glowing.glow(params…)`,
+/// which does nothing when none does.
 pub fn own_handle_trait_entry(name: &str) -> String {
-    format!("patina.item_trait.{name}")
+    format!("patina.own_handle_trait.{name}")
 }
 /// The entry the host backend provides for finding everything that offers a
 /// trait: `patina.query.trait.Freezable(has_region, within, x, y, z) -> (ptr, len)`,
@@ -612,7 +611,7 @@ pub fn query_trait_entry(name: &str) -> String {
 /// The same for every entity carrying a unit of the mod: a list of entities
 /// ([`ENTITY_BYTES`] each).
 pub fn query_unit_entry(name: &str) -> String {
-    format!("patina.query.component.{name}")
+    format!("patina.query.unit.{name}")
 }
 /// `patina.data.decode.<Struct>(bytes, len, cells)`: a struct a data record holds,
 /// decoded from its canonical bytes into eight-byte cells, one a flat value (the
@@ -670,19 +669,19 @@ pub const PRINT: &str = "patina.print.";
 /// host backend writes it to the log as its key and arguments where the host takes
 /// text, else as its key [C11; screens-text-1 E5].
 pub const PRINT_TEXT: &str = "patina.print_text.";
-/// `patina.client.owners.<c>(ctx)`: client code is about to read a `sync(owner)` var
+/// `patina.local.owners.<c>(ctx)`: local code is about to read a `sync(owner)` var
 /// of the needed unit `c` (by index), which only its owner's machine is sent.
 /// The host backend provides it, since it knows what the run's table says of the
 /// part: on a machine that doesn't have the part it ends the run, as reading `me`
 /// before there is one does [P6; the owner's rule, 2026-11-24].
-pub const OWNERS_PART: &str = "patina.client.owners.";
-/// `patina.client.remote.<c>.<part>(handle) -> frame`: unit `c`'s part on another
+pub const OWNERS_PART: &str = "patina.local.owners.";
+/// `patina.local.remote.<c>.<part>(handle) -> frame`: unit `c`'s part on another
 /// entity as this machine holds it, decoded into a fresh frame of `c`, for client
-/// code's `other.Part.reach` [D3]. `<part>` is `sync`, `owner` or `settings`. The
+/// code's `other.Part.reach` [D3]. `<part>` is `replicated`, `owner` or `settings`. The
 /// host backend provides it; when the machine doesn't hold the part (the entity is
 /// out of view or lacks the unit, or the part is its owner's) it ends the run
 /// quietly, as reading `me` before there is one does.
-pub const REMOTE_PART: &str = "patina.client.remote.";
+pub const REMOTE_PART: &str = "patina.local.remote.";
 
 /// [`REMOTE_PART`]'s name for unit `c`'s part `part`.
 pub fn remote_part_name(c: u16, part: &str) -> String {

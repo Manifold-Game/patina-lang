@@ -57,6 +57,8 @@ pub struct FlatLayout {
     pub slots: Vec<patina_host::types::Slot>,
     /// Can't be copied, only handed over, and can't vanish [A6].
     pub unique: bool,
+    /// What a unique value's count is in (`patina_host::types::FlatDecl::counts`).
+    pub counts: Option<String>,
     /// A vector of three numbers: adds, subtracts and compares axis by axis.
     pub vector: bool,
     /// Carried to the host as plain values (postcard), counted by its slots.
@@ -106,6 +108,7 @@ impl Repr {
                         name: f.name.clone().unwrap_or_else(|| word.to_string()),
                         slots: f.slots.clone(),
                         unique: f.unique,
+                        counts: f.counts.clone(),
                         vector: f.vector,
                         plain: f.plain,
                         kept: f.kept.clone(),
@@ -633,6 +636,20 @@ impl Ty {
         matches!(self, Ty::Host(h) if h.repr.layout().is_some_and(|l| l.unique))
     }
 
+    /// What a unique value's count is in, as a split's messages and the reload
+    /// shape say it: its host layout's `counts` word (Manifold's `items`), else
+    /// [`Ty::COUNT_WORD`].
+    pub fn count_word(self) -> String {
+        match self {
+            Ty::Host(h) => h.repr.layout().and_then(|l| l.counts.clone()),
+            _ => None,
+        }
+        .unwrap_or_else(|| Ty::COUNT_WORD.to_string())
+    }
+
+    /// What a unique value's count is in when nothing names it.
+    pub const COUNT_WORD: &str = "pieces";
+
     /// The host's carrier (Manifold's `Entity`): what units are on.
     pub fn is_carrier(self) -> bool {
         matches!(self, Ty::Host(h) if matches!(h.repr, Repr::Carrier(_)))
@@ -992,7 +1009,7 @@ impl fmt::Display for Ty {
                 None => "{host type}",
             },
             Ty::Enum(_) => "{enum}",
-            Ty::Needed(_) | Ty::Remote(_) => "{component}",
+            Ty::Needed(_) | Ty::Remote(_) => "{unit}",
             Ty::Conserved(_) => "{conserved}",
             Ty::Task => "Task",
             Ty::Keyed(k) => return write!(f, "@{} as read", **k),

@@ -458,9 +458,10 @@ to the new layout, and the swap happens at a tick boundary. The compiler's part:
    The two declarations are this build's and the last build's of the session; a session
    that has built nothing yet reads the earlier one from the folder's component, which
    carries its shape in a custom section, `patina:reload-shape` (text; appended by
-   `Db::build` after the component's last section; first line `patina-reload-shape 1`,
-   then `uses`, `amounts`, and a `component`, `part` and `field` line for each). A
-   component without the section leaves the comparison to the ledger.
+   `Db::build` after the component's last section; first line `patina-reload-shape 3`,
+   the only version read, then `uses`, `conserved`, `offers`, and a `unit`, `load_form`,
+   `part` and `field` line for each). A component without the section leaves the
+   comparison to the ledger.
 6. **Build what the folder holds.** Every build reads every input again and records what
    it read; `patina watch` rebuilds when that record no longer matches the disk, once
    the files are still for a poll, and writes a file only when its bytes differ. A read
@@ -600,7 +601,7 @@ with `server { }` blocks only on the server.
 - **Room.** One source handler becomes two PIR functions, split at `server { }`:
   the predicted half (callable, declared in `ScriptDecls.predicted_handlers`) and a
   server half that also runs the blocks. The effect checker already computes, per
-  expression, whether it is predictable (P3, from `host.json`'s `predicted` column), so
+  expression, whether it is predictable (P3, from `host.json`'s `rollback` column), so
   the split is a lowering decision, not a new analysis.
 - **The risk.** Both halves must make bit-identical decisions (P7), so they must share
   code for everything outside `server { }`; and a reload must swap the client's copy
@@ -613,7 +614,7 @@ with `server { }` blocks only on the server.
   answer "run" only on the server, so everything outside the blocks is the same code by
   construction and P7 reduces to the host's inputs (the call's body, aim and seed, what
   each machine stages, the session's tick rate). P3 is a pass over typed bodies
-  (`patina_sema::predict`) using the host description's `predicted` column for host
+  (`patina_sema::predict`) using the host description's `rollback` column for host
   bindings and per-function summaries closed over calls for the mod's own functions;
   the same pass finds where each predicted effect is made, which the debug section
   carries (`effect` records) so a divergence names its line. The engine now swaps a
@@ -829,7 +830,7 @@ mods. What it added, by stage:
 | Syntax | `[Type]` (nested at most four deep), `mod.Type`, a case's values in a pattern (`.go(steps, fast: f)`, `_`), `pub enum` |
 | Declarations | a mod's `pub` surface as one value (`sema::Interface`, from `Db::interface`): its `pub` enums, structs and traits as text, checked by a dependent as a file of declarations of its own (`deps/<mod>.pta`); `declare_types_from` over the mod's files and its dependencies' surfaces, each name with the mod it is from; what each component offers (`UnitSig.offers`); a trait's defaults copied to the offerers that leave them out (`FnSig.default_of`); a trait's events merged into the offerer's |
 | Checking | `Ty::Thing` (a trait as a value's type) and `Ty::List`; `world.all` (`ExprKind::Query`), a call through a trait (`TraitCall`), `.entity`, `.position`, `.count`, `for … in` over a list; `match` on a case's values (`Pat::CaseOf`) and on what an entity is (`Pat::Narrowed`, the profile's narrowing entry); things live inside one run; a press without `predicted` is a server handler; the predict pass refuses `world.all` and trait calls |
-| PIR | a thing is three `i64`s (handle, lasting id, the offering component's type id), 24 bytes in a list; a list is a pointer and a length into scratch memory; a trait call lowers to `patina.trait.<Trait>.<fn>` and a query to `patina.query.trait.<Trait>` or `patina.query.component.<Component>`, with the frames written back before and read again after |
+| PIR | a thing is three `i64`s (handle, lasting id, the offering component's type id), 24 bytes in a list; a list is a pointer and a length into scratch memory; a trait call lowers to `patina.trait.<Trait>.<fn>` and a query to `patina.query.trait.<Trait>` or `patina.query.unit.<Unit>`, with the frames written back before and read again after |
 | Manifold | the switch per trait function called (own offerers directly, others through `calls.call`); the queries (one `entity.offering`, by a trait's key and shape or by component types; its rows are the list); an entry per offered function behind `plugin-calls` (`patina.offer.<Component>.<fn>`), and the offers in `CallDecls`; what the mod has to do with each trait other mods can name (declares, offers, uses), with the id of its shape, in the declarations' `traits`; values across a call as postcard (`wire`); a server press as a relay (a hidden predicted handler that raises a hidden event); the reload shape's `offers` |
 | Driver | the surfaces of the mods under `[deps]`, read from their `--with` folders through the same reads as the mod's own scripts |
 | Ladder | a folder whose `mod.toml` sketches several mods is built as those mods |

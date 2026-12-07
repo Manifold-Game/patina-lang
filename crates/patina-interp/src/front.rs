@@ -183,7 +183,7 @@ impl Compiled {
         self.units
             .iter()
             .position(|c| c.name == name && c.is_attached())
-            .unwrap_or_else(|| panic!("no component `{name}`"))
+            .unwrap_or_else(|| panic!("no unit `{name}`"))
     }
 }
 

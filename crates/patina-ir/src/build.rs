@@ -154,7 +154,7 @@ impl FnBuilder {
     pub fn block_(&mut self, body: impl FnOnce(&mut Self)) {
         self.out.push(Vec::new());
         body(self);
-        let b = self.out.pop().expect("block");
+        let b = self.out.pop().expect("the body of the block");
         self.emit(Inst::Block(b));
     }
 

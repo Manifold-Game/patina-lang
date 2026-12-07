@@ -245,7 +245,7 @@ around the block when the host decides at run time whether it runs.
 
 | Field | Shape | Means |
 |---|---|---|
-| `reprs` | `{ word: "entity" \| "unit" \| "handle" \| … }` or `{ word: { flat, vector, plain, unique, name, kept, kept_note, wire } }` | how a `host type X: word` is carried: a core carriage, or a flat layout of `i32`/`i64`/`f64` slots; `wire` says how a layout's value is written in a call between mods ([Value encoding](reference/value-encoding.md#host-value-types)) |
+| `reprs` | `{ word: "entity" \| "unit" \| "handle" \| … }` or `{ word: { flat, vector, plain, unique, counts, name, kept, kept_note, wire } }` | how a `host type X: word` is carried: a core carriage, or a flat layout of `i32`/`i64`/`f64` slots; `counts` names what a `unique` layout's count is in (`items`; `pieces` when absent); `wire` says how a layout's value is written in a call between mods ([Value encoding](reference/value-encoding.md#host-value-types)) |
 | `handles` | `{ Name: "carrier" \| "narrowed" }` | handle types scripts name as they name `int`; at most one of each, a narrowed one only with a carrier |
 | `aliases` | `{ Other: Name }` | other names of a handle |
 | `narrow` | an entry | the backend's function a match on a carrier calls to narrow it |
