@@ -866,7 +866,8 @@ pub struct HostExpr {
 
 /// What the core's passes need to know of a kind of host node ([`HostExpr`]). A
 /// dialect declares each of its nodes as a `static` and builds them with it; its
-/// backend tells them apart by [`HostNode::name`].
+/// backend tells them apart by [`HostNode::name`], and lowering makes the code
+/// [`HostNode::lowering`] says.
 #[derive(Debug, PartialEq, Eq, Hash)]
 pub struct HostNode {
     /// Its name, one of the host's own: what the backend lowers it by.
@@ -879,6 +880,18 @@ pub struct HostNode {
     /// needn't watch it, and a loop whose condition reads only such values never
     /// ends unless its code changes one.
     pub steady: bool,
+    /// The code a node of it lowers to ([`NodeLowering`]).
+    pub lowering: NodeLowering,
+}
+
+/// The code a host node lowers to: one of the computations the core knows, so
+/// lowering reads what a node does, never its name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum NodeLowering {
+    /// The lasting id of the run's carrier, with no code: the node is the carrier
+    /// itself, read as another type (Manifold's `team`, the entity a team kind's
+    /// component is on, as a `Team`). It takes no values.
+    CarrierId,
 }
 
 // Written out, not derived: a derived `clone` is one function holding the temporaries

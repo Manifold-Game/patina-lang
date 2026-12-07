@@ -7810,14 +7810,13 @@ impl Lw<'_> {
         out.into_iter().map(Operand::Local).collect()
     }
 
-    /// A node of the host's own, by its name. bridge(stage 5b): lowered here until
-    /// the backend lowers its own nodes through the lowering's host hook.
+    /// A node of the host's own: the code its declaration says
+    /// ([`patina_sema::thir::NodeLowering`]).
     #[inline(never)]
     fn expr_host(&mut self, h: &patina_sema::thir::HostExpr) -> Vec<Operand> {
-        match h.node.name {
-            // A team is its entity by lasting id [base-lib-4].
-            "team" => vec![Operand::Local(SELF_ID)],
-            other => unreachable!("no lowering for the host's node `{other}`"),
+        match h.node.lowering {
+            // The carrier by its lasting id: nothing to compute [base-lib-4].
+            patina_sema::thir::NodeLowering::CarrierId => vec![Operand::Local(SELF_ID)],
         }
     }
 
