@@ -63,6 +63,44 @@
 //! - `player`: a handle type, the host's since stage 5a (the profile's
 //!   `narrowed` handle, a `Ty::Host`); the core's own sense of it is the
 //!   narrowed carrier.
+//!
+//! # Why `patina-sema`'s entries remain
+//!
+//! Stage 5c moved the checker's game rules that had a hook to hold them (world
+//! edits, realm calls, the editor's cell rules, surface marks). Each entry the
+//! checker still has stays for a reason of its own, and leaves with what it names:
+//!
+//! - `amount`: the conserved unit's old name (`AmountSig`, `amounts_of`,
+//!   `amount_names`, `CheckCx::amounts`, `AmountError` in messages). The rules are
+//!   the core's (`KindClass::Conserved`); the names change as `old:component`'s do.
+//! - `block`: the block readers of `blocks.rs` (`BlockSig`, a definition's
+//!   properties and drops) and the found-block types and nodes (`Ty::FoundBlock`,
+//!   X5's queries, Q1's `Script` dispatch in `data.rs`), which move with their
+//!   features, not alone.
+//! - `brush`, `gizmo`, `editor` and 32 of the `guest:` targets: `editor.rs`, the
+//!   editor side's table of what its code may call (`may_call`, `BRUSH_TARGETS`,
+//!   `GIZMO_DRAWS`), read by the checker's side refusals and the language server's
+//!   completion. It becomes the profile's side tables (`SideDecl::refuses`).
+//! - the other `guest:` targets: `check.rs`'s `TAGS_ADD`/`TAGS_REMOVE`, the
+//!   `world`/`world.players` receivers, `draw.text` and `spawn`, and `items.rs`'s
+//!   `part`: members the checker's own rules (tags, carried members, text, spawned
+//!   names, gizmo parts) still find by target; each wants a lowering flag.
+//! - `client`, `server`, `predicted`, `sync`: the side and audience model of
+//!   `items.rs` and `prelude.rs` (`Audience`, `client` vars, `SyncSpec`, the
+//!   prelude's predicted descriptions, server assets), which the profile's sides
+//!   name but the checker still reads by these words.
+//! - `request`: `on request`'s handlers (`items.rs`) and their senders and records
+//!   (`instances.rs`), a trigger family the core reads by its word.
+//! - `team`: team kinds (`TeamKind`, `team_kind_named`) and team checks in
+//!   `items.rs` and `check.rs`.
+//! - `realm`: realm components and their events (`items.rs`) and realm listing in
+//!   `data.rs`, which realm calls (now the dialect's) still read.
+//! - `item`: uses outside the core's senses (`ItemStack` in messages, the
+//!   bare word `item` the held-item check matches).
+//! - `spawn`: spawned names (`spawned_names`, `is_spawn`).
+//! - `component`: the word `component` in the clash messages' kind of thing.
+//! - `loot` and `screen`: a block definition's drops (`blocks.rs`) and the
+//!   prelude's screens.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
