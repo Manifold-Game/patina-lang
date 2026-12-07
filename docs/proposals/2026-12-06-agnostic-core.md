@@ -1763,3 +1763,139 @@ None passes 1,000 lines; no function passes 200.
   host needs neither. The core's command is `patina-toy` while the workspace builds
   Manifold's `patina` too; at the cut it can take the name `patina` in the core
   repository.
+
+### Stage 8: the cut (2026-12-06)
+
+After this stage the core repository (`patina-lang`) is the language, the toy host and
+their tools, and cannot reach Manifold by any route: the Manifold layer lives in its
+own repository, `patina-manifold` (`E:/manifold-worktrees/patina-manifold`, branch
+`exp/agnostic-core`, one commit, fresh history, not pushed), which depends on the core
+by git at the commit this stage cut.
+
+**Built.**
+
+- **What moved** (audit §5, as stages 1–7 left it): `crates/patina-manifold`; the
+  Manifold command (`crates/patina`, still named `patina`: publish, install, the
+  archive and the `.mod` packer, its session, disk and watch); the conformance ladder
+  and decision proofs (`patina-corpus`); the browser build (`patina-web`);
+  `tests/mods`, the conformance folders but `conformance/core`, `examples/`, `e2e/`,
+  `design/`; Manifold's bench rows (`bench/patina`, `rust-guest`, `browser-calls`,
+  `compile-tiers`, `results`, `run.sh`, `table.py`); `tools/oracle` with its baseline,
+  `tools/release`, `tools/web` and the corpus and engine-link tools; the docs the
+  Manifold tests check (`reference/`, `decisions.md`, `decision-proofs.md`,
+  `ladder.md`, `limits.md`, `install.md`, `patina-1.0.md`, `performance*.md`,
+  `engine-interface.md`, `host-api.md`) and the Manifold half of
+  `compiler-architecture.md`. A doc went where the tests that check it went.
+- **The tests that needed Manifold**, into new test-only crates of the Manifold
+  repository: `crates/db-tests` (every patina-db integration test but
+  `proofs_b_waits`, and the three reload unit tests that read Manifold's front end,
+  as `reload_manifold.rs`), `crates/ir-tests` (20 IR test files whole, and the
+  Manifold-only tests of 7 more, split per test: `lists_values`, `match_full`,
+  `optional_chains`, `ranges`, `proofs_b_time`, `maps_values`, `variadics`),
+  `crates/syntax-tests` (the auction, blocks, brushes, quests and tower syntax tests,
+  `format_corpus`, and Manifold-corpus copies of the lossless, line-break and grammar
+  guards), `crates/fuzz` (never-crash over Manifold's corpus, front end and backend);
+  sema's `check.rs`, `review_items.rs` and grade unit tests and host's
+  `manifold_bundle.rs` into `patina-manifold/tests`; the interpreter's scripted host
+  and creature into `patina-manifold-interp`.
+- **What stayed, rewritten where a bridge named Manifold.** patina-depth measures
+  around a host's `Around` (the toy's `actor` / `on start`; Manifold's
+  `component` / `on use` in `patina-manifold/tests/link_depth.rs`). patina-fuzz's
+  corpus is `conformance/core` and the toy's scripts (`corpus::core()`), its
+  campaign (`campaign::fuzz`) takes any corpus and stage, and its build and LSP
+  stages use the toy's backend. The IR tests check on the toy's front end
+  (`component` → `actor`). The syntax guards read the core's corpus. A new
+  `patina-sema/tests/core_codes.rs` holds `CORE_CODES` to the codes the core's
+  sources raise.
+- **The binary.** The toy host's binary is `patina` (`cargo run -p patina-toy --bin
+  patina`); Manifold's stays `patina` in its repository.
+- **The guard.** patina-cli and patina-toy are in the game-word guard
+  (`patina-cli.spawn = 1`, `patina-toy.old:component = 5`); patina-interp's counts
+  fell with the scripted host (`predicted` 9 → 0, `server` 7 → 3).
+- **Reading across the two repositories.** `patina_syntax::CORE_ROOT` is the core
+  checkout a crate was built from (a path checkout, or cargo's checkout of the
+  pinned commit). Manifold's error-catalogue test scans both repositories' sources
+  (its index is byte-identical but for the generator's name), and its decision-proof
+  checker looks for a proof's file in Manifold first, then the core; 1,634 proof
+  paths into moved tests were rewritten to their new files, and `decision-proofs.md`
+  is unchanged.
+- **How Manifold depends on the core.** `Cargo.toml`'s workspace dependencies name
+  the 13 core crates by `git = "https://github.com/Manifold-Game/patina-lang", rev`
+  (so do `e2e/manifold` and `bench/rust-guest`, for the bench kernels);
+  `tools/pin-core.sh <sha>` bumps every pin. `tools/link-core.sh <checkout>` writes
+  `.cargo/config.toml` from the committed `.cargo/config.toml.example` (a `[patch]`
+  of every core crate) and links the checkout at `core/` (a junction on Windows,
+  never a copy), which `bench/run.sh` reads the neutral rows from; `--off` removes
+  both. Cargo.lock records the git source.
+- **READMEs.** The core's: Patina is a host-neutral language; the hosts are the
+  toy, Manifold (a link) and your own (`hosts/toy/README.md`). Manifold's: the
+  Manifold host for Patina. Both keep the working-name notice.
+
+**Commits.** Core (`exp/agnostic-core`):
+
+- cbf4f465 `core tests: depth, fuzz, IR and syntax run on the toy host`
+- 5fddd4c3 `cut: the Manifold layer leaves for its own repository, patina-manifold`
+- 290c4676 `docs: Patina is a host-neutral language; its hosts are the toy, Manifold and yours`
+  (the commit patina-manifold pins)
+- this entry
+
+patina-manifold (`exp/agnostic-core`): a703601a `patina-manifold: the Manifold host
+for Patina, moved from patina-lang at 4f3f04c1`.
+
+**Proofs.**
+
+1. In the core, `cargo tree -i patina-manifold --workspace`: "did not match any
+   packages". `git grep` for `patina_manifold`, `patina-manifold` and `manifold.pta`
+   finds only docs and comments naming the other repository (the READMEs,
+   `compiler-architecture.md`, `fuzzing.md`, the relinked `grammar.md`, the bench
+   rows' headers) and the dated records (`verification-2026-12-04.md`, the slice
+   reports, the proposals).
+2. Core `cargo test --workspace --no-fail-fast`: 426 passed, 0 failed, 0 ignored;
+   `patina-toy`'s conformance runs every program on all three runners (interpreter,
+   core module on wasmi, component on wasmtime) and passes.
+3. patina-manifold, patched to the local core: `cargo test --workspace
+   --no-fail-fast`: 2117 passed, 0 failed, 3 ignored. The oracle, with the Manifold `patina` built in the
+   new repository (release, sha256 prefix 2b99e1b23677d2b5): "no difference in 261
+   cases" against `baseline-207b5c6a.json`. Unpatched, at the pin, `cargo check
+   --workspace --all-targets --locked` builds.
+   Together 426 + 2117 = 2543 against stage 7's 2529: +14, every one a test that now
+   exists on both sides or was split in two: `core_codes` (+1, new), Manifold's
+   `fuzz/never_crash` (+5; the core keeps its 5 on the toy), Manifold-corpus copies
+   of `corpus_lossless` (+1), `review_lossless` (+2), `review_linebreaks` (+2) and
+   the grammar-corpus unit test (+1), the example-gizmo half of a format rule split
+   into `format_example` (+1), and the engine half of depth's `every_stage` split
+   into `link_depth` (+1). Nothing was lost: the `#[test]` count across both
+   repositories (2545) is 4f3f04c1's (2531) plus these 14.
+4. clippy `--workspace --all-targets -D warnings`, `cargo fmt --all`,
+   `split_tests.py --check .` and `git diff --check`: clean in both repositories
+   (Manifold's tracked `.patina/shapes.txt` files keep their trailing spaces, as
+   before). Both carry `.github/workflows/unit-test-layout.yml`.
+
+**Deferred, and why.**
+
+- **The session, disk and watch stay in Manifold's `patina`**, not in
+  `patina-cli`: a host-neutral session needs a host's folder layout through
+  `HostFactory`, and the toy's command reads its project itself, so nothing in the
+  core needed it yet. The `bridge(stage 8)` marks in the driver, ladder and browser
+  build now say the code is Manifold's.
+- **`patina-corpus` and `patina-web` moved whole**: with no generic session there is
+  no neutral half to leave.
+- **The reference, decisions and error catalogue are Manifold's for now**: they are
+  written in Manifold's words and checked by Manifold's tests. They come back to the
+  core when rewritten on the toy, as do the IR, sema and db tests in `ir-tests`,
+  `db-tests` and `patina-manifold/tests`.
+- **Interp leaks** (`front::ASSETS`, `world::Stub`'s Manifold conveniences) and
+  `patina-host`'s `read_manifold_checkout` stay in the core; the guard counts them.
+- **Depth on waiting shapes** is measured only to the build on the toy (it links
+  only shapes that don't wait); Manifold's `link_depth` measures the link. The wasm
+  depth probe was not re-run.
+- **The e2e workspace** was repointed (git pins, the kernels through the core's
+  `bench/`) but not built: it needs a linked engine checkout and its own run.
+
+**Design calls.**
+
+- **A host repository depends on the core by git and co-develops by `[patch]`**,
+  with `tools/link-core.sh` and `tools/pin-core.sh`; a bump is the manifests and
+  Cargo.lock in one commit.
+- **Cross-repository checks read `patina_syntax::CORE_ROOT`**, never a sibling
+  path.
