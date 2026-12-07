@@ -100,6 +100,51 @@ pub trait Mods {
     fn collect_types(&mut self) -> bool {
         false
     }
+    /// Whether `rel`, a `.ron` file of the analysed mod, is one of the host's own data
+    /// files, whose hover, definition and completion are the host's (Manifold's block
+    /// definitions): the server then asks [`Mods::data_hover`],
+    /// [`Mods::data_definition`] and [`Mods::data_completion`] in place of reading it
+    /// as a data kind's file. None is, by default.
+    fn data_file_is_own(&mut self, _a: &Analysis, _rel: &str) -> bool {
+        false
+    }
+    /// The hover at `offset` in the host's own data file `rel` holding `text`.
+    fn data_hover(
+        &mut self,
+        _a: &Analysis,
+        _rel: &str,
+        _text: &str,
+        _offset: u32,
+    ) -> Option<nav::Hover> {
+        None
+    }
+    /// The definition of what stands at `offset` in the host's own data file `rel`.
+    fn data_definition(
+        &mut self,
+        _a: &Analysis,
+        _rel: &str,
+        _text: &str,
+        _offset: u32,
+    ) -> Option<nav::Place> {
+        None
+    }
+    /// What may be typed at `offset` in the host's own data file `rel`: where the word
+    /// being typed starts, and the items.
+    fn data_completion(
+        &mut self,
+        _a: &Analysis,
+        _rel: &str,
+        _text: &str,
+        _offset: u32,
+    ) -> Option<(u32, Vec<complete::Item>)> {
+        None
+    }
+    /// The members a value of the keyed data type `key` offers after a `.`
+    /// (`patina_sema::Ty::Keyed`: Manifold's block read as a kind offers its
+    /// definition's properties), beside what the core offers for it.
+    fn keyed_members(&mut self, _a: &Analysis, _key: &str) -> Vec<complete::Item> {
+        Vec::new()
+    }
 }
 
 /// What the reader thread hands the server.

@@ -270,7 +270,9 @@ impl Server {
                 Ok(self
                     .with_analysis(&uri, out, |s, a, path, rel| {
                         let text = &s.docs[&uri].text;
-                        let hover = if rel.ends_with(".ron") {
+                        let hover = if rel.ends_with(".ron") && s.mods.data_file_is_own(a, rel) {
+                            s.mods.data_hover(a, rel, text, offset)
+                        } else if rel.ends_with(".ron") {
                             data::hover(a, rel, text, offset)
                         } else {
                             nav::hover(a, rel, text, offset, &mut |m| s.mods.version_of(path, m))
@@ -283,7 +285,9 @@ impl Server {
                 let (uri, offset) = self.at(params)?;
                 let found = self.with_analysis(&uri, out, |s, a, root, rel| {
                     let text = &s.docs[&uri].text;
-                    let place = if rel.ends_with(".ron") {
+                    let place = if rel.ends_with(".ron") && s.mods.data_file_is_own(a, rel) {
+                        s.mods.data_definition(a, rel, text, offset)
+                    } else if rel.ends_with(".ron") {
                         data::definition(a, rel, text, offset)
                     } else {
                         nav::definition(a, rel, text, offset)
@@ -961,7 +965,11 @@ impl Server {
         if rel.ends_with(".ron") {
             self.refresh(&root, out);
             let a = self.roots.get(&root)?.analysis.clone()?;
-            let (from, items) = data::completion(&a, &rel, &text, offset)?;
+            let (from, items) = if self.mods.data_file_is_own(&a, &rel) {
+                self.mods.data_completion(&a, &rel, &text, offset)?
+            } else {
+                data::completion(&a, &rel, &text, offset)?
+            };
             let range =
                 Lines::new(&text).range_json(patina_syntax::TextRange::new(from, offset), self.enc);
             return Some(complete::items_json(&items, range));
@@ -982,7 +990,13 @@ impl Server {
                         // What the code at the cursor may call: a brush's or a
                         // gizmo's own members there, and no others [E1].
                         let code = complete::component_at(&a, &rel, offset);
-                        (from, complete::members(&probed, ty, code))
+                        let mut items = complete::members(&probed, ty, code);
+                        // A keyed data type's members beyond the core's are the
+                        // host's (Manifold's block read as a kind) [B6].
+                        if let patina_sema::Ty::Keyed(key) = ty {
+                            items.extend(self.mods.keyed_members(&probed, &key));
+                        }
+                        (from, items)
                     }
                 }
             }

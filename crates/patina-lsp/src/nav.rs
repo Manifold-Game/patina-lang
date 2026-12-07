@@ -64,7 +64,7 @@ enum Target<'a> {
 
 /// Whether `r` holds the cursor at `offset`: inside it, or just after its end (the
 /// cursor after the last letter of a name is still on it).
-pub(crate) fn holds(r: TextRange, offset: u32) -> bool {
+pub fn holds(r: TextRange, offset: u32) -> bool {
     r.start <= offset && offset <= r.end
 }
 
@@ -446,7 +446,8 @@ pub fn hover(
     (!out.markdown.is_empty()).then_some(out)
 }
 
-pub(crate) fn code(s: &str) -> String {
+/// `s` as a fenced Patina block, as a hover shows a signature.
+pub fn code(s: &str) -> String {
     format!("```patina\n{s}\n```")
 }
 
@@ -950,7 +951,7 @@ fn item_doc(a: &Analysis, c: &UnitSig) -> Option<String> {
 
 /// A setting as declared: `let density: 0.0..0.2 = 0.02`. A range is its type as
 /// written, ends and step [E6].
-pub(crate) fn setting_sig(s: &patina_sema::items::SettingSig, cx: &dyn Names) -> String {
+pub fn setting_sig(s: &patina_sema::items::SettingSig, cx: &dyn Names) -> String {
     let ty = match &s.range {
         Some(r) => r.text.clone(),
         None => s.ty.name(cx),
@@ -961,7 +962,7 @@ pub(crate) fn setting_sig(s: &patina_sema::items::SettingSig, cx: &dyn Names) ->
 /// A setting's doc: its tooltip (the comment at the end of its line), then the
 /// control it gives: a slider with its ends and notches for a range, and in a brush
 /// an option in the editor's Tool Options, an angle in degrees there [E6; rung 16].
-pub(crate) fn setting_doc(c: &UnitSig, s: &patina_sema::items::SettingSig) -> Option<String> {
+pub fn setting_doc(c: &UnitSig, s: &patina_sema::items::SettingSig) -> Option<String> {
     let mut doc = s.tooltip.clone().unwrap_or_default();
     let place = if c.is(KindClass::Tool) {
         "An option of the brush, in the editor's Tool Options"

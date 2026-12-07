@@ -67,7 +67,8 @@ pub struct Item {
 }
 
 impl Item {
-    pub(crate) fn new(label: impl Into<String>, kind: u8, detail: impl Into<String>) -> Self {
+    /// An item of `kind` ([`kind`]) labelled `label`, with its signature or type.
+    pub fn new(label: impl Into<String>, kind: u8, detail: impl Into<String>) -> Self {
         Item {
             label: label.into(),
             kind,
@@ -76,7 +77,8 @@ impl Item {
         }
     }
 
-    pub(crate) fn doc(mut self, doc: Option<String>) -> Self {
+    /// The item, with its doc.
+    pub fn doc(mut self, doc: Option<String>) -> Self {
         self.doc = doc.filter(|d| !d.is_empty());
         self
     }
@@ -360,25 +362,6 @@ pub fn members(a: &Analysis, ty: Ty, code: Option<&UnitSig>) -> Vec<Item> {
         Ty::Map(kv) => {
             let ops = nav::map_ops(&ty.name(&cx), &kv.0.name(&cx), &kv.1.name(&cx));
             out.extend(ops.into_iter().map(op_item));
-        }
-        // A block read as a type (`world.block_at(p, as: @base:farmland)`): the
-        // properties its definition gives it, as the checker types them (a property
-        // that names its values isn't built, P0463) [B6; blocks-1].
-        Ty::Keyed(key) => {
-            if let Some(def) = a.assets.block_def(&key) {
-                for p in &def.properties {
-                    let pty = match p.kind {
-                        patina_sema::blocks::PropKind::Int { .. } => Ty::Int,
-                        patina_sema::blocks::PropKind::Bool => Ty::Bool,
-                        patina_sema::blocks::PropKind::Enum(_) => continue,
-                    };
-                    let (sig, doc) =
-                        patina_sema::blocks::prop_of_sig(&a.assets, &key, &p.name, pty, &a.names());
-                    out.push(
-                        Item::new(p.name.clone(), kind::PROPERTY, sig.unwrap_or_default()).doc(doc),
-                    );
-                }
-            }
         }
         // The standard library's string operations (C02), as hover shows them.
         Ty::Str => {
