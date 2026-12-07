@@ -139,6 +139,7 @@ pub fn merge<'s>(
     let mut host_forms: Vec<String> = Vec::new();
     let mut scopes: Vec<String> = Vec::new();
     let mut crossing = std::collections::BTreeSet::new();
+    let mut lasting = BTreeMap::new();
     for (source, p) in sources {
         // Taken apart whole, so a table added to the profile stops this compiling
         // until it is joined here.
@@ -170,6 +171,7 @@ pub fn merge<'s>(
             narrow: nw,
             units: un,
             crossing: cr,
+            lasting: ls,
         } = types;
         kinds.add(source, k)?;
         modifiers.add(source, m)?;
@@ -237,6 +239,7 @@ pub fn merge<'s>(
             }
         }
         crossing.extend(cr.iter().cloned());
+        lasting.extend(ls.iter().map(|(k, v)| (k.clone(), *v)));
         for target in hf2 {
             if !host_forms.contains(target) {
                 host_forms.push(target.clone());
@@ -269,6 +272,7 @@ pub fn merge<'s>(
     out.types.clock = clock.map(|(c, _)| c);
     out.types.narrow = narrow.map(|(n, _)| n);
     out.types.crossing = crossing;
+    out.types.lasting = lasting;
     out.lowering.members = lowered.done();
     out.lowering.tool = tool.map(|(t, _)| t).unwrap_or_default();
     out.validate()?;

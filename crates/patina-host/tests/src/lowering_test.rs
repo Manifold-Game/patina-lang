@@ -83,3 +83,21 @@ fn a_job_names_its_end() {
     let stray = read(r#"{ "members": { "t": { "done": "t.done", "event": "T.done" } } }"#);
     assert!(stray.is_err());
 }
+
+#[test]
+fn a_member_says_the_role_the_checker_finds_it_by() {
+    let l = read(
+        r#"{ "members": {
+            "toy:stage": { "steady": true },
+            "toy:stage.make": { "makes_carrier": true },
+            "toy:draw.words": { "label": true },
+            "toy:model.part": { "part": true }
+        } }"#,
+    )
+    .unwrap();
+    let m = |t: &str| l.member(t).unwrap().clone();
+    assert!(m("toy:stage").steady && !m("toy:stage").makes_carrier);
+    assert!(m("toy:stage.make").makes_carrier);
+    assert!(m("toy:draw.words").label);
+    assert!(m("toy:model.part").part);
+}

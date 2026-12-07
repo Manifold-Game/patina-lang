@@ -16,7 +16,11 @@
 //!     "toy:actor.socket": { "anchor": true },
 //!     "toy:world.paint":  { "job": "toy.paint.start", "done": "toy.paint.done",
 //!                           "event": "World.painted" },
-//!     "toy:dial.drag":    { "setting_arg": "sets" }
+//!     "toy:dial.drag":    { "setting_arg": "sets" },
+//!     "toy:stage":        { "steady": true },
+//!     "toy:stage.make":   { "makes_carrier": true },
+//!     "toy:draw.words":   { "label": true },
+//!     "toy:model.part":   { "part": true }
 //!   },
 //!   "tool": { "value": "Tile", "index": "Stamp", "named": "toy.stamp.named",
 //!             "random": "toy.stamp.random" }
@@ -86,6 +90,22 @@ pub struct MemberLowering {
     /// The label of an argument that names one of the unit's settings, passed as
     /// the setting's index rather than its value (`"setting_arg": "sets"`).
     pub setting_arg: Option<String>,
+    /// What it reads holds still for a run: a run sees it as it was when the run
+    /// began (`"steady": true`; Manifold's `world`). A loop whose condition reads
+    /// only such values and its own locals can never end inside the run (P0890).
+    pub steady: bool,
+    /// The call makes a carrier from the prefab it is given first, and what it makes
+    /// carries what the prefab's `with` says (`"makes_carrier": true`; Manifold's
+    /// `world.spawn`): the checker follows a made carrier's name through the code.
+    pub makes_carrier: bool,
+    /// It draws words in the world (`"label": true`; Manifold's `draw.text`): on a
+    /// host whose text is per reader, words written at the call are checked as a
+    /// string, drawn in the mod's own language.
+    pub label: bool,
+    /// It names a part of a carrier's model by fixed text (`"part": true`;
+    /// Manifold's `entity.model.part`): a setting may hold one, read when the
+    /// setting is.
+    pub part: bool,
 }
 
 /// What the compiled code works out itself for an inline member
@@ -203,6 +223,10 @@ fn member(target: &str, v: &Json) -> Result<MemberLowering, String> {
         job_done: text("done"),
         job_event: text("event"),
         setting_arg: text("setting_arg"),
+        steady: flag("steady"),
+        makes_carrier: flag("makes_carrier"),
+        label: flag("label"),
+        part: flag("part"),
     })
     .and_then(|m| {
         if m.job.is_some() != (m.job_done.is_some() && m.job_event.is_some()) {

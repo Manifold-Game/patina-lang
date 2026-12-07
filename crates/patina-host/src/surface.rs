@@ -92,8 +92,8 @@ pub struct SurfaceProfile {
     /// compiled code works out itself, members handed the run's carrier or site,
     /// anchors, jobs and setting arguments ([`LoweringSurface`]).
     pub lowering: LoweringSurface,
-    /// Surface marks: comments the host's dialect writes after an item's signature
-    /// on a mod's published surface (`// predicted`), which a dependent reads back
+    /// Surface marks: marks the host's dialect writes before an item's signature
+    /// on a mod's published surface (`@predicted`), which a dependent reads back
     /// and a release is graded by, by their words ([`MarkDecl`]).
     pub marks: BTreeMap<String, MarkDecl>,
     /// The events the host fires into a mod, by their names, each with the values
@@ -705,6 +705,17 @@ impl SurfaceProfile {
             p.lowering = LoweringSurface::from_json(l)?;
         }
         for (word, m) in entries(j, "marks")? {
+            // Written `@word` before a declaration: a name, so the lexer reads it.
+            let mut chars = word.chars();
+            if !chars
+                .next()
+                .is_some_and(|c| c.is_ascii_lowercase() || c == '_')
+                || !chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+            {
+                return Err(format!(
+                    "surface: mark `{word}` is not a lowercase name (`@{word}` is how an interface writes it)"
+                ));
+            }
             let on = tag(m, "on", &word, MarkOn::parse)?;
             let breaking = match m.get("breaking") {
                 None | Some(Json::Null) => true,

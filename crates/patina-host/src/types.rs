@@ -15,7 +15,8 @@
 //!   "aliases": { "Owner": "Actor" },
 //!   "clock": "Clock",
 //!   "units": { "t": "ticks" },
-//!   "crossing": ["Badge"]
+//!   "crossing": ["Badge"],
+//!   "lasting": { "Badge": "saved" }
 //! }
 //! ```
 //!
@@ -68,6 +69,25 @@ pub struct TypeSurface {
     /// `wire` instead ([`FlatDecl::wire`]). A name no `handle` type of the prelude has
     /// names nothing (a prelude a host trims for a test may leave the type out).
     pub crossing: BTreeSet<String>,
+    /// How long a `handle` type's value lasts, where the host says
+    /// (`"lasting": { "ItemId": "session", "WorldSpace": "saved" }`): what a unit's
+    /// var may keep of it ([`Lasting`]). A handle it doesn't name is one machine's.
+    pub lasting: BTreeMap<String, Lasting>,
+}
+
+/// How long a `handle` type's value means the same thing: what a unit's var may keep
+/// of it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Lasting {
+    /// One machine's (a cue it played): only a var that machine's code keeps, on a
+    /// local side, holds one (`"machine"`; a handle the host doesn't name).
+    Machine,
+    /// The session's (an item's id): a var that isn't saved holds one, since a
+    /// reload may give the thing another (`"session"`).
+    Session,
+    /// For as long as the host keeps it, saves included (a world's space): any var
+    /// holds one (`"saved"`).
+    Saved,
 }
 
 /// How a prelude's `host type` of a representation word is carried.
@@ -233,6 +253,19 @@ impl TypeSurface {
                 }
             }
             Some(_) => return Err("surface: `types`: `crossing` is a list of type names".into()),
+        }
+        for (name, v) in object(t, "lasting")? {
+            let lasting = match v.as_str() {
+                Some("machine") => Lasting::Machine,
+                Some("session") => Lasting::Session,
+                Some("saved") => Lasting::Saved,
+                _ => {
+                    return Err(format!(
+                        "surface: `types`: `lasting` of `{name}` is `machine`, `session` or `saved`, not {v}"
+                    ));
+                }
+            };
+            out.lasting.insert(name.clone(), lasting);
         }
         out.validate()?;
         Ok(out)
