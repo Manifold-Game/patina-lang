@@ -743,6 +743,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "patina-wire"
+version = "0.0.0"
+dependencies = [
+ "patina-wire-derive",
+]
+
+[[package]]
+name = "patina-wire-derive"
+version = "0.0.0"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.118",
+]
+
+[[package]]
 name = "pin-project-lite"
 version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"

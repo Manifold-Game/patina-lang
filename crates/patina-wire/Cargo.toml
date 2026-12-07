@@ -1,0 +1,17 @@
+[package]
+name = "patina-wire"
+description = "Patina's value encoding, patina-wire 1 (docs/reference/value-encoding.md): a writer and reader for its primitives, the Wire trait and #[derive(Wire)] for Rust types, and the signature hash and type spelling a call between mods is checked by. no_std, no dependencies, wasm32-safe."
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[features]
+# `#[derive(Wire, Spell)]` for structs and enums, from `patina-wire-derive`. Off by
+# default, as serde's `derive` is, so the crate itself has no dependency.
+derive = ["dep:patina-wire-derive"]
+
+[dependencies]
+patina-wire-derive = { path = "../patina-wire-derive", optional = true }
+
+[dev-dependencies]
+patina-wire-derive = { path = "../patina-wire-derive" }
