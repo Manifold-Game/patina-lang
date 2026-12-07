@@ -106,6 +106,11 @@ pub struct SurfaceProfile {
     /// the component that names its kind (Manifold's `team_kind`), by the asset kind
     /// ([`crate::groups`]). `sync(<component>)` names one as a var's audience.
     pub groups: BTreeMap<String, GroupDecl>,
+    /// Scope words: a word before an event's name in a handler (`on realm.happened`,
+    /// Manifold's `realm`) that hears the event of that name one of the mod's
+    /// attached units declares and raises on the scope's carrier. The checker finds
+    /// which unit's it is once every unit is known.
+    pub scopes: Vec<String>,
 }
 
 /// One surface mark: a comment (`// <word>`) the host's dialect puts after an
@@ -691,6 +696,7 @@ impl SurfaceProfile {
         p.host_forms = strings(root, "host_forms", "surface")?;
         p.written_as = string_map(root, "written_as", "surface")?;
         p.groups = crate::groups::from_json(j.get("groups"))?;
+        p.scopes = strings(root, "scopes", "surface")?;
         if let Some(l) = j.get("lowering").filter(|l| !l.is_null()) {
             p.lowering = LoweringSurface::from_json(l)?;
         }

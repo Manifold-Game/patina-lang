@@ -4615,14 +4615,15 @@ fn needs_and_events(prelude: &HostPrelude, components: &[UnitSig]) -> Vec<(Strin
     out
 }
 
-/// The word a handler names the realm's events by: `on realm.happened`.
-pub const REALM: &str = "realm";
-
-/// `on realm.<event>`: the component of the mod that declares `<event>`, which a
-/// realm component raises on the realm's carrier, where the handler's component
-/// sits too [O8; rung 13]. One that no component declares, or that two do, is an
-/// error at the handler.
-pub fn realm_events(components: &mut [UnitSig]) -> Vec<(String, Diagnostic)> {
+/// `on <scope>.<event>` (Manifold's `on realm.happened`): the attached unit of the mod
+/// that declares `<event>`, which such a unit raises on the scope's carrier, where the
+/// handler's unit sits too, for a scope word the profile declares
+/// ([`patina_host::surface::SurfaceProfile::scopes`]) [O8; rung 13]. One that no unit
+/// declares, or that two do, is an error at the handler.
+pub fn scope_events(
+    prelude: &HostPrelude,
+    components: &mut [UnitSig],
+) -> Vec<(String, Diagnostic)> {
     let mut out = Vec::new();
     let declared: Vec<(String, String)> = components
         .iter()
@@ -4637,9 +4638,10 @@ pub fn realm_events(components: &mut [UnitSig]) -> Vec<(String, Diagnostic)> {
         let file = c.file.clone();
         for h in &mut c.handlers {
             let Some((of, ev)) = &h.script else { continue };
-            if of != REALM {
+            if !prelude.surface.scopes.contains(of) {
                 continue;
             }
+            let scope = of.clone();
             let by: Vec<&String> = declared
                 .iter()
                 .filter(|(_, e)| e == ev)
@@ -4652,10 +4654,10 @@ pub fn realm_events(components: &mut [UnitSig]) -> Vec<(String, Diagnostic)> {
                     Diagnostic::error(
                         "P0501",
                         h.event_range,
-                        format!("there is no event `realm.{ev}`"),
+                        format!("there is no event `{scope}.{ev}`"),
                     )
                     .help(format!(
-                        "a realm's events are its components': declare `event {ev}(…)` in one of this mod's realm components"
+                        "a {scope}'s events are its components': declare `event {ev}(…)` in one of this mod's {scope} components"
                     )),
                 )),
                 many => out.push((
@@ -4664,7 +4666,7 @@ pub fn realm_events(components: &mut [UnitSig]) -> Vec<(String, Diagnostic)> {
                         "P0501",
                         h.event_range,
                         format!(
-                            "`realm.{ev}` could be {}'s: name the realm's events once",
+                            "`{scope}.{ev}` could be {}'s: name the {scope}'s events once",
                             many.iter().map(|c| format!("`{c}`")).collect::<Vec<_>>().join(" or ")
                         ),
                     ),
@@ -8888,15 +8890,18 @@ fn handler_sig(
                 ev.text.clone(),
             )
         }),
-        [need, ev] if need.text != REALM => sig
+        [need, ev] if !prelude.surface.scopes.contains(&need.text) => sig
             .needs
             .iter()
             .find(|n| n.name == need.text)
             .map(|n| (n.component.clone(), ev.text.clone())),
-        // `on realm.happened`: an event one of the mod's realm components raises on
-        // the realm, which [`realm_events`] finds once every component is known
+        // `on realm.happened`: an event one of the mod's attached units raises on the
+        // carrier of a scope the profile names, which [`scope_events`] finds once every
+        // unit is known
         // [O8, Q3; rung 13].
-        [r, ev] if r.text == REALM => Some((REALM.to_string(), ev.text.clone())),
+        [r, ev] if prelude.surface.scopes.contains(&r.text) => {
+            Some((r.text.clone(), ev.text.clone()))
+        }
         [ev] if prelude.event(&ev.text).is_none() && prelude.event(&event_name).is_none() => sig
             .events
             .iter()

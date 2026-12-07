@@ -85,8 +85,6 @@
 //!   `world`/`world.players` receivers, `draw.text` and `spawn`, and `items.rs`'s
 //!   `part`: members the checker's own rules (tags, carried members, text, spawned
 //!   names, gizmo parts) still find by target; each wants a lowering flag.
-//! - `realm`: realm components and their events (`items.rs`) and realm listing in
-//!   `data.rs`, which realm calls (now the dialect's) still read.
 //! - `item`: uses outside the core's senses (`ItemStack` in messages, the
 //!   bare word `item` the held-item check matches).
 //! - `spawn`: spawned names (`spawned_names`, `is_spawn`).
@@ -99,7 +97,9 @@
 //! (`ViewsIn`, `check_views`, `DataFiles::is_view`), so neither word is left. A
 //! team is a group kind the profile declares (`SurfaceProfile::groups`,
 //! `Audience::Group`); the checker's messages take its word from there, and the
-//! part an audience compiles to is the backend's (`part_suffix`).
+//! part an audience compiles to is the backend's (`part_suffix`). A realm is a scope
+//! word the profile declares (`SurfaceProfile::scopes`, `scope_events`), and which
+//! units a realm's data lists is the backend's to read.
 //!
 //! # Entries that stay in other crates, and why
 //!
