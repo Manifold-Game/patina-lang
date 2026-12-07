@@ -2929,8 +2929,12 @@ impl Cx<'_> {
         let body = sv.body().map(|b| self.block(b)).unwrap_or_default();
         self.context_loops = outer;
         self.loops = loops;
-        self.contexts.pop();
-        Some(Stmt::Server { body, range })
+        let context = self.contexts.pop().unwrap_or_default();
+        Some(Stmt::Context {
+            context,
+            body,
+            range,
+        })
     }
 
     fn defer_stmt(&mut self, d: ast::DeferStmt<'_>, range: TextRange) -> Option<Stmt> {
@@ -17480,7 +17484,7 @@ fn upgrade_rules(body: &[Stmt], comp: &UnitSig, diags: &mut Vec<Diagnostic>) {
                 Stmt::Emit { range, .. } => (*range, "emit events"),
                 Stmt::Fail { range, .. } => (*range, "fail"),
                 Stmt::Defer { range, .. } => (*range, "defer"),
-                Stmt::Server { range, .. } => (*range, "have a `server { }` block"),
+                Stmt::Context { range, .. } => (*range, "have a `server { }` block"),
                 _ => return true,
             },
         };

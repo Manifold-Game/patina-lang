@@ -18,6 +18,7 @@
 
 use std::collections::BTreeMap;
 
+use patina_host::surface::ContextEntries;
 use patina_host::types::Slot as LayoutSlot;
 use patina_sema::thir::{
     AmountOp, BinOp as TB, BodyKind, Expr as TE, ExprKind as TK, InterpPart, ListEdit, ListFn,
@@ -96,6 +97,9 @@ pub struct Names {
     /// Each block's properties' names, by holder and property, in its
     /// definition's order (none for anything else) [B2].
     pub props: Vec<Vec<String>>,
+    /// The host's context blocks whose code runs between two entries of the
+    /// backend's, by their word (the profile's `contexts`, [`ContextEntries`]).
+    pub contexts: BTreeMap<String, ContextEntries>,
     /// The host's members the compiled code works out itself (the profile's
     /// `inline` members): a place's parts and steps, a random offset, an area's
     /// cells, and what is carried as nothing [B6].
@@ -265,6 +269,12 @@ impl Names {
             vars: components
                 .iter()
                 .map(|c| c.vars.iter().map(|v| v.name.clone()).collect())
+                .collect(),
+            contexts: prelude
+                .surface
+                .contexts
+                .iter()
+                .filter_map(|(w, c)| Some((w.clone(), c.entries.clone()?)))
                 .collect(),
             pure: lowered()
                 .filter_map(|(m, l)| Some((m.id, l.inline?)))
@@ -525,12 +535,6 @@ pub fn none_of(ty: Ty) -> Vec<Operand> {
         }
     }
 }
-
-/// `server { }` begins: true on the server, where the block runs; false on the
-/// presser's machine, which skips it [P2]. The host backend provides it.
-pub const SERVER_BEGIN: &str = "patina.predicted.server_begin";
-/// `server { }` ends.
-pub const SERVER_END: &str = "patina.predicted.server_end";
 
 /// `patina.has.<Component>(handle) -> bool`: whether an entity carries one of the
 /// mod's components (an `if let … with` narrows by it) [F2].
@@ -807,7 +811,7 @@ fn lower_body_in(
         defer_blocks: Vec::new(),
         plain: 0,
         names,
-        server_blocks: Vec::new(),
+        context_ends: Vec::new(),
         loops: Vec::new(),
         next_label: 0,
         texts: Vec::new(),
@@ -933,10 +937,11 @@ struct Lw<'a> {
     /// The mod's names: an enum's cases (for `.name`), and how a layout spells a
     /// type.
     names: &'a Names,
-    /// The `server { }` blocks the code being lowered is in, innermost last: for
-    /// each, how many blocks were open when it began. A `return` ends each after
-    /// the defers of the blocks inside it and before those of the blocks around.
-    server_blocks: Vec<usize>,
+    /// The context blocks with entries ([`Names::contexts`]) the code being lowered
+    /// is in, innermost last: for each, how many `defer` blocks were open when it
+    /// began, and its end entry. A `return` ends each after the defers of the
+    /// blocks inside it and before those of the blocks around.
+    context_ends: Vec<(usize, String)>,
     /// The loops the code being lowered is in, innermost last [M8].
     loops: Vec<LoopLabels>,
     /// The next label a `break` or `continue` can go to.
@@ -1303,7 +1308,7 @@ impl Lw<'_> {
             Stmt::Defer { .. } => self.stmt_defer(s),
             Stmt::IfLet { .. } => self.stmt_if_let(s),
             Stmt::Fail { .. } => self.stmt_fail(s),
-            Stmt::Server { .. } => self.stmt_server(s),
+            Stmt::Context { .. } => self.stmt_context(s),
             Stmt::Break { .. } | Stmt::Continue { .. } => self.stmt_loop_exit(s),
             Stmt::MapSet { .. } => self.stmt_map_set(s),
             Stmt::ForMap { .. } => self.stmt_for_map(s),
@@ -2220,27 +2225,35 @@ impl Lw<'_> {
             self.emit(Inst::Return(kept));
             return;
         }
-        self.end_server_blocks();
+        self.end_context_blocks();
         self.emit(Inst::Return(vals));
     }
 
-    fn stmt_server(&mut self, s: &Stmt) {
-        let Stmt::Server { body, .. } = s else {
-            unreachable!("`stmt_server` lowers its own kind")
+    /// A context block of the host's: between its begin and end entries, run only
+    /// when the begin gives nonzero (Manifold's `server { }` runs on the server and
+    /// the presser's machine skips it [P2]); a context with no entries always runs
+    /// where its code does.
+    fn stmt_context(&mut self, s: &Stmt) {
+        let Stmt::Context { context, body, .. } = s else {
+            unreachable!("`stmt_context` lowers its own kind")
         };
-        // On the server the block runs, between `server-begin` and
-        // `server-end`; the presser's machine skips it [P2].
+        let Some(entries) = self.names.contexts.get(context) else {
+            let b = self.block(body);
+            self.emit(Inst::Block(b));
+            return;
+        };
         let begin = self.temp(ValTy::I32);
         self.emit(Inst::Call {
-            callee: Callee::Func(SERVER_BEGIN.into()),
+            callee: Callee::Func(entries.begin.clone()),
             args: vec![],
             results: vec![begin],
         });
-        self.server_blocks.push(self.defer_blocks.len());
+        self.context_ends
+            .push((self.defer_blocks.len(), entries.end.clone()));
         let mut b = self.block(body);
-        self.server_blocks.pop();
+        self.context_ends.pop();
         b.push(Inst::Call {
-            callee: Callee::Func(SERVER_END.into()),
+            callee: Callee::Func(entries.end.clone()),
             args: vec![],
             results: vec![],
         });
@@ -2280,11 +2293,12 @@ impl Lw<'_> {
         }
     }
 
-    /// Before leaving the function from inside `server { }` blocks: end each.
-    fn end_server_blocks(&mut self) {
-        for _ in 0..self.server_blocks.len() {
+    /// Before leaving the function from inside context blocks with entries: end
+    /// each, innermost first.
+    fn end_context_blocks(&mut self) {
+        for (_, end) in self.context_ends.clone().into_iter().rev() {
             self.emit(Inst::Call {
-                callee: Callee::Func(SERVER_END.into()),
+                callee: Callee::Func(end),
                 args: vec![],
                 results: vec![],
             });
@@ -9115,11 +9129,11 @@ impl Lw<'_> {
             }
         }
         let mut upto = self.defer_blocks.len();
-        for mark in self.server_blocks.clone().into_iter().rev() {
+        for (mark, end) in self.context_ends.clone().into_iter().rev() {
             let mark = mark.min(upto);
             self.run_defers(mark, upto);
             self.emit(Inst::Call {
-                callee: Callee::Func(SERVER_END.into()),
+                callee: Callee::Func(end),
                 args: vec![],
                 results: vec![],
             });
@@ -10254,13 +10268,14 @@ impl Lw<'_> {
 
     /// A statement holding sites.
     fn stmt_sites(&mut self, s: &Stmt) {
-        // A predicted handler never waits: its `server { }` holds no sites.
-        if let Stmt::Server { .. } = s {
+        // A context block holds no sites: code that waits can't open one (Manifold's
+        // `server { }` stands only in a predicted handler, which never waits).
+        if let Stmt::Context { .. } = s {
             return self.stmt_plain(s);
         }
         self.emit_pos(s.range());
         match s {
-            Stmt::Server { .. } => {}
+            Stmt::Context { .. } => {}
             Stmt::Let { .. } => self.sites_let(s),
             Stmt::Assign { .. } => self.sites_assign(s),
             Stmt::Expr(..) => self.sites_expr(s),

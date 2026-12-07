@@ -3769,7 +3769,7 @@ impl Backend {
                     patina_ir::build::FnBuilder::new(sig.qualified.clone(), relay_params, vec![]);
                 let id = b.param(2);
                 let on = b.call_fn(
-                    patina_ir::lower::SERVER_BEGIN,
+                    crate::predicted::SERVER_BEGIN,
                     vec![],
                     &[patina_ir::ValTy::I32],
                 )[0];
@@ -3820,7 +3820,7 @@ impl Backend {
                             );
                         }
                     }
-                    b.call_fn(patina_ir::lower::SERVER_END, vec![], &[]);
+                    b.call_fn(crate::predicted::SERVER_END, vec![], &[]);
                 });
                 b.ret(vec![]);
                 m.functions.push(b.finish());
@@ -4116,7 +4116,7 @@ impl Backend {
         if !preds.is_empty()
             || m.functions
                 .iter()
-                .any(|f| calls(&f.body, patina_ir::lower::SERVER_BEGIN))
+                .any(|f| calls(&f.body, crate::predicted::SERVER_BEGIN))
         {
             for f in glue.server_block_fns(&mut m)? {
                 m.functions.push(f);

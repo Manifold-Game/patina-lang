@@ -107,7 +107,10 @@ fn the_predicted_staff_links_into_one_module_for_both_machines() {
     // handler it runs, and the server block's bracket.
     assert!(has("patina.predicted.FrostStaff.press@game:cast"));
     assert!(has("FrostStaff.press@game:cast"));
-    assert!(has(patina_ir::lower::SERVER_BEGIN) && has(patina_ir::lower::SERVER_END));
+    assert!(
+        has(patina_manifold::predicted::SERVER_BEGIN)
+            && has(patina_manifold::predicted::SERVER_END)
+    );
     assert!(has(patina_manifold::predicted::TRACE));
     assert!(
         pir.exports

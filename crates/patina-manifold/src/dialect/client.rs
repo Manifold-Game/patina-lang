@@ -519,7 +519,7 @@ fn does(b: &BodyIn<'_>, components: &[UnitSig], prelude: &HostPrelude) -> Vec<Do
                     Stmt::MapSet { var: i, .. } => Some(changes_var(*i)),
                     Stmt::ForMap { var: i, .. } => Some(reads_var(*i)),
                     Stmt::Emit { name, .. } => Some(format!("emits `{name}`")),
-                    Stmt::Server { .. } => {
+                    Stmt::Context { .. } => {
                         Some("has a `server { }` block, which only the server runs".to_string())
                     }
                     // Whether an entity has components is the world's to say.

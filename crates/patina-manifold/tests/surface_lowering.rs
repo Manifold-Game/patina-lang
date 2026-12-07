@@ -39,3 +39,15 @@ fn the_jobs_are_this_backends_glue() {
     assert_eq!(job("guest:world.replace"), (REPLACE.to_string(), false));
     assert_eq!(job("guest:edit.revert"), (REVERT.to_string(), true));
 }
+
+/// `server { }` runs between the entries this backend makes for it.
+#[test]
+fn the_server_context_calls_this_backends_entries() {
+    let surface = bindings::surface();
+    let entries = surface.contexts["server"]
+        .entries
+        .clone()
+        .expect("`server { }` runs between two entries");
+    assert_eq!(entries.begin, patina_manifold::predicted::SERVER_BEGIN);
+    assert_eq!(entries.end, patina_manifold::predicted::SERVER_END);
+}

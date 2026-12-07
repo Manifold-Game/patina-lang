@@ -422,6 +422,22 @@ pub struct ContextDecl {
     /// The class of the modifier whose code it may stand in (`server { }` only in a
     /// [`ModifierClass::Rollback`] handler), or `None` for anywhere.
     pub within: Option<ModifierClass>,
+    /// The backend's entries lowering calls around the block, when the host decides
+    /// at run time whether it runs ([`ContextEntries`]); `None` for a block that
+    /// always runs where its code does.
+    pub entries: Option<ContextEntries>,
+}
+
+/// The backend's functions around a context block (`"begin"` and `"end"` in its
+/// entry): lowering calls `begin() -> i32` where the block starts, runs the block
+/// only when it gives nonzero (Manifold's predicted code runs `server { }` on the
+/// server and skips it on the presser's machine), and calls `end()` where the block
+/// is left, by its end or by a `return` from inside it. The backend provides both
+/// under these names.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct ContextEntries {
+    pub begin: String,
+    pub end: String,
 }
 
 /// A trigger family: `on <word> name(params) { … }`.
@@ -572,6 +588,16 @@ impl SurfaceProfile {
                 ),
                 None => None,
             };
+            let entry = |key: &str| c.get(key).and_then(Json::as_str).map(str::to_string);
+            let entries = match (entry("begin"), entry("end")) {
+                (Some(begin), Some(end)) => Some(ContextEntries { begin, end }),
+                (None, None) => None,
+                _ => {
+                    return Err(format!(
+                        "surface: context `{word}` names both a `begin` and an `end`, or neither"
+                    ));
+                }
+            };
             p.contexts.insert(
                 word.clone(),
                 ContextDecl {
@@ -581,6 +607,7 @@ impl SurfaceProfile {
                         .ok_or_else(|| format!("surface: `{word}` names no `side`"))?
                         .to_string(),
                     within,
+                    entries,
                 },
             );
         }

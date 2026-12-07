@@ -1333,7 +1333,7 @@ impl Pass<'_> {
                 self.block(otherwise, *range);
                 self.flow = merge(a, self.flow.take());
             }
-            Stmt::Server { body, range } => self.block(body, *range),
+            Stmt::Context { body, range, .. } => self.block(body, *range),
         }
     }
 

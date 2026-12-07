@@ -783,7 +783,7 @@ impl Glue<'_> {
                 // synced parts as it shows them, the server's own its starting values.
                 Some(state_of) => {
                     let on_server =
-                        b.call_fn(patina_ir::lower::SERVER_BEGIN, vec![], &[ValTy::I32])[0];
+                        b.call_fn(crate::predicted::SERVER_BEGIN, vec![], &[ValTy::I32])[0];
                     b.if_else(
                         l(on_server),
                         |b| {
@@ -792,7 +792,7 @@ impl Glue<'_> {
                                 args: args.clone(),
                                 results: vec![],
                             });
-                            b.call_fn(patina_ir::lower::SERVER_END, vec![], &[]);
+                            b.call_fn(crate::predicted::SERVER_END, vec![], &[]);
                         },
                         |b| {
                             if part.audience == Audience::Server {
@@ -902,7 +902,7 @@ impl Glue<'_> {
             // of its own.
             let on_server = match via {
                 ReadVia::Predicted if !predicted_synced => {
-                    Some(b.call_fn(patina_ir::lower::SERVER_BEGIN, vec![], &[ValTy::I32])[0])
+                    Some(b.call_fn(crate::predicted::SERVER_BEGIN, vec![], &[ValTy::I32])[0])
                 }
                 ReadVia::Predicted | ReadVia::Drafts => None,
             };
@@ -923,7 +923,7 @@ impl Glue<'_> {
                     &AMOUNT_WORDS,
                 );
                 if on_server.is_some() {
-                    b.call_fn(patina_ir::lower::SERVER_END, vec![], &[]);
+                    b.call_fn(crate::predicted::SERVER_END, vec![], &[]);
                 }
             });
         });

@@ -14,8 +14,9 @@
 //! What another entity carries of a dependency's components is read through the
 //! system's bundle, by the component's type id, as the mod's own are.
 
+use crate::predicted::{SERVER_BEGIN, SERVER_END};
 use patina_ir::build::{FnBuilder, i32c, i64c, l};
-use patina_ir::lower::{SERVER_BEGIN, SERVER_END, flat, flat_result};
+use patina_ir::lower::{flat, flat_result};
 use patina_ir::{BinOp, Expr, Function, Inst, Local, MemTy, Module, Operand, ValTy};
 use patina_sema::items::FnSig;
 use patina_sema::{HostPrelude, Ty, UnitSig};

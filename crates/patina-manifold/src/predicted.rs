@@ -31,13 +31,20 @@
 
 use crate::kinds::ManifoldKinds;
 use patina_ir::build::{FnBuilder, i32c, i64c, l};
-use patina_ir::lower::{SERVER_BEGIN, SERVER_END, has_component};
+use patina_ir::lower::has_component;
 use patina_ir::{BinOp, Expr, Function, GlobalId, Inst, MemTy, Module, Operand, UnOp, ValTy};
 use patina_sema::{HandlerSig, UnitSig};
 
 use crate::codec::{read_varint, read_varint32};
 use crate::decls::type_id;
 use crate::glue::{Frame, Glue, fill};
+
+/// `server { }` begins: true on the server, where the block runs; false on the
+/// presser's machine, which skips it [P2]. The surface profile names it as the
+/// `server` context's `begin`, which lowering calls; this backend provides it.
+pub const SERVER_BEGIN: &str = "patina.predicted.server_begin";
+/// `server { }` ends: the `server` context's `end`.
+pub const SERVER_END: &str = "patina.predicted.server_end";
 
 /// Two host functions a lowering calls as a pair, each its interface and name.
 type HostFnPair<'a> = (&'a (String, String), &'a (String, String));

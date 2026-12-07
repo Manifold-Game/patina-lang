@@ -130,8 +130,12 @@ pub struct Stub {
     /// Tasks `start` made that the world has not taken yet.
     pub spawned: Vec<Task>,
     next_task: i64,
-    /// Whether this machine is the server (`server { }` runs).
+    /// Whether this machine is the authority: a context block of the host's runs
+    /// (Manifold's `server { }`).
     pub server: bool,
+    /// The entries lowering calls around the host's context blocks
+    /// (`patina_host::surface::ContextEntries`), from the prelude's profile.
+    contexts: Vec<patina_host::surface::ContextEntries>,
     /// Whether the entity with this handle carries the component.
     pub has: HasHook,
     /// The player whose body the entity with this handle is: their peer and id
@@ -356,11 +360,13 @@ impl Host for Stub {
                 }
                 vals(vec![])
             }
-            lower::SERVER_BEGIN => {
+            // A context block of the host's opens (Manifold's `server { }`): it runs
+            // on the authority, which this world is unless a test says otherwise.
+            n if self.contexts.iter().any(|c| c.begin == n) => {
                 self.event(name.clone(), args);
                 vals(vec![Val::I32(i32::from(self.server))])
             }
-            lower::SERVER_END | lower::UPGRADE_MARK => {
+            n if n == lower::UPGRADE_MARK || self.contexts.iter().any(|c| c.end == n) => {
                 self.event(name.clone(), args);
                 vals(vec![])
             }
@@ -628,6 +634,13 @@ impl<'m> World<'m> {
             spawned: Vec::new(),
             next_task: 0,
             server: true,
+            contexts: c
+                .prelude
+                .surface
+                .contexts
+                .values()
+                .filter_map(|x| x.entries.clone())
+                .collect(),
             has: Box::new(|_, _| true),
             players: Box::new(|_| None),
             again: None,

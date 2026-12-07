@@ -252,7 +252,8 @@ impl Pass<'_> {
                 self.walk_stmts(w, body, false);
             }
             Stmt::Defer { body, .. } => self.walk_stmts(w, body, false),
-            Stmt::Server { body, .. } => {
+            // Manifold's one context block is `server { }`.
+            Stmt::Context { body, .. } => {
                 let before = std::mem::replace(&mut w.in_server, true);
                 self.walk_stmts(w, body, false);
                 w.in_server = before;

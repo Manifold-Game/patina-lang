@@ -1717,8 +1717,11 @@ pub enum Stmt {
         otherwise: Vec<Stmt>,
         range: TextRange,
     },
-    /// `server { … }` in predicted code: run only on the server [P2].
-    Server {
+    /// A context block of the host's (`server { … }` in Manifold's predicted code,
+    /// which runs only on the server [P2]), by its word: the profile's context
+    /// says where its code runs and what lowering calls around it.
+    Context {
+        context: String,
         body: Vec<Stmt>,
         range: TextRange,
     },
@@ -1735,7 +1738,7 @@ impl Clone for Stmt {
             Stmt::For { .. } | Stmt::ForIn { .. } | Stmt::ForMap { .. } | Stmt::ForMapAt { .. } => {
                 clone_for(self)
             }
-            Stmt::Defer { .. } | Stmt::Server { .. } => clone_block(self),
+            Stmt::Defer { .. } | Stmt::Context { .. } => clone_block(self),
             _ => clone_flat(self),
         }
     }
@@ -1869,11 +1872,16 @@ fn clone_block(s: &Stmt) -> Stmt {
             body: body.clone(),
             range: *range,
         },
-        Stmt::Server { body, range } => Stmt::Server {
+        Stmt::Context {
+            context,
+            body,
+            range,
+        } => Stmt::Context {
+            context: context.clone(),
             body: body.clone(),
             range: *range,
         },
-        _ => unreachable!("`clone_block` copies a `defer` or a `server`"),
+        _ => unreachable!("`clone_block` copies a `defer` or a context block"),
     }
 }
 
@@ -1954,7 +1962,7 @@ impl Stmt {
             | Stmt::ForIn { range, .. }
             | Stmt::Defer { range, .. }
             | Stmt::IfLet { range, .. }
-            | Stmt::Server { range, .. }
+            | Stmt::Context { range, .. }
             | Stmt::MapSet { range, .. }
             | Stmt::ForMap { range, .. }
             | Stmt::ForMapAt { range, .. }
@@ -2427,7 +2435,7 @@ pub fn stmt_children<'s>(
             ex(key);
             ex(value);
         }
-        Stmt::ForMap { body, .. } | Stmt::Defer { body, .. } | Stmt::Server { body, .. } => {
+        Stmt::ForMap { body, .. } | Stmt::Defer { body, .. } | Stmt::Context { body, .. } => {
             st(body)
         }
         Stmt::Emit { args, .. } | Stmt::Fail { values: args, .. } => args.iter().for_each(ex),
@@ -2787,7 +2795,7 @@ fn map_stmts(v: &mut [Stmt], f: &mut dyn FnMut(Mut<'_>)) {
                 f(Mut::Range(range));
             }
             Stmt::Defer { body, range }
-            | Stmt::Server { body, range }
+            | Stmt::Context { body, range, .. }
             | Stmt::ForMap { body, range, .. } => {
                 map_stmts(body, f);
                 f(Mut::Range(range));

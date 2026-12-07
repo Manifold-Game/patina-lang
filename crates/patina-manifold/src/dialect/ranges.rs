@@ -682,7 +682,7 @@ impl Pass<'_> {
                 let _ = self.block(body, Some(s.clone()));
                 Some(s)
             }
-            Stmt::Defer { body, .. } | Stmt::Server { body, .. } => {
+            Stmt::Defer { body, .. } | Stmt::Context { body, .. } => {
                 let _ = self.block(body, Some(s.clone()));
                 Some(s)
             }

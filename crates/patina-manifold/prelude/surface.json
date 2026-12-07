@@ -60,7 +60,12 @@
     "editor": { "role": "editor" }
   },
   "contexts": {
-    "server": { "side": "server", "within": "rollback" }
+    "server": {
+      "side": "server",
+      "within": "rollback",
+      "begin": "patina.predicted.server_begin",
+      "end": "patina.predicted.server_end"
+    }
   },
   "trigger_families": {
     "request": { "class": "call" }

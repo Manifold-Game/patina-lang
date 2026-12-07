@@ -11,7 +11,10 @@ const TOY: &str = r#"{
     "remote": { "class": "side", "side": "client", "on": ["kind:actor"] }
   },
   "sides": { "host": { "role": "authority" }, "client": { "role": "local" } },
-  "contexts": { "hosted": { "side": "host", "within": "rollback" } },
+  "contexts": {
+    "hosted": { "side": "host", "within": "rollback", "begin": "toy.hosted.begin", "end": "toy.hosted.end" },
+    "quiet": { "side": "client" }
+  },
   "trigger_families": { "call": { "class": "call" } },
   "trigger_options": { "odds": { "class": "chance" } },
   "var_clauses": { "join": { "class": "merge" } },
@@ -38,6 +41,14 @@ fn a_profile_reads_every_table() {
     );
     assert_eq!(p.side("client").map(|s| s.role), Some(SideRole::Local));
     assert_eq!(p.contexts["hosted"].within, Some(ModifierClass::Rollback));
+    assert_eq!(
+        p.contexts["hosted"].entries,
+        Some(ContextEntries {
+            begin: "toy.hosted.begin".into(),
+            end: "toy.hosted.end".into()
+        })
+    );
+    assert_eq!(p.contexts["quiet"].entries, None);
     assert_eq!(p.trigger_families["call"].class, TriggerClass::Call);
     assert_eq!(p.trigger_options["odds"].class, TriggerOptionClass::Chance);
     assert_eq!(p.var_clauses["join"].class, VarClauseClass::Merge);
@@ -76,6 +87,10 @@ fn a_profile_must_name_what_it_refers_to() {
         (
             r#"{ "contexts": { "c": { "side": "nowhere" } } }"#,
             "no side `nowhere`",
+        ),
+        (
+            r#"{ "sides": { "s": { "role": "authority" } }, "contexts": { "c": { "side": "s", "begin": "b" } } }"#,
+            "or neither",
         ),
         (r#"{ "version": 2 }"#, "version 2"),
     ];

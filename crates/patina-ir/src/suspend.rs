@@ -506,7 +506,7 @@ pub fn misplaced_site(stmts: &[Stmt]) -> Option<TextRange> {
             Stmt::ForMap { body, .. } => misplaced_site(body),
             Stmt::ForMapAt { map, body, .. } => first_site(map).or_else(|| misplaced_site(body)),
             Stmt::Defer { .. } => None,
-            Stmt::Server { body, .. } => misplaced_site(body),
+            Stmt::Context { body, .. } => misplaced_site(body),
             Stmt::IfLet {
                 value,
                 then,
@@ -838,7 +838,7 @@ impl Walk<'_> {
                 self.close();
                 self.block(otherwise);
             }
-            Stmt::Server { body, .. } => self.block(body),
+            Stmt::Context { body, .. } => self.block(body),
         }
     }
 
