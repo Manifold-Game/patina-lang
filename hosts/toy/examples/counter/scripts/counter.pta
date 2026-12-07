@@ -1,0 +1,25 @@
+// A counter that the toy host keeps between runs: `saved` asks the host to store
+// `count`, so each run carries on from the last.
+
+actor Counter {
+    saved var count = 0
+    var ticks_this_run = 0
+
+    on start {
+        print("starting at {count}")
+    }
+
+    on tick {
+        count += 1
+        ticks_this_run += 1
+        print("tick {clock.now()}: count {count}")
+    }
+
+    on every 2t {
+        console.print("every other tick")
+    }
+
+    fn total() -> int {
+        return count
+    }
+}

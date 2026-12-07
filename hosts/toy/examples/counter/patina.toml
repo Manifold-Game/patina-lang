@@ -1,0 +1,3 @@
+[package]
+name = "counter"
+host = "toy"
