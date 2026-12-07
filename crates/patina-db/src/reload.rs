@@ -44,7 +44,6 @@ use std::fmt::Write as _;
 
 use patina_backend::ledger::{self, ShapeLedger};
 use patina_backend::{SavedPart, belongs_to};
-use patina_sema::items::SettingSig;
 use patina_sema::items::snake;
 use patina_sema::kinds::KindClass;
 use patina_sema::{Diagnostic, Names, UnitSig};
@@ -181,49 +180,10 @@ pub struct ReloadShape {
     /// component built before this compiler wrote the line): either way there is
     /// nothing a later save could be said to take away.
     pub offers: Vec<String>,
-    /// Each block timer, by its name (`Bloom.every ~grow_time`): how it runs, as
-    /// the engine was told it at load [B4].
-    pub block_timers: BTreeMap<String, String>,
-}
-
-/// How a block's timer runs, as a word with no spaces: `memoryless:480`, in ticks
-/// `exact:20t`, following a setting `exact:grow_time*0.5@480`: the setting, the
-/// number and the script's default. The definition's value is not in it: the engine
-/// follows a data patch or a live edit of the definition, so that is no change of
-/// the timer; a new default in the script is said to need a restart, as before
-/// [blocks-1b].
-fn timer_form(t: patina_sema::items::BlockTimer, settings: &[SettingSig]) -> String {
-    use patina_sema::items::{BlockTimer as T, Interval as I};
-    let s = |bits: u64| f64::from_bits(bits);
-    let i = |x: I| match x {
-        I::Secs(b) => format!("{}", s(b)),
-        I::Ticks(n) => format!("{n}t"),
-        I::Setting {
-            setting,
-            scale,
-            ticks,
-            ..
-        } => {
-            let named = settings.get(usize::from(setting));
-            let default = match named.map(|x| &x.init) {
-                Some(patina_sema::items::Const::Float(b)) => f64::from_bits(*b),
-                Some(patina_sema::items::Const::Int(n)) => *n as f64,
-                _ => 0.0,
-            };
-            format!(
-                "{}*{}{}@{default}",
-                named.map_or("?", |x| x.name.as_str()),
-                s(scale),
-                if ticks { "t" } else { "" }
-            )
-        }
-    };
-    match t {
-        T::Exact(x) => format!("exact:{}", i(x)),
-        T::Memoryless(x) => format!("memoryless:{}", i(x)),
-        T::Chance { step, chance } => format!("chance:{}:{}", i(step), s(chance)),
-        T::Range(lo, hi) => format!("range:{}:{}", i(lo), i(hi)),
-    }
+    /// Each handler whose timer the host takes at load, by its name
+    /// (`Bloom.every ~grow_time`): how it runs, as the host was told it
+    /// ([`patina_sema::kinds::KindData::load_form`]; Manifold's block timers [B4]).
+    pub load_forms: BTreeMap<String, String>,
 }
 
 impl ReloadShape {
@@ -259,9 +219,8 @@ impl ReloadShape {
                     .insert(snake(&c.name), (c.name.clone(), c.file.clone()));
             }
             for h in &c.handlers {
-                if let Some(t) = h.block_timer {
-                    out.block_timers
-                        .insert(h.qualified.clone(), timer_form(t, &c.settings));
+                if let Some(form) = h.ext.load_form(&c.settings) {
+                    out.load_forms.insert(h.qualified.clone(), form);
                 }
             }
             for p in saved {
@@ -343,9 +302,10 @@ impl ReloadShape {
         out
     }
 
-    /// Whether it says nothing of what a game runs: no part, and no block timer.
+    /// Whether it says nothing of what a game runs: no part, and no timer taken at
+    /// load.
     pub fn is_empty(&self) -> bool {
-        self.parts.is_empty() && self.block_timers.is_empty()
+        self.parts.is_empty() && self.load_forms.is_empty()
     }
 
     /// The shape as the text a component carries ([`SECTION`]): a header line, then
@@ -371,8 +331,8 @@ impl ReloadShape {
         for (base, (name, file)) in &self.components {
             let _ = writeln!(out, "component {base} {name} {file}");
         }
-        // A block timer's name may hold spaces: it comes last.
-        for (name, form) in &self.block_timers {
+        // A timer's name may hold spaces: it comes last.
+        for (name, form) in &self.load_forms {
             let _ = writeln!(out, "timer {form} {name}");
         }
         for (id, part) in &self.parts {
@@ -430,7 +390,7 @@ impl ReloadShape {
                 "offers" => out.offers = words(rest),
                 "timer" => {
                     let (form, name) = rest.split_once(' ')?;
-                    out.block_timers.insert(name.to_string(), form.to_string());
+                    out.load_forms.insert(name.to_string(), form.to_string());
                 }
                 "component" => {
                     let mut it = rest.splitn(3, ' ');
@@ -650,7 +610,8 @@ pub struct Said {
 /// a restart or loses saved values. `saved_parts` is each component's saved parts,
 /// by its index, as [`ReloadShape::of`] takes them. `upgraded` is, for each component by name, the
 /// vars its `upgrade` sets: such a var's value is the upgrade's business. `live` is
-/// what the engine's reload takes beyond code.
+/// what the engine's reload takes beyond code, and `prelude`
+/// the host's words, which name a timer's unit in what is said.
 ///
 /// `P0970` comes in two kinds: an edit the engine refuses the whole reload for
 /// ([`Said::refused`]), and one whose code it takes while one piece waits for a
@@ -665,6 +626,7 @@ pub fn check(
     conserved_ranges: &[(String, patina_syntax::TextRange, String)],
     upgraded: &BTreeMap<String, BTreeSet<String>>,
     live: Live,
+    prelude: &patina_sema::HostPrelude,
 ) -> Said {
     let mut out = Vec::new();
     if before.is_empty() {
@@ -681,15 +643,24 @@ pub fn check(
         refused.set(true);
         restart(range, what)
     };
-    // A block's timers are the engine's, taken when the mod loads: until a
-    // restart (E10), a changed one runs as it did and one taken away goes on
-    // running [B4].
-    for (name, form) in &before.block_timers {
-        let block = name.split('.').next().unwrap_or_default();
+    // A timer the host takes when the mod loads (Manifold's block timers) runs as
+    // it was told it until a restart (E10): a changed one runs as it did and one
+    // taken away goes on running [B4].
+    for (name, form) in &before.load_forms {
+        let owner = name.split('.').next().unwrap_or_default();
         let holder = components
             .iter()
-            .find(|c| c.is(KindClass::PerHandle) && c.name == block);
-        match after.block_timers.get(name) {
+            .find(|c| c.is(KindClass::PerHandle) && c.name == owner);
+        // What its unit is, as messages name it: `a block`.
+        let a_unit = patina_sema::surface::a(match holder {
+            Some(c) => c.noun(prelude),
+            None => prelude
+                .words()
+                .first_of(KindClass::PerHandle)
+                .and_then(|k| k.word(&prelude.surface))
+                .unwrap_or("unit"),
+        });
+        match after.load_forms.get(name) {
             Some(now) if now != form => {
                 let at = holder.and_then(|c| {
                     c.handlers
@@ -702,7 +673,7 @@ pub fn check(
                         restart(
                             range,
                             format!(
-                                "`{name}` runs as it did: the engine takes a block's timers when the mod loads"
+                                "`{name}` runs as it did: the engine takes {a_unit}'s timers when the mod loads"
                             ),
                         )
                         .in_file(file),
@@ -713,7 +684,7 @@ pub fn check(
                 let d = restart(
                     holder.map_or(Default::default(), |c| c.name_range),
                     format!(
-                        "`{name}` goes on running: the engine takes a block's timers when the mod loads, and keeps them"
+                        "`{name}` goes on running: the engine takes {a_unit}'s timers when the mod loads, and keeps them"
                     ),
                 );
                 out.push(match holder {

@@ -70,10 +70,13 @@
 //! edits, realm calls, the editor's cell rules, surface marks). Each entry the
 //! checker still has stays for a reason of its own, and leaves with what it names:
 //!
-//! - `block`: the block readers of `blocks.rs` (`BlockSig`, a definition's
-//!   properties and drops, which want an asset-extension seam like `UnitExt`), block
-//!   timers (`BlockTimer`, which want handler extension data), X5's queries and Q1's
-//!   `Script` dispatch in `data.rs`, which move with their features, not alone. A
+//! - `block`: X5's queries and Q1's `Script` dispatch in `data.rs`, which move with
+//!   their features, not alone, and the guard's own notes. A block's definitions,
+//!   rules and timers are Manifold's (`block_rules`): the core keeps a mod's
+//!   definitions as asset data (`Assets::data`, `asset_ext::AssetData`), a block's
+//!   as kind data (`UnitExt`) and its timer as handler data (`HandlerSig::ext`,
+//!   `KindData::load_form`), and asks the dialect what a per-handle unit needs
+//!   (`Dialect::handle_need`) and what type key a `pub` one has (`handle_key`). A
 //!   found unit's handle is the core's (`Ty::FoundHandle`, `ExprKind::ThingHandle`,
 //!   spelled with the profile's per-handle kind word); its members are the dialect's,
 //!   lowered in place through `NodeLowering::Inline` (`patina_ir::inline`), and a
@@ -86,11 +89,11 @@
 //!   `part`: members the checker's own rules (tags, carried members, text, spawned
 //!   names, gizmo parts) still find by target; each wants a lowering flag.
 //! - `item`: uses outside the core's senses (`ItemStack` in messages, the
-//!   bare word `item` the held-item check matches).
+//!   bare word `item` the held-item check matches, an item trait's call on the
+//!   run's own stack), and a list's element (`want_item`), the core's own sense.
+//!   What an item's unit keeps (`ItemSig`, its merge rules) is Manifold's.
 //! - `spawn`: spawned names (`spawned_names`, `is_spawn`).
 //! - `component`: the word `component` in the clash messages' kind of thing.
-//! - `loot`: a block definition's drops (`blocks.rs`), which leave with the block
-//!   readers.
 //!
 //! A call family's handlers (`on request` on Manifold) go by the core's name for
 //! them (`call_name`, `TriggerClass::Call`), and a host's view files by the core's
@@ -118,6 +121,11 @@
 //! - `patina-ir.sync`: the remote part a guest reads a synced var's frame from
 //!   (`remote_part_name(component, "sync")`), beside `owner` and `settings`: the
 //!   import the host names; it leaves when remote parts are named by the profile.
+//! - `block` in `patina-ir`, `patina-link` and `patina-lsp`: the core's own sense, a
+//!   braced list of statements or a structured block of code (`SyntaxKind::Block`,
+//!   `block_here`, `end_context_blocks`, the IR printer's and builder's `"block"`,
+//!   the wire's branch condition `block`), which the guard's segment rule can't tell
+//!   from Manifold's.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;

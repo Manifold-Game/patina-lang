@@ -545,100 +545,9 @@ pub struct HandlerSig {
     /// `on request sell(…)`: a request players send, by its name [A7]. Its first
     /// parameter is who sent it; the others are the values it carries.
     pub call_name: Option<String>,
-    /// A block's `on every`: how the engine runs it, worked out from what it is
-    /// written with [B4]. `None` for anything else, and for an interval this
-    /// compiler could not work out (said where it is written).
-    pub block_timer: Option<BlockTimer>,
-}
-
-/// How a block's timer runs, as the engine is told it [B4]: its intervals, and a
-/// chance (a float's bits, so a signature stays comparable) worked out from the
-/// numbers and settings it is written with, each setting's value its definition's,
-/// else its default.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum BlockTimer {
-    /// `on every 2s`: every block, each at its own place in the interval.
-    Exact(Interval),
-    /// `on every ~8min`: the same small chance every tick, averaging this.
-    Memoryless(Interval),
-    /// `on every 20t, chance: 0.05`: a roll each step.
-    Chance { step: Interval, chance: u64 },
-    /// `on every 6min..10min`: a wait drawn between the two.
-    Range(Interval, Interval),
-}
-
-/// One interval of a block's timer [B4; blocks-1b]: a time, a count of ticks, or one
-/// of the block's settings times a number, which the engine follows when the
-/// setting changes (a data patch, a live edit of the definition).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Interval {
-    /// Seconds (a float's bits).
-    Secs(u64),
-    /// Ticks (`20t`), at least one.
-    Ticks(u32),
-    /// `grow_time / 2`: the block's setting (its index among the block's settings)
-    /// times `scale` (a float's bits), in seconds, or in ticks for a number times a
-    /// count of ticks (`stages * 20t`). `now` is its value with the setting's
-    /// value now (a float's bits): what an engine that can't follow a setting is
-    /// told.
-    Setting {
-        setting: u16,
-        scale: u64,
-        ticks: bool,
-        now: u64,
-    },
-}
-
-impl Interval {
-    /// The interval as the engine is told it when it can't follow a setting.
-    pub fn fixed(self) -> Interval {
-        match self {
-            Interval::Setting {
-                ticks: false, now, ..
-            } => Interval::Secs(now),
-            Interval::Setting {
-                ticks: true, now, ..
-            } => Interval::Ticks(f64::from_bits(now).round().max(1.0) as u32),
-            x => x,
-        }
-    }
-
-    /// Whether it is counted in ticks.
-    pub fn in_ticks(self) -> bool {
-        matches!(
-            self,
-            Interval::Ticks(_) | Interval::Setting { ticks: true, .. }
-        )
-    }
-
-    /// Whether it follows a setting.
-    pub fn follows_a_setting(self) -> bool {
-        matches!(self, Interval::Setting { .. })
-    }
-}
-
-impl BlockTimer {
-    /// Its intervals.
-    pub fn intervals(self) -> Vec<Interval> {
-        match self {
-            BlockTimer::Exact(x) | BlockTimer::Memoryless(x) => vec![x],
-            BlockTimer::Chance { step, .. } => vec![step],
-            BlockTimer::Range(lo, hi) => vec![lo, hi],
-        }
-    }
-
-    /// The timer with each interval [`Interval::fixed`].
-    pub fn fixed(self) -> BlockTimer {
-        match self {
-            BlockTimer::Exact(x) => BlockTimer::Exact(x.fixed()),
-            BlockTimer::Memoryless(x) => BlockTimer::Memoryless(x.fixed()),
-            BlockTimer::Chance { step, chance } => BlockTimer::Chance {
-                step: step.fixed(),
-                chance,
-            },
-            BlockTimer::Range(lo, hi) => BlockTimer::Range(lo.fixed(), hi.fixed()),
-        }
-    }
+    /// The host's data on the handler, as a unit's ([`crate::kinds::KindData`]):
+    /// Manifold keeps how the engine runs a block's `on every` [B4].
+    pub ext: crate::kinds::UnitExt,
 }
 
 impl HandlerSig {
@@ -788,47 +697,6 @@ pub enum Holder {
     Free,
 }
 
-/// What a stack merged from two holds of an item var [items-1, R2].
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub enum MergeRule {
-    /// The value of the stack merged into.
-    #[default]
-    Keep,
-    /// The count-weighted mean (a number).
-    Mean,
-    /// The smaller (a number).
-    Min,
-    /// The larger (a number).
-    Max,
-    /// Stacks whose values differ don't merge (a `sync var`).
-    Equal,
-}
-
-impl MergeRule {
-    pub fn word(self) -> &'static str {
-        match self {
-            MergeRule::Keep => "keep",
-            MergeRule::Mean => "mean",
-            MergeRule::Min => "min",
-            MergeRule::Max => "max",
-            MergeRule::Equal => "equal",
-        }
-    }
-}
-
-/// What an item's holder knows of it [O6; items-1]: Manifold's kind data on an
-/// item's unit ([`UnitSig::ext`]).
-// bridge(stage 4b): as `BlockSig`.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
-pub struct ItemSig {
-    /// `item Lantern: Carried`: active anywhere in the holder's inventory.
-    pub carried: bool,
-    /// Each var's merge rule, by the var's index.
-    pub merge: Vec<MergeRule>,
-    /// The `item` word.
-    pub keyword: TextRange,
-}
-
 impl Holder {
     /// The type of `self` in the holder's functions, if they have one.
     pub fn self_ty(self) -> Option<Ty> {
@@ -844,15 +712,6 @@ impl Holder {
             Holder::Kind(k) => Some(k),
             _ => None,
         }
-    }
-}
-
-impl crate::kinds::KindData for ItemSig {
-    fn shape(&self, what: &mut dyn std::hash::Hasher, places: &mut dyn std::hash::Hasher) {
-        use std::hash::Hash;
-        let (mut what, mut places) = (what, places);
-        (self.carried, &self.merge).hash(&mut what);
-        self.keyword.hash(&mut places);
     }
 }
 
@@ -995,11 +854,6 @@ impl UnitSig {
             self.class(),
             Some(KindClass::Attached | KindClass::PerHandle)
         )
-    }
-    /// Its item kind's data, if it is an item [O6].
-    // bridge(stage 4b): as `block`.
-    pub fn item(&self) -> Option<&ItemSig> {
-        self.ext.get()
     }
     pub fn var(&self, name: &str) -> Option<(usize, &VarSig)> {
         self.vars.iter().enumerate().find(|(_, v)| v.name == name)
@@ -8716,7 +8570,7 @@ fn handler_sig(
             action: None,
             source: None,
             every: Some(form.clone()),
-            block_timer: None,
+            ext: Default::default(),
             call_name: None,
         });
     }
@@ -8754,7 +8608,7 @@ fn handler_sig(
             action: None,
             source: None,
             every: Some("start".to_string()),
-            block_timer: None,
+            ext: Default::default(),
             call_name: None,
         });
     }
@@ -8795,7 +8649,7 @@ fn handler_sig(
             action: None,
             source: None,
             every: Some(text),
-            block_timer: None,
+            ext: Default::default(),
             call_name: None,
         };
         // The host's rules for a timer of its kind (Manifold's block timers [B4]).
@@ -8916,7 +8770,7 @@ fn handler_sig(
             action: None,
             source,
             every: None,
-            block_timer: None,
+            ext: Default::default(),
             call_name: None,
         });
     }
@@ -9141,7 +8995,7 @@ fn handler_sig(
         source: None,
         every: None,
         call_name: None,
-        block_timer: None,
+        ext: Default::default(),
     };
     // The host's rules for a handler of one of its events (Manifold's client code
     // hears the frame [P6]).
@@ -9452,7 +9306,7 @@ fn call_sig(
         source: None,
         every: None,
         call_name: Some(name.text.clone()),
-        block_timer: None,
+        ext: Default::default(),
     })
 }
 

@@ -263,11 +263,11 @@ fn handler(h: &HandlerSig, s: &mut Sides) {
         source,
         every,
         call_name,
-        block_timer,
+        ext,
     } = h;
     s.what(&(event, event_id, script, qualified, member_index, every));
     s.what(call_name);
-    s.what(block_timer);
+    ext.shape(&mut s.what, &mut s.places);
     s.what(source);
     s.what(&(rollback.is_some(), action, params.len()));
     s.place(&(event_range, rollback));

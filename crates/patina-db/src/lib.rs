@@ -1220,14 +1220,15 @@ impl Db {
             let mut theirs: Vec<(String, String)> = Vec::new();
             for (_, module, _, parse) in &surfaces {
                 if let Some(sf) = ast::SourceFile::cast(&parse.tree) {
-                    // Its `pub block`s too: a block type is named as a component
-                    // is, so one two dependencies share is P0609 written bare [X5].
-                    let blocks = host
+                    // Its `pub` per-handle units too (Manifold's blocks): a type of
+                    // one is named as a component is, so one two dependencies share
+                    // is P0609 written bare [X5].
+                    let per_handle = host
                         .items(sf, KindClass::PerHandle)
                         .filter(|b| b.is_pub())
                         .filter_map(|b| b.name());
                     let attached = host.items(sf, KindClass::Attached);
-                    for n in attached.filter_map(|c| c.name()).chain(blocks) {
+                    for n in attached.filter_map(|c| c.name()).chain(per_handle) {
                         theirs.push((module.clone(), n.text.clone()));
                     }
                 }
@@ -2705,6 +2706,7 @@ impl Db {
                     &conserved_ranges,
                     &upgraded,
                     reload::Live::of(&self.backend.bundle().description.features),
+                    &prelude,
                 );
                 let mut warnings = said.diagnostics;
                 warnings.sort_by(|a, b| {

@@ -7,7 +7,9 @@
 //! per-handle one runs for one handle at a time, a tool's runs on no entity. What a
 //! host knows of a kind beyond its class (a definition file a declaration joins, a
 //! rule each stack's var keeps) it keeps on the unit itself, in [`UnitExt`], filled by
-//! its dialect's [`crate::dialect::Dialect::item`] hook as the declaration is read.
+//! its dialect's [`crate::dialect::Dialect::item`] hook as the declaration is read; and
+//! what it knows of one of the unit's handlers (how it runs a timer), on the handler
+//! ([`crate::items::HandlerSig::ext`]).
 //!
 //! A Bevy host keeping, say, the schedule a `system` declaration names writes:
 //!
@@ -90,6 +92,15 @@ pub trait KindData: Any + Clone + PartialEq + fmt::Debug + Send + Sync {
         None
     }
 
+    /// What the host takes of it when the mod loads and keeps until a restart, as a
+    /// word with no spaces, given its unit's settings (Manifold's block timer, as the
+    /// engine is told it): a hot reload that changes it says a restart is needed.
+    /// `None` by default.
+    fn load_form(&self, settings: &[crate::items::SettingSig]) -> Option<String> {
+        let _ = settings;
+        None
+    }
+
     /// Make this the data a dependent keeps of a dependency's `pub` unit: its code and
     /// host data stay with its mod, and `key` is the type key the dependency's surface
     /// names ([`crate::interface::handle_key`]). Unchanged by default.
@@ -105,6 +116,7 @@ trait Erased: Any + fmt::Debug + Send + Sync {
     fn shape_dyn(&self, what: &mut dyn Hasher, places: &mut dyn Hasher);
     fn handle_key_dyn(&self) -> Option<&str>;
     fn for_dependent_dyn(&mut self, key: Option<&str>);
+    fn load_form_dyn(&self, settings: &[crate::items::SettingSig]) -> Option<String>;
     fn type_name(&self) -> &'static str;
     fn as_any(&self) -> &dyn Any;
     fn as_any_mut(&mut self) -> &mut dyn Any;
@@ -129,6 +141,10 @@ impl<T: KindData> Erased for T {
 
     fn for_dependent_dyn(&mut self, key: Option<&str>) {
         self.for_dependent(key);
+    }
+
+    fn load_form_dyn(&self, settings: &[crate::items::SettingSig]) -> Option<String> {
+        self.load_form(settings)
     }
 
     fn type_name(&self) -> &'static str {
@@ -181,6 +197,11 @@ impl UnitExt {
         for d in &mut self.0 {
             d.for_dependent_dyn(key);
         }
+    }
+
+    /// What the first value that names one takes at load ([`KindData::load_form`]).
+    pub fn load_form(&self, settings: &[crate::items::SettingSig]) -> Option<String> {
+        self.0.iter().find_map(|d| d.load_form_dyn(settings))
     }
 
     /// Whether nothing is stored.
