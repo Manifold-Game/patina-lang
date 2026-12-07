@@ -1589,3 +1589,177 @@ no word and lost none.
 - **Members whose lowering is `inline`** (the profile's `"inline": "nothing"` for a
   global like `console`) need no WIT; any other member must resolve to a WIT
   function, or the host doesn't load.
+
+### Stage 7: the toy host (2026-12-06)
+
+After this stage a host Patina knows only from data runs Patina: `hosts/toy/` is a
+bundle (WIT, `host.json`, prelude), `patina-toy` is the little code left for a host to
+write, and 32 conformance cases run the same on the interpreter, on the built core
+module (wasmi) and on the built component (wasmtime).
+
+**Built.**
+
+- **The bundle (item 1).** `hosts/toy/`:
+  - `wit/toy.wit`: `toy:host@0.1.0` with `console.print`, `store.get -> option<s64>`
+    and `store.set`, `clock.now`; the world `toy-guest` imports them and exports
+    `run(entry: string) -> s64`;
+  - `host.json`: the members' functions, a `guest` section that now also names
+    `print` (where the core's `print` goes) and `persist` (`load`, `save`), and a
+    `surface` with the kind `actor` (vars, settings, functions, events, `on start`,
+    `on tick`, `on every <n>t`), the handler form `tick` (`every_tick`), the side
+    `stage`, the modifiers `saved` (class `persist`) and `sole` (class `affine`), and
+    its `reserved` and `words`;
+  - `toy.pta`, and `README.md`: "how to describe your engine to Patina".
+- **What the core gained for it (no toy special case).** `ModifierClass::Persist` and
+  `VarSig.persist`; `Guest.print` and `Guest.persist`. The generic backend
+  (`patina_link::generic`) now prints through `guest.print`; loads a persisted var
+  through `guest.persist.load` when its frame is made and saves it after every run,
+  keyed `<unit>.<var>`; queues what `emit` raises in the module's memory and hears it
+  after the run, FIFO, by every handler of the event in the mod's order (another
+  unit's `on counter.bumped` too); undoes a failed call (`patina.frames.save` and
+  `restore` copy the frames; a nested run's begin and end cut the event queue back,
+  `generic/undo.rs`, `events.rs`); and makes what a call through a trait value asks
+  (`trait_fns`, from the codec). The interpreter's front end compiles a trait's
+  defaults into each offerer, as the build does, and its stub hands printed lines to
+  an `on_print` hook.
+- **`patina-toy` (item 2).** `ToyHost` (bundle, prelude, `GenericBackend`, front end),
+  `build`, and the runner `run`: a `Plan` (`// run: ticks 3, call Counter.total`), a
+  `Schedule` read from the units (each actor's `on start`, `on tick`, `on every <n>t`
+  timers, the callable bodies), `drive`, and a `Transcript` (lines, answer, fault,
+  store). 1,045 lines with its command.
+- **Two tiers (item 3).** Tier 1 (`run::interp`) is the PIR interpreter over the front
+  end's output, the toy's members answered in Rust through `World`'s hook; it does
+  itself what the link adds (a `saved` var's load and save, hearing events, dropping
+  what a failed nested run raised). Tier 2 is the built core module on wasmi
+  (`run::wasm`, in the crate) and the component on wasmtime 48 (component model,
+  `tests/support/component.rs`, a dev-dependency only). They share nothing past the
+  front end.
+- **`conformance/core/` (item 4).** 22 programs (hello, ticks, every, saved, fault,
+  fails_match, fails_handled, fail_undoes, optionals, structs, enums, lists, maps,
+  strings, numbers, settings, functions, loops, traits with a default, generics,
+  events, sole) with their `.out`, and 10 mistakes with their first error's `.err`
+  (an unhandled failure, mixed types, an unknown kind word, a misplaced modifier, a
+  reserved name, a `sole` value used twice, a closure of the wrong type, a setting
+  assigned, an incomplete match, `try` in a handler). `tests/conformance.rs` runs each
+  program on all three runners and requires one transcript; each mistake's first
+  error must be the same from the build and the interpreter's front end.
+  `PATINA_BLESS=1` writes them.
+- **`patina-cli::main_with(&[&dyn HostFactory])` (item 5).** `HostFactory` is `id`,
+  `claims(dir)`, `usage`, `version`, `run(cmd, args)`. `main_with` runs `fmt` (moved
+  here from `patina`, which re-exports it), `--version` and the usage itself, picks
+  the host (`--host <id>`, else the only one, else the first folder a host claims by
+  its manifest) on the compiler's stack. Manifold's binary is still `patina`:
+  `main.rs` is `main_with(&[&ManifoldHost])`, its commands unchanged in
+  `patina::host` (it claims `mod.toml`). The core's binary is `patina-toy` (a target
+  of `patina-toy`): `check`, `build`, `run <dir> [<entry>] [--ticks n] [--fresh]` on a
+  folder whose `patina.toml` says `host = "toy"`.
+- **The demo (item 6).** `hosts/toy/examples/counter`: `patina-toy run
+  hosts/toy/examples/counter Counter.total`, twice:
+
+  ```
+  starting at 0
+  tick 1: count 1
+  tick 2: count 2
+  every other tick
+  tick 3: count 3
+  = 3
+  store Counter.count = 3
+  ```
+  ```
+  starting at 3
+  tick 1: count 4
+  tick 2: count 5
+  every other tick
+  tick 3: count 6
+  = 6
+  store Counter.count = 6
+  ```
+
+  The store is kept in the project's `target/store.txt`; `tests/cli.rs` runs it.
+
+**Commits.**
+
+- 9687b591 `core: a persist modifier class, the guest's print and persist members, trait defaults in the front end`
+- 1d38f5d0 `generic backend: print, persisted vars, events, undone failed calls and trait values`
+- f05eb10a `toy host: the bundle in hosts/toy and patina-toy, with its runner on two tiers`
+- 3a043599 `conformance/core: 22 programs and 10 mistakes on the toy host, run three ways`
+- 40f6f642 `patina-cli: main_with(&[&dyn HostFactory]); patina-toy is the core's command, patina stays Manifold's`
+- 618277e3 `toy host: the counter example, a saved count printed on every tick`
+- 0246d2a0 `core: the stage's new code names no more of Manifold's words`
+- bc3c7ce9 `corpus, oracle: conformance/core is the toy host's, so Manifold's ladder and the oracle skip it`
+- this entry
+
+**Oracle.** "no difference in 261 cases" against `baseline-207b5c6a.json` at bc3c7ce9
+(binary sha256 prefix 6e272691ea06f00b): Manifold's output is byte-identical. The
+oracle's corpus and the Manifold ladder now skip `conformance/core`: those cases are
+the toy host's, written on its prelude, and `patina-toy`'s tests run them (the first
+capture of this stage built them with Manifold's `patina` and reported them as 11 new
+cases; every case of the baseline was already identical).
+
+**Tests.** `cargo test --workspace --no-fail-fast` at bc3c7ce9: 2529 passed, 0 failed, 3 ignored (stage 6:
+2523 passed; new: `patina-toy`'s conformance (2) and command (2), `patina-cli`'s host
+choice (2); `fmt`'s unit tests moved with it). clippy `-D warnings` (`--all-targets`:
+cli, patina, toy, link, interp, sema, host, db, fuzz, corpus), `cargo fmt --all`,
+`split_tests --check` and `git diff --check`: clean; `review_depth` passes; the
+game-word guard passes with patina-interp's old names down from 45 to 35 and
+patina-link's from 6 to 5.
+
+**Size.** The largest new files: `generic/events.rs` (283), `patina-toy/src/factory.rs`
+(257), `run/interp.rs` (253), `patina/src/host.rs` (238), `generic/guest.rs` (237).
+None passes 1,000 lines; no function passes 200.
+
+**Deferred, and why.**
+
+- **Code that waits, and tasks.** Still a link error. Giving them a meaning on the toy
+  (the runner advances `clock.now` and resumes due tasks) needs a second export
+  (`resume` or a `tick` the module runs itself), frames kept across calls for each
+  task, and the core task runtime wired into the generic link: more than cheap, so it
+  is the next gap, for the toy and for Bevy alike.
+- **`random`, and a conserved kind.** The toy declares neither; host ops and
+  `Inst::Conserved` stay a link error on the generic backend.
+- **No `self` receiver.** `self` is a core word (positional), so no profile may
+  declare it; the brief's "implicit receiver if the profile supports one" is
+  answered by the core's own `self` in struct functions.
+- **`tick` is a word Manifold uses too** (`on tick`); the brief named it. Every other
+  word of the toy (`actor`, `saved`, `sole`, `stage`, `toy`) is not Manifold's.
+- **A persisted var of a type the host can't keep** is refused at link, as P0990 with
+  no place ("`Counter.count` is persisted, and this host keeps only values of type
+  `int`"). The end state is a checked error at the var: the checker needs the
+  `guest.persist` types, through the profile or the backend's dialect.
+- **A store write in a failed call is not undone**: frames are put back and raised
+  events dropped, but `store.set` already reached the host. A host that wants that
+  undone hears the nested run's marks, which the generic backend doesn't export yet.
+- **Print levels are dropped**: `print`, `warn` and the rest all go to
+  `guest.print`, one member with one string.
+- **Timer intervals are read from their text** (`on every 3t`) by the runner, and
+  only whole ticks are run; a data-only host has no say in units yet.
+- **Tier 1 rides `World`'s stub** through its hook and `on_print`, not a toy `Host`
+  on `Machine`: `World` builds the frames (starting values, lists, strings), which
+  would otherwise be copied. Splitting `World`'s frame building out of its stub is
+  the cleanup; neither interp leak (`front::ASSETS`, `world::Stub`'s Manifold calls)
+  blocked tier 1, which compiles with empty assets and answers by name.
+- **The `bridge(stage 7)` marks are now `bridge(stage 8)`**: the driver's session,
+  disk and watch (still Manifold's, in `patina`, behind `ManifoldHost`), the Manifold
+  ladder, the fuzz corpus and front end (its seeds write Manifold's words), the IR
+  tests' front end (likewise), and the browser build. Each moves with Manifold or is
+  rewritten on the toy at the cut; depth was already neutral. The language server
+  stays Manifold's command (`patina lsp`); `patina-toy` has none yet.
+- **`patina-cli` and `patina-toy` aren't in the game-word guard**: adding a crate
+  means writing its row of the allowlist by hand (`spawn` once for the CLI's thread,
+  five `component`s for the toy's API reads), which the guard's rules leave to the
+  owner.
+
+**Design calls for the next stages.**
+
+- **Events on a generic host are heard after the run, FIFO**, by every handler of the
+  event in (unit, handler) order, and what a handler raises joins the queue's end.
+  Units are singletons, so "every hearer" is every handler in the mod.
+- **A persisted var loads when its frame is made and saves after every run**,
+  including after the run's handlers, through two members of the host's choosing,
+  keyed `<unit>.<var>`. One type per host for now (`Store.get`'s option's payload).
+- **A run's answer is a body's `int` when it gives one and can't fail**; else 0.
+  The runner, not the module, decides when timers are due.
+- **A host claims a project by its manifest**; `--host` overrides; a binary with one
+  host needs neither. The core's command is `patina-toy` while the workspace builds
+  Manifold's `patina` too; at the cut it can take the name `patina` in the core
+  repository.
