@@ -38,6 +38,14 @@
 //! make would be the caller's), and may not `emit` (what it raised would be heard on
 //! the caller's handle). Either is refused at link, naming the function. Calling
 //! another mod's unit is refused too: a generic host links one mod.
+//!
+//! **What the checker refuses first.** The backend's limits
+//! ([`patina_sema::limits`], from [`super::limits`]) tell the checker what of this a
+//! host can't carry, so a script is told at the line it wrote: on a host that keeps
+//! no instances, reaching another carrier's unit at all (P0984); on one whose
+//! instances name no `all`, `world.all` (P0989); finding by distance, on any (P0989);
+//! another mod's unit, on any (P0984). The refusals here stay as a second line, for a
+//! case the checker missed (P0990).
 
 use std::collections::{BTreeMap, BTreeSet};
 

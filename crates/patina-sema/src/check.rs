@@ -372,6 +372,12 @@ pub fn check_body(cx: CheckCx<'_>, component: usize, body: BodySyntax<'_>) -> Ch
         crate::dialect::BodyApi::finished(&mut c, &params, code_node, timer),
         &mut stmts,
     );
+    // What the body reaches past its own carrier that the host can't carry, on a
+    // body with no other error.
+    if !c.diags.iter().any(Diagnostic::is_error) {
+        let refused = crate::limits::reaches(cx.prelude, &stmts);
+        c.diags.extend(refused);
+    }
     if c.kind == BodyKind::Upgrade {
         upgrade_rules(&stmts, comp, &mut c.diags);
         // A host that saves no older copy refuses an upgrade that is otherwise
@@ -4415,6 +4421,23 @@ impl Cx<'_> {
         }
     }
 
+    /// A host that keeps one copy of each unit refuses asking whether a carrier
+    /// carries `unit` (`other.Health?`, at `at`) ([`crate::limits::Lack::OtherCarriers`]).
+    fn ask_carried(&mut self, at: TextRange, unit: &str) {
+        if self
+            .cx
+            .prelude
+            .limits
+            .lacks(crate::limits::Lack::OtherCarriers)
+        {
+            let words = self.cx.prelude.words();
+            let (carrier, holder) = (words.noun("carrier"), words.noun("holder"));
+            self.report(diag(|| {
+                crate::limits::carried_refusal(at, &[unit], carrier, holder)
+            }));
+        }
+    }
+
     /// `entity.Freezable?`: the thing on the entity that offers the trait, or none,
     /// as the engine answers (`entity.offering-on`) [C2, X3; crossmod-1 T, the
     /// engine's E6]. A trait any mod may offer; on an entity value. `player.CoinPurse?`:
@@ -4453,6 +4476,7 @@ impl Cx<'_> {
                     }));
                     return error_expr(range);
                 };
+                self.ask_carried(range, &name.text);
                 return Expr {
                     kind: ExprKind::ComponentOn(
                         Box::new(body_of(*on, self.carrier())),
@@ -4484,6 +4508,7 @@ impl Cx<'_> {
         if on.ty.is_a_carrier()
             && let Some(ci) = self.component_named(&name.text)
         {
+            self.ask_carried(range, &name.text);
             return Expr {
                 kind: ExprKind::ComponentOn(
                     Box::new(body_of(on, self.carrier())),
@@ -7845,6 +7870,22 @@ impl Cx<'_> {
     /// before the type (`beltworks.Conveyor`) is one this mod depends on, or the
     /// one error is at the mod's name [X1].
     fn query_of(&mut self, first: ast::Expr<'_>) -> Option<QueryOf> {
+        let of = self.query_of_written(first)?;
+        // A host that lists no carriers refuses finding every carrier of a unit.
+        if !matches!(of, QueryOf::Trait(_))
+            && self.cx.prelude.limits.lacks(crate::limits::Lack::Finding)
+        {
+            let (at, written) = (first.range(), node_text(first));
+            let carrier = self.cx.prelude.words().noun("carrier");
+            self.report(diag(|| {
+                crate::limits::finding_refusal(at, &written, carrier)
+            }));
+        }
+        Some(of)
+    }
+
+    /// [`Self::query_of`], as any host carries it.
+    fn query_of_written(&mut self, first: ast::Expr<'_>) -> Option<QueryOf> {
         let holder = self.noun("holder");
         let neither = |name: &str| {
             Diagnostic::error(
@@ -11159,19 +11200,20 @@ impl Cx<'_> {
         if self.effect(crate::dialect::EffectAtom::RemoteCall, n.range) {
             return error_expr(range);
         }
-        // A host that links one mod alone, and runs a unit's code only on its own
-        // carrier, refuses a call that is otherwise right.
+        // A host that links one mod alone refuses a call into another mod, and one
+        // that runs a unit's code only on its own carrier a call onto another
+        // carrier's unit, once the call is otherwise right.
         let errors = self.diags.iter().filter(|d| d.is_error()).count();
         let x = self.remote_call_checked(receiver, ci, n, call, range, how);
-        if self
-            .cx
-            .prelude
-            .limits
-            .lacks(crate::limits::Lack::RemoteCalls)
+        let module = self.cx.components[ci as usize].foreign.clone();
+        let lack = match module {
+            Some(_) => crate::limits::Lack::ModCalls,
+            None => crate::limits::Lack::OtherCarriers,
+        };
+        if self.cx.prelude.limits.lacks(lack)
             && !x.ty.is_error()
             && self.diags.iter().filter(|d| d.is_error()).count() == errors
         {
-            let module = self.cx.components[ci as usize].foreign.clone();
             let carrier = self.cx.prelude.words().noun("carrier");
             self.report(diag(|| {
                 crate::limits::remote_refusal(n.range, &n.text, module.as_deref(), carrier)

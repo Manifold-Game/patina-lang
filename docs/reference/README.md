@@ -43,7 +43,7 @@ How a host adds them is [Writing a host](../hosts.md); the syntax alone is
 - **Not built yet** marks what is decided and not in this compiler, so nothing on a page
   is a promise the compiler doesn't keep. What a host's backend runs is the host's: the
   generic backend that data-only hosts use can't carry a few things, which the checker
-  refuses where they are written (P0980 to P0988), and each page says which.
+  refuses where they are written (P0980 to P0989), and each page says which.
 
 To check the reference after a change:
 

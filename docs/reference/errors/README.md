@@ -318,5 +318,6 @@ doesn't declare, or it is the compiler's own failure) says why instead.
 | [P0986](p09b.md#p0986-an-upgrade-on-a-host-that-saves-no-older-copy) | error | An `upgrade` on a host that saves no older copy | `patina-sema/limits.rs` |
 | [P0987](p09b.md#p0987-a-persisted-var-of-a-type-the-host-doesnt-keep) | error | A persisted var of a type the host doesn't keep | `patina-sema/limits.rs` |
 | [P0988](p09b.md#p0988-print-on-a-host-with-nowhere-to-print) | error | `print` on a host with nowhere to print | `patina-sema/limits.rs` |
+| [P0989](p09b.md#p0989-finding-carriers-the-host-cant-find) | error | Finding carriers the host can't find | `patina-sema/limits.rs` |
 | [P0990](p09b.md#p0990-the-compiler-could-not-build-a-checked-mod) | error | The compiler could not build a checked mod | `patina-db/lib.rs` |
 | [P0991](p09b.md#p0991-the-compilers-own-check-of-a-rebuild-failed) | error | The compiler's own check of a rebuild failed | `patina-db/lib.rs` |

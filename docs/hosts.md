@@ -165,7 +165,7 @@ scripts that need it, and the link says why.
 | `entry` | `"run"` | the export that runs a body: `func(entry: string) -> s64`, or with `handle: u64` on a host of instances |
 | `print` | a member key | where the core's `print(…)` goes: a member that takes one `string` |
 | `persist` | `{ "load": key, "save": key }` | the members that load and save a var a `persist` modifier marks, keyed `<unit>.<var>`; the load gives an option of the var's type |
-| `instances` | `{ "load": fn, "save": fn }` | one copy of each unit per handle ([Instances](#instances)) |
+| `instances` | `{ "load": fn, "save": fn, "all"?: fn }` | one copy of each unit per handle, and which handles carry a unit ([Instances](#instances)) |
 | `tasks` | `{ "resume", "wake", "rate", "cancel" }` | how paused calls are resumed ([Paused calls](#paused-calls)) |
 | `snapshot` | `{ "save": export, "load": export }` | the exports a host of singletons saves and loads a mod's whole state through |
 
@@ -320,7 +320,22 @@ names the handle among its `receivers` (`"entity": "carrier"`). A run:
 To attach a unit, keep an empty list for it; to detach it, drop the list. The bytes
 start with a hash of the unit's vars: when the vars change (a script was edited), the
 copy starts again at its starting values. A host can't keep both `instances` and
-`persist`. The Bevy host keeps each copy on the entity's `Script` component.
+`persist`. The Bevy host keeps each copy on the entity's `Scripts` component.
+
+A host of instances also carries code that reaches past its own carrier: `other.Health?`
+and `with Health` ask `load` whether a carrier has the unit, and a call of its `pub fn`,
+or a read or write of its `pub var`, runs inside the caller's run on that carrier's
+copy, loaded and saved around it. `world.all(Health)` needs one more function, which
+lists every handle that carries the unit:
+
+```wit
+all: func(unit: string) -> list<u64>;
+```
+
+A var keeps an entity between runs as its handle, on any host: a generic host's handle
+is its lasting id. On a host of singletons, reaching another carrier's unit is refused
+where it is written (P0984), and so is `world.all` on a host whose instances name no
+`all` (P0989).
 
 ## Paused calls
 
@@ -409,7 +424,9 @@ Each of these the checker refuses where a script writes it, with its own code, s
 script that checks links:
 
 - wait on events (P0981; each is a host's own wake);
-- reach another carrier's unit, or another mod's code (P0984);
+- reach another mod's code (P0984), or, without `guest.instances`, another carrier's
+  unit (P0984);
+- find every carrier of a unit without `instances.all`, or find by distance (P0989);
 - draw random numbers (P0982), or keep conserved amounts (P0983);
 - keep a unique value in a var between runs (P0985);
 - run an `upgrade` (P0986: no older copy is saved);

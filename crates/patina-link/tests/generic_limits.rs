@@ -105,7 +105,10 @@ fn the_backend_says_what_it_cant_carry() {
         Lack::EventWaits,
         Lack::Random,
         Lack::Conserved,
-        Lack::RemoteCalls,
+        Lack::ModCalls,
+        Lack::OtherCarriers,
+        Lack::Finding,
+        Lack::FindingNear,
         Lack::KeptVars,
         Lack::Upgrades,
     ] {

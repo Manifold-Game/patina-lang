@@ -103,14 +103,17 @@ pub(super) fn load(bundle: &HostBundle, source: &PreludeSource) -> Result<Loaded
         None => None,
         Some(s) => {
             if by_handle {
-                return Err("host.json: a host that keeps instances holds every unit's state                      already (`guest.instances`), so it names no `guest.snapshot`"
-                    .into());
+                return Err(
+                    "host.json: a host that keeps instances holds every unit's state \
+                     already (`guest.instances`), so it names no `guest.snapshot`"
+                        .into(),
+                );
             }
             super::tasks_load::check_snapshot(&resolve, world, s)?;
             Some((s.save.clone(), s.load.clone()))
         }
     };
-    prelude.limits = super::limits(&calls, tasks.is_some());
+    prelude.limits = super::limits(&calls, instances.as_ref(), tasks.is_some());
     Ok(Loaded {
         prelude,
         resolve,

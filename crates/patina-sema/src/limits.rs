@@ -6,7 +6,7 @@
 //! `guest.tasks` resumes no paused call. A backend says what it can't carry in
 //! [`Limits`], which it puts in the prelude it gives the checker
 //! ([`crate::HostPrelude::limits`]). The checker then refuses each use where it is
-//! written, with a code of its own (P0980 to P0988), so a script its host wouldn't link
+//! written, with a code of its own (P0980 to P0989), so a script its host wouldn't link
 //! is told where and why, and never meets the link's refusal (P0990, which is kept for
 //! the compiler's own bugs).
 //!
@@ -24,11 +24,13 @@
 //! | P0981 | a wait on an event | the event |
 //! | P0982 | `random(…)`, once nothing else is wrong with the call | the call |
 //! | P0983 | a conserved amount type | its declaration |
-//! | P0984 | a call into another mod, or onto a unit on another carrier | the function's name |
+//! | P0984 | a call into another mod | the function's name |
+//! | P0984 | a unit on another carrier: a call or var of it, or asking whether a carrier has it (`?`, `with`) | the call's name, or what asks |
 //! | P0985 | a var whose value the backend can't keep between runs (a unique value) | the var |
 //! | P0986 | an `upgrade(old)`, once nothing else is wrong with it | the `upgrade` |
 //! | P0987 | a persisted var of a type the host doesn't keep | the var |
 //! | P0988 | `print(…)` on a host with nowhere to print | the call |
+//! | P0989 | finding every carrier of a unit (`world.all`, `world.count`, `nearby`), or finding by distance | the find |
 
 use std::collections::BTreeSet;
 
@@ -37,6 +39,8 @@ use patina_syntax::TextRange;
 use crate::diag::Diagnostic;
 use crate::items::UnitSig;
 use crate::prelude::HostPrelude;
+use crate::surface::a;
+use crate::thir::{ExprKind, Node, Stmt, walk};
 use crate::ty::{Repr, Ty};
 
 /// A part of the language a host's backend can't carry. Each is refused at its
@@ -53,10 +57,22 @@ pub enum Lack {
     Random,
     /// A conserved amount type (P0983). The host keeps no amounts.
     Conserved,
-    /// A call into another mod's code, or onto a unit on another carrier (P0984). The
-    /// host links one mod's component alone, and runs a unit's code only on its own
-    /// carrier.
-    RemoteCalls,
+    /// A call into another mod's code (P0984). The host links one mod's component
+    /// alone.
+    ModCalls,
+    /// A unit on another carrier (P0984): a call of its function or a read or write
+    /// of its `pub var`, and asking whether a carrier has it (`other.Health?`, `with
+    /// Health`). The host keeps one copy of each unit, so its code runs only on its
+    /// own carrier. A host that keeps a copy for each carrier (the generic backend's
+    /// `guest.instances`) carries it.
+    OtherCarriers,
+    /// Finding every carrier of a unit (P0989): `world.all(Unit)`, `world.count`,
+    /// `nearby`. The host names no list of the carriers (the generic backend's
+    /// `guest.instances.all`).
+    Finding,
+    /// Finding by distance (P0989): `world.all(…, within:, of:)`, `nearby`. The host
+    /// knows no carrier's place.
+    FindingNear,
     /// A var whose value the backend keeps between runs only if it is plain (P0985):
     /// numbers, quantities, bools, strings, enums, structs, entities, optionals, lists
     /// and maps of these, host handles and the host's points and number layouts. A unique
@@ -192,7 +208,7 @@ pub fn refusal(lack: Lack, at: TextRange, what: &str) -> Option<Diagnostic> {
             "this host draws no random numbers, so `random` can't be called here",
         )
         .help("compute the value from what the script keeps, or ask the host for one through a function it offers"),
-        Lack::RemoteCalls => return None,
+        Lack::ModCalls | Lack::OtherCarriers | Lack::Finding | Lack::FindingNear => return None,
         Lack::Printing => Diagnostic::error(
             "P0988",
             at,
@@ -209,9 +225,9 @@ pub fn refusal(lack: Lack, at: TextRange, what: &str) -> Option<Diagnostic> {
     })
 }
 
-/// The refusal of a call (`earn`) onto a unit the host can't reach from here
-/// ([`Lack::RemoteCalls`]): another mod's (`module`), or one on another carrier
-/// (`carrier`, the host's noun for it).
+/// The refusal of a call (`earn`) onto a unit the host can't reach from here:
+/// another mod's (`module`, [`Lack::ModCalls`]), or one on another carrier
+/// (`carrier`, the host's noun for it, [`Lack::OtherCarriers`]).
 pub fn remote_refusal(
     at: TextRange,
     name: &str,
@@ -233,6 +249,86 @@ pub fn remote_refusal(
         ),
     };
     Diagnostic::error("P0984", at, message).help(help)
+}
+
+/// What a body reaches past its own carrier that `prelude`'s limits refuse, built in
+/// more places than the checker types it: asking whether a carrier carries units
+/// (`with Health`, in a match arm, an `if let` or a loop's filter;
+/// [`Lack::OtherCarriers`], P0984), and finding by distance ([`Lack::FindingNear`],
+/// P0989). The checker refuses the rest where it types them: a call onto another
+/// carrier's unit ([`remote_refusal`]), `other.Health?` ([`carried_refusal`]) and
+/// finding every carrier of a unit ([`finding_refusal`]). It asks this of a body with
+/// no other error, so a limit never hides a script's own mistake.
+pub fn reaches(prelude: &HostPrelude, stmts: &[Stmt]) -> Vec<Diagnostic> {
+    let limits = &prelude.limits;
+    let (others, near) = (
+        limits.lacks(Lack::OtherCarriers),
+        limits.lacks(Lack::FindingNear),
+    );
+    let mut out = Vec::new();
+    if !(others || near) {
+        return out;
+    }
+    let words = prelude.words();
+    let (carrier, holder) = (words.noun("carrier"), words.noun("holder"));
+    walk(stmts, &mut |node| {
+        let Node::Expr(e) = node else { return true };
+        match &e.kind {
+            ExprKind::Has { with, .. } if others => {
+                let names: Vec<&str> = with.iter().map(String::as_str).collect();
+                out.push(carried_refusal(e.range, &names, carrier, holder));
+            }
+            ExprKind::Query {
+                region: Some(_), ..
+            } if near => {
+                out.push(
+                    Diagnostic::error(
+                        "P0989",
+                        e.range,
+                        format!(
+                            "this host knows no {carrier}'s place, so it can't find one by distance"
+                        ),
+                    )
+                    .help("find them all, and measure how far each one is"),
+                );
+            }
+            _ => {}
+        }
+        true
+    });
+    out
+}
+
+/// P0984 at `at`: asking whether a carrier carries `units` (`other.Health?`, `with
+/// Health`), on a host that keeps one copy of each unit ([`Lack::OtherCarriers`]).
+/// `carrier` and `holder` are the host's nouns.
+pub fn carried_refusal(at: TextRange, units: &[&str], carrier: &str, holder: &str) -> Diagnostic {
+    let names = units
+        .iter()
+        .map(|u| format!("`{u}`"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    Diagnostic::error(
+        "P0984",
+        at,
+        format!(
+            "this host can't say whether {} carries {names}: it keeps one copy of each {holder}, on its own {carrier}",
+            a(carrier)
+        ),
+    )
+    .help("do the work in the unit's own code, or name a unit on this one with `needs`")
+}
+
+/// P0989 at `at`: finding every carrier of `unit` (`world.all`, `world.count`,
+/// `nearby`) on a host that lists none ([`Lack::Finding`]). `carrier` is the host's
+/// noun.
+pub fn finding_refusal(at: TextRange, unit: &str, carrier: &str) -> Diagnostic {
+    Diagnostic::error(
+        "P0989",
+        at,
+        format!("this host keeps no list of what carries `{unit}`, so it can't find every {carrier} that does"),
+    )
+    .help(format!("keep each {carrier} you need in a var as your code meets it"))
 }
 
 /// What only the whole mod's declarations say of `prelude`'s limits: each conserved

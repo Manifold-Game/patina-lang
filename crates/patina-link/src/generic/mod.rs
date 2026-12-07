@@ -170,22 +170,37 @@ impl GenericBackend {
 }
 
 /// What the generic backend can't carry for a host whose `guest` section routes
-/// `calls`, and which resumes paused calls when `tasks`: waits on events, random
-/// numbers, conserved amounts, calls into another mod or onto another carrier,
-/// vars beyond plain values and upgrades, always; code that pauses on a host with no
+/// `calls`, which keeps `instances` when it names `guest.instances`, and which
+/// resumes paused calls when `tasks`. Always: waits on events, random numbers,
+/// conserved amounts, calls into another mod, finding by distance, vars beyond plain
+/// values and upgrades. On a host that keeps no instances, reaching a unit on another
+/// carrier (it keeps one copy of each unit), and on one whose instances name no
+/// `all`, finding every carrier of a unit. Code that pauses on a host with no
 /// `guest.tasks`, and `print` on one with no `guest.print`. A persisted var is kept
 /// only of the type `guest.persist` loads, and none without it. The checker refuses
 /// each where it is written, so none reaches [`link`] as its refusal.
-pub(super) fn limits(calls: &guest::GuestCalls, tasks: bool) -> Limits {
+pub(super) fn limits(
+    calls: &guest::GuestCalls,
+    instances: Option<&InstanceCalls>,
+    tasks: bool,
+) -> Limits {
     let mut lacks: BTreeSet<Lack> = [
         Lack::EventWaits,
         Lack::Random,
         Lack::Conserved,
-        Lack::RemoteCalls,
+        Lack::ModCalls,
+        Lack::FindingNear,
         Lack::KeptVars,
         Lack::Upgrades,
     ]
     .into();
+    match instances {
+        None => lacks.extend([Lack::OtherCarriers, Lack::Finding]),
+        Some(i) if i.all.is_none() => {
+            lacks.insert(Lack::Finding);
+        }
+        Some(_) => {}
+    }
     if !tasks {
         lacks.insert(Lack::Pausing);
     }
