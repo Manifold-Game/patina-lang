@@ -258,7 +258,7 @@ fn handler(h: &HandlerSig, s: &mut Sides) {
         params,
         qualified,
         member_index,
-        predicted,
+        rollback,
         action,
         source,
         every,
@@ -269,8 +269,8 @@ fn handler(h: &HandlerSig, s: &mut Sides) {
     s.what(request);
     s.what(block_timer);
     s.what(source);
-    s.what(&(predicted.is_some(), action, params.len()));
-    s.place(&(event_range, predicted));
+    s.what(&(rollback.is_some(), action, params.len()));
+    s.place(&(event_range, rollback));
     for p in params {
         param(p, s);
     }
@@ -304,7 +304,7 @@ fn component(c: &UnitSig, s: &mut Sides) {
         handlers,
         upgrade: up,
         holder,
-        client,
+        local_side,
         side,
         offers,
         // Read only by the mod's own check, which its file's text reruns.
@@ -330,7 +330,7 @@ fn component(c: &UnitSig, s: &mut Sides) {
         file,
         holder,
         side,
-        client.is_some(),
+        local_side.is_some(),
         up.is_some(),
         foreign,
     ));
@@ -366,7 +366,7 @@ fn component(c: &UnitSig, s: &mut Sides) {
     s.place(&offers.iter().map(|(_, at)| *at).collect::<Vec<_>>());
     s.what(&(vars.len(), settings.len(), needs.len(), events.len()));
     s.what(&(fns.len(), handlers.len()));
-    s.place(&(name_range, client));
+    s.place(&(name_range, local_side));
     vars.iter().for_each(|v| var(v, s));
     settings.iter().for_each(|x| setting(x, s));
     // A file's top-level constants [D4]: said only when there are some, so every
@@ -442,7 +442,7 @@ pub fn host(prelude: &HostPrelude) -> Key {
         members,
         events,
         globals,
-        server_assets,
+        authority_assets,
         surface,
         limits,
         // What a mod's build adds: none of the host's own.
@@ -483,7 +483,7 @@ pub fn host(prelude: &HostPrelude) -> Key {
     // These hold no source positions of the mod, and their `Debug` text names every
     // field they have.
     key(&format!(
-        "{types:?}{members:?}{events:?}{globals:?}{server_assets:?}{text_per_reader}{surface:?}{limits:?}"
+        "{types:?}{members:?}{events:?}{globals:?}{authority_assets:?}{text_per_reader}{surface:?}{limits:?}"
     ))
 }
 
@@ -499,7 +499,7 @@ pub fn types(prelude: &HostPrelude, host: Key, s: &mut Sides) {
         members,
         events,
         globals,
-        server_assets: _,
+        authority_assets: _,
         // The host's words and limits: hashed in [`host`].
         surface: _,
         limits: _,

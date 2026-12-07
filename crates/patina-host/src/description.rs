@@ -52,7 +52,7 @@ pub struct Member {
     pub call_modes: Vec<String>,
     /// What predicted code may do with it: `route`, `read` or `server`
     /// (script-host-predicted §3); empty from a host that doesn't say.
-    pub predicted: String,
+    pub rollback: String,
 }
 
 /// An event a built-in type raises.
@@ -94,9 +94,9 @@ pub struct HostDescription {
     pub assets: BTreeMap<String, String>,
     /// For each asset kind, whether the player's machine knows its registry too,
     /// so predicted code resolves an asset of that kind alike on both machines
-    /// (`assets_predicted`). `None` when the description has no such table: an
+    /// (`rollback_assets`). `None` when the description has no such table: an
     /// engine from before it, where only the server resolves any.
-    pub assets_predicted: Option<BTreeMap<String, bool>>,
+    pub rollback_assets: Option<BTreeMap<String, bool>>,
     /// What the host says of brain hooks (`exports.brain_hooks`, E10, E12); `None`
     /// from a host that publishes no tables.
     pub brain_hooks: Option<BrainHooks>,
@@ -339,7 +339,7 @@ impl HostDescription {
                             record: m["record"].as_str().unwrap_or("").to_string(),
                             effect: Effect::parse(m["effect"].as_str().unwrap_or("")),
                             sides: m["sides"].as_str().unwrap_or("").to_string(),
-                            predicted: m["predicted"].as_str().unwrap_or("").to_string(),
+                            rollback: m["predicted"].as_str().unwrap_or("").to_string(),
                             call_modes: m["call_modes"]
                                 .as_array()
                                 .map(|a| {
@@ -376,7 +376,7 @@ impl HostDescription {
             }
         }
         if let Some(table) = j["assets_predicted"].as_object() {
-            out.assets_predicted = Some(
+            out.rollback_assets = Some(
                 table
                     .iter()
                     .map(|(kind, on)| (kind.clone(), on.as_bool().unwrap_or(false)))
@@ -475,8 +475,8 @@ impl HostDescription {
     /// Whether predicted code can resolve an asset of `kind` outside `server { }`:
     /// both machines know the kind's registry. A kind the table does not name, and
     /// every kind when there is no table, is the server's alone.
-    pub fn asset_predicted(&self, kind: &str) -> bool {
-        self.assets_predicted
+    pub fn rollback_asset(&self, kind: &str) -> bool {
+        self.rollback_assets
             .as_ref()
             .and_then(|t| t.get(kind))
             .copied()
@@ -487,12 +487,12 @@ impl HostDescription {
     /// (`manifold:entity/entity#players-in`, no version) outside `server { }`:
     /// `route`, `read` or `server`, as the description says of the member that is
     /// that function. `None` when no member is.
-    pub fn predicted_of(&self, function: &str) -> Option<&str> {
+    pub fn rollback_of(&self, function: &str) -> Option<&str> {
         self.types
             .values()
             .flat_map(|k| k.members.values())
             .find(|m| m.function == function)
-            .map(|m| m.predicted.as_str())
+            .map(|m| m.rollback.as_str())
     }
 
     pub fn member(&self, kind: &str, name: &str) -> Result<&Member, String> {
@@ -511,5 +511,5 @@ impl HostDescription {
 }
 
 #[cfg(test)]
-#[path = "../tests/src/description_assets_predicted_test.rs"]
-mod assets_predicted_tests;
+#[path = "../tests/src/description_rollback_assets_test.rs"]
+mod rollback_assets_tests;

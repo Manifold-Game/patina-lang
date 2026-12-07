@@ -49,7 +49,7 @@ pub struct MethodSig {
     pub result: SurfaceTy,
     pub id: BindingId,
     /// Whether it may run only on the server.
-    pub server_only: bool,
+    pub authority_only: bool,
     /// Whether code that computes only (H3) may call it.
     pub computes_only: bool,
     pub doc: String,

@@ -23,7 +23,7 @@ use crate::ty::Ty;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Audience {
     /// A plain `var`: the server only.
-    Server,
+    Authority,
     /// `sync`: everyone who can see the entity.
     Public,
     /// `sync(owner)`: the owning player.
@@ -43,7 +43,7 @@ impl Audience {
     /// a team kind's is `team-` and its type id in 16 hex digits.
     pub fn part_suffix(self) -> Option<String> {
         match self {
-            Audience::Server => None,
+            Audience::Authority => None,
             Audience::Public => Some("public".into()),
             Audience::Owner => Some("owner".into()),
             Audience::Viewers => Some("viewers".into()),
@@ -58,7 +58,7 @@ impl Audience {
 
     /// Whether every machine that sees the entity has the var (`sync`), or its
     /// owner's (`sync(owner)`): what client code may read [P6].
-    pub fn client_readable(self) -> bool {
+    pub fn local_readable(self) -> bool {
         matches!(self, Audience::Public | Audience::Owner)
     }
 }
@@ -564,7 +564,7 @@ pub struct HandlerSig {
     pub member_index: usize,
     /// `predicted on …`: it also runs on the presser's machine, at once; the
     /// `predicted` keyword's range [P2].
-    pub predicted: Option<TextRange>,
+    pub rollback: Option<TextRange>,
     /// The input action it hears (`on press(@game:cast)`), by key [P1].
     pub action: Option<String>,
     /// The setting whose placed thing raises the event it hears
@@ -943,7 +943,7 @@ pub struct UnitSig {
     pub holder: Holder,
     /// A side modifier that puts it on the local side (Manifold's `client
     /// component`): the word, if written [P6].
-    pub client: Option<TextRange>,
+    pub local_side: Option<TextRange>,
     /// The side its code runs on: its kind's side ([`crate::surface::Words::kind_side`]),
     /// or the side a modifier puts it on. The authority's for anything else.
     pub side: SideRole,
@@ -1167,7 +1167,7 @@ impl FileItems {
             }
             for hd in &c.handlers {
                 put(&hd.qualified);
-                put(&format!("{:?} {}", hd.script, hd.predicted.is_some()));
+                put(&format!("{:?} {}", hd.script, hd.rollback.is_some()));
                 for p in &hd.params {
                     put(&p.name);
                     put(&format!("{:?}{:?}{:?}", p.ty, p.filter, p.with));
@@ -1222,7 +1222,8 @@ impl ItemCx<'_> {
 
     /// A written type, `T?` included: `None` (reported) when it names nothing.
     pub fn type_ref(&self, t: ast::TypeRef<'_>, diags: &mut Vec<Diagnostic>) -> Option<Ty> {
-        written_type_in(self.prelude, self.file, self.conserved, t, diags).filter(|ty| !ty.is_error())
+        written_type_in(self.prelude, self.file, self.conserved, t, diags)
+            .filter(|ty| !ty.is_error())
     }
 
     /// A type named in source: a built-in, the prelude's, or one of the mod's amounts.
@@ -2050,7 +2051,7 @@ pub fn event_values(
         .collect();
     for c in components.iter_mut() {
         let file = c.file.clone();
-        let client = c.client.is_some();
+        let local_side = c.local_side.is_some();
         for hi in 0..c.handlers.len() {
             let h = &mut c.handlers[hi];
             let Some((owner, event)) = h.script.clone() else {
@@ -2058,7 +2059,7 @@ pub fn event_values(
             };
             // Client code hears an event only on the machines it reaches: a `sync`
             // event of a component it needs [C9].
-            if client
+            if local_side
                 && declared
                     .iter()
                     .any(|(o, e, _, synced)| *o == owner && *e == event && !synced)
@@ -2080,7 +2081,7 @@ pub fn event_values(
             // A trait's event gives the thing that raised it [crossmod-1 E1]. It is
             // raised on the server.
             let of_trait = owner_trait(&owner).and_then(|t| traits.iter().rposition(|x| *x == t));
-            if client && of_trait.is_some() {
+            if local_side && of_trait.is_some() {
                 out.push((
                     file.clone(),
                     Diagnostic::error(
@@ -2141,7 +2142,7 @@ pub fn event_values(
                 // A trait's event's value narrows too: what its offerers raise is the
                 // trait's to say, and a hearer filters it as it would one of the
                 // mod's own [T7; P0503].
-                if p.ty.is_narrowed() && ty.is_carrier() && !client {
+                if p.ty.is_narrowed() && ty.is_carrier() && !local_side {
                     p.filter = Some(p.ty);
                     continue;
                 }
@@ -2392,7 +2393,7 @@ pub fn waiting_timers(components: &mut [UnitSig]) {
                     // No text names it: a hover or a rename never finds it.
                     name_range: TextRange::new(h.event_range.start, h.event_range.start),
                     ty: Ty::opt(Ty::Task),
-                    audience: Audience::Server,
+                    audience: Audience::Authority,
                     init: Const::None,
                     was: Vec::new(),
                     public: false,
@@ -2624,7 +2625,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                 name.text.clone()
             }
         };
-        let side = match comp.client {
+        let side = match comp.local_side {
             Some(_) => SideRole::Local,
             None => words.kind_side(comp.kind),
         };
@@ -2640,7 +2641,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
             handlers: Vec::new(),
             upgrade: None,
             holder,
-            client: comp.client,
+            local_side: comp.local_side,
             side,
             offers: Vec::new(),
             unknown_offers: false,
@@ -2748,27 +2749,28 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                 // A member whose declaration is a mistake (reported) stays declared,
                 // of no type, so that each use of it is not one more error.
                 Member::Var(v) => {
-                    let broken = match var_sig(v, cx, sig.client.is_some(), &mut out.diagnostics) {
-                        Some(var) => {
-                            sig.vars.push(var);
-                            false
-                        }
-                        None => {
-                            let Some(n) = v.name() else { continue };
-                            sig.vars.push(VarSig {
-                                name: n.text.clone(),
-                                name_range: n.range,
-                                ty: Ty::Error,
-                                audience: Audience::Server,
-                                init: Const::Int(0),
-                                was: Vec::new(),
-                                public: false,
-                                held: None,
-                                persist: false,
-                            });
-                            true
-                        }
-                    };
+                    let broken =
+                        match var_sig(v, cx, sig.local_side.is_some(), &mut out.diagnostics) {
+                            Some(var) => {
+                                sig.vars.push(var);
+                                false
+                            }
+                            None => {
+                                let Some(n) = v.name() else { continue };
+                                sig.vars.push(VarSig {
+                                    name: n.text.clone(),
+                                    name_range: n.range,
+                                    ty: Ty::Error,
+                                    audience: Audience::Authority,
+                                    init: Const::Int(0),
+                                    was: Vec::new(),
+                                    public: false,
+                                    held: None,
+                                    persist: false,
+                                });
+                                true
+                            }
+                        };
                     let step = ItemStep::Var {
                         member: v,
                         index: sig.vars.len() - 1,
@@ -2878,7 +2880,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                             }
                             params.push((pn.text.clone(), ty));
                         }
-                        let synced = cx.words().sync(e.modifiers()).map(|s| match s.audience.as_deref() {
+                        let synced = cx.words().replicate(e.modifiers()).map(|s| match s.audience.as_deref() {
                             None => Audience::Public,
                             Some("owner") => Audience::Owner,
                             Some(other) => {
@@ -2893,7 +2895,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                                 Audience::Public
                             }
                         });
-                        if let (Some(_), Some(s)) = (synced, cx.words().sync(e.modifiers())) {
+                        if let (Some(_), Some(s)) = (synced, cx.words().replicate(e.modifiers())) {
                             // A per-handle kind's events (Manifold's block's) have no
                             // entity to reach another machine on.
                             if sig.is(KindClass::PerHandle) {
@@ -3086,7 +3088,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                         // its body is a function of its own, which waits like any
                         // other [M2; decided under the owner's delegation, 2026-11-11].
                         // Editor code never waits (P0951): its handlers run at once.
-                        if hs.predicted.is_none()
+                        if hs.rollback.is_none()
                             && !sig.on_editor()
                             && let Some(body) = h.body()
                         {
@@ -3239,9 +3241,9 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
         // A predicted handler runs on the presser's machine when its component is
         // there, and a component is there by what that machine has of it: a synced
         // var or a setting [P2]. With neither, the handler could never run there.
-        if !sig.vars.iter().any(|v| v.audience != Audience::Server)
+        if !sig.vars.iter().any(|v| v.audience != Audience::Authority)
             && sig.settings.is_empty()
-            && let Some(at) = sig.handlers.iter().find_map(|h| h.predicted)
+            && let Some(at) = sig.handlers.iter().find_map(|h| h.rollback)
         {
             out.diagnostics.push(
                 Diagnostic::error(
@@ -3382,7 +3384,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
             handlers: Vec::new(),
             upgrade: None,
             holder,
-            client: None,
+            local_side: None,
             side: SideRole::Authority,
             offers: Vec::new(),
             unknown_offers: false,
@@ -3585,7 +3587,7 @@ fn top_level(
         handlers: Vec::new(),
         upgrade: None,
         holder: Holder::Free,
-        client: None,
+        local_side: None,
         side: SideRole::Authority,
         offers: Vec::new(),
         unknown_offers: false,
@@ -4483,7 +4485,7 @@ fn needs_and_events(prelude: &HostPrelude, components: &[UnitSig]) -> Vec<(Strin
                 .find(|x| x.name == n.component)
                 .and_then(|x| x.foreign.as_deref())
             {
-                if c.client.is_some() || c.is(KindClass::PerHandle) {
+                if c.local_side.is_some() || c.is(KindClass::PerHandle) {
                     out.push((
                         c.file.clone(),
                         Diagnostic::error(
@@ -5038,7 +5040,7 @@ pub fn unoffered_trait_holders(prelude: &HostPrelude, components: &[UnitSig]) ->
             handlers: Vec::new(),
             upgrade: None,
             holder: Holder::Kind(kind),
-            client: None,
+            local_side: None,
             side: SideRole::Authority,
             offers: vec![(t, tr.name_range)],
             unknown_offers: false,
@@ -5262,19 +5264,19 @@ fn broken(node: &SyntaxNode) -> bool {
 fn var_sig(
     v: ast::VarMember<'_>,
     cx: &ItemCx<'_>,
-    client: bool,
+    local_side: bool,
     diags: &mut Vec<Diagnostic>,
 ) -> Option<VarSig> {
     if broken(v.syntax()) {
-        return var_sig_in(v, cx, client, &mut Vec::new());
+        return var_sig_in(v, cx, local_side, &mut Vec::new());
     }
-    var_sig_in(v, cx, client, diags)
+    var_sig_in(v, cx, local_side, diags)
 }
 
 fn var_sig_in(
     v: ast::VarMember<'_>,
     cx: &ItemCx<'_>,
-    client: bool,
+    local_side: bool,
     diags: &mut Vec<Diagnostic>,
 ) -> Option<VarSig> {
     let name = v.name()?;
@@ -5284,8 +5286,8 @@ fn var_sig_in(
         .words()
         .modifier(v.modifiers(), ModifierClass::Persist)
         .is_some();
-    let audience = match cx.words().sync(v.modifiers()) {
-        None => Audience::Server,
+    let audience = match cx.words().replicate(v.modifiers()) {
+        None => Audience::Authority,
         Some(s) => match s.audience.as_deref() {
             None => Audience::Public,
             Some("owner") => Audience::Owner,
@@ -5368,7 +5370,7 @@ fn var_sig_in(
             Some(ty) if holds_handle(ty) => {
                 // A world is the server's to name, and any component may keep one
                 // [O8; experience-worlds].
-                if client || !machine_local(cx.prelude, ty) {
+                if local_side || !machine_local(cx.prelude, ty) {
                     return Some((ty, at));
                 }
                 // An item's id lasts the session, and a server component's vars
@@ -5404,7 +5406,7 @@ fn var_sig_in(
             // component's var can't keep one; a client component's, which doesn't
             // save, may [O6; item-id].
             Some(ty) if matches!(ty, Ty::Map(kv) if is_item_id(cx.prelude, kv.0)) => {
-                if client {
+                if local_side {
                     return Some((ty, at));
                 }
                 diags.push(
@@ -7989,11 +7991,12 @@ pub fn written_type_in(
     t: ast::TypeRef<'_>,
     diags: &mut Vec<Diagnostic>,
 ) -> Option<Ty> {
-    let written_type =
-        |prelude: &HostPrelude,
-         conserved: &[String],
-         t: ast::TypeRef<'_>,
-         diags: &mut Vec<Diagnostic>| { written_type_in(prelude, file, conserved, t, diags) };
+    let written_type = |prelude: &HostPrelude,
+                        conserved: &[String],
+                        t: ast::TypeRef<'_>,
+                        diags: &mut Vec<Diagnostic>| {
+        written_type_in(prelude, file, conserved, t, diags)
+    };
     let optional = |ty: Ty| if t.optional() { Ty::opt(ty) } else { ty };
     // `[int: Listing]` [A5]. Its keys are ints, strings or players [rung 13].
     if t.is_map() {
@@ -8747,7 +8750,7 @@ fn handler_sig(
             params: Vec::new(),
             qualified: format!("{component}.{form}"),
             member_index,
-            predicted: None,
+            rollback: None,
             action: None,
             source: None,
             every: Some(form.clone()),
@@ -8785,7 +8788,7 @@ fn handler_sig(
             params: Vec::new(),
             qualified: format!("{component}.start"),
             member_index,
-            predicted: None,
+            rollback: None,
             action: None,
             source: None,
             every: Some("start".to_string()),
@@ -8826,7 +8829,7 @@ fn handler_sig(
             params: Vec::new(),
             qualified: format!("{component}.every {text}"),
             member_index,
-            predicted: None,
+            rollback: None,
             action: None,
             source: None,
             every: Some(text),
@@ -8944,7 +8947,7 @@ fn handler_sig(
             params,
             qualified: format!("{component}.{event_name}"),
             member_index,
-            predicted: None,
+            rollback: None,
             action: None,
             source,
             every: None,
@@ -9142,12 +9145,12 @@ fn handler_sig(
             held: None,
         });
     }
-    let predicted = prelude
+    let rollback = prelude
         .words()
         .marked(h.modifiers(), ModifierClass::Rollback)
         .map(|t| t.range);
     // A rollback modifier stands only on the events its profile lists.
-    if let Some(p) = predicted
+    if let Some(p) = rollback
         && !rollback_hears(host, &event_name)
     {
         diags.push(crate::diag::common::rollback_on_wrong_event(
@@ -9168,7 +9171,7 @@ fn handler_sig(
         params,
         qualified,
         member_index,
-        predicted,
+        rollback,
         action,
         source: None,
         every: None,
@@ -9360,7 +9363,7 @@ fn request_sig(
             &event,
         ));
     }
-    if sig.client.is_some() {
+    if sig.local_side.is_some() {
         diags.push(crate::diag::common::local_hears(cx.words(), range, &event));
     }
     let mut params = Vec::new();
@@ -9479,7 +9482,7 @@ fn request_sig(
         params,
         qualified: format!("{component}.{event}"),
         member_index,
-        predicted: None,
+        rollback: None,
         action: None,
         source: None,
         every: None,

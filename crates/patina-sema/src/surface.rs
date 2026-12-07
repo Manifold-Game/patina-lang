@@ -26,7 +26,7 @@ const NOT_PATINA: &str = patina_syntax::NOT_PATINA;
 /// A replicate modifier as written (`sync`, `sync(owner)`): who a var's value, or an
 /// event's raises, reach [C4, C9].
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SyncSpec {
+pub struct ReplicateSpec {
     pub range: TextRange,
     /// `None` for no word in brackets; the meaning the profile gives a listed word
     /// (`owner`, `viewers`), else the word as written (a component's name).
@@ -129,7 +129,10 @@ impl<'p> Words<'p> {
     }
 
     /// The replicate modifier among `mods` (`sync(owner)`), and who it reaches.
-    pub fn sync<'a>(self, mods: impl IntoIterator<Item = ast::Modifier<'a>>) -> Option<SyncSpec> {
+    pub fn replicate<'a>(
+        self,
+        mods: impl IntoIterator<Item = ast::Modifier<'a>>,
+    ) -> Option<ReplicateSpec> {
         let m = self.modifier(mods, ModifierClass::Replicate)?;
         let decl = self.0.modifier(&m.word()?.text)?;
         let audience = m.arg().map(|a| {
@@ -139,7 +142,7 @@ impl<'p> Words<'p> {
                 .cloned()
                 .unwrap_or_else(|| a.text.clone())
         });
-        Some(SyncSpec {
+        Some(ReplicateSpec {
             range: m.range(),
             audience,
         })

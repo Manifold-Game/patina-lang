@@ -502,7 +502,10 @@ impl Interface {
                 let Some(name) = c.name() else { continue };
                 for m in c.members() {
                     if let ast::Member::Var(v) = m
-                        && host.sync(v.modifiers()).and_then(|s| s.audience).as_deref()
+                        && host
+                            .replicate(v.modifiers())
+                            .and_then(|s| s.audience)
+                            .as_deref()
                             == Some("viewers")
                         && let Some(vn) = v.name()
                     {

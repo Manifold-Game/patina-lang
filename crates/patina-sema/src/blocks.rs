@@ -1145,7 +1145,7 @@ pub fn needed_by_block(
     let at = need.component_range;
     let name = &held.name;
     let mut why: Vec<String> = Vec::new();
-    if held.client.is_some() {
+    if held.local_side.is_some() {
         why.push(format!(
             "`{name}` is client code, which runs on players' machines"
         ));
@@ -1187,7 +1187,8 @@ pub fn needed_by_block(
     // Coins are kept in the engine's cells on the block, which are not sent: a
     // `sync var` of them would show players nothing [B3].
     if let Some(v) = held.vars.iter().find(|v| {
-        matches!(v.ty, crate::ty::Ty::Conserved(_)) && v.audience != crate::items::Audience::Server
+        matches!(v.ty, crate::ty::Ty::Conserved(_))
+            && v.audience != crate::items::Audience::Authority
     }) {
         why.push(format!(
             "`{name}.{}` keeps coins on a block's cell, which players' machines are not sent: write `var`",

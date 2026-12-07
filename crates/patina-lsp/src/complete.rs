@@ -27,8 +27,8 @@
 use patina_backend::BodyRef;
 use patina_db::Analysis;
 use patina_sema::dialect::Offer;
-use patina_sema::prelude::HostMember;
 use patina_sema::kinds::KindClass;
+use patina_sema::prelude::HostMember;
 use patina_sema::thir::StrOp;
 use patina_sema::{Names, Ty, UnitSig};
 use serde_json::{Value, json};
@@ -1084,9 +1084,11 @@ pub fn sig_on(a: &Analysis, ty: Ty, name: &str) -> Option<Sig> {
     // The forms of the member that code writes under its name (the profile's
     // `written_as`; Manifold's `world.block_at(p, as: @kind)`, the cell read as that
     // type [B6; blocks-1]).
-    for form in a.prelude.members.iter().filter(|b| {
-        b.receiver == m.receiver && a.prelude.surface.written_as(&b.name) == Some(name)
-    }) {
+    for form in
+        a.prelude.members.iter().filter(|b| {
+            b.receiver == m.receiver && a.prelude.surface.written_as(&b.name) == Some(name)
+        })
+    {
         sig.more.push(host_call_sig(a, head.clone(), form));
     }
     Some(sig)

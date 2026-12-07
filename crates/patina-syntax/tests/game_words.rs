@@ -81,10 +81,6 @@
 //!   `world`/`world.players` receivers, `draw.text` and `spawn`, and `items.rs`'s
 //!   `part`: members the checker's own rules (tags, carried members, text, spawned
 //!   names, gizmo parts) still find by target; each wants a lowering flag.
-//! - `client`, `server`, `predicted`, `sync`: the side and audience model of
-//!   `items.rs` and `prelude.rs` (`Audience`, `client` vars, `SyncSpec`, the
-//!   prelude's predicted descriptions, server assets), which the profile's sides
-//!   name but the checker still reads by these words.
 //! - `request`: `on request`'s handlers (`items.rs`) and their senders and records
 //!   (`instances.rs`), a trigger family the core reads by its word.
 //! - `team`: team kinds (`TeamKind`, `team_kind_named`) and team checks in
@@ -106,6 +102,15 @@
 //! - `patina-db.amount`: the `amounts` line of the reload shape's text
 //!   (`reload::ReloadShape`), which a build reads back from the last one's.
 //! - `editor` in `patina-host` and `patina-db`: the side role, as in the checker.
+//! - `patina-host.predicted`: the `predicted` column of a host's description
+//!   (`description.rs`), a key the host writes; the core reads it into
+//!   `Member::rollback`, the rollback modifier's rules.
+//! - `patina-db.server`: the `server` sent-to word of the reload shape's part
+//!   lines (`reload::ReloadShape`), which a build reads back from the last one's,
+//!   as with `amounts`.
+//! - `patina-ir.sync`: the remote part a guest reads a synced var's frame from
+//!   (`remote_part_name(component, "sync")`), beside `owner` and `settings`: the
+//!   import the host names; it leaves when remote parts are named by the profile.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;

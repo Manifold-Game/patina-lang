@@ -10,13 +10,13 @@ fn the_description_says_which_asset_kinds_both_machines_know() {
                 "assets_predicted": {"sound": true, "loot_table": false}}"#,
     )
     .unwrap();
-    assert!(with.asset_predicted("sound"));
-    assert!(!with.asset_predicted("loot_table"));
-    assert!(!with.asset_predicted("tag"), "not named: the server's");
-    assert!(with.assets_predicted.is_some());
+    assert!(with.rollback_asset("sound"));
+    assert!(!with.rollback_asset("loot_table"));
+    assert!(!with.rollback_asset("tag"), "not named: the server's");
+    assert!(with.rollback_assets.is_some());
 
     let without =
         HostDescription::parse(r#"{"kinds": {}, "assets": {"sound": "a:sound"}}"#).unwrap();
-    assert!(without.assets_predicted.is_none());
-    assert!(!without.asset_predicted("sound"));
+    assert!(without.rollback_assets.is_none());
+    assert!(!without.rollback_asset("sound"));
 }

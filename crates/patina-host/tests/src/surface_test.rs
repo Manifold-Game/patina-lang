@@ -177,16 +177,13 @@ fn a_kind_names_its_receivers_and_a_profile_its_host_forms() {
 
 #[test]
 fn a_member_is_written_under_another_name() {
-    let p = SurfaceProfile::parse(
-        r#"{ "version": 1, "written_as": { "tile_as": "tile_at" } }"#,
-    )
-    .expect("a profile");
+    let p = SurfaceProfile::parse(r#"{ "version": 1, "written_as": { "tile_as": "tile_at" } }"#)
+        .expect("a profile");
     assert_eq!(p.written_as("tile_as"), Some("tile_at"));
     assert_eq!(p.written_as("tile_at"), None);
-    let twice = SurfaceProfile::parse(
-        r#"{ "version": 1, "written_as": { "tile_as": "tile_near" } }"#,
-    )
-    .expect("a profile");
+    let twice =
+        SurfaceProfile::parse(r#"{ "version": 1, "written_as": { "tile_as": "tile_near" } }"#)
+            .expect("a profile");
     assert!(crate::words::merge([("a", &p), ("b", &twice)]).is_err());
     assert_eq!(
         crate::words::merge([("a", &p), ("b", &p)])

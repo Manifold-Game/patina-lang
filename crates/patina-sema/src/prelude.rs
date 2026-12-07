@@ -38,7 +38,7 @@ pub struct EnumSig {
 /// What predicted code may do with a host binding (P3; the host description's
 /// `predicted` column): the backend fills it in from its host.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub enum Predicted {
+pub enum RollbackUse {
     /// Answered by the press's reaction on the presser's own body (motion, cues,
     /// cooldowns, traces): predicted and undone with it.
     Route,
@@ -46,7 +46,7 @@ pub enum Predicted {
     Read,
     /// Only the server may: in predicted code it goes in `server { }`.
     #[default]
-    Server,
+    Authority,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -85,7 +85,7 @@ pub struct HostMember {
     pub id: BindingId,
     pub doc: String,
     /// What predicted code may do with it [P3].
-    pub predicted: Predicted,
+    pub rollback: RollbackUse,
     /// What a `host fn` fails with: `fails BagFull` [A1].
     pub fails: Option<Ty>,
     /// Code that computes only (a brain's score, condition or target [H3]) may
@@ -101,7 +101,7 @@ pub struct HostMember {
     /// description's `sides` is `client` or `both`), or the guest makes it there.
     /// Said by the backend; false until then, so a member no host describes is the
     /// server's [P6; rung 14].
-    pub client: bool,
+    pub local_side: bool,
     /// The permission nodes a mod lists in its `[permissions] uses` for this call:
     /// `needs "item.give"` in the prelude, one clause each [FL C09].
     pub needs: Vec<HostNeeds>,
@@ -251,8 +251,8 @@ pub struct HostPrelude {
     pub globals: Vec<HostMember>,
     /// The asset kinds only the server can resolve (a loot table, a team kind):
     /// predicted code reads a setting of such a kind inside `server { }` only.
-    /// The host says which (its `assets_predicted`); empty when it says nothing.
-    pub server_assets: std::collections::BTreeSet<String>,
+    /// The host says which (its `rollback_assets`); empty when it says nothing.
+    pub authority_assets: std::collections::BTreeSet<String>,
     /// The mod being built, by its id (`frostcraft`); empty for a host's prelude
     /// alone. Messages name it, and a trait's functions are numbered under it.
     pub module: String,
@@ -411,7 +411,7 @@ pub struct Import {
 impl HostPrelude {
     /// For a type that names an asset only the server can resolve, or a list of
     /// them, the asset's kind (`loot_table`).
-    pub fn server_asset(&self, ty: Ty) -> Option<&str> {
+    pub fn authority_asset(&self, ty: Ty) -> Option<&str> {
         let Ty::Host(h) = ty.item().unwrap_or(ty) else {
             return None;
         };
@@ -419,7 +419,7 @@ impl HostPrelude {
             return None;
         }
         let kind = self.types.get(h.id as usize)?.asset_kind.as_deref()?;
-        self.server_assets.contains(kind).then_some(kind)
+        self.authority_assets.contains(kind).then_some(kind)
     }
 
     pub fn event(&self, name: &str) -> Option<&HostEventSig> {
@@ -548,10 +548,10 @@ impl HostPrelude {
     }
 
     /// Say what predicted code may do with binding `id` [P3].
-    pub fn set_predicted(&mut self, id: BindingId, p: Predicted) {
+    pub fn set_rollback(&mut self, id: BindingId, p: RollbackUse) {
         for m in self.members.iter_mut().chain(self.globals.iter_mut()) {
             if m.id == id {
-                m.predicted = p;
+                m.rollback = p;
             }
         }
     }
@@ -566,10 +566,10 @@ impl HostPrelude {
     }
 
     /// Say whether client code may call binding `id` [P6; rung 14].
-    pub fn set_client(&mut self, id: BindingId, client: bool) {
+    pub fn set_local_side(&mut self, id: BindingId, local_side: bool) {
         for m in self.members.iter_mut().chain(self.globals.iter_mut()) {
             if m.id == id {
-                m.client = client;
+                m.local_side = local_side;
             }
         }
     }
@@ -1230,7 +1230,8 @@ pub(crate) const EVENT_CARRIES: &str = "An event carries plain values, places, e
 fn signature_type(prelude: &HostPrelude, file: &str, t: Option<ast::TypeRef<'_>>) -> Ty {
     let Some(t) = t else { return Ty::Error };
     let conserved = prelude.conserved_names.clone();
-    crate::items::written_type_in(prelude, file, &conserved, t, &mut Vec::new()).unwrap_or(Ty::Error)
+    crate::items::written_type_in(prelude, file, &conserved, t, &mut Vec::new())
+        .unwrap_or(Ty::Error)
 }
 
 /// The `//` comment lines just above `range` in `src`, joined.
@@ -1443,11 +1444,11 @@ pub fn read(src: &str, surface: &patina_host::SurfaceProfile) -> (HostPrelude, V
                 target,
                 id,
                 doc,
-                predicted: Predicted::Server,
+                rollback: RollbackUse::Authority,
                 fails: None,
                 reads: false,
                 pending: false,
-                client: false,
+                local_side: false,
                 needs: Vec::new(),
             });
             continue;
@@ -1517,11 +1518,11 @@ pub fn read(src: &str, surface: &patina_host::SurfaceProfile) -> (HostPrelude, V
             target,
             id,
             doc,
-            predicted: Predicted::Server,
+            rollback: RollbackUse::Authority,
             fails,
             reads: false,
             pending: false,
-            client: false,
+            local_side: false,
             needs,
         });
     }
@@ -3047,8 +3048,13 @@ fn resolve_alias(
     let mut found = Vec::new();
     // Its names as its own file names them: a dependency's surface its own types
     // bare, though the mod holds one as `mod.Name` [X1].
-    let ty =
-        crate::items::written_type_in(prelude, file, &prelude.conserved_names.clone(), t, &mut found);
+    let ty = crate::items::written_type_in(
+        prelude,
+        file,
+        &prelude.conserved_names.clone(),
+        t,
+        &mut found,
+    );
     if origin.is_none() {
         diags.extend(found.into_iter().map(|d| (file.to_string(), d)));
     }

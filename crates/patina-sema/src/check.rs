@@ -1909,7 +1909,7 @@ impl Cx<'_> {
             _ => return None,
         };
         let comp = &self.cx.components[ci];
-        if comp.foreign.is_some() || self.component.client.is_some() {
+        if comp.foreign.is_some() || self.component.local_side.is_some() {
             return None;
         }
         let (_, v) = comp.var(&var.text)?;
@@ -3107,7 +3107,10 @@ impl Cx<'_> {
             None => error_expr(range),
         };
         self.expect(&cond, Ty::Bool, "the condition");
-        let then = i.then_block().map(|b| self.statements(b)).unwrap_or_default();
+        let then = i
+            .then_block()
+            .map(|b| self.statements(b))
+            .unwrap_or_default();
         let otherwise = self.else_stmts(i.else_branch());
         Stmt::If {
             cond,
@@ -3161,7 +3164,10 @@ impl Cx<'_> {
             // An optional one: the engine says whether it loaded [E2].
             Some(d) => ExprKind::ModLoaded(d),
         };
-        let then = i.then_block().map(|b| self.statements(b)).unwrap_or_default();
+        let then = i
+            .then_block()
+            .map(|b| self.statements(b))
+            .unwrap_or_default();
         let otherwise = self.else_stmts(i.else_branch());
         Stmt::If {
             cond: Expr {
@@ -3209,7 +3215,10 @@ impl Cx<'_> {
         if let (ExprKind::Local(source), Some(n)) = (&value.kind, name) {
             self.unwrapping.push((*source, n.text.clone()));
         }
-        let then = i.then_block().map(|b| self.statements(b)).unwrap_or_default();
+        let then = i
+            .then_block()
+            .map(|b| self.statements(b))
+            .unwrap_or_default();
         if let (ExprKind::Local(_), Some(_)) = (&value.kind, name) {
             self.unwrapping.pop();
         }
@@ -3289,7 +3298,10 @@ impl Cx<'_> {
             }
             None => self.declare("_", success, false, range, None),
         };
-        let then = i.then_block().map(|b| self.statements(b)).unwrap_or_default();
+        let then = i
+            .then_block()
+            .map(|b| self.statements(b))
+            .unwrap_or_default();
         self.scopes.pop();
         let otherwise = self.else_stmts(i.else_branch());
         Stmt::Expr(Expr {
@@ -6384,7 +6396,10 @@ impl Cx<'_> {
             None => error_expr(e.range()),
         };
         self.expect(&cond, Ty::Bool, "the condition");
-        let then = i.then_block().map(|b| self.statements(b)).unwrap_or_default();
+        let then = i
+            .then_block()
+            .map(|b| self.statements(b))
+            .unwrap_or_default();
         stmts.push(Stmt::If {
             cond,
             then,
@@ -6596,15 +6611,15 @@ impl Cx<'_> {
     #[inline(never)]
     fn self_value(&mut self, t: &SyntaxToken, expected: Option<Ty>, range: TextRange) -> Expr {
         if !self.component.is_attached()
-            || self.component.client.is_some()
+            || self.component.local_side.is_some()
             || self.component.glue_for.is_some()
         {
-            let client = self.component.client.is_some();
+            let local_side = self.component.local_side.is_some();
             let holder = self.noun("holder");
             self.report(diag(|| {
                 let a = crate::surface::a(holder);
                 let d = Diagnostic::error("P0204", t.range, format!("`self` is {a}'s own code's"));
-                if client {
+                if local_side {
                     d.help(format!("client code reads its own members by their bare names, and hands no {holder} on"))
                 } else {
                     d.help(format!("`self` stands for the whole {holder} in {a}'s code: here there is none"))
@@ -9990,7 +10005,7 @@ impl Cx<'_> {
         // Client code's `play_cue` plays on this machine and gives the cue, which
         // `stop` ends; elsewhere it gives nothing [P6; owner 2026-11-21; tags-and-cues].
         let ty = match member.target.as_deref() {
-            Some(PLAY_CUE) if self.component.client.is_some() => {
+            Some(PLAY_CUE) if self.component.local_side.is_some() => {
                 self.cx.prelude.host_ty("Cue").unwrap_or(member.result)
             }
             _ => member.result,
@@ -11236,7 +11251,7 @@ impl Cx<'_> {
         // Client code reads a synced var or a setting of a component on another
         // entity, or on its world's, realm's or experience's carrier, as this
         // machine holds it [D3].
-        if call.is_none() && self.component.client.is_some() {
+        if call.is_none() && self.component.local_side.is_some() {
             return self.remote_read(receiver, ci, n, range);
         }
         // A var of the component, read: a call of the function made to read it
@@ -11483,7 +11498,9 @@ impl Cx<'_> {
                 (ci, on)
             }
             // Client code's own word for that is P0850 (`place`).
-            AK::Name(t) if self.lookup(&t.text).is_none() && self.component.client.is_none() => {
+            AK::Name(t)
+                if self.lookup(&t.text).is_none() && self.component.local_side.is_none() =>
+            {
                 let (_, need) = self.component.need(&t.text)?;
                 (self.component_named(&need.component)?, t.text.clone())
             }
@@ -11627,7 +11644,7 @@ impl Cx<'_> {
             return error_expr(range);
         }
         let (member, ty, setting) = if let Some((i, v)) = comp.var(&n.text) {
-            if v.audience == crate::items::Audience::Server {
+            if v.audience == crate::items::Audience::Authority {
                 let c = comp.name.clone();
                 self.report(diag(|| {
                     Diagnostic::error(
@@ -11684,7 +11701,7 @@ impl Cx<'_> {
         // its owner's machine has: read anywhere else, it ends that entity's run (the
         // owner's rule, 2026-11-24). A var only the server has is refused (rung 14).
         if call.is_none()
-            && self.component.client.is_some()
+            && self.component.local_side.is_some()
             && let Some((var, v)) = comp.var(&n.text)
         {
             match v.audience {
@@ -11716,7 +11733,7 @@ impl Cx<'_> {
                         ))
                     }));
                 }
-                crate::items::Audience::Server => {
+                crate::items::Audience::Authority => {
                     self.report(diag(|| {
                         Diagnostic::error(
                             "P0856",
@@ -11735,7 +11752,7 @@ impl Cx<'_> {
         // And its settings [D2]: what data says the component is, the same on every
         // machine, so its settings part goes wherever the entity is seen.
         if call.is_none()
-            && self.component.client.is_some()
+            && self.component.local_side.is_some()
             && let Some((setting, s)) = comp.setting(&n.text)
         {
             return Lookup::Done(Box::new(Expr {

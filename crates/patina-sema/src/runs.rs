@@ -21,7 +21,7 @@ pub(crate) struct Runs<'t> {
     pub traits: Vec<&'t SyntaxToken>,
     pub members: Vec<Member<'t>>,
     /// Its side modifier for the local side (`client`), where it is written.
-    pub client: Option<TextRange>,
+    pub local_side: Option<TextRange>,
     /// A `for` declaration's type, as written, and where.
     pub for_type: Option<(String, TextRange)>,
     pub public: bool,
@@ -68,13 +68,13 @@ fn run_of<'t>(k: ast::KindItem<'t>, words: Words<'_>) -> Option<Runs<'t>> {
         name: k.name(),
         traits: k.traits(),
         members: k.members().collect(),
-        client: None,
+        local_side: None,
         for_type: None,
         public: false,
     };
     match kind.class() {
         KindClass::Attached => {
-            run.client = words.side(k.modifiers(), SideRole::Local).map(|t| t.range);
+            run.local_side = words.side(k.modifiers(), SideRole::Local).map(|t| t.range);
             run.public = k.is_pub();
         }
         KindClass::PerHandle => run.public = k.is_pub(),
