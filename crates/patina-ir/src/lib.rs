@@ -787,18 +787,22 @@ pub struct Label {
     pub pos: SrcPos,
 }
 
-/// Where a predicted handler's code makes one effect the engine predicts and
-/// compares (script diagnostics: a divergence names it).
+/// A record of the host's own in the debug section (script-diagnostics §3.1): its
+/// kind and its bytes, written after the core's records, in order. What it says is
+/// the host's, and so is the runtime that reads it (Manifold's effect records say
+/// where a predicted handler's code makes each effect the engine compares). The
+/// core's kinds are 1 to 6, so a host's is [`HostRecord::FIRST_KIND`] or more.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct EffectRecord {
-    /// The handler's declared name: `FrostStaff.on press(@game:cast)`.
-    pub handler: String,
-    /// 0 a synced write, 1 a cooldown start, 2 a tag, 3 a motion start, 4 a motion
-    /// stop, 5 a sound cue, 6 an effect cue.
+pub struct HostRecord {
+    /// The record's kind: [`HostRecord::FIRST_KIND`] or more.
     pub kind: u8,
-    pub key: String,
-    pub field: u32,
-    pub pos: SrcPos,
+    /// Its bytes, as the host's runtime reads them.
+    pub payload: Vec<u8>,
+}
+
+impl HostRecord {
+    /// The first kind a host's record may take: the core's are below it.
+    pub const FIRST_KIND: u8 = 7;
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -829,8 +833,9 @@ pub struct Module {
     pub files: Vec<SourceFile>,
     pub sites: Vec<Site>,
     pub labels: Vec<Label>,
-    /// Predicted handlers' effects, by where their code makes them.
-    pub effects: Vec<EffectRecord>,
+    /// The host's own debug records ([`HostRecord`]), in the order they are
+    /// written.
+    pub host_records: Vec<HostRecord>,
 }
 
 /// The heap pointer: where the next allocation goes.

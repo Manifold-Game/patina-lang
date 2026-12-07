@@ -912,9 +912,8 @@ fn a_cooldown_key_goes_to_the_host_as_written_and_its_record_is_the_hosts_key() 
         "gamer:recharge",
     ];
     assert_eq!(*got.borrow(), written, "the keys as the script wrote them");
-    let mut records: Vec<(u32, &str)> = linked
-        .pir
-        .effects
+    let effects = patina_manifold::effect_records::decode(&linked.pir.host_records).unwrap();
+    let mut records: Vec<(u32, &str)> = effects
         .iter()
         .filter(|e| e.kind == 1)
         .map(|e| (e.pos.line, e.key.as_str()))

@@ -28,7 +28,7 @@ mod parts;
 
 pub use data::{DataFiles, Written};
 pub use ledger::{KindlessRow, ShapeLedger};
-pub use link::{HostLinked, LinkInput, Linked};
+pub use link::{EffectRecord, HostLinked, LinkInput, Linked};
 pub use parts::{PartKinds, SavedPart, belongs_to};
 pub use patina_sema::BodyRef;
 

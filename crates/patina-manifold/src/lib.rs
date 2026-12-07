@@ -25,6 +25,7 @@ pub mod data_kinds;
 pub mod data_time;
 pub mod decls;
 pub mod dialect;
+pub mod effect_records;
 pub mod event_waits;
 pub mod fill;
 pub mod frames;
@@ -875,7 +876,7 @@ impl Backend {
         decls::distinct_keys(input.components, input.amounts, &motions)?;
         let mut m = Module::new();
         m.files = input.files.clone();
-        m.effects = input.effects.clone();
+        m.host_records = input.effects.iter().map(effect_records::encode).collect();
         m.functions.extend(runtime::functions());
         m.functions.push(codec::varint_read());
         m.functions.push(codec::varint_write());

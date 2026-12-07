@@ -4,11 +4,27 @@ use std::any::Any;
 use std::collections::{BTreeMap, BTreeSet};
 
 use patina_ir::lower::Lowered;
-use patina_ir::{EffectRecord, Module, SourceFile};
+use patina_ir::{Module, SourceFile, SrcPos};
 use patina_sema::{HostPrelude, UnitSig};
 
 use crate::BodyRef;
 use crate::ledger::ShapeLedger;
+
+/// Where a handler's code makes one effect the host compares between machines
+/// (`patina_sema::dialect::EffectSite`, placed in the mod's files).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct EffectRecord {
+    /// The name the host's records carry for the handler.
+    pub handler: String,
+    /// The host's kind of effect.
+    pub kind: u8,
+    /// What it is about: a part's full key, a cooldown's key, a cue's key.
+    pub key: String,
+    /// A field of what `key` names, by its index there.
+    pub field: u32,
+    /// Where: the file's index in the module's files, the line and the column.
+    pub pos: SrcPos,
+}
 
 /// Everything the compiler's core knows of a mod once its bodies are lowered: what a
 /// backend links it from ([`crate::HostBackend::link`]). All of it is the core's
@@ -53,8 +69,9 @@ pub struct LinkInput<'a> {
     pub predictable: &'a BTreeSet<String>,
     /// The host prelude with the mod's own enums after its own.
     pub prelude: &'a HostPrelude,
-    /// Where predicted handlers' code makes the effects the engine compares (the
-    /// debug section's effect records).
+    /// Where handlers' code makes the effects the host compares between machines
+    /// (the dialect's `HandlerEffects`, placed in the mod's files): a backend writes
+    /// what its runtime reads of them ([`patina_ir::HostRecord`]).
     pub effects: Vec<EffectRecord>,
     /// What each body touches (`patina_sema::access`), by component index and
     /// which body. A body with no entry is taken to touch everything.

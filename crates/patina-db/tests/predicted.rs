@@ -136,12 +136,12 @@ fn the_predicted_staff_links_into_one_module_for_both_machines() {
         })
         .expect("a debug section");
     let parsed = patina_wasm::debug::parse(&core).unwrap();
-    let effects: Vec<(u8, String, u32)> = parsed
-        .effects
-        .iter()
-        .map(|(h, k, key, _, _, l, _)| {
-            assert_eq!(h, "FrostStaff.on press(@game:cast)");
-            (*k, key.clone(), *l)
+    let effects: Vec<(u8, String, u32)> = patina_manifold::effect_records::decode(&parsed.host)
+        .unwrap()
+        .into_iter()
+        .map(|e| {
+            assert_eq!(e.handler, "FrostStaff.on press(@game:cast)");
+            (e.kind, e.key, e.pos.line)
         })
         .collect();
     assert!(

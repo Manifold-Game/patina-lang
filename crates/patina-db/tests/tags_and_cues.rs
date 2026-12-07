@@ -171,9 +171,8 @@ fn predicted_code_reads_and_changes_its_own_bodys_tags_through_the_press() {
         }
     }
     // Each change is a predicted effect: a tag, by the engine's key.
-    let tags: Vec<(u8, &str, u32)> = linked
-        .pir
-        .effects
+    let effects = patina_manifold::effect_records::decode(&linked.pir.host_records).unwrap();
+    let tags: Vec<(u8, &str, u32)> = effects
         .iter()
         .filter(|e| e.kind == 2)
         .map(|e| (e.kind, e.key.as_str(), e.pos.line))

@@ -2573,7 +2573,7 @@ impl Db {
                 let file_ix = parsed.iter().position(|(p, ..)| *p == s.file).unwrap_or(0);
                 let index = LineIndex::new(&parsed[file_ix].1);
                 let lc = index.line_col(s.range.start);
-                effects.push(patina_ir::EffectRecord {
+                effects.push(patina_backend::EffectRecord {
                     handler: h.name.clone(),
                     kind: s.kind,
                     key: s.key.clone(),

@@ -16,13 +16,13 @@
 //! kind 4   lines     func:uleb  count:uleb  row*        row := Δoffset:uleb  file:uleb  line:uleb  column:uleb
 //! kind 5   site      id:uleb  file:uleb  line:uleb  column:uleb
 //! kind 6   label     id:uleb  name:str  file:uleb  line:uleb
-//! kind 7   effect    handler:str  effect:u8  key:str  field:uleb  file:uleb  line:uleb  column:uleb
+//! kind 7+  the host's own (`patina_ir::HostRecord`): its bytes, as its runtime reads them
 //! ```
 //!
-//! An `effect` record says where a predicted handler's code makes one of the effects
-//! the engine predicts and compares (0 a synced write, 1 a cooldown, 2 a tag, 3 a
-//! motion start, 4 a motion stop, 5 a sound cue, 6 an effect cue): when the
-//! presser's run and the server's differ, the engine names the line.
+//! A host's records follow the core's, in the module's order
+//! (`patina_ir::Module::host_records`); [`parse`] hands them back unread. Manifold's
+//! kind 7 says where a predicted handler's code makes an effect the engine compares
+//! (`patina_manifold::effect_records`).
 
 use std::collections::BTreeMap;
 
@@ -36,7 +36,9 @@ pub struct LineRow {
     pub pos: SrcPos,
 }
 
-fn uleb(mut v: u64, out: &mut Vec<u8>) {
+/// Write `v` as an unsigned LEB128: how every number of a record is written, a
+/// host's own included.
+pub fn uleb(mut v: u64, out: &mut Vec<u8>) {
     loop {
         let b = (v & 0x7f) as u8;
         v >>= 7;
@@ -48,7 +50,8 @@ fn uleb(mut v: u64, out: &mut Vec<u8>) {
     }
 }
 
-fn string(s: &str, out: &mut Vec<u8>) {
+/// Write `s` as its length, then its UTF-8 bytes.
+pub fn string(s: &str, out: &mut Vec<u8>) {
     uleb(s.len() as u64, out);
     out.extend_from_slice(s.as_bytes());
 }
@@ -121,16 +124,12 @@ pub fn section(
         uleb(u64::from(l.pos.line), &mut p);
         record(6, p, &mut out);
     }
-    for e in &module.effects {
-        let mut p = Vec::new();
-        string(&e.handler, &mut p);
-        p.push(e.kind);
-        string(&e.key, &mut p);
-        uleb(u64::from(e.field), &mut p);
-        uleb(u64::from(e.pos.file), &mut p);
-        uleb(u64::from(e.pos.line), &mut p);
-        uleb(u64::from(e.pos.col), &mut p);
-        record(7, p, &mut out);
+    for r in &module.host_records {
+        debug_assert!(
+            r.kind >= patina_ir::HostRecord::FIRST_KIND,
+            "a host's record takes a kind of its own"
+        );
+        record(r.kind, r.payload.clone(), &mut out);
     }
     out
 }
@@ -147,8 +146,8 @@ pub struct Parsed {
     pub lines: Vec<FunctionLines>,
     pub sites: Vec<(u32, u32, u32, u32)>,
     pub labels: Vec<(u32, String, u32, u32)>,
-    /// `(handler, effect, key, field, file, line, col)`.
-    pub effects: Vec<(String, u8, String, u32, u32, u32, u32)>,
+    /// The host's own records, unread.
+    pub host: Vec<patina_ir::HostRecord>,
 }
 
 impl Parsed {
@@ -163,26 +162,7 @@ impl Parsed {
 }
 
 pub fn parse(bytes: &[u8]) -> Result<Parsed, String> {
-    fn rd(b: &[u8], p: &mut usize) -> Result<u32, String> {
-        let mut v = 0u64;
-        let mut s = 0;
-        loop {
-            let x = *b.get(*p).ok_or("truncated")?;
-            *p += 1;
-            v |= u64::from(x & 0x7f) << s;
-            if x & 0x80 == 0 {
-                return Ok(v as u32);
-            }
-            s += 7;
-        }
-    }
-    fn st(b: &[u8], p: &mut usize) -> Result<String, String> {
-        let n = rd(b, p)? as usize;
-        let s = String::from_utf8(b.get(*p..*p + n).ok_or("truncated")?.to_vec())
-            .map_err(|e| e.to_string())?;
-        *p += n;
-        Ok(s)
-    }
+    let (rd, st) = (read_uleb, read_string);
     let mut out = Parsed::default();
     let mut pos = 0;
     while pos < bytes.len() {
@@ -232,25 +212,41 @@ pub fn parse(bytes: &[u8]) -> Result<Parsed, String> {
                 let n = st(b, &mut p)?;
                 out.labels.push((id, n, rd(b, &mut p)?, rd(b, &mut p)?));
             }
-            7 => {
-                let h = st(b, &mut p)?;
-                let k = *b.get(p).ok_or("truncated")?;
-                p += 1;
-                let key = st(b, &mut p)?;
-                out.effects.push((
-                    h,
-                    k,
-                    key,
-                    rd(b, &mut p)?,
-                    rd(b, &mut p)?,
-                    rd(b, &mut p)?,
-                    rd(b, &mut p)?,
-                ));
+            kind if kind >= patina_ir::HostRecord::FIRST_KIND => {
+                out.host.push(patina_ir::HostRecord {
+                    kind,
+                    payload: b.to_vec(),
+                })
             }
             _ => {}
         }
     }
     Ok(out)
+}
+
+/// Read an unsigned LEB128 at `*p` in `b`, and move past it: how a host reads the
+/// numbers of its own records.
+pub fn read_uleb(b: &[u8], p: &mut usize) -> Result<u32, String> {
+    let mut v = 0u64;
+    let mut s = 0;
+    loop {
+        let x = *b.get(*p).ok_or("truncated")?;
+        *p += 1;
+        v |= u64::from(x & 0x7f) << s;
+        if x & 0x80 == 0 {
+            return Ok(v as u32);
+        }
+        s += 7;
+    }
+}
+
+/// Read a string written by [`string`] at `*p` in `b`, and move past it.
+pub fn read_string(b: &[u8], p: &mut usize) -> Result<String, String> {
+    let n = read_uleb(b, p)? as usize;
+    let s = String::from_utf8(b.get(*p..*p + n).ok_or("truncated")?.to_vec())
+        .map_err(|e| e.to_string())?;
+    *p += n;
+    Ok(s)
 }
 
 /// The debug section named `name` of a core module, if it has one.

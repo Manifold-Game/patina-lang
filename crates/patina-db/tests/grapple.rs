@@ -151,12 +151,12 @@ fn the_grapple_links_with_its_motion() {
         .position(|l| l.contains("entity.motion.pull("))
         .unwrap()
         + 1;
+    let effects = patina_manifold::effect_records::decode(&pir.host_records).unwrap();
     assert!(
-        pir.effects
+        effects
             .iter()
             .any(|e| e.kind == 3 && e.key == "game:pull" && e.pos.line == line as u32),
-        "{:?}",
-        pir.effects
+        "{effects:?}"
     );
 }
 

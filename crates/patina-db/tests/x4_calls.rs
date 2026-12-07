@@ -1354,9 +1354,8 @@ fn a_game_starts_a_dependencys_motion_itself() {
     );
     assert!(errors(&b).is_empty(), "{:?}", errors(&b));
     let linked = b.linked.expect("the hook links");
-    let kinds: Vec<&str> = linked
-        .pir
-        .effects
+    let effects = patina_manifold::effect_records::decode(&linked.pir.host_records).unwrap();
+    let kinds: Vec<&str> = effects
         .iter()
         .filter(|e| e.kind == 3)
         .map(|e| e.key.as_str())
