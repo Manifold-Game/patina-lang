@@ -18,6 +18,7 @@ pub(super) struct Loaded {
     pub world: WorldId,
     pub entry: String,
     pub plans: BTreeMap<BindingId, CallPlan>,
+    pub guest: super::guest::GuestCalls,
 }
 
 pub(super) fn load(bundle: &HostBundle, source: &PreludeSource) -> Result<Loaded, String> {
@@ -65,12 +66,14 @@ pub(super) fn load(bundle: &HostBundle, source: &PreludeSource) -> Result<Loaded
     for (id, r) in reads {
         prelude.set_reads(id, r);
     }
+    let calls = super::guest::calls(guest, &prelude, &plans)?;
     Ok(Loaded {
         prelude,
         resolve,
         world,
         entry: guest.entry.clone(),
         plans,
+        guest: calls,
     })
 }
 

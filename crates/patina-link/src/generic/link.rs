@@ -12,7 +12,8 @@ use patina_ir::{
 };
 use patina_sema::{Ty, UnitSig};
 
-use super::{DEBUG_SECTION, GenericBackend};
+use super::events::Events;
+use super::{DEBUG_SECTION, GenericBackend, guest, undo};
 use crate::{abi, frames, rewrite, scan, start};
 
 /// The compiler, as the module's name section and its debug section name it.
@@ -36,6 +37,7 @@ pub(super) fn link(be: &GenericBackend, input: &LinkInput<'_>) -> Result<Linked,
     m.files = input.files.clone();
     m.functions.extend(runtime::functions());
     let units = input.components;
+    guest::check_persisted(units, be.guest.persist.as_ref())?;
     let mut entries = Vec::new();
     let mut source = BTreeSet::new();
     for (ci, body, lowered) in &input.bodies {
@@ -60,24 +62,35 @@ pub(super) fn link(be: &GenericBackend, input: &LinkInput<'_>) -> Result<Linked,
         }
     }
 
+    // What the host's `guest` section routes through its members, and the event
+    // queue, are made before the rewrite: their host calls are rewritten with the
+    // bodies'.
+    let prints = guest::print_fns(&m, be.guest.print);
+    m.functions.extend(prints);
+    let events = Events::of(&mut m, input);
+    m.functions.extend(events.emit_fns());
+    m.functions.extend(events.nested_fns());
+    let table = m.global(0);
+    let layouts: Vec<FrameLayout> = units.iter().map(frame::layout).collect();
+    let made = frames_fn(&mut m, be, table, units, &layouts)?;
+    m.functions.push(made);
+    m.functions.push(frames::new_fn());
+    m.functions.extend(undo::frame_saves(&layouts));
+    let run = run_fn(&mut m, be, &entries, &events, units, &layouts);
+    m.functions.push(run);
+    super::traits::trait_fns(&mut m, input.prelude)?;
+
     let mut used = BTreeSet::new();
     for i in 0..m.functions.len() {
         let body = std::mem::take(&mut m.functions[i].body);
-        m.functions[i].body =
-            rewrite::rewrite(body, |inst, out| host_inst(be, inst, out, &mut used))?;
+        m.functions[i].body = rewrite::rewrite(body, |inst, out| {
+            host_inst(be, &events, inst, out, &mut used)
+        })?;
     }
     for id in &used {
         let glue = abi::glue(&mut m, &be.plans[id]);
         m.functions.push(glue);
     }
-
-    let table = m.global(0);
-    let layouts: Vec<FrameLayout> = units.iter().map(frame::layout).collect();
-    let made = frames_fn(&mut m, table, units, &layouts)?;
-    m.functions.push(made);
-    m.functions.push(frames::new_fn());
-    let run = run_fn(&mut m, &entries);
-    m.functions.push(run);
     m.exports.push(patina_ir::Export {
         name: be.entry.clone(),
         func: RUN.into(),
@@ -109,7 +122,9 @@ pub(super) fn link(be: &GenericBackend, input: &LinkInput<'_>) -> Result<Linked,
         data_files: Vec::new(),
         pir: m,
         replicated_parts: Vec::new(),
-        host: Box::new(()),
+        host: Box::new(super::GenericLinked {
+            units: units.to_vec(),
+        }),
     })
 }
 
@@ -117,6 +132,7 @@ pub(super) fn link(be: &GenericBackend, input: &LinkInput<'_>) -> Result<Linked,
 /// a call of its glue, a fault into a trap (the debug section has its reason).
 fn host_inst(
     be: &GenericBackend,
+    events: &Events,
     i: Inst,
     out: &mut Vec<Inst>,
     used: &mut BTreeSet<BindingId>,
@@ -143,6 +159,15 @@ fn host_inst(
             });
         }
         Inst::Fault { .. } => out.push(Inst::Trap),
+        // Heard after the run, by the handlers that hear it.
+        Inst::Emit {
+            component,
+            event,
+            args,
+            ..
+        } => out.push(events.emit(&component, &event, args)),
+        // A nested run: what it raised is dropped when it fails.
+        i @ (Inst::RunBegin | Inst::RunEnd { .. }) => events.nested(i, out),
         Inst::HostOp { op, .. } => {
             return Err(format!(
                 "the generic backend has no host op `{}`: the host would answer it",
@@ -158,11 +183,19 @@ fn host_inst(
 }
 
 /// What the entry export names a body by: a handler's or a function's qualified
-/// name (`Greeter.start`, `Greeter.twice`). Other bodies aren't run from outside.
+/// name (`Greeter.start`, `Greeter.twice`); a timer's code (`on tick`, `on every
+/// 3t`), which is a function of the handler's, by its handler's (`Greeter.tick`).
+/// Other bodies aren't run from outside.
 fn entry_name(c: &UnitSig, body: BodyRef) -> Option<String> {
     match body {
         BodyRef::Handler(i) => c.handlers.get(i).map(|h| h.qualified.clone()),
-        BodyRef::Fn(i) => c.fns.get(i).map(|f| f.qualified.clone()),
+        BodyRef::Fn(i) => {
+            let f = c.fns.get(i)?;
+            match f.timer {
+                Some(h) => c.handlers.get(h).map(|h| h.qualified.clone()),
+                None => Some(f.qualified.clone()),
+            }
+        }
         _ => None,
     }
 }
@@ -180,10 +213,12 @@ fn body_gives_int(c: &UnitSig, body: BodyRef) -> bool {
 
 /// `patina.generic.frames() -> table`: the frame table (one `i32` a component, its
 /// frame's address), made at the first call with each var and setting at its
-/// starting value, and kept in `table` from then on. Nothing ever resets the heap,
-/// so the frames, and what their vars point at, live as long as the instance.
+/// starting value (a persisted var at the host's value, when it keeps one), and
+/// kept in `table` from then on. Nothing ever resets the heap, so the frames, and
+/// what their vars point at, live as long as the instance.
 fn frames_fn(
     m: &mut Module,
+    be: &GenericBackend,
     table: GlobalId,
     units: &[UnitSig],
     layouts: &[FrameLayout],
@@ -203,6 +238,7 @@ fn frames_fn(
             start::store(&mut b, m, f, layout.setting(i).offset, s.ty, &s.init, None)
                 .map_err(|e| format!("`{}.{}`: {e}", c.name, s.name))?;
         }
+        guest::load_persisted(&mut b, m, f, c, layout, be.guest.persist.as_ref());
         b.store(MemTy::I32, l(t), (ci * 4) as u32, l(f));
     }
     b.emit(Inst::SetGlobal(table, l(t)));
@@ -212,28 +248,43 @@ fn frames_fn(
 
 /// The entry export's function: `run(entry: string) -> s64` as the canonical ABI
 /// passes it (the name's bytes and their count). It runs the body of that name
-/// about no entity, with every component's frame, and gives back its `int`, or 0.
-/// A name that is no body's traps.
-fn run_fn(m: &mut Module, entries: &[Entry]) -> Function {
+/// about no entity, with every component's frame; then the handlers of the events
+/// the run raised ([`Events::hear_all`]); then saves the persisted vars. It gives
+/// back the body's `int`, or 0. A name that is no body's traps.
+fn run_fn(
+    m: &mut Module,
+    be: &GenericBackend,
+    entries: &[Entry],
+    events: &Events,
+    units: &[UnitSig],
+    layouts: &[FrameLayout],
+) -> Function {
     let mut b = FnBuilder::new(RUN, vec![ValTy::I32, ValTy::I32], vec![ValTy::I64]);
     let (p, n) = (b.param(0), b.param(1));
     let ctx = b.call_fn(FRAMES, vec![], &[ValTy::I32])[0];
+    let answer = b.local(ValTy::I64);
     let by_name: BTreeMap<&str, &Entry> = entries.iter().map(|e| (e.name.as_str(), e)).collect();
-    for (name, e) in by_name {
-        let d = m.data(name.as_bytes().to_vec());
-        let is = b.call_fn(
-            runtime::STR_EQ,
-            vec![l(p), l(n), Operand::Data(d), i32c(name.len() as i32)],
-            &[ValTy::I32],
-        )[0];
-        b.if_(l(is), |b| {
-            let args = vec![l(ctx), i64c(0), i64c(0)];
-            let r = b.call_fn(&e.function, args, &e.results);
-            let answer = if e.gives_int { l(r[0]) } else { i64c(0) };
-            b.ret(vec![answer]);
-        });
-    }
-    b.emit(Inst::Trap);
+    b.block_(|b| {
+        for (name, e) in by_name {
+            let d = m.data(name.as_bytes().to_vec());
+            let is = b.call_fn(
+                runtime::STR_EQ,
+                vec![l(p), l(n), Operand::Data(d), i32c(name.len() as i32)],
+                &[ValTy::I32],
+            )[0];
+            b.if_(l(is), |b| {
+                let args = vec![l(ctx), i64c(0), i64c(0)];
+                let r = b.call_fn(&e.function, args, &e.results);
+                let v = if e.gives_int { l(r[0]) } else { i64c(0) };
+                b.assign(answer, patina_ir::Expr::Op(v));
+                b.emit(Inst::Br(1));
+            });
+        }
+        b.emit(Inst::Trap);
+    });
+    events.hear_all(&mut b, l(ctx));
+    guest::save_persisted(&mut b, m, ctx, units, layouts, be.guest.persist.as_ref());
+    b.ret(vec![l(answer)]);
     b.finish()
 }
 
@@ -257,6 +308,10 @@ fn provided(m: &Module) -> Result<(), String> {
     }
     match missing.into_iter().next() {
         None => Ok(()),
+        Some(name) if name.starts_with(patina_ir::PRINT) => Err(
+            "the mod's code prints, and this host names nowhere to print (`host.json`'s `guest.print`)"
+                .into(),
+        ),
         Some(name) => Err(format!(
             "the mod's code calls `{name}`, which the generic backend doesn't provide"
         )),
