@@ -2757,3 +2757,121 @@ commits are not pushed, so `Cargo.lock`'s rev lines were edited by hand.
   unit's kind word when it is about one unit (`UnitSig::noun`); new core messages use
   these, never a host's literal word.
 - Two `on start` handlers both run: a decision, not a gap.
+
+### Bevy lane (2026-12-07)
+
+A lane run beside the desktop's core work, on the laptop, branch `exp/agnostic-bevy`
+from `exp/agnostic-core` at db64779f: the Bevy host's missing features, and Bevy 0.20.
+
+**Commits.**
+
+| Commit | Subject |
+|---|---|
+| 6808a448 | bevy host: Bevy 0.20.1 on Rust 1.97, pinned in hosts/bevy alone |
+| 923ef6b9 | core: the generic backend reaches another carrier's units on a host that keeps instances |
+| 33b4a81a | core: the generic remote test writes another carrier's pub var through its setter |
+| 634058c2 | core: `+=` and the other compound assignments on a host member both read and set |
+| d2e58fc8 | core: a var keeps an entity between runs on the generic backend |
+| 8b8dce3f | bevy host: several scripts an entity, another entity's scripts, and Transform fields set as properties |
+| 352bb8a3 | core: the generic remote entries name `patina.has.` themselves, not through a game word |
+
+**Bevy 0.20.** `bevy = "=0.20.1"`. `hosts/bevy/rust-toolchain.toml` pins Rust 1.97.1;
+the core keeps 1.96.1. The plugin built on 0.20 with no source change, so there were no
+API breaks to fix.
+
+**Core changes.** Each one is additive, and every Manifold path is untouched.
+
+- `patina-host` `description.rs`: `guest.instances.all` (optional, `func(unit:
+  string) -> list<u64>`). It lists every handle that carries a unit, and answers
+  `world.all(Unit)`.
+- `patina-link` `generic/remote.rs` (new), `generic/keep.rs`, `generic/link.rs`,
+  `generic/load.rs`: the entries the lowering already asks for when code reaches
+  another carrier's unit, now on a generic host that keeps instances:
+  - `patina.has.<Unit>`: `load`, asked;
+  - `patina.remote.<q>`: a nested run on the target's units, with load and save;
+  - `patina.guard.remote.<q>`;
+  - `patina.frames.flush` / `.reload`;
+  - `patina.query.component.<Unit>` over `all`;
+  - `patina.bulk.<getter>`.
+
+  `keep.rs` gained a run record, one global holding the handle and each unit's bytes
+  as loaded. Through it the caller's frames are flushed and reloaded around a nested
+  call, so a call that comes back to the caller's own carrier sees and keeps its
+  changes. A nested run keeps the target's paused calls as they are (`Tasks::Kept`).
+- `patina-link` `state.rs`: an entity, and an optional entity, are keepable. The
+  generic backend defines `patina.var.entity.found` and `.kept` (until now only
+  Manifold's runtime did) as the handle itself, since a generic host's handle is its
+  lasting id.
+- `patina-sema` `check.rs`: `x.f op= v` on a `host set` member works when the host also
+  declares a `host let` of that name: it reads the member, applies the operator and
+  sets the result. P0227 still refuses a member that is only set, and now also a
+  receiver that wouldn't read alike twice (anything but a local, var, setting,
+  `entity`, a needed unit or a field of one), with a help to `let` it first. The doc
+  is `docs/reference/errors/p02b.md`.
+- `patina-sema` `prelude.rs`: `HostPrelude::member` prefers the read member of a name
+  that is both read and set, wherever the prelude declares each. Before, declaring
+  the `set` first made reads P0226, so no program that compiled changes.
+
+**Design calls.**
+
+1. **Declaring cross-entity access.** It needs no new syntax in `host.json`. The
+   carrier handle (`surface.types.handles`), an attached kind and `guest.instances`
+   are enough. The only new field is `guest.instances.all`, for `world.all`. The
+   checker already typed `e.Unit?`, `if let`/`with` narrowing, `pub fn` calls, `pub
+   var` reads, and writes through a narrowed carrier (`if let p: Entity with Health =
+   e { p.Health.hp = 3 }`; `h.hp = 3` through the unit itself stays P0310, as the
+   language has it).
+2. **A target that has gone.** A check (`?`, `if let`, `with`) asks the host's `load`,
+   so a despawned carrier or one without the script takes the `else` arm. A carrier
+   that goes after the check, in the same run, gets a call on a fresh copy at its
+   starting values, which is never saved: no trap. A kept handle whose entity went
+   comes back as itself, and its `load` gives none.
+3. **What a nested call may not do.** It runs inside the caller's run, so a callee
+   that waits, starts a task or emits is refused at link, naming the function. Also
+   refused: another mod's unit, `world.all(…, within:)` (a generic host knows no
+   place), and `world.all` on a host with no `all`.
+4. **Several scripts on one entity.** `Scripts` (an ordered list; one copy of each
+   script; `new`/`with`/`add`/`remove`/`contains`/`names`) replaces `Script`. The
+   backend already kept one state per (unit, handle); the plugin keys `load`/`save` by
+   both, and keeps one `wake` per entity. The order within a frame:
+   - entities in the order the plugin first saw them carry `Scripts`, ties in `Entity`
+     order (Bevy 0.20 allocates indices downward, so `Entity` order isn't spawn
+     order);
+   - on each entity, every new script's `on spawn`, then every `on update`, in attach
+     order;
+   - then the paused calls due, entity by entity.
+
+   `world.all` lists entities in the same order.
+5. **A failed handler.** It puts back every script state it saved: its own entity's,
+   and those of the scripts it called (the host journals each first save in a run).
+   World changes stay made, as before.
+6. **Property setters.** `bevy.pta`'s `set_translation`/`set_rotation`/`set_scale`
+   functions became `host set Entity.translation/.rotation/.scale` beside the `host
+   let`s. The WIT functions are unchanged.
+
+**Tests.**
+
+- hosts/bevy, on Bevy 0.20.1: 22 passed (compile 4, headless 8, other_entities 5,
+  several_scripts 5), up from 10. Clippy `-D warnings` is clean with and without
+  `window`, the windowed example builds (never run), and fmt is clean.
+- Core workspace (nextest): 458 passed, 0 failed. New: `generic_remote` 8 and
+  `generic_host_set` 5. Clippy `-D warnings`, `cargo fmt --check` and `split_tests.py
+  --check` are clean.
+- The game-word guard caught `has_component` (2 over); 352bb8a3 removes it.
+- **Not run here:** the compatibility oracle (the owner runs it on the desktop). Every
+  core change is in code Manifold doesn't reach, or a refusal that becomes an answer.
+
+**Rebase note.** Desktop commit ca40c46a (not on this branch's base) adds
+`patina_sema::limits` with `Lack::RemoteCalls` (P0984) to the generic backend's
+limits. After the rebase, calls onto another carrier must stay allowed on a host
+with `guest.instances`: drop that lack there, or make it conditional on instances.
+
+**Deferred.**
+
+- Hits: Bevy has no physics. A host member returning an `Entity` gives the same
+  handle.
+- Region queries on generic hosts.
+- Waits, starts and events inside a call onto another carrier.
+- Loading only the units a nested call touches (today it loads all the target's
+  units).
+- Readable link refusals (still P0990).

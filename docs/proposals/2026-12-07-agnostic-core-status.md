@@ -15,7 +15,7 @@ difference against its cause, and recorded a new baseline.
 |---|---|---|
 | Core language | `patina-lang`, branch `exp/agnostic-core` | 0 test failures; no route to Manifold (`cargo tree -i patina-manifold` is empty) |
 | Toy host | `hosts/toy` (`patina` binary) | 27 programs and 17 deliberate mistakes in `conformance/core`, run on the interpreter, on wasmi and as a wasmtime component, with identical results |
-| Bevy host | `hosts/bevy` (own workspace, Bevy 0.19.1) | 10 headless tests: scripts as components, per-entity state, Transform, time, input, spawn/despawn, waits, and a stopped runaway loop |
+| Bevy host | `hosts/bevy` (own workspace, Bevy 0.20.1 on Rust 1.97) | 22 tests: scripts as components, several scripts per entity, another entity's scripts through a handle, Transform fields as properties, time, input, spawn/despawn, waits, and a stopped runaway loop |
 | Manifold host | `Manifold-Game/patina-manifold`, branch `exp/agnostic-core`, pins core by rev | 2,117 tests, 0 failures; oracle zero-diff against the stage 12 baseline |
 
 How a host plugs in:
@@ -54,11 +54,11 @@ How a host plugs in:
     (P0986), or keep a persisted var of a type the host doesn't name (P0987);
   - migrate vars when a script changes (state resets);
   - hot reload;
-  - reach another entity's script, or run two scripts on one entity (Bevy).
+  - reach another entity's script without `guest.instances` (P0984), or wait, start or
+    emit inside a call onto another entity's script, or find by distance.
 
   A narrowed handle kept across a wait still reaches the link (P0990): no data-only host
   declares one yet.
-- **Bevy 0.20** needs Rust 1.97; the repos pin 1.96.
 
 ## Decisions taken under the owner's delegation
 
