@@ -526,7 +526,7 @@ pub struct EffectSite {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct HandlerEffects {
     /// The handler's unit.
-    pub component: usize,
+    pub unit: usize,
     /// The handler, by its place in the unit's handlers.
     pub handler: usize,
     /// The name the host's records carry (`FrostStaff.on press(@game:cast)`).

@@ -61,19 +61,14 @@ struct Found {
 /// says it (`@reads(…) @changes(…)`), for each of `bodies`, keyed by component and
 /// function name.
 pub fn lines(
-    components: &[UnitSig],
+    units: &[UnitSig],
     prelude: &HostPrelude,
     bodies: &[BodyIn<'_>],
     remote: Remote<'_>,
 ) -> BTreeMap<(String, String), String> {
     let found: BTreeMap<(usize, usize), Found> = bodies
         .iter()
-        .map(|b| {
-            (
-                (b.component, b.func),
-                of_body(b, components, prelude, remote),
-            )
-        })
+        .map(|b| ((b.unit, b.func), of_body(b, units, prelude, remote)))
         .collect();
     let mut out = BTreeMap::new();
     for &(ci, fi) in found.keys() {
@@ -95,13 +90,13 @@ pub fn lines(
                 .iter()
                 .map(|t| match t {
                     Thing::Member(c, name) if *c == ci => name.clone(),
-                    Thing::Member(c, name) => format!("{}.{name}", components[*c].name),
+                    Thing::Member(c, name) => format!("{}.{name}", units[*c].name),
                     Thing::Named(n) => n.clone(),
                 })
                 .collect();
             names.into_iter().collect::<Vec<_>>().join(", ")
         };
-        let Some(c) = components.get(ci) else {
+        let Some(c) = units.get(ci) else {
             continue;
         };
         let Some(f) = c.fns.get(fi) else { continue };
@@ -120,14 +115,9 @@ pub fn lines(
 }
 
 /// What body `b` reads and changes itself, and the mod's functions it calls.
-fn of_body(
-    b: &BodyIn<'_>,
-    components: &[UnitSig],
-    prelude: &HostPrelude,
-    remote: Remote<'_>,
-) -> Found {
-    let me = b.component;
-    let comp = &components[me];
+fn of_body(b: &BodyIn<'_>, units: &[UnitSig], prelude: &HostPrelude, remote: Remote<'_>) -> Found {
+    let me = b.unit;
+    let comp = &units[me];
     let var = |i: usize| {
         Thing::Member(
             me,
@@ -219,26 +209,26 @@ fn of_body(
                         out.reads.insert(Thing::Named(r.into()));
                     }
                 }
-                ExprKind::NeedVar { component, var: v } => {
-                    let c = usize::from(*component);
-                    if let Some(name) = components.get(c).and_then(|c| c.vars.get(*v)) {
-                        out.reads.insert(member(components, c, &name.name));
+                ExprKind::NeedVar { unit, var: v } => {
+                    let c = usize::from(*unit);
+                    if let Some(name) = units.get(c).and_then(|c| c.vars.get(*v)) {
+                        out.reads.insert(member(units, c, &name.name));
                     }
                 }
-                ExprKind::NeedSetting { component, setting } => {
-                    let c = usize::from(*component);
-                    if let Some(s) = components.get(c).and_then(|c| c.settings.get(*setting)) {
-                        out.reads.insert(member(components, c, &s.name));
+                ExprKind::NeedSetting { unit, setting } => {
+                    let c = usize::from(*unit);
+                    if let Some(s) = units.get(c).and_then(|c| c.settings.get(*setting)) {
+                        out.reads.insert(member(units, c, &s.name));
                     }
                 }
                 ExprKind::RemoteRead {
-                    component,
+                    unit,
                     member: m,
                     setting,
                     ..
                 } => {
-                    let c = usize::from(*component);
-                    let name = components.get(c).and_then(|c| {
+                    let c = usize::from(*unit);
+                    let name = units.get(c).and_then(|c| {
                         if *setting {
                             c.settings.get(*m).map(|s| s.name.clone())
                         } else {
@@ -246,7 +236,7 @@ fn of_body(
                         }
                     });
                     if let Some(name) = name {
-                        out.reads.insert(member(components, c, &name));
+                        out.reads.insert(member(units, c, &name));
                     }
                 }
                 ExprKind::HostCall { binding, .. } => {
@@ -263,21 +253,14 @@ fn of_body(
                         }
                     }
                 }
-                ExprKind::Call {
-                    component, func, ..
-                }
-                | ExprKind::Start {
-                    component, func, ..
-                } => {
-                    out.calls.insert((usize::from(*component), *func));
+                ExprKind::Call { unit, func, .. } | ExprKind::Start { unit, func, .. } => {
+                    out.calls.insert((usize::from(*unit), *func));
                 }
                 // On another entity: the mod's own function is what its body does;
                 // another mod's, what its surface says [X4].
-                ExprKind::RemoteCall {
-                    component, func, ..
-                } => {
-                    let ci = usize::from(*component);
-                    let Some(c) = components.get(ci) else {
+                ExprKind::RemoteCall { unit, func, .. } => {
+                    let ci = usize::from(*unit);
+                    let Some(c) = units.get(ci) else {
                         return true;
                     };
                     let Some(f) = c.fns.get(*func) else {
@@ -292,7 +275,7 @@ fn of_body(
                             let computes = f.getter.is_some()
                                 || remote.deps.iter().any(|d| {
                                     &d.module == module
-                                        && d.component == c.name
+                                        && d.unit == c.name
                                         && d.name == f.name
                                         && d.computes_only
                                 });
@@ -329,8 +312,8 @@ fn of_body(
                         .map_or("an amount".to_string(), |a| a.clone());
                     out.changes.insert(Thing::Named(format!("{kind}.mint")));
                 }
-                ExprKind::AddComponent { component, .. } => {
-                    if let Some(c) = components.get(usize::from(*component)) {
+                ExprKind::AddUnit { unit, .. } => {
+                    if let Some(c) = units.get(usize::from(*unit)) {
                         out.changes.insert(Thing::Named(format!("adds {}", c.name)));
                     }
                 }
@@ -347,9 +330,9 @@ fn of_body(
 
 /// A var or a setting of component `c`: the mod's own by its index (named against
 /// the function's component when the line is said), a dependency's by its mod.
-fn member(components: &[UnitSig], c: usize, name: &str) -> Thing {
-    match components.get(c).and_then(|c| c.foreign.as_ref()) {
-        Some(module) => Thing::Named(format!("{module}.{}.{name}", components[c].name)),
+fn member(units: &[UnitSig], c: usize, name: &str) -> Thing {
+    match units.get(c).and_then(|c| c.foreign.as_ref()) {
+        Some(module) => Thing::Named(format!("{module}.{}.{name}", units[c].name)),
         None => Thing::Member(c, name.to_string()),
     }
 }

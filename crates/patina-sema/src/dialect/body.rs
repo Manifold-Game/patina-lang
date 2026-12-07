@@ -170,7 +170,7 @@ impl<'a> BodyApi<'a> {
 
     /// The mod's units, then the dependencies' public ones.
     pub fn units(&self) -> &[UnitSig] {
-        self.ck.check_cx().components
+        self.ck.check_cx().units
     }
 
     /// The host's types, functions and words.

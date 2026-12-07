@@ -124,10 +124,10 @@ pub fn cells(ty: Ty) -> u32 {
     }
 }
 
-pub fn layout(component: &UnitSig) -> FrameLayout {
+pub fn layout(unit: &UnitSig) -> FrameLayout {
     let mut slots: Vec<Slot> = Vec::new();
     let mut at = 0u32;
-    for (i, v) in component.vars.iter().enumerate() {
+    for (i, v) in unit.vars.iter().enumerate() {
         slots.push(Slot {
             var: i,
             ty: v.ty,
@@ -136,7 +136,7 @@ pub fn layout(component: &UnitSig) -> FrameLayout {
         at += cells(v.ty) * SLOT;
     }
     let vars = slots.len();
-    for (j, s) in component.settings.iter().enumerate() {
+    for (j, s) in unit.settings.iter().enumerate() {
         slots.push(Slot {
             var: j,
             ty: s.ty,
@@ -144,7 +144,7 @@ pub fn layout(component: &UnitSig) -> FrameLayout {
         });
         at += cells(s.ty) * SLOT;
     }
-    let dirty = component
+    let dirty = unit
         .vars
         .iter()
         .any(|v| matches!(v.ty, Ty::Map(_) | Ty::List(_)))
@@ -154,6 +154,6 @@ pub fn layout(component: &UnitSig) -> FrameLayout {
         vars,
         slots,
         dirty,
-        tool: component.is(KindClass::Tool),
+        tool: unit.is(KindClass::Tool),
     }
 }

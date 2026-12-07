@@ -47,7 +47,7 @@ use crate::ty::Ty;
 
 /// A body to check.
 pub struct BodyIn<'a> {
-    pub component: &'a UnitSig,
+    pub unit: &'a UnitSig,
     pub kind: BodyKind,
     /// `AuctionHouse.purchase`.
     pub qualified: &'a str,
@@ -84,7 +84,7 @@ pub fn check(cx: CheckCx<'_>, b: &BodyIn<'_>) -> Vec<Diagnostic> {
     // function reads its parameters, `self` among them: it changes nothing, so it
     // hands nothing on (dec:621-627) [unique into generics].
     let own = matches!(
-        b.component.holder,
+        b.unit.holder,
         crate::items::Holder::Struct(_) | crate::items::Holder::Free
     ) && b.kind == BodyKind::Fn;
     for id in b.params {
@@ -400,7 +400,7 @@ impl Pass<'_> {
                 format!("{}.{name}", self.render(receiver))
             }
             ExprKind::MapKey { op, var, key } => {
-                let (m, k) = (&self.b.component.vars[*var].name, self.render(key));
+                let (m, k) = (&self.b.unit.vars[*var].name, self.render(key));
                 match op {
                     MapOp::Get => format!("{m}[{k}]"),
                     MapOp::Remove => format!("{m}.remove({k})"),
@@ -408,7 +408,7 @@ impl Pass<'_> {
                 }
             }
             ExprKind::MapAll { op, var } => {
-                let m = &self.b.component.vars[*var].name;
+                let m = &self.b.unit.vars[*var].name;
                 match op {
                     MapAll::Count => format!("{m}.count"),
                     MapAll::Keys => format!("{m}.keys"),
@@ -416,8 +416,8 @@ impl Pass<'_> {
                 }
             }
             ExprKind::Int(n) => n.to_string(),
-            ExprKind::Var(i) => self.b.component.vars[*i].name.clone(),
-            ExprKind::Setting(i) => self.b.component.settings[*i].name.clone(),
+            ExprKind::Var(i) => self.b.unit.vars[*i].name.clone(),
+            ExprKind::Setting(i) => self.b.unit.settings[*i].name.clone(),
             ExprKind::SelfEntity => "entity".into(),
             ExprKind::Host(h) => h.node.shown.unwrap_or("…").into(),
             _ => "…".into(),
@@ -1091,7 +1091,7 @@ impl Pass<'_> {
                         self.bind(*id, v, *range);
                     }
                     Place::Var(i) if value.ty.is_unique() => {
-                        let to = Some(format!("`{}`", self.b.component.vars[*i].name));
+                        let to = Some(format!("`{}`", self.b.unit.vars[*i].name));
                         self.take(v, to, value.range);
                     }
                     _ => self.read(&v, None),
@@ -1265,7 +1265,7 @@ impl Pass<'_> {
                 self.read(&k, None);
                 let v = self.value(value);
                 if value.ty.is_unique() {
-                    let to = Some(format!("`{}`", self.b.component.vars[*var].name));
+                    let to = Some(format!("`{}`", self.b.unit.vars[*var].name));
                     self.take(v, to, value.range);
                 } else {
                     self.read(&v, None);
@@ -1281,7 +1281,7 @@ impl Pass<'_> {
                 let ty = self.local(*value).ty;
                 let item = if ty.is_unique() {
                     Val::Look(Rc::new(Source {
-                        map: self.b.component.vars[*var].name.clone(),
+                        map: self.b.unit.vars[*var].name.clone(),
                         key: self.local(*key).name.clone(),
                         value: words(&ty.name(&self.cx)),
                         name: None,
@@ -1489,23 +1489,16 @@ impl Pass<'_> {
                 fresh(e.ty)
             }
             ExprKind::Call {
-                component,
-                args,
-                waits,
-                ..
+                unit, args, waits, ..
             } => {
                 // A struct's own function reads what it is given, the struct among
                 // it (dec:621-627).
-                let reads = self
-                    .cx
-                    .components
-                    .get(usize::from(*component))
-                    .is_some_and(|c| {
-                        matches!(
-                            c.holder,
-                            crate::items::Holder::Struct(_) | crate::items::Holder::Free
-                        )
-                    });
+                let reads = self.cx.units.get(usize::from(*unit)).is_some_and(|c| {
+                    matches!(
+                        c.holder,
+                        crate::items::Holder::Struct(_) | crate::items::Holder::Free
+                    )
+                });
                 if reads {
                     for a in args {
                         let v = self.value(a);
@@ -1541,7 +1534,7 @@ impl Pass<'_> {
                 }
                 Val::Plain
             }
-            ExprKind::AddComponent { entity, .. } | ExprKind::Print { text: entity, .. } => {
+            ExprKind::AddUnit { entity, .. } | ExprKind::Print { text: entity, .. } => {
                 let v = self.value(entity);
                 self.read(&v, None);
                 Val::Plain
@@ -1847,8 +1840,8 @@ impl Pass<'_> {
                 self.read(&k, None);
                 match op {
                     MapOp::Get if e.ty.is_unique() => {
-                        let map = self.b.component.vars[*var].name.clone();
-                        let value = match self.b.component.vars[*var].ty {
+                        let map = self.b.unit.vars[*var].name.clone();
+                        let value = match self.b.unit.vars[*var].ty {
                             Ty::Map(kv) => words(&kv.1.name(&self.cx)),
                             _ => "value".into(),
                         };
@@ -1870,9 +1863,9 @@ impl Pass<'_> {
                     _ => Val::Plain,
                 }
             }
-            ExprKind::MapAll { op, var } => match (op, self.b.component.vars[*var].ty) {
+            ExprKind::MapAll { op, var } => match (op, self.b.unit.vars[*var].ty) {
                 (MapAll::Values, Ty::Map(kv)) if kv.1.is_unique() => Val::Look(Rc::new(Source {
-                    map: self.b.component.vars[*var].name.clone(),
+                    map: self.b.unit.vars[*var].name.clone(),
                     key: "…".into(),
                     value: words(&kv.1.name(&self.cx)),
                     name: None,
@@ -2051,7 +2044,7 @@ impl Pass<'_> {
                         self.read(&Val::Place(*id, Vec::new(), e.range), None);
                         Some(format!("`{}`", self.local(*id).name))
                     }
-                    Place::Var(i) => Some(format!("`{}`", self.b.component.vars[*i].name)),
+                    Place::Var(i) => Some(format!("`{}`", self.b.unit.vars[*i].name)),
                     Place::Host(_) => None,
                 };
                 if let Some(x) = value {
@@ -2081,7 +2074,7 @@ impl Pass<'_> {
             | ExprKind::ThingHandle(x)
             | ExprKind::ThingOn(x, _)
             | ExprKind::OwnThing { entity: x, .. }
-            | ExprKind::ComponentOn(x, _)
+            | ExprKind::UnitOn(x, _)
             | ExprKind::Count(x)
             | ExprKind::ToTrait { value: x, .. }
             | ExprKind::CaseIs { value: x, .. }

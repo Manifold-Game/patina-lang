@@ -348,7 +348,7 @@ pub struct HostPrelude {
     /// name, and its key (`game:party`): a team's kind is a component, and its
     /// `manifold:team-kind` entry is keyed like it, so a component named where a
     /// `TeamKind` is wanted is that key [M6; rung 13].
-    pub component_keys: std::collections::BTreeMap<String, String>,
+    pub unit_keys: std::collections::BTreeMap<String, String>,
     /// The namespace a mod keys what it declares in, by mod id, where it is not the
     /// mod's id: its `mod.toml`'s `namespace` (`base-items` keys `base:coins`). The
     /// mod being built's and each dependency's [K1].
@@ -362,7 +362,7 @@ pub struct HostPrelude {
     /// being built holds it under. That is its own name, unless the mod or another
     /// dependency has a component of that name: then `beltworks.Conveyor`, which code
     /// names by qualifying it or through an `import` [X1].
-    pub dep_components: Vec<(String, String, String)>,
+    pub dep_units: Vec<(String, String, String)>,
     /// Each dependency's `sync(viewers)` vars its surface marks, as `<component
     /// key>.<var>` (`base:auction.bids`): what a screen client code opens may not
     /// show (P0891) [A5].
@@ -762,7 +762,7 @@ impl HostPrelude {
         t.with_qualified()
             .into_iter()
             .map(|(module, w)| match module {
-                Some(m) => (self.component_name("", Some(&m.text), &w.text), w.range),
+                Some(m) => (self.unit_name("", Some(&m.text), &w.text), w.range),
                 None => (w.text.clone(), w.range),
             })
             .collect()
@@ -941,18 +941,18 @@ impl HostPrelude {
     /// itself, a dependency's component the file imports under that name, or one
     /// qualified by its mod (`beltworks.Conveyor`) [X1]. A name two dependencies
     /// share, written bare, is held by neither: no component has it.
-    pub fn component_name(&self, file: &str, module: Option<&str>, written: &str) -> String {
+    pub fn unit_name(&self, file: &str, module: Option<&str>, written: &str) -> String {
         match module.map(|m| self.mod_id(m)) {
             Some(m) if m == self.module => written.to_string(),
             Some(m) => self
-                .dep_components
+                .dep_units
                 .iter()
                 .find(|(dm, n, _)| dm == m && n == written)
                 .map_or_else(|| format!("{m}.{written}"), |(.., held)| held.clone()),
             None => match self.imported(file, written) {
                 Some(i) => {
                     let (module, name) = (i.module.clone(), i.name.clone());
-                    self.component_name("", Some(&module), &name)
+                    self.unit_name("", Some(&module), &name)
                 }
                 None => written.to_string(),
             },
@@ -998,9 +998,9 @@ impl HostPrelude {
     }
 
     /// Why no component is called `name`, when two dependencies both have one [X1].
-    pub fn component_clash(&self, name: &str) -> Option<(&str, &str)> {
+    pub fn unit_clash(&self, name: &str) -> Option<(&str, &str)> {
         let mut of = self
-            .dep_components
+            .dep_units
             .iter()
             .filter(|(_, n, held)| n == name && *held != *n)
             .map(|(m, ..)| m.as_str());
@@ -2640,7 +2640,7 @@ pub fn declare_types_from(
     }
     // The mod's own components that aren't `pub`: a `pub type` can't name one
     // [F12, X4; the owner's decision, 2026-12-04].
-    let private_components: Vec<String> = files
+    let private_units: Vec<String> = files
         .iter()
         .filter(|(file, _)| !file.is_empty() && origin_of(file).is_none())
         .filter_map(|(_, tree)| ast::SourceFile::cast(tree))
@@ -2770,7 +2770,7 @@ pub fn declare_types_from(
             type_withs(t, &mut withs);
             for w in withs
                 .into_iter()
-                .filter(|w| private_components.contains(&w.text))
+                .filter(|w| private_units.contains(&w.text))
             {
                 diags.push((
                     file.to_string(),

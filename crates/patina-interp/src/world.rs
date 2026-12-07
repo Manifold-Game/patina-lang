@@ -469,10 +469,8 @@ impl Host for Stub {
                 let scripted = self.hook.as_mut().and_then(|h| h(&name, args, mem));
                 Ok(scripted.unwrap_or_else(|| zeros(results)))
             }
-            Inst::Emit {
-                component, event, ..
-            } => {
-                self.event(format!("emit:{component}.{event}"), args);
+            Inst::Emit { unit, event, .. } => {
+                self.event(format!("emit:{unit}.{event}"), args);
                 Ok(vec![])
             }
             Inst::Conserved { op, .. } => self.conserved(mem, op, args),
@@ -690,7 +688,7 @@ impl<'m> World<'m> {
         let ctx = alloc(
             &mut m.host.heap,
             &mut m.mem,
-            (c.components.len() as u32 * 4).max(4),
+            (c.units.len() as u32 * 4).max(4),
             8,
         );
         m.host.ctx = ctx;
@@ -700,7 +698,7 @@ impl<'m> World<'m> {
             tasks: Vec::new(),
             problems: Vec::new(),
         };
-        for (ci, comp) in c.components.iter().enumerate() {
+        for (ci, comp) in c.units.iter().enumerate() {
             let layout = &c.layouts[ci];
             let size = layout.size.max(8);
             let at = alloc(&mut w.m.host.heap, &mut w.m.mem, size, 8);
@@ -845,9 +843,9 @@ impl<'m> World<'m> {
         }
     }
 
-    fn slot(&self, component: &str, name: &str) -> (u32, Ty) {
-        let ci = self.mod_.component(component);
-        let comp = &self.mod_.components[ci];
+    fn slot(&self, unit: &str, name: &str) -> (u32, Ty) {
+        let ci = self.mod_.unit(unit);
+        let comp = &self.mod_.units[ci];
         let layout = &self.mod_.layouts[ci];
         let i = comp
             .vars
@@ -859,14 +857,14 @@ impl<'m> World<'m> {
                     .position(|s| s.name == name)
                     .map(|j| layout.vars + j)
             })
-            .unwrap_or_else(|| panic!("`{component}` has no `{name}`"));
+            .unwrap_or_else(|| panic!("`{unit}` has no `{name}`"));
         let s = layout.slots[i];
         (self.m.host.frames[ci].0 + s.offset, s.ty)
     }
 
     /// A var's or setting's flat values.
-    pub fn var(&self, component: &str, name: &str) -> Vec<Val> {
-        let (at, ty) = self.slot(component, name);
+    pub fn var(&self, unit: &str, name: &str) -> Vec<Val> {
+        let (at, ty) = self.slot(unit, name);
         let mem = &self.m.mem;
         let cell = |t: ValTy, at: u32| {
             let mt = match t {
@@ -889,12 +887,12 @@ impl<'m> World<'m> {
     }
 
     /// An int var.
-    pub fn int(&self, component: &str, name: &str) -> i64 {
-        self.var(component, name)[0].i64()
+    pub fn int(&self, unit: &str, name: &str) -> i64 {
+        self.var(unit, name)[0].i64()
     }
 
-    pub fn set_var(&mut self, component: &str, name: &str, vals: &[Val]) {
-        let (at, ty) = self.slot(component, name);
+    pub fn set_var(&mut self, unit: &str, name: &str, vals: &[Val]) {
+        let (at, ty) = self.slot(unit, name);
         self.store_slot(at, ty, vals);
     }
 

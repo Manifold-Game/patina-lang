@@ -303,7 +303,7 @@ pub(crate) fn path_to(tree: &SyntaxNode, offset: u32) -> Vec<&SyntaxNode> {
 fn is_decl(a: &Analysis, rel: &str, tok: &SyntaxToken) -> bool {
     let r = tok.range;
     let members = a
-        .components
+        .units
         .iter()
         .filter(|c| c.file == rel && c.foreign.is_none())
         .any(|c| {
@@ -374,14 +374,14 @@ pub fn hover(
             origin(a, l.ty, version_of, &mut out.markdown);
         }
         Some(Target::Emit(body, event, range)) => {
-            let c = &a.components[body.component_index as usize];
+            let c = &a.units[body.unit_index as usize];
             let e = c.events.get(event)?;
             out.range = range;
             out.markdown = code(&event_sig(e, &cx));
         }
         Some(Target::Expr(e, body)) => {
             out.range = e.range;
-            let comp = &a.components[body.component_index as usize];
+            let comp = &a.units[body.unit_index as usize];
             let (sig, doc) = expr_sig(a, e, comp, body);
             out.markdown = code(&sig.unwrap_or_else(|| e.ty.name(&cx)));
             if let Some(doc) = doc.filter(|d| !d.is_empty()) {
@@ -406,7 +406,7 @@ pub fn hover(
             // A dependency's type by its name, or its component, unless the mod's own
             // of the name wins [X1].
             let module = a.prelude.origins.get(&tok.text).cloned().or_else(|| {
-                let named = || a.components.iter().filter(|c| c.name == tok.text);
+                let named = || a.units.iter().filter(|c| c.name == tok.text);
                 if named().any(|c| c.foreign.is_none()) {
                     return None;
                 }
@@ -463,9 +463,7 @@ fn origin(
         t => t,
     };
     let module = match inner {
-        Ty::Component(c) | Ty::Remote(c) => {
-            a.components.get(c as usize).and_then(|c| c.foreign.clone())
-        }
+        Ty::Needed(c) | Ty::Remote(c) => a.units.get(c as usize).and_then(|c| c.foreign.clone()),
         _ => {
             let name = inner.name(&a.names());
             a.prelude.origins.get(&name).cloned()
@@ -517,8 +515,8 @@ fn expr_sig(
             ),
             None => (None, None),
         },
-        ExprKind::NeedVar { component, var } => {
-            let c = &a.components[*component as usize];
+        ExprKind::NeedVar { unit, var } => {
+            let c = &a.units[*unit as usize];
             match c.vars.get(*var) {
                 Some(v) => (
                     Some(format!(
@@ -531,8 +529,8 @@ fn expr_sig(
                 None => (None, None),
             }
         }
-        ExprKind::NeedSetting { component, setting } => {
-            let c = &a.components[*component as usize];
+        ExprKind::NeedSetting { unit, setting } => {
+            let c = &a.units[*unit as usize];
             match c.settings.get(*setting) {
                 Some(s) => (
                     Some(format!("{}.{}", c.name, setting_sig(s, &cx))),
@@ -555,19 +553,13 @@ fn expr_sig(
             None => (None, None),
         },
         ExprKind::Need(i) => match comp.needs.get(*i as usize) {
-            Some(n) => (Some(format!("needs {}: {}", n.name, n.component)), None),
+            Some(n) => (Some(format!("needs {}: {}", n.name, n.unit)), None),
             None => (None, None),
         },
-        ExprKind::Call {
-            component, func, ..
-        }
-        | ExprKind::Start {
-            component, func, ..
-        }
-        | ExprKind::RemoteCall {
-            component, func, ..
-        } => {
-            let c = &a.components[*component as usize];
+        ExprKind::Call { unit, func, .. }
+        | ExprKind::Start { unit, func, .. }
+        | ExprKind::RemoteCall { unit, func, .. } => {
+            let c = &a.units[*unit as usize];
             match c.fns.get(*func) {
                 Some(f) => (Some(fn_sig(&a.prelude, c, f, &cx)), fn_doc(a, c, f)),
                 None => (None, None),
@@ -1238,7 +1230,7 @@ pub(crate) fn written(f: &FnSig) -> bool {
 fn handler_event(a: &Analysis, h: &patina_sema::HandlerSig) -> Option<(String, Option<String>)> {
     let cx = a.names();
     if let Some((comp, event)) = &h.script {
-        let c = a.components.iter().find(|c| c.name == *comp)?;
+        let c = a.units.iter().find(|c| c.name == *comp)?;
         let e = c.events.iter().find(|e| e.name == *event)?;
         return Some((event_sig(e, &cx), member_doc(a, &c.file, e.name_range)));
     }
@@ -1310,7 +1302,7 @@ fn name_sig(a: &Analysis, rel: &str, tok: &SyntaxToken) -> Option<(String, Optio
     let cx = a.names();
     // A member's own name, in its declaration.
     for c in a
-        .components
+        .units
         .iter()
         .filter(|c| c.file == rel && c.foreign.is_none())
     {
@@ -1337,7 +1329,7 @@ fn name_sig(a: &Analysis, rel: &str, tok: &SyntaxToken) -> Option<(String, Optio
             return Some((event_sig(e, &cx), member_doc(a, rel, e.name_range)));
         }
         if let Some(n) = c.needs.iter().find(|n| n.name_range == tok.range) {
-            return Some((format!("needs {}: {}", n.name, n.component), None));
+            return Some((format!("needs {}: {}", n.name, n.unit), None));
         }
         // The event a handler hears (`on use(…)`, `on hinge.opened`).
         if let Some(h) = c
@@ -1351,7 +1343,7 @@ fn name_sig(a: &Analysis, rel: &str, tok: &SyntaxToken) -> Option<(String, Optio
     // A type, wherever it is named: a component or block (not the holder of a
     // struct's functions, which has the struct's name).
     let name = tok.text.as_str();
-    if let Some(c) = a.components.iter().find(|c| {
+    if let Some(c) = a.units.iter().find(|c| {
         c.name == name
             && (c.is_attached()
                 || c.is(KindClass::PerHandle)
@@ -1535,7 +1527,7 @@ pub fn definition(a: &Analysis, rel: &str, _text: &str, offset: u32) -> Option<P
     let found = match target(a, rel, offset)? {
         Target::Local(body, i) => Some((rel.to_string(), body.locals[i].range)),
         Target::Emit(body, event, _) => {
-            let c = &a.components[body.component_index as usize];
+            let c = &a.units[body.unit_index as usize];
             c.events.get(event).map(|e| (c.file.clone(), e.name_range))
         }
         Target::Expr(e, body) => match expr_def(a, e, body, rel) {
@@ -1583,7 +1575,7 @@ fn handler_at<'a>(
     rel: &str,
     tok: &SyntaxToken,
 ) -> Option<&'a patina_sema::HandlerSig> {
-    a.components
+    a.units
         .iter()
         .filter(|c| c.file == rel && c.foreign.is_none())
         .flat_map(|c| &c.handlers)
@@ -1594,7 +1586,7 @@ fn handler_at<'a>(
 /// the host's.
 fn handler_place(a: &Analysis, h: &patina_sema::HandlerSig) -> Option<Place> {
     if let Some((comp, event)) = &h.script {
-        let c = a.components.iter().find(|c| c.name == *comp)?;
+        let c = a.units.iter().find(|c| c.name == *comp)?;
         let e = c.events.iter().find(|e| e.name == *event)?;
         return match &c.foreign {
             None => Some(Place::Mod(c.file.clone(), e.name_range)),
@@ -1614,7 +1606,7 @@ fn elsewhere(a: &Analysis, owner: &str, decl: Decl) -> Option<Place> {
     if let Some(m) = a.prelude.origins.get(owner) {
         return Some(Place::Dep(m.clone(), decl));
     }
-    if let Some(c) = a.components.iter().find(|c| c.name == owner)
+    if let Some(c) = a.units.iter().find(|c| c.name == owner)
         && let Some(m) = &c.foreign
     {
         return Some(Place::Dep(m.clone(), decl));
@@ -1668,32 +1660,26 @@ fn elsewhere_expr(a: &Analysis, e: &patina_sema::thir::Expr) -> Option<Place> {
             let t = a.prelude.traits.get(*trait_id as usize)?;
             elsewhere(a, &t.name, Decl::Member(t.name.clone(), name.clone()))
         }
-        ExprKind::Call {
-            component, func, ..
-        }
-        | ExprKind::Start {
-            component, func, ..
-        }
-        | ExprKind::RemoteCall {
-            component, func, ..
-        } => {
-            let c = a.components.get(*component as usize)?;
+        ExprKind::Call { unit, func, .. }
+        | ExprKind::Start { unit, func, .. }
+        | ExprKind::RemoteCall { unit, func, .. } => {
+            let c = a.units.get(*unit as usize)?;
             let f = c.fns.get(*func)?;
             Some(Place::Dep(
                 c.foreign.clone()?,
                 Decl::Member(c.name.clone(), f.name.clone()),
             ))
         }
-        ExprKind::NeedVar { component, var } => {
-            let c = a.components.get(*component as usize)?;
+        ExprKind::NeedVar { unit, var } => {
+            let c = a.units.get(*unit as usize)?;
             let v = c.vars.get(*var)?;
             Some(Place::Dep(
                 c.foreign.clone()?,
                 Decl::Member(c.name.clone(), v.name.clone()),
             ))
         }
-        ExprKind::NeedSetting { component, setting } => {
-            let c = a.components.get(*component as usize)?;
+        ExprKind::NeedSetting { unit, setting } => {
+            let c = a.units.get(*unit as usize)?;
             let s = c.settings.get(*setting)?;
             Some(Place::Dep(
                 c.foreign.clone()?,
@@ -1796,12 +1782,12 @@ pub fn find_decl(tree: &SyntaxNode, decl: &Decl) -> Option<TextRange> {
                     .find_map(|h| named(h.names().first().copied(), n))
             }),
         Decl::Member(owner, n) => {
-            let in_component = sf
+            let in_unit = sf
                 .kind_items()
                 .filter(|c| c.name().is_some_and(|x| x.text == *owner))
                 .flat_map(|c| c.members())
                 .find_map(|m| named(member_name(m), n));
-            in_component
+            in_unit
                 .or_else(|| {
                     sf.structs()
                         .filter(|s| s.name().is_some_and(|x| x.text == *owner))
@@ -1852,7 +1838,7 @@ fn expr_def(
     body: &TypedBody,
     rel: &str,
 ) -> Option<(String, TextRange)> {
-    let comp = &a.components[body.component_index as usize];
+    let comp = &a.units[body.unit_index as usize];
     let member = |c: &UnitSig, r: TextRange| Some((c.file.clone(), r));
     match &e.kind {
         ExprKind::Local(id) => Some((rel.to_string(), body.locals.get(id.0 as usize)?.range)),
@@ -1862,24 +1848,18 @@ fn expr_def(
         | ExprKind::MapAll { var: i, .. } => member(comp, comp.vars.get(*i)?.name_range),
         ExprKind::Setting(i) => member(comp, comp.settings.get(*i)?.name_range),
         ExprKind::Need(i) => member(comp, comp.needs.get(*i as usize)?.name_range),
-        ExprKind::NeedVar { component, var } => {
-            let c = a.components.get(*component as usize)?;
+        ExprKind::NeedVar { unit, var } => {
+            let c = a.units.get(*unit as usize)?;
             member(c, c.vars.get(*var)?.name_range)
         }
-        ExprKind::NeedSetting { component, setting } => {
-            let c = a.components.get(*component as usize)?;
+        ExprKind::NeedSetting { unit, setting } => {
+            let c = a.units.get(*unit as usize)?;
             member(c, c.settings.get(*setting)?.name_range)
         }
-        ExprKind::Call {
-            component, func, ..
-        }
-        | ExprKind::Start {
-            component, func, ..
-        }
-        | ExprKind::RemoteCall {
-            component, func, ..
-        } => {
-            let c = a.components.get(*component as usize)?;
+        ExprKind::Call { unit, func, .. }
+        | ExprKind::Start { unit, func, .. }
+        | ExprKind::RemoteCall { unit, func, .. } => {
+            let c = a.units.get(*unit as usize)?;
             let f = c.fns.get(*func)?;
             match &f.default_of {
                 // A trait's default: its code is the trait's.
@@ -1915,18 +1895,16 @@ fn expr_def(
         }
         ExprKind::Query { of, .. } => match of {
             QueryOf::Trait(t) => name_def(a, &a.prelude.traits.get(*t as usize)?.name),
-            QueryOf::Component(c) => name_def(a, &a.components.get(*c as usize)?.name),
+            QueryOf::Unit(c) => name_def(a, &a.units.get(*c as usize)?.name),
         },
-        ExprKind::AddComponent { component, .. } => {
-            name_def(a, &a.components.get(*component as usize)?.name)
-        }
+        ExprKind::AddUnit { unit, .. } => name_def(a, &a.units.get(*unit as usize)?.name),
         _ => None,
     }
 }
 
 /// A mod's own declaration of the type `name`.
 fn name_def(a: &Analysis, name: &str) -> Option<(String, TextRange)> {
-    if let Some(c) = a.components.iter().find(|c| {
+    if let Some(c) = a.units.iter().find(|c| {
         c.name == name && c.foreign.is_none() && (c.is_attached() || c.is(KindClass::PerHandle))
     }) {
         return Some((c.file.clone(), c.name_range));

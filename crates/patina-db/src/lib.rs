@@ -127,7 +127,7 @@ fn held(
     comp: &UnitSig,
     fi: usize,
     call: &patina_sema::Held,
-    components: &[UnitSig],
+    units: &[UnitSig],
     prelude: &patina_sema::HostPrelude,
 ) -> Option<TypedBody> {
     use patina_sema::thir::{BodyKind, Expr, ExprKind, Local, LocalId, Stmt};
@@ -152,16 +152,16 @@ fn held(
     };
     let args: Vec<Expr> = (1..f.params.len()).map(local).collect();
     let made = match call {
-        Held::Component { component, func } => {
-            let (target, c) = components
+        Held::Unit { unit, func } => {
+            let (target, c) = units
                 .iter()
                 .enumerate()
-                .find(|(_, c)| c.is_attached() && c.name == *component)?;
+                .find(|(_, c)| c.is_attached() && c.name == *unit)?;
             let (func, sig) = c.func(func)?;
             Expr {
                 kind: ExprKind::RemoteCall {
                     entity: Box::new(local(0)),
-                    component: target as u16,
+                    unit: target as u16,
                     func,
                     qualified: sig.qualified.clone(),
                     args,
@@ -214,8 +214,8 @@ fn held(
     };
     Some(TypedBody {
         qualified: f.qualified.clone(),
-        component: comp.name.clone(),
-        component_index: ci as u16,
+        unit: comp.name.clone(),
+        unit_index: ci as u16,
         kind: BodyKind::Fn,
         event: String::new(),
         locals,
@@ -270,8 +270,8 @@ fn getter(ci: usize, comp: &UnitSig, fi: usize, got: patina_sema::Got) -> TypedB
         let ty = f.params.first().map_or(patina_sema::Ty::Error, |p| p.ty);
         return TypedBody {
             qualified: f.qualified.clone(),
-            component: comp.name.clone(),
-            component_index: ci as u16,
+            unit: comp.name.clone(),
+            unit_index: ci as u16,
             kind: BodyKind::Fn,
             event: String::new(),
             locals: vec![Local {
@@ -312,8 +312,8 @@ fn getter(ci: usize, comp: &UnitSig, fi: usize, got: patina_sema::Got) -> TypedB
     };
     TypedBody {
         qualified: f.qualified.clone(),
-        component: comp.name.clone(),
-        component_index: ci as u16,
+        unit: comp.name.clone(),
+        unit_index: ci as u16,
         kind: BodyKind::Fn,
         event: String::new(),
         locals: Vec::new(),
@@ -367,8 +367,8 @@ fn starter(ci: usize, comp: &UnitSig, hi: usize, fi: usize, hs: ast::Handler<'_>
         .collect();
     TypedBody {
         qualified: h.qualified.clone(),
-        component: comp.name.clone(),
-        component_index: ci as u16,
+        unit: comp.name.clone(),
+        unit_index: ci as u16,
         kind: BodyKind::Handler,
         event: h.event.clone(),
         locals,
@@ -381,7 +381,7 @@ fn starter(ci: usize, comp: &UnitSig, hi: usize, fi: usize, hs: ast::Handler<'_>
             .into_iter()
             .chain([Stmt::Expr(Expr {
                 kind: ExprKind::Start {
-                    component: ci as u16,
+                    unit: ci as u16,
                     func: fi,
                     qualified: f.qualified.clone(),
                     args,
@@ -428,7 +428,7 @@ type Body = (usize, BodyRef, TypedBody, String);
 /// function's file, and the generic functions reached only through copies, which
 /// are left out [X3; generics per type].
 fn copies_of(
-    components: &[UnitSig],
+    units: &[UnitSig],
     prelude: &HostPrelude,
     bodies: &[Body],
 ) -> (Vec<Body>, Vec<(usize, usize)>) {
@@ -439,7 +439,7 @@ fn copies_of(
             .find(|(ci, which, ..)| *ci == usize::from(c) && *which == BodyRef::Fn(f))
     };
     let made = instances::all(
-        components,
+        units,
         prelude,
         bodies.iter().map(|(_, _, b, _)| b),
         &|c, f| generic(c, f).map(|(_, _, b, _)| b),
@@ -451,9 +451,9 @@ fn copies_of(
         .into_iter()
         .enumerate()
         .filter_map(|(k, (r, body))| {
-            let (_, _, _, file) = generic(r.component, r.func)?;
+            let (_, _, _, file) = generic(r.unit, r.func)?;
             Some((
-                usize::from(r.component),
+                usize::from(r.unit),
                 BodyRef::Instance(r.func, k),
                 body,
                 file.clone(),
@@ -471,7 +471,7 @@ fn copies_of(
         })
         .chain(copies.iter().map(|(ci, _, b, _)| (*ci as u16, None, b)))
         .collect();
-    let left_out = instances::left_out(components, prelude, &all)
+    let left_out = instances::left_out(units, prelude, &all)
         .into_iter()
         .map(|(c, f)| (usize::from(c), f))
         .collect();
@@ -625,7 +625,7 @@ pub struct Analysis {
     pub own_files: usize,
     /// The mod's components, blocks and holders, then a dependency's `pub`
     /// components (each with `foreign` set).
-    pub components: Vec<UnitSig>,
+    pub units: Vec<UnitSig>,
     /// The host's prelude with the mod's and its dependencies' types declared.
     pub prelude: HostPrelude,
     pub assets: Assets,
@@ -651,7 +651,7 @@ impl Analysis {
     /// type the mod's hides as "engine's Body" ([`patina_sema::ty::Shown`]).
     pub fn names(&self) -> patina_sema::ty::Shown<CheckCx<'_>> {
         patina_sema::ty::Shown(CheckCx {
-            components: &self.components,
+            units: &self.units,
             prelude: &self.prelude,
             assets: &self.assets,
             conserved: &self.conserved,
@@ -1089,7 +1089,7 @@ impl Db {
         let mut diagnostics = Vec::new();
         let paths: Vec<String> = self.files.keys().cloned().collect();
         let mut parsed = Vec::new();
-        let mut components: Vec<UnitSig> = Vec::new();
+        let mut units: Vec<UnitSig> = Vec::new();
         let mut editor: Vec<UnitSig> = Vec::new();
         // Every file's amount types first: each file's items see every amount.
         let mut conserved: Vec<String> = Vec::new();
@@ -1254,7 +1254,7 @@ impl Db {
                 } else {
                     n.clone()
                 };
-                prelude.dep_components.push((m.clone(), n.clone(), held));
+                prelude.dep_units.push((m.clone(), n.clone(), held));
             }
         }
         // Each dependency's `sync(viewers)` vars, by its components' keys [A5].
@@ -1279,8 +1279,8 @@ impl Db {
                             prelude.key_ns(module),
                             patina_sema::items::snake(&n.text)
                         );
-                        let held = prelude.component_name("", Some(module), &n.text);
-                        prelude.component_keys.insert(held, key);
+                        let held = prelude.unit_name("", Some(module), &n.text);
+                        prelude.unit_keys.insert(held, key);
                     }
                 }
             }
@@ -1304,7 +1304,7 @@ impl Db {
                 for c in host.items(sf, KindClass::Attached) {
                     if let Some(n) = c.name() {
                         let key = format!("{namespace}:{}", patina_sema::items::snake(&n.text));
-                        prelude.component_keys.insert(n.text.clone(), key);
+                        prelude.unit_keys.insert(n.text.clone(), key);
                     }
                 }
             }
@@ -1365,12 +1365,12 @@ impl Db {
             for a in &items.conserved {
                 conserved_ranges.push((a.name.clone(), a.name_range, path.clone()));
             }
-            for c in &items.components {
+            for c in &items.units {
                 // A component's name is its own. The functions of a struct or of a
                 // type an `extend` adds to are held under the type's name, by as many
                 // holders as there are places that add some (the struct itself, an
                 // `extend` in each file): those are not declared twice.
-                if let Some(first) = components
+                if let Some(first) = units
                     .iter()
                     .chain(&editor)
                     .find(|x| x.name == c.name && (x.is_attached() || c.is_attached()))
@@ -1389,7 +1389,7 @@ impl Db {
                 if c.on_editor() {
                     editor.push(c.clone());
                 } else {
-                    components.push(c.clone());
+                    units.push(c.clone());
                 }
             }
             parsed.push((path.clone(), text, parse));
@@ -1397,12 +1397,12 @@ impl Db {
         // Editor code (brushes, gizmos) after every component of the game [E1]: the
         // game's components keep the places they have in a mod without it, so its
         // frame table, and every byte of the game's code, is the same.
-        components.append(&mut editor);
+        units.append(&mut editor);
         // A dependency's `pub` components, as its surface declares them: their
         // `pub` functions, which the mod's code calls on another entity through the
         // host [X4; rung 13]. After the mod's own, each flagged as its mod's and
         // its functions named `<mod>::<Component>.<fn>`. They have no code here.
-        let own_components = components.len();
+        let own_units = units.len();
         // The host's marks among a function's, in order: the profile declares them.
         let fn_marks: Vec<&str> = prelude.words().fn_marks().map(|m| m.0).collect();
         let host_marks = |written: &[String]| -> Vec<String> {
@@ -1418,18 +1418,11 @@ impl Db {
             let marks = interface_marks::by_name(&parse.tree);
             // Its units, as the dependent holds them.
             let mut found: Vec<UnitSig> = Vec::new();
-            for c in items
-                .components
-                .iter()
-                .filter(|c| c.is_attached() && c.public)
-            {
+            for c in items.units.iter().filter(|c| c.is_attached() && c.public) {
                 // Held under its own name, or qualified where another has it [X1].
-                let held = prelude.component_name("", Some(module), &c.name);
+                let held = prelude.unit_name("", Some(module), &c.name);
                 // A glue mod's holder for it shares its name [crossmod-1 G].
-                if components
-                    .iter()
-                    .any(|x| x.name == held && x.glue_for.is_none())
-                {
+                if units.iter().any(|x| x.name == held && x.glue_for.is_none()) {
                     continue;
                 }
                 let mut c = c.clone();
@@ -1453,7 +1446,7 @@ impl Db {
                     // is the one the mod holds as that mod's [X1].
                     for w in f.params.iter_mut().flat_map(|p| p.with.iter_mut()) {
                         if let Some((.., held)) = prelude
-                            .dep_components
+                            .dep_units
                             .iter()
                             .find(|(m, n, _)| m == module && n == w)
                         {
@@ -1476,7 +1469,7 @@ impl Db {
             // keys their surface names: their code and definitions stay with their
             // mod.
             for c in items
-                .components
+                .units
                 .iter()
                 .filter(|c| c.is(KindClass::PerHandle) && c.public)
             {
@@ -1490,14 +1483,14 @@ impl Db {
                 let key = interface_marks::handle_key(&parse.tree, &c.name, &words);
                 c.ext.for_dependent(key.as_deref());
                 // Held under its own name, or qualified where another has it [X1].
-                c.name = prelude.component_name("", Some(module), &c.name);
+                c.name = prelude.unit_name("", Some(module), &c.name);
                 found.push(c);
             }
             // Its `extend` blocks' `pub` functions: called on the dependent's own
             // values, run as their mod, beside any `extend` of the same type the
             // dependent writes (a call finds its function by name) [K2c; base-lib-4].
             for c in items
-                .components
+                .units
                 .iter()
                 .filter(|c| matches!(c.holder, patina_sema::items::Holder::Extend(_)))
             {
@@ -1522,16 +1515,16 @@ impl Db {
                 if !iface.producer.is_patina() {
                     diagnostics.extend(items.diagnostics.iter().cloned().map(|d| d.or_file(path)));
                 }
-                let units: Vec<&UnitSig> = found.iter().collect();
+                let found_refs: Vec<&UnitSig> = found.iter().collect();
                 diagnostics.extend(patina_sema::interface::foreign::check(
                     iface,
                     &parse.tree,
                     host,
                     &prelude,
-                    &units,
+                    &found_refs,
                 ));
             }
-            components.extend(found);
+            units.extend(found);
         }
         // The dependencies' surfaces come after the mod's own files: a default's
         // code is in one, and its lines are that file's.
@@ -1542,18 +1535,18 @@ impl Db {
 
         // A glue mod's `extend dep.Component: Trait`, on the dependency's component
         // [X3; crossmod-1 G].
-        for (file, d) in patina_sema::items::glue_targets(&prelude, &mut components) {
+        for (file, d) in patina_sema::items::glue_targets(&prelude, &mut units) {
             diagnostics.push(d.in_file(&file));
         }
         // A function's parameter that takes one of the mod's components (`d: Door`)
         // [the owner's decision, 2026-12-05].
-        for (file, d) in patina_sema::items::component_params(&prelude, &mut components) {
+        for (file, d) in patina_sema::items::unit_params(&prelude, &mut units) {
             diagnostics.push(d.in_file(&file));
         }
         // What each component leaves to its traits' defaults is its own function,
         // with the trait's code [X3].
-        patina_sema::items::offered_defaults(&prelude, &mut components);
-        for (file, d) in patina_sema::items::scope_events(&prelude, &mut components) {
+        patina_sema::items::offered_defaults(&prelude, &mut units);
+        for (file, d) in patina_sema::items::scope_events(&prelude, &mut units) {
             diagnostics.push(d.in_file(&file));
         }
         // What another entity's code reads of a component's vars is a function of
@@ -1564,7 +1557,7 @@ impl Db {
                 .map(|(_, _, parse)| &parse.tree)
                 .collect::<Vec<_>>(),
             host,
-            &mut components,
+            &mut units,
         );
         // A call made on what a run has just spawned is a function of its own,
         // started to make it when the entity exists [T1].
@@ -1574,12 +1567,12 @@ impl Db {
                 .map(|(path, _, parse)| (path.as_str(), &parse.tree))
                 .collect::<Vec<_>>(),
             &prelude,
-            &mut components,
+            &mut units,
         );
         // An optional dependency's names outside `if mod` [X5; crossmod-1 O].
         for (file, d) in patina_sema::interface::optional_uses(
             &prelude,
-            &components,
+            &units,
             &parsed[..own_files]
                 .iter()
                 .map(|(path, _, parse)| (path.as_str(), &parse.tree))
@@ -1591,7 +1584,7 @@ impl Db {
         // [X6; crossmod-1 I].
         for (file, d) in patina_sema::interface::deprecated_uses(
             &prelude,
-            &components,
+            &units,
             &parsed[..own_files]
                 .iter()
                 .map(|(path, _, parse)| (path.as_str(), &parse.tree))
@@ -1603,7 +1596,7 @@ impl Db {
         // traits promise [X3], and no two declarations make one engine key.
         for (file, d) in patina_sema::items::check_mod(
             &prelude,
-            &components,
+            &units,
             &conserved_ranges,
             self.backend.dialect(),
         ) {
@@ -1618,7 +1611,7 @@ impl Db {
             &mut ModSigs::new(
                 &prelude,
                 &self.assets,
-                &mut components,
+                &mut units,
                 &dep_fns,
                 &mut self.dialect_memory,
             ),
@@ -1627,17 +1620,17 @@ impl Db {
         // Bodies: checked per handler and function, reused when neither the body nor
         // the mod's signatures changed.
         // Which functions wait: theirs and their callers' [M3].
-        patina_sema::items::mark_waits(&mut components);
-        patina_sema::items::waiting_timers(&mut components);
+        patina_sema::items::mark_waits(&mut units);
+        patina_sema::items::waiting_timers(&mut units);
         // Which settings point at a placed thing carrying one of the mod's
         // components [M1].
-        patina_sema::items::placed_things(&prelude, &mut components);
+        patina_sema::items::placed_things(&prelude, &mut units);
         // What each handler of one of the mod's events is given [T7].
-        for (file, d) in patina_sema::items::event_values(&prelude, &mut components) {
+        for (file, d) in patina_sema::items::event_values(&prelude, &mut units) {
             diagnostics.push(d.in_file(&file));
         }
         // A trait's function can't [X3].
-        for (file, d) in patina_sema::items::trait_waits(&prelude, &components) {
+        for (file, d) in patina_sema::items::trait_waits(&prelude, &units) {
             diagnostics.push(d.in_file(&file));
         }
 
@@ -1664,13 +1657,13 @@ impl Db {
         let mut saved_enums: Vec<(String, Vec<String>)> = Vec::new();
         {
             let names = CheckCx {
-                components: &components,
+                units: &units,
                 prelude: &prelude,
                 assets: &self.assets,
                 conserved: &conserved,
                 dialect,
             };
-            for c in &components {
+            for c in &units {
                 let mut fields: Vec<(String, patina_sema::Ty)> = Vec::new();
                 // The parts of its state the host saves: a holder's, an item's too
                 // (Manifold's), so a changed var set between releases is a draft
@@ -1792,7 +1785,7 @@ impl Db {
                 public: false,
             });
         }
-        for (c, fields) in components.iter_mut().zip(olds) {
+        for (c, fields) in units.iter_mut().zip(olds) {
             if let Some(u) = &mut c.upgrade {
                 u.old_fields = fields;
             }
@@ -1802,14 +1795,14 @@ impl Db {
         let (mod_shape, mod_places) = {
             let mut sides = Sides::default();
             shape::types(&prelude, self.host_shape, &mut sides);
-            shape::components(&components, &mut sides);
+            shape::units(&units, &mut sides);
             let (what, places) = sides.keys();
             (key(&(what, &conserved)), places)
         };
         let mut bodies: Vec<(usize, BodyRef, TypedBody, String)> = Vec::new();
         // What the database's own check found (`set_verify`).
         let mut stale: Vec<Diagnostic> = Vec::new();
-        for (ci, comp) in components.iter().enumerate() {
+        for (ci, comp) in units.iter().enumerate() {
             // A dependency's: its code is its own mod's.
             if comp.foreign.is_some() {
                 continue;
@@ -1890,7 +1883,7 @@ impl Db {
             }
             for (fi, f) in comp.fns.iter().enumerate() {
                 if let Some(call) = &f.held {
-                    if let Some(body) = held(ci, comp, fi, call, &components, &prelude) {
+                    if let Some(body) = held(ci, comp, fi, call, &units, &prelude) {
                         bodies.push((ci, BodyRef::Fn(fi), body, comp.file.clone()));
                     }
                     continue;
@@ -1961,7 +1954,7 @@ impl Db {
                 let check = || {
                     let mut checked = check_body(
                         CheckCx {
-                            components: &components,
+                            units: &units,
                             prelude: &prelude,
                             assets: &self.assets,
                             conserved: &conserved,
@@ -2047,8 +2040,8 @@ impl Db {
         diagnostics.append(&mut stale);
         // A trait's defaults that nothing of the mod offers yet: checked as an
         // offering component's are, and never built [X3].
-        for holder in patina_sema::items::unoffered_trait_holders(&prelude, &components) {
-            let mut all = components.clone();
+        for holder in patina_sema::items::unoffered_trait_holders(&prelude, &units) {
+            let mut all = units.clone();
             all.push(holder);
             let hi = all.len() - 1;
             let h = &all[hi];
@@ -2080,7 +2073,7 @@ impl Db {
                 }
                 let checked = check_body(
                     CheckCx {
-                        components: &all,
+                        units: &all,
                         prelude: &prelude,
                         assets: &self.assets,
                         conserved: &conserved,
@@ -2102,12 +2095,12 @@ impl Db {
                 .collect();
             dialect.made_bodies(&MadeIn {
                 prelude: &prelude,
-                units: &components,
+                units: &units,
                 bodies: &seen,
             })
         };
         for (ci, which, body) in made {
-            let file = components[ci].file.clone();
+            let file = units[ci].file.clone();
             bodies.push((ci, which, body, file));
         }
         // A dependency's function that waits, started or raced: a function of the
@@ -2115,10 +2108,10 @@ impl Db {
         // S5].
         let made = {
             let mut refs: Vec<&mut TypedBody> = bodies.iter_mut().map(|(_, _, b, _)| b).collect();
-            patina_sema::remote_starts::add(&mut components, &mut refs)
+            patina_sema::remote_starts::add(&mut units, &mut refs)
         };
         for (ci, fi, body) in made {
-            let file = components[ci].file.clone();
+            let file = units[ci].file.clone();
             bodies.push((ci, BodyRef::Fn(fi), body, file));
         }
         // Another mod's call of a function that waits: the task that answers it,
@@ -2139,22 +2132,22 @@ impl Db {
                 if let patina_sema::thir::Node::Expr(patina_sema::thir::Expr {
                     kind:
                         patina_sema::thir::ExprKind::RemoteCall {
-                            component,
+                            unit,
                             func,
                             waits: Some(_),
                             ..
                         },
                     ..
                 }) = node
-                    && components[*component as usize].foreign.is_none()
+                    && units[*unit as usize].foreign.is_none()
                 {
-                    waited.insert((*component as usize, *func));
+                    waited.insert((*unit as usize, *func));
                 }
                 true
             });
         }
         for (ci, fi, body) in patina_sema::waiting::add(
-            &mut components,
+            &mut units,
             &|ci, fi| {
                 checked
                     .iter()
@@ -2163,7 +2156,7 @@ impl Db {
             },
             &|ci, fi| waited.contains(&(ci, fi)),
         ) {
-            let file = components[ci].file.clone();
+            let file = units[ci].file.clone();
             bodies.push((ci, BodyRef::Fn(fi), body, file));
         }
         // Predicted code: what it may do outside `server { }`, and where it makes the
@@ -2178,7 +2171,7 @@ impl Db {
             let ins: Vec<patina_sema::access::BodyIn<'_>> = bodies
                 .iter()
                 .map(|(ci, which, body, _)| patina_sema::access::BodyIn {
-                    component: *ci,
+                    unit: *ci,
                     func: match which {
                         BodyRef::Fn(f) => Some(*f),
                         _ => None,
@@ -2186,7 +2179,7 @@ impl Db {
                     body,
                 })
                 .collect();
-            let all = patina_sema::access::summaries(&ins, &components);
+            let all = patina_sema::access::summaries(&ins, &units);
             bodies
                 .iter()
                 .zip(all)
@@ -2201,7 +2194,7 @@ impl Db {
             .iter()
             .filter_map(|(ci, which, body, file)| match which {
                 BodyRef::Fn(fi) => Some(patina_sema::purity::BodyIn {
-                    component: *ci,
+                    unit: *ci,
                     func: *fi,
                     body,
                     file,
@@ -2213,8 +2206,8 @@ impl Db {
             deps: &dep_fns,
             in_read: self.backend.calls_in_read(),
         };
-        let purity = patina_sema::purity::Purity::of(&components, &prelude, &purity_in, remote);
-        self.effects = patina_sema::effects::lines(&components, &prelude, &purity_in, remote);
+        let purity = patina_sema::purity::Purity::of(&units, &prelude, &purity_in, remote);
+        self.effects = patina_sema::effects::lines(&units, &prelude, &purity_in, remote);
         // The host's rules over every body of the mod (Manifold's predicted, client
         // and editor code, request values and brain hooks [P2, P3, P6, E1 to E5, A7,
         // H3, H4], and the scripts its data files name [Q1]).
@@ -2233,7 +2226,7 @@ impl Db {
                 &ModBodies {
                     mod_id,
                     prelude: &prelude,
-                    units: &components,
+                    units: &units,
                     bodies: &ins,
                     texts: &texts,
                     deps: &dep_fns,
@@ -2255,31 +2248,25 @@ impl Db {
         // A struct's functions compute only, and so does what a trait's function
         // that doesn't act promises [H3; rung 13].
         diagnostics.extend(patina_sema::purity::check_structs(
-            &purity,
-            &components,
-            &prelude,
-            &texts,
+            &purity, &units, &prelude, &texts,
         ));
         let handler_effects = host.effects;
         let fn_marks: BTreeMap<String, Vec<String>> = host
             .marks
             .iter()
-            .map(|(&(ci, fi), m)| (components[ci].fns[fi].qualified.clone(), m.clone()))
+            .map(|(&(ci, fi), m)| (units[ci].fns[fi].qualified.clone(), m.clone()))
             .collect();
         self.marks = host
             .marks
             .iter()
             .map(|(&(ci, fi), m)| {
                 (
-                    (
-                        components[ci].name.clone(),
-                        components[ci].fns[fi].name.clone(),
-                    ),
+                    (units[ci].name.clone(), units[ci].fns[fi].name.clone()),
                     m.clone(),
                 )
             })
             .collect();
-        self.waiting = components
+        self.waiting = units
             .iter()
             .filter(|c| c.foreign.is_none())
             .flat_map(|c| {
@@ -2292,12 +2279,7 @@ impl Db {
         self.computes_only = purity
             .computes_only()
             .iter()
-            .map(|(ci, fi)| {
-                (
-                    components[*ci].name.clone(),
-                    components[*ci].fns[*fi].name.clone(),
-                )
-            })
+            .map(|(ci, fi)| (units[*ci].name.clone(), units[*ci].fns[*fi].name.clone()))
             .collect();
         // In each file, in source order.
         diagnostics.sort_by(|a, b| {
@@ -2309,7 +2291,7 @@ impl Db {
         diagnostics.extend(self.backend.check_views(
             &ViewsIn {
                 key_ns: prelude.key_ns(mod_id),
-                components: &components,
+                units: &units,
                 scripts: &self.files,
                 views: &self.views,
             },
@@ -2330,7 +2312,7 @@ impl Db {
                     mod_id: mod_id.to_string(),
                     files: parsed,
                     own_files,
-                    components,
+                    units,
                     prelude,
                     assets: self.assets.clone(),
                     conserved,
@@ -2376,7 +2358,7 @@ impl Db {
                 }
                 true
             });
-            if let Some(u) = components.get_mut(*ci).and_then(|c| c.upgrade.as_mut()) {
+            if let Some(u) = units.get_mut(*ci).and_then(|c| c.upgrade.as_mut()) {
                 u.old_fields
                     .retain(|(n, t)| !matches!(t, patina_sema::Ty::Enum(_)) || reads.contains(n));
                 u.reads = reads;
@@ -2385,7 +2367,7 @@ impl Db {
 
         // From here on the components are the mod's own: a dependency's go to the
         // backend apart, as what the mod calls through the host [X4; rung 13].
-        let foreign = components.split_off(own_components);
+        let foreign = units.split_off(own_units);
 
         // Lowering, per body, reused when the body and its place are the same.
         let files: Vec<SourceFile> = parsed
@@ -2402,12 +2384,10 @@ impl Db {
         // The functions that wait, by their ids, for [`function_clash`].
         let mut waiting: BTreeMap<u32, String> = BTreeMap::new();
         // The names lowering spells types with: part of what a lowered body is.
-        let mut names = patina_ir::lower::Names::of(&prelude, &components, &conserved);
+        let mut names = patina_ir::lower::Names::of(&prelude, &units, &conserved);
         // And the dependencies' components after the mod's own, as the checker numbers
         // them: a search for one names it [ladder-on-base C3].
-        names
-            .components
-            .extend(foreign.iter().map(|c| c.name.clone()));
+        names.units.extend(foreign.iter().map(|c| c.name.clone()));
         // A mod's things are wide when it can need a block's lasting form: a
         // waiting function keeps one across its `wait`, or one of its own blocks
         // offers a trait it searches, which it must call directly with the cell
@@ -2428,11 +2408,9 @@ impl Db {
             // A thing in a list kept across a wait, or in a component's var, is
             // kept past the tick too [C19; lang-core-2].
             let kept = bodies.iter().any(|(ci, which, body, _)| {
-                matches!(which, BodyRef::Fn(fi) if components[*ci].fns[*fi].waits)
+                matches!(which, BodyRef::Fn(fi) if units[*ci].fns[*fi].waits)
                     && body.locals.iter().any(|l| thing(l.ty))
-            }) || components
-                .iter()
-                .any(|c| c.vars.iter().any(|v| thing(v.ty)));
+            }) || units.iter().any(|c| c.vars.iter().any(|v| thing(v.ty)));
             let mut searched: std::collections::BTreeSet<u16> = Default::default();
             for (_, _, body, _) in &bodies {
                 patina_sema::thir::walk(&body.stmts, &mut |n| {
@@ -2447,7 +2425,7 @@ impl Db {
                     true
                 });
             }
-            let own_offers_searched = components.iter().any(|c| {
+            let own_offers_searched = units.iter().any(|c| {
                 c.is(KindClass::PerHandle) && c.offers.iter().any(|(t, _)| searched.contains(t))
             });
             // A thing asked the per-handle unit it is (`thing.block`) needs its
@@ -2471,7 +2449,7 @@ impl Db {
             .iter()
             .filter(|(_, a)| a.guard_reads_frames())
             .filter_map(|((ci, which), _)| match which {
-                BodyRef::Fn(fi) => Some(components[*ci].fns[*fi].qualified.clone()),
+                BodyRef::Fn(fi) => Some(units[*ci].fns[*fi].qualified.clone()),
                 _ => None,
             })
             .collect();
@@ -2483,7 +2461,7 @@ impl Db {
             &NamesIn {
                 mod_id,
                 key_ns: prelude.key_ns(mod_id),
-                components: &components,
+                units: &units,
             },
         );
         // Code that waits for an event: a race that resolves drops the events its
@@ -2497,7 +2475,7 @@ impl Db {
         let (copies, left_out) = if diagnostics.iter().any(Diagnostic::is_error) {
             (Vec::new(), Vec::new())
         } else {
-            copies_of(&components, &prelude, &bodies)
+            copies_of(&units, &prelude, &bodies)
         };
         // Each file's line starts, found once.
         let line_starts: Vec<Vec<u32>> = parsed
@@ -2527,9 +2505,9 @@ impl Db {
             // As wide as the mod's things, as the link lays the frame out: a thing
             // kept in a var takes its six values there [C19; lang-core-2].
             let layout = patina_ir::lower::with_thing_width(names.wide_things, || {
-                frame::layout(&components[*ci])
+                frame::layout(&units[*ci])
             });
-            let resumable = matches!(which, BodyRef::Fn(fi) if components[*ci].fns[*fi].waits);
+            let resumable = matches!(which, BodyRef::Fn(fi) if units[*ci].fns[*fi].waits);
             let key = key(&(body, line, stretch, file_ix, &layout, resumable, &names));
             let lower = || {
                 lower_body(
@@ -2629,7 +2607,7 @@ impl Db {
             mod_id,
             key_ns: prelude.key_ns(mod_id),
             files,
-            components: &components,
+            units: &units,
             bodies: lowered
                 .iter()
                 .map(|(c, h, l)| (*c, *h, l.as_ref()))
@@ -2674,7 +2652,7 @@ impl Db {
                 self.backend.record_release(&linked, &mut ledger);
                 // What the save does to the running game [O5].
                 let names = CheckCx {
-                    components: &components,
+                    units: &units,
                     prelude: &prelude,
                     assets: &self.assets,
                     conserved: &conserved,
@@ -2682,7 +2660,7 @@ impl Db {
                 };
                 // What its components offer to other mods: a trait that is `pub`,
                 // its own or a dependency's.
-                let offered: Vec<String> = components
+                let offered: Vec<String> = units
                     .iter()
                     .filter(|c| c.is_attached())
                     .flat_map(|c| {
@@ -2695,7 +2673,7 @@ impl Db {
                     })
                     .collect();
                 // The saved parts the reload check compares: each component's.
-                let saved_parts: Vec<Vec<SavedPart>> = components
+                let saved_parts: Vec<Vec<SavedPart>> = units
                     .iter()
                     .map(|c| {
                         if c.is_attached() {
@@ -2706,7 +2684,7 @@ impl Db {
                     })
                     .collect();
                 let after = ReloadShape::of(
-                    &components,
+                    &units,
                     &saved_parts,
                     &names,
                     &self.uses,
@@ -2728,7 +2706,7 @@ impl Db {
                     if !matches!(which, BodyRef::Upgrade) {
                         continue;
                     }
-                    let c = &components[*ci];
+                    let c = &units[*ci];
                     let set = upgraded.entry(c.name.clone()).or_default();
                     patina_sema::thir::walk(&body.stmts, &mut |node| {
                         if let patina_sema::thir::Node::Stmt(patina_sema::thir::Stmt::Assign {
@@ -2745,7 +2723,7 @@ impl Db {
                 let said = reload::check(
                     &before,
                     &after,
-                    &components,
+                    &units,
                     &saved_parts,
                     &names,
                     &conserved_ranges,

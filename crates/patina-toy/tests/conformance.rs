@@ -79,9 +79,9 @@ fn transcript(src: &str) -> Result<String, String> {
     let mut versions = Vec::new();
     for c in &compiled {
         versions.push(Version {
-            schedule: Schedule::of(&c.components)?,
+            schedule: Schedule::of(&c.units)?,
             shapes: c
-                .components
+                .units
                 .iter()
                 .map(|u| UnitShape::of(u, &c.prelude))
                 .collect(),

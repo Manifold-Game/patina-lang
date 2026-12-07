@@ -47,7 +47,7 @@ fn a_shape_reads_back_from_its_text() {
         offers: vec![],
         ..Default::default()
     };
-    shape.components.insert(
+    shape.units.insert(
         "door_log".into(),
         ("DoorLog".into(), "scripts/my door log.pta".into()),
     );
@@ -162,12 +162,12 @@ fn a_shape_says_which_cells_a_var_keeps_its_items_in() {
 fn an_engines_flags_say_what_it_takes_live() {
     let mut features = BTreeMap::new();
     assert_eq!(Live::of(&features), Live::default());
-    features.insert(Live::ADDS_COMPONENTS.to_string(), true);
+    features.insert(Live::ADDS_UNITS.to_string(), true);
     features.insert(Live::REAPPROVES_USES.to_string(), false);
     assert_eq!(
         Live::of(&features),
         Live {
-            adds_components: true,
+            adds_units: true,
             reapproves_uses: false
         }
     );

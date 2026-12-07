@@ -42,12 +42,12 @@
 //!
 //! # Old names
 //!
-//! `component` is also the core's unit under its old name: `UnitSig` was
+//! `component` was also the core's unit under its old name: `UnitSig` was
 //! `ComponentSig`, and `CheckCx::components`, `TypedBody::component` and their kin
-//! still say so. That is no game rule but a name to change, so every identifier
-//! holding `component` (and not a wasm component's) counts apart, under
-//! `old:component` ([`OLD_NAMES`]): it shrinks as the names change, and the words
-//! that are game rules are the rest.
+//! said so until stage 16 named them `units`, `unit`, `Ty::Needed` and the rest. A
+//! name is no game rule, so every identifier holding `component` (and not a wasm
+//! component's) counts apart, under `old:component` ([`OLD_NAMES`]): none is left,
+//! and one written again fails as a game word does.
 //!
 //! # The words
 //!
@@ -320,6 +320,12 @@ const CORE_SENSES: &[Sense] = &[
         why: "a wasm component (the component model), which the core builds for every host",
     },
     Sense {
+        crates: &["patina-backend", "patina-link", "patina-db", "patina-toy"],
+        idents: &["component", "into_component", "from_component"],
+        why: "a wasm component's bytes: what a link writes (`Linked::component`), and \
+              the reload shape's custom section read from and written into one",
+    },
+    Sense {
         crates: &["patina-lsp"],
         idents: &[
             "server",
@@ -445,7 +451,7 @@ fn what_counts_as_a_word() {
         Vec::<String>::new()
     );
     assert_eq!(
-        words_in("patina-db", "let component = 1;"),
+        words_in("patina-sema", "let component = 1;"),
         ["old:component"]
     );
     // An old name counts apart.

@@ -295,14 +295,11 @@ pub fn type_text(names: &Names, ty: Ty) -> String {
         },
         // How a host type is carried is part of what its bytes mean.
         Ty::Host(h) => format!("{} as {:?}", named(&names.host_types, h.id, "host"), h.repr),
-        Ty::Component(c) => named(&names.components, c, "component"),
+        Ty::Needed(c) => named(&names.units, c, "component"),
         Ty::Conserved(a) => named(&names.conserved, a, "amount"),
         Ty::Trait(t) => named(&names.traits, t, "trait"),
         Ty::Thing(t) => format!("{} found", named(&names.traits, t, "trait")),
-        Ty::Remote(c) => format!(
-            "{} by id",
-            named(&names.components, c, "component on an entity")
-        ),
+        Ty::Remote(c) => format!("{} by id", named(&names.units, c, "component on an entity")),
         Ty::Opt(t) => format!("{}?", type_text(names, *t)),
         // A list by what it holds, each item as it is kept [lang-core-2].
         Ty::List(t) => format!("[{}]", type_text(names, *t)),

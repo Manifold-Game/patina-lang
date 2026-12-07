@@ -171,7 +171,7 @@ fn line(out: &mut String, i: &Inst, depth: usize) {
             );
         }
         Inst::Emit {
-            component,
+            unit,
             event,
             public,
             subject,
@@ -184,7 +184,7 @@ fn line(out: &mut String, i: &Inst, depth: usize) {
             };
             let _ = writeln!(
                 out,
-                "{pad}emit {component}.{event} public={public} on {subject:?}{with}"
+                "{pad}emit {unit}.{event} public={public} on {subject:?}{with}"
             );
         }
         Inst::RunBegin => {

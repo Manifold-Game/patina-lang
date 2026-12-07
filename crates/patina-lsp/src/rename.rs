@@ -43,11 +43,11 @@ use patina_syntax::{SyntaxKind as K, SyntaxNode, SyntaxToken, TextRange};
 use crate::nav::{self, Place, holds};
 
 /// What a rename renames: a component of the mod, one of its vars, settings or
-/// functions, by index into [`Analysis::components`] and its vars, settings or
+/// functions, by index into [`Analysis::units`] and its vars, settings or
 /// functions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum What {
-    Component(usize),
+    Unit(usize),
     Var(usize, usize),
     Setting(usize, usize),
     Fn(usize, usize),
@@ -95,24 +95,18 @@ pub fn rename(
         return Ok(out);
     }
     let decl = match what {
-        What::Component(ci) => (a.components[ci].file.clone(), a.components[ci].name_range),
-        What::Var(ci, vi) => (
-            a.components[ci].file.clone(),
-            a.components[ci].vars[vi].name_range,
-        ),
+        What::Unit(ci) => (a.units[ci].file.clone(), a.units[ci].name_range),
+        What::Var(ci, vi) => (a.units[ci].file.clone(), a.units[ci].vars[vi].name_range),
         What::Setting(ci, si) => (
-            a.components[ci].file.clone(),
-            a.components[ci].settings[si].name_range,
+            a.units[ci].file.clone(),
+            a.units[ci].settings[si].name_range,
         ),
-        What::Fn(ci, fi) => (
-            a.components[ci].file.clone(),
-            a.components[ci].fns[fi].name_range,
-        ),
+        What::Fn(ci, fi) => (a.units[ci].file.clone(), a.units[ci].fns[fi].name_range),
     };
     // The scripts: each name that goes where the declaration is.
     let upgrade_old = match what {
-        What::Var(ci, _) => a.components[ci].upgrade.as_ref().map(|u| u.old.clone()),
-        What::Component(_) | What::Setting(..) | What::Fn(..) => None,
+        What::Var(ci, _) => a.units[ci].upgrade.as_ref().map(|u| u.old.clone()),
+        What::Unit(_) | What::Setting(..) | What::Fn(..) => None,
     };
     for (file, text, parse) in &a.files[..a.own_files] {
         let mut found = Vec::new();
@@ -139,7 +133,7 @@ pub fn rename(
     match what {
         What::Var(ci, vi) => was_clause(a, ci, Some(vi), None, &old, new, &mut out),
         What::Setting(ci, si) => was_clause(a, ci, None, Some(si), &old, new, &mut out),
-        What::Component(_) | What::Fn(..) => {}
+        What::Unit(_) | What::Fn(..) => {}
     }
     if !matches!(what, What::Fn(..)) {
         views(a, what, &old, new, &mut out);
@@ -152,8 +146,8 @@ pub fn rename(
         }
     }
     match what {
-        What::Component(ci) => {
-            let c = &a.components[ci];
+        What::Unit(ci) => {
+            let c = &a.units[ci];
             let keys = archetypes(a, ci, new, &mut out);
             if !keys.is_empty() {
                 out.notes.push(format!(
@@ -177,26 +171,26 @@ pub fn rename(
             }
         }
         What::Var(ci, vi) => {
-            if a.components[ci].vars[vi].public {
+            if a.units[ci].vars[vi].public {
                 out.notes.push(format!(
                     "`{}.{old}` is `pub`: other mods that read it break, and publishing grades the rename as a breaking change",
-                    a.components[ci].name
+                    a.units[ci].name
                 ));
             }
         }
         What::Setting(ci, si) => {
-            if a.components[ci].settings[si].public {
+            if a.units[ci].settings[si].public {
                 out.notes.push(format!(
                     "`{}.{old}` is `pub`: other mods that read it break, and publishing grades the rename as a breaking change",
-                    a.components[ci].name
+                    a.units[ci].name
                 ));
             }
         }
         What::Fn(ci, fi) => {
-            if a.components[ci].fns[fi].public {
+            if a.units[ci].fns[fi].public {
                 out.notes.push(format!(
                     "`{}.{old}` is `pub`: other mods that call it, or whose brain files name it, break, and publishing grades the rename as a breaking change",
-                    a.components[ci].name
+                    a.units[ci].name
                 ));
             }
         }
@@ -219,10 +213,10 @@ impl Renamed {
 
 fn name_of(a: &Analysis, what: What) -> &str {
     match what {
-        What::Component(ci) => &a.components[ci].name,
-        What::Var(ci, vi) => &a.components[ci].vars[vi].name,
-        What::Setting(ci, si) => &a.components[ci].settings[si].name,
-        What::Fn(ci, fi) => &a.components[ci].fns[fi].name,
+        What::Unit(ci) => &a.units[ci].name,
+        What::Var(ci, vi) => &a.units[ci].vars[vi].name,
+        What::Setting(ci, si) => &a.units[ci].settings[si].name,
+        What::Fn(ci, fi) => &a.units[ci].fns[fi].name,
     }
 }
 
@@ -239,7 +233,7 @@ fn member_slot(what: What) -> Slot {
         What::Setting(_, si) => Slot::Setting(si),
         What::Var(_, vi) => Slot::Var(vi),
         // Only a var's or a setting's fields are asked for.
-        What::Component(_) | What::Fn(..) => Slot::Var(usize::MAX),
+        What::Unit(_) | What::Fn(..) => Slot::Var(usize::MAX),
     }
 }
 
@@ -270,7 +264,7 @@ fn definition(a: &Analysis, rel: &str, text: &str, range: TextRange) -> Option<P
                 && found.is_none()
                 && starts(*at)
             {
-                let c = &a.components[*ci];
+                let c = &a.units[*ci];
                 found = c
                     .vars
                     .get(*vi)
@@ -324,12 +318,12 @@ fn at(
         }
     };
     let mine = |c: &&UnitSig| c.foreign.is_none() && c.file == file;
-    for (ci, c) in a.components.iter().enumerate() {
+    for (ci, c) in a.units.iter().enumerate() {
         if !mine(&c) {
             continue;
         }
         if c.name_range == decl && c.is_attached() {
-            return Ok(Some((range, What::Component(ci))));
+            return Ok(Some((range, What::Unit(ci))));
         }
         if let Some(vi) = c.vars.iter().position(|v| v.name_range == decl) {
             return Ok(Some((range, What::Var(ci, vi))));
@@ -362,7 +356,7 @@ fn check_new(a: &Analysis, what: What, new: &str) -> Result<(), String> {
         return Err(format!("`{new}` is a reserved word"));
     }
     match what {
-        What::Component(ci) => {
+        What::Unit(ci) => {
             if !first.is_ascii_uppercase() {
                 return Err(format!(
                     "a component's name starts with a capital: `{}`",
@@ -370,7 +364,7 @@ fn check_new(a: &Analysis, what: What, new: &str) -> Result<(), String> {
                 ));
             }
             let taken = a
-                .components
+                .units
                 .iter()
                 .enumerate()
                 .any(|(i, c)| i != ci && c.name == new)
@@ -394,12 +388,12 @@ fn check_new(a: &Analysis, what: What, new: &str) -> Result<(), String> {
                     lower(new)
                 ));
             }
-            let c = &a.components[ci];
+            let c = &a.units[ci];
             let (vi, si, fi) = match what {
                 What::Var(_, vi) => (Some(vi), None, None),
                 What::Setting(_, si) => (None, Some(si), None),
                 What::Fn(_, fi) => (None, None, Some(fi)),
-                What::Component(_) => (None, None, None),
+                What::Unit(_) => (None, None, None),
             };
             let taken = c
                 .vars
@@ -468,7 +462,7 @@ fn was_clause(
     new: &str,
     out: &mut Renamed,
 ) {
-    let c = &a.components[ci];
+    let c = &a.units[ci];
     let (kind, name_range, was) = match (vi, si) {
         (Some(vi), _) => (K::VarMember, c.vars[vi].name_range, &c.vars[vi].was),
         (None, Some(si)) => (
@@ -515,10 +509,10 @@ fn was_clause(
 /// The screens' bound paths that name the component, or its var.
 fn views(a: &Analysis, what: What, old: &str, new: &str, out: &mut Renamed) {
     let ci = match what {
-        What::Component(ci) | What::Var(ci, _) | What::Setting(ci, _) | What::Fn(ci, _) => ci,
+        What::Unit(ci) | What::Var(ci, _) | What::Setting(ci, _) | What::Fn(ci, _) => ci,
     };
     let ns = a.prelude.key_ns(&a.mod_id);
-    let snake = patina_sema::items::snake(&a.components[ci].name);
+    let snake = patina_sema::items::snake(&a.units[ci].name);
     let key = format!("{ns}:{snake}");
     let Some(data) = a.backend.data_files() else {
         return;
@@ -535,7 +529,7 @@ fn views(a: &Analysis, what: What, old: &str, new: &str, out: &mut Renamed) {
                 let start = range.start + at as u32;
                 let after = &path[at + key.len()..];
                 match what {
-                    What::Component(_) => {
+                    What::Unit(_) => {
                         let s = start + (ns.len() + 1) as u32;
                         let new_snake = patina_sema::items::snake(new);
                         out.edit(file, TextRange::new(s, s + snake.len() as u32), &new_snake);
@@ -623,7 +617,7 @@ enum Member {
 /// where that starts in the name) and the member's name (and where it starts).
 /// `None` for another mod's (`base-logic:flee_score`).
 struct SlotName<'s> {
-    component: Option<(&'s str, usize)>,
+    unit: Option<(&'s str, usize)>,
     member: (&'s str, usize),
 }
 
@@ -637,11 +631,11 @@ fn slot_name(name: &str) -> Option<SlotName<'_>> {
     };
     Some(match rest.split_once('.') {
         Some((c, m)) => SlotName {
-            component: Some((c, at)),
+            unit: Some((c, at)),
             member: (m, at + c.len() + 1),
         },
         None => SlotName {
-            component: None,
+            unit: None,
             member: (rest, at),
         },
     })
@@ -652,14 +646,11 @@ fn slot_name(name: &str) -> Option<SlotName<'_>> {
 /// has a bare name.
 fn slot_target(a: &Analysis, n: &SlotName<'_>) -> Option<(usize, Option<Member>)> {
     let mine = |c: &UnitSig| c.foreign.is_none() && c.is_attached();
-    let ci = match n.component {
-        Some((comp, _)) => a
-            .components
-            .iter()
-            .position(|c| mine(c) && c.name == comp)?,
+    let ci = match n.unit {
+        Some((comp, _)) => a.units.iter().position(|c| mine(c) && c.name == comp)?,
         None => {
             let mut found = a
-                .components
+                .units
                 .iter()
                 .enumerate()
                 .filter(|(_, c)| mine(c) && member_of(c, n.member.0).is_some());
@@ -670,7 +661,7 @@ fn slot_target(a: &Analysis, n: &SlotName<'_>) -> Option<(usize, Option<Member>)
             ci
         }
     };
-    Some((ci, member_of(&a.components[ci], n.member.0)))
+    Some((ci, member_of(&a.units[ci], n.member.0)))
 }
 
 /// Every `Script("…")` of the mod's brains and state trees, with its file: the
@@ -703,10 +694,10 @@ fn brain_slot(a: &Analysis, rel: &str, offset: u32) -> Option<(TextRange, What)>
     let n = slot_name(&slot.name)?;
     let (ci, member) = slot_target(a, &n)?;
     let start = slot.range.start;
-    if let Some((comp, at)) = n.component {
+    if let Some((comp, at)) = n.unit {
         let range = TextRange::new(start + at as u32, start + (at + comp.len()) as u32);
         if holds(range, offset) {
-            return Some((range, What::Component(ci)));
+            return Some((range, What::Unit(ci)));
         }
     }
     let (m, at) = n.member;
@@ -724,13 +715,13 @@ fn brain_slot(a: &Analysis, rel: &str, offset: u32) -> Option<(TextRange, What)>
 /// component, as the brain check asks (P0481).
 fn brains(a: &Analysis, what: What, old: &str, new: &str, out: &mut Renamed) {
     let (ci, member) = match what {
-        What::Component(ci) => (ci, None),
+        What::Unit(ci) => (ci, None),
         What::Var(ci, vi) => (ci, Some(Member::Var(vi))),
         What::Setting(ci, si) => (ci, Some(Member::Setting(si))),
         What::Fn(ci, fi) => (ci, Some(Member::Fn(fi))),
     };
-    let comp = &a.components[ci];
-    let clash = a.components.iter().enumerate().any(|(i, c)| {
+    let comp = &a.units[ci];
+    let clash = a.units.iter().enumerate().any(|(i, c)| {
         i != ci && c.foreign.is_none() && c.is_attached() && member_of(c, new).is_some()
     });
     for (file, slot) in slots(a) {
@@ -743,7 +734,7 @@ fn brains(a: &Analysis, what: What, old: &str, new: &str, out: &mut Renamed) {
         let start = slot.range.start;
         match member {
             None => {
-                if let Some((c, at)) = n.component
+                if let Some((c, at)) = n.unit
                     && c == old
                 {
                     let s = start + at as u32;
@@ -757,7 +748,7 @@ fn brains(a: &Analysis, what: What, old: &str, new: &str, out: &mut Renamed) {
                 }
                 let s = start + at as u32;
                 let range = TextRange::new(s, s + name.len() as u32);
-                if n.component.is_none() && clash {
+                if n.unit.is_none() && clash {
                     out.edit(file, range, &format!("{}.{new}", comp.name));
                 } else {
                     out.edit(file, range, new);
@@ -773,7 +764,7 @@ fn brains(a: &Analysis, what: What, old: &str, new: &str, out: &mut Renamed) {
 /// ([`patina_backend::DataFiles::archetype_keys`]). A key written with escapes isn't
 /// its text: left alone.
 fn archetype_keys(a: &Analysis, ci: usize) -> Vec<(&str, TextRange, &str)> {
-    let c = &a.components[ci];
+    let c = &a.units[ci];
     let Some(data) = a.backend.data_files() else {
         return Vec::new();
     };
@@ -820,11 +811,11 @@ fn archetypes(a: &Analysis, ci: usize, new: &str, out: &mut Renamed) -> Vec<Stri
 /// What the cursor is on in an archetype file: the component's name in a key of
 /// one of the mod's components (`game:magpie--settings`).
 fn archetype_key(a: &Analysis, rel: &str, offset: u32) -> Option<(TextRange, What)> {
-    (0..a.components.len()).find_map(|ci| {
+    (0..a.units.len()).find_map(|ci| {
         archetype_keys(a, ci)
             .into_iter()
             .find(|(file, range, _)| *file == rel && holds(*range, offset))
-            .map(|(_, range, _)| (range, What::Component(ci)))
+            .map(|(_, range, _)| (range, What::Unit(ci)))
     })
 }
 
@@ -834,7 +825,7 @@ fn archetype_key(a: &Analysis, rel: &str, offset: u32) -> Option<(TextRange, Wha
 /// ([`patina_backend::DataFiles::archetype_fields`]) [the owner's decisions, 2026-12-05;
 /// a setting's, A1]. A name written with escapes isn't its text: left alone.
 fn archetype_fields(a: &Analysis, ci: usize, slot: Slot) -> Vec<(&str, TextRange)> {
-    let c = &a.components[ci];
+    let c = &a.units[ci];
     let Some(data) = a.backend.data_files() else {
         return Vec::new();
     };
@@ -876,7 +867,7 @@ fn archetype_fields(a: &Analysis, ci: usize, slot: Slot) -> Vec<(&str, TextRange
 /// of one of the mod's components (`label` in `"game:sign--public": (label: …)`,
 /// `reach` in `"game:lamp--settings": (reach: …)`).
 fn archetype_field(a: &Analysis, rel: &str, offset: u32) -> Option<(TextRange, What)> {
-    a.components.iter().enumerate().find_map(|(ci, c)| {
+    a.units.iter().enumerate().find_map(|(ci, c)| {
         let vars = (0..c.vars.len()).map(|vi| What::Var(ci, vi));
         let settings = (0..c.settings.len()).map(|si| What::Setting(ci, si));
         vars.chain(settings).find_map(|what| {
@@ -895,7 +886,7 @@ fn archetype_field(a: &Analysis, rel: &str, offset: u32) -> Option<(TextRange, W
 struct DataScript<'a> {
     file: &'a str,
     ci: usize,
-    component: TextRange,
+    unit: TextRange,
     function: (&'a str, TextRange),
 }
 
@@ -913,19 +904,19 @@ fn data_script_names(a: &Analysis) -> Vec<DataScript<'_>> {
             continue;
         };
         let Some(ci) = a
-            .components
+            .units
             .iter()
             .position(|c| c.foreign.is_none() && c.is_attached() && c.name == comp)
         else {
             continue;
         };
         let at = u.range.start + "world.".len() as u32;
-        let component = TextRange::new(at, at + comp.len() as u32);
-        let fat = component.end + 1;
+        let unit = TextRange::new(at, at + comp.len() as u32);
+        let fat = unit.end + 1;
         out.push(DataScript {
             file: &u.file,
             ci,
-            component,
+            unit,
             function: (f, TextRange::new(fat, fat + f.len() as u32)),
         });
     }
@@ -934,7 +925,7 @@ fn data_script_names(a: &Analysis) -> Vec<DataScript<'_>> {
 
 /// The function a data file's script names, by index into its component's.
 fn data_script_fn(a: &Analysis, s: &DataScript<'_>) -> Option<usize> {
-    a.components[s.ci]
+    a.units[s.ci]
         .fns
         .iter()
         .position(|f| own_fn(f) && f.name == s.function.0)
@@ -946,8 +937,8 @@ fn data_script_fn(a: &Analysis, s: &DataScript<'_>) -> Option<usize> {
 fn data_scripts(a: &Analysis, what: What, old: &str, new: &str, out: &mut Renamed) {
     for s in data_script_names(a) {
         match what {
-            What::Component(ci) if s.ci == ci => {
-                out.edit(s.file, s.component, new);
+            What::Unit(ci) if s.ci == ci => {
+                out.edit(s.file, s.unit, new);
             }
             What::Fn(ci, fi)
                 if s.ci == ci && s.function.0 == old && data_script_fn(a, &s) == Some(fi) =>
@@ -965,9 +956,9 @@ fn data_slot(a: &Analysis, rel: &str, offset: u32) -> Option<(TextRange, What)> 
     let names = data_script_names(a);
     let s = names
         .iter()
-        .find(|s| s.file == rel && s.component.start <= offset && offset <= s.function.1.end)?;
-    if holds(s.component, offset) {
-        return Some((s.component, What::Component(s.ci)));
+        .find(|s| s.file == rel && s.unit.start <= offset && offset <= s.function.1.end)?;
+    if holds(s.unit, offset) {
+        return Some((s.unit, What::Unit(s.ci)));
     }
     if holds(s.function.1, offset) {
         return data_script_fn(a, s).map(|fi| (s.function.1, What::Fn(s.ci, fi)));

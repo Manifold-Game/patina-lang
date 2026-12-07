@@ -87,7 +87,7 @@ pub struct Names {
     /// The host's types, by id.
     pub host_types: Vec<String>,
     /// The mod's components (and other holders of functions), by index.
-    pub components: Vec<String>,
+    pub units: Vec<String>,
     /// The mod's amount types, by index.
     pub conserved: Vec<String>,
     /// Traits, by index.
@@ -244,7 +244,7 @@ fn holds_player(ty: Ty) -> bool {
 impl Names {
     pub fn of(
         prelude: &patina_sema::HostPrelude,
-        components: &[patina_sema::UnitSig],
+        units: &[patina_sema::UnitSig],
         conserved: &[String],
     ) -> Names {
         // What the host's profile says lowering does for its members beyond a call.
@@ -274,7 +274,7 @@ impl Names {
             tool_named: lowering.tool.named.clone(),
             tool_random: lowering.tool.random.clone(),
             host_types: prelude.types.iter().map(|t| t.name.clone()).collect(),
-            components: components.iter().map(|c| c.name.clone()).collect(),
+            units: units.iter().map(|c| c.name.clone()).collect(),
             conserved: conserved.to_vec(),
             traits: prelude.traits.iter().map(|t| t.name.clone()).collect(),
             fails: prelude
@@ -283,7 +283,7 @@ impl Names {
                 .chain(&prelude.globals)
                 .filter_map(|m| Some((m.id, m.fails?)))
                 .collect(),
-            vars: components
+            vars: units
                 .iter()
                 .map(|c| c.vars.iter().map(|v| v.name.clone()).collect())
                 .collect(),
@@ -313,12 +313,12 @@ impl Names {
                 })
                 .collect(),
             narrow: prelude.surface.types.narrow.clone(),
-            keeps_players: components
+            keeps_players: units
                 .iter()
                 .any(|c| c.vars.iter().any(|v| holds_player(v.ty))),
             // Told by whoever knows what each function reaches: none, until then.
             framed_guards: Default::default(),
-            answered_in_task: components
+            answered_in_task: units
                 .iter()
                 .flat_map(|c| {
                     c.fns
@@ -369,7 +369,7 @@ impl Names {
             kept_assets: Default::default(),
             // Told by the host's backend: none, until then.
             text: None,
-            settings: components
+            settings: units
                 .iter()
                 .map(|c| c.settings.iter().map(|s| s.name.clone()).collect())
                 .collect(),
@@ -377,8 +377,8 @@ impl Names {
                 .all_members()
                 .map(|m| (m.id, m.name.clone()))
                 .collect(),
-            need_layouts: if components.iter().any(|c| c.local_side.is_some()) {
-                components
+            need_layouts: if units.iter().any(|c| c.local_side.is_some()) {
+                units
                     .iter()
                     .enumerate()
                     .filter(|(_, c)| c.is_attached() && c.local_side.is_none())
@@ -387,10 +387,10 @@ impl Names {
             } else {
                 BTreeMap::new()
             },
-            need_owners: (0..components.len())
-                .filter(|_| components.iter().any(|c| c.local_side.is_some()))
+            need_owners: (0..units.len())
+                .filter(|_| units.iter().any(|c| c.local_side.is_some()))
                 .flat_map(|i| {
-                    components[i]
+                    units[i]
                         .vars
                         .iter()
                         .enumerate()
@@ -508,7 +508,7 @@ pub fn flat(ty: Ty) -> Vec<ValTy> {
         // end, its high end and whether the high end is in [T4].
         Ty::Range(of) if *of == Ty::Int => vec![ValTy::I64; 3],
         Ty::Range(_) => vec![ValTy::F64, ValTy::F64, ValTy::I32],
-        Ty::Component(_) | Ty::Unit | Ty::Error | Ty::None => vec![],
+        Ty::Needed(_) | Ty::Unit | Ty::Error | Ty::None => vec![],
     }
 }
 
@@ -560,8 +560,8 @@ pub fn none_of(ty: Ty) -> Vec<Operand> {
 
 /// `patina.has.<Component>(handle) -> bool`: whether an entity carries one of the
 /// mod's components (an `if let … with` narrows by it) [F2].
-pub fn has_component(component: &str) -> String {
-    format!("patina.has.{component}")
+pub fn has_unit_entry(unit: &str) -> String {
+    format!("patina.has.{unit}")
 }
 
 /// What a function gives back, flattened: a function that can fail gives its
@@ -715,8 +715,8 @@ pub const UPGRADE_MARK: &str = "patina.upgrade.mark";
 
 /// `patina.upgrade.old.<Component>.<name>() -> (there, value…)`: an older copy's
 /// var [O5].
-pub fn upgrade_old(component: &str, name: &str) -> String {
-    format!("patina.upgrade.old.{component}.{name}")
+pub fn upgrade_old(unit: &str, name: &str) -> String {
+    format!("patina.upgrade.old.{unit}.{name}")
 }
 
 thread_local! {
@@ -809,7 +809,7 @@ fn lower_body_in(
         sites: Vec::new(),
         out: vec![Vec::new()],
         frame,
-        component: &body.component,
+        unit: &body.unit,
         ret: body.ret,
         fails: body.fails,
         body,
@@ -832,7 +832,7 @@ fn lower_body_in(
         Expr::Load {
             ty: MemTy::I32,
             addr: Operand::Local(CTX),
-            offset: ctx_offset(body.component_index),
+            offset: ctx_offset(body.unit_index),
         },
     ));
     // Every `for` and `defer` of the body has its slot from the start, found by its
@@ -924,7 +924,7 @@ struct Lw<'a> {
     /// The component's frame.
     frame: Local,
     /// The body's component's name.
-    component: &'a str,
+    unit: &'a str,
     ret: Ty,
     fails: Option<Ty>,
     body: &'a TypedBody,
@@ -1557,7 +1557,7 @@ impl Lw<'_> {
     fn var_name(&self, var: usize) -> String {
         self.names
             .vars
-            .get(usize::from(self.body.component_index))
+            .get(usize::from(self.body.unit_index))
             .and_then(|v| v.get(var))
             .cloned()
             .unwrap_or_default()
@@ -1654,7 +1654,7 @@ impl Lw<'_> {
                 if let Some(held) = value.get(*off).cloned() {
                     self.emit(Inst::Conserved {
                         op: ConservedOp::PutAt {
-                            unit: self.component.to_string(),
+                            unit: self.unit.to_string(),
                         },
                         args: vec![Operand::Local(SELF_ID), p, len, held],
                         results: vec![],
@@ -1892,7 +1892,7 @@ impl Lw<'_> {
                     let v = self.temp(ValTy::I64);
                     self.emit(Inst::Conserved {
                         op: ConservedOp::ValueOfAt {
-                            unit: self.component.to_string(),
+                            unit: self.unit.to_string(),
                         },
                         args: vec![Operand::Local(SELF_ID), p.clone(), len.clone()],
                         results: vec![v],
@@ -1903,7 +1903,7 @@ impl Lw<'_> {
             let (status, held) = (self.temp(ValTy::I32), self.temp(ValTy::I32));
             self.emit(Inst::Conserved {
                 op: ConservedOp::TakeAt {
-                    unit: self.component.to_string(),
+                    unit: self.unit.to_string(),
                 },
                 args: vec![Operand::Local(SELF_ID), p, len, count],
                 results: vec![status, held],
@@ -2085,7 +2085,7 @@ impl Lw<'_> {
             values.extend(self.expr(a));
         }
         self.emit(Inst::Emit {
-            component: self.component.to_string(),
+            unit: self.unit.to_string(),
             event: name.clone(),
             public: *public,
             subject: Operand::Local(SELF_ID),
@@ -2348,7 +2348,7 @@ impl Lw<'_> {
                 cond: Operand::Local(ok),
                 then: vec![
                     Inst::Call {
-                        callee: Callee::Func(has_component(c)),
+                        callee: Callee::Func(has_unit_entry(c)),
                         args: vec![handle.clone()],
                         results: vec![has],
                     },
@@ -2546,7 +2546,7 @@ impl Lw<'_> {
 
     /// The name of setting `i` of the component being lowered.
     fn setting_name(&self, i: usize) -> String {
-        let ci = self.body.component_index as usize;
+        let ci = self.body.unit_index as usize;
         self.names
             .settings
             .get(ci)
@@ -2969,7 +2969,7 @@ impl Lw<'_> {
             TK::ListEdit { .. } => self.expr_list_edit(e),
             TK::Print { level, text } => self.expr_print(*level, text, e.range),
             TK::StrOp { op, s, arg } => self.expr_str_op(*op, s, arg.as_deref()),
-            TK::AddComponent { entity, component } => self.expr_add(entity, *component),
+            TK::AddUnit { entity, unit } => self.expr_add(entity, *unit),
             TK::PlacedEntity(p) => self.expr_placed_entity(p),
             TK::HostCall {
                 missing: Some(..), ..
@@ -3024,7 +3024,7 @@ impl Lw<'_> {
                     vec![v[0].clone(), v[1].clone(), offer]
                 }
             }
-            TK::ComponentOn(..) => self.expr_component_on(e),
+            TK::UnitOn(..) => self.expr_unit_on(e),
             TK::Count(..) => self.expr_count(e),
             TK::ListFn { .. } => self.expr_list_fn(e),
             TK::ListDraw { .. } => self.expr_list_draw(e),
@@ -4213,9 +4213,7 @@ impl Lw<'_> {
         };
         let callee = match of {
             QueryOf::Trait(t) => crate::query_trait_entry(&self.names.traits[*t as usize]),
-            QueryOf::Component(c) => {
-                crate::query_component_entry(&self.names.components[*c as usize])
-            }
+            QueryOf::Unit(c) => crate::query_unit_entry(&self.names.units[*c as usize]),
         };
         let args = match region {
             Some((within, of)) => {
@@ -4305,15 +4303,15 @@ impl Lw<'_> {
     /// `player.CoinPurse?` [C2]: whether the entity carries the component, then the
     /// entity (its handle and lasting id), as an `if let … with` asks it.
     #[inline(never)]
-    fn expr_component_on(&mut self, e: &TE) -> Vec<Operand> {
-        let TK::ComponentOn(entity, component) = &e.kind else {
+    fn expr_unit_on(&mut self, e: &TE) -> Vec<Operand> {
+        let TK::UnitOn(entity, unit) = &e.kind else {
             unreachable!("expr_component_on on {:?}", e.kind)
         };
         let v = self.expr(entity);
         let handle = v.first().cloned().unwrap_or(Operand::I64(0));
         let has = self.temp(ValTy::I32);
         self.emit(Inst::Call {
-            callee: Callee::Func(has_component(component)),
+            callee: Callee::Func(has_unit_entry(unit)),
             args: vec![handle],
             results: vec![has],
         });
@@ -4727,7 +4725,7 @@ impl Lw<'_> {
         tys.extend(flat(inner));
         let outs: Vec<Local> = tys.iter().map(|t| self.temp(*t)).collect();
         self.emit(Inst::Call {
-            callee: Callee::Func(upgrade_old(self.component, name)),
+            callee: Callee::Func(upgrade_old(self.unit, name)),
             args: vec![],
             results: outs.clone(),
         });
@@ -5497,17 +5495,16 @@ impl Lw<'_> {
     /// `sync(owner)` var is on its owner's machine only: the backend is asked first,
     /// and ends the run on a machine without it ([`crate::OWNERS_PART`]).
     fn expr_need_var(&mut self, e: &TE) -> Vec<Operand> {
-        let (component, slot) = match &e.kind {
-            TK::NeedVar { component, var } => (
-                component,
-                self.names.need_layouts.get(component).map(|l| l.var(*var)),
-            ),
+        let (unit, slot) = match &e.kind {
+            TK::NeedVar { unit, var } => {
+                (unit, self.names.need_layouts.get(unit).map(|l| l.var(*var)))
+            }
             // A setting [D2]: in the same frame, after the vars.
-            TK::NeedSetting { component, setting } => (
-                component,
+            TK::NeedSetting { unit, setting } => (
+                unit,
                 self.names
                     .need_layouts
-                    .get(component)
+                    .get(unit)
                     .map(|l| l.setting(*setting)),
             ),
             _ => unreachable!("`expr_need_var` lowers its own kinds"),
@@ -5517,10 +5514,10 @@ impl Lw<'_> {
             return flat(e.ty).into_iter().map(zero_of).collect();
         };
         if let TK::NeedVar { var, .. } = &e.kind
-            && self.names.need_owners.contains(&(*component, *var))
+            && self.names.need_owners.contains(&(*unit, *var))
         {
             self.emit(Inst::Call {
-                callee: Callee::Func(format!("{}{component}", crate::OWNERS_PART)),
+                callee: Callee::Func(format!("{}{unit}", crate::OWNERS_PART)),
                 args: vec![Operand::Local(CTX)],
                 results: vec![],
             });
@@ -5531,7 +5528,7 @@ impl Lw<'_> {
             Expr::Load {
                 ty: MemTy::I32,
                 addr: Operand::Local(CTX),
-                offset: ctx_offset(*component),
+                offset: ctx_offset(*unit),
             },
         ));
         let own = std::mem::replace(&mut self.frame, frame);
@@ -5550,7 +5547,7 @@ impl Lw<'_> {
     fn expr_remote_read(&mut self, e: &TE) -> Vec<Operand> {
         let TK::RemoteRead {
             entity,
-            component,
+            unit,
             member,
             setting,
         } = &e.kind
@@ -5558,20 +5555,20 @@ impl Lw<'_> {
             unreachable!("`expr_remote_read` lowers its own kind")
         };
         let on = self.expr(entity);
-        let Some(layout) = self.names.need_layouts.get(component).cloned() else {
+        let Some(layout) = self.names.need_layouts.get(unit).cloned() else {
             self.emit(Inst::Trap);
             return flat(e.ty).into_iter().map(zero_of).collect();
         };
         let (slot, part) = if *setting {
             (layout.setting(*member), "settings")
-        } else if self.names.need_owners.contains(&(*component, *member)) {
+        } else if self.names.need_owners.contains(&(*unit, *member)) {
             (layout.var(*member), "owner")
         } else {
             (layout.var(*member), "sync")
         };
         let frame = self.temp(ValTy::I32);
         self.emit(Inst::Call {
-            callee: Callee::Func(crate::remote_part_name(*component, part)),
+            callee: Callee::Func(crate::remote_part_name(*unit, part)),
             args: vec![on[0].clone()],
             results: vec![frame],
         });
@@ -5950,7 +5947,7 @@ impl Lw<'_> {
     fn expr_add(&mut self, entity: &TE, c: u16) -> Vec<Operand> {
         let args = self.expr(entity);
         self.emit(Inst::Call {
-            callee: Callee::Func(format!("{}{c}", crate::ADD_COMPONENT)),
+            callee: Callee::Func(format!("{}{c}", crate::ADD_UNIT)),
             args,
             results: vec![],
         });
@@ -7224,16 +7221,13 @@ impl Lw<'_> {
         let TK::ConservedVar { op, name, args, .. } = &e.kind else {
             unreachable!("`expr_amount_var` lowers its own kind")
         };
-        let (component, var) = (self.component.to_string(), name.clone());
+        let (unit, var) = (self.unit.to_string(), name.clone());
         let vals: Vec<Vec<Operand>> = args.iter().map(|a| self.expr(a)).collect();
         let id = Operand::Local(SELF_ID);
         match op {
             ConservedUse::Merge => {
                 self.emit(Inst::Conserved {
-                    op: ConservedOp::Put {
-                        unit: component,
-                        var,
-                    },
+                    op: ConservedOp::Put { unit, var },
                     args: vec![id, vals[0][0].clone()],
                     results: vec![],
                 });
@@ -7244,10 +7238,7 @@ impl Lw<'_> {
                 self.negative_count(n.clone(), e.range);
                 let (s, h) = (self.temp(ValTy::I32), self.temp(ValTy::I32));
                 self.emit(Inst::Conserved {
-                    op: ConservedOp::Take {
-                        unit: component,
-                        var,
-                    },
+                    op: ConservedOp::Take { unit, var },
                     args: vec![id, n],
                     results: vec![s, h],
                 });
@@ -7256,10 +7247,7 @@ impl Lw<'_> {
             ConservedUse::Value => {
                 let v = self.temp(ValTy::I64);
                 self.emit(Inst::Conserved {
-                    op: ConservedOp::ValueOf {
-                        unit: component,
-                        var,
-                    },
+                    op: ConservedOp::ValueOf { unit, var },
                     args: vec![id],
                     results: vec![v],
                 });
@@ -7271,17 +7259,14 @@ impl Lw<'_> {
                 let all = self.temp(ValTy::I64);
                 self.emit(Inst::Conserved {
                     op: ConservedOp::ValueOf {
-                        unit: component.clone(),
+                        unit: unit.clone(),
                         var: var.clone(),
                     },
                     args: vec![id.clone()],
                     results: vec![all],
                 });
                 self.emit(Inst::Conserved {
-                    op: ConservedOp::Take {
-                        unit: component,
-                        var,
-                    },
+                    op: ConservedOp::Take { unit, var },
                     args: vec![id, Operand::Local(all)],
                     results: vec![s, h],
                 });
@@ -7861,7 +7846,7 @@ impl Lw<'_> {
 
     fn expr_start(&mut self, e: &TE) -> Vec<Operand> {
         let TK::Start {
-            component,
+            unit,
             qualified,
             args,
             params,
@@ -7969,7 +7954,7 @@ impl Lw<'_> {
         self.emit(Inst::Call {
             callee: Callee::Func(START_TASK.into()),
             args: vec![
-                Operand::I32(i32::from(*component)),
+                Operand::I32(i32::from(*unit)),
                 Operand::Local(SELF_ID),
                 Operand::I32(suspend::function_id(qualified) as i32),
                 Operand::I32(suspend::start_site_id(qualified) as i32),
@@ -10222,7 +10207,7 @@ impl Lw<'_> {
     /// wake a paused call on a change and `c` reads only its component's state
     /// ([`patina_sema::thir::watched_reads`]) [I5]: their type ids, in order.
     fn watches(&self, c: &TE) -> Option<Vec<u64>> {
-        let parts = self.names.watch_parts.get(self.component)?;
+        let parts = self.names.watch_parts.get(self.unit)?;
         let read = patina_sema::thir::watched_reads(c)?;
         let mut out = std::collections::BTreeSet::new();
         for v in read.vars {
@@ -12571,7 +12556,7 @@ impl Lw<'_> {
             .clone()
             .expect("text is made for each reader");
         let locals = &self.body.locals;
-        let ci = self.body.component_index as usize;
+        let ci = self.body.unit_index as usize;
         let vars = self.names.vars.get(ci);
         let settings = self.names.settings.get(ci);
         let members = &self.names.member_names;

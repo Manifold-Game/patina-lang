@@ -1701,7 +1701,7 @@ pub fn script_shaped(f: &crate::items::FnSig) -> bool {
 /// (`calls.call-script`) [Q1; the owner's decisions, 2026-12-04 and 2026-12-05].
 pub fn script_targets(
     names: &[String],
-    components: &[crate::items::UnitSig],
+    units: &[crate::items::UnitSig],
 ) -> Vec<(String, usize, usize)> {
     let mut out: Vec<(String, usize, usize)> = Vec::new();
     for written in names {
@@ -1711,13 +1711,13 @@ pub fn script_targets(
         else {
             continue;
         };
-        let Some(ci) = components
+        let Some(ci) = units
             .iter()
             .position(|c| c.is_attached() && c.foreign.is_none() && c.name == comp)
         else {
             continue;
         };
-        let Some(fi) = components[ci]
+        let Some(fi) = units[ci]
             .fns
             .iter()
             .position(|f| own_script_fn(f) && f.name == name && script_shaped(f))
@@ -1742,7 +1742,7 @@ pub fn script_targets(
 /// [Q1; the owner's decisions, 2026-12-04 and 2026-12-05].
 pub fn script_call(
     prelude: &HostPrelude,
-    components: &[crate::items::UnitSig],
+    units: &[crate::items::UnitSig],
     targets: &[(String, usize, usize)],
     name: crate::thir::LocalId,
     player: crate::thir::LocalId,
@@ -1764,7 +1764,7 @@ pub fn script_call(
         Ty::Bool,
     );
     for (written, ci, fi) in targets.iter().rev() {
-        let f = &components[*ci].fns[*fi];
+        let f = &units[*ci].fns[*fi];
         let world = expr(
             ExprKind::HostCall {
                 binding: world.id,
@@ -1786,7 +1786,7 @@ pub fn script_call(
         let call = expr(
             ExprKind::RemoteCall {
                 entity: Box::new(on),
-                component: *ci as u16,
+                unit: *ci as u16,
                 func: *fi,
                 qualified: f.qualified.clone(),
                 args: vec![expr(ExprKind::Local(player), prelude.narrowed())],

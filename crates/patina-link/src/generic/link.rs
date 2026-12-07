@@ -44,7 +44,7 @@ struct Entry {
 pub(super) fn link(be: &GenericBackend, input: &LinkInput<'_>) -> Result<Linked, String> {
     let mut m = Module::new();
     m.files = input.files.clone();
-    let units = input.components;
+    let units = input.units;
     guest::check_persisted(units, be.guest.persist.as_ref())?;
     crate::state::check(units)?;
     let keeping = Keeping::of(be, &mut m);
@@ -262,10 +262,7 @@ fn host_inst(
         Inst::Fault { .. } => out.push(Inst::Trap),
         // Heard after the run, by the handlers that hear it.
         Inst::Emit {
-            component: unit,
-            event,
-            args,
-            ..
+            unit, event, args, ..
         } => out.push(events.emit(&unit, &event, args)),
         // A nested run: what it raised is dropped when it fails.
         i @ (Inst::RunBegin | Inst::RunEnd { .. }) => events.nested(i, out),

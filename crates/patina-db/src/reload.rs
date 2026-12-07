@@ -168,7 +168,7 @@ pub struct ReloadShape {
     /// Each component, by its base part's local id: its name and the file that
     /// declares it. Empty when not known (a shape read from the ledger, which is
     /// every part there ever was, not what a game runs).
-    pub components: BTreeMap<String, (String, String)>,
+    pub units: BTreeMap<String, (String, String)>,
     /// The permissions it uses; `None` when not known (a shape read from the
     /// ledger).
     pub uses: Option<Vec<String>>,
@@ -195,7 +195,7 @@ impl ReloadShape {
     /// is a draft: all as the build declares them.
     #[allow(clippy::too_many_arguments)]
     pub fn of(
-        components: &[UnitSig],
+        units: &[UnitSig],
         saved_parts: &[Vec<SavedPart>],
         names: &dyn Names,
         uses: &[String],
@@ -212,10 +212,10 @@ impl ReloadShape {
             offers: offers.to_vec(),
             ..Default::default()
         };
-        for (ci, c) in components.iter().enumerate() {
+        for (ci, c) in units.iter().enumerate() {
             let saved = saved_parts.get(ci).map_or(&[][..], Vec::as_slice);
             if c.is_attached() {
-                out.components
+                out.units
                     .insert(snake(&c.name), (c.name.clone(), c.file.clone()));
             }
             for h in &c.handlers {
@@ -328,7 +328,7 @@ impl ReloadShape {
         if !self.offers.is_empty() {
             let _ = writeln!(out, "offers {}", self.offers.join(" "));
         }
-        for (base, (name, file)) in &self.components {
+        for (base, (name, file)) in &self.units {
             let _ = writeln!(out, "component {base} {name} {file}");
         }
         // A timer's name may hold spaces: it comes last.
@@ -395,7 +395,7 @@ impl ReloadShape {
                 "component" => {
                     let mut it = rest.splitn(3, ' ');
                     let (base, name) = (it.next()?, it.next()?);
-                    out.components.insert(
+                    out.units.insert(
                         base.to_string(),
                         (name.to_string(), it.next().unwrap_or("").to_string()),
                     );
@@ -572,15 +572,15 @@ fn carried(old: &FieldShape, ty: &str, kind: Option<&str>) -> Carried {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Live {
     /// A new component, or a new part of one (`reload_adds_components`).
-    pub adds_components: bool,
+    pub adds_units: bool,
     /// A node added to or dropped from `[permissions] uses`
     /// (`reload_reapproves_uses`).
     pub reapproves_uses: bool,
 }
 
 impl Live {
-    /// The engine's flag for [`Live::adds_components`].
-    pub const ADDS_COMPONENTS: &str = "reload_adds_components";
+    /// The engine's flag for [`Live::adds_units`].
+    pub const ADDS_UNITS: &str = "reload_adds_components";
     /// The engine's flag for [`Live::reapproves_uses`].
     pub const REAPPROVES_USES: &str = "reload_reapproves_uses";
 
@@ -588,7 +588,7 @@ impl Live {
     pub fn of(features: &BTreeMap<String, bool>) -> Self {
         let has = |f: &str| features.get(f) == Some(&true);
         Live {
-            adds_components: has(Self::ADDS_COMPONENTS),
+            adds_units: has(Self::ADDS_UNITS),
             reapproves_uses: has(Self::REAPPROVES_USES),
         }
     }
@@ -620,7 +620,7 @@ pub struct Said {
 pub fn check(
     before: &ReloadShape,
     after: &ReloadShape,
-    components: &[UnitSig],
+    units: &[UnitSig],
     saved_parts: &[Vec<SavedPart>],
     names: &dyn Names,
     conserved_ranges: &[(String, patina_syntax::TextRange, String)],
@@ -648,7 +648,7 @@ pub fn check(
     // taken away goes on running [B4].
     for (name, form) in &before.load_forms {
         let owner = name.split('.').next().unwrap_or_default();
-        let holder = components
+        let holder = units
             .iter()
             .find(|c| c.is(KindClass::PerHandle) && c.name == owner);
         // What its unit is, as messages name it: `a block`.
@@ -695,7 +695,7 @@ pub fn check(
             Some(_) => {}
         }
     }
-    for (ci, c) in components.iter().enumerate() {
+    for (ci, c) in units.iter().enumerate() {
         if !c.is_attached() {
             continue;
         }
@@ -704,7 +704,7 @@ pub fn check(
         let known = before.parts.contains_key(&base);
         let file = c.file.as_str();
         if !known {
-            if live.adds_components {
+            if live.adds_units {
                 continue;
             }
             out.push(
@@ -732,7 +732,7 @@ pub fn check(
         for p in saved {
             let Some(old) = before.parts.get(&p.local_id) else {
                 // A part the running code doesn't have: its first member makes it.
-                if live.adds_components {
+                if live.adds_units {
                     continue;
                 }
                 let Some(&first) = p.members.first() else {
@@ -1028,8 +1028,8 @@ pub fn check(
     // A component the game runs that no script declares any more. The engine applies
     // that live: it takes the component off every entity. A script seen half saved
     // looks the same, so say it before the package is written.
-    for (base, (name, file)) in &before.components {
-        if after.components.contains_key(base) {
+    for (base, (name, file)) in &before.units {
+        if after.units.contains_key(base) {
             continue;
         }
         // One whose vars hold items or coins can't go: they would vanish (Q10).
@@ -1076,7 +1076,7 @@ pub fn check(
                     "this save removes the component `{name}`: every entity that has one loses it{with}"
                 ),
             )
-            .help(match live.adds_components {
+            .help(match live.adds_units {
                 true => "if its script is only being saved or moved, save again: a component that comes back starts at its starting values",
                 false => "if its script is only being saved or moved, save again before the game reloads; a component that comes back later needs a restart",
             })
@@ -1086,7 +1086,7 @@ pub fn check(
     if let (Some(a), Some(b)) = (&before.uses, &after.uses)
         && a != b
         && !live.reapproves_uses
-        && let Some(c) = components.first()
+        && let Some(c) = units.first()
     {
         out.push(
             refuses(
@@ -1103,7 +1103,7 @@ pub fn check(
         let Some((base, tr)) = gone.split_once(':') else {
             continue;
         };
-        let Some(c) = components
+        let Some(c) = units
             .iter()
             .find(|c| c.is_attached() && snake(&c.name) == base)
         else {

@@ -178,11 +178,11 @@ fn need(n: &NeedSig, s: &mut Sides) {
     let NeedSig {
         name,
         name_range,
-        component,
-        component_range,
+        unit,
+        unit_range,
     } = n;
-    s.what(&(name, component));
-    s.place(&(name_range, component_range));
+    s.what(&(name, unit));
+    s.place(&(name_range, unit_range));
 }
 
 fn event(e: &EventDecl, s: &mut Sides) {
@@ -291,7 +291,7 @@ fn upgrade(u: &UpgradeSig, s: &mut Sides) {
     s.place(&(old_range, keyword_range));
 }
 
-fn component(c: &UnitSig, s: &mut Sides) {
+fn unit(c: &UnitSig, s: &mut Sides) {
     let UnitSig {
         name,
         name_range,
@@ -470,13 +470,13 @@ pub fn host(prelude: &HostPrelude) -> Key {
         // A mod's own and its dependencies' ([`types`]).
         data_kinds: _,
         dep_data_kinds: _,
-        component_keys: _,
+        unit_keys: _,
         views: _,
         key_namespaces: _,
         aliases: _,
         text_per_reader,
         imports: _,
-        dep_components: _,
+        dep_units: _,
         dep_viewers: _,
         data_scripts: _,
         scripts_offered: _,
@@ -526,13 +526,13 @@ pub fn types(prelude: &HostPrelude, host: Key, s: &mut Sides) {
         case_sums,
         data_kinds,
         dep_data_kinds,
-        component_keys,
+        unit_keys,
         views,
         key_namespaces,
         aliases,
         text_per_reader: _,
         imports,
-        dep_components,
+        dep_units,
         dep_viewers,
         data_scripts,
         scripts_offered,
@@ -551,14 +551,14 @@ pub fn types(prelude: &HostPrelude, host: Key, s: &mut Sides) {
         deprecated,
         clashes,
         shadowed,
-        component_keys,
+        unit_keys,
         views,
         key_namespaces,
         // And a dependency's `sync(viewers)` vars: which screens client code opens
         // [A5].
         (
             imports,
-            dep_components,
+            dep_units,
             data_scripts,
             scripts_offered,
             dep_viewers,
@@ -646,7 +646,7 @@ pub fn types(prelude: &HostPrelude, host: Key, s: &mut Sides) {
 }
 
 /// Everything a body's check reads of the mod besides its own text.
-pub fn components(all: &[UnitSig], s: &mut Sides) {
+pub fn units(all: &[UnitSig], s: &mut Sides) {
     s.what(&all.len());
-    all.iter().for_each(|c| component(c, s));
+    all.iter().for_each(|c| unit(c, s));
 }

@@ -989,7 +989,7 @@ impl Server {
                             self.probe(&root, &path, &rel, &text, recv, (recv.1, offset))?;
                         // What the code at the cursor may call: a brush's or a
                         // gizmo's own members there, and no others [E1].
-                        let code = complete::component_at(&a, &rel, offset);
+                        let code = complete::unit_at(&a, &rel, offset);
                         let mut items = complete::members(&probed, ty, code);
                         // A keyed data type's members beyond the core's are the
                         // host's (Manifold's block read as a kind) [B6].
@@ -1127,8 +1127,8 @@ fn doc_uri(params: &Value) -> Result<String, (i64, String)> {
 fn rel_path(root: &Path, path: &Path) -> Option<String> {
     let rel = path.strip_prefix(root).ok()?;
     Some(
-        rel.components()
-            .map(|c| c.as_os_str().to_string_lossy())
+        rel.iter()
+            .map(|c| c.to_string_lossy())
             .collect::<Vec<_>>()
             .join("/"),
     )

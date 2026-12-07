@@ -137,13 +137,13 @@ pub enum ExprKind {
     Need(u16),
     /// A synced var of a needed component, read by client code [P6].
     NeedVar {
-        component: u16,
+        unit: u16,
         var: usize,
     },
     /// A needed component's setting, read by client code [D2]: its settings part
     /// goes to every machine that sees the entity.
     NeedSetting {
-        component: u16,
+        unit: u16,
         setting: usize,
     },
     /// A synced var (or, with `setting`, a setting) of component `component` on
@@ -151,7 +151,7 @@ pub enum ExprKind {
     /// `world.Board.playing` [D3]. `member` is the var's or the setting's index.
     RemoteRead {
         entity: Box<Expr>,
-        component: u16,
+        unit: u16,
         member: usize,
         setting: bool,
     },
@@ -188,9 +188,9 @@ pub enum ExprKind {
     },
     /// `entity.add(C)`: the mod's own component `component` added to the entity
     /// with its starting values, when the entity has none [rung 13].
-    AddComponent {
+    AddUnit {
         entity: Box<Expr>,
-        component: u16,
+        unit: u16,
     },
     /// `out.add(q)`: an item added to the end of a list a run keeps in a `var`
     /// local [rung 13].
@@ -240,7 +240,7 @@ pub enum ExprKind {
     /// A function of the mod on the same entity: the body's own component's, or a
     /// needed one's (`hinge.toggle()`).
     Call {
-        component: u16,
+        unit: u16,
         func: usize,
         qualified: String,
         args: Vec<Expr>,
@@ -252,7 +252,7 @@ pub enum ExprKind {
     },
     /// `start f()`: a task running `f` alongside, owned by the component [M3].
     Start {
-        component: u16,
+        unit: u16,
         func: usize,
         qualified: String,
         args: Vec<Expr>,
@@ -282,7 +282,7 @@ pub enum ExprKind {
     /// A function of a mod component on another entity: `player.CoinPurse.earn(1)`.
     RemoteCall {
         entity: Box<Expr>,
-        component: u16,
+        unit: u16,
         func: usize,
         qualified: String,
         args: Vec<Expr>,
@@ -446,7 +446,7 @@ pub enum ExprKind {
     /// `player.CoinPurse?`: the entity (a player's body) when it carries the
     /// component named `.1` (the mod's or a dependency's), else none: a
     /// `Remote?` [C2].
-    ComponentOn(Box<Expr>, String),
+    UnitOn(Box<Expr>, String),
     /// How many a list holds: `things.count`.
     Count(Box<Expr>),
     /// `random(from: list)`: the list's item at `index` (a place drawn from 0 to
@@ -826,7 +826,7 @@ pub enum QueryOf {
     /// A trait, by its index in the prelude's traits: things of any mod.
     Trait(u16),
     /// A component of the mod, by its index.
-    Component(u16),
+    Unit(u16),
 }
 
 /// A node of a host's own in typed code: something its scripts write that only it
@@ -967,12 +967,12 @@ impl Clone for ExprKind {
             K::SelfEntity => K::SelfEntity,
             K::Host(h) => K::Host(h.clone()),
             K::Need(c) => K::Need(*c),
-            K::NeedVar { component, var } => K::NeedVar {
-                component: *component,
+            K::NeedVar { unit, var } => K::NeedVar {
+                unit: *unit,
                 var: *var,
             },
-            K::NeedSetting { component, setting } => K::NeedSetting {
-                component: *component,
+            K::NeedSetting { unit, setting } => K::NeedSetting {
+                unit: *unit,
                 setting: *setting,
             },
             K::DataAll { kind } => K::DataAll { kind: *kind },
@@ -1002,10 +1002,10 @@ impl Clone for ExprKind {
             | K::ThingHandle(_)
             | K::ThingOn(..)
             | K::OwnThing { .. }
-            | K::ComponentOn(..)
+            | K::UnitOn(..)
             | K::Count(_)
             | K::ListDraw { .. }
-            | K::AddComponent { .. }
+            | K::AddUnit { .. }
             | K::ListAdd { .. }
             | K::ListAt { .. }
             | K::ListItem { .. }
@@ -1069,12 +1069,12 @@ fn clone_nested(k: &ExprKind) -> ExprKind {
         K::EnumName(x) => K::EnumName(x.clone()),
         K::RemoteRead {
             entity,
-            component,
+            unit,
             member,
             setting,
         } => K::RemoteRead {
             entity: entity.clone(),
-            component: *component,
+            unit: *unit,
             member: *member,
             setting: *setting,
         },
@@ -1098,15 +1098,15 @@ fn clone_nested(k: &ExprKind) -> ExprKind {
             entity: entity.clone(),
             offer: *offer,
         },
-        K::ComponentOn(x, c) => K::ComponentOn(x.clone(), c.clone()),
+        K::UnitOn(x, c) => K::UnitOn(x.clone(), c.clone()),
         K::Count(x) => K::Count(x.clone()),
         K::ListDraw { list, index } => K::ListDraw {
             list: list.clone(),
             index: index.clone(),
         },
-        K::AddComponent { entity, component } => K::AddComponent {
+        K::AddUnit { entity, unit } => K::AddUnit {
             entity: entity.clone(),
-            component: *component,
+            unit: *unit,
         },
         K::ListAdd { local, item } => K::ListAdd {
             local: *local,
@@ -1267,14 +1267,14 @@ fn clone_call(k: &ExprKind) -> ExprKind {
             missing: missing.clone(),
         },
         K::Call {
-            component,
+            unit,
             func,
             qualified,
             args,
             fails,
             waits,
         } => K::Call {
-            component: *component,
+            unit: *unit,
             func: *func,
             qualified: qualified.clone(),
             args: args.clone(),
@@ -1282,13 +1282,13 @@ fn clone_call(k: &ExprKind) -> ExprKind {
             waits: waits.clone(),
         },
         K::Start {
-            component,
+            unit,
             func,
             qualified,
             args,
             params,
         } => K::Start {
-            component: *component,
+            unit: *unit,
             func: *func,
             qualified: qualified.clone(),
             args: args.clone(),
@@ -1296,7 +1296,7 @@ fn clone_call(k: &ExprKind) -> ExprKind {
         },
         K::RemoteCall {
             entity,
-            component,
+            unit,
             func,
             qualified,
             args,
@@ -1304,7 +1304,7 @@ fn clone_call(k: &ExprKind) -> ExprKind {
             waits,
         } => K::RemoteCall {
             entity: entity.clone(),
-            component: *component,
+            unit: *unit,
             func: *func,
             qualified: qualified.clone(),
             args: args.clone(),
@@ -2045,9 +2045,9 @@ pub enum BodyKind {
 pub struct TypedBody {
     /// `Counter.use`, `Hinge.toggle`.
     pub qualified: String,
-    pub component: String,
+    pub unit: String,
     /// The component's index in the mod.
-    pub component_index: u16,
+    pub unit_index: u16,
     pub kind: BodyKind,
     /// The handler's event (empty for a function).
     pub event: String,
@@ -2094,7 +2094,7 @@ pub fn children<'e>(e: &'e Expr, ex: &mut dyn FnMut(&'e Expr), st: &mut dyn FnMu
         | ExprKind::ThingHandle(a)
         | ExprKind::ThingOn(a, _)
         | ExprKind::OwnThing { entity: a, .. }
-        | ExprKind::ComponentOn(a, _)
+        | ExprKind::UnitOn(a, _)
         | ExprKind::Count(a)
         | ExprKind::Some(a)
         | ExprKind::MapKey { key: a, .. } => ex(a),
@@ -2198,7 +2198,7 @@ pub fn children<'e>(e: &'e Expr, ex: &mut dyn FnMut(&'e Expr), st: &mut dyn FnMu
             ex(a);
             ex(b);
         }
-        ExprKind::AddComponent { entity, .. } => ex(entity),
+        ExprKind::AddUnit { entity, .. } => ex(entity),
         ExprKind::Print { text, .. } => ex(text),
         ExprKind::StrOp { s, arg, .. } => {
             ex(s);
@@ -2580,7 +2580,7 @@ fn map_expr(e: &mut Expr, f: &mut dyn FnMut(Mut<'_>)) {
         | ExprKind::ThingHandle(a)
         | ExprKind::ThingOn(a, _)
         | ExprKind::OwnThing { entity: a, .. }
-        | ExprKind::ComponentOn(a, _)
+        | ExprKind::UnitOn(a, _)
         | ExprKind::Count(a)
         | ExprKind::MapKey { key: a, .. } => map_expr(a, f),
         ExprKind::ListFn { list, arg, .. } => {
@@ -2643,7 +2643,7 @@ fn map_expr(e: &mut Expr, f: &mut dyn FnMut(Mut<'_>)) {
                 map_expr(v, f);
             }
         }
-        ExprKind::AddComponent { entity, .. } => map_expr(entity, f),
+        ExprKind::AddUnit { entity, .. } => map_expr(entity, f),
         ExprKind::Print { text, .. } => map_expr(text, f),
         ExprKind::StrOp { s, arg, .. } => {
             map_expr(s, f);

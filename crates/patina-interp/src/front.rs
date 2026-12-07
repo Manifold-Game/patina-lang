@@ -141,7 +141,7 @@ impl Front {
 pub struct Body {
     pub qualified: String,
     /// The component's (or holder's) index.
-    pub component: usize,
+    pub unit: usize,
     pub typed: TypedBody,
     pub lowered: Lowered,
     /// It waits: it takes a mode last and gives a status first.
@@ -154,7 +154,7 @@ pub struct Compiled {
     /// (`str_eq`, `int_to_str`). `patina.rt.alloc` is left to the host, so a test's
     /// host owns the heap.
     pub module: Module,
-    pub components: Vec<UnitSig>,
+    pub units: Vec<UnitSig>,
     pub layouts: Vec<FrameLayout>,
     pub bodies: Vec<Body>,
     pub prelude: HostPrelude,
@@ -179,8 +179,8 @@ impl Compiled {
         patina_ir::print::function(&self.body(qualified).lowered.function)
     }
 
-    pub fn component(&self, name: &str) -> usize {
-        self.components
+    pub fn unit(&self, name: &str) -> usize {
+        self.units
             .iter()
             .position(|c| c.name == name && c.is_attached())
             .unwrap_or_else(|| panic!("no component `{name}`"))
@@ -235,8 +235,8 @@ fn starter(ci: usize, comp: &UnitSig, hi: usize, fi: usize, hs: ast::Handler<'_>
         .collect();
     TypedBody {
         qualified: h.qualified.clone(),
-        component: comp.name.clone(),
-        component_index: ci as u16,
+        unit: comp.name.clone(),
+        unit_index: ci as u16,
         kind: BodyKind::Handler,
         event: h.event.clone(),
         locals,
@@ -245,7 +245,7 @@ fn starter(ci: usize, comp: &UnitSig, hi: usize, fi: usize, hs: ast::Handler<'_>
         fails: None,
         stmts: vec![Stmt::Expr(Expr {
             kind: ExprKind::Start {
-                component: ci as u16,
+                unit: ci as u16,
                 func: fi,
                 qualified: f.qualified.clone(),
                 args,
@@ -263,7 +263,7 @@ fn starter(ci: usize, comp: &UnitSig, hi: usize, fi: usize, hs: ast::Handler<'_>
 pub struct Typed {
     pub src: String,
     pub diagnostics: Vec<Diagnostic>,
-    pub components: Vec<UnitSig>,
+    pub units: Vec<UnitSig>,
     pub prelude: HostPrelude,
     pub conserved: Vec<String>,
     /// Each body: its component, the typed body, whether it waits.
@@ -316,8 +316,8 @@ fn typed(
         .iter()
         .map(|a| (a.name.clone(), a.name_range, FILE.to_string()))
         .collect();
-    let mut units: Vec<UnitSig> = items.components.clone();
-    for (_, d) in patina_sema::items::component_params(&prelude, &mut units) {
+    let mut units: Vec<UnitSig> = items.units.clone();
+    for (_, d) in patina_sema::items::unit_params(&prelude, &mut units) {
         diagnostics.push(d);
     }
     // What each component leaves to its traits' defaults is its own function, with
@@ -339,7 +339,7 @@ fn typed(
     let mut bodies: Vec<(usize, TypedBody, bool)> = Vec::new();
     let sf = ast::SourceFile::cast(&parse.tree).expect("a source file");
     let cx = CheckCx {
-        components: &units,
+        units: &units,
         prelude: &prelude,
         assets,
         conserved: &conserved,
@@ -424,7 +424,7 @@ fn typed(
     Typed {
         src: src.to_string(),
         diagnostics,
-        components: units,
+        units,
         prelude,
         conserved,
         bodies,
@@ -438,7 +438,7 @@ impl Typed {
         let Typed {
             src,
             mut diagnostics,
-            components,
+            units,
             prelude,
             conserved,
             bodies,
@@ -461,26 +461,26 @@ impl Typed {
                 compiled: None,
             };
         }
-        lower_all(src, diagnostics, components, prelude, conserved, bodies)
+        lower_all(src, diagnostics, units, prelude, conserved, bodies)
     }
 }
 
 fn lower_all(
     src: &str,
     diagnostics: Vec<Diagnostic>,
-    components: Vec<UnitSig>,
+    units: Vec<UnitSig>,
     prelude: HostPrelude,
     conserved: Vec<String>,
     bodies: Vec<(usize, TypedBody, bool)>,
 ) -> Checked {
     let index = LineIndex::new(src);
-    let mut names = patina_ir::lower::Names::of(&prelude, &components, &conserved);
+    let mut names = patina_ir::lower::Names::of(&prelude, &units, &conserved);
     // As the database's build lowers it: a race that resolves drops the events its
     // calls paused on [I4c].
     names.event_waits = bodies
         .iter()
         .any(|(_, b, _)| patina_sema::thir::waits_for_event(&b.stmts));
-    let layouts: Vec<FrameLayout> = components.iter().map(frame::layout).collect();
+    let layouts: Vec<FrameLayout> = units.iter().map(frame::layout).collect();
     let mut module = Module::new();
     module.functions.extend(
         runtime::functions()
@@ -495,11 +495,11 @@ fn lower_all(
     // A mod's own generic functions: a copy for each struct type its calls give one
     // [X3; generics per type].
     let copies: Vec<(usize, TypedBody, bool)> = patina_sema::instances::all(
-        &components,
+        &units,
         &prelude,
         bodies.iter().map(|(_, b, _)| b),
         &|c, f| {
-            let q = &components[usize::from(c)].fns[f].qualified;
+            let q = &units[usize::from(c)].fns[f].qualified;
             bodies
                 .iter()
                 .find(|(ci, b, _)| *ci == usize::from(c) && b.qualified == *q)
@@ -507,7 +507,7 @@ fn lower_all(
         },
     )
     .into_iter()
-    .map(|(r, b)| (usize::from(r.component), b, false))
+    .map(|(r, b)| (usize::from(r.unit), b, false))
     .collect();
     let mut out = Vec::new();
     for (ci, typed, resumable) in bodies.into_iter().chain(copies) {
@@ -515,7 +515,7 @@ fn lower_all(
         module.add_lowered(&lowered);
         out.push(Body {
             qualified: typed.qualified.clone(),
-            component: ci,
+            unit: ci,
             typed,
             lowered,
             resumable,
@@ -525,7 +525,7 @@ fn lower_all(
         diagnostics,
         compiled: Some(Compiled {
             module,
-            components,
+            units,
             layouts,
             bodies: out,
             prelude,

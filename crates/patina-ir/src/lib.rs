@@ -275,7 +275,7 @@ pub enum Inst {
     /// `emit event` on the entity whose durable id is `subject`: handlers run
     /// after this run, as runs of their own; a failed run emits nothing (D4).
     Emit {
-        component: String,
+        unit: String,
         event: String,
         public: bool,
         subject: Operand,
@@ -396,13 +396,13 @@ impl Inst {
                 results: results.clone(),
             },
             Inst::Emit {
-                component,
+                unit,
                 event,
                 public,
                 subject,
                 args,
             } => Inst::Emit {
-                component: component.clone(),
+                unit: unit.clone(),
                 event: event.clone(),
                 public: *public,
                 subject: subject.clone(),
@@ -611,7 +611,7 @@ pub fn query_trait_entry(name: &str) -> String {
 }
 /// The same for every entity carrying a component of the mod: a list of entities
 /// ([`ENTITY_BYTES`] each).
-pub fn query_component_entry(name: &str) -> String {
+pub fn query_unit_entry(name: &str) -> String {
     format!("patina.query.component.{name}")
 }
 /// `patina.data.decode.<Struct>(bytes, len, cells)`: a struct a data record holds,
@@ -691,7 +691,7 @@ pub fn remote_part_name(c: u16, part: &str) -> String {
 /// `patina.add.<c>(handle, id)`: the mod's component `c` (by index) added to the
 /// entity with its starting values when the entity has none (the backend makes one
 /// for each component code adds) [rung 13].
-pub const ADD_COMPONENT: &str = "patina.add.";
+pub const ADD_UNIT: &str = "patina.add.";
 
 /// The type of a value a tool's code names that its host gave no type: it is the
 /// same value only as itself [rung 16].

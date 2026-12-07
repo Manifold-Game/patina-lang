@@ -221,7 +221,7 @@ fn run(body: &str, a: i64, b: i64) -> End {
         },
     );
     assert!(items.diagnostics.is_empty(), "{:?}", items.diagnostics);
-    let comp = &items.components[0];
+    let comp = &items.units[0];
     let sf = ast::SourceFile::cast(&parse.tree).unwrap();
     let syntax = prelude
         .words()

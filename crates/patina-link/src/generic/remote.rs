@@ -16,7 +16,7 @@
 //! | `patina.remote.<Unit.fn>(handle, id, params…) -> results` | a run of its own inside the caller's: the handle's units loaded into fresh frames, the function run on them, what changed given back |
 //! | `patina.guard.remote.<Unit.fn>(own, target) -> bool` | whether the caller's frames go to the host around the call ([`crate::guards`]) |
 //! | `patina.frames.flush` / `.reload` | the caller's frames given to the host, and read again ([`super::keep::flush_fns`]) |
-//! | `patina.query.component.<Unit>(…) -> list` | `world.all(Unit)`: every handle the host's `guest.instances.all` names |
+//! | `patina.query.unit.<Unit>(…) -> list` | `world.all(Unit)`: every handle the host's `guest.instances.all` names |
 //! | `patina.bulk.<Unit.var#get>(rows, n) -> values` | a list operation's read of one `pub var` on each entity, through the getter's entry |
 //!
 //! **A target that has gone.** Code proves a carrier has the unit before it reaches
@@ -165,7 +165,7 @@ struct Called {
     guard: BTreeSet<String>,
     /// `patina.has.<Unit>`: each unit's name.
     has: BTreeSet<String>,
-    /// `patina.query.component.<Unit>`: each unit's name.
+    /// `patina.query.unit.<Unit>`: each unit's name.
     query: Vec<String>,
     /// `patina.bulk.<getter>`: each getter.
     bulk: BTreeSet<String>,
@@ -423,7 +423,7 @@ fn all_glue(all: &patina_wasm::abi::CoreSig) -> Function {
     b.finish()
 }
 
-/// `patina.query.component.<Unit>(region, within, x, y, z) -> (rows, n)`: every
+/// `patina.query.unit.<Unit>(region, within, x, y, z) -> (rows, n)`: every
 /// carrier of the unit, as the host lists them ([`ALL`]). A region is refused at
 /// link, so its values are never read.
 fn query_fn(m: &mut Module, unit: &str) -> Function {

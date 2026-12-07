@@ -46,7 +46,7 @@ pub struct Remote<'a> {
 
 /// One function's body: component `component`'s function `func`.
 pub struct BodyIn<'a> {
-    pub component: usize,
+    pub unit: usize,
     pub func: usize,
     pub body: &'a TypedBody,
     pub file: &'a str,
@@ -105,11 +105,11 @@ impl Act {
 /// What body `b` does, in source order.
 fn events(
     b: &BodyIn<'_>,
-    components: &[UnitSig],
+    units: &[UnitSig],
     prelude: &HostPrelude,
     remote: Remote<'_>,
 ) -> Vec<Event> {
-    let comp = &components[b.component];
+    let comp = &units[b.unit];
     let mut out: Vec<Event> = Vec::new();
     // The statement an expression is the whole of: `beak.drop_here()` on its own.
     let mut whole: Option<(TextRange, TextRange)> = None;
@@ -184,14 +184,12 @@ fn events(
                     // On another entity: the mod's own function is what its body
                     // does; another mod's, what its surface says, when the engine
                     // runs its callee in `read` mode [creatures-1 item 9, E3].
-                    ExprKind::RemoteCall {
-                        component, func, ..
-                    } => {
-                        let c = &components[*component as usize];
+                    ExprKind::RemoteCall { unit, func, .. } => {
+                        let c = &units[*unit as usize];
                         let f = &c.fns[*func];
                         name = Some(f.name.clone());
                         match &c.foreign {
-                            None => Some(Act::Call(*component as usize, *func)),
+                            None => Some(Act::Call(*unit as usize, *func)),
                             // Reading another mod's `pub var` or `pub let`: the
                             // function its mod makes for it reads and changes
                             // nothing [K2b, X4].
@@ -200,7 +198,7 @@ fn events(
                                 if remote.in_read
                                     && remote.deps.iter().any(|d| {
                                         &d.module == module
-                                            && d.component == c.name
+                                            && d.unit == c.name
                                             && d.name == f.name
                                             && d.computes_only
                                     }) =>
@@ -258,9 +256,9 @@ fn events(
                         }
                     }
                     ExprKind::Mint { .. } => Some(Act::Change("makes an amount".into())),
-                    ExprKind::AddComponent { component, .. } => Some(Act::Change(format!(
+                    ExprKind::AddUnit { unit, .. } => Some(Act::Change(format!(
                         "adds `{}`",
-                        components[*component as usize].name
+                        units[*unit as usize].name
                     ))),
                     ExprKind::ConservedVar { op, .. } | ExprKind::ConservedHeld { op, .. }
                         if *op != ConservedUse::Value =>
@@ -286,12 +284,10 @@ fn events(
                         },
                     }),
                     ExprKind::Start { .. } => Some(Act::Start),
-                    ExprKind::Call {
-                        component, func, ..
-                    } => {
-                        let c = &components[*component as usize];
+                    ExprKind::Call { unit, func, .. } => {
+                        let c = &units[*unit as usize];
                         name = c.fns.get(*func).map(|f| f.name.clone());
-                        Some(Act::Call(*component as usize, *func))
+                        Some(Act::Call(*unit as usize, *func))
                     }
                     _ => None,
                 };
@@ -335,19 +331,19 @@ pub struct Purity<'b> {
 impl<'b> Purity<'b> {
     /// Work out what each of `bodies` does, and close it over their calls.
     pub fn of(
-        components: &[UnitSig],
+        units: &[UnitSig],
         prelude: &HostPrelude,
         bodies: &'b [BodyIn<'b>],
         remote: Remote<'_>,
     ) -> Self {
         let events: Vec<Vec<Event>> = bodies
             .iter()
-            .map(|b| events(b, components, prelude, remote))
+            .map(|b| events(b, units, prelude, remote))
             .collect();
         let index: BTreeMap<(usize, usize), usize> = bodies
             .iter()
             .enumerate()
-            .map(|(i, b)| ((b.component, b.func), i))
+            .map(|(i, b)| ((b.unit, b.func), i))
             .collect();
         let mut p = Purity {
             bodies,
@@ -365,8 +361,8 @@ impl<'b> Purity<'b> {
     }
 
     /// Function `func` of component `component`'s place among the bodies.
-    pub fn body(&self, component: usize, func: usize) -> Option<usize> {
-        self.index.get(&(component, func)).copied()
+    pub fn body(&self, unit: usize, func: usize) -> Option<usize> {
+        self.index.get(&(unit, func)).copied()
     }
 
     /// What body `i` does itself, in source order.
@@ -387,7 +383,7 @@ impl<'b> Purity<'b> {
             .iter()
             .zip(&self.changes)
             .filter(|(_, bad)| !**bad)
-            .map(|(b, _)| (b.component, b.func))
+            .map(|(b, _)| (b.unit, b.func))
             .collect()
     }
 
@@ -428,7 +424,7 @@ impl<'b> Purity<'b> {
     /// where it is. `texts` are the mod's files, by path.
     pub fn chain(
         &self,
-        components: &[UnitSig],
+        units: &[UnitSig],
         texts: &BTreeMap<String, String>,
         refuses: &dyn Fn(&Act) -> bool,
         bad: &[bool],
@@ -449,7 +445,7 @@ impl<'b> Purity<'b> {
             match e.act {
                 Act::Call(c, f) => {
                     let Some(j) = self.body(c, f) else { break };
-                    said.push_str(&format!("calls `{}`, which ", components[c].fns[f].name));
+                    said.push_str(&format!("calls `{}`, which ", units[c].fns[f].name));
                     i = j;
                 }
                 _ => {
@@ -467,7 +463,7 @@ impl<'b> Purity<'b> {
     /// no call.
     pub fn through(
         &self,
-        components: &[UnitSig],
+        units: &[UnitSig],
         texts: &BTreeMap<String, String>,
         refuses: &dyn Fn(&Act) -> bool,
         bad: &[bool],
@@ -475,11 +471,8 @@ impl<'b> Purity<'b> {
     ) -> String {
         match e.act {
             Act::Call(cc, cf) => self.body(cc, cf).map(|k| {
-                let (what, file, line) = self.chain(components, texts, refuses, bad, k);
-                format!(
-                    "`{}` {what} ({file} line {line}). ",
-                    components[cc].fns[cf].name
-                )
+                let (what, file, line) = self.chain(units, texts, refuses, bad, k);
+                format!("`{}` {what} ({file} line {line}). ", units[cc].fns[cf].name)
             }),
             _ => None,
         }
@@ -495,14 +488,14 @@ impl<'b> Purity<'b> {
 /// when it is a statement of its own.
 pub fn check_structs(
     purity: &Purity<'_>,
-    components: &[UnitSig],
+    units: &[UnitSig],
     prelude: &HostPrelude,
     texts: &BTreeMap<String, String>,
 ) -> Vec<Diagnostic> {
     let mut out = Vec::new();
     let struct_bad = purity.closure(struct_refuses);
     let mut told: BTreeSet<(usize, usize)> = BTreeSet::new();
-    for (ci, c) in components.iter().enumerate() {
+    for (ci, c) in units.iter().enumerate() {
         let is_struct = matches!(
             c.holder,
             crate::items::Holder::Struct(_) | crate::items::Holder::Free
@@ -529,7 +522,7 @@ pub fn check_structs(
                 Some(n) => name_in(text, e.at, n),
                 None => e.at,
             };
-            let through = purity.through(components, texts, &struct_refuses, &struct_bad, e);
+            let through = purity.through(units, texts, &struct_refuses, &struct_bad, e);
             let mut d = if is_struct {
                 struct_change(prelude, c.holder, &f.name, at)
             } else {

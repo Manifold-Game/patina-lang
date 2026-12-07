@@ -37,7 +37,7 @@ pub struct LinkInput<'a> {
     /// `mod_id`.
     pub key_ns: &'a str,
     pub files: Vec<SourceFile>,
-    pub components: &'a [UnitSig],
+    pub units: &'a [UnitSig],
     /// Each body's lowered function, by component index and which body.
     pub bodies: Vec<(usize, BodyRef, &'a Lowered)>,
     /// A part's persist version, by its local id.

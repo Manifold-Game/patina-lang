@@ -72,7 +72,7 @@ pub fn contract_check(tree: &SyntaxNode, host: Words<'_>) -> Vec<crate::Diagnost
 /// (A deprecated function or event is warned where it is called or heard.)
 pub fn deprecated_uses(
     prelude: &crate::prelude::HostPrelude,
-    components: &[crate::items::UnitSig],
+    units: &[crate::items::UnitSig],
     files: &[(&str, &SyntaxNode)],
 ) -> Vec<(String, crate::Diagnostic)> {
     let mut out = Vec::new();
@@ -103,7 +103,7 @@ pub fn deprecated_uses(
     }
     let module_of = |name: &str| -> Option<String> {
         prelude.origins.get(name).cloned().or_else(|| {
-            components
+            units
                 .iter()
                 .find(|c| c.is_attached() && c.name == name)
                 .and_then(|c| c.foreign.clone())
@@ -133,7 +133,7 @@ pub fn deprecated_uses(
 /// mod declares itself is its own.
 pub fn optional_uses(
     prelude: &crate::prelude::HostPrelude,
-    components: &[crate::items::UnitSig],
+    units: &[crate::items::UnitSig],
     files: &[(&str, &SyntaxNode)],
 ) -> Vec<(String, crate::Diagnostic)> {
     let mut out = Vec::new();
@@ -148,7 +148,7 @@ pub fn optional_uses(
             .get(name)
             .cloned()
             .or_else(|| {
-                components
+                units
                     .iter()
                     .find(|c| (c.is_attached() || c.is(KindClass::PerHandle)) && c.name == name)
                     .and_then(|c| c.foreign.clone())
@@ -249,7 +249,7 @@ pub fn optional_uses(
 pub struct DepFn {
     /// The dependency, by its id (`base-logic`).
     pub module: String,
-    pub component: String,
+    pub unit: String,
     pub name: String,
     pub params: Vec<Ty>,
     pub ret: Ty,
@@ -270,7 +270,7 @@ pub fn surface_fns(
     let mut out = Vec::new();
     let words = prelude.words();
     for c in words.items(sf, KindClass::Attached) {
-        let Some(component) = c.name() else { continue };
+        let Some(unit) = c.name() else { continue };
         for m in c.members() {
             let ast::Member::Fn(f) = m else { continue };
             let Some(name) = f.name() else { continue };
@@ -291,7 +291,7 @@ pub fn surface_fns(
             let computes_only = ast::marks(f.syntax()).any(|m| m.word() == marks::COMPUTES_ONLY);
             out.push(DepFn {
                 module: module.to_string(),
-                component: component.text.clone(),
+                unit: unit.text.clone(),
                 name: name.text.clone(),
                 params,
                 ret,

@@ -79,12 +79,12 @@ pub fn answers_from_task(c: &UnitSig, f: &FnSig) -> bool {
 /// with their bodies (the component's index, the function's, the body). `body_of`
 /// gives a function's checked body, whose place the new ones take.
 pub fn add(
-    components: &mut [UnitSig],
+    units: &mut [UnitSig],
     body_of: &dyn Fn(usize, usize) -> Option<TypedBody>,
     waited: &dyn Fn(usize, usize) -> bool,
 ) -> Vec<(usize, usize, TypedBody)> {
     let mut out = Vec::new();
-    for (ci, comp) in components.iter_mut().enumerate() {
+    for (ci, comp) in units.iter_mut().enumerate() {
         let served: Vec<usize> = (0..comp.fns.len())
             .filter(|&fi| {
                 served(comp, &comp.fns[fi])
@@ -138,7 +138,7 @@ pub fn add(
             let args: Vec<Expr> = (0..n).map(|i| arg(i, &locals)).collect();
             let call = Expr {
                 kind: ExprKind::Call {
-                    component: ci as u16,
+                    unit: ci as u16,
                     func: fi,
                     qualified: f.qualified.clone(),
                     args: args.clone(),
@@ -151,7 +151,7 @@ pub fn add(
             let finish = |given: Vec<Expr>| {
                 Stmt::Expr(Expr {
                     kind: ExprKind::Call {
-                        component: ci as u16,
+                        unit: ci as u16,
                         func: wi,
                         qualified: finish_entry(&f.qualified),
                         args: given,
@@ -190,8 +190,8 @@ pub fn add(
                 wi,
                 TypedBody {
                     qualified: wrapper.qualified.clone(),
-                    component: comp.name.clone(),
-                    component_index: ci as u16,
+                    unit: comp.name.clone(),
+                    unit_index: ci as u16,
                     kind: BodyKind::Fn,
                     event: String::new(),
                     locals: locals.clone(),
@@ -207,7 +207,7 @@ pub fn add(
             let begin_locals: Vec<Local> = locals[..n].to_vec();
             let start = Expr {
                 kind: ExprKind::Start {
-                    component: ci as u16,
+                    unit: ci as u16,
                     func: wi,
                     qualified: wrapper.qualified.clone(),
                     args,
@@ -221,8 +221,8 @@ pub fn add(
                 bi,
                 TypedBody {
                     qualified: begin.qualified.clone(),
-                    component: comp.name.clone(),
-                    component_index: ci as u16,
+                    unit: comp.name.clone(),
+                    unit_index: ci as u16,
                     kind: BodyKind::Fn,
                     event: String::new(),
                     locals: begin_locals,

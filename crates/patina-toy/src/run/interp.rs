@@ -47,7 +47,7 @@ pub fn compile(src: &str) -> Result<Compiled, Refused> {
     // What a call through a trait value asks of a backend, and what a wait for an
     // event reads its values with, made as the generic backend makes them.
     patina_link::generic::trait_fns(&mut c.module, &c.prelude).map_err(Refused::Broken)?;
-    let decoders = patina_link::generic::event_decoders(&c.module, &c.components, &c.prelude);
+    let decoders = patina_link::generic::event_decoders(&c.module, &c.units, &c.prelude);
     c.module.functions.extend(decoders);
     Ok(c)
 }
@@ -185,7 +185,7 @@ impl<'c> Interp<'c> {
         }
         let mut saved = Vec::new();
         let mut timers = BTreeMap::new();
-        let units: &'c [UnitSig] = &c.components;
+        let units: &'c [UnitSig] = &c.units;
         for (ci, u) in units.iter().enumerate() {
             for h in u.handlers.iter().filter(|h| h.every.is_some()) {
                 let body = patina_sema::timer_body_name(&h.qualified);
@@ -196,7 +196,7 @@ impl<'c> Interp<'c> {
                     timers.insert(id, (u.name.clone(), var));
                 }
             }
-            for b in c.bodies.iter().filter(|b| b.component == ci) {
+            for b in c.bodies.iter().filter(|b| b.unit == ci) {
                 // A timer's code is named by its handler (`Counter.tick`).
                 let name = u
                     .fns

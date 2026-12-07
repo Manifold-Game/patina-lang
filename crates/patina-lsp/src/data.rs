@@ -32,7 +32,7 @@ enum Found {
     /// An asset key, with the kind the field takes.
     Asset(String, Option<String>),
     /// A component of the mod (a screen's binding).
-    Component(usize),
+    Unit(usize),
     /// A component's var (a screen's binding).
     Var(usize, usize),
 }
@@ -72,12 +72,12 @@ fn in_view(a: &Analysis, text: &str, offset: u32) -> Option<(TextRange, Found)> 
         .find(|c: char| !(c.is_alphanumeric() || c == '_'))
         .unwrap_or(rest.len());
     let comp = &rest[..comp_len];
-    let ci = a.components.iter().position(|c| {
+    let ci = a.units.iter().position(|c| {
         c.is_attached() && c.foreign.is_none() && patina_sema::items::snake(&c.name) == comp
     })?;
     let comp_range = TextRange::new(start, start + (prefix.len() + comp_len) as u32);
     if holds(comp_range, offset) {
-        return Some((comp_range, Found::Component(ci)));
+        return Some((comp_range, Found::Unit(ci)));
     }
     let var_text = rest[comp_len..].strip_prefix('.')?;
     let var_len = var_text
@@ -86,7 +86,7 @@ fn in_view(a: &Analysis, text: &str, offset: u32) -> Option<(TextRange, Found)> 
     let var = &var_text[..var_len];
     let var_start = comp_range.end + 1;
     let var_range = TextRange::new(var_start, var_start + var_len as u32);
-    let vi = a.components[ci].vars.iter().position(|v| v.name == var)?;
+    let vi = a.units[ci].vars.iter().position(|v| v.name == var)?;
     holds(var_range, offset).then_some((var_range, Found::Var(ci, vi)))
 }
 
@@ -98,7 +98,7 @@ pub(crate) fn view_binding(
     offset: u32,
 ) -> Option<(TextRange, crate::rename::What)> {
     match in_view(a, text, offset)? {
-        (r, Found::Component(ci)) => Some((r, crate::rename::What::Component(ci))),
+        (r, Found::Unit(ci)) => Some((r, crate::rename::What::Unit(ci))),
         (r, Found::Var(ci, vi)) => Some((r, crate::rename::What::Var(ci, vi))),
         _ => None,
     }
@@ -204,8 +204,8 @@ pub fn hover(a: &Analysis, rel: &str, text: &str, offset: u32) -> Option<Hover> 
             };
             (format!("@{key}"), Some(said))
         }
-        Found::Component(ci) => {
-            let c = &a.components[ci];
+        Found::Unit(ci) => {
+            let c = &a.units[ci];
             (
                 format!(
                     "{} {}",
@@ -216,7 +216,7 @@ pub fn hover(a: &Analysis, rel: &str, text: &str, offset: u32) -> Option<Hover> 
             )
         }
         Found::Var(ci, vi) => {
-            let c = &a.components[ci];
+            let c = &a.units[ci];
             let v = &c.vars[vi];
             (
                 format!("{}.{}", c.name, nav::var_sig(v, &cx, &a.prelude.surface)),
@@ -261,12 +261,12 @@ pub fn definition(a: &Analysis, rel: &str, text: &str, offset: u32) -> Option<Pl
             outside(a, &name, Decl::Case(name.clone(), case))
         }
         Found::Asset(..) => None,
-        Found::Component(ci) => {
-            let c = &a.components[ci];
+        Found::Unit(ci) => {
+            let c = &a.units[ci];
             Some(Place::Mod(c.file.clone(), c.name_range))
         }
         Found::Var(ci, vi) => {
-            let c = &a.components[ci];
+            let c = &a.units[ci];
             Some(Place::Mod(c.file.clone(), c.vars[vi].name_range))
         }
     }

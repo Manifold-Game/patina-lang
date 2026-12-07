@@ -54,7 +54,7 @@ pub struct ViewsIn<'a> {
     pub key_ns: &'a str,
     /// The mod's components, blocks and holders, then its dependencies' `pub`
     /// components, as the checker numbers them.
-    pub components: &'a [UnitSig],
+    pub units: &'a [UnitSig],
     /// The mod's scripts, by path in the mod (`scripts/counter.pta`).
     pub scripts: &'a BTreeMap<String, String>,
     /// The mod's screen files, by path in the mod (`assets/ui/hud/counter.ui.ron`).
@@ -69,7 +69,7 @@ pub struct NamesIn<'a> {
     pub key_ns: &'a str,
     /// The mod's components, blocks and holders, then its dependencies' `pub`
     /// components, as the checker numbers them.
-    pub components: &'a [UnitSig],
+    pub units: &'a [UnitSig],
 }
 
 /// A host's backend, as the compiler's core uses it.

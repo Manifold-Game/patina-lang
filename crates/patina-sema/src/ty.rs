@@ -465,7 +465,7 @@ pub enum Ty {
     /// An enum of the host's prelude, by its index there.
     Enum(u16),
     /// A component of the mod (what a `needs` names), by its index in the mod.
-    Component(u16),
+    Needed(u16),
     /// A component of the mod on another entity (`player.CoinPurse`), by its index:
     /// carried as that entity.
     Remote(u16),
@@ -844,7 +844,7 @@ impl Ty {
 pub trait Names {
     fn host_type_name(&self, id: u16) -> String;
     fn enum_name(&self, id: u16) -> String;
-    fn component_name(&self, id: u16) -> String;
+    fn unit_name(&self, id: u16) -> String;
     /// The name of the mod's conserved unit `id` ([`Ty::Conserved`]).
     fn conserved_name(&self, id: u16) -> String;
     fn trait_name(&self, id: u16) -> String {
@@ -887,8 +887,8 @@ impl<N: Names> Names for Shown<N> {
     fn enum_name(&self, id: u16) -> String {
         crate::diag::plain(&self.0.enum_name(id))
     }
-    fn component_name(&self, id: u16) -> String {
-        self.0.component_name(id)
+    fn unit_name(&self, id: u16) -> String {
+        self.0.unit_name(id)
     }
     fn conserved_name(&self, id: u16) -> String {
         self.0.conserved_name(id)
@@ -913,7 +913,7 @@ impl Ty {
         match self {
             Ty::Host(h) => n.host_type_name(h.id),
             Ty::Enum(e) => n.enum_name(e),
-            Ty::Component(c) | Ty::Remote(c) => n.component_name(c),
+            Ty::Needed(c) | Ty::Remote(c) => n.unit_name(c),
             Ty::Conserved(a) => n.conserved_name(a),
             Ty::Trait(t) | Ty::Thing(t) => n.trait_name(t),
             Ty::List(t) => format!("[{}]", t.name(n)),
@@ -992,7 +992,7 @@ impl fmt::Display for Ty {
                 None => "{host type}",
             },
             Ty::Enum(_) => "{enum}",
-            Ty::Component(_) | Ty::Remote(_) => "{component}",
+            Ty::Needed(_) | Ty::Remote(_) => "{component}",
             Ty::Conserved(_) => "{conserved}",
             Ty::Task => "Task",
             Ty::Keyed(k) => return write!(f, "@{} as read", **k),

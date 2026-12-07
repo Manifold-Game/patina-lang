@@ -139,7 +139,7 @@ impl Access {
 /// A body to summarise: the component it belongs to (by index), which of the
 /// component's functions it is (`None` for a handler or an upgrade), and its code.
 pub struct BodyIn<'a> {
-    pub component: usize,
+    pub unit: usize,
     pub func: Option<usize>,
     pub body: &'a TypedBody,
 }
@@ -150,7 +150,7 @@ type Calls = BTreeSet<(u16, usize)>;
 /// What one body does itself, the functions it calls on its own entity, and those
 /// it calls on another.
 fn own(b: &BodyIn<'_>) -> (Access, Calls, Calls) {
-    let c = b.component as u16;
+    let c = b.unit as u16;
     let mut a = Access::default();
     let mut calls = BTreeSet::new();
     let mut remote = BTreeSet::new();
@@ -208,43 +208,36 @@ fn own(b: &BodyIn<'_>) -> (Access, Calls, Calls) {
                 ExprKind::Setting(_) => {
                     a.settings.insert(c);
                 }
-                ExprKind::NeedVar { component, var } => {
-                    a.reads.insert((*component, *var));
+                ExprKind::NeedVar { unit, var } => {
+                    a.reads.insert((*unit, *var));
                 }
-                ExprKind::NeedSetting { component, .. } => {
-                    a.settings.insert(*component);
+                ExprKind::NeedSetting { unit, .. } => {
+                    a.settings.insert(*unit);
                 }
                 // Another entity's, read through the engine as this machine holds
                 // it, not through the run's frames: only its settings are noted,
                 // so their part goes to clients [D3].
                 ExprKind::RemoteRead {
-                    component,
+                    unit,
                     setting: true,
                     ..
                 } => {
-                    a.settings.insert(*component);
+                    a.settings.insert(*unit);
                 }
                 ExprKind::Call {
-                    component,
-                    func,
-                    waits,
-                    ..
+                    unit, func, waits, ..
                 } => {
-                    calls.insert((*component, *func));
+                    calls.insert((*unit, *func));
                     if waits.is_some() {
                         a.absorb(&Access::unknown());
                     }
                 }
-                ExprKind::Start {
-                    component, func, ..
-                } => {
-                    calls.insert((*component, *func));
+                ExprKind::Start { unit, func, .. } => {
+                    calls.insert((*unit, *func));
                 }
-                ExprKind::RemoteCall {
-                    component, func, ..
-                } => {
+                ExprKind::RemoteCall { unit, func, .. } => {
                     a.reaches = true;
-                    remote.insert((*component, *func));
+                    remote.insert((*unit, *func));
                 }
                 ExprKind::TraitCall { .. } | ExprKind::ScriptCall { .. } => {
                     a.reaches = true;
@@ -252,9 +245,9 @@ fn own(b: &BodyIn<'_>) -> (Access, Calls, Calls) {
                 }
                 // `team.add(QuestProgress)`: the component's parts on another
                 // entity [rung 13].
-                ExprKind::AddComponent { component, .. } => {
+                ExprKind::AddUnit { unit, .. } => {
                     a.reaches = true;
-                    a.elsewhere.insert(*component);
+                    a.elsewhere.insert(*unit);
                 }
                 // Not modelled exactly: see the module's note. An amount's call
                 // runs no code of a mod's: what it touches is the run's own.
@@ -276,15 +269,15 @@ fn own(b: &BodyIn<'_>) -> (Access, Calls, Calls) {
 
 /// The components a run of component `c` reaches on its entity: `c` and, closed
 /// over, the components each needs.
-pub fn reach(components: &[UnitSig], c: usize) -> Vec<usize> {
+pub fn reach(units: &[UnitSig], c: usize) -> Vec<usize> {
     let mut out = vec![c];
     let mut k = 0;
     while k < out.len() {
-        for n in &components[out[k]].needs {
+        for n in &units[out[k]].needs {
             // A component by its name: a struct's holder may share one.
-            if let Some(i) = components
+            if let Some(i) = units
                 .iter()
-                .position(|x| x.is_attached() && x.name == n.component)
+                .position(|x| x.is_attached() && x.name == n.unit)
                 && !out.contains(&i)
             {
                 out.push(i);
@@ -299,8 +292,8 @@ pub fn reach(components: &[UnitSig], c: usize) -> Vec<usize> {
 /// touch, there or further: its component's parts, the vars and settings it
 /// reads and writes, every part its run reaches when it may touch anything, and
 /// what it reaches further.
-fn there(c: u16, theirs: &Access, components: &[UnitSig]) -> Access {
-    if theirs.everything && usize::from(c) >= components.len() {
+fn there(c: u16, theirs: &Access, units: &[UnitSig]) -> Access {
+    if theirs.everything && usize::from(c) >= units.len() {
         return Access::anywhere();
     }
     let mut touched: BTreeSet<u16> = theirs
@@ -313,11 +306,7 @@ fn there(c: u16, theirs: &Access, components: &[UnitSig]) -> Access {
         .collect();
     touched.insert(c);
     if theirs.everything {
-        touched.extend(
-            reach(components, usize::from(c))
-                .into_iter()
-                .map(|i| i as u16),
-        );
+        touched.extend(reach(units, usize::from(c)).into_iter().map(|i| i as u16));
     }
     Access {
         reaches: true,
@@ -338,12 +327,12 @@ enum Reach {
 
 /// Each body's summary, in the order given. `components` are the mod's, which
 /// the bodies' indices name.
-pub fn summaries(bodies: &[BodyIn<'_>], components: &[UnitSig]) -> Vec<Access> {
+pub fn summaries(bodies: &[BodyIn<'_>], units: &[UnitSig]) -> Vec<Access> {
     use crate::summary::Call;
     let by_fn: BTreeMap<(u16, usize), usize> = bodies
         .iter()
         .enumerate()
-        .filter_map(|(i, b)| Some(((b.component as u16, b.func?), i)))
+        .filter_map(|(i, b)| Some(((b.unit as u16, b.func?), i)))
         .collect();
     let mut own = Vec::with_capacity(bodies.len());
     let mut calls: Vec<Vec<Call<Reach>>> = Vec::with_capacity(bodies.len());
@@ -373,7 +362,7 @@ pub fn summaries(bodies: &[BodyIn<'_>], components: &[UnitSig]) -> Vec<Access> {
         let theirs = match (reach, callee) {
             (Reach::Here, Some(a)) => a.clone(),
             (Reach::Here, None) => Access::unknown(),
-            (Reach::There(c), Some(a)) => there(*c, a, components),
+            (Reach::There(c), Some(a)) => there(*c, a, units),
             (Reach::There(_), None) => Access::anywhere(),
         };
         out.absorb(&theirs)

@@ -60,8 +60,8 @@ fn a_kind_is_its_word_in_the_profile() {
 fn a_unit_is_of_its_declarations_kind() {
     let items = items();
     assert!(items.diagnostics.is_empty(), "{:?}", items.diagnostics);
-    let [unit] = items.components.as_slice() else {
-        panic!("one unit: {:?}", items.components);
+    let [unit] = items.units.as_slice() else {
+        panic!("one unit: {:?}", items.units);
     };
     assert_eq!(unit.kind(), KindId::of(&profile(), "system"));
     assert!(unit.is_attached());
@@ -74,13 +74,13 @@ fn kind_data_is_part_of_the_items_shape() {
     // what a host keeps on a unit must change it.
     let mut items = items();
     let plain = items.shape();
-    items.components[0].ext.insert(Schedule("update".into()));
+    items.units[0].ext.insert(Schedule("update".into()));
     let update = items.shape();
     assert_ne!(plain, update);
-    items.components[0].ext.insert(Schedule("fixed".into()));
+    items.units[0].ext.insert(Schedule("fixed".into()));
     let fixed = items.shape();
     assert_ne!(update, fixed);
-    items.components[0].ext.insert(Schedule("update".into()));
+    items.units[0].ext.insert(Schedule("update".into()));
     assert_eq!(items.shape(), update);
 }
 

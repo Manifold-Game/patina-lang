@@ -748,7 +748,7 @@ impl Fold {
                 out.push(Inst::HostOp { op, args, results });
             }
             Inst::Emit {
-                component,
+                unit,
                 event,
                 public,
                 subject,
@@ -757,7 +757,7 @@ impl Fold {
                 let subject = s(st, subject);
                 let args = args.into_iter().map(|a| s(st, a)).collect();
                 out.push(Inst::Emit {
-                    component,
+                    unit,
                     event,
                     public,
                     subject,

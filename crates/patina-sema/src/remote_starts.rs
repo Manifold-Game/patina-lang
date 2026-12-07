@@ -21,21 +21,18 @@ pub const PENDING: usize = usize::MAX;
 
 /// The function component `component` makes for its started or raced calls of the
 /// dependency's function `callee` (its qualified name).
-pub fn wrapper_name(component: &str, callee: &str) -> String {
-    format!("{component}.{}~started", callee.replace(['.', ':'], "_"))
+pub fn wrapper_name(unit: &str, callee: &str) -> String {
+    format!("{unit}.{}~started", callee.replace(['.', ':'], "_"))
 }
 
 /// Make the function each pending start or call names, in the component of the
 /// body it is written in, and give every pending start or call its index and its
 /// arguments (the entity, then the call's own). The new functions, with their
 /// bodies (the component's index, the function's, the body).
-pub fn add(
-    components: &mut [UnitSig],
-    bodies: &mut [&mut TypedBody],
-) -> Vec<(usize, usize, TypedBody)> {
+pub fn add(units: &mut [UnitSig], bodies: &mut [&mut TypedBody]) -> Vec<(usize, usize, TypedBody)> {
     let mut out: Vec<(usize, usize, TypedBody)> = Vec::new();
     for body in bodies.iter_mut() {
-        let ci = body.component_index as usize;
+        let ci = body.unit_index as usize;
         visit_mut(&mut body.stmts, &mut |m| {
             let Mut::Expr(e) = m else { return };
             let (func, wrapper, args) = match &mut e.kind {
@@ -57,7 +54,7 @@ pub fn add(
                 kind:
                     ExprKind::RemoteCall {
                         entity,
-                        component: dc,
+                        unit: dc,
                         func: df,
                         qualified: dq,
                         args: given,
@@ -70,22 +67,11 @@ pub fn add(
             else {
                 return;
             };
-            let found = components[ci]
-                .fns
-                .iter()
-                .position(|f| f.qualified == wrapper);
+            let found = units[ci].fns.iter().position(|f| f.qualified == wrapper);
             let wi = found.unwrap_or_else(|| {
                 // The entity the call is made on: the host's carrier.
                 let carrier = entity.ty;
-                let (wi, made) = make(
-                    components,
-                    ci,
-                    &wrapper,
-                    (dc, df, &dq),
-                    carrier,
-                    waits,
-                    range,
-                );
+                let (wi, made) = make(units, ci, &wrapper, (dc, df, &dq), carrier, waits, range);
                 out.push((ci, wi, made));
                 wi
             });
@@ -101,7 +87,7 @@ pub fn add(
 /// `dc` called on the entity it is given, waited on, its result given back.
 #[allow(clippy::too_many_arguments)]
 fn make(
-    components: &mut [UnitSig],
+    units: &mut [UnitSig],
     ci: usize,
     wrapper: &str,
     (dc, df, dq): (u16, usize, &str),
@@ -109,7 +95,7 @@ fn make(
     waits: Option<String>,
     at: patina_syntax::TextRange,
 ) -> (usize, TypedBody) {
-    let f = components[dc as usize].fns[df].clone();
+    let f = units[dc as usize].fns[df].clone();
     let target = HandlerParam {
         name: "target".into(),
         name_range: at,
@@ -145,7 +131,7 @@ fn make(
     sig.getter = None;
     sig.held = None;
     sig.rest = false;
-    let comp = &mut components[ci];
+    let comp = &mut units[ci];
     let wi = comp.fns.len();
     comp.fns.push(sig.clone());
 
@@ -167,7 +153,7 @@ fn make(
     let call = Expr {
         kind: ExprKind::RemoteCall {
             entity: Box::new(local(0)),
-            component: dc,
+            unit: dc,
             func: df,
             qualified: dq.to_string(),
             args: (1..locals.len()).map(local).collect(),
@@ -187,8 +173,8 @@ fn make(
     };
     let body = TypedBody {
         qualified: wrapper.to_string(),
-        component: comp.name.clone(),
-        component_index: ci as u16,
+        unit: comp.name.clone(),
+        unit_index: ci as u16,
         kind: BodyKind::Fn,
         event: String::new(),
         params: (0..locals.len() as u32).map(LocalId).collect(),

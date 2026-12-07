@@ -306,8 +306,8 @@ impl Assets {
 
     /// Whether every player's body carries the mod's component `component`
     /// (`player_component` entries, from the archetype players join as) [C2].
-    pub fn players_carry(&self, component: &str) -> bool {
-        let snake = crate::items::snake(component);
+    pub fn players_carry(&self, unit: &str) -> bool {
+        let snake = crate::items::snake(unit);
         self.iter().any(|(key, kind)| {
             kind == "player_component" && key.split_once(':').is_some_and(|(_, c)| c == snake)
         })
@@ -454,8 +454,8 @@ pub fn const_number(c: &Const) -> Option<f64> {
 pub struct NeedSig {
     pub name: String,
     pub name_range: TextRange,
-    pub component: String,
-    pub component_range: TextRange,
+    pub unit: String,
+    pub unit_range: TextRange,
 }
 
 /// `event opened`, or `pub event opened` (other mods hear it too) [X4].
@@ -505,7 +505,7 @@ pub struct HandlerParam {
     /// `d: Door`: a parameter that takes one of the mod's components, the component
     /// on the entity a call passes, and where its name is written. Its `ty` is that
     /// component's ([`Ty::Remote`]), set for the whole mod by
-    /// [`component_params`] [the owner's decision, 2026-12-05].
+    /// [`unit_params`] [the owner's decision, 2026-12-05].
     pub held: Option<(String, TextRange)>,
 }
 
@@ -553,10 +553,10 @@ pub struct HandlerSig {
 
 impl HandlerSig {
     /// How the engine and diagnostics name it: `FrostStaff.on press(@game:cast)`.
-    pub fn display_name(&self, component: &str) -> String {
+    pub fn display_name(&self, unit: &str) -> String {
         match &self.action {
-            Some(a) => format!("{component}.on {}(@{a})", self.event),
-            None => format!("{component}.on {}", self.event),
+            Some(a) => format!("{unit}.on {}(@{a})", self.event),
+            None => format!("{unit}.on {}", self.event),
         }
     }
 
@@ -632,7 +632,7 @@ pub struct FnSig {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Held {
     /// A function of one of the mod's components on it: `foe.Enemy.mark()`.
-    Component { component: String, func: String },
+    Unit { unit: String, func: String },
     /// A function the host gives it, through something it has (`PathFollower` of
     /// `foe.PathFollower.follow(road)`) or on itself (`foe.despawn()`).
     Host { part: Option<String>, func: String },
@@ -642,7 +642,7 @@ impl Held {
     /// The held function's name: `held#PathFollower.follow`.
     pub fn name(&self) -> String {
         match self {
-            Held::Component { component, func } => format!("held#{component}.{func}"),
+            Held::Unit { unit, func } => format!("held#{unit}.{func}"),
             Held::Host {
                 part: Some(part),
                 func,
@@ -812,7 +812,7 @@ impl UnitSig {
     }
 
     /// Its name in its own mod: `Conveyor` of a dependency's component the mod holds
-    /// as `beltworks.Conveyor` ([`HostPrelude::dep_components`]) [X1].
+    /// as `beltworks.Conveyor` ([`HostPrelude::dep_units`]) [X1].
     pub fn local_name(&self) -> &str {
         match &self.foreign {
             Some(_) => self.name.rsplit('.').next().unwrap_or(&self.name),
@@ -889,7 +889,7 @@ impl UnitSig {
 /// One file's items.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FileItems {
-    pub components: Vec<UnitSig>,
+    pub units: Vec<UnitSig>,
     pub conserved: Vec<ConservedSig>,
     pub diagnostics: Vec<Diagnostic>,
 }
@@ -903,7 +903,7 @@ impl FileItems {
         for a in &self.conserved {
             put(&format!("conserved {} {}", a.name, a.public));
         }
-        for c in &self.components {
+        for c in &self.units {
             put("unit");
             put(&c.name);
             put(&format!("{:?} {:?}", c.holder, c.side));
@@ -925,7 +925,7 @@ impl FileItems {
                 put(&format!("{:?}{:?}", s.ty, s.init));
             }
             for n in &c.needs {
-                put(&format!("needs {} {}", n.name, n.component));
+                put(&format!("needs {} {}", n.name, n.unit));
             }
             for e in &c.events {
                 put(&format!("event {} {}", e.name, e.public));
@@ -1057,11 +1057,7 @@ pub fn enums_of(tree: &SyntaxNode) -> Vec<crate::prelude::EnumSig> {
 /// The callee must give nothing back, wait for nothing and not be able to fail, or
 /// there is no such function and the call fails where it is made when the entity is
 /// still to come.
-pub fn held_calls(
-    files: &[(&str, &SyntaxNode)],
-    prelude: &HostPrelude,
-    components: &mut [UnitSig],
-) {
+pub fn held_calls(files: &[(&str, &SyntaxNode)], prelude: &HostPrelude, units: &mut [UnitSig]) {
     // What each component calls that way, and each call's arguments: by the label
     // each is written with (none for the first, which is taken by its place).
     type Labels = Vec<Option<String>>;
@@ -1072,7 +1068,7 @@ pub fn held_calls(
         };
         for c in prelude.words().items(sf, KindClass::Attached) {
             let Some(owner) = c.name() else { continue };
-            if !components
+            if !units
                 .iter()
                 .any(|x| x.name == owner.text && x.file == *path)
             {
@@ -1107,12 +1103,9 @@ pub fn held_calls(
                             base: Some(root),
                             name: Some(part),
                         } if on(root) => {
-                            if components
-                                .iter()
-                                .any(|x| x.is_attached() && x.name == part.text)
-                            {
-                                Held::Component {
-                                    component: part.text.clone(),
+                            if units.iter().any(|x| x.is_attached() && x.name == part.text) {
+                                Held::Unit {
+                                    unit: part.text.clone(),
                                     func: func.text.clone(),
                                 }
                             } else {
@@ -1144,9 +1137,9 @@ pub fn held_calls(
         // What the call takes, if it is one that can be held: each parameter, and
         // whether it is a host function's that defaults to `none`.
         let params: Option<Vec<(String, Ty, bool)>> = match &held {
-            Held::Component { component, func } => components
+            Held::Unit { unit, func } => units
                 .iter()
-                .find(|c| c.is_attached() && c.name == *component)
+                .find(|c| c.is_attached() && c.name == *unit)
                 .and_then(|c| c.func(func))
                 .filter(|(_, f)| f.public && f.ret == Ty::Unit && f.fails.is_none() && !f.waits)
                 .map(|(_, f)| {
@@ -1200,7 +1193,7 @@ pub fn held_calls(
             .max(given)
             .min(params.len());
         params.truncate(kept);
-        let Some(c) = components.iter_mut().find(|c| c.name == owner) else {
+        let Some(c) = units.iter_mut().find(|c| c.name == owner) else {
             continue;
         };
         let name = held.name();
@@ -1414,7 +1407,7 @@ pub fn getter_name(var: &str) -> String {
 /// another entity's component is [C3]. Found by how the mod's code is written (a name, a
 /// component's name, one of its vars), in every file: a read no body turns out to
 /// make costs one small function nobody calls.
-pub fn remote_reads(files: &[&SyntaxNode], host: Words<'_>, components: &mut [UnitSig]) {
+pub fn remote_reads(files: &[&SyntaxNode], host: Words<'_>, units: &mut [UnitSig]) {
     let mut read: Vec<(String, String)> = Vec::new();
     // A `pub var` of a `pub` component is read by other mods: its function is made
     // whether or not this mod reads it [K2b; the owner, 2026-11-20]. A dependency's
@@ -1444,7 +1437,7 @@ pub fn remote_reads(files: &[&SyntaxNode], host: Words<'_>, components: &mut [Un
             }
         }
     }
-    for c in components.iter().filter(|c| c.foreign.is_some()) {
+    for c in units.iter().filter(|c| c.foreign.is_some()) {
         let settings = c.settings.iter().filter(|s| s.public).map(|s| &s.name);
         for v in c.vars.iter().map(|v| &v.name).chain(settings) {
             let pair = (c.name.clone(), v.clone());
@@ -1472,14 +1465,14 @@ pub fn remote_reads(files: &[&SyntaxNode], host: Words<'_>, components: &mut [Un
         for (holder, node) in holders {
             let needs: Vec<(String, String)> = holder
                 .and_then(|h| {
-                    components
+                    units
                         .iter()
                         .find(|c| c.foreign.is_none() && c.name == h.text)
                 })
                 .map(|c| {
                     c.needs
                         .iter()
-                        .map(|n| (n.name.clone(), n.component.clone()))
+                        .map(|n| (n.name.clone(), n.unit.clone()))
                         .collect()
                 })
                 .unwrap_or_default();
@@ -1489,9 +1482,8 @@ pub fn remote_reads(files: &[&SyntaxNode], host: Words<'_>, components: &mut [Un
                     .find(|(n, _)| *n == t.text)
                     .map(|(_, c)| c.clone()),
                 ExprKind::Field {
-                    name: Some(component),
-                    ..
-                } => Some(component.text.clone()),
+                    name: Some(unit), ..
+                } => Some(unit.text.clone()),
                 _ => None,
             };
             for d in node.descendants() {
@@ -1501,9 +1493,9 @@ pub fn remote_reads(files: &[&SyntaxNode], host: Words<'_>, components: &mut [Un
                         name: Some(member),
                     } = e.kind()
                     && matches!(base.kind(), ExprKind::Name(_))
-                    && let Some(component) = needed(base)
+                    && let Some(unit) = needed(base)
                 {
-                    let pair = (component, member.text.clone());
+                    let pair = (unit, member.text.clone());
                     if !read.contains(&pair) {
                         read.push(pair);
                     }
@@ -1514,10 +1506,10 @@ pub fn remote_reads(files: &[&SyntaxNode], host: Words<'_>, components: &mut [Un
                         base: Some(base),
                         name: Some(var),
                     } = place.kind()
-                    && let Some(component) = needed(base)
+                    && let Some(unit) = needed(base)
                     && let Some(op) = a.op().and_then(|o| set_op(&o.text))
                 {
-                    let w = (component, var.text.clone(), op);
+                    let w = (unit, var.text.clone(), op);
                     if !written.contains(&w) {
                         written.push(w);
                     }
@@ -1544,17 +1536,15 @@ pub fn remote_reads(files: &[&SyntaxNode], host: Words<'_>, components: &mut [Un
                 continue;
             };
             let (ExprKind::Field {
-                name: Some(component),
-                ..
+                name: Some(unit), ..
             }
             | ExprKind::OptField {
-                name: Some(component),
-                ..
+                name: Some(unit), ..
             }) = base.kind()
             else {
                 continue;
             };
-            let pair = (component.text.clone(), var.text.clone());
+            let pair = (unit.text.clone(), var.text.clone());
             if !read.contains(&pair) {
                 read.push(pair);
             }
@@ -1599,7 +1589,7 @@ pub fn remote_reads(files: &[&SyntaxNode], host: Words<'_>, components: &mut [Un
                     }
                 }
             }
-            let component = |base: ast::Expr<'_>| match base.kind() {
+            let unit = |base: ast::Expr<'_>| match base.kind() {
                 ExprKind::Name(t) => taken
                     .iter()
                     .find(|(p, _)| *p == t.text)
@@ -1616,7 +1606,7 @@ pub fn remote_reads(files: &[&SyntaxNode], host: Words<'_>, components: &mut [Un
                         base: Some(base),
                         name: Some(var),
                     } = e.kind()
-                    && let Some(c) = component(base)
+                    && let Some(c) = unit(base)
                 {
                     let pair = (c, var.text.clone());
                     if !read.contains(&pair) {
@@ -1629,7 +1619,7 @@ pub fn remote_reads(files: &[&SyntaxNode], host: Words<'_>, components: &mut [Un
                         base: Some(base),
                         name: Some(var),
                     } = place.kind()
-                    && let Some(c) = component(base)
+                    && let Some(c) = unit(base)
                     && let Some(op) = a.op().and_then(|o| set_op(&o.text))
                 {
                     let w = (c, var.text.clone(), op);
@@ -1640,8 +1630,8 @@ pub fn remote_reads(files: &[&SyntaxNode], host: Words<'_>, components: &mut [Un
             }
         }
     }
-    for c in components.iter_mut().filter(|c| c.is_attached()) {
-        for (_, var) in read.iter().filter(|(component, _)| *component == c.name) {
+    for c in units.iter_mut().filter(|c| c.is_attached()) {
+        for (_, var) in read.iter().filter(|(unit, _)| *unit == c.name) {
             let name = getter_name(var);
             let (got, ty, at) = match (c.var(var), c.setting(var)) {
                 (Some((i, v)), _) => (Got::Var(i), v.ty, v.name_range),
@@ -1695,14 +1685,11 @@ pub fn remote_reads(files: &[&SyntaxNode], host: Words<'_>, components: &mut [Un
     // A `pub var` another component of its mod changes: a function of its own
     // component that changes it, one for each way it is changed (`=`, `+=`, …), as
     // its own code would [C3]. Another mod's code never does (X4).
-    for c in components
+    for c in units
         .iter_mut()
         .filter(|c| c.is_attached() && c.foreign.is_none())
     {
-        for (_, var, op) in written
-            .iter()
-            .filter(|(component, ..)| *component == c.name)
-        {
+        for (_, var, op) in written.iter().filter(|(unit, ..)| *unit == c.name) {
             let Some((i, v)) = c.var(var) else { continue };
             if !v.public || v.ty.is_error() || matches!(v.ty, Ty::Conserved(_)) {
                 continue;
@@ -1807,15 +1794,12 @@ pub fn owner_trait(owner: &str) -> Option<&str> {
 /// first. A type the handler wrote must be the event's. Only the whole mod knows
 /// the event (another component's, in another file), so the handlers' parameters
 /// get their types here, and so do the functions the waiting ones became.
-pub fn event_values(
-    prelude: &HostPrelude,
-    components: &mut [UnitSig],
-) -> Vec<(String, Diagnostic)> {
+pub fn event_values(prelude: &HostPrelude, units: &mut [UnitSig]) -> Vec<(String, Diagnostic)> {
     let mut out = Vec::new();
     let traits: Vec<&str> = prelude.traits.iter().map(|t| t.name.as_str()).collect();
     // Each event: whose it is, its name, and the values it carries.
     type Declared = (String, String, Vec<(String, Ty)>, bool);
-    let declared: Vec<Declared> = components
+    let declared: Vec<Declared> = units
         .iter()
         .flat_map(|c| {
             c.events.iter().map(|e| {
@@ -1828,7 +1812,7 @@ pub fn event_values(
             })
         })
         .collect();
-    for c in components.iter_mut() {
+    for c in units.iter_mut() {
         let file = c.file.clone();
         let local_side = c.local_side.is_some();
         for hi in 0..c.handlers.len() {
@@ -2014,14 +1998,14 @@ pub fn event_values(
 /// A dependency's component counts too (`let hill: Zone` of base-logic's `Zone`), and
 /// a component's name wins over an engine type's there as well: the setting is a
 /// placed thing (a `Marker`), whose members are the component's [K2d; base-lib-4].
-pub fn placed_things(prelude: &HostPrelude, components: &mut [UnitSig]) {
-    let names: Vec<String> = components
+pub fn placed_things(prelude: &HostPrelude, units: &mut [UnitSig]) {
+    let names: Vec<String> = units
         .iter()
         .filter(|c| c.is_attached())
         .map(|c| c.name.clone())
         .collect();
     let marker = prelude.host_ty("Marker");
-    for c in components {
+    for c in units {
         for s in &mut c.settings {
             s.carries = s.named.as_ref().is_some_and(|n| names.contains(&n.0));
             if s.carries
@@ -2070,16 +2054,16 @@ pub fn snake(name: &str) -> String {
 
 /// Which functions of the mod wait: those with a `wait`, and their callers [M3],
 /// closed over the calls between them ([`crate::summary`]).
-pub fn mark_waits(components: &mut [UnitSig]) {
+pub fn mark_waits(units: &mut [UnitSig]) {
     // Every function of the mod, in order, and each one's callees: a call names its
     // callee by its name on a component (its own, a need's, or one called on another
     // entity), and every function of that name there is one it may run.
-    let nodes: Vec<(usize, usize)> = components
+    let nodes: Vec<(usize, usize)> = units
         .iter()
         .enumerate()
         .flat_map(|(ci, c)| (0..c.fns.len()).map(move |fi| (ci, fi)))
         .collect();
-    let starts: Vec<usize> = components
+    let starts: Vec<usize> = units
         .iter()
         .scan(0, |at, c| {
             let here = *at;
@@ -2091,7 +2075,7 @@ pub fn mark_waits(components: &mut [UnitSig]) {
     let calls: Vec<Vec<crate::summary::Call<()>>> = nodes
         .iter()
         .map(|&(ci, fi)| {
-            let c = &components[ci];
+            let c = &units[ci];
             c.fns[fi]
                 .calls
                 .iter()
@@ -2100,21 +2084,15 @@ pub fn mark_waits(components: &mut [UnitSig]) {
                         None => Some(ci),
                         Some(n) => c
                             .need(n)
-                            .and_then(|(_, nd)| {
-                                components.iter().position(|x| x.name == nd.component)
-                            })
+                            .and_then(|(_, nd)| units.iter().position(|x| x.name == nd.unit))
                             // Not a need: a component by its name, called on another
                             // entity [M3; patina-1.0.md 166].
-                            .or_else(|| {
-                                components
-                                    .iter()
-                                    .position(|x| x.is_attached() && x.name == *n)
-                            }),
+                            .or_else(|| units.iter().position(|x| x.is_attached() && x.name == *n)),
                     }?;
                     Some((target, name))
                 })
                 .flat_map(|(t, name)| {
-                    components[t]
+                    units[t]
                         .fns
                         .iter()
                         .enumerate()
@@ -2126,13 +2104,13 @@ pub fn mark_waits(components: &mut [UnitSig]) {
         .collect();
     let own: Vec<bool> = nodes
         .iter()
-        .map(|&(ci, fi)| components[ci].fns[fi].waits_itself)
+        .map(|&(ci, fi)| units[ci].fns[fi].waits_itself)
         .collect();
     for ((ci, fi), waits) in nodes
         .into_iter()
         .zip(crate::summary::summarize(own, &calls))
     {
-        components[ci].fns[fi].waits = waits;
+        units[ci].fns[fi].waits = waits;
     }
 }
 
@@ -2156,8 +2134,8 @@ pub fn timer_body_name(timer: &str) -> String {
 /// component and keeps in a hidden var, `task#…`. While that var holds a task the
 /// timer's runs skip; the task system lets it go when the task ends, however it
 /// ends. The timer's run itself waits for nothing. Run after [`mark_waits`].
-pub fn waiting_timers(components: &mut [UnitSig]) {
-    for c in components.iter_mut() {
+pub fn waiting_timers(units: &mut [UnitSig]) {
+    for c in units.iter_mut() {
         if c.is(KindClass::PerHandle) {
             continue;
         }
@@ -2612,12 +2590,12 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                         sig.needs.push(NeedSig {
                             name: nm.text.clone(),
                             name_range: nm.range,
-                            component: cx.prelude.component_name(
+                            unit: cx.prelude.unit_name(
                                 cx.file,
                                 n.ty().and_then(|t| t.qualifier()).map(|q| q.text.as_str()),
                                 &ty.text,
                             ),
-                            component_range: ty.range,
+                            unit_range: ty.range,
                         });
                     }
                 }
@@ -3062,7 +3040,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
             &mut out.diagnostics,
             done,
         );
-        if let Some(first) = out.components.iter().find(|c| c.name == sig.name) {
+        if let Some(first) = out.units.iter().find(|c| c.name == sig.name) {
             out.diagnostics.push(
                 Diagnostic::error(
                     "P0404",
@@ -3073,7 +3051,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
             );
             continue;
         }
-        out.components.push(sig);
+        out.units.push(sig);
     }
     // Structs' and extended types' functions: each holder's functions take its
     // value as `self` [A4].
@@ -3259,14 +3237,14 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
             }
         }
         sig.glue_for = glue;
-        out.components.push(sig);
+        out.units.push(sig);
     }
     if let Some(free) = top_level(file, sf, cx, &mut out.diagnostics) {
-        out.components.push(free);
+        out.units.push(free);
     }
     // Error nodes at the item level were reported by the parser.
     let _ = SyntaxKind::Error;
-    for c in &mut out.components {
+    for c in &mut out.units {
         held_names(cx.prelude, file, c);
     }
     out
@@ -3279,7 +3257,7 @@ fn held_names(prelude: &HostPrelude, file: &str, c: &mut UnitSig) {
     if prelude.imports.iter().all(|i| i.file != file) {
         return;
     }
-    let held = |w: &mut String| *w = prelude.component_name(file, None, w);
+    let held = |w: &mut String| *w = prelude.unit_name(file, None, w);
     let params = c
         .handlers
         .iter_mut()
@@ -3301,10 +3279,10 @@ fn held_names(prelude: &HostPrelude, file: &str, c: &mut UnitSig) {
 /// A top-level function or constant [D4] whose name another file of the mod
 /// declares at its top too: any code reads them by their bare names, so each is
 /// the mod's one. Said where the later file declares it.
-fn top_level_clashes(components: &[UnitSig]) -> Vec<(String, Diagnostic)> {
+fn top_level_clashes(units: &[UnitSig]) -> Vec<(String, Diagnostic)> {
     let mut seen: Vec<(&str, &str)> = Vec::new();
     let mut out = Vec::new();
-    for c in components.iter().filter(|c| c.is_free()) {
+    for c in units.iter().filter(|c| c.is_free()) {
         let names = c
             .fns
             .iter()
@@ -3548,16 +3526,13 @@ fn top_level(
 /// `.position`) [the owner's decision, 2026-12-05]. A name no dependency gives a
 /// `pub` component or block is P0424, and the mod's own component or block type
 /// offers its traits where it is declared.
-pub fn glue_targets(
-    prelude: &HostPrelude,
-    components: &mut [UnitSig],
-) -> Vec<(String, Diagnostic)> {
+pub fn glue_targets(prelude: &HostPrelude, units: &mut [UnitSig]) -> Vec<(String, Diagnostic)> {
     let mut out = Vec::new();
-    for gi in 0..components.len() {
-        let Some(glue) = components[gi].glue_for.clone() else {
+    for gi in 0..units.len() {
+        let Some(glue) = units[gi].glue_for.clone() else {
             continue;
         };
-        let file = components[gi].file.clone();
+        let file = units[gi].file.clone();
         // A dependency's id may hold `-`, which a name writes `_`.
         let of_module = |c: &UnitSig| {
             glue.module.as_ref().is_none_or(|m| {
@@ -3566,13 +3541,13 @@ pub fn glue_targets(
                     .is_some_and(|f| f == m || f.replace('-', "_") == *m)
             })
         };
-        let found = components.iter().position(|c| {
+        let found = units.iter().position(|c| {
             c.is_attached() && c.foreign.is_some() && c.local_name() == glue.name && of_module(c)
         });
         // Or a dependency's `pub block`: its functions run on one of the type's
         // blocks, `self`, found as a search finds it [X3; the owner's decision,
         // 2026-12-05].
-        let per_handle = components.iter().position(|c| {
+        let per_handle = units.iter().position(|c| {
             c.is(KindClass::PerHandle)
                 && c.foreign.is_some()
                 && c.local_name() == glue.name
@@ -3581,10 +3556,10 @@ pub fn glue_targets(
         let ty = match (found, per_handle) {
             (Some(ci), _) => Ty::Remote(ci as u16),
             (None, Some(bi)) => {
-                let key = components[bi].ext.handle_key().map(str::to_string);
+                let key = units[bi].ext.handle_key().map(str::to_string);
                 let Some(key) = key else {
                     // A surface written before blocks' keys were.
-                    let m = components[bi].foreign.clone().unwrap_or_default();
+                    let m = units[bi].foreign.clone().unwrap_or_default();
                     out.push((
                         file,
                         Diagnostic::error(
@@ -3601,13 +3576,13 @@ pub fn glue_targets(
                     ));
                     continue;
                 };
-                if let Some(g) = &mut components[gi].glue_for {
+                if let Some(g) = &mut units[gi].glue_for {
                     g.handle_key = Some(key);
                 }
                 Ty::FoundHandle
             }
             (None, None) => {
-                let own = components
+                let own = units
                     .iter()
                     .any(|c| c.name == glue.name && c.runs() && c.foreign.is_none());
                 let what = match &glue.module {
@@ -3625,7 +3600,7 @@ pub fn glue_targets(
                 continue;
             }
         };
-        let c = &mut components[gi];
+        let c = &mut units[gi];
         c.holder = Holder::Extend(ty);
         for f in &mut c.fns {
             if let Some(me) = f.params.first_mut().filter(|p| p.name == "self") {
@@ -3654,41 +3629,35 @@ pub fn glue_targets(
 /// mod's own: a dependency's component is reached on the entity that carries it
 /// (`e: Entity with Gauge`, then `e.Gauge`), and a name no component of the mod has
 /// is P0201. A dependency's function, from its surface, takes its own mod's.
-pub fn component_params(
-    prelude: &HostPrelude,
-    components: &mut [UnitSig],
-) -> Vec<(String, Diagnostic)> {
+pub fn unit_params(prelude: &HostPrelude, units: &mut [UnitSig]) -> Vec<(String, Diagnostic)> {
     let mut out = Vec::new();
-    for gi in 0..components.len() {
-        let foreign = components[gi].foreign.clone();
-        let file = components[gi].file.clone();
-        for fi in 0..components[gi].fns.len() {
-            for pi in 0..components[gi].fns[fi].params.len() {
-                let Some((name, at)) = components[gi].fns[fi].params[pi].held.clone() else {
+    for gi in 0..units.len() {
+        let foreign = units[gi].foreign.clone();
+        let file = units[gi].file.clone();
+        for fi in 0..units[gi].fns.len() {
+            for pi in 0..units[gi].fns[fi].params.len() {
+                let Some((name, at)) = units[gi].fns[fi].params[pi].held.clone() else {
                     continue;
                 };
                 // As the mod holds it: a dependency's surface names its own mod's
                 // components bare [X1].
                 let held = match &foreign {
-                    Some(m) => prelude.component_name("", Some(m), &name),
+                    Some(m) => prelude.unit_name("", Some(m), &name),
                     None => name.clone(),
                 };
-                let found = components
+                let found = units
                     .iter()
                     .position(|c| c.is_attached() && c.name == held && c.foreign == foreign);
                 let ty = match found {
                     Some(ci) => Ty::Remote(ci as u16),
                     None => {
                         if foreign.is_none() {
-                            out.push((
-                                file.clone(),
-                                no_component_param(prelude, components, &name, at),
-                            ));
+                            out.push((file.clone(), no_unit_param(prelude, units, &name, at)));
                         }
                         Ty::Error
                     }
                 };
-                let p = &mut components[gi].fns[fi].params[pi];
+                let p = &mut units[gi].fns[fi].params[pi];
                 p.ty = match p.ty {
                     Ty::Opt(_) if !ty.is_error() => Ty::opt(ty),
                     Ty::List(_) if !ty.is_error() => Ty::list(ty),
@@ -3702,13 +3671,13 @@ pub fn component_params(
 
 /// P0201 for a parameter's type `name` that is none of the mod's components: a
 /// dependency's component, which a parameter doesn't take, or no component at all.
-fn no_component_param(
+fn no_unit_param(
     prelude: &HostPrelude,
-    components: &[UnitSig],
+    units: &[UnitSig],
     name: &str,
     at: TextRange,
 ) -> Diagnostic {
-    if let Some(c) = components
+    if let Some(c) = units
         .iter()
         .find(|c| c.is_attached() && c.foreign.is_some() && c.name == name)
     {
@@ -3729,7 +3698,7 @@ fn no_component_param(
     }
     let mut d = crate::diag::common::no_type(at, name);
     // The mod's own components, and its types a parameter may name.
-    let known = components
+    let known = units
         .iter()
         .filter(|c| c.is_attached() && c.foreign.is_none())
         .map(|c| c.name.as_str())
@@ -3934,7 +3903,7 @@ type Keyed<'a> = Vec<(&'a str, TextRange, &'a str)>;
 /// would be read with the other's codec. An error at the second of the two.
 fn key_collisions(
     prelude: &HostPrelude,
-    components: &[UnitSig],
+    units: &[UnitSig],
     conserved: &[(String, TextRange, String)],
 ) -> Vec<(String, Diagnostic)> {
     // What makes a key: what it is, and each one's name, place and file.
@@ -3947,7 +3916,7 @@ fn key_collisions(
                 .next()
                 .unwrap_or("unit"),
             // A dependency's is keyed in its own mod's namespace.
-            components
+            units
                 .iter()
                 .filter(|c| c.is_attached() && c.foreign.is_none())
                 .map(|c| (c.name.as_str(), c.name_range, c.file.as_str()))
@@ -4027,7 +3996,7 @@ fn key_collisions(
 /// before it.
 fn needs_and_events(
     prelude: &HostPrelude,
-    components: &[UnitSig],
+    units: &[UnitSig],
     dialect: &dyn crate::dialect::Dialect,
 ) -> Vec<(String, Diagnostic)> {
     let mut out = Vec::new();
@@ -4046,15 +4015,13 @@ fn needs_and_events(
     };
     for a in prelude.aliases.iter().filter(|a| a.origin.is_none()) {
         for (name, range) in &a.own_with {
-            if components
-                .iter()
-                .any(|x| x.is_attached() && x.name == *name)
+            if units.iter().any(|x| x.is_attached() && x.name == *name)
                 || host_part(prelude, name)
                 || public_trait(name)
             {
                 continue;
             }
-            let known = components
+            let known = units
                 .iter()
                 .filter(|c| c.is_attached())
                 .map(|c| c.name.as_str());
@@ -4071,21 +4038,18 @@ fn needs_and_events(
     }
     // The mod's own: a dependency's is named only on another entity [X4].
     let real = |name: &str| {
-        components
+        units
             .iter()
             .find(|c| c.is_attached() && c.foreign.is_none() && c.name == name)
     };
-    for c in components {
+    for c in units {
         // What a var keeps (`var hill: Zone?`) is a component, the mod's or a
         // dependency's [M1].
         for v in &c.vars {
             let Some((name, range)) = &v.held else {
                 continue;
             };
-            if components
-                .iter()
-                .any(|x| x.is_attached() && x.name == *name)
-            {
+            if units.iter().any(|x| x.is_attached() && x.name == *name) {
                 if !matches!(v.ty, Ty::Opt(_)) {
                     out.push((
                         c.file.clone(),
@@ -4103,7 +4067,7 @@ fn needs_and_events(
                 }
                 continue;
             }
-            let known = components
+            let known = units
                 .iter()
                 .filter(|c| c.is_attached())
                 .map(|c| c.name.as_str());
@@ -4118,17 +4082,14 @@ fn needs_and_events(
         // engine's (`Marker`).
         for s in &c.settings {
             let known = || {
-                components
+                units
                     .iter()
                     .filter(|c| c.is_attached())
                     .map(|c| c.name.as_str())
             };
             for (name, range) in &s.with {
                 // `Prefab with Zone`: the mod's component or a dependency's [M1].
-                if components
-                    .iter()
-                    .any(|x| x.is_attached() && x.name == *name)
-                {
+                if units.iter().any(|x| x.is_attached() && x.name == *name) {
                     continue;
                 }
                 let mut d = Diagnostic::error(
@@ -4144,7 +4105,7 @@ fn needs_and_events(
             // A dependency's component too: a placed thing carrying it [K2d].
             if let Some((name, range)) = &s.named
                 && real(name).is_none()
-                && !components
+                && !units
                     .iter()
                     .any(|c| c.is_attached() && c.foreign.is_some() && c.name == *name)
                 && prelude.host_ty(name).is_none()
@@ -4168,9 +4129,7 @@ fn needs_and_events(
             }));
         for (p, handler) in params {
             for (name, range) in p.with.iter().zip(&p.with_ranges) {
-                if components
-                    .iter()
-                    .any(|x| x.is_attached() && x.name == *name)
+                if units.iter().any(|x| x.is_attached() && x.name == *name)
                     || host_part(prelude, name)
                     || (aliased(name) && !public_trait(name))
                 {
@@ -4199,7 +4158,7 @@ fn needs_and_events(
                     continue;
                 }
                 let words = prelude.words();
-                let d = match components.iter().find(|x| x.name == *name) {
+                let d = match units.iter().find(|x| x.name == *name) {
                     Some(x) => Diagnostic::error(
                         "P0210",
                         *range,
@@ -4221,12 +4180,12 @@ fn needs_and_events(
                         words.noun("holders"),
                         crate::surface::a(words.noun("carrier"))
                     )),
-                    None if prelude.component_clash(name).is_some() => {
-                        let (a, b) = prelude.component_clash(name).unwrap_or_default();
+                    None if prelude.unit_clash(name).is_some() => {
+                        let (a, b) = prelude.unit_clash(name).unwrap_or_default();
                         clash_error(name, words.noun("holder"), a, b, *range)
                     }
                     None => {
-                        let known = components
+                        let known = units
                             .iter()
                             .filter(|c| c.is_attached())
                             .map(|c| c.name.as_str());
@@ -4248,21 +4207,21 @@ fn needs_and_events(
             // What a per-handle unit needs is kept where the host keeps its handle's
             // state: the host's rules take it [B3].
             if c.is(KindClass::PerHandle)
-                && let Some(ds) = dialect.handle_need(prelude, c, n, real(&n.component))
+                && let Some(ds) = dialect.handle_need(prelude, c, n, real(&n.unit))
             {
                 out.extend(ds.into_iter().map(|d| (c.file.clone(), d)));
                 continue;
             }
-            if real(&n.component).is_some() || host_part(prelude, &n.component) {
+            if real(&n.unit).is_some() || host_part(prelude, &n.unit) {
                 continue;
             }
             // A dependency's `pub` component: the run needs it on its entity, calls
             // its `pub` functions there through the host and hears its `pub` events
             // [K2a, K2b; base-lib-1]. Client code and a block can't yet: their runs
             // reach only the mod's own parts.
-            if let Some(module) = components
+            if let Some(module) = units
                 .iter()
-                .find(|x| x.name == n.component)
+                .find(|x| x.name == n.unit)
                 .and_then(|x| x.foreign.as_deref())
             {
                 if c.local_side.is_some() || c.is(KindClass::PerHandle) {
@@ -4270,10 +4229,10 @@ fn needs_and_events(
                         c.file.clone(),
                         Diagnostic::error(
                             "P0223",
-                            n.component_range,
+                            n.unit_range,
                             format!(
                                 "`{}` is `{module}`'s: {} needs only its own mod's components",
-                                n.component,
+                                n.unit,
                                 if c.is(KindClass::PerHandle) {
                                     "a block"
                                 } else {
@@ -4283,39 +4242,33 @@ fn needs_and_events(
                         )
                         .help(format!(
                             "call it on the entity instead: `entity.{}.…` with `with {}`",
-                            n.component, n.component
+                            n.unit, n.unit
                         )),
                     ));
                 }
                 continue;
             }
-            if let Some((a, b)) = prelude.component_clash(&n.component) {
+            if let Some((a, b)) = prelude.unit_clash(&n.unit) {
                 out.push((
                     c.file.clone(),
-                    clash_error(
-                        &n.component,
-                        prelude.words().noun("holder"),
-                        a,
-                        b,
-                        n.component_range,
-                    ),
+                    clash_error(&n.unit, prelude.words().noun("holder"), a, b, n.unit_range),
                 ));
                 continue;
             }
-            let known = components
+            let known = units
                 .iter()
                 .filter(|c| c.is_attached())
                 .map(|c| c.name.as_str());
             let mut d = Diagnostic::error(
                 "P0210",
-                n.component_range,
+                n.unit_range,
                 format!(
                     "there is no {} `{}`",
                     prelude.words().noun("holder"),
-                    n.component
+                    n.unit
                 ),
             );
-            if let Some(close) = closest(&n.component, known) {
+            if let Some(close) = closest(&n.unit, known) {
                 d = d.help(format!("did you mean `{close}`?"));
             }
             out.push((c.file.clone(), d));
@@ -4348,7 +4301,7 @@ fn needs_and_events(
             // dependency's [K2d], has no events to hear.
             if let Some(i) = h.source
                 && real(owner).is_none()
-                && !components
+                && !units
                     .iter()
                     .any(|x| x.is_attached() && x.foreign.is_some() && x.name == *owner)
             {
@@ -4370,7 +4323,7 @@ fn needs_and_events(
             // An unknown component is the `needs` line's error. A dependency's
             // component lists only its `pub` events [K2b].
             let Some(of) = real(owner).or_else(|| {
-                components
+                units
                     .iter()
                     .find(|x| x.is_attached() && x.foreign.is_some() && x.name == *owner)
             }) else {
@@ -4411,12 +4364,9 @@ fn needs_and_events(
 /// handler's unit sits too, for a scope word the profile declares
 /// ([`patina_host::surface::SurfaceProfile::scopes`]) [O8; rung 13]. One that no unit
 /// declares, or that two do, is an error at the handler.
-pub fn scope_events(
-    prelude: &HostPrelude,
-    components: &mut [UnitSig],
-) -> Vec<(String, Diagnostic)> {
+pub fn scope_events(prelude: &HostPrelude, units: &mut [UnitSig]) -> Vec<(String, Diagnostic)> {
     let mut out = Vec::new();
-    let declared: Vec<(String, String)> = components
+    let declared: Vec<(String, String)> = units
         .iter()
         .filter(|c| c.is_attached())
         .flat_map(|c| {
@@ -4425,7 +4375,7 @@ pub fn scope_events(
                 .map(move |e| (c.name.clone(), e.name.clone()))
         })
         .collect();
-    for c in components.iter_mut() {
+    for c in units.iter_mut() {
         let file = c.file.clone();
         for h in &mut c.handlers {
             let Some((of, ev)) = &h.script else { continue };
@@ -4470,7 +4420,7 @@ pub fn scope_events(
 
 /// Each struct and component of the mod offers its traits: every function a trait
 /// promises, with exactly its types, unless the trait gives a default [X3].
-pub fn check_traits(prelude: &HostPrelude, components: &[UnitSig]) -> Vec<(String, Diagnostic)> {
+pub fn check_traits(prelude: &HostPrelude, units: &[UnitSig]) -> Vec<(String, Diagnostic)> {
     let mut out = Vec::new();
     // Who offers what: each struct (its functions take `self` first) and each
     // component that names a trait.
@@ -4491,12 +4441,12 @@ pub fn check_traits(prelude: &HostPrelude, components: &[UnitSig]) -> Vec<(Strin
             name: &s.name,
             file: &s.file,
             at: s.name_range,
-            holder: components.iter().find(|c| c.holder == Holder::Struct(s.ty)),
+            holder: units.iter().find(|c| c.holder == Holder::Struct(s.ty)),
             skip: 1,
             traits: s.traits.clone(),
         });
     }
-    for c in components.iter().filter(|c| c.runs()) {
+    for c in units.iter().filter(|c| c.runs()) {
         offerers.push(Offerer {
             name: &c.name,
             file: &c.file,
@@ -4508,7 +4458,7 @@ pub fn check_traits(prelude: &HostPrelude, components: &[UnitSig]) -> Vec<(Strin
     }
     // A glue mod's, for a dependency's component: its functions take `self` first
     // [crossmod-1 G].
-    for c in components.iter().filter(|c| is_glue(c)) {
+    for c in units.iter().filter(|c| is_glue(c)) {
         offerers.push(Offerer {
             name: &c.name,
             file: &c.file,
@@ -4640,7 +4590,7 @@ pub fn check_traits(prelude: &HostPrelude, components: &[UnitSig]) -> Vec<(Strin
     // a struct's, a component's or a block type's, for a trait that says so [Q5;
     // trait-remainders]. (A trait's `acts` that the function leaves out is P0426
     // above.)
-    for c in components {
+    for c in units {
         for f in c.fns.iter().filter(|f| f.acts && f.default_of.is_none()) {
             let acting = |t: &u16| {
                 prelude.traits[*t as usize]
@@ -4691,8 +4641,8 @@ pub fn check_traits(prelude: &HostPrelude, components: &[UnitSig]) -> Vec<(Strin
 /// value reaches its default as it reaches the struct's own [rung 13]. Run once
 /// every file's items are known and before anything reads the components'
 /// functions.
-pub fn offered_defaults(prelude: &HostPrelude, components: &mut [UnitSig]) {
-    for c in components
+pub fn offered_defaults(prelude: &HostPrelude, units: &mut [UnitSig]) {
+    for c in units
         .iter_mut()
         .filter(|c| c.runs() || matches!(c.holder, Holder::Struct(_)) || is_glue(c))
     {
@@ -4787,7 +4737,7 @@ fn trait_fn_sig(
 /// offers: its defaults copied in, as an offering component's are, so their code is
 /// checked though nothing runs it yet [X3]. A holder of its own, checked beside the
 /// mod's components and never built.
-pub fn unoffered_trait_holders(prelude: &HostPrelude, components: &[UnitSig]) -> Vec<UnitSig> {
+pub fn unoffered_trait_holders(prelude: &HostPrelude, units: &[UnitSig]) -> Vec<UnitSig> {
     let mut out = Vec::new();
     for (t, tr) in prelude.traits.iter().enumerate() {
         let t = t as u16;
@@ -4798,9 +4748,7 @@ pub fn unoffered_trait_holders(prelude: &HostPrelude, components: &[UnitSig]) ->
         {
             continue;
         }
-        let offered = components
-            .iter()
-            .any(|c| c.offers.iter().any(|(o, _)| *o == t))
+        let offered = units.iter().any(|c| c.offers.iter().any(|(o, _)| *o == t))
             || prelude.structs.iter().any(|s| s.traits.contains(&t));
         if offered {
             continue;
@@ -4852,9 +4800,9 @@ pub fn unoffered_trait_holders(prelude: &HostPrelude, components: &[UnitSig]) ->
 
 /// A trait's function can't `wait` [X3]: whoever calls it through the trait is in
 /// the middle of its own run. Run after [`mark_waits`].
-pub fn trait_waits(prelude: &HostPrelude, components: &[UnitSig]) -> Vec<(String, Diagnostic)> {
+pub fn trait_waits(prelude: &HostPrelude, units: &[UnitSig]) -> Vec<(String, Diagnostic)> {
     let mut out = Vec::new();
-    for c in components.iter().filter(|c| c.runs()) {
+    for c in units.iter().filter(|c| c.runs()) {
         for &(t, _) in &c.offers {
             let Some(tr) = prelude.traits.get(t as usize) else {
                 continue;
@@ -4903,7 +4851,7 @@ pub fn type_name(prelude: &HostPrelude, ty: Ty) -> String {
         fn enum_name(&self, id: u16) -> String {
             self.0.enum_name(id)
         }
-        fn component_name(&self, _: u16) -> String {
+        fn unit_name(&self, _: u16) -> String {
             "?".into()
         }
         fn conserved_name(&self, _: u16) -> String {
@@ -5079,9 +5027,9 @@ fn var_sig_in(
             // `player.team(Party)` names it [M6].
             Some(kind)
                 if !cx.prelude.surface.groups.is_empty()
-                    && cx.prelude.component_keys.contains_key(kind) =>
+                    && cx.prelude.unit_keys.contains_key(kind) =>
             {
-                let key = &cx.prelude.component_keys[kind];
+                let key = &cx.prelude.unit_keys[kind];
                 if group_of(cx.prelude, cx.assets, key).is_none() {
                     let (word, files) = first_group(cx.prelude);
                     let file = key.split_once(':').map_or(key.as_str(), |(_, n)| n);
@@ -5125,7 +5073,7 @@ fn var_sig_in(
     let held = v
         .ty()
         .filter(|_| starts_none)
-        .and_then(|t| held_component(cx, t));
+        .and_then(|t| held_unit(cx, t));
     let declared = v.ty().and_then(|t| {
         // A list has no name of its own: the whole of it is where it is written.
         let at = t.name().map_or(t.range(), |n| n.range);
@@ -5379,7 +5327,7 @@ fn var_sig_in(
 /// The component a var's written type names (`Zone?`): a single capitalised name
 /// that is no type, no amount and no list, map or range, or a dependency's
 /// component named by its mod (`belta.Gauge?`), and its place [M1, X1].
-fn held_component(cx: &ItemCx<'_>, t: ast::TypeRef<'_>) -> Option<(String, TextRange)> {
+fn held_unit(cx: &ItemCx<'_>, t: ast::TypeRef<'_>) -> Option<(String, TextRange)> {
     if t.is_map() || t.is_list() || t.range_type().is_some() {
         return None;
     }
@@ -5392,10 +5340,10 @@ fn held_component(cx: &ItemCx<'_>, t: ast::TypeRef<'_>) -> Option<(String, TextR
             return None;
         };
         let theirs = prelude
-            .dep_components
+            .dep_units
             .iter()
             .any(|(m, c, _)| m == id && *c == n.text);
-        return theirs.then(|| (prelude.component_name("", Some(id), &n.text), n.range));
+        return theirs.then(|| (prelude.unit_name("", Some(id), &n.text), n.range));
     }
     let capital = n
         .text
@@ -6923,10 +6871,10 @@ fn setting_value(
         // [M6; rung 13].
         ExprKind::Name(t)
             if want.and_then(|w| group_kind(cx.prelude, w)).is_some()
-                && cx.prelude.component_keys.contains_key(&t.text) =>
+                && cx.prelude.unit_keys.contains_key(&t.text) =>
         {
             let (ty, kind) = want.and_then(|w| group_kind(cx.prelude, w))?;
-            let key = cx.prelude.component_keys[&t.text].clone();
+            let key = cx.prelude.unit_keys[&t.text].clone();
             if !cx.assets.has(&key, kind) {
                 diags.push(no_group_kind(cx.prelude, kind, t, &key));
                 return None;
@@ -7985,13 +7933,13 @@ pub fn imports_of(
             ));
             continue;
         }
-        let component = prelude
-            .dep_components
+        let unit = prelude
+            .dep_units
             .iter()
             .any(|(dm, dn, _)| *dm == id && *dn == n.text);
         let held = prelude.type_of_mod(&id, &n.text);
         let ty = prelude.ty(held).is_some() && prelude.mod_of(held) == id;
-        if !component && !ty {
+        if !unit && !ty {
             // A type of its that the mod's own, the engine's or another dependency's
             // name keeps out of scope, or a block or an amount.
             let d = if called.text == n.text {
@@ -8244,9 +8192,9 @@ fn fn_sig(
             );
         }
         // `d: Door`: one of the mod's components, which the whole mod's
-        // [`component_params`] finds; kept as an entity until then [the owner's
+        // [`unit_params`] finds; kept as an entity until then [the owner's
         // decision, 2026-12-05].
-        let held = p.ty().and_then(|t| held_component(cx, t));
+        let held = p.ty().and_then(|t| held_unit(cx, t));
         let written = match &held {
             Some(_) => p.ty().map(|t| {
                 if t.optional() {
@@ -8469,7 +8417,7 @@ fn handler_sig(
     if !ask_host(cx, item, sig, &mut Vec::new(), diags, step) {
         return None;
     }
-    let component = sig.name.clone();
+    let unit = sig.name.clone();
     let kind = sig.kind().and_then(|k| host.kind_decl(k));
     let kind_word = sig.kind().and_then(|k| k.word(host.0)).unwrap_or_default();
     let hears = kind.map(|k| &k.hears);
@@ -8512,9 +8460,9 @@ fn handler_sig(
         [need, ev] => match sig
             .needs
             .iter()
-            .find(|n| n.name == need.text && host_part(prelude, &n.component))
+            .find(|n| n.name == need.text && host_part(prelude, &n.unit))
         {
-            Some(n) => (vec![*ev], format!("{}.{}", n.component, ev.text)),
+            Some(n) => (vec![*ev], format!("{}.{}", n.unit, ev.text)),
             None => (words, event_name),
         },
         _ => (words, event_name),
@@ -8531,7 +8479,7 @@ fn handler_sig(
                 "P0501",
                 range,
                 format!(
-                    "`{component}` has no settings, so `settings_changed` never comes"
+                    "`{unit}` has no settings, so `settings_changed` never comes"
                 ),
             )
             .help(format!(
@@ -8575,7 +8523,7 @@ fn handler_sig(
             script: None,
             event_range: range,
             params: Vec::new(),
-            qualified: format!("{component}.{form}"),
+            qualified: format!("{unit}.{form}"),
             member_index,
             rollback: None,
             action: None,
@@ -8613,7 +8561,7 @@ fn handler_sig(
             script: None,
             event_range: range,
             params: Vec::new(),
-            qualified: format!("{component}.start"),
+            qualified: format!("{unit}.start"),
             member_index,
             rollback: None,
             action: None,
@@ -8654,7 +8602,7 @@ fn handler_sig(
             script: None,
             event_range: range,
             params: Vec::new(),
-            qualified: format!("{component}.every {text}"),
+            qualified: format!("{unit}.every {text}"),
             member_index,
             rollback: None,
             action: None,
@@ -8696,7 +8644,7 @@ fn handler_sig(
             .needs
             .iter()
             .find(|n| n.name == need.text)
-            .map(|n| (n.component.clone(), ev.text.clone())),
+            .map(|n| (n.unit.clone(), ev.text.clone())),
         // `on realm.happened`: an event one of the mod's attached units raises on the
         // carrier of a scope the profile names, which [`scope_events`] finds once every
         // unit is known
@@ -8775,7 +8723,7 @@ fn handler_sig(
             script: Some(script),
             event_range: range,
             params,
-            qualified: format!("{component}.{event_name}"),
+            qualified: format!("{unit}.{event_name}"),
             member_index,
             rollback: None,
             action: None,
@@ -8990,8 +8938,8 @@ fn handler_sig(
         ));
     }
     let qualified = match &action {
-        Some(a) => format!("{component}.{event_name}@{a}"),
-        None => format!("{component}.{event_name}"),
+        Some(a) => format!("{unit}.{event_name}@{a}"),
+        None => format!("{unit}.{event_name}"),
     };
     let mut heard = HandlerSig {
         event: event_name.clone(),
@@ -9179,7 +9127,7 @@ fn call_sig(
     cx: &ItemCx<'_>,
     diags: &mut Vec<Diagnostic>,
 ) -> Option<HandlerSig> {
-    let component = &sig.name;
+    let unit = &sig.name;
     let range = h.event_range();
     let family = h
         .family()
@@ -9310,7 +9258,7 @@ fn call_sig(
         script: None,
         event_range: range,
         params,
-        qualified: format!("{component}.{event}"),
+        qualified: format!("{unit}.{event}"),
         member_index,
         rollback: None,
         action: None,

@@ -300,9 +300,9 @@ pub fn members(a: &Analysis, ty: Ty, code: Option<&UnitSig>) -> Vec<Item> {
         return out;
     }
     match ty {
-        Ty::Component(c) | Ty::Remote(c) => {
-            if let Some(c) = a.components.get(c as usize) {
-                component_members(a, c, &mut out);
+        Ty::Needed(c) | Ty::Remote(c) => {
+            if let Some(c) = a.units.get(c as usize) {
+                unit_members(a, c, &mut out);
             }
         }
         Ty::Struct(s) => {
@@ -314,7 +314,7 @@ pub fn members(a: &Analysis, ty: Ty, code: Option<&UnitSig>) -> Vec<Item> {
                 ));
             }
             // The functions an `extend` (or the struct) gives it.
-            for c in a.components.iter().filter(|c| c.name == s.name) {
+            for c in a.units.iter().filter(|c| c.name == s.name) {
                 fns_of(a, c, &mut out);
             }
             // A `unique struct`'s value is spent with `destroy()`, unless its own type
@@ -394,7 +394,7 @@ pub fn members(a: &Analysis, ty: Ty, code: Option<&UnitSig>) -> Vec<Item> {
     }
     // The components an entity can carry: `player.CoinPurse`.
     if ty.fits(a.prelude.carrier()) {
-        for c in a.components.iter().filter(|c| c.is_attached()) {
+        for c in a.units.iter().filter(|c| c.is_attached()) {
             out.push(Item::new(
                 c.name.clone(),
                 kind::CLASS,
@@ -410,7 +410,7 @@ pub fn members(a: &Analysis, ty: Ty, code: Option<&UnitSig>) -> Vec<Item> {
     // [items-1, R12.3].
     if ty.is_narrowed() {
         for c in a
-            .components
+            .units
             .iter()
             .filter(|c| c.is(KindClass::PerHandleWithState))
         {
@@ -437,7 +437,7 @@ fn op_item(op: nav::Op) -> Item {
     Item::new(op.name, k, op.sig).doc(Some(op.doc.into()))
 }
 
-fn component_members(a: &Analysis, c: &UnitSig, out: &mut Vec<Item>) {
+fn unit_members(a: &Analysis, c: &UnitSig, out: &mut Vec<Item>) {
     let cx = a.names();
     // What the host's rules let the unit's code read of its own (Manifold's gizmo
     // reads its component's settings and not its vars, P0959, nor a setting that
@@ -538,11 +538,11 @@ pub fn asset_kind(a: &Analysis, ty: Ty) -> Option<String> {
 }
 
 /// The component whose body holds `offset` in the file `rel`.
-pub fn component_at<'a>(a: &'a Analysis, rel: &str, offset: u32) -> Option<&'a UnitSig> {
+pub fn unit_at<'a>(a: &'a Analysis, rel: &str, offset: u32) -> Option<&'a UnitSig> {
     a.bodies
         .iter()
         .filter(|(_, _, b, f)| f == rel && holds(b.range.cover(b.header), offset))
-        .map(|(_, _, b, _)| &a.components[b.component_index as usize])
+        .map(|(_, _, b, _)| &a.units[b.unit_index as usize])
         .next()
         .or_else(|| {
             // Between members: the component around the cursor.
@@ -555,7 +555,7 @@ pub fn component_at<'a>(a: &'a Analysis, rel: &str, offset: u32) -> Option<&'a U
                 .kind_items()
                 .find(|k| holds(k.range(), offset))
                 .and_then(|k| k.name().or_else(|| k.target()?.name()))?;
-            a.components
+            a.units
                 .iter()
                 .find(|c| c.file == rel && c.name_range == name.range && c.foreign.is_none())
         })
@@ -573,7 +573,7 @@ fn offers(a: &Analysis, code: Option<&UnitSig>, offer: Offer<'_>) -> bool {
 /// event alone, and no other code hears it [E2, E5].
 pub fn events(a: &Analysis, rel: &str, offset: u32) -> Vec<Item> {
     let cx = a.names();
-    let comp = component_at(a, rel, offset);
+    let comp = unit_at(a, rel, offset);
     // A kind that hears one event alone (the profile's `hears.only`), and the events
     // so heard, which no other kind hears.
     let surface = &a.prelude.surface;
@@ -621,8 +621,7 @@ pub fn events(a: &Analysis, rel: &str, offset: u32) -> Vec<Item> {
                     c.needs
                         .iter()
                         .filter(|n| {
-                            n.component == of
-                                && patina_sema::items::host_part(&a.prelude, &n.component)
+                            n.unit == of && patina_sema::items::host_part(&a.prelude, &n.unit)
                         })
                         .map(|n| format!("{}.{ev}", n.name))
                         .collect()
@@ -651,7 +650,7 @@ pub fn events(a: &Analysis, rel: &str, offset: u32) -> Vec<Item> {
     }
     if let Some(c) = comp {
         for n in &c.needs {
-            let Some(needed) = a.components.iter().find(|x| x.name == n.component) else {
+            let Some(needed) = a.units.iter().find(|x| x.name == n.unit) else {
                 continue;
             };
             for e in &needed.events {
@@ -699,9 +698,9 @@ pub fn names(a: &Analysis, rel: &str, offset: u32) -> Vec<Item> {
             ));
         }
     }
-    let comp = component_at(a, rel, offset);
+    let comp = unit_at(a, rel, offset);
     if let Some(c) = comp {
-        component_members(a, c, &mut out);
+        unit_members(a, c, &mut out);
         // The host's functions on the component's entity, called bare
         // (`play_sound(…)`).
         if c.is_attached() || c.is(KindClass::PerHandle) {
@@ -718,7 +717,7 @@ pub fn names(a: &Analysis, rel: &str, offset: u32) -> Vec<Item> {
             out.push(Item::new(
                 n.name.clone(),
                 kind::FIELD,
-                format!("needs {}: {}", n.name, n.component),
+                format!("needs {}: {}", n.name, n.unit),
             ));
         }
     }
@@ -737,7 +736,7 @@ pub fn names(a: &Analysis, rel: &str, offset: u32) -> Vec<Item> {
         out.push(Item::new(m.name.clone(), k, nav::host_sig(m, &cx)).doc(Some(m.doc.clone())));
     }
     // Types: each declared with its kind's word, as the host's surface profile names it.
-    for c in a.components.iter().filter(|c| {
+    for c in a.units.iter().filter(|c| {
         c.is_attached() || c.is(KindClass::PerHandle) || c.is(KindClass::PerHandleWithState)
     }) {
         let word = c
@@ -1028,9 +1027,9 @@ pub fn sig_on(a: &Analysis, ty: Ty, name: &str) -> Option<Sig> {
     let cx = a.names();
     let ty = ty.inner().unwrap_or(ty);
     let comp = match ty {
-        Ty::Component(c) | Ty::Remote(c) => a.components.get(c as usize),
+        Ty::Needed(c) | Ty::Remote(c) => a.units.get(c as usize),
         Ty::Struct(s) => a
-            .components
+            .units
             .iter()
             .find(|c| c.name == s.name && c.fns.iter().any(|f| f.name == name)),
         _ => None,
@@ -1121,7 +1120,7 @@ fn fn_sig(a: &Analysis, c: &UnitSig, f: &patina_sema::FnSig) -> Sig {
 /// the host's, a struct's literal.
 pub fn sig_named(a: &Analysis, rel: &str, offset: u32, name: &str) -> Option<Sig> {
     let cx = a.names();
-    if let Some(c) = component_at(a, rel, offset)
+    if let Some(c) = unit_at(a, rel, offset)
         && let Some(f) = c.fns.iter().find(|f| f.name == name && nav::written(f))
     {
         return Some(fn_sig(a, c, f));
