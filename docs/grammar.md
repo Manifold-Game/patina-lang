@@ -57,10 +57,12 @@ path         = word { ( '/' | '.' ) word } ;
 ```ebnf
 file         = { import | item } ;
 import       = 'import' name '.' Name [ 'as' Name ] NL ;           (* D6, X1 *)
-item         = deprecated? ( component | block | item_kind | brush | gizmo | struct
+item         = prefixes ( component | block | item_kind | brush | gizmo | struct
              | enum | trait | extend | data_kind | amount | type_alias | function
              | constant ) ;
 deprecated   = 'deprecated' '(' text_lit ')' ;                     (* X6: its line or the one before *)
+prefixes     = { deprecated | mark } ;
+mark         = '@' name [ '(' { any token except ')' } ')' ] ;     (* an interface's; P0234 in a script *)
 constant     = ( 'pub' | 'internal' )? 'let' name [ ':' type ] '=' expr NL ;  (* D4 *)
 (* `pub` or `internal` on a constant or a function at the top of a file is read, and   *)
 (* refused by the checker (P0419): neither is offered to other mods yet.              *)
@@ -92,7 +94,7 @@ properties) and no `on tick`; a brush has settings, `on stroke` and `fn cell`; a
 ## Members
 
 ```ebnf
-member       = deprecated? ( setting | state | needs | event | function | handler | upgrade ) ;
+member       = prefixes ( setting | state | needs | event | function | handler | upgrade ) ;
 
 setting      = 'pub'? 'let' name [ ':' type ] [ '=' expr ] [ 'was' name { ',' name } ] NL ;
 state        = 'pub'? sync? 'var' name [ ':' type ] [ '=' expr ] [ 'was' name { ',' name } ] NL ;

@@ -156,6 +156,13 @@ fn raw(src: &str, base: u32) -> Vec<SyntaxToken> {
                 }
                 i = j;
                 push(SyntaxKind::Asset, start, i, &mut out);
+            } else if ch(i + 1).is_some_and(is_word_start) {
+                // `@waits`: a mark's word, which an interface writes before an item.
+                i += 1;
+                while i < n && is_word(chars[i].1) {
+                    i += 1;
+                }
+                push(SyntaxKind::MarkWord, start, i, &mut out);
             } else {
                 i += 1;
                 push(SyntaxKind::ErrorToken, start, i, &mut out);

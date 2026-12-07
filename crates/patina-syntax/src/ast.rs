@@ -68,6 +68,7 @@ view!(StructItem, StructItem);
 view!(FieldMember, FieldMember);
 view!(TraitItem, TraitItem);
 view!(ExtendItem, ExtendItem);
+view!(Mark, Mark);
 view!(BreakStmt, BreakStmt);
 view!(ContinueStmt, ContinueStmt);
 
@@ -118,6 +119,54 @@ pub fn deprecation(node: &SyntaxNode) -> Option<String> {
         }
     }
     None
+}
+
+/// The marks written before an item or a member ([`Mark`]), in order: what an
+/// interface says of it beyond its declaration (`@waits pub fn open()`).
+pub fn marks(node: &SyntaxNode) -> impl Iterator<Item = Mark<'_>> {
+    node.nodes().filter_map(Mark::cast)
+}
+
+impl<'a> Mark<'a> {
+    /// The mark's word, without its `@` (`waits` of `@waits`).
+    pub fn word(self) -> &'a str {
+        self.0
+            .token_kind(K::MarkWord)
+            .map_or("", |t| t.text.trim_start_matches('@'))
+    }
+
+    /// What it names in its brackets, each as written with its spaces taken out, in
+    /// order (`["count", "Entity.position"]` of `@reads(count, Entity.position)`);
+    /// none for a mark with no brackets or empty ones.
+    pub fn args(self) -> Vec<String> {
+        let mut out = Vec::new();
+        let mut arg = String::new();
+        let mut depth = 0u32;
+        for t in self.0.tokens().skip(1) {
+            match t.text.as_str() {
+                "(" if depth == 0 => depth = 1,
+                ")" if depth == 1 => break,
+                "," if depth == 1 => out.push(std::mem::take(&mut arg)),
+                text => {
+                    match text {
+                        "(" => depth += 1,
+                        ")" => depth -= 1,
+                        _ => {}
+                    }
+                    arg.push_str(text);
+                }
+            }
+        }
+        if !arg.is_empty() || !out.is_empty() {
+            out.push(arg);
+        }
+        out
+    }
+
+    /// Whether it has brackets (`@reads()`), empty or not.
+    pub fn has_brackets(self) -> bool {
+        self.0.token_text("(").is_some()
+    }
 }
 
 impl<'a> SourceFile<'a> {

@@ -200,6 +200,11 @@ fn gap_lines(
 /// R6: whether a space goes between two tokens on one line.
 fn spaced(f: &Flat, a: &Tok, b: &Tok) -> bool {
     let (pa, pb) = (f.nodes[a.node].kind, f.nodes[b.node].kind);
+    // Inside a mark, what it names is written as it reads: a space after a comma
+    // only (`@key(belts:conveyor)`, `@reads(count, Entity.position)`).
+    if pa == K::Mark && a.node == b.node {
+        return a.is(",");
+    }
     if b.kind == K::Punct {
         match b.text.as_str() {
             // A parameter that takes any number of values: `values: ..int` [C12].

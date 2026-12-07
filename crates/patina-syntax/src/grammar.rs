@@ -151,8 +151,9 @@ struct Parser {
     /// The head of a `wait first` arm, or a match arm's `where`, is being read:
     /// `name =>` there is the arm, not a closure.
     arm_head: bool,
-    /// A `deprecated("…")` read before an item or a member: the node that starts next
-    /// starts before it [X6; crossmod-1 I].
+    /// A `deprecated("…")` or a mark read before an item or a member
+    /// ([`Self::prefixes`]): the node that starts next starts before it [X6;
+    /// crossmod-1 I].
     marked: Option<crate::tree::Checkpoint>,
 }
 
@@ -453,13 +454,37 @@ impl Parser {
         }
     }
 
-    /// `deprecated("why")` before an item or a member, on its line or the one before
-    /// [X6; crossmod-1 I]: read into the node of what it marks, which starts next.
-    fn deprecation(&mut self) {
-        if !(self.at("deprecated") && self.peek_nth(1).is_some_and(|t| t.text == "(")) {
-            return;
+    /// What may stand before an item or a member, each on its line or the one before,
+    /// read into the node of what it marks, which starts next: `deprecated("why")`
+    /// [X6; crossmod-1 I], and an interface's marks (`@waits`, `@key(belts:conveyor)`,
+    /// [`K::Mark`]), in any order.
+    fn prefixes(&mut self) {
+        let mut cp = None;
+        loop {
+            let deprecated =
+                self.at("deprecated") && self.peek_nth(1).is_some_and(|t| t.text == "(");
+            if !deprecated && !self.at_kind(K::MarkWord) {
+                break;
+            }
+            if cp.is_none() {
+                cp = Some(self.checkpoint());
+            }
+            if deprecated {
+                self.deprecation();
+            } else {
+                self.mark();
+            }
+            while self.at_newline() {
+                self.bump();
+            }
         }
-        let cp = self.checkpoint();
+        if cp.is_some() {
+            self.marked = cp;
+        }
+    }
+
+    /// `deprecated("why")`, its word at the parser.
+    fn deprecation(&mut self) {
         self.bump();
         self.bump();
         if self.at_kind(K::Str) {
@@ -471,10 +496,37 @@ impl Parser {
             ));
         }
         self.expect(")");
-        while self.at_newline() {
+    }
+
+    /// A mark ([`K::Mark`]), its word at the parser: the word, then what it names in
+    /// brackets touching it (`@reads(count, Entity.position)`), read as they are
+    /// written up to the bracket that closes them on the line.
+    fn mark(&mut self) {
+        self.flush_trivia();
+        self.builder.start(K::Mark);
+        self.bump();
+        if self.at("(") && self.glued() {
             self.bump();
+            let mut depth = 0u32;
+            loop {
+                if self.at_eof() || self.at_newline() {
+                    let found = self.found();
+                    self.error_here(format!("expected `)` to close the mark, found {found}"));
+                    break;
+                }
+                if self.at(")") && depth == 0 {
+                    self.bump();
+                    break;
+                }
+                if self.at("(") {
+                    depth += 1;
+                } else if self.at(")") {
+                    depth -= 1;
+                }
+                self.bump();
+            }
         }
-        self.marked = Some(cp);
+        self.finish();
     }
 
     fn finish(&mut self) {
@@ -902,7 +954,7 @@ impl Parser {
             if self.at_eof() {
                 return;
             }
-            self.deprecation();
+            self.prefixes();
             self.item();
         }
     }
@@ -1151,7 +1203,7 @@ impl Parser {
                 }
                 // A field or a function may be marked, as a component's members are
                 // [X6].
-                self.deprecation();
+                self.prefixes();
                 let run = self.modifiers_ahead(0);
                 let modified = run.count >= 2
                     && !run.last_has_arg
@@ -1210,7 +1262,7 @@ impl Parser {
                 }
                 // A function or an event may be marked, as a component's members
                 // are [X6].
-                self.deprecation();
+                self.prefixes();
                 if self.at("fn") {
                     self.fn_member();
                 } else if self.at("event") {
@@ -1250,6 +1302,8 @@ impl Parser {
                 if self.at("}") || self.at_eof() {
                     break;
                 }
+                // A function may be marked, as a component's members are.
+                self.prefixes();
                 if self.at("fn")
                     || (self.at("pub") && self.peek_nth(1).is_some_and(|t| t.text == "fn"))
                 {
@@ -1258,6 +1312,7 @@ impl Parser {
                     let found = self.found();
                     self.recover(format!("expected a function, found {found}"));
                 }
+                self.marked = None;
             }
             self.expect("}");
         }
@@ -1265,7 +1320,7 @@ impl Parser {
     }
 
     fn member(&mut self) {
-        self.deprecation();
+        self.prefixes();
         self.member_marked();
         self.marked = None;
     }

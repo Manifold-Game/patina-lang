@@ -79,6 +79,9 @@ pub enum SyntaxKind {
     Str,
     /// `@base:door_creak`
     Asset,
+    /// `@waits`: a mark's word, with its `@` ([`SyntaxKind::Mark`]). An `@` before a
+    /// word with no `:namespace` after it.
+    MarkWord,
     /// `20:00`
     Clock,
     /// Punctuation and operators (`+=`, `{`, `=>`); the text says which.
@@ -262,6 +265,11 @@ pub enum SyntaxKind {
     Text,
     /// One `{…}` of a [`SyntaxKind::Text`]: the braces and the expression between.
     Interp,
+    /// `@reads(count, Entity.position)` before an item or a member of an interface:
+    /// a mark, its word and what it names in brackets ([`crate::ast::Mark`]). An
+    /// interface's text says with marks what a mod's checker works out of its code
+    /// (`@computes_only`, `@waits`) and what the host's marks say (`@predicted`).
+    Mark,
     /// Something the parser could not read; its tokens are kept.
     Error,
 }

@@ -25,6 +25,12 @@ pub use tree::{
     SyntaxNode, SyntaxToken,
 };
 
+/// The language edition this parser reads: what a mod's interface names as the
+/// edition its declarations are written in (`edition=2026`). One edition so far; a
+/// later one that changes what text means gets a new name, and a reader says which it
+/// reads.
+pub const EDITION: &str = "2026";
+
 /// The core's checkout (the `patina-lang` repository's root) that this crate was built
 /// from: a path checkout, or the one cargo made of the commit a host pins. A host's
 /// tests read the core's own files through it, such as the error codes its sources raise
