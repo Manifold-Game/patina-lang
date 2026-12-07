@@ -192,6 +192,7 @@ const CORE_SENSES: &[Sense] = &[
             "host_items",
             "kind_item",
             "kind_items",
+            "items_of",
             "kind_item_shape",
             "has_items",
             "FileItems",
@@ -228,6 +229,11 @@ const CORE_SENSES: &[Sense] = &[
         why: "an element of a list, or of a loop over one",
     },
     Sense {
+        crates: &["patina-link"],
+        idents: &["WorldItem"],
+        why: "`wit_parser`'s: an item of a WIT world, which the generic backend reads",
+    },
+    Sense {
         crates: &["patina-lsp", "patina-cli"],
         idents: &["spawn", "spawn_scoped"],
         why: "Rust's own: `std::thread::Builder::spawn` and `spawn_scoped`, the \
@@ -245,9 +251,11 @@ const CORE_SENSES: &[Sense] = &[
             "patina-ir",
             "patina-wasm",
             "patina-interp",
+            "patina-link",
         ],
         idents: &[
             "Block",
+            "block_",
             "BlockType",
             "block_or_error",
             "members_block",
@@ -269,6 +277,11 @@ const CORE_SENSES: &[Sense] = &[
         why: "a block of code: the syntax tree's `{ }` (`ast::Block`, `Else::Block`), a \
               context block (`ContextBlock`, the core's node for any host's), and the \
               IR's and wasm's block instructions",
+    },
+    Sense {
+        crates: &["patina-lsp"],
+        idents: &["ContextBlock"],
+        why: "the syntax tree's context block, the core's node for any host's `<word> { }`",
     },
     Sense {
         crates: &["patina-syntax"],

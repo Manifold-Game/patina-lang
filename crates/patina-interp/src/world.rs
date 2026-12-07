@@ -360,7 +360,7 @@ impl Host for Stub {
                 self.cursor = 0;
                 vals(vec![])
             }
-            lower::SPAWN => {
+            lower::START_TASK => {
                 let bytes = mem
                     .read(args[5].i32() as u32, args[6].i32() as u32)?
                     .to_vec();

@@ -189,7 +189,7 @@ pub fn encode_rows(
     too_many: Option<(Operand, Operand)>,
 ) {
     if let Some((ptr, len)) = too_many {
-        let over = b.bin32(BinOp::GtS, l(n), i32c(MOST_ITEMS));
+        let over = b.bin32(BinOp::GtS, l(n), i32c(MOST_ELEMENTS));
         b.if_(l(over), |b| {
             b.call_fn(crate::entries::FAIL_HERE, vec![ptr, len], &[]);
             b.emit(Inst::Trap);
@@ -367,8 +367,8 @@ pub fn map_rows_size(b: &mut FnBuilder, (key, value): (Ty, Ty), rows: Local, n: 
     size
 }
 
-/// The most items a kept list or map holds: the engine's `MAX_LIST_LEN`.
-pub const MOST_ITEMS: i32 = 65_536;
+/// The most elements a kept list or map holds: the engine's `MAX_LIST_LEN`.
+pub const MOST_ELEMENTS: i32 = 65_536;
 
 /// The most bytes `n` rows of `item`s take as the engine's `List`: five for the
 /// count, then each item's ([`cells_size`]) [lang-core-2].
