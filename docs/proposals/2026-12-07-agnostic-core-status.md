@@ -40,9 +40,10 @@ venture built on it.
 ## Not done
 
 - **Manifold words still named in the core.** The guard `crates/patina-syntax/tests/game_words.allow`
-  counts them, and the count may only shrink. Sema has 565, each with a written reason, then
-  db 132, ir 84, lsp 83 and the rest small. The largest groups are the found-block nodes and
-  `ScriptCall` (core features build them), the editor rules, and the side and audience words.
+  counts them, and the count may only shrink. After stage 13 (game words) there are 276,
+  from 923: sema 178, lsp 46, db 30, ir 15 and the rest small. Most of what is left is
+  `block`: `blocks.rs`, block timers and the language server's block files. Then come
+  `item`, the `guest:` targets, `spawn` and `loot`. Each has a plan in the stage 13 log.
 - **`e2e/manifold` ran on 2026-12-07** (engine 71884f387, Enki 936e588): 544 passed, 3
   failed, 42 ignored over 168 binaries. The three are `magpie` tests that time out at
   1,200 ticks; they flake on the pre-split compiler too, with identical mod builds. Getting
