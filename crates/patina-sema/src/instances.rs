@@ -29,7 +29,7 @@ use crate::ty::Ty;
 /// A copy of a generic function a call asks for: the function, the copy's name,
 /// and the struct type each trait parameter (by its place) is given.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Request {
+pub struct CopyWanted {
     pub component: u16,
     pub func: usize,
     pub qualified: String,
@@ -108,7 +108,7 @@ pub fn instantiate_call(components: &[UnitSig], e: &mut Expr) {
 }
 
 /// The copies the calls in `stmts` ask for.
-pub fn requests(components: &[UnitSig], stmts: &[Stmt]) -> Vec<Request> {
+pub fn copies_wanted(components: &[UnitSig], stmts: &[Stmt]) -> Vec<CopyWanted> {
     let mut out = Vec::new();
     walk(stmts, &mut |n| {
         if let crate::thir::Node::Expr(Expr {
@@ -130,7 +130,7 @@ pub fn requests(components: &[UnitSig], stmts: &[Stmt]) -> Vec<Request> {
                     .iter()
                     .filter_map(|&i| Some((i, args.get(i)?.ty)))
                     .collect();
-                let r = Request {
+                let r = CopyWanted {
                     component: *component,
                     func: *func,
                     qualified: qualified.clone(),
@@ -165,7 +165,7 @@ pub fn instantiate(
     components: &[UnitSig],
     prelude: &crate::prelude::HostPrelude,
     generic: &TypedBody,
-    r: &Request,
+    r: &CopyWanted,
 ) -> TypedBody {
     let mut out = generic.clone();
     out.qualified = r.qualified.clone();
@@ -301,16 +301,16 @@ pub fn all<'b>(
     prelude: &crate::prelude::HostPrelude,
     bodies: impl IntoIterator<Item = &'b TypedBody>,
     generic: &dyn Fn(u16, usize) -> Option<&'b TypedBody>,
-) -> Vec<(Request, TypedBody)> {
-    let mut todo: Vec<Request> = Vec::new();
+) -> Vec<(CopyWanted, TypedBody)> {
+    let mut todo: Vec<CopyWanted> = Vec::new();
     for b in bodies {
-        for r in requests(components, &b.stmts) {
+        for r in copies_wanted(components, &b.stmts) {
             if !todo.contains(&r) {
                 todo.push(r);
             }
         }
     }
-    let mut out: Vec<(Request, TypedBody)> = Vec::new();
+    let mut out: Vec<(CopyWanted, TypedBody)> = Vec::new();
     while let Some(r) = todo.pop() {
         if out.iter().any(|(d, _)| d.qualified == r.qualified) {
             continue;
@@ -319,7 +319,7 @@ pub fn all<'b>(
             continue;
         };
         let body = instantiate(components, prelude, g, &r);
-        for more in requests(components, &body.stmts) {
+        for more in copies_wanted(components, &body.stmts) {
             if !out.iter().any(|(d, _)| d.qualified == more.qualified) && !todo.contains(&more) {
                 todo.push(more);
             }

@@ -938,7 +938,9 @@ impl Pass<'_> {
         Some((start, indent))
     }
 
-    fn block(&mut self, stmts: &[Stmt], at: TextRange) {
+    /// The statements of a block of code, in a scope of their own, closed at the last
+    /// of them (at `at` when there is none).
+    fn statements(&mut self, stmts: &[Stmt], at: TextRange) {
         self.scopes.push(Vec::new());
         for s in stmts {
             self.stmt(s);
@@ -1104,10 +1106,10 @@ impl Pass<'_> {
                 let c = self.value(cond);
                 self.read(&c, None);
                 let before = self.flow.clone();
-                self.block(then, *range);
+                self.statements(then, *range);
                 let a = self.flow.take();
                 self.flow = before;
-                self.block(otherwise, *range);
+                self.statements(otherwise, *range);
                 self.flow = merge(a, self.flow.take());
             }
             Stmt::Expr(e) => {
@@ -1303,7 +1305,7 @@ impl Pass<'_> {
             Stmt::Defer { body, range } => {
                 let saved = self.flow.clone();
                 self.quiet += 1;
-                self.block(body, *range);
+                self.statements(body, *range);
                 self.quiet -= 1;
                 self.flow = saved;
             }
@@ -1326,10 +1328,10 @@ impl Pass<'_> {
                 let a = self.flow.take();
                 self.flow = before;
                 self.emptied(&v);
-                self.block(otherwise, *range);
+                self.statements(otherwise, *range);
                 self.flow = merge(a, self.flow.take());
             }
-            Stmt::Context { body, range, .. } => self.block(body, *range),
+            Stmt::Context { body, range, .. } => self.statements(body, *range),
         }
     }
 

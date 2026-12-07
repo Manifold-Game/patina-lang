@@ -1252,7 +1252,8 @@ impl Lw<'_> {
         );
     }
 
-    fn block(&mut self, stmts: &[Stmt]) -> Vec<Inst> {
+    /// The statements of a block of code, lowered in order.
+    fn statements(&mut self, stmts: &[Stmt]) -> Vec<Inst> {
         self.out.push(Vec::new());
         self.open_block();
         for s in stmts {
@@ -2055,8 +2056,8 @@ impl Lw<'_> {
             unreachable!("`stmt_if` lowers its own kind")
         };
         let c = self.expr(cond);
-        let then = self.block(then);
-        let otherwise = self.block(otherwise);
+        let then = self.statements(then);
+        let otherwise = self.statements(otherwise);
         self.emit_if(c[0].clone(), then, otherwise);
     }
 
@@ -2195,12 +2196,12 @@ impl Lw<'_> {
         let (some, inner) = self.let_some(value.ty, v, with);
         self.out.push(Vec::new());
         self.bind(*local, inner);
-        let t = self.block(then);
+        let t = self.statements(then);
         for x in t {
             self.emit(x);
         }
         let then = self.out.pop().expect("the branch");
-        let otherwise = self.block(otherwise);
+        let otherwise = self.statements(otherwise);
         self.emit_if(some, then, otherwise);
     }
 
@@ -2243,7 +2244,7 @@ impl Lw<'_> {
             unreachable!("`stmt_context` lowers its own kind")
         };
         let Some(entries) = self.names.contexts.get(context) else {
-            let b = self.block(body);
+            let b = self.statements(body);
             self.emit(Inst::Block(b));
             return;
         };
@@ -2255,7 +2256,7 @@ impl Lw<'_> {
         });
         self.context_ends
             .push((self.defer_blocks.len(), entries.end.clone()));
-        let mut b = self.block(body);
+        let mut b = self.statements(body);
         self.context_ends.pop();
         b.push(Inst::Call {
             callee: Callee::Func(entries.end.clone()),
@@ -7524,7 +7525,7 @@ impl Lw<'_> {
             ValTy::I32,
             Expr::Bin(BinOp::Ne, ValTy::I32, v[0].clone(), Operand::I32(-1)),
         );
-        let then = self.block(std::slice::from_ref(exit));
+        let then = self.statements(std::slice::from_ref(exit));
         self.emit_if(failed, then, vec![]);
         // The success alone: what a failure carries is the way out's to drop.
         let n = flat(value.ty).len();
@@ -8001,7 +8002,7 @@ impl Lw<'_> {
         }
         let id = self.temp(ValTy::I64);
         self.emit(Inst::Call {
-            callee: Callee::Func(SPAWN.into()),
+            callee: Callee::Func(START_TASK.into()),
             args: vec![
                 Operand::I32(i32::from(*component)),
                 Operand::Local(SELF_ID),
@@ -8859,10 +8860,6 @@ pub fn display_name(case: &str) -> String {
 /// `start(component, owner, function, site, layout, locals, len) -> task`: the
 /// host backend's entry that starts a task (`start f()`).
 pub const START_TASK: &str = "patina.task.spawn";
-/// [`START_TASK`], by the name Manifold's backend reads it.
-// bridge(stage 10): removed when Manifold's backend names `START_TASK`, at the next
-// stage that changes the Manifold repository.
-pub const SPAWN: &str = START_TASK;
 
 /// The task runtime the host backend provides (module docs of [`crate::suspend`]).
 pub mod task_rt {
@@ -9122,8 +9119,8 @@ impl Lw<'_> {
     /// The reached `defer`s of open blocks `from..to` (outermost is 0), innermost
     /// first.
     fn run_defers(&mut self, from: usize, to: usize) {
-        let blocks = self.defer_blocks[from..to].to_vec();
-        for b in blocks.iter().rev() {
+        let deferred = self.defer_blocks[from..to].to_vec();
+        for b in deferred.iter().rev() {
             for d in b.iter().rev() {
                 self.run_defer(*d);
             }
@@ -10390,8 +10387,8 @@ impl Lw<'_> {
         self.emit(Inst::Set(c, Expr::Op(into)));
         let when_resuming = self.out.pop().expect("the resume");
         self.emit_if(running, when_running, when_resuming);
-        let then = self.block(then);
-        let otherwise = self.block(otherwise);
+        let then = self.statements(then);
+        let otherwise = self.statements(otherwise);
         self.emit_if(Operand::Local(c), then, otherwise);
     }
 
@@ -10423,8 +10420,8 @@ impl Lw<'_> {
         self.emit(Inst::Set(c, Expr::Op(into)));
         let when_resuming = self.out.pop().expect("the resume");
         self.emit_if(running, when_running, when_resuming);
-        let then = self.block(then);
-        let otherwise = self.block(otherwise);
+        let then = self.statements(then);
+        let otherwise = self.statements(otherwise);
         self.emit_if(Operand::Local(c), then, otherwise);
     }
 
@@ -10686,7 +10683,7 @@ impl Lw<'_> {
             ValTy::I32,
             Expr::Bin(BinOp::Ne, ValTy::I32, v[0].clone(), Operand::I32(-1)),
         );
-        let then = self.block(std::slice::from_ref(exit));
+        let then = self.statements(std::slice::from_ref(exit));
         self.emit_if(failed, then, vec![]);
         // The success alone: what a failure carries is the way out's to drop.
         let n = flat(value.ty).len();

@@ -660,7 +660,8 @@ impl Walk<'_> {
             .push((name, range, p, self.open_loops.clone(), extra));
     }
 
-    fn block(&mut self, stmts: &[Stmt]) {
+    /// The statements of a block of code, in a scope of their own.
+    fn statements(&mut self, stmts: &[Stmt]) {
         self.open();
         for s in stmts {
             self.stmt(s);
@@ -689,8 +690,8 @@ impl Walk<'_> {
                 ..
             } => {
                 self.expr(cond);
-                self.block(then);
-                self.block(otherwise);
+                self.statements(then);
+                self.statements(otherwise);
             }
             Stmt::Expr(e) => self.expr(e),
             Stmt::Return { value, .. } => {
@@ -717,7 +718,7 @@ impl Walk<'_> {
             } => {
                 self.loop_start();
                 self.expr(cond);
-                self.block(body);
+                self.statements(body);
                 for st in step {
                     self.stmt(st);
                 }
@@ -817,7 +818,7 @@ impl Walk<'_> {
                 // The body's reads happen when the block ends.
                 let mut reads = Vec::new();
                 let before = self.reads.len();
-                self.block(body);
+                self.statements(body);
                 for (l, _) in self.reads.drain(before..) {
                     reads.push(l);
                 }
@@ -840,9 +841,9 @@ impl Walk<'_> {
                     self.stmt(st);
                 }
                 self.close();
-                self.block(otherwise);
+                self.statements(otherwise);
             }
-            Stmt::Context { body, .. } => self.block(body),
+            Stmt::Context { body, .. } => self.statements(body),
         }
     }
 
