@@ -471,9 +471,9 @@ pub struct ModBodies<'a> {
     /// What the manifest asks the platform for (`[permissions] uses`).
     pub uses: &'a [String],
     /// The mod's conserved types (its own, then its dependencies'), by index.
-    pub amounts: &'a [String],
+    pub conserved: &'a [String],
     /// The dependencies' conserved types among them: each one's index, and its mod.
-    pub amount_owners: &'a [(usize, String)],
+    pub conserved_owners: &'a [(usize, String)],
 }
 
 impl ModBodies<'_> {

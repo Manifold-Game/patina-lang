@@ -88,13 +88,13 @@ pub fn shape_ty(ty: patina_sema::Ty, names: &dyn Names) -> String {
 }
 
 /// What one of a kind a var of type `ty` holds in the engine's cells, in words.
-fn holds(ty: patina_sema::Ty, amounts: &[String]) -> Option<String> {
+fn holds(ty: patina_sema::Ty, conserved: &[String]) -> Option<String> {
     use patina_sema::Ty;
     match ty {
-        Ty::Conserved(a) => Some(amounts.get(a as usize)?.to_lowercase()),
-        Ty::Map(kv) => holds(kv.1, amounts),
-        Ty::Struct(s) => s.fields.iter().find_map(|(_, t)| holds(*t, amounts)),
-        Ty::Opt(t) => holds(*t, amounts),
+        Ty::Conserved(a) => Some(conserved.get(a as usize)?.to_lowercase()),
+        Ty::Map(kv) => holds(kv.1, conserved),
+        Ty::Struct(s) => s.fields.iter().find_map(|(_, t)| holds(*t, conserved)),
+        Ty::Opt(t) => holds(*t, conserved),
         t if t.is_unique() => Some("items".into()),
         _ => None,
     }
@@ -174,7 +174,7 @@ pub struct ReloadShape {
     /// ledger).
     pub uses: Option<Vec<String>>,
     /// Its amount types; `None` when not known.
-    pub amounts: Option<Vec<String>>,
+    pub conserved: Option<Vec<String>>,
     /// What its components offer to other mods: each component (by its base
     /// part's local id) and trait, as `conveyor:Freezable`. Empty when nothing is
     /// offered, and when it is not known (a shape read from the ledger, or from a
@@ -239,7 +239,7 @@ impl ReloadShape {
         saved_parts: &[Vec<SavedPart>],
         names: &dyn Names,
         uses: &[String],
-        amounts: &[String],
+        conserved: &[String],
         kinds: &BTreeMap<String, Vec<String>>,
         replicated: &[String],
         offers: &[String],
@@ -248,7 +248,7 @@ impl ReloadShape {
     ) -> Self {
         let mut out = ReloadShape {
             uses: Some(uses.to_vec()),
-            amounts: Some(amounts.to_vec()),
+            conserved: Some(conserved.to_vec()),
             offers: offers.to_vec(),
             ..Default::default()
         };
@@ -280,8 +280,8 @@ impl ReloadShape {
                             name: n.to_string(),
                             ty: shape_ty(t, names),
                             kind: declared.and_then(|d| d.get(k)).cloned(),
-                            holds: (!p.settings).then(|| holds(t, amounts)).flatten(),
-                            cells: (!p.settings && holds(t, amounts).is_some())
+                            holds: (!p.settings).then(|| holds(t, conserved)).flatten(),
+                            cells: (!p.settings && holds(t, conserved).is_some())
                                 .then(|| cells_of(t)),
                         }
                     })
@@ -360,8 +360,8 @@ impl ReloadShape {
         if let Some(uses) = &self.uses {
             let _ = writeln!(out, "uses {}", uses.join(" "));
         }
-        if let Some(amounts) = &self.amounts {
-            let _ = writeln!(out, "amounts {}", amounts.join(" "));
+        if let Some(conserved) = &self.conserved {
+            let _ = writeln!(out, "amounts {}", conserved.join(" "));
         }
         // Written only when something is offered: a component that offers nothing
         // carries the shape it always did.
@@ -426,7 +426,7 @@ impl ReloadShape {
             let (what, rest) = line.split_once(' ').unwrap_or((line, ""));
             match what {
                 "uses" => out.uses = Some(words(rest)),
-                "amounts" => out.amounts = Some(words(rest)),
+                "amounts" => out.conserved = Some(words(rest)),
                 "offers" => out.offers = words(rest),
                 "timer" => {
                     let (form, name) = rest.split_once(' ')?;
@@ -662,7 +662,7 @@ pub fn check(
     components: &[UnitSig],
     saved_parts: &[Vec<SavedPart>],
     names: &dyn Names,
-    amount_ranges: &[(String, patina_syntax::TextRange, String)],
+    conserved_ranges: &[(String, patina_syntax::TextRange, String)],
     upgraded: &BTreeMap<String, BTreeSet<String>>,
     live: Live,
 ) -> Said {
@@ -1151,8 +1151,8 @@ pub fn check(
             .in_file(&c.file),
         );
     }
-    if let (Some(a), Some(b)) = (&before.amounts, &after.amounts) {
-        for (name, range, file) in amount_ranges {
+    if let (Some(a), Some(b)) = (&before.conserved, &after.conserved) {
+        for (name, range, file) in conserved_ranges {
             if b.contains(name) && !a.contains(name) {
                 out.push(
                     restart(

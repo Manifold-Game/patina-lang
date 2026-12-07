@@ -263,7 +263,7 @@ pub struct HostPrelude {
     /// The mod's conserved amount types and its dependencies', by name, in the
     /// order a `Ty::Conserved` numbers them: a struct's field may be one
     /// [A6; lang-core-4]. Empty for a host's prelude alone.
-    pub amount_names: Vec<String>,
+    pub conserved_names: Vec<String>,
     /// Each of the mod's enum cases written with `was`: the enum, the case and its
     /// old names, newest first. A saved value of an old case loads as the case
     /// [O5; versioning-1].
@@ -1224,8 +1224,8 @@ pub(crate) const EVENT_CARRIES: &str = "An event carries plain values, places, e
 /// [`Ty::Error`], said where it is written.
 fn signature_type(prelude: &HostPrelude, file: &str, t: Option<ast::TypeRef<'_>>) -> Ty {
     let Some(t) = t else { return Ty::Error };
-    let amounts = prelude.amount_names.clone();
-    crate::items::written_type_in(prelude, file, &amounts, t, &mut Vec::new()).unwrap_or(Ty::Error)
+    let conserved = prelude.conserved_names.clone();
+    crate::items::written_type_in(prelude, file, &conserved, t, &mut Vec::new()).unwrap_or(Ty::Error)
 }
 
 /// The `//` comment lines just above `range` in `src`, joined.
@@ -2012,7 +2012,7 @@ pub fn declare_types_from(
         // A conserved amount (`price: Coins`): a struct holding one is unique
         // [A6; lang-core-4].
         if p.ty(&n.text).is_none()
-            && let Some(i) = p.amount_names.iter().position(|a| *a == n.text)
+            && let Some(i) = p.conserved_names.iter().position(|a| *a == n.text)
         {
             return Some((wrap(Ty::Conserved(i as u16)), None, false));
         }
@@ -2858,7 +2858,7 @@ fn alias_broken(
     type_names(Some(t), &mut names);
     names.into_iter().any(|n| {
         if p.ty(p.type_name_in(file, &n.text)).is_some()
-            || p.amount_names.contains(&n.text)
+            || p.conserved_names.contains(&n.text)
             || n.text == SCRIPT
         {
             return false;
@@ -3043,7 +3043,7 @@ fn resolve_alias(
     // Its names as its own file names them: a dependency's surface its own types
     // bare, though the mod holds one as `mod.Name` [X1].
     let ty =
-        crate::items::written_type_in(prelude, file, &prelude.amount_names.clone(), t, &mut found);
+        crate::items::written_type_in(prelude, file, &prelude.conserved_names.clone(), t, &mut found);
     if origin.is_none() {
         diags.extend(found.into_iter().map(|d| (file.to_string(), d)));
     }

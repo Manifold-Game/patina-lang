@@ -504,9 +504,10 @@ pub struct EventDecl {
     pub synced: Option<Audience>,
 }
 
-/// `pub amount Coins`: a conserved amount type of the mod [O7].
+/// A conserved type of the mod: a declaration of a kind of the `conserved` class
+/// (Manifold's `pub amount Coins`) [O7].
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct AmountSig {
+pub struct ConservedSig {
     pub name: String,
     pub name_range: TextRange,
     pub public: bool,
@@ -1114,7 +1115,7 @@ impl UnitSig {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FileItems {
     pub components: Vec<UnitSig>,
-    pub amounts: Vec<AmountSig>,
+    pub conserved: Vec<ConservedSig>,
     pub diagnostics: Vec<Diagnostic>,
 }
 
@@ -1124,7 +1125,7 @@ impl FileItems {
     pub fn shape(&self) -> u64 {
         let mut h = FNV_OFFSET;
         let mut put = |s: &str| h = fnv1a(s.as_bytes(), fnv1a(b"\x1f", h));
-        for a in &self.amounts {
+        for a in &self.conserved {
             put(&format!("amount {} {}", a.name, a.public));
         }
         for c in &self.components {
@@ -1205,7 +1206,7 @@ pub struct ItemCx<'a> {
     pub assets: &'a Assets,
     pub src: &'a str,
     /// The mod's amount types, from every file (`pub amount Coins`), by index.
-    pub amounts: &'a [String],
+    pub conserved: &'a [String],
     /// The file being read: what its `import`s name is its own [X1].
     pub file: &'a str,
     /// The host's checker rules: asked at each step of reading a declaration of one
@@ -1221,13 +1222,13 @@ impl ItemCx<'_> {
 
     /// A written type, `T?` included: `None` (reported) when it names nothing.
     pub fn type_ref(&self, t: ast::TypeRef<'_>, diags: &mut Vec<Diagnostic>) -> Option<Ty> {
-        written_type_in(self.prelude, self.file, self.amounts, t, diags).filter(|ty| !ty.is_error())
+        written_type_in(self.prelude, self.file, self.conserved, t, diags).filter(|ty| !ty.is_error())
     }
 
     /// A type named in source: a built-in, the prelude's, or one of the mod's amounts.
     pub fn ty(&self, name: &str) -> Option<Ty> {
         self.prelude.ty(name).or_else(|| {
-            self.amounts
+            self.conserved
                 .iter()
                 .position(|a| a == name)
                 .map(|i| Ty::Conserved(i as u16))
@@ -1237,7 +1238,7 @@ impl ItemCx<'_> {
 
 /// The amount types a file declares, before anything else is read: every file's
 /// items see every amount of the mod.
-pub fn amounts_of(tree: &SyntaxNode, host: Words<'_>) -> Vec<String> {
+pub fn conserved_of(tree: &SyntaxNode, host: Words<'_>) -> Vec<String> {
     ast::SourceFile::cast(tree)
         .map(|sf| {
             host.items(sf, KindClass::Conserved)
@@ -2604,7 +2605,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
         let Some(name) = a.name() else { continue };
         let word = a.word().map_or("", |w| w.text.as_str());
         type_name_check(word, name, &mut out.diagnostics);
-        out.amounts.push(AmountSig {
+        out.conserved.push(ConservedSig {
             name: name.text.clone(),
             name_range: name.range,
             public: a.is_pub(),
@@ -4134,7 +4135,7 @@ type Keyed<'a> = Vec<(&'a str, TextRange, &'a str)>;
 fn key_collisions(
     prelude: &HostPrelude,
     components: &[UnitSig],
-    amounts: &[(String, TextRange, String)],
+    conserved: &[(String, TextRange, String)],
 ) -> Vec<(String, Diagnostic)> {
     // What makes a key: what it is, and each one's name, place and file.
     let kinds: [(&str, Keyed<'_>); 3] = [
@@ -4161,8 +4162,13 @@ fn key_collisions(
                 .collect(),
         ),
         (
-            "amount",
-            amounts
+            // The host's word for a conserved type (Manifold's `amount`).
+            prelude
+                .surface
+                .kind_words(crate::kinds::KindClass::Conserved)
+                .next()
+                .unwrap_or("conserved type"),
+            conserved
                 .iter()
                 .map(|(n, r, f)| (n.as_str(), *r, f.as_str()))
                 .collect(),
@@ -5439,7 +5445,7 @@ fn var_sig_in(
                 base: Some(base),
                 name: Some(n),
             } => {
-                matches!(base.kind(), ExprKind::Name(t) if cx.amounts.get(a as usize) == Some(&t.text))
+                matches!(base.kind(), ExprKind::Name(t) if cx.conserved.get(a as usize) == Some(&t.text))
                     && n.text == "zero"
             }
             _ => false,
@@ -5452,7 +5458,7 @@ fn var_sig_in(
                     at,
                     format!(
                         "`{}` starts empty: write `{}.zero`",
-                        name.text, cx.amounts[a as usize]
+                        name.text, cx.conserved[a as usize]
                     ),
                 )
                 .help(
@@ -7958,7 +7964,7 @@ fn param_type(
     cx: &ItemCx<'_>,
     diags: &mut Vec<Diagnostic>,
 ) -> Option<Ty> {
-    written_type_in(cx.prelude, cx.file, cx.amounts, t?, diags)
+    written_type_in(cx.prelude, cx.file, cx.conserved, t?, diags)
 }
 
 /// What a type written in a mod's own code is: a built-in, one of the prelude's,
@@ -7968,32 +7974,32 @@ fn param_type(
 /// (reported here); `None` for one the parser could not read.
 pub fn written_type(
     prelude: &HostPrelude,
-    amounts: &[String],
+    conserved: &[String],
     t: ast::TypeRef<'_>,
     diags: &mut Vec<Diagnostic>,
 ) -> Option<Ty> {
-    written_type_in(prelude, "", amounts, t, diags)
+    written_type_in(prelude, "", conserved, t, diags)
 }
 
 /// [`written_type`], in file `file`, whose `import`s rename types [X1].
 pub fn written_type_in(
     prelude: &HostPrelude,
     file: &str,
-    amounts: &[String],
+    conserved: &[String],
     t: ast::TypeRef<'_>,
     diags: &mut Vec<Diagnostic>,
 ) -> Option<Ty> {
     let written_type =
         |prelude: &HostPrelude,
-         amounts: &[String],
+         conserved: &[String],
          t: ast::TypeRef<'_>,
-         diags: &mut Vec<Diagnostic>| { written_type_in(prelude, file, amounts, t, diags) };
+         diags: &mut Vec<Diagnostic>| { written_type_in(prelude, file, conserved, t, diags) };
     let optional = |ty: Ty| if t.optional() { Ty::opt(ty) } else { ty };
     // `[int: Listing]` [A5]. Its keys are ints, strings or players [rung 13].
     if t.is_map() {
         let key_ref = t.item()?;
-        let key = written_type(prelude, amounts, key_ref, diags)?;
-        let value = written_type(prelude, amounts, t.map_value()?, diags)?;
+        let key = written_type(prelude, conserved, key_ref, diags)?;
+        let value = written_type(prelude, conserved, t.map_value()?, diags)?;
         if key.is_error() || value.is_error() {
             return Some(Ty::Error);
         }
@@ -8024,7 +8030,7 @@ pub fn written_type_in(
         return Some(optional(Ty::map(key, value)));
     }
     if t.is_list() {
-        let item = written_type(prelude, amounts, t.item()?, diags)?;
+        let item = written_type(prelude, conserved, t.item()?, diags)?;
         return Some(optional(Ty::list(item)));
     }
     if !mod_known(prelude, t, diags) {
@@ -8052,7 +8058,7 @@ pub fn written_type_in(
         prelude.host_ty(named)
     } else {
         prelude.ty(named).or_else(|| {
-            amounts
+            conserved
                 .iter()
                 .position(|a| *a == named)
                 .map(|i| Ty::Conserved(i as u16))
@@ -8528,7 +8534,7 @@ fn fn_sig(
             .filter(|t| !t.kind.is_trivia() && t.kind != SyntaxKind::Newline)
             .collect();
         toks.windows(3).find_map(|w| {
-            (cx.amounts.contains(&w[0].text) && w[1].text == "." && w[2].text == "mint")
+            (cx.conserved.contains(&w[0].text) && w[1].text == "." && w[2].text == "mint")
                 .then(|| w[0].text.clone())
         })
     });

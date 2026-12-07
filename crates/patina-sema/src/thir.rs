@@ -308,9 +308,10 @@ pub enum ExprKind {
         low: Box<Expr>,
         high: Box<Expr>,
     },
-    /// `Coins.mint(n, reason: …)`.
+    /// `Coins.mint(n, reason: …)`: a new value of the mod's conserved type `kind`
+    /// (its index among the mod's conserved types).
     Mint {
-        amount: u16,
+        kind: u16,
         count: Box<Expr>,
         reason: Box<Expr>,
     },
@@ -1352,11 +1353,11 @@ fn clone_pair(k: &ExprKind) -> ExprKind {
             then: then.clone(),
         },
         K::Mint {
-            amount,
+            kind,
             count,
             reason,
         } => K::Mint {
-            amount: *amount,
+            kind: *kind,
             count: count.clone(),
             reason: reason.clone(),
         },
