@@ -1202,12 +1202,12 @@ pub fn needed_by_block(
         .iter()
         .filter(|v| !matches!(v.ty, crate::ty::Ty::Conserved(_)))
         .map(|v| v.audience);
-    // A cell has no owner's machine and no team: its record is the server's, every
+    // A cell has no owner's machine and no group: its record is the server's, every
     // player's with its chunk, or its viewers' [C4].
     if let Some(first) = audiences.next()
         && (matches!(
             first,
-            crate::items::Audience::Owner | crate::items::Audience::Team(_)
+            crate::items::Audience::Owner | crate::items::Audience::Group(_)
         ) || audiences.any(|a| a != first))
     {
         why.push(format!(

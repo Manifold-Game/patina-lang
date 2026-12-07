@@ -131,6 +131,7 @@ pub fn merge<'s>(
     let mut marks = Table::new("surface mark");
     let mut events = Table::new("host event");
     let mut written = Table::new("member's written name");
+    let mut groups = Table::new("group kind");
     let mut tool: Option<(ToolTypes, &str)> = None;
     let mut clock: Option<(String, &str)> = None;
     let mut narrow: Option<(String, &str)> = None;
@@ -156,6 +157,7 @@ pub fn merge<'s>(
             marks: mk,
             events: ev,
             written_as: wa,
+            groups: gr,
         } = p;
         let TypeSurface {
             reprs: rp,
@@ -181,6 +183,7 @@ pub fn merge<'s>(
         marks.add(source, mk)?;
         events.add(source, ev)?;
         written.add(source, wa)?;
+        groups.add(source, gr)?;
         let LoweringSurface {
             members: lm,
             tool: lt,
@@ -245,6 +248,7 @@ pub fn merge<'s>(
         marks: marks.done(),
         events: events.done(),
         written_as: written.done(),
+        groups: groups.done(),
         ..SurfaceProfile::default()
     };
     out.types.reprs = reprs.done();

@@ -12,6 +12,7 @@
 pub mod binding;
 pub mod description;
 pub mod events;
+pub mod groups;
 pub mod lowering;
 pub mod schema;
 pub mod surface;

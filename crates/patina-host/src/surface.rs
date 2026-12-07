@@ -39,6 +39,7 @@ use std::collections::BTreeMap;
 
 use serde_json::Value as Json;
 
+pub use crate::groups::GroupDecl;
 pub use crate::lowering::LoweringSurface;
 pub use crate::types::TypeSurface;
 
@@ -105,6 +106,10 @@ pub struct SurfaceProfile {
     /// `block_as`). An editor never offers such a member by its own name; its hover
     /// and signature help show it as written ([`SurfaceProfile::written_as`]).
     pub written_as: BTreeMap<String, String>,
+    /// Group kinds: asset kinds whose entries are groups of players, each keyed like
+    /// the component that names its kind (Manifold's `team_kind`), by the asset kind
+    /// ([`crate::groups`]). `sync(<component>)` names one as a var's audience.
+    pub groups: BTreeMap<String, GroupDecl>,
 }
 
 /// One surface mark: a comment (`// <word>`) the host's dialect puts after an
@@ -384,7 +389,7 @@ pub struct ModifierArg {
     /// (`"owner": "owner"`: only the player who owns the entity).
     pub words: BTreeMap<String, String>,
     /// Whether the name of one of the mod's declarations may stand there too
-    /// (`sync(Party)`: a team kind's component).
+    /// (`sync(Party)`: a component that names a group kind, [`SurfaceProfile::groups`]).
     pub names: bool,
 }
 
@@ -689,6 +694,7 @@ impl SurfaceProfile {
         p.words = string_map(root, "words", "surface")?;
         p.host_forms = strings(root, "host_forms", "surface")?;
         p.written_as = string_map(root, "written_as", "surface")?;
+        p.groups = crate::groups::from_json(j.get("groups"))?;
         if let Some(l) = j.get("lowering").filter(|l| !l.is_null()) {
             p.lowering = LoweringSurface::from_json(l)?;
         }
@@ -783,6 +789,20 @@ impl SurfaceProfile {
     /// member ([`SurfaceProfile::written_as`]).
     pub fn written_as(&self, member: &str) -> Option<&str> {
         self.written_as.get(member).map(String::as_str)
+    }
+
+    /// Whether the asset kind `kind` is a group kind ([`SurfaceProfile::groups`]).
+    pub fn group(&self, kind: &str) -> Option<&GroupDecl> {
+        self.groups.get(kind)
+    }
+
+    /// What messages call a group of a kind the profile declares: its first group
+    /// kind's word, or the core's neutral `group` when it declares none.
+    pub fn group_word(&self) -> &str {
+        self.groups
+            .values()
+            .next()
+            .map_or("group", |g| g.word.as_str())
     }
 
     /// Whether some kind hears the host's events under a prefix that `event` is named

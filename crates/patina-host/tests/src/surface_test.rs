@@ -194,6 +194,32 @@ fn a_member_is_written_under_another_name() {
 }
 
 #[test]
+fn a_profile_declares_its_group_kinds() {
+    let p = SurfaceProfile::parse(
+        r#"{ "version": 1, "groups": { "crew_kind": { "word": "crew", "files": "crew_kinds" } } }"#,
+    )
+    .expect("a profile");
+    let crew = p.group("crew_kind").expect("a group kind");
+    assert_eq!(
+        (crew.word.as_str(), crew.files.as_str()),
+        ("crew", "crew_kinds")
+    );
+    assert_eq!(p.group_word(), "crew");
+    assert!(p.group("item").is_none());
+    assert_eq!(SurfaceProfile::default().group_word(), "group");
+    let other = SurfaceProfile::parse(
+        r#"{ "version": 1, "groups": { "crew_kind": { "word": "band", "files": "bands" } } }"#,
+    )
+    .expect("a profile");
+    assert!(crate::words::merge([("a", &p), ("b", &other)]).is_err());
+    assert!(
+        SurfaceProfile::parse(r#"{ "version": 1, "groups": { "crew_kind": { "word": "crew" } } }"#)
+            .unwrap_err()
+            .contains("no `files`")
+    );
+}
+
+#[test]
 fn a_profile_declares_its_surface_marks() {
     let p = SurfaceProfile::parse(
         r#"{

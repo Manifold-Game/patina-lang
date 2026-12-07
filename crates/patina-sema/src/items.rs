@@ -31,29 +31,18 @@ pub enum Audience {
     /// `sync(viewers)`: the players with a screen open on the entity (or the block's
     /// cell) [C4; the engine's `Audience::Viewers`].
     Viewers,
-    /// `sync(Party)`: the owner and the players who share a team of that kind with
-    /// the owner's player; on a team's own entity, its members [M6; the engine's
-    /// `Audience::Team`]. The kind by its key's type id (FNV-1a of `base:party`), as
-    /// the engine's `TeamKind` is.
-    Team(u64),
+    /// `sync(Party)`: the owner and the players who share a group of that kind with
+    /// the owner's player; on a group's own entity, its members [M6]. The kind is a
+    /// component whose key the data declares as an entry of a group kind the profile
+    /// names ([`patina_host::surface::SurfaceProfile::groups`]); it goes by its key's
+    /// type id (FNV-1a of `base:party`).
+    Group(u64),
 }
 
 impl Audience {
-    /// The part suffix the engine names it by (host-api, "Components compile to parts"):
-    /// a team kind's is `team-` and its type id in 16 hex digits.
-    pub fn part_suffix(self) -> Option<String> {
-        match self {
-            Audience::Authority => None,
-            Audience::Public => Some("public".into()),
-            Audience::Owner => Some("owner".into()),
-            Audience::Viewers => Some("viewers".into()),
-            Audience::Team(kind) => Some(format!("team-{kind:016x}")),
-        }
-    }
-
-    /// The audience of `sync(Party)` for the team kind keyed `key` [M6].
-    pub fn team(key: &str) -> Audience {
-        Audience::Team(patina_host::fnv1a(key.as_bytes(), patina_host::FNV_OFFSET))
+    /// The audience of `sync(Party)` for the group kind keyed `key` [M6].
+    pub fn group(key: &str) -> Audience {
+        Audience::Group(patina_host::fnv1a(key.as_bytes(), patina_host::FNV_OFFSET))
     }
 
     /// Whether every machine that sees the entity has the var (`sync`), or its
@@ -5309,35 +5298,40 @@ fn var_sig_in(
             Some("owner") => Audience::Owner,
             // Players with a screen open on it [C4].
             Some("viewers") => Audience::Viewers,
-            // Players who share a team of that kind: a team kind's component, as
+            // Players who share a group of that kind: a group kind's component, as
             // `player.team(Party)` names it [M6].
-            Some(kind) if cx.prelude.component_keys.contains_key(kind) => {
+            Some(kind)
+                if !cx.prelude.surface.groups.is_empty()
+                    && cx.prelude.component_keys.contains_key(kind) =>
+            {
                 let key = &cx.prelude.component_keys[kind];
-                if !cx.assets.has(key, "team_kind") {
+                if group_of(cx.prelude, cx.assets, key).is_none() {
+                    let (word, files) = first_group(cx.prelude);
                     let file = key.split_once(':').map_or(key.as_str(), |(_, n)| n);
                     diags.push(
                         Diagnostic::error(
                             "P0406",
                             s.range,
                             format!(
-                                "`sync({kind})` shows a value to players who share a team of a kind, and `{kind}` is a team's kind only where the data declares the team kind `{key}`"
+                                "`sync({kind})` shows a value to players who share a {word} of a kind, and `{kind}` is a {word}'s kind only where the data declares the {word} kind `{key}`"
                             ),
                         )
                         .help(format!(
-                            "declare `data/team_kinds/{file}.ron` with `id: \"{key}\"`, or use `sync`, `sync(owner)` or `sync(viewers)`"
+                            "declare `data/{files}/{file}.ron` with `id: \"{key}\"`, or use `sync`, `sync(owner)` or `sync(viewers)`"
                         )),
                     );
                 }
-                Audience::team(key)
+                Audience::group(key)
             }
             Some(other) => {
+                let word = cx.prelude.surface.group_word();
                 diags.push(
                     Diagnostic::error(
                         "P0406",
                         s.range,
-                        format!("`sync({other})` names no audience: no team kind is called `{other}`"),
+                        format!("`sync({other})` names no audience: no {word} kind is called `{other}`"),
                     )
-                    .help("use `sync` (everyone who can see it), `sync(owner)`, `sync(viewers)` (players with a screen open on it) or `sync(Party)`, a team kind"),
+                    .help(format!("use `sync` (everyone who can see it), `sync(owner)`, `sync(viewers)` (players with a screen open on it) or `sync(Party)`, a {word} kind")),
                 );
                 Audience::Public
             }
@@ -7146,16 +7140,17 @@ fn setting_value(
         }
         ExprKind::Paren(Some(inner)) => setting_value(inner, want, cx, diags),
         ExprKind::List(items) => list_value(e, items, want, cx, diags),
-        // A team's component where a `TeamKind` is wanted: its kind, keyed like
-        // the component (`Party` is `game:party`) [M6; rung 13].
+        // A group kind's component where a value of the group kind's type is
+        // wanted: its kind, keyed like the component (`Party` is `game:party`)
+        // [M6; rung 13].
         ExprKind::Name(t)
-            if want.and_then(|w| team_kind(cx.prelude, w)).is_some()
+            if want.and_then(|w| group_kind(cx.prelude, w)).is_some()
                 && cx.prelude.component_keys.contains_key(&t.text) =>
         {
-            let ty = want.and_then(|w| team_kind(cx.prelude, w))?;
+            let (ty, kind) = want.and_then(|w| group_kind(cx.prelude, w))?;
             let key = cx.prelude.component_keys[&t.text].clone();
-            if !cx.assets.has(&key, "team_kind") {
-                diags.push(no_team_kind(t, &key));
+            if !cx.assets.has(&key, kind) {
+                diags.push(no_group_kind(cx.prelude, kind, t, &key));
                 return None;
             }
             Some((Const::Asset(key), ty, false))
@@ -7182,40 +7177,68 @@ fn setting_value(
     }
 }
 
-/// The `TeamKind` type `ty` is, or holds as an optional: what a team's
-/// component names where it is wanted [M6; rung 13].
-pub(crate) fn team_kind(prelude: &HostPrelude, ty: Ty) -> Option<Ty> {
+/// The host type carried as a group kind's asset that `ty` is, or holds as an
+/// optional, with that asset kind: what a group kind's component names where it is
+/// wanted (Manifold's `TeamKind`) [M6; rung 13].
+pub(crate) fn group_kind(prelude: &HostPrelude, ty: Ty) -> Option<(Ty, &str)> {
     let inner = match ty {
         Ty::Opt(t) => *t,
         t => t,
     };
-    match inner {
-        Ty::Host(h)
-            if prelude
-                .types
-                .get(h.id as usize)
-                .and_then(|t| t.asset_kind.as_deref())
-                == Some("team_kind") =>
-        {
-            Some(inner)
-        }
-        _ => None,
-    }
+    let Ty::Host(h) = inner else { return None };
+    let kind = prelude.types.get(h.id as usize)?.asset_kind.as_deref()?;
+    let (kind, _) = prelude.surface.groups.get_key_value(kind)?;
+    Some((inner, kind.as_str()))
 }
 
-/// A component named as a team's kind whose entry the mod's data doesn't declare.
-pub(crate) fn no_team_kind(name: &SyntaxToken, key: &str) -> Diagnostic {
+/// The group kind whose entry the data declares at component key `key`, if any.
+pub(crate) fn group_of<'p>(
+    prelude: &'p HostPrelude,
+    assets: &Assets,
+    key: &str,
+) -> Option<&'p str> {
+    prelude
+        .surface
+        .groups
+        .keys()
+        .find(|kind| assets.has(key, kind))
+        .map(String::as_str)
+}
+
+/// The word and data directory of the profile's first group kind, for a message
+/// about one that isn't declared.
+fn first_group(prelude: &HostPrelude) -> (&str, &str) {
+    prelude
+        .surface
+        .groups
+        .values()
+        .next()
+        .map_or(("group", "groups"), |g| (g.word.as_str(), g.files.as_str()))
+}
+
+/// A component named as a group's kind (of group kind `kind`) whose entry the mod's
+/// data doesn't declare.
+pub(crate) fn no_group_kind(
+    prelude: &HostPrelude,
+    kind: &str,
+    name: &SyntaxToken,
+    key: &str,
+) -> Diagnostic {
+    let (word, files) = prelude
+        .surface
+        .group(kind)
+        .map_or(("group", "groups"), |g| (g.word.as_str(), g.files.as_str()));
     let file = key.split_once(':').map_or(key, |(_, n)| n);
     Diagnostic::error(
         "P0219",
         name.range,
         format!(
-            "`{}` is a team's kind only where the data declares the team kind `{key}`",
+            "`{}` is a {word}'s kind only where the data declares the {word} kind `{key}`",
             name.text
         ),
     )
     .help(format!(
-        "a team's kind is its component, keyed like it: declare `data/team_kinds/{file}.ron` with `id: \"{key}\"`"
+        "a {word}'s kind is its component, keyed like it: declare `data/{files}/{file}.ron` with `id: \"{key}\"`"
     ))
 }
 

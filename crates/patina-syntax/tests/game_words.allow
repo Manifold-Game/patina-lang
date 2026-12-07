@@ -35,14 +35,13 @@ patina-ir.sync = 1
 patina-link.block = 3
 patina-link.old:component = 5
 
-# patina-lsp: 47 game words, 176 old names
+# patina-lsp: 46 game words, 176 old names
 patina-lsp.block = 42
 patina-lsp.item = 2
 patina-lsp.loot = 2
 patina-lsp.old:component = 176
-patina-lsp.team = 1
 
-# patina-sema: 205 game words, 786 old names
+# patina-sema: 189 game words, 786 old names
 patina-sema.block = 141
 patina-sema.component = 3
 patina-sema.editor = 4
@@ -52,7 +51,6 @@ patina-sema.loot = 3
 patina-sema.old:component = 786
 patina-sema.realm = 10
 patina-sema.spawn = 5
-patina-sema.team = 16
 
 # patina-toy: 0 game words, 5 old names
 patina-toy.old:component = 5
