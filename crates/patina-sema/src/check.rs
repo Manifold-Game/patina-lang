@@ -597,6 +597,30 @@ impl crate::dialect::BodyChecker for Cx<'_> {
         self.component_named(name)
     }
 
+    fn remote_call(
+        &mut self,
+        receiver: Expr,
+        unit: usize,
+        name: &SyntaxToken,
+        args: &[ast::Arg<'_>],
+        range: TextRange,
+        how: How,
+    ) -> Expr {
+        Cx::remote_call(
+            self,
+            Box::new(receiver),
+            unit as u16,
+            name,
+            Some(args),
+            range,
+            how,
+        )
+    }
+
+    fn missing(&mut self, member: &crate::prelude::HostMember, at: TextRange) -> Option<String> {
+        Cx::missing(self, member, at)
+    }
+
     fn must_carry(&mut self, value: &Expr, unit: &str, why: String) {
         if value.ty == Ty::Error || self.carries(value, unit) != Some(false) {
             return;
@@ -1011,9 +1035,6 @@ enum Callee<'a> {
     Case(ast::Expr<'a>, &'a SyntaxToken),
     /// `ItemStack.mint(…)`: a function of a type of the host's, called on the type.
     TypeFn(ast::Expr<'a>, &'a SyntaxToken),
-    /// `realm.report(player, …)`: a realm component's function, on the realm the player
-    /// is in [K7; base-lib-4].
-    Realm(ast::Expr<'a>, &'a SyntaxToken),
     /// `value.f(…)`.
     Method(ast::Expr<'a>, &'a SyntaxToken),
     /// `value?.f(…)`.
@@ -1182,9 +1203,9 @@ pub fn time_of_day_named(name: &str) -> Option<i64> {
 
 /// What is said of one call by what it is written in (see [`Cx::expr`]).
 #[derive(Clone, Copy, Default)]
-struct How {
+pub(crate) struct How {
     /// Its failure is handled (`try`, `??`, `match`), so it may be a call that fails.
-    handled: bool,
+    pub(crate) handled: bool,
     /// It is `start`ed: it runs alongside, so it is no wait of this body's [M3].
     started: bool,
     /// It is a statement: nothing takes its value, so the arms of a `match` or a
@@ -8055,164 +8076,31 @@ impl Cx<'_> {
         error_expr(range)
     }
 
-    /// Whether `base` is the bare word `realm`, the realm's [K7]. Out of line (call
-    /// K): `call` is a level of every nested call.
+    /// `word.name(…)` on a bare word, asked of the host's dialect before the core
+    /// reads `word` as a value ([`crate::dialect::Query::WordCall`]): the call, when
+    /// the word is the host's (Manifold's `realm.report(player, …)` [K7]). Out of
+    /// line (call K): `call` is a level of every nested call.
     #[inline(never)]
-    fn names_realm(&self, base: ast::Expr<'_>) -> bool {
-        matches!(base.kind(), AK::Name(t) if t.text == crate::items::REALM) && self.bare_realm()
-    }
-
-    /// Whether `name` is a function of the prelude's `Realm` (`realm.open_world`),
-    /// called as any host function is, not a realm component's [O8;
-    /// experience-worlds].
-    fn realm_member(&self, name: &str) -> bool {
-        self.cx
-            .prelude
-            .host_ty("Realm")
-            .is_some_and(|r| self.cx.prelude.member(r, name).is_some())
-    }
-
-    /// Whether `realm` is the realm's word here: no local, member or host value
-    /// takes the name.
-    fn bare_realm(&self) -> bool {
-        let r = crate::items::REALM;
-        self.lookup(r).is_none()
-            && self.component.var(r).is_none()
-            && self.component.setting(r).is_none()
-            && self.component.need(r).is_none()
-            && self.cx.prelude.global(r).is_none_or(|g| {
-                // The prelude's own `realm` (`realm.open_world`) leaves the word its
-                // other calls to the realm's components [O8; experience-worlds].
-                Some(g.result) == self.cx.prelude.host_ty("Realm")
-            })
-    }
-
-    /// `realm.report(player, …)`: the function of the realm component that declares
-    /// it (the mod's, or a dependency's `pub fn`), on the carrier of the realm the
-    /// call's first argument, a player, is in [K7; base-lib-4, PROVISIONAL]. The
-    /// player is named by a name, so reading it for its realm and passing it read the
-    /// same player once each.
-    #[inline(never)]
-    fn realm_call(
+    fn word_call(
         &mut self,
         at: TextRange,
-        n: &SyntaxToken,
+        word: &SyntaxToken,
+        name: &SyntaxToken,
         args: &[ast::Arg<'_>],
         range: TextRange,
         how: How,
-    ) -> Expr {
-        let by: Vec<usize> = self
-            .cx
-            .components
-            .iter()
-            .enumerate()
-            .filter(|(_, c)| {
-                c.is_attached()
-                    && c.func(&n.text)
-                        .is_some_and(|(_, f)| f.public || c.foreign.is_none())
-            })
-            .map(|(i, _)| i)
-            .collect();
-        let ci = match by.as_slice() {
-            [one] => *one,
-            [] => {
-                let name = n.text.clone();
-                self.report(diag(|| {
-                    Diagnostic::error(
-                        "P0208",
-                        n.range,
-                        format!("no realm component has a function `{name}`"),
-                    )
-                    .help(format!(
-                        "`realm.{name}(player, …)` calls `{name}` of the realm component that declares it, the mod's or a dependency's `pub fn`"
-                    ))
-                }));
-                self.args_alone(Some(args));
-                return error_expr(range);
-            }
-            many => {
-                let names: Vec<String> = many
-                    .iter()
-                    .map(|i| format!("`{}`", self.cx.components[*i].name))
-                    .collect();
-                let name = n.text.clone();
-                self.report(diag(|| {
-                    Diagnostic::error(
-                        "P0208",
-                        n.range,
-                        format!("`realm.{name}` could be {}'s", names.join(" or ")),
-                    )
-                    .help("call it through the player's realm: `player.realm.Happenings.report(…)`")
-                }));
-                self.args_alone(Some(args));
-                return error_expr(range);
-            }
+    ) -> Option<Expr> {
+        let dialect = self.cx.dialect;
+        let q = crate::dialect::Query::WordCall {
+            word,
+            at,
+            name,
+            args,
+            range,
+            how: crate::dialect::CallHow(how),
         };
-        let first = args
-            .first()
-            .filter(|a| a.label().is_none())
-            .and_then(|a| a.value())
-            .filter(|e| matches!(e.kind(), AK::Name(_)));
-        let Some(first) = first else {
-            let name = n.text.clone();
-            self.report(diag(|| {
-                Diagnostic::error(
-                    "P0228",
-                    n.range,
-                    format!(
-                        "`realm.{name}` is given the player whose realm it is first, by a name: `realm.{name}(player, …)`"
-                    ),
-                )
-            }));
-            self.args_alone(Some(args));
-            return error_expr(range);
-        };
-        let player = self.expr(first, Some(self.narrowed()));
-        if player.ty.is_error() {
-            self.args_alone(Some(args));
-            return error_expr(range);
-        }
-        if !player.ty.is_narrowed() {
-            let what = self.a(player.ty);
-            let name = n.text.clone();
-            self.report(diag(|| {
-                Diagnostic::error(
-                    "P0228",
-                    player.range,
-                    format!("`realm.{name}` is given the player whose realm it is first, but this is {what}"),
-                )
-            }));
-            self.args_alone(Some(args));
-            return error_expr(range);
-        }
-        let Some(realm) = self
-            .cx
-            .prelude
-            .member(self.narrowed(), crate::items::REALM)
-            .cloned()
-        else {
-            self.report(diag(|| {
-                Diagnostic::error(
-                    "P0905",
-                    at,
-                    "a player's realm can't be reached on this host",
-                )
-            }));
-            self.args_alone(Some(args));
-            return error_expr(range);
-        };
-        let missing = self.missing(&realm, at);
-        let carrier = Expr {
-            kind: ExprKind::HostCall {
-                binding: realm.id,
-                receiver: Box::new(player),
-                args: Vec::new(),
-                missing,
-            },
-            ty: self.carrier(),
-            range: at,
-        };
-        self.remote_call(Box::new(carrier), ci as u16, n, Some(args), range, how)
+        let mut api = crate::dialect::BodyApi::new(self);
+        dialect.resolve(&mut api, q)
     }
 
     /// [`Self::member`] of a setting's placed thing's component: its function on that
@@ -12322,8 +12210,14 @@ impl Cx<'_> {
             Callee::Mint(base, m) => self.mint_call(base, m, args, range),
             Callee::TypeFn(base, m) => self.type_fn(base, m, args, range, how),
             Callee::Case(base, n) => self.case_call(base, n, args, range),
-            Callee::Realm(base, name) => self.realm_call(base.range(), name, args, range, how),
             Callee::Method(base, name) => {
+                // `realm.report(player, …)`: a call on a word of the host's own
+                // (Manifold's realm) [K7; base-lib-4].
+                if let AK::Name(word) = base.kind()
+                    && let Some(x) = self.word_call(base.range(), word, name, args, range, how)
+                {
+                    return x;
+                }
                 if self.member_through_self(base, name) {
                     return error_expr(range);
                 }
@@ -12411,12 +12305,6 @@ impl Cx<'_> {
                 base: Some(base),
                 name: Some(m),
             } if self.engine_type(base).is_some() => Callee::TypeFn(base, m),
-            AK::Field {
-                base: Some(base),
-                name: Some(name),
-            } if self.names_realm(base) && !self.realm_member(&name.text) => {
-                Callee::Realm(base, name)
-            }
             AK::Field {
                 base: Some(base),
                 name: Some(name),

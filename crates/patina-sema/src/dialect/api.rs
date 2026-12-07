@@ -307,6 +307,22 @@ pub enum Query<'a> {
         name: &'a patina_syntax::SyntaxToken,
         called: bool,
     },
+    /// `word.name(…)`, where `word` is a bare word (Manifold's `realm`), before the
+    /// core reads `word` as a value and the call as a method of it: the call, when
+    /// the word is the host's. The dialect checks that the code doesn't name
+    /// something of its own `word` ([`super::BodyApi::is_local`], the unit's vars,
+    /// settings and needs), and checks the arguments itself.
+    WordCall {
+        word: &'a patina_syntax::SyntaxToken,
+        /// Where the word is written.
+        at: TextRange,
+        name: &'a patina_syntax::SyntaxToken,
+        args: &'a [ast::Arg<'a>],
+        /// The whole call.
+        range: TextRange,
+        /// How the call is written, for [`super::BodyApi::remote_call`].
+        how: super::CallHow,
+    },
     /// A call of a host member whose target the profile lists as a host form
     /// ([`patina_host::surface::SurfaceProfile::host_forms`]): the dialect checks
     /// it, and answers every form its profile lists.

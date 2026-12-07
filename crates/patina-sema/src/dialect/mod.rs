@@ -92,7 +92,7 @@ mod body;
 mod codes;
 
 pub(crate) use body::BodyChecker;
-pub use body::{BodyApi, HostCall, HostForm, HostFormCall, WaitFor};
+pub use body::{BodyApi, CallHow, HostCall, HostForm, HostFormCall, WaitFor};
 
 pub use api::{
     BodyHead, BodyIn, BodyStart, EffectAtom, EffectSite, HandlerEffects, HandlerForm, HandlerHead,

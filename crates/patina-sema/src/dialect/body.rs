@@ -13,7 +13,7 @@ use std::any::Any;
 use patina_syntax::ast;
 use patina_syntax::{SyntaxNode, SyntaxToken, TextRange};
 
-use crate::check::CheckCx;
+use crate::check::{CheckCx, How};
 use crate::diag::Diagnostic;
 use crate::items::{Assets, Const, UnitSig};
 use crate::prelude::{HostMember, HostPrelude};
@@ -99,7 +99,19 @@ pub(crate) trait BodyChecker {
     ) -> Expr;
     /// The mod's attached unit the code names `name`, by its index.
     fn unit_named(&self, name: &str) -> Option<usize>;
-
+    /// A call of unit `unit`'s function `name` on another carrier, `receiver`.
+    fn remote_call(
+        &mut self,
+        receiver: Expr,
+        unit: usize,
+        name: &SyntaxToken,
+        args: &[ast::Arg<'_>],
+        range: TextRange,
+        how: How,
+    ) -> Expr;
+    /// Whether host member `member`, called at `at`, is one the host doesn't have
+    /// yet: why, warned of (P0905).
+    fn missing(&mut self, member: &HostMember, at: TextRange) -> Option<String>;
     /// `value` must carry `unit`: P0212 where it is known not to.
     fn must_carry(&mut self, value: &Expr, unit: &str, why: String);
     /// What a local was first given, when it was given a value.
@@ -357,6 +369,29 @@ impl<'a> BodyApi<'a> {
         self.ck.unit_named(name)
     }
 
+    /// A call of unit `unit`'s function `name` (by its index in [`Self::units`]) on
+    /// `receiver`, a carrier other than the body's, with `args` as written: the
+    /// core's call of another carrier's unit, written as `how` says (Manifold's
+    /// `realm.report(player, …)`, on the carrier of the player's realm).
+    pub fn remote_call(
+        &mut self,
+        receiver: Expr,
+        unit: usize,
+        name: &SyntaxToken,
+        args: &[ast::Arg<'_>],
+        range: TextRange,
+        how: CallHow,
+    ) -> Expr {
+        self.ck.remote_call(receiver, unit, name, args, range, how.0)
+    }
+
+    /// Whether host member `member`, called at `at`, is one the host has declared
+    /// but doesn't run yet: why, which the call carries (its `missing`), warned of
+    /// at `at` (P0905). `None` for a member the host runs.
+    pub fn missing(&mut self, member: &HostMember, at: TextRange) -> Option<String> {
+        self.ck.missing(member, at)
+    }
+
     /// `value` must carry unit `unit` (`why` says what needs it): P0212 where it is
     /// known not to, as a parameter's `with` asks.
     pub fn must_carry(&mut self, value: &Expr, unit: &str, why: String) {
@@ -455,4 +490,17 @@ pub struct WaitFor<'a> {
     /// What the wait gives is handled where it stands (`??`, `match`), so a wait
     /// that can fail may stand there.
     pub handled: bool,
+}
+
+/// How a call is written where it stands (handled, started, a statement), as the
+/// core reads it: a host's rule hands it back to the core's own call
+/// ([`BodyApi::remote_call`]).
+#[derive(Clone, Copy)]
+pub struct CallHow(pub(crate) How);
+
+impl CallHow {
+    /// The call's failure is handled (`try`, `??`, `match`).
+    pub fn handled(&self) -> bool {
+        self.0.handled
+    }
 }
