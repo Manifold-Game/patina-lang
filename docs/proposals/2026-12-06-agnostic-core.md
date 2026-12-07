@@ -2064,3 +2064,113 @@ patina-manifold: unchanged.
   is harmless.
 - **Fuel, not epochs.** The budget is deterministic and per handler, so a test can
   prove a runaway is stopped.
+
+### Stage 5c: the checker's game rules leave the core, part 1 (2026-12-07)
+
+Run after stage 9, on the cut repositories: the core is `patina-lang`, and Manifold's
+layer (its dialect, backend and tests) is `patina-manifold`, co-developed through
+`tools/link-core.sh` and pinned with `tools/pin-core.sh`.
+
+**Built: the mechanism.**
+
+- **The dialect is asked first.** `Query::Member { receiver, name, call, range }` is
+  asked right after the core's non-game receiver checks (a mod-qualified component, a
+  carried member, an error type) and before every rule of the core's own; an answer
+  is the member's whole expression (`MemberOf::Dialect`). The old late question, for a
+  member the host gives no type, is now `Query::Missing { receiver, name, called }`.
+- **A place hook.** `Dialect::place(cx, base, field, range) -> PlaceAnswer` is asked
+  for every `base.field = …` before the core's place rules: `Pass`, `Refused` (said
+  why), or `Place { place: HostPlace, name }`. `Place::Host(HostPlace { read, write,
+  key, ty })` replaces `Place::BlockProp`; `HostPlace` is `Copy` (its key interned, as
+  types' names are), and the IR lowers its read and write as the two nodes with the
+  key as their one fixed value.
+- **Host nodes carry what the core asks of them.** `HostExpr` gained fixed values
+  (`imm: Vec<HostImm>`, text or whole numbers); `HostNode.shown` is optional (`None`
+  says "…"); `HostNode.reads` names what of the host a node reads, which effects and
+  purity publish ("changes its block") in place of the block arms. `NodeLowering`
+  gained `Op` (an `Inst::HostOp` named by the node, its fixed values as the op's) and
+  `Call { carrier_at }` (a call of the function the first fixed value names, the run's
+  handle and id inserted at `carrier_at` when given).
+- **Two more hooks.** `Dialect::describe` says what an editor's hover shows of a host
+  node (the LSP asks it in place of its block-property arms; the signature builders
+  moved from the LSP to `patina_sema::blocks::{prop_sig, prop_of_sig}`).
+  `Dialect::list_named` names a list in P0726's message ("the roll") in place of the
+  core's `LOOT_ROLL` target test in `check.rs` and `unique.rs`.
+
+**Built: what moved to Manifold's dialect.** Each `Diagnostic::error` construction is
+moved verbatim.
+
+- `block_props.rs`: `block.stage` (`prop.get`), `soil.moisture` (`prop.of`), the
+  `block.stage = …` place (`prop.set`), P0463, P0464, P0466, P0498 and P0850.
+  `ExprKind::BlockProp`, `ExprKind::BlockOf` and `Place::BlockProp` are gone from the
+  core, and so are `host_ops::PROP_GET/SET/OF` (the 5b bridge): `prop.*` are now the
+  names of Manifold's nodes, which its glue rewrites as before.
+- `held.rs`: `me.Wand` as a `held` node lowered `Call` to `patina.held.<c>`, P0883 and
+  P0884; `held_item_name` (from `patina_ir::lower`) and `held_view` (from
+  `patina_sema::check`) moved with it. `ExprKind::HeldItem` is gone.
+- `LOOT_ROLL` is Manifold's (`forms::LOOT_ROLL`).
+- `patina-host`'s `read_manifold_checkout`, `read_engine_content` and
+  `ENGINE_CONTENT_DIR` are `patina_manifold::checkout::{read_bundle,
+  read_engine_content, ENGINE_CONTENT_DIR}`; 30 callers repointed.
+- The conserved unit's sema nodes are named for it: `ExprKind::ConservedVar`,
+  `ExprKind::ConservedHeld` and `ConservedUse` (were `AmountVar`, `AmountHeld`,
+  `AmountOp`); `Mint` keeps its name, which names no game.
+- `CORE_CODES` lost P0463, P0464, P0466, P0498, P0850, P0883 and P0884; Manifold's
+  `codes.in` gained them, and its error index now names `block_props.rs` as their
+  source.
+
+**Order, and why it is unchanged.** The dialect's member answer now comes before the
+core's rules, where `me.Wand` and P0884 came late. Every core rule between the two
+points was checked against the receivers they match: a narrowed value reaches only
+`world.Waves` first (a value with a `carrier` member), which `held::member` defers to;
+a struct's plain var reaches only its field lookup first, which `held::member` asks
+for. The oracle confirms it.
+
+**Verified.** Oracle, with the core linked: no difference in 261 cases, at the start,
+after the block-property move, after the held item and the checkout move, and at the
+end. Core `cargo test --workspace`: 432 passed, 0 failed (the toy's conformance on its
+three tiers among them). `hosts/bevy`: 7 passed. Manifold `cargo test --workspace`:
+2117 passed, 0 failed. Clippy `-D warnings`, `cargo fmt`, `split_tests.py --check` and
+`git diff --check` clean in all three workspaces. No new file over 1,000 lines.
+
+**Commits.** Core: the hooks and the moves out of the checker, IR and LSP; then
+`patina-host` without the Manifold checkout reader; then this log. Manifold: the
+dialect's `block_props` and `held` modules with their users, then `checkout`, pinned
+to the core's last commit.
+
+**Guard (game words / old names), before and after:** backend 9/4 and 9/4; cli 1/0
+and 1/0; db 135/164 and **132**/164; host 14/0 and 14/0; interp 29/35 and 29/35; ir
+123/89 and **90/85**; link 14/5 and 14/5; lsp 100/176 and **83**/176; sema 751/830 and
+**622/819**; toy 0/5 and 0/5. The allow file is regenerated to these counts.
+
+**Deferred, and why.**
+
+- **The found-block nodes** (`ThingBlock`, `BlockAs`, `BlockCentre`, `BlockCell`) and
+  **`ScriptCall`.** They are built by core features that stay (X5's queries over
+  `Ty::FoundBlock`; Q1's `Script` dispatch in `data.rs`), and the core's access and
+  upgrade rules read `ScriptCall` as "reaches anything". Moving the nodes alone would
+  add node flags for one user each; they move with their features.
+- **Fill waits and world edits** (`WORLD_FILL`, `WORLD_REPLACE`, `EDIT_REVERT`,
+  `fill_wait`, P0824, `WaitKind::Fill`), **realm** (`names_realm` … `realm_call`) and
+  **the editor's cell rules** (P0946 to P0948, with `Cx`'s cell, mask and drag
+  state). Each is a few hundred lines tied to the checker's call and wait paths and
+  its per-body fields; each needs a hook of its own (a wait kind, a receiver word, a
+  per-call check) and its own oracle run. Next in line, in that order.
+- **`Pat::Player`**: a pattern the IR lowers by kind in matches and suspension; it
+  needs a host-pattern mechanism, not a builder move.
+- **`surface_marks`** (item 3): not started.
+- **Interp leaks**: `world::Stub` still answers the `prop.*` op names (now
+  Manifold's) and `front::ASSETS` still names Manifold's asset kinds; as stage 5b
+  said, they stay until the toy shows what its tests need.
+- **Host entry names** (`patina.*`): unchanged; they wait for their nodes.
+- **e2e/manifold** was repointed (one caller) but not built, as in earlier stages.
+
+**Design calls the next stage must know.**
+
+- A dialect answers a member early and wholly; when a core rule must win for some
+  receivers, the dialect defers to it explicitly (as `held::member` does for
+  `world.Waves`), so the order is visible in the host's code.
+- A host place is two nodes and an interned key; anything that changes it says so
+  through `HostNode.reads`.
+- `NodeLowering::Call`'s callee is the node's first text value: a host names its
+  functions per node without the core knowing the scheme.
