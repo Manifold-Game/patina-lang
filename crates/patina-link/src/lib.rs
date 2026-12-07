@@ -16,11 +16,15 @@
 //! - [`guards`] and [`frames`]: the guards of calls onto another entity, and a
 //!   frame's fresh memory;
 //! - [`tasks`]: the task runtime a resumable function calls, over a state block;
-//! - [`entries`]: the functions this crate's code calls that a backend provides.
+//! - [`entries`]: the functions this crate's code calls that a backend provides;
+//! - [`abi`]: a host function called the way its WIT says, from the prelude's
+//!   declaration, with no lowering written for it by hand;
+//! - [`generic`]: a whole backend for a host described in data alone.
 //!
 //! This crate sits above `patina-wasm` and `patina-backend` and below every backend,
 //! so that the database and the language server, which only check, need none of it.
 
+pub mod abi;
 pub mod codec;
 pub mod entries;
 pub mod finish;
