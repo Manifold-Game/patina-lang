@@ -1,4 +1,4 @@
-# Agnostic core: where it stands (2026-12-07, after stage 12)
+# Agnostic core: where it stands (2026-12-07, after stage 13)
 
 A short status page for the [agnostic-core proposal](2026-12-06-agnostic-core.md). The
 proposal's stage log has the detail: every commit, test count and design call.
@@ -31,9 +31,10 @@ How a host plugs in:
 ## Not done
 
 - **Manifold words still named in the core.** The guard `crates/patina-syntax/tests/game_words.allow`
-  counts them, and the count may only shrink. Sema has 565, each with a written reason, then
-  db 132, ir 84, lsp 83 and the rest small. The largest groups are the found-block nodes and
-  `ScriptCall` (core features build them), the editor rules, and the side and audience words.
+  counts them, and the count may only shrink. After stage 13 (game words), sema has 323,
+  lsp 62, db 58, ir 29 and the rest small (486 in all, from 923). The largest group left is
+  `block`: the found-block nodes and types, `blocks.rs` and the language server's block
+  files. Then come `request`, `screen` and `team`. Each has a plan in the stage 13 log.
 - **`e2e/manifold` ran on 2026-12-07** (engine 71884f387, Enki 936e588): 544 passed, 3
   failed, 42 ignored over 168 binaries. The three are `magpie` tests that time out at
   1,200 ticks; they flake on the pre-split compiler too, with identical mod builds. Getting

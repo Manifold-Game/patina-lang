@@ -2757,3 +2757,152 @@ commits are not pushed, so `Cargo.lock`'s rev lines were edited by hand.
   unit's kind word when it is about one unit (`UnitSig::noun`); new core messages use
   these, never a host's literal word.
 - Two `on start` handlers both run: a decision, not a gap.
+
+### Stage 13: game words (2026-12-07)
+
+The game-word guard (`crates/patina-syntax/tests/game_words.rs`) counts Manifold's
+words in the core crates. This stage drove those counts down, group by group and
+largest first. Each word either moved to where it belongs (Manifold's dialect, its
+profile data or its backend) or, where it named a feature the core really has, took
+the core's own name for that feature. Words that stay have a written reason in the
+guard. The oracle was captured after each group and compared zero-diff against
+`baseline-4311470b.json` every time.
+
+**Built.**
+
+1. **Conserved types go by the core's name.** `amount` was Manifold's word for what
+   the core calls a conserved type (`KindClass::Conserved`). So `AmountSig` became
+   `ConservedSig`, `amounts_of` became `conserved_of`, `MemberOf::Amount` became
+   `MemberOf::Conserved`, and `ExprKind::Mint` holds a `kind`. P0415's clash message
+   takes the kind word from the profile (`kind_words(KindClass::Conserved)`). Two
+   spellings stay, because each is a saved format: the frame-layout text
+   (`suspend::type_text`, hashed into every saved frame) and the `amounts` line of the
+   reload shape.
+2. **What an editor offers is the host's to say.** `patina-sema/src/editor.rs`
+   (Manifold's editor member tables) moved to Manifold
+   (`dialect/editor_members.rs`). The language server asks the new hook
+   `Dialect::offers(code, Offer)` whether to offer a member, var or setting in a
+   unit's code. The default offers everything.
+3. **The language server reads the profile, not Manifold's spellings.** Event
+   completion uses the profile's `hears` prefixes (`prefix`, `also`), not the strings
+   `"Block."` and `"Item."`. Hover and signature help use the new profile table
+   `written_as` (`SurfaceProfile::written_as`, merged like every other table). It
+   records the name a member is written under when that differs from its binding.
+   Manifold's `surface.json` maps `block_as` to `block_at` and `open_block_screen` to
+   `open_screen`. In the IR, a frame's `brush` became `tool`, after
+   `KindClass::Tool`.
+4. **The core's own senses, spelled as its own.** A braced statement list is
+   `statements`, not `block`. A unique value's copy requests are `copies_wanted`, and
+   the row codec's cap is `MOST_ELEMENTS`. The IR's `SPAWN` alias is gone in favour
+   of `START_TASK`. The guard now knows the senses that belong to the core or to a
+   dependency: the IR's and wasm's blocks in `patina-link`, the syntax tree's
+   `ContextBlock`, `items_of`, and wit_parser's `WorldItem`.
+5. **Sides and audiences by the core's roles.** The core already had
+   `SideRole::Authority`, `SideRole::Local` and `ModifierClass::Rollback` and
+   `Replicate`. The checker now uses those names:
+   - `UnitSig.client`, `Run.client` and `HostMember.client` became `local_side`, and
+     `set_client` became `set_local_side`.
+   - `Audience::Server` became `Audience::Authority`, and `client_readable` became
+     `local_readable`.
+   - `Predicted` became `RollbackUse`, whose `Server` variant is now `Authority`. A
+     handler's `predicted` became `rollback`, and `set_predicted` became
+     `set_rollback`.
+   - In `patina-host`'s description, `predicted_of`, `assets_predicted` and
+     `asset_predicted` became `rollback_of`, `rollback_assets` and `rollback_asset`.
+     The JSON keys the host writes are unchanged.
+   - In the prelude, `server_assets` became `authority_assets`.
+   - `HostBinding.server_only` became `authority_only`, and the interpreter's
+     `server` flag became `authority`.
+   - `Words::sync` and `SyncSpec` became `Words::replicate` and `ReplicateSpec`.
+
+**Counts** (game words per crate, from `game_words.allow`):
+
+| Crate | Before | After |
+|---|---|---|
+| patina-sema | 565 | 323 |
+| patina-db | 132 | 58 |
+| patina-ir | 84 | 29 |
+| patina-lsp | 83 | 62 |
+| patina-interp | 21 | 0 |
+| patina-link | 14 | 3 |
+| patina-host | 14 | 4 |
+| patina-backend | 9 | 7 |
+| patina-cli | 1 | 0 |
+| Total | 923 | 486 |
+
+The old names (`component`) are unchanged (sema 789, lsp 176, db 164, ir 85): they
+are a separate rename, outside this stage. Every count came from the guard's own
+regeneration (`PATINA_REGEN_GAME_WORDS=1`), never by hand.
+
+**Commits.**
+
+Core (`exp/agnostic-words`, from 86093a43):
+
+- f56b724d `sema, ir, db: conserved types go by the core's name, not Manifold's `amount``
+- 1673db72 `sema, lsp: what an editor offers is the host's to say, not Manifold's in the core`
+- 93145ad4 `sema, ir, link: the core's own senses spelled as its own`
+- 7bc61737 `sema, host, interp, db: sides and audiences go by the core's roles`
+- this log and the status page.
+
+Manifold (`exp/agnostic-words`, from 39d6832): e3af0b6 (the conserved rename's
+callers), 00d11f9 (the editor tables, `Dialect::offers` and `written_as`), c3ebfa2
+(`START_TASK`), 09ef4b8 (the side and audience names), then the pin on this log's
+commit. Nothing is pushed, so `Cargo.lock`'s rev lines were edited by hand.
+
+**Verified.**
+
+- The oracle after each group (`g1-conserved`, `g2-editor`, `g3-lsp`,
+  `g4-senses`, `g5-sides`): no difference in 261 cases against
+  `baseline-4311470b.json`.
+- Core `cargo test --workspace`: 453 passed, 0 failed (452 before; the new test is
+  `a_member_is_written_under_another_name`). Toy conformance passes on all three tiers
+  (27 programs, 17 mistakes).
+- `hosts/bevy` `cargo test` on Rust 1.97.1: 10 passed, 0 failed.
+- Manifold `cargo test --workspace` with the core linked: 2117 passed, 0 failed. Its
+  language-server tests passed after the language-server step.
+- Clippy `-D warnings` on both workspaces and `hosts/bevy`, `cargo fmt`,
+  `split_tests.py --check` and `git diff --check`: all clean. No new file is over
+  1,000 lines (`editor_members.rs` is 140).
+
+**Left, with a plan for each.**
+
+- **`block`** (sema 228, lsp 43, db 24, ir 21, link 3), the largest group left.
+  - `blocks.rs`, the `BlockSig`/`ItemSig` bridges and the block definitions in
+    `Assets` move to Manifold's dialect and backend.
+  - The found-block nodes and types (`Ty::FoundBlock`, `BlockState`, X5's queries)
+    become host types, behind a host IR-lowering seam that keeps the bytes identical.
+    That is oracle-gated.
+  - The language server's block-file features go behind a host editor hook, shaped
+    like `offers`.
+- **`request`** (sema 30, db 2): `on request` becomes a trigger family the profile
+  declares, with its sender and record. The checker's request rules move into the
+  dialect.
+- **`screen`** (db 19, lsp 14, backend 6, sema 1): screen files become a generic host
+  data kind, named in the profile (its directory and schema). The db, language server
+  and backend then read it by the profile's name.
+- **`team`** (sema 16, lsp 1): `Audience::Team` becomes a group audience the profile
+  declares. A unit named where a `TeamKind` is wanted (P0219, the `team_kind` asset)
+  moves to the dialect's resolve hook.
+- **`item`, `realm`, `guest:`, `spawn`, `loot`**: each moves with its feature.
+  - item (sema 15, ir 5, lsp 2, db 1): the held-item check moves to the dialect.
+  - realm (sema 10, db 3): realm components and their events move to the dialect.
+  - `guest:` targets (8): each gets a lowering flag.
+  - spawn (5) and loot (3, lsp 2).
+- **Kept, with the reason in the guard:**
+  - `editor`, the core's side role;
+  - the frame-layout `amount` and the reload shape's `amounts` and `server` lines,
+    which are saved formats;
+  - the host description's `predicted` column, a key the host writes;
+  - the IR's `sync` remote part, which leaves when the profile names remote parts.
+
+**Design calls the next stage must know.**
+
+- A host's editor rules sit behind `Dialect::offers`. The core's editor support
+  stays generic (`SideRole::Editor`), and what a unit's code may reach there is the
+  dialect's to say.
+- A name a member is written under that differs from its binding is profile data
+  (`written_as`), not a constant in the language server.
+- When a word names a feature the core has, it takes the name of the core's existing
+  role or class (`Authority`, `Local`, `Rollback`, `Replicate`, `Conserved`, `Tool`).
+  It never takes a synonym chosen only to avoid the guard. A saved or host-written
+  format keeps its spelling, and the guard gives the reason.
