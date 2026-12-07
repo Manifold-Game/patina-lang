@@ -99,6 +99,10 @@ pub(crate) trait BodyChecker {
     ) -> Expr;
     /// The mod's attached unit the code names `name`, by its index.
     fn unit_named(&self, name: &str) -> Option<usize>;
+    /// Where a host's rule said an error a later one would only repeat.
+    fn quiet(&self) -> Option<TextRange>;
+    /// Set where a later error would only repeat one a host's rule said.
+    fn set_quiet(&mut self, at: Option<TextRange>);
     /// A call of unit `unit`'s function `name` on another carrier, `receiver`.
     fn remote_call(
         &mut self,
@@ -392,6 +396,19 @@ impl<'a> BodyApi<'a> {
         self.ck.missing(member, at)
     }
 
+    /// Where a host's rule has said an error that a later one there would only
+    /// repeat ([`Self::set_quiet`]), if anywhere.
+    pub fn quiet(&self) -> Option<TextRange> {
+        self.ck.quiet()
+    }
+
+    /// Say that an error at `at` is said already: the core drops a later error of
+    /// the body at that range (Manifold's handle `sets:` naming a var, s3, is not
+    /// also a type mismatch [E5]). `None` forgets it.
+    pub fn set_quiet(&mut self, at: Option<TextRange>) {
+        self.ck.set_quiet(at);
+    }
+
     /// `value` must carry unit `unit` (`why` says what needs it): P0212 where it is
     /// known not to, as a parameter's `with` asks.
     pub fn must_carry(&mut self, value: &Expr, unit: &str, why: String) {
@@ -503,4 +520,24 @@ impl CallHow {
     pub fn handled(&self) -> bool {
         self.0.handled
     }
+}
+
+/// Where the core is in checking a call of a host member, at each call of
+/// [`super::Dialect::host_call`].
+pub enum HostCallStep<'a> {
+    /// Before the arguments are checked: the member, and the arguments as written
+    /// (a rule about how one is written, said before its type is).
+    Before {
+        member: &'a HostMember,
+        args: &'a [ast::Arg<'a>],
+    },
+    /// The arguments are checked, and the call is about to be built: what it is
+    /// called on, the member, the checked arguments, and where the member's name
+    /// is written. A refusal leaves the call of no type.
+    Checked {
+        receiver: &'a Expr,
+        member: &'a HostMember,
+        args: &'a [Expr],
+        at: TextRange,
+    },
 }

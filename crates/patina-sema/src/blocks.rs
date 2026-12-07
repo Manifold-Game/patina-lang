@@ -1041,7 +1041,7 @@ pub fn timer_fixed(h: ast::Handler<'_>, words: Words<'_>, sig: &UnitSig) -> Vec<
 
 /// A number, a quantity in seconds, a setting's value (its definition's, else its
 /// default) or arithmetic of them.
-pub(crate) fn number(e: ast::Expr<'_>, sig: &UnitSig) -> Option<f64> {
+pub fn number(e: ast::Expr<'_>, sig: &UnitSig) -> Option<f64> {
     match e.kind() {
         ExprKind::Literal(t) => match t.kind {
             // A count of ticks: how long one is is the world's to say.

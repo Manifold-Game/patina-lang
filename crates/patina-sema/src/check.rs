@@ -139,14 +139,9 @@ pub fn check_body(cx: CheckCx<'_>, component: usize, body: BodySyntax<'_>) -> Ch
         map_ok: false,
         member_mod: None,
         taken: Vec::new(),
-        cell: false,
-        mask: false,
-        cell_at: None,
         quiet: None,
-        drag_refused: false,
         ticks_ok: false,
         start_args: false,
-        brush_fix: None,
         event: String::new(),
         host: Box::new(()),
         host_waits: true,
@@ -203,13 +198,6 @@ pub fn check_body(cx: CheckCx<'_>, component: usize, body: BodySyntax<'_>) -> Ch
             c.kind = BodyKind::Fn;
             if computes_only(comp.holder) && !sig.acts {
                 c.computes = Some(sig.name.clone());
-            }
-            // A brush's per-position code: `cell`, and its `mask` [E3; brush-mask].
-            c.cell = comp.is(KindClass::Tool) && (sig.name == "cell" || sig.name == "mask");
-            c.mask = comp.is(KindClass::Tool) && sig.name == "mask";
-            // s2's fix (`edit.set(at, b)` is `return b`) is `cell`'s: a mask gives a bool.
-            if c.cell && !c.mask {
-                c.cell_at = sig.params.first().map(|p| p.name.clone());
             }
             (
                 &sig.params,
@@ -597,6 +585,14 @@ impl crate::dialect::BodyChecker for Cx<'_> {
         self.component_named(name)
     }
 
+    fn quiet(&self) -> Option<TextRange> {
+        self.quiet
+    }
+
+    fn set_quiet(&mut self, at: Option<TextRange>) {
+        self.quiet = at;
+    }
+
     fn remote_call(
         &mut self,
         receiver: Expr,
@@ -795,28 +791,16 @@ struct Cx<'a> {
     /// of it is changed through them as through `entity.Door` [the owner's
     /// decision, 2026-12-05].
     taken: Vec<LocalId>,
-    /// A brush's `cell` or `mask` [E3]: it works out one position's answer (the
-    /// block it becomes, or whether the brush paints it), and changes nothing.
-    cell: bool,
-    /// That function is the brush's `mask` [E3; brush-mask]: its words say so.
-    mask: bool,
-    /// `cell`'s position parameter's name: `edit.set` of it is `return` (s2's fix).
-    cell_at: Option<String>,
-    /// Where a refusal was said that a later error would only repeat: a handle's
-    /// `sets:` naming a var is s3, not also a type mismatch [E5].
+    /// Where a host's rule said an error that a later one there would only repeat
+    /// ([`crate::dialect::BodyApi::set_quiet`]): Manifold's handle `sets:` naming a
+    /// var is s3, not also a type mismatch [E5].
     quiet: Option<TextRange>,
-    /// The handle's drag being checked was refused before its arguments were.
-    drag_refused: bool,
     /// Checking a block timer's interval, where a count of ticks (`20t`) is the
     /// engine's to time [B4; blocks-1b].
     ticks_ok: bool,
     /// Checking a started call's arguments, which the run works out before the
     /// task starts (`start ring(count_ropes())`).
     start_args: bool,
-    /// The quick fix of a brush's world edit (P0946), worked out from the written
-    /// call before its arguments are checked: the host function it is for, what
-    /// replaces the callee, and the edits to its arguments ([`brush_edit_fix`]).
-    brush_fix: Option<(String, &'static str, Vec<crate::diag::Edit>)>,
     /// The event a handler hears; empty for a function.
     event: String,
     /// The host's own state for the body ([`crate::dialect::Dialect::enter_body`]).
@@ -6759,11 +6743,6 @@ impl Cx<'_> {
         }
         // A value the host names on its own: `world`, `Side`.
         if let Some(g) = self.cx.prelude.global(&t.text).cloned() {
-            // s2: `cell` works out a block; the stroke is `on stroke`'s [E3, E4].
-            if self.cell && g.target.as_deref() == Some(crate::editor::EDIT) {
-                self.edit_in_cell(t.range);
-                return error_expr(range);
-            }
             let missing = self.missing(&g, t.range);
             return Expr {
                 kind: ExprKind::HostCall {
@@ -7133,7 +7112,10 @@ impl Cx<'_> {
         member: Box<crate::prelude::HostMember>,
         args: &[ast::Arg<'_>],
     ) -> Option<Box<HostFn>> {
-        self.host_precheck(&member, args);
+        self.host_call_step(crate::dialect::HostCallStep::Before {
+            member: &member,
+            args,
+        });
         let Some(member) = self.memory_member(member, args) else {
             self.args_alone(Some(args));
             return None;
@@ -9841,9 +9823,16 @@ impl Cx<'_> {
         at: TextRange,
         range: TextRange,
     ) -> Expr {
-        // Editor code's calls [E4, E5]: s1, a brush's change to the world, and s3, a
-        // handle's drag that names no setting.
-        if self.component.on_editor() && self.editor_call_refused(&receiver, &member, &args, at) {
+        // The host's rules for the call, its arguments checked (Manifold's editor
+        // code: a brush's change to the world, a handle's drag that names no
+        // setting [E4, E5]).
+        let step = crate::dialect::HostCallStep::Checked {
+            receiver: &receiver,
+            member: &member,
+            args: &args,
+            at,
+        };
+        if self.host_call_step(step) {
             return error_expr(range);
         }
         // The host is given a struct, by its type's name; a trait value (a generic
@@ -12221,9 +12210,6 @@ impl Cx<'_> {
                 if self.member_through_self(base, name) {
                     return error_expr(range);
                 }
-                if self.cell {
-                    self.cell_edit_set(base, name, args, range);
-                }
                 let receiver = self.receiver(base);
                 self.chained(base, receiver, name, Some(args), range, how)
             }
@@ -13954,113 +13940,6 @@ impl Cx<'_> {
         }
     }
 
-    /// s2: `edit` in a brush's `cell` [E3, E4]. Said already, with its fix, when it
-    /// is `edit.set` of the cell's own position ([`Self::cell_edit_set`]).
-    #[inline(never)]
-    fn edit_in_cell(&mut self, at: TextRange) {
-        if self.quiet == Some(at) {
-            self.quiet = None;
-            return;
-        }
-        let mask = self.mask;
-        self.report(diag(|| cell_edit(at, mask)));
-    }
-
-    /// s2 with its fix: `edit.set(at, block)` in `cell`, where `at` is the cell's own
-    /// position, is `return block` [E3].
-    #[inline(never)]
-    fn cell_edit_set(
-        &mut self,
-        base: ast::Expr<'_>,
-        name: &SyntaxToken,
-        args: &[ast::Arg<'_>],
-        range: TextRange,
-    ) {
-        let AK::Name(t) = base.kind() else {
-            return;
-        };
-        let edits = self
-            .cx
-            .prelude
-            .global(&t.text)
-            .is_some_and(|g| g.target.as_deref() == Some(crate::editor::EDIT));
-        if !edits || name.text != "set" || args.len() != 2 {
-            return;
-        }
-        let labelled = |a: &ast::Arg<'_>, want: &str| a.label().is_none_or(|l| l.text == want);
-        if !labelled(&args[0], "at") || !labelled(&args[1], "block") {
-            return;
-        }
-        let own = match args[0].value().map(|v| v.kind()) {
-            Some(AK::Name(a)) => Some(&a.text) == self.cell_at.as_ref(),
-            _ => false,
-        };
-        let Some(block) = args[1].value() else {
-            return;
-        };
-        if !own {
-            return;
-        }
-        let at = t.range;
-        let insert = format!("return {}", block.0.text());
-        self.report(diag(|| {
-            cell_edit(at, false).fix("Return the block", range, insert)
-        }));
-        self.quiet = Some(at);
-    }
-
-    /// s1: a host member of the world that changes it, in a brush's code: refused,
-    /// since a brush changes the world through its stroke [E4]. True when refused
-    /// (reported).
-    #[inline(never)]
-    fn brush_world_change(
-        &mut self,
-        receiver: &Expr,
-        member: &crate::prelude::HostMember,
-        at: TextRange,
-    ) -> bool {
-        if member.reads || Some(member.receiver) != self.cx.prelude.host_ty("World") {
-            return false;
-        }
-        let block_edit = member
-            .fails
-            .is_some_and(|f| Some(f) == self.cx.prelude.host_ty("EditError"));
-        let whole = TextRange::new(receiver.range.start.min(at.start), at.end);
-        let name = member.name.clone();
-        // The stroke's own form of the call: its callee, then its arguments' labels.
-        let (callee, mut edits) = match self.brush_fix.take() {
-            Some((target, callee, edits)) if member.target.as_deref() == Some(target.as_str()) => {
-                (callee, edits)
-            }
-            _ => ("edit.set", Vec::new()),
-        };
-        edits.insert(
-            0,
-            crate::diag::Edit {
-                range: whole,
-                insert: callee.to_string(),
-                file: None,
-            },
-        );
-        self.report(diag(|| {
-            if block_edit {
-                Diagnostic::error("P0946", at, "In a brush, edits go to the stroke: `edit.`")
-                    .help("Then the whole stroke previews before you let go, commits as one change, and undoes in one step.")
-                    .fix_edits(format!("Use {callee}"), edits)
-            } else {
-                Diagnostic::error(
-                    "P0946",
-                    at,
-                    format!(
-                        "a brush changes the world only through its stroke, and `{name}` would change the game"
-                    ),
-                )
-                .help("a brush paints with `edit.`: the stroke previews, commits as one change and undoes in one step")
-            }
-        }));
-        true
-    }
-
     /// `.up`: a direction, one metre long, as the prelude's `Vec3.up` [E5].
     #[inline(never)]
     fn direction(&mut self, n: &SyntaxToken, range: TextRange) -> Expr {
@@ -14089,178 +13968,14 @@ impl Cx<'_> {
         }
     }
 
-    /// Editor code's host calls refused [E4, E5]: in a brush, s1 (a change to the
-    /// world, [`Self::brush_world_change`]); in a gizmo, a handle's drag whose
-    /// `sets:` is no setting ([`Self::drag_sets`]). True when refused (reported).
+    /// The host's rules for a host call at `step` ([`crate::dialect::Dialect::host_call`]):
+    /// true when refused (said why). Out of line (call K): it is asked on every
+    /// host call, a level of the nested calls.
     #[inline(never)]
-    fn editor_call_refused(
-        &mut self,
-        receiver: &Expr,
-        member: &crate::prelude::HostMember,
-        args: &[Expr],
-        at: TextRange,
-    ) -> bool {
-        if self.component.is(KindClass::Tool) {
-            return self.brush_world_change(receiver, member, at);
-        }
-        self.quiet = None;
-        if std::mem::take(&mut self.drag_refused) {
-            return true;
-        }
-        member.target.as_deref() == Some(crate::editor::DRAG) && !self.drag_sets(member, args)
-    }
-
-    /// What is checked of a host call before its arguments are: `block.near`'s
-    /// `within` [B6], and a handle's `sets:` in a gizmo, said as s3 before the
-    /// argument's type is (P0948) [E5].
-    #[inline(never)]
-    fn host_precheck(&mut self, member: &crate::prelude::HostMember, args: &[ast::Arg<'_>]) {
-        match member.target.as_deref() {
-            Some("guest:block.near") => self.near_within(args),
-            Some(t @ ("guest:input.held" | "guest:input.value")) => self.input_action(t, args),
-            Some(t @ ("guest:world.set_block" | "guest:world.break_block"))
-                if self.component.is(KindClass::Tool) =>
-            {
-                let (callee, edits) = brush_edit_fix(t, args);
-                self.brush_fix = Some((t.to_string(), callee, edits));
-            }
-            Some(crate::editor::DRAG) if self.component.is(KindClass::AttachmentFor) => {
-                let sets = args
-                    .iter()
-                    .find(|a| a.label().is_some_and(|l| l.text == "sets"))
-                    .and_then(|a| a.value());
-                let Some(AK::Name(t)) = sets.map(|v| v.kind()) else {
-                    return;
-                };
-                let Some((v, _)) = self.component.var(&t.text) else {
-                    return;
-                };
-                let want = member
-                    .params
-                    .iter()
-                    .find(|p| p.name == "sets")
-                    .map(|p| p.ty);
-                let fix = self
-                    .component
-                    .settings
-                    .iter()
-                    .find(|s| Some(s.ty) == want)
-                    .map(|s| s.name.clone());
-                let name = self.component.vars[v].name.clone();
-                let at = t.range;
-                self.report(diag(|| {
-                    let d = Diagnostic::error(
-                        "P0948",
-                        at,
-                        format!("Handles set settings (`let`), and `{name}` is state (`var`)."),
-                    )
-                    .help("State belongs to the running game. Handles change what a designer would type in the inspector.");
-                    match fix {
-                        Some(f) => d.fix(format!("Set {f}"), at, f),
-                        None => d,
-                    }
-                }));
-                self.quiet = Some(at);
-                self.drag_refused = true;
-            }
-            _ => {}
-        }
-    }
-
-    /// `input.held(@a)` and `input.value(@a)` [P1, D5; client-team]: a Local action is
-    /// client code's alone (P0514), and a button has no value to read (P0515). An
-    /// action whose declaration says neither is let through.
-    fn input_action(&mut self, target: &str, args: &[ast::Arg<'_>]) {
-        let Some((key, at)) = args
-            .first()
-            .and_then(|a| a.value())
-            .and_then(|v| match v.kind() {
-                AK::Literal(t) if t.kind == SyntaxKind::Asset => {
-                    Some((t.text.trim_start_matches('@').to_string(), t.range))
-                }
-                _ => None,
-            })
-        else {
-            return;
-        };
-        let value = target == "guest:input.value";
-        if self.component.client.is_none() && self.cx.assets.has(&key, "action_local") {
-            let what = if value { "input.value" } else { "input.held" };
-            let words = self.cx.prelude.words();
-            self.report(diag(|| {
-                crate::diag::common::local_action(words, at, &key, what)
-            }));
-        }
-        if value && self.cx.assets.has(&key, "action_button") {
-            self.report(diag(|| {
-                Diagnostic::error(
-                    "P0515",
-                    at,
-                    format!("`@{key}` is a button: it has no value, only whether it is held"),
-                )
-                .help(format!("write `input.held(@{key})`; `value` reads an axis"))
-            }));
-        }
-    }
-
-    /// `.drag(sets: open_angle, …)`: the setting of the gizmo's component the handle
-    /// sets, by its bare name. A handle sets what a designer would type in the
-    /// inspector, never state (s3) [E5]. False when it is refused (reported).
-    fn drag_sets(&mut self, member: &crate::prelude::HostMember, args: &[Expr]) -> bool {
-        let Some(i) = member.params.iter().position(|p| p.name == "sets") else {
-            return true;
-        };
-        let Some(given) = args.get(i) else {
-            return true;
-        };
-        let want = member.params[i].ty;
-        let fix = self
-            .component
-            .settings
-            .iter()
-            .find(|s| s.ty == want)
-            .map(|s| s.name.clone());
-        let component = self
-            .component
-            .for_type
-            .as_ref()
-            .map_or_else(|| self.component.name.clone(), |g| g.0.clone());
-        let at = given.range;
-        match given.kind {
-            ExprKind::Setting(_) => true,
-            // A mistake in it is said already.
-            ExprKind::Error => false,
-            ExprKind::Var(v) => {
-                let name = self.component.vars[v].name.clone();
-                self.report(diag(|| {
-                    let d = Diagnostic::error(
-                        "P0948",
-                        at,
-                        format!("Handles set settings (`let`), and `{name}` is state (`var`)."),
-                    )
-                    .help("State belongs to the running game. Handles change what a designer would type in the inspector.");
-                    match fix {
-                        Some(f) => d.fix(format!("Set {f}"), at, f),
-                        None => d,
-                    }
-                }));
-                false
-            }
-            _ => {
-                self.report(diag(|| {
-                    let d = Diagnostic::error(
-                        "P0952",
-                        at,
-                        format!("`sets:` names a setting of `{component}`, which the handle sets"),
-                    );
-                    match fix {
-                        Some(f) => d.fix(format!("Set {f}"), at, f),
-                        None => d,
-                    }
-                }));
-                false
-            }
-        }
+    fn host_call_step(&mut self, step: crate::dialect::HostCallStep<'_>) -> bool {
+        let dialect = self.cx.dialect;
+        let mut api = crate::dialect::BodyApi::new(self);
+        dialect.host_call(&mut api, step) == crate::dialect::Verdict::Refused
     }
 
     /// `random(from: trees)`: one of the list's items, drawn as `random(in:)` draws
@@ -14322,28 +14037,6 @@ impl Cx<'_> {
             ty: item,
             range,
         }
-    }
-
-    /// `block.near(@kind, within: 4)`: how far is a number or one of the block's
-    /// settings, from 1 to 16 blocks, the farthest the engine looks [B6, E4].
-    fn near_within(&mut self, args: &[ast::Arg<'_>]) {
-        let given = args
-            .iter()
-            .find(|a| a.label().is_some_and(|l| l.text == "within"))
-            .or_else(|| args.get(1).filter(|a| a.label().is_none()))
-            .and_then(|a| a.value());
-        let Some(v) = given else {
-            return;
-        };
-        let said = match crate::blocks::number(v, self.component) {
-            Some(x) if x.fract() != 0.0 || (1.0..=16.0).contains(&x) => return,
-            Some(x) => format!("`near` looks from 1 to 16 blocks away, and this is {x}"),
-            None => "`near` looks a fixed distance: a number from 1 to 16, or one of the block's settings".to_string(),
-        };
-        let at = v.range();
-        self.report(diag(|| {
-            Diagnostic::error("P0476", at, said).help("as in `block.near(@base:water, within: 4)`")
-        }));
     }
 
     /// Whether `e` is `old.<name>` in an upgrade.
@@ -16425,43 +16118,6 @@ fn waits_in(body: &[Stmt]) -> bool {
     waits
 }
 
-/// The unit a plain number is offered where a quantity of type `want` is wanted.
-/// The quick fix of a brush's world edit (P0946), from the call as written: the
-/// stroke's function that replaces it and the edits to its arguments.
-/// `world.set_block(p, to: b)` is `edit.set(p, block: b)`; `world.break_block(p)` is
-/// `edit.clear(p)`, which has no `drops:` (a stroke's clear leaves nothing behind).
-fn brush_edit_fix(target: &str, args: &[ast::Arg<'_>]) -> (&'static str, Vec<crate::diag::Edit>) {
-    let mut edits = Vec::new();
-    if target == "guest:world.set_block" {
-        for l in args
-            .iter()
-            .filter_map(|a| a.label())
-            .filter(|l| l.text == "to")
-        {
-            edits.push(crate::diag::Edit {
-                range: l.range,
-                insert: "block".to_string(),
-                file: None,
-            });
-        }
-        return ("edit.set", edits);
-    }
-    for (i, a) in args.iter().enumerate().skip(1) {
-        let drops = match a.label() {
-            Some(l) => l.text == "drops",
-            None => i == 1,
-        };
-        if drops {
-            edits.push(crate::diag::Edit {
-                range: TextRange::new(args[i - 1].range().end, a.range().end),
-                insert: String::new(),
-                file: None,
-            });
-        }
-    }
-    ("edit.clear", edits)
-}
-
 /// The maths functions [P7], called by their bare names.
 pub const MATHS_NAMES: [&str; 11] = [
     "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "exp", "ln", "pow", "sqrt",
@@ -17029,18 +16685,6 @@ fn upgrade_rules(body: &[Stmt], comp: &UnitSig, diags: &mut Vec<Diagnostic>) {
         }
     }
     sets(body, comp, diags);
-}
-
-/// s2's words: `edit` in a brush's `cell`, or its `mask` [E3, E4; brush-mask].
-fn cell_edit(at: TextRange, mask: bool) -> Diagnostic {
-    let message = if mask {
-        "`mask` only works things out: return whether the brush paints here instead."
-    } else {
-        "`cell` only works things out: return the new block instead."
-    };
-    Diagnostic::error("P0947", at, message).help(
-        "It runs on thousands of cells at once, in any order, so it can't change anything itself.",
-    )
 }
 
 impl Cx<'_> {

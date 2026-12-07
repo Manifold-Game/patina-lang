@@ -21,6 +21,7 @@
 //! | [`Dialect::resolve`] | a name, member or call: before the core's own reading, or where it found none | [`BodyApi`], [`Query`] |
 //! | [`Dialect::place`] | an assignment to `base.field` | [`BodyApi`], [`PlaceAnswer`] |
 //! | [`Dialect::wait_for`] | `wait e`, before the core reads `e` as an event | [`BodyApi`], [`WaitFor`] |
+//! | [`Dialect::host_call`] | a host member's call, before and after its arguments are checked | [`BodyApi`], [`HostCallStep`] |
 //! | [`Dialect::effect`] | the checker meets an effect it judges at the site | [`BodyApi`], [`EffectAtom`] |
 //! | [`Dialect::finish_body`] | a body's check ends | [`BodyApi`] |
 //! | [`Dialect::made_bodies`] | every body is checked | [`MadeIn`] |
@@ -92,7 +93,7 @@ mod body;
 mod codes;
 
 pub(crate) use body::BodyChecker;
-pub use body::{BodyApi, CallHow, HostCall, HostForm, HostFormCall, WaitFor};
+pub use body::{BodyApi, CallHow, HostCall, HostCallStep, HostForm, HostFormCall, WaitFor};
 
 pub use api::{
     BodyHead, BodyIn, BodyStart, EffectAtom, EffectSite, HandlerEffects, HandlerForm, HandlerHead,
@@ -201,6 +202,17 @@ pub trait Dialect: Send + Sync {
     fn wait_for(&self, cx: &mut BodyApi<'_>, wait: WaitFor<'_>) -> Option<crate::thir::Expr> {
         let _ = (cx, wait);
         None
+    }
+
+    /// A call of a host member, at each [`HostCallStep`]: before its arguments are
+    /// checked (a rule about how one is written), and once they are, before the
+    /// call is built, where [`Verdict::Refused`] (said why) leaves the call of no
+    /// type (Manifold's editor code: a brush changes the world only through its
+    /// stroke). The answer before the arguments is not read.
+    #[inline(never)]
+    fn host_call(&self, cx: &mut BodyApi<'_>, step: HostCallStep<'_>) -> Verdict {
+        let _ = (cx, step);
+        Verdict::Pass
     }
 
     /// How a message names the list `e` is, where the host has a name for it
