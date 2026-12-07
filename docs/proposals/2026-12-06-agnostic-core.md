@@ -2316,3 +2316,125 @@ and 1/0; db 132/164 and 132/164; host 14/0 and 14/0; interp 29/35 and **21**/35;
   host adds a waited job with no core change.
 - A surface mark is a word on a line, read back by the line its item's name is on;
   the core knows no mark's meaning, only whether losing it breaks.
+
+### Stage 10: waits and tasks on generic hosts (2026-12-07)
+
+The design is the section "Paused calls on a generic host (stage 10)" above,
+committed before the code. What was built follows it; where the code taught
+something, the difference is below.
+
+**Built.**
+
+1. **The host's words** (`patina-host`). `guest.tasks` (`resume`, `wake`, `rate`,
+   `cancel`) and `guest.snapshot` (`save`, `load`) parse into `GuestTasks` and
+   `GuestSnapshot`; the generic backend checks each against the world when the host
+   loads (`generic::tasks_load`): `resume` is `func(now: s64)` (`func(handle: u64, now:
+   s64)` on a host of instances), `wake` the same shape, `cancel` a prelude member
+   `host fn Task.cancel()`, `save-state` `func() -> list<u8>` and `load-state`
+   `func(state: list<u8>)`. A snapshot on a host of instances is refused (the host
+   already holds the bytes).
+2. **Paused calls in the generic backend** (`patina-link`, `generic::paused`). The
+   core task runtime (`patina_link::tasks`) runs over one state block per resumed
+   call, as on Manifold. Around it: a table of the run's tasks (id, wake, unit,
+   every, cancelled, fresh, frames), filled from each unit's state when a run or a
+   resume starts and written back after the unit's vars when it ends
+   (`paused::section`: a count of starts, then each task and its frames, each frame
+   its function, site, layout and bytes, checked against the mod's sites on the way
+   in). The backend defines the core's `START_TASK` entry that `start` calls, the
+   cancel member is rewritten to the backend's own cancel, and `resume` runs the
+   pass. A mod with no code that waits keeps stage 9a's format and exports a
+   `resume` that does nothing.
+3. **The toy host** (`hosts/toy`, `patina-toy`). Ten ticks a second; the runner
+   resumes after each tick's bodies when the wake has come, and `// run: reload N`
+   saves, re-instantiates and loads after tick N. The interpreter tier resumes the
+   world's tasks the way the pass does (due set first, in start order, T5 release),
+   and keeps its world on a reload (it has no instance to save; tiers 2 and 3 do).
+   Four conformance cases: `wait_time`, `wait_first` (with `wait until`), `tasks`
+   (start, cancel, a waiting timer), `wait_reload` (locals across two reloads).
+4. **The Bevy host** (`hosts/bevy`). Milliseconds of `Time::elapsed`; each entity's
+   `Script` keeps its wake beside its state, and after a frame's handlers the plugin
+   resumes every entity whose wake has come. Headless tests: a script that waits a
+   second and despawns, two entities pulsing on their own clocks until cancelled; a
+   test compiles the README's waiting example.
+
+**Differences from the design.**
+
+- `load-state` tells the host the loaded state's wake: it runs an empty run after
+  the load (the state read in, nothing run, the wake told even if unchanged), so a
+  host that loads a save doesn't have to guess when to resume.
+- A paused call dropped when the state is read (its code moved) was one the host
+  was told of, so that run's end tells the host its wake again, changed or not.
+- The refusal of a wait a generic host can't wake names the reason first (an
+  event's wait also calls `patina.event.take.*`, which sorted before the task
+  runtime's names); it is still reported as P0990, like every link refusal of the
+  generic backend (below).
+- `patina_ir::lower::SPAWN` is `START_TASK`, the core's word for it; `SPAWN` stays
+  as a bridge for Manifold's backend (`// bridge(stage 10)`), so the game-word guard
+  counts nothing new in `patina-link`. `patina_sema` re-exports `timer_body_name`
+  and `timer_task_var`.
+
+**Commits.**
+
+Core (`exp/agnostic-core`):
+
+- 15aba266 `proposal: paused calls on a generic host, the stage 10 design`
+- 9f43778a ``generic backend: paused calls kept in a unit's state, resumed by the
+  host's `resume` ``
+- 4d2588e1 `toy host: resume paused calls each tick; wait, wait first, tasks and a
+  reload on three tiers`
+- 2767daa4 ``bevy host: paused calls resume on later frames by Bevy's `Time` ``
+- 85f534f7 ``generic backend: a paused call whose code moved tells the host again; the
+  core names a task's start `START_TASK` ``
+- this log.
+
+Manifold (`exp/agnostic-core`): a648412 `Pin the core at 85f534f7 (stage 10)`. The
+commit is not pushed, so `Cargo.lock`'s rev lines were edited by hand.
+
+**Verified.**
+
+- Oracle, with the core linked into Manifold at 85f534f7: no difference in 261
+  cases.
+- Core `cargo test --workspace`: 443 passed, 0 failed at 2767daa4 (434 before the
+  stage); 85f534f7 adds one test, and `patina-link`, `patina-toy` and the game-word
+  guard pass at it (444). New: `patina-link`'s `generic_tasks` (7) and
+  `generic_instance_tasks` (3), the toy's four conformance cases on all three tiers.
+- `hosts/bevy`: 10 passed, 0 failed (7 before; two headless, one README).
+- Manifold `cargo test --workspace` with the core linked: 2117 passed, 0 failed.
+- Clippy `-D warnings` on the touched crates (and `hosts/bevy`), `cargo fmt`,
+  `split_tests.py --check` and `git diff --check` clean. No new file over 1,000 lines
+  (the largest new one, `generic/paused/mod.rs`, is 670).
+
+**Deferred, and why.**
+
+- **Waits on events, changes and signals** on a generic host: each wake is a
+  host's (Manifold's `pause-on`, watches, signals). A generic host would need an
+  event queue the module keeps per handle and a way to say a change happened; the
+  link refuses them with the reason.
+- **Link refusals read as P0990, "a compiler bug".** `patina-db` wraps any link
+  error so; a refusal by the host's description (no `guest.tasks`, an event wait,
+  `print` with no `guest.print`) deserves its own code and a range. That changes a
+  message Manifold's oracle records for its own link errors, so it waits for a stage
+  that re-cuts the baseline or gives link errors codes.
+- **A resumed call that faults** traps the whole resume, so nothing it changed is
+  kept, and the call stays paused at the same place. The Bevy plugin stops resuming
+  that entity (its wake set to -1) rather than fault every frame; the toy ends the
+  run. Dropping only the faulted call needs the module to catch the fault, which
+  wasm can't yet; a task-local fault path (as Manifold's engine has) would.
+- **The interpreter tier's reload** keeps its world; making a fresh `World` from
+  saved memory wants `World` to give out and take its machine's state, which is
+  more than this stage needed.
+- **`SPAWN`'s bridge** goes when Manifold's backend names `START_TASK`.
+
+**Design calls the next stage must know.**
+
+- Paused calls live in the unit's state bytes, after the vars, on every generic
+  host. The host only keeps one wake per handle and calls `resume`; it never sees a
+  task.
+- `wake` is told only when the earliest wake changes, after `load-state`, and when
+  reading the state dropped a paused call; a host
+  keeps the last value. `0` means "at your next resume" (just started, cancelled, or
+  `wait until`).
+- A started call runs at the next resume, never inside the run that started it;
+  tasks started or cancelled during a pass wait for the next one.
+- Task ids are the unit's name hash in the high 32 bits and the unit's count of
+  starts in the low; they survive a save and never repeat on a handle.
