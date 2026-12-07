@@ -270,7 +270,8 @@ fn items(text: &str, host: Words<'_>) -> BTreeMap<String, Item> {
     for b in host.items(sf, KindClass::PerHandle) {
         let Some(name) = b.name() else { continue };
         let mut parts = BTreeMap::new();
-        if let Some(k) = crate::interface::block_key(text, &name.text) {
+        let words: Vec<&str> = host.0.kind_words(KindClass::PerHandle).collect();
+        if let Some(k) = crate::interface::handle_key(text, &name.text, &words) {
             parts.insert("key".to_string(), (k, true));
         }
         out.insert(

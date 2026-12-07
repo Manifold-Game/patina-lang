@@ -311,6 +311,15 @@ pub trait Dialect: Send + Sync {
         let _ = (code, offer);
         true
     }
+
+    /// The type key of the mod's per-handle unit `name`, from the host's data
+    /// `assets` (Manifold's block definition whose name is the block's): the key its
+    /// `pub` surface names it by ([`crate::interface::HANDLE_KEY`]), which a dependent
+    /// asks a found unit by [X5]. `None`, the default, names none.
+    fn handle_key(&self, assets: &crate::items::Assets, name: &str) -> Option<String> {
+        let _ = (assets, name);
+        None
+    }
 }
 
 /// The dialect of a host with no rules beyond its surface profile: every hook does

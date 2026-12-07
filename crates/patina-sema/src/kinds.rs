@@ -82,6 +82,20 @@ pub trait KindData: Any + Clone + PartialEq + fmt::Debug + Send + Sync {
     /// `places`: a change to `what` checks every body of the mod again; a change to
     /// `places` only the checks that kept a place outside their own body.
     fn shape(&self, what: &mut dyn Hasher, places: &mut dyn Hasher);
+
+    /// The type key of the unit's type, when the data names one (Manifold's block's
+    /// definition key): what a found unit of a per-handle kind is asked whether it is
+    /// one by [X5]. `None` by default.
+    fn handle_key(&self) -> Option<&str> {
+        None
+    }
+
+    /// Make this the data a dependent keeps of a dependency's `pub` unit: its code and
+    /// host data stay with its mod, and `key` is the type key the dependency's surface
+    /// names ([`crate::interface::handle_key`]). Unchanged by default.
+    fn for_dependent(&mut self, key: Option<&str>) {
+        let _ = key;
+    }
 }
 
 /// [`KindData`] behind a box: what [`UnitExt`] holds.
@@ -89,6 +103,8 @@ trait Erased: Any + fmt::Debug + Send + Sync {
     fn clone_box(&self) -> Box<dyn Erased>;
     fn same(&self, other: &dyn Erased) -> bool;
     fn shape_dyn(&self, what: &mut dyn Hasher, places: &mut dyn Hasher);
+    fn handle_key_dyn(&self) -> Option<&str>;
+    fn for_dependent_dyn(&mut self, key: Option<&str>);
     fn type_name(&self) -> &'static str;
     fn as_any(&self) -> &dyn Any;
     fn as_any_mut(&mut self) -> &mut dyn Any;
@@ -105,6 +121,14 @@ impl<T: KindData> Erased for T {
 
     fn shape_dyn(&self, what: &mut dyn Hasher, places: &mut dyn Hasher) {
         self.shape(what, places);
+    }
+
+    fn handle_key_dyn(&self) -> Option<&str> {
+        self.handle_key()
+    }
+
+    fn for_dependent_dyn(&mut self, key: Option<&str>) {
+        self.for_dependent(key);
     }
 
     fn type_name(&self) -> &'static str {
@@ -143,6 +167,19 @@ impl UnitExt {
         match self.get_mut::<T>() {
             Some(have) => *have = value,
             None => self.0.push(Box::new(value)),
+        }
+    }
+
+    /// The type key the first value that names one gives ([`KindData::handle_key`]).
+    pub fn handle_key(&self) -> Option<&str> {
+        self.0.iter().find_map(|d| d.handle_key_dyn())
+    }
+
+    /// Make every value the data a dependent keeps of a dependency's unit, whose
+    /// surface names type key `key` ([`KindData::for_dependent`]).
+    pub fn for_dependent(&mut self, key: Option<&str>) {
+        for d in &mut self.0 {
+            d.for_dependent_dyn(key);
         }
     }
 

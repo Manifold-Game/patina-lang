@@ -41,11 +41,12 @@ pub const WAITS: &str = "// waits";
 /// refused (P0230).
 pub const INTERNAL: &str = "// internal fn ";
 
-/// How the surface names a `pub block`'s type key, on a line of its own inside it:
-/// the key the engine declares the type's offers under, which a dependent asks a
-/// found block by (`thing.block?.Conveyor`) [X5]. A comment, not a declaration; a
-/// release that changes it is graded breaking ([`crate::grade`]).
-pub const BLOCK_KEY: &str = "// key ";
+/// How the surface names a `pub` per-handle unit's type key (Manifold's `pub block`),
+/// on a line of its own inside it: the key the host declares the type's offers under,
+/// which a dependent asks a found unit by (`thing.block?.Conveyor`) [X5]. A comment,
+/// not a declaration; a release that changes it is graded breaking
+/// ([`crate::grade`]).
+pub const HANDLE_KEY: &str = "// key ";
 
 /// How the surface marks a `sync(viewers)` var of any of the mod's components, `pub`
 /// or not, on a line of its own after the declarations: `// viewers Auction.bids`.
@@ -65,32 +66,36 @@ pub fn viewers_vars(text: &str) -> BTreeSet<(String, String)> {
         .collect()
 }
 
-/// The name of the `pub block` whose head is `line` (`pub block Conveyor: Freezable {`,
-/// maybe after `deprecated("…") `), at the start of a line of the surface.
-// bridge(stage 4): reads the surface text in Manifold's words; stage 4 reads
-// the generated surface through the host's profile.
-fn block_head(line: &str) -> Option<&str> {
+/// The name of the `pub` per-handle unit whose head is `line` (`pub block Conveyor:
+/// Freezable {`, maybe after `deprecated("…") `), at the start of a line of the
+/// surface, for the per-handle kinds' words `words` (the profile's
+/// `kind_words(KindClass::PerHandle)`).
+fn handle_head<'l>(line: &'l str, words: &[&str]) -> Option<&'l str> {
     let t = line.trim_end();
     if line.starts_with(char::is_whitespace) || !t.ends_with('{') {
         return None;
     }
-    let at = t.find("pub block ")? + "pub block ".len();
+    let at = words.iter().find_map(|w| {
+        let head = format!("pub {w} ");
+        t.find(&head).map(|at| at + head.len())
+    })?;
     t[at..]
         .split(|c: char| !c.is_alphanumeric() && c != '_')
         .next()
         .filter(|n| !n.is_empty())
 }
 
-/// The type key the surface names for its `pub block` `name` ([`BLOCK_KEY`]); `None`
-/// when it names none (a surface written before blocks' keys were).
-pub fn block_key(text: &str, name: &str) -> Option<String> {
+/// The type key the surface names for its `pub` per-handle unit `name`
+/// ([`HANDLE_KEY`]), of a kind whose word is one of `words`; `None` when it names
+/// none (a surface written before keys were).
+pub fn handle_key(text: &str, name: &str, words: &[&str]) -> Option<String> {
     let mut inside = false;
     for line in text.lines() {
         if !line.starts_with(char::is_whitespace) {
-            inside = block_head(line) == Some(name);
+            inside = handle_head(line, words) == Some(name);
             continue;
         }
-        if inside && let Some(k) = line.trim().strip_prefix(BLOCK_KEY) {
+        if inside && let Some(k) = line.trim().strip_prefix(HANDLE_KEY) {
             return Some(k.trim().to_string());
         }
     }
@@ -424,7 +429,7 @@ impl Interface {
             // A `pub block`, with the `pub` traits it offers: other mods name it
             // [X5]. Its code, and its definition, stay with its mod; its type's key
             // is named in it once the mod's definitions are known
-            // ([`Interface::with_block_keys`]).
+            // ([`Interface::with_handle_keys`]).
             for b in host.items(sf, KindClass::PerHandle).filter(|b| b.is_pub()) {
                 let Some(name) = b.name() else { continue };
                 let word = b.word().map_or("", |w| w.text.as_str());
@@ -535,16 +540,21 @@ impl Interface {
         self
     }
 
-    /// This surface with each `pub block`'s type key named inside it ([`BLOCK_KEY`]):
-    /// `key_of` gives a block's, by its name, from the mod's block definitions; a
-    /// block it gives none for (no definition: its mod's build refused it, P0453)
-    /// names none [X5].
-    pub fn with_block_keys(mut self, key_of: impl Fn(&str) -> Option<String>) -> Interface {
+    /// This surface with each `pub` per-handle unit's type key named inside it
+    /// ([`HANDLE_KEY`]), for the per-handle kinds' words `words`: `key_of` gives a
+    /// unit's, by its name, from the host's data
+    /// ([`crate::dialect::Dialect::handle_key`]); a unit it gives none for names none
+    /// [X5].
+    pub fn with_handle_keys(
+        mut self,
+        words: &[&str],
+        key_of: impl Fn(&str) -> Option<String>,
+    ) -> Interface {
         let mut out = String::with_capacity(self.text.len());
         for line in self.text.split_inclusive('\n') {
             out.push_str(line);
-            if let Some(k) = block_head(line).and_then(&key_of) {
-                out.push_str(&format!("    {BLOCK_KEY}{k}\n"));
+            if let Some(k) = handle_head(line, words).and_then(&key_of) {
+                out.push_str(&format!("    {HANDLE_KEY}{k}\n"));
             }
         }
         self.text = out;

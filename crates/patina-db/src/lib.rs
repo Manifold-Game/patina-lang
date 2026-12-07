@@ -889,21 +889,20 @@ impl Db {
             .iter()
             .map(|(path, text, parse)| (path.as_str(), text.as_str(), &parse.tree))
             .collect();
-        // Each `pub block`'s type key, from the definition its script is typed from
-        // (the one whose name is the block's, as `patina_sema::blocks` finds it): a
-        // dependent asks a found block by it [X5].
+        // Each `pub` per-handle unit's type key, from the host's data (Manifold's
+        // block definition its script is typed from): a dependent asks a found unit
+        // by it [X5].
         let assets = &self.assets;
         let host = self.prelude.words();
+        let dialect = self.backend.dialect();
+        let words: Vec<&str> = self
+            .prelude
+            .surface
+            .kind_words(KindClass::PerHandle)
+            .collect();
         Interface::of_marked(mod_id, host, &files, &computes, &waits, &marks)
             .in_namespace(self.namespace.as_deref())
-            .with_block_keys(|name| {
-                let local = patina_sema::items::snake(name);
-                let mut found = assets.blocks().filter(|d| d.local_name() == local);
-                match (found.next(), found.next()) {
-                    (Some(d), None) => Some(d.key.clone()),
-                    _ => None,
-                }
-            })
+            .with_handle_keys(&words, |name| dialect.handle_key(assets, name))
     }
 
     /// Check the database's own reuse: every result a build takes from a cache is
@@ -1456,10 +1455,9 @@ impl Db {
                 c.fns.clear();
                 c.handlers.clear();
                 c.needs.clear();
-                if let Some(b) = c.ext.get_mut::<patina_sema::items::BlockSig>() {
-                    b.def = None;
-                    b.key = patina_sema::interface::block_key(text, &c.name);
-                }
+                let words: Vec<&str> = prelude.surface.kind_words(KindClass::PerHandle).collect();
+                let key = patina_sema::interface::handle_key(text, &c.name, &words);
+                c.ext.for_dependent(key.as_deref());
                 // Held under its own name, or qualified where another has it [X1].
                 c.name = prelude.component_name("", Some(module), &c.name);
                 components.push(c);

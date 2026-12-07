@@ -885,6 +885,15 @@ pub struct BlockSig {
 }
 
 impl crate::kinds::KindData for BlockSig {
+    fn handle_key(&self) -> Option<&str> {
+        self.key.as_deref()
+    }
+
+    fn for_dependent(&mut self, key: Option<&str>) {
+        self.def = None;
+        self.key = key.map(str::to_string);
+    }
+
     fn shape(&self, what: &mut dyn std::hash::Hasher, places: &mut dyn std::hash::Hasher) {
         use std::hash::Hash;
         let (mut what, mut places) = (what, places);
@@ -3791,7 +3800,7 @@ pub fn glue_targets(
         let ty = match (found, block) {
             (Some(ci), _) => Ty::Remote(ci as u16),
             (None, Some(bi)) => {
-                let key = components[bi].block().and_then(|b| b.key.clone());
+                let key = components[bi].ext.handle_key().map(str::to_string);
                 let Some(key) = key else {
                     // A surface written before blocks' keys were.
                     let m = components[bi].foreign.clone().unwrap_or_default();
