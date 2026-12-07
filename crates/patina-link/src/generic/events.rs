@@ -167,13 +167,7 @@ impl Events {
             let event = match &h.script {
                 Some(event) => Some(event.clone()),
                 // A handler of an event the host fires.
-                None if h.every.is_none()
-                    && h.source.is_none()
-                    && h.request.is_none()
-                    && h.action.is_none() =>
-                {
-                    None
-                }
+                None if h.every.is_none() && h.source.is_none() && h.action.is_none() => None,
                 None => continue,
             };
             if event.is_none() && !fired.contains_key(&h.event) {

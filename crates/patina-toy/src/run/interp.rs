@@ -24,7 +24,7 @@ use std::rc::Rc;
 use patina_interp::front::Compiled;
 use patina_interp::world::{Resumed, World};
 use patina_interp::{Memory, Trap, Val};
-use patina_sema::{Assets, Diagnostic, Ty};
+use patina_sema::{Assets, Diagnostic, Ty, UnitSig};
 
 use super::{Stop, Tier};
 use crate::ToyHost;
@@ -93,6 +93,8 @@ pub struct Interp<'c> {
     timers: BTreeMap<u32, (String, String)>,
     /// The program's later versions, in order: what each swap takes up.
     next: Vec<&'c Compiled>,
+    /// The script's units.
+    units: &'c [UnitSig],
 }
 
 /// Why body `body` stopped, from the world's trap.
@@ -183,7 +185,8 @@ impl<'c> Interp<'c> {
         }
         let mut saved = Vec::new();
         let mut timers = BTreeMap::new();
-        for (ci, u) in c.components.iter().enumerate() {
+        let units: &'c [UnitSig] = &c.components;
+        for (ci, u) in units.iter().enumerate() {
             for h in u.handlers.iter().filter(|h| h.every.is_some()) {
                 let body = patina_sema::timer_body_name(&h.qualified);
                 let var = patina_sema::timer_task_var(&h.qualified);
@@ -255,6 +258,7 @@ impl<'c> Interp<'c> {
             seen: 0,
             timers,
             next: Vec::new(),
+            units,
         }
     }
 
@@ -447,7 +451,7 @@ impl Tier for Interp<'_> {
             to.now = from.now;
         }
         fresh.world.m.host.now = self.world.m.host.now;
-        swap::carry_vars(&self.world, &mut fresh.world)?;
+        swap::carry_vars((self.units, &self.world), (fresh.units, &mut fresh.world))?;
         fresh.world.take_tasks(&mut self.world);
         fresh.next = std::mem::take(&mut self.next);
         *self = fresh;

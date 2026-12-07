@@ -11204,8 +11204,11 @@ impl Cx<'_> {
         // that runs a unit's code only on its own carrier a call onto another
         // carrier's unit, once the call is otherwise right.
         let errors = self.diags.iter().filter(|d| d.is_error()).count();
+        let unit = &self.cx.components[ci as usize];
+        let module = unit.foreign.clone();
+        // A function of it that waits: a call that pauses on the other carrier.
+        let waits = call.is_some() && unit.func(&n.text).is_some_and(|(_, f)| f.waits);
         let x = self.remote_call_checked(receiver, ci, n, call, range, how);
-        let module = self.cx.components[ci as usize].foreign.clone();
         let lack = match module {
             Some(_) => crate::limits::Lack::ModCalls,
             None => crate::limits::Lack::OtherCarriers,
@@ -11218,15 +11221,12 @@ impl Cx<'_> {
                 crate::limits::remote_refusal(n.range, &n.text, module.as_deref(), carrier)
             }));
         } else if clean
+            && waits
             && self
                 .cx
                 .prelude
                 .limits
                 .lacks(crate::limits::Lack::CarrierCallWaits)
-            && let ExprKind::RemoteCall {
-                component, func, ..
-            } = &x.kind
-            && self.cx.components[*component as usize].fns[*func].waits
         {
             let carrier = self.cx.prelude.words().noun("carrier");
             self.report(diag(|| {

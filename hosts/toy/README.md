@@ -143,8 +143,9 @@ A run works through these steps:
 To attach a unit, the host keeps an empty list for it. To detach it, the host drops
 the list.
 
-The bytes start with a hash of the unit's vars. If the vars have changed since the
-bytes were saved (a script was edited), the copy starts again at its starting values.
+The bytes keep each var under its name. If the vars have changed since the bytes were
+saved (a script was edited), a new build reads each var by its name and carries it
+over, as [section 8](#8-saving-a-game-snapshot) says of a swap.
 A host can't keep both `instances` and `persist`.
 
 `hosts/bevy` is a host built this way. It keeps each copy on the entity's `Script`

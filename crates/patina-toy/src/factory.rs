@@ -76,8 +76,8 @@ fn scripts(root: &Path, dir: &Path, out: &mut Vec<(String, String)>) -> Result<(
             let text = std::fs::read_to_string(&p).map_err(|e| format!("{}: {e}", p.display()))?;
             let rel = p.strip_prefix(root).unwrap_or(&p);
             let rel: Vec<String> = rel
-                .components()
-                .map(|c| c.as_os_str().to_string_lossy().into_owned())
+                .iter()
+                .map(|c| c.to_string_lossy().into_owned())
                 .collect();
             out.push((rel.join("/"), text));
         }

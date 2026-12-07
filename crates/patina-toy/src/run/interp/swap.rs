@@ -7,7 +7,7 @@
 use patina_interp::Val;
 use patina_interp::world::World;
 use patina_link::carry::{Carry, UnitShape};
-use patina_sema::Ty;
+use patina_sema::{Ty, UnitSig};
 
 /// Whether a value of `ty` is numbers alone, which its flat values copy whole.
 fn plain(ty: Ty) -> bool {
@@ -67,12 +67,16 @@ fn copy(ty: Ty, vals: &[Val], old: &World<'_>, new: &mut World<'_>) -> Result<Ve
     }
 }
 
-/// Each var of `new`'s units given what `old`'s saved holds, as the built tiers'
-/// decoders carry it; a var with nothing to carry keeps its starting value.
-pub(super) fn carry_vars(old: &World<'_>, new: &mut World<'_>) -> Result<(), String> {
+/// Each var of the new world's units (`new`: the units, the world) given what the
+/// old one's hold, as the built tiers' decoders carry it; a var with nothing to
+/// carry keeps its starting value.
+pub(super) fn carry_vars(
+    (old_units, old): (&[UnitSig], &World<'_>),
+    (new_units, new): (&[UnitSig], &mut World<'_>),
+) -> Result<(), String> {
     let (oc, nc) = (old.mod_, new.mod_);
-    for u in &nc.components {
-        let Some(ou) = oc.components.iter().find(|o| o.name == u.name) else {
+    for u in new_units {
+        let Some(ou) = old_units.iter().find(|o| o.name == u.name) else {
             continue;
         };
         let (was, now) = (
