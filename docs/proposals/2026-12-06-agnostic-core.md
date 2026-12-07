@@ -2595,3 +2595,165 @@ them.
 
 **After.** The engine and Enki links were removed, the pre-split and Enki worktrees
 removed, and the build targets deleted.
+
+### Stage 12: the oracle re-cut (2026-12-07)
+
+The stage that changes Manifold's recorded output on purpose. Stages 5c, 10 and 11
+deferred each change below "until an oracle re-cut"; each was made and reviewed, the
+oracle was captured after each step to attribute its differences, and a new baseline
+was recorded.
+
+**Built.**
+
+1. **Readable link refusals (P0980 to P0988).** A data-only host's link refused what
+   `GenericBackend` can't carry with P0990, "compiler bug". The backend now says what
+   it can't carry (`patina_sema::limits::Limits`: a set of `Lack`s and what persisted
+   vars it keeps), in the prelude it gives the checker (`HostPrelude::limits`, filled
+   by `generic::load`; part of the db's host key). The checker refuses each where the
+   script writes it, with its own code: P0980 code that pauses on a host that resumes
+   nothing, at the `wait`; P0981 a wait on an event, at the event (help: hear it in a
+   handler that sets a var, and `wait until` the var); P0982 `random`; P0983 a
+   conserved type, at its declaration; P0984 a call into another mod, or onto another
+   carrier's unit; P0985 a var that would keep a unique value (or anything else the
+   host can't keep between runs), at the var; P0986 an `upgrade`, at its keyword;
+   P0987 a persisted var on a host with no store, or of a type its store doesn't keep,
+   naming the profile's persist word; P0988 `print` on a host with no `guest.print`.
+   The rule: **a use the host can't carry is refused once it is otherwise right**, so a
+   script's own mistake is said first (P0215, P0231, P0955, P0960 to P0967 keep their
+   catalogue examples). `kept_between_runs` moved from the link into
+   `patina_sema::limits`, so the checker and the link judge a var by one function. The
+   link's own refusals stay as a second line (P0990 is now only for a case the checker
+   missed, a compiler bug). The toy's front end takes the backend's limits, and checks
+   `upgrade` bodies as the build does, so a mistake case gives the same first error on
+   every tier. The IR and fuzz tests' front end lowers the core's constructs without
+   the toy link's limits. New: the catalogue's P0980 to P0988 (toy examples for P0981,
+   P0982, P0984, P0985, P0986, P0987; P0980, P0983 and P0988 say why there is none),
+   five toy mistakes (`event_wait`, `random_undrawn`, `sole_kept`, `upgrade_unsaved`,
+   `saved_text`) and `crates/patina-link/tests/generic_limits.rs`; `docs/hosts.md`
+   and the reference name the codes.
+2. **Core messages in the host's words.** P0210, P0407 and the other core messages
+   that called a unit "component" fill the noun from the profile: the host's noun for
+   a unit (`Words::noun("holder")`: `actor` on the toy, `component` on Manifold), or,
+   where the message is about one unit, that unit's kind word (`UnitSig::noun`), so a
+   Manifold block's var reads "a block var". Wording that read wrong on any kind drops
+   the noun: "this var can't be …", an upgrade "sets its own vars", a variadic
+   parameter belongs to "a function of one of the mod's own types". `clash_error`
+   takes its article from the noun. Two toy mistakes hold the toy's words
+   (`needs_unknown`: "there is no actor `Dor`"; `held_not_optional`: "an actor var
+   keeps a `Hill` as `Hill?`"). Left in Manifold's words, because no other host
+   reaches them: the block rules (`blocks.rs`), the hot-reload refusals of
+   `patina-db/src/reload.rs` (Manifold's parts and engine), and messages about
+   Manifold's own features (`sync`, items, cues, realms, `world.Waves`).
+3. **Host-neutral entry names.** `patina.map.find_player`, `patina.map.index_player`
+   and `patina.task.player_again` became `patina.map.find_narrowed`,
+   `patina.map.index_narrowed` and `patina.task.narrowed_again` (`FIND_NARROWED`,
+   `INDEX_NARROWED`, `task_rt::NARROWED_AGAIN`; `maps::Kind::Narrowed`). The engine
+   (`hit-region`, 71884f387) names none of them: the IR calls them and Manifold's glue
+   builds them inside the module. `patina.host.find_player` is Manifold's own and
+   stays.
+4. **Two `on start` handlers in one unit** are no mistake: `decisions.md` makes
+   `on start` a timer the compiler builds, and timers written alike are each their own
+   ("which one, when two are alike"). Both run, in the order written; the reference
+   (`events.md`) says so and the conformance program `start_twice` holds it.
+
+**The re-cut, classified.** Captured after each step against the stage's start (core
+db64779f linked, which matched `baseline-207b5c6a.json` exactly):
+
+| Step | Cases differing | Cause |
+|---|---|---|
+| 1, limits | 0 | Manifold's backend declares no limits, so nothing new is refused |
+| 3, entry names | 45 | every one a `*.component.wasm` 2 bytes longer, nothing else: the name section's `patina.task.player_again` became `patina.task.narrowed_again` (+2). Checked by printing `patina-kept` and `patina-crops` from both compilers: the only lines that differ are that function's name and its calls |
+| 2, words | 0 | Manifold's noun for a unit is `component`, so its messages read as before; the messages that changed for Manifold (the list below) occur in none of the 261 cases |
+
+Against `baseline-207b5c6a.json` the same 45 cases differ, for the same cause, and
+nothing else. No difference is unexplained. The new baseline,
+`tools/oracle/baseline-4311470b.json` in Manifold (captured with the CLI built on core
+4311470b, the last compiler commit), compares zero-diff; the README points at it, and
+`baseline-207b5c6a.json` stays.
+
+**Manifold's message tests, updated by hand** (each read for its intent; the
+assertion still holds what it was written for):
+
+- `db-tests/tests/fields.rs`: P0966's help, "… sets its own vars";
+- `db-tests/tests/list_settings.rs`: P0407, "this var can't be a [Item] in this
+  compiler yet";
+- `db-tests/tests/tags_and_cues.rs`: P0407, "this var can't be a Cue?: a cue is the
+  machine's that played it";
+- `db-tests/tests/proofs_b_refusals.rs` and `ir-tests/tests/variadics.rs` (three
+  lines): P0319, "only a function of one of the mod's own types takes any number of
+  values";
+- `db-tests/tests/tower_backend.rs`, `db-tests/tests/run_player.rs`,
+  `ir-tests/tests/auction_lower.rs`: the renamed entry, and Manifold's own uses of
+  `task_rt::NARROWED_AGAIN` (`blocks.rs`, `calling.rs`, `lib.rs`, `requests.rs`,
+  `screens.rs`, `tasks.rs`, `world.rs`);
+- the byte pins, `patina/tests/creatures_unchanged.rs` (towers 72,497 to 72,499,
+  auction 47,326 to 47,328; shipped bytes unchanged) and
+  `db-tests/tests/rung10_bytes.rs` (towers 72,418 to 72,420): the rename's two bytes,
+  each with a dated note;
+- Manifold's error index (`docs/reference/errors/README.md`, regenerated: the nine new
+  core codes, linked to the core's page) and a proof in `decisions.md` naming the
+  renamed `map_index.rs` test (`narrowed_keys_are_found_by_their_lasting_id`).
+
+`e2e/manifold/tests` was searched for every changed message and entry name: none is
+asserted there (two comments mention component vars), so nothing changed and e2e
+wasn't re-run.
+
+**Commits.**
+
+Core (`exp/agnostic-core`):
+
+- ca40c46a `limits: what a host's backend can't carry is refused where it is written
+  (P0980-P0988)`
+- 800c654d `events: two `on start` handlers in one unit both run, as decided`
+- fa01eb4a `ir: the narrowed handle's runtime entries get host-neutral names`
+- 4311470b `sema: core messages say the host's words for a unit, not "component"`
+- this log and the status page.
+
+Manifold (`exp/agnostic-core`): 2f754b1 `The oracle re-cut: the renamed
+narrowed-handle entry, and message tests in the core's new words`; then the pin on
+this log's commit, and the new baseline with the README pointing at it. The core
+commits are not pushed, so `Cargo.lock`'s rev lines were edited by hand.
+
+**Verified.**
+
+- Core `cargo test --workspace`: 452 passed, 0 failed (448 before; the four new
+  tests are `generic_limits`). Toy conformance, on the interpreter, wasmi and a
+  wasmtime component: 27 programs and 17 mistakes (26 and 10 before), each mistake's
+  first error the same from the build and the front end.
+- `hosts/bevy` `cargo test`: 10 passed, 0 failed.
+- Manifold `cargo test --workspace` with the core linked: 2117 passed, 0 failed
+  (after the updates above; the four that failed first were the two byte pins, the
+  error index and the decision proof, each the re-cut's own change).
+- The oracle: per step as in the table; the new baseline compares zero-diff.
+- The game-word guard only shrank (sema 570 to 565 game words, 796 to 789 old
+  names). Clippy `-D warnings` on both workspaces and `hosts/bevy`, `cargo fmt`,
+  `split_tests.py --check` and `git diff --check` clean. No new file over 1,000 lines
+  (the largest, `limits.rs`, is 334).
+
+**Deferred, and why.**
+
+- **Waits on changes and signals** need no code of their own on a data-only host: a
+  `wait until` there polls (only Manifold's names say what a condition watches), and a
+  dependency's waiting function is a call into another mod, refused as P0984.
+- **A narrowed handle kept across a wait** (`narrowed_again`) still reaches the link
+  (P0990) on a generic host that declares a narrowed handle: refusing it at the source
+  needs the liveness the lowering computes, and no data-only host declares one yet.
+- **Fixes.** The new codes carry help, not mechanical fixes: none of them has one
+  edit that is right whatever the script meant.
+- **Hearing a dependency's event** on a data-only host: the generic backend links one
+  mod alone, so no dependency's events arrive; the case reaches P0984's rule only
+  through a call. It wants a host that loads two mods.
+- **"Component" left in Manifold-only messages** (block rules, hot reload, `sync`,
+  items, cues, realms): no other host reaches them; they move with those rules.
+
+**Design calls the next stage must know.**
+
+- What a backend can't carry is data in the prelude (`HostPrelude::limits`), so the
+  checker, the database and every tier refuse it alike; a backend that grows a feature
+  drops the `Lack`. A host that links its own way (Manifold) declares none.
+- A limit is refused only once the use is otherwise right: a host limit never hides a
+  script's own mistake.
+- A message names a unit by the host's noun (`Words::noun("holder")`), or by the
+  unit's kind word when it is about one unit (`UnitSig::noun`); new core messages use
+  these, never a host's literal word.
+- Two `on start` handlers both run: a decision, not a gap.

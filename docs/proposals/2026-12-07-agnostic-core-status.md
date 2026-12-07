@@ -1,20 +1,22 @@
-# Agnostic core: where it stands (2026-12-07)
+# Agnostic core: where it stands (2026-12-07, after stage 12)
 
 A short status page for the [agnostic-core proposal](2026-12-06-agnostic-core.md). The
 proposal's stage log has the detail: every commit, test count and design call.
 
 ## Done
 
-Patina is now a host-neutral language with three hosts. Every stage kept Manifold's
-output byte-identical. The compatibility oracle compiled 261 Manifold sources after each
-stage and found no difference: same diagnostics, same output bytes.
+Patina is now a host-neutral language with three hosts. Stages 0 to 11 kept Manifold's
+output byte-identical: the compatibility oracle compiled 261 Manifold sources after each
+and found no difference. Stage 12, the oracle re-cut, changed Manifold's recorded output
+on purpose (readable messages and host-neutral entry names), classified every
+difference against its cause, and recorded a new baseline.
 
 | | Where | Proof |
 |---|---|---|
 | Core language | `patina-lang`, branch `exp/agnostic-core` | 0 test failures; no route to Manifold (`cargo tree -i patina-manifold` is empty) |
-| Toy host | `hosts/toy` (`patina` binary) | 26 programs and 10 deliberate mistakes in `conformance/core`, run on the interpreter, on wasmi and as a wasmtime component, with identical results |
+| Toy host | `hosts/toy` (`patina` binary) | 27 programs and 17 deliberate mistakes in `conformance/core`, run on the interpreter, on wasmi and as a wasmtime component, with identical results |
 | Bevy host | `hosts/bevy` (own workspace, Bevy 0.19.1) | 10 headless tests: scripts as components, per-entity state, Transform, time, input, spawn/despawn, waits, and a stopped runaway loop |
-| Manifold host | `Manifold-Game/patina-manifold`, branch `exp/agnostic-core`, pins core by rev | 2,117 tests, 0 failures; oracle zero-diff |
+| Manifold host | `Manifold-Game/patina-manifold`, branch `exp/agnostic-core`, pins core by rev | 2,117 tests, 0 failures; oracle zero-diff against the stage 12 baseline |
 
 How a host plugs in:
 - **Data:** `host.json` with a `surface` section (its words, kinds, sides, triggers, types, marks), plus WIT and a prelude. A data-only host is complete.
@@ -29,7 +31,7 @@ How a host plugs in:
 ## Not done
 
 - **Manifold words still named in the core.** The guard `crates/patina-syntax/tests/game_words.allow`
-  counts them, and the count may only shrink. Sema has 570, each with a written reason, then
+  counts them, and the count may only shrink. Sema has 565, each with a written reason, then
   db 132, ir 84, lsp 83 and the rest small. The largest groups are the found-block nodes and
   `ScriptCall` (core features build them), the editor rules, and the side and audience words.
 - **`e2e/manifold` ran on 2026-12-07** (engine 71884f387, Enki 936e588): 544 passed, 3
@@ -40,20 +42,23 @@ How a host plugs in:
   proposal's "e2e run (2026-12-07)".
 - **Docs.** Stage 11 gave the core its own language reference and error catalogue,
   built on the toy host, with `docs/hosts.md`, the README and `llms.txt`; Manifold's
-  reference keeps its own words and links the core's. Left: 94 core codes with no toy
-  example (each says why), core messages that still say "component" on the toy, and
-  Manifold's prose pages still repeat some of the core's rules inside sections that
-  carry its own. `decisions.md` still lives in Manifold.
-- **Generic hosts can't yet:**
-  - wait on events, changes or signals, which are each host's own;
-  - show a readable error for a link refusal (it still shows P0990 "compiler bug");
+  reference keeps its own words and links the core's. Left: 97 core codes with no toy
+  example (each says why), and Manifold's prose pages still repeat some of the core's
+  rules inside sections that carry its own. `decisions.md` still lives in Manifold.
+- **Generic hosts can't yet** (since stage 12 the checker refuses each where the script
+  writes it, P0980 to P0988):
+  - wait on events (P0981); a `wait until` there polls, and a dependency's signal is a
+    call into another mod (P0984);
+  - draw `random` (P0982), keep conserved types (P0983), call into another mod or onto
+    another carrier (P0984), keep unique values in vars (P0985), run an `upgrade`
+    (P0986), or keep a persisted var of a type the host doesn't name (P0987);
   - migrate vars when a script changes (state resets);
   - hot reload;
   - reach another entity's script, or run two scripts on one entity (Bevy).
+
+  A narrowed handle kept across a wait still reaches the link (P0990): no data-only host
+  declares one yet.
 - **Bevy 0.20** needs Rust 1.97; the repos pin 1.96.
-- **The two internal entry names** `patina.map.find_player` and `patina.task.player_again`
-  keep Manifold words. Renaming them changes built modules, so it waits for a new oracle
-  baseline.
 
 ## Decisions taken under the owner's delegation
 
