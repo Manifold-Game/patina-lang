@@ -21,6 +21,7 @@ use std::collections::BTreeMap;
 
 use patina_syntax::words::core_list;
 
+use crate::lowering::{LoweringSurface, ToolTypes};
 use crate::surface::{SurfaceProfile, TypeSurface};
 
 /// The words a profile declares that scripts write, each with the table it is in.
@@ -126,6 +127,8 @@ pub fn merge<'s>(
     let mut aliases = Table::new("handle alias");
     let mut units = Table::new("unit");
     let mut words = Table::new("message word");
+    let mut lowered = Table::new("member's lowering");
+    let mut tool: Option<(ToolTypes, &str)> = None;
     let mut clock: Option<(String, &str)> = None;
     let mut reserved: Vec<String> = Vec::new();
     let mut host_forms: Vec<String> = Vec::new();
@@ -145,6 +148,7 @@ pub fn merge<'s>(
             reserved: r,
             words: w,
             host_forms: hf2,
+            lowering,
         } = p;
         let TypeSurface {
             reprs: rp,
@@ -166,6 +170,22 @@ pub fn merge<'s>(
         aliases.add(source, al)?;
         units.add(source, un)?;
         words.add(source, w)?;
+        let LoweringSurface {
+            members: lm,
+            tool: lt,
+        } = lowering;
+        lowered.add(source, lm)?;
+        if *lt != ToolTypes::default() {
+            match &tool {
+                Some((have, _)) if have == lt => {}
+                Some((_, first)) => {
+                    return Err(format!(
+                        "surface: the tool's types are declared by `{first}` and differently by `{source}`"
+                    ));
+                }
+                None => tool = Some((lt.clone(), source)),
+            }
+        }
         if let Some(c) = ck {
             match &clock {
                 Some((have, _)) if have == c => {}
@@ -207,6 +227,8 @@ pub fn merge<'s>(
     out.types.aliases = aliases.done();
     out.types.units = units.done();
     out.types.clock = clock.map(|(c, _)| c);
+    out.lowering.members = lowered.done();
+    out.lowering.tool = tool.map(|(t, _)| t).unwrap_or_default();
     out.validate()?;
     Ok(out)
 }

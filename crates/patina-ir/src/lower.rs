@@ -73,11 +73,12 @@ pub struct WaitSite {
 pub struct Names {
     /// Each enum's name and its cases' names, by enum id.
     pub enums: Vec<(String, Vec<String>)>,
-    /// The host's `Block` [B1]: in a brush's code a block is its value and its type
-    /// [rung 16].
-    pub block: Option<Ty>,
-    /// The host's `Blueprint`: in a brush's code its number in the stroke [rung 16].
-    pub blueprint: Option<Ty>,
+    /// The host type a tool's code reads as a value and its type (the profile's
+    /// `lowering.tool.value`; Manifold's `Block` in a brush's code) [rung 16].
+    pub tool_value: Option<Ty>,
+    /// The host type a tool's code reads as its number in the stroke (the profile's
+    /// `lowering.tool.index`; Manifold's `Blueprint`) [rung 16].
+    pub tool_index: Option<Ty>,
     /// The host's types, by id.
     pub host_types: Vec<String>,
     /// The mod's components (and other holders of functions), by index.
@@ -95,12 +96,13 @@ pub struct Names {
     /// Each block's properties' names, by holder and property, in its
     /// definition's order (none for anything else) [B2].
     pub props: Vec<Vec<String>>,
-    /// The host's members the compiled code works out itself: a block's place's
-    /// parts and steps, `random_offset`, and what is carried as nothing [B6].
+    /// The host's members the compiled code works out itself (the profile's
+    /// `inline` members): a place's parts and steps, a random offset, an area's
+    /// cells, and what is carried as nothing [B6].
     pub pure: Vec<(patina_host::BindingId, Pure)>,
-    /// The edits of the world a script waits for, each with the glue that starts
-    /// it: [`FILL`], [`REPLACE`] or [`REVERT`] [B6; world-fill; TIER-2 A6].
-    pub edits: Vec<(patina_host::BindingId, &'static str)>,
+    /// The jobs a script waits for (the profile's `job` members), each with the
+    /// backend's glue that starts it [B6; world-fill; TIER-2 A6].
+    pub edits: Vec<(patina_host::BindingId, JobStart)>,
     /// A var of the mod can keep a player: one read from it is their id until
     /// their body is needed [A5]. A mod with none has no code for it.
     pub keeps_players: bool,
@@ -132,22 +134,24 @@ pub struct Names {
     /// (`sync(owner)`), by component and var: a read asks first whether this
     /// machine has them ([`crate::OWNERS_PART`]).
     pub need_owners: std::collections::BTreeSet<(u16, usize)>,
-    /// Client code's drawing bindings, each with the arguments that are a shape's
-    /// ends (places it may anchor at a socket), and the binding of a model's
-    /// socket [P6; rung 14].
+    /// The members with anchored arguments (the profile's `anchors`: Manifold's
+    /// drawing calls), each with the arguments that are a shape's ends (places it
+    /// may anchor at a socket), and the member a call of which in such an argument
+    /// is an anchor (the profile's `anchor`: Manifold's model socket) [P6; rung 14].
     pub draw_points: Vec<(patina_host::BindingId, Vec<usize>)>,
     pub socket: Option<patina_host::BindingId>,
-    /// Client code's calls whose refusal by the engine ends the run with the
-    /// engine's reason in the script log, as a fault does: each is handed, after its
-    /// arguments, its site and the run's entity, for the problem's line and subject
-    /// ([`reports_refusal`]) [tier 1].
+    /// The calls whose refusal by the host ends the run with the host's reason in
+    /// the script log, as a fault does (the profile's `sited` members): each is
+    /// handed, after its arguments, its site and the run's entity, for the
+    /// problem's line and subject [tier 1].
     pub sited: Vec<patina_host::BindingId>,
-    /// `world` and `realm`: each use is handed the run's entity, so the backend
-    /// knows whose world and realm they are, the code's entity's [O8; reach].
+    /// The members handed the run's entity after their arguments (the profile's
+    /// `carrier` members: Manifold's `world` and `realm`), so the backend knows
+    /// whose they are, the code's entity's [O8; reach].
     pub here: Vec<patina_host::BindingId>,
-    /// Each handle's `drag` (an arc's, an arrow's) and the place of its `sets:` among
-    /// its arguments: the setting it ties is passed as its index, not its value [E5;
-    /// rung 18].
+    /// The members with an argument that names a setting (the profile's
+    /// `setting_arg`: Manifold's handle `drag`), and its place among their
+    /// arguments: the setting is passed as its index, not its value [E5; rung 18].
     pub drag: Vec<(patina_host::BindingId, usize)>,
     /// Where each component's vars and settings are kept, when the host wakes a
     /// paused call on a change to one (`task_watch_same_tick`) [I5]: by
@@ -182,30 +186,16 @@ pub struct WatchParts {
     pub settings: Option<u64>,
 }
 
-/// A member of the host's the compiled code works out itself ([`Names::pure`]).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Pure {
-    /// Carried as nothing (`block`, `world.clock`): nothing to work out.
-    Nothing,
-    /// A place's `x`, `y` or `z`.
-    Axis(usize),
-    /// The place one step that way: `above` is `[0, 1, 0]`, `north` `[0, 0, -1]`.
-    Step([i64; 3]),
-    /// `random_offset(within: n)`: each axis drawn from `-n` to `n`.
-    RandomOffset,
-    /// A direction one metre long: `.up` is `[0, 1, 0]`, `.north` `[0, 0, -1]`
-    /// [E5; rung 18].
-    Direction([i8; 3]),
-    /// Whether an area holds a place [B6; areas].
-    AreaContains,
-    /// Every cell an area holds, at most [`AREA_CELLS`] [B6; areas].
-    AreaCells,
-    /// The smallest box that holds an area, its smaller corner first [B6; areas].
-    AreaBounds,
-    /// The block a place is in: each number rounded down [TIER-2 A1].
-    VecBlock,
-    /// The place at a block's centre [TIER-2 A1].
-    PosCentre,
+/// A member of the host's the compiled code works out itself ([`Names::pure`]): what
+/// the host's profile declares it is (`lowering.members.<target>.inline`).
+pub use patina_host::lowering::Inline as Pure;
+
+/// A job a script waits for ([`Names::edits`]): the backend's glue that starts it,
+/// and whether that glue takes the call's receiver before its arguments.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct JobStart {
+    pub glue: String,
+    pub receiver: bool,
 }
 
 /// The most cells an area's `cells` lists: as many as a fill takes [B6; areas].
@@ -219,39 +209,6 @@ pub const AREA_AT: [usize; 3] = [1, 7, 11];
 /// The most a sphere's or a column's radius, or a column's height, is taken as: past
 /// any world, and small enough that a square of an offset within one can't wrap.
 pub const AREA_REACH: i64 = 1 << 30;
-
-impl Pure {
-    /// The member a host target names, when the compiled code works it out.
-    pub fn of_target(target: &str) -> Option<Pure> {
-        Some(match target {
-            "guest:block" | "guest:world.clock" | "guest:item" => Pure::Nothing,
-            "guest:pos.x" => Pure::Axis(0),
-            "guest:pos.y" => Pure::Axis(1),
-            "guest:pos.z" => Pure::Axis(2),
-            "guest:pos.above" => Pure::Step([0, 1, 0]),
-            "guest:pos.below" => Pure::Step([0, -1, 0]),
-            // North is towards the lower z, as the engine's maps have it.
-            "guest:pos.north" => Pure::Step([0, 0, -1]),
-            "guest:pos.south" => Pure::Step([0, 0, 1]),
-            "guest:pos.east" => Pure::Step([1, 0, 0]),
-            "guest:pos.west" => Pure::Step([-1, 0, 0]),
-            "guest:world.random_offset" => Pure::RandomOffset,
-            // The same ways, as directions in metres.
-            "guest:vec.up" => Pure::Direction([0, 1, 0]),
-            "guest:vec.down" => Pure::Direction([0, -1, 0]),
-            "guest:vec.north" => Pure::Direction([0, 0, -1]),
-            "guest:vec.south" => Pure::Direction([0, 0, 1]),
-            "guest:vec.east" => Pure::Direction([1, 0, 0]),
-            "guest:vec.west" => Pure::Direction([-1, 0, 0]),
-            "guest:shape.contains" => Pure::AreaContains,
-            "guest:shape.cells" => Pure::AreaCells,
-            "guest:shape.bounds" => Pure::AreaBounds,
-            "guest:vec.block" => Pure::VecBlock,
-            "guest:pos.centre" => Pure::PosCentre,
-            _ => return None,
-        })
-    }
-}
 
 /// Whether a value of type `ty` holds a player.
 fn holds_player(ty: Ty) -> bool {
@@ -271,14 +228,30 @@ impl Names {
         components: &[patina_sema::UnitSig],
         amounts: &[String],
     ) -> Names {
+        // What the host's profile says lowering does for its members beyond a call.
+        let lowering = &prelude.surface.lowering;
+        let lowered = || {
+            prelude.all_members().filter_map(|m| {
+                let l = lowering.member(m.target.as_deref()?)?;
+                Some((m, l))
+            })
+        };
         Names {
             enums: prelude
                 .enums
                 .iter()
                 .map(|e| (e.name.clone(), e.cases.clone()))
                 .collect(),
-            block: prelude.host_ty("Block"),
-            blueprint: prelude.host_ty("Blueprint"),
+            tool_value: lowering
+                .tool
+                .value
+                .as_deref()
+                .and_then(|n| prelude.host_ty(n)),
+            tool_index: lowering
+                .tool
+                .index
+                .as_deref()
+                .and_then(|n| prelude.host_ty(n)),
             host_types: prelude.types.iter().map(|t| t.name.clone()).collect(),
             components: components.iter().map(|c| c.name.clone()).collect(),
             amounts: amounts.to_vec(),
@@ -293,20 +266,14 @@ impl Names {
                 .iter()
                 .map(|c| c.vars.iter().map(|v| v.name.clone()).collect())
                 .collect(),
-            pure: prelude
-                .all_members()
-                .filter_map(|m| Some((m.id, Pure::of_target(m.target.as_deref()?)?)))
+            pure: lowered()
+                .filter_map(|(m, l)| Some((m.id, l.inline?)))
                 .collect(),
-            edits: prelude
-                .all_members()
-                .filter_map(|m| {
-                    let glue = match m.target.as_deref()? {
-                        patina_sema::check::WORLD_FILL => FILL,
-                        patina_sema::check::WORLD_REPLACE => REPLACE,
-                        patina_sema::check::EDIT_REVERT => REVERT,
-                        _ => return None,
-                    };
-                    Some((m.id, glue))
+            edits: lowered()
+                .filter_map(|(m, l)| {
+                    let glue = l.job.clone()?;
+                    let receiver = l.job_receiver;
+                    Some((m.id, JobStart { glue, receiver }))
                 })
                 .collect(),
             props: components
@@ -346,36 +313,24 @@ impl Names {
                 .iter()
                 .map(|t| t.fns.iter().map(|f| f.name.clone()).collect())
                 .collect(),
-            draw_points: prelude
-                .all_members()
-                .filter_map(|m| {
-                    let ends = match m.target.as_deref()? {
-                        "guest:draw.rope" | "guest:draw.line" => vec![0, 1],
-                        "guest:draw.ring" => vec![0],
-                        "guest:draw.text" => vec![1],
-                        _ => return None,
-                    };
-                    Some((m.id, ends))
+            draw_points: lowered()
+                .filter(|(_, l)| !l.anchors.is_empty())
+                .map(|(m, l)| (m.id, l.anchors.clone()))
+                .collect(),
+            socket: lowered().find(|(_, l)| l.anchor).map(|(m, _)| m.id),
+            sited: lowered()
+                .filter(|(_, l)| l.sited)
+                .map(|(m, _)| m.id)
+                .collect(),
+            here: lowered()
+                .filter(|(_, l)| l.carrier)
+                .map(|(m, _)| m.id)
+                .collect(),
+            drag: lowered()
+                .filter_map(|(m, l)| {
+                    let label = l.setting_arg.as_deref()?;
+                    Some((m.id, m.params.iter().position(|p| p.name == label)?))
                 })
-                .collect(),
-            socket: prelude
-                .all_members()
-                .find(|m| m.target.as_deref() == Some("guest:socket"))
-                .map(|m| m.id),
-            sited: prelude
-                .all_members()
-                .filter(|m| m.target.as_deref().is_some_and(reports_refusal))
-                .map(|m| m.id)
-                .collect(),
-            here: prelude
-                .all_members()
-                .filter(|m| matches!(m.target.as_deref(), Some(HERE_WORLD | HERE_REALM)))
-                .map(|m| m.id)
-                .collect(),
-            drag: prelude
-                .all_members()
-                .filter(|m| m.target.as_deref() == Some(patina_sema::editor::DRAG))
-                .filter_map(|m| Some((m.id, m.params.iter().position(|p| p.name == "sets")?)))
                 .collect(),
             // Told by the host's backend when the host can wake a paused call on a
             // change: none, until then.
@@ -708,20 +663,9 @@ fn zero_of(t: ValTy) -> Operand {
     }
 }
 
-/// `patina.world.fill(area…, key, len) -> (status, job, words, len)`: the engine
-/// asked to fill an area with a block, as a `world.fill` acts; -1 and the job, or
-/// the `FillError` case and its words [B6; world-fill].
-pub const FILL: &str = "patina.world.fill";
 /// `patina.world.fill_done(ptr, len) -> (status, changed, words, len)`: a
 /// `FillDone` read [world-fill].
 pub const FILL_DONE: &str = "patina.world.fill_done";
-/// `patina.world.replace(of_key, of_len, to_key, to_len, area…, undo) -> (status, job,
-/// words, len)`: as [`FILL`], each cell holding a block of the first type given the
-/// second's value [TIER-2 A6].
-pub const REPLACE: &str = "patina.world.replace";
-/// `patina.edit.revert(changed, id) -> (status, job, words, len)`: an `Edit` undone,
-/// as [`FILL`] [TIER-2 A6].
-pub const REVERT: &str = "patina.edit.revert";
 /// The engine's event a fill's end wakes its task with.
 pub const FILL_EVENT: &str = "World.fill_done";
 
@@ -1125,23 +1069,6 @@ struct Res {
 
 const CTX: Local = Local(0);
 const SELF_HANDLE: Local = Local(1);
-/// The prelude's `world` and `realm`: the world and realm the code's entity is in
-/// ([`Names::here`]) [O8; reach].
-pub const HERE_WORLD: &str = "guest:world";
-pub const HERE_REALM: &str = "guest:realm";
-/// Whether a client call's refusal by the engine is reported with its line, so it
-/// is handed its site and the run's entity ([`Names::sited`]): switching an input
-/// context and moving the camera [tier 1].
-pub fn reports_refusal(target: &str) -> bool {
-    matches!(
-        target,
-        "guest:client.input.enter"
-            | "guest:camera.set_mode"
-            | "guest:camera.move_to"
-            | "guest:camera.set_fly_speed"
-    )
-}
-
 const SELF_ID: Local = Local(2);
 
 impl Lw<'_> {
@@ -5067,7 +4994,7 @@ impl Lw<'_> {
         let d = self.data(s.as_bytes().to_vec());
         // A block a brush's code names: its value and type, through the stroke's
         // table [rung 16].
-        if self.layout.brush && Some(e.ty) == self.names.block {
+        if self.layout.brush && Some(e.ty) == self.names.tool_value {
             let value = self.temp(ValTy::I32);
             let ty = self.temp(ValTy::I32);
             self.emit(Inst::Call {
@@ -6789,14 +6716,14 @@ impl Lw<'_> {
             Pure::AreaCells => self.area_cells(&r, e.ty.item().unwrap_or(Ty::Error), e.range),
             // Rounded down, then held as a whole number (saturating: a place past
             // the world's reach is no block anyone reads).
-            Pure::VecBlock => (0..3)
+            Pure::FloorCell => (0..3)
                 .map(|k| {
                     let down =
                         self.set(ValTy::F64, Expr::Un(UnOp::FFloor, ValTy::F64, r[k].clone()));
                     self.set(ValTy::I64, Expr::Un(UnOp::F64ToI64, ValTy::F64, down))
                 })
                 .collect(),
-            Pure::PosCentre => (0..3)
+            Pure::CellCentre => (0..3)
                 .map(|k| {
                     let at = self.set(
                         ValTy::F64,
@@ -8707,11 +8634,11 @@ impl Lw<'_> {
             // In a brush's code a block is its value and its type: two blocks are
             // the same when their types are, so grass in any state is grass [B6;
             // rung 16]. A value the editor gave no type is the same only as itself.
-            (TB::Eq | TB::Ne, t) if self.layout.brush && Some(t) == self.names.block => {
+            (TB::Eq | TB::Ne, t) if self.layout.brush && Some(t) == self.names.tool_value => {
                 vec![self.brush_block_eq(op == TB::Eq, &av, &bv)]
             }
             // A blueprint in a brush's code is its number in the stroke [rung 16].
-            (TB::Eq | TB::Ne, t) if self.layout.brush && Some(t) == self.names.blueprint => {
+            (TB::Eq | TB::Ne, t) if self.layout.brush && Some(t) == self.names.tool_index => {
                 let o = if op == TB::Eq { BinOp::Eq } else { BinOp::Ne };
                 vec![self.set(
                     ValTy::I32,
@@ -10779,8 +10706,8 @@ impl Lw<'_> {
     }
 
     /// `wait world.fill(area, with: @kind)` [B6; world-fill]. Starting, the mod's
-    /// glue asks the engine to fill ([`FILL`]: the area's flat values, the block's
-    /// key): a refusal is the wait's failure at once, else the job is kept and the
+    /// glue asks the engine to fill (the job's glue, [`Names::edits`]: the area's
+    /// flat values, the block's key): a refusal is the wait's failure at once, else the job is kept and the
     /// call pauses on `(job, World.fill_done)` (I4c's `on_event`). Resumed with that
     /// event, its `FillDone` is the count changed or the failure ([`FILL_DONE`]); a
     /// resume of anything else pauses again. Gives the status (-1 a success, else
@@ -10838,22 +10765,18 @@ impl Lw<'_> {
         self.out.push(Vec::new());
         self.plain += 1;
         let mut args = Vec::new();
-        let mut glue = FILL;
+        let mut glue = String::new();
         if let TK::HostCall {
             binding,
             receiver,
             args: given,
             ..
         } = &call.kind
+            && let Some((_, job)) = self.names.edits.iter().find(|(b, _)| b == binding)
         {
-            glue = self
-                .names
-                .edits
-                .iter()
-                .find(|(b, _)| b == binding)
-                .map_or(FILL, |(_, g)| *g);
+            glue.clone_from(&job.glue);
             // A revert's edit is its receiver [TIER-2 A6].
-            if glue == REVERT {
+            if job.receiver {
                 args.extend(self.expr(receiver));
             }
             for a in given {

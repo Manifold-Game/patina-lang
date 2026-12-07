@@ -39,6 +39,7 @@ use std::collections::BTreeMap;
 
 use serde_json::Value as Json;
 
+pub use crate::lowering::LoweringSurface;
 pub use crate::types::TypeSurface;
 
 /// The version of the profile format this compiler reads.
@@ -86,6 +87,10 @@ pub struct SurfaceProfile {
     /// `*` (`guest:screen.open*`). The checker hands such a call to the dialect's
     /// `resolve` before it reads the arguments ([`SurfaceProfile::is_host_form`]).
     pub host_forms: Vec<String>,
+    /// What lowering does for the host's members beyond a call: members the
+    /// compiled code works out itself, members handed the run's carrier or site,
+    /// anchors, jobs and setting arguments ([`LoweringSurface`]).
+    pub lowering: LoweringSurface,
 }
 
 /// One declaration kind: the word that opens it, the shape it is written in, and the
@@ -610,6 +615,9 @@ impl SurfaceProfile {
         p.reserved = strings(root, "reserved", "surface")?;
         p.words = string_map(root, "words", "surface")?;
         p.host_forms = strings(root, "host_forms", "surface")?;
+        if let Some(l) = j.get("lowering").filter(|l| !l.is_null()) {
+            p.lowering = LoweringSurface::from_json(l)?;
+        }
         p.validate()?;
         Ok(p)
     }

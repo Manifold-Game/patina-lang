@@ -1318,7 +1318,7 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
         let r = match m.target.as_deref() {
             None => false,
             Some("guest:world.random_offset") => false,
-            Some(t) if patina_ir::lower::Pure::of_target(t).is_some() => true,
+            Some(t) if prelude.surface.lowering.inline(t).is_some() => true,
             Some(t) if t.starts_with("guest:") => guest_reads(t, &read_mode),
             Some(t) => match t.split_once('.') {
                 Some((kind, name)) => d
@@ -1367,7 +1367,7 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
             Some("guest:now") => d
                 .member("World", "now")
                 .is_ok_and(|x| x.sides == "client" || x.sides == "both"),
-            Some(t) if patina_ir::lower::Pure::of_target(t).is_some() => true,
+            Some(t) if prelude.surface.lowering.inline(t).is_some() => true,
             Some(t) if t.starts_with("guest:") => false,
             Some(t) => match t.split_once('.') {
                 Some((kind, name)) => d
@@ -1433,7 +1433,7 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
                 .member("Reaction", "start_cooldown_of")
                 .map_or(Predicted::Server, |x| class(&x.predicted)),
             Some(t)
-                if patina_ir::lower::Pure::of_target(t).is_some()
+                if prelude.surface.lowering.inline(t).is_some()
                     && t != "guest:world.random_offset" =>
             {
                 Predicted::Read
@@ -1606,7 +1606,7 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
             Some("guest:entity.path") => Lowering::EntityPath,
             Some("guest:path.points") => Lowering::PathPoints,
             Some("guest:inventory") => Lowering::Inventory,
-            Some(t) if patina_ir::lower::Pure::of_target(t).is_some() => Lowering::Lowered,
+            Some(t) if prelude.surface.lowering.inline(t).is_some() => Lowering::Lowered,
             Some("guest:block.position") => Lowering::BlockPosition,
             Some("guest:item.count") => Lowering::ItemCount,
             Some("guest:item.kind") => Lowering::ItemKindKey,

@@ -1622,11 +1622,8 @@ impl Backend {
             .unwrap_or_default();
         // Code that waits for a fill [B6; world-fill]: on an engine that fills.
         let edits = |name: &str| m.functions.iter().any(|f| calls(&f.body, name));
-        let (fills, replaces, reverts) = (
-            edits(patina_ir::lower::FILL),
-            edits(patina_ir::lower::REPLACE),
-            edits(patina_ir::lower::REVERT),
-        );
+        let (fills, replaces, reverts) =
+            (edits(fill::FILL), edits(fill::REPLACE), edits(fill::REVERT));
         glue.fills = fills || replaces || reverts;
         if glue.fills {
             if self.bundle.description.features.get("world_fill") != Some(&true) {

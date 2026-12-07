@@ -16,13 +16,26 @@
 //! of lang-core-3 I4c ([`crate::event_waits`]), the job as the lasting id.
 
 use patina_ir::build::{FnBuilder, i32c, i64c, l};
-use patina_ir::lower::{AREA_CELLS, FILL, FILL_DONE, REPLACE, REVERT};
+use patina_ir::lower::{AREA_CELLS, FILL_DONE};
 use patina_ir::{BinOp, Expr, Function, Inst, Local, MemTy, Module, Operand, UnOp, ValTy};
 use patina_wasm::abi::CoreSig;
 
 use crate::codec::{read_varint, read_varint32};
 use crate::glue::{Glue, fill};
 use crate::glue_ext::FAIL_HERE;
+
+/// `patina.world.fill(area…, key, len) -> (status, job, words, len)`: the engine
+/// asked to fill an area with a block, as a `world.fill` acts; -1 and the job, or
+/// the `FillError` case and its words [B6; world-fill]. The surface profile names it
+/// as `world.fill`'s job (`lowering`), which lowering calls.
+pub const FILL: &str = "patina.world.fill";
+/// `patina.world.replace(of_key, of_len, to_key, to_len, area…, undo) -> (status, job,
+/// words, len)`: as [`FILL`], each cell holding a block of the first type given the
+/// second's value [TIER-2 A6].
+pub const REPLACE: &str = "patina.world.replace";
+/// `patina.edit.revert(changed, id) -> (status, job, words, len)`: an `Edit` undone,
+/// as [`FILL`] [TIER-2 A6].
+pub const REVERT: &str = "patina.edit.revert";
 
 /// The `FillError` cases, as the prelude numbers them.
 const REFUSED: i32 = 0;

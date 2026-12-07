@@ -11,6 +11,7 @@
 
 pub mod binding;
 pub mod description;
+pub mod lowering;
 pub mod schema;
 pub mod surface;
 pub mod types;
