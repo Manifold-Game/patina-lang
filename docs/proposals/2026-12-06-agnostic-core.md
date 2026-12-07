@@ -178,6 +178,12 @@ The IR audit and the checker audit agree on four changes:
 - **An opaque `Inst::HostOp`.** It replaces `Inst::Amount` and `Inst::World`, and the
   effect-record kind 7.
 
+As built in stage 5b: what lowering does for a member is the profile's `lowering`
+section, not a `fill_names` hook (the backend-less front end lowers with the profile
+alone); conserved values stay a core instruction (`Inst::Conserved`), and `HostOp`
+replaces only `Inst::World`; effect records are opaque host debug records
+(`HostRecord`). The stage 5b log gives the reasons.
+
 `patina-wasm` takes the debug section's name from the host (`AssembleOptions.debug_section`).
 Manifold keeps `manifold.debug`, which the engine reads by that name. Other hosts default to
 `patina.debug`.
@@ -1276,3 +1282,165 @@ The IR's host-node bridge names `"team"` once (counted), in place of `OwnTeam`.
   needs one. The backend tells nodes apart by name.
 - Units the core owns are physical; a host's units (ticks) are its profile's. The
   lexer's spelling table stays whole: a spelling is not a meaning.
+
+### Stage 5b: the host-neutral IR (2026-12-06)
+
+The plan changed at the start of this stage: after 5b come stage 6 (the generic
+backend) and stage 7 (the toy host), and a later 5c moves the checker's remaining
+game-node builders. So this stage aimed at the toy host lowering through `patina-ir`
+without meeting a Manifold name, not at emptying every counted word in the IR.
+
+**Built.**
+
+- **Member lowering is profile data (item 1).** A new `"lowering"` section of the
+  surface profile (`patina-host/src/lowering.rs`, `LoweringSurface`) says, by a
+  member's target, what lowering does beyond a call: `inline` (a computation the core
+  knows: an axis, a step, a direction, a random offset, an area's tests, a cell's
+  floor and centre; the IR's `Pure` is now this `Inline`), `carrier` (handed the run's
+  carrier), `sited` (may refuse; handed its site), `anchors` and `anchor` (places
+  the host may pin to something it draws), `job` and `receiver` (a job the code
+  waits for, started by the backend's glue) and `setting_arg` (an argument naming a
+  setting). `tool` names the host types a tool's code reads as stroke values
+  (Manifold's `Block` and `Blueprint`). `Names::of` reads it all; every `"guest:*"`
+  target is gone from the IR, and Manifold's profile lists its 39 members. The fill
+  jobs' glue names (`FILL`, `REPLACE`, `REVERT`) live in `patina-manifold/src/fill.rs`.
+- **Context blocks (item 3).** `Stmt::Server` is `Stmt::Context { context, .. }`; a
+  context in the profile may name `begin` and `end` entries (`"server": { …,
+  "begin": "patina.predicted.server_begin", "end": "patina.predicted.server_end" }`).
+  Lowering calls `begin() -> i32`, runs the block when it is nonzero, and calls `end`
+  at its end and on every return through it, innermost first. A context with no
+  entries runs inline. `SERVER_BEGIN`/`SERVER_END` are Manifold's
+  (`patina-manifold/src/predicted.rs`); the interpreter's world answers any
+  context's entries.
+- **`Inst::HostOp` and `Inst::Conserved` (item 4).** `Inst::World` is gone: an
+  op of the host's own is `Inst::HostOp { op: HostOp { name, imm }, args, results }`,
+  a name and fixed values (`Imm::Text`, `Imm::Int`). Lowering emits the names in
+  `patina_ir::host_ops`: `random` (every host that runs `random(in:)` answers it),
+  and `prop.get`, `prop.set`, `prop.of` for the checker's block-property nodes
+  (`bridge(stage 5c)`). `Inst::Amount` is `Inst::Conserved { op: ConservedOp, .. }`
+  (the variants unchanged; `component` is `unit`). The printer says `host <name>
+  <imm>` and `conserved <op>`; the interpreter logs `op:<name> <imm>`.
+- **Host debug records (item 3).** `EffectRecord` and `Module::effects` left the IR:
+  a module carries `host_records: Vec<HostRecord { kind, payload }>`, written after
+  the core's records in order (`HostRecord::FIRST_KIND` is 7; the core's are 1 to 6),
+  and `debug::parse` hands them back unread in `Parsed::host`. `patina_wasm::debug`
+  exposes its `uleb`/`string` writers and `read_uleb`/`read_string` readers for a
+  host's records. The resolved effect place is `patina_backend::EffectRecord` (the
+  db places the dialect's `EffectSite`s, as before); Manifold encodes kind 7 in
+  `patina-manifold/src/effect_records.rs` (`encode`, and `decode` for tests).
+- **Host layouts (item 2).** A flat layout may say how its value is kept across a
+  wait (`"kept": ["f64", …, "handle", "i64", …, "str"]`, which must cover its slots;
+  `Kept`) and what a kept frame's shape says of it after its name (`"kept_note": "by
+  id, with its region"`). The IR's hit pieces and the hit frame text read them; no
+  `"hit"` remains in the IR. Manifold's `Hit` declares both. Stack and BlockPos
+  were already flat layouts of the profile (5a); Player is the narrowed handle,
+  whose layout is its role's and stays the core's (below).
+- **Host nodes (item 5).** `HostNode` gains `lowering: NodeLowering`, and
+  `expr_host` lowers what it says, never a name; `NodeLowering::CarrierId` (the
+  run's carrier by its lasting id, no code) is Manifold's `team`.
+- **Every `bridge(stage 5b)` mark is retired**: `flat`'s carrier layout (now a
+  documented core role layout), `expr_host`, `shape`'s hit pieces and `type_text`'s
+  hit frame text.
+- **The guard (item 7)** is lowered (below).
+
+**Commits.**
+
+- ea16f3bd `host: what lowering does for a host's members beyond a call is the profile's (`lowering`), and the IR reads it`
+- 7db8f084 `ir: a host's context block lowers through the entries its profile declares`
+- fc33b097 `ir: a host's own op is `Inst::HostOp` (a name and fixed values); conserved values stay core as `Inst::Conserved``
+- 53a6224d `ir: a host's debug records are opaque (`HostRecord`); Manifold writes its effect records itself`
+- decda6ff `host: a flat layout may say how its value is kept across a wait (`kept`, `kept_note`), and the IR reads it`
+- 2976c947 `sema: a host node says how it lowers (`NodeLowering`), and the IR never matches a node's name`
+- this entry, with the guard's lowered list
+
+**Oracle.** "no difference in 261 cases" on the tree of 7db8f084 (the first two
+commits) and at 2976c947 (binary sha256 prefix 730b0e60f7f49d24). The commits between
+were split from those two trees by hunk and were not captured one by one; the
+section bytes and every lowered module are the same at the tip.
+
+**Tests.** `cargo test --workspace --no-fail-fast` at 2976c947: 2519 passed, 0 failed, 3
+ignored, once the guard's list was lowered (the run failed only the guard, whose counts
+had fallen; it passed after `PATINA_REGEN_GAME_WORDS=1`). Stage 5a: 2513; new: the
+profile's lowering section (`lowering_test.rs`, two), a layout's `kept`
+(`types_test.rs`, one) and Manifold's profile against its prelude and glue
+(`surface_lowering.rs`, three). clippy `-D warnings` (host, sema, ir, wasm, backend,
+interp, manifold, db, fuzz, syntax; `--all-targets`; it caught a `.into()` left by
+ea16f3bd, fixed in fc33b097), `cargo fmt --all`, `split_tests --check` and `git diff
+--check`: clean; `review_depth` passes.
+
+**Size.** New files: `patina-host/src/lowering.rs` (227),
+`patina-manifold/src/effect_records.rs` (61); none passes 1,000 lines.
+`patina-ir/src/lower.rs` 12,927 lines; `lib.rs` 895.
+
+**Guard counts** (game words and old names). patina-ir: 239 and 99 before, **123**
+and **89** after (guest: 35 to 0, server 22 to 0, amount 74 to 31, block 69 to 57,
+realm 2, editor 1 and team 1 to 0). patina-interp: 50 and 45 before, **42** and 45
+after (amount 31 to 25, server 9 to 7). patina-wasm: 2 and 0 before, **0** after.
+
+**What the toy host's tier-1 runner meets in patina-interp (item 6).** `Machine`
+and the `Host` trait name nothing of Manifold's. `Front` takes the host's prelude,
+profile and dialect, and lowers through the profile alone. What is left:
+
+- `front::ASSETS`, the default asset list `Front::check` uses, names Manifold's asset
+  kinds (`action`, `item`, `sound`, `tag`); a toy host calls `check_with` and its own
+  assets.
+- `world::Stub` is the core task runtime plus test conveniences, some Manifold's:
+  `players` answers `patina.host.find_player` (the narrowed role's), `amounts` keeps
+  conserved cells by Manifold's path, `cell` answers the block-property ops
+  (bridge, 5c), and its doc names Manifold's names in examples. None is reached by
+  code that doesn't use those features; they stay until stage 7 shows what the toy
+  needs.
+- `scripted.rs` (an engine import stub by contract names) and `creature.rs` (the
+  prelude's creature members) are Manifold's test hosts and move with the Manifold
+  layer at the cut (stage 8).
+- The counted words left are the conserved unit's (`amount` in field and function
+  names), the old `component` name for a unit, and `server`/`predicted` in docs.
+
+**Deferred, and why.**
+
+- **The checker's game nodes (5c).** `HeldItem`, the block nodes (`BlockProp`,
+  `BlockOf`, `ThingBlock`, `BlockAs`, `BlockCentre`, `BlockCell`), `ScriptCall`,
+  `WaitKind::Fill`, `Pat::Player` and the brush nodes are still the checker's own, so
+  the IR still lowers them by kind (their `block`, `brush` and `item` words are most of
+  the IR's count). They become host nodes when 5c moves their builders; the
+  `prop.*` host ops are that bridge.
+- **Host entry names.** The `patina.*` glue entries the IR calls (`find_player`,
+  `client.owners.`, `client.remote.`, `add.`, `mod_loaded`, `brush.*`, the task
+  runtime) are the core's protocol with a backend, not a host's words; a host that
+  doesn't use a feature never meets its entry. Renaming the Manifold-flavoured ones
+  (`brush.*`, `find_player`) waits for their nodes (5c) and the generic backend (6).
+- **The conserved unit's sema nodes** (`Mint`, `AmountVar`, `AmountHeld`,
+  `AmountOp`) keep their names: renaming them is a checker change, for 5c.
+- **e2e/manifold was not run.** It builds against the engine linked at `engine/` and
+  an Enki checkout linked at `enki/` (rung 16's brushes; Enki's integration worktree),
+  and its lock pins both. With `hit-region` and Enki's main checkout linked, `cargo
+  test --locked` refused: the lock does not resolve against that pair, and
+  resolving a new one would change the lock and start a cold engine and Enki build
+  of eleven test binaries, well past the hour the brief allows. The oracle stands
+  for it: every lowered module and debug section is byte-identical. The links were
+  removed after.
+
+**Design calls for the next stages.**
+
+- **What lowering does for a host member is profile data, not a backend hook.** The
+  brief planned `fill_names`. The front end that lowers with no backend
+  (`patina-interp`'s `Front`, the toy host's tier-1 runner) already carries the
+  profile, `host_forms` set the precedent of naming targets in the profile, and a
+  data-only host needs no code. `fill_names` keeps what only a backend can know
+  (kept assets, watched parts, text).
+- **Conserved values are core.** `Inst::Conserved` over `Ty::Conserved` stays a core
+  instruction, not a `HostOp`: a host other than Manifold wants conserved values (the
+  toy surface's `points` kind is `conserved`), linearity is the checker's, and the
+  ops (make, take, put, split, merge, burn) are the same for any host. What a host
+  does is how it stores a cell, which its backend lowers.
+- **`Inst::HostOp` is a name and fixed values.** The core gives it no meaning;
+  `host_ops` lists the names lowering emits. A backend lowers those it knows and
+  refuses the rest. `random` is the one every host answers.
+- **The handle roles' layouts are the core's**: the carrier is a handle and a
+  lasting id, the narrowed carrier five values. They are woven through the task
+  runtime (`AGAIN`, `PLAYER_AGAIN`, `Piece::Player`) as role semantics; a host names
+  its handle types and roles, never their layouts.
+- **A host's debug records are opaque** to the core: a kind of 7 or more and bytes.
+  The core writes and reads them in order and nothing else.
+- **A host node says how it lowers** (`NodeLowering`), one of the computations the
+  core knows; a node needing a call gets a variant naming the call when one moves.

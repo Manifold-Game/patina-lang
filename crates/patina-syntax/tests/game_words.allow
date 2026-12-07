@@ -27,28 +27,23 @@ patina-host.editor = 3
 patina-host.predicted = 10
 patina-host.server = 1
 
-# patina-interp: 50 game words, 45 old names
-patina-interp.amount = 31
+# patina-interp: 42 game words, 45 old names
+patina-interp.amount = 25
 patina-interp.old:component = 45
 patina-interp.predicted = 9
-patina-interp.server = 9
+patina-interp.server = 7
 patina-interp.spawn = 1
 
-# patina-ir: 239 game words, 99 old names
-patina-ir.amount = 74
-patina-ir.block = 69
+# patina-ir: 123 game words, 89 old names
+patina-ir.amount = 31
+patina-ir.block = 57
 patina-ir.brush = 17
 patina-ir.client = 3
 patina-ir.component = 1
-patina-ir.editor = 1
-patina-ir.guest: = 35
 patina-ir.item = 11
-patina-ir.old:component = 99
-patina-ir.realm = 2
-patina-ir.server = 22
+patina-ir.old:component = 89
 patina-ir.spawn = 2
 patina-ir.sync = 1
-patina-ir.team = 1
 
 # patina-lsp: 100 game words, 176 old names
 patina-lsp.amount = 4
@@ -61,7 +56,7 @@ patina-lsp.screen = 17
 patina-lsp.spawn = 1
 patina-lsp.team = 1
 
-# patina-sema: 761 game words, 830 old names
+# patina-sema: 751 game words, 830 old names
 patina-sema.amount = 126
 patina-sema.block = 310
 patina-sema.brush = 15
@@ -77,10 +72,7 @@ patina-sema.predicted = 24
 patina-sema.realm = 27
 patina-sema.request = 40
 patina-sema.screen = 1
-patina-sema.server = 27
+patina-sema.server = 17
 patina-sema.spawn = 5
 patina-sema.sync = 8
 patina-sema.team = 16
-
-# patina-wasm: 2 game words, 0 old names
-patina-wasm.amount = 2
