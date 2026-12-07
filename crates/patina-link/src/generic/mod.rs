@@ -29,6 +29,11 @@
 //!   back and what it raised is dropped ([`undo`]);
 //! - a call through a trait value works out its struct among the mod's own
 //!   ([`trait_fns`]);
+//! - on a host that keeps instances, code reaches another carrier's units: asks
+//!   whether it carries one (`other.Health?`), reads and writes its `pub var`s and
+//!   calls its `pub fn`s, each a run of its own inside the caller's, and finds every
+//!   carrier of a unit (`world.all(Health)`) through `guest.instances.all`
+//!   ([`remote`]);
 //! - code that waits (`wait`, `wait first`, `start`) is kept paused in the unit's
 //!   state and resumed by the host's `resume`, on a host that names
 //!   `guest.tasks` ([`paused`]);
@@ -47,6 +52,7 @@ mod keep;
 mod link;
 mod load;
 pub mod paused;
+mod remote;
 mod tasks_load;
 mod traits;
 mod undo;

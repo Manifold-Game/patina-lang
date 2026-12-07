@@ -14,13 +14,20 @@
 //!   the host for each attached unit's bytes for that handle, and gives back those
 //!   that changed. A unit the handle doesn't carry runs on a fresh frame, isn't
 //!   saved, and hears no events.
+//!
+//! On a host that keeps instances, what a run loaded is written down in a **run
+//! record** in the heap ([`Record`]): the handle, and for each attached unit whether
+//! the handle carries it and the bytes the host last holds of it. A call onto another
+//! handle's unit ([`super::remote`]) is a run of its own inside the caller's, with a
+//! record of its own; around it the caller's frames go to the host and are read again
+//! ([`flush_fns`]), and the record says what to compare and what to read.
 
 use std::collections::BTreeMap;
 
 use patina_ir::build::{FnBuilder, i32c, l};
 use patina_ir::frame::FrameLayout;
 use patina_ir::runtime::{self, Kept};
-use patina_ir::{BinOp, Callee, Function, Inst, Local, MemTy, Module, Operand, ValTy};
+use patina_ir::{BinOp, Callee, Function, GlobalId, Inst, Local, MemTy, Module, Operand, ValTy};
 use patina_sema::UnitSig;
 use patina_wasm::abi::CoreSig;
 
@@ -29,7 +36,7 @@ use super::{GenericBackend, guest};
 use crate::state;
 
 /// `patina.generic.state_load(unit, unit_len, handle) -> (some, bytes, len)`.
-const LOAD: &str = "patina.generic.state_load";
+pub(super) const LOAD: &str = "patina.generic.state_load";
 /// `patina.generic.state_save(unit, unit_len, handle, bytes, len)`.
 const SAVE: &str = "patina.generic.state_save";
 
@@ -53,6 +60,9 @@ pub struct InstanceCalls {
     pub save: CoreSig,
     /// Where the list is in the load's `option<list<u8>>`.
     pub payload: u32,
+    /// `all: func(unit: string) -> list<u64>`, when the host names one: every handle
+    /// that carries the unit, which `world.all(Unit)` finds ([`super::remote`]).
+    pub all: Option<CoreSig>,
 }
 
 /// Where a module keeps its units' state between runs.
@@ -60,15 +70,93 @@ pub(super) enum Keeping<'a> {
     /// In a kept region of its own memory; the persisted vars, the first run's,
     /// from the host's `guest.persist`.
     InModule(Kept, Option<&'a guest::Persist>),
-    /// In the host, by unit and handle.
-    ByHost(&'a InstanceCalls),
+    /// In the host, by unit and handle; the run in progress written down in its
+    /// [`Record`].
+    ByHost(&'a InstanceCalls, Record),
+}
+
+/// The run record of a host that keeps instances: where the run in progress keeps
+/// what it loaded, so that the caller's frames can go to the host and be read again
+/// around a call onto another handle ([`flush_fns`]), and a run's end compares with
+/// what the host last holds. The global holds the record's address; a call onto
+/// another handle makes a record of its own and puts the caller's back after.
+///
+/// | Offset | Value |
+/// |---|---|
+/// | 0 | the handle (`i64`) |
+/// | 8 | whether the record's paused calls are the run's own (`i32`, [`Tasks`]) |
+/// | 16 + 12 × unit | whether the handle carries the unit, then its bytes and their length (`i32` each) |
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Record {
+    /// The address of the record of the run in progress.
+    pub at: GlobalId,
+}
+
+impl Record {
+    const HANDLE: u32 = 0;
+    const OWN_TASKS: u32 = 8;
+    const UNITS: u32 = 16;
+    const UNIT: u32 = 12;
+
+    /// Where unit `ci`'s entry is in the record.
+    fn unit(ci: usize) -> u32 {
+        Record::UNITS + Record::UNIT * ci as u32
+    }
+
+    /// A fresh record for `units`, about `handle`, made the run in progress.
+    fn open(
+        b: &mut FnBuilder,
+        units: usize,
+        handle: &Operand,
+        tasks: Tasks,
+        at: GlobalId,
+    ) -> Local {
+        let size = (Record::UNITS + Record::UNIT * units as u32) as i32;
+        let rec = b.call_fn(runtime::ALLOC, vec![i32c(size), i32c(8)], &[ValTy::I32])[0];
+        b.store(MemTy::I64, l(rec), Record::HANDLE, handle.clone());
+        let own = i32c(i32::from(tasks == Tasks::Own));
+        b.store(MemTy::I32, l(rec), Record::OWN_TASKS, own);
+        b.emit(Inst::SetGlobal(at, l(rec)));
+        rec
+    }
+
+    /// Unit `ci`'s entry: whether the handle carries it, its bytes, their length.
+    fn read(b: &mut FnBuilder, rec: Local, ci: usize) -> [Local; 3] {
+        let at = Record::unit(ci);
+        [
+            b.load(MemTy::I32, l(rec), at),
+            b.load(MemTy::I32, l(rec), at + 4),
+            b.load(MemTy::I32, l(rec), at + 8),
+        ]
+    }
+
+    /// Unit `ci`'s entry written.
+    fn write(b: &mut FnBuilder, rec: Local, ci: usize, entry: [Operand; 3]) {
+        let at = Record::unit(ci);
+        let [some, bytes, len] = entry;
+        b.store(MemTy::I32, l(rec), at, some);
+        b.store(MemTy::I32, l(rec), at + 4, bytes);
+        b.store(MemTy::I32, l(rec), at + 8, len);
+    }
+}
+
+/// Whose paused calls a unit's state carries in a run, in a mod whose code waits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Tasks {
+    /// The run's own handle's: read into the task table at the start, written from it
+    /// at the end.
+    Own,
+    /// Another handle's, in a call onto its unit: kept as the host gave them, never
+    /// read into the table, and written back as they were.
+    Kept,
 }
 
 /// What a run's start left for its end: for an instance host, each attached unit's
-/// local that says whether the handle carries it, and the bytes it started from.
+/// local that says whether the handle carries it, and the run's record.
 #[derive(Default)]
 pub(super) struct Started {
-    carried: BTreeMap<usize, (Local, Local, Local)>,
+    carried: BTreeMap<usize, Local>,
+    record: Option<Local>,
 }
 
 impl Started {
@@ -77,7 +165,7 @@ impl Started {
     pub(super) fn carried(&self) -> Option<BTreeMap<usize, Local>> {
         match self.carried.is_empty() {
             true => None,
-            false => Some(self.carried.iter().map(|(c, (k, _, _))| (*c, *k)).collect()),
+            false => Some(self.carried.clone()),
         }
     }
 }
@@ -87,7 +175,7 @@ impl<'a> Keeping<'a> {
     /// region of `m`'s memory (whose globals this makes).
     pub(super) fn of(be: &'a GenericBackend, m: &mut Module) -> Keeping<'a> {
         match &be.instances {
-            Some(calls) => Keeping::ByHost(calls),
+            Some(calls) => Keeping::ByHost(calls, Record { at: m.global(0) }),
             None => Keeping::InModule(
                 Kept {
                     limit: m.global(0),
@@ -103,13 +191,21 @@ impl<'a> Keeping<'a> {
     pub(super) fn kept(&self) -> Option<Kept> {
         match self {
             Keeping::InModule(k, _) => Some(*k),
-            Keeping::ByHost(_) => None,
+            Keeping::ByHost(..) => None,
         }
     }
 
     /// Whether the entry is given the handle it runs for.
     pub(super) fn by_handle(&self) -> bool {
-        matches!(self, Keeping::ByHost(_))
+        matches!(self, Keeping::ByHost(..))
+    }
+
+    /// The host's calls and the run record, for a host that keeps instances.
+    pub(super) fn by_host(&self) -> Option<(&'a InstanceCalls, Record)> {
+        match self {
+            Keeping::ByHost(calls, record) => Some((calls, *record)),
+            Keeping::InModule(..) => None,
+        }
     }
 
     /// The runtime's allocator and reset for this keeping, and the functions that
@@ -127,7 +223,7 @@ impl<'a> Keeping<'a> {
                 fs.extend(runtime::kept_functions(*k));
                 fs
             }
-            Keeping::ByHost(calls) => {
+            Keeping::ByHost(calls, _) => {
                 let mut fs = runtime::functions();
                 fs.extend(host_glue(calls));
                 fs
@@ -145,7 +241,7 @@ impl<'a> Keeping<'a> {
     pub(super) fn imports(&self) -> Vec<patina_ir::Import> {
         match self {
             Keeping::InModule(..) => Vec::new(),
-            Keeping::ByHost(calls) => vec![calls.load.import(), calls.save.import()],
+            Keeping::ByHost(calls, _) => vec![calls.load.import(), calls.save.import()],
         }
     }
 
@@ -158,6 +254,7 @@ impl<'a> Keeping<'a> {
             units,
             layouts,
             paused,
+            tasks,
         } = *s;
         let frame = |b: &mut FnBuilder, ci: usize| b.load(MemTy::I32, l(ctx), (ci * 4) as u32);
         match self {
@@ -171,7 +268,8 @@ impl<'a> Keeping<'a> {
                             let n = b.load(MemTy::I32, l(q), 0);
                             let at = b.bin32(BinOp::Add, l(q), i32c(4));
                             let f = frame(b, ci);
-                            decode_unit(b, ci, &units[ci], at, n, f, paused);
+                            let tasks = paused.map(|_| Tasks::Own);
+                            decode_unit(b, ci, &units[ci], at, n, f, tasks);
                             let next = b.bin32(BinOp::Add, l(at), l(n));
                             b.assign(q, patina_ir::Expr::Op(l(next)));
                         }
@@ -186,8 +284,9 @@ impl<'a> Keeping<'a> {
                 );
                 Started::default()
             }
-            Keeping::ByHost(_) => {
+            Keeping::ByHost(_, record) => {
                 let mut started = Started::default();
+                let rec = Record::open(b, units.len(), handle, tasks, record.at);
                 for (ci, c) in units.iter().enumerate().filter(|(_, c)| c.is_attached()) {
                     let (name, len) = name_of(m, c);
                     let r = b.call_fn(LOAD, vec![name, len, handle.clone()], &[ValTy::I32; 3]);
@@ -195,10 +294,13 @@ impl<'a> Keeping<'a> {
                     let has = b.bin32(BinOp::Ne, l(r[2]), i32c(0));
                     let some_bytes = b.bin32(BinOp::And, l(r[0]), l(has));
                     b.if_(l(some_bytes), |b| {
-                        decode_unit(b, ci, c, r[1], r[2], f, paused);
+                        let tasks = paused.map(|_| tasks);
+                        decode_unit(b, ci, c, r[1], r[2], f, tasks);
                     });
-                    started.carried.insert(ci, (r[0], r[1], r[2]));
+                    Record::write(b, rec, ci, [l(r[0]), l(r[1]), l(r[2])]);
+                    started.carried.insert(ci, r[0]);
                 }
+                started.record = Some(rec);
                 started
             }
         }
@@ -212,6 +314,7 @@ impl<'a> Keeping<'a> {
             handle,
             units,
             paused,
+            tasks,
             ..
         } = *s;
         let frame = |b: &mut FnBuilder, ci: usize| b.load(MemTy::I32, l(ctx), (ci * 4) as u32);
@@ -222,7 +325,7 @@ impl<'a> Keeping<'a> {
                 let total = b.set(ValTy::I32, patina_ir::Expr::Op(i32c(0)));
                 for ci in kept_units(units, paused) {
                     let f = frame(b, ci);
-                    let r = encode_unit(b, ci, &units[ci], f, paused);
+                    let r = encode_unit(b, ci, &units[ci], f, paused, None);
                     let more = b.bin32(BinOp::Add, l(r[1]), i32c(4));
                     b.assign(
                         total,
@@ -246,30 +349,145 @@ impl<'a> Keeping<'a> {
                 b.emit(Inst::SetGlobal(k.lo, l(blob)));
                 b.emit(Inst::SetGlobal(k.hi, l(q)));
             }
-            Keeping::ByHost(_) => {
-                for (ci, (some, was, was_len)) in &started.carried {
-                    let c = &units[*ci];
+            Keeping::ByHost(..) => {
+                let Some(rec) = started.record else { return };
+                for &ci in started.carried.keys() {
+                    let c = &units[ci];
                     if c.vars.is_empty() && paused.is_none() {
                         continue;
                     }
-                    let (name, len) = name_of(m, c);
-                    b.if_(l(*some), |b| {
-                        let f = frame(b, *ci);
-                        let r = encode_unit(b, *ci, c, f, paused);
-                        let same = b.call_fn(
-                            runtime::STR_EQ,
-                            vec![l(r[0]), l(r[1]), l(*was), l(*was_len)],
-                            &[ValTy::I32],
-                        )[0];
-                        let changed = b.un(patina_ir::UnOp::Eqz, ValTy::I32, l(same));
-                        b.if_(l(changed), |b| {
-                            b.call_fn(SAVE, vec![name, len, handle.clone(), l(r[0]), l(r[1])], &[]);
-                        });
-                    });
+                    let f = frame(b, ci);
+                    let saving = Saving {
+                        rec,
+                        handle,
+                        paused,
+                        tasks,
+                    };
+                    save_changed(b, &saving, ci, c, f, name_of(m, c));
                 }
             }
         }
     }
+}
+
+/// Where a run's changed state goes to the host: its record, its handle, and the
+/// mod's paused calls with whose they are.
+struct Saving<'s> {
+    rec: Local,
+    handle: &'s Operand,
+    paused: Option<&'s Paused<'s>>,
+    tasks: Tasks,
+}
+
+/// Unit `ci`'s frame `f` given to the host when its bytes differ from what the run
+/// record says the host holds, and the record told the new bytes. Nothing when the
+/// record says the handle doesn't carry the unit (or no longer does).
+fn save_changed(
+    b: &mut FnBuilder,
+    s: &Saving<'_>,
+    ci: usize,
+    c: &UnitSig,
+    f: Local,
+    (name, len): (Operand, Operand),
+) {
+    let [some, was, was_len] = Record::read(b, s.rec, ci);
+    b.if_(l(some), |b| {
+        let kept = (s.tasks == Tasks::Kept).then_some((was, was_len));
+        let r = encode_unit(b, ci, c, f, s.paused, kept);
+        let same = b.call_fn(
+            runtime::STR_EQ,
+            vec![l(r[0]), l(r[1]), l(was), l(was_len)],
+            &[ValTy::I32],
+        )[0];
+        let changed = b.un(patina_ir::UnOp::Eqz, ValTy::I32, l(same));
+        b.if_(l(changed), |b| {
+            let args = vec![name, len, s.handle.clone(), l(r[0]), l(r[1])];
+            b.call_fn(SAVE, args, &[]);
+            Record::write(b, s.rec, ci, [l(some), l(r[0]), l(r[1])]);
+        });
+    });
+}
+
+/// `patina.frames.flush(ctx)` ([`patina_ir::FLUSH_FRAMES`]) and
+/// `patina.frames.reload(ctx)` ([`patina_ir::RELOAD_FRAMES`]) on a host that keeps
+/// instances, around a call onto another handle's unit (`other.Health.hit()`), which
+/// may come back to the run's own handle:
+///
+/// - **flush** gives the host every frame of the run in progress (its record says
+///   which handle, and what the host holds) whose bytes changed, so a call that reads
+///   this handle's units reads what the run has made of them;
+/// - **reload** reads every attached unit's bytes of the handle again into its
+///   frame, vars only: the run's own paused calls are in its task table already, and
+///   a call onto a unit never starts or ends one ([`super::remote`]). A unit the
+///   handle no longer carries (the call despawned it) keeps its frame, and isn't
+///   saved at the run's end.
+pub(super) fn flush_fns(
+    m: &mut Module,
+    record: Record,
+    units: &[UnitSig],
+    paused: Option<&Paused<'_>>,
+) -> [Function; 2] {
+    let attached: Vec<usize> = (0..units.len())
+        .filter(|&ci| units[ci].is_attached())
+        .collect();
+    let frame =
+        |b: &mut FnBuilder, ctx: Local, ci: usize| b.load(MemTy::I32, l(ctx), (ci * 4) as u32);
+
+    let mut b = FnBuilder::new(patina_ir::FLUSH_FRAMES, vec![ValTy::I32], vec![]);
+    let ctx = b.param(0);
+    let rec = b.set(ValTy::I32, patina_ir::Expr::Op(Operand::Global(record.at)));
+    let handle = l(b.load(MemTy::I64, l(rec), Record::HANDLE));
+    let saving = |tasks| Saving {
+        rec,
+        handle: &handle,
+        paused,
+        tasks,
+    };
+    for &ci in &attached {
+        let c = &units[ci];
+        if c.vars.is_empty() && paused.is_none() {
+            continue;
+        }
+        let f = frame(&mut b, ctx, ci);
+        let name = name_of(m, c);
+        if paused.is_none() {
+            save_changed(&mut b, &saving(Tasks::Own), ci, c, f, name);
+            continue;
+        }
+        // The record's paused calls are the run's own, or another handle's that a
+        // call onto its unit keeps as they were.
+        let own = b.load(MemTy::I32, l(rec), Record::OWN_TASKS);
+        b.if_else(
+            l(own),
+            |b| save_changed(b, &saving(Tasks::Own), ci, c, f, name.clone()),
+            |b| save_changed(b, &saving(Tasks::Kept), ci, c, f, name.clone()),
+        );
+    }
+    b.ret(vec![]);
+    let flush = b.finish();
+
+    let mut b = FnBuilder::new(patina_ir::RELOAD_FRAMES, vec![ValTy::I32], vec![]);
+    let ctx = b.param(0);
+    let rec = b.set(ValTy::I32, patina_ir::Expr::Op(Operand::Global(record.at)));
+    let handle = l(b.load(MemTy::I64, l(rec), Record::HANDLE));
+    for &ci in &attached {
+        let c = &units[ci];
+        if c.vars.is_empty() {
+            continue;
+        }
+        let (name, len) = name_of(m, c);
+        let r = b.call_fn(LOAD, vec![name, len, handle.clone()], &[ValTy::I32; 3]);
+        let has = b.bin32(BinOp::Ne, l(r[2]), i32c(0));
+        let some_bytes = b.bin32(BinOp::And, l(r[0]), l(has));
+        let f = frame(&mut b, ctx, ci);
+        b.if_(l(some_bytes), |b| {
+            let tasks = paused.map(|_| Tasks::Kept);
+            decode_unit(b, ci, c, r[1], r[2], f, tasks);
+        });
+        Record::write(&mut b, rec, ci, [l(r[0]), l(r[1]), l(r[2])]);
+    }
+    b.ret(vec![]);
+    [flush, b.finish()]
 }
 
 /// What a run's start and end work over: its frame table, its handle, the mod's
@@ -286,6 +504,9 @@ pub(super) struct Scope<'a> {
     pub layouts: &'a [FrameLayout],
     /// The mod's paused calls.
     pub paused: Option<&'a Paused<'a>>,
+    /// Whose paused calls the units' state carries: the run's own, or, in a call onto
+    /// another handle's unit, that handle's, kept as they are.
+    pub tasks: Tasks,
 }
 
 /// `patina.generic.state.save() -> area`: the kept state as a `list<u8>` export
@@ -337,8 +558,9 @@ fn kept_units(units: &[UnitSig], paused: Option<&Paused<'_>>) -> Vec<usize> {
 }
 
 /// Unit `ci`'s state, `n` bytes at `at`, put into its frame `f`: its vars; and, in
-/// a mod whose code waits, its paused calls after them (the vars' length first, so
-/// a unit whose vars changed shape keeps its paused calls) ([`paused`]).
+/// a mod whose code waits (`tasks` is some), its paused calls after them (the vars' length
+/// first, so a unit whose vars changed shape keeps its paused calls) ([`paused`]),
+/// read into the task table when they are the run's own ([`Tasks::Own`]).
 fn decode_unit(
     b: &mut FnBuilder,
     ci: usize,
@@ -346,12 +568,12 @@ fn decode_unit(
     at: Local,
     n: Local,
     f: Local,
-    paused: Option<&Paused<'_>>,
+    tasks: Option<Tasks>,
 ) {
-    if paused.is_none() {
+    let Some(whose) = tasks else {
         b.call_fn(&decode_name(ci), vec![l(at), l(n), l(f)], &[ValTy::I32]);
         return;
-    }
+    };
     let room = b.bin32(BinOp::GeS, l(n), i32c(4));
     b.if_(l(room), |b| {
         let vn = b.load(MemTy::I32, l(at), 0);
@@ -369,21 +591,25 @@ fn decode_unit(
                     b.call_fn(&decode_name(ci), vec![l(vars), l(vn), l(f)], &[ValTy::I32]);
                 });
             }
-            let tasks = b.bin32(BinOp::Add, l(vars), l(vn));
-            let end = b.bin32(BinOp::Add, l(at), l(n));
-            b.call_fn(paused::DECODE, vec![i32c(ci as i32), l(tasks), l(end)], &[]);
+            if whose == Tasks::Own {
+                let tasks = b.bin32(BinOp::Add, l(vars), l(vn));
+                let end = b.bin32(BinOp::Add, l(at), l(n));
+                b.call_fn(paused::DECODE, vec![i32c(ci as i32), l(tasks), l(end)], &[]);
+            }
         });
     });
 }
 
 /// Unit `ci`'s state from its frame `f`, as [`decode_unit`] reads it: its bytes and
-/// their length.
+/// their length. Its paused calls are the task table's, or, for another handle's
+/// unit (`kept`, the bytes the host last held of it), those bytes' own, as they were.
 fn encode_unit(
     b: &mut FnBuilder,
     ci: usize,
     c: &UnitSig,
     f: Local,
     paused: Option<&Paused<'_>>,
+    kept: Option<(Local, Local)>,
 ) -> Vec<Local> {
     let vars =
         |b: &mut FnBuilder| b.call_fn(&encode_name(ci), vec![l(f)], &[ValTy::I32, ValTy::I32]);
@@ -400,11 +626,14 @@ fn encode_unit(
             (r[0], r[1])
         }
     };
-    let t = b.call_fn(
-        paused::ENCODE,
-        vec![i32c(ci as i32)],
-        &[ValTy::I32, ValTy::I32],
-    );
+    let t = match kept {
+        None => b.call_fn(
+            paused::ENCODE,
+            vec![i32c(ci as i32)],
+            &[ValTy::I32, ValTy::I32],
+        ),
+        Some((was, was_len)) => kept_tasks(b, was, was_len).to_vec(),
+    };
     let total = b.bin32(BinOp::Add, l(vn), l(t[1]));
     let total = b.bin32(BinOp::Add, l(total), i32c(4));
     let buf = b.call_fn(runtime::ALLOC, vec![l(total), i32c(8)], &[ValTy::I32])[0];
@@ -422,6 +651,31 @@ fn encode_unit(
         len: l(t[1]),
     });
     vec![buf, total]
+}
+
+/// The paused calls' section of a unit's state bytes (`was`, `was_len` long), as
+/// [`decode_unit`] reads it: after the vars' length and the vars. Empty when the
+/// bytes hold none, or say more than they hold.
+fn kept_tasks(b: &mut FnBuilder, was: Local, was_len: Local) -> [Local; 2] {
+    let at = b.set(ValTy::I32, patina_ir::Expr::Op(i32c(0)));
+    let n = b.set(ValTy::I32, patina_ir::Expr::Op(i32c(0)));
+    let room = b.bin32(BinOp::GeS, l(was_len), i32c(4));
+    b.if_(l(room), |b| {
+        let vn = b.load(MemTy::I32, l(was), 0);
+        let rest = b.bin32(BinOp::Sub, l(was_len), i32c(4));
+        let neg = b.bin32(BinOp::LtS, l(vn), i32c(0));
+        let over = b.bin32(BinOp::GtS, l(vn), l(rest));
+        let wrong = b.bin32(BinOp::Or, l(neg), l(over));
+        let fits = b.un(patina_ir::UnOp::Eqz, ValTy::I32, l(wrong));
+        b.if_(l(fits), |b| {
+            let start = b.bin32(BinOp::Add, l(was), i32c(4));
+            let start = b.bin32(BinOp::Add, l(start), l(vn));
+            b.assign(at, patina_ir::Expr::Op(l(start)));
+            let left = b.bin32(BinOp::Sub, l(rest), l(vn));
+            b.assign(n, patina_ir::Expr::Op(l(left)));
+        });
+    });
+    [at, n]
 }
 
 /// A unit's name, as data of the module.

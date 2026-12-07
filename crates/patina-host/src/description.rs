@@ -189,7 +189,13 @@ pub struct GuestSnapshot {
 ///   for the handle; an empty list for a unit just attached (it starts at its
 ///   starting values), `none` for a unit the handle doesn't carry;
 /// - `save: func(unit: string, handle: u64, state: list<u8>)`: the unit's state
-///   after a run that changed it.
+///   after a run that changed it;
+/// - `all: func(unit: string) -> list<u64>`, optional: every handle that carries the
+///   unit, in the order the host lists them, which `world.all(Unit)` finds.
+///
+/// A script reaches another handle's units through these too: `load` answers
+/// whether a handle carries a unit and gives its state, and `save` takes what a
+/// call onto it changed.
 ///
 /// Attaching a unit is the host keeping an empty state for it; detaching is the
 /// host dropping it. The module keeps nothing between runs.
@@ -199,6 +205,10 @@ pub struct GuestInstances {
     pub load: String,
     /// The WIT function that keeps a unit's state for a handle.
     pub save: String,
+    /// The WIT function that lists every handle carrying a unit, `func(unit: string)
+    /// -> list<u64>`, when the host names one: what `world.all(Unit)` finds. A mod
+    /// that finds carriers on a host without it is refused at link.
+    pub all: Option<String>,
 }
 
 /// How a host built by the generic backend keeps a persisted var (`host.json`'s
@@ -436,6 +446,7 @@ impl HostDescription {
                     Some(GuestInstances {
                         load: part("load")?,
                         save: part("save")?,
+                        all: p.get("all").and_then(|v| v.as_str()).map(str::to_string),
                     })
                 }
             };
