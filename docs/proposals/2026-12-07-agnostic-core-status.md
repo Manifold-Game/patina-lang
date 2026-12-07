@@ -1,4 +1,4 @@
-# Agnostic core: where it stands (2026-12-07, after stage 14)
+# Agnostic core: where it stands (2026-12-07, after stage 15)
 
 A short status page for the [agnostic-core proposal](2026-12-06-agnostic-core.md). The
 proposal's stage log has the detail: every commit, test count and design call.
@@ -13,14 +13,20 @@ difference against its cause, and recorded a new baseline. The Bevy lane (Bevy 0
 several scripts an entity, another entity's scripts) was then rebased onto stage 12,
 its cross-carrier paths put through stage 12's limits. Stage 14 gave generic hosts
 waits on events, state carried across a changed script, and swapping a running mod's
-code (Manifold's output unchanged: oracle zero-diff).
+code (Manifold's output unchanged: oracle zero-diff). Interop A1 published the value
+encoding (`patina-wire`). Stage 15 gave interfaces their second format (marks as `@`
+syntax, a header naming the producer, checks on another toolchain's interface,
+`patina interface check`; `docs/reference/interfaces.md`) and moved the last game words
+that had a plan. Its only change to Manifold's output is the hash a component keeps of
+a dependency's interface text, now read with `@` marks; the code built is
+byte-identical, and the oracle's baseline is `baseline-ad91db50.json`.
 
 | | Where | Proof |
 |---|---|---|
-| Core language | `patina-lang`, branch `exp/agnostic-core` | 473 tests, 0 failures; no route to Manifold (`cargo tree -i patina-manifold` is empty) |
+| Core language | `patina-lang`, branch `exp/agnostic-core` | 537 tests, 0 failures; no route to Manifold (`cargo tree -i patina-manifold` is empty) |
 | Toy host | `hosts/toy` (`patina` binary) | 31 programs and 17 deliberate mistakes in `conformance/core`, run on the interpreter, on wasmi and as a wasmtime component, with identical results |
 | Bevy host | `Manifold-Game/patina-bevy`, branch `exp/agnostic-core`, pins core by rev (Bevy 0.20.1 on Rust 1.97) | 24 tests: scripts as components, several scripts per entity, another entity's scripts through a handle, Transform fields as properties, time, input, spawn/despawn, waits, a stopped runaway loop, a fired `signal` waking a wait, and swapped code keeping each entity's state |
-| Manifold host | `Manifold-Game/patina-manifold`, branch `exp/agnostic-core`, pins core by rev | 2,117 tests, 0 failures; oracle zero-diff against the stage 12 baseline |
+| Manifold host | `Manifold-Game/patina-manifold`, branch `exp/agnostic-core`, pins core by rev | 2,118 tests, 0 failures; oracle zero-diff against the stage 15 baseline |
 
 How a host plugs in:
 - **Data:** `host.json` with a `surface` section (its words, kinds, sides, triggers, types, marks), plus WIT and a prelude. A data-only host is complete.
@@ -40,13 +46,17 @@ venture built on it.
 ## Not done
 
 - **Manifold words still named in the core.** The guard `crates/patina-syntax/tests/game_words.allow`
-  counts them, and the count may only shrink. After stage 13 (game words) there are 82,
-  from 923: sema 47, ir 15, db 10 and the rest small. Block definitions, rules and
-  timers are Manifold's now, behind asset, unit and handler data the core never reads.
-  What is left is the `guest:` targets and `spawn` (a binding role the profile should
-  give), `item`'s held-item and item-trait checks, and X5's and Q1's `block` uses in
-  `data.rs`. Each has a plan in the stage 13 log; the rest are the core's own senses
-  or saved formats, with the reason in the guard.
+  counts them, and the count may only shrink. After stage 15 there are 24, from 923
+  (82 after stage 13): ir 11, db 5, link 3, lsp 3, sema 1, host 1. Each is the core's
+  own sense of the word (`block` as code, the language server's `items`) or a saved
+  format (`amount`, `sync`, `server`, `predicted`, the frame layout's `component`), with
+  its reason in the guard; `items` as the count word of a split message goes when the
+  profile names a unique handle's units. `editor` is core vocabulary, the core's side
+  role. Apart from these, 1,233 internal names still say `component` for a unit
+  (`old:component`); a rename sweep is next.
+- **Interfaces from other toolchains.** The format, its checks (P0233 to P0239) and
+  `patina interface check` are ready; no Rust toolchain writes v2 yet (the SDK's
+  `cargo mod` is its stage).
 - **`e2e/manifold` ran on 2026-12-07** (engine 71884f387, Enki 936e588): 544 passed, 3
   failed, 42 ignored over 168 binaries. The three are `magpie` tests that time out at
   1,200 ticks; they flake on the pre-split compiler too, with identical mod builds. Getting

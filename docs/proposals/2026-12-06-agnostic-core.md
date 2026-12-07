@@ -3200,988 +3200,6 @@ this log's commit. patina-bevy gets a pin of its own. Nothing is pushed, so each
 
 **Design calls the next stage must know.**
 
-- A dialect answers a member early and wholly; when a core rule must win for some
-  receivers, the dialect defers to it explicitly (as `held::member` does for
-  `world.Waves`), so the order is visible in the host's code.
-- A host place is two nodes and an interned key; anything that changes it says so
-  through `HostNode.reads`.
-- `NodeLowering::Call`'s callee is the node's first text value: a host names its
-  functions per node without the core knowing the scheme.
-
-### Stage 5c: the checker's game rules leave the core, part 2 (2026-12-07)
-
-Run on the cut repositories as part 1 was, the core linked into Manifold with
-`tools/link-core.sh` and pinned with `tools/pin-core.sh` at the end.
-
-**Built, in order, each committed with an oracle run.**
-
-1. **World edits are host jobs.** `WaitKind::Fill` is `WaitKind::Job(call)`: a host
-   member the profile lowers as a `job`. A new hook, `Dialect::wait_for(cx,
-   WaitFor)`, is asked for every `wait e` before the core reads `e` as an event;
-   Manifold's `dialect::jobs` answers `wait world.fill/replace/revert(…)` (P0808 on a
-   non-edit, P0889 for `undo:`), and the edits are profile host forms, so the call
-   anywhere else is P0824 (`jobs::edit_form`). `BodyApi` gained `expr_handled`,
-   `unhandled` and `wait_site`. The language server's job note is any `job` member's.
-2. **Realm calls are a word call.** A call on a bare word asks the dialect first
-   (`Query::WordCall { word, at, name, args, range, how }`); Manifold's `realm`
-   answers `realm.report(player, …)` (P0208, P0228, P0905) through `BodyApi::remote_call`
-   and `missing`. `Callee::Realm` and the core's realm functions are gone.
-3. **The editor's cell rules.** A new hook, `Dialect::host_call(cx, HostCallStep)`,
-   is asked before a host member's arguments are checked (`Before`) and after
-   (`Checked`), and may refuse the call. Manifold's `dialect::calls` holds P0476,
-   P0515, P0946, P0947, P0948 and P0952, with the brush fix and drag state in its
-   `BodyState` (`cell`, `mask`, `cell_at`, `drag_refused`, `brush_fix`); `Cx` lost
-   them. `BodyApi` gained `quiet`/`set_quiet`.
-4. **`Pat::Player` is `Pat::Narrowed`.** The profile names the entry that narrows a
-   carrier (`types.narrow`, which goes with a `narrowed` handle); the IR and the
-   interpreter call it by that name (`patina_ir::PLAYER_OF` is gone).
-5. **Surface marks.** The profile declares them (`marks`: word, `on: "fn"`,
-   `breaking`); the dialect gives the mod's functions' marks (`ModOutputs::marks`, by
-   unit and function), which the interface writes after each `pub fn` line. A
-   dependency's `FnSig::marks` are read back from the line its name is on
-   (`interface::line_at`, `line_marks`); the grade compares a line's code and its
-   declared marks, a lost breaking mark breaking. `Predictable` moved to Manifold
-   (`dialect::marks`), and `LinkInput::marks` replaced `LinkInput::predictable`.
-   Gone: `ModOutputs::predictable`, `predictable_mark`, `marked`, the uncalled
-   `surface_marks` hook, `SurfaceItem` and `Mark`.
-6. **Interpreter leaks and entry names.** A job's lowering names its end
-   (`"done"`, the reader of the event that woke the call, and `"event"`), so
-   `FILL_DONE` and `FILL_EVENT` are Manifold's (`fill.rs`); the tool section names
-   its entries (`"named"`, `"random"`), so `BRUSH_NAMED` and `BRUSH_RANDOM` are
-   Manifold's (`brushes.rs`) and the core keeps `TOOL_NO_TYPE`. The interpreter's
-   `Stub` answers no host's ops: a test's `Stub::ops` hook does (Manifold's tests
-   give `block_props` for `prop.*`), and its conserved cells are `ConservedCells`
-   (`Stub::conserved`). `front::ASSETS` is gone: `Front::with_assets` gives the
-   assets a script may name.
-7. **The guard** is lowered to the counts found, and its docs give each of
-   `patina-sema`'s remaining entries its reason.
-
-Each `Diagnostic::error` construction moved verbatim. Manifold's `codes.in` gained
-P0228, P0476, P0515, P0824, P0889, P0946, P0947, P0948 and P0952 (`borrowed.in`
-P0208, P0808 and P0905), and its error index is regenerated.
-
-**Verified.** Oracle, with the core linked: no difference in 261 cases after each of
-items 1 to 6. Core `cargo test --workspace`: 434 passed, 0 failed (432 and two new
-profile tests, the toy's conformance on its three tiers among them); `hosts/bevy`: 7
-passed.
-Manifold `cargo test --workspace`: 2117 passed, 0 failed, after items 5 and 6.
-Clippy `-D warnings`, `cargo fmt`, `split_tests.py --check` and `git diff --check`
-clean in the three workspaces. No new file over 1,000 lines.
-
-**Guard (game words / old names), before and after:** backend 9/4 and 9/4; cli 1/0
-and 1/0; db 132/164 and 132/164; host 14/0 and 14/0; interp 29/35 and **21**/35; ir
-90/85 and **84**/85; link 14/5 and 14/5; lsp 83/176 and 83/176; sema 622/819 and
-**570/796**; toy 0/5 and 0/5.
-
-**Deferred, and why.**
-
-- **Unit marks** (`viewers_vars`, `block_key`, with `block_head`) and
-  `internal_fns`: the interface's remaining text readers. They are marks on a unit
-  (a var's audience, a block's type key) or the core's own (`// internal`), read by
-  holder name; they want `MarkOn::Unit` and a unit's range on the surface, which the
-  item pass doesn't keep for a dependency's units yet.
-- **Entry names with a game word**: `patina.map.find_player` (a map keyed by the
-  narrowed handle) and `patina.task.player_again`. They are the core runtime's own
-  functions, and their names are in every built module: renaming them changes the
-  oracle's builds, so it waits for a baseline re-cut. The other `patina.*` names are
-  the core runtime's ABI and name no game.
-- **`editor.rs`** (the editor side's call table) and the side and audience words
-  (`client`, `server`, `sync`, `predicted`): they become the profile's side tables;
-  the guard's docs give each remaining sema entry's reason.
-- **The found-block nodes** and **`ScriptCall`** stay, as part 1 said.
-
-**Design calls the next stage must know.**
-
-- A dialect hook that may refuse a call (`host_call`) returns a `Verdict`; the core
-  turns a refusal into an error expression, so the dialect never builds the core's
-  THIR for a refused call.
-- A job's lowering is whole in the profile (`job`, `receiver`, `done`, `event`): a
-  host adds a waited job with no core change.
-- A surface mark is a word on a line, read back by the line its item's name is on;
-  the core knows no mark's meaning, only whether losing it breaks.
-
-### Stage 10: waits and tasks on generic hosts (2026-12-07)
-
-The design is the section "Paused calls on a generic host (stage 10)" above,
-committed before the code. What was built follows it; where the code taught
-something, the difference is below.
-
-**Built.**
-
-1. **The host's words** (`patina-host`). `guest.tasks` (`resume`, `wake`, `rate`,
-   `cancel`) and `guest.snapshot` (`save`, `load`) parse into `GuestTasks` and
-   `GuestSnapshot`; the generic backend checks each against the world when the host
-   loads (`generic::tasks_load`): `resume` is `func(now: s64)` (`func(handle: u64, now:
-   s64)` on a host of instances), `wake` the same shape, `cancel` a prelude member
-   `host fn Task.cancel()`, `save-state` `func() -> list<u8>` and `load-state`
-   `func(state: list<u8>)`. A snapshot on a host of instances is refused (the host
-   already holds the bytes).
-2. **Paused calls in the generic backend** (`patina-link`, `generic::paused`). The
-   core task runtime (`patina_link::tasks`) runs over one state block per resumed
-   call, as on Manifold. Around it: a table of the run's tasks (id, wake, unit,
-   every, cancelled, fresh, frames), filled from each unit's state when a run or a
-   resume starts and written back after the unit's vars when it ends
-   (`paused::section`: a count of starts, then each task and its frames, each frame
-   its function, site, layout and bytes, checked against the mod's sites on the way
-   in). The backend defines the core's `START_TASK` entry that `start` calls, the
-   cancel member is rewritten to the backend's own cancel, and `resume` runs the
-   pass. A mod with no code that waits keeps stage 9a's format and exports a
-   `resume` that does nothing.
-3. **The toy host** (`hosts/toy`, `patina-toy`). Ten ticks a second; the runner
-   resumes after each tick's bodies when the wake has come, and `// run: reload N`
-   saves, re-instantiates and loads after tick N. The interpreter tier resumes the
-   world's tasks the way the pass does (due set first, in start order, T5 release),
-   and keeps its world on a reload (it has no instance to save; tiers 2 and 3 do).
-   Four conformance cases: `wait_time`, `wait_first` (with `wait until`), `tasks`
-   (start, cancel, a waiting timer), `wait_reload` (locals across two reloads).
-4. **The Bevy host** (`hosts/bevy`). Milliseconds of `Time::elapsed`; each entity's
-   `Script` keeps its wake beside its state, and after a frame's handlers the plugin
-   resumes every entity whose wake has come. Headless tests: a script that waits a
-   second and despawns, two entities pulsing on their own clocks until cancelled; a
-   test compiles the README's waiting example.
-
-**Differences from the design.**
-
-- `load-state` tells the host the loaded state's wake: it runs an empty run after
-  the load (the state read in, nothing run, the wake told even if unchanged), so a
-  host that loads a save doesn't have to guess when to resume.
-- A paused call dropped when the state is read (its code moved) was one the host
-  was told of, so that run's end tells the host its wake again, changed or not.
-- The refusal of a wait a generic host can't wake names the reason first (an
-  event's wait also calls `patina.event.take.*`, which sorted before the task
-  runtime's names); it is still reported as P0990, like every link refusal of the
-  generic backend (below).
-- `patina_ir::lower::SPAWN` is `START_TASK`, the core's word for it; `SPAWN` stays
-  as a bridge for Manifold's backend (`// bridge(stage 10)`), so the game-word guard
-  counts nothing new in `patina-link`. `patina_sema` re-exports `timer_body_name`
-  and `timer_task_var`.
-
-**Commits.**
-
-Core (`exp/agnostic-core`):
-
-- 15aba266 `proposal: paused calls on a generic host, the stage 10 design`
-- 9f43778a ``generic backend: paused calls kept in a unit's state, resumed by the
-  host's `resume` ``
-- 4d2588e1 `toy host: resume paused calls each tick; wait, wait first, tasks and a
-  reload on three tiers`
-- 2767daa4 ``bevy host: paused calls resume on later frames by Bevy's `Time` ``
-- 85f534f7 ``generic backend: a paused call whose code moved tells the host again; the
-  core names a task's start `START_TASK` ``
-- this log.
-
-Manifold (`exp/agnostic-core`): a648412 `Pin the core at 85f534f7 (stage 10)`. The
-commit is not pushed, so `Cargo.lock`'s rev lines were edited by hand.
-
-**Verified.**
-
-- Oracle, with the core linked into Manifold at 85f534f7: no difference in 261
-  cases.
-- Core `cargo test --workspace`: 443 passed, 0 failed at 2767daa4 (434 before the
-  stage); 85f534f7 adds one test, and `patina-link`, `patina-toy` and the game-word
-  guard pass at it (444). New: `patina-link`'s `generic_tasks` (7) and
-  `generic_instance_tasks` (3), the toy's four conformance cases on all three tiers.
-- `hosts/bevy`: 10 passed, 0 failed (7 before; two headless, one README).
-- Manifold `cargo test --workspace` with the core linked: 2117 passed, 0 failed.
-- Clippy `-D warnings` on the touched crates (and `hosts/bevy`), `cargo fmt`,
-  `split_tests.py --check` and `git diff --check` clean. No new file over 1,000 lines
-  (the largest new one, `generic/paused/mod.rs`, is 670).
-
-**Deferred, and why.**
-
-- **Waits on events, changes and signals** on a generic host: each wake is a
-  host's (Manifold's `pause-on`, watches, signals). A generic host would need an
-  event queue the module keeps per handle and a way to say a change happened; the
-  link refuses them with the reason.
-- **Link refusals read as P0990, "a compiler bug".** `patina-db` wraps any link
-  error so; a refusal by the host's description (no `guest.tasks`, an event wait,
-  `print` with no `guest.print`) deserves its own code and a range. That changes a
-  message Manifold's oracle records for its own link errors, so it waits for a stage
-  that re-cuts the baseline or gives link errors codes.
-- **A resumed call that faults** traps the whole resume, so nothing it changed is
-  kept, and the call stays paused at the same place. The Bevy plugin stops resuming
-  that entity (its wake set to -1) rather than fault every frame; the toy ends the
-  run. Dropping only the faulted call needs the module to catch the fault, which
-  wasm can't yet; a task-local fault path (as Manifold's engine has) would.
-- **The interpreter tier's reload** keeps its world; making a fresh `World` from
-  saved memory wants `World` to give out and take its machine's state, which is
-  more than this stage needed.
-- **`SPAWN`'s bridge** goes when Manifold's backend names `START_TASK`.
-
-**Design calls the next stage must know.**
-
-- Paused calls live in the unit's state bytes, after the vars, on every generic
-  host. The host only keeps one wake per handle and calls `resume`; it never sees a
-  task.
-- `wake` is told only when the earliest wake changes, after `load-state`, and when
-  reading the state dropped a paused call; a host
-  keeps the last value. `0` means "at your next resume" (just started, cancelled, or
-  `wait until`).
-- A started call runs at the next resume, never inside the run that started it;
-  tasks started or cancelled during a pass wait for the next one.
-- Task ids are the unit's name hash in the high 32 bits and the unit's count of
-  starts in the low; they survive a save and never repeat on a handle.
-
-### Stage 11: documentation for readers outside Manifold (2026-12-07)
-
-**Built.**
-
-1. **The language reference** (`docs/reference/`), for any host: lexical structure,
-   types, items, statements, expressions, failure, events, waits and tasks, unique
-   values, modules, and how a host's words appear in code (`host-words.md`). It is
-   Manifold's reference with Manifold taken out, in plain words. Every example (56 on
-   the prose pages) is a whole script built on the toy host by
-   `crates/patina-toy/tests/reference.rs`, ported from Manifold's reference test; a
-   fence's `fails=`/`warns=` says which mistake it shows.
-2. **The core's error catalogue** (`docs/reference/errors/`, pages p01 to p09b, and a
-   generated index). Every code the core crates raise, 276, has an entry: 182 with a
-   toy example that gives it first, and 94 marked "No toy example" with the reason. The
-   test checks that the codes it finds raised in the core equal `CORE_CODES`, that each
-   has an entry, that each entry shows its mistake or says why not, and that the index
-   is current (`PATINA_REGEN_REFERENCE=1` rewrites it). No code number changed.
-3. **`docs/hosts.md`, "Writing a host"**: the three layers (bundle, `Dialect`,
-   `HostBackend`), the `host.json` sections with a table of every `surface` field,
-   the `guest` section, choosing words and who owns a word, instances, paused calls,
-   memory, and what the generic backend can't do yet. It links the toy and Bevy
-   READMEs.
-4. **README**: a toy `Counter` and Bevy's `Spinner`, links to the reference, the error
-   catalogue, hosts, conformance and `llms.txt`; the working-name notice stays.
-   **`llms.txt`** (265 lines) claims only what a test proves; its `Shop` example
-   compiles on the toy.
-5. **Manifold's side**: its error catalogue keeps the 127 codes Manifold raises (its
-   own and the core codes it borrows); p01 is gone, and each page's head links the
-   core's catalogue. Its index lists every code, linking a core-only code to the
-   core's page. Its reference test reads both catalogues: a code of Manifold's must be
-   explained here, any other in the core's. Its prose pages keep Manifold's words
-   (kinds, components and blocks, `sync`, things, entities and players, the clocks,
-   the text catalogue, randomness, waits in the engine) and drop the sections the core
-   page covers (comments, numbers, optionals, ranges, structs, enums, closures and the
-   like), each page leading with a link to its core page.
-
-**Commits.**
-
-Core (`exp/agnostic-core`):
-
-- 3d16e461 `reference: the core's error catalogue on the toy host, and the test that
-  compiles the reference`
-- b84bef05 `reference: the language reference for any host, every example built on
-  the toy host`
-- 885c482a `docs: writing a host, from nothing to scripts running`
-- 6bc43742 `README and llms.txt: Patina for readers outside Manifold`
-- this log.
-
-Manifold (`exp/agnostic-core`): ba6d31e `Reference: Manifold's own words, linking the core's
-  language reference (stage 11)`, which also pins the core at 6bc43742. The commit is
-  not pushed, so `Cargo.lock`'s rev lines were edited by hand.
-
-**Verified.**
-
-- Core `cargo test --workspace`: 448 passed, 0 failed (444 before; the four
-  new tests are the toy's reference test).
-- Manifold `cargo test --workspace` with the core linked: 2117 passed, 0
-  failed. Its reference test passes against both catalogues.
-- No compiler code changed (docs and tests only), so the oracle wasn't re-run.
-- Every relative link and anchor in both repos' Markdown resolves, and every link
-  from Manifold into the core's reference names a heading that exists.
-- Clippy `-D warnings` on `patina-toy`, `cargo fmt`, `split_tests.py --check` and
-  `git diff --check` clean. No new file over 1,000 lines (the largest, `hosts.md`, is
-  412).
-
-**Deferred, and why.**
-
-- **94 core codes have no toy example.** Most are rules no data-only host reaches
-  (a host's handler forms, contexts or types the toy doesn't declare), compiler
-  invariants, or link refusals; each entry says which. A richer test host would show
-  some of them.
-- **What the generic backend refuses at link** shows as P0990 (stage 10's deferral);
-  the reference and `hosts.md` name each limit: waits on events, changes or signals,
-  `random`, conserved amounts, calls into another mod's code, keeping unique values
-  in vars or maps, and `upgrade`/`old`.
-- **Core messages that still say "component"** on the toy (P0210, P0407, among
-  others) read oddly for a host whose unit is an actor; they change Manifold's
-  recorded messages, so they wait for an oracle re-cut.
-- **Two `on start` handlers in one actor** give no error on the toy; the reference
-  doesn't claim either way.
-- **Manifold's catalogue pages p04 (1,472 lines) and p08 (2,144)** are still over
-  1,000 lines; they are older files, trimmed by this stage, not new.
-- **Manifold's prose pages** still say some of what the core says inside sections
-  that also carry Manifold's rules (lists, maps, `if`, loops, waits); splitting those
-  sentences out is a later pass.
-
-**Design calls the next stage must know.**
-
-- The core reference is built only on the toy host. A page about a host's words
-  (`host-words.md`) uses the toy's; a host's own reference covers its words and links
-  the core's pages for the language.
-- A code belongs to one catalogue: the core's for every code the core crates raise,
-  a host's for its own. A host's catalogue may also explain a core code it raises in
-  its own situations (Manifold's borrowed codes); its index links every other code to
-  the core's page. Code numbers never move.
-- Core docs link to Manifold only as one host among three; Manifold's docs link the
-  core by `https://github.com/Manifold-Game/patina-lang/blob/HEAD/docs/…` URLs.
-
-### e2e run (2026-12-07)
-
-The first run of Manifold's engine end-to-end suite (`e2e/manifold`) since the split
-began: Manifold `exp/agnostic-core` at 5558903 (core pinned at 6bc43742), engine
-`hit-region` at 71884f387, base `base-combined-r2` at 6d9a7c5 (`PATINA_MANIFOLD_BASE`),
-and Enki at 936e588 (Enki `next` before its engine pin moved to the 0.2 line; it pins
-engine d555770, an ancestor of 71884f387), in a new worktree on E: with the
-engine-local patch written into it. Command, from `e2e/manifold`, under the lease and
-bellows: `MANIFOLD_MUTE=1 MANIFOLD_HOME=<fresh> CARGO_TARGET_DIR=<outside> cargo test
---profile test-fast --no-fail-fast` (the suite's profile, as the slice-16 report ran it).
-
-**What it took to build.** Two changes in Manifold, one commit (122e1b2, `e2e/manifold:
-build against the split core (lock resolved, three callers repointed)`):
-
-- The lock still recorded the patina crates as path packages after the repointing, so
-  `--locked` refused. It was re-resolved offline; only patina entries changed (git
-  sources, and `patina-backend`, `patina-cli`, `patina-link` added). Engine and Enki
-  entries are unchanged.
-- Three test callers still read the pre-split backend's fields, and the suite didn't
-  compile: the support's release read `backend.resolved.version` (now
-  `backend.bundle().description.contract_version`, as the driver's `publish` reads it);
-  crossmod called `reads_callers()` on the `dyn HostBackend` (now through
-  `patina_manifold::Backend::of`); and the refused-call proof's host returned
-  `Arc<Backend>` and flipped members in `description.kinds` (now `Arc<dyn HostBackend>`
-  and `description.types`; `patina-backend` is a dev-dependency for the trait). These
-  are API moves of the split in test code, not behaviour.
-
-**Result.** 168 test binaries. The first run: 534 passed, 13 failed, 42 ignored (the
-release gates and decided `#[ignore]`s). Twelve failures were setup, not the compiler:
-the brush tests (`brushes`, `proofs_r7_d_editor`) need Enki's `.cargo/config.toml` to
-point its engine dependencies at the linked engine (`scripts/engine-local-patch.py
---write`); with it, both passed (9 of 9, 4 of 4). The full run again: **544 passed, 3
-failed, 42 ignored**, the three all in `magpie`.
-
-**Failures, classified.**
-
-- `magpie`: `a_scripted_brain_replays_the_same`, `stopped_at_its_wait`,
-  `an_unload_stops_the_task` (and in other runs `while_it_carries_one_the_steals_other_
-  targets_are_no_candidates`). **Pre-existing, flaky.** Each is the rig's `until` giving
-  up at 1,200 ticks ("the nugget is in the nest", "the hide waits") with no script
-  problem. The set changes from run to run and is larger when the binary's tests run in
-  parallel. On the pre-split compiler (207b5c6a, same engine, base and Enki) the
-  binary failed three of these too. Run alone and interleaved, six runs each, the
-  replay test failed twice on each compiler. The magpie mod folder the driver builds
-  (component, contract, catalogue, data) hashed identical on both compilers in three
-  runs each, and the resolved dependency features of the two e2e workspaces are
-  identical but for the new patina crates, so the variance is the engine's, not the
-  build's.
-
-**No regressions.** No compiler code changed, so the oracle wasn't re-run (stage 11's
-zero-diff stands).
-
-**Not run.** The release gates (`release-gates.sh`, at release, pinned) and the
-browser tests that need `e2e/browser/build-bundle.sh` and Node; the suite `#[ignore]`s
-them.
-
-**After.** The engine and Enki links were removed, the pre-split and Enki worktrees
-removed, and the build targets deleted.
-
-### Stage 12: the oracle re-cut (2026-12-07)
-
-The stage that changes Manifold's recorded output on purpose. Stages 5c, 10 and 11
-deferred each change below "until an oracle re-cut"; each was made and reviewed, the
-oracle was captured after each step to attribute its differences, and a new baseline
-was recorded.
-
-**Built.**
-
-1. **Readable link refusals (P0980 to P0988).** A data-only host's link refused what
-   `GenericBackend` can't carry with P0990, "compiler bug". The backend now says what
-   it can't carry (`patina_sema::limits::Limits`: a set of `Lack`s and what persisted
-   vars it keeps), in the prelude it gives the checker (`HostPrelude::limits`, filled
-   by `generic::load`; part of the db's host key). The checker refuses each where the
-   script writes it, with its own code: P0980 code that pauses on a host that resumes
-   nothing, at the `wait`; P0981 a wait on an event, at the event (help: hear it in a
-   handler that sets a var, and `wait until` the var); P0982 `random`; P0983 a
-   conserved type, at its declaration; P0984 a call into another mod, or onto another
-   carrier's unit; P0985 a var that would keep a unique value (or anything else the
-   host can't keep between runs), at the var; P0986 an `upgrade`, at its keyword;
-   P0987 a persisted var on a host with no store, or of a type its store doesn't keep,
-   naming the profile's persist word; P0988 `print` on a host with no `guest.print`.
-   The rule: **a use the host can't carry is refused once it is otherwise right**, so a
-   script's own mistake is said first (P0215, P0231, P0955, P0960 to P0967 keep their
-   catalogue examples). `kept_between_runs` moved from the link into
-   `patina_sema::limits`, so the checker and the link judge a var by one function. The
-   link's own refusals stay as a second line (P0990 is now only for a case the checker
-   missed, a compiler bug). The toy's front end takes the backend's limits, and checks
-   `upgrade` bodies as the build does, so a mistake case gives the same first error on
-   every tier. The IR and fuzz tests' front end lowers the core's constructs without
-   the toy link's limits. New: the catalogue's P0980 to P0988 (toy examples for P0981,
-   P0982, P0984, P0985, P0986, P0987; P0980, P0983 and P0988 say why there is none),
-   five toy mistakes (`event_wait`, `random_undrawn`, `sole_kept`, `upgrade_unsaved`,
-   `saved_text`) and `crates/patina-link/tests/generic_limits.rs`; `docs/hosts.md`
-   and the reference name the codes.
-2. **Core messages in the host's words.** P0210, P0407 and the other core messages
-   that called a unit "component" fill the noun from the profile: the host's noun for
-   a unit (`Words::noun("holder")`: `actor` on the toy, `component` on Manifold), or,
-   where the message is about one unit, that unit's kind word (`UnitSig::noun`), so a
-   Manifold block's var reads "a block var". Wording that read wrong on any kind drops
-   the noun: "this var can't be …", an upgrade "sets its own vars", a variadic
-   parameter belongs to "a function of one of the mod's own types". `clash_error`
-   takes its article from the noun. Two toy mistakes hold the toy's words
-   (`needs_unknown`: "there is no actor `Dor`"; `held_not_optional`: "an actor var
-   keeps a `Hill` as `Hill?`"). Left in Manifold's words, because no other host
-   reaches them: the block rules (`blocks.rs`), the hot-reload refusals of
-   `patina-db/src/reload.rs` (Manifold's parts and engine), and messages about
-   Manifold's own features (`sync`, items, cues, realms, `world.Waves`).
-3. **Host-neutral entry names.** `patina.map.find_player`, `patina.map.index_player`
-   and `patina.task.player_again` became `patina.map.find_narrowed`,
-   `patina.map.index_narrowed` and `patina.task.narrowed_again` (`FIND_NARROWED`,
-   `INDEX_NARROWED`, `task_rt::NARROWED_AGAIN`; `maps::Kind::Narrowed`). The engine
-   (`hit-region`, 71884f387) names none of them: the IR calls them and Manifold's glue
-   builds them inside the module. `patina.host.find_player` is Manifold's own and
-   stays.
-4. **Two `on start` handlers in one unit** are no mistake: `decisions.md` makes
-   `on start` a timer the compiler builds, and timers written alike are each their own
-   ("which one, when two are alike"). Both run, in the order written; the reference
-   (`events.md`) says so and the conformance program `start_twice` holds it.
-
-**The re-cut, classified.** Captured after each step against the stage's start (core
-db64779f linked, which matched `baseline-207b5c6a.json` exactly):
-
-| Step | Cases differing | Cause |
-|---|---|---|
-| 1, limits | 0 | Manifold's backend declares no limits, so nothing new is refused |
-| 3, entry names | 45 | every one a `*.component.wasm` 2 bytes longer, nothing else: the name section's `patina.task.player_again` became `patina.task.narrowed_again` (+2). Checked by printing `patina-kept` and `patina-crops` from both compilers: the only lines that differ are that function's name and its calls |
-| 2, words | 0 | Manifold's noun for a unit is `component`, so its messages read as before; the messages that changed for Manifold (the list below) occur in none of the 261 cases |
-
-Against `baseline-207b5c6a.json` the same 45 cases differ, for the same cause, and
-nothing else. No difference is unexplained. The new baseline,
-`tools/oracle/baseline-4311470b.json` in Manifold (captured with the CLI built on core
-4311470b, the last compiler commit), compares zero-diff; the README points at it, and
-`baseline-207b5c6a.json` stays.
-
-**Manifold's message tests, updated by hand** (each read for its intent; the
-assertion still holds what it was written for):
-
-- `db-tests/tests/fields.rs`: P0966's help, "… sets its own vars";
-- `db-tests/tests/list_settings.rs`: P0407, "this var can't be a [Item] in this
-  compiler yet";
-- `db-tests/tests/tags_and_cues.rs`: P0407, "this var can't be a Cue?: a cue is the
-  machine's that played it";
-- `db-tests/tests/proofs_b_refusals.rs` and `ir-tests/tests/variadics.rs` (three
-  lines): P0319, "only a function of one of the mod's own types takes any number of
-  values";
-- `db-tests/tests/tower_backend.rs`, `db-tests/tests/run_player.rs`,
-  `ir-tests/tests/auction_lower.rs`: the renamed entry, and Manifold's own uses of
-  `task_rt::NARROWED_AGAIN` (`blocks.rs`, `calling.rs`, `lib.rs`, `requests.rs`,
-  `screens.rs`, `tasks.rs`, `world.rs`);
-- the byte pins, `patina/tests/creatures_unchanged.rs` (towers 72,497 to 72,499,
-  auction 47,326 to 47,328; shipped bytes unchanged) and
-  `db-tests/tests/rung10_bytes.rs` (towers 72,418 to 72,420): the rename's two bytes,
-  each with a dated note;
-- Manifold's error index (`docs/reference/errors/README.md`, regenerated: the nine new
-  core codes, linked to the core's page) and a proof in `decisions.md` naming the
-  renamed `map_index.rs` test (`narrowed_keys_are_found_by_their_lasting_id`).
-
-`e2e/manifold/tests` was searched for every changed message and entry name: none is
-asserted there (two comments mention component vars), so nothing changed and e2e
-wasn't re-run.
-
-**Commits.**
-
-Core (`exp/agnostic-core`):
-
-- ca40c46a `limits: what a host's backend can't carry is refused where it is written
-  (P0980-P0988)`
-- 800c654d `events: two `on start` handlers in one unit both run, as decided`
-- fa01eb4a `ir: the narrowed handle's runtime entries get host-neutral names`
-- 4311470b `sema: core messages say the host's words for a unit, not "component"`
-- this log and the status page.
-
-Manifold (`exp/agnostic-core`): 2f754b1 `The oracle re-cut: the renamed
-narrowed-handle entry, and message tests in the core's new words`; then the pin on
-this log's commit, and the new baseline with the README pointing at it. The core
-commits are not pushed, so `Cargo.lock`'s rev lines were edited by hand.
-
-**Verified.**
-
-- Core `cargo test --workspace`: 452 passed, 0 failed (448 before; the four new
-  tests are `generic_limits`). Toy conformance, on the interpreter, wasmi and a
-  wasmtime component: 27 programs and 17 mistakes (26 and 10 before), each mistake's
-  first error the same from the build and the front end.
-- `hosts/bevy` `cargo test`: 10 passed, 0 failed.
-- Manifold `cargo test --workspace` with the core linked: 2117 passed, 0 failed
-  (after the updates above; the four that failed first were the two byte pins, the
-  error index and the decision proof, each the re-cut's own change).
-- The oracle: per step as in the table; the new baseline compares zero-diff.
-- The game-word guard only shrank (sema 570 to 565 game words, 796 to 789 old
-  names). Clippy `-D warnings` on both workspaces and `hosts/bevy`, `cargo fmt`,
-  `split_tests.py --check` and `git diff --check` clean. No new file over 1,000 lines
-  (the largest, `limits.rs`, is 334).
-
-**Deferred, and why.**
-
-- **Waits on changes and signals** need no code of their own on a data-only host: a
-  `wait until` there polls (only Manifold's names say what a condition watches), and a
-  dependency's waiting function is a call into another mod, refused as P0984.
-- **A narrowed handle kept across a wait** (`narrowed_again`) still reaches the link
-  (P0990) on a generic host that declares a narrowed handle: refusing it at the source
-  needs the liveness the lowering computes, and no data-only host declares one yet.
-- **Fixes.** The new codes carry help, not mechanical fixes: none of them has one
-  edit that is right whatever the script meant.
-- **Hearing a dependency's event** on a data-only host: the generic backend links one
-  mod alone, so no dependency's events arrive; the case reaches P0984's rule only
-  through a call. It wants a host that loads two mods.
-- **"Component" left in Manifold-only messages** (block rules, hot reload, `sync`,
-  items, cues, realms): no other host reaches them; they move with those rules.
-
-**Design calls the next stage must know.**
-
-- What a backend can't carry is data in the prelude (`HostPrelude::limits`), so the
-  checker, the database and every tier refuse it alike; a backend that grows a feature
-  drops the `Lack`. A host that links its own way (Manifold) declares none.
-- A limit is refused only once the use is otherwise right: a host limit never hides a
-  script's own mistake.
-- A message names a unit by the host's noun (`Words::noun("holder")`), or by the
-  unit's kind word when it is about one unit (`UnitSig::noun`); new core messages use
-  these, never a host's literal word.
-- Two `on start` handlers both run: a decision, not a gap.
-
-### Bevy lane (2026-12-07)
-
-A lane run beside the desktop's core work, on the laptop, branch `exp/agnostic-bevy`
-from `exp/agnostic-core` at db64779f: the Bevy host's missing features, and Bevy 0.20.
-
-**Commits.**
-
-| Commit | Subject |
-|---|---|
-| 6808a448 | bevy host: Bevy 0.20.1 on Rust 1.97, pinned in hosts/bevy alone |
-| 923ef6b9 | core: the generic backend reaches another carrier's units on a host that keeps instances |
-| 33b4a81a | core: the generic remote test writes another carrier's pub var through its setter |
-| 634058c2 | core: `+=` and the other compound assignments on a host member both read and set |
-| d2e58fc8 | core: a var keeps an entity between runs on the generic backend |
-| 8b8dce3f | bevy host: several scripts an entity, another entity's scripts, and Transform fields set as properties |
-| 352bb8a3 | core: the generic remote entries name `patina.has.` themselves, not through a game word |
-
-**Bevy 0.20.** `bevy = "=0.20.1"`. `hosts/bevy/rust-toolchain.toml` pins Rust 1.97.1;
-the core keeps 1.96.1. The plugin built on 0.20 with no source change, so there were no
-API breaks to fix.
-
-**Core changes.** Each one is additive, and every Manifold path is untouched.
-
-- `patina-host` `description.rs`: `guest.instances.all` (optional, `func(unit:
-  string) -> list<u64>`). It lists every handle that carries a unit, and answers
-  `world.all(Unit)`.
-- `patina-link` `generic/remote.rs` (new), `generic/keep.rs`, `generic/link.rs`,
-  `generic/load.rs`: the entries the lowering already asks for when code reaches
-  another carrier's unit, now on a generic host that keeps instances:
-  - `patina.has.<Unit>`: `load`, asked;
-  - `patina.remote.<q>`: a nested run on the target's units, with load and save;
-  - `patina.guard.remote.<q>`;
-  - `patina.frames.flush` / `.reload`;
-  - `patina.query.component.<Unit>` over `all`;
-  - `patina.bulk.<getter>`.
-
-  `keep.rs` gained a run record, one global holding the handle and each unit's bytes
-  as loaded. Through it the caller's frames are flushed and reloaded around a nested
-  call, so a call that comes back to the caller's own carrier sees and keeps its
-  changes. A nested run keeps the target's paused calls as they are (`Tasks::Kept`).
-- `patina-link` `state.rs`: an entity, and an optional entity, are keepable. The
-  generic backend defines `patina.var.entity.found` and `.kept` (until now only
-  Manifold's runtime did) as the handle itself, since a generic host's handle is its
-  lasting id.
-- `patina-sema` `check.rs`: `x.f op= v` on a `host set` member works when the host also
-  declares a `host let` of that name: it reads the member, applies the operator and
-  sets the result. P0227 still refuses a member that is only set, and now also a
-  receiver that wouldn't read alike twice (anything but a local, var, setting,
-  `entity`, a needed unit or a field of one), with a help to `let` it first. The doc
-  is `docs/reference/errors/p02b.md`.
-- `patina-sema` `prelude.rs`: `HostPrelude::member` prefers the read member of a name
-  that is both read and set, wherever the prelude declares each. Before, declaring
-  the `set` first made reads P0226, so no program that compiled changes.
-
-**Design calls.**
-
-1. **Declaring cross-entity access.** It needs no new syntax in `host.json`. The
-   carrier handle (`surface.types.handles`), an attached kind and `guest.instances`
-   are enough. The only new field is `guest.instances.all`, for `world.all`. The
-   checker already typed `e.Unit?`, `if let`/`with` narrowing, `pub fn` calls, `pub
-   var` reads, and writes through a narrowed carrier (`if let p: Entity with Health =
-   e { p.Health.hp = 3 }`; `h.hp = 3` through the unit itself stays P0310, as the
-   language has it).
-2. **A target that has gone.** A check (`?`, `if let`, `with`) asks the host's `load`,
-   so a despawned carrier or one without the script takes the `else` arm. A carrier
-   that goes after the check, in the same run, gets a call on a fresh copy at its
-   starting values, which is never saved: no trap. A kept handle whose entity went
-   comes back as itself, and its `load` gives none.
-3. **What a nested call may not do.** It runs inside the caller's run, so a callee
-   that waits, starts a task or emits is refused at link, naming the function. Also
-   refused: another mod's unit, `world.all(…, within:)` (a generic host knows no
-   place), and `world.all` on a host with no `all`.
-4. **Several scripts on one entity.** `Scripts` (an ordered list; one copy of each
-   script; `new`/`with`/`add`/`remove`/`contains`/`names`) replaces `Script`. The
-   backend already kept one state per (unit, handle); the plugin keys `load`/`save` by
-   both, and keeps one `wake` per entity. The order within a frame:
-   - entities in the order the plugin first saw them carry `Scripts`, ties in `Entity`
-     order (Bevy 0.20 allocates indices downward, so `Entity` order isn't spawn
-     order);
-   - on each entity, every new script's `on spawn`, then every `on update`, in attach
-     order;
-   - then the paused calls due, entity by entity.
-
-   `world.all` lists entities in the same order.
-5. **A failed handler.** It puts back every script state it saved: its own entity's,
-   and those of the scripts it called (the host journals each first save in a run).
-   World changes stay made, as before.
-6. **Property setters.** `bevy.pta`'s `set_translation`/`set_rotation`/`set_scale`
-   functions became `host set Entity.translation/.rotation/.scale` beside the `host
-   let`s. The WIT functions are unchanged.
-
-**Tests.**
-
-- hosts/bevy, on Bevy 0.20.1: 22 passed (compile 4, headless 8, other_entities 5,
-  several_scripts 5), up from 10. Clippy `-D warnings` is clean with and without
-  `window`, the windowed example builds (never run), and fmt is clean.
-- Core workspace (nextest): 458 passed, 0 failed. New: `generic_remote` 8 and
-  `generic_host_set` 5. Clippy `-D warnings`, `cargo fmt --check` and `split_tests.py
-  --check` are clean.
-- The game-word guard caught `has_component` (2 over); 352bb8a3 removes it.
-- **Not run here:** the compatibility oracle (the owner runs it on the desktop). Every
-  core change is in code Manifold doesn't reach, or a refusal that becomes an answer.
-
-**Rebase note.** Desktop commit ca40c46a (not on this branch's base) adds
-`patina_sema::limits` with `Lack::RemoteCalls` (P0984) to the generic backend's
-limits. After the rebase, calls onto another carrier must stay allowed on a host
-with `guest.instances`: drop that lack there, or make it conditional on instances.
-
-**Deferred.**
-
-- Hits: Bevy has no physics. A host member returning an `Entity` gives the same
-  handle.
-- Region queries on generic hosts.
-- Waits, starts and events inside a call onto another carrier.
-- Loading only the units a nested call touches (today it loads all the target's
-  units).
-- Readable link refusals (still P0990).
-
-### Integration: Bevy lane onto stage 12 (2026-12-07)
-
-The Bevy lane (`exp/agnostic-bevy`, ff4c68a6, branched at db64779f) rebased onto
-stage 12 (86093a43), and its cross-carrier paths put through stage 12's limits.
-`exp/agnostic-core` was fast-forwarded to the result; the remote `exp/agnostic-bevy`
-is left as it was.
-
-**The rebase.** Its commits, each rebased:
-
-| Lane | Rebased | Subject |
-|---|---|---|
-| 6808a448 | 18c8349a | bevy host: Bevy 0.20.1 on Rust 1.97, pinned in hosts/bevy alone |
-| 923ef6b9 | 5cc93af4 | core: the generic backend reaches another carrier's units on a host that keeps instances |
-| 33b4a81a | 5ba61181 | core: the generic remote test writes another carrier's pub var through its setter |
-| 634058c2 | 08603063 | core: `+=` and the other compound assignments on a host member both read and set |
-| d2e58fc8 | b86c430e | core: a var keeps an entity between runs on the generic backend |
-| 8b8dce3f | 1c5e2a09 | bevy host: several scripts an entity, another entity's scripts, and Transform fields set as properties |
-| 352bb8a3 | ed708031 | core: the generic remote entries name `patina.has.` themselves, not through a game word |
-| ff4c68a6 | bb8a38ac | proposal: the Bevy lane's stage log entry, and the status page brought up to it |
-
-Two conflicts, each resolved in the end state's terms:
-
-- `patina-link/src/state.rs`: stage 12 moved the generic backend's rule for what a var
-  keeps into `patina_sema::limits::kept_anywhere`, so the checker and the link judge a
-  var by one function. The lane's change to that rule (an entity, and an optional one,
-  kept as its handle) went there, not into the link's old copy; P0985's message, its
-  catalogue entry and `Lack::KeptVars`' doc name entities.
-- The proposal and the status page: both entries kept, stage 12's first.
-
-The conflict no text showed: stage 12's `Lack::RemoteCalls` (P0984) refused every call
-onto another carrier on every generic host, so the lane's cross-carrier code would
-never have reached its new entries.
-
-**The limits, by what the backend needs** (f2f286e3). `RemoteCalls` is split, and two
-lacks are new, each filled by `generic::limits` from what `host.json` declares:
-
-| Lack | Refused | On a generic host | Code |
-|---|---|---|---|
-| `ModCalls` | a call into another mod | always (it links one mod) | P0984 |
-| `OtherCarriers` | a call or `pub var` of a unit on another carrier, `other.Health?`, `with Health` | without `guest.instances` | P0984 |
-| `Finding` | `world.all(Unit)`, `world.count(Unit)`, `nearby` | without `guest.instances.all` | P0989 (new) |
-| `FindingNear` | finding by distance (`within:`/`of:`, `nearby`) | always (it knows no place) | P0989 |
-
-No host is special-cased: Bevy carries cross-carrier access because its `host.json`
-names `guest.instances` with `all`, and any host that does the same gets it. Where each
-is refused, at the line the script wrote:
-
-- a call onto another carrier, where stage 12 already refused it (`remote_call`, at the
-  function's name), now by which lack applies;
-- `other.Health?`, where the checker types it (`asked`, `asked_on`), over the whole
-  expression;
-- finding every carrier of a unit, where the checker reads what is found (`query_of`,
-  shared by `world.all`, `world.count` and `nearby`), at the unit's name;
-- `with` tests (match arms, `if let … with`, a loop's filter) and finding by distance, in
-  a walk over a body with no other error (`limits::reaches`), since the checker builds
-  those in several places.
-
-The walk and the inline refusals use no new old-name identifier: the game-word guard
-stayed at 565 game words and 789 old names in sema.
-
-A var keeping an entity needs no instance function (a generic host's handle is its
-lasting id), so it is allowed on every generic host with a carrier type, by
-`kept_anywhere`.
-
-The link's own refusals in `generic/remote.rs` stay as a second line (P0990), and the
-module's docs say what the checker refuses first. A run-together message in
-`generic/load.rs` (a missing line continuation in the snapshot refusal) is fixed.
-
-**Verified.**
-
-- Core `cargo test --workspace --no-fail-fast`: 470 passed, 0 failed (stage 12's 452,
-  the lane's 13 (`generic_remote` 8, `generic_host_set` 5), and `generic_reach_limits`
-  5: the limits by what the host declares; `world.all` refused at its unit on instances
-  with no `all` and linked with one; a `?` and a call through it each refused on a host
-  of singletons and linked on one of instances; a kept entity linked on singletons).
-  Toy conformance (in it): 27 programs and 17 mistakes, each on the interpreter, wasmi
-  and a wasmtime component, the same.
-- `hosts/bevy` on Rust 1.97.1 (the pin, no `RUSTUP_TOOLCHAIN`), Bevy 0.20.1: 22 passed,
-  0 failed (compile 4, headless 8, other_entities 5, several_scripts 5); the distance
-  test now asserts P0989 at its line, from the checker. Clippy `-D warnings` with and
-  without `window`; the windowed example built, never run.
-- Clippy `-D warnings` on the core workspace, `cargo fmt` on both, `split_tests.py
-  --check` and `git diff --check` clean. No new file over 1,000 lines (`limits.rs` is
-  now 433).
-- Manifold `cargo test --workspace --no-fail-fast` with the core linked: 2,117 passed,
-  0 failed, after regenerating its error index for P0989 (the one failure before it,
-  `every_error_code_is_explained_and_the_index_is_current`).
-- The oracle: Manifold's CLI built on the linked core (f2f286e3; this log's commit
-  changes only docs), 261 cases against `baseline-4311470b.json`: no difference.
-  Manifold declares no limits and no instances, so nothing it compiles is refused or
-  built differently.
-
-**Commits.** Core (`exp/agnostic-core`): the eight rebased above; f2f286e3 `limits:
-another carrier's unit needs instances, and finding every carrier their `all` (P0984,
-P0989)`; this log and the status page. Manifold (`exp/agnostic-core`): d645e2c `Error index: the core's new P0989
-(finding carriers the host can't find)`, then the pin on this log's commit (the
-core is not pushed, so the lock files' rev lines were edited by hand).
-
-**Deferred, and why.**
-
-- **A call onto another carrier whose code waits, starts a task or raises an event**
-  is still refused at link (P0990). The checker knows whether a function waits
-  (`FnSig::waits`), but not whether its code, or what it calls, starts a task or
-  emits; that wants a mod-wide pass over the typed bodies, which neither the database
-  nor the toy's front end has yet.
-- **Finding by a trait** (`world.all(Freezable)`) on a generic host: the generic
-  backend makes no `patina.query.trait.*`, so it reaches the link. No data-only host
-  offers traits on carriers yet.
-- The lane's other deferrals stand (hits, loading only what a nested call touches,
-  waits inside a nested call).
-
-**Design calls the next stage must know.**
-
-- A lack names what the backend needs, not a feature of the language: a backend fills
-  it from what its host declares, so a host that declares the functions gets the
-  feature, and none is special-cased.
-- A refusal the checker can make where it types a construct goes there; one built in
-  several places goes in `limits::reaches`, over a body with no other error.
-
-### Stage 13: game words (2026-12-07)
-
-The game-word guard (`crates/patina-syntax/tests/game_words.rs`) counts Manifold's
-words in the core crates. This stage drove those counts down, group by group and
-largest first. Each word either moved to where it belongs (Manifold's dialect, its
-profile data or its backend) or, where it named a feature the core really has, took
-the core's own name for that feature. Words that stay have a written reason in the
-guard. The oracle was captured after each group and compared against
-`baseline-4311470b.json`: no difference in 261 cases every time. The stage ran in three
-passes. The second began by rebasing onto the Bevy lane's integration (core b5da59c8,
-Manifold 8f910a6). The third rebased onto stage 14 (core 37b2e67a, Manifold b18fe08),
-was fast-forwarded onto `exp/agnostic-core`, and moved the block words.
-
-**Built, first pass.**
-
-1. **Conserved types go by the core's name.** `amount` was Manifold's word for what
-   the core calls a conserved type (`KindClass::Conserved`): `AmountSig` became
-   `ConservedSig`, `amounts_of` became `conserved_of`, `MemberOf::Amount` became
-   `MemberOf::Conserved`, and P0415's clash message takes the kind word from the
-   profile. Two spellings stay, because each is a saved format: the frame-layout text
-   (`suspend::type_text`, hashed into every saved frame) and the `amounts` line of the
-   reload shape.
-2. **What an editor offers is the host's to say.** `patina-sema/src/editor.rs`
-   (Manifold's editor member tables) moved to Manifold (`dialect/editor_members.rs`).
-   The language server asks the new hook `Dialect::offers(code, Offer)` whether to
-   offer a member, var or setting in a unit's code; the default offers everything.
-3. **The language server reads the profile, not Manifold's spellings.** Event
-   completion uses the profile's `hears` prefixes. Hover and signature help use the
-   new profile table `written_as` (`SurfaceProfile::written_as`, merged like every
-   other table): the name a member is written under when it differs from its
-   binding. In the IR, a frame's `brush` became `tool`, after `KindClass::Tool`.
-4. **The core's own senses, spelled as its own.** A braced statement list is
-   `statements`, not `block`; a unique value's copy requests are `copies_wanted`; the
-   IR's `SPAWN` alias is gone in favour of `START_TASK`. The guard now knows the senses
-   that belong to the core or a dependency (wasm's blocks in `patina-link`, the syntax
-   tree's `ContextBlock`, wit_parser's `WorldItem`).
-5. **Sides and audiences by the core's roles.** The checker uses the core's existing
-   `SideRole::Authority`/`Local` and `ModifierClass::Rollback`/`Replicate` names:
-   `local_side`, `Audience::Authority`, `local_readable`, `RollbackUse`, `rollback`,
-   `authority_assets`, `authority_only`, `Words::replicate`. The JSON keys the host
-   writes are unchanged.
-
-**Built, second pass.**
-
-6. **A found unit's handle is the core's; its members are the host's, lowered in
-   place.** `world.find`'s found block was `Ty::FoundBlock` with three core nodes
-   (`BlockAs`, `BlockCentre`, `BlockCell`) and Manifold's member rules in the checker.
-   The core keeps the thing's lasting form (`Ty::FoundHandle`,
-   `ExprKind::ThingHandle`, shown and spelled with the profile's per-handle kind word,
-   `Names::found_handle`); Manifold's dialect answers its members
-   (`dialect/found.rs`) through the `resolve` hook. They lower through a new seam:
-   `NodeLowering::Inline`, a host node the backend lowers itself, in line, through
-   `patina_ir::inline::InlineLowering` over a `Builder` (the lowerer), registered in
-   `Names::inline` by `HostBackend::fill_names`. Manifold's writes the same temps the
-   core did, so the IR is byte-identical. `BodyApi::take_member_mod` hands a dialect
-   the `of <mod>` a member was written with.
-7. **A host value read as keyed data.** `Ty::BlockState` became `Ty::Keyed(key)`: a
-   value of a host type whose fields come from the data entry its key names. Which
-   call gives one is the dialect's: the new hook `Dialect::call_member` may replace a
-   host call's member (its result type) from the call's arguments, and Manifold's
-   `world.block_at(p, as: @kind)` is typed there. P0450 and P0499, which only that rule
-   raises, moved to Manifold's codes and reference; P0438 is a core code Manifold now
-   borrows.
-8. **A call family's handlers by the core's name.** `on request sell(…)` is the core's
-   `TriggerClass::Call`; the checker's `request` fields and functions became
-   `call_name`, `call_sig`, `call_place`, `call_sender`.
-9. **View files by the core's name; which files are views is the host's.** The core
-   had view files under Manifold's word (`ScreensIn`, `check_screens`,
-   `screen_bindings`); they are `ViewsIn`, `check_views`, `view_bindings`,
-   `view_subject`. The language server asked whether a file ends in `.ui.ron`; it now
-   asks the backend (`DataFiles::is_view`, default none), and Manifold answers.
-10. **A group audience the profile declares.** `sync(Party)` showed a var to the
-    players who share a team of a kind (`Audience::Team`, the `team_kind` asset kind
-    and "team" in messages, all in the core). The profile now declares group kinds
-    (`"groups": { "<asset kind>": { "word", "files" } }`, `SurfaceProfile::groups`,
-    `patina_host::groups`): an asset kind whose entries are keyed like the component
-    that names their kind. The checker reads `Audience::Group`, finds a group kind's
-    type and declaration through the table and spells its messages with the group's
-    word and data directory. `Audience::part_suffix` (the engine's `team-<id>` part
-    names) moved to Manifold's `decls`.
-11. **A scope word the profile declares.** `on realm.happened` (an event an attached
-    unit raises on the realm's carrier) read the core's `REALM` constant. The profile
-    names such words (`"scopes"`, `SurfaceProfile::scopes`, joined across sources) and
-    `items::scope_events` resolves any of them. Which units a realm's data lists
-    (`data/scope_components/`) is Manifold's data format, so `data::realm_listed` and
-    `LinkInput::realm_listed` left the core for Manifold's backend.
-
-**Built, third pass.**
-
-12. **A host's data files are its editor plug-in's.** The language server's hover,
-    definition and completion inside a block definition (`patina-lsp/src/data.rs`)
-    moved to Manifold's plug-in (`patina/src/lsp_blocks.rs`). The server asks its
-    `Mods` first: `data_file_is_own`, `data_hover`, `data_definition`,
-    `data_completion`, and `keyed_members` for a `Ty::Keyed` value's fields.
-13. **A per-handle unit's type key goes by the profile and the host.** A dependency's
-    `pub` per-handle declaration carries its type key on the surface's key line
-    (`interface::HANDLE_KEY`, `handle_key`, `with_handle_keys`), found by the
-    profile's per-handle kind words. The key comes from the new hook
-    `Dialect::handle_key` and the unit's kind data (`KindData::handle_key`,
-    `KindData::for_dependent`).
-14. **A mod's block definitions and rules leave the core.** `Assets` keeps a host's
-    data of a mod's assets by type (`patina_sema::asset_ext`: `AssetData`,
-    `AssetExt`, `Assets::data`/`data_mut`): compared, hashed and merged with the
-    rest, and never read by the core. `blocks.rs` (1,663 lines) and `BlockSig` moved to
-    Manifold as `block_rules` (definitions, rules and timers, each under 1,000 lines),
-    with the traits `BlockAssets` and `BlockUnit` in place of `Assets`' and
-    `UnitSig`'s block methods. What a per-handle unit needs goes to the new hook
-    `Dialect::handle_need` first. A part of the handle it runs for (`block.Inventory`)
-    is found through its kind's global receiver (`items::handle_part`), not by
-    `ThisBlock` and `block`. `check_mod` takes the dialect. The 17 codes only block
-    rules raised moved with their pages (P0446, P0452–P0456, P0459–P0462, P0470,
-    P0471, P0475, P0477, P0518, P0625, P0629); P0615 is borrowed.
-15. **A handler keeps the host's data; timers and item data leave.** `HandlerSig::ext`
-    holds a host's data on a handler, as `UnitSig::ext` does on a unit.
-    `KindData::load_form` names what the host takes when a mod loads. The reload
-    shape keeps those forms (`load_forms`; the saved `timer` line is unchanged), and
-    its P0970 notes name the unit's kind from the prelude (`reload::check` takes
-    it). `BlockTimer`, `Interval`, `ItemSig`, `MergeRule` and `UnitSig::item` moved
-    to Manifold (`block_rules::timers`, `item_sig`).
-
-The asset-data seam's doc example is a generic host's (a Bevy app's schedules);
-`handle_need`, `handle_key` and `load_form` have no toy example, since the toy has
-no per-handle kind. No toy-host example shows groups or scopes yet: the toy has no replicated vars and no
-scopes. Both are shown by the profile tests in `patina-host`
-(`a_profile_declares_its_group_kinds`, `a_profile_declares_its_scope_words`) and by
-Manifold's profile.
-
-**Counts** (game words per crate, from `game_words.allow`; old names such as
-`component` are a separate rename and unchanged):
-
-| Crate | Before | After pass 1 | After pass 2 | After pass 3 |
-|---|---|---|---|---|
-| patina-sema | 565 | 323 | 178 | 47 |
-| patina-lsp | 83 | 62 | 46 | 3 |
-| patina-db | 132 | 58 | 30 | 10 |
-| patina-ir | 84 | 29 | 15 | 15 |
-| patina-host | 14 | 4 | 4 | 4 |
-| patina-link | 14 | 3 | 3 | 3 |
-| patina-backend | 9 | 7 | 0 | 0 |
-| patina-interp | 21 | 0 | 0 | 0 |
-| patina-cli | 1 | 0 | 0 | 0 |
-| Total | 923 | 486 | 276 | 82 |
-
-Every count came from the guard's own regeneration (`PATINA_REGEN_GAME_WORDS=1`).
-`request`, `screen`, `team`, `realm` and `loot` are gone from the core. Of `block`'s 237
-entries after pass 2, 27 remain: the core's own senses (a statement block, an IR or
-wasm block) and X5's and Q1's uses in `data.rs`.
-
-**Commits.** Core (`exp/agnostic-core`, on 37b2e67a): 0dc326f8 (conserved), b79f5771
-(editor offers, `written_as`), 17593013 (the core's senses), 3d538168 (sides and
-audiences), cf1765cf (found handles, `NodeLowering::Inline`), c61b3cc4 (`Ty::Keyed`,
-`Dialect::call_member`), 67ea592d (`call_name`), 8cc2620d (views, `DataFiles::is_view`),
-5efe21c4 (group kinds), b7f4cb0a (P0450 and P0499 leave the core), 62f3ec4e (scope
-words), a5ecc8c2 (this log, pass 2), a5bfa505 (data files, `Mods`), b933e35e (handle
-keys), 4c5fab6f (asset data, `block_rules` leaves), 915c3b6b (handler data, timers and
-item data), then this log. Manifold (`exp/agnostic-core`, on b18fe08): 20e665f to
-3249971 (pass 2's eleven), 2f85fd9 (pin a5ecc8c2), a0aa687 (`lsp_blocks`), 4deaef6
-(`handle_key`), 666daed (`block_rules`), 5289c07 (`item_sig`, timers), then the pin on
-this log's commit. patina-bevy gets a pin of its own. Nothing is pushed, so each
-`Cargo.lock`'s rev lines were edited by hand.
-
-**Verified** (after the third pass).
-
-- The oracle after each group (pass 1: `g1`–`g5`; pass 2: `b1-found`, `b2a-keyed`,
-  `c-request`, `d-views`, `e-groups`, `f-scopes`; pass 3: `i-lsp`, `i-handle-keys`,
-  `i-blocks`, `i-timers`): no difference in 261 cases against
-  `baseline-4311470b.json`.
-- Core `cargo test --workspace`: 477 passed, 0 failed (the new test is the asset-data
-  doctest). Toy conformance passes on all three tiers.
-- Manifold `cargo test --workspace` with the core linked: 2118 passed, 0 failed,
-  including its reference test over the moved codes' pages and the decision proofs.
-- patina-bevy, linked to this core with its `tools/link-core.sh`: see its pin commit.
-- Clippy `-D warnings` on both workspaces, `cargo fmt`, `split_tests.py --check` and
-  `git diff --check`: all clean. No new file is over 1,000 lines (`block_rules`'
-  largest, `timers.rs`, is 880).
-
-**Left, with a plan for each.**
-
-- **`block`** (sema 141, lsp 42, db 20, ir 7, link 3), the largest group left.
-  - `blocks.rs` (1,663 lines), `BlockSig` and the block definitions in `Assets` move
-    to Manifold's dialect and backend behind an asset-extension seam shaped like
-    `UnitExt` (a host's per-asset data, merged across dependencies). `blocks.rs` is
-    split as it moves.
-  - Block timers (`BlockTimer`, `HandlerSig::block_timer`, the reload shape's) want
-    handler extension data. Their reload text is near stage 14's hot reload and waits
-    for it.
-  - The language server's block-file features (`patina-lsp/src/data.rs`) go behind a
-    host editor hook for data files, shaped like `offers`.
-  - `interface.rs`'s `BLOCK_KEY`, `items.rs`'s `needed_by_block` and the glue block
-    key go with `blocks.rs`.
-- **`item`** (sema 15, ir 5, lsp 2, db 1): the held-item check and `on_item_trait`'s
-  call move to the dialect; `ItemSig` goes with the asset seam above.
-- **`guest:` targets** (sema 8): each member the checker finds by target (tags,
-  carried members, text, spawned names, gizmo parts) gets a lowering flag in the
-  profile.
-- **`spawn`** (5) and **`loot`** (sema 3, lsp 2): spawned names take a lowering flag;
-  loot goes with the block readers.
-- **Kept, with the reason in the guard:** `editor`, the core's side role; the
-  frame-layout `amount` and the reload shape's `amounts` and `server` lines, saved
-  formats; the host description's `predicted` column, a key the host writes; the IR's
-  `sync` remote part, which leaves when the profile names remote parts.
-
-**Design calls the next stage must know.**
-
 - A host's editor rules sit behind `Dialect::offers`; a member written under another
   name is profile data (`written_as`).
 - When a word names a feature the core has, it takes the name of the core's existing
@@ -4494,3 +3512,155 @@ are not pushed) with `patina-wire`'s entries added.
   `pub_fn` needs both on each parameter.
 - A host's value types are encoded from its profile; a Rust code generator reads the
   same `wire` lists through `patina_wire::host::Part`.
+
+### Stage 15: interface format v2 and the last movable words (2026-12-07)
+
+The stage merged interop A1, gave interfaces their second format (design 1 of the
+mod-interfaces proposal), and moved the game words that had a plan in stage 13's log.
+
+**Part 1: interop A1 merged.** `exp/agnostic-wire` was rebased onto c0a04fb6 and
+`exp/agnostic-core` fast-forwarded to it (core and Manifold alike). The deferred
+`crosses` rule landed with it: `HostPrelude::crosses` reads a flat layout's `wire` and
+a handle type's `crossing`, so `ItemId` crosses because Manifold's profile says so.
+Oracle: no difference in 261 cases.
+
+**Part 2: interface format v2.**
+
+1. **Marks are syntax.** `@word` and `@word(args)` before an item or a member
+   (`MarkWord` token, `Mark` node, `ast::marks`, the grammar's `prefixes`). The core's
+   marks are `@computes_only`, `@waits`, `@key(ns:name)`, and `@reads(…)`/`@changes(…)`
+   on a released interface's functions; a host adds its own in its profile's `marks`
+   (Manifold's `@predicted`, `@predicted_on_its_first`), each a lowercase name. A mark
+   written in a mod's own script is refused (P0234): the checker works out what it says.
+   An `extend`'s functions take marks too.
+2. **The header** is `patina-interface 2 producer=<tool>/<version> edition=<e>
+   ns=<namespace>` (`interface::header`: `Header`, `Producer`; `patina_syntax::EDITION`
+   is `2026`). Every key is required once; a bad header or an unknown edition is P0239.
+   Diagnostics about a dependency's interface name its producer; grading treats every
+   producer alike (it reads marks normalized, and ignores `@reads`/`@changes`,
+   `marks::without`). Version 1 is still read: `marks::upgrade_v1` rewrites its
+   comment marks and key lines as version 2's.
+3. **The `// bridge(stage 4)` stubs are gone**; `interface.rs` became a module
+   (`mod`, `header`, `marks`, `uses`, `foreign`), each under 1,000 lines.
+4. **A dependency with no interface** (a component with no `patina:interface`
+   section, or an unreadable `interface.pta`) is P0233 at each use that needs it
+   (`use`, a qualified name); `if mod` still asks only whether it is loaded.
+5. **Another toolchain's interface** (any producer but `patina`) may not declare
+   conserved or unique values (P0235), functions that wait (P0236), offered traits
+   (P0237) or code (P0239); an unknown mark is P0238 from any producer.
+   `patina_db::check_interface` reads a file as a dependent would.
+6. **`patina interface check <file> [--mod <id>]`** on the toy CLI, and on Manifold's
+   with `--engine`, for another toolchain's tests.
+7. **Docs.** `docs/reference/interfaces.md` (header, declarations, marks, notes, what
+   another toolchain may write, P0233, the command, a hand-written non-Patina example
+   that a test reads clean, the grammar); pages for P0233 to P0239; `grammar.md`'s
+   `prefixes` and `mark` rules; `modules.md`, the reference index and `llms.txt` link
+   it. Manifold's `mods.md`, `limits.md` and `host-api.md` write v2 marks.
+
+**Part 3: the last movable words.**
+
+- **Binding roles.** `MemberLowering` gains `steady`, `makes_carrier`, `label` and
+  `part`. The checker asks `HostPrelude::lowering_of(m)` and `carrier_makers()`
+  instead of matching `guest:world`, `guest:world.players`, `guest:spawn`,
+  `guest:draw.text` and `guest:part`; Manifold's `surface.json` sets them. The tag
+  targets (`TAGS_ADD`/`TAGS_REMOVE`) moved to Manifold's predict walk.
+- **Handle lasting.** `TypeSurface::lasting` (`Lasting::{Machine, Session, Saved}`)
+  says how long a handle type's value lasts; the checker's held-item and machine-local
+  rules (P0407) read it, not the names `ItemId` and `WorldSpace`; their messages are
+  unchanged.
+- **The run's own handle.** `block` in a block's code and `item` in an item's are the
+  global the unit's kind declares as its receiver (`Receiver::Global`,
+  `own_global`); `on_item_trait` and `item_trait_call` became
+  `on_own_handle_trait` and `own_handle_trait_call` (IR: `own_handle_trait_entry`,
+  whose emitted name `patina.item_trait.*` is unchanged). The place rule's
+  `n.text == "block"` is any host member that isn't a vector's own (`PLACE_MEMBERS`).
+- **Renames to the core's senses:** `body_seen`, `made_carriers`, `handle_key`
+  (glue), `per_handle`, `want_element`, `data_keys_lines`; the key-collision message
+  takes the attached kind's word.
+- **`editor` is core vocabulary**, off the word list with its reason in the guard,
+  not renamed: the core's side role (`SideRole::Editor`).
+- **Kept, with their reasons:** the saved formats (`amount`, `sync`, `server`,
+  `predicted`, the frame layout's and reload shape's `component`), the count word
+  `items` in split messages, the LSP's `items`, and `block` in its code sense in ir,
+  link and lsp. The ~1,250 `old:component` names are left for the rename sweep.
+
+| Crate | After stage 13 | After stage 15 |
+|---|---|---|
+| patina-sema | 47 | 1 |
+| patina-ir | 15 | 11 |
+| patina-db | 10 | 5 |
+| patina-host | 4 | 1 |
+| patina-link | 3 | 3 |
+| patina-lsp | 3 | 3 |
+| Total | 82 | 24 |
+
+`old:component` went from 1,247 to 1,233 (sema 780 to 768, db 164 to 162) by the
+renames above.
+
+**The oracle.** After part 1 it found no difference in 261 cases. At the end of the
+stage, with the CLI rebuilt on the linked core, part 2 changes what a build reads of a
+dependency, so against
+`baseline-4311470b.json` 152 of 261 cases differ, every one in a component's bytes
+alone (same size; diagnostics, notes and every other file identical). Each was
+classified by saving every case's components from the stage's binary and from the
+binary before it (`s15-old`, which compares zero-diff with the stage 12 baseline) and
+comparing them byte by byte: the only bytes that differ are the sha256 the core
+module's source table keeps of `deps/<id>.pta`, the text of a dependency's interface
+as the build reads it. They differ for exactly the dependencies whose interface has
+marks (base-logic, base-player, base-quests, base-teams and the test mods beltworks
+and rails), whose text is now read with `@` marks; those without (base-items,
+base-vitals, helpers, minecarts, power-grid) hash the same. With those hashes masked,
+all 152 components are byte-identical: the code built is unchanged. No oracle case's
+build writes an interface section (only a shipped or published build does), so the
+section's own change is proved by the tests that pin it (`publish_driver`,
+`crossmod`, `published_effects`). The new baseline is Manifold's
+`tools/oracle/baseline-ad91db50.json`; both older baselines are kept.
+
+**Commits.** Core (`exp/agnostic-core`): 2902c570 (marks as syntax), 9a0d7516 (member
+roles and lasting in the profile), 293f5df2 (a clippy fix in `patina-wire`'s golden test),
+ad91db50 (interface format v2 and the last movable words), then this log. The
+duplicated block of this log (stages 5c part 2 to 13, repeated after stage 13 by
+c0a04fb6) was removed, keeping stage 13's third-pass text with its design calls.
+Manifold (`exp/agnostic-core`): cfc662e (the profile's roles and lasting), bca3dfe
+(interface v2, `interface check`, P0233), the new baseline, then the pin on this log's
+commit. patina-bevy: the pin on this log's commit. Nothing is pushed, so each
+`Cargo.lock`'s rev lines were edited by hand.
+
+**Verified.**
+
+- Core `cargo test --workspace`: 537 passed, 0 failed (515 after part 1; the
+  22 are the marks syntax tests, the interface tests, the CLI's `interface check` and
+  the lowering-role test). Toy conformance passes on all three tiers.
+- Manifold `cargo test --workspace` with the core linked: 2,118 passed, 0 failed,
+  including its reference test over the new codes' index rows.
+- patina-bevy with the core linked: `cargo test` on Rust 1.97, 24 passed, 0 failed;
+  clippy `-D warnings` with and without `window` clean.
+- Clippy `-D warnings` on the core and Manifold workspaces, `cargo fmt`,
+  `split_tests.py --check`, `git diff --check`, and `patina-wire`'s wasm32 build with
+  and without `derive`: all clean. No new file is over 1,000 lines (`interface/mod.rs`
+  is 604).
+
+**Deferred, and why.**
+
+- **The ~1,250 `old:component` names** wait for the rename sweep that follows.
+- **The count word `items`** in split messages (sema, ir, db) goes when the profile
+  names a unique handle's units; the runtime message is in built code, so it changes
+  with an oracle re-cut.
+- **`sync`** leaves when the profile names remote parts; the saved formats keep their
+  spelling.
+- **P0233 to P0239 have no toy example but P0234**: the toy builds one mod at a time
+  from scripts, so a dependency's interface comes only from the toy's tests
+  (`tests/interfaces.rs`), which raise each.
+- **A Rust toolchain writing v2** (`cargo mod`) is the SDK's stage; the format, its
+  checks and `interface check` are ready for it.
+
+**Design calls the next stage must know.**
+
+- A mark is syntax before a declaration, and an interface is the only place one is
+  written; the checker works out each from the code.
+- A reader reads v1 by rewriting it as v2 (`marks::upgrade_v1`), so there is one
+  reader; a compiler hashes the text as read.
+- A member the checker treats specially carries a role in the profile's lowering,
+  never a target name; a handle type's lifetime is profile data (`lasting`).
+- Producers are named in diagnostics but graded alike; what only Patina can promise
+  (conserved values, waits, traits, code) is refused from any other producer.
