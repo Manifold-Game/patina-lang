@@ -172,7 +172,7 @@ pub fn check_body(cx: CheckCx<'_>, component: usize, body: BodySyntax<'_>) -> Ch
         BodySyntax::Fn(_, f) if f.body().is_none() => f.arrow_value(),
         _ => None,
     };
-    let (params_sig, block, keyword, syntax_range, qualified, event): (
+    let (params_sig, braced, keyword, syntax_range, qualified, event): (
         &[HandlerParam],
         _,
         _,
@@ -292,9 +292,9 @@ pub fn check_body(cx: CheckCx<'_>, component: usize, body: BodySyntax<'_>) -> Ch
         }),
         _ => None,
     };
-    let stmts = match (waiting_timer, block, arrow) {
+    let stmts = match (waiting_timer, braced, arrow) {
         (Some((f, var)), _, _) => c.timer_start(f, var, syntax_range),
-        (None, Some(b), _) => c.block(b),
+        (None, Some(b), _) => c.statements(b),
         (None, None, Some(v)) => c.arrow(v),
         (None, None, None) => Vec::new(),
     };
@@ -321,7 +321,7 @@ pub fn check_body(cx: CheckCx<'_>, component: usize, body: BodySyntax<'_>) -> Ch
             )]
         });
     // Where the body's code is: its block, or a one-line function's value.
-    let code = block.map(|b| b.range()).or(arrow.map(|v| v.range()));
+    let code = braced.map(|b| b.range()).or(arrow.map(|v| v.range()));
     if c.kind == BodyKind::Fn && c.ret != Ty::Unit && !c.ret.is_error() && !leaves(&stmts) {
         let want = c.ret.a_named(&cx);
         // A body in `{ }` gives its result with `return`. One that ends with a
@@ -348,7 +348,7 @@ pub fn check_body(cx: CheckCx<'_>, component: usize, body: BodySyntax<'_>) -> Ch
                 );
             }
             None => {
-                let at = block.map_or(syntax_range, |b| TextRange::empty(b.range().end - 1));
+                let at = braced.map_or(syntax_range, |b| TextRange::empty(b.range().end - 1));
                 if !c.effect(crate::dialect::EffectAtom::NoValue { end: true }, at) {
                     c.diags.push(
                         Diagnostic::error(
@@ -366,7 +366,7 @@ pub fn check_body(cx: CheckCx<'_>, component: usize, body: BodySyntax<'_>) -> Ch
     // (Manifold's timers), and its rules over the typed body (Manifold's handlers
     // that use what only players have, and block properties kept in range [B2]).
     let mut stmts = stmts;
-    let code_node = block.map(|b| b.syntax()).or(arrow.map(|v| v.0));
+    let code_node = braced.map(|b| b.syntax()).or(arrow.map(|v| v.0));
     finish_body(
         cx,
         crate::dialect::BodyApi::finished(&mut c, &params, code_node, timer),
@@ -397,7 +397,7 @@ pub fn check_body(cx: CheckCx<'_>, component: usize, body: BodySyntax<'_>) -> Ch
                 params: &params,
                 stmts: &stmts,
                 range: code.unwrap_or(syntax_range),
-                code: block.map(|b| b.syntax()).or(arrow.map(|v| v.0)),
+                code: braced.map(|b| b.syntax()).or(arrow.map(|v| v.0)),
             },
         );
         c.diags.extend(found);
@@ -1454,7 +1454,8 @@ impl Cx<'_> {
         }]
     }
 
-    fn block(&mut self, b: ast::Block<'_>) -> Vec<Stmt> {
+    /// The statements of a block of code (`{ … }`), checked in a scope of their own.
+    fn statements(&mut self, b: ast::Block<'_>) -> Vec<Stmt> {
         self.scopes.push(Vec::new());
         self.depth += 1;
         let mut out = Vec::new();
@@ -1539,7 +1540,7 @@ impl Cx<'_> {
     /// A loop's body, checked as one level of loop deeper.
     fn loop_body(&mut self, body: Option<ast::Block<'_>>) -> Vec<Stmt> {
         self.loops += 1;
-        let out = body.map(|b| self.block(b)).unwrap_or_default();
+        let out = body.map(|b| self.statements(b)).unwrap_or_default();
         self.loops -= 1;
         out
     }
@@ -2355,7 +2356,7 @@ impl Cx<'_> {
                     self.scopes.push(Vec::new());
                     self.declare(&name.text, Ty::Error, false, name.range, None);
                     if let Some(b) = f.body() {
-                        self.block(b);
+                        self.statements(b);
                     }
                     self.scopes.pop();
                     return None;
@@ -2822,7 +2823,7 @@ impl Cx<'_> {
             self.scopes.push(Vec::new());
             self.declare(&name.text, Ty::Error, false, at, None);
             if let Some(b) = f.body() {
-                self.block(b);
+                self.statements(b);
             }
             self.scopes.pop();
             return None;
@@ -2960,7 +2961,7 @@ impl Cx<'_> {
         // from inside it only as the host's rules say ([`EffectAtom::LeaveContext`]).
         let loops = std::mem::replace(&mut self.loops, 0);
         let outer = std::mem::replace(&mut self.context_loops, loops);
-        let body = sv.body().map(|b| self.block(b)).unwrap_or_default();
+        let body = sv.body().map(|b| self.statements(b)).unwrap_or_default();
         self.context_loops = outer;
         self.loops = loops;
         let context = self.contexts.pop().unwrap_or_default();
@@ -2975,7 +2976,7 @@ impl Cx<'_> {
         let before = std::mem::replace(&mut self.in_defer, true);
         // A loop around the `defer` is not the defer's to leave [H5].
         let loops = std::mem::replace(&mut self.loops, 0);
-        let body = d.body().map(|b| self.block(b)).unwrap_or_default();
+        let body = d.body().map(|b| self.statements(b)).unwrap_or_default();
         self.loops = loops;
         self.in_defer = before;
         Some(Stmt::Defer { body, range })
@@ -3082,7 +3083,7 @@ impl Cx<'_> {
             None => error_expr(range),
         };
         self.expect(&cond, Ty::Bool, "the condition");
-        let then = i.then_block().map(|b| self.block(b)).unwrap_or_default();
+        let then = i.then_block().map(|b| self.statements(b)).unwrap_or_default();
         let otherwise = self.else_stmts(i.else_branch());
         Stmt::If {
             cond,
@@ -3136,7 +3137,7 @@ impl Cx<'_> {
             // An optional one: the engine says whether it loaded [E2].
             Some(d) => ExprKind::ModLoaded(d),
         };
-        let then = i.then_block().map(|b| self.block(b)).unwrap_or_default();
+        let then = i.then_block().map(|b| self.statements(b)).unwrap_or_default();
         let otherwise = self.else_stmts(i.else_branch());
         Stmt::If {
             cond: Expr {
@@ -3184,7 +3185,7 @@ impl Cx<'_> {
         if let (ExprKind::Local(source), Some(n)) = (&value.kind, name) {
             self.unwrapping.push((*source, n.text.clone()));
         }
-        let then = i.then_block().map(|b| self.block(b)).unwrap_or_default();
+        let then = i.then_block().map(|b| self.statements(b)).unwrap_or_default();
         if let (ExprKind::Local(_), Some(_)) = (&value.kind, name) {
             self.unwrapping.pop();
         }
@@ -3264,7 +3265,7 @@ impl Cx<'_> {
             }
             None => self.declare("_", success, false, range, None),
         };
-        let then = i.then_block().map(|b| self.block(b)).unwrap_or_default();
+        let then = i.then_block().map(|b| self.statements(b)).unwrap_or_default();
         self.scopes.pop();
         let otherwise = self.else_stmts(i.else_branch());
         Stmt::Expr(Expr {
@@ -3436,7 +3437,7 @@ impl Cx<'_> {
     fn else_stmts(&mut self, branch: Option<Else<'_>>) -> Vec<Stmt> {
         self.depth += 1;
         let out = match branch {
-            Some(Else::Block(b)) => self.block(b),
+            Some(Else::Block(b)) => self.statements(b),
             Some(Else::If(nested)) => vec![self.if_stmt(nested)],
             None => Vec::new(),
         };
@@ -6283,7 +6284,7 @@ impl Cx<'_> {
             Some(ast::ArmBody::Block(b)) if value && ends_in_value(b) => {
                 return Some(self.arm_value_block(b, want, stmts));
             }
-            Some(ast::ArmBody::Block(b)) => *stmts = self.block(b),
+            Some(ast::ArmBody::Block(b)) => *stmts = self.statements(b),
             Some(ast::ArmBody::Return(r)) => self.arm_exit(AS::Return(r), stmts),
             Some(ast::ArmBody::Fail(f)) => self.arm_exit(AS::Fail(f), stmts),
             Some(ast::ArmBody::Continue(c)) => self.arm_exit(AS::Continue(c), stmts),
@@ -6340,7 +6341,7 @@ impl Cx<'_> {
             None => error_expr(e.range()),
         };
         self.expect(&cond, Ty::Bool, "the condition");
-        let then = i.then_block().map(|b| self.block(b)).unwrap_or_default();
+        let then = i.then_block().map(|b| self.statements(b)).unwrap_or_default();
         stmts.push(Stmt::If {
             cond,
             then,
