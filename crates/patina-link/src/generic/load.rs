@@ -7,7 +7,7 @@ use patina_backend::PreludeSource;
 use patina_host::{BindingId, HostBundle};
 use patina_sema::HostPrelude;
 use patina_wasm::abi::Layouts;
-use wit_parser::{Resolve, Type, WorldId, WorldItem, WorldKey};
+use wit_parser::{Resolve, Type, TypeDefKind, WorldId, WorldItem, WorldKey};
 
 use crate::abi::{self, CallPlan, shape::unalias};
 
@@ -19,6 +19,7 @@ pub(super) struct Loaded {
     pub entry: String,
     pub plans: BTreeMap<BindingId, CallPlan>,
     pub guest: super::guest::GuestCalls,
+    pub instances: Option<super::keep::InstanceCalls>,
 }
 
 pub(super) fn load(bundle: &HostBundle, source: &PreludeSource) -> Result<Loaded, String> {
@@ -38,8 +39,19 @@ pub(super) fn load(bundle: &HostBundle, source: &PreludeSource) -> Result<Loaded
     }
     let resolve = bundle.wit.resolve()?;
     let world = find_world(&resolve, &guest.world)?;
-    check_entry(&resolve, world, &guest.entry)?;
+    check_entry(&resolve, world, &guest.entry, guest.instances.is_some())?;
     let layouts = Layouts::new(&resolve);
+    let instances = match &guest.instances {
+        None => None,
+        Some(i) => {
+            if guest.persist.is_some() {
+                return Err("host.json: a host that keeps instances keeps every var \
+                     (`guest.instances`), so it names no `guest.persist`"
+                    .into());
+            }
+            Some(instance_calls(&resolve, &layouts, i, &d.contract_version)?)
+        }
+    };
     let mut plans = BTreeMap::new();
     // What code that computes only may call: what the host admits in `read` mode,
     // and what lowering computes itself.
@@ -74,6 +86,7 @@ pub(super) fn load(bundle: &HostBundle, source: &PreludeSource) -> Result<Loaded
         entry: guest.entry.clone(),
         plans,
         guest: calls,
+        instances,
     })
 }
 
@@ -109,8 +122,69 @@ fn find_world(resolve: &Resolve, name: &str) -> Result<WorldId, String> {
         .ok_or_else(|| format!("the host's WIT has no world `{name}`"))
 }
 
-/// That the world exports `entry` as `func(entry: string) -> s64`.
-fn check_entry(resolve: &Resolve, world: WorldId, entry: &str) -> Result<(), String> {
+/// `guest.instances`' two functions, each checked to be what its role needs.
+fn instance_calls(
+    resolve: &Resolve,
+    layouts: &Layouts,
+    i: &patina_host::description::GuestInstances,
+    version: &str,
+) -> Result<super::keep::InstanceCalls, String> {
+    let (load_iface, load_fn) = function_of(&i.load, version)?;
+    let (save_iface, save_fn) = function_of(&i.save, version)?;
+    let load = patina_wasm::abi::function(resolve, &load_iface, &load_fn)?;
+    let save = patina_wasm::abi::function(resolve, &save_iface, &save_fn)?;
+    let bytes = |t: &Type| {
+        matches!(abi::shape::def(resolve, t), Some(TypeDefKind::List(e))
+            if unalias(resolve, e) == Type::U8)
+    };
+    let keyed = |ps: &[wit_parser::Param]| {
+        ps.len() >= 2
+            && unalias(resolve, &ps[0].ty) == Type::String
+            && unalias(resolve, &ps[1].ty) == Type::U64
+    };
+    let gives_state = load
+        .result
+        .as_ref()
+        .and_then(|t| match abi::shape::def(resolve, t) {
+            Some(TypeDefKind::Option(inner)) => Some(*inner),
+            _ => None,
+        });
+    let payload = match gives_state {
+        Some(inner) if load.params.len() == 2 && keyed(&load.params) && bytes(&inner) => {
+            layouts.payload_offset(wit_parser::Int::U8, [None, Some(&inner)])
+        }
+        _ => {
+            return Err(format!(
+                "host.json: `guest.instances.load` names `{}`, which must be \
+                 `func(unit: string, handle: u64) -> option<list<u8>>`",
+                i.load
+            ));
+        }
+    };
+    if !(save.params.len() == 3 && keyed(&save.params) && bytes(&save.params[2].ty))
+        || save.result.is_some()
+    {
+        return Err(format!(
+            "host.json: `guest.instances.save` names `{}`, which must be \
+             `func(unit: string, handle: u64, state: list<u8>)`",
+            i.save
+        ));
+    }
+    Ok(super::keep::InstanceCalls {
+        load: patina_wasm::abi::import_sig(resolve, &load_iface, &load_fn)?,
+        save: patina_wasm::abi::import_sig(resolve, &save_iface, &save_fn)?,
+        payload,
+    })
+}
+
+/// That the world exports `entry` as `func(entry: string) -> s64`, or, on a host
+/// that keeps instances, `func(entry: string, handle: u64) -> s64`.
+fn check_entry(
+    resolve: &Resolve,
+    world: WorldId,
+    entry: &str,
+    by_handle: bool,
+) -> Result<(), String> {
     let w = &resolve.worlds[world];
     let f = w
         .exports
@@ -120,14 +194,21 @@ fn check_entry(resolve: &Resolve, world: WorldId, entry: &str) -> Result<(), Str
             _ => None,
         })
         .ok_or_else(|| format!("world `{}` exports no function `{entry}`", w.name))?;
-    let takes_name = f.params.len() == 1 && unalias(resolve, &f.params[0].ty) == Type::String;
+    let wanted = 1 + usize::from(by_handle);
+    let takes_name = f.params.len() == wanted && unalias(resolve, &f.params[0].ty) == Type::String;
+    let takes_handle =
+        !by_handle || f.params.get(1).map(|p| unalias(resolve, &p.ty)) == Some(Type::U64);
     let gives_int = f.result.map(|t| unalias(resolve, &t)) == Some(Type::S64);
-    if takes_name && gives_int {
-        Ok(())
-    } else {
-        Err(format!(
+    match (takes_name && takes_handle && gives_int, by_handle) {
+        (true, _) => Ok(()),
+        (false, false) => Err(format!(
             "the entry `{entry}` must be `func(entry: string) -> s64`: the body's name in, \
              its int out"
-        ))
+        )),
+        (false, true) => Err(format!(
+            "the entry `{entry}` of a host that keeps instances must be \
+             `func(entry: string, handle: u64) -> s64`: the body's name and the handle it \
+             runs for in, its int out"
+        )),
     }
 }

@@ -8,17 +8,18 @@ use patina_host::BindingId;
 use patina_ir::build::{FnBuilder, i32c, i64c, l};
 use patina_ir::frame::{self, FrameLayout};
 use patina_ir::{
-    Callee, Function, GlobalId, Inst, MemTy, Module, Operand, ValTy, lower::HANDLER_PREFIX, runtime,
+    Callee, Function, Inst, MemTy, Module, Operand, ValTy, lower::HANDLER_PREFIX, runtime,
 };
 use patina_sema::{Ty, UnitSig};
 
 use super::events::Events;
+use super::keep::Keeping;
 use super::{DEBUG_SECTION, GenericBackend, guest, undo};
 use crate::{abi, frames, rewrite, scan, start};
 
 /// The compiler, as the module's name section and its debug section name it.
 const PRODUCER: &str = concat!("patina ", env!("CARGO_PKG_VERSION"));
-/// `patina.generic.frames() -> table`: the frame table, made at the first call.
+/// `patina.generic.frames() -> table`: the frame table, made fresh for each run.
 const FRAMES: &str = "patina.generic.frames";
 /// The entry export's function.
 const RUN: &str = "patina.generic.run";
@@ -35,9 +36,10 @@ struct Entry {
 pub(super) fn link(be: &GenericBackend, input: &LinkInput<'_>) -> Result<Linked, String> {
     let mut m = Module::new();
     m.files = input.files.clone();
-    m.functions.extend(runtime::functions());
     let units = input.components;
     guest::check_persisted(units, be.guest.persist.as_ref())?;
+    crate::state::check(units)?;
+    let keeping = Keeping::of(be, &mut m);
     let mut entries = Vec::new();
     let mut source = BTreeSet::new();
     for (ci, body, lowered) in &input.bodies {
@@ -70,13 +72,14 @@ pub(super) fn link(be: &GenericBackend, input: &LinkInput<'_>) -> Result<Linked,
     let events = Events::of(&mut m, units, &input.bodies);
     m.functions.extend(events.emit_fns());
     m.functions.extend(events.nested_fns());
-    let table = m.global(0);
     let layouts: Vec<FrameLayout> = units.iter().map(frame::layout).collect();
-    let made = frames_fn(&mut m, be, table, units, &layouts)?;
+    m.functions.extend(keeping.functions(units, &layouts));
+    m.imports.extend(keeping.imports());
+    let made = frames_fn(&mut m, units, &layouts)?;
     m.functions.push(made);
     m.functions.push(frames::new_fn());
     m.functions.extend(undo::frame_saves(&layouts));
-    let run = run_fn(&mut m, be, &entries, &events, units, &layouts);
+    let run = run_fn(&mut m, be, &keeping, &entries, &events, units, &layouts);
     m.functions.push(run);
     super::traits::trait_fns(&mut m, input.prelude)?;
 
@@ -104,7 +107,7 @@ pub(super) fn link(be: &GenericBackend, input: &LinkInput<'_>) -> Result<Linked,
         &mut m,
         crate::finish::Finish {
             inline: &source,
-            keeps_memory: false,
+            keeps_memory: matches!(keeping, Keeping::InModule(..)),
         },
     );
     provided(&m)?;
@@ -211,21 +214,16 @@ fn body_gives_int(c: &UnitSig, body: BodyRef) -> bool {
     }
 }
 
-/// `patina.generic.frames() -> table`: the frame table (one `i32` a component, its
-/// frame's address), made at the first call with each var and setting at its
-/// starting value (a persisted var at the host's value, when it keeps one), and
-/// kept in `table` from then on. Nothing ever resets the heap, so the frames, and
-/// what their vars point at, live as long as the instance.
+/// `patina.generic.frames() -> table`: the frame table (one `i32` a unit, its
+/// frame's address), made for a run with each var and setting at its starting
+/// value. What a unit's vars held after the last run is put in by the keeping
+/// ([`Keeping::begin`]).
 fn frames_fn(
     m: &mut Module,
-    be: &GenericBackend,
-    table: GlobalId,
     units: &[UnitSig],
     layouts: &[FrameLayout],
 ) -> Result<Function, String> {
     let mut b = FnBuilder::new(FRAMES, vec![], vec![ValTy::I32]);
-    let made = b.bin32(patina_ir::BinOp::Ne, Operand::Global(table), i32c(0));
-    b.if_(l(made), |b| b.ret(vec![Operand::Global(table)]));
     let size = (units.len().max(1) * 4) as i32;
     let t = b.call_fn(frames::NEW, vec![i32c(size)], &[ValTy::I32])[0];
     for (ci, (c, layout)) in units.iter().zip(layouts).enumerate() {
@@ -238,30 +236,42 @@ fn frames_fn(
             start::store(&mut b, m, f, layout.setting(i).offset, s.ty, &s.init, None)
                 .map_err(|e| format!("`{}.{}`: {e}", c.name, s.name))?;
         }
-        guest::load_persisted(&mut b, m, f, c, layout, be.guest.persist.as_ref());
         b.store(MemTy::I32, l(t), (ci * 4) as u32, l(f));
     }
-    b.emit(Inst::SetGlobal(table, l(t)));
     b.ret(vec![l(t)]);
     Ok(b.finish())
 }
 
 /// The entry export's function: `run(entry: string) -> s64` as the canonical ABI
-/// passes it (the name's bytes and their count). It runs the body of that name
-/// about no entity, with every component's frame; then the handlers of the events
-/// the run raised ([`Events::hear_all`]); then saves the persisted vars. It gives
-/// back the body's `int`, or 0. A name that is no body's traps.
+/// passes it (the name's bytes and their count), and the handle after them on a
+/// host of instances. It makes the run's frames and puts each unit's state in
+/// ([`Keeping::begin`]); runs the body of that name about the handle (0 on a host
+/// of singletons); then the handlers of the events the run raised
+/// ([`Events::hear_all`]); then saves the persisted vars and keeps each unit's
+/// state ([`Keeping::end`]), and resets the heap. It gives back the body's `int`,
+/// or 0. A name that is no body's traps.
 fn run_fn(
     m: &mut Module,
     be: &GenericBackend,
+    keeping: &Keeping<'_>,
     entries: &[Entry],
     events: &Events,
     units: &[UnitSig],
     layouts: &[FrameLayout],
 ) -> Function {
-    let mut b = FnBuilder::new(RUN, vec![ValTy::I32, ValTy::I32], vec![ValTy::I64]);
+    let mut params = vec![ValTy::I32, ValTy::I32];
+    if keeping.by_handle() {
+        params.push(ValTy::I64);
+    }
+    let mut b = FnBuilder::new(RUN, params, vec![ValTy::I64]);
     let (p, n) = (b.param(0), b.param(1));
+    let handle = match keeping.by_handle() {
+        true => l(b.param(2)),
+        false => i64c(0),
+    };
+    events.clear(&mut b);
     let ctx = b.call_fn(FRAMES, vec![], &[ValTy::I32])[0];
+    let started = keeping.begin(&mut b, m, ctx, &handle, units, layouts);
     let answer = b.local(ValTy::I64);
     let by_name: BTreeMap<&str, &Entry> = entries.iter().map(|e| (e.name.as_str(), e)).collect();
     // Each name compared in turn; the one that matches runs, and none matching
@@ -275,7 +285,7 @@ fn run_fn(
             &[ValTy::I32],
         )[0];
         b.if_(l(is), |b| {
-            let args = vec![l(ctx), i64c(0), i64c(0)];
+            let args = vec![l(ctx), handle.clone(), handle.clone()];
             let r = b.call_fn(&e.function, args, &e.results);
             let v = if e.gives_int { l(r[0]) } else { i64c(0) };
             b.assign(answer, patina_ir::Expr::Op(v));
@@ -284,8 +294,11 @@ fn run_fn(
     }
     let missed = b.bin32(patina_ir::BinOp::Eq, l(ran), i32c(0));
     b.if_(l(missed), |b| b.emit(Inst::Trap));
-    events.hear_all(&mut b, l(ctx));
+    let carried = started.carried();
+    events.hear_all(&mut b, l(ctx), &handle, carried.as_ref());
     guest::save_persisted(&mut b, m, ctx, units, layouts, be.guest.persist.as_ref());
+    keeping.end(&mut b, m, ctx, &handle, units, &started);
+    b.call_fn(runtime::RESET, vec![], &[]);
     b.ret(vec![l(answer)]);
     b.finish()
 }

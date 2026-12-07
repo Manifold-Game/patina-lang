@@ -118,7 +118,8 @@ pub struct Guest {
     pub world: String,
     /// The world's exported function the host calls to run a body:
     /// `func(entry: string) -> s64`, given the body's qualified name
-    /// (`Greeter.start`).
+    /// (`Greeter.start`); `func(entry: string, handle: u64) -> s64` for a host that
+    /// keeps [`Guest::instances`], given the handle the body runs for too.
     pub entry: String,
     /// The host member the core's `print(…)` writes its line through, by its
     /// prelude target (`Console.print`, a member that takes one `string`); `None`
@@ -128,6 +129,32 @@ pub struct Guest {
     /// ([`crate::surface::ModifierClass::Persist`]); `None` for a host that keeps
     /// none, whose mods can't link such a var.
     pub persist: Option<GuestPersist>,
+    /// How the host keeps each unit's state for each of its handles, when it runs
+    /// many copies of a unit (one per entity); `None` for a host whose units are
+    /// singletons, whose state the module keeps itself.
+    pub instances: Option<GuestInstances>,
+}
+
+/// How a host built by the generic backend keeps instances (`host.json`'s
+/// `guest.instances`): a copy of each unit for each host handle it is attached to,
+/// whose state the host holds as bytes the module encodes. Two WIT functions of the
+/// host's, each as `interface#function` (`patina:bevy/instances#load`, the
+/// contract's version added as a member's is):
+///
+/// - `load: func(unit: string, handle: u64) -> option<list<u8>>`: the unit's state
+///   for the handle; an empty list for a unit just attached (it starts at its
+///   starting values), `none` for a unit the handle doesn't carry;
+/// - `save: func(unit: string, handle: u64, state: list<u8>)`: the unit's state
+///   after a run that changed it.
+///
+/// Attaching a unit is the host keeping an empty state for it; detaching is the
+/// host dropping it. The module keeps nothing between runs.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct GuestInstances {
+    /// The WIT function that gives a unit's state for a handle.
+    pub load: String,
+    /// The WIT function that keeps a unit's state for a handle.
+    pub save: String,
 }
 
 /// How a host built by the generic backend keeps a persisted var (`host.json`'s
@@ -318,6 +345,23 @@ impl HostDescription {
                     })
                 }
             };
+            let instances = match guest.get("instances") {
+                None => None,
+                Some(p) => {
+                    let part = |name: &str| {
+                        p.get(name)
+                            .and_then(|v| v.as_str())
+                            .map(str::to_string)
+                            .ok_or_else(|| {
+                                format!("host.json: `guest.instances` names no `{name}`")
+                            })
+                    };
+                    Some(GuestInstances {
+                        load: part("load")?,
+                        save: part("save")?,
+                    })
+                }
+            };
             out.guest = Some(Guest {
                 world: field("world")?,
                 entry: field("entry")?,
@@ -326,6 +370,7 @@ impl HostDescription {
                     .and_then(|v| v.as_str())
                     .map(str::to_string),
                 persist,
+                instances,
             });
         }
         if let Some(features) = j["features"].as_object() {

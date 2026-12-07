@@ -10,11 +10,14 @@
 //!
 //! - each call of a host function is a call of its glue, which calls the import
 //!   the canonical ABI's way;
-//! - each component's state lives in a frame in the module's own memory, made at
-//!   the first call and kept for the instance's life (a host keeps a var past the
-//!   instance only through `guest.persist`, below);
-//! - the world's entry export (`run(entry: string) -> s64`) runs a body by its
-//!   qualified name and gives back its `int` result, or 0;
+//! - each run makes its units' frames fresh and resets the heap when it ends, so
+//!   memory doesn't grow with the runs; between runs a unit's vars are kept as
+//!   bytes ([`crate::state`]), in a kept region of the module's memory for a host
+//!   of singletons, or in the host, by unit and handle, for a host that keeps
+//!   instances (`guest.instances`: one copy of a unit per entity) ([`keep`]);
+//! - the world's entry export (`run(entry: string) -> s64`, or `run(entry:
+//!   string, handle: u64) -> s64` on a host of instances) runs a body by its
+//!   qualified name, about the handle, and gives back its `int` result, or 0;
 //! - a run that faults traps; the debug section (`patina.debug`) says where;
 //! - the core's `print(…)` writes through the member `guest.print` names;
 //! - a var a persist modifier marks is loaded through `guest.persist.load` when its
@@ -33,11 +36,13 @@
 
 mod events;
 pub mod guest;
+mod keep;
 mod link;
 mod load;
 mod traits;
 mod undo;
 
+pub use keep::InstanceCalls;
 pub use traits::trait_fns;
 
 use std::any::Any;
@@ -86,6 +91,9 @@ pub struct GenericBackend {
     /// The members `host.json`'s `guest` section routes the core's `print` and
     /// persisted vars through.
     guest: guest::GuestCalls,
+    /// How the host keeps each unit's state for each of its handles, when it
+    /// keeps instances (`guest.instances`).
+    instances: Option<InstanceCalls>,
 }
 
 impl GenericBackend {
@@ -109,12 +117,19 @@ impl GenericBackend {
             entry: loaded.entry,
             plans: loaded.plans,
             guest: loaded.guest,
+            instances: loaded.instances,
         })
     }
 
     /// How each host function the prelude declares is called, by binding.
     pub fn plans(&self) -> &BTreeMap<BindingId, CallPlan> {
         &self.plans
+    }
+
+    /// Whether the host keeps instances: a copy of each unit for each handle, its
+    /// entry given the handle (`run(entry: string, handle: u64) -> s64`).
+    pub fn keeps_instances(&self) -> bool {
+        self.instances.is_some()
     }
 }
 

@@ -1,9 +1,9 @@
 //! Events on a generic host: what `emit` raises is heard after the run that raised
 //! it, as the language says (D4), by the handlers of every unit that hears it.
 //!
-//! A generic host has one copy of each unit, so an event's hearers are every
-//! handler of its event in the mod (its own unit's `on bumped`, another's `on
-//! counter.bumped`). An `emit` appends a record to a queue in the module's memory:
+//! On a host of singletons an event's hearers are every handler of its event in
+//! the mod (its own unit's `on bumped`, another's `on counter.bumped`); on a host
+//! of instances, those of the units the run's handle carries. An `emit` appends a record to a queue in the module's memory:
 //! the event's number, then each value it carries, eight bytes each. When the run's
 //! body is done, the entry export hears the queue from its start: each record's
 //! handlers run in the order the mod declares them, and what they raise joins the
@@ -18,7 +18,9 @@ use patina_backend::BodyRef;
 use patina_ir::build::{FnBuilder, i32c, i64c, l};
 use patina_ir::lower::Lowered;
 use patina_ir::lower::flat;
-use patina_ir::{BinOp, Callee, Function, GlobalId, Inst, MemTy, Module, Operand, ValTy, runtime};
+use patina_ir::{
+    BinOp, Callee, Function, GlobalId, Inst, Local, MemTy, Module, Operand, ValTy, runtime,
+};
 use patina_sema::UnitSig;
 
 /// One event the mod's code raises.
@@ -28,8 +30,8 @@ pub(super) struct Raised {
     /// The values it carries, flat.
     flat: Vec<ValTy>,
     /// The function each handler of it was lowered as, in the mod's order, with
-    /// how many of the event's values it takes.
-    heard_by: Vec<(String, usize)>,
+    /// how many of the event's values it takes and its unit.
+    heard_by: Vec<(String, usize, usize)>,
 }
 
 /// The mod's events, and where their queue is.
@@ -102,7 +104,7 @@ impl Events {
             hearers.push((*ci, *hi, event, &lowered.function));
         }
         hearers.sort_by_key(|(ci, hi, _, _)| (*ci, *hi));
-        for (_, _, event, f) in hearers {
+        for (ci, _, event, f) in hearers {
             let Some(heard) = raised.get_mut(&event) else {
                 continue;
             };
@@ -112,7 +114,7 @@ impl Events {
                 .saturating_sub(patina_ir::lower::HANDLER_PREFIX.len());
             heard
                 .heard_by
-                .push((f.name.clone(), takes.min(heard.flat.len())));
+                .push((f.name.clone(), takes.min(heard.flat.len()), ci));
         }
         Events {
             raised,
@@ -240,9 +242,27 @@ impl Events {
         out
     }
 
+    /// At a run's start: an empty queue, with no memory yet. What an earlier run
+    /// left (its memory was reset, or it trapped) is gone.
+    pub(super) fn clear(&self, b: &mut FnBuilder) {
+        for g in [
+            self.queue, self.len, self.cap, self.marks, self.depth, self.room,
+        ] {
+            b.emit(Inst::SetGlobal(g, i32c(0)));
+        }
+    }
+
     /// In the entry export, after the body: hear the queue's records in order, each
-    /// by its handlers with the unit frames `ctx`, until none is left; then empty it.
-    pub(super) fn hear_all(&self, b: &mut FnBuilder, ctx: Operand) {
+    /// by its handlers with the unit frames `ctx`, run for `handle`, until none is
+    /// left; then empty it. `carried`, for a host of instances, says which units
+    /// the handle carries: only theirs hear.
+    pub(super) fn hear_all(
+        &self,
+        b: &mut FnBuilder,
+        ctx: Operand,
+        handle: &Operand,
+        carried: Option<&BTreeMap<usize, Local>>,
+    ) {
         if self.raised.values().all(|r| r.heard_by.is_empty()) {
             // Raised or not, nothing hears them.
             b.emit(Inst::SetGlobal(self.len, i32c(0)));
@@ -264,10 +284,21 @@ impl Events {
                         .enumerate()
                         .map(|(k, t)| l(b.load(mem(*t), l(at), SLOT * (k as u32 + 1))))
                         .collect();
-                    for (f, takes) in &r.heard_by {
-                        let mut args = vec![ctx.clone(), i64c(0), i64c(0)];
+                    for (f, takes, ci) in &r.heard_by {
+                        let mut args = vec![ctx.clone(), handle.clone(), handle.clone()];
                         args.extend(vals[..*takes].iter().cloned());
-                        b.call_fn(f, args, &[]);
+                        match carried {
+                            None => {
+                                b.call_fn(f, args, &[]);
+                            }
+                            Some(carried) => {
+                                if let Some(k) = carried.get(ci) {
+                                    b.if_(l(*k), |b| {
+                                        b.call_fn(f, args, &[]);
+                                    });
+                                }
+                            }
+                        }
                     }
                     let size = SLOT as i32 * (1 + r.flat.len() as i32);
                     b.assign(

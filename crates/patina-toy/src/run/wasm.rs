@@ -128,6 +128,13 @@ impl Wasm {
     }
 }
 
+impl Wasm {
+    /// How many bytes the module's memory has: what a long run must keep bounded.
+    pub fn memory_bytes(&self) -> usize {
+        self.memory.data_size(&self.store)
+    }
+}
+
 impl Tier for Wasm {
     fn set_now(&mut self, tick: i64) {
         self.store.data_mut().now = tick;

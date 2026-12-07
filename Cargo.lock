@@ -686,6 +686,7 @@ dependencies = [
  "patina-ir",
  "patina-sema",
  "patina-wasm",
+ "wasmi",
  "wasmparser 0.254.2",
  "wit-parser",
 ]

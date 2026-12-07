@@ -17,3 +17,5 @@ wit-parser.workspace = true
 # The tests build a script with the database, over a host written in the test.
 patina-db = { path = "../patina-db" }
 wasmparser.workspace = true
+# A host that keeps instances, run: the built core module on an interpreter.
+wasmi.workspace = true

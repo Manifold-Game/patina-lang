@@ -10,6 +10,7 @@
 //!   language's types;
 //! - [`wire`]: language values across a call between mods, as postcard;
 //! - [`start`]: a member's starting value, as cells and as bytes;
+//! - [`state`]: a unit's vars as bytes, kept between calls while the heap resets;
 //! - [`finish`]: the end of a link, before the module is encoded;
 //! - [`rewrite`]: a walk that rewrites a body's host instructions, at any depth;
 //! - [`scan`]: what a body or a module calls, read at any depth;
@@ -34,5 +35,6 @@ pub mod guards;
 pub mod rewrite;
 pub mod scan;
 pub mod start;
+pub mod state;
 pub mod tasks;
 pub mod wire;
