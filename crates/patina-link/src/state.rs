@@ -48,8 +48,8 @@ pub fn keepable(ty: Ty) -> Result<(), String> {
     } else {
         Err(format!(
             "a var of type `{ty}` can't be kept between runs by this backend: it keeps \
-             numbers, quantities, bools, strings, enums, structs, optionals, lists and \
-             maps of these, and host handles and vectors"
+             numbers, quantities, bools, strings, enums, structs, entities, optionals, \
+             lists and maps of these, and host handles and vectors"
         ))
     }
 }
@@ -98,13 +98,16 @@ fn nested_keepable(ty: Ty) -> bool {
         | Ty::Spin
         | Ty::Rate
         | Ty::Squared(_) => true,
+        // An entity, kept as its handle and lasting id; the backend says what a
+        // handle kept from an earlier run is now (`patina.var.entity.found`).
+        t if t.is_carrier() => true,
         Ty::Host(h) => h.repr == Repr::Handle || h.repr.is_layout("point"),
         Ty::Struct(s) => !s.unique && s.fields.iter().all(|(_, t)| nested_keepable(*t)),
         Ty::Payload(p) => p
             .cases
             .iter()
             .all(|(_, fields)| fields.iter().all(|(_, t)| nested_keepable(*t))),
-        Ty::Opt(t) => !t.is_carrier() && nested_keepable(*t),
+        Ty::Opt(t) => nested_keepable(*t),
         Ty::List(t) => nested_keepable(*t),
         Ty::Map(kv) => nested_keepable(kv.0) && nested_keepable(kv.1),
         _ => false,

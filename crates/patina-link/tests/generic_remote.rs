@@ -132,6 +132,25 @@ thing Attacker {
     }
 }
 
+thing Keeper {
+    var target: Entity? = none
+
+    fn keep() -> int {
+        target = world.entity(handle: 2)
+        return 0
+    }
+
+    fn poke() -> int {
+        if let t = target {
+            if let h = t.Health? {
+                return h.hit(by: 1)
+            }
+            return -2
+        }
+        return -1
+    }
+}
+
 thing Pair {
     pub var n = 0
 
@@ -285,6 +304,11 @@ impl Instance {
     fn attach(&mut self, unit: &str, handle: u64) {
         let states = &mut self.store.data_mut().states;
         states.insert((unit.into(), handle), Vec::new());
+    }
+
+    fn despawn(&mut self, handle: u64) {
+        let states = &mut self.store.data_mut().states;
+        states.retain(|(_, on), _| *on != handle);
     }
 
     fn carries(&self, unit: &str, handle: u64) -> bool {
@@ -446,5 +470,22 @@ thing Ringer {
     assert!(
         why.contains("`Bell.ring`") && why.contains("raises an event"),
         "{why}"
+    );
+}
+
+#[test]
+fn a_var_keeps_a_carrier_between_runs_and_reads_none_of_it_once_it_has_gone() {
+    let mut i = instance();
+    i.attach("Keeper", 1);
+    i.attach("Health", 2);
+    assert_eq!(i.run("Keeper.poke", 1), -1, "nothing kept yet");
+    assert_eq!(i.run("Keeper.keep", 1), 0);
+    assert_eq!(i.run("Keeper.poke", 1), 9, "the kept carrier, hit");
+    assert_eq!(i.run("Keeper.poke", 1), 8);
+    i.despawn(2);
+    assert_eq!(
+        i.run("Keeper.poke", 1),
+        -2,
+        "kept, and gone: no `Health` on it"
     );
 }
