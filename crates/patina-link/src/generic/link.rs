@@ -7,13 +7,13 @@ use patina_backend::{BodyRef, LinkInput, Linked};
 use patina_host::BindingId;
 use patina_ir::build::{FnBuilder, i32c, i64c, l};
 use patina_ir::frame::{self, FrameLayout};
-use patina_ir::{
-    Callee, Function, Inst, MemTy, Module, Operand, ValTy, lower::HANDLER_PREFIX, runtime,
-};
+use patina_ir::lower::{HANDLER_PREFIX, Lowered, task_rt};
+use patina_ir::{Callee, Function, Inst, Local, MemTy, Module, Operand, ValTy, runtime};
 use patina_sema::{Ty, UnitSig};
 
 use super::events::Events;
-use super::keep::Keeping;
+use super::keep::{self, Keeping};
+use super::paused::{self, Paused};
 use super::{DEBUG_SECTION, GenericBackend, guest, undo};
 use crate::{abi, frames, rewrite, scan, start};
 
@@ -23,6 +23,12 @@ const PRODUCER: &str = concat!("patina ", env!("CARGO_PKG_VERSION"));
 const FRAMES: &str = "patina.generic.frames";
 /// The entry export's function.
 const RUN: &str = "patina.generic.run";
+/// The resume export's function (`guest.tasks.resume`).
+const RESUME: &str = "patina.generic.resume";
+
+/// The snapshot's load export when the mod waits: the state put back, then the
+/// host told when the loaded paused calls are next due.
+const LOAD_TOLD: &str = "patina.generic.state.load.told";
 
 /// A body the entry export runs: its name, its function, and whether it gives
 /// back an `int` (else nothing, or a value the entry doesn't give back).
@@ -40,16 +46,20 @@ pub(super) fn link(be: &GenericBackend, input: &LinkInput<'_>) -> Result<Linked,
     guest::check_persisted(units, be.guest.persist.as_ref())?;
     crate::state::check(units)?;
     let keeping = Keeping::of(be, &mut m);
+    let layouts: Vec<FrameLayout> = units.iter().map(frame::layout).collect();
+    let lowered: Vec<&Lowered> = input.bodies.iter().map(|(_, _, lw)| *lw).collect();
+    let paused = Paused::of(
+        &mut m,
+        be.tasks.as_ref(),
+        keeping.by_handle(),
+        units,
+        &layouts,
+        &lowered,
+    )?;
     let mut entries = Vec::new();
     let mut source = BTreeSet::new();
     for (ci, body, lowered) in &input.bodies {
         let f = &lowered.function;
-        if !lowered.sites_wait.is_empty() {
-            return Err(format!(
-                "`{}` waits: the generic backend runs no code that waits yet",
-                f.name
-            ));
-        }
         m.add_lowered(lowered);
         source.insert(f.name.clone());
         if let Some(name) = entry_name(&units[*ci], *body)
@@ -72,22 +82,66 @@ pub(super) fn link(be: &GenericBackend, input: &LinkInput<'_>) -> Result<Linked,
     let events = Events::of(&mut m, units, &input.bodies);
     m.functions.extend(events.emit_fns());
     m.functions.extend(events.nested_fns());
-    let layouts: Vec<FrameLayout> = units.iter().map(frame::layout).collect();
     m.functions.extend(keeping.functions(units, &layouts));
     m.imports.extend(keeping.imports());
+    if let Some(p) = &paused {
+        let fs = p.functions(&mut m);
+        m.functions.extend(fs);
+        m.imports.push(p.import());
+    }
     let made = frames_fn(&mut m, units, &layouts)?;
     m.functions.push(made);
     m.functions.push(frames::new_fn());
     m.functions.extend(undo::frame_saves(&layouts));
-    let run = run_fn(&mut m, be, &keeping, &entries, &events, units, &layouts);
-    m.functions.push(run);
+    let run = Around {
+        be,
+        keeping: &keeping,
+        events: &events,
+        units,
+        layouts: &layouts,
+        paused: paused.as_ref(),
+    };
+    let run_export = run_fn(&mut m, &run, &entries);
+    m.functions.push(run_export);
+    if let Some(t) = &be.tasks {
+        let resume = resume_fn(&mut m, &run);
+        m.functions.push(resume);
+        m.exports.push(patina_ir::Export {
+            name: t.resume.clone(),
+            func: RESUME.into(),
+        });
+    }
+    if let (Some((save, load)), Some(k)) = (&be.snapshot, keeping.kept()) {
+        m.functions.extend(keep::snapshot_fns(k));
+        let loads = match run.paused {
+            Some(_) => {
+                let told = load_told_fn(&mut m, &run);
+                m.functions.push(told);
+                LOAD_TOLD
+            }
+            None => keep::LOAD_STATE,
+        };
+        m.exports.push(patina_ir::Export {
+            name: save.clone(),
+            func: keep::SAVE_STATE.into(),
+        });
+        m.exports.push(patina_ir::Export {
+            name: load.clone(),
+            func: loads.into(),
+        });
+    }
     super::traits::trait_fns(&mut m, input.prelude)?;
 
+    let cancel = be
+        .tasks
+        .as_ref()
+        .and_then(|t| t.cancel)
+        .map(|c| (c, paused.is_some()));
     let mut used = BTreeSet::new();
     for i in 0..m.functions.len() {
         let body = std::mem::take(&mut m.functions[i].body);
         m.functions[i].body = rewrite::rewrite(body, |inst, out| {
-            host_inst(be, &events, inst, out, &mut used)
+            host_inst(be, &events, cancel, inst, out, &mut used)
         })?;
     }
     for id in &used {
@@ -136,11 +190,23 @@ pub(super) fn link(be: &GenericBackend, input: &LinkInput<'_>) -> Result<Linked,
 fn host_inst(
     be: &GenericBackend,
     events: &Events,
+    cancel: Option<(BindingId, bool)>,
     i: Inst,
     out: &mut Vec<Inst>,
     used: &mut BTreeSet<BindingId>,
 ) -> Result<(), String> {
     match i {
+        // `task.cancel()`: the backend's own. A mod with no code that waits has
+        // started no task to cancel.
+        Inst::HostCall { binding, args, .. } if Some(binding) == cancel.map(|c| c.0) => {
+            if cancel.is_some_and(|c| c.1) {
+                out.push(Inst::Call {
+                    callee: Callee::Func(paused::CANCEL.into()),
+                    args,
+                    results: vec![],
+                });
+            }
+        }
         Inst::HostCall {
             binding,
             args,
@@ -242,64 +308,152 @@ fn frames_fn(
     Ok(b.finish())
 }
 
+/// What a run and a resume share: the backend, where state is kept, the event
+/// queue, the units and their frames' layouts, and the mod's paused calls.
+struct Around<'a> {
+    be: &'a GenericBackend,
+    keeping: &'a Keeping<'a>,
+    events: &'a Events,
+    units: &'a [UnitSig],
+    layouts: &'a [FrameLayout],
+    paused: Option<&'a Paused<'a>>,
+}
+
+impl Around<'_> {
+    /// `body` between a run's start and its end. The run's frames are made and each
+    /// unit's state put in ([`Keeping::begin`]), with its paused calls; after
+    /// `body`, the handlers of the events it raised run ([`Events::hear_all`]), the
+    /// persisted vars are saved, the host is told the handle's next wake when it
+    /// changed, each unit's state is kept ([`Keeping::end`]) and the heap is reset.
+    fn around(
+        &self,
+        b: &mut FnBuilder,
+        m: &mut Module,
+        handle: &Operand,
+        body: impl FnOnce(&mut FnBuilder, &mut Module, Local),
+    ) {
+        self.around_telling(b, m, handle, false, body);
+    }
+
+    /// [`Around::around`], telling the host the handle's next wake even when it
+    /// didn't change (`always`): after a load, the host knows nothing of it.
+    fn around_telling(
+        &self,
+        b: &mut FnBuilder,
+        m: &mut Module,
+        handle: &Operand,
+        always: bool,
+        body: impl FnOnce(&mut FnBuilder, &mut Module, Local),
+    ) {
+        self.events.clear(b);
+        if self.paused.is_some() {
+            b.call_fn(paused::CLEAR, vec![], &[]);
+        }
+        let ctx = b.call_fn(FRAMES, vec![], &[ValTy::I32])[0];
+        let scope = keep::Scope {
+            ctx,
+            handle,
+            units: self.units,
+            layouts: self.layouts,
+            paused: self.paused,
+        };
+        let started = self.keeping.begin(b, m, &scope);
+        let before = self.paused.map(|_| match always {
+            // No wake is -1, so -2 is never the one there is.
+            true => b.set(ValTy::I64, patina_ir::Expr::Op(i64c(-2))),
+            false => b.call_fn(paused::EARLIEST, vec![], &[ValTy::I64])[0],
+        });
+        body(b, m, ctx);
+        let carried = started.carried();
+        self.events.hear_all(b, l(ctx), handle, carried.as_ref());
+        let persist = self.be.guest.persist.as_ref();
+        guest::save_persisted(b, m, ctx, self.units, self.layouts, persist);
+        if let (Some(p), Some(before)) = (self.paused, before) {
+            p.tell(b, before, handle);
+        }
+        self.keeping.end(b, m, &scope, &started);
+        b.call_fn(runtime::RESET, vec![], &[]);
+    }
+}
+
 /// The entry export's function: `run(entry: string) -> s64` as the canonical ABI
 /// passes it (the name's bytes and their count), and the handle after them on a
-/// host of instances. It makes the run's frames and puts each unit's state in
-/// ([`Keeping::begin`]); runs the body of that name about the handle (0 on a host
-/// of singletons); then the handlers of the events the run raised
-/// ([`Events::hear_all`]); then saves the persisted vars and keeps each unit's
-/// state ([`Keeping::end`]), and resets the heap. It gives back the body's `int`,
-/// or 0. A name that is no body's traps.
-fn run_fn(
-    m: &mut Module,
-    be: &GenericBackend,
-    keeping: &Keeping<'_>,
-    entries: &[Entry],
-    events: &Events,
-    units: &[UnitSig],
-    layouts: &[FrameLayout],
-) -> Function {
+/// host of instances. Between a run's start and end ([`Around::around`]) it runs
+/// the body of that name about the handle (0 on a host of singletons). It gives
+/// back the body's `int`, or 0. A name that is no body's traps.
+fn run_fn(m: &mut Module, run: &Around<'_>, entries: &[Entry]) -> Function {
     let mut params = vec![ValTy::I32, ValTy::I32];
-    if keeping.by_handle() {
+    if run.keeping.by_handle() {
         params.push(ValTy::I64);
     }
     let mut b = FnBuilder::new(RUN, params, vec![ValTy::I64]);
     let (p, n) = (b.param(0), b.param(1));
-    let handle = match keeping.by_handle() {
+    let handle = match run.keeping.by_handle() {
         true => l(b.param(2)),
         false => i64c(0),
     };
-    events.clear(&mut b);
-    let ctx = b.call_fn(FRAMES, vec![], &[ValTy::I32])[0];
-    let started = keeping.begin(&mut b, m, ctx, &handle, units, layouts);
     let answer = b.local(ValTy::I64);
     let by_name: BTreeMap<&str, &Entry> = entries.iter().map(|e| (e.name.as_str(), e)).collect();
-    // Each name compared in turn; the one that matches runs, and none matching
-    // traps.
-    let ran = b.local(ValTy::I32);
-    for (name, e) in by_name {
-        let d = m.data(name.as_bytes().to_vec());
-        let is = b.call_fn(
-            runtime::STR_EQ,
-            vec![l(p), l(n), Operand::Data(d), i32c(name.len() as i32)],
-            &[ValTy::I32],
-        )[0];
-        b.if_(l(is), |b| {
-            let args = vec![l(ctx), handle.clone(), handle.clone()];
-            let r = b.call_fn(&e.function, args, &e.results);
-            let v = if e.gives_int { l(r[0]) } else { i64c(0) };
-            b.assign(answer, patina_ir::Expr::Op(v));
-            b.assign(ran, patina_ir::Expr::Op(i32c(1)));
+    run.around(&mut b, m, &handle, |b, m, ctx| {
+        // Each name compared in turn; the one that matches runs, and none matching
+        // traps.
+        let ran = b.local(ValTy::I32);
+        for (name, e) in by_name {
+            let d = m.data(name.as_bytes().to_vec());
+            let is = b.call_fn(
+                runtime::STR_EQ,
+                vec![l(p), l(n), Operand::Data(d), i32c(name.len() as i32)],
+                &[ValTy::I32],
+            )[0];
+            b.if_(l(is), |b| {
+                let args = vec![l(ctx), handle.clone(), handle.clone()];
+                let r = b.call_fn(&e.function, args, &e.results);
+                let v = if e.gives_int { l(r[0]) } else { i64c(0) };
+                b.assign(answer, patina_ir::Expr::Op(v));
+                b.assign(ran, patina_ir::Expr::Op(i32c(1)));
+            });
+        }
+        let missed = b.bin32(patina_ir::BinOp::Eq, l(ran), i32c(0));
+        b.if_(l(missed), |b| b.emit(Inst::Trap));
+    });
+    b.ret(vec![l(answer)]);
+    b.finish()
+}
+
+/// The resume export's function (`guest.tasks.resume`): `resume(now: s64)`, or
+/// `resume(handle: u64, now: s64)` on a host of instances. Between a run's start and
+/// end ([`Around::around`]) it resumes every paused call of the handle due at `now`
+/// ([`paused`]). A mod with no code that waits has none, and does nothing.
+fn resume_fn(m: &mut Module, run: &Around<'_>) -> Function {
+    let by_handle = run.keeping.by_handle();
+    let params = match by_handle {
+        true => vec![ValTy::I64, ValTy::I64],
+        false => vec![ValTy::I64],
+    };
+    let mut b = FnBuilder::new(RESUME, params, vec![]);
+    let (handle, now) = match by_handle {
+        true => (l(b.param(0)), b.param(1)),
+        false => (i64c(0), b.param(0)),
+    };
+    if run.paused.is_some() {
+        run.around(&mut b, m, &handle, |b, _, ctx| {
+            b.call_fn(paused::PASS, vec![l(ctx), handle.clone(), l(now)], &[]);
         });
     }
-    let missed = b.bin32(patina_ir::BinOp::Eq, l(ran), i32c(0));
-    b.if_(l(missed), |b| b.emit(Inst::Trap));
-    let carried = started.carried();
-    events.hear_all(&mut b, l(ctx), &handle, carried.as_ref());
-    guest::save_persisted(&mut b, m, ctx, units, layouts, be.guest.persist.as_ref());
-    keeping.end(&mut b, m, ctx, &handle, units, &started);
-    b.call_fn(runtime::RESET, vec![], &[]);
-    b.ret(vec![l(answer)]);
+    b.ret(vec![]);
+    b.finish()
+}
+
+/// [`LOAD_TOLD`]: `load-state(state: list<u8>)` ([`keep::LOAD_STATE`]), then a run
+/// with no body, which reads the loaded state in and tells the host its next wake
+/// (`-1` when nothing waits), so a host that loads a save needn't guess when to
+/// resume.
+fn load_told_fn(m: &mut Module, run: &Around<'_>) -> Function {
+    let mut b = FnBuilder::new(LOAD_TOLD, vec![ValTy::I32, ValTy::I32], vec![]);
+    let (bytes, len) = (b.param(0), b.param(1));
+    b.call_fn(keep::LOAD_STATE, vec![l(bytes), l(len)], &[]);
+    run.around_telling(&mut b, m, &i64c(0), true, |_, _, _| {});
+    b.ret(vec![]);
     b.finish()
 }
 
@@ -321,6 +475,13 @@ fn provided(m: &Module) -> Result<(), String> {
             }
         });
     }
+    // A wait the host can't wake is the reason to give, before what it calls.
+    if let Some(reason) = missing.iter().find_map(|name| waits_for(name)) {
+        return Err(format!(
+            "the mod's code {reason}, and a generic host has no way to wake it yet: only a \
+             time, a condition and a call of the mod's own wake a paused call"
+        ));
+    }
     match missing.into_iter().next() {
         None => Ok(()),
         Some(name) if name.starts_with(patina_ir::PRINT) => Err(
@@ -331,4 +492,20 @@ fn provided(m: &Module) -> Result<(), String> {
             "the mod's code calls `{name}`, which the generic backend doesn't provide"
         )),
     }
+}
+
+/// What code that calls the task runtime's entry `name` waits for, when it is a wake
+/// a generic host doesn't give: an event, a change, another mod's call, or a
+/// narrowed handle kept across a wait.
+fn waits_for(name: &str) -> Option<&'static str> {
+    Some(match name {
+        task_rt::ON_EVENT | task_rt::TAKE_EVENT | task_rt::GONE_ON | task_rt::EVENTS_CLEAR => {
+            "waits for an event"
+        }
+        task_rt::WATCH => "waits for a change",
+        task_rt::ON_SIGNAL | task_rt::TAKE_SIGNAL => "waits for another mod's call",
+        task_rt::PLAYER_AGAIN => "keeps a narrowed handle across a wait",
+        n if n.starts_with(task_rt::EVENT_TAKE) => "waits for an event",
+        _ => return None,
+    })
 }

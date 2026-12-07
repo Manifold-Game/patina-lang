@@ -30,19 +30,28 @@
 //! - a call through a trait value works out its struct among the mod's own
 //!   ([`trait_fns`]).
 //!
-//! What it doesn't do yet: run code that waits (a task needs a host that wakes it,
-//! which a data-only host has no way to say), host ops (`random`), and conserved
-//! values. A mod that uses them fails to link with the reason.
+//! - code that waits (`wait`, `wait first`, `start`) is kept paused in the unit's
+//!   state and resumed by the host's `resume`, on a host that names
+//!   `guest.tasks` ([`paused`]);
+//! - a host of singletons can save and load the module's whole state through its
+//!   `guest.snapshot` exports.
+//!
+//! What it doesn't do yet: code that waits for an event, a change or another mod's
+//! call (each wake is a host's own), host ops (`random`), and conserved values. A
+//! mod that uses them fails to link with the reason.
 
 mod events;
 pub mod guest;
 mod keep;
 mod link;
 mod load;
+pub mod paused;
+mod tasks_load;
 mod traits;
 mod undo;
 
 pub use keep::InstanceCalls;
+pub use paused::TaskCalls;
 pub use traits::trait_fns;
 
 use std::any::Any;
@@ -94,6 +103,11 @@ pub struct GenericBackend {
     /// How the host keeps each unit's state for each of its handles, when it
     /// keeps instances (`guest.instances`).
     instances: Option<InstanceCalls>,
+    /// How the host resumes paused calls (`guest.tasks`).
+    tasks: Option<TaskCalls>,
+    /// The exports a host of singletons saves and loads the module's state through
+    /// (`guest.snapshot`): the state's giver, then its taker.
+    snapshot: Option<(String, String)>,
 }
 
 impl GenericBackend {
@@ -118,6 +132,8 @@ impl GenericBackend {
             plans: loaded.plans,
             guest: loaded.guest,
             instances: loaded.instances,
+            tasks: loaded.tasks,
+            snapshot: loaded.snapshot,
         })
     }
 
@@ -130,6 +146,11 @@ impl GenericBackend {
     /// entry given the handle (`run(entry: string, handle: u64) -> s64`).
     pub fn keeps_instances(&self) -> bool {
         self.instances.is_some()
+    }
+
+    /// How the host resumes paused calls, when it does (`guest.tasks`).
+    pub fn tasks(&self) -> Option<&TaskCalls> {
+        self.tasks.as_ref()
     }
 }
 

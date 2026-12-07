@@ -20,6 +20,9 @@ pub(super) struct Loaded {
     pub plans: BTreeMap<BindingId, CallPlan>,
     pub guest: super::guest::GuestCalls,
     pub instances: Option<super::keep::InstanceCalls>,
+    pub tasks: Option<super::paused::TaskCalls>,
+    /// The snapshot exports' names: the state given out, and taken back.
+    pub snapshot: Option<(String, String)>,
 }
 
 pub(super) fn load(bundle: &HostBundle, source: &PreludeSource) -> Result<Loaded, String> {
@@ -56,10 +59,15 @@ pub(super) fn load(bundle: &HostBundle, source: &PreludeSource) -> Result<Loaded
     // What code that computes only may call: what the host admits in `read` mode,
     // and what lowering computes itself.
     let mut reads = Vec::new();
+    let cancel = guest.tasks.as_ref().and_then(|t| t.cancel.as_deref());
     for member in prelude.all_members() {
         let Some(target) = member.target.as_deref() else {
             continue;
         };
+        // The member that cancels a task is the backend's own.
+        if Some(target) == cancel {
+            continue;
+        }
         // What lowering computes itself, carried as nothing or as a value it knows.
         if prelude.surface.lowering.inline(target).is_some() {
             reads.push((member.id, true));
@@ -79,6 +87,29 @@ pub(super) fn load(bundle: &HostBundle, source: &PreludeSource) -> Result<Loaded
         prelude.set_reads(id, r);
     }
     let calls = super::guest::calls(guest, &prelude, &plans)?;
+    let by_handle = instances.is_some();
+    let tasks = match &guest.tasks {
+        None => None,
+        Some(t) => Some(super::tasks_load::task_calls(
+            &resolve,
+            world,
+            &prelude,
+            t,
+            &d.contract_version,
+            by_handle,
+        )?),
+    };
+    let snapshot = match &guest.snapshot {
+        None => None,
+        Some(s) => {
+            if by_handle {
+                return Err("host.json: a host that keeps instances holds every unit's state                      already (`guest.instances`), so it names no `guest.snapshot`"
+                    .into());
+            }
+            super::tasks_load::check_snapshot(&resolve, world, s)?;
+            Some((s.save.clone(), s.load.clone()))
+        }
+    };
     Ok(Loaded {
         prelude,
         resolve,
@@ -87,12 +118,14 @@ pub(super) fn load(bundle: &HostBundle, source: &PreludeSource) -> Result<Loaded
         plans,
         guest: calls,
         instances,
+        tasks,
+        snapshot,
     })
 }
 
 /// A member's `function` (`toy:host/store#get`) as its interface, with the host's
 /// contract version when it has one (`toy:host/store@0.1.0`), and its function.
-fn function_of(function: &str, version: &str) -> Result<(String, String), String> {
+pub(super) fn function_of(function: &str, version: &str) -> Result<(String, String), String> {
     let (iface, func) = function
         .split_once('#')
         .ok_or_else(|| format!("`{function}` names no function"))?;

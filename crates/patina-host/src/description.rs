@@ -133,6 +133,50 @@ pub struct Guest {
     /// many copies of a unit (one per entity); `None` for a host whose units are
     /// singletons, whose state the module keeps itself.
     pub instances: Option<GuestInstances>,
+    /// How the host resumes paused calls (`wait`, `wait first`, `start`); `None` for
+    /// a host that resumes none, whose mods can't link code that waits.
+    pub tasks: Option<GuestTasks>,
+    /// The two exports a host of singletons saves and loads the module's whole state
+    /// through; `None` for a host that doesn't (a host of instances holds every
+    /// unit's state already, and names none).
+    pub snapshot: Option<GuestSnapshot>,
+}
+
+/// How a host built by the generic backend resumes paused calls (`host.json`'s
+/// `guest.tasks`). The module keeps each paused call with the state of the unit that
+/// started it; the host keeps only the time and, per handle, when to resume next:
+///
+/// - `resume`, the world's export the host calls to run what is due: `func(now:
+///   s64)`, or `func(handle: u64, now: s64)` on a host that keeps instances;
+/// - `wake`, the host's function the module calls when a handle's earliest wake
+///   changes: `func(at: s64)`, or `func(handle: u64, at: s64)`, `at` being `-1` when
+///   nothing waits, `0` for the next resume, else the tick (as
+///   `interface#function`, the contract's version added as a member's is);
+/// - `rate`, how many of the host's ticks make a second: what `wait 2s` counts in;
+/// - `cancel`, optionally, the prelude member that cancels a task (`Task.cancel`,
+///   from `host fn Task.cancel() = "Task.cancel"`), which the backend answers itself.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct GuestTasks {
+    /// The world's export that resumes what is due.
+    pub resume: String,
+    /// The host's function told a handle's next wake.
+    pub wake: String,
+    /// The host's ticks a second.
+    pub rate: u32,
+    /// The prelude member that cancels a task, by its target.
+    pub cancel: Option<String>,
+}
+
+/// The exports a host of singletons saves and loads a module's state through
+/// (`host.json`'s `guest.snapshot`): `save: func() -> list<u8>` gives every unit's
+/// vars and paused calls, and `load: func(state: list<u8>)` puts them into a fresh
+/// instance of the same build (an empty list starts it fresh).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct GuestSnapshot {
+    /// The export that gives the state.
+    pub save: String,
+    /// The export that takes it.
+    pub load: String,
 }
 
 /// How a host built by the generic backend keeps instances (`host.json`'s
@@ -196,6 +240,39 @@ pub struct BrainHooks {
     /// (`Task.MoveTo.target`, `Cond.All`) and the shape it expects (`score`,
     /// `condition`, `target`, `task`, `event`).
     pub slots: Vec<(Vec<String>, String)>,
+}
+
+/// One name a part of `guest` gives (`guest.tasks` names `resume`).
+fn guest_name(section: &Json, of: &str, name: &str) -> Result<String, String> {
+    section
+        .get(name)
+        .and_then(|v| v.as_str())
+        .map(str::to_string)
+        .ok_or_else(|| format!("host.json: `guest.{of}` names no `{name}`"))
+}
+
+/// `guest.tasks`.
+fn guest_tasks(t: &Json) -> Result<GuestTasks, String> {
+    let rate = t
+        .get("rate")
+        .and_then(Json::as_u64)
+        .and_then(|r| u32::try_from(r).ok())
+        .filter(|r| *r > 0)
+        .ok_or("host.json: `guest.tasks.rate` must be how many of the host's ticks make a second, a whole number above 0")?;
+    Ok(GuestTasks {
+        resume: guest_name(t, "tasks", "resume")?,
+        wake: guest_name(t, "tasks", "wake")?,
+        rate,
+        cancel: t.get("cancel").and_then(Json::as_str).map(str::to_string),
+    })
+}
+
+/// `guest.snapshot`.
+fn guest_snapshot(s: &Json) -> Result<GuestSnapshot, String> {
+    Ok(GuestSnapshot {
+        save: guest_name(s, "snapshot", "save")?,
+        load: guest_name(s, "snapshot", "load")?,
+    })
 }
 
 /// Names of a code table (`[{ "code": 0, "name": "…" }, …]`), in code order.
@@ -371,6 +448,8 @@ impl HostDescription {
                     .map(str::to_string),
                 persist,
                 instances,
+                tasks: guest.get("tasks").map(guest_tasks).transpose()?,
+                snapshot: guest.get("snapshot").map(guest_snapshot).transpose()?,
             });
         }
         if let Some(features) = j["features"].as_object() {
