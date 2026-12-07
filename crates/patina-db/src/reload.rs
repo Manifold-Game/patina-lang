@@ -271,9 +271,9 @@ impl ReloadShape {
             let Some(row) = ledger.newest(&part) else {
                 continue;
             };
-            let kinds: Vec<&str> = match &row.kinds {
-                Some(k) if k != "-" => k.split(';').collect(),
-                _ => Vec::new(),
+            let kinds: Vec<&str> = match row.kinds.as_str() {
+                ledger::NO_KINDS => Vec::new(),
+                k => k.split(';').collect(),
             };
             let fields = row
                 .shape

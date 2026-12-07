@@ -13,18 +13,6 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
-/// How the ledger reads a part's row written before kinds were recorded: the shape
-/// column alone says whether it is the part's release, or it never is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum KindlessRow {
-    /// The row is the part's release when its shape is the part's.
-    Adopt,
-    /// The row is never the part's release: the compiler that wrote it declared the
-    /// part otherwise than this one does (the host says when), so the part is a draft
-    /// of its next version.
-    Refuse,
-}
-
 /// The empty kinds column: a part with no fields.
 pub const NO_KINDS: &str = "-";
 
@@ -52,9 +40,8 @@ pub struct Row {
     pub version: u16,
     /// The fields by name and type as written: `clicks:int,phase:Phase`.
     pub shape: String,
-    /// The fields' declared kinds ([`kinds_column`]); `None` for a row written before
-    /// kinds were recorded.
-    pub kinds: Option<String>,
+    /// The fields' declared kinds ([`kinds_column`]).
+    pub kinds: String,
 }
 
 /// The persist versions of a mod's releases, kept in `.patina/shapes.txt` in the mod's
@@ -126,10 +113,10 @@ impl ShapeLedger {
                 ),
             };
             let fields: Vec<&str> = line.split(' ').collect();
-            let (part, version) = match fields.as_slice() {
-                [part, version, ..] if fields.len() <= 4 => (*part, *version),
-                _ => return Err(not_a_row()),
+            let [part, version, shape, kinds] = fields.as_slice() else {
+                return Err(not_a_row());
             };
+            let (part, shape, kinds) = (*part, *shape, *kinds);
             let named = !part.is_empty()
                 && part
                     .chars()
@@ -138,24 +125,25 @@ impl ShapeLedger {
                 Ok(v) if v >= 1 && named => v,
                 _ => return Err(not_a_row()),
             };
+            if kinds.is_empty() {
+                return Err(not_a_row());
+            }
             let row = Row {
                 version,
-                shape: fields.get(2).copied().unwrap_or("").to_string(),
-                kinds: fields.get(3).map(|k| k.to_string()),
+                shape: shape.to_string(),
+                kinds: kinds.to_string(),
             };
             let versions = rows.entry(part.to_string()).or_default();
             if let Some(same) = versions.iter_mut().find(|r| r.version == version) {
-                // The same row twice (both sides of a merge) is one row; one of the
-                // two may be from before kinds were recorded.
-                let agree = same.shape == row.shape
-                    && (same.kinds == row.kinds || same.kinds.is_none() || row.kinds.is_none());
-                if !agree {
+                // The same row twice (both sides of a merge) is one row.
+                if *same != row {
                     let first = at[&(part.to_string(), version)];
-                    let spell = |r: &Row| match &r.kinds {
-                        Some(k) if r.shape == same_shape(&row, same) => {
-                            format!("{} {k}", r.shape)
+                    let spell = |r: &Row| {
+                        if same.shape == row.shape {
+                            format!("{} {}", r.shape, r.kinds)
+                        } else {
+                            r.shape.clone()
                         }
-                        _ => r.shape.clone(),
                     };
                     return Err(LedgerError {
                         line: number,
@@ -165,9 +153,6 @@ impl ShapeLedger {
                             spell(&row)
                         ),
                     });
-                }
-                if same.kinds.is_none() {
-                    same.kinds = row.kinds;
                 }
                 continue;
             }
@@ -194,11 +179,7 @@ impl ShapeLedger {
         let mut out = String::from(LEDGER_HEADER);
         for (part, versions) in &self.rows {
             for row in versions {
-                let _ = write!(out, "{part} {} {}", row.version, row.shape);
-                if let Some(kinds) = &row.kinds {
-                    let _ = write!(out, " {kinds}");
-                }
-                out.push('\n');
+                let _ = writeln!(out, "{part} {} {} {}", row.version, row.shape, row.kinds);
             }
         }
         out
@@ -217,15 +198,11 @@ impl ShapeLedger {
             .unwrap_or_default()
     }
 
-    /// The declared kinds of `part` at `version` ([`kinds_column`]), when its row has
-    /// them [O5; versioning-2].
+    /// The declared kinds of `part` at `version` ([`kinds_column`]), when the ledger
+    /// has that row [O5; versioning-2].
     pub fn kinds_of(&self, part: &str, version: u16) -> Option<&str> {
-        self.rows
-            .get(part)?
-            .iter()
-            .find(|r| r.version == version)?
-            .kinds
-            .as_deref()
+        let row = self.rows.get(part)?.iter().find(|r| r.version == version)?;
+        Some(&row.kinds)
     }
 
     /// The newest row of `part`: the one with its highest version.
@@ -237,9 +214,7 @@ impl ShapeLedger {
     /// (D09): the released one when the part's newest row is this shape, else a
     /// draft one past the part's highest, whatever versions were skipped. Only a
     /// lookup: the ledger is not changed, so every save of a session gives a part
-    /// whose shape moves the same draft. A row from before kinds were recorded is
-    /// this shape when its fields are ([`KindlessRow::Adopt`]); a host that declared
-    /// such a part otherwise then says so with [`ShapeLedger::version_with`].
+    /// whose shape moves the same draft.
     ///
     /// An error when the part has had every version there is.
     pub fn version(&self, part: &str, shape: &str, kinds: &str) -> Result<Persist, String> {
@@ -259,25 +234,10 @@ impl ShapeLedger {
         kinds: &str,
         renamed: &[(String, Vec<String>)],
     ) -> Result<Persist, String> {
-        self.version_with(part, shape, kinds, renamed, KindlessRow::Adopt)
-    }
-
-    /// [`ShapeLedger::version_as`], with how a row written before kinds were
-    /// recorded reads for this part (`kindless`): a host whose older compiler
-    /// declared the part otherwise refuses such a row ([`KindlessRow::Refuse`]), and
-    /// the part is a draft of the next version, as any changed kind makes it.
-    pub fn version_with(
-        &self,
-        part: &str,
-        shape: &str,
-        kinds: &str,
-        renamed: &[(String, Vec<String>)],
-        kindless: KindlessRow,
-    ) -> Result<Persist, String> {
         // Rows are kept in rising order ([`ShapeLedger::parse`] refuses any other).
         let newest = self.newest(part);
         if let Some(row) = newest
-            && released_as(row, shape, kinds, renamed, kindless)
+            && released_as(row, shape, kinds, renamed)
         {
             return Ok(Persist {
                 version: row.version,
@@ -294,21 +254,9 @@ impl ShapeLedger {
         })
     }
 
-    /// Give the newest row of `part`, when it is `version` and was written before
-    /// kinds were recorded, these `kinds` (a session's own reading of it, D09: a
-    /// build doesn't write the ledger).
-    pub fn adopt_kinds(&mut self, part: &str, version: u16, kinds: &str) {
-        if let Some(row) = self.rows.get_mut(part).and_then(|r| r.last_mut())
-            && row.version == version
-            && row.kinds.is_none()
-        {
-            row.kinds = Some(kinds.to_string());
-        }
-    }
-
     /// Record a release of `part` with `shape` and `kinds` (`patina publish`, D09):
-    /// a draft becomes the part's next row, and a row from before kinds were
-    /// recorded takes these kinds. The version [`ShapeLedger::version`] gives.
+    /// a draft becomes the part's next row. The version [`ShapeLedger::version`]
+    /// gives.
     pub fn record(&mut self, part: &str, shape: &str, kinds: &str) -> Result<u16, String> {
         self.record_as(part, shape, kinds, &[])
     }
@@ -323,31 +271,14 @@ impl ShapeLedger {
         kinds: &str,
         renamed: &[(String, Vec<String>)],
     ) -> Result<u16, String> {
-        self.record_with(part, shape, kinds, renamed, KindlessRow::Adopt)
-    }
-
-    /// [`ShapeLedger::record_as`] for a part whose rows from before kinds were
-    /// recorded read as `kindless` says ([`ShapeLedger::version_with`]).
-    pub fn record_with(
-        &mut self,
-        part: &str,
-        shape: &str,
-        kinds: &str,
-        renamed: &[(String, Vec<String>)],
-        kindless: KindlessRow,
-    ) -> Result<u16, String> {
-        let persist = self.version_with(part, shape, kinds, renamed, kindless)?;
+        let persist = self.version_as(part, shape, kinds, renamed)?;
         let versions = self.rows.entry(part.to_string()).or_default();
         if persist.draft {
             versions.push(Row {
                 version: persist.version,
                 shape: shape.to_string(),
-                kinds: Some(kinds.to_string()),
+                kinds: kinds.to_string(),
             });
-        } else if let Some(row) = versions.last_mut()
-            && row.kinds.is_none()
-        {
-            row.kinds = Some(kinds.to_string());
         }
         Ok(persist.version)
     }
@@ -360,13 +291,9 @@ fn released_as(
     shape: &str,
     kinds: &str,
     renamed: &[(String, Vec<String>)],
-    kindless: KindlessRow,
 ) -> bool {
     (row.shape == shape || shape_renamed(&row.shape, renamed) == shape_renamed(shape, renamed))
-        && match &row.kinds {
-            Some(k) => k == kinds,
-            None => kindless == KindlessRow::Adopt,
-        }
+        && row.kinds == kinds
 }
 
 /// A ledger's shape (`last:Collect?,done:[int:Collect]`) with every struct an old name
@@ -399,12 +326,6 @@ pub fn shape_renamed(shape: &str, renamed: &[(String, Vec<String>)]) -> String {
     // The space that ended the last word.
     out.pop();
     out
-}
-
-/// The shape two rows of one version share, if they do (for a message that shows
-/// their kinds only when the shapes cannot tell them apart).
-fn same_shape<'r>(a: &'r Row, b: &Row) -> &'r str {
-    if a.shape == b.shape { &a.shape } else { "" }
 }
 
 #[cfg(test)]

@@ -3,7 +3,6 @@
 
 use patina_sema::{Ty, UnitSig};
 
-use crate::ledger::KindlessRow;
 
 /// One part of a holder's saved state, as the host keeps it: a named unit of
 /// fields saved and versioned together. Manifold keeps a unit's vars in a part
@@ -47,8 +46,6 @@ pub struct PartKinds {
     /// told it: text with no space and no `;` (Manifold's: `I64`,
     /// `Option(Enum(a|b))`). A changed kind is a new version of the part.
     pub kinds: Vec<String>,
-    /// How the ledger reads the part's rows from before kinds were recorded.
-    pub kindless: KindlessRow,
 }
 
 /// Whether the part `local_id` is one of the holder keyed `holder_key`'s

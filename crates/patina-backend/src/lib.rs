@@ -27,7 +27,7 @@ mod link;
 mod parts;
 
 pub use data::{DataFiles, Written};
-pub use ledger::{KindlessRow, ShapeLedger};
+pub use ledger::ShapeLedger;
 pub use link::{EffectRecord, HostLinked, LinkInput, Linked};
 pub use parts::{PartKinds, SavedPart, belongs_to};
 pub use patina_sema::BodyRef;
@@ -127,10 +127,7 @@ pub trait HostBackend: Send + Sync {
     /// mod is checked against: a changed kind is a new version of the part.
     fn part_kinds(&self, holder: &UnitSig, part: &SavedPart, prelude: &HostPrelude) -> PartKinds {
         let _ = (holder, part, prelude);
-        PartKinds {
-            kinds: Vec::new(),
-            kindless: KindlessRow::Adopt,
-        }
+        PartKinds { kinds: Vec::new() }
     }
 
     /// Whether the host runs a call on another entity in its `read` mode: such a

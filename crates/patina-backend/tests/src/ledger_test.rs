@@ -79,22 +79,11 @@ fn kinds_alone_raise_a_version() {
 }
 
 #[test]
-fn a_row_without_kinds_is_adopted_once() {
-    let mut l = parsed("counter 1 \ncounter--public 3 clicks:int\n");
+fn a_part_with_no_fields_has_an_empty_shape_and_no_kinds() {
+    let mut l = parsed("counter 1  -\n");
     assert_eq!(l.record("counter", "", "-"), Ok(1));
-    assert_eq!(l.record("counter--public", "clicks:int", "I64"), Ok(3));
-    assert_eq!(rows(&l), "counter 1  -\ncounter--public 3 clicks:int I64\n");
+    assert_eq!(rows(&l), "counter 1  -\n");
     assert_eq!(parsed(&l.text()), l);
-    // A host that declared the part otherwise then refuses the row.
-    let mut l = parsed("c--public 1 mode:Mode?\n");
-    let refused = l.record_with(
-        "c--public",
-        "mode:Mode?",
-        "Option(Enum(a|b))",
-        &[],
-        KindlessRow::Refuse,
-    );
-    assert_eq!(refused, Ok(2));
 }
 
 #[test]
@@ -113,26 +102,25 @@ fn the_next_version_is_one_past_the_highest() {
 #[test]
 fn a_line_that_is_no_row_is_an_error_at_its_line() {
     let at = |text: &str| ShapeLedger::parse(text).unwrap_err().line;
-    assert_eq!(at("counter 1 \n<<<<<<< HEAD\ncounter--public 1 a:int\n"), 2);
-    assert_eq!(at("counter 1 \n=======\n"), 2);
+    assert_eq!(at("counter 1  -\n<<<<<<< HEAD\ncounter--public 1 a:int I64\n"), 2);
+    assert_eq!(at("counter 1  -\n=======\n"), 2);
     assert_eq!(at(">>>>>>> theirs\n"), 1);
-    assert_eq!(at("counter one a:int\n"), 1);
-    assert_eq!(at("counter 0 a:int\n"), 1);
+    assert_eq!(at("counter one a:int I64\n"), 1);
+    assert_eq!(at("counter 0 a:int I64\n"), 1);
     assert_eq!(at("counter 1 a:int I64 more\n"), 1);
+    // A row without its kinds column.
+    assert_eq!(at("counter 1 a:int\n"), 1);
+    assert_eq!(at("counter 1 a:int \n"), 1);
     assert_eq!(at("counter\n"), 1);
-    // Comments, blank lines and either kind of line end are fine; a part with
-    // no fields may have lost its trailing space to an editor.
-    let l = parsed("# a note\r\n\r\ncounter 1\r\ncounter--public 1 a:int I64\r\n");
+    // Comments, blank lines and either kind of line end are fine.
+    let l = parsed("# a note\r\n\r\ncounter 1  -\r\ncounter--public 1 a:int I64\r\n");
     assert_eq!(l.rows("counter"), [(1, String::new())]);
-    assert_eq!(
-        l.newest("counter--public").unwrap().kinds.as_deref(),
-        Some("I64")
-    );
+    assert_eq!(l.newest("counter--public").unwrap().kinds, "I64");
 }
 
 #[test]
 fn a_version_twice_is_one_row_or_an_error() {
-    let l = parsed("c 1 a:int\nc 1 a:int I64\nc 1 a:int I64\n");
+    let l = parsed("c 1 a:int I64\nc 1 a:int I64\n");
     assert_eq!(rows(&l), "c 1 a:int I64\n");
     let e = ShapeLedger::parse("c 1 a:int I64\nc 2 a:int,b:int I64;I64\nc 2 a:int,t:int I64;I64\n")
         .unwrap_err();
@@ -149,7 +137,7 @@ fn a_version_twice_is_one_row_or_an_error() {
             .contains("as `p:Phase Enum(a|b)` (line 1) and as `p:Phase Enum(a|b|c)`"),
         "{e}"
     );
-    let e = ShapeLedger::parse("c 2 a:int\nc 1 b:int\n").unwrap_err();
+    let e = ShapeLedger::parse("c 2 a:int I64\nc 1 b:int I64\n").unwrap_err();
     assert_eq!(
         (e.line, e.message.as_str()),
         (

@@ -737,12 +737,6 @@ pub struct Db {
     keep_analysis: bool,
     /// Build a release: no part declares a draft ([`Db::set_release`]).
     release: bool,
-    /// The kinds this session first built each part with whose newest ledger row
-    /// was written before kinds were recorded: that row's version and the kinds
-    /// (D09). The old compiler wrote them into the row at its first build; a build
-    /// writes no ledger now, so the session keeps them, and a later save that
-    /// changes only kinds (an enum's cases) is a draft, not that release.
-    adopted_kinds: BTreeMap<String, (u16, String)>,
     /// What the last check-only build knew, when kept.
     analysis: Option<Arc<Analysis>>,
 }
@@ -787,7 +781,6 @@ impl Db {
             host_memory,
             keep_analysis: false,
             release: false,
-            adopted_kinds: BTreeMap::new(),
             analysis: None,
         }
     }
@@ -1640,13 +1633,6 @@ impl Db {
         // newest of them that had each var. `ledger` is what a publish of this build
         // records.
         let mut ledger = ledger.clone();
-        // The rows from before kinds were recorded, as this session first read them.
-        let mut ledger_before = ledger_before.clone();
-        for (part, (version, kinds)) in &self.adopted_kinds {
-            ledger_before.adopt_kinds(part, *version, kinds);
-            ledger.adopt_kinds(part, *version, kinds);
-        }
-        let ledger_before = &ledger_before;
         let mut versions = BTreeMap::new();
         let mut drafts: Vec<String> = Vec::new();
         // Each part's declared kinds, a field each, by local id.
@@ -1684,38 +1670,29 @@ impl Db {
                         })
                         .collect();
                     // What the host is told of the part: the kinds it declares its
-                    // fields with, and how a row from before kinds were recorded reads.
+                    // fields with.
                     let declared = self.backend.part_kinds(c, &part, &prelude);
                     let kinds = patina_backend::ledger::kinds_column(&declared.kinds);
-                    let kindless = declared.kindless;
                     part_kinds.insert(part.local_id.clone(), declared.kinds);
                     // A struct renamed with `was` is the struct a row names by an old
                     // name: the rename changes no version [Q7].
                     let renamed = &prelude.struct_were;
-                    let v = match ledger_before.version_with(
+                    let v = match ledger_before.version_as(
                         &part.local_id,
                         &shape.join(","),
                         &kinds,
                         renamed,
-                        kindless,
                     ) {
                         Ok(p) => {
                             if p.draft {
                                 drafts.push(part.local_id.clone());
-                            } else if ledger_before
-                                .newest(&part.local_id)
-                                .is_some_and(|row| row.kinds.is_none())
-                            {
-                                self.adopted_kinds
-                                    .insert(part.local_id.clone(), (p.version, kinds.clone()));
                             }
                             // It is the version the lookup gave.
-                            let _ = ledger.record_with(
+                            let _ = ledger.record_as(
                                 &part.local_id,
                                 &shape.join(","),
                                 &kinds,
                                 renamed,
-                                kindless,
                             );
                             p.version
                         }
