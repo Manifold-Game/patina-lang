@@ -29,6 +29,8 @@ their own repositories: the Bevy host in
 - [Unique values](docs/reference/unique.md): values never copied, conserved amounts
 - [Modules](docs/reference/modules.md): a mod's namespace, pub, dependencies
 - [A host's words](docs/reference/host-words.md): how host-declared words appear in code
+- [Value encoding](docs/reference/value-encoding.md): patina-wire 1, the bytes of a value across a call, for any toolchain (crate `patina-wire`)
+- [Signatures](docs/reference/signatures.md): the FNV-1a hash a call is checked by, and the type spelling it hashes
 - [Error codes](docs/reference/errors/README.md): every core diagnostic with an example
 - [Writing a host](docs/hosts.md): host bundle, surface profile, instances, paused calls
 - [Toy host](hosts/toy/README.md), [Bevy host](https://github.com/Manifold-Game/patina-bevy)

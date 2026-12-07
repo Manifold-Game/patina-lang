@@ -70,14 +70,15 @@ it touched.
 
 | Crate | Role | Depends on |
 |---|---|---|
+| `patina-wire` | The value encoding, patina-wire 1 ([spec](reference/value-encoding.md)): `Writer`, `Reader`, the `Wire` trait, the signature hash and type spelling ([signatures](reference/signatures.md)), and a host layout's `wire` parts; `no_std`, for any Rust producer (`#[derive(Wire, Spell)]` from `patina-wire-derive`) | nothing |
 | `patina-syntax` | Lexer, lossless syntax tree, error-tolerant parser, typed AST views, the formatter (`format`) | nothing |
-| `patina-host` | The host model: reads the host bundle into typed tables (kinds, members, events, effects, sides, call modes, payload schemas, WIT packages, signatures); schema-driven postcard values | `serde_json`, `wit-parser` |
+| `patina-host` | The host model: reads the host bundle into typed tables (kinds, members, events, effects, sides, call modes, payload schemas, WIT packages, signatures); schema-driven postcard values | wire, `serde_json`, `wit-parser` |
 | `patina-sema` | Item trees, name resolution, the type checker, effect inference, diagnostics with quick fixes; produces typed bodies | syntax, host |
 | `patina-ir` | PIR: the mid-level IR, lowering from typed bodies, its verifier and passes (runs, later suspension and the optimiser) | sema |
 | `patina-wasm` | PIR to a core module: instruction selection, the runtime library, the canonical ABI, the name section and `manifold.debug`; component encoding | ir, `wasm-encoder`, `wit-component` |
 | `patina-interp` | The PIR interpreter, the reference tier every program is checked on | ir |
 | `patina-backend` | The seam between the core and a host's backend: `HostBackend`, which body is which, what a link takes and gives | host, ir |
-| `patina-link` | The generic half of a backend: payload codecs, values across calls, starting values, the glue and the link for any host bundle (`GenericBackend`), the task runtime | backend, wasm |
+| `patina-link` | The generic half of a backend: payload codecs, values across calls (generated from patina-wire's primitives) and their signatures' spelling, starting values, the glue and the link for any host bundle (`GenericBackend`), the task runtime | backend, wasm, wire |
 | `patina-db` | The incremental database every tool queries, over a host's backend | all of the above |
 | `patina-lsp` | The language server's protocol and features, reading mods through a `Mods` trait the command line implements with its sessions (and a browser studio can implement over its own files) | db |
 | `patina-cli` | The command line any host's binary wraps: `main_with` picks the host that claims a project | db |
