@@ -3,7 +3,7 @@
 //! "Resolution and checking").
 
 pub mod access;
-pub mod blocks;
+pub mod asset_ext;
 mod body_ref;
 pub mod brains;
 pub mod check;

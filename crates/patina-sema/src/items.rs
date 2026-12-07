@@ -112,14 +112,9 @@ pub struct Assets {
     /// that mod's id: the build can see them (the mod was given with `--with`),
     /// and naming one is an error, since the engine would refuse it.
     strangers: BTreeMap<(String, String), String>,
-    /// The mod's own block definitions, by key [B2]: what its `block`s are typed
-    /// from. A dependency's are not here: a block script serves only its own mod's
-    /// blocks.
-    blocks: BTreeMap<String, crate::blocks::BlockDef>,
-    /// A dependency's block definitions, by key: what a block read as one of its
-    /// types (`world.block_at(p, as: @base:farmland)`) is typed from [B6;
-    /// blocks-1]. No script of this mod serves them.
-    other_blocks: BTreeMap<String, crate::blocks::BlockDef>,
+    /// What the host keeps of the assets beyond their keys and kinds, by type
+    /// ([`crate::asset_ext`]): read by its dialect's rules, never by the core's.
+    data: crate::asset_ext::AssetExt,
     /// The mod's own brains and state trees, by key [H2]: what its hooks are
     /// checked against, both ways. A dependency's are not here.
     brains: BTreeMap<String, crate::brains::BrainDef>,
@@ -223,26 +218,14 @@ impl Assets {
             .map(|(k, d)| (k.clone(), d.value.clone()))
             .collect()
     }
-    /// A block definition of the mod's own; its key is a `block` asset too.
-    pub fn add_block(&mut self, def: crate::blocks::BlockDef) {
-        self.add("block", def.key.clone());
-        self.blocks.insert(def.key.clone(), def);
+    /// The host's asset data of type `T`, if it keeps any.
+    pub fn data<T: crate::asset_ext::AssetData>(&self) -> Option<&T> {
+        self.data.get()
     }
 
-    /// The mod's own block definitions, in key order.
-    pub fn blocks(&self) -> impl Iterator<Item = &crate::blocks::BlockDef> {
-        self.blocks.values()
-    }
-
-    /// A dependency's block definition (`key` is also a `block`) [B6; blocks-1].
-    pub fn add_other_block(&mut self, def: crate::blocks::BlockDef) {
-        self.add("block", def.key.clone());
-        self.other_blocks.insert(def.key.clone(), def);
-    }
-
-    /// The definition of block type `key`: the mod's own, else a dependency's.
-    pub fn block_def(&self, key: &str) -> Option<&crate::blocks::BlockDef> {
-        self.blocks.get(key).or_else(|| self.other_blocks.get(key))
+    /// The host's asset data of type `T`, to change: empty if it kept none.
+    pub fn data_mut<T: crate::asset_ext::AssetData>(&mut self) -> &mut T {
+        self.data.get_mut()
     }
 
     /// `key` is (also) a `kind`.
@@ -264,12 +247,7 @@ impl Assets {
         for ((key, kind), mod_id) in &other.strangers {
             self.set_stranger(kind, key, mod_id);
         }
-        for def in other.blocks.values() {
-            self.blocks.insert(def.key.clone(), def.clone());
-        }
-        for def in other.other_blocks.values() {
-            self.other_blocks.insert(def.key.clone(), def.clone());
-        }
+        self.data.merge(&other.data);
         for def in other.brains.values() {
             self.brains.insert(def.key.clone(), def.clone());
         }
@@ -869,51 +847,6 @@ impl Holder {
     }
 }
 
-/// What a block's holder knows of its block type [B1, B2]: Manifold's kind data on a
-/// block's unit ([`UnitSig::ext`]).
-// bridge(stage 4b): the type moves to the Manifold layer with the checker's block
-// rules (`resolve`), which read it here.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct BlockSig {
-    /// Its definition, when the mod has one for it.
-    pub def: Option<crate::blocks::BlockDef>,
-    /// Its type's key: its definition's, or, for a dependency's `pub block`, the key
-    /// its surface names [X5]. What a found block is asked whether it is one by.
-    pub key: Option<String>,
-    /// The `block` word.
-    pub keyword: TextRange,
-}
-
-impl crate::kinds::KindData for BlockSig {
-    fn handle_key(&self) -> Option<&str> {
-        self.key.as_deref()
-    }
-
-    fn for_dependent(&mut self, key: Option<&str>) {
-        self.def = None;
-        self.key = key.map(str::to_string);
-    }
-
-    fn shape(&self, what: &mut dyn std::hash::Hasher, places: &mut dyn std::hash::Hasher) {
-        use std::hash::Hash;
-        let (mut what, mut places) = (what, places);
-        self.key.hash(&mut what);
-        self.keyword.hash(&mut places);
-        if let Some(d) = &self.def {
-            (&d.key, &d.file, &d.traits, d.has_properties, d.needs_comma).hash(&mut what);
-            (d.key_range, d.add_at).hash(&mut places);
-            for p in &d.properties {
-                (&p.name, &p.kind, &p.default).hash(&mut what);
-                p.range.hash(&mut places);
-            }
-            for v in &d.settings {
-                (&v.name, &v.value).hash(&mut what);
-                (v.name_range, v.value_range).hash(&mut places);
-            }
-        }
-    }
-}
-
 impl crate::kinds::KindData for ItemSig {
     fn shape(&self, what: &mut dyn std::hash::Hasher, places: &mut dyn std::hash::Hasher) {
         use std::hash::Hash;
@@ -1063,21 +996,10 @@ impl UnitSig {
             Some(KindClass::Attached | KindClass::PerHandle)
         )
     }
-    /// Its block type's data, if it is a block [B1, B2].
-    // bridge(stage 4b): the checker's block rules read it here until they move to
-    // the Manifold layer with `BlockSig`.
-    pub fn block(&self) -> Option<&BlockSig> {
-        self.ext.get()
-    }
     /// Its item kind's data, if it is an item [O6].
     // bridge(stage 4b): as `block`.
     pub fn item(&self) -> Option<&ItemSig> {
         self.ext.get()
-    }
-    /// The property `name` of its block type's definition [B2].
-    // bridge(stage 4b): as `block`.
-    pub fn property(&self, name: &str) -> Option<(usize, &crate::blocks::PropDef)> {
-        self.block()?.def.as_ref()?.prop(name)
     }
     pub fn var(&self, name: &str) -> Option<(usize, &VarSig)> {
         self.vars.iter().enumerate().find(|(_, v)| v.name == name)
@@ -3975,11 +3897,14 @@ pub fn is_glue_handle(c: &UnitSig) -> bool {
 /// What only the whole mod can say of its declarations: each struct has what its
 /// traits promise ([`check_traits`]), and no two declarations make one engine key
 /// ([`key_collisions`]). `conserved` are the mod's conserved types: name, where it is
-/// declared, and its file. Each diagnostic comes with the path of its file.
+/// declared, and its file; `dialect` takes what a per-handle unit needs
+/// ([`crate::dialect::Dialect::handle_need`]). Each diagnostic comes with the path of
+/// its file.
 pub fn check_mod(
     prelude: &HostPrelude,
     units: &[UnitSig],
     conserved: &[(String, TextRange, String)],
+    dialect: &dyn crate::dialect::Dialect,
 ) -> Vec<(String, Diagnostic)> {
     let mut out = check_traits(prelude, units);
     // A component's name is not a type's: `x.Name` would be two things. One of
@@ -4008,7 +3933,7 @@ pub fn check_mod(
     out.extend(top_level_clashes(units));
     out.extend(key_collisions(prelude, units, conserved));
     out.extend(carried_fields(prelude));
-    out.extend(needs_and_events(prelude, units));
+    out.extend(needs_and_events(prelude, units, dialect));
     // A type's functions have one name each, whichever block or file adds them: a
     // struct's own and those each `extend` of it adds. A brush's and a gizmo's are
     // their own, as a component's are: each brush has its `cell` [rung 16].
@@ -4236,7 +4161,11 @@ fn key_collisions(
 /// through its surface, so no such handler can be written yet. There is no central
 /// list of codes: `P0606` (an asset of a mod that is no dependency) is the code
 /// before it.
-fn needs_and_events(prelude: &HostPrelude, components: &[UnitSig]) -> Vec<(String, Diagnostic)> {
+fn needs_and_events(
+    prelude: &HostPrelude,
+    components: &[UnitSig],
+    dialect: &dyn crate::dialect::Dialect,
+) -> Vec<(String, Diagnostic)> {
     let mut out = Vec::new();
     // Each component a type alias of the mod's names: one of the mod's or a
     // dependency's, a part of the engine's an entity may have, or a `pub` trait.
@@ -4452,39 +4381,12 @@ fn needs_and_events(prelude: &HostPrelude, components: &[UnitSig]) -> Vec<(Strin
             }
         }
         for n in &c.needs {
-            if let Some(held) = real(&n.component)
-                && c.is(KindClass::PerHandle)
+            // What a per-handle unit needs is kept where the host keeps its handle's
+            // state: the host's rules take it [B3].
+            if c.is(KindClass::PerHandle)
+                && let Some(ds) = dialect.handle_need(prelude, c, n, real(&n.component))
             {
-                // Kept on the block's cell [B3; blocks-1b].
-                out.extend(
-                    crate::blocks::needed_by_block(c, n, held)
-                        .into_iter()
-                        .map(|d| (c.file.clone(), d)),
-                );
-                continue;
-            }
-            // The container its cell hosts [B3; the owner's decision, 2026-12-04]:
-            // its definition names the layout.
-            if c.is(KindClass::PerHandle) && block_part(prelude, &n.component) {
-                out.extend(
-                    crate::blocks::container_need(c, n)
-                        .into_iter()
-                        .map(|d| (c.file.clone(), d)),
-                );
-                continue;
-            }
-            if c.is(KindClass::PerHandle) && host_part(prelude, &n.component) {
-                out.push((
-                    c.file.clone(),
-                    Diagnostic::error(
-                        "P0456",
-                        n.component_range,
-                        format!(
-                            "`{}` is the engine's, kept on an entity: a block needs a component of its own mod, kept on its cell",
-                            n.component
-                        ),
-                    ),
-                ));
+                out.extend(ds.into_iter().map(|d| (c.file.clone(), d)));
                 continue;
             }
             if real(&n.component).is_some() || host_part(prelude, &n.component) {
@@ -8626,14 +8528,24 @@ pub fn host_part(prelude: &HostPrelude, name: &str) -> bool {
         && prelude.member(prelude.carrier(), name).is_some()
 }
 
-/// Whether `name` is something of the host's that a block has on its own cell and
-/// may need: a host type carried as an entity that `ThisBlock` has a member of by
-/// its name (`Inventory`, the container the cell hosts) [B3].
-pub fn block_part(prelude: &HostPrelude, name: &str) -> bool {
-    matches!(prelude.host_ty(name), Some(Ty::Host(h)) if h.repr == crate::ty::Repr::Entity)
-        && prelude
-            .host_ty("ThisBlock")
-            .is_some_and(|block| prelude.member(block, name).is_some())
+/// The receiver of `unit`'s kind through which its code reaches `name`, when `name`
+/// is a part of the handle it runs for: a host type carried as an entity that the
+/// type of one of the kind's global receivers has a member of by its name
+/// (Manifold's `block.Inventory`, the container a block's cell hosts) [B3].
+pub fn handle_part<'p>(prelude: &'p HostPrelude, unit: &UnitSig, name: &str) -> Option<&'p str> {
+    if !matches!(prelude.host_ty(name), Some(Ty::Host(h)) if h.repr == crate::ty::Repr::Entity) {
+        return None;
+    }
+    let kind = prelude.surface.kind(unit.kind()?.word(&prelude.surface)?)?;
+    kind.receivers
+        .iter()
+        .filter(|(_, r)| **r == patina_host::surface::Receiver::Global)
+        .map(|(g, _)| g.as_str())
+        .find(|g| {
+            prelude
+                .global(g)
+                .is_some_and(|g| prelude.member(g.result, name).is_some())
+        })
 }
 
 /// Code as its words, spaces collapsed and comments left out: `1 / fire_rate`.

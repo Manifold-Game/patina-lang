@@ -140,26 +140,12 @@ doesn't declare, or it is the compiler's own failure) says why instead.
 | [P0441](p04b.md#p0441-code-that-computes-only-reads-the-carrier) | error | Code that computes only reads the carrier | `patina-sema/check.rs` |
 | [P0443](p04b.md#p0443-a-pub-traits-function-takes-or-gives-what-cant-cross-between-mods) | error | A `pub` trait's function takes or gives what can't cross between mods | `patina-sema/prelude.rs` |
 | [P0444](p04b.md#p0444-acts-on-a-function-that-offers-no-acting-trait-function) | error | `acts` on a function that offers no acting trait function | `patina-sema/items.rs` |
-| [P0446](p04b.md#p0446-a-host-timers-interval-uses-a-setting-the-host-cant-follow) | warning | A host timer's interval uses a setting the host can't follow | `patina-sema/blocks.rs` |
 | [P0447](p04b.md#p0447-extend-names-traits-for-a-type-that-cant-offer-them-there) | error | `extend` names traits for a type that can't offer them there | `patina-sema/items.rs` |
 | [P0448](p04b.md#p0448-a-contract-mod-holds-something-other-than-traits-enums-and-structs) | error | A contract mod holds something other than traits, enums and structs | `patina-sema/interface.rs` |
 | [P0449](p04b.md#p0449-a-mod-uses-what-its-dependency-marks-deprecated) | warning | A mod uses what its dependency marks deprecated | `patina-sema/check.rs`, `patina-sema/data.rs`, `patina-sema/items.rs` |
-| [P0452](p04c.md#p0452-a-word-stands-before-a-per-handle-kind) | error | A word stands before a per-handle kind | `patina-sema/blocks.rs` |
-| [P0453](p04c.md#p0453-a-per-handle-unit-has-no-definition) | error | A per-handle unit has no definition | `patina-sema/blocks.rs` |
-| [P0454](p04c.md#p0454-two-definitions-have-the-per-handle-units-name) | error | Two definitions have the per-handle unit's name | `patina-sema/blocks.rs` |
-| [P0455](p04c.md#p0455-a-per-handle-unit-has-a-var) | error | A per-handle unit has a `var` | `patina-sema/blocks.rs` |
-| [P0456](p04c.md#p0456-a-unit-a-per-handle-unit-needs-cant-be-kept-on-its-handle) | error | A unit a per-handle unit needs can't be kept on its handle | `patina-sema/blocks.rs`, `patina-sema/items.rs` |
-| [P0459](p04c.md#p0459-on-catch_up-counts-no-single-timer) | error | `on catch_up` counts no single timer | `patina-sema/blocks.rs` |
-| [P0460](p04c.md#p0460-a-per-handle-unit-hears-an-event-its-definition-cant-raise) | warning | A per-handle unit hears an event its definition can't raise | `patina-sema/blocks.rs` |
-| [P0461](p04c.md#p0461-a-definition-gives-a-value-to-a-setting-the-script-doesnt-have) | error | A definition gives a value to a setting the script doesn't have | `patina-sema/blocks.rs` |
-| [P0462](p04c.md#p0462-a-definitions-value-is-not-of-the-settings-type) | error | A definition's value is not of the setting's type | `patina-sema/blocks.rs` |
 | [P0467](p04c.md#p0467-a-mints-reason-is-not-fixed-text) | error | A mint's reason is not fixed text | `patina-sema/check.rs` |
 | [P0468](p04c.md#p0468-random-is-not-given-a-range) | error | `random` is not given a range | `patina-sema/check.rs` |
 | [P0469](p04c.md#p0469-randomin-is-not-given-a-range-it-can-draw-from) | error | `random(in:)` is not given a range it can draw from | `patina-sema/check.rs` |
-| [P0470](p04c.md#p0470-a-host-timers-chance-is-not-a-float-from-0-to-1) | error | A host timer's chance is not a float from 0 to 1 | `patina-sema/blocks.rs` |
-| [P0471](p04c.md#p0471-a-host-timer-is-set-from-something-other-than-settings-and-numbers) | error | A host timer is set from something other than settings and numbers | `patina-sema/blocks.rs` |
-| [P0475](p04c.md#p0475-a-host-timer-runs-at-no-interval-the-compiler-can-work-out) | error | A host timer runs at no interval the compiler can work out | `patina-sema/blocks.rs` |
-| [P0477](p04c.md#p0477-a-property-takes-a-name-the-host-keeps) | error | A property takes a name the host keeps | `patina-sema/blocks.rs` |
 | [P0478](p04c.md#p0478-a-per-handle-unit-hears-another-holders-event) | error | A per-handle unit hears another holder's event | `patina-sema/items.rs` |
 | [P0479](p04c.md#p0479-a-value-written-to-be-fixed-has-a--in-it) | error | A value written to be fixed has a `{…}` in it | `patina-sema/items.rs` |
 | [P0487](p04c.md#p0487-a-script-uses-a-memory-its-creatures-brain-doesnt-list) | error | A script uses a memory its creature's brain doesn't list | `patina-sema/check.rs` |
@@ -182,7 +168,6 @@ doesn't declare, or it is the compiler's own failure) says why instead.
 | [P0512](p05.md#p0512-a-requests-value-is-of-a-kind-a-request-cant-carry) | error | A request's value is of a kind a request can't carry | `patina-sema/items.rs` |
 | [P0513](p05.md#p0513-a-requests-first-value-isnt-who-sent-it) | error | A request's first value isn't who sent it | `patina-sema/items.rs` |
 | [P0514](p05.md#p0514-a-local-action-is-heard-outside-local-code) | error | A local action is heard outside local code | `patina-sema/diag.rs` |
-| [P0518](p05.md#p0518-a-host-timers-chance-is-written-as-an-if) | warning | A host timer's chance is written as an `if` | `patina-sema/blocks.rs` |
 | [P0601](p06.md#p0601-there-is-no-asset-or-no-unit-by-that-name) | error | There is no asset, or no unit, by that name | `patina-sema/items.rs` |
 | [P0602](p06.md#p0602-a-screen-names-a-var-the-unit-doesnt-have) | error | A screen names a var the unit doesn't have | `patina-sema/items.rs` |
 | [P0604](p06.md#p0604-an-asset-key-is-two-kinds-and-nothing-says-which) | error | An asset key is two kinds, and nothing says which | `patina-sema/items.rs` |
@@ -194,7 +179,7 @@ doesn't declare, or it is the compiler's own failure) says why instead.
 | [P0612](p06.md#p0612-a-data-file-writes-a-field-the-struct-doesnt-have) | error | A data file writes a field the struct doesn't have | `patina-sema/data.rs` |
 | [P0613](p06.md#p0613-a-data-file-leaves-out-a-field-the-struct-needs) | error | A data file leaves out a field the struct needs | `patina-sema/data.rs` |
 | [P0614](p06.md#p0614-a-traits-field-is-filled-by-a-struct-that-doesnt-offer-the-trait) | error | A trait's field is filled by a struct that doesn't offer the trait | `patina-sema/data.rs` |
-| [P0615](p06.md#p0615-a-data-file-names-an-asset-key-that-doesnt-exist) | error | A data file names an asset key that doesn't exist | `patina-sema/blocks.rs`, `patina-sema/data.rs` |
+| [P0615](p06.md#p0615-a-data-file-names-an-asset-key-that-doesnt-exist) | error | A data file names an asset key that doesn't exist | `patina-sema/data.rs` |
 | [P0616](p06.md#p0616-an-entrys-id-isnt-in-the-mods-namespace-or-two-entries-share-it) | error | An entry's id isn't in the mod's namespace, or two entries share it | `patina-sema/data.rs` |
 | [P0617](p06.md#p0617-two-records-in-one-list-have-the-same-id) | error | Two records in one list have the same id | `patina-sema/data.rs` |
 | [P0618](p06.md#p0618-a-ref-names-a-record-that-doesnt-exist) | error | A `ref` names a record that doesn't exist | `patina-sema/data.rs` |
@@ -203,8 +188,6 @@ doesn't declare, or it is the compiler's own failure) says why instead.
 | [P0621](p06.md#p0621-an-optional-dependencys-name-is-used-outside-if-mod) | error | An optional dependency's name is used outside `if mod` | `patina-sema/interface.rs` |
 | [P0622](p06.md#p0622-if-mod-names-a-mod-that-isnt-a-dependency) | error | `if mod` names a mod that isn't a dependency | `patina-sema/check.rs` |
 | [P0623](p06.md#p0623-if-mod-names-a-required-dependency) | warning | `if mod` names a required dependency | `patina-sema/check.rs` |
-| [P0625](p06.md#p0625-a-per-handle-units-state-names-a-property-or-value-its-definition-doesnt-declare) | error | A per-handle unit's state names a property or value its definition doesn't declare | `patina-sema/blocks.rs` |
-| [P0629](p06.md#p0629-a-per-handle-unit-needs-a-container-and-its-definition-names-no-layout) | error | A per-handle unit needs a container and its definition names no layout | `patina-sema/blocks.rs` |
 | [P0631](p06.md#p0631-a-one-of-modifier-marks-a-field-that-isnt-a-list-of-refs) | error | A one-of modifier marks a field that isn't a list of refs | `patina-sema/prelude.rs` |
 | [P0632](p06.md#p0632-a-kind-of-data-holds-a-trait-no-struct-can-offer) | error | A kind of data holds a trait no struct can offer | `patina-sema/data_traits.rs` |
 | [P0701](p07a.md#p0701-an-amounts-var-doesnt-start-at-zero) | error | An amount's var doesn't start at zero | `patina-sema/items.rs` |

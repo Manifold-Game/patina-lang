@@ -688,10 +688,11 @@ pub fn check_handler(
     // The mod's own checks, for a mod of this one component: with its first
     // handler, so that checking each handler says them once.
     if i == 0 {
-        let mut own: Vec<Diagnostic> = crate::items::check_mod(prelude, components, &[])
-            .into_iter()
-            .map(|(_, d)| d)
-            .collect();
+        let mut own: Vec<Diagnostic> =
+            crate::items::check_mod(prelude, components, &[], crate::dialect::data_only())
+                .into_iter()
+                .map(|(_, d)| d)
+                .collect();
         own.append(&mut checked.diagnostics);
         checked.diagnostics = own;
     }
@@ -6743,44 +6744,44 @@ impl Cx<'_> {
                     ty: Ty::Component(ci as u16),
                     range,
                 },
-                // The container a block's cell hosts: `block.Inventory` [B3].
+                // A part of the handle the unit runs for, through its kind's
+                // receiver: Manifold's `block.Inventory`, the container a block's
+                // cell hosts [B3].
                 None if self.component.is(KindClass::PerHandle)
-                    && crate::items::block_part(self.cx.prelude, &n.component) =>
+                    && crate::items::handle_part(self.cx.prelude, self.component, &n.component)
+                        .is_some() =>
                 {
                     let prelude = self.cx.prelude;
-                    match (
-                        prelude.host_ty("ThisBlock"),
-                        prelude.global("block").cloned(),
-                    ) {
-                        (Some(this), Some(g)) => {
-                            match prelude.member(this, &n.component).cloned() {
-                                Some(m) => Expr {
-                                    kind: ExprKind::HostCall {
-                                        binding: m.id,
-                                        receiver: Box::new(Expr {
-                                            kind: ExprKind::HostCall {
-                                                binding: g.id,
-                                                receiver: Box::new(Expr {
-                                                    kind: ExprKind::Error,
-                                                    ty: Ty::Unit,
-                                                    range,
-                                                }),
-                                                args: Vec::new(),
-                                                missing: None,
-                                            },
-                                            ty: g.result,
-                                            range,
-                                        }),
-                                        args: Vec::new(),
-                                        missing: None,
-                                    },
-                                    ty: m.result,
-                                    range,
+                    let receiver = crate::items::handle_part(prelude, self.component, &n.component)
+                        .and_then(|g| prelude.global(g).cloned());
+                    match receiver {
+                        Some(g) => match prelude.member(g.result, &n.component).cloned() {
+                            Some(m) => Expr {
+                                kind: ExprKind::HostCall {
+                                    binding: m.id,
+                                    receiver: Box::new(Expr {
+                                        kind: ExprKind::HostCall {
+                                            binding: g.id,
+                                            receiver: Box::new(Expr {
+                                                kind: ExprKind::Error,
+                                                ty: Ty::Unit,
+                                                range,
+                                            }),
+                                            args: Vec::new(),
+                                            missing: None,
+                                        },
+                                        ty: g.result,
+                                        range,
+                                    }),
+                                    args: Vec::new(),
+                                    missing: None,
                                 },
-                                None => error_expr(range),
-                            }
-                        }
-                        _ => error_expr(range),
+                                ty: m.result,
+                                range,
+                            },
+                            None => error_expr(range),
+                        },
+                        None => error_expr(range),
                     }
                 }
                 // Something of the host's the entity has: its own (`mover` is

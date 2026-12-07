@@ -1555,7 +1555,12 @@ impl Db {
         }
         // What only the whole mod can say: each struct and component has what its
         // traits promise [X3], and no two declarations make one engine key.
-        for (file, d) in patina_sema::items::check_mod(&prelude, &components, &conserved_ranges) {
+        for (file, d) in patina_sema::items::check_mod(
+            &prelude,
+            &components,
+            &conserved_ranges,
+            self.backend.dialect(),
+        ) {
             diagnostics.push(d.in_file(&file));
         }
         // The host's rules over the whole mod's signatures (Manifold's editor code,

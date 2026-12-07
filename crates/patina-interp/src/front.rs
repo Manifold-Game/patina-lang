@@ -323,7 +323,7 @@ fn typed(
     // What each component leaves to its traits' defaults is its own function, with
     // the trait's code [X3].
     patina_sema::items::offered_defaults(&prelude, &mut units);
-    for (_, d) in patina_sema::items::check_mod(&prelude, &units, &conserved_ranges) {
+    for (_, d) in patina_sema::items::check_mod(&prelude, &units, &conserved_ranges, dialect) {
         diagnostics.push(d);
     }
     // The host's rules over the mod's signatures (Manifold's: the brain files the

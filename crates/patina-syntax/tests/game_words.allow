@@ -38,14 +38,13 @@ patina-lsp.block = 1
 patina-lsp.item = 2
 patina-lsp.old:component = 169
 
-# patina-sema: 169 game words, 786 old names
-patina-sema.block = 132
+# patina-sema: 73 game words, 780 old names
+patina-sema.block = 39
 patina-sema.component = 2
 patina-sema.editor = 4
 patina-sema.guest: = 8
 patina-sema.item = 15
-patina-sema.loot = 3
-patina-sema.old:component = 786
+patina-sema.old:component = 780
 patina-sema.spawn = 5
 
 # patina-toy: 0 game words, 5 old names
