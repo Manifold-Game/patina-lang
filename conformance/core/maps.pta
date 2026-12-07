@@ -1,0 +1,19 @@
+// Maps: `[key: value]`, read as `T?` by key, set by key, and walked in order.
+// run: call Index.go
+
+actor Index {
+    var ages: [string: int] = [:]
+
+    fn go() -> int {
+        ages["ann"] = 31
+        ages["bo"] = 7
+        ages["ann"] = 32
+        print("ann {ages["ann"] ?? 0}, cy {ages["cy"] ?? -1}, count {ages.count}")
+        var total = 0
+        for name, age in ages {
+            print("{name} is {age}")
+            total += age
+        }
+        return total
+    }
+}

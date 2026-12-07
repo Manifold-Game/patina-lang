@@ -1,0 +1,5 @@
+// A modifier stands only where the host's profile lets it: `saved` is a var's.
+
+saved actor Keeper {
+    var n = 1
+}

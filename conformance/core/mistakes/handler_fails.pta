@@ -1,0 +1,13 @@
+// Event handlers can't fail; they handle failures themselves.
+
+enum Oops { bad }
+
+actor A {
+    fn risky() -> int fails Oops {
+        fail .bad
+    }
+
+    on tick {
+        let n = try risky()
+    }
+}

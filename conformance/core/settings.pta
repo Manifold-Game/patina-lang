@@ -1,0 +1,14 @@
+// A `let` in an actor is a setting: a value written out that code reads and never
+// changes.
+// run: call Tuned.go
+
+actor Tuned {
+    let speed = 3
+    let label = "fast"
+    let rate = 1.5
+
+    fn go() -> int {
+        print("{label}: {speed} at {round(rate * 10.0)} tenths")
+        return speed * 2
+    }
+}

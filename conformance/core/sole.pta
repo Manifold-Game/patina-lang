@@ -1,0 +1,24 @@
+// Things that can't be copied: a struct the host marks `sole` (a unique struct) is
+// handed over, never copied; its parts can always be read, and code that ends with
+// one destroys it.
+// run: call Vault.go
+
+sole struct Key {
+    code: int
+}
+
+actor Vault {
+    fn melt(k: Key) -> int {
+        let worth = k.code * 2
+        k.destroy()
+        return worth
+    }
+
+    fn go() -> int {
+        let k = Key(code: 21)
+        let seen = k.code
+        let worth = melt(k)
+        print("seen {seen}, melted for {worth}")
+        return worth
+    }
+}

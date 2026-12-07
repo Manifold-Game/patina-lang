@@ -1,0 +1,26 @@
+// F1: an optional is read with `if let`, whose `else` runs when there is nothing; `??`
+// gives a value in its place.
+// run: call Finder.go
+
+actor Finder {
+    var found: int? = none
+
+    fn look(n: int) -> int? {
+        if n > 2 {
+            return n * 10
+        }
+        return none
+    }
+
+    fn go() -> int {
+        for n in [1, 3] {
+            if let v: int = look(n) {
+                print("found {v}")
+            } else {
+                print("nothing for {n}")
+            }
+        }
+        found = look(5)
+        return (found ?? 0) + (look(0) ?? 7)
+    }
+}

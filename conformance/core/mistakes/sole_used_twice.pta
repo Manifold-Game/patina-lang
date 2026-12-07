@@ -1,0 +1,19 @@
+// Things that can't be copied: a `sole` value handed over is gone.
+
+sole struct Key {
+    code: int
+}
+
+actor Vault {
+    fn melt(k: Key) -> int {
+        let code = k.code
+        k.destroy()
+        return code
+    }
+
+    on start {
+        let k = Key(code: 1)
+        let a = melt(k)
+        let b = melt(k)
+    }
+}

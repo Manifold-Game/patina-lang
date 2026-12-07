@@ -1,0 +1,33 @@
+// A1, A3: a function that can fail says `fails E`; a caller matches the success and
+// every case, and a case's values are taken apart by position.
+// run: call Shop.report
+
+enum BuyError { sold_out, too_poor(need: int) }
+
+actor Shop {
+    var stock = 1
+    var purse = 5
+
+    fn buy(price: int) -> int fails BuyError {
+        if stock < 1 {
+            fail .sold_out
+        }
+        if purse < price {
+            fail .too_poor(need: price - purse)
+        }
+        stock -= 1
+        purse -= price
+        return stock
+    }
+
+    fn report() -> int {
+        for price in [9, 3, 1] {
+            match buy(price) {
+                left: int => print("bought for {price}, {left} left")
+                .sold_out => print("sold out at {price}")
+                .too_poor(need) => print("short by {need} at {price}")
+            }
+        }
+        return purse
+    }
+}

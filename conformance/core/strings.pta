@@ -1,0 +1,21 @@
+// C02: a string has its length in characters, its cases, its ends and its pieces;
+// what may not be there is a `string?`.
+// run: call Words.go
+
+actor Words {
+    fn go() -> int {
+        let s = "  Hello, Zoë  "
+        let t = s.trimmed
+        print("[{t}] {t.length} {t.uppercased} {t.lowercased}")
+        if t.starts_with("Hell") && t.ends_with("ë") && t.contains("lo, ") {
+            print("its ends and its middle")
+        }
+        print("{t.after("Hello, ") ?? "-"} {t.before("!") ?? "-"} {t[8] ?? "-"} {t.first(4)}")
+        var n = 0
+        for part in "a,b,,c".split(by: ",") {
+            print("piece [{part}]")
+            n += 1
+        }
+        return n
+    }
+}

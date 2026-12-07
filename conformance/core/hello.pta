@@ -1,0 +1,18 @@
+// Strings: the core's `print` and a host member both write a line, and a string's
+// `{…}` holes are filled with each value's text.
+// run: call Greeter.greet
+
+actor Greeter {
+    var name = "toy"
+    var times = 3
+
+    on start {
+        print("hello, {name}")
+        console.print("from the host's own member")
+    }
+
+    fn greet() -> int {
+        print("{name} says hi {times} times, {times * 2} by now")
+        return times
+    }
+}

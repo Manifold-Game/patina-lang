@@ -1,0 +1,17 @@
+// Numbers: `/` divides exactly and gives a float; `div` and `%` are whole-number
+// division and its remainder, both rounding down; `round`, `floor` and `ceil` make
+// a float whole, and an int mixes with a float only by becoming one.
+// run: call Maths.go
+
+actor Maths {
+    fn go() -> int {
+        let a = 7 div 2
+        let b = -7 div 2
+        let c = -7 % 3
+        let x = 7 / 2
+        print("{a} {b} {c} {round(x)} {floor(x)} {ceil(x)} {round(-2.5)}")
+        let y = x * 4.0 + 0.5
+        print("{round(y * 10.0)}")
+        return a + b + c + round(y)
+    }
+}

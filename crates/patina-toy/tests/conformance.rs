@@ -1,0 +1,148 @@
+//! `conformance/core/`: the language's rules, each a program on the toy host.
+//!
+//! A program (`<name>.pta`) runs as its `// run:` line says ([`Plan::of_script`]) on
+//! three runners: the interpreter over the front end's output, the built
+//! component's core module on wasmi, and the component itself on wasmtime. Each
+//! gives a transcript (the lines printed, the answer, the store), the three must be
+//! the same, and that one must be `<name>.out`. A mistake (`mistakes/<name>.pta`)
+//! must fail to build with `<name>.err` as its first error (`line:col CODE
+//! message`), the same from the database's build and the front end's check.
+//!
+//! `PATINA_BLESS=1` writes each `.out` and `.err` from what the compiler does now,
+//! for review.
+
+mod support {
+    pub mod component;
+}
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use patina_toy::run::interp::Refused;
+use patina_toy::run::{self, Plan, Schedule};
+
+fn root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../conformance/core")
+}
+
+fn scripts(dir: &Path) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = std::fs::read_dir(dir)
+        .expect("the folder")
+        .map(|e| e.expect("an entry").path())
+        .filter(|p| p.extension().is_some_and(|x| x == "pta"))
+        .collect();
+    out.sort();
+    out
+}
+
+fn bless() -> bool {
+    std::env::var_os("PATINA_BLESS").is_some()
+}
+
+/// Check `got` against the file `want`, or write it when blessing.
+fn expect(want: &Path, got: &str, failures: &mut Vec<String>) {
+    if bless() {
+        std::fs::write(want, got).expect("the expectation");
+        return;
+    }
+    match std::fs::read_to_string(want) {
+        Ok(w) if w.replace("\r\n", "\n") == got => {}
+        Ok(w) => failures.push(format!("{}:\n--- want\n{w}--- got\n{got}", want.display())),
+        Err(_) => failures.push(format!("{}: missing; got\n{got}", want.display())),
+    }
+}
+
+/// The program `src` on all three runners: their one transcript, or why not.
+fn transcript(src: &str) -> Result<String, String> {
+    let plan = Plan::of_script(src)?;
+    let render = |d: &[patina_sema::Diagnostic]| {
+        patina_interp::front::render(
+            src,
+            &d.iter()
+                .filter(|d| d.is_error())
+                .cloned()
+                .collect::<Vec<_>>(),
+        )
+    };
+    let compiled = run::interp::compile(src).map_err(|r| match r {
+        Refused::Mistakes(d) => format!("the front end: {}", render(&d)),
+        Refused::Broken(e) => format!("the interpreter tier: {e}"),
+    })?;
+    let schedule = Schedule::of(&compiled.components)?;
+    let mut interp = run::interp::Interp::new(&compiled, BTreeMap::new());
+    let one = run::drive(&mut interp, &schedule, &plan)?;
+
+    let built = patina_toy::build::build("core", &[("scripts/main.pta".into(), src.into())])
+        .map_err(|d| format!("the build: {}", render(&d)))?;
+    assert_eq!(
+        Schedule::of(&built.units)?,
+        schedule,
+        "the build and the front end see the same handlers"
+    );
+    let mut wasm = run::wasm::Wasm::new(&built.linked.core, BTreeMap::new())?;
+    let two = run::drive(&mut wasm, &schedule, &plan)?;
+    let mut component =
+        support::component::ComponentTier::new(&built.linked.component, BTreeMap::new())?;
+    let three = run::drive(&mut component, &schedule, &plan)?;
+    let (one, two, three) = (one.render(), two.render(), three.render());
+    if one != two || one != three {
+        return Err(format!(
+            "the runners disagree:\n--- interpreter\n{one}--- wasmi\n{two}--- wasmtime\n{three}"
+        ));
+    }
+    Ok(one)
+}
+
+#[test]
+fn every_program_runs_the_same_on_every_runner() {
+    let mut failures = Vec::new();
+    let all = scripts(&root());
+    assert!(all.len() >= 20, "the core programs: {}", all.len());
+    for path in all {
+        let src = std::fs::read_to_string(&path).expect("a program");
+        match transcript(&src) {
+            Ok(t) => expect(&path.with_extension("out"), &t, &mut failures),
+            Err(e) => failures.push(format!("{}: {e}", path.display())),
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
+
+/// A diagnostic as `line:col CODE message`.
+fn line(src: &str, d: &patina_sema::Diagnostic) -> String {
+    patina_interp::front::render(src, std::slice::from_ref(d))
+}
+
+#[test]
+fn every_mistake_says_its_first_error() {
+    let mut failures = Vec::new();
+    let all = scripts(&root().join("mistakes"));
+    assert!(all.len() >= 8, "the core mistakes: {}", all.len());
+    for path in all {
+        let src = std::fs::read_to_string(&path).expect("a mistake");
+        let built = patina_toy::build::build("core", &[("scripts/main.pta".into(), src.clone())]);
+        let Err(diags) = built else {
+            failures.push(format!("{}: built", path.display()));
+            continue;
+        };
+        let Some(first) = diags.iter().find(|d| d.is_error()) else {
+            failures.push(format!("{}: no error", path.display()));
+            continue;
+        };
+        let got = line(&src, first);
+        let front = match run::interp::compile(&src) {
+            Err(Refused::Mistakes(d)) => d,
+            _ => Vec::new(),
+        };
+        match front.iter().find(|d| d.is_error()) {
+            Some(f) if line(&src, f) == got => {}
+            other => failures.push(format!(
+                "{}: the build says {got:?}, the front end {:?}",
+                path.display(),
+                other.map(|f| line(&src, f))
+            )),
+        }
+        expect(&path.with_extension("err"), &got, &mut failures);
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}

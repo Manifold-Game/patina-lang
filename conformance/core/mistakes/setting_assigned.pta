@@ -1,0 +1,9 @@
+// A setting is read, never set.
+
+actor A {
+    let speed = 3
+
+    on start {
+        speed = 4
+    }
+}

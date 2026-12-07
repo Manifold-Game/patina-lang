@@ -1,0 +1,33 @@
+// D4: what `emit` raises is heard after the run that raised it, by every handler of
+// the event, its own actor's and another's that needs it; a handler may raise more.
+// run: call Door.open
+
+actor Door {
+    var opens = 0
+    event opened(by: int)
+    event closed()
+
+    fn open() -> int {
+        opens += 1
+        emit opened(by: 7)
+        print("door: open called")
+        return opens
+    }
+
+    on opened(by: int) {
+        print("door heard opened by {by}")
+        emit closed()
+    }
+}
+
+actor Bell {
+    needs door: Door
+
+    on door.opened(by: int) {
+        print("bell rings for {by}")
+    }
+
+    on door.closed() {
+        print("bell: closed")
+    }
+}

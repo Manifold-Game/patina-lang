@@ -1,0 +1,16 @@
+// T5: `on every` runs a timer's code each time its interval passes; two timers keep
+// their own intervals.
+// run: ticks 6
+
+actor Bells {
+    var rung = 0
+
+    on every 2t {
+        rung += 1
+        print("ding at {clock.now()} ({rung})")
+    }
+
+    on every 3t {
+        print("dong at {clock.now()}")
+    }
+}

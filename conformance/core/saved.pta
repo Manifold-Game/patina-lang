@@ -1,0 +1,18 @@
+// A host's modifier: `saved` keeps a var in the host's store, read when the mod
+// starts and written after every run. A var without it is the mod's alone.
+// run: ticks 2
+
+actor Tally {
+    saved var visits = 0
+    saved var best = 10
+    var plain = 0
+
+    on start {
+        visits += 1
+        plain += 1
+    }
+
+    on tick {
+        best += clock.now()
+    }
+}

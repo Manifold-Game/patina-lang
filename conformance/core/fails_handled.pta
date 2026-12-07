@@ -1,0 +1,32 @@
+// A1: `??` handles a failure as "or else" (a value, or `return`), `try` passes it up
+// unchanged, and `if let` takes the success alone.
+// run: call Safe.all
+
+enum Oops { bad }
+
+actor Safe {
+    fn half(n: int) -> int fails Oops {
+        if n % 2 == 1 {
+            fail .bad
+        }
+        return n div 2
+    }
+
+    fn quarter(n: int) -> int fails Oops {
+        let h = try half(n)
+        return try half(h)
+    }
+
+    fn all() -> int {
+        let a = half(7) ?? -1
+        let b = quarter(12) ?? -1
+        let c = quarter(6) ?? -1
+        if let d: int = half(10) {
+            print("if let: {d}")
+        } else {
+            print("if let: none")
+        }
+        print("{a} {b} {c}")
+        return a + b + c
+    }
+}
