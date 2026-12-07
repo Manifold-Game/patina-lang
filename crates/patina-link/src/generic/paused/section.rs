@@ -6,8 +6,10 @@
 //!
 //! - the unit's count of starts (`u32`), then how many tasks (`u32`);
 //! - each task: its id (`i64`), the tick it is due (`i64`, -1 for none), whether it
-//!   waits every resume, is cancelled and has not run (a byte each, then a zero),
-//!   and how many frames (`u32`);
+//!   waits every resume, is cancelled and has not run, and whether an event part
+//!   follows (a byte each), and how many frames (`u32`);
+//! - its event part, when it has one: what it waits for of events and the event
+//!   that woke it ([`super::waits::encode_part`]);
 //! - each frame, outermost first: its function (`u32`), site (`u32`) and layout
 //!   (`u64`), then its locals' length (`u32`) and bytes.
 //!
@@ -17,7 +19,7 @@
 use patina_ir::build::{FnBuilder, i32c, l};
 use patina_ir::{BinOp, Expr, Function, Inst, MemTy, Operand, UnOp, ValTy, runtime};
 
-use super::{AT, CANCELLED, COUNT, EVERY, FRAMES, FRESH, ID, KNOWN, PUSH, Paused, UNIT};
+use super::{AT, CANCELLED, COUNT, EVERY, FRAMES, FRESH, ID, KNOWN, PUSH, Paused, UNIT, waits};
 use crate::tasks::{FRAME, MAX_FRAMES};
 
 /// `patina.generic.tasks.decode(unit, bytes, end)`: unit `unit`'s section, from
@@ -65,8 +67,11 @@ pub(super) fn decode(p: &Paused<'_>) -> Function {
         let every = b.load(MemTy::U8, l(q), 16);
         let cancelled = b.load(MemTy::U8, l(q), 17);
         let fresh = b.load(MemTy::U8, l(q), 18);
+        let has_part = b.load(MemTy::U8, l(q), 19);
         let nframes = b.load(MemTy::I32, l(q), 20);
         b.assign(q, Expr::Bin(BinOp::Add, ValTy::I32, l(q), i32c(TASK_HEAD)));
+        let part = waits::decode_part(b, has_part, q, end, bad);
+        b.emit(Inst::BrIf(l(bad), 1));
         let none = b.bin32(BinOp::LeS, l(nframes), i32c(0));
         let many = b.bin32(BinOp::GtS, l(nframes), i32c(MAX_FRAMES));
         let wrong = b.bin32(BinOp::Or, l(none), l(many));
@@ -123,6 +128,7 @@ pub(super) fn decode(p: &Paused<'_>) -> Function {
                 l(frames),
                 l(nframes),
             );
+            waits::keep_part(b, rec, &part);
         });
         b.assign(t, Expr::Bin(BinOp::Add, ValTy::I32, l(t), i32c(1)));
         b.emit(Inst::Br(0));
@@ -151,6 +157,11 @@ pub(super) fn encode(p: &Paused<'_>) -> Function {
                 size,
                 Expr::Bin(BinOp::Add, ValTy::I32, l(size), i32c(TASK_HEAD)),
             );
+            let has = waits::has_part(b, rec);
+            b.if_(l(has), |b| {
+                let part = waits::part_size(b, rec);
+                b.assign(size, Expr::Bin(BinOp::Add, ValTy::I32, l(size), l(part)));
+            });
             each_frame(b, rec, |b, e| {
                 let len = b.load(MemTy::I32, l(e), 20);
                 let more = b.bin32(BinOp::Add, l(len), i32c(FRAME_HEAD));
@@ -178,10 +189,12 @@ pub(super) fn encode(p: &Paused<'_>) -> Function {
                 let v = b.load(MemTy::I32, l(rec), field);
                 b.store(MemTy::U8, l(q), byte, l(v));
             }
-            b.store(MemTy::U8, l(q), 19, i32c(0));
+            let has = waits::has_part(b, rec);
+            b.store(MemTy::U8, l(q), 19, l(has));
             let n = b.load(MemTy::I32, l(rec), COUNT);
             b.store(MemTy::I32, l(q), 20, l(n));
             b.assign(q, Expr::Bin(BinOp::Add, ValTy::I32, l(q), i32c(TASK_HEAD)));
+            b.if_(l(has), |b| waits::encode_part(b, rec, q));
             each_frame(b, rec, |b, e| {
                 let f = b.load(MemTy::I32, l(e), 0);
                 b.store(MemTy::I32, l(q), 0, l(f));

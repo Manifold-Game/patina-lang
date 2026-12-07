@@ -23,6 +23,8 @@ pub(super) struct Loaded {
     pub tasks: Option<super::paused::TaskCalls>,
     /// The snapshot exports' names: the state given out, and taken back.
     pub snapshot: Option<(String, String)>,
+    /// The export the host fires its events through (`guest.fire`).
+    pub fire: Option<String>,
 }
 
 pub(super) fn load(bundle: &HostBundle, source: &PreludeSource) -> Result<Loaded, String> {
@@ -113,6 +115,7 @@ pub(super) fn load(bundle: &HostBundle, source: &PreludeSource) -> Result<Loaded
             Some((s.save.clone(), s.load.clone()))
         }
     };
+    let fire = super::tasks_load::check_fire(&resolve, world, guest, &prelude, by_handle)?;
     prelude.limits = super::limits(&calls, instances.as_ref(), tasks.is_some());
     Ok(Loaded {
         prelude,
@@ -124,6 +127,7 @@ pub(super) fn load(bundle: &HostBundle, source: &PreludeSource) -> Result<Loaded
         instances,
         tasks,
         snapshot,
+        fire,
     })
 }
 

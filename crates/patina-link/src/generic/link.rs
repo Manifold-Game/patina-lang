@@ -25,6 +25,8 @@ const FRAMES: &str = "patina.generic.frames";
 const RUN: &str = "patina.generic.run";
 /// The resume export's function (`guest.tasks.resume`).
 const RESUME: &str = "patina.generic.resume";
+/// The fire export's function (`guest.fire`).
+const FIRE: &str = "patina.generic.fire";
 
 /// The snapshot's load export when the mod waits: the state put back, then the
 /// host told when the loaded paused calls are next due.
@@ -48,14 +50,6 @@ pub(super) fn link(be: &GenericBackend, input: &LinkInput<'_>) -> Result<Linked,
     let keeping = Keeping::of(be, &mut m);
     let layouts: Vec<FrameLayout> = units.iter().map(frame::layout).collect();
     let lowered: Vec<&Lowered> = input.bodies.iter().map(|(_, _, lw)| *lw).collect();
-    let paused = Paused::of(
-        &mut m,
-        be.tasks.as_ref(),
-        keeping.by_handle(),
-        units,
-        &layouts,
-        &lowered,
-    )?;
     let mut entries = Vec::new();
     let mut source = BTreeSet::new();
     for (ci, body, lowered) in &input.bodies {
@@ -79,9 +73,19 @@ pub(super) fn link(be: &GenericBackend, input: &LinkInput<'_>) -> Result<Linked,
     // bodies'.
     let prints = guest::print_fns(&m, be.guest.print);
     m.functions.extend(prints);
-    let events = Events::of(&mut m, units, &input.bodies);
+    let events = Events::of(&mut m, units, &input.bodies, input.prelude);
     m.functions.extend(events.emit_fns());
     m.functions.extend(events.nested_fns());
+    m.functions.extend(events.decoders());
+    let paused = Paused::of(
+        &mut m,
+        be.tasks.as_ref(),
+        keeping.by_handle(),
+        units,
+        &layouts,
+        &lowered,
+        events.waited_len(),
+    )?;
     m.functions.extend(keeping.functions(units, &layouts));
     m.imports.extend(keeping.imports());
     if let Some(p) = &paused {
@@ -120,6 +124,14 @@ pub(super) fn link(be: &GenericBackend, input: &LinkInput<'_>) -> Result<Linked,
         m.exports.push(patina_ir::Export {
             name: t.resume.clone(),
             func: RESUME.into(),
+        });
+    }
+    if let Some(fire) = &be.fire {
+        let f = fire_fn(&mut m, &run);
+        m.functions.push(f);
+        m.exports.push(patina_ir::Export {
+            name: fire.clone(),
+            func: FIRE.into(),
         });
     }
     if let (Some((save, load)), Some(k)) = (&be.snapshot, keeping.kept()) {
@@ -455,6 +467,32 @@ fn resume_fn(m: &mut Module, run: &Around<'_>) -> Function {
     b.finish()
 }
 
+/// The fire export's function (`guest.fire`): `fire(event: string, payload:
+/// list<u8>)`, or `fire(event: string, handle: u64, payload: list<u8>)` on a host of
+/// instances, as the canonical ABI passes them. Between a run's start and end
+/// ([`Around::around`]) the host's event of that name is queued with the values the
+/// payload holds ([`Events::fire`]): its handlers hear it, and the paused calls that
+/// wait for it wake at the next resume.
+fn fire_fn(m: &mut Module, run: &Around<'_>) -> Function {
+    let by_handle = run.keeping.by_handle();
+    let mut params = vec![ValTy::I32, ValTy::I32];
+    if by_handle {
+        params.push(ValTy::I64);
+    }
+    params.extend([ValTy::I32, ValTy::I32]);
+    let mut b = FnBuilder::new(FIRE, params, vec![]);
+    let name = [b.param(0), b.param(1)];
+    let (handle, payload) = match by_handle {
+        true => (l(b.param(2)), b.param(3)),
+        false => (i64c(0), b.param(2)),
+    };
+    run.around(&mut b, m, &handle, |b, m, _| {
+        run.events.fire(b, m, name, payload);
+    });
+    b.ret(vec![]);
+    b.finish()
+}
+
 /// [`LOAD_TOLD`]: `load-state(state: list<u8>)` ([`keep::LOAD_STATE`]), then a run
 /// with no body, which reads the loaded state in and tells the host its next wake
 /// (`-1` when nothing waits), so a host that loads a save needn't guess when to
@@ -489,8 +527,9 @@ fn provided(m: &Module) -> Result<(), String> {
     // A wait the host can't wake is the reason to give, before what it calls.
     if let Some(reason) = missing.iter().find_map(|name| waits_for(name)) {
         return Err(format!(
-            "the mod's code {reason}, and a generic host has no way to wake it yet: only a \
-             time, a condition and a call of the mod's own wake a paused call"
+            "the mod's code {reason}, and a generic host has no way to wake it: a time, a \
+             condition, a call of the mod's own, and an event of its own carrier's or its \
+             host's wake a paused call"
         ));
     }
     match missing.into_iter().next() {
@@ -506,13 +545,13 @@ fn provided(m: &Module) -> Result<(), String> {
 }
 
 /// What code that calls the task runtime's entry `name` waits for, when it is a wake
-/// a generic host doesn't give: an event, a change, another mod's call, or a
-/// narrowed handle kept across a wait.
+/// a generic host doesn't give: another carrier's event (or one this backend has no
+/// decoder for), a change, another mod's call, or a narrowed handle kept across a
+/// wait.
 fn waits_for(name: &str) -> Option<&'static str> {
     Some(match name {
-        task_rt::ON_EVENT | task_rt::TAKE_EVENT | task_rt::GONE_ON | task_rt::EVENTS_CLEAR => {
-            "waits for an event"
-        }
+        task_rt::GONE_ON => "waits for another carrier's event",
+        task_rt::ON_EVENT | task_rt::TAKE_EVENT | task_rt::EVENTS_CLEAR => "waits for an event",
         task_rt::WATCH => "waits for a change",
         task_rt::ON_SIGNAL | task_rt::TAKE_SIGNAL => "waits for another mod's call",
         task_rt::NARROWED_AGAIN => "keeps a narrowed handle across a wait",

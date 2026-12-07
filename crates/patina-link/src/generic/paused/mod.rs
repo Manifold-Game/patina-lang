@@ -30,8 +30,10 @@
 //! | 36 | how many |
 //! | 40 | it is still kept (0 once it ended) |
 //! | 44 | it is due in this pass |
+//! | 48 | what it waits for of events, and the event that woke it ([`waits`]) |
 
 mod section;
+mod waits;
 
 use patina_host::BindingId;
 use patina_ir::build::{FnBuilder, i32c, i64c, l};
@@ -47,6 +49,7 @@ use patina_wasm::abi::CoreSig;
 use crate::tasks::{FRAME, MAX_FRAMES, STATE_SIZE};
 
 pub(super) use section::{DECODE, ENCODE};
+pub(super) use waits::DELIVER;
 
 /// How a host resumes paused calls, as it loaded (`guest.tasks`).
 #[derive(Clone, Debug)]
@@ -95,8 +98,8 @@ const FRAMES: u32 = 32;
 const COUNT: u32 = 36;
 const KEPT: u32 = 40;
 const DUE: u32 = 44;
-/// A task record's size.
-const REC: i32 = 48;
+/// A task record's size: the fields above, then [`waits`]'.
+const REC: i32 = 80;
 
 /// What a run is told when its calls that wait are nested past the most.
 const TOO_DEEP: &[u8] = b"calls that wait are nested too deep (at most 32)";
@@ -136,6 +139,9 @@ pub(super) struct Paused<'a> {
     dropped: GlobalId,
     /// The task runtime's state block, while a task runs.
     pub(super) state: GlobalId,
+    /// The event queue's length, in a mod whose code waits for an event
+    /// ([`waits`]): `None` in one that waits for none, whose tasks hear nothing.
+    events: Option<GlobalId>,
 }
 
 /// The high half of the ids of unit `name`'s tasks: its name hashed (FNV-1a, 31
@@ -148,6 +154,8 @@ pub fn prefix(name: &str) -> i64 {
 impl<'a> Paused<'a> {
     /// The paused calls of a mod whose bodies are `bodies`: `None` when none of its
     /// code waits. A mod whose code waits on a host that resumes nothing is refused.
+    /// `events` is the event queue's length when its code waits for an event.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn of(
         m: &mut Module,
         calls: Option<&'a TaskCalls>,
@@ -155,6 +163,7 @@ impl<'a> Paused<'a> {
         units: &[UnitSig],
         layouts: &[FrameLayout],
         bodies: &[&patina_ir::lower::Lowered],
+        events: Option<GlobalId>,
     ) -> Result<Option<Paused<'a>>, String> {
         let waiting: Vec<_> = bodies.iter().filter(|b| !b.sites_wait.is_empty()).collect();
         let Some(first) = waiting.first() else {
@@ -216,6 +225,7 @@ impl<'a> Paused<'a> {
             counts: m.global(0),
             dropped: m.global(0),
             state: m.global(0),
+            events,
         }))
     }
 
@@ -229,10 +239,14 @@ impl<'a> Paused<'a> {
                 held: None,
                 too_deep: TOO_DEEP,
                 watches: false,
-                events_at: None,
+                events_at: self.events.map(|_| waits::S_EVENTS),
             },
         );
         out.extend(crate::tasks::race_runtime(self.state));
+        if self.events.is_some() {
+            out.extend(waits::runtime(m, self.state));
+            out.push(waits::deliver(self));
+        }
         out.extend([
             self.clear(),
             self.push(),
@@ -370,6 +384,7 @@ impl<'a> Paused<'a> {
         b.store(MemTy::I32, l(rec), COUNT, count);
         b.store(MemTy::I32, l(rec), KEPT, i32c(1));
         b.store(MemTy::I32, l(rec), DUE, i32c(0));
+        waits::fill(b, rec);
     }
 
     /// `start f(…)` ([`START_TASK`]): `spawn(unit, owner, function, site, layout, locals,
@@ -497,14 +512,17 @@ impl<'a> Paused<'a> {
         b.finish()
     }
 
-    /// Whether the task at `rec` is due at any resume: just started, cancelled, or
-    /// waiting every resume.
+    /// Whether the task at `rec` is due at any resume: just started, cancelled,
+    /// waiting every resume (`wait until`, which polls its condition at each), or
+    /// woken by an event it waits for ([`waits`]).
     fn soon(b: &mut FnBuilder, rec: Local) -> Local {
         let fresh = b.load(MemTy::I32, l(rec), FRESH);
         let cancelled = b.load(MemTy::I32, l(rec), CANCELLED);
         let every = b.load(MemTy::I32, l(rec), EVERY);
         let a = b.bin32(BinOp::Or, l(fresh), l(cancelled));
-        b.bin32(BinOp::Or, l(a), l(every))
+        let a = b.bin32(BinOp::Or, l(a), l(every));
+        let woken = waits::woken(b, rec);
+        b.bin32(BinOp::Or, l(a), l(woken))
     }
 
     /// [`PASS`]: the tasks due at `now`, chosen before any runs (one started or
@@ -546,11 +564,11 @@ impl<'a> Paused<'a> {
         let frames = b.load(MemTy::I32, l(rec), FRAMES);
         let count = b.load(MemTy::I32, l(rec), COUNT);
         let outer = b.load(MemTy::I32, l(frames), 0);
-        let s = b.call_fn(
-            runtime::ALLOC,
-            vec![i32c(STATE_SIZE), i32c(8)],
-            &[ValTy::I32],
-        )[0];
+        let size = match self.events {
+            Some(_) => waits::STATE_WITH_EVENTS,
+            None => STATE_SIZE,
+        };
+        let s = b.call_fn(runtime::ALLOC, vec![i32c(size), i32c(8)], &[ValTy::I32])[0];
         let pushed = b.call_fn(
             runtime::ALLOC,
             vec![i32c(FRAME * MAX_FRAMES), i32c(8)],
@@ -567,6 +585,9 @@ impl<'a> Paused<'a> {
         b.store(MemTy::I64, l(s), 32, i64c(-1));
         b.store(MemTy::I64, l(s), 40, l(now));
         b.store(MemTy::I32, l(s), 48, i32c(self.calls.rate as i32));
+        if self.events.is_some() {
+            waits::begin(b, rec, s);
+        }
         b.emit(Inst::SetGlobal(self.state, l(s)));
         let status = b.call_fn(CALL, vec![l(outer), l(ctx), l(handle)], &[ValTy::I32])[0];
         // A `start` in the call may have moved the table.
@@ -604,6 +625,9 @@ impl<'a> Paused<'a> {
                 let every = b.load(MemTy::I32, l(s), 24);
                 b.store(MemTy::I32, l(rec), EVERY, l(every));
                 b.store(MemTy::I32, l(rec), FRESH, i32c(0));
+                if let Some(len) = self.events {
+                    waits::kept(b, rec, s, len);
+                }
             },
             |b| {
                 b.store(MemTy::I32, l(rec), KEPT, i32c(0));

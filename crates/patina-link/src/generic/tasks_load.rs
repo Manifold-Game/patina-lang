@@ -92,6 +92,58 @@ pub(super) fn check_snapshot(
     Ok(())
 }
 
+/// `guest.fire`, checked: the world exports it as `func(event: string, payload:
+/// list<u8>)` (with `handle: u64` after the event on a host that keeps instances),
+/// and every event of `surface.events` carries only values a payload writes. A
+/// profile that declares events names it.
+pub(super) fn check_fire(
+    resolve: &Resolve,
+    world: WorldId,
+    guest: &patina_host::description::Guest,
+    prelude: &HostPrelude,
+    by_handle: bool,
+) -> Result<Option<String>, String> {
+    let events = &prelude.surface.events;
+    let Some(name) = &guest.fire else {
+        return match events.keys().next() {
+            None => Ok(None),
+            Some(e) => Err(format!(
+                "host.json: `surface.events` declares `{e}`, and no `guest.fire` names the \
+                 export the host fires it through"
+            )),
+        };
+    };
+    let bytes = |t: &Type| matches!(def(resolve, t), Some(TypeDefKind::List(e)) if unalias(resolve, e) == Type::U8);
+    let f = export(resolve, world, name)?;
+    let want = 2 + usize::from(by_handle);
+    let shaped = f.params.len() == want
+        && unalias(resolve, &f.params[0].ty) == Type::String
+        && (!by_handle || unalias(resolve, &f.params[1].ty) == Type::U64)
+        && bytes(&f.params[want - 1].ty)
+        && f.result.is_none();
+    if !shaped {
+        let handle = if by_handle { "handle: u64, " } else { "" };
+        return Err(format!(
+            "host.json: `guest.fire` names `{name}`, which must be \
+             `func(event: string, {handle}payload: list<u8>)`"
+        ));
+    }
+    for event in events.keys() {
+        let Some(e) = prelude.event(event) else {
+            continue;
+        };
+        if let Some(p) = e.params.iter().find(|p| !super::payload::carries(p.ty)) {
+            return Err(format!(
+                "host.json: the event `{event}`'s value `{}` is a `{}`: a fired event \
+                 carries whole numbers, floats and quantities, bools, strings and enums \
+                 without values",
+                p.name, p.ty
+            ));
+        }
+    }
+    Ok(Some(name.clone()))
+}
+
 /// The world's exported function `name`.
 pub(super) fn export<'r>(
     resolve: &'r Resolve,

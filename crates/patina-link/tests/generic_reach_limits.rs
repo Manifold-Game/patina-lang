@@ -261,3 +261,28 @@ thing Keeper {
         Vec::<String>::new()
     );
 }
+
+#[test]
+fn a_wait_for_an_event_of_another_carriers_unit_is_refused_at_the_event() {
+    // Its own carrier's events wake a paused call; another carrier's would need a
+    // list of who waits there, which the module doesn't keep.
+    let script = "
+thing Health {
+    pub var hp = 10
+    event died()
+}
+
+thing Watcher {
+    fn watch() {
+        wait world.entity(handle: 2).Health.died
+    }
+}
+";
+    let refused = errors(INSTANCES_JSON, INSTANCES_WIT, script);
+    assert!(
+        refused.iter().any(|e| e.starts_with(
+            "9:14 P0981 this host wakes a wait only on its own events and the ones it fires"
+        )),
+        "{refused:#?}"
+    );
+}

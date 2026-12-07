@@ -11,33 +11,67 @@
 //! faults traps, so it raises nothing; a nested run that fails (a call that can
 //! fail, which failed) drops what it raised: its begin keeps the queue's length on
 //! a stack, and its end, when it failed, cuts the queue back to it (A2).
+//!
+//! The host's own events (its profile's `surface.events`) join the same queue: its
+//! `fire` export ([`Events::fire`]) reads the event's values from the bytes the
+//! host gives and queues its record, so its handlers (`on knock(times: int)`) hear
+//! it as they hear a raise. A record of an event that paused calls wait for is
+//! handed to them too, after its handlers, as its values' wire bytes
+//! ([`super::paused::DELIVER`]); each such event has a decoder the wait reads them
+//! with ([`Events::decoders`]).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use patina_backend::BodyRef;
 use patina_ir::build::{FnBuilder, i32c, i64c, l};
-use patina_ir::lower::Lowered;
 use patina_ir::lower::flat;
+use patina_ir::lower::{Lowered, task_rt};
 use patina_ir::{
-    BinOp, Callee, Function, GlobalId, Inst, Local, MemTy, Module, Operand, ValTy, runtime,
+    BinOp, Callee, Expr, Function, GlobalId, Inst, Local, MemTy, Module, Operand, ValTy, runtime,
 };
-use patina_sema::UnitSig;
+use patina_sema::{HostPrelude, Ty, UnitSig};
 
-/// One event the mod's code raises.
+/// One event the mod's code raises, or the host fires.
 pub(super) struct Raised {
     /// Its number in the queue's records.
     id: i64,
-    /// The values it carries, flat.
+    /// The values it carries, and the same flat.
+    values: Vec<Ty>,
     flat: Vec<ValTy>,
     /// The function each handler of it was lowered as, in the mod's order, with
     /// how many of the event's values it takes and its unit.
     heard_by: Vec<(String, usize, usize)>,
+    /// The function that adds its record to the queue.
+    queues: String,
+    /// The name paused calls wait for it by, and its key (the name's FNV-1a), when
+    /// the mod's code waits for it.
+    waited: Option<(String, i64)>,
+}
+
+impl Raised {
+    /// Whether anything hears it: a handler, or a paused call.
+    fn heard(&self) -> bool {
+        !self.heard_by.is_empty() || self.waited.is_some()
+    }
+}
+
+/// The function that queues the host's event `event`.
+fn fire_name(event: &str) -> String {
+    format!("patina.generic.fire.{event}")
+}
+
+/// The key paused calls wait for an event by: its name's FNV-1a, as lowering
+/// keys it.
+fn key(name: &str) -> i64 {
+    patina_host::fnv1a(name.as_bytes(), patina_host::FNV_OFFSET) as i64
 }
 
 /// The mod's events, and where their queue is.
 pub(super) struct Events {
     /// By the unit that declares it and its name.
     raised: BTreeMap<(String, String), Raised>,
+    /// The host's events (`surface.events`), by name.
+    fired: BTreeMap<String, Raised>,
     /// The queue's records, how many bytes they take, and how many it has room for.
     queue: GlobalId,
     len: GlobalId,
@@ -72,40 +106,88 @@ fn mem(t: ValTy) -> MemTy {
 }
 
 impl Events {
-    /// Every event the mod's units declare, each with the handlers of `bodies`
-    /// that hear it.
+    /// Every event the mod's units declare and the host fires, each with the
+    /// handlers of `bodies` that hear it, and whether the mod's code (in `m`, its
+    /// bodies added) waits for it.
     pub(super) fn of(
         m: &mut Module,
         units: &[UnitSig],
         bodies: &[(usize, BodyRef, &Lowered)],
+        prelude: &HostPrelude,
     ) -> Events {
+        let waited: BTreeSet<String> = crate::scan::called_with_prefix(m, task_rt::EVENT_TAKE)
+            .into_iter()
+            .collect();
+        let wait = |name: String| waited.contains(&name).then(|| (name.clone(), key(&name)));
         let mut raised = BTreeMap::new();
+        let mut id = 0;
         for c in units {
             for e in &c.events {
-                let flat: Vec<ValTy> = e.params.iter().flat_map(|(_, t)| flat(*t)).collect();
-                let id = raised.len() as i64;
+                let values: Vec<Ty> = e.params.iter().map(|(_, t)| *t).collect();
                 raised.insert(
                     (c.name.clone(), e.name.clone()),
                     Raised {
                         id,
-                        flat,
+                        flat: values.iter().flat_map(|t| flat(*t)).collect(),
+                        values,
                         heard_by: Vec::new(),
+                        queues: emit_name(&c.name, &e.name),
+                        waited: wait(patina_sema::raise_name(prelude, &c.name, &e.name)),
                     },
                 );
+                id += 1;
             }
+        }
+        let mut fired = BTreeMap::new();
+        for name in prelude.surface.events.keys() {
+            let Some(e) = prelude.event(name) else {
+                continue;
+            };
+            let values: Vec<Ty> = e.params.iter().map(|p| p.ty).collect();
+            fired.insert(
+                name.clone(),
+                Raised {
+                    id,
+                    flat: values.iter().flat_map(|t| flat(*t)).collect(),
+                    values,
+                    heard_by: Vec::new(),
+                    queues: fire_name(name),
+                    waited: wait(patina_sema::host_event_name(name)),
+                },
+            );
+            id += 1;
         }
         // Each handler of an event, in the mod's order: its unit's, then its own.
         let mut hearers = Vec::new();
         for (ci, body, lowered) in bodies {
             let BodyRef::Handler(hi) = body else { continue };
-            let Some(event) = units[*ci].handlers.get(*hi).and_then(|h| h.script.clone()) else {
+            let Some(h) = units[*ci].handlers.get(*hi) else {
                 continue;
             };
-            hearers.push((*ci, *hi, event, &lowered.function));
+            let event = match &h.script {
+                Some(event) => Some(event.clone()),
+                // A handler of an event the host fires.
+                None if h.every.is_none()
+                    && h.source.is_none()
+                    && h.request.is_none()
+                    && h.action.is_none() =>
+                {
+                    None
+                }
+                None => continue,
+            };
+            if event.is_none() && !fired.contains_key(&h.event) {
+                continue;
+            }
+            hearers.push((*ci, *hi, event, h.event.clone(), &lowered.function));
         }
-        hearers.sort_by_key(|(ci, hi, _, _)| (*ci, *hi));
-        for (ci, _, event, f) in hearers {
-            let Some(heard) = raised.get_mut(&event) else {
+        hearers.sort_by_key(|(ci, hi, ..)| (*ci, *hi));
+        for (ci, _, event, host, f) in hearers {
+            let heard = match &event {
+                Some(event) => raised.get_mut(event),
+                None => fired.get_mut(&host),
+            };
+            let Some(heard) = heard else {
                 continue;
             };
             let takes = f
@@ -118,6 +200,7 @@ impl Events {
         }
         Events {
             raised,
+            fired,
             queue: m.global(0),
             len: m.global(0),
             cap: m.global(0),
@@ -131,6 +214,18 @@ impl Events {
     /// run's begin and end have nothing to mark.
     fn any(&self) -> bool {
         !self.raised.is_empty()
+    }
+
+    /// Every event the queue may hold: the mod's, then the host's.
+    fn all(&self) -> impl Iterator<Item = &Raised> {
+        self.raised.values().chain(self.fired.values())
+    }
+
+    /// The queue's length (in bytes), when the mod's code waits for an event: a
+    /// paused call keeps it, and hears only the events queued after
+    /// ([`super::paused`]).
+    pub(super) fn waited_len(&self) -> Option<GlobalId> {
+        self.all().any(|r| r.waited.is_some()).then_some(self.len)
     }
 
     /// A nested run's begin or end, rewritten into what marks the queue: a call of
@@ -205,12 +300,12 @@ impl Events {
         }
     }
 
-    /// The functions [`Events::emit`] calls: one for each event, which adds its
-    /// record to the queue, making room when it is full.
+    /// The functions [`Events::emit`] and [`Events::fire`] call: one for each
+    /// event, which adds its record to the queue, making room when it is full.
     pub(super) fn emit_fns(&self) -> Vec<Function> {
         let mut out = Vec::new();
-        for ((unit, event), r) in &self.raised {
-            let mut b = FnBuilder::new(emit_name(unit, event), r.flat.clone(), vec![]);
+        for r in self.all() {
+            let mut b = FnBuilder::new(r.queues.clone(), r.flat.clone(), vec![]);
             let size = SLOT as i32 * (1 + r.flat.len() as i32);
             let need = b.bin32(BinOp::Add, Operand::Global(self.len), i32c(size));
             let full = b.bin32(BinOp::GtS, l(need), Operand::Global(self.cap));
@@ -263,7 +358,7 @@ impl Events {
         handle: &Operand,
         carried: Option<&BTreeMap<usize, Local>>,
     ) {
-        if self.raised.values().all(|r| r.heard_by.is_empty()) {
+        if !self.all().any(Raised::heard) {
             // Raised or not, nothing hears them.
             b.emit(Inst::SetGlobal(self.len, i32c(0)));
             return;
@@ -275,18 +370,18 @@ impl Events {
             b.emit(Inst::BrIf(l(done), 1));
             let at = b.bin32(BinOp::Add, Operand::Global(self.queue), l(i));
             let id = b.load(MemTy::I64, l(at), 0);
-            for r in self.raised.values() {
+            for r in self.all().filter(|r| r.heard()) {
                 let is = b.bin64(BinOp::Eq, l(id), i64c(r.id));
                 b.if_(l(is), |b| {
-                    let vals: Vec<Operand> = r
+                    let vals: Vec<Local> = r
                         .flat
                         .iter()
                         .enumerate()
-                        .map(|(k, t)| l(b.load(mem(*t), l(at), SLOT * (k as u32 + 1))))
+                        .map(|(k, t)| b.load(mem(*t), l(at), SLOT * (k as u32 + 1)))
                         .collect();
                     for (f, takes, ci) in &r.heard_by {
                         let mut args = vec![ctx.clone(), handle.clone(), handle.clone()];
-                        args.extend(vals[..*takes].iter().cloned());
+                        args.extend(vals[..*takes].iter().map(|v| l(*v)));
                         match carried {
                             None => {
                                 b.call_fn(f, args, &[]);
@@ -299,6 +394,14 @@ impl Events {
                                 }
                             }
                         }
+                    }
+                    if let Some((_, key)) = &r.waited {
+                        let (bytes, len) = wire_bytes(b, &r.values, &vals);
+                        b.call_fn(
+                            super::paused::DELIVER,
+                            vec![i64c(*key), l(i), l(bytes), l(len)],
+                            &[],
+                        );
                     }
                     let size = SLOT as i32 * (1 + r.flat.len() as i32);
                     b.assign(
@@ -313,4 +416,117 @@ impl Events {
         });
         b.emit(Inst::SetGlobal(self.len, i32c(0)));
     }
+}
+
+impl Events {
+    /// In the `fire` export, between a run's start and its end: the host's event
+    /// named by the text at `name` (`len` bytes), its values read from the
+    /// `payload` bytes as [`super::Payload`] writes them, queued for its hearers.
+    /// A name the host fires none of, or one nothing hears, does nothing.
+    pub(super) fn fire(&self, b: &mut FnBuilder, m: &mut Module, name: [Local; 2], payload: Local) {
+        for (event, r) in self.fired.iter().filter(|(_, r)| r.heard()) {
+            let d = m.data(event.as_bytes().to_vec());
+            let is = b.call_fn(
+                runtime::STR_EQ,
+                vec![
+                    l(name[0]),
+                    l(name[1]),
+                    Operand::Data(d),
+                    i32c(event.len() as i32),
+                ],
+                &[ValTy::I32],
+            )[0];
+            b.if_(l(is), |b| {
+                let p = b.set(ValTy::I32, Expr::Op(l(payload)));
+                let outs: Vec<Local> = r.flat.iter().map(|t| b.local(*t)).collect();
+                let mut k = 0;
+                for t in &r.values {
+                    crate::wire::decode(b, *t, &outs, &mut k, p);
+                }
+                b.call_fn(&r.queues, outs.iter().map(|o| l(*o)).collect(), &[]);
+            });
+        }
+    }
+
+    /// The decoder of each event the mod's code waits for
+    /// ([`task_rt::EVENT_TAKE`], by its name after it): its values read from the
+    /// bytes a paused call was woken with.
+    pub(super) fn decoders(&self) -> Vec<Function> {
+        self.all()
+            .filter_map(|r| r.waited.as_ref().map(|(name, _)| decoder(name, &r.values)))
+            .collect()
+    }
+}
+
+/// The decoder of the event paused calls wait for by `name`, whose values are of
+/// `values` ([`task_rt::EVENT_TAKE`]).
+fn decoder(name: &str, values: &[Ty]) -> Function {
+    let flat: Vec<ValTy> = values.iter().flat_map(|t| flat(*t)).collect();
+    let mut results = vec![ValTy::I32];
+    results.extend(flat.iter().copied());
+    let mut b = FnBuilder::new(
+        format!("{}{name}", task_rt::EVENT_TAKE),
+        vec![ValTy::I32, ValTy::I32],
+        results,
+    );
+    let p = b.set(ValTy::I32, Expr::Op(l(b.param(0))));
+    let outs: Vec<Local> = flat.iter().map(|t| b.local(*t)).collect();
+    let mut k = 0;
+    for t in values {
+        crate::wire::decode(&mut b, *t, &outs, &mut k, p);
+    }
+    let mut rets = vec![i32c(1)];
+    rets.extend(outs.into_iter().map(l));
+    b.ret(rets);
+    b.finish()
+}
+
+/// The decoders of the events the code of `m` waits for, as a generic link adds
+/// them ([`task_rt::EVENT_TAKE`]): what a host that runs a mod's PIR itself adds
+/// to the module (the toy's interpreter tier), so a wait reads an event's values
+/// as the built module does. `units` are the mod's, and `prelude` the host's.
+pub fn event_decoders(m: &Module, units: &[UnitSig], prelude: &HostPrelude) -> Vec<Function> {
+    let mut out = Vec::new();
+    for name in crate::scan::called_with_prefix(m, task_rt::EVENT_TAKE) {
+        let raise = units.iter().find_map(|c| {
+            c.events
+                .iter()
+                .find(|e| patina_sema::raise_name(prelude, &c.name, &e.name) == name)
+                .map(|e| e.params.iter().map(|(_, t)| *t).collect::<Vec<Ty>>())
+        });
+        let fired = prelude
+            .surface
+            .events
+            .keys()
+            .find(|e| patina_sema::host_event_name(e) == name)
+            .and_then(|e| prelude.event(e))
+            .map(|e| e.params.iter().map(|p| p.ty).collect());
+        if let Some(values) = raise.or(fired) {
+            out.push(decoder(&name, &values));
+        }
+    }
+    out
+}
+
+/// An event's values (`vals`, flat) as wire bytes, in the run's heap: where, and
+/// how many.
+fn wire_bytes(b: &mut FnBuilder, values: &[Ty], vals: &[Local]) -> (Local, Local) {
+    let mut extra = Vec::new();
+    let mut fixed = 0;
+    let mut k = 0;
+    for t in values {
+        fixed += crate::wire::sized(b, *t, vals, &mut k, &mut extra);
+    }
+    let size = b.set(ValTy::I32, Expr::Op(i32c(fixed.max(1))));
+    for x in extra {
+        b.assign(size, Expr::Bin(BinOp::Add, ValTy::I32, l(size), l(x)));
+    }
+    let buf = b.call_fn(runtime::ALLOC, vec![l(size), i32c(8)], &[ValTy::I32])[0];
+    let q = b.set(ValTy::I32, Expr::Op(l(buf)));
+    let mut k = 0;
+    for t in values {
+        crate::wire::encode(b, *t, vals, &mut k, q);
+    }
+    let len = b.bin32(BinOp::Sub, l(q), l(buf));
+    (buf, len)
 }

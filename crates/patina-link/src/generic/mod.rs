@@ -38,11 +38,17 @@
 //!   state and resumed by the host's `resume`, on a host that names
 //!   `guest.tasks` ([`paused`]);
 //! - a host of singletons can save and load the module's whole state through its
-//!   `guest.snapshot` exports.
+//!   `guest.snapshot` exports;
+//! - the host fires the events of its profile's `surface.events` through its
+//!   `guest.fire` export, their values as bytes ([`Payload`]): the handlers of the
+//!   event hear it, as they hear a raise;
+//! - a paused call waits for an event of its own carrier's units (`wait opened`,
+//!   `wait door.opened`) or one the host fires (`wait knock`), alone, with
+//!   `at_most:`, or as an arm of `wait first`: the run that hears it wakes the call,
+//!   which takes it at the next resume ([`paused`]).
 //!
-//! What it doesn't do yet: code that waits for an event (each wake is a host's
-//! own), `random`, conserved values, calls into another mod or onto another
-//! carrier, vars beyond plain values, and upgrades. It says so in the prelude it
+//! What it doesn't do yet: a wait for another carrier's event, `random`, conserved
+//! values, calls into another mod, vars beyond plain values, and upgrades. It says so in the prelude it
 //! gives the checker ([`limits`]), which refuses each where it is written; the
 //! link's own refusals stay, for a script that reached it anyway (a compiler bug).
 
@@ -52,13 +58,16 @@ mod keep;
 mod link;
 mod load;
 pub mod paused;
+mod payload;
 mod remote;
 mod tasks_load;
 mod traits;
 mod undo;
 
+pub use events::event_decoders;
 pub use keep::InstanceCalls;
 pub use paused::TaskCalls;
+pub use payload::Payload;
 pub use traits::trait_fns;
 
 use std::any::Any;
@@ -116,6 +125,9 @@ pub struct GenericBackend {
     /// The exports a host of singletons saves and loads the module's state through
     /// (`guest.snapshot`): the state's giver, then its taker.
     snapshot: Option<(String, String)>,
+    /// The export the host fires the events of its `surface.events` through
+    /// (`guest.fire`).
+    fire: Option<String>,
 }
 
 impl GenericBackend {
@@ -142,6 +154,7 @@ impl GenericBackend {
             instances: loaded.instances,
             tasks: loaded.tasks,
             snapshot: loaded.snapshot,
+            fire: loaded.fire,
         })
     }
 
@@ -171,7 +184,9 @@ impl GenericBackend {
 
 /// What the generic backend can't carry for a host whose `guest` section routes
 /// `calls`, which keeps `instances` when it names `guest.instances`, and which
-/// resumes paused calls when `tasks`. Always: waits on events, random numbers,
+/// resumes paused calls when `tasks`. Always: waits on another carrier's events
+/// ([`paused`] wakes a wait on the run's own carrier's events and on the events the
+/// host fires), random numbers,
 /// conserved amounts, calls into another mod, finding by distance, vars beyond plain
 /// values and upgrades. On a host that keeps no instances, reaching a unit on another
 /// carrier (it keeps one copy of each unit), and on one whose instances name no
@@ -185,7 +200,7 @@ pub(super) fn limits(
     tasks: bool,
 ) -> Limits {
     let mut lacks: BTreeSet<Lack> = [
-        Lack::EventWaits,
+        Lack::CarrierEventWaits,
         Lack::Random,
         Lack::Conserved,
         Lack::ModCalls,
@@ -202,7 +217,7 @@ pub(super) fn limits(
         Some(_) => {}
     }
     if !tasks {
-        lacks.insert(Lack::Pausing);
+        lacks.extend([Lack::Pausing, Lack::EventWaits]);
     }
     if calls.print.is_none() {
         lacks.insert(Lack::Printing);

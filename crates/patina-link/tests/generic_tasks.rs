@@ -383,23 +383,56 @@ thing Later {
 }
 
 #[test]
-fn a_wait_for_an_event_is_refused_at_the_event() {
+fn a_wait_for_an_event_wakes_when_it_is_raised_across_saves() {
     let script = "
 thing Bell {
-    event rung()
+    var heard = 0
+    event rung(n: int)
 
     fn listen() {
-        wait rung
+        let n = wait rung
+        heard = n
     }
 
     fn go() {
         start listen()
     }
+
+    fn ring() {
+        emit rung(n: 7)
+    }
+
+    fn got() -> int {
+        return heard
+    }
 }
 ";
-    let errors = build(HOST_JSON, PRELUDE, script).expect_err("refused");
+    let core = build(HOST_JSON, PRELUDE, script).unwrap_or_else(|e| panic!("{e:#?}"));
+    let mut a = Instance::new(&core);
+    a.run("Bell.go");
+    a.resume(0);
     assert_eq!(
-        errors,
-        ["P0981 this host can't wake a wait on an event: nothing tells it `rung` came"],
+        a.wake(),
+        Some(-1),
+        "a wait for an event has no time to be due at"
     );
+
+    // The paused call and what it waits for are kept with the state.
+    let mut b = Instance::new(&core);
+    b.load(&a.save());
+    b.run("Bell.ring");
+    assert_eq!(
+        b.wake(),
+        Some(0),
+        "the event woke it: due at the next resume"
+    );
+    assert_eq!(b.run("Bell.got"), 0, "it takes the event when it resumes");
+
+    // So is the event that woke it, with its values.
+    let mut c = Instance::new(&core);
+    c.load(&b.save());
+    assert_eq!(c.wake(), Some(0));
+    c.resume(1);
+    assert_eq!(c.run("Bell.got"), 7);
+    assert_eq!(c.wake(), Some(-1), "nothing left to wake");
 }
