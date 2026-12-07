@@ -8855,9 +8855,13 @@ pub fn display_name(case: &str) -> String {
     }
 }
 
-/// `spawn(component, owner, function, site, layout, locals, len) -> task`: the
-/// host backend's entry that starts a task.
-pub const SPAWN: &str = "patina.task.spawn";
+/// `start(component, owner, function, site, layout, locals, len) -> task`: the
+/// host backend's entry that starts a task (`start f()`).
+pub const START_TASK: &str = "patina.task.spawn";
+/// [`START_TASK`], by the name Manifold's backend reads it.
+// bridge(stage 10): removed when Manifold's backend names `START_TASK`, at the next
+// stage that changes the Manifold repository.
+pub const SPAWN: &str = START_TASK;
 
 /// The task runtime the host backend provides (module docs of [`crate::suspend`]).
 pub mod task_rt {

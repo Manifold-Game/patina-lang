@@ -93,11 +93,15 @@ pub(super) fn check_snapshot(
 }
 
 /// The world's exported function `name`.
-fn export<'r>(resolve: &'r Resolve, world: WorldId, name: &str) -> Result<&'r Function, String> {
+pub(super) fn export<'r>(
+    resolve: &'r Resolve,
+    world: WorldId,
+    name: &str,
+) -> Result<&'r Function, String> {
     let w = &resolve.worlds[world];
     w.exports
         .iter()
-        .find_map(|(k, item)| match (k, item) {
+        .find_map(|(k, export)| match (k, export) {
             (WorldKey::Name(n), WorldItem::Function(f)) if n == name => Some(f),
             _ => None,
         })

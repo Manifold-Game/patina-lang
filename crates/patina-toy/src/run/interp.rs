@@ -143,8 +143,8 @@ impl<'c> Interp<'c> {
         let mut timers = BTreeMap::new();
         for (ci, u) in c.components.iter().enumerate() {
             for h in u.handlers.iter().filter(|h| h.every.is_some()) {
-                let body = patina_sema::items::timer_body_name(&h.qualified);
-                let var = patina_sema::items::timer_task_var(&h.qualified);
+                let body = patina_sema::timer_body_name(&h.qualified);
+                let var = patina_sema::timer_task_var(&h.qualified);
                 if u.fns.iter().any(|f| f.qualified == body) && u.vars.iter().any(|v| v.name == var)
                 {
                     let id = patina_ir::suspend::function_id(&body);

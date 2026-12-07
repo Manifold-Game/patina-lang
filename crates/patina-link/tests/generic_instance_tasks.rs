@@ -207,6 +207,11 @@ impl Instance {
 }
 
 fn built() -> Vec<u8> {
+    built_from(SCRIPT)
+}
+
+/// `script` built for the host.
+fn built_from(script: &str) -> Vec<u8> {
     let wit = WitSources {
         packages: vec![("inst".into(), vec![("inst/inst.wit".into(), WIT.into())])],
     };
@@ -217,7 +222,7 @@ fn built() -> Vec<u8> {
     };
     let backend = GenericBackend::new("inst", bundle, prelude).expect("the host loads");
     let mut db = patina_db::Db::new(Arc::new(backend));
-    db.set_file("scripts/beater.pta", SCRIPT.into());
+    db.set_file("scripts/beater.pta", script.into());
     let build = db.build("beater", &ShapeLedger::default());
     let errors: Vec<_> = build
         .diagnostics
@@ -258,4 +263,37 @@ fn a_handles_paused_calls_go_on_in_a_fresh_module() {
     b.store.data_mut().wakes = a.store.data().wakes.clone();
     b.advance(13, 30);
     assert_eq!(b.run("Beater.count", 7), 6, "beats at 15, 20, 25 and 30");
+}
+
+#[test]
+fn a_paused_call_whose_place_moved_is_dropped_and_the_vars_kept() {
+    let mut a = Instance::new(&built());
+    a.attach(3);
+    a.run("Beater.slow", 3);
+    a.advance(0, 12);
+    assert_eq!(a.run("Beater.count", 3), 2);
+
+    // The next build pauses `beat` with another local: its frame's layout moved.
+    let moved = SCRIPT.replace(
+        "            wait every * 0.1s
+",
+        "            let half = every * 0.05s
+            wait half * 2
+",
+    );
+    assert_ne!(moved, SCRIPT);
+    let mut b = Instance::new(&built_from(&moved));
+    b.store.data_mut().states = a.store.data().states.clone();
+    b.store.data_mut().wakes = a.store.data().wakes.clone();
+    b.advance(13, 40);
+    assert_eq!(
+        b.run("Beater.count", 3),
+        2,
+        "the vars came over, the call didn't"
+    );
+    assert_eq!(
+        b.store.data().wakes[&3],
+        -1,
+        "nothing of the handle's waits"
+    );
 }

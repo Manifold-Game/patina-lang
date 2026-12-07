@@ -35,7 +35,8 @@ pub use diag::{Diagnostic, Edit, Fix, Severity};
 pub use interface::Interface;
 pub use items::{
     Assets, Audience, Const, FileItems, FnSig, Got, HandlerSig, Held, Holder, ItemCx, SOURCE,
-    SettingSig, TIMER_VAR, UnitSig, UpgradeSig, VarSig, file_items,
+    SettingSig, TIMER_VAR, UnitSig, UpgradeSig, VarSig, file_items, timer_body_name,
+    timer_task_var,
 };
 pub use kinds::{KindId, UnitExt};
 pub use prelude::HostPrelude;

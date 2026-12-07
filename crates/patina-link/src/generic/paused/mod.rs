@@ -8,7 +8,7 @@
 //!
 //! - **a task table** in the run's heap: one record per task of the run's handle,
 //!   decoded from each unit's saved state when the run starts ([`section`]), added
-//!   to by `start` ([`patina_ir::lower::SPAWN`]) and encoded back into the unit's
+//!   to by `start` ([`patina_ir::lower::START_TASK`]) and encoded back into the unit's
 //!   state when the run ends;
 //! - **the pass** a `resume` export runs: every task due at the host's `now`,
 //!   in the order the tasks were started, each resumed from its frames, then kept
@@ -36,7 +36,7 @@ mod section;
 use patina_host::BindingId;
 use patina_ir::build::{FnBuilder, i32c, i64c, l};
 use patina_ir::frame::FrameLayout;
-use patina_ir::lower::{HANDLER_PREFIX, SPAWN, ctx_offset, task_rt};
+use patina_ir::lower::{HANDLER_PREFIX, START_TASK, ctx_offset, task_rt};
 use patina_ir::{
     BinOp, Callee, DataId, Expr, Function, GlobalId, Inst, Local, MemTy, Module, Operand, ValTy,
     runtime, suspend,
@@ -131,6 +131,9 @@ pub(super) struct Paused<'a> {
     room: GlobalId,
     /// Each unit's count of starts, eight bytes apiece.
     counts: GlobalId,
+    /// Whether reading the run's state dropped a paused call (its code moved, or its
+    /// bytes were wrong): the host's wake is then stale, and is told again.
+    dropped: GlobalId,
     /// The task runtime's state block, while a task runs.
     pub(super) state: GlobalId,
 }
@@ -183,8 +186,8 @@ impl<'a> Paused<'a> {
         let mut timers = Vec::new();
         for (ci, (c, layout)) in units.iter().zip(layouts).enumerate() {
             for h in c.handlers.iter().filter(|h| h.every.is_some()) {
-                let body = patina_sema::items::timer_body_name(&h.qualified);
-                let var = patina_sema::items::timer_task_var(&h.qualified);
+                let body = patina_sema::timer_body_name(&h.qualified);
+                let var = patina_sema::timer_task_var(&h.qualified);
                 if let (true, Some(vi)) = (
                     c.fns.iter().any(|f| f.qualified == body),
                     c.vars.iter().position(|v| v.name == var),
@@ -211,6 +214,7 @@ impl<'a> Paused<'a> {
             len: m.global(0),
             room: m.global(0),
             counts: m.global(0),
+            dropped: m.global(0),
             state: m.global(0),
         }))
     }
@@ -232,7 +236,7 @@ impl<'a> Paused<'a> {
         out.extend([
             self.clear(),
             self.push(),
-            self.spawn(),
+            self.start_task(),
             self.cancel(),
             again(),
             fail_here(),
@@ -254,6 +258,20 @@ impl<'a> Paused<'a> {
 
     /// At a run's end: the host told the handle's earliest wake, when it is no
     /// longer `before` (what it was when the run's tasks were loaded).
+    /// The wake to compare the run's end with, once its state is read: the
+    /// earliest, or -2 (never a wake, so the end tells the host whatever it is)
+    /// when the host must hear it (`always`, after a load) or reading the state
+    /// dropped a paused call the host was told of.
+    pub(super) fn before(&self, b: &mut FnBuilder, always: bool) -> Local {
+        let at = match always {
+            true => b.set(ValTy::I64, Expr::Op(i64c(-2))),
+            false => b.call_fn(EARLIEST, vec![], &[ValTy::I64])[0],
+        };
+        let dropped = b.bin32(BinOp::Ne, Operand::Global(self.dropped), i32c(0));
+        b.if_(l(dropped), |b| b.assign(at, Expr::Op(i64c(-2))));
+        at
+    }
+
     pub(super) fn tell(&self, b: &mut FnBuilder, before: Local, handle: &Operand) {
         let after = b.call_fn(EARLIEST, vec![], &[ValTy::I64])[0];
         let changed = b.bin64(BinOp::Ne, l(before), l(after));
@@ -288,7 +306,7 @@ impl<'a> Paused<'a> {
     /// read.
     fn clear(&self) -> Function {
         let mut b = FnBuilder::new(CLEAR, vec![], vec![]);
-        for g in [self.table, self.len, self.room] {
+        for g in [self.table, self.len, self.room, self.dropped] {
             b.emit(Inst::SetGlobal(g, i32c(0)));
         }
         let size = (self.units.max(1) * 8) as i32;
@@ -354,12 +372,12 @@ impl<'a> Paused<'a> {
         b.store(MemTy::I32, l(rec), DUE, i32c(0));
     }
 
-    /// `start f(…)` ([`SPAWN`]): `spawn(unit, owner, function, site, layout, locals,
+    /// `start f(…)` ([`START_TASK`]): `spawn(unit, owner, function, site, layout, locals,
     /// len) -> task`, a task of the unit's whose one frame is the function's start,
     /// due at the next resume. Its id is the unit's prefix and its next count.
-    fn spawn(&self) -> Function {
+    fn start_task(&self) -> Function {
         let mut b = FnBuilder::new(
-            SPAWN,
+            START_TASK,
             vec![
                 ValTy::I32,
                 ValTy::I64,

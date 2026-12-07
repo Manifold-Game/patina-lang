@@ -7,7 +7,7 @@ use patina_backend::PreludeSource;
 use patina_host::{BindingId, HostBundle};
 use patina_sema::HostPrelude;
 use patina_wasm::abi::Layouts;
-use wit_parser::{Resolve, Type, TypeDefKind, WorldId, WorldItem, WorldKey};
+use wit_parser::{Resolve, Type, TypeDefKind, WorldId};
 
 use crate::abi::{self, CallPlan, shape::unalias};
 
@@ -218,15 +218,7 @@ fn check_entry(
     entry: &str,
     by_handle: bool,
 ) -> Result<(), String> {
-    let w = &resolve.worlds[world];
-    let f = w
-        .exports
-        .iter()
-        .find_map(|(k, item)| match (k, item) {
-            (WorldKey::Name(n), WorldItem::Function(f)) if n == entry => Some(f),
-            _ => None,
-        })
-        .ok_or_else(|| format!("world `{}` exports no function `{entry}`", w.name))?;
+    let f = super::tasks_load::export(resolve, world, entry)?;
     let wanted = 1 + usize::from(by_handle);
     let takes_name = f.params.len() == wanted && unalias(resolve, &f.params[0].ty) == Type::String;
     let takes_handle =

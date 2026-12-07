@@ -358,11 +358,7 @@ impl Around<'_> {
             paused: self.paused,
         };
         let started = self.keeping.begin(b, m, &scope);
-        let before = self.paused.map(|_| match always {
-            // No wake is -1, so -2 is never the one there is.
-            true => b.set(ValTy::I64, patina_ir::Expr::Op(i64c(-2))),
-            false => b.call_fn(paused::EARLIEST, vec![], &[ValTy::I64])[0],
-        });
+        let before = self.paused.map(|p| p.before(b, always));
         body(b, m, ctx);
         let carried = started.carried();
         self.events.hear_all(b, l(ctx), handle, carried.as_ref());

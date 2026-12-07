@@ -53,6 +53,7 @@ pub(super) fn decode(p: &Paused<'_>) -> Function {
     b.assign(q, Expr::Bin(BinOp::Add, ValTy::I32, l(q), i32c(8)));
     let bad = b.set(ValTy::I32, Expr::Op(i32c(0)));
     let t = b.set(ValTy::I32, Expr::Op(i32c(0)));
+    let kept = b.set(ValTy::I32, Expr::Op(i32c(0)));
     b.loop_(|b| {
         let done = b.bin32(BinOp::GeS, l(t), l(n));
         let have = left(b);
@@ -110,6 +111,7 @@ pub(super) fn decode(p: &Paused<'_>) -> Function {
         });
         b.emit(Inst::BrIf(l(bad), 1));
         b.if_(l(known), |b| {
+            b.assign(kept, Expr::Bin(BinOp::Add, ValTy::I32, l(kept), i32c(1)));
             let rec = b.call_fn(PUSH, vec![], &[ValTy::I32])[0];
             Paused::fill(
                 b,
@@ -125,6 +127,10 @@ pub(super) fn decode(p: &Paused<'_>) -> Function {
         b.assign(t, Expr::Bin(BinOp::Add, ValTy::I32, l(t), i32c(1)));
         b.emit(Inst::Br(0));
     });
+    // A task not kept (its code moved, or its bytes ended short) was one the host
+    // was told of.
+    let lost = b.bin32(BinOp::LtS, l(kept), l(n));
+    b.if_(l(lost), |b| b.emit(Inst::SetGlobal(p.dropped, i32c(1))));
     b.ret(vec![]);
     b.finish()
 }
