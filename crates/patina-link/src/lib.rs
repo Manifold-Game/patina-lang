@@ -11,6 +11,7 @@
 //! - [`wire`]: language values across a call between mods, as postcard;
 //! - [`start`]: a member's starting value, as cells and as bytes;
 //! - [`state`]: a unit's vars as bytes, kept between calls while the heap resets;
+//! - [`carry`]: what saved vars become in another build of their unit;
 //! - [`finish`]: the end of a link, before the module is encoded;
 //! - [`rewrite`]: a walk that rewrites a body's host instructions, at any depth;
 //! - [`scan`]: what a body or a module calls, read at any depth;
@@ -26,6 +27,7 @@
 //! so that the database and the language server, which only check, need none of it.
 
 pub mod abi;
+pub mod carry;
 pub mod codec;
 pub mod entries;
 pub mod finish;

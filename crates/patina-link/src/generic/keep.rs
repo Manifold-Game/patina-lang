@@ -7,8 +7,9 @@
 //!
 //! - **In the module** ([`Keeping::InModule`]), for a host whose units are
 //!   singletons (the toy): every unit's bytes in one blob, in a region of memory the
-//!   heap goes around ([`patina_ir::runtime::Kept`]). The first run loads persisted
-//!   vars instead; every run after decodes the blob.
+//!   heap goes around ([`patina_ir::runtime::Kept`]), each a record under the key of
+//!   its unit's name ([`state::FIND`]), so another build finds each unit's by name.
+//!   The first run loads persisted vars instead; every run after decodes the blob.
 //! - **In the host** ([`Keeping::ByHost`]), for a host that runs a copy of each unit
 //!   for each handle it is attached to (`guest.instances`): a run for a handle asks
 //!   the host for each attached unit's bytes for that handle, and gives back those
@@ -24,16 +25,16 @@
 
 use std::collections::BTreeMap;
 
-use patina_ir::build::{FnBuilder, i32c, l};
+use patina_ir::build::{FnBuilder, i32c, i64c, l};
 use patina_ir::frame::FrameLayout;
 use patina_ir::runtime::{self, Kept};
 use patina_ir::{BinOp, Callee, Function, GlobalId, Inst, Local, MemTy, Module, Operand, ValTy};
-use patina_sema::UnitSig;
+use patina_sema::{HostPrelude, UnitSig};
 use patina_wasm::abi::CoreSig;
 
 use super::paused::{self, Paused};
 use super::{GenericBackend, guest};
-use crate::state;
+use crate::{carry, state};
 
 /// `patina.generic.state_load(unit, unit_len, handle) -> (some, bytes, len)`.
 pub(super) const LOAD: &str = "patina.generic.state_load";
@@ -210,7 +211,12 @@ impl<'a> Keeping<'a> {
 
     /// The runtime's allocator and reset for this keeping, and the functions that
     /// encode and decode each unit's state, the codecs' own, and the host's glue.
-    pub(super) fn functions(&self, units: &[UnitSig], layouts: &[FrameLayout]) -> Vec<Function> {
+    pub(super) fn functions(
+        &self,
+        units: &[UnitSig],
+        layouts: &[FrameLayout],
+        prelude: &HostPrelude,
+    ) -> Vec<Function> {
         let mut out = match self {
             Keeping::InModule(k, _) => {
                 let mut fs: Vec<Function> = runtime::functions()
@@ -230,8 +236,8 @@ impl<'a> Keeping<'a> {
             }
         };
         for (ci, (c, layout)) in units.iter().zip(layouts).enumerate() {
-            out.push(state::encoder(&encode_name(ci), c, layout));
-            out.push(state::decoder(&decode_name(ci), c, layout));
+            out.push(state::encoder(&encode_name(ci), c, layout, prelude));
+            out.push(state::decoder(&decode_name(ci), c, layout, prelude));
         }
         out.extend(state::runtime_fns());
         out
@@ -263,15 +269,19 @@ impl<'a> Keeping<'a> {
                 b.if_else(
                     l(kept),
                     |b| {
-                        let q = b.set(ValTy::I32, patina_ir::Expr::Op(Operand::Global(k.lo)));
+                        // Each unit's record, by its name's key: a unit the blob
+                        // doesn't have (one added since it was saved) starts fresh.
                         for ci in kept_units(units, paused) {
-                            let n = b.load(MemTy::I32, l(q), 0);
-                            let at = b.bin32(BinOp::Add, l(q), i32c(4));
-                            let f = frame(b, ci);
-                            let tasks = paused.map(|_| Tasks::Own);
-                            decode_unit(b, ci, &units[ci], at, n, f, tasks);
-                            let next = b.bin32(BinOp::Add, l(at), l(n));
-                            b.assign(q, patina_ir::Expr::Op(l(next)));
+                            let key = i64c(carry::key(&units[ci].name) as i64);
+                            let lo = Operand::Global(k.lo);
+                            let hi = Operand::Global(k.hi);
+                            let r = b.call_fn(state::FIND, vec![lo, hi, key], &[ValTy::I32; 2]);
+                            let found = b.bin32(BinOp::Ne, l(r[0]), i32c(0));
+                            b.if_(l(found), |b| {
+                                let f = frame(b, ci);
+                                let tasks = paused.map(|_| Tasks::Own);
+                                decode_unit(b, ci, &units[ci], r[0], r[1], f, tasks);
+                            });
                         }
                     },
                     // The first run: the persisted vars, from the host.
@@ -320,24 +330,31 @@ impl<'a> Keeping<'a> {
         let frame = |b: &mut FnBuilder, ci: usize| b.load(MemTy::I32, l(ctx), (ci * 4) as u32);
         match self {
             Keeping::InModule(k, _) => {
-                // Every unit's bytes, then one blob of them, each after its length.
+                // Every unit's bytes, then one blob of them, each a record: its
+                // unit's key and its length first.
                 let mut parts = Vec::new();
                 let total = b.set(ValTy::I32, patina_ir::Expr::Op(i32c(0)));
                 for ci in kept_units(units, paused) {
                     let f = frame(b, ci);
                     let r = encode_unit(b, ci, &units[ci], f, paused, None);
-                    let more = b.bin32(BinOp::Add, l(r[1]), i32c(4));
+                    let more = b.bin32(BinOp::Add, l(r[1]), i32c(state::RECORD_HEAD));
                     b.assign(
                         total,
                         patina_ir::Expr::Bin(BinOp::Add, ValTy::I32, l(total), l(more)),
                     );
-                    parts.push((r[0], r[1]));
+                    parts.push((ci, r[0], r[1]));
                 }
                 let blob = b.call_fn(runtime::ALLOC, vec![l(total), i32c(8)], &[ValTy::I32])[0];
                 let q = b.set(ValTy::I32, patina_ir::Expr::Op(l(blob)));
-                for (p, n) in parts {
-                    b.store(MemTy::I32, l(q), 0, l(n));
-                    let at = b.bin32(BinOp::Add, l(q), i32c(4));
+                for (ci, p, n) in parts {
+                    b.store(
+                        MemTy::I64,
+                        l(q),
+                        0,
+                        i64c(carry::key(&units[ci].name) as i64),
+                    );
+                    b.store(MemTy::I32, l(q), 8, l(n));
+                    let at = b.bin32(BinOp::Add, l(q), i32c(state::RECORD_HEAD));
                     b.emit(Inst::Copy {
                         dst: l(at),
                         src: l(p),

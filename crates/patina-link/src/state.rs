@@ -9,37 +9,38 @@
 //! of the module's memory, and hands an instance host's to the host
 //! ([`crate::generic`]).
 //!
-//! The format is the postcard of the cell codecs ([`crate::codec`]), var after var in
-//! the unit's order, after eight bytes that name the unit's shape ([`shape_hash`]):
-//! bytes written by another shape of the unit (a script edited since) don't decode,
-//! and the frame keeps its starting values. Settings aren't kept: code can't change
-//! them, so a fresh frame has them.
+//! The format is eight bytes that name it ([`MAGIC`]), then a **record** for each
+//! var: the key of its name (`u64`, [`carry::key`]), the length of the rest (`u32`),
+//! the key of its type written deeply (`u64`, [`carry::deep`]), and its value, the
+//! postcard of the cell codecs ([`crate::codec`]). Another build of the unit reads
+//! each of its vars from the record of its name, or of an old name (`was`), and
+//! keeps, widens or starts it again as [`crate::carry`] says; bytes of another
+//! format read as none, and every var starts again. Settings aren't kept: code can't
+//! change them, so a fresh frame has them.
 
 use patina_ir::build::{FnBuilder, i32c, i64c, l};
 use patina_ir::frame::{FrameLayout, SLOT, Stored, stored};
-use patina_ir::{BinOp, Function, Local, MemTy, UnOp, ValTy, runtime};
-use patina_sema::{Ty, UnitSig};
+use patina_ir::{BinOp, Function, Inst, Local, MemTy, UnOp, ValTy, runtime};
+use patina_sema::{HostPrelude, Ty, UnitSig};
 
+use crate::carry::{self, Carry};
 use crate::codec::{
     VARINT_WRITE, advance, cells_size, decode_cells, decode_list, decode_map, encode_cells,
     encode_map, encode_rows, map_size, read_varint, read_varint32, rows_size,
 };
 
-/// The eight bytes the state of `unit` starts with: a hash of its name and each
-/// var's name and type, in order (FNV-1a). Two builds of a unit whose vars are the
-/// same read each other's state.
-pub fn shape_hash(unit: &UnitSig) -> u64 {
-    let mut text = unit.name.clone();
-    for v in &unit.vars {
-        text.push_str(&format!("\n{}: {}", v.name, v.ty));
-    }
-    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    for byte in text.bytes() {
-        h ^= u64::from(byte);
-        h = h.wrapping_mul(0x0100_0000_01b3);
-    }
-    h
-}
+/// The eight bytes a unit's state starts with: this format's name
+/// (`patina-state 2`, FNV-1a).
+pub const MAGIC: u64 = 0xc7d5_c391_4e17_0a5a;
+
+/// `patina.state.find(at, end, key) -> (bytes, len)`: the record of `key` among the
+/// records from `at` to `end` (each a `u64` key, a `u32` length and that many
+/// bytes): where its bytes are and their length, or `(0, 0)` when none has it or the
+/// records say more than they hold.
+pub const FIND: &str = "patina.state.find";
+
+/// A record's bytes before its own: its key and its length.
+pub const RECORD_HEAD: i32 = 12;
 
 /// Whether a var of type `ty` can be kept as bytes, or why not.
 ///
@@ -102,12 +103,18 @@ fn form(ty: Ty) -> Form {
 }
 
 /// `name(frame) -> (bytes, len)`: the state of `unit`, whose frame is laid out as
-/// `layout`, in the call's heap.
-pub fn encoder(name: &str, unit: &UnitSig, layout: &FrameLayout) -> Function {
+/// `layout`, in the call's heap; its types read in `prelude`.
+pub fn encoder(
+    name: &str,
+    unit: &UnitSig,
+    layout: &FrameLayout,
+    prelude: &HostPrelude,
+) -> Function {
     let mut b = FnBuilder::new(name, vec![ValTy::I32], vec![ValTy::I32, ValTy::I32]);
     let f = b.param(0);
     // The most the vars take: ten bytes an int, eight a float, five an enum case,
-    // one a bool, five and the bytes a string; a list's and a map's rows.
+    // one a bool, five and the bytes a string; a list's and a map's rows; and each
+    // record's head and type.
     let size = b.set(ValTy::I32, patina_ir::Expr::Op(i32c(8)));
     for (i, v) in unit.vars.iter().enumerate() {
         let offset = layout.var(i).offset;
@@ -126,17 +133,32 @@ pub fn encoder(name: &str, unit: &UnitSig, layout: &FrameLayout) -> Function {
             }
             Form::Plain(_) => i32c(10),
         };
+        let add = b.bin32(BinOp::Add, add, i32c(RECORD_HEAD + 8));
         b.assign(
             size,
-            patina_ir::Expr::Bin(BinOp::Add, ValTy::I32, l(size), add),
+            patina_ir::Expr::Bin(BinOp::Add, ValTy::I32, l(size), l(add)),
         );
     }
     let buf = b.call_fn(runtime::ALLOC, vec![l(size), i32c(8)], &[ValTy::I32])[0];
     let p = b.set(ValTy::I32, patina_ir::Expr::Op(l(buf)));
-    b.store(MemTy::I64, l(p), 0, i64c(shape_hash(unit) as i64));
+    b.store(MemTy::I64, l(p), 0, i64c(MAGIC as i64));
     advance(&mut b, p, i32c(8));
     for (i, v) in unit.vars.iter().enumerate() {
+        b.store(MemTy::I64, l(p), 0, i64c(carry::key(&v.name) as i64));
+        let head = b.set(ValTy::I32, patina_ir::Expr::Op(l(p)));
+        let ty = carry::deep(v.ty, prelude);
+        b.store(
+            MemTy::I64,
+            l(p),
+            RECORD_HEAD as u32,
+            i64c(carry::key(&ty) as i64),
+        );
+        advance(&mut b, p, i32c(RECORD_HEAD + 8));
         encode_var(&mut b, v.ty, p, f, layout.var(i).offset);
+        // The record's length: from after its head to here.
+        let from = b.bin32(BinOp::Add, l(head), i32c(RECORD_HEAD));
+        let len = b.bin32(BinOp::Sub, l(p), l(from));
+        b.store(MemTy::I32, l(head), 8, l(len));
     }
     let len = b.bin32(BinOp::Sub, l(p), l(buf));
     b.ret(vec![l(buf), l(len)]);
@@ -207,10 +229,16 @@ fn write_f64(b: &mut FnBuilder, p: Local, f: Local, at: u32) {
 }
 
 /// `name(bytes, len, frame) -> ok`: the state of `unit`, whose frame is laid out as
-/// `layout`, into the frame; 0, the frame untouched, when the bytes are of another
-/// shape of the unit (or none). A text's bytes are left where they are, so the
-/// bytes must outlive the run.
-pub fn decoder(name: &str, unit: &UnitSig, layout: &FrameLayout) -> Function {
+/// `layout`, into the frame, each var from the record of its name or an old name,
+/// carried as [`crate::carry`] says; a var no record holds keeps its starting value.
+/// 0, the frame untouched, when the bytes are of no state this format writes (or
+/// none). A text's bytes are left where they are, so the bytes must outlive the run.
+pub fn decoder(
+    name: &str,
+    unit: &UnitSig,
+    layout: &FrameLayout,
+    prelude: &HostPrelude,
+) -> Function {
     let mut b = FnBuilder::new(
         name,
         vec![ValTy::I32, ValTy::I32, ValTy::I32],
@@ -219,15 +247,71 @@ pub fn decoder(name: &str, unit: &UnitSig, layout: &FrameLayout) -> Function {
     let (p, n, f) = (b.param(0), b.param(1), b.param(2));
     let short = b.bin32(BinOp::LtU, l(n), i32c(8));
     b.if_(l(short), |b| b.ret(vec![i32c(0)]));
-    let hash = b.load(MemTy::I64, l(p), 0);
-    let other = b.bin64(BinOp::Ne, l(hash), i64c(shape_hash(unit) as i64));
+    let magic = b.load(MemTy::I64, l(p), 0);
+    let other = b.bin64(BinOp::Ne, l(magic), i64c(MAGIC as i64));
     b.if_(l(other), |b| b.ret(vec![i32c(0)]));
-    advance(&mut b, p, i32c(8));
+    let start = b.bin32(BinOp::Add, l(p), i32c(8));
+    let end = b.bin32(BinOp::Add, l(p), l(n));
     for (i, v) in unit.vars.iter().enumerate() {
-        decode_var(&mut b, v.ty, p, f, layout.var(i).offset);
+        let offset = layout.var(i).offset;
+        let at = b.set(ValTy::I32, patina_ir::Expr::Op(i32c(0)));
+        let len = b.set(ValTy::I32, patina_ir::Expr::Op(i32c(0)));
+        for name in std::iter::once(&v.name).chain(&v.was) {
+            let none = b.bin32(BinOp::Eq, l(at), i32c(0));
+            b.if_(l(none), |b| {
+                let key = i64c(carry::key(name) as i64);
+                let r = b.call_fn(FIND, vec![l(start), l(end), key], &[ValTy::I32; 2]);
+                b.assign(at, patina_ir::Expr::Op(l(r[0])));
+                b.assign(len, patina_ir::Expr::Op(l(r[1])));
+            });
+        }
+        let typed = b.bin32(BinOp::GeU, l(len), i32c(8));
+        let found = b.bin32(BinOp::Ne, l(at), i32c(0));
+        let found = b.bin32(BinOp::And, l(found), l(typed));
+        b.if_(l(found), |b| {
+            let saved = b.load(MemTy::I64, l(at), 0);
+            let q = b.bin32(BinOp::Add, l(at), i32c(8));
+            let rest = b.bin32(BinOp::Sub, l(len), i32c(8));
+            for (ty, how) in carry::sources(v.ty, prelude) {
+                let is = b.bin64(BinOp::Eq, l(saved), i64c(carry::key(&ty) as i64));
+                b.if_(l(is), |b| carry_var(b, v.ty, how, [q, rest], f, offset));
+            }
+        });
     }
     b.ret(vec![i32c(1)]);
     b.finish()
+}
+
+/// A saved value at `q` (`rest` bytes) into the var of type `ty` at `offset` of frame
+/// `f`, carried as `how` says.
+fn carry_var(b: &mut FnBuilder, ty: Ty, how: Carry, [q, rest]: [Local; 2], f: Local, offset: u32) {
+    let p = b.set(ValTy::I32, patina_ir::Expr::Op(l(q)));
+    match how {
+        Carry::Same => decode_var(b, ty, p, f, offset),
+        Carry::IntToFloat => {
+            let u = read_varint(b, p);
+            let half = b.bin64(BinOp::ShrU, l(u), i64c(1));
+            let low = b.bin64(BinOp::And, l(u), i64c(1));
+            let neg = b.bin64(BinOp::Sub, i64c(0), l(low));
+            let v = b.bin64(BinOp::Xor, l(half), l(neg));
+            let x = b.un(UnOp::I64ToF64, ValTy::I64, l(v));
+            b.store(MemTy::F64, l(f), offset, l(x));
+        }
+        // A `T?` is a byte that says it holds one, then the `T`.
+        Carry::Optional => {
+            let n = b.bin32(BinOp::Add, l(rest), i32c(1));
+            let buf = b.call_fn(runtime::ALLOC, vec![l(n), i32c(8)], &[ValTy::I32])[0];
+            b.store(MemTy::U8, l(buf), 0, i32c(1));
+            let body = b.bin32(BinOp::Add, l(buf), i32c(1));
+            b.emit(Inst::Copy {
+                dst: l(body),
+                src: l(q),
+                len: l(rest),
+            });
+            b.assign(p, patina_ir::Expr::Op(l(buf)));
+            decode_var(b, ty, p, f, offset);
+        }
+    }
 }
 
 /// One var's value, read at `p` into `offset` of frame `f`.
@@ -278,11 +362,39 @@ fn read_f64(b: &mut FnBuilder, p: Local, f: Local, at: u32) {
     b.store(MemTy::F64, l(f), at, l(v));
 }
 
+/// [`FIND`].
+pub fn find() -> Function {
+    let mut b = FnBuilder::new(
+        FIND,
+        vec![ValTy::I32, ValTy::I32, ValTy::I64],
+        vec![ValTy::I32, ValTy::I32],
+    );
+    let (p, end, key) = (b.param(0), b.param(1), b.param(2));
+    b.loop_(|b| {
+        let body = b.bin32(BinOp::Add, l(p), i32c(RECORD_HEAD));
+        let past = b.bin32(BinOp::LtU, l(end), l(body));
+        b.if_(l(past), |b| b.ret(vec![i32c(0), i32c(0)]));
+        let k = b.load(MemTy::I64, l(p), 0);
+        let n = b.load(MemTy::I32, l(p), 8);
+        let room = b.bin32(BinOp::Sub, l(end), l(body));
+        let over = b.bin32(BinOp::LtU, l(room), l(n));
+        b.if_(l(over), |b| b.ret(vec![i32c(0), i32c(0)]));
+        let is = b.bin64(BinOp::Eq, l(k), l(key));
+        b.if_(l(is), |b| b.ret(vec![l(body), l(n)]));
+        let next = b.bin32(BinOp::Add, l(body), l(n));
+        b.assign(p, patina_ir::Expr::Op(l(next)));
+        b.emit(Inst::Br(0));
+    });
+    b.ret(vec![i32c(0), i32c(0)]);
+    b.finish()
+}
+
 /// The functions the codecs call, which a module that keeps state needs once.
 pub fn runtime_fns() -> Vec<Function> {
     vec![
         crate::codec::varint_read(),
         crate::codec::varint_read_rows(),
         crate::codec::varint_write(),
+        find(),
     ]
 }

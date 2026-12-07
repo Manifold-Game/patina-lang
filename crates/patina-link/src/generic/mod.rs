@@ -45,7 +45,11 @@
 //! - a paused call waits for an event of its own carrier's units (`wait opened`,
 //!   `wait door.opened`) or one the host fires (`wait knock`), alone, with
 //!   `at_most:`, or as an arm of `wait first`: the run that hears it wakes the call,
-//!   which takes it at the next resume ([`paused`]).
+//!   which takes it at the next resume ([`paused`]);
+//! - state saved by another build of the mod is carried into this one: each var by
+//!   its name or an old name, kept, widened or started again ([`crate::carry`]), and
+//!   each paused call where this build has its wait; [`GenericLinked::carried_from`]
+//!   says what became of them, for a host that swaps a running mod's code.
 //!
 //! What it doesn't do yet: a wait for another carrier's event, `random`, conserved
 //! values, calls into another mod, vars beyond plain values, and upgrades. It says so in the prelude it
@@ -90,6 +94,13 @@ pub const DEBUG_SECTION: &str = "patina.debug";
 #[derive(Clone, Debug)]
 pub struct GenericLinked {
     pub units: Vec<patina_sema::UnitSig>,
+    /// Each unit's vars as another build reads them: what a host compares when it
+    /// loads state another build saved, or swaps a running mod's code
+    /// ([`GenericLinked::carried_from`]).
+    pub shapes: Vec<crate::carry::UnitShape>,
+    /// The mod's waits: where a paused call may be stopped, which another build
+    /// must have for the call to go on there.
+    pub waits: Vec<crate::carry::WaitShape>,
 }
 
 impl GenericLinked {
@@ -97,6 +108,17 @@ impl GenericLinked {
     /// its.
     pub fn of(linked: &Linked) -> Option<&GenericLinked> {
         linked.host.downcast_ref()
+    }
+
+    /// What this build makes of the state `old` saved, var by var, as its decoders
+    /// carry it ([`crate::carry::carry`]), then the functions whose paused calls
+    /// it drops ([`crate::carry::paused_dropped`]): the notes a host shows when it
+    /// swaps `old`'s code for this one's, or loads `old`'s saved state. A var kept
+    /// as it was says nothing.
+    pub fn carried_from(&self, old: &GenericLinked) -> Vec<crate::carry::Carried> {
+        let mut out = crate::carry::carry(&old.shapes, &self.shapes);
+        out.extend(crate::carry::paused_dropped(&old.waits, &self.waits));
+        out
     }
 }
 
@@ -201,6 +223,7 @@ pub(super) fn limits(
 ) -> Limits {
     let mut lacks: BTreeSet<Lack> = [
         Lack::CarrierEventWaits,
+        Lack::CarrierCallWaits,
         Lack::Random,
         Lack::Conserved,
         Lack::ModCalls,

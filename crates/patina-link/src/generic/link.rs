@@ -86,7 +86,8 @@ pub(super) fn link(be: &GenericBackend, input: &LinkInput<'_>) -> Result<Linked,
         &lowered,
         events.waited_len(),
     )?;
-    m.functions.extend(keeping.functions(units, &layouts));
+    m.functions
+        .extend(keeping.functions(units, &layouts, input.prelude));
     m.imports.extend(keeping.imports());
     if let Some(p) = &paused {
         let fs = p.functions(&mut m);
@@ -207,6 +208,11 @@ pub(super) fn link(be: &GenericBackend, input: &LinkInput<'_>) -> Result<Linked,
         replicated_parts: Vec::new(),
         host: Box::new(super::GenericLinked {
             units: units.to_vec(),
+            shapes: units
+                .iter()
+                .map(|u| crate::carry::UnitShape::of(u, input.prelude))
+                .collect(),
+            waits: crate::carry::WaitShape::of(lowered.iter().copied()),
         }),
     })
 }
