@@ -259,7 +259,7 @@ pub struct HostPrelude {
     /// The screens the mod knows (its own and its dependencies'), each key with what
     /// it is about (`world`, `me`, …): where a screen's close is heard
     /// [C5; items-screens-1].
-    pub screens: Vec<(String, String)>,
+    pub views: Vec<(String, String)>,
     /// The mod's conserved amount types and its dependencies', by name, in the
     /// order a `Ty::Conserved` numbers them: a struct's field may be one
     /// [A6; lang-core-4]. Empty for a host's prelude alone.

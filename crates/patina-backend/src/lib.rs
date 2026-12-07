@@ -48,8 +48,8 @@ pub struct PreludeSource {
     pub text: String,
 }
 
-/// What a screen check sees of the mod ([`HostBackend::check_screens`]).
-pub struct ScreensIn<'a> {
+/// What a screen check sees of the mod ([`HostBackend::check_views`]).
+pub struct ViewsIn<'a> {
     /// The namespace the mod keys its components in.
     pub key_ns: &'a str,
     /// The mod's components, blocks and holders, then its dependencies' `pub`
@@ -58,7 +58,7 @@ pub struct ScreensIn<'a> {
     /// The mod's scripts, by path in the mod (`scripts/counter.pta`).
     pub scripts: &'a BTreeMap<String, String>,
     /// The mod's screen files, by path in the mod (`assets/ui/hud/counter.ui.ron`).
-    pub screens: &'a BTreeMap<String, String>,
+    pub views: &'a BTreeMap<String, String>,
 }
 
 /// What [`HostBackend::fill_names`] sees of the mod.
@@ -143,7 +143,7 @@ pub trait HostBackend: Send + Sync {
     /// there, and sent to the machine that shows it. `memory` is what the backend
     /// kept of the last build ([`HostMemory`]), for an edit that takes away what a
     /// screen showed. The diagnostics follow the mod's own, in the order said.
-    fn check_screens(&self, cx: &ScreensIn<'_>, memory: &mut HostMemory) -> Vec<Diagnostic> {
+    fn check_views(&self, cx: &ViewsIn<'_>, memory: &mut HostMemory) -> Vec<Diagnostic> {
         let _ = (cx, memory);
         Vec::new()
     }

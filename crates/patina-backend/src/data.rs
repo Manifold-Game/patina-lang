@@ -18,16 +18,24 @@ pub struct Written {
 }
 
 /// How a host's data files name the mod's components and state. The language
-/// server reads a mod's screen files and archetype files through it; a host
-/// without such files has none ([`crate::HostBackend::data_files`]).
+/// server reads a mod's view files (files that show the mod's state and bind to
+/// it: Manifold's screens) and archetype files through it; a host without such
+/// files has none ([`crate::HostBackend::data_files`]).
 pub trait DataFiles {
-    /// Each path a screen file `text` binds to the mod's state
-    /// (`game:score.points`, `all(game:score, by: points)`), with where it is.
-    fn screen_bindings(&self, text: &str) -> Vec<(String, TextRange)>;
+    /// Whether the file at `rel` (a path in the mod) is one of the host's view
+    /// files. None is, unless the host says so.
+    fn is_view(&self, rel: &str) -> bool {
+        let _ = rel;
+        false
+    }
 
-    /// The component a screen file `text` shows the state of, when it names one
+    /// Each path a view file `text` binds to the mod's state
+    /// (`game:score.points`, `all(game:score, by: points)`), with where it is.
+    fn view_bindings(&self, text: &str) -> Vec<(String, TextRange)>;
+
+    /// The component a view file `text` shows the state of, when it names one
     /// (Manifold's block screens), with where it is.
-    fn screen_subject(&self, text: &str) -> Option<(String, TextRange)>;
+    fn view_subject(&self, text: &str) -> Option<(String, TextRange)>;
 
     /// Each component key an archetype file `text` writes: a map's key or a
     /// patch's path (`game:magpie--settings`).
