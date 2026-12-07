@@ -61,6 +61,12 @@ pub struct FlatLayout {
     pub vector: bool,
     /// Carried to the host as plain values (postcard), counted by its slots.
     pub plain: bool,
+    /// How a value is kept across a wait, when not as its slots are
+    /// (`patina_host::types::FlatDecl::kept`).
+    pub kept: Option<Vec<patina_host::types::Kept>>,
+    /// What a kept frame's shape says of the value after its name, when it is
+    /// kept so (`patina_host::types::FlatDecl::kept_note`).
+    pub kept_note: Option<String>,
 }
 
 /// A carriage by its name, as a kept frame's layout spells it (`Point`, `Asset`):
@@ -100,6 +106,8 @@ impl Repr {
                         unique: f.unique,
                         vector: f.vector,
                         plain: f.plain,
+                        kept: f.kept.clone(),
+                        kept_note: f.kept_note.clone(),
                     },
                 )));
             }

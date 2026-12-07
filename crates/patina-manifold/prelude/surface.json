@@ -90,7 +90,10 @@
       "hit": {
         "name": "Hit",
         "flat": ["f64", "f64", "f64", "f64", "i32", "i64", "i64", "f64", "f64", "f64",
-                 "i32", "i64", "i64", "i64", "i32", "i32", "i32"]
+                 "i32", "i64", "i64", "i64", "i32", "i32", "i32"],
+        "kept": ["f64", "f64", "f64", "f64", "i32", "handle", "i64", "f64", "f64", "f64",
+                 "i32", "i64", "i64", "i64", "i32", "str"],
+        "kept_note": "by id, with its region"
       },
       "stack": { "name": "Stack", "flat": ["i32", "i32", "i32", "i64"], "unique": true },
       "blockpos": { "name": "BlockPos", "flat": ["i64", "i64", "i64"], "vector": true },

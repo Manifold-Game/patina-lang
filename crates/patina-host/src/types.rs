@@ -78,6 +78,33 @@ pub struct FlatDecl {
     /// Carried to the host as plain values (`"plain"`): it may stand in a struct a
     /// host function takes by bytes, counted by its slots.
     pub plain: bool,
+    /// How a value is kept across a wait, slot by slot, when that is not its slots
+    /// as they are (`"kept": ["f64", "handle", "i64", "i32", "str"]`; [`Kept`]):
+    /// a value holding an entity's handle keeps the lasting id after it, and finds
+    /// the entity again when the frame is read.
+    pub kept: Option<Vec<Kept>>,
+    /// What the shape of a kept frame says of the value after its name, when it is
+    /// kept as `kept` says (`"kept_note": "by id, with its region"`): part of what
+    /// a kept frame's bytes mean, so a frame kept when the layout was another is
+    /// not one of these.
+    pub kept_note: Option<String>,
+}
+
+/// How a flat layout's value keeps its slots across a wait ([`FlatDecl::kept`]).
+/// Each covers one slot, but for [`Kept::Str`], which covers two.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Kept {
+    /// A 32-bit whole number (`"i32"`).
+    I32,
+    /// A 64-bit whole number (`"i64"`).
+    I64,
+    /// A 64-bit float (`"f64"`).
+    F64,
+    /// An entity's handle, not kept: the slot after it is the entity's lasting id,
+    /// which finds it again (`"handle"`).
+    Handle,
+    /// Text: a pointer and a length, kept as the length and the bytes (`"str"`).
+    Str,
 }
 
 /// One machine value of a flat layout.
@@ -226,19 +253,61 @@ fn repr(word: &str, v: &Json) -> Result<ReprDecl, String> {
         })
         .collect::<Result<Vec<_>, _>>()?;
     let flag = |key: &str| v.get(key).and_then(Json::as_bool).unwrap_or(false);
+    let kept = match v.get("kept") {
+        None | Some(Json::Null) => None,
+        Some(k) => Some(kept(word, k)?),
+    };
     let flat = FlatDecl {
         name: v.get("name").and_then(Json::as_str).map(str::to_string),
         slots,
         unique: flag("unique"),
         vector: flag("vector"),
         plain: flag("plain"),
+        kept,
+        kept_note: v
+            .get("kept_note")
+            .and_then(Json::as_str)
+            .map(str::to_string),
     };
     if flat.vector && (flat.slots.len() != 3 || flat.slots.windows(2).any(|w| w[0] != w[1])) {
         return Err(format!(
             "surface: representation `{word}` is a vector of three slots of one kind"
         ));
     }
+    if let Some(kept) = &flat.kept {
+        let covered = kept
+            .iter()
+            .map(|k| if *k == Kept::Str { 2 } else { 1 })
+            .sum::<usize>();
+        if covered != flat.slots.len() {
+            return Err(format!(
+                "surface: representation `{word}`: `kept` covers {covered} slots, not its {}",
+                flat.slots.len()
+            ));
+        }
+    }
     Ok(ReprDecl::Flat(flat))
+}
+
+/// A flat layout's `kept`: a list of the words of [`Kept`].
+fn kept(word: &str, k: &Json) -> Result<Vec<Kept>, String> {
+    let bad = || {
+        format!(
+            "surface: representation `{word}`: `kept` is a list of `i32`, `i64`, `f64`, `handle` and `str`"
+        )
+    };
+    k.as_array()
+        .ok_or_else(bad)?
+        .iter()
+        .map(|p| match p.as_str() {
+            Some("i32") => Ok(Kept::I32),
+            Some("i64") => Ok(Kept::I64),
+            Some("f64") => Ok(Kept::F64),
+            Some("handle") => Ok(Kept::Handle),
+            Some("str") => Ok(Kept::Str),
+            _ => Err(bad()),
+        })
+        .collect()
 }
 
 /// The object `key` of `t`, each word with its value (none: empty).

@@ -65,3 +65,29 @@ fn a_type_section_must_be_consistent() {
         assert!(err.contains(says), "{text}: {err}");
     }
 }
+
+#[test]
+fn a_layout_may_say_how_its_values_are_kept() {
+    let t = read(
+        r#"{ "reprs": { "mark": {
+            "flat": ["f64", "i64", "i64", "i32", "i32"],
+            "kept": ["f64", "handle", "i64", "str"],
+            "kept_note": "by id"
+        } } }"#,
+    )
+    .expect("a layout kept its own way");
+    let Some(ReprDecl::Flat(f)) = t.reprs.get("mark") else {
+        panic!("a flat layout")
+    };
+    assert_eq!(
+        f.kept,
+        Some(vec![Kept::F64, Kept::Handle, Kept::I64, Kept::Str])
+    );
+    assert_eq!(f.kept_note.as_deref(), Some("by id"));
+    for bad in [
+        r#"{ "reprs": { "m": { "flat": ["i64", "i64"], "kept": ["i64"] } } }"#,
+        r#"{ "reprs": { "m": { "flat": ["i64"], "kept": ["pointer"] } } }"#,
+    ] {
+        assert!(read(bad).is_err(), "{bad}");
+    }
+}

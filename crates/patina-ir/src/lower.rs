@@ -19,7 +19,7 @@
 use std::collections::BTreeMap;
 
 use patina_host::surface::ContextEntries;
-use patina_host::types::Slot as LayoutSlot;
+use patina_host::types::{Kept, Slot as LayoutSlot};
 use patina_sema::thir::{
     AmountOp, BinOp as TB, BodyKind, Expr as TE, ExprKind as TK, InterpPart, ListEdit, ListFn,
     LocalId, MapAll, MapOp, Pat, Place, QueryOf, RangeKind, RoundMode, Stmt, StrOp, Trigger,
@@ -443,9 +443,12 @@ pub fn flat(ty: Ty) -> Vec<ValTy> {
         }
         Ty::Str | Ty::Text => vec![ValTy::I32, ValTy::I32],
         Ty::Host(h) => match h.repr {
-            // bridge(stage 5b): a handle's layout is the host's to declare.
+            // A handle's layout is its role's, which the core defines, as it does
+            // the task runtime's that keeps one across a wait: the carrier is its
+            // handle and its lasting id; the narrowed carrier is where it is
+            // connected, its lasting id high and low, and its carrier's handle and
+            // lasting id. A host names the types and their roles, not the layouts.
             Repr::Carrier(_) => vec![ValTy::I64, ValTy::I64],
-            // peer, durable id high and low, and its body's handle and durable id.
             Repr::Narrowed(_) => vec![ValTy::I64; 5],
             // A time of day: whole seconds from midnight.
             Repr::Clock(_) => vec![ValTy::I64],
@@ -9570,26 +9573,20 @@ impl Lw<'_> {
                 Repr::EntityName => vec![Piece::Handle, Piece::Long, Piece::Str],
                 Repr::Placed => vec![Piece::Long],
                 Repr::Unit => vec![],
-                // bridge(stage 5b): a layout's kept pieces are the host's to declare.
-                Repr::Flat(l) if l.word == "hit" => vec![
-                    Piece::Float,
-                    Piece::Float,
-                    Piece::Float,
-                    Piece::Float,
-                    Piece::Int,
-                    Piece::Handle,
-                    Piece::Long,
-                    Piece::Float,
-                    Piece::Float,
-                    Piece::Float,
-                    Piece::Int,
-                    Piece::Long,
-                    Piece::Long,
-                    Piece::Long,
-                    // Its region: whether there is one, then its key.
-                    Piece::Int,
-                    Piece::Str,
-                ],
+                // A layout the host keeps its own way: an entity's handle in it
+                // is found again by the lasting id after it.
+                Repr::Flat(l) if l.kept.is_some() => l
+                    .kept
+                    .iter()
+                    .flatten()
+                    .map(|k| match k {
+                        Kept::F64 => Piece::Float,
+                        Kept::I64 => Piece::Long,
+                        Kept::I32 => Piece::Int,
+                        Kept::Handle => Piece::Handle,
+                        Kept::Str => Piece::Str,
+                    })
+                    .collect(),
                 // A held value lasts one run: the checker keeps a stack from a wait.
                 Repr::Flat(l) if l.unique => vec![],
                 Repr::Flat(l) => l

@@ -262,13 +262,17 @@ pub fn type_text(names: &Names, ty: Ty) -> String {
                 .collect::<Vec<_>>()
                 .join(",")
         ),
-        // A hit carries the region of the rig it hit (the owner's decision 6,
-        // 2026-12-04): a frame kept before it had one is not one of these.
-        // bridge(stage 5b): the layout's frame text moves to the host's backend.
-        Ty::Host(h) if h.repr.is_layout("hit") => format!(
-            "{} as {:?} by id, with its region",
+        // A layout the host keeps its own way says how (Manifold's hit, which
+        // carries the region of the rig it hit: a frame kept before it had one is
+        // not one of these).
+        Ty::Host(h) if h.repr.layout().is_some_and(|l| l.kept_note.is_some()) => format!(
+            "{} as {:?} {}",
             named(&names.host_types, h.id, "host"),
+            h.repr,
             h.repr
+                .layout()
+                .and_then(|l| l.kept_note.clone())
+                .unwrap_or_default()
         ),
         Ty::Host(h)
             if matches!(
