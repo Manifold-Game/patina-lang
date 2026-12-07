@@ -1,0 +1,65 @@
+# Agnostic core: where it stands (2026-12-07)
+
+A short status page for the [agnostic-core proposal](2026-12-06-agnostic-core.md). The
+proposal's stage log has the detail: every commit, test count and design call.
+
+## Done
+
+Patina is now a host-neutral language with three hosts. Every stage kept Manifold's
+output byte-identical. The compatibility oracle compiled 261 Manifold sources after each
+stage and found no difference: same diagnostics, same output bytes.
+
+| | Where | Proof |
+|---|---|---|
+| Core language | `patina-lang`, branch `exp/agnostic-core` | 0 test failures; no route to Manifold (`cargo tree -i patina-manifold` is empty) |
+| Toy host | `hosts/toy` (`patina` binary) | 26 programs and 10 deliberate mistakes in `conformance/core`, run on the interpreter, on wasmi and as a wasmtime component, with identical results |
+| Bevy host | `hosts/bevy` (own workspace, Bevy 0.19.1) | 10 headless tests: scripts as components, per-entity state, Transform, time, input, spawn/despawn, waits, and a stopped runaway loop |
+| Manifold host | `Manifold-Game/patina-manifold`, branch `exp/agnostic-core`, pins core by rev | 2,117 tests, 0 failures; oracle zero-diff |
+
+How a host plugs in:
+- **Data:** `host.json` with a `surface` section (its words, kinds, sides, triggers, types, marks), plus WIT and a prelude. A data-only host is complete.
+- **`Dialect`** (optional): checker rules that are too semantic for data.
+- **`HostBackend`:** lowering and linking. `GenericBackend` gives any data-only host
+  canonical-ABI calls from WIT, an instance per handle, bounded memory and paused calls
+  (`wait`, `wait first`, tasks) resumed by the host.
+
+`hosts/toy/README.md` is the guide to describing an engine to Patina, and
+`hosts/bevy/README.md` is the Bevy quick start.
+
+## Not done
+
+- **Manifold words still named in the core.** The guard `crates/patina-syntax/tests/game_words.allow`
+  counts them, and the count may only shrink. Sema has 570, each with a written reason, then
+  db 132, ir 84, lsp 83 and the rest small. The largest groups are the found-block nodes and
+  `ScriptCall` (core features build them), the editor rules, and the side and audience words.
+- **`e2e/manifold` was never re-run.** It needs Enki linked, and its lock didn't resolve against
+  today's engine without a long cold build. Every component Manifold builds is byte-identical
+  to `main`'s (the oracle hashes every output), so runtime behaviour can't differ for the
+  sources the oracle covers. e2e's inline Rust-assembled scripts aren't covered.
+- **Docs.** The language reference, decisions and error catalogue still live in the Manifold
+  repo, worded for Manifold. Rewriting them for the toy host is next before anyone outside
+  reads them.
+- **Generic hosts can't yet:**
+  - wait on events, changes or signals, which are each host's own;
+  - show a readable error for a link refusal (it still shows P0990 "compiler bug");
+  - migrate vars when a script changes (state resets);
+  - hot reload;
+  - reach another entity's script, or run two scripts on one entity (Bevy).
+- **Bevy 0.20** needs Rust 1.97; the repos pin 1.96.
+- **The two internal entry names** `patina.map.find_player` and `patina.task.player_again`
+  keep Manifold words. Renaming them changes built modules, so it waits for a new oracle
+  baseline.
+
+## Decisions taken under the owner's delegation
+
+Each is recorded with its reason in the proposal:
+- The parser recognises host words by shape, not spelling. `every` stays a core word.
+- Who owns a word:
+  - the core keywords, plus the future words `const`, `dyn`, `impl`, `macro`, `static` and
+    `yield`, can't be claimed by a host;
+  - the core takes a new keyword only in a new edition;
+  - conflicting profile declarations are a load error.
+- Conserved values (make, merge, split, burn) are core, not a host op.
+- Each binary registers its host with `main_with`, rather than through dylib plug-ins.
+- Bevy scripts compile at startup. Fuel, not epochs, stops a runaway handler. Instance
+  state belongs to the host.
