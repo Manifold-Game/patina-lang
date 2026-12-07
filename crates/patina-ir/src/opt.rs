@@ -737,15 +737,15 @@ impl Fold {
                     results,
                 });
             }
-            Inst::Amount { op, args, results } => {
+            Inst::Conserved { op, args, results } => {
                 let args = args.into_iter().map(|a| s(st, a)).collect();
                 kill_all(st, &results);
-                out.push(Inst::Amount { op, args, results });
+                out.push(Inst::Conserved { op, args, results });
             }
-            Inst::World { op, args, results } => {
+            Inst::HostOp { op, args, results } => {
                 let args = args.into_iter().map(|a| s(st, a)).collect();
                 kill_all(st, &results);
-                out.push(Inst::World { op, args, results });
+                out.push(Inst::HostOp { op, args, results });
             }
             Inst::Emit {
                 component,
@@ -860,8 +860,8 @@ fn writes(body: &[Inst], into: &mut BTreeSet<u32>) {
             }
             Inst::Call { results, .. }
             | Inst::HostCall { results, .. }
-            | Inst::Amount { results, .. }
-            | Inst::World { results, .. } => into.extend(results.iter().map(|r| r.0)),
+            | Inst::Conserved { results, .. }
+            | Inst::HostOp { results, .. } => into.extend(results.iter().map(|r| r.0)),
             Inst::Block(b) | Inst::Loop(b) => writes(b, into),
             Inst::If {
                 then, otherwise, ..
@@ -1140,8 +1140,8 @@ pub fn operands<'i>(i: &'i Inst, each: &mut dyn FnMut(&'i Operand)) {
         }
         Inst::Call { args, .. }
         | Inst::HostCall { args, .. }
-        | Inst::Amount { args, .. }
-        | Inst::World { args, .. } => args.iter().for_each(each),
+        | Inst::Conserved { args, .. }
+        | Inst::HostOp { args, .. } => args.iter().for_each(each),
         Inst::If { cond, .. } => each(cond),
         Inst::Return(vals) => vals.iter().for_each(each),
         Inst::Fault { subject, text, .. } => {
@@ -1442,8 +1442,8 @@ fn rename(body: &mut [Inst], map: &[Local]) {
             }
             Inst::Call { args, results, .. }
             | Inst::HostCall { args, results, .. }
-            | Inst::Amount { args, results, .. }
-            | Inst::World { args, results, .. } => {
+            | Inst::Conserved { args, results, .. }
+            | Inst::HostOp { args, results, .. } => {
                 args.iter_mut().for_each(o);
                 results.iter_mut().for_each(r);
             }

@@ -243,8 +243,8 @@ impl Cx<'_> {
             Inst::Trap | Inst::Pos(_) => {}
             Inst::HostCall { .. }
             | Inst::Fault { .. }
-            | Inst::Amount { .. }
-            | Inst::World { .. }
+            | Inst::Conserved { .. }
+            | Inst::HostOp { .. }
             | Inst::Emit { .. }
             | Inst::RunBegin
             | Inst::RunEnd { .. } => {

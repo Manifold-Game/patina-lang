@@ -1561,7 +1561,7 @@ impl Glue<'_> {
         Ok(b.finish())
     }
 
-    /// The amount glue every [`patina_ir::Inst::Amount`] lowers to.
+    /// The amount glue every [`patina_ir::Inst::Conserved`] lowers to.
     ///
     /// None of an amount is a held value of its own: the handle 0, which the engine
     /// never gives. The engine has no held value of nothing (it refuses to mint,

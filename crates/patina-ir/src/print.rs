@@ -150,21 +150,23 @@ fn line(out: &mut String, i: &Inst, depth: usize) {
         Inst::Pos(p) => {
             let _ = writeln!(out, "{pad}# line {}:{}", p.line, p.col);
         }
-        Inst::Amount { op, args, results } => {
+        Inst::Conserved { op, args, results } => {
             let rs: Vec<String> = results.iter().map(|r| format!("%{}", r.0)).collect();
             let _ = writeln!(
                 out,
-                "{pad}[{}] = amount {op:?}({})",
+                "{pad}[{}] = conserved {op:?}({})",
                 rs.join(", "),
                 ops(args)
             );
         }
-        Inst::World { op, args, results } => {
+        Inst::HostOp { op, args, results } => {
             let rs: Vec<String> = results.iter().map(|r| format!("%{}", r.0)).collect();
             let _ = writeln!(
                 out,
-                "{pad}[{}] = world {op:?}({})",
+                "{pad}[{}] = host {} {:?}({})",
                 rs.join(", "),
+                op.name,
+                op.imm,
                 ops(args)
             );
         }

@@ -128,8 +128,8 @@ fn machine(mut m: Module) -> Result<(Module, Vec<String>), String> {
                     otherwise: walk(f, otherwise, defined, imports, reasons)?,
                 }),
                 i @ (Inst::HostCall { .. }
-                | Inst::Amount { .. }
-                | Inst::World { .. }
+                | Inst::Conserved { .. }
+                | Inst::HostOp { .. }
                 | Inst::Emit { .. }) => {
                     return Err(format!(
                         "a host instruction the fuzz host has no answer for: {i:?}"

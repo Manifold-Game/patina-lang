@@ -114,7 +114,7 @@ fn a_gift_goes_by_the_delivery_rule() {
 use patina_interp::scripted::{Cx, Scripted};
 use patina_interp::{Machine, Trap, Val};
 use patina_ir::build::{FnBuilder, i32c, i64c, l};
-use patina_ir::{BinOp, Inst, Module, Operand, ValTy, WorldInst};
+use patina_ir::{BinOp, HostOp, Imm, Inst, Module, Operand, ValTy, host_ops};
 use patina_manifold::bindings::Lowering;
 use patina_manifold::blocks::{
     CELL_SIZE, CELL_SPACE_HIGH, CELL_SPACE_LOW, CELL_TYPE, CELL_VALUE, CELL_X, CELL_Y, CELL_Z,
@@ -150,13 +150,10 @@ fn block_module() -> (Module, patina_ir::GlobalId) {
     let mut m = Module::new();
     m.functions.extend(patina_ir::runtime::functions());
     let bundle = m.global(0);
-    let world = |op: WorldInst, args: Vec<Operand>, results| Inst::World { op, args, results };
-    let stage = || WorldInst::GetProp {
-        name: "stage".into(),
-    };
-    let set_stage = || WorldInst::SetProp {
-        name: "stage".into(),
-    };
+    let world = |op: HostOp, args: Vec<Operand>, results| Inst::HostOp { op, args, results };
+    let prop = |op: &str, name: &str| HostOp::new(op, vec![Imm::Text(name.into())]);
+    let stage = || prop(host_ops::PROP_GET, "stage");
+    let set_stage = || prop(host_ops::PROP_SET, "stage");
 
     let mut b = FnBuilder::new("t.stage", vec![], vec![ValTy::I64]);
     let s = b.local(ValTy::I64);
@@ -180,17 +177,13 @@ fn block_module() -> (Module, patina_ir::GlobalId) {
 
     let mut b = FnBuilder::new("t.lit", vec![], vec![ValTy::I32]);
     let x = b.local(ValTy::I32);
-    b.emit(world(
-        WorldInst::GetProp { name: "lit".into() },
-        vec![],
-        vec![x],
-    ));
+    b.emit(world(prop(host_ops::PROP_GET, "lit"), vec![], vec![x]));
     b.ret(vec![l(x)]);
     m.functions.push(b.finish());
 
     let mut b = FnBuilder::new("t.light", vec![], vec![]);
     b.emit(world(
-        WorldInst::SetProp { name: "lit".into() },
+        prop(host_ops::PROP_SET, "lit"),
         vec![i32c(1)],
         vec![],
     ));

@@ -335,8 +335,8 @@ fn operands<'i>(i: &'i Inst, each: &mut dyn FnMut(&'i Operand)) {
         // counted as reading nothing, they stop no local being kept.
         Inst::HostCall { .. }
         | Inst::Fault { .. }
-        | Inst::Amount { .. }
-        | Inst::World { .. }
+        | Inst::Conserved { .. }
+        | Inst::HostOp { .. }
         | Inst::Emit { .. }
         | Inst::RunBegin
         | Inst::RunEnd { .. } => {}
@@ -612,8 +612,8 @@ impl Emit<'_> {
                 }
                 Inst::HostCall { .. }
                 | Inst::Fault { .. }
-                | Inst::Amount { .. }
-                | Inst::World { .. }
+                | Inst::Conserved { .. }
+                | Inst::HostOp { .. }
                 | Inst::Emit { .. }
                 | Inst::RunBegin
                 | Inst::RunEnd { .. } => {

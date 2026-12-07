@@ -31,8 +31,8 @@ use patina_syntax::{LineIndex, TextRange};
 use crate::frame::{FrameLayout, Slot, Stored, stored};
 use crate::suspend::{self, Analysis, Hidden, Live};
 use crate::{
-    BinOp, Callee, DataId, Expr, Function, Inst, Local, MemTy, Operand, SrcPos, UnOp, ValTy,
-    WorldInst,
+    BinOp, Callee, ConservedOp, DataId, Expr, Function, HostOp, Imm, Inst, Local, MemTy, Operand,
+    SrcPos, UnOp, ValTy, host_ops,
 };
 
 /// A lowered function with its own data segments and fault sites.
@@ -1641,9 +1641,9 @@ impl Lw<'_> {
                 let field = field.as_deref().filter(|_| own_cells);
                 let (p, len) = self.entry_cell(var, k.clone(), field);
                 if let Some(held) = value.get(*off).cloned() {
-                    self.emit(Inst::Amount {
-                        op: crate::AmountInst::PutAt {
-                            component: self.component.to_string(),
+                    self.emit(Inst::Conserved {
+                        op: ConservedOp::PutAt {
+                            unit: self.component.to_string(),
                         },
                         args: vec![Operand::Local(SELF_ID), p, len, held],
                         results: vec![],
@@ -1879,9 +1879,9 @@ impl Lw<'_> {
                 Ty::Host(_) => vals.get(off + 3).cloned().unwrap_or(Operand::I64(0)),
                 _ => {
                     let v = self.temp(ValTy::I64);
-                    self.emit(Inst::Amount {
-                        op: crate::AmountInst::ValueOfAt {
-                            component: self.component.to_string(),
+                    self.emit(Inst::Conserved {
+                        op: ConservedOp::ValueOfAt {
+                            unit: self.component.to_string(),
                         },
                         args: vec![Operand::Local(SELF_ID), p.clone(), len.clone()],
                         results: vec![v],
@@ -1890,9 +1890,9 @@ impl Lw<'_> {
                 }
             };
             let (status, held) = (self.temp(ValTy::I32), self.temp(ValTy::I32));
-            self.emit(Inst::Amount {
-                op: crate::AmountInst::TakeAt {
-                    component: self.component.to_string(),
+            self.emit(Inst::Conserved {
+                op: ConservedOp::TakeAt {
+                    unit: self.component.to_string(),
                 },
                 args: vec![Operand::Local(SELF_ID), p, len, count],
                 results: vec![status, held],
@@ -2433,11 +2433,11 @@ impl Lw<'_> {
         let ty = flat(e.ty).first().copied().unwrap_or(ValTy::I64);
         let v = self.expr(value);
         let out = self.temp(ty);
-        self.emit(Inst::World {
-            op: WorldInst::PropOf {
-                key: key.clone(),
-                name: name.clone(),
-            },
+        self.emit(Inst::HostOp {
+            op: HostOp::new(
+                host_ops::PROP_OF,
+                vec![Imm::Text(key.clone()), Imm::Text(name.clone())],
+            ),
             args: v,
             results: vec![out],
         });
@@ -2447,10 +2447,8 @@ impl Lw<'_> {
     /// `block.stage`: the property's value, read from the host [B2].
     fn get_prop(&mut self, i: u16, ty: ValTy) -> Vec<Operand> {
         let out = self.temp(ty);
-        self.emit(Inst::World {
-            op: WorldInst::GetProp {
-                name: self.prop_name(i),
-            },
+        self.emit(Inst::HostOp {
+            op: HostOp::new(host_ops::PROP_GET, vec![Imm::Text(self.prop_name(i))]),
             args: vec![],
             results: vec![out],
         });
@@ -2460,10 +2458,8 @@ impl Lw<'_> {
     fn write_place(&mut self, place: Place, vals: Vec<Operand>) {
         match place {
             // `block.stage = …`: set as the mod, checked by the host [B2].
-            Place::BlockProp(i) => self.emit(Inst::World {
-                op: WorldInst::SetProp {
-                    name: self.prop_name(i),
-                },
+            Place::BlockProp(i) => self.emit(Inst::HostOp {
+                op: HostOp::new(host_ops::PROP_SET, vec![Imm::Text(self.prop_name(i))]),
                 args: vals,
                 results: vec![],
             }),
@@ -3389,8 +3385,8 @@ impl Lw<'_> {
         );
         let draw = |me: &mut Self, lo: Operand, hi: Operand| {
             let out = me.temp(ValTy::I64);
-            me.emit(Inst::World {
-                op: WorldInst::Random { site },
+            me.emit(Inst::HostOp {
+                op: HostOp::new(host_ops::RANDOM, vec![Imm::Int(site)]),
                 args: vec![lo, hi, Operand::Local(SELF_ID)],
                 results: vec![out],
             });
@@ -6705,8 +6701,8 @@ impl Lw<'_> {
                             patina_host::FNV_OFFSET,
                         );
                         let out = self.temp(ValTy::I64);
-                        self.emit(Inst::World {
-                            op: WorldInst::Random { site },
+                        self.emit(Inst::HostOp {
+                            op: HostOp::new(host_ops::RANDOM, vec![Imm::Int(site)]),
                             args: vec![lo.clone(), n.clone(), Operand::Local(SELF_ID)],
                             results: vec![out],
                         });
@@ -7250,8 +7246,8 @@ impl Lw<'_> {
             format!("{}@{}", self.body.qualified, e.range.start).as_bytes(),
             patina_host::FNV_OFFSET,
         );
-        self.emit(Inst::World {
-            op: WorldInst::Random { site },
+        self.emit(Inst::HostOp {
+            op: HostOp::new(host_ops::RANDOM, vec![Imm::Int(site)]),
             args: vec![lo, hi, Operand::Local(SELF_ID)],
             results: vec![out],
         });
@@ -7297,8 +7293,8 @@ impl Lw<'_> {
         let mut args = vec![n[0].clone()];
         args.extend(r);
         let kind = self.conserved_name(e.ty);
-        self.emit(Inst::Amount {
-            op: crate::AmountInst::Mint { kind },
+        self.emit(Inst::Conserved {
+            op: ConservedOp::Mint { kind },
             args,
             results: vec![held],
         });
@@ -7314,8 +7310,11 @@ impl Lw<'_> {
         let id = Operand::Local(SELF_ID);
         match op {
             AmountOp::Merge => {
-                self.emit(Inst::Amount {
-                    op: crate::AmountInst::Put { component, var },
+                self.emit(Inst::Conserved {
+                    op: ConservedOp::Put {
+                        unit: component,
+                        var,
+                    },
                     args: vec![id, vals[0][0].clone()],
                     results: vec![],
                 });
@@ -7325,8 +7324,11 @@ impl Lw<'_> {
                 let n = vals[0][0].clone();
                 self.negative_count(n.clone(), e.range);
                 let (s, h) = (self.temp(ValTy::I32), self.temp(ValTy::I32));
-                self.emit(Inst::Amount {
-                    op: crate::AmountInst::Take { component, var },
+                self.emit(Inst::Conserved {
+                    op: ConservedOp::Take {
+                        unit: component,
+                        var,
+                    },
                     args: vec![id, n],
                     results: vec![s, h],
                 });
@@ -7334,8 +7336,11 @@ impl Lw<'_> {
             }
             AmountOp::Value => {
                 let v = self.temp(ValTy::I64);
-                self.emit(Inst::Amount {
-                    op: crate::AmountInst::ValueOf { component, var },
+                self.emit(Inst::Conserved {
+                    op: ConservedOp::ValueOf {
+                        unit: component,
+                        var,
+                    },
                     args: vec![id],
                     results: vec![v],
                 });
@@ -7345,23 +7350,26 @@ impl Lw<'_> {
                 // The cell's whole value, taken and burned.
                 let (s, h) = (self.temp(ValTy::I32), self.temp(ValTy::I32));
                 let all = self.temp(ValTy::I64);
-                self.emit(Inst::Amount {
-                    op: crate::AmountInst::ValueOf {
-                        component: component.clone(),
+                self.emit(Inst::Conserved {
+                    op: ConservedOp::ValueOf {
+                        unit: component.clone(),
                         var: var.clone(),
                     },
                     args: vec![id.clone()],
                     results: vec![all],
                 });
-                self.emit(Inst::Amount {
-                    op: crate::AmountInst::Take { component, var },
+                self.emit(Inst::Conserved {
+                    op: ConservedOp::Take {
+                        unit: component,
+                        var,
+                    },
                     args: vec![id, Operand::Local(all)],
                     results: vec![s, h],
                 });
                 let mut a = vec![Operand::Local(h)];
                 a.extend(vals[0].clone());
-                self.emit(Inst::Amount {
-                    op: crate::AmountInst::Burn,
+                self.emit(Inst::Conserved {
+                    op: ConservedOp::Burn,
                     args: a,
                     results: vec![],
                 });
@@ -7392,8 +7400,8 @@ impl Lw<'_> {
         let vals: Vec<Vec<Operand>> = args.iter().map(|a| self.expr(a)).collect();
         match op {
             AmountOp::Merge => {
-                self.emit(Inst::Amount {
-                    op: crate::AmountInst::Merge,
+                self.emit(Inst::Conserved {
+                    op: ConservedOp::Merge,
                     args: vec![t[0].clone(), vals[0][0].clone()],
                     results: vec![],
                 });
@@ -7411,8 +7419,8 @@ impl Lw<'_> {
                 let n = vals[0][0].clone();
                 self.negative_count(n.clone(), e.range);
                 let (s, h) = (self.temp(ValTy::I32), self.temp(ValTy::I32));
-                self.emit(Inst::Amount {
-                    op: crate::AmountInst::Split,
+                self.emit(Inst::Conserved {
+                    op: ConservedOp::Split,
                     args: vec![t[0].clone(), n.clone()],
                     results: vec![s, h],
                 });
@@ -7422,8 +7430,8 @@ impl Lw<'_> {
                 );
                 self.out.push(Vec::new());
                 let have = self.temp(ValTy::I64);
-                self.emit(Inst::Amount {
-                    op: crate::AmountInst::HeldValue,
+                self.emit(Inst::Conserved {
+                    op: ConservedOp::HeldValue,
                     args: vec![t[0].clone()],
                     results: vec![have],
                 });
@@ -7467,8 +7475,8 @@ impl Lw<'_> {
             AmountOp::Burn => {
                 let mut a = vec![t[0].clone()];
                 a.extend(vals[0].clone());
-                self.emit(Inst::Amount {
-                    op: crate::AmountInst::Burn,
+                self.emit(Inst::Conserved {
+                    op: ConservedOp::Burn,
                     args: a,
                     results: vec![],
                 });
@@ -7476,8 +7484,8 @@ impl Lw<'_> {
             }
             AmountOp::Value => {
                 let v = self.temp(ValTy::I64);
-                self.emit(Inst::Amount {
-                    op: crate::AmountInst::HeldValue,
+                self.emit(Inst::Conserved {
+                    op: ConservedOp::HeldValue,
                     args: vec![t[0].clone()],
                     results: vec![v],
                 });
@@ -10803,7 +10811,7 @@ impl Lw<'_> {
         let mut results = vec![outs[0], asked];
         results.extend(outs[1 + gives..].iter().copied());
         self.emit(Inst::Call {
-            callee: Callee::Func(glue.into()),
+            callee: Callee::Func(glue),
             args,
             results,
         });
@@ -12894,8 +12902,8 @@ fn renumber_flat(i: &mut Inst, data: &[DataId], sites: &[u32]) {
         }
         Inst::Call { args, .. }
         | Inst::HostCall { args, .. }
-        | Inst::Amount { args, .. }
-        | Inst::World { args, .. }
+        | Inst::Conserved { args, .. }
+        | Inst::HostOp { args, .. }
         | Inst::Return(args) => args.iter_mut().for_each(fix),
         Inst::Emit { subject, args, .. } => {
             fix(subject);

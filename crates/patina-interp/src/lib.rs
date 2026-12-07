@@ -5,8 +5,8 @@
 //! end, memory out of bounds), IEEE floats, saturating float-to-int. Whatever the
 //! module does not hold goes to a [`Host`] the test supplies: a call to a function that
 //! is not in the module (the task runtime, the host backend's glue, an import), and the
-//! host instructions lowering leaves for a backend (`HostCall`, `Amount`, `Emit`,
-//! `RunBegin`, `RunEnd`). A `Fault` ends the run as [`Trap::Fault`], with its reason
+//! host instructions lowering leaves for a backend (`HostCall`, `HostOp`, `Conserved`,
+//! `Emit`, `RunBegin`, `RunEnd`). A `Fault` ends the run as [`Trap::Fault`], with its reason
 //! and the line of the statement it stands in.
 //!
 //! [`world`] is a host for lowered Patina code with no backend: the task runtime
@@ -175,8 +175,9 @@ pub trait Host {
         results: &[ValTy],
     ) -> Result<Reply, Trap>;
 
-    /// A host instruction lowering left for a backend: `HostCall`, `Amount`, `Emit`
-    /// (its one argument is the subject), `RunBegin`, `RunEnd` (its argument is `ok`).
+    /// A host instruction lowering left for a backend: `HostCall`, `HostOp`,
+    /// `Conserved`, `Emit` (its one argument is the subject), `RunBegin`, `RunEnd` (its
+    /// argument is `ok`).
     /// `args` are the instruction's operands, evaluated.
     fn inst(
         &mut self,
@@ -516,8 +517,8 @@ impl<'m, H: Host> Machine<'m, H> {
                     return Err(Trap::Fault { reason, line });
                 }
                 Inst::HostCall { args, results, .. }
-                | Inst::Amount { args, results, .. }
-                | Inst::World { args, results, .. } => {
+                | Inst::Conserved { args, results, .. }
+                | Inst::HostOp { args, results, .. } => {
                     let vals: Vec<Val> = args.iter().map(|a| self.op(locals, a)).collect();
                     let tys: Vec<ValTy> = results.iter().map(|l| f.locals[l.0 as usize]).collect();
                     let out = self.host.inst(&mut self.mem, i, &vals, &tys)?;

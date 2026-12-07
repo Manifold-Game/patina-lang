@@ -13,7 +13,7 @@ use patina_ir::build::{FnBuilder, i32c, i64c, l};
 use patina_ir::frame::FrameLayout;
 use patina_ir::{
     BinOp, Callee, Export, Expr, Function, Inst, Local, MemTy, Module, Operand, UnOp, ValTy,
-    runtime,
+    host_ops, runtime,
 };
 use patina_sema::{Const, HandlerSig, Ty, UnitSig};
 use patina_wasm::abi::{self, CoreSig, Types};
@@ -2263,9 +2263,9 @@ impl<'a> Glue<'a> {
                         }
                     }
                 }
-                Inst::Amount { op, args, results } => {
+                Inst::Conserved { op, args, results } => {
                     use crate::glue_ext::*;
-                    use patina_ir::AmountInst as A;
+                    use patina_ir::ConservedOp as A;
                     used.amounts = true;
                     let mut text = |s: &str| {
                         let d = m.data(s.as_bytes().to_vec());
@@ -2279,9 +2279,18 @@ impl<'a> Glue<'a> {
                             a.extend_from_slice(&args[1..]);
                             (AMOUNT_MINT, a)
                         }
-                        A::Take { component, var }
-                        | A::Put { component, var }
-                        | A::ValueOf { component, var } => {
+                        A::Take {
+                            unit: component,
+                            var,
+                        }
+                        | A::Put {
+                            unit: component,
+                            var,
+                        }
+                        | A::ValueOf {
+                            unit: component,
+                            var,
+                        } => {
                             let key = format!("{}:{}", self.key_ns, crate::decls::snake(component));
                             let mut a = vec![args[0].clone()];
                             a.extend(text(&key));
@@ -2303,9 +2312,9 @@ impl<'a> Glue<'a> {
                         }
                         // A cell the run names (`listings/7`): its path is the
                         // run's text, after the entity's id [A5].
-                        A::TakeAt { component }
-                        | A::PutAt { component }
-                        | A::ValueOfAt { component } => {
+                        A::TakeAt { unit: component }
+                        | A::PutAt { unit: component }
+                        | A::ValueOfAt { unit: component } => {
                             let key = format!("{}:{}", self.key_ns, crate::decls::snake(component));
                             let mut a = vec![args[0].clone()];
                             a.extend(text(&key));
@@ -2337,11 +2346,8 @@ impl<'a> Glue<'a> {
                 }
                 // A draw from the world's seed [T4]: its place in the mod's
                 // code, the mod's own name in it, so two mods never draw alike.
-                Inst::World {
-                    op: patina_ir::WorldInst::Random { site },
-                    args,
-                    results,
-                } => {
+                Inst::HostOp { op, args, results } if op.name == host_ops::RANDOM => {
+                    let site = op.int(0).unwrap_or_default();
                     used.random = true;
                     if self.draws.borrow().is_none() {
                         *self.draws.borrow_mut() = Some(m.global(0));
@@ -2355,11 +2361,12 @@ impl<'a> Glue<'a> {
                 // A property of the run's block, read or set through its slot
                 // [B2, E1]: a bool is carried as an `i32`, a whole number as an
                 // `i64`.
-                Inst::World {
-                    op: patina_ir::WorldInst::GetProp { name },
+                Inst::HostOp {
+                    op,
                     args: _,
                     results,
-                } => {
+                } if op.name == host_ops::PROP_GET => {
+                    let name = op.text(0).unwrap_or_default().to_string();
                     let boolean = results
                         .first()
                         .is_some_and(|r| locals.get(r.0 as usize) == Some(&ValTy::I32));
@@ -2373,11 +2380,9 @@ impl<'a> Glue<'a> {
                 }
                 // A property of a block read as a type, through that type's slot
                 // [B6; blocks-1].
-                Inst::World {
-                    op: patina_ir::WorldInst::PropOf { key, name },
-                    args,
-                    results,
-                } => {
+                Inst::HostOp { op, args, results } if op.name == host_ops::PROP_OF => {
+                    let key = op.text(0).unwrap_or_default().to_string();
+                    let name = op.text(1).unwrap_or_default().to_string();
                     let boolean = results
                         .first()
                         .is_some_and(|r| locals.get(r.0 as usize) == Some(&ValTy::I32));
@@ -2388,11 +2393,8 @@ impl<'a> Glue<'a> {
                         results,
                     ));
                 }
-                Inst::World {
-                    op: patina_ir::WorldInst::SetProp { name },
-                    args,
-                    results,
-                } => {
+                Inst::HostOp { op, args, results } if op.name == host_ops::PROP_SET => {
+                    let name = op.text(0).unwrap_or_default().to_string();
                     let boolean = match args.first() {
                         Some(Operand::Local(x)) => locals.get(x.0 as usize) == Some(&ValTy::I32),
                         Some(Operand::I32(_)) => true,

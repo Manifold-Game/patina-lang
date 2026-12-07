@@ -130,17 +130,17 @@ fn a_bloom_grows_at_night() {
     w.call(TIMER, &[]).unwrap();
     assert_eq!(stage(&w), 3);
     // The property is read and set by its name, through the host.
-    let world_ops = w.logged("world:");
+    let world_ops = w.logged("op:");
     assert!(
         world_ops
             .iter()
-            .any(|e| e.contains("GetProp { name: \"stage\" }")),
+            .any(|e| e.contains("prop.get [Text(\"stage\")]")),
         "{world_ops:?}"
     );
     assert!(
         world_ops
             .iter()
-            .any(|e| e.contains("SetProp { name: \"stage\" }")),
+            .any(|e| e.contains("prop.set [Text(\"stage\")]")),
         "{world_ops:?}"
     );
     // By day it stands still.
@@ -173,11 +173,7 @@ fn a_grown_bloom_spreads_only_onto_grass() {
     );
     assert!(asked(&w, "World.set_block").is_empty());
     // Three draws, each at a place of its own.
-    let draws: Vec<String> = w
-        .logged("world:")
-        .into_iter()
-        .filter(|e| e.contains("Random"))
-        .collect();
+    let draws: Vec<String> = w.logged("op:random").into_iter().collect();
     assert_eq!(draws.len(), 3, "{draws:?}");
     assert!(draws[0] != draws[1] && draws[1] != draws[2], "{draws:?}");
 }

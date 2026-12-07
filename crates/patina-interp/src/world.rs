@@ -432,8 +432,8 @@ impl Host for Stub {
                 self.event(format!("emit:{component}.{event}"), args);
                 Ok(vec![])
             }
-            Inst::Amount { op, .. } => self.amount(mem, op, args),
-            Inst::World { op, .. } => self.world_op(op, args, results),
+            Inst::Conserved { op, .. } => self.conserved(mem, op, args),
+            Inst::HostOp { op, .. } => self.host_op(op, args, results),
             // A nested run's marks: a scripted host that keeps state of its own
             // hears them too, so a failed run undoes what it did there [A2].
             Inst::RunBegin => {
@@ -456,40 +456,36 @@ impl Host for Stub {
 }
 
 impl Stub {
-    /// An op on the world the run is in: the test's block, its draws [B2, T4].
-    fn world_op(
+    /// An op of the host's own ([`patina_ir::host_ops`]): the test's unit's
+    /// properties, its draws [B2, T4]. Logged as `op:<name> <fixed values>`.
+    fn host_op(
         &mut self,
-        op: &patina_ir::WorldInst,
+        op: &patina_ir::HostOp,
         args: &[Val],
         results: &[ValTy],
     ) -> Result<Vec<Val>, Trap> {
-        use patina_ir::WorldInst as W;
-        self.event(format!("world:{op:?}"), args);
-        Ok(match op {
-            W::GetProp { name } => {
-                let v = self.cell.props.get(name).copied().unwrap_or(0);
+        use patina_ir::host_ops as H;
+        self.event(format!("op:{} {:?}", op.name, op.imm), args);
+        let prop = |i: usize| op.text(i).unwrap_or_default().to_string();
+        Ok(match op.name.as_str() {
+            H::PROP_GET | H::PROP_OF => {
+                let name = prop(usize::from(op.name == H::PROP_OF));
+                let v = self.cell.props.get(&name).copied().unwrap_or(0);
                 match results.first() {
                     Some(ValTy::I32) => vec![Val::I32(v as i32)],
                     _ => vec![Val::I64(v)],
                 }
             }
-            W::PropOf { name, .. } => {
-                let v = self.cell.props.get(name).copied().unwrap_or(0);
-                match results.first() {
-                    Some(ValTy::I32) => vec![Val::I32(v as i32)],
-                    _ => vec![Val::I64(v)],
-                }
-            }
-            W::SetProp { name } => {
+            H::PROP_SET => {
                 let v = match args.first() {
                     Some(Val::I32(b)) => i64::from(*b),
                     Some(v) => v.i64(),
                     None => 0,
                 };
-                self.cell.props.insert(name.clone(), v);
+                self.cell.props.insert(prop(0), v);
                 vec![]
             }
-            W::Random { .. } => {
+            H::RANDOM => {
                 let (lo, hi) = (args[0].i64(), args[1].i64());
                 let v = self.cell.draws.pop_front().unwrap_or(lo);
                 if v < lo || v > hi {
@@ -499,19 +495,20 @@ impl Stub {
                 }
                 vec![Val::I64(v)]
             }
+            other => return Err(Trap::Host(format!("no stub for the host op `{other}`"))),
         })
     }
 
-    /// An amount op, on the one entity's cells [O7]. A status is -1, or the case of
-    /// `AmountError` (`not_enough` 0).
-    fn amount(
+    /// An op on a conserved value, on the one entity's cells [O7]. A status is -1,
+    /// or the case of the prelude's error (`not_enough` 0).
+    fn conserved(
         &mut self,
         mem: &mut Memory,
-        op: &patina_ir::AmountInst,
+        op: &patina_ir::ConservedOp,
         args: &[Val],
     ) -> Result<Vec<Val>, Trap> {
-        use patina_ir::AmountInst as A;
-        self.event(format!("amount:{op:?}"), args);
+        use patina_ir::ConservedOp as A;
+        self.event(format!("conserved:{op:?}"), args);
         let path = |p: Val, n: Val| -> Result<String, Trap> {
             Ok(String::from_utf8_lossy(mem.read(p.i32() as u32, n.i32() as u32)?).into_owned())
         };

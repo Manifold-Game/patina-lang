@@ -233,7 +233,10 @@ pub enum Inst {
         subject: Option<Operand>,
         text: Option<[Operand; 2]>,
     },
-    /// A conserved amount op (decisions O7). `args` and `results` by op:
+    /// An op on a conserved value (a `Ty::Conserved`: a host kind of the
+    /// `conserved` class, Manifold's `amount`; decisions O7), which the host keeps:
+    /// made, moved between a unit's var and the run, split, merged and spent, never
+    /// copied or lost. `args` and `results` by op:
     ///
     /// | Op | args | results |
     /// |---|---|---|
@@ -250,23 +253,19 @@ pub enum Inst {
     /// | `ValueOfAt` | entity id `i64`, cell (ptr, len) | value `i64` |
     ///
     /// The `…At` ops are on a cell the run names: a map entry's, `listings/7` [A5].
-    /// A status is -1 for success, else the case of `AmountError` (`not_enough`,
-    /// `busy`); any other failure is a fault of the run.
-    Amount {
-        op: AmountInst,
+    /// A status is -1 for success, else the case of the prelude's error enum for
+    /// conserved values (Manifold's `AmountError`: `not_enough`, `busy`); any other
+    /// failure is a fault of the run. The backend lowers each onto the host's store.
+    Conserved {
+        op: ConservedOp,
         args: Vec<Operand>,
         results: Vec<Local>,
     },
-    /// An op on the world the run is in, answered by the host [B2, T4]:
-    ///
-    /// | Op | Args | Results |
-    /// |---|---|---|
-    /// | `GetProp` | | value (`i64`, or `i32` for a bool) |
-    /// | `SetProp` | value | |
-    /// | `PropOf` | a block's value (`i32`) | value (`i64`, or `i32` for a bool) |
-    /// | `Random` | low `i64`, high `i64`, the run's subject (`i64`) | value `i64` |
-    World {
-        op: WorldInst,
+    /// An op only the host gives meaning ([`HostOp`]), by its name: the backend
+    /// rewrites it into calls before code generation. `args` are the run's values
+    /// it takes and `results` what it gives, flat.
+    HostOp {
+        op: HostOp,
         args: Vec<Operand>,
         results: Vec<Local>,
     },
@@ -383,12 +382,12 @@ impl Inst {
                 subject: subject.clone(),
                 text: text.clone(),
             },
-            Inst::Amount { op, args, results } => Inst::Amount {
+            Inst::Conserved { op, args, results } => Inst::Conserved {
                 op: op.clone(),
                 args: args.clone(),
                 results: results.clone(),
             },
-            Inst::World { op, args, results } => Inst::World {
+            Inst::HostOp { op, args, results } => Inst::HostOp {
                 op: op.clone(),
                 args: args.clone(),
                 results: results.clone(),
@@ -414,56 +413,108 @@ impl Inst {
     }
 }
 
-/// Which op on the world the run is in ([`Inst::World`]).
+/// An op of the host's own ([`Inst::HostOp`]): its name, which the host's backend
+/// matches on, and its fixed values, which are no run's (a property's name, a type's
+/// key, a site). The core gives it no meaning beyond its values going in and out.
+///
+/// Lowering emits the names [`host_ops`] lists; a host's backend lowers each it is
+/// given, and a backend that meets an op it doesn't know refuses the build.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub enum WorldInst {
-    /// A property of the block the run is about, by its name in the block's
-    /// definition [B2]: a whole number, or a bool as 0 or 1.
-    GetProp { name: String },
-    /// Set it to the value in `args`, as the mod [B2].
-    SetProp { name: String },
-    /// Property `name` of a block read as type `key`, its value in `args`
-    /// (`world.block_at(p, as: @base:farmland)?.moisture`) [B6; blocks-1].
-    PropOf { key: String, name: String },
-    /// A whole number from the first arg to the second, both in, drawn from the
-    /// world's seed for the run's subject and `site`, the call's place in the
-    /// mod's code [T4].
-    Random { site: u64 },
+pub struct HostOp {
+    /// The op's name (`random`, `prop.get`).
+    pub name: String,
+    /// Its fixed values, in the order its name's docs give.
+    pub imm: Vec<Imm>,
 }
 
-/// Which conserved amount op ([`Inst::Amount`]).
+/// A fixed value of a [`HostOp`].
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub enum AmountInst {
-    /// Of the amount type named `kind` (`Coins`).
+pub enum Imm {
+    Text(String),
+    Int(u64),
+}
+
+impl HostOp {
+    /// Op `name` with fixed values `imm`.
+    pub fn new(name: &str, imm: Vec<Imm>) -> Self {
+        HostOp {
+            name: name.to_string(),
+            imm,
+        }
+    }
+
+    /// Fixed value `i` as text, if it is.
+    pub fn text(&self, i: usize) -> Option<&str> {
+        match self.imm.get(i)? {
+            Imm::Text(s) => Some(s),
+            Imm::Int(_) => None,
+        }
+    }
+
+    /// Fixed value `i` as a number, if it is.
+    pub fn int(&self, i: usize) -> Option<u64> {
+        match self.imm.get(i)? {
+            Imm::Int(n) => Some(*n),
+            Imm::Text(_) => None,
+        }
+    }
+}
+
+/// The names of the [`HostOp`]s lowering emits, each with its fixed values, its
+/// args and its results.
+pub mod host_ops {
+    /// `random(in:)`: a whole number from the first arg to the second, both in,
+    /// drawn by the host for the run's subject (the third arg, its lasting id) and
+    /// the call's site (fixed value 0, an `Int`: a hash of the call's place in the
+    /// mod's code), the same on every machine that runs it [T4]. Every host that
+    /// runs code calling `random(in:)` answers it.
+    pub const RANDOM: &str = "random";
+    /// A property of the unit the run is about, by its name (fixed value 0) in the
+    /// unit's definition: a whole number (`i64`), or a bool as an `i32` [B2].
+    /// bridge(stage 5c): emitted for the checker's block-property node until it is
+    /// a host node the backend lowers itself.
+    pub const PROP_GET: &str = "prop.get";
+    /// Set that property (fixed value 0) to the arg [B2]. bridge(stage 5c).
+    pub const PROP_SET: &str = "prop.set";
+    /// Property `name` (fixed value 1) of a value read as host type `key` (fixed
+    /// value 0), the value the arg (`world.block_at(p, as: @base:farmland)?.moisture`)
+    /// [B6; blocks-1]. bridge(stage 5c).
+    pub const PROP_OF: &str = "prop.of";
+}
+
+/// Which op on a conserved value ([`Inst::Conserved`]).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum ConservedOp {
+    /// Of the conserved type named `kind` (`Coins`).
     Mint {
         kind: String,
     },
-    /// From the cell of var `var` of component `component`.
+    /// From the cell of var `var` of unit `unit`.
     Take {
-        component: String,
+        unit: String,
         var: String,
     },
     Put {
-        component: String,
+        unit: String,
         var: String,
     },
     ValueOf {
-        component: String,
+        unit: String,
         var: String,
     },
     Split,
     Merge,
     Burn,
     HeldValue,
-    /// [`AmountInst::Take`] from a cell of component `component` the run names.
+    /// [`ConservedOp::Take`] from a cell of unit `unit` the run names.
     TakeAt {
-        component: String,
+        unit: String,
     },
     PutAt {
-        component: String,
+        unit: String,
     },
     ValueOfAt {
-        component: String,
+        unit: String,
     },
 }
 
