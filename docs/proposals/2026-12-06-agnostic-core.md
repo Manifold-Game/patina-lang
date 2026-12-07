@@ -2536,3 +2536,62 @@ Manifold (`exp/agnostic-core`): ba6d31e `Reference: Manifold's own words, linkin
   the core's page. Code numbers never move.
 - Core docs link to Manifold only as one host among three; Manifold's docs link the
   core by `https://github.com/Manifold-Game/patina-lang/blob/HEAD/docs/…` URLs.
+
+### e2e run (2026-12-07)
+
+The first run of Manifold's engine end-to-end suite (`e2e/manifold`) since the split
+began: Manifold `exp/agnostic-core` at 5558903 (core pinned at 6bc43742), engine
+`hit-region` at 71884f387, base `base-combined-r2` at 6d9a7c5 (`PATINA_MANIFOLD_BASE`),
+and Enki at 936e588 (Enki `next` before its engine pin moved to the 0.2 line; it pins
+engine d555770, an ancestor of 71884f387), in a new worktree on E: with the
+engine-local patch written into it. Command, from `e2e/manifold`, under the lease and
+bellows: `MANIFOLD_MUTE=1 MANIFOLD_HOME=<fresh> CARGO_TARGET_DIR=<outside> cargo test
+--profile test-fast --no-fail-fast` (the suite's profile, as the slice-16 report ran it).
+
+**What it took to build.** Two changes in Manifold, one commit (122e1b2, `e2e/manifold:
+build against the split core (lock resolved, three callers repointed)`):
+
+- The lock still recorded the patina crates as path packages after the repointing, so
+  `--locked` refused. It was re-resolved offline; only patina entries changed (git
+  sources, and `patina-backend`, `patina-cli`, `patina-link` added). Engine and Enki
+  entries are unchanged.
+- Three test callers still read the pre-split backend's fields, and the suite didn't
+  compile: the support's release read `backend.resolved.version` (now
+  `backend.bundle().description.contract_version`, as the driver's `publish` reads it);
+  crossmod called `reads_callers()` on the `dyn HostBackend` (now through
+  `patina_manifold::Backend::of`); and the refused-call proof's host returned
+  `Arc<Backend>` and flipped members in `description.kinds` (now `Arc<dyn HostBackend>`
+  and `description.types`; `patina-backend` is a dev-dependency for the trait). These
+  are API moves of the split in test code, not behaviour.
+
+**Result.** 168 test binaries. The first run: 534 passed, 13 failed, 42 ignored (the
+release gates and decided `#[ignore]`s). Twelve failures were setup, not the compiler:
+the brush tests (`brushes`, `proofs_r7_d_editor`) need Enki's `.cargo/config.toml` to
+point its engine dependencies at the linked engine (`scripts/engine-local-patch.py
+--write`); with it, both passed (9 of 9, 4 of 4). The full run again: **544 passed, 3
+failed, 42 ignored**, the three all in `magpie`.
+
+**Failures, classified.**
+
+- `magpie`: `a_scripted_brain_replays_the_same`, `stopped_at_its_wait`,
+  `an_unload_stops_the_task` (and in other runs `while_it_carries_one_the_steals_other_
+  targets_are_no_candidates`). **Pre-existing, flaky.** Each is the rig's `until` giving
+  up at 1,200 ticks ("the nugget is in the nest", "the hide waits") with no script
+  problem. The set changes from run to run and is larger when the binary's tests run in
+  parallel. On the pre-split compiler (207b5c6a, same engine, base and Enki) the
+  binary failed three of these too. Run alone and interleaved, six runs each, the
+  replay test failed twice on each compiler. The magpie mod folder the driver builds
+  (component, contract, catalogue, data) hashed identical on both compilers in three
+  runs each, and the resolved dependency features of the two e2e workspaces are
+  identical but for the new patina crates, so the variance is the engine's, not the
+  build's.
+
+**No regressions.** No compiler code changed, so the oracle wasn't re-run (stage 11's
+zero-diff stands).
+
+**Not run.** The release gates (`release-gates.sh`, at release, pinned) and the
+browser tests that need `e2e/browser/build-bundle.sh` and Node; the suite `#[ignore]`s
+them.
+
+**After.** The engine and Enki links were removed, the pre-split and Enki worktrees
+removed, and the build targets deleted.

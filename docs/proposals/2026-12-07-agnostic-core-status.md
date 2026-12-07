@@ -32,10 +32,12 @@ How a host plugs in:
   counts them, and the count may only shrink. Sema has 570, each with a written reason, then
   db 132, ir 84, lsp 83 and the rest small. The largest groups are the found-block nodes and
   `ScriptCall` (core features build them), the editor rules, and the side and audience words.
-- **`e2e/manifold` was never re-run.** It needs Enki linked, and its lock didn't resolve against
-  today's engine without a long cold build. Every component Manifold builds is byte-identical
-  to `main`'s (the oracle hashes every output), so runtime behaviour can't differ for the
-  sources the oracle covers. e2e's inline Rust-assembled scripts aren't covered.
+- **`e2e/manifold` ran on 2026-12-07** (engine 71884f387, Enki 936e588): 544 passed, 3
+  failed, 42 ignored over 168 binaries. The three are `magpie` tests that time out at
+  1,200 ticks; they flake on the pre-split compiler too, with identical mod builds. Getting
+  it to build took a re-resolved lock and three test callers moved to the split's API
+  (Manifold 122e1b2). The release gates and browser tests weren't run. See the
+  proposal's "e2e run (2026-12-07)".
 - **Docs.** Stage 11 gave the core its own language reference and error catalogue,
   built on the toy host, with `docs/hosts.md`, the README and `llms.txt`; Manifold's
   reference keeps its own words and links the core's. Left: 94 core codes with no toy
