@@ -90,7 +90,8 @@ raised. Handlers never run nested inside one another.
 `on start { … }` runs once for each copy of a unit: on a host of singletons, when the
 host starts the program; on a host of instances, when the unit is attached to its
 carrier. It is given nothing. It is the core's form: every kind that runs code may have
-one.
+one. It is a timer that runs once, and timers written alike are each their own (below),
+so a unit with two `on start` handlers runs both, in the order written.
 
 ## Timers
 
@@ -100,8 +101,9 @@ copy exists.
 - The interval is a `time` (`on every 2s`), or a count of the host's ticks when the host
   declares a tick unit (the toy's `on every 4t`). It may come from settings:
   `on every 1 / fire_rate` (one over a rate is a time).
-- A timer is named by its interval as written: an edit to its body keeps its time;
-  rewriting the interval makes a new timer.
+- A timer is named by its interval as written, and which one when two are written
+  alike: an edit to its body keeps its time; rewriting the interval makes a new timer.
+  Two timers written alike are two timers, and both run.
 - A run that fails is undone; the timer runs again a whole interval later.
 - A timer whose code waits runs it as a task; while the task waits, the timer's runs are
   skipped.
