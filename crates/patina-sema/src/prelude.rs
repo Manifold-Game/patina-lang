@@ -446,11 +446,16 @@ impl HostPrelude {
     }
 
     /// The member `name` of `receiver`; the narrowed carrier (a `Player`) also has
-    /// the carrier's (its body's, an `Entity`'s) members.
+    /// the carrier's (its body's, an `Entity`'s) members. A name both read and set
+    /// (a `host let` and a `host set`) is the one read, wherever the prelude
+    /// declares each: a place it is assigned to finds the one set itself.
     pub fn member(&self, receiver: Ty, name: &str) -> Option<&HostMember> {
+        let own = |m: &&HostMember| m.receiver == receiver && m.name == name;
         self.members
             .iter()
-            .find(|m| m.receiver == receiver && m.name == name)
+            .filter(own)
+            .find(|m| m.kind != MemberKind::Set)
+            .or_else(|| self.members.iter().find(own))
             .or_else(|| {
                 // A player is an entity (its body), and a placed thing or a team
                 // is one by its lasting id [M1, M6]: what an entity has, they have.
