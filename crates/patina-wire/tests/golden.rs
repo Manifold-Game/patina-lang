@@ -186,7 +186,7 @@ fn fails() {
 fn host_values() {
     use patina_wire::host::Part;
     assert_eq!(
-        ["int", "float", "bool", "varint", "handle", "text"].map(|w| Part::from_word(w)),
+        ["int", "float", "bool", "varint", "handle", "text"].map(Part::from_word),
         Part::ALL.map(Some)
     );
     // A point `(1.5, 0, -2)`: `["float", "float", "float"]`.
