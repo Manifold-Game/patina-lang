@@ -140,7 +140,8 @@ impl Cx<'_> {
                     | crate::UnOp::FSqrt
                     | crate::UnOp::I64ToF64
                     | crate::UnOp::F64FromBits
-                    | crate::UnOp::F32BitsToF64 => ValTy::F64,
+                    | crate::UnOp::F32BitsToF64
+                    | crate::UnOp::F32ToF64 => ValTy::F64,
                 }
             }
             Expr::Load { ty, addr, .. } => {

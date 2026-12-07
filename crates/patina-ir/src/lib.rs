@@ -136,6 +136,8 @@ pub enum UnOp {
     F64FromBits,
     /// An `f64` rounded to the nearest `f32`.
     F64ToF32,
+    /// An `f32` as the `f64` of the same value (exact): a host's `f32` result.
+    F32ToF64,
 }
 
 /// How a load or store reads memory.
