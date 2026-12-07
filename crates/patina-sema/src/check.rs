@@ -1182,6 +1182,10 @@ enum FieldArg<'a> {
 use crate::dialect::HostCall as HostFn;
 use crate::dialect::PlaceAnswer;
 
+/// A place's own members, the core's (`vec_member`): a host's member of another name
+/// on a place type is the host's.
+const PLACE_MEMBERS: &[&str] = &["x", "y", "z", "length", "normal"];
+
 /// `play_cue`'s target: in client code it gives the `Cue` it played [tags-and-cues].
 pub const PLAY_CUE: &str = "Client.play_sound";
 
@@ -1189,10 +1193,6 @@ pub const PLAY_CUE: &str = "Client.play_sound";
 /// entity, so a bare call of one reaches the world where there is no entity (a
 /// block's code, a glue on a block) [A6; the owner's decision, 2026-12-05].
 pub const WORLD_REACHING: &[&str] = &[PLAY_CUE];
-/// `tags.add` and `tags.remove`: a tag changed through the press's reaction [P3;
-/// tags-and-cues].
-pub const TAGS_ADD: &str = "guest:tags.add";
-pub const TAGS_REMOVE: &str = "guest:tags.remove";
 /// A time of day by its name, in seconds from midnight: `.midnight`, `.dawn`
 /// (06:00), `.noon` and `.dusk` (18:00), as the engine's sky has them [TIER-2 A5].
 pub fn time_of_day_named(name: &str) -> Option<i64> {
@@ -2263,13 +2263,14 @@ impl Cx<'_> {
                 | ExprKind::Unary(..)
                 | ExprKind::Query { .. }
                 | ExprKind::Count(_) => {}
+                // What holds still for the run (the world as it began).
                 ExprKind::HostCall { binding, .. } => {
-                    let target = self
-                        .cx
-                        .prelude
+                    let p = &self.cx.prelude;
+                    let steady = p
                         .binding(*binding)
-                        .and_then(|m| m.target.as_deref());
-                    if !matches!(target, Some("guest:world" | "guest:world.players")) {
+                        .and_then(|m| p.lowering_of(m))
+                        .is_some_and(|l| l.steady);
+                    if !steady {
                         fixed = false;
                     }
                 }
@@ -3138,6 +3139,11 @@ impl Cx<'_> {
         // 2026-12-04]; two ids it could be are an error.
         let (dep, clashed) = match prelude.mod_named(m) {
             Ok(id) => (prelude.deps.iter().find(|d| *d == id).cloned(), false),
+            // One that ships no interface may still be loaded: `if mod` asks only that.
+            Err(d) if d.code == "P0233" => (
+                prelude.mods_written(&m.text).first().map(|d| d.to_string()),
+                false,
+            ),
             Err(d) if d.code == "P0609" => {
                 self.report(d);
                 (None, true)
@@ -4666,7 +4672,7 @@ impl Cx<'_> {
         if let AK::Name(t) = inner.kind()
             && self.lookup(&t.text).is_none()
             && (self.old.as_deref() == Some(t.text.as_str())
-                || (t.text == "block" && self.component.is(KindClass::PerHandle)))
+                || self.own_global(KindClass::PerHandle, &t.text))
         {
             return None;
         }
@@ -7180,7 +7186,11 @@ impl Cx<'_> {
     #[inline(never)]
     fn label_words(&mut self, f: &mut HostFn, args: &[ast::Arg<'_>]) -> bool {
         let label = self.cx.prelude.text_per_reader
-            && f.member.target.as_deref() == Some("guest:draw.text");
+            && self
+                .cx
+                .prelude
+                .lowering_of(&f.member)
+                .is_some_and(|l| l.label);
         if label
             && args.first().and_then(|a| a.value()).is_some_and(|v| {
                 matches!(v.kind(), AK::Text(_))
@@ -7292,14 +7302,14 @@ impl Cx<'_> {
         else {
             return on_entity;
         };
-        let block = Expr {
+        let handle = Expr {
             kind: ExprKind::ThingHandle(thing),
             ty: Ty::opt(Ty::FoundHandle),
             range,
         };
         Expr {
             kind: ExprKind::OptOr {
-                value: Box::new(chain_of(block, found, centre, range)),
+                value: Box::new(chain_of(handle, found, centre, range)),
                 default: Box::new(on_entity),
             },
             ty,
@@ -8402,7 +8412,7 @@ impl Cx<'_> {
             ExprKind::ListFn { list, .. } => self.carried(list),
             ExprKind::Some(x) => self.carried(x),
             // What was spawned carries what its prefab says its things do.
-            ExprKind::HostCall { binding, args, .. } if self.is_spawn(*binding) => args
+            ExprKind::HostCall { binding, args, .. } if self.makes_carrier(*binding) => args
                 .first()
                 .map(|p| self.prefab_carries(p))
                 .unwrap_or_default(),
@@ -8554,12 +8564,13 @@ impl Cx<'_> {
         })
     }
 
-    /// Whether a host binding is `world.spawn`.
-    fn is_spawn(&self, binding: patina_host::BindingId) -> bool {
-        self.cx
-            .prelude
-            .binding(binding)
-            .is_some_and(|m| m.target.as_deref() == Some("guest:spawn"))
+    /// Whether a host binding makes a carrier from a prefab (`makes_carrier`;
+    /// Manifold's `world.spawn`).
+    fn makes_carrier(&self, binding: patina_host::BindingId) -> bool {
+        let p = &self.cx.prelude;
+        p.binding(binding)
+            .and_then(|m| p.lowering_of(m))
+            .is_some_and(|l| l.makes_carrier)
     }
 
     /// What the things of a prefab carry: the `with` of the setting it came from
@@ -9488,10 +9499,12 @@ impl Cx<'_> {
             self.no_struct_member(receiver.ty, &s, n);
             return MemberOf::Unknown;
         }
-        // The block a place is in: the host's, as `pos.centre` is [TIER-2 A1].
+        // A member the host declares on a place, not a call (Manifold's `pos.block`,
+        // the block a place is in), as `pos.centre` is [TIER-2 A1]. The core's own
+        // (`x`, `length`) are the place's, below.
         if self.is_vec(receiver.ty)
             && !called
-            && n.text == "block"
+            && !PLACE_MEMBERS.contains(&n.text.as_str())
             && let Some(member) = self.host_member_of(receiver.ty, &n.text)
         {
             return MemberOf::Host(member);
@@ -10262,7 +10275,7 @@ impl Cx<'_> {
                     n.range,
                     format!("a Vec3 has no field `{}`", n.text),
                 );
-                if let Some(c) = closest(&n.text, ["x", "y", "z", "length", "normal"].into_iter()) {
+                if let Some(c) = closest(&n.text, PLACE_MEMBERS.iter().copied()) {
                     d = d.help(format!("did you mean `{c}`?")).fix(
                         format!("change it to `{c}`"),
                         n.range,
@@ -11223,7 +11236,9 @@ impl Cx<'_> {
         range: TextRange,
         how: How,
     ) -> Expr {
-        // A stack has `split` and `merge`, whose count is its items [A6].
+        // A stack has `split` and `merge`, whose count is what it holds [A6]: a
+        // conserved type's own word for its units, or the things a unique handle
+        // holds.
         let am = match receiver.ty {
             Ty::Conserved(am) => Some(am),
             t if t.is_unique_host() => None,
@@ -12792,10 +12807,10 @@ impl Cx<'_> {
         how: How,
     ) -> Expr {
         // `item.Glowing?.glow()` in an item's code: a trait function on the run's
-        // own stack [items-1, R12.5]. Told apart out of line: this frame is on the
+        // own handle [items-1, R12.5]. Told apart out of line: this frame is on the
         // stack while `base` and the call are checked (review_depth).
-        if self.on_item_trait(base) {
-            return self.item_trait_call(base, name, args, range, how);
+        if self.on_own_handle_trait(base) {
+            return self.own_handle_trait_call(base, name, args, range, how);
         }
         self.opt_member(base, name, Some(args), range, how)
     }
@@ -12925,13 +12940,13 @@ impl Cx<'_> {
         self.member(on, n, None, range, How::default())
     }
 
-    /// `item.Glowing?.glow(…)`: a function trait `t` promises, called on the item
-    /// run's own stack through the one item component of its kind that offers it
-    /// (another mod's, on the same kind); nothing when none does [items-1, R12.5].
-    /// The item's own offer is its own function, called directly. Like every `?.`
+    /// `item.Glowing?.glow(…)`: a function trait `t` promises, called on the run's
+    /// own handle (Manifold's item stack) through the one unit of its kind that offers
+    /// it (another mod's, on the same kind); nothing when none does [items-1, R12.5].
+    /// The unit's own offer is its own function, called directly. Like every `?.`
     /// call, it gives nothing; here it can't fail either (P0908).
     #[inline(never)]
-    fn item_trait_call(
+    fn own_handle_trait_call(
         &mut self,
         base: ast::Expr<'_>,
         name: &SyntaxToken,
@@ -12944,7 +12959,7 @@ impl Cx<'_> {
             name: Some(tr),
         } = base.kind()
         else {
-            unreachable!("told apart by `on_item_trait`")
+            unreachable!("told apart by `on_own_handle_trait`")
         };
         let Some(t) = self
             .cx
@@ -12953,7 +12968,7 @@ impl Cx<'_> {
             .iter()
             .position(|x| x.name == tr.text)
         else {
-            unreachable!("told apart by `on_item_trait`")
+            unreachable!("told apart by `on_own_handle_trait`")
         };
         let t = t as u16;
         if self.component.offers.iter().any(|(o, _)| *o == t) {
@@ -12980,17 +12995,32 @@ impl Cx<'_> {
         self.trait_call(receiver, t, mi, name.range, Some(args), range, how)
     }
 
-    /// Whether `base` of a `?.` call is `item.<Trait>` in an item's code
-    /// ([`Self::item_trait_call`]).
+    /// Whether the unit is of `class` and `name` is a global its kind declares as its
+    /// receiver (the profile's `receivers`: Manifold's `block` in a block's code,
+    /// `item` in an item's): the handle the run is for.
+    fn own_global(&self, class: KindClass, name: &str) -> bool {
+        let profile = &self.cx.prelude.surface;
+        let unit = &self.component;
+        unit.is(class)
+            && unit
+                .kind()
+                .and_then(|k| k.word(profile))
+                .and_then(|k| profile.receiver(k, name))
+                == Some(Receiver::Global)
+    }
+
+    /// Whether `base` of a `?.` call is `<handle>.<Trait>` in the code of a unit on a
+    /// handle with state, where `<handle>` is the global its kind names for the run's
+    /// own handle (Manifold's `item.Glowing`) ([`Self::own_handle_trait_call`]).
     #[inline(never)]
-    fn on_item_trait(&self, base: ast::Expr<'_>) -> bool {
+    fn on_own_handle_trait(&self, base: ast::Expr<'_>) -> bool {
         if let AK::Field {
             base: Some(stack),
             name: Some(tr),
         } = base.kind()
         {
-            self.component.is(KindClass::PerHandleWithState)
-                && matches!(stack.kind(), AK::Name(s) if s.text == "item")
+            // The handle's global the unit's kind names (Manifold's `item`).
+            matches!(stack.kind(), AK::Name(s) if self.own_global(KindClass::PerHandleWithState, &s.text))
                 && self.cx.prelude.traits.iter().any(|x| x.name == tr.text)
         } else {
             false
@@ -14794,10 +14824,8 @@ impl Cx<'_> {
 
     /// Whether this compiler compares values of `t` with `==`.
     fn equatable(&self, t: Ty) -> bool {
-        let block = self.cx.prelude.asset_type("block");
-        block.is_some_and(|b| t == b || matches!(t, Ty::Opt(inner) if *inner == b))
-            // An asset by its key: `drop.kind == favourite` [H2].
-            || matches!(t, Ty::Host(h) if h.repr == crate::ty::Repr::Asset)
+        // An asset by its key: `drop.kind == favourite` [H2].
+        matches!(t, Ty::Host(h) if h.repr == crate::ty::Repr::Asset)
             // One that may be missing is that asset only when it is there
             // (`brain.activity == @game:steal`) [H6; creatures-1].
             || matches!(t, Ty::Opt(inner) if matches!(*inner, Ty::Host(h) if h.repr == crate::ty::Repr::Asset))

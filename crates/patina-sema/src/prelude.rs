@@ -274,6 +274,10 @@ pub struct HostPrelude {
     /// The mods it lists as dependencies, by id [X1]. A mod not among them is
     /// unknown here.
     pub deps: Vec<String>,
+    /// Those of `deps` that ship no interface (built by a toolchain that writes
+    /// none), each with the host's help on why and how to rebuild it
+    /// ([`crate::Interface::missing`]): a use of one's names is P0233.
+    pub no_interface: std::collections::BTreeMap<String, String>,
     /// Those of `deps` its `mod.toml` marks `optional = true`: their names exist only
     /// inside `if mod` [X5; crossmod-1 O].
     pub optional: std::collections::BTreeSet<String>,
@@ -535,6 +539,29 @@ impl HostPrelude {
             .iter()
             .chain(&self.globals)
             .find(|m| m.id == id)
+    }
+
+    /// What the profile's lowering says of member `m` beyond a call, by its target
+    /// ([`patina_host::lowering::MemberLowering`]): the roles the checker finds a member by
+    /// (`steady`, `makes_carrier`, `label`, `part`).
+    pub fn lowering_of(&self, m: &HostMember) -> Option<&patina_host::lowering::MemberLowering> {
+        self.surface.lowering.member(m.target.as_deref()?)
+    }
+
+    /// The members whose call makes a carrier (`makes_carrier`), each with the
+    /// name of the value it is called on (`world`, `spawn`): how a script writes
+    /// the call.
+    pub fn carrier_makers(&self) -> Vec<(&str, &str)> {
+        self.members
+            .iter()
+            .filter(|m| self.lowering_of(m).is_some_and(|l| l.makes_carrier))
+            .flat_map(|m| {
+                self.globals
+                    .iter()
+                    .filter(move |g| g.result == m.receiver)
+                    .map(move |g| (g.name.as_str(), m.name.as_str()))
+            })
+            .collect()
     }
 
     /// A value named on its own: `world`.
@@ -868,10 +895,15 @@ impl HostPrelude {
     }
 
     /// The mod `q` names, by id, or why it names none: P0608 when it names no mod
-    /// this one depends on, P0609 when it names two ([`Self::mods_written`]).
+    /// this one depends on, P0609 when it names two ([`Self::mods_written`]), and
+    /// P0233 when it names one that ships no interface, so nothing of it can be
+    /// named.
     pub fn mod_named(&self, q: &patina_syntax::SyntaxToken) -> Result<&str, Box<Diagnostic>> {
         match self.mods_written(&q.text)[..] {
-            [one] => Ok(one),
+            [one] => match self.no_interface.get(one) {
+                Some(why) => Err(Box::new(no_interface(one, why, q.range))),
+                None => Ok(one),
+            },
             [] => Err(Box::new(crate::items::no_dependency(self, q))),
             [a, b, ..] => Err(Box::new(Diagnostic::error(
                 "P0609",
@@ -1320,6 +1352,25 @@ fn surface_events(p: &mut HostPrelude, diags: &mut Vec<Diagnostic>) {
         });
         next += 1;
     }
+}
+
+/// P0233 at `at`, a use of dependency `module`'s names, which ships no interface:
+/// `why` is the host's help ([`crate::Interface::missing`]).
+pub fn no_interface(module: &str, why: &str, at: TextRange) -> Diagnostic {
+    let help = if why.is_empty() {
+        "it was built by a toolchain that writes no interface; rebuild it with one that does"
+            .to_string()
+    } else {
+        why.to_string()
+    };
+    Diagnostic::error(
+        "P0233",
+        at,
+        format!(
+            "`{module}` ships no interface for Patina to read, so nothing of it can be named here"
+        ),
+    )
+    .help(help)
 }
 
 /// Read a prelude, in the words of the host's `surface` profile. Mistakes in it are

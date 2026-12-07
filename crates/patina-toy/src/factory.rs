@@ -4,6 +4,7 @@
 //! patina check <dir>
 //! patina build <dir>
 //! patina run <dir> [<entry>] [--ticks <n>] [--fresh]
+//! patina interface check <file> [--mod <id>]
 //! ```
 //!
 //! A toy project is a folder whose `patina.toml` names the host:
@@ -20,6 +21,10 @@
 //! `--ticks` ticks (3 unless named), then `<entry>`, printing what the run printed,
 //! the entry's answer and the store. The store is kept in `target/store.txt`
 //! between runs, so a `saved` var carries on; `--fresh` starts from an empty one.
+//!
+//! `interface check` reads an interface file another toolchain wrote as a toy mod that
+//! depends on it would ([`patina_db::check_interface`]), and prints what is wrong with
+//! it; the mod's id is `--mod`'s, else the file's name without its extension.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -31,7 +36,7 @@ use crate::build::{Built, build, render};
 use crate::run::{self, Plan, Schedule};
 
 /// The commands, as the usage line lists them.
-const USAGE: &str = "check <dir>\nbuild <dir>\nrun <dir> [<entry>] [--ticks <n>] [--fresh] [--fire \"<tick> <event> <values>\"]";
+const USAGE: &str = "check <dir>\nbuild <dir>\nrun <dir> [<entry>] [--ticks <n>] [--fresh] [--fire \"<tick> <event> <values>\"]\ninterface check <file> [--mod <id>]";
 
 /// How many ticks `run` runs unless `--ticks` says.
 const TICKS: u32 = 3;
@@ -155,6 +160,44 @@ impl Project {
 }
 
 impl ToyHost {
+    /// `interface check <file> [--mod <id>]`: 0 when the interface reads clean, 1
+    /// when it has errors (each printed).
+    fn interface_command(self, args: &[String]) -> Result<i32, String> {
+        let (sub, rest) = args
+            .split_first()
+            .ok_or("`interface` needs a command: `interface check <file>`")?;
+        if sub != "check" {
+            return Err(format!("`interface` has no command `{sub}`: it has check"));
+        }
+        let mut file = None;
+        let mut module = None;
+        let mut it = rest.iter();
+        while let Some(a) = it.next() {
+            match a.as_str() {
+                "--mod" => module = Some(it.next().ok_or("`--mod` needs a mod's id")?.clone()),
+                other if file.is_none() => file = Some(PathBuf::from(other)),
+                other => return Err(format!("`interface check` doesn't take `{other}`")),
+            }
+        }
+        let file = file.ok_or("`interface check` needs an interface file")?;
+        let data = std::fs::read(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+        let module = module.unwrap_or_else(|| {
+            file.file_stem()
+                .map_or_else(String::new, |s| s.to_string_lossy().into_owned())
+        });
+        let path = file.to_string_lossy().replace('\\', "/");
+        let diags = patina_db::check_interface(self.backend(), &path, &module, &data);
+        let text = String::from_utf8_lossy(&data);
+        for d in &diags {
+            eprintln!("{}", render(d, |f| (f == path).then_some(&*text)));
+        }
+        let errors = diags.iter().filter(|d| d.is_error()).count();
+        if errors == 0 {
+            println!("{path}: the interface of `{module}` reads clean");
+        }
+        Ok(i32::from(errors > 0))
+    }
+
     fn run_command(self, cmd: &str, args: &[String]) -> Result<i32, String> {
         let mut dir = None;
         let mut entry = None;
@@ -260,8 +303,9 @@ impl HostFactory for ToyHost {
     fn run(&self, cmd: &str, args: &[String]) -> Result<i32, String> {
         match cmd {
             "check" | "build" | "run" => self.run_command(cmd, args),
+            "interface" => self.interface_command(args),
             other => Err(format!(
-                "the toy host has no command `{other}`: it has check, build and run"
+                "the toy host has no command `{other}`: it has check, build, run and interface"
             )),
         }
     }

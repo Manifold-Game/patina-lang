@@ -1,0 +1,163 @@
+# Interfaces
+
+A mod's **interface** is what a mod that depends on it reads of it: its `pub`
+declarations, written as Patina text, with no code. A Patina build writes it into the
+component, in the custom section `patina:interface`; a mod with no code (a contract mod)
+ships the same text as `interface.pta` beside its `mod.toml`. A dependent is checked
+against it and nothing else of the dependency ([Modules](modules.md#building-against-another-mod)).
+
+The format is open: another toolchain (a Rust mod's `cargo mod`) writes the same text for
+the mods it builds, and Patina mods call them with full checking. This page is the format,
+version 2, for anyone writing one.
+
+## The header
+
+The first line names the format and who wrote the rest:
+
+```text
+patina-interface 2 producer=cargo-mod/0.3.1 edition=2026 ns=belts
+```
+
+| Part | Says |
+|---|---|
+| `patina-interface 2` | the format and its version |
+| `producer=<tool>/<version>` | the tool that wrote it. Diagnostics about the interface name it ("declared by cargo-mod 0.3.1"); grading a release treats every producer alike |
+| `edition=<edition>` | the language edition the declarations are written in: `2026` |
+| `ns=<namespace>` | the namespace the mod keys what it declares in: its `mod.toml`'s, or its id |
+
+Every key is required, each once, in any order, and no other key is read. A header that
+breaks one of these rules is refused (P0239), and so is an edition the compiler doesn't
+read. Version 1 (`patina-interface 1 <namespace>`, written by Patina before marks were
+syntax) is still read: its comment marks are read as version 2's.
+
+## The declarations
+
+After the header, the text is Patina declarations, as a script writes them, without
+bodies:
+
+```text
+patina-interface 2 producer=patina/0.4.0 edition=2026 ns=belts
+pub enum Speed { slow, fast }
+pub enum Jam { full, stuck }
+
+pub struct Load {
+    weight: int
+    label: string = ""
+}
+
+pub actor Belt {
+    pub let length = 4
+    pub event jammed(at: int)
+    @computes_only pub fn speed() -> Speed
+    pub fn carry(load: Load) fails Jam
+    @waits pub fn settle()
+}
+```
+
+- A **unit** (the toy's `actor`, Manifold's `component` and `block`, a host's kind) is
+  written with the kind word its host declares, its `pub` settings, `pub` events and
+  `pub fn`s. A function is its signature: no `{ }` body, no `=> value`.
+- **Structs and enums** are written whole: a struct's fields and their defaults, an
+  enum's cases.
+- **Traits** are written whole, and a unit that offers one names it (`pub actor Door:
+  Opens`).
+- `deprecated("why")` before a declaration is kept: a dependent's use of it warns.
+- A per-handle unit's type key is a mark before it: `@key(belts:conveyor)`.
+
+## Marks
+
+A mark says what a declaration does beyond its signature. It is written before the
+declaration, on its line or the line above: `@` and a word, and for some a list in
+brackets.
+
+| Mark | On | Says |
+|---|---|---|
+| `@computes_only` | a function | it changes nothing, nor does anything it calls: code that may only compute can call it |
+| `@waits` | a function | it waits, so a call of it waits with it; a caller that can't wait is refused |
+| `@key(ns:name)` | a per-handle unit | the type key a dependent asks a found unit by |
+| `@reads(…)`, `@changes(…)` | a function, in a released interface | what it reads and changes; for readers, never checked against |
+
+A host adds its own in its profile (Manifold's `@predicted`: the function runs on the
+client too). A word no core mark nor the host's is refused (P0238), whoever wrote the
+interface, so a misspelt mark is never read as nothing. Marks are written only in an
+interface: a mod's own scripts don't write them (P0234), since the build works each out
+of the code.
+
+## Notes
+
+Two lines are comments a dependent's checker reads, written by Patina; another toolchain
+leaves them out:
+
+- `// internal fn name`, inside a unit: the unit has an `internal fn` of that name. A
+  dependent can't call it (P0230), and a release that makes a `pub fn` internal is graded
+  breaking.
+- `// viewers Unit.var`, after the declarations: the var is synced only to the players
+  a screen was opened for, so a dependent's screen that shows it is refused.
+
+## What another toolchain may write
+
+An interface whose producer isn't `patina` declares what its mod offers across the
+[value encoding](value-encoding.md); some of what a Patina mod's interface says can only
+be kept by a Patina run, so version 1 of a foreign surface may not say it:
+
+| Not yet | Why | Code |
+|---|---|---|
+| a conserved kind, a unique struct, a function that takes or gives a conserved or unique value | their guarantees need a Patina run's ledger | P0235 |
+| a function marked `@waits` | another language's side can't pause a call yet | P0236 |
+| a unit or a struct that offers a trait | a trait's shape has no published hash yet | P0237 |
+| code: a function's body, a handler | an interface declares; the code runs on its own side | P0239 |
+
+Each refusal is told at the declaration, in the dependency's interface file, and names its
+producer. A dependent's own uses of what is refused fail as uses of what isn't there.
+
+A dependency with no interface at all (a component built before interfaces were, or by a
+tool that writes none) still loads, and `if mod name { … }` still asks whether it is
+there, but nothing of it can be named: each use is refused (P0233), and the rest of the
+dependent checks as usual.
+
+## Checking an interface
+
+`patina interface check <file> [--mod <id>]` reads an interface file as a mod that
+depends on it would, on the host the command carries, and prints each mistake at its
+place in the file. The mod's id is `--mod`'s, else the file's name. Run it in the tests of
+the tool that writes the interface.
+
+A hand-written interface for a mod built in Rust, which the toy host's `patina` checks
+clean:
+
+```text
+patina-interface 2 producer=cargo-mod/0.3.1 edition=2026 ns=belts
+/// How fast a belt runs.
+pub enum Speed { slow, fast }
+pub enum Jam { full, stuck }
+
+pub struct Load {
+    weight: int
+    label: string = ""
+}
+
+pub actor Belt {
+    /// Its speed now.
+    @computes_only pub fn speed() -> Speed
+    /// Put a load on the belt.
+    pub fn carry(load: Load) fails Jam
+    pub event jammed(at: int)
+}
+```
+
+```text
+$ patina interface check belts.pta
+belts.pta: the interface of `belts` reads clean
+```
+
+## The grammar
+
+An interface is a [file](../grammar.md) of `item`s, each a `pub` declaration with no
+code. The lines the format adds to the language's grammar:
+
+```ebnf
+interface    = header NL { item } ;
+header       = 'patina-interface' version { ' ' key '=' value } ;   (* version 2: producer, edition, ns *)
+prefixes     = { deprecated | mark } ;                              (* before an item or a member *)
+mark         = '@' name [ '(' { any token except ')' } ')' ] ;
+```

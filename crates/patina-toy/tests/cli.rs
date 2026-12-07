@@ -75,3 +75,40 @@ fn check_build_and_a_mistake() {
     assert_eq!(code, 2);
     assert!(err.contains("no host `manifold` (it has: toy)"), "{err}");
 }
+
+#[test]
+fn interface_check_reads_a_hand_written_interface() {
+    let dir = std::env::temp_dir().join(format!("patina-toy-iface-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let good = dir.join("belts.pta");
+    std::fs::write(
+        &good,
+        "patina-interface 2 producer=cargo-mod/0.3.1 edition=2026 ns=belts\npub actor Belt {\n    @computes_only pub fn fast() -> int\n}\n",
+    )
+    .unwrap();
+    let (code, out, err) = toy(&["interface", "check", good.to_str().unwrap()]);
+    assert_eq!(code, 0, "{err}");
+    assert!(
+        out.ends_with("the interface of `belts` reads clean\n"),
+        "{out}"
+    );
+    let bad = dir.join("waits.pta");
+    std::fs::write(
+        &bad,
+        "patina-interface 2 producer=cargo-mod/0.3.1 edition=2026 ns=belts\npub actor Belt {\n    @waits pub fn settle()\n}\n",
+    )
+    .unwrap();
+    let (code, _, err) = toy(&[
+        "interface",
+        "check",
+        bad.to_str().unwrap(),
+        "--mod",
+        "belts",
+    ]);
+    assert_eq!(code, 1);
+    assert!(
+        err.contains("waits.pta:3:") && err.contains("P0236"),
+        "{err}"
+    );
+}

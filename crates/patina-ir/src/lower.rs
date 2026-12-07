@@ -4339,7 +4339,7 @@ impl Lw<'_> {
         // On the item run's own stack (`item.Glowing?.glow()`), which is carried
         // as nothing: through the host, by the stack's place [items-1, R12.5].
         if matches!(thing.ty, Ty::Host(h) if h.repr.name().is_none()) {
-            return self.expr_item_trait_call(e);
+            return self.expr_own_handle_trait_call(e);
         }
         // A call that can fail and its arguments are one nested run, as a remote
         // call's are [A2; crossmod-1].
@@ -4373,20 +4373,20 @@ impl Lw<'_> {
     }
 
     /// `item.Glowing?.glow(…)`: the trait's function on the item run's own stack,
-    /// through the host ([`crate::item_trait_entry`]), which calls the one item
+    /// through the host ([`crate::own_handle_trait_entry`]), which calls the one item
     /// component of its kind that offers it and does nothing when none does
     /// [items-1, R12.5]. It gives nothing and can't fail (P0908).
     #[inline(never)]
-    fn expr_item_trait_call(&mut self, e: &TE) -> Vec<Operand> {
+    fn expr_own_handle_trait_call(&mut self, e: &TE) -> Vec<Operand> {
         let TK::TraitCall { name, args, .. } = &e.kind else {
-            unreachable!("`expr_item_trait_call` lowers a trait call")
+            unreachable!("`expr_own_handle_trait_call` lowers a trait call")
         };
         let mut flat_args = Vec::new();
         for a in args {
             flat_args.extend(self.expr(a));
         }
         self.call_fn_in(
-            Callee::Func(crate::item_trait_entry(name)),
+            Callee::Func(crate::own_handle_trait_entry(name)),
             flat_args,
             e.ty,
             None,

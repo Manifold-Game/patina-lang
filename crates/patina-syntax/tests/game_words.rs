@@ -62,38 +62,32 @@
 //!   (data files, linear values, `any` of a list);
 //! - `player`: a handle type, the host's since stage 5a (the profile's
 //!   `narrowed` handle, a `Ty::Host`); the core's own sense of it is the
-//!   narrowed carrier.
+//!   narrowed carrier;
+//! - `editor`: core vocabulary since stage 15, not renamed. It is the core's side
+//!   role for code that runs in a host's editor (`SideRole::Editor`, the profile's
+//!   role `"editor"`, `UnitSig::on_editor`), which any host with an editor declares
+//!   under a word of its own; Manifold's word for its side happens to be the same.
 //!
-//! # Why `patina-sema`'s entries remain
+//! # Why `patina-sema`'s entry remains
 //!
 //! Stage 5c moved the checker's game rules that had a hook to hold them (world
-//! edits, realm calls, the editor's cell rules, surface marks). Each entry the
-//! checker still has stays for a reason of its own, and leaves with what it names:
+//! edits, realm calls, the editor's cell rules, surface marks); stages 13 and 15
+//! moved the rest. A block's definitions, rules and timers are Manifold's
+//! (`block_rules`): the core keeps a mod's definitions as asset data
+//! (`Assets::data`, `asset_ext::AssetData`), a block's as kind data (`UnitExt`) and
+//! its timer as handler data (`HandlerSig::ext`, `KindData::load_form`), and asks the
+//! dialect what a per-handle unit needs (`Dialect::handle_need`) and what type key a
+//! `pub` one has (`handle_key`). The members the checker found by a `guest:` target
+//! (the `world` and `world.players` receivers, `spawn`, `draw.text`, gizmo parts)
+//! carry a role in the profile's lowering instead (`MemberLowering`'s `steady`,
+//! `makes_carrier`, `label` and `part`), and the tags' targets are the dialect's. The
+//! run's own handle (`block` in a block's code, `item` in an item's) is the global
+//! the unit's kind names as its receiver (`Receiver::Global`), and how long a handle
+//! type's value lasts is the profile's (`TypeSurface::lasting`).
 //!
-//! - `block`: X5's queries and Q1's `Script` dispatch in `data.rs`, which move with
-//!   their features, not alone, and the guard's own notes. A block's definitions,
-//!   rules and timers are Manifold's (`block_rules`): the core keeps a mod's
-//!   definitions as asset data (`Assets::data`, `asset_ext::AssetData`), a block's
-//!   as kind data (`UnitExt`) and its timer as handler data (`HandlerSig::ext`,
-//!   `KindData::load_form`), and asks the dialect what a per-handle unit needs
-//!   (`Dialect::handle_need`) and what type key a `pub` one has (`handle_key`). A
-//!   found unit's handle is the core's (`Ty::FoundHandle`, `ExprKind::ThingHandle`,
-//!   spelled with the profile's per-handle kind word); its members are the dialect's,
-//!   lowered in place through `NodeLowering::Inline` (`patina_ir::inline`), and a
-//!   host value read as keyed data is `Ty::Keyed`, typed by `Dialect::call_member`.
-//! - `editor`: the core's side role for code that runs in a host's editor
-//!   (`SideRole::Editor`, profile role `"editor"`, `UnitSig::on_editor`), which any
-//!   host with an editor may declare; not Manifold's word alone.
-//! - the other `guest:` targets: `check.rs`'s `TAGS_ADD`/`TAGS_REMOVE`, the
-//!   `world`/`world.players` receivers, `draw.text` and `spawn`, and `items.rs`'s
-//!   `part`: members the checker's own rules (tags, carried members, text, spawned
-//!   names, gizmo parts) still find by target; each wants a lowering flag.
-//! - `item`: uses outside the core's senses (`ItemStack` in messages, the
-//!   bare word `item` the held-item check matches, an item trait's call on the
-//!   run's own stack), and a list's element (`want_item`), the core's own sense.
-//!   What an item's unit keeps (`ItemSig`, its merge rules) is Manifold's.
-//! - `spawn`: spawned names (`spawned_names`, `is_spawn`).
-//! - `component`: the word `component` in the clash messages' kind of thing.
+//! - `item`: the count word `items` in the split messages of a unique host value,
+//!   which has no conserved type to name its units (`conserved_op`). It goes when the
+//!   profile names a unique handle's units.
 //!
 //! A call family's handlers (`on request` on Manifold) go by the core's name for
 //! them (`call_name`, `TriggerClass::Call`), and a host's view files by the core's
@@ -111,7 +105,6 @@
 //!   frame's layout, so a new spelling would orphan each saved frame holding one.
 //! - `patina-db.amount`: the `amounts` line of the reload shape's text
 //!   (`reload::ReloadShape`), which a build reads back from the last one's.
-//! - `editor` in `patina-host` and `patina-db`: the side role, as in the checker.
 //! - `patina-host.predicted`: the `predicted` column of a host's description
 //!   (`description.rs`), a key the host writes; the core reads it into
 //!   `Member::rollback`, the rollback modifier's rules.
@@ -121,6 +114,14 @@
 //! - `patina-ir.sync`: the remote part a guest reads a synced var's frame from
 //!   (`remote_part_name(component, "sync")`), beside `owner` and `settings`: the
 //!   import the host names; it leaves when remote parts are named by the profile.
+//! - `patina-ir.item` and `patina-db.item`: the same count word `items`, in the
+//!   runtime message a failed split prints (`lower.rs`) and in the reload shape's
+//!   words for what a var holds (`reload::holds`).
+//! - `patina-ir.component` and `patina-db.component`: the `component` lines of a
+//!   saved frame's layout text (`suspend::type_text`) and of the reload shape's text,
+//!   saved formats read back as `amount` and `server` are.
+//! - `patina-lsp.item`: the Language Server Protocol's `items` field of a completion
+//!   list, the protocol's spelling.
 //! - `block` in `patina-ir`, `patina-link` and `patina-lsp`: the core's own sense, a
 //!   braced list of statements or a structured block of code (`SyntaxKind::Block`,
 //!   `block_here`, `end_context_blocks`, the IR printer's and builder's `"block"`,
@@ -162,7 +163,6 @@ const WORDS: &[&str] = &[
     "predicted",
     "sync",
     "server",
-    "editor",
     // Receivers and names its dialect resolves.
     "team",
     "realm",

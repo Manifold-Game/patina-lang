@@ -6,47 +6,41 @@
 //! kind of data file (`pub data Chapter in "quests/"`, whose files a dependent writes
 //! too [K5]), and every `pub` trait whole, a default's code included (a
 //! default is compiled into each offerer, so it is part of what the trait says).
-//! And each `pub` component's `pub` functions, as signatures without bodies, each
-//! marked `// computes only` when it and everything it calls changes nothing
-//! [H3]: what a dependent's brain file may name as `Script("mod:name")`, checked
-//! there by its shape and that verdict [H2, X4]; and `// waits` when it waits, so a
-//! dependent's call knows it must wait with it [M3]. Each `pub block`, with the `pub`
-//! traits it offers and its type's key (`// key belts:conveyor`), so other mods can
-//! name it and ask a block whether it is one [X5].
+//! And each `pub` unit's `pub` functions, as signatures without bodies, each
+//! marked `@computes_only` when it and everything it calls changes nothing [H3]: what
+//! a dependent's brain file may name as `Script("mod:name")`, checked there by its
+//! shape and that verdict [H2, X4]; and `@waits` when it waits, so a dependent's call
+//! knows it must wait with it [M3] ([`marks`]). Each `pub` per-handle unit, with the
+//! `pub` traits it offers and its type's key (`@key(belts:conveyor)`), so other mods
+//! can name it and ask a found unit whether it is one [X5].
 //! A dependent reads this text as one more file whose types are in scope
 //! ([`crate::prelude::declare_types_from`]); it never sees the dependency's trees,
-//! bodies or private items. Today the text is made from the dependency's scripts
-//! ([`Interface::of`]); a built package can carry the same text later, and a
-//! dependent built against a mod it has no source for reads it from there.
+//! bodies or private items. The text is made from the dependency's scripts
+//! ([`Interface::of`]), or read from the section its component carries or the
+//! `interface.pta` beside its manifest ([`Interface::from_section`]), which another
+//! toolchain may write ([`header`], [`foreign`]). `docs/reference/interfaces.md` is
+//! the format's specification.
+
+pub mod foreign;
+pub mod header;
+pub mod marks;
+mod uses;
+
+pub use header::{Header, Producer};
+pub use uses::{DepFn, contract_check, deprecated_uses, optional_uses, surface_fns};
 
 use std::collections::BTreeSet;
 
-use patina_syntax::{SyntaxNode, SyntaxToken, TextRange, ast};
+use patina_syntax::{SyntaxNode, ast};
 
-use crate::prelude::HostPrelude;
 use crate::surface::{KindClass, SideRole, Words};
-use crate::ty::Ty;
 
-/// How the surface marks a function that computes only [H3].
-pub const COMPUTES_ONLY: &str = "// computes only";
-
-/// How the surface marks a function that waits, which a dependent's call must wait
-/// for with it [M3, X4].
-pub const WAITS: &str = "// waits";
-
-/// How the surface names a `pub` component's `internal fn`, on a line of its own: a
+/// How the surface names a `pub` unit's `internal fn`, on a line of its own: a
 /// comment, not a declaration, so a dependent can't call it, and a release that
 /// makes a `pub fn` internal is graded breaking (the function is gone). A
 /// dependent's checker reads it back ([`internal_fns`]) to say why a call of it is
 /// refused (P0230).
 pub const INTERNAL: &str = "// internal fn ";
-
-/// How the surface names a `pub` per-handle unit's type key (Manifold's `pub block`),
-/// on a line of its own inside it: the key the host declares the type's offers under,
-/// which a dependent asks a found unit by (`thing.block?.Conveyor`) [X5]. A comment,
-/// not a declaration; a release that changes it is graded breaking
-/// ([`crate::grade`]).
-pub const HANDLE_KEY: &str = "// key ";
 
 /// How the surface marks a `sync(viewers)` var of any of the mod's components, `pub`
 /// or not, on a line of its own after the declarations: `// viewers Auction.bids`.
@@ -66,11 +60,10 @@ pub fn viewers_vars(text: &str) -> BTreeSet<(String, String)> {
         .collect()
 }
 
-/// The name of the `pub` per-handle unit whose head is `line` (`pub block Conveyor:
-/// Freezable {`, maybe after `deprecated("…") `), at the start of a line of the
-/// surface, for the per-handle kinds' words `words` (the profile's
-/// `kind_words(KindClass::PerHandle)`).
-fn handle_head<'l>(line: &'l str, words: &[&str]) -> Option<&'l str> {
+/// The name of the `pub` unit whose head is `line` (`pub block Conveyor: Freezable
+/// {`, maybe after its marks and `deprecated("…") `), at the start of a line of the
+/// surface, for the kinds' words `words` (the profile's `kind_words(…)` of a class).
+fn unit_head<'l>(line: &'l str, words: &[&str]) -> Option<&'l str> {
     let t = line.trim_end();
     if line.starts_with(char::is_whitespace) || !t.ends_with('{') {
         return None;
@@ -85,65 +78,22 @@ fn handle_head<'l>(line: &'l str, words: &[&str]) -> Option<&'l str> {
         .filter(|n| !n.is_empty())
 }
 
-/// The type key the surface names for its `pub` per-handle unit `name`
-/// ([`HANDLE_KEY`]), of a kind whose word is one of `words`; `None` when it names
-/// none (a surface written before keys were).
-pub fn handle_key(text: &str, name: &str, words: &[&str]) -> Option<String> {
-    let mut inside = false;
+/// The `internal fn`s a surface names ([`INTERNAL`]), by unit and function name,
+/// inside the units of the kinds whose words are `words` (the profile's
+/// `kind_words(KindClass::Attached)`).
+pub fn internal_fns(text: &str, words: &[&str]) -> BTreeSet<(String, String)> {
+    let mut out = BTreeSet::new();
+    let mut unit: Option<&str> = None;
     for line in text.lines() {
         if !line.starts_with(char::is_whitespace) {
-            inside = handle_head(line, words) == Some(name);
+            unit = unit_head(line, words);
             continue;
         }
-        if inside && let Some(k) = line.trim().strip_prefix(HANDLE_KEY) {
-            return Some(k.trim().to_string());
-        }
-    }
-    None
-}
-
-/// The `internal fn`s a surface names, by component and function name.
-// bridge(stage 4): reads the surface text in Manifold's words; stage 4 reads
-// the generated surface through the host's profile.
-pub fn internal_fns(text: &str) -> BTreeSet<(String, String)> {
-    let mut out = BTreeSet::new();
-    let mut component: Option<String> = None;
-    for line in text.lines() {
-        let t = line.trim();
-        if let Some(rest) = t.strip_prefix("pub component ") {
-            component = rest
-                .split(|c: char| !c.is_alphanumeric() && c != '_')
-                .next()
-                .map(str::to_string);
-            continue;
-        }
-        if let (Some(c), Some(name)) = (&component, t.strip_prefix(INTERNAL)) {
-            out.insert((c.clone(), name.trim().to_string()));
+        if let (Some(c), Some(name)) = (unit, line.trim().strip_prefix(INTERNAL)) {
+            out.insert((c.to_string(), name.trim().to_string()));
         }
     }
     out
-}
-
-/// The line of `text` (a surface) that holds `at`, without its line break: a
-/// function's, by its name's range, for the marks a dependent reads back from it
-/// ([`WAITS`], [`line_marks`]).
-pub fn line_at(text: &str, at: TextRange) -> &str {
-    let at = (at.start as usize).min(text.len());
-    let start = text[..at].rfind('\n').map_or(0, |i| i + 1);
-    let end = text[at..].find('\n').map_or(text.len(), |i| at + i);
-    &text[start..end]
-}
-
-/// The host's surface marks (`known`, the profile's words) a surface `line` carries
-/// after its code, each written ` // <word>`, in the line's order.
-pub fn line_marks<'k>(line: &str, known: impl IntoIterator<Item = &'k str>) -> Vec<String> {
-    let known: Vec<&str> = known.into_iter().collect();
-    line.split(" // ")
-        .skip(1)
-        .map(str::trim)
-        .filter(|m| known.contains(m))
-        .map(str::to_string)
-        .collect()
 }
 
 /// The `pub` surface of the mod `module`.
@@ -151,42 +101,71 @@ pub fn line_marks<'k>(line: &str, known: impl IntoIterator<Item = &'k str>) -> V
 pub struct Interface {
     /// The mod's id (`base`).
     pub module: String,
-    /// Its `pub` declarations, as Patina source.
+    /// Its `pub` declarations, as Patina source, its marks as version 2 writes them
+    /// ([`marks`]).
     pub text: String,
     /// The namespace it keys what it declares in, when its `mod.toml` names one
     /// that is not its id (`base` for `base-items`) [K1].
     pub namespace: Option<String>,
+    /// The tool that wrote it: Patina's compiler, or another toolchain's, whose
+    /// surface may declare only what a foreign surface's version 1 allows
+    /// ([`foreign`]).
+    pub producer: Producer,
+    /// Why the dependency has no interface, when it ships none: a mod another
+    /// toolchain built without writing one. The host says why, in its words (how
+    /// to rebuild it); a use of the dependency's names is P0233 with that as its
+    /// help, and the rest of the mod still checks.
+    pub missing: Option<String>,
 }
 
 /// The custom section a built component carries its mod's surface in, so a dependent
 /// builds against the component when the folder has no scripts [X6; crossmod-1 P].
 pub const SECTION: &str = "patina:interface";
 
-/// The first line of [`SECTION`]'s text, then the namespace (`-` for none).
-const SECTION_HEADER: &str = "patina-interface 1";
-
 impl Interface {
-    /// This surface as [`SECTION`] holds it: a header with its namespace, then the
-    /// text.
+    /// This surface as [`SECTION`] holds it, and as `interface.pta` beside a
+    /// manifest does: its header line ([`Header::line`]), then the text.
     pub fn to_section(&self) -> Vec<u8> {
-        format!(
-            "{SECTION_HEADER} {}\n{}",
-            self.namespace.as_deref().unwrap_or("-"),
-            self.text
-        )
-        .into_bytes()
+        format!("{}\n{}", self.header().line(&self.module), self.text).into_bytes()
     }
 
-    /// The surface of `module` from what [`SECTION`] holds; `None` for a section of
-    /// another version.
+    /// The header this surface is written with: version 2, its producer, the
+    /// edition and its namespace.
+    pub fn header(&self) -> Header {
+        Header {
+            version: header::VERSION,
+            producer: self.producer.clone(),
+            edition: patina_syntax::EDITION.to_string(),
+            namespace: self.namespace.clone(),
+        }
+    }
+
+    /// The surface of `module` from what [`SECTION`] (or an `interface.pta`) holds;
+    /// `None` for one this compiler can't read ([`Interface::read_section`] says
+    /// why).
     pub fn from_section(module: &str, data: &[u8]) -> Option<Interface> {
-        let text = std::str::from_utf8(data).ok()?;
-        let (head, rest) = text.split_once('\n')?;
-        let namespace = head.strip_prefix(SECTION_HEADER)?.trim();
-        Some(Interface {
+        Self::read_section(module, data).ok()
+    }
+
+    /// The surface of `module` from what [`SECTION`] (or an `interface.pta`) holds,
+    /// or why it can't be read: not UTF-8 text, or a header this compiler doesn't
+    /// read ([`Header::read`]). A version 1 section's comment marks are read as
+    /// version 2's ([`marks::upgrade_v1`]).
+    pub fn read_section(module: &str, data: &[u8]) -> Result<Interface, String> {
+        let text = std::str::from_utf8(data).map_err(|_| "the interface is not UTF-8 text")?;
+        let (head, rest) = text.split_once('\n').unwrap_or((text, ""));
+        let header = Header::read(head.trim_end_matches('\r'), module)?;
+        let text = if header.version == 1 {
+            marks::upgrade_v1(rest)
+        } else {
+            rest.to_string()
+        };
+        Ok(Interface {
             module: module.to_string(),
-            text: rest.to_string(),
-            namespace: (namespace != "-").then(|| namespace.to_string()),
+            text,
+            namespace: header.namespace,
+            producer: header.producer,
+            missing: None,
         })
     }
 
@@ -194,8 +173,18 @@ impl Interface {
     pub fn empty(module: &str) -> Interface {
         Interface {
             module: module.to_string(),
-            text: String::new(),
-            namespace: None,
+            ..Interface::default()
+        }
+    }
+
+    /// The surface of a dependency that ships none: built by a toolchain that writes
+    /// no interface. `why` is the host's help, in its words (how to rebuild it); a use
+    /// of the dependency's names is P0233.
+    pub fn missing(module: &str, why: &str) -> Interface {
+        Interface {
+            module: module.to_string(),
+            missing: Some(why.to_string()),
+            ..Interface::default()
         }
     }
 
@@ -235,7 +224,7 @@ impl Interface {
     }
 
     /// [`Interface::of`], with each function's surface marks, the host dialect's
-    /// words (`// predicted`), written after its signature, by holder and function
+    /// words (`@predicted`), written before its signature, by holder and function
     /// name [K3; base-lib-4].
     pub fn of_marked(
         module: &str,
@@ -380,9 +369,21 @@ impl Interface {
                     let one_line = |n: &SyntaxNode| -> String {
                         slice(n).split_whitespace().collect::<Vec<_>>().join(" ")
                     };
+                    // Its marks before it: the core's, then the host's (`{MARKS:…}`,
+                    // filled once the host's are known).
+                    let key = (name.text.clone(), fname.text.clone());
+                    let mut core = String::new();
+                    if computes.contains(&key) {
+                        core.push_str(&format!("@{} ", marks::COMPUTES_ONLY));
+                    }
+                    if waits.contains(&key) {
+                        core.push_str(&format!("@{} ", marks::WAITS));
+                    }
                     let params: Vec<String> = f.params().map(|p| one_line(p.syntax())).collect();
                     fns.push_str(&format!(
-                        "    {}pub fn {}({})",
+                        "    {core}{{MARKS:{}:{}}}{}pub fn {}({})",
+                        name.text,
+                        fname.text,
                         deprecated(f.syntax()),
                         fname.text,
                         params.join(", ")
@@ -393,15 +394,6 @@ impl Interface {
                     if let Some(r) = f.fails() {
                         fns.push_str(&format!(" fails {}", one_line(r.syntax())));
                     }
-                    if computes.contains(&(name.text.clone(), fname.text.clone())) {
-                        fns.push(' ');
-                        fns.push_str(COMPUTES_ONLY);
-                    }
-                    if waits.contains(&(name.text.clone(), fname.text.clone())) {
-                        fns.push(' ');
-                        fns.push_str(WAITS);
-                    }
-                    fns.push_str(&format!("{{MARKS:{}:{}}}", name.text, fname.text));
                     fns.push('\n');
                 }
                 // The `pub` traits it offers: a dependent hears their events on it
@@ -471,15 +463,19 @@ impl Interface {
                         continue;
                     };
                     let params: Vec<String> = f.params().map(|p| one_line(p.syntax())).collect();
-                    fns.push_str(&format!("    pub fn {}({})", fname.text, params.join(", ")));
+                    let holder = path.last().copied().unwrap_or_default();
+                    fns.push_str(&format!(
+                        "    {{MARKS:{holder}:{}}}pub fn {}({})",
+                        fname.text,
+                        fname.text,
+                        params.join(", ")
+                    ));
                     if let Some(r) = f.ret() {
                         fns.push_str(&format!(" -> {}", one_line(r.syntax())));
                     }
                     if let Some(r) = f.fails() {
                         fns.push_str(&format!(" fails {}", one_line(r.syntax())));
                     }
-                    let holder = path.last().copied().unwrap_or_default();
-                    fns.push_str(&format!("{{MARKS:{holder}:{}}}", fname.text));
                     fns.push('\n');
                 }
                 if !fns.is_empty() {
@@ -527,7 +523,7 @@ impl Interface {
         Interface {
             module: module.to_string(),
             text: fill_marks(&text, marks),
-            namespace: None,
+            ..Interface::default()
         }
     }
 
@@ -540,11 +536,11 @@ impl Interface {
         self
     }
 
-    /// This surface with each `pub` per-handle unit's type key named inside it
-    /// ([`HANDLE_KEY`]), for the per-handle kinds' words `words`: `key_of` gives a
-    /// unit's, by its name, from the host's data
-    /// ([`crate::dialect::Dialect::handle_key`]); a unit it gives none for names none
-    /// [X5].
+    /// This surface with each `pub` per-handle unit's type key marked before it
+    /// (`@key(belts:conveyor) pub block Conveyor { }`, [`marks::KEY`]), for the
+    /// per-handle kinds' words `words`: `key_of` gives a unit's, by its name, from the
+    /// host's data ([`crate::dialect::Dialect::handle_key`]); a unit it gives none for
+    /// names none [X5].
     pub fn with_handle_keys(
         mut self,
         words: &[&str],
@@ -552,18 +548,18 @@ impl Interface {
     ) -> Interface {
         let mut out = String::with_capacity(self.text.len());
         for line in self.text.split_inclusive('\n') {
-            out.push_str(line);
-            if let Some(k) = handle_head(line, words).and_then(&key_of) {
-                out.push_str(&format!("    {HANDLE_KEY}{k}\n"));
+            if let Some(k) = unit_head(line, words).and_then(&key_of) {
+                out.push_str(&format!("@{}({k}) ", marks::KEY));
             }
+            out.push_str(line);
         }
         self.text = out;
         self
     }
 }
 
-/// The surface's places for functions' marks (`{MARKS:<holder>:<fn>}`), each
-/// filled with its function's marks (` // <word>` each), or removed.
+/// The surface's places for functions' host marks (`{MARKS:<holder>:<fn>}`), each
+/// filled with its function's marks (`@<word> ` each), or removed.
 fn fill_marks(
     text: &str,
     marks: &std::collections::BTreeMap<(String, String), Vec<String>>,
@@ -583,8 +579,9 @@ fn fill_marks(
             .into_iter()
             .flatten()
         {
-            out.push_str(" // ");
+            out.push('@');
             out.push_str(mark);
+            out.push(' ');
         }
         rest = &tail[end + 1..];
     }
@@ -604,297 +601,4 @@ fn deprecated(node: &SyntaxNode) -> String {
         .find(|t| t.kind == patina_syntax::SyntaxKind::Str)
         .map_or("", |t| t.text.as_str());
     format!("deprecated({why}) ")
-}
-
-/// What a contract mod (`kind = "contract"` in `mod.toml`) may hold: traits, enums and
-/// structs, the vocabulary two mods agree on, and no code. A component of any kind,
-/// an `extend`, an amount, a data kind, a host item or a struct's function is an error
-/// (P0448) [X2; crossmod-1]. A trait's default stays: it is compiled into each
-/// offerer.
-pub fn contract_check(tree: &SyntaxNode, host: Words<'_>) -> Vec<crate::Diagnostic> {
-    use patina_syntax::SyntaxKind as K;
-    let mut out = Vec::new();
-    let refuse = |at: patina_syntax::TextRange, what: &str| {
-        crate::Diagnostic::error(
-            "P0448",
-            at,
-            format!("a contract mod holds only traits, enums and structs, not {what}"),
-        )
-        .help("a contract is what mods agree on; the code that offers or uses it goes in a mod of its own")
-    };
-    for item in tree.nodes() {
-        // A declaration of the host's, by its word: `a component`, `a data kind`.
-        let declared = ast::KindItem::cast(item).map(|k| {
-            let word = k.word().map_or("", |w| w.text.as_str());
-            let article = if word.starts_with(['a', 'e', 'i', 'o', 'u']) {
-                "an"
-            } else {
-                "a"
-            };
-            match host.class_of(k) {
-                Some(KindClass::Records) => format!("{article} {word} kind"),
-                _ => format!("{article} {word}"),
-            }
-        });
-        let what = match item.kind {
-            K::TraitItem | K::EnumItem | K::Error => continue,
-            K::StructItem => {
-                if let Some(f) = item.nodes().find(|n| n.kind == K::FnMember) {
-                    let at = f
-                        .nodes()
-                        .find(|n| n.kind == K::Name)
-                        .map_or(f.range, |n| n.range);
-                    out.push(refuse(at, "a struct's function, which is code"));
-                }
-                continue;
-            }
-            K::KindItem => declared.as_deref().unwrap_or("a declaration"),
-            K::ExtendItem => "an `extend`",
-            K::HostItem => "a host item",
-            _ => continue,
-        };
-        let at = item
-            .nodes()
-            .find(|n| n.kind == K::Name)
-            .map_or(item.range, |n| n.range);
-        out.push(refuse(at, what));
-    }
-    out
-}
-
-/// P0449 where a mod's own files name a type or component its dependency marks
-/// `deprecated("…")` [X6; crossmod-1 I]. A name the mod declares itself is its own.
-/// (A deprecated function or event is warned where it is called or heard.)
-pub fn deprecated_uses(
-    prelude: &crate::prelude::HostPrelude,
-    components: &[crate::items::UnitSig],
-    files: &[(&str, &SyntaxNode)],
-) -> Vec<(String, crate::Diagnostic)> {
-    let mut out = Vec::new();
-    if prelude.deprecated.keys().all(|k| k.contains('.')) {
-        return out;
-    }
-    fn names<'a>(node: &'a SyntaxNode, inside: bool, f: &mut dyn FnMut(&'a SyntaxToken, bool)) {
-        let inside = inside || node.kind == patina_syntax::SyntaxKind::Name;
-        for child in &node.children {
-            match child {
-                patina_syntax::SyntaxElement::Node(n) => names(n, inside, f),
-                patina_syntax::SyntaxElement::Token(t)
-                    if t.kind == patina_syntax::SyntaxKind::Ident =>
-                {
-                    f(t, inside)
-                }
-                patina_syntax::SyntaxElement::Token(_) => {}
-            }
-        }
-    }
-    let mut own = BTreeSet::new();
-    for (_, tree) in files {
-        names(tree, false, &mut |t, declared| {
-            if declared {
-                own.insert(t.text.clone());
-            }
-        });
-    }
-    let module_of = |name: &str| -> Option<String> {
-        prelude.origins.get(name).cloned().or_else(|| {
-            components
-                .iter()
-                .find(|c| c.is_attached() && c.name == name)
-                .and_then(|c| c.foreign.clone())
-        })
-    };
-    for (file, tree) in files {
-        names(tree, false, &mut |t, declared| {
-            if declared || own.contains(&t.text) {
-                return;
-            }
-            if let Some(why) = prelude.deprecated.get(&t.text)
-                && let Some(module) = module_of(&t.text)
-            {
-                out.push((
-                    file.to_string(),
-                    crate::check::deprecated_use(t.range, &t.text, &module, why),
-                ));
-            }
-        });
-    }
-    out
-}
-
-/// P0621 where a mod's own files name a type or component of an optional dependency
-/// outside an `if mod` block for it [X5; crossmod-1 O]: when the mod isn't loaded the
-/// name is nothing. A component's `needs` of one is outside every block. A name the
-/// mod declares itself is its own.
-pub fn optional_uses(
-    prelude: &crate::prelude::HostPrelude,
-    components: &[crate::items::UnitSig],
-    files: &[(&str, &SyntaxNode)],
-) -> Vec<(String, crate::Diagnostic)> {
-    let mut out = Vec::new();
-    if prelude.optional.is_empty() {
-        return out;
-    }
-    let same = |a: &str, b: &str| a == b || a.replace('-', "_") == b.replace('-', "_");
-    // Whose optional dependency's a name is.
-    let module_of = |name: &str| -> Option<String> {
-        prelude
-            .origins
-            .get(name)
-            .cloned()
-            .or_else(|| {
-                components
-                    .iter()
-                    .find(|c| (c.is_attached() || c.is(KindClass::PerHandle)) && c.name == name)
-                    .and_then(|c| c.foreign.clone())
-            })
-            .filter(|m| prelude.optional.contains(m))
-    };
-    fn walk<'a>(
-        node: &'a SyntaxNode,
-        inside: bool,
-        scope: &mut Vec<String>,
-        f: &mut dyn FnMut(&'a SyntaxToken, bool, &[String]),
-    ) {
-        use patina_syntax::{SyntaxElement as E, SyntaxKind as K};
-        // A name declares, except one a `with` lists: that names a component
-        // (`Player with Purse`).
-        let inside = inside || node.kind == K::Name;
-        // `if mod x { … }`: its block, and nothing after it, is x's.
-        let opened = (node.kind == K::IfStmt)
-            .then(|| ast::IfStmt::cast(node).and_then(|i| i.if_mod()))
-            .flatten()
-            .map(|t| t.text.clone());
-        let mut block_seen = false;
-        for child in &node.children {
-            match child {
-                E::Node(n) => {
-                    let opens = opened.is_some() && n.kind == K::Block && !block_seen;
-                    if n.kind == K::Block {
-                        block_seen = true;
-                    }
-                    if opens {
-                        scope.push(opened.clone().unwrap_or_default());
-                    }
-                    if node.kind == K::WithClause && n.kind == K::Name {
-                        for c in &n.children {
-                            match c {
-                                E::Token(t) if t.kind == K::Ident => f(t, inside, scope),
-                                E::Node(m) => walk(m, inside, scope, f),
-                                E::Token(_) => {}
-                            }
-                        }
-                        continue;
-                    }
-                    walk(n, inside, scope, f);
-                    if opens {
-                        scope.pop();
-                    }
-                }
-                E::Token(t) if t.kind == K::Ident && node.kind != K::IfMod => f(t, inside, scope),
-                E::Token(_) => {}
-            }
-        }
-    }
-    let mut own = BTreeSet::new();
-    for (_, tree) in files {
-        walk(tree, false, &mut Vec::new(), &mut |t, declared, _| {
-            if declared {
-                own.insert(t.text.clone());
-            }
-        });
-    }
-    for (file, tree) in files {
-        walk(tree, false, &mut Vec::new(), &mut |t, declared, scope| {
-            if declared || own.contains(&t.text) {
-                return;
-            }
-            let Some(module) = module_of(&t.text) else {
-                return;
-            };
-            if scope.iter().any(|s| same(s, &module)) {
-                return;
-            }
-            out.push((
-                file.to_string(),
-                crate::Diagnostic::error(
-                    "P0621",
-                    t.range,
-                    format!(
-                        "`{}` is `{module}`'s, an optional dependency: it exists only inside `if mod {}`",
-                        t.text,
-                        module.replace('-', "_")
-                    ),
-                )
-                .help(format!(
-                    "use it inside `if mod {} {{ … }}`, which runs when `{module}` is loaded",
-                    module.replace('-', "_")
-                )),
-            ));
-        });
-    }
-    out
-}
-
-/// A function a dependency's surface lists: a `pub fn` of one of its `pub`
-/// components, its signature as the mod being built names its types, and whether
-/// it computes only [H3, X4]: what a call of it from this mod does, and what the
-/// host's rules may name of it. Its body stays with its mod.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct DepFn {
-    /// The dependency, by its id (`base-logic`).
-    pub module: String,
-    pub component: String,
-    pub name: String,
-    pub params: Vec<Ty>,
-    pub ret: Ty,
-    pub computes_only: bool,
-}
-
-/// The functions dependency `module`'s surface lists ([`crate::Interface`]): its
-/// text and that text's tree. A function whose types the mod being built can't
-/// name is left out: no place a brain file has could take it.
-pub fn surface_fns(
-    prelude: &HostPrelude,
-    module: &str,
-    text: &str,
-    tree: &patina_syntax::SyntaxNode,
-) -> Vec<DepFn> {
-    let Some(sf) = ast::SourceFile::cast(tree) else {
-        return Vec::new();
-    };
-    let mut out = Vec::new();
-    let words = prelude.words();
-    for c in words.items(sf, KindClass::Attached) {
-        let Some(component) = c.name() else { continue };
-        for m in c.members() {
-            let ast::Member::Fn(f) = m else { continue };
-            let Some(name) = f.name() else { continue };
-            let mut diags = Vec::new();
-            let mut ty = |t: Option<ast::TypeRef<'_>>| {
-                t.and_then(|t| crate::items::written_type(prelude, &[], t, &mut diags))
-                    .filter(|t| !t.is_error())
-            };
-            let params: Option<Vec<Ty>> = f.params().map(|p| ty(p.ty())).collect();
-            let ret = match f.ret() {
-                Some(r) => ty(Some(r)),
-                None => Some(Ty::Unit),
-            };
-            let (Some(params), Some(ret)) = (params, ret) else {
-                continue;
-            };
-            // The surface marks one that computes only on its line.
-            let start = f.range().start as usize;
-            let line = text[start..].lines().next().unwrap_or("");
-            out.push(DepFn {
-                module: module.to_string(),
-                component: component.text.clone(),
-                name: name.text.clone(),
-                params,
-                ret,
-                computes_only: line.contains(COMPUTES_ONLY),
-            });
-        }
-    }
-    out
 }

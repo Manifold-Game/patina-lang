@@ -40,6 +40,7 @@ use patina_backend::{
 use patina_ir::lower::{Lowered, lower_body};
 use patina_ir::{SourceFile, frame};
 use patina_sema::dialect::{MadeIn, ModBodies, ModOutputs, ModSigs, Summaries};
+use patina_sema::interface::marks as interface_marks;
 use patina_sema::surface::{KindClass, Words};
 use patina_sema::{
     Assets, BodySyntax, CheckCx, Diagnostic, FileItems, HostPrelude, Interface, ItemCx, TypedBody,
@@ -47,9 +48,11 @@ use patina_sema::{
 };
 use patina_syntax::{LineIndex, Parse, ast, parse_file};
 
+pub mod interface_check;
 pub mod reload;
 mod sha;
 mod shape;
+pub use interface_check::check_interface;
 pub use reload::ReloadShape;
 pub use sha::sha256;
 use shape::{Key, Sides, key};
@@ -712,7 +715,7 @@ pub struct Db {
     /// holder and function name [K3; base-lib-4]: what the surface writes.
     marks: BTreeMap<(String, String), Vec<String>>,
     /// The mod's own functions that wait, by component and name: marked on its
-    /// surface (`// waits`) [M3, X4].
+    /// surface (`@waits`) [M3, X4].
     waiting: BTreeSet<(String, String)>,
     /// The dependencies `mod.toml` marks `optional = true`, by id [X5].
     optional_deps: BTreeSet<String>,
@@ -852,13 +855,18 @@ impl Db {
     }
 
     /// The mod's surface as a release publishes it (`.patina/interface.pta`): its
-    /// [`Db::interface`], each `pub fn` with the line that says what it reads and
-    /// changes just above it [X6; Q40]. A dependent builds against the surface without
+    /// [`Db::interface`], each `pub fn` with the marks that say what it reads and
+    /// changes (`@reads(…) @changes(…)`) on a line just above it [X6; Q40]. A dependent builds against the surface without
     /// them; the line is for the people who read the release.
     pub fn published_interface(&mut self, mod_id: &str) -> Interface {
         let mut surface = self.interface(mod_id);
         let effects = std::mem::take(&mut self.effects);
-        surface.text = patina_sema::effects::mark(&surface.text, &effects);
+        let words: Vec<&str> = self
+            .prelude
+            .surface
+            .kind_words(KindClass::Attached)
+            .collect();
+        surface.text = patina_sema::effects::mark(&surface.text, &effects, &words);
         surface
     }
 
@@ -1102,6 +1110,12 @@ impl Db {
             .map(|(key, about)| (key.to_string(), about.to_string()))
             .collect();
         prelude.deps = self.interfaces.keys().cloned().collect();
+        // The dependencies that ship no interface: a use of one's names is P0233.
+        prelude.no_interface = self
+            .interfaces
+            .values()
+            .filter_map(|i| Some((i.module.clone(), i.missing.clone()?)))
+            .collect();
         prelude.optional = self.optional_deps.clone();
         // Where the mod and each dependency key what they declare [K1].
         prelude.key_namespaces = self
@@ -1171,8 +1185,8 @@ impl Db {
         // a brain file may name as `Script("mod:name")` [X4, H2].
         let dep_fns: Vec<patina_sema::interface::DepFn> = surfaces
             .iter()
-            .flat_map(|(_, module, text, parse)| {
-                patina_sema::interface::surface_fns(&prelude, module, text, &parse.tree)
+            .flat_map(|(_, module, _, parse)| {
+                patina_sema::interface::surface_fns(&prelude, module, &parse.tree)
             })
             .collect();
         // A kind's registry is in the mod's key namespace [Q2].
@@ -1330,6 +1344,10 @@ impl Db {
                 diagnostics
                     .push(Diagnostic::error(e.code, e.range, e.message.clone()).in_file(path));
             }
+            // A mark is an interface's: the checker works out what one says.
+            for d in interface_marks::in_scripts(&parse.tree) {
+                diagnostics.push(d.in_file(path));
+            }
             if self.contract {
                 for d in patina_sema::interface::contract_check(&parse.tree, host) {
                     diagnostics.push(d.in_file(path));
@@ -1385,8 +1403,21 @@ impl Db {
         // host [X4; rung 13]. After the mod's own, each flagged as its mod's and
         // its functions named `<mod>::<Component>.<fn>`. They have no code here.
         let own_components = components.len();
+        // The host's marks among a function's, in order: the profile declares them.
+        let fn_marks: Vec<&str> = prelude.words().fn_marks().map(|m| m.0).collect();
+        let host_marks = |written: &[String]| -> Vec<String> {
+            written
+                .iter()
+                .filter(|m| fn_marks.contains(&m.as_str()))
+                .cloned()
+                .collect()
+        };
         for (path, module, text, parse) in &surfaces {
             let items = self.file_items(path, text, parse, &conserved, &prelude, types_shape);
+            // Each declaration's marks, by where its name starts.
+            let marks = interface_marks::by_name(&parse.tree);
+            // Its units, as the dependent holds them.
+            let mut found: Vec<UnitSig> = Vec::new();
             for c in items
                 .components
                 .iter()
@@ -1407,11 +1438,12 @@ impl Db {
                 // dependent keeps only the offered traits' events, heard on it
                 // through `needs` like its own `pub event`s [X3].
                 c.offers.clear();
-                // A function its surface marks `// waits` waits, so a call to it
+                // A function its surface marks `@waits` waits, so a call to it
                 // waits with it (M3) or is refused where that isn't built (P0215).
                 // Its `internal fn`s, named on its surface: a call of one is refused
                 // with why (P0230).
-                c.internal_fns = patina_sema::interface::internal_fns(text)
+                let attached: Vec<&str> = prelude.surface.kind_words(KindClass::Attached).collect();
+                c.internal_fns = patina_sema::interface::internal_fns(text, &attached)
                     .into_iter()
                     .filter(|(comp, _)| *comp == c.name)
                     .map(|(_, f)| f)
@@ -1429,17 +1461,15 @@ impl Db {
                         }
                     }
                     f.qualified = format!("{module}::{}", f.qualified);
-                    // As its own wait: what `mark_waits` starts from.
-                    let line = patina_sema::interface::line_at(text, f.name_range);
-                    f.waits_itself = line.contains(patina_sema::interface::WAITS);
+                    // As its own wait (`@waits`): what `mark_waits` starts from. The
+                    // host's marks, as the profile declares them.
+                    let written = marks.get(&f.name_range.start).cloned().unwrap_or_default();
+                    f.waits_itself = written.iter().any(|m| m == interface_marks::WAITS);
                     f.waits = f.waits_itself;
-                    f.marks = patina_sema::interface::line_marks(
-                        line,
-                        prelude.words().fn_marks().map(|m| m.0),
-                    );
+                    f.marks = host_marks(&written);
                 }
                 c.name = held;
-                components.push(c);
+                found.push(c);
             }
             // Its `pub block`s: the dependent asks a block a query found whether it
             // is one (`thing.block?.Conveyor`) [X5]. Only their names and the type
@@ -1457,11 +1487,11 @@ impl Db {
                 c.handlers.clear();
                 c.needs.clear();
                 let words: Vec<&str> = prelude.surface.kind_words(KindClass::PerHandle).collect();
-                let key = patina_sema::interface::handle_key(text, &c.name, &words);
+                let key = interface_marks::handle_key(&parse.tree, &c.name, &words);
                 c.ext.for_dependent(key.as_deref());
                 // Held under its own name, or qualified where another has it [X1].
                 c.name = prelude.component_name("", Some(module), &c.name);
-                components.push(c);
+                found.push(c);
             }
             // Its `extend` blocks' `pub` functions: called on the dependent's own
             // values, run as their mod, beside any `extend` of the same type the
@@ -1479,14 +1509,29 @@ impl Db {
                 }
                 for f in &mut c.fns {
                     f.qualified = format!("{module}::{}", f.qualified);
-                    let line = patina_sema::interface::line_at(text, f.name_range);
-                    f.marks = patina_sema::interface::line_marks(
-                        line,
-                        prelude.words().fn_marks().map(|m| m.0),
-                    );
+                    let written = marks.get(&f.name_range.start).cloned().unwrap_or_default();
+                    f.marks = host_marks(&written);
                 }
-                components.push(c);
+                found.push(c);
             }
+            // What its interface declares that its producer may not, and marks no
+            // one declares [the mod-interfaces proposal, design 4].
+            if let Some(iface) = self.interfaces.get(module) {
+                // Another toolchain's surface is told what is wrong in it, as a mod's
+                // own files are: Patina's own was checked when its mod was built.
+                if !iface.producer.is_patina() {
+                    diagnostics.extend(items.diagnostics.iter().cloned().map(|d| d.or_file(path)));
+                }
+                let units: Vec<&UnitSig> = found.iter().collect();
+                diagnostics.extend(patina_sema::interface::foreign::check(
+                    iface,
+                    &parse.tree,
+                    host,
+                    &prelude,
+                    &units,
+                ));
+            }
+            components.extend(found);
         }
         // The dependencies' surfaces come after the mod's own files: a default's
         // code is in one, and its lines are that file's.

@@ -69,6 +69,13 @@ doesn't declare, or it is the compiler's own failure) says why instead.
 | [P0230](p02b.md#p0230-a-mod-calls-a-dependencys-internal-fn) | error | A mod calls a dependency's `internal fn` | `patina-sema/check.rs` |
 | [P0231](p02b.md#p0231-another-mod-reads-a-setting-that-isnt-pub) | error | Another mod reads a setting that isn't `pub` | `patina-sema/check.rs` |
 | [P0232](p02b.md#p0232-a-name-is-a-mods) | error | A name is a mod's | `patina-sema/items.rs` |
+| [P0233](p02b.md#p0233-a-dependency-ships-no-interface-to-read) | error | A dependency ships no interface to read | `patina-sema/check.rs`, `patina-sema/prelude.rs` |
+| [P0234](p02b.md#p0234-a-mark-is-written-in-a-script) | error | A mark is written in a script | `patina-sema/marks.rs` |
+| [P0235](p02b.md#p0235-another-toolchains-interface-declares-a-conserved-or-unique-value) | error | Another toolchain's interface declares a conserved or unique value | `patina-sema/foreign.rs` |
+| [P0236](p02b.md#p0236-another-toolchains-interface-has-a-function-wait) | error | Another toolchain's interface has a function wait | `patina-sema/foreign.rs` |
+| [P0237](p02b.md#p0237-another-toolchains-interface-offers-a-trait) | error | Another toolchain's interface offers a trait | `patina-sema/foreign.rs` |
+| [P0238](p02b.md#p0238-an-interface-writes-a-mark-no-one-declares) | error | An interface writes a mark no one declares | `patina-sema/foreign.rs` |
+| [P0239](p02b.md#p0239-an-interface-cant-be-read-or-holds-code) | error | An interface can't be read, or holds code | `patina-db/interface_check.rs`, `patina-sema/foreign.rs` |
 | [P0301](p03a.md#p0301-the-value-is-not-the-type-wanted) | error | The value is not the type wanted | `patina-sema/check.rs`, `patina-sema/items.rs`, `patina-sema/prelude.rs` |
 | [P0302](p03a.md#p0302-a-number-or-time-of-day-is-out-of-range) | error | A number or time of day is out of range | `patina-sema/check.rs`, `patina-sema/items.rs` |
 | [P0303](p03a.md#p0303-a-let-keeps-a-call-that-gives-nothing) | error | A `let` keeps a call that gives nothing | `patina-sema/check.rs` |
@@ -141,7 +148,7 @@ doesn't declare, or it is the compiler's own failure) says why instead.
 | [P0443](p04b.md#p0443-a-pub-traits-function-takes-or-gives-what-cant-cross-between-mods) | error | A `pub` trait's function takes or gives what can't cross between mods | `patina-sema/prelude.rs` |
 | [P0444](p04b.md#p0444-acts-on-a-function-that-offers-no-acting-trait-function) | error | `acts` on a function that offers no acting trait function | `patina-sema/items.rs` |
 | [P0447](p04b.md#p0447-extend-names-traits-for-a-type-that-cant-offer-them-there) | error | `extend` names traits for a type that can't offer them there | `patina-sema/items.rs` |
-| [P0448](p04b.md#p0448-a-contract-mod-holds-something-other-than-traits-enums-and-structs) | error | A contract mod holds something other than traits, enums and structs | `patina-sema/interface.rs` |
+| [P0448](p04b.md#p0448-a-contract-mod-holds-something-other-than-traits-enums-and-structs) | error | A contract mod holds something other than traits, enums and structs | `patina-sema/uses.rs` |
 | [P0449](p04b.md#p0449-a-mod-uses-what-its-dependency-marks-deprecated) | warning | A mod uses what its dependency marks deprecated | `patina-sema/check.rs`, `patina-sema/data.rs`, `patina-sema/items.rs` |
 | [P0467](p04c.md#p0467-a-mints-reason-is-not-fixed-text) | error | A mint's reason is not fixed text | `patina-sema/check.rs` |
 | [P0468](p04c.md#p0468-random-is-not-given-a-range) | error | `random` is not given a range | `patina-sema/check.rs` |
@@ -185,7 +192,7 @@ doesn't declare, or it is the compiler's own failure) says why instead.
 | [P0618](p06.md#p0618-a-ref-names-a-record-that-doesnt-exist) | error | A `ref` names a record that doesn't exist | `patina-sema/data.rs` |
 | [P0619](p06.md#p0619-records-name-each-other-in-a-circle) | error | Records name each other in a circle | `patina-sema/data.rs` |
 | [P0620](p06.md#p0620-an-id-holds-) | error | An id holds `/` | `patina-sema/data.rs` |
-| [P0621](p06.md#p0621-an-optional-dependencys-name-is-used-outside-if-mod) | error | An optional dependency's name is used outside `if mod` | `patina-sema/interface.rs` |
+| [P0621](p06.md#p0621-an-optional-dependencys-name-is-used-outside-if-mod) | error | An optional dependency's name is used outside `if mod` | `patina-sema/uses.rs` |
 | [P0622](p06.md#p0622-if-mod-names-a-mod-that-isnt-a-dependency) | error | `if mod` names a mod that isn't a dependency | `patina-sema/check.rs` |
 | [P0623](p06.md#p0623-if-mod-names-a-required-dependency) | warning | `if mod` names a required dependency | `patina-sema/check.rs` |
 | [P0631](p06.md#p0631-a-one-of-modifier-marks-a-field-that-isnt-a-list-of-refs) | error | A one-of modifier marks a field that isn't a list of refs | `patina-sema/prelude.rs` |

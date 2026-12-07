@@ -596,10 +596,11 @@ pub fn trait_entry(name: &str) -> String {
     format!("patina.trait.{name}")
 }
 /// The entry the host backend provides for a function a trait promises, called on
-/// the item run's own stack through the one item component of its kind that
-/// offers it [items-1, R12.5]: `patina.item_trait.Glowing.glow(params…)`, which
-/// does nothing when none does.
-pub fn item_trait_entry(name: &str) -> String {
+/// the run's own handle (Manifold's item stack) through the one unit of its kind
+/// that offers it [items-1, R12.5]: `patina.item_trait.Glowing.glow(params…)`,
+/// which does nothing when none does. The entry's name is the host's import, and
+/// keeps its spelling.
+pub fn own_handle_trait_entry(name: &str) -> String {
     format!("patina.item_trait.{name}")
 }
 /// The entry the host backend provides for finding everything that offers a

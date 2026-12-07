@@ -5,6 +5,7 @@
 
 use std::collections::BTreeMap;
 
+use patina_host::types::Lasting;
 use patina_host::{BindingId, FNV_OFFSET, fnv1a};
 use patina_syntax::ast::{self, ExprKind, Member};
 use patina_syntax::{SyntaxKind, SyntaxNode, SyntaxToken, TextRange};
@@ -792,11 +793,11 @@ pub struct Glue {
     pub module: Option<String>,
     /// The traits it offers for that component, as written.
     pub traits: Vec<(String, TextRange)>,
-    /// The type key of the dependency's `pub block` it names, as that mod's surface
-    /// names it, when it names a block type and not a component: its offers are
-    /// declared under that type's offer id [X3; the owner's decision, 2026-12-05].
-    /// Set by [`glue_targets`].
-    pub block: Option<String>,
+    /// The type key of the dependency's `pub` per-handle unit it names (Manifold's
+    /// `pub block`), as that mod's surface names it, when it names one and not a unit
+    /// on a carrier: its offers are declared under that type's offer id [X3; the
+    /// owner's decision, 2026-12-05]. Set by [`glue_targets`].
+    pub handle_key: Option<String>,
 }
 
 impl UnitSig {
@@ -900,10 +901,10 @@ impl FileItems {
         let mut h = FNV_OFFSET;
         let mut put = |s: &str| h = fnv1a(s.as_bytes(), fnv1a(b"\x1f", h));
         for a in &self.conserved {
-            put(&format!("amount {} {}", a.name, a.public));
+            put(&format!("conserved {} {}", a.name, a.public));
         }
         for c in &self.components {
-            put("component");
+            put("unit");
             put(&c.name);
             put(&format!("{:?} {:?}", c.holder, c.side));
             // The host's kind data: what it declares, its places left out as every
@@ -1050,7 +1051,7 @@ pub fn enums_of(tree: &SyntaxNode) -> Vec<crate::prelude::EnumSig> {
 /// then, by this function started as a task [rung 9 §2.6; patina-1.0.md 167].
 ///
 /// Found by how the code is written, on the names that can hold such an entity (see
-/// [`spawned_names`]): the spawn's own local, an `Entity` parameter of a function of
+/// [`made_carriers`]): the spawn's own local, an `Entity` parameter of a function of
 /// the component that one of them is handed to, an `Entity` var one is put in. So a
 /// helper never handed a spawned entity (`start_for(user: Entity)`) costs nothing.
 /// The callee must give nothing back, wait for nothing and not be able to fail, or
@@ -1077,7 +1078,7 @@ pub fn held_calls(
             {
                 continue;
             }
-            for (body, holders) in spawned_names(c) {
+            for (body, holders) in made_carriers(c, &prelude.carrier_makers()) {
                 let on = |e: ast::Expr<'_>| matches!(e.kind(), ExprKind::Name(x) if holders.contains(&x.text.as_str()));
                 for node in body.descendants() {
                     let Some(st) = ast::ExprStmt::cast(node) else {
@@ -1253,12 +1254,16 @@ pub fn held_calls(
 
 /// Each body of a component, with the names in it that may hold an entity spawned
 /// in this run, by how the code is written [patina-1.0.md 167]: a local bound to
-/// what `world.spawn` gave; an `Entity` parameter of a function of the component
+/// what a member that makes a carrier gave (`makers`, by the value it is called on
+/// and its name: Manifold's `world.spawn`); an `Entity` parameter of a function of the component
 /// that some call in the component hands one of these names to (by position or by
 /// label, through any number of such calls); an `Entity` var one of them is set to
 /// (`made = foe`). A predicted handler's names count too: it can spawn only in
 /// `server { }`, and the checker holds nothing outside it.
-fn spawned_names<'a>(c: ast::KindItem<'a>) -> Vec<(&'a SyntaxNode, Vec<&'a str>)> {
+fn made_carriers<'a>(
+    c: ast::KindItem<'a>,
+    makers: &[(&str, &str)],
+) -> Vec<(&'a SyntaxNode, Vec<&'a str>)> {
     // An entity's type as written: `Entity` or `Entity with …`, not optional.
     let entity = |t: Option<ast::TypeRef<'_>>| {
         t.is_some_and(|t| !t.optional() && t.name().is_some_and(|n| n.text == "Entity"))
@@ -1272,12 +1277,12 @@ fn spawned_names<'a>(c: ast::KindItem<'a>) -> Vec<(&'a SyntaxNode, Vec<&'a str>)
         })
         .collect();
     // Each body: its function's name and parameters (name, whether an `Entity`),
-    // and the locals it binds to a spawn.
+    // and the locals it binds to a carrier one of `makers` made.
     struct Body<'a> {
         node: &'a SyntaxNode,
         func: Option<&'a str>,
         params: Vec<(&'a str, bool)>,
-        spawned: Vec<&'a str>,
+        made: Vec<&'a str>,
     }
     let mut bodies: Vec<Body<'a>> = Vec::new();
     for member in c.members() {
@@ -1293,26 +1298,26 @@ fn spawned_names<'a>(c: ast::KindItem<'a>) -> Vec<(&'a SyntaxNode, Vec<&'a str>)
             _ => continue,
         };
         let Some(node) = node else { continue };
-        let mut spawned = Vec::new();
+        let mut made = Vec::new();
         for n in node.descendants() {
             let Some(l) = ast::LetStmt::cast(n) else {
                 continue;
             };
-            let is_spawn = l.init().is_some_and(|e| {
+            let makes = l.init().is_some_and(|e| {
                 matches!(e.kind(), ExprKind::Call { callee: Some(c), .. }
                     if matches!(c.kind(), ExprKind::Field { base: Some(b), name: Some(n) }
-                        if n.text == "spawn"
-                            && matches!(b.kind(), ExprKind::Name(w) if w.text == "world")))
+                        if matches!(b.kind(), ExprKind::Name(w)
+                            if makers.contains(&(w.text.as_str(), n.text.as_str())))))
             });
-            if let (true, Some(name)) = (is_spawn, l.name()) {
-                spawned.push(name.text.as_str());
+            if let (true, Some(name)) = (makes, l.name()) {
+                made.push(name.text.as_str());
             }
         }
         bodies.push(Body {
             node,
             func,
             params,
-            spawned,
+            made,
         });
     }
     // To a fixed point: the parameters (function, name) and vars handed a name that
@@ -1320,7 +1325,7 @@ fn spawned_names<'a>(c: ast::KindItem<'a>) -> Vec<(&'a SyntaxNode, Vec<&'a str>)
     let mut params: Vec<(&str, &str)> = Vec::new();
     let mut held_vars: Vec<&str> = Vec::new();
     let holders = |b: &Body<'a>, params: &[(&str, &str)], held_vars: &[&'a str]| -> Vec<&'a str> {
-        let mut out = b.spawned.clone();
+        let mut out = b.made.clone();
         if let Some(f) = b.func {
             out.extend(
                 b.params
@@ -3126,7 +3131,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                             at: name.range,
                             module,
                             traits,
-                            block: None,
+                            handle_key: None,
                         }),
                     )),
                 }
@@ -3567,13 +3572,13 @@ pub fn glue_targets(
         // Or a dependency's `pub block`: its functions run on one of the type's
         // blocks, `self`, found as a search finds it [X3; the owner's decision,
         // 2026-12-05].
-        let block = components.iter().position(|c| {
+        let per_handle = components.iter().position(|c| {
             c.is(KindClass::PerHandle)
                 && c.foreign.is_some()
                 && c.local_name() == glue.name
                 && of_module(c)
         });
-        let ty = match (found, block) {
+        let ty = match (found, per_handle) {
             (Some(ci), _) => Ty::Remote(ci as u16),
             (None, Some(bi)) => {
                 let key = components[bi].ext.handle_key().map(str::to_string);
@@ -3597,7 +3602,7 @@ pub fn glue_targets(
                     continue;
                 };
                 if let Some(g) = &mut components[gi].glue_for {
-                    g.block = Some(key);
+                    g.handle_key = Some(key);
                 }
                 Ty::FoundHandle
             }
@@ -3935,7 +3940,12 @@ fn key_collisions(
     // What makes a key: what it is, and each one's name, place and file.
     let kinds: [(&str, Keyed<'_>); 3] = [
         (
-            "component",
+            // The host's word for a unit on a carrier (Manifold's `component`).
+            prelude
+                .surface
+                .kind_words(crate::kinds::KindClass::Attached)
+                .next()
+                .unwrap_or("unit"),
             // A dependency's is keyed in its own mod's namespace.
             components
                 .iter()
@@ -5147,12 +5157,13 @@ fn var_sig_in(
             Some(ty) if holds_handle(ty) => {
                 // A world is the server's to name, and any component may keep one
                 // [O8; experience-worlds].
-                if local_side || !machine_local(cx.prelude, ty) {
+                let lasting = lasting(cx.prelude, ty);
+                if local_side || lasting == Lasting::Saved {
                     return Some((ty, at));
                 }
                 // An item's id lasts the session, and a server component's vars
                 // save: a reload may give the item another id [O6].
-                if is_item_id(cx.prelude, ty) {
+                if lasting == Lasting::Session {
                     diags.push(
                         Diagnostic::error(
                             "P0407",
@@ -5182,7 +5193,9 @@ fn var_sig_in(
             // A map keyed by an item's id: the ids last the session, so a server
             // component's var can't keep one; a client component's, which doesn't
             // save, may [O6; item-id].
-            Some(ty) if matches!(ty, Ty::Map(kv) if is_item_id(cx.prelude, kv.0)) => {
+            Some(ty)
+                if matches!(ty, Ty::Map(kv) if lasting(cx.prelude, kv.0) == Lasting::Session) =>
+            {
                 if local_side {
                     return Some((ty, at));
                 }
@@ -5405,20 +5418,20 @@ fn holds_handle(ty: Ty) -> bool {
     matches!(ty.inner().unwrap_or(ty), Ty::Host(h) if h.repr == crate::ty::Repr::Handle)
 }
 
-/// Whether a handle is an item's id (`ItemId`), which lasts the session [O6].
-fn is_item_id(prelude: &HostPrelude, ty: Ty) -> bool {
-    matches!(ty.inner().unwrap_or(ty), Ty::Host(h) if prelude.type_name(h.id) == "ItemId")
-}
-
-/// Whether a handle names something of one machine's (a cue it played), which only
-/// that machine's client code keeps, or lasts only the session (an item's id), which
-/// only a client component's var keeps, since those don't save; any other handle (a
-/// `WorldSpace`, the server's) a component var may keep [P6; O8, experience-worlds;
-/// O6].
-fn machine_local(prelude: &HostPrelude, ty: Ty) -> bool {
+/// How long a handle's value lasts, as the profile's `lasting` says: one machine's
+/// (a cue it played), which only that machine's client code keeps; the session's (an
+/// item's id), which only a var that doesn't save keeps; or saved (a world's space),
+/// which any var keeps [P6; O8, experience-worlds; O6].
+fn lasting(prelude: &HostPrelude, ty: Ty) -> Lasting {
     match ty.inner().unwrap_or(ty) {
-        Ty::Host(h) => prelude.type_name(h.id) != "WorldSpace",
-        _ => true,
+        Ty::Host(h) => prelude
+            .surface
+            .types
+            .lasting
+            .get(&prelude.type_name(h.id))
+            .copied()
+            .unwrap_or(Lasting::Machine),
+        _ => Lasting::Machine,
     }
 }
 
@@ -6351,8 +6364,8 @@ fn list_value(
             ok = false;
             continue;
         };
-        let want_item = *item_ty.get_or_insert(ty);
-        match fit(c, ty, want_item) {
+        let want_element = *item_ty.get_or_insert(ty);
+        match fit(c, ty, want_element) {
             Some((c, _)) => out.push(c),
             None => {
                 diags.push(Diagnostic::error(
@@ -6360,7 +6373,7 @@ fn list_value(
                     item.range(),
                     format!(
                         "this list holds {}, and this is {}",
-                        a_type(cx.prelude, want_item),
+                        a_type(cx.prelude, want_element),
                         a_type(cx.prelude, ty)
                     ),
                 ));
@@ -6881,21 +6894,19 @@ fn setting_value(
                 return not_constant(e, diags);
             };
             let is_entity = matches!(ent.kind(), ExprKind::Name(t) if t.text == "entity");
+            let is_part =
+                |m: &crate::prelude::HostMember| cx.prelude.lowering_of(m).is_some_and(|l| l.part);
             let model_member = cx.prelude.member(cx.prelude.carrier(), &model_name.text);
             let part_member = model_member.and_then(|m| cx.prelude.member(m.result, &part.text));
             let arg = args.first().and_then(|a| a.value());
             match (is_entity, part_member, arg.map(|a| a.kind())) {
                 // A part named by text with `{…}`: nothing fills them in (P0479).
-                (true, Some(pm), Some(ExprKind::Text(lit)))
-                    if pm.target.as_deref() == Some("guest:part") && args.len() == 1 =>
-                {
+                (true, Some(pm), Some(ExprKind::Text(lit))) if is_part(pm) && args.len() == 1 => {
                     fixed_text(&lit.token(), diags);
                     None
                 }
                 (true, Some(pm), Some(ExprKind::Literal(t)))
-                    if t.kind == SyntaxKind::Str
-                        && pm.target.as_deref() == Some("guest:part")
-                        && args.len() == 1 =>
+                    if t.kind == SyntaxKind::Str && is_part(pm) && args.len() == 1 =>
                 {
                     if !fixed_text(t, diags) {
                         return None;

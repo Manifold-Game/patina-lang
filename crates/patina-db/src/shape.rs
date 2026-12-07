@@ -448,6 +448,7 @@ pub fn host(prelude: &HostPrelude) -> Key {
         // What a mod's build adds: none of the host's own.
         module: _,
         deps: _,
+        no_interface: _,
         optional: _,
         conserved_names: _,
         case_were: _,
@@ -505,6 +506,7 @@ pub fn types(prelude: &HostPrelude, host: Key, s: &mut Sides) {
         limits: _,
         module,
         deps,
+        no_interface,
         optional,
         conserved_names,
         case_were,
@@ -542,7 +544,7 @@ pub fn types(prelude: &HostPrelude, host: Key, s: &mut Sides) {
     // is a warning [X6].
     s.what(&(
         module,
-        (deps, optional),
+        (deps, no_interface, optional),
         conserved_names,
         origins,
         publics,

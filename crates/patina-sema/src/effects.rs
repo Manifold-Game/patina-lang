@@ -2,16 +2,17 @@
 //! [X6; Q40, the owner's decision, 2026-12-05].
 //!
 //! A release's interface (`.patina/interface.pta`) says of each `pub fn` what it
-//! reads and what it changes, on a comment line of its own just above it:
+//! reads and what it changes, in marks on a line of their own just above it
+//! ([`crate::interface::marks`]):
 //!
 //! ```text
-//!     // reads count, Entity.position; changes count, World.spawn
+//!     @reads(count, Entity.position) @changes(count, World.spawn)
 //!     pub fn reset(to: int)
 //! ```
 //!
 //! The compiler works it out from the function's body and everything of its own mod
 //! it calls or starts, as [`crate::purity`] works out what computes only. Each side is
-//! a list, sorted, `nothing` when it is empty:
+//! a list, sorted, and empty brackets when it is empty:
 //!
 //! - a var or a setting of the function's own component, by its name (`count`); of
 //!   another of the mod's components, by the component and its name
@@ -25,19 +26,17 @@
 //!   otherwise; a trait's function, by the trait (`Freezable.freeze`), changes when
 //!   the trait says it acts.
 //!
-//! The line is a comment: a dependent never reads it, and the grade a release takes
-//! ignores it, so a function that comes to read or change something else grades
-//! internal, unless that costs it its `// computes only`, which breaks [H3, X6].
+//! A dependent never reads the line, and the grade a release takes ignores it, so a
+//! function that comes to read or change something else grades internal, unless that
+//! costs it its `@computes_only`, which breaks [H3, X6].
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::interface::marks;
 use crate::items::UnitSig;
 use crate::prelude::{HostPrelude, MemberKind};
 use crate::purity::{BodyIn, Remote};
 use crate::thir::{ConservedUse, ExprKind, MapOp, Node, Place, Stmt, walk};
-
-/// How the line a function's reads and changes are on starts.
-pub const READS: &str = "// reads ";
 
 /// One thing a function reads or changes.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -59,7 +58,8 @@ struct Found {
 }
 
 /// What function `func` of component `component` reads and changes, as its line
-/// says it ([`READS`]), for each of `bodies`, keyed by component and function name.
+/// says it (`@reads(…) @changes(…)`), for each of `bodies`, keyed by component and
+/// function name.
 pub fn lines(
     components: &[UnitSig],
     prelude: &HostPrelude,
@@ -99,11 +99,7 @@ pub fn lines(
                     Thing::Named(n) => n.clone(),
                 })
                 .collect();
-            if names.is_empty() {
-                "nothing".to_string()
-            } else {
-                names.into_iter().collect::<Vec<_>>().join(", ")
-            }
+            names.into_iter().collect::<Vec<_>>().join(", ")
         };
         let Some(c) = components.get(ci) else {
             continue;
@@ -111,7 +107,13 @@ pub fn lines(
         let Some(f) = c.fns.get(fi) else { continue };
         out.insert(
             (c.name.clone(), f.name.clone()),
-            format!("{READS}{}; changes {}", said(&reads), said(&changes)),
+            format!(
+                "@{}({}) @{}({})",
+                marks::READS,
+                said(&reads),
+                marks::CHANGES,
+                said(&changes)
+            ),
         );
     }
     out
@@ -353,28 +355,20 @@ fn member(components: &[UnitSig], c: usize, name: &str) -> Thing {
 }
 
 /// `surface` (a mod's `pub` surface, [`crate::interface::Interface::text`]) with each
-/// `pub` component's `pub fn` given the line `lines` says it on, just above it.
-pub fn mark(surface: &str, lines: &BTreeMap<(String, String), String>) -> String {
+/// `pub` unit's `pub fn` given the line `lines` says it on, just above it. `words` are
+/// the words of the units' kinds (the profile's `kind_words(KindClass::Attached)`).
+pub fn mark(surface: &str, lines: &BTreeMap<(String, String), String>, words: &[&str]) -> String {
     let mut out = String::with_capacity(surface.len());
-    let mut component: Option<String> = None;
+    let mut unit: Option<String> = None;
     for line in surface.split_inclusive('\n') {
         let t = line.trim();
-        if let Some(rest) = t
-            .split_once("pub component ")
-            .filter(|(before, _)| !before.contains("//"))
-            .map(|(_, rest)| rest)
-        {
-            component = rest
-                .split(|c: char| !c.is_alphanumeric() && c != '_')
-                .next()
-                .map(str::to_string);
+        if let Some(name) = unit_named(line, words) {
+            unit = Some(name);
         } else if t == "}" {
-            component = None;
-        } else if let Some(c) = &component
-            && !t.starts_with("//")
-            && let Some((_, rest)) = t.split_once("pub fn ")
-            && let Some(name) = rest.split('(').next()
-            && let Some(said) = lines.get(&(c.clone(), name.trim().to_string()))
+            unit = None;
+        } else if let Some(c) = &unit
+            && let Some(name) = fn_named(t)
+            && let Some(said) = lines.get(&(c.clone(), name.to_string()))
         {
             let indent = &line[..line.len() - line.trim_start().len()];
             out.push_str(indent);
@@ -387,38 +381,62 @@ pub fn mark(surface: &str, lines: &BTreeMap<(String, String), String>) -> String
 }
 
 /// The functions of `surface` (a published interface) and what each line [`mark`]
-/// wrote says they read and change, by component and function name.
-pub fn said(surface: &str) -> BTreeMap<(String, String), String> {
+/// wrote says they read and change, by unit and function name; `words` as for
+/// [`mark`].
+pub fn said(surface: &str, words: &[&str]) -> BTreeMap<(String, String), String> {
     let mut out = BTreeMap::new();
-    let mut component: Option<String> = None;
+    let mut unit: Option<String> = None;
     let mut pending: Option<String> = None;
     for line in surface.lines() {
         let t = line.trim();
-        if let Some((_, rest)) = t
-            .split_once("pub component ")
-            .filter(|(before, _)| !before.contains("//"))
-        {
-            component = rest
-                .split(|c: char| !c.is_alphanumeric() && c != '_')
-                .next()
-                .map(str::to_string);
+        if let Some(name) = unit_named(line, words) {
+            unit = Some(name);
             pending = None;
             continue;
         }
         if t == "}" {
-            component = None;
+            unit = None;
             continue;
         }
-        if t.starts_with(READS) {
+        if t.starts_with(&format!("@{}(", marks::READS)) {
             pending = Some(t.to_string());
             continue;
         }
-        if let (Some(c), Some(said)) = (&component, pending.take())
-            && let Some((_, rest)) = t.split_once("pub fn ")
-            && let Some(name) = rest.split('(').next()
+        if let (Some(c), Some(said)) = (&unit, pending.take())
+            && let Some(name) = fn_named(t)
         {
-            out.insert((c.clone(), name.trim().to_string()), said);
+            out.insert((c.clone(), name.to_string()), said);
         }
     }
     out
+}
+
+/// The unit a surface's line opens (`pub component Gauge {`, after its marks), of a
+/// kind whose word is one of `words`.
+fn unit_named(line: &str, words: &[&str]) -> Option<String> {
+    if line.starts_with(char::is_whitespace) {
+        return None;
+    }
+    let (_, rest) = marks::split_line(line);
+    let rest = rest.strip_prefix("pub ")?;
+    let rest = words
+        .iter()
+        .find_map(|w| rest.strip_prefix(&format!("{w} ")))?;
+    rest.split(|c: char| !c.is_alphanumeric() && c != '_')
+        .next()
+        .filter(|n| !n.is_empty())
+        .map(str::to_string)
+}
+
+/// The function a surface's line declares (`@computes_only pub fn level() -> int`).
+fn fn_named(t: &str) -> Option<&str> {
+    let (_, rest) = marks::split_line(t);
+    let rest = rest
+        .strip_prefix("deprecated(")
+        .and_then(|r| r.split_once(") ").map(|(_, r)| r))
+        .unwrap_or(rest);
+    rest.strip_prefix("pub fn ")?
+        .split('(')
+        .next()
+        .map(str::trim)
 }

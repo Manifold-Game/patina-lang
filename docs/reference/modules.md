@@ -132,5 +132,10 @@ under its own mod's permissions); its reference says how.
 
 A mod's surface is what a release promises. Adding to it is always compatible. Removing
 or changing a `pub` item, making a `pub fn` `internal`, or losing a mark a host's dialect
-writes on the surface (Manifold's `// predicted`) breaks a dependent built against the
+writes on the surface (Manifold's `@predicted`) breaks a dependent built against the
 last release, and the host's publishing command says so.
+
+The surface a dependent reads is the mod's **interface**: its `pub` declarations, written
+as Patina text, which the build carries in the component (or `interface.pta` beside a mod
+with no code). Another toolchain writes the same format for its mods, and Patina mods call
+them with full checking: [Interfaces](interfaces.md) is the format.
