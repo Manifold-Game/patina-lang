@@ -1,7 +1,0 @@
-{
-  "line": 11,
-  "token": "hinge.opened",
-  "message": "waiting for an event of `Hinge`, another mod's component, isn't built in this compiler",
-  "help": "hear it with a handler instead: `on …`",
-  "fix": ""
-}

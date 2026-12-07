@@ -1,4 +1,0 @@
-// A crew: one each, seen by everyone, of the experience.
-[
-    TeamKind(id: "patina-r7-proofs-3:crew", allied: true, per_player: One, seen_by: Everyone, scope: Experience),
-]

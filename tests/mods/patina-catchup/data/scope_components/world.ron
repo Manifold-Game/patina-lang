@@ -1,6 +1,0 @@
-// The field, on every world: its start lays a stone near where players arrive.
-ScopeComponents(
-    id: "patina-catchup:world",
-    scope: World,
-    components: ["patina-catchup:field"],
-)

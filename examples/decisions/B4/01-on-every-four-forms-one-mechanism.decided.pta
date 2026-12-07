@@ -1,4 +1,0 @@
-on every 2s { … }                 // exactly, each block offset by its position
-on every ~8min { … }              // same chance every tick, averaging 8 min
-on every 20t, chance: 0.05 { … } // a roll every 20 ticks
-on every 6min..10min { … }        // a random wait in a range: stores a due time per block

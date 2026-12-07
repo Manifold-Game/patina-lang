@@ -1,7 +1,0 @@
-// The road: a placed path, its points in metres from where it is put: ten metres
-// straight along +z, toward a player beyond its end who faces back along it (-z).
-Archetype(id: "patina-r9-presser:road", persistence: Saved,
-    components: {
-        "manifold-sim:position": (),
-        "manifold-nav:path": (points: [(0.0, 0.0, 0.0), (0.0, 0.0, 10.0)]),
-    })

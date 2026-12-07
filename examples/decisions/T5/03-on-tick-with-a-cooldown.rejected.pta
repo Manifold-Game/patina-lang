@@ -1,5 +1,0 @@
-on tick {
-    if !cooldown.ready_for(entity) { return }
-    cooldown.start_for(entity)
-    …
-}

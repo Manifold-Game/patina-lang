@@ -1,2 +1,0 @@
-// a level-up has to be faked with a counter
-sync(owner) var level_ups = 0

@@ -1,3 +1,0 @@
-fn entity_within(range: distance) -> Entity?
-let unlock_sound: Sound?        // may be left empty in the inspector
-var carrier: Player? = none     // who has the flag, if anyone

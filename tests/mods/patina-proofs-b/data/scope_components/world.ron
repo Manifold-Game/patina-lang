@@ -1,6 +1,0 @@
-// The ticker, on every world.
-ScopeComponents(
-    id: "patina-proofs-b:world",
-    scope: World,
-    components: ["patina-proofs-b:ticker"],
-)

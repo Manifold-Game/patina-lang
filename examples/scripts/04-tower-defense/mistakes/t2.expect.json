@@ -1,7 +1,0 @@
-{
-  "line": 18,
-  "token": "Health",
-  "message": "`max_by` needs something it can compare, but `foe.Health` is a component.",
-  "help": "Pick a number from it, like `foe.Health.current`.",
-  "fix": "Use foe.Health.current"
-}

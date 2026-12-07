@@ -1,7 +1,0 @@
-// A tower: the script's Tower, at its declared settings.
-Archetype(id: "patina-towers:tower", persistence: Saved,
-    components: {
-        "manifold-sim:position": (),
-        "patina-towers:tower": (),
-        "patina-towers:tower--settings": (),
-    })

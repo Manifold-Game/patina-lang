@@ -116,7 +116,7 @@ It refuses, at link, with the reason:
 ## Try it
 
 ```
-cargo run -p patina-toy --bin patina-toy -- run hosts/toy/examples/counter Counter.total
+cargo run -p patina-toy --bin patina -- run hosts/toy/examples/counter Counter.total
 ```
 
 A toy project is a folder with a `patina.toml` naming the host:
@@ -127,7 +127,7 @@ name = "counter"
 host = "toy"
 ```
 
-and its scripts under `scripts/`. `patina-toy check <dir>` checks it, `build` builds the
+and its scripts under `scripts/`. `patina check <dir>` checks it, `build` builds the
 component, and `run <dir> <entry> [--ticks N]` runs every actor's `on start`, N ticks, then
 the entry, and prints what the run printed, its answer and the store.
 

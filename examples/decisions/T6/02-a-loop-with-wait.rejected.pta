@@ -1,3 +1,0 @@
-while world.count(Enemy) > 0 {
-    wait 1s
-}

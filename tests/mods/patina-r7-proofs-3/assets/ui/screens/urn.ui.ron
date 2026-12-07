@@ -1,7 +1,0 @@
-// The urn's screen: how often it was filled, from the component on its cell.
-UiDocument(format_version: 1, root: Screen(
-    title: Literal("Urn"),
-    subject: Block(with: "patina-r7-proofs-3:contents--public"),
-    close_when_far: false,
-    root: Label(text: Bind("subject/patina-r7-proofs-3:contents--public.fills")),
-))

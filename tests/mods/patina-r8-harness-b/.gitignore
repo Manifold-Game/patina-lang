@@ -1,5 +1,0 @@
-# Written by `patina build`.
-*.component.wasm
-contract.toml
-*.patina-tmp
-patina-text.ftl

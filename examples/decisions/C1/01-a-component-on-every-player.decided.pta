@@ -1,6 +1,0 @@
-// coin_purse.pta
-component CoinPurse {
-    sync(owner) var coins = 0
-}
-
-// Studio › Experience › Player components: CoinPurse

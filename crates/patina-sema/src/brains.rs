@@ -7,13 +7,13 @@
 //! `bool`, a task a function giving `Outcome`, an impulse an event [H2]. The
 //! compiler reads the brain files and checks both ways.
 //!
-//! The host's backend reads the files (`patina_manifold::brain_defs`): this holds
+//! The host's backend reads the files (Manifold's reads its `brain_defs`): this holds
 //! only what it found, so the checker needs no file format. Of a brain file the
 //! checker reads its brains' keys, memories, senses' writes and activities, its
 //! state trees' keys, every `Script(…)` with its shape, and the memory kinds the
 //! mod declares; the engine is the authority on everything else in the file.
 //!
-//! The checks both ways are Manifold's (`patina-manifold`'s dialect): what each
+//! The checks both ways are Manifold's (its dialect): what each
 //! `Script(…)` names, what each component learns of its brains, and the getters the
 //! compiler makes for a target.
 // bridge(stage 4): these definition types move to the host with the checker's

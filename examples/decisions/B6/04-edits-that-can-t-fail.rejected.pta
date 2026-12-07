@@ -1,1 +1,0 @@
-world.set_block(spot, @game:nightbloom)   // silently ignored if protected

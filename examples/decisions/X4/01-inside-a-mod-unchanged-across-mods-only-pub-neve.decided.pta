@@ -1,7 +1,0 @@
-pub component Conveyor { … }  // other mods can see, need and find it
-pub fn reset()                // other mods can call it
-pub event jammed()            // other mods can react
-pub let speed = 2m/s          // other mods can read it
-pub var load = 0              // other mods read it; your own mod may change it (C3)
-var internal = 0              // invisible outside this mod
-fn helper()                   // invisible outside this mod

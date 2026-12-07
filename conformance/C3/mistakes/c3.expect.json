@@ -1,7 +1,0 @@
-{
-  "line": 7,
-  "token": "coins",
-  "message": "Only CoinPurse can change `coins`: call one of its functions.",
-  "help": "",
-  "fix": ""
-}

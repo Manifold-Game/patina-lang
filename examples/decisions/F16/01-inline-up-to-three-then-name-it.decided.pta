@@ -1,7 +1,0 @@
-// one `with`, a comma list
-if let target: Entity with Effects, Health = …
-
-// longer: the editor offers "Name this combination"
-type Freezable = Entity with Effects, Health, Temperature, Physics
-
-if let target: Freezable = caster.entity_within(range) { … }

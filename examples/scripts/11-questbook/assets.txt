@@ -1,6 +1,0 @@
-# What the questbook's experience declares besides the corpus's catalog
-# (`examples/assets.txt`): every player's body carries the currency's purse, which
-# the currency's mod adds to the player archetype (a `CoinReward` earns into it),
-# and the questbook's progress, which its own patch adds.
-player_component base:coin_purse
-player_component base:quest_progress

@@ -1,7 +1,0 @@
-{
-  "line": 17,
-  "token": "5s",
-  "message": "This argument needs its label.",
-  "help": "Only the first argument goes without a label. Write `for: 5s`.",
-  "fix": "Add for:"
-}

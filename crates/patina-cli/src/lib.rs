@@ -1,8 +1,10 @@
 //! The `patina` command for any host. The core knows no host, so a binary names the
 //! hosts it carries and calls [`main_with`]:
 //!
-//! - the core's command, `patina-toy`, is `main_with(&[&ToyHost])`;
-//! - Manifold's, released as `patina`, is `main_with(&[&ManifoldHost])`.
+//! - the core's command, `patina` (a binary of `patina-toy`), is
+//!   `main_with(&[&ToyHost])`;
+//! - Manifold's, also released as `patina`, is `main_with(&[&ManifoldHost])` in its
+//!   own repository.
 //!
 //! [`main_with`] runs what needs no host itself (`fmt`, `--version`'s first line),
 //! picks the host that claims the project ([`choose`]), and hands it the command

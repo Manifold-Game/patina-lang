@@ -1,7 +1,0 @@
-// A record nobody hears break (scripts/cells.pta).
-Block(
-    name: "patina-r7-proofs-3:plain",
-    is_solid: true,
-    render_pass: Opaque,
-    textures: All("patina-r7-proofs-3:block/plain"),
-)

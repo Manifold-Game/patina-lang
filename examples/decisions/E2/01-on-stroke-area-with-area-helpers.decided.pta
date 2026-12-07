@@ -1,4 +1,0 @@
-on stroke(area: BrushArea) {
-    for spot in area.scatter(density: density, spacing: spacing) { … }
-    for pos in area.cells { … }
-}

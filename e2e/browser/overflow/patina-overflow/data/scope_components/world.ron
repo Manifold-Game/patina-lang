@@ -1,6 +1,0 @@
-// The overflow, one per world.
-ScopeComponents(
-    id: "patina-overflow:world",
-    scope: World,
-    components: ["patina-overflow:overflow"],
-)

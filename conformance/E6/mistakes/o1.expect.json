@@ -1,7 +1,0 @@
-{
-  "line": 7,
-  "token": "22",
-  "message": "`22` isn't a step of `0..100 step 5`",
-  "help": "values snap to the steps, and the default starts on one: the nearest are `20` and `25`",
-  "fix": "Use 20"
-}

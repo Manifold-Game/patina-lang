@@ -1,2 +1,0 @@
-set_open(!open)
-set_open(opening: !open)    // both legal

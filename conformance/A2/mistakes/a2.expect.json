@@ -1,7 +1,0 @@
-{
-  "line": 32,
-  "token": "wait",
-  "message": "`wait` pauses here, and a function that can fail can't wait",
-  "help": "its half-done state would be seen: make it check first and wait in its caller",
-  "fix": ""
-}

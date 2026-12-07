@@ -1,6 +1,0 @@
-door_log 1 
-door_log--public 1 openings:int
-hinge 1 open:bool
-hinge--settings 1 pivot:Part,axis:Axis,open_angle:angle,duration:time,easing:Ease,sound:Sound
-locked_door 1 
-locked_door--settings 1 key:Item

@@ -1,2 +1,0 @@
-thing.Effects.apply(@base:frozen, for: 5s)
-// each mod watches for the tag

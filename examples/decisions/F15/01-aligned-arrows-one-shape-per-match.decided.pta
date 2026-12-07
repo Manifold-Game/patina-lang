@@ -1,4 +1,0 @@
-let slow_for = match target {
-    Player => 2s        // weaker against players
-    else   => 5s
-}

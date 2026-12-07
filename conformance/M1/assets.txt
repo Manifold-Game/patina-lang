@@ -1,2 +1,0 @@
-# The hill a script spawns.
-prefab game:hill_flag

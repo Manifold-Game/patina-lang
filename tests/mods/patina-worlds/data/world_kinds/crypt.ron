@@ -1,6 +1,0 @@
-// A crypt: a world a lever opens, deleted when it closes. It is in the default realm.
-WorldKind(
-    id: "patina-worlds:crypt",
-    lifetime: Instance,
-    open: OnDemand,
-)

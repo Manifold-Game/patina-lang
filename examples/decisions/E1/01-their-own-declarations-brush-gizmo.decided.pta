@@ -1,3 +1,0 @@
-brush ScatterTrees { … }     // a studio brush
-gizmo for Hinge { … }        // viewport handles for a component
-// both ship in the mod, and load only in the studio and editor

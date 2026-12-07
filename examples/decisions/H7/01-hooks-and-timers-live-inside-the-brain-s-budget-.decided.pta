@@ -1,5 +1,0 @@
-// near (Full): everything at its rate
-// further (Reduced): deciding and sensing 4× slower, so scores run less
-// far and idle (Dormant): nothing runs, timers pause
-on catch_up(missed: int, away: time) { … }   // on waking: dormant counts as away
-brain.keep_awake = true                       // a boss, a quest NPC mid-escort

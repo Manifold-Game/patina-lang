@@ -1,8 +1,0 @@
-// The vault realm's home: kept, open from the start.
-WorldKind(
-    id: "patina-r7-proofs-3:vault",
-    realm: "patina-r7-proofs-3:vault",
-    lifetime: Permanent,
-    open: AtStart,
-    spawn: Some((0.5, 64.0, 0.5)),
-)

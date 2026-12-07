@@ -1,7 +1,0 @@
-// Stands in for the base library's grass: what a bloom spreads onto.
-Block(
-    name: "patina-crops:grass",
-    is_solid: true,
-    render_pass: Opaque,
-    textures: All("patina-crops:block/grass"),
-)

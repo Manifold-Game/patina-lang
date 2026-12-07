@@ -1,6 +1,0 @@
-// A screen about the realm.
-UiDocument(format_version: 1, root: Screen(
-    title: Literal("Lodge"),
-    subject: Realm,
-    root: Label(text: Literal("The lodge")),
-))

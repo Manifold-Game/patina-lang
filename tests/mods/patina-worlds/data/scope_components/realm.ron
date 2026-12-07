@@ -1,6 +1,0 @@
-// The default realm's tally, on the realm's carrier.
-ScopeComponents(
-    id: "patina-worlds:realm",
-    scope: Realm("manifold:default"),
-    components: ["patina-worlds:tally"],
-)

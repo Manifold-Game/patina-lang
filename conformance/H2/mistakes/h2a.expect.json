@@ -1,7 +1,0 @@
-{
-  "line": 28,
-  "token": "is_hungy",
-  "message": "magpie.pta has no `is_hungy`.",
-  "help": "Did you mean `is_hungry`? Brain files are checked against the scripts they name, both ways.",
-  "fix": "Use is_hungry"
-}

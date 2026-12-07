@@ -1,7 +1,0 @@
-// The experience's world components: the plot, one per world
-// (Studio › Experience › World components) [M1].
-ScopeComponents(
-    id: "patina-areas:world",
-    scope: World,
-    components: ["patina-areas:plot"],
-)

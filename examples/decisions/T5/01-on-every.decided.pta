@@ -1,8 +1,0 @@
-on every 1 / fire_rate {     // fire_rate is 2/s, so every 0.5s
-    …
-}
-on every 5s { heal(1) }
-
-// all reactions to time read alike
-on tick { … }
-on dawn { … }

@@ -1,2 +1,0 @@
-var open = false          // a bool, forever
-var open: bool = false    // the same, spelled out

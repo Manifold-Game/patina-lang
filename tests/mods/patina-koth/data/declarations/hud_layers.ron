@@ -1,4 +1,0 @@
-// The round's HUD layer.
-[
-    (key: "patina-koth:round", layout: "ui/hud/round.ui.ron"),
-]

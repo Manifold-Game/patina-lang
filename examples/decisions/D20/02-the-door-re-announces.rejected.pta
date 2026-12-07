@@ -1,1 +1,0 @@
-if hinge.open { emit opened } else { emit closed }

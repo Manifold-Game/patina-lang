@@ -1,7 +1,0 @@
-{
-  "line": 6,
-  "token": "mask",
-  "message": "`AboveSixty` has only a `mask`: a mask narrows where a `cell` brush paints, and Enki's own masks aren't written in Patina yet",
-  "help": "give the brush `fn cell(at: BlockPos, now: Block) -> Block?`, which the mask narrows; a mask of its own stays an Enki Lua mask for now",
-  "fix": ""
-}

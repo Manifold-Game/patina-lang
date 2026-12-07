@@ -1,9 +1,9 @@
-//! The toy host on the command line: [`patina_cli::HostFactory`] for `patina-toy`.
+//! The toy host on the command line: [`patina_cli::HostFactory`] for the core's `patina`.
 //!
 //! ```text
-//! patina-toy check <dir>
-//! patina-toy build <dir>
-//! patina-toy run <dir> [<entry>] [--ticks <n>] [--fresh]
+//! patina check <dir>
+//! patina build <dir>
+//! patina run <dir> [<entry>] [--ticks <n>] [--fresh]
 //! ```
 //!
 //! A toy project is a folder whose `patina.toml` names the host:

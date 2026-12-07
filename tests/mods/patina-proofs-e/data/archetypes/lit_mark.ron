@@ -1,7 +1,0 @@
-// A mark that carries a beacon.
-Archetype(id: "patina-proofs-e:lit_mark", persistence: Saved,
-    components: {
-        "manifold-sim:position": (),
-        "patina-proofs-e:mark": (),
-        "patina-proofs-e:beacon": (),
-    })

@@ -1,2 +1,0 @@
-# Every player's body carries this mod's progress.
-player_component game:quest_progress

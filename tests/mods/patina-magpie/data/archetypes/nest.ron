@@ -1,7 +1,0 @@
-// The magpie's nest: a placed thing with a small container (one slot), which a
-// magpie's `nest` setting points at.
-Archetype(id: "patina-magpie:nest", persistence: Saved,
-    components: {
-        "manifold-sim:position": (),
-        "manifold-item:container": (layout: "patina-magpie:nest"),
-    })

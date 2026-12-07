@@ -1,6 +1,0 @@
-// The magpie's memory kinds: what its brain remembers, and of what type.
-[
-    MemoryKind(id: "game:shiny_drop", value: Entity, ttl: Some(2.0)),
-    MemoryKind(id: "game:friend", value: Entity, persist: true),
-    MemoryKind(id: "game:alarm", value: Flag, ttl: Some(30.0)),
-]

@@ -8,6 +8,9 @@ patina-backend.old:component = 4
 patina-backend.realm = 1
 patina-backend.screen = 6
 
+# patina-cli: 1 game words, 0 old names
+patina-cli.spawn = 1
+
 # patina-db: 135 game words, 164 old names
 patina-db.amount = 70
 patina-db.block = 24
@@ -27,11 +30,10 @@ patina-host.editor = 3
 patina-host.predicted = 10
 patina-host.server = 1
 
-# patina-interp: 42 game words, 35 old names
+# patina-interp: 29 game words, 35 old names
 patina-interp.amount = 25
 patina-interp.old:component = 35
-patina-interp.predicted = 9
-patina-interp.server = 7
+patina-interp.server = 3
 patina-interp.spawn = 1
 
 # patina-ir: 123 game words, 89 old names
@@ -81,3 +83,6 @@ patina-sema.server = 17
 patina-sema.spawn = 5
 patina-sema.sync = 8
 patina-sema.team = 16
+
+# patina-toy: 0 game words, 5 old names
+patina-toy.old:component = 5

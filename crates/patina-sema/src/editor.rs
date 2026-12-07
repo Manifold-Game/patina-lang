@@ -1,7 +1,7 @@
 //! Editor code's members (decisions, "Editor code": E1 to E7): which host members a
 //! `brush` and a `gizmo for` may call, and which they own, by target.
 //!
-//! The rules on editor code are Manifold's (`patina-manifold`'s dialect: a brush's
+//! The rules on editor code are Manifold's (its dialect: a brush's
 //! shape, a gizmo's component, and what editor code's bodies may do). What stays
 //! here is what the checker and the language server still ask of them where a call
 //! is resolved: s1's P0946, s2's P0947 and s3's P0948 (`check.rs`), and what an

@@ -1,7 +1,0 @@
-{
-  "line": 7,
-  "token": "player",
-  "message": "`player` might not have a CoinPurse.",
-  "help": "Add `with CoinPurse` so this only runs for players carrying one. Every player in this experience does, because CoinPurse is listed in Studio › Experience › Player components.",
-  "fix": "Add with CoinPurse"
-}

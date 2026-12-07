@@ -1,7 +1,0 @@
-for number in 1..20 { … }       // 1, 2, … 20
-for i in 0 until count { … }    // 0 … count - 1
-
-if wave in 15..20 { … }
-wait random(in: 1s..3s)
-3 down_to 1
-0..100 step 10

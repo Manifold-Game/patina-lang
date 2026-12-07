@@ -1,2 +1,0 @@
-let id = world.submit(edits)
-on edit_result(id, ok: bool) { … }

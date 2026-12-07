@@ -1,2 +1,0 @@
-set_open(opening: !open)
-play_sound(sound: sound)

@@ -1,8 +1,0 @@
-on request claim(player: Player, quest: Quest, choice: int? = none) {
-    if !book.can_claim(quest, by: player) { return }
-    for reward in quest.rewards { reward.kind.give(to: player, choice: choice) }
-    book.mark_claimed(quest, by: player)
-}
-
-// rewards: Items(…), Coins(…), Choice(of: […]), Loot(table: …), TeamUnlock(…)
-// auto_claim: true   // given at once to eligible members online

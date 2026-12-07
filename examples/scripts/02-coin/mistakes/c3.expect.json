@@ -1,7 +1,0 @@
-{
-  "line": 4,
-  "token": "0.5",
-  "message": "`value` is passed to `earn`, which takes an `int`, but `0.5` has decimals.",
-  "help": "Coins are whole numbers. Write `1`.",
-  "fix": "Change to 1"
-}

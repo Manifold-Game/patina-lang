@@ -1,7 +1,0 @@
-anchor = hit.point              // its own synced vars
-recharge.start_for(entity)      // a cooldown per player or per item
-entity.motion.pull(…)           // engine motions on its own body
-play_cue(…)                     // looks
-server { make_noise(…) }        // anything else: the server only
-
-if charges > 0 { … }            // error: charges isn't synced

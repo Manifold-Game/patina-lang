@@ -1,6 +1,0 @@
-player.CoinPurse.add(value)
-target.Effects.apply(slow, for: 5s)
-
-// without `with`, it might be missing
-if let purse = player.CoinPurse { purse.add(1) }
-player.CoinPurse?.add(1)

@@ -1,7 +1,0 @@
-let spot = block.position + random_offset(within: 2)
-world.is_empty(spot)
-world.block_at(spot.below) == @base:grass   // Block?: none if not loaded
-world.set_block(spot, to: @game:nightbloom) ?? return
-world.break_block(spot, drops: true) ?? return
-world.can_edit(spot, by: player)            // ask without editing
-wait world.fill(area, with: @base:stone)    // big edits span ticks

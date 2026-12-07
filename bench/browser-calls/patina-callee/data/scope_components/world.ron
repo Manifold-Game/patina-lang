@@ -1,7 +1,0 @@
-// The callee's world components: one gives each player who joins a tally, one is the
-// ledger the trait callers reach.
-ScopeComponents(
-    id: "patina-callee:world",
-    scope: World,
-    components: ["patina-callee:giver", "patina-callee:ledger"],
-)

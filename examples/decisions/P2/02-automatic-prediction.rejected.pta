@@ -1,1 +1,0 @@
-on press(@game:grapple) { … }   // the engine guesses what to run early

@@ -1,5 +1,0 @@
-// What the auction's tests sell: two kinds that stack (test-patina's keys stack to 1).
-[
-    ItemKind(id: "patina-auction:apple", components: { "manifold:max_stack": 16 }),
-    ItemKind(id: "patina-auction:pebble", components: { "manifold:max_stack": 64 }),
-]

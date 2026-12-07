@@ -42,7 +42,7 @@ pub type HostMemory = Box<dyn Any + Send + Sync>;
 /// functions from, which an editor shows for a definition in the host.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PreludeSource {
-    /// The file's name (`manifold.pta`).
+    /// The file's name (the toy host's is `toy.pta`).
     pub name: String,
     /// Its text.
     pub text: String,

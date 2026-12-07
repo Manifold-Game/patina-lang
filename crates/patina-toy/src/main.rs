@@ -1,4 +1,4 @@
-//! `patina-toy`: the core's `patina` command, over the toy host
+//! `patina`: the core's command, over the toy host
 //! ([`patina_toy::factory`] says what it does).
 
 fn main() {

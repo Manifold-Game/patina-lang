@@ -1,1 +1,0 @@
-foes.max_by(fn(foe) foe.PathFollower.progress)

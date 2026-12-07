@@ -1,4 +1,0 @@
-pub fn purchase(…) -> Result<Item, BuyError>
-return Ok(kind)
-return Err(BuyError.gone)
-let kind = purchase(…)?

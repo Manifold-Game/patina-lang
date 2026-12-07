@@ -1,3 +1,0 @@
-impl Freezable for Conveyor {
-    fn freeze(…) { … }
-}

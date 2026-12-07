@@ -1,3 +1,0 @@
-# What this experience declares besides the corpus's catalog: the loot table a pick
-# rolls, tuned in data.
-loot_table game:nightbloom_pick

@@ -9334,7 +9334,7 @@ impl Lw<'_> {
 
     /// Write flat values `vals` (from `*k`) of a value of type `ty` at `p` as
     /// postcard, advancing `p`: what the host and the value's own decoder in the
-    /// guest read (`patina-manifold`'s cell codec, `decode_cells`, which this
+    /// guest read (`patina_link::codec`'s cell codec, `decode_cells`, which this
     /// mirrors kind for kind). Plain values, places, structs of them, a `T?` as
     /// whether it is there and then its value, an enum with values as its case and
     /// that case's values. The checker keeps anything else out of a value handed

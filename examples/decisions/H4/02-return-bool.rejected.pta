@@ -1,1 +1,0 @@
-fn hide_treasure() -> bool { … return false }

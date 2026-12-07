@@ -1,6 +1,0 @@
-// in Coin
-player.CoinPurse.add(value)       // fine
-player.CoinPurse.coins += value   // error: only CoinPurse can change `coins`
-
-// in CoinPurse, to allow it anyway
-pub var coins = 0

@@ -1,9 +1,0 @@
-// D14: `needs hinge: Hinge` declares a sibling component; the studio adds it, and code reaches it by the name given. Written out whole from examples/decisions/D14/01-needs.decided.pta.
-
-component Chest {
-    needs hinge: Hinge
-
-    on use(by) {
-        hinge.toggle()
-    }
-}

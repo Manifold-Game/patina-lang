@@ -1,7 +1,0 @@
-{
-  "line": 11,
-  "token": "int",
-  "message": "`is_frozen` must return `bool`, as `Freezable` says.",
-  "help": "A trait's functions are a promise: every type that says it is Freezable has them, with exactly these types.",
-  "fix": "Return bool"
-}

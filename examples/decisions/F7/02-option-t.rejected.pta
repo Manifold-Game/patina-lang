@@ -1,1 +1,0 @@
-fn entity_within(range: distance) -> Option<Entity>

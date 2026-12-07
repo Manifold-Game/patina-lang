@@ -1,5 +1,0 @@
-// C8 mistake: a value named with a capital.
-
-component CoinPurse {
-    var Coins = 0       // error: values start lowercase
-}

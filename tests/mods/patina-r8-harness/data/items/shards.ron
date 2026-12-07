@@ -1,4 +1,0 @@
-// What cells and containers hold.
-[
-    ItemKind(id: "patina-r8-harness:shard", components: { "manifold:max_stack": 16 }),
-]

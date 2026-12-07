@@ -1,4 +1,4 @@
-//! `patina-toy` on the example project: a counter whose `saved` count carries on
+//! The core's `patina` on the example project: a counter whose `saved` count carries on
 //! from one run to the next, and the host that claims it by its `patina.toml`.
 
 use std::path::{Path, PathBuf};
@@ -19,9 +19,9 @@ fn counter(name: &str) -> PathBuf {
     dir
 }
 
-/// `patina-toy` with `args`: its exit code and what it printed.
+/// The core's `patina` with `args`: its exit code and what it printed.
 fn toy(args: &[&str]) -> (i32, String, String) {
-    let out = Command::new(env!("CARGO_BIN_EXE_patina-toy"))
+    let out = Command::new(env!("CARGO_BIN_EXE_patina"))
         .args(args)
         .output()
         .unwrap();

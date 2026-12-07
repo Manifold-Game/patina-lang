@@ -1,7 +1,0 @@
-{
-  "line": 18,
-  "token": "after",
-  "message": "Patina doesn't schedule calls: code waits where it stands",
-  "help": "write `wait 7s` and the steps after it, in one function; `start` that function to run it alongside",
-  "fix": ""
-}

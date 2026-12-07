@@ -1,2 +1,0 @@
-# The tag this mod's data declares, which `realm.report` keys its progress by (Q3, Q11).
-tag game:tag/items_moved

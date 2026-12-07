@@ -1,7 +1,0 @@
-{
-  "line": 8,
-  "token": "balance",
-  "message": "Only CoinPurse can change `balance`, and coins can only be minted or merged, never added to.",
-  "help": "Call `player.CoinPurse.earn(value, from: \"coin pickup\")`: it mints the coins with a reason for the economy report and announces `changed`.",
-  "fix": "Use earn"
-}

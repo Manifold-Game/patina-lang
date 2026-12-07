@@ -1,8 +1,0 @@
-needs health: Health
-on health.died(by: Entity) { … }
-on hinge.opened { … }
-
-// settings that point at placed things count too
-let start_button: Button
-on start_button.pressed { … }
-on hill.entered(player: Player) { … }

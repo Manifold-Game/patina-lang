@@ -16,7 +16,7 @@
 //!   actor's `on start`, then ticks) on one of two tiers, the interpreter
 //!   ([`run::interp`]) or the built component's core module on wasmi
 //!   ([`run::wasm`]), which must agree;
-//! - [`factory`]: the host on the command line, `patina-toy check|build|run`
+//! - [`factory`]: the host on the command line, `patina check|build|run`
 //!   (`patina_cli::main_with(&[&ToyHost])`).
 
 pub mod build;

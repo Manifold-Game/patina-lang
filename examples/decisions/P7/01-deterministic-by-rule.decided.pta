@@ -1,3 +1,0 @@
-random(in: 0.9..1.1)   // seeded from this press: both machines roll the same
-now()                  // error in predicted code
-sin(angle)             // the engine's deterministic maths on every host

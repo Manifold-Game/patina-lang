@@ -1,4 +1,0 @@
-match caster.entity_within(range) {
-    rival: Player => rival.Effects.apply(slow, for: 2s)
-    target: Entity with Effects => target.Effects.apply(slow, for: 5s)
-}

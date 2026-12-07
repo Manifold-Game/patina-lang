@@ -22,7 +22,7 @@
 //! A host's records follow the core's, in the module's order
 //! (`patina_ir::Module::host_records`); [`parse`] hands them back unread. Manifold's
 //! kind 7 says where a predicted handler's code makes an effect the engine compares
-//! (`patina_manifold::effect_records`).
+//! (its backend's `effect_records`).
 
 use std::collections::BTreeMap;
 

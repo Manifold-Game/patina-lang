@@ -1,2 +1,0 @@
-# frostcraft's sound for a belt the nova rimes over.
-sound frostcraft:belt_rime

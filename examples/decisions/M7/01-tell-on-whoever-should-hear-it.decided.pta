@@ -1,8 +1,0 @@
-player.tell("It's locked.")
-team.tell("Hold the hill!")
-world.tell("Round starting!", as: .title)
-hill.tell("You're on the hill.", as: .hint)
-world.tell("3", as: .title, for: 1s)
-
-// as: .chat (the default), .title, .subtitle, .hint,
-//     plus any style the experience adds (.killfeed)

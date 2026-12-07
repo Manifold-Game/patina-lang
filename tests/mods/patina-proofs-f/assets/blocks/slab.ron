@@ -1,7 +1,0 @@
-// What the mason fills with (proofs_f_fills.rs).
-Block(
-    name: "patina-proofs-f:slab",
-    is_solid: true,
-    render_pass: Opaque,
-    textures: All("patina-proofs-f:block/slab"),
-)

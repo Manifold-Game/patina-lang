@@ -1,6 +1,0 @@
-(id: "night_gardener", tasks: [(id: "petals", …), (id: "golem", …)])
-
-harvest.quest.ron, compared with the live version:
-  night_gardener: new task "golem" → 12 parties keep it complete (reopen? [no])
-  first_seeds: goal 16 → 12 → 4 parties complete it now
-  old_scarecrow: removed → 3 rewards unclaimed will be lost

@@ -1,7 +1,0 @@
-// A realm of one world, the vault, which owns the wallet: a separate copy of it per
-// realm (scripts/world.pta).
-Realm(
-    id: "patina-r7-proofs-3:vault",
-    home: "patina-r7-proofs-3:vault",
-    player_components: ["patina-r7-proofs-3:wallet"],
-)

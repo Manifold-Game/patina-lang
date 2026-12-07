@@ -713,7 +713,3 @@ pub fn understated(old: &str, new: &str, graded: &Graded) -> Option<String> {
         _ => None,
     }
 }
-
-#[cfg(test)]
-#[path = "../tests/src/grade_test.rs"]
-mod tests;

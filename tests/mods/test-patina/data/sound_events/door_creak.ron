@@ -1,4 +1,0 @@
-// A door's creak: the clip is assets/test/sounds/door_creak.ogg.
-SoundEvent(id: "test:door_creak", bus: "test:patina_door",
-    variants: [(clip: "test:door_creak")],
-    spatial: World(range: Some(16.0)))

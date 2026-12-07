@@ -1,9 +1,0 @@
-// E3: a brush of only `fn mask` is refused: a mask narrows where a `cell` brush paints, and Enki's own masks stay Lua for now (decisions, "Brush code").
-
-brush AboveSixty {
-    let floor = 60
-
-    fn mask(at: BlockPos, now: Block) -> bool {
-        return at.y > floor && now == @base:stone
-    }
-}

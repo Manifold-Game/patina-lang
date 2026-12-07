@@ -1,8 +1,0 @@
-// A screen about a desk, kept open however far the player goes (a mailbox opened from
-// a menu).
-UiDocument(format_version: 1, root: Screen(
-    title: Literal("Desk"),
-    subject: Entity(with: "patina-proofs-e:desk"),
-    close_when_far: false,
-    root: Label(text: Literal("A desk")),
-))

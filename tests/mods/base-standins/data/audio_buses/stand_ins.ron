@@ -1,2 +1,0 @@
-// The stand-ins' sounds play on a bus under the player's effects volume.
-Bus(id: "base:stand_ins", parent: Category(Effects))

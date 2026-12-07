@@ -25,6 +25,12 @@ pub use tree::{
     SyntaxNode, SyntaxToken,
 };
 
+/// The core's checkout (the `patina-lang` repository's root) that this crate was built
+/// from: a path checkout, or the one cargo made of the commit a host pins. A host's
+/// tests read the core's own files through it, such as the error codes its sources raise
+/// or a test a decision names, when they check the two repositories together.
+pub const CORE_ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
+
 #[cfg(test)]
 #[path = "../tests/src/lib_test.rs"]
 mod tests;

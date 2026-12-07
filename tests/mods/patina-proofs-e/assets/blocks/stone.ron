@@ -1,7 +1,0 @@
-// A plain block the mason sets and counts (scripts/blocks.pta).
-Block(
-    name: "patina-proofs-e:stone",
-    is_solid: true,
-    render_pass: Opaque,
-    textures: All("patina-proofs-e:block/stone"),
-)

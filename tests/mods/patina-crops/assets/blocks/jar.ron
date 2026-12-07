@@ -1,9 +1,0 @@
-// Test-only: a usable block that keeps coins and stacks in its cells (B3;
-// scripts/jar.pta).
-Block(
-    name: "patina-crops:jar",
-    is_solid: true,
-    render_pass: Opaque,
-    textures: All("patina-crops:block/ticker"),
-    traits: { "manifold:usable": true },
-)

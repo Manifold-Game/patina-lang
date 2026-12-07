@@ -1,3 +1,0 @@
-// When the jay thinks in full: near a player.
-LodProfile(id: "patina-probes:jay", full_radius: 48.0,
-    reduced_radius: 128.0, demote_after: 5.0, dormant: true, combat_hold: 10.0)

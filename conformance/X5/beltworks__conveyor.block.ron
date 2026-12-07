@@ -1,9 +1,0 @@
-// beltworks' conveyor: whether it is frozen (beltworks__conveyor.pta's block.frozen).
-Block(
-    name: "beltworks:conveyor",
-    render_pass: Cutout,
-    properties: [
-        (name: "frozen", kind: Bool, default: false),
-    ],
-    drops: [(item: "beltworks:conveyor", count: 1)],
-)

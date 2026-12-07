@@ -1,2 +1,0 @@
-set_open(not open)
-if open and powered { … }

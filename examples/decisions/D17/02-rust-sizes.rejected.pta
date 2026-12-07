@@ -1,2 +1,0 @@
-var score: i64 = 0
-let multiplier: f32 = 1.5

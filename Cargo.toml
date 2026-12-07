@@ -10,19 +10,12 @@ members = [
     "crates/patina-backend",
     "crates/patina-link",
     "crates/patina-toy",
-    "crates/patina-manifold",
     "crates/patina-db",
     "crates/patina-lsp",
     "crates/patina-cli",
-    "crates/patina",
-    "crates/patina-corpus",
     "crates/patina-depth",
     "crates/patina-fuzz",
-    "crates/patina-web",
 ]
-# The engine end-to-end tests pull in the engine; they build on their own
-# (e2e/manifold/README.md).
-exclude = ["e2e"]
 
 [workspace.package]
 edition = "2024"
@@ -36,10 +29,6 @@ wasm-encoder = "0.254.2"
 wasmparser = "0.254.2"
 wit-component = "0.254.2"
 wit-parser = "0.254.2"
-# A published package (`.mod`) read as a folder (`patina::archive`): the engine's
-# pin, exact, as its packer and reader use it (zip 2.6 changed `read::ZipFile`'s
-# generics within 2.x).
-zip = { version = "=2.4.2", default-features = false, features = ["deflate"] }
 # The engine's deterministic maths, pinned as `manifold-det` pins it.
 libm = "=0.2.16"
 # The fuzz crate's second wasm runtime (`crates/patina-fuzz`): an interpreter, so
@@ -47,10 +36,3 @@ libm = "=0.2.16"
 # dispatch grows the stack by an instruction's frame in a debug build, so a long run
 # of a test overflowed it.
 wasmi = { version = "2.0.5", default-features = false, features = ["std", "validate", "portable-dispatch"] }
-
-# A release of the creator toolchain (`tools/release/`): built as `release`, with thin
-# LTO and no symbols, for the smallest download. Built only by the release scripts.
-[profile.dist]
-inherits = "release"
-lto = "thin"
-strip = "symbols"

@@ -1,7 +1,0 @@
-// The glowcap's definition: its stage, which the four timers move.
-Block(
-    name: "game:glowcap",
-    properties: [
-        (name: "stage", kind: Int(min: 0, max: 4), default: 0),
-    ],
-)

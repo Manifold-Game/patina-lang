@@ -7,13 +7,13 @@
 //! definition. Its settings' values are the definition's too (`settings: { … }`),
 //! checked against the script's declarations.
 //!
-//! The host's backend reads the files (`patina_manifold::block_defs`): this holds
+//! The host's backend reads the files (Manifold's reads its `block_defs`): this holds
 //! only what it found, so the checker needs no file format. Of a definition the
 //! checker reads `name`, `properties`, `settings`, `traits`, and the `when`s and
 //! loot tables of its states and its model's parts; the engine is the authority on
 //! everything else in the file.
 //!
-//! The block rules over the whole mod are Manifold's (`patina-manifold`'s dialect:
+//! The block rules over the whole mod are Manifold's (its dialect:
 //! a timer's world check, and property ranges in a body).
 // bridge(stage 4): the definition join and the per-item block rules below move to
 // the host's dialect (`Dialect::item`), and the definition types with them.

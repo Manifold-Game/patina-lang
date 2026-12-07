@@ -1,5 +1,0 @@
-// A stone the field lays when the world starts: a place and nothing else.
-Archetype(id: "patina-catchup:stone", persistence: Saved,
-    components: {
-        "manifold-sim:position": (),
-    })

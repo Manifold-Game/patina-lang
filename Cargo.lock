@@ -12,12 +12,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "adler2"
-version = "2.0.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
-
-[[package]]
 name = "allocator-api2"
 version = "0.2.22"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -34,9 +28,6 @@ name = "arbitrary"
 version = "1.4.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c3d036a3c4ab069c7b410a2ce876bd74808d2d0888a82667669f8e783a898bf1"
-dependencies = [
- "derive_arbitrary",
-]
 
 [[package]]
 name = "async-trait"
@@ -278,12 +269,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "crossbeam-utils"
-version = "0.8.21"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d0a5c400df2834b80a4c3327b3aad3a4c4cd4de0629063962b03235697506a28"
-
-[[package]]
 name = "crypto-common"
 version = "0.1.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -294,17 +279,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "derive_arbitrary"
-version = "1.4.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1e567bd82dcff979e4b03460c307b3cdc9e96fde3d73bed1496d2bc75d9dd62a"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 2.0.118",
-]
-
-[[package]]
 name = "digest"
 version = "0.10.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -312,17 +286,6 @@ checksum = "9ed9a281f7bc9b7576e61468ba615a66a5c8cfdff42420a70aa82701a3b1e292"
 dependencies = [
  "block-buffer",
  "crypto-common",
-]
-
-[[package]]
-name = "displaydoc"
-version = "0.2.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1ac70aa55017e108007fbaf5aa0f54b021c98f92ff8af59d42eda9da96e3dd4f"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 2.0.118",
 ]
 
 [[package]]
@@ -378,16 +341,6 @@ name = "find-msvc-tools"
 version = "0.1.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f35b0b9b788e7109a8eb0607f5c8a13495edee3ef8e246f60f0664a7cd25b277"
-
-[[package]]
-name = "flate2"
-version = "1.1.9"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "843fba2746e448b37e26a819579957415c8cef339bf08564fe8b7ddbd959573c"
-dependencies = [
- "crc32fast",
- "miniz_oxide",
-]
 
 [[package]]
 name = "fnv"
@@ -610,16 +563,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "miniz_oxide"
-version = "0.8.9"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1fa76a2c86f704bdb222d66965fb3d63269ce38518b83cb0575fca855ebb6316"
-dependencies = [
- "adler2",
- "simd-adler32",
-]
-
-[[package]]
 name = "multiversion_no_op"
 version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -644,25 +587,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
-name = "patina"
-version = "0.0.0"
-dependencies = [
- "patina-backend",
- "patina-cli",
- "patina-db",
- "patina-host",
- "patina-ir",
- "patina-lsp",
- "patina-manifold",
- "patina-sema",
- "patina-syntax",
- "patina-wasm",
- "serde_json",
- "wasmparser 0.254.2",
- "zip",
-]
-
-[[package]]
 name = "patina-backend"
 version = "0.0.0"
 dependencies = [
@@ -680,42 +604,26 @@ dependencies = [
 ]
 
 [[package]]
-name = "patina-corpus"
-version = "0.0.0"
-dependencies = [
- "patina-db",
- "patina-host",
- "patina-manifold",
- "patina-sema",
- "patina-syntax",
-]
-
-[[package]]
 name = "patina-db"
 version = "0.0.0"
 dependencies = [
  "patina-backend",
  "patina-host",
- "patina-interp",
  "patina-ir",
- "patina-link",
- "patina-manifold",
  "patina-sema",
  "patina-syntax",
  "patina-wasm",
- "serde_json",
- "wasmparser 0.254.2",
 ]
 
 [[package]]
 name = "patina-depth"
 version = "0.0.0"
 dependencies = [
- "patina-host",
+ "patina-backend",
  "patina-interp",
- "patina-manifold",
  "patina-sema",
  "patina-syntax",
+ "patina-toy",
 ]
 
 [[package]]
@@ -729,9 +637,9 @@ dependencies = [
  "patina-interp",
  "patina-ir",
  "patina-lsp",
- "patina-manifold",
  "patina-sema",
  "patina-syntax",
+ "patina-toy",
  "patina-wasm",
  "serde_json",
  "wasmi",
@@ -763,9 +671,9 @@ dependencies = [
  "libm",
  "patina-host",
  "patina-interp",
- "patina-manifold",
  "patina-sema",
  "patina-syntax",
+ "patina-toy",
 ]
 
 [[package]]
@@ -791,21 +699,6 @@ dependencies = [
  "patina-sema",
  "patina-syntax",
  "serde_json",
-]
-
-[[package]]
-name = "patina-manifold"
-version = "0.0.0"
-dependencies = [
- "patina-backend",
- "patina-host",
- "patina-ir",
- "patina-link",
- "patina-sema",
- "patina-syntax",
- "patina-wasm",
- "wasmparser 0.254.2",
- "wit-parser",
 ]
 
 [[package]]
@@ -846,19 +739,6 @@ dependencies = [
  "wasmparser 0.254.2",
  "wit-component",
  "wit-parser",
-]
-
-[[package]]
-name = "patina-web"
-version = "0.0.0"
-dependencies = [
- "patina",
- "patina-host",
- "patina-manifold",
- "patina-sema",
- "patina-syntax",
- "serde_json",
- "wasmparser 0.254.2",
 ]
 
 [[package]]
@@ -1041,12 +921,6 @@ name = "shlex"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
-
-[[package]]
-name = "simd-adler32"
-version = "0.3.9"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "703d5c7ef118737c72f1af64ad2f6f8c5e1921f818cdcb97b8fe6fc69bf66214"
 
 [[package]]
 name = "simdutf8"
@@ -1527,36 +1401,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "zip"
-version = "2.4.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fabe6324e908f85a1c52063ce7aa26b68dcb7eb6dbc83a2d148403c9bc3eba50"
-dependencies = [
- "arbitrary",
- "crc32fast",
- "crossbeam-utils",
- "displaydoc",
- "flate2",
- "indexmap",
- "memchr",
- "thiserror",
- "zopfli",
-]
-
-[[package]]
 name = "zmij"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
-
-[[package]]
-name = "zopfli"
-version = "0.8.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f05cd8797d63865425ff89b5c4a48804f35ba0ce8d125800027ad6017d2b5249"
-dependencies = [
- "bumpalo",
- "crc32fast",
- "log",
- "simd-adler32",
-]

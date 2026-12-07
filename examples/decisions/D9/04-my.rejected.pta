@@ -1,1 +1,0 @@
-my.pivot.turn(my.axis, to: target, over: my.duration)

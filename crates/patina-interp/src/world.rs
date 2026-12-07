@@ -1,7 +1,7 @@
 //! A world for lowered Patina code with no backend: one entity carrying every
 //! component of the mod, the task runtime a function that waits calls
 //! (`patina.task.*`), and a task system that resumes paused calls the way
-//! `patina-manifold`'s does (`tasks.rs`): a task's frames are handed over outermost
+//! the core task runtime does (`patina_link::tasks`): a task's frames are handed over outermost
 //! first, the function is called in mode 1 with zeroed arguments, the frames it pushes
 //! (innermost first) become the task's new stack, and status 1 means it paused again.
 //!

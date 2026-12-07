@@ -1,5 +1,0 @@
-edit.set(pos, @base:stone)
-edit.place(tree, at: p, turns: 1)
-edit.clear(pos)
-edit.get(pos)            // the stroke so far
-world.block_at(pos)      // the world before the stroke

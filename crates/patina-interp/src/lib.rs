@@ -11,15 +11,13 @@
 //!
 //! [`world`] is a host for lowered Patina code with no backend: the task runtime
 //! (`patina.task.*`) and a task system that resumes paused calls as
-//! `patina-manifold`'s does, with a clock a test moves. [`front`] takes source text to
+//! a host's runtime does, with a clock a test moves. [`front`] takes source text to
 //! lowered functions through the real parser, checker and lowering.
 //!
 //! This crate is a second reading of what PIR means. The engine's end-to-end tests are
 //! the first; where the two disagree, this one is wrong.
 
-pub mod creature;
 pub mod front;
-pub mod scripted;
 pub mod world;
 
 use std::collections::HashMap;

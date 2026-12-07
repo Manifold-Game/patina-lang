@@ -1,4 +1,0 @@
-// The purse's HUD layer.
-[
-    (key: "patina-coin:purse", layout: "ui/hud/purse.ui.ron"),
-]

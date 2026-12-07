@@ -1,8 +1,0 @@
-7 / 2          // 3.5: always the true answer
-7 div 2        // 3
-7 % 2          // 1
--1 div 16      // -1: rounds down, so grids work
--1 % 16        // 15
-
-block.stage + missed / 2   // error: this can be 3.5, and stage is whole
-let fee = 0.05             // fractions are decimals

@@ -1,7 +1,0 @@
-// Puts stone above it every 10 ticks, saying in the log when that is busy.
-Block(
-    name: "patina-r8-harness:prod",
-    is_solid: true,
-    render_pass: Opaque,
-    textures: All("patina-r8-harness:block/plain"),
-)
