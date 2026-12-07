@@ -263,11 +263,11 @@ impl Glue<'_> {
         let after = b.bin32(BinOp::Eq, l(until), i32c(2));
         b.if_(l(after), |b| {
             let hz = b.call(rate_c.clone(), vec![], &[ValTy::I32]);
-            let n = crate::glue::ticks(
+            let n = patina_link::tasks::ticks(
                 b,
                 l(secs),
                 l(hz[0]),
-                crate::glue::Round::Up,
+                patina_link::tasks::Round::Up,
                 1,
                 i64::from(i32::MAX),
             );

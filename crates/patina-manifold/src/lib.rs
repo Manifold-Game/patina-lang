@@ -2671,7 +2671,7 @@ impl Backend {
                 .iter()
                 .any(|f| races.iter().any(|r| calls(&f.body, r)))
             {
-                for f in glue.race_runtime(state) {
+                for f in patina_link::tasks::race_runtime(state) {
                     glue::add_once(&mut m, f);
                 }
             }

@@ -42,7 +42,8 @@ use patina_ir::{
 };
 use wit_parser::Type;
 
-use crate::glue::{Frame, Glue, Round, ticks};
+use crate::glue::{Frame, Glue};
+use patina_link::tasks::{Round, ticks};
 
 /// The declared system that runs the mod's due timers.
 pub const SYSTEM_TIMERS: &str = "patina_timers";

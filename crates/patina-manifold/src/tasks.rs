@@ -4,30 +4,14 @@
 //! host bindings (`world.tell`; `world.players` is `world.rs`'s).
 //!
 //! A task's record is the engine's (`manifold:core/tasks`). While one resumes, a
-//! block of the call's heap holds the state the runtime functions share; its address
-//! is a global:
-//!
-//! | Offset | Value |
-//! |---|---|
-//! | 0 | the frames being resumed: an array of 24-byte frames (function, site, layout, locals pointer, length) |
-//! | 4 | how many |
-//! | 8 | the next to resume |
-//! | 12 | the frames pushed by pausing calls, innermost first, the same shape |
-//! | 16 | how many |
-//! | 20 | the task is being cancelled |
-//! | 24 | the wake waits every tick |
-//! | 32 | the wake's tick, -1 for none |
-//! | 40 | the world's tick |
-//! | 48 | ticks a second |
-//!
-//! A mod whose code pauses woken by a change to a part ([`Glue::watches`], I5)
-//! has 16 more bytes for each of up to [`MAX_WATCHES`] watches (the entity's
-//! lasting id, the part's type id) from [`WATCHES_AT`], and their count at
-//! [`WATCH_COUNT`]. A wake set drops them.
+//! block of the call's heap holds the state the runtime functions share, as the
+//! core lays it out ([`patina_link::tasks`]); its address is a global. A mod whose
+//! code pauses woken by a change to a part ([`Glue::watches`], I5) watches the
+//! entity's lasting id and the part's type id.
 
 use crate::kinds::ManifoldKinds;
 use patina_ir::build::{FnBuilder, i32c, i64c, l};
-use patina_ir::lower::{flat, task_rt};
+use patina_ir::lower::flat;
 use patina_ir::{
     BinOp, Expr, Function, GlobalId, Inst, Local, MemTy, Module, Operand, UnOp, ValTy,
 };
@@ -80,16 +64,10 @@ pub(crate) const FIND_BODY: &str = "patina.host.find_body";
 /// `(peer) -> (carrier handle, its lasting id)`: the carrier of the realm the
 /// player at `peer` is in; (0, 0) when they are in none [O8; rung 13].
 const REALM_CARRIER: &str = "patina.sys.realm_carrier";
-pub(crate) const STATE_SIZE: i32 = 56;
-/// Where a mod that watches keeps how many watches the wake being built has.
-const WATCH_COUNT: u32 = 28;
-/// Where its watches are, 16 bytes each.
-const WATCHES_AT: i32 = 56;
-/// The most a wake watches; past them, it comes every tick (as many as
-/// `TaskWake.changed` takes).
-const MAX_WATCHES: i32 = 16;
-pub(crate) const FRAME: i32 = 24;
-pub(crate) const MAX_FRAMES: i32 = 32;
+/// The task state block's layout, the core's ([`patina_link::tasks`]).
+pub(crate) use patina_link::tasks::{
+    FRAME, MAX_FRAMES, MAX_WATCHES, STATE_SIZE, WATCH_COUNT, WATCHES_AT,
+};
 
 /// The frame at the bottom of a paused call's stack that keeps the player whose
 /// run started it, by their durable id's two halves (16 bytes, little-endian): the
@@ -157,10 +135,6 @@ pub struct WorldDispatch<'a> {
     pub reach: Vec<usize>,
 }
 
-fn st(b: &mut FnBuilder, g: GlobalId) -> Local {
-    b.set(ValTy::I32, Expr::Op(Operand::Global(g)))
-}
-
 impl Glue<'_> {
     /// A task state block for a run of the task system or a hook: the watches'
     /// room too, with none, in a mod that watches [I5]; the events' room, none
@@ -208,193 +182,28 @@ impl Glue<'_> {
         }
     }
 
-    /// The task runtime: the functions a resumable function calls.
+    /// The task runtime: the functions a resumable function calls, over the core's
+    /// state block ([`patina_link::tasks::task_runtime`]). A run a player caused
+    /// keeps their frame among the 32 [B6], and a mod that waits for events reads
+    /// a wake's events [I4c].
     pub fn task_runtime(&self, m: &mut Module, state: GlobalId) -> Result<Vec<Function>, String> {
-        let mut out = Vec::new();
-
-        // next_frame() -> (site, locals)
-        let mut b = FnBuilder::new(task_rt::NEXT_FRAME, vec![], vec![ValTy::I32, ValTy::I32]);
-        let s = st(&mut b, state);
-        let depth = b.load(MemTy::I32, l(s), 8);
-        let n = b.load(MemTy::I32, l(s), 4);
-        let past = b.bin32(BinOp::GeS, l(depth), l(n));
-        b.if_(l(past), |b| b.ret(vec![i32c(0), i32c(0)]));
-        let base = b.load(MemTy::I32, l(s), 0);
-        let off = b.bin32(BinOp::Mul, l(depth), i32c(FRAME));
-        let e = b.bin32(BinOp::Add, l(base), l(off));
-        let next = b.bin32(BinOp::Add, l(depth), i32c(1));
-        b.store(MemTy::I32, l(s), 8, l(next));
-        let site = b.load(MemTy::I32, l(e), 4);
-        let ptr = b.load(MemTy::I32, l(e), 16);
-        b.ret(vec![l(site), l(ptr)]);
-        out.push(b.finish());
-
-        // push_frame(function, site, layout, ptr, len)
-        let mut b = FnBuilder::new(
-            task_rt::PUSH_FRAME,
-            vec![ValTy::I32, ValTy::I32, ValTy::I64, ValTy::I32, ValTy::I32],
-            vec![],
-        );
-        let s = st(&mut b, state);
-        let n = b.load(MemTy::I32, l(s), 16);
-        // The run's player's frame is one of the engine's 32 [B6].
-        let held = match self.acts {
-            true => {
-                let g = self.actor_global(m);
-                let rec = b.set(ValTy::I32, Expr::Op(Operand::Global(g)));
-                let has = b.bin32(BinOp::Ne, l(rec), i32c(0));
-                b.bin32(BinOp::Add, l(n), l(has))
-            }
-            false => n,
-        };
-        let full = b.bin32(BinOp::GeS, l(held), i32c(MAX_FRAMES));
-        let why: &[u8] = match self.acts {
+        let held = self.acts.then(|| self.actor_global(m));
+        let too_deep: &[u8] = match self.acts {
             true => {
                 b"calls that wait are nested too deep (at most 32, or 31 in a run a player caused)"
             }
             false => b"calls that wait are nested too deep (at most 32)",
         };
-        let (why, wlen) = (m.data(why.to_vec()), why.len() as i32);
-        b.if_(l(full), |b| {
-            b.call_fn(
-                crate::glue_ext::FAIL_HERE,
-                vec![Operand::Data(why), i32c(wlen)],
-                &[],
-            );
-        });
-        let base = b.load(MemTy::I32, l(s), 12);
-        let off = b.bin32(BinOp::Mul, l(n), i32c(FRAME));
-        let e = b.bin32(BinOp::Add, l(base), l(off));
-        b.store(MemTy::I32, l(e), 0, l(b.param(0)));
-        b.store(MemTy::I32, l(e), 4, l(b.param(1)));
-        b.store(MemTy::I64, l(e), 8, l(b.param(2)));
-        b.store(MemTy::I32, l(e), 16, l(b.param(3)));
-        b.store(MemTy::I32, l(e), 20, l(b.param(4)));
-        let n1 = b.bin32(BinOp::Add, l(n), i32c(1));
-        b.store(MemTy::I32, l(s), 16, l(n1));
-        b.ret(vec![]);
-        out.push(b.finish());
-
-        // cancelling() -> i32, set_cancelling(i32)
-        let mut b = FnBuilder::new(task_rt::CANCELLING, vec![], vec![ValTy::I32]);
-        let s = st(&mut b, state);
-        let c = b.load(MemTy::I32, l(s), 20);
-        b.ret(vec![l(c)]);
-        out.push(b.finish());
-        let mut b = FnBuilder::new(task_rt::SET_CANCELLING, vec![ValTy::I32], vec![]);
-        let s = st(&mut b, state);
-        b.store(MemTy::I32, l(s), 20, l(b.param(0)));
-        b.ret(vec![]);
-        out.push(b.finish());
-
-        // now() -> i64
-        let mut b = FnBuilder::new(task_rt::NOW, vec![], vec![ValTy::I64]);
-        let s = st(&mut b, state);
-        let t = b.load(MemTy::I64, l(s), 40);
-        b.ret(vec![l(t)]);
-        out.push(b.finish());
-
-        // ticks(seconds) -> i64: rounded at the world's rate, at least 0.
-        let mut b = FnBuilder::new(task_rt::TICKS, vec![ValTy::F64], vec![ValTy::I64]);
-        let s = st(&mut b, state);
-        let rate = b.load(MemTy::I32, l(s), 48);
-        let time = l(b.param(0));
-        let t = crate::glue::ticks(
-            &mut b,
-            time,
-            l(rate),
-            crate::glue::Round::Nearest,
-            0,
-            i64::MAX,
-        );
-        b.ret(vec![l(t)]);
-        out.push(b.finish());
-
-        // wake_get() -> (at, every), wake_set(at, every)
-        let mut b = FnBuilder::new(task_rt::WAKE_GET, vec![], vec![ValTy::I64, ValTy::I32]);
-        let s = st(&mut b, state);
-        let at = b.load(MemTy::I64, l(s), 32);
-        let ev = b.load(MemTy::I32, l(s), 24);
-        if self.watches || self.events {
-            let mut ev = ev;
-            if self.watches {
-                // A wake that watches is one that comes every tick to a race that
-                // rebuilds its wake over a call: the race sets its own, which drops
-                // the call's watches, and polls the call as before [I5].
-                let n = b.load(MemTy::I32, l(s), WATCH_COUNT);
-                let some = b.bin32(BinOp::Ne, l(n), i32c(0));
-                ev = b.bin32(BinOp::Or, l(ev), l(some));
-            }
-            if self.events {
-                // A wake with events comes every tick to a race that rebuilds its
-                // wake over a call: the race resumes the call each pass, and it
-                // lists its events again [I4c].
-                let n = b.load(MemTy::I32, l(s), crate::event_waits::EVENTS);
-                let some = b.bin32(BinOp::Ne, l(n), i32c(0));
-                ev = b.bin32(BinOp::Or, l(ev), l(some));
-            }
-            b.ret(vec![l(at), l(ev)]);
-        } else {
-            b.ret(vec![l(at), l(ev)]);
-        }
-        out.push(b.finish());
-        let mut b = FnBuilder::new(task_rt::WAKE_SET, vec![ValTy::I64, ValTy::I32], vec![]);
-        let s = st(&mut b, state);
-        b.store(MemTy::I64, l(s), 32, l(b.param(0)));
-        b.store(MemTy::I32, l(s), 24, l(b.param(1)));
-        if self.watches {
-            b.store(MemTy::I32, l(s), WATCH_COUNT, i32c(0));
-        }
-        b.ret(vec![]);
-        out.push(b.finish());
-        if self.watches {
-            // watch(entity, part): one more watch, or every tick past the most.
-            let mut b = FnBuilder::new(task_rt::WATCH, vec![ValTy::I64, ValTy::I64], vec![]);
-            let s = st(&mut b, state);
-            let n = b.load(MemTy::I32, l(s), WATCH_COUNT);
-            let full = b.bin32(BinOp::GeS, l(n), i32c(MAX_WATCHES));
-            b.if_(l(full), |b| {
-                b.store(MemTy::I32, l(s), 24, i32c(1));
-                b.ret(vec![]);
-            });
-            let off = b.bin32(BinOp::Mul, l(n), i32c(16));
-            let off = b.bin32(BinOp::Add, l(off), i32c(WATCHES_AT));
-            let e = b.bin32(BinOp::Add, l(s), l(off));
-            b.store(MemTy::I64, l(e), 0, l(b.param(0)));
-            b.store(MemTy::I64, l(e), 8, l(b.param(1)));
-            let n1 = b.bin32(BinOp::Add, l(n), i32c(1));
-            b.store(MemTy::I32, l(s), WATCH_COUNT, l(n1));
-            b.ret(vec![]);
-            out.push(b.finish());
-        }
-
-        // keep_inner(): the frames below the cursor, pushed again innermost first.
-        let mut b = FnBuilder::new(task_rt::KEEP_INNER, vec![], vec![]);
-        let s = st(&mut b, state);
-        let depth = b.load(MemTy::I32, l(s), 8);
-        let i = b.load(MemTy::I32, l(s), 4);
-        let base = b.load(MemTy::I32, l(s), 0);
-        b.loop_(|b| {
-            b.assign(i, Expr::Bin(BinOp::Sub, ValTy::I32, l(i), i32c(1)));
-            let done = b.bin32(BinOp::LtS, l(i), l(depth));
-            b.emit(Inst::BrIf(l(done), 1));
-            let off = b.bin32(BinOp::Mul, l(i), i32c(FRAME));
-            let e = b.bin32(BinOp::Add, l(base), l(off));
-            let f = b.load(MemTy::I32, l(e), 0);
-            let site = b.load(MemTy::I32, l(e), 4);
-            let lay = b.load(MemTy::I64, l(e), 8);
-            let p = b.load(MemTy::I32, l(e), 16);
-            let n = b.load(MemTy::I32, l(e), 20);
-            b.call_fn(
-                task_rt::PUSH_FRAME,
-                vec![l(f), l(site), l(lay), l(p), l(n)],
-                &[],
-            );
-            b.emit(Inst::Br(0));
-        });
-        b.ret(vec![]);
-        out.push(b.finish());
-        Ok(out)
+        Ok(patina_link::tasks::task_runtime(
+            m,
+            &patina_link::tasks::TaskRuntime {
+                state,
+                held,
+                too_deep,
+                watches: self.watches,
+                events_at: self.events.then_some(crate::event_waits::EVENTS),
+            },
+        ))
     }
 
     /// A stack's count of frames, `n` and the run's player's frame when the run
@@ -2652,116 +2461,4 @@ pub(crate) fn timer_task_slot(
     let name = patina_sema::items::timer_task_var(timer);
     let var = c.vars.iter().position(|v| v.name == name)?;
     Some(frame.layout.var(var))
-}
-
-impl Glue<'_> {
-    /// What a race of several calls asks of the task runtime [O4]: how many frames
-    /// were pushed, keeping the next `n` frames to resume, and rewinding the last
-    /// `n` pushed to be resumed next (before the rest).
-    pub fn race_runtime(&self, state: GlobalId) -> Vec<Function> {
-        let mut out = Vec::new();
-
-        // pushed() -> i32
-        let mut b = FnBuilder::new(task_rt::PUSHED, vec![], vec![ValTy::I32]);
-        let s = st(&mut b, state);
-        let n = b.load(MemTy::I32, l(s), 16);
-        b.ret(vec![l(n)]);
-        out.push(b.finish());
-
-        // keep_next(n): the next n frames to resume, pushed again innermost first.
-        let mut b = FnBuilder::new(task_rt::KEEP_NEXT, vec![ValTy::I32], vec![]);
-        let s = st(&mut b, state);
-        let depth = b.load(MemTy::I32, l(s), 8);
-        let count = b.load(MemTy::I32, l(s), 4);
-        let base = b.load(MemTy::I32, l(s), 0);
-        let end = b.bin32(BinOp::Add, l(depth), l(b.param(0)));
-        let end = b.set(ValTy::I32, Expr::Op(l(end)));
-        let over = b.bin32(BinOp::GtS, l(end), l(count));
-        b.if_(l(over), |b| b.assign(end, Expr::Op(l(count))));
-        let i = b.set(ValTy::I32, Expr::Op(l(end)));
-        b.loop_(|b| {
-            b.assign(i, Expr::Bin(BinOp::Sub, ValTy::I32, l(i), i32c(1)));
-            let done = b.bin32(BinOp::LtS, l(i), l(depth));
-            b.emit(Inst::BrIf(l(done), 1));
-            let off = b.bin32(BinOp::Mul, l(i), i32c(FRAME));
-            let e = b.bin32(BinOp::Add, l(base), l(off));
-            let f = b.load(MemTy::I32, l(e), 0);
-            let site = b.load(MemTy::I32, l(e), 4);
-            let lay = b.load(MemTy::I64, l(e), 8);
-            let p = b.load(MemTy::I32, l(e), 16);
-            let n = b.load(MemTy::I32, l(e), 20);
-            b.call_fn(
-                task_rt::PUSH_FRAME,
-                vec![l(f), l(site), l(lay), l(p), l(n)],
-                &[],
-            );
-            b.emit(Inst::Br(0));
-        });
-        b.store(MemTy::I32, l(s), 8, l(end));
-        b.ret(vec![]);
-        out.push(b.finish());
-
-        // rewind(n): the last n frames pushed (innermost first) are the next to
-        // resume (outermost first), before the frames still to resume.
-        let mut b = FnBuilder::new(task_rt::REWIND, vec![ValTy::I32], vec![]);
-        let s = st(&mut b, state);
-        let pushed = b.load(MemTy::I32, l(s), 16);
-        let n = b.set(ValTy::I32, Expr::Op(l(b.param(0))));
-        let over = b.bin32(BinOp::GtS, l(n), l(pushed));
-        b.if_(l(over), |b| b.assign(n, Expr::Op(l(pushed))));
-        let depth = b.load(MemTy::I32, l(s), 8);
-        let count = b.load(MemTy::I32, l(s), 4);
-        let rest = b.bin32(BinOp::Sub, l(count), l(depth));
-        let rest = b.set(ValTy::I32, Expr::Op(l(rest)));
-        let neg = b.bin32(BinOp::LtS, l(rest), i32c(0));
-        b.if_(l(neg), |b| b.assign(rest, Expr::Op(i32c(0))));
-        let total = b.bin32(BinOp::Add, l(n), l(rest));
-        let bytes = b.bin32(BinOp::Mul, l(total), i32c(FRAME));
-        let bytes = b.bin32(BinOp::Add, l(bytes), i32c(8));
-        let fresh = b.call_fn(
-            patina_ir::runtime::ALLOC,
-            vec![l(bytes), i32c(8)],
-            &[ValTy::I32],
-        )[0];
-        let pbase = b.load(MemTy::I32, l(s), 12);
-        let base = b.load(MemTy::I32, l(s), 0);
-        // The rewound frames, outermost (the last pushed) first.
-        let k = b.set(ValTy::I32, Expr::Op(i32c(0)));
-        b.loop_(|b| {
-            let done = b.bin32(BinOp::GeS, l(k), l(n));
-            b.emit(Inst::BrIf(l(done), 1));
-            let from = b.bin32(BinOp::Sub, l(pushed), i32c(1));
-            let from = b.bin32(BinOp::Sub, l(from), l(k));
-            let off = b.bin32(BinOp::Mul, l(from), i32c(FRAME));
-            let src = b.bin32(BinOp::Add, l(pbase), l(off));
-            let off = b.bin32(BinOp::Mul, l(k), i32c(FRAME));
-            let dst = b.bin32(BinOp::Add, l(fresh), l(off));
-            b.emit(Inst::Copy {
-                dst: l(dst),
-                src: l(src),
-                len: i32c(FRAME),
-            });
-            b.assign(k, Expr::Bin(BinOp::Add, ValTy::I32, l(k), i32c(1)));
-            b.emit(Inst::Br(0));
-        });
-        // Then the frames still to resume, as they were.
-        let off = b.bin32(BinOp::Mul, l(depth), i32c(FRAME));
-        let src = b.bin32(BinOp::Add, l(base), l(off));
-        let off = b.bin32(BinOp::Mul, l(n), i32c(FRAME));
-        let dst = b.bin32(BinOp::Add, l(fresh), l(off));
-        let len = b.bin32(BinOp::Mul, l(rest), i32c(FRAME));
-        b.emit(Inst::Copy {
-            dst: l(dst),
-            src: l(src),
-            len: l(len),
-        });
-        b.store(MemTy::I32, l(s), 0, l(fresh));
-        b.store(MemTy::I32, l(s), 4, l(total));
-        b.store(MemTy::I32, l(s), 8, i32c(0));
-        let left = b.bin32(BinOp::Sub, l(pushed), l(n));
-        b.store(MemTy::I32, l(s), 16, l(left));
-        b.ret(vec![]);
-        out.push(b.finish());
-        out
-    }
 }

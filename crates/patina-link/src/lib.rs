@@ -15,6 +15,7 @@
 //! - [`scan`]: what a body or a module calls, read at any depth;
 //! - [`guards`] and [`frames`]: the guards of calls onto another entity, and a
 //!   frame's fresh memory;
+//! - [`tasks`]: the task runtime a resumable function calls, over a state block;
 //! - [`entries`]: the functions this crate's code calls that a backend provides.
 //!
 //! This crate sits above `patina-wasm` and `patina-backend` and below every backend,
@@ -28,4 +29,5 @@ pub mod guards;
 pub mod rewrite;
 pub mod scan;
 pub mod start;
+pub mod tasks;
 pub mod wire;

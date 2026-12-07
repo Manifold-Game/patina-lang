@@ -858,11 +858,11 @@ impl Glue<'_> {
                 self.checked(&rate_sig, &[], &b)?;
                 b.if_(l(has_for), |b| {
                     let r = b.call(rate_callee.clone(), vec![], &[ValTy::I32])[0];
-                    let t = crate::glue::ticks(
+                    let t = patina_link::tasks::ticks(
                         b,
                         l(secs),
                         l(r),
-                        crate::glue::Round::Nearest,
+                        patina_link::tasks::Round::Nearest,
                         1,
                         i64::from(u32::MAX),
                     );

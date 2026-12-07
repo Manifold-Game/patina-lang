@@ -269,11 +269,11 @@ impl Glue<'_> {
             // cooldown, never a wrapped count of years.
             let hz = b.call(rate_c, vec![], &[ValTy::I32]);
             let time = l(b.param(4));
-            let ticks = crate::glue::ticks(
+            let ticks = patina_link::tasks::ticks(
                 &mut b,
                 time,
                 l(hz[0]),
-                crate::glue::Round::Nearest,
+                patina_link::tasks::Round::Nearest,
                 0,
                 i64::from(u32::MAX),
             );
@@ -336,11 +336,11 @@ impl Glue<'_> {
             // counts it.
             let hz = b.call(rate_c, vec![], &[ValTy::I32]);
             let time = l(b.param(5));
-            let ticks = crate::glue::ticks(
+            let ticks = patina_link::tasks::ticks(
                 &mut b,
                 time,
                 l(hz[0]),
-                crate::glue::Round::Nearest,
+                patina_link::tasks::Round::Nearest,
                 0,
                 i64::from(u32::MAX),
             );
