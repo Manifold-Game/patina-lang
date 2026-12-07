@@ -61,7 +61,9 @@ use crate::kinds::ManifoldKinds;
 use patina_host::HostBundle;
 use patina_ir::{Module, frame, runtime};
 use patina_link::codec::data_time;
-use patina_link::wire;
+use patina_link::rewrite::say_at_traps;
+use patina_link::scan::{calls, each_inst, first_pos, remote_calls};
+use patina_link::{guards, scan, wire};
 use patina_sema::{HostPrelude, Ty, UnitSig};
 use wit_parser::{Resolve, WorldId};
 
@@ -309,33 +311,6 @@ pub const OUT_OF_MEMORY: &str = "this run needs more memory than a run may have:
 /// [`OUT_OF_MEMORY`], in a mod with no map.
 pub const OUT_OF_MEMORY_PLAIN: &str = "this run needs more memory than a run may have";
 
-/// Each trap in `body` says `said` first ([`glue_ext::FAIL_HERE`]).
-fn say_at_traps(body: &mut Vec<patina_ir::Inst>, said: &(patina_ir::Operand, patina_ir::Operand)) {
-    use patina_ir::Inst;
-    let mut out = Vec::with_capacity(body.len() + 1);
-    for mut inst in std::mem::take(body) {
-        match &mut inst {
-            Inst::If {
-                then, otherwise, ..
-            } => {
-                say_at_traps(then, said);
-                say_at_traps(otherwise, said);
-            }
-            Inst::Trap => out.push(Inst::Call {
-                callee: patina_ir::Callee::Func(glue_ext::FAIL_HERE.into()),
-                args: vec![said.0.clone(), said.1.clone()],
-                results: vec![],
-            }),
-            _ => {}
-        }
-        out.push(inst);
-    }
-    *body = out;
-}
-
-/// Every instruction of a body, the nested ones too, without recursion: generated
-/// code nests about 770 deep at the parser's limit, and a walk should not cost
-/// stack by how deep code nests.
 /// Whether code of `m` starts (`start`) the function whose paused calls are
 /// numbered `fid`.
 fn starts(m: &Module, fid: u32) -> bool {
@@ -355,88 +330,6 @@ fn starts(m: &Module, fid: u32) -> bool {
         });
         found
     })
-}
-
-pub(crate) fn each_inst<'a>(
-    body: &'a [patina_ir::Inst],
-    visit: &mut dyn FnMut(&'a patina_ir::Inst),
-) {
-    let mut stack = vec![body.iter()];
-    while let Some(top) = stack.last_mut() {
-        let Some(i) = top.next() else {
-            stack.pop();
-            continue;
-        };
-        visit(i);
-        match i {
-            patina_ir::Inst::Block(b) | patina_ir::Inst::Loop(b) => stack.push(b.iter()),
-            patina_ir::Inst::If {
-                then, otherwise, ..
-            } => {
-                stack.push(otherwise.iter());
-                stack.push(then.iter());
-            }
-            _ => {}
-        }
-    }
-}
-
-/// Where a body's first statement is.
-fn first_pos(body: &[patina_ir::Inst]) -> Option<patina_ir::SrcPos> {
-    let mut at = None;
-    each_inst(body, &mut |i| {
-        if let (patina_ir::Inst::Pos(p), None) = (i, at) {
-            at = Some(*p);
-        }
-    });
-    at
-}
-
-/// Whether a body calls function `name`.
-pub(crate) fn calls(body: &[patina_ir::Inst], name: &str) -> bool {
-    let mut found = false;
-    each_inst(body, &mut |i| {
-        if let patina_ir::Inst::Call {
-            callee: patina_ir::Callee::Func(n),
-            ..
-        } = i
-        {
-            found |= n == name;
-        }
-    });
-    found
-}
-
-/// Every function whose name starts with `prefix` that a body calls.
-pub(crate) fn calls_with_prefix(
-    body: &[patina_ir::Inst],
-    prefix: &str,
-    found: &mut std::collections::BTreeSet<String>,
-) {
-    each_inst(body, &mut |i| {
-        if let patina_ir::Inst::Call {
-            callee: patina_ir::Callee::Func(name),
-            ..
-        } = i
-            && name.starts_with(prefix)
-        {
-            found.insert(name.clone());
-        }
-    });
-}
-
-/// Every `patina.remote.` function a body calls.
-fn remote_calls(body: &[patina_ir::Inst], found: &mut dyn FnMut(&str)) {
-    each_inst(body, &mut |i| {
-        if let patina_ir::Inst::Call {
-            callee: patina_ir::Callee::Func(name),
-            ..
-        } = i
-            && name.starts_with("patina.remote.")
-        {
-            found(name)
-        }
-    });
 }
 
 /// The text the mod's archetype files (`data/archetypes/*.ron`, an entry or a patch)
@@ -1168,7 +1061,7 @@ impl Backend {
         // A list operation's bulk read of one var on each entity, before the calls
         // on other entities are gathered: an entity without the var's part is read
         // through the getter's own entry [lists-seams S7].
-        for name in calling::called_with_prefix(&m, "patina.bulk.") {
+        for name in scan::called_with_prefix(&m, "patina.bulk.") {
             let found = input.components.iter().enumerate().find_map(|(ci, c)| {
                 let f = c.fns.iter().find(|f| f.qualified == name)?;
                 let var = match (f.getter, c.foreign.is_none() && ci < game) {
@@ -1218,7 +1111,7 @@ impl Backend {
         // A loop's calls on each of a list of things, before the trait's entries
         // are gathered: each calls its trait's entry for the mod's own things
         // [lists-seams S6].
-        for name in calling::called_with_prefix(&m, "patina.each.") {
+        for name in scan::called_with_prefix(&m, "patina.each.") {
             // The trait's name may hold a `.` (`two.Glow`, held by its mod's name),
             // its function's never [X1].
             let found = name.rsplit_once('.').and_then(|(tname, fname)| {
@@ -1250,7 +1143,7 @@ impl Backend {
             m.functions.push(f);
         }
         let mut thunks: Vec<Thunk> = Vec::new();
-        for name in calling::called_with_prefix(&m, "patina.trait.") {
+        for name in scan::called_with_prefix(&m, "patina.trait.") {
             // The trait's name may hold a `.` (`two.Glow`, held by its mod's name),
             // its function's never [X1].
             let found = name.rsplit_once('.').and_then(|(tname, fname)| {
@@ -2170,16 +2063,16 @@ impl Backend {
             let f = glue.emit_trait_fn(&mut m, &pair.0, &pair.1, &raises)?;
             m.functions.push(f);
         }
-        if calling::calls(&m, glue_ext::EMIT_SUMMED) {
+        if scan::module_calls(&m, glue_ext::EMIT_SUMMED) {
             let f = glue.emit_summed(&mut m)?;
             m.functions.push(f);
         }
-        if calling::calls(&m, glue_ext::EMIT_SYNC) {
+        if scan::module_calls(&m, glue_ext::EMIT_SYNC) {
             let f = glue.emit_sync(&mut m)?;
             m.functions.push(f);
         }
         // A block's events are raised on its cell [E8].
-        if calling::calls(&m, blocks::EMIT_BLOCK) {
+        if scan::module_calls(&m, blocks::EMIT_BLOCK) {
             let f = glue.emit_block_fn(&mut m)?;
             m.functions.push(f);
         }
@@ -2200,7 +2093,7 @@ impl Backend {
             }
         }
         // And for what else the code turns back into a key (a drop's kind, [H6]).
-        for registry in calling::called_with_prefix(&m, "patina.host.asset_key.") {
+        for registry in scan::called_with_prefix(&m, "patina.host.asset_key.") {
             if m.function(&glue_ext::asset_key_name(&registry)).is_none() {
                 let f = glue.asset_key(&mut m, &registry, false)?;
                 m.functions.push(f);
@@ -2234,13 +2127,13 @@ impl Backend {
             // stays there, or nothing it reaches can touch a component the caller
             // holds (lowering passes the frame table to that guard alone).
             let guard = patina_ir::remote_guard(&f.qualified);
-            if calling::calls(&m, &guard) {
+            if scan::module_calls(&m, &guard) {
                 m.functions.push(match access {
                     Some(a) if a.guard_reads_frames() => {
                         let elsewhere: Vec<u16> = a.elsewhere.iter().copied().collect();
-                        calling::remote_guard_framed_fn(&guard, &elsewhere)
+                        guards::remote_guard_framed_fn(&guard, &elsewhere)
                     }
-                    _ => calling::remote_guard_fn(&guard, access.is_some_and(|a| !a.reaches)),
+                    _ => guards::remote_guard_fn(&guard, access.is_some_and(|a| !a.reaches)),
                 });
             }
         }
@@ -2250,7 +2143,7 @@ impl Backend {
         for c in input.components.iter().filter(|c| c.foreign.is_none()) {
             for f in &c.fns {
                 let name = patina_ir::remote_answer_entry(&f.qualified);
-                if m.function(&name).is_none() && calling::calls(&m, &name) {
+                if m.function(&name).is_none() && scan::module_calls(&m, &name) {
                     m.functions.push(glue.remote_answer_entry(f));
                 }
             }
@@ -2272,18 +2165,18 @@ impl Backend {
                     // One that waits, where the caller waits with it: its entry and
                     // the reader of the result its signal brings [crossmod-1 W].
                     let waits = patina_ir::remote_wait_entry(&f.qualified);
-                    let waited = m.function(&waits).is_none() && calling::calls(&m, &waits);
+                    let waited = m.function(&waits).is_none() && scan::module_calls(&m, &waits);
                     if waited {
                         let e = glue.remote_wait_entry(c, f)?;
                         m.functions.push(e);
                         m.functions.push(glue.remote_answer_entry(f));
                         let guard = patina_ir::remote_guard(&f.qualified);
-                        if m.function(&guard).is_none() && calling::calls(&m, &guard) {
-                            m.functions.push(calling::remote_guard_fn(&guard, false));
+                        if m.function(&guard).is_none() && scan::module_calls(&m, &guard) {
+                            m.functions.push(guards::remote_guard_fn(&guard, false));
                         }
                     }
                     let entry = patina_ir::remote_entry(&f.qualified);
-                    if m.function(&entry).is_some() || !calling::calls(&m, &entry) {
+                    if m.function(&entry).is_some() || !scan::module_calls(&m, &entry) {
                         if waited {
                             function_calls.push((
                                 xcalls::function_id(&f.qualified),
@@ -2298,11 +2191,11 @@ impl Backend {
                     // When it may come back into this mod, the run's frames go to
                     // the host around it.
                     let guard = patina_ir::remote_guard(&f.qualified);
-                    if calling::calls(&m, &guard) {
+                    if scan::module_calls(&m, &guard) {
                         m.functions.push(if comes_back {
-                            calling::remote_guard_fn(&guard, false)
+                            guards::remote_guard_fn(&guard, false)
                         } else {
-                            calling::remote_guard_never_fn(&guard)
+                            guards::remote_guard_never_fn(&guard)
                         });
                     }
                     function_calls.push((
@@ -2313,18 +2206,18 @@ impl Backend {
                 }
             }
         }
-        if calling::calls(&m, xcalls::XCALL) {
+        if scan::module_calls(&m, xcalls::XCALL) {
             let f = glue.xcall_fn(&mut m)?;
             m.functions.push(f);
         }
         // One that can fail: its failure is an answer [crossmod-1].
-        if calling::calls(&m, xcalls::XCALL_FAILING) {
+        if scan::module_calls(&m, xcalls::XCALL_FAILING) {
             let f = glue.xcall_failing_fn(&mut m)?;
             m.functions.push(f);
         }
         // `if mod`: whether a dependency loaded, on an engine that says [crossmod-1 O,
         // the engine's E2].
-        if calling::calls(&m, patina_ir::MOD_LOADED) {
+        if scan::module_calls(&m, patina_ir::MOD_LOADED) {
             if self.bundle.description.features.get("mod_loaded") != Some(&true) {
                 return Err(
                     "this engine can't say whether a mod is loaded (`mod_loaded`, crossmod-1 E2): `if mod` isn't built against it"
@@ -2335,12 +2228,12 @@ impl Backend {
             m.functions.push(f);
         }
         // A dependency's `extend` function: a free function's call [K2c; base-lib-4].
-        if calling::calls(&m, xcalls::XFREE) {
+        if scan::module_calls(&m, xcalls::XFREE) {
             let f = glue.xfree_fn(&mut m)?;
             m.functions.push(f);
         }
         // One that waits [crossmod-1 W].
-        if calling::calls(&m, xcalls::CALL_WAITING) {
+        if scan::module_calls(&m, xcalls::CALL_WAITING) {
             let f = glue.call_waiting_fn(&mut m)?;
             m.functions.push(f);
         }
@@ -2354,7 +2247,7 @@ impl Backend {
         let mut method_calls: Vec<u64> = thunks.iter().filter_map(|t| t.id).collect();
         // The trait functions the mod's items call on their own stacks, through
         // `calls.call-on-item` [items-1, R12.5].
-        for name in calling::called_with_prefix(&m, "patina.item_trait.") {
+        for name in scan::called_with_prefix(&m, "patina.item_trait.") {
             // The trait's name may hold a `.` (`two.Glow`, held by its mod's name),
             // its function's never [X1].
             let found = name.rsplit_once('.').and_then(|(tname, fname)| {
@@ -2384,7 +2277,7 @@ impl Backend {
         // its writes staged, and changed nothing. Kept apart until the declarations:
         // they need no trait host call.
         let mut struct_calls: Vec<u64> = Vec::new();
-        for tm in calling::called_with_prefix(&m, patina_ir::DATA_CALL_STRUCT) {
+        for tm in scan::called_with_prefix(&m, patina_ir::DATA_CALL_STRUCT) {
             let found = tm.split_once('.').and_then(|(t, k)| {
                 let t = t.parse::<u16>().ok()?;
                 let tr = input.prelude.traits.get(t as usize)?;
@@ -2406,7 +2299,7 @@ impl Backend {
         // A `Script` a dependent's data names, called through `calls.call-script`
         // [Q1]: declared as the struct calls are, so the host stages what the
         // script's offer reads.
-        if !calling::called_with_prefix(&m, patina_ir::DATA_CALL_SCRIPT).is_empty() {
+        if !scan::called_with_prefix(&m, patina_ir::DATA_CALL_SCRIPT).is_empty() {
             struct_calls.push(offers::script_shape());
         }
         method_calls.sort_unstable();
@@ -2425,7 +2318,7 @@ impl Backend {
                             && c.offers.iter().any(|(o, _)| *o as usize == t)
                     }))
         };
-        let trait_queries = calling::called_with_prefix(&m, "patina.query.trait.");
+        let trait_queries = scan::called_with_prefix(&m, "patina.query.trait.");
         // Whether the mod's code searches for a trait in a region, and whether
         // everywhere: a search's first argument says whether it names a region.
         let searched = |name: &str| {
@@ -2485,7 +2378,7 @@ impl Backend {
         let mut asked_traits: Vec<u16> = Vec::new();
         for t in 0..input.prelude.traits.len() as u16 {
             let name = patina_ir::thing_on_entry(t);
-            if m.function(&name).is_none() && calling::calls(&m, &name) {
+            if m.function(&name).is_none() && scan::module_calls(&m, &name) {
                 if self.bundle.description.features.get("offering_on") != Some(&true) {
                     return Err(format!(
                         "this engine can't ask one entity for a trait's thing (`offering_on`, crossmod-1 E6): `entity.{}?` isn't built against it",
@@ -2533,18 +2426,18 @@ impl Backend {
                 })
                 .map(|(id, _)| *id)
                 .collect();
-            m.functions.push(calling::trait_guard_fn(
+            m.functions.push(guards::trait_guard_fn(
                 &patina_ir::trait_guard(&name),
                 &stays,
             ));
         }
         // A wide thing's calls find an entity again by its id, and reach another
         // mod's block by its cell.
-        if calling::calls(&m, calling::RESOLVE) {
+        if scan::module_calls(&m, calling::RESOLVE) {
             let f = glue.resolve_fn(&mut m)?;
             m.functions.push(f);
         }
-        if calling::calls(&m, calling::CALL_ON_CELL) {
+        if scan::module_calls(&m, calling::CALL_ON_CELL) {
             let f = glue.call_on_cell_fn(&mut m)?;
             m.functions.push(f);
         }
@@ -2552,7 +2445,7 @@ impl Backend {
         // mods' declarations say offers it, in the shape this mod was built
         // against), by a trait only this mod can name (its own offering
         // components), or by a component. One host function finds each.
-        let component_queries = calling::called_with_prefix(&m, "patina.query.component.");
+        let component_queries = scan::called_with_prefix(&m, "patina.query.component.");
         // The entity search, unless every search is for a trait in a region that
         // `offering-near` answers.
         if !component_queries.is_empty()
@@ -2791,12 +2684,12 @@ impl Backend {
                     .filter(|f| patina_sema::waiting::answers_from_task(c, f))
                 {
                     let name = patina_sema::waiting::finish_entry(&f.qualified);
-                    if m.function(&name).is_none() && calling::calls(&m, &name) {
+                    if m.function(&name).is_none() && scan::module_calls(&m, &name) {
                         m.functions.push(glue.finish_entry(f));
                     }
                 }
             }
-            if calling::calls(&m, xcalls::FINISH_WAITING)
+            if scan::module_calls(&m, xcalls::FINISH_WAITING)
                 && m.function(xcalls::FINISH_WAITING).is_none()
             {
                 let f = glue.finish_waiting_fn(&mut m, state)?;
@@ -3831,11 +3724,12 @@ impl Backend {
                 relays.push((ci, hi, sig));
             }
         }
-        if calling::calls(&m, glue_ext::EMIT_WITH) && m.function(glue_ext::EMIT_WITH).is_none() {
+        if scan::module_calls(&m, glue_ext::EMIT_WITH) && m.function(glue_ext::EMIT_WITH).is_none()
+        {
             let f = glue.emit_with(&mut m)?;
             m.functions.push(f);
         }
-        if calling::calls(&m, glue_ext::EMIT) && m.function(glue_ext::EMIT).is_none() {
+        if scan::module_calls(&m, glue_ext::EMIT) && m.function(glue_ext::EMIT).is_none() {
             let f = glue.emit(&mut m)?;
             m.functions.push(f);
         }
@@ -4579,11 +4473,11 @@ impl Backend {
         // A trait value a call between mods carries, as bytes again when a data row
         // decoded it (`patina_link::codec::DATA_BYTES`): the calls' and offers' glue above asks for
         // it after the bodies' data functions were made [lists-seams S3].
-        if !calling::called_with_prefix(&m, patina_link::codec::DATA_BYTES).is_empty() {
+        if !scan::called_with_prefix(&m, patina_link::codec::DATA_BYTES).is_empty() {
             data_fns(&mut m, &glue, input.prelude)?;
         }
         // A `pub fn` that waits hands its task to the host [crossmod-1 W].
-        if calling::calls(&m, xcalls::WAIT_IN) && m.function(xcalls::WAIT_IN).is_none() {
+        if scan::module_calls(&m, xcalls::WAIT_IN) && m.function(xcalls::WAIT_IN).is_none() {
             let f = glue.wait_in_fn(&mut m)?;
             m.functions.push(f);
         }
@@ -4971,17 +4865,17 @@ impl Backend {
             }
         }
         // A failure said in pieces joins them here.
-        if calling::calls(&m, glue_ext::FAIL_REFUSED) {
+        if scan::module_calls(&m, glue_ext::FAIL_REFUSED) {
             let f = glue_ext::fail_refused_fn(&mut m);
             glue::add_once(&mut m, f);
         }
-        if calling::calls(&m, glue_ext::FAIL_JOINED) {
+        if scan::module_calls(&m, glue_ext::FAIL_JOINED) {
             glue::add_once(&mut m, glue_ext::fail_joined_fn());
         }
         // Asset settings kept as their dense ids, each made its key when code first
         // reads it (criterion 4's C05): one function for each form and type read (each
         // calls its registry's key glue, made above for every asset setting).
-        for rest in calling::called_with_prefix(&m, patina_ir::ASSET_SETTING) {
+        for rest in scan::called_with_prefix(&m, patina_ir::ASSET_SETTING) {
             let (form, id) = rest.split_once('.').ok_or("an asset setting's form")?;
             let id: u16 = id.parse().map_err(|_| "an asset setting's type")?;
             let glue_name = self
@@ -4995,7 +4889,7 @@ impl Backend {
         }
         // The key glue an optional asset setting's resolver calls, which the loop
         // over settings above leaves to what code calls (as its decoder did).
-        for registry in calling::called_with_prefix(&m, "patina.host.asset_key.") {
+        for registry in scan::called_with_prefix(&m, "patina.host.asset_key.") {
             if m.function(&glue_ext::asset_key_name(&registry)).is_none() {
                 let f = glue.asset_key(&mut m, &registry, false)?;
                 m.functions.push(f);

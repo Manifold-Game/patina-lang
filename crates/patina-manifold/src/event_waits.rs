@@ -287,7 +287,7 @@ impl Glue<'_> {
     ) -> Result<Vec<Function>, String> {
         let mut names = std::collections::BTreeSet::new();
         for f in &m.functions {
-            crate::calls_with_prefix(&f.body, task_rt::EVENT_TAKE, &mut names);
+            patina_link::scan::calls_with_prefix(&f.body, task_rt::EVENT_TAKE, &mut names);
         }
         let mut out = Vec::new();
         let mut skips = Skips::new(&self.bundle.schemas);

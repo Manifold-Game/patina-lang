@@ -12,6 +12,9 @@
 //! - [`start`]: a member's starting value, as cells and as bytes;
 //! - [`finish`]: the end of a link, before the module is encoded;
 //! - [`rewrite`]: a walk that rewrites a body's host instructions, at any depth;
+//! - [`scan`]: what a body or a module calls, read at any depth;
+//! - [`guards`] and [`frames`]: the guards of calls onto another entity, and a
+//!   frame's fresh memory;
 //! - [`entries`]: the functions this crate's code calls that a backend provides.
 //!
 //! This crate sits above `patina-wasm` and `patina-backend` and below every backend,
@@ -20,6 +23,9 @@
 pub mod codec;
 pub mod entries;
 pub mod finish;
+pub mod frames;
+pub mod guards;
 pub mod rewrite;
+pub mod scan;
 pub mod start;
 pub mod wire;

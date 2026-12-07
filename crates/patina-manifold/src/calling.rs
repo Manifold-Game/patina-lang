@@ -22,7 +22,7 @@
 
 use patina_ir::build::{FnBuilder, i32c, i64c, l};
 use patina_ir::lower::flat;
-use patina_ir::{BinOp, Callee, Expr, Function, Inst, Local, MemTy, Module, Operand, UnOp, ValTy};
+use patina_ir::{BinOp, Expr, Function, Inst, Local, MemTy, Module, Operand, UnOp, ValTy};
 use patina_sema::HostPrelude;
 
 use crate::glue::{Glue, fill};
@@ -1317,109 +1317,6 @@ impl Glue<'_> {
         b.ret(vec![]);
         Ok(b.finish())
     }
-}
-
-/// Whether any function of the module calls `name`.
-pub fn calls(m: &Module, name: &str) -> bool {
-    let mut found = false;
-    for f in &m.functions {
-        crate::each_inst(&f.body, &mut |i| {
-            if let Inst::Call {
-                callee: patina_ir::Callee::Func(n),
-                ..
-            } = i
-                && n == name
-            {
-                found = true;
-            }
-        });
-    }
-    found
-}
-
-/// A remote entry's guard (`patina_ir::remote_guard`): `(own handle, target's
-/// handle) -> bool`. A callee that `stays` on its own entity needs the caller's
-/// frames in the host only when it is called on the caller's own entity.
-pub fn remote_guard_fn(name: &str, stays: bool) -> Function {
-    let mut b = FnBuilder::new(name, vec![ValTy::I64, ValTy::I64], vec![ValTy::I32]);
-    let needed = if stays {
-        b.bin64(BinOp::Eq, l(b.param(0)), l(b.param(1)))
-    } else {
-        b.set(ValTy::I32, Expr::Op(i32c(1)))
-    };
-    b.ret(vec![l(needed)]);
-    b.finish()
-}
-
-/// A remote entry's guard that never asks for the caller's frames: a dependency's
-/// function, when nothing of the caller's mod can be reached back (it offers no
-/// trait, the one way another mod's code comes back to its components, X3).
-pub fn remote_guard_never_fn(name: &str) -> Function {
-    let mut b = FnBuilder::new(name, vec![ValTy::I64, ValTy::I64], vec![ValTy::I32]);
-    b.ret(vec![i32c(0)]);
-    b.finish()
-}
-
-/// The guard of a callee whose code reaches other entities but can touch only
-/// `elsewhere` of the mod's components (`patina_sema::access::Access::
-/// guard_reads_frames`): `(frame table, own handle, target's handle) -> bool`. The
-/// caller's frames go to the host around the call when it is called on the
-/// caller's own entity, or when the caller holds a frame of one of those.
-pub fn remote_guard_framed_fn(name: &str, elsewhere: &[u16]) -> Function {
-    let mut b = FnBuilder::new(
-        name,
-        vec![ValTy::I32, ValTy::I64, ValTy::I64],
-        vec![ValTy::I32],
-    );
-    let (ctx, own, target) = (b.param(0), b.param(1), b.param(2));
-    for &c in elsewhere {
-        let frame = b.load(MemTy::I32, l(ctx), patina_ir::lower::ctx_offset(c));
-        b.if_(l(frame), |b| b.ret(vec![i32c(1)]));
-    }
-    let same = b.bin64(BinOp::Eq, l(own), l(target));
-    b.ret(vec![l(same)]);
-    b.finish()
-}
-
-/// A trait function's guard (`patina_ir::trait_guard`): `(own handle, thing's
-/// handle, thing's component) -> bool`. `stays` are the mod's own offering
-/// components whose function stays on its entity; a thing of any other component
-/// (another mod's among them) may come back to the caller.
-pub fn trait_guard_fn(name: &str, stays: &[u64]) -> Function {
-    let mut b = FnBuilder::new(
-        name,
-        vec![ValTy::I64, ValTy::I64, ValTy::I64],
-        vec![ValTy::I32],
-    );
-    let (own, handle, component) = (b.param(0), b.param(1), b.param(2));
-    for id in stays {
-        let is = b.bin64(BinOp::Eq, l(component), i64c(*id as i64));
-        b.if_(l(is), |b| {
-            let same = b.bin64(BinOp::Eq, l(own), l(handle));
-            b.ret(vec![l(same)]);
-        });
-    }
-    b.ret(vec![i32c(1)]);
-    b.finish()
-}
-
-/// Every function of the module's bodies named `<prefix><rest>`: each `rest`, once.
-pub fn called_with_prefix(m: &Module, prefix: &str) -> Vec<String> {
-    let mut found: Vec<String> = Vec::new();
-    for f in &m.functions {
-        crate::each_inst(&f.body, &mut |i| {
-            if let Inst::Call {
-                callee: Callee::Func(name),
-                ..
-            } = i
-                && let Some(rest) = name.strip_prefix(prefix)
-                && !found.iter().any(|x| x == rest)
-            {
-                found.push(rest.to_string());
-            }
-        });
-    }
-    found
 }
 
 /// `resolve(id) -> handle`: the entity with lasting id `id`, found again; the run

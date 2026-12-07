@@ -1416,7 +1416,7 @@ impl Glue<'_> {
             &[ValTy::I32],
         )[0];
         let frame = b.call_fn(
-            crate::frames::NEW,
+            patina_link::frames::NEW,
             vec![i32c(fr.layout.size.max(8) as i32)],
             &[ValTy::I32],
         )[0];

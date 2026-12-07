@@ -2282,7 +2282,7 @@ impl Glue<'_> {
         let mut k = 11;
         for ((fr, _, _), given) in components.iter().zip(&given) {
             let frame = b.call_fn(
-                crate::frames::NEW,
+                patina_link::frames::NEW,
                 vec![i32c(fr.layout.size.max(8) as i32)],
                 &[ValTy::I32],
             )[0];

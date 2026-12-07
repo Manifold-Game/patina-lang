@@ -743,10 +743,9 @@ pub fn export(
     for b in brushes {
         let mut keys = constants_of(b, block);
         keys_called(m, b, patina_ir::BRUSH_NAMED, 0, &mut keys);
-        if m.functions
-            .iter()
-            .any(|f| of_brush(&f.name, &b.sig.name) && crate::calls(&f.body, area::CLEAR))
-            && !keys.iter().any(|k| k == AIR)
+        if m.functions.iter().any(|f| {
+            of_brush(&f.name, &b.sig.name) && patina_link::scan::calls(&f.body, area::CLEAR)
+        }) && !keys.iter().any(|k| k == AIR)
         {
             keys.push(AIR.into());
         }

@@ -226,7 +226,11 @@ type Make = fn(&State) -> Function;
 
 /// Add the members the brushes' code calls, and what they call.
 pub(super) fn add_members(m: &mut Module, st: &State) {
-    let calls = |m: &Module, name: &str| m.functions.iter().any(|f| crate::calls(&f.body, name));
+    let calls = |m: &Module, name: &str| {
+        m.functions
+            .iter()
+            .any(|f| patina_link::scan::calls(&f.body, name))
+    };
     let has = |m: &Module, name: &str| m.function(name).is_some();
     let made: Vec<(&str, Make)> = vec![
         (SCATTER, scatter_fn),

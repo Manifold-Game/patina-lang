@@ -116,7 +116,7 @@ pub fn calls_other_mods(
     };
     m.functions.iter().any(|f| {
         let mut found = false;
-        crate::each_inst(&f.body, &mut |i| {
+        patina_link::scan::each_inst(&f.body, &mut |i| {
             if let Inst::Call {
                 callee: Callee::Func(name),
                 ..

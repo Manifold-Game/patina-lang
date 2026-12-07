@@ -518,7 +518,7 @@ pub fn reaches(m: &Module, start: &str, targets: &[&str]) -> bool {
             return true;
         }
         let mut found: Vec<&str> = Vec::new();
-        crate::each_inst(&f.body, &mut |i| {
+        patina_link::scan::each_inst(&f.body, &mut |i| {
             if let Inst::Call {
                 callee: Callee::Func(name),
                 ..

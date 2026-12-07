@@ -3252,7 +3252,7 @@ fn shared_copies(m: &mut Module, is_client: &dyn Fn(&str) -> bool) -> Vec<String
     };
     let called = |m: &Module, body: &[Inst]| {
         let mut out: Vec<String> = Vec::new();
-        crate::each_inst(body, &mut |i| {
+        patina_link::scan::each_inst(body, &mut |i| {
             if let Inst::Call {
                 callee: Callee::Func(name),
                 ..
@@ -3287,7 +3287,7 @@ fn shared_copies(m: &mut Module, is_client: &dyn Fn(&str) -> bool) -> Vec<String
     }
     // Of those, the ones that can fault: a fault of their own, or a call of one
     // that can.
-    let faults = |body: &[Inst]| crate::calls(body, crate::glue::FAULT);
+    let faults = |body: &[Inst]| patina_link::scan::calls(body, crate::glue::FAULT);
     let mut copied: Vec<String> = Vec::new();
     loop {
         let more: Vec<String> = reached
@@ -3418,7 +3418,7 @@ fn zeros(results: &[ValTy]) -> Vec<Operand> {
 pub(crate) fn drop_unused_fault(m: &mut Module) {
     if m.functions
         .iter()
-        .any(|f| crate::calls(&f.body, crate::glue::FAULT))
+        .any(|f| patina_link::scan::calls(&f.body, crate::glue::FAULT))
     {
         return;
     }
@@ -3432,7 +3432,7 @@ pub(crate) fn drop_unused_fault(m: &mut Module) {
     m.functions.remove(at);
     let mut called = false;
     for f in &m.functions {
-        crate::each_inst(&f.body, &mut |i| {
+        patina_link::scan::each_inst(&f.body, &mut |i| {
             if let Inst::Call {
                 callee: Callee::Import { name, .. },
                 ..

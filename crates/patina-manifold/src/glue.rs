@@ -971,7 +971,9 @@ impl<'a> Glue<'a> {
                 Lowering::Gameplay(g) if g.what == crate::bindings::Gameplay::Damage => {
                     used.submit = true;
                     let called = |m: &Module, name: &str| {
-                        m.functions.iter().any(|f| crate::calls(&f.body, name))
+                        m.functions
+                            .iter()
+                            .any(|f| patina_link::scan::calls(&f.body, name))
                     };
                     let exact = called(m, crate::glue_ext::DAMAGE_AT);
                     if exact && called(m, crate::glue_ext::DAMAGE) {
@@ -1051,12 +1053,14 @@ impl<'a> Glue<'a> {
                 Lowering::PathFollow => {
                     used.fail = true;
                     let called = |m: &Module, name: &str| {
-                        m.functions.iter().any(|f| crate::calls(&f.body, name))
+                        m.functions
+                            .iter()
+                            .any(|f| patina_link::scan::calls(&f.body, name))
                     };
                     let at = called(m, crate::world::PATH_FOLLOW_AT);
                     for f in &m.functions {
-                        if crate::calls(&f.body, crate::world::PATH_FOLLOW_AT)
-                            || crate::calls(&f.body, crate::world::PATH_FOLLOW)
+                        if patina_link::scan::calls(&f.body, crate::world::PATH_FOLLOW_AT)
+                            || patina_link::scan::calls(&f.body, crate::world::PATH_FOLLOW)
                         {
                         }
                     }
@@ -1076,7 +1080,9 @@ impl<'a> Glue<'a> {
                 Lowering::Spawn => {
                     used.submit = true;
                     let called = |m: &Module, name: &str| {
-                        m.functions.iter().any(|f| crate::calls(&f.body, name))
+                        m.functions
+                            .iter()
+                            .any(|f| patina_link::scan::calls(&f.body, name))
                     };
                     let owned = called(m, crate::world::SPAWN_OWNED);
                     if owned && called(m, crate::world::SPAWN) {
@@ -5364,7 +5370,7 @@ impl<'a> Glue<'a> {
         let keeps = m
             .functions
             .iter()
-            .any(|f| crate::calls(&f.body, patina_ir::lower::task_rt::AGAIN));
+            .any(|f| patina_link::scan::calls(&f.body, patina_ir::lower::task_rt::AGAIN));
         let gone = "the entity is gone: it left the world while this call waited";
         let gone = keeps.then(|| (m.data(gone.as_bytes().to_vec()), gone.len() as i32));
         for &c in reach {

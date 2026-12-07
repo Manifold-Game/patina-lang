@@ -1111,9 +1111,11 @@ const ACTING_EDIT_WORDS: [(&str, &str); 7] = [
 /// module's code once its host calls are lowered [B6].
 pub(crate) fn edits_as_player(fills: bool, m: &Module) -> bool {
     fills
-        || [SET_BLOCK, BREAK_BLOCK, CAN_EDIT]
-            .iter()
-            .any(|name| m.functions.iter().any(|f| crate::calls(&f.body, name)))
+        || [SET_BLOCK, BREAK_BLOCK, CAN_EDIT].iter().any(|name| {
+            m.functions
+                .iter()
+                .any(|f| patina_link::scan::calls(&f.body, name))
+        })
 }
 
 /// `() -> (x, y, z)`: where the run's block is [B6].

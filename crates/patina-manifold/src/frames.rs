@@ -47,9 +47,8 @@ use patina_sema::Audience;
 
 use crate::decls::{Part, type_id};
 use crate::glue::{Frame, Glue, decode_name, encode_name};
+use patina_link::frames::{NEW, new_fn};
 
-/// `patina.frames.new(size) -> ptr`: `size` bytes of the call's heap, zeroed.
-pub const NEW: &str = "patina.frames.new";
 /// `patina.frames.table(entity, bundle) -> ctx`: an empty frame table for the
 /// entity.
 pub const TABLE: &str = "patina.frames.table";
@@ -1241,22 +1240,6 @@ impl Glue<'_> {
     pub(crate) fn flush_frames(b: &mut FnBuilder, ctx: Local) {
         b.call_fn(FLUSH, vec![l(ctx)], &[]);
     }
-}
-
-/// [`NEW`].
-fn new_fn() -> Function {
-    let mut b = FnBuilder::new(NEW, vec![ValTy::I32], vec![ValTy::I32]);
-    let size = b.bin32(BinOp::Add, l(b.param(0)), i32c(7));
-    let size = b.bin32(BinOp::And, l(size), i32c(!7));
-    let p = b.call_fn(runtime::ALLOC, vec![l(size), i32c(8)], &[ValTy::I32])[0];
-    // One instruction whatever the size: a loop here made every call onto another
-    // entity cost in proportion to the number of components in the mod.
-    b.emit(Inst::Zero {
-        dst: l(p),
-        len: l(size),
-    });
-    b.ret(vec![l(p)]);
-    b.finish()
 }
 
 /// [`TABLE`].

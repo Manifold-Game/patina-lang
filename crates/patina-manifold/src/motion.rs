@@ -54,7 +54,7 @@ pub fn reads_input(step: &patina_ir::Function) -> bool {
         return false;
     };
     let mut found = false;
-    crate::each_inst(&step.body, &mut |i| {
+    patina_link::scan::each_inst(&step.body, &mut |i| {
         patina_ir::opt::operands(i, &mut |o| {
             if let Operand::Local(x) = o {
                 let x = x.0 as usize;

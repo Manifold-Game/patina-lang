@@ -2,7 +2,9 @@
 //! the host instructions lowering leaves (`Inst::HostCall`, `Inst::Fault`,
 //! `Inst::HostOp` and the rest) into calls before code generation.
 
-use patina_ir::Inst;
+use patina_ir::{Callee, Inst, Operand};
+
+use crate::entries::FAIL_HERE;
 
 /// `body` with every instruction that holds no others rewritten by `flat`, which
 /// pushes what the instruction becomes onto its second argument (the instruction
@@ -25,12 +27,12 @@ pub fn rewrite<E>(
         Loop,
         /// An `if`'s first branch: its second is still to do.
         Then {
-            cond: patina_ir::Operand,
+            cond: Operand,
             otherwise: Vec<Inst>,
         },
         /// An `if`'s second branch.
         Else {
-            cond: patina_ir::Operand,
+            cond: Operand,
             then: Vec<Inst>,
         },
     }
@@ -86,4 +88,28 @@ pub fn rewrite<E>(
             }
         }
     }
+}
+
+/// Each trap in `body` says `said` first ([`FAIL_HERE`]): a run that traps (out of
+/// memory, say) ends with the reason a backend gives, not a bare trap.
+pub fn say_at_traps(body: &mut Vec<Inst>, said: &(Operand, Operand)) {
+    let mut out = Vec::with_capacity(body.len() + 1);
+    for mut inst in std::mem::take(body) {
+        match &mut inst {
+            Inst::If {
+                then, otherwise, ..
+            } => {
+                say_at_traps(then, said);
+                say_at_traps(otherwise, said);
+            }
+            Inst::Trap => out.push(Inst::Call {
+                callee: Callee::Func(FAIL_HERE.into()),
+                args: vec![said.0.clone(), said.1.clone()],
+                results: vec![],
+            }),
+            _ => {}
+        }
+        out.push(inst);
+    }
+    *body = out;
 }

@@ -443,7 +443,7 @@ impl Glue<'_> {
         // starting value (`start`).
         let ctx = b.call_fn(crate::frames::TABLE, vec![i64c(0), i32c(0)], &[ValTy::I32])[0];
         let frame = b.call_fn(
-            crate::frames::NEW,
+            patina_link::frames::NEW,
             vec![i32c(fr.layout.size.max(8) as i32)],
             &[ValTy::I32],
         )[0];
