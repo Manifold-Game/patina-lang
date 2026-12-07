@@ -6,8 +6,9 @@ that description into a WebAssembly component the host loads. This page takes a 
 author from nothing to scripts running. Two worked hosts go with it:
 
 - [the toy host](../hosts/toy/README.md), a complete host in four files, step by step;
-- [the Bevy host](../hosts/bevy/README.md), Patina scripts as components on Bevy
-  entities.
+- [the Bevy host](https://github.com/Manifold-Game/patina-bevy), Patina scripts as
+  components on Bevy entities, in its own repository: a starter that shows hosting
+  Patina is easy, for the community to grow.
 
 The language itself, as scripts see it on any host, is [the reference](reference/README.md).
 
@@ -128,8 +129,8 @@ let build = db.build("game", &ShapeLedger::default());
 
 `patina_link::generic::GenericLinked::of(&linked)` gives the mod's units, each with its
 handlers (`on start`, `on tick`, timers), so the host knows what to run and when.
-`crates/patina-toy/src/build.rs` is this step whole; `hosts/bevy/src/compile.rs` is the
-Bevy host's.
+`crates/patina-toy/src/build.rs` is this step whole; the Bevy host's `src/compile.rs`
+([patina-bevy](https://github.com/Manifold-Game/patina-bevy)) is the same step for Bevy.
 
 ### 5. Run
 

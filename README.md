@@ -55,8 +55,8 @@ language's, the same on every host.
   example that gives it and the fix.
 - **[Writing a host](docs/hosts.md)**: from nothing to scripts running in your engine:
   the host bundle, the profile of words, instances, paused calls and memory.
-- **[The toy host](hosts/toy/README.md)** and **[the Bevy host](hosts/bevy/README.md)**:
-  two hosts to copy.
+- **[The toy host](hosts/toy/README.md)** and **[the Bevy
+  host](https://github.com/Manifold-Game/patina-bevy)**: two hosts to copy.
 - **[Conformance](conformance/core/)**: programs with their expected output, run on the
   interpreter, the core module on wasmi and the component on wasmtime, which must agree.
 - **[The grammar](docs/grammar.md)** and **[the compiler's
@@ -73,8 +73,11 @@ the WIT of the functions a script may call, a prelude naming them in Patina, and
 - **The toy host** (`hosts/toy`, `crates/patina-toy`) is a complete host in four files,
   small enough to read in a sitting. It is the core's own test host, and its binary is
   this repository's `patina` command (`check`, `build`, `run`).
-- **The Bevy host** (`hosts/bevy`, its own workspace) runs scripts as components on Bevy
-  entities: per-entity state, `Transform`, time, input, spawning, waits.
+- **The Bevy host** runs scripts as components on Bevy entities: per-entity state,
+  `Transform`, time, input, spawning, waits. It lives in its own repository,
+  [patina-bevy](https://github.com/Manifold-Game/patina-bevy), and depends on this one
+  by git. It is a starter that shows hosting Patina is easy; full Bevy support is for
+  the community to grow from it.
 - **Manifold** is the first game host. Its layer (the Manifold backend, its `patina`
   command with `publish` and `watch`, its conformance ladder and its end-to-end tests)
   lives in its own repository,

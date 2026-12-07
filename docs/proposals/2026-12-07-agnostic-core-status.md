@@ -19,7 +19,7 @@ code (Manifold's output unchanged: oracle zero-diff).
 |---|---|---|
 | Core language | `patina-lang`, branch `exp/agnostic-core` | 473 tests, 0 failures; no route to Manifold (`cargo tree -i patina-manifold` is empty) |
 | Toy host | `hosts/toy` (`patina` binary) | 31 programs and 17 deliberate mistakes in `conformance/core`, run on the interpreter, on wasmi and as a wasmtime component, with identical results |
-| Bevy host | `hosts/bevy` (own workspace, Bevy 0.20.1 on Rust 1.97, pinned there alone) | 24 tests: scripts as components, several scripts per entity, another entity's scripts through a handle, Transform fields as properties, time, input, spawn/despawn, waits, a stopped runaway loop, a fired `signal` waking a wait, and swapped code keeping each entity's state |
+| Bevy host | `Manifold-Game/patina-bevy`, branch `exp/agnostic-core`, pins core by rev (Bevy 0.20.1 on Rust 1.97) | 24 tests: scripts as components, several scripts per entity, another entity's scripts through a handle, Transform fields as properties, time, input, spawn/despawn, waits, a stopped runaway loop, a fired `signal` waking a wait, and swapped code keeping each entity's state |
 | Manifold host | `Manifold-Game/patina-manifold`, branch `exp/agnostic-core`, pins core by rev | 2,117 tests, 0 failures; oracle zero-diff against the stage 12 baseline |
 
 How a host plugs in:
@@ -32,8 +32,10 @@ How a host plugs in:
   carried by name into a new build, so a host swaps a running mod's code with save,
   new instance, load (`GenericLinked::carried_from` gives the notes to show).
 
-`hosts/toy/README.md` is the guide to describing an engine to Patina, and
-`hosts/bevy/README.md` is the Bevy quick start.
+`hosts/toy/README.md` is the guide to describing an engine to Patina, and patina-bevy's
+README is the Bevy quick start. The Bevy host moved out of the core on 2026-12-07: it is
+a starter that shows hosting Patina is easy, and full Bevy support is a community
+venture built on it.
 
 ## Not done
 

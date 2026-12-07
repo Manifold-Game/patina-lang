@@ -294,6 +294,15 @@ workspace (or repository), outside the core's.
 Stage 9 built a smaller first cut than this plan describes: script components on
 entities, not components that scripts declare. Its log says why.
 
+**Other hosts (2026-12-07).** The Bevy host left this repository for its own,
+[Manifold-Game/patina-bevy](https://github.com/Manifold-Game/patina-bevy), which pins
+the core by git rev as patina-manifold does. The owner's call: it is the cleanest
+separation. The core keeps one host of its own, the toy host, as its test host and
+worked example; every other host, Manifold's and Bevy's included, depends on the core
+from outside. The Bevy host is a starter that shows hosting Patina is easy: full Bevy
+support is a community venture built on it. The stage log's mentions of `hosts/bevy`
+below are history, before the move.
+
 ## Paused calls on a generic host (stage 10)
 
 `wait`, `wait first` and `start` are core language: the checker types them, and
@@ -3134,3 +3143,43 @@ core commits are not pushed, so the lock files' rev lines were edited by hand.
   generated decoders, the interpreter tier and the host's notes, so they can't
   disagree.
 - A swap is save, new instance, load: no host needs a reload export.
+
+### Bevy host moved to Manifold-Game/patina-bevy (2026-12-07)
+
+The owner's call: the Bevy host leaves the core for its own repository, the cleanest
+separation. Full Bevy support is a community venture; our host is a starter that proves
+hosting Patina is easy.
+
+**Done.**
+
+- `git subtree split --prefix=hosts/bevy` carried its history: the six commits that
+  touched it, rewritten to the folder's root, then one commit that makes it stand alone.
+  [Manifold-Game/patina-bevy](https://github.com/Manifold-Game/patina-bevy), branches
+  `exp/agnostic-core` and `main` (the same commit, 7a700521), pushed.
+- There it depends on the core by git, pinned to 42b33351, as patina-manifold does, with
+  `tools/pin-core.sh` (moves the pin and the README's links into the core's docs, which
+  point at the pinned commit) and `tools/link-core.sh` (an ignored `.cargo/config.toml`
+  patch onto a local core checkout). Rust 1.97 stays pinned there. A `.gitattributes`
+  keeps LF; `cargo fmt` with its own toolchain rewrapped two files. A CI file (fmt,
+  clippy with and without `window`, headless tests) runs on a pull request or by hand,
+  never on a push; nothing was run. Its README now leads with the starter framing and
+  how a Bevy game adds it.
+- In the core: `hosts/bevy` deleted, with its workspace `exclude` and `.gitignore` line.
+  `docs/hosts.md`, `README.md`, `llms.txt`, `hosts/toy/README.md`, the status page and
+  this proposal (an "other hosts" note under "The Bevy host") point at patina-bevy. No CI
+  workflow, script, game-word guard or size guard named it. The doc comments that use
+  Bevy as an example stay. Its 27 GB `target` is gone.
+
+**Tests.**
+
+- patina-bevy against the git-pinned core, Rust 1.97.1: `cargo test` 24 passed, 0 failed;
+  clippy `-D warnings` with and without `--features window`; `cargo fmt --check`; the
+  windowed example built, not run. `tools/link-core.sh` checked against this worktree,
+  `tools/pin-core.sh` at the same commit left `Cargo.lock` unchanged.
+- Core: `cargo test --workspace` 473 passed, 0 failed; clippy `-D warnings`;
+  `cargo fmt --check`; `split_tests.py --check`; `git diff --check`.
+
+**Left.** The core keeps the stage log's earlier `hosts/bevy` mentions as history. The
+Bevy-words lane (`patina-words`, `patina-manifold-words`) still edits `hosts/bevy` and
+must move its Bevy changes to patina-bevy when it rebases. The repository has no
+licence yet, as the core has none.

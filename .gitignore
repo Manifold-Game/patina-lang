@@ -10,5 +10,3 @@ Thumbs.db
 /enki
 # The engine end-to-end crate's own lock and build.
 /e2e/manifold/target/
-# The Bevy host's own workspace builds here.
-/hosts/bevy/target/

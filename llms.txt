@@ -10,8 +10,10 @@
 Repository layout: compiler crates under `crates/` (`patina-syntax`, `patina-host`,
 `patina-sema`, `patina-ir`, `patina-interp`, `patina-wasm`, `patina-backend`,
 `patina-link`, `patina-db`, `patina-lsp`, `patina-cli`), the toy host in `hosts/toy` and
-`crates/patina-toy`, the Bevy host in `hosts/bevy` (its own workspace), conformance
-programs in `conformance/core`.
+`crates/patina-toy`, conformance programs in `conformance/core`. Other hosts live in
+their own repositories: the Bevy host in
+[patina-bevy](https://github.com/Manifold-Game/patina-bevy), Manifold's in
+[patina-manifold](https://github.com/Manifold-Game/patina-manifold).
 
 ## Docs
 
@@ -29,7 +31,7 @@ programs in `conformance/core`.
 - [A host's words](docs/reference/host-words.md): how host-declared words appear in code
 - [Error codes](docs/reference/errors/README.md): every core diagnostic with an example
 - [Writing a host](docs/hosts.md): host bundle, surface profile, instances, paused calls
-- [Toy host](hosts/toy/README.md), [Bevy host](hosts/bevy/README.md)
+- [Toy host](hosts/toy/README.md), [Bevy host](https://github.com/Manifold-Game/patina-bevy)
 
 ## The model in one paragraph
 

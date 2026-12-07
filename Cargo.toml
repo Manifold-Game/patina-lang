@@ -16,8 +16,6 @@ members = [
     "crates/patina-depth",
     "crates/patina-fuzz",
 ]
-# The Bevy host is its own workspace, so Bevy never enters the core's builds.
-exclude = ["hosts/bevy"]
 
 [workspace.package]
 edition = "2024"

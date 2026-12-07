@@ -148,8 +148,8 @@ saved (a script was edited), a new build reads each var by its name and carries 
 over, as [section 8](#8-saving-a-game-snapshot) says of a swap.
 A host can't keep both `instances` and `persist`.
 
-`hosts/bevy` is a host built this way. It keeps each copy on the entity's `Script`
-component.
+The Bevy host ([patina-bevy](https://github.com/Manifold-Game/patina-bevy)) is built
+this way. It keeps each copy on the entity's `Scripts` component.
 
 ## 7. Paused calls: `tasks`
 
