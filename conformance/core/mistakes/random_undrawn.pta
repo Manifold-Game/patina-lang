@@ -1,0 +1,9 @@
+// The generic backend draws no numbers, so a call of `random` that is otherwise right
+// is refused at the call.
+
+actor Dice {
+    on start {
+        let roll = random(in: 1..6)
+        print("rolled {roll}")
+    }
+}

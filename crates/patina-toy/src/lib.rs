@@ -82,13 +82,15 @@ impl ToyHost {
         Arc::new(backend)
     }
 
-    /// The front end over the toy prelude, with no rules of the host's own: what the
-    /// interpreter tier compiles a script with.
+    /// The front end over the toy prelude, with no rules of the host's own and the
+    /// generic backend's limits: what the interpreter tier compiles a script with,
+    /// refusing what the build refuses.
     pub fn front(self) -> Front {
         Front::new(
             PRELUDE,
             self.bundle().description.surface,
             Arc::new(DataOnlyDialect),
         )
+        .with_limits(self.backend().limits().clone())
     }
 }

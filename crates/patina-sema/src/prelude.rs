@@ -233,6 +233,10 @@ pub struct HostPrelude {
     /// triggers, and the words its prelude writes for type representations
     /// ([`crate::surface`]). Empty for a host with none.
     pub surface: patina_host::SurfaceProfile,
+    /// What the host's backend can't carry of the language, which the checker
+    /// refuses where it is written ([`crate::limits`]). Empty for a backend that
+    /// carries all of it; the backend fills it in the prelude it gives.
+    pub limits: crate::limits::Limits,
     pub types: Vec<HostTypeSig>,
     pub enums: Vec<EnumSig>,
     /// Enums whose cases carry values (each a [`Ty::Payload`]) [A3].

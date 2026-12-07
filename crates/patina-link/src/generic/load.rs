@@ -110,6 +110,7 @@ pub(super) fn load(bundle: &HostBundle, source: &PreludeSource) -> Result<Loaded
             Some((s.save.clone(), s.load.clone()))
         }
     };
+    prelude.limits = super::limits(&calls, tasks.is_some());
     Ok(Loaded {
         prelude,
         resolve,

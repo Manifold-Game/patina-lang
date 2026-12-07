@@ -309,5 +309,14 @@ doesn't declare, or it is the compiler's own failure) says why instead.
 | [P0975](p09b.md#p0975-a-save-would-lose-a-hosts-conserved-amounts-a-var-holds) | error | A save would lose a host's conserved amounts a var holds | `patina-db/reload.rs` |
 | [P0976](p09b.md#p0976-a-was-names-what-something-is-called-now) | error | A `was` names what something is called now | `patina-sema/prelude.rs` |
 | [P0977](p09b.md#p0977-an-old-name-is-given-twice) | error | An old name is given twice | `patina-sema/prelude.rs` |
+| [P0980](p09b.md#p0980-code-pauses-on-a-host-that-resumes-no-paused-call) | error | Code pauses on a host that resumes no paused call | `patina-sema/limits.rs` |
+| [P0981](p09b.md#p0981-a-wait-on-an-event-the-host-cant-wake) | error | A wait on an event the host can't wake | `patina-sema/limits.rs` |
+| [P0982](p09b.md#p0982-random-on-a-host-that-draws-no-numbers) | error | `random` on a host that draws no numbers | `patina-sema/limits.rs` |
+| [P0983](p09b.md#p0983-a-conserved-amount-on-a-host-that-keeps-none) | error | A conserved amount on a host that keeps none | `patina-sema/limits.rs` |
+| [P0984](p09b.md#p0984-a-call-into-another-mod-or-onto-another-carriers-unit) | error | A call into another mod, or onto another carrier's unit | `patina-sema/limits.rs` |
+| [P0985](p09b.md#p0985-a-var-keeps-what-the-host-cant-keep-between-runs) | error | A var keeps what the host can't keep between runs | `patina-sema/limits.rs` |
+| [P0986](p09b.md#p0986-an-upgrade-on-a-host-that-saves-no-older-copy) | error | An `upgrade` on a host that saves no older copy | `patina-sema/limits.rs` |
+| [P0987](p09b.md#p0987-a-persisted-var-of-a-type-the-host-doesnt-keep) | error | A persisted var of a type the host doesn't keep | `patina-sema/limits.rs` |
+| [P0988](p09b.md#p0988-print-on-a-host-with-nowhere-to-print) | error | `print` on a host with nowhere to print | `patina-sema/limits.rs` |
 | [P0990](p09b.md#p0990-the-compiler-could-not-build-a-checked-mod) | error | The compiler could not build a checked mod | `patina-db/lib.rs` |
 | [P0991](p09b.md#p0991-the-compilers-own-check-of-a-rebuild-failed) | error | The compiler's own check of a rebuild failed | `patina-db/lib.rs` |

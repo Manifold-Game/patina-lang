@@ -1,0 +1,15 @@
+// A wait on an event is the host's to wake, and a generic host has no way to say an
+// event came: the wait is refused at the event, not at link.
+
+actor Door {
+    event opened(by: int)
+
+    fn greet() {
+        let by = wait opened
+        print("welcome, {by}")
+    }
+
+    on start {
+        start greet()
+    }
+}

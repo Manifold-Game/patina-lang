@@ -1,0 +1,10 @@
+// The toy saves no older copy of an actor, so an `upgrade` would never run: it is
+// refused at the `upgrade`, once nothing else is wrong with it.
+
+actor Oven {
+    var heat = 0
+
+    upgrade(old) {
+        heat = 20
+    }
+}

@@ -1,0 +1,1 @@
+9:9 P0985 `stash` would keep a unique value (its type is `[int: Key]`), and this host can't keep one between runs

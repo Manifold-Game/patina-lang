@@ -374,6 +374,13 @@ pub fn check_body(cx: CheckCx<'_>, component: usize, body: BodySyntax<'_>) -> Ch
     );
     if c.kind == BodyKind::Upgrade {
         upgrade_rules(&stmts, comp, &mut c.diags);
+        // A host that saves no older copy refuses an upgrade that is otherwise
+        // right: the unit's one, whose body says nothing else wrong.
+        if let Some(up) = comp.upgrade.as_ref().filter(|u| !u.again)
+            && !c.diags.iter().any(Diagnostic::is_error)
+        {
+            c.lacks(crate::limits::Lack::Upgrades, up.keyword_range, &comp.name);
+        }
     }
     // Unique values [A6], on a body with no other error (a host's flow rule's
     // findings are its own): what it holds is handed on on every path, a look is
@@ -1290,6 +1297,20 @@ impl Cx<'_> {
             return;
         }
         self.diags.push(*d);
+    }
+
+    /// Whether the host's backend can't carry `lack` ([`crate::limits`]): if so, its
+    /// refusal is said at `at`, where code uses it, naming the use (`what`). Out of
+    /// line, as diagnostics are: it is asked on the expression path.
+    #[inline(never)]
+    fn lacks(&mut self, lack: crate::limits::Lack, at: TextRange, what: &str) -> bool {
+        if !self.cx.prelude.limits.lacks(lack) {
+            return false;
+        }
+        if let Some(d) = crate::limits::refusal(lack, at, what) {
+            self.report(Box::new(d));
+        }
+        true
     }
 
     /// Whether `atom`, written at `at`, is refused: by the profile's table for the
@@ -7515,8 +7536,9 @@ impl Cx<'_> {
             [a] if a.label().is_none() => a.value(),
             _ => None,
         };
+        let name = if level == 0 { "print" } else { t.text.as_str() };
+        self.lacks(crate::limits::Lack::Printing, t.range, name);
         let Some(v) = value else {
-            let name = if level == 0 { "print" } else { t.text.as_str() };
             let msg = format!("`{name}` takes one text to write: `print(\"{{count}} left\")`");
             self.report(diag(|| Diagnostic::error("P0221", range, msg)));
             self.args_alone(Some(args));
@@ -11005,6 +11027,37 @@ impl Cx<'_> {
         if self.effect(crate::dialect::EffectAtom::RemoteCall, n.range) {
             return error_expr(range);
         }
+        // A host that links one mod alone, and runs a unit's code only on its own
+        // carrier, refuses a call that is otherwise right.
+        let errors = self.diags.iter().filter(|d| d.is_error()).count();
+        let x = self.remote_call_checked(receiver, ci, n, call, range, how);
+        if self
+            .cx
+            .prelude
+            .limits
+            .lacks(crate::limits::Lack::RemoteCalls)
+            && !x.ty.is_error()
+            && self.diags.iter().filter(|d| d.is_error()).count() == errors
+        {
+            let module = self.cx.components[ci as usize].foreign.clone();
+            let carrier = self.cx.prelude.words().noun("carrier");
+            self.report(diag(|| {
+                crate::limits::remote_refusal(n.range, &n.text, module.as_deref(), carrier)
+            }));
+        }
+        x
+    }
+
+    /// [`Cx::remote_call`], checked as any host carries it.
+    fn remote_call_checked(
+        &mut self,
+        receiver: Box<Expr>,
+        ci: u16,
+        n: &SyntaxToken,
+        call: Option<&[ast::Arg<'_>]>,
+        range: TextRange,
+        how: How,
+    ) -> Expr {
         // Client code reads a synced var or a setting of a component on another
         // entity, or on its world's, realm's or experience's carrier, as this
         // machine holds it [D3].
@@ -11052,10 +11105,11 @@ impl Cx<'_> {
         // task. A dependency's goes through the host (`call-waiting`) [X4, M3;
         // crossmod-1 W]; the mod's own starts its task in the module and waits on
         // its key [M3; patina-1.0.md 166].
-        let callee = &self.cx.components[ci as usize].fns[func];
+        let unit = &self.cx.components[ci as usize];
+        let callee = &unit.fns[func];
         // An `internal fn` is its mod's components' to call, as a `pub fn` is.
         if !callee.public && !callee.internal {
-            let c = self.cx.components[ci as usize].name.clone();
+            let c = unit.name.clone();
             self.report(diag(|| {
                 Diagnostic::error(
                     "P0214",
@@ -13834,6 +13888,16 @@ impl Cx<'_> {
     /// drawn from the world's seed so replays match [T4]. The range is written in
     /// the call, as a `for` writes one; it is no value anywhere else.
     fn random_call(&mut self, t: &SyntaxToken, args: &[ast::Arg<'_>], range: TextRange) -> Expr {
+        let x = self.random_draw(t, args, range);
+        // A host that draws no numbers refuses a call that is otherwise right.
+        if !x.ty.is_error() {
+            self.lacks(crate::limits::Lack::Random, t.range, "random");
+        }
+        x
+    }
+
+    /// `random(in: …)` or `random(from: …)`, checked.
+    fn random_draw(&mut self, t: &SyntaxToken, args: &[ast::Arg<'_>], range: TextRange) -> Expr {
         if let [a] = args
             && a.label().is_some_and(|l| l.text == "from")
         {
@@ -15258,6 +15322,7 @@ impl Cx<'_> {
     ) -> Expr {
         let at = w.keyword().map_or(range, |k| k.range);
         self.may_wait(at, "`wait` pauses here");
+        self.lacks(crate::limits::Lack::Pausing, at, "`wait` pauses here");
         // `wait world.fill(area, with: @kind)`: a wait the host's rules read, a job
         // of its own (Manifold's world edits) [B6; world-fill].
         if let ast::WaitKind::For(Some(e)) = w.kind()
@@ -15269,6 +15334,7 @@ impl Cx<'_> {
         if let ast::WaitKind::For(Some(e)) = w.kind()
             && let Some(found) = self.event_ref(e)
         {
+            self.event_waits(&found, e);
             return self.event_wait(found, w, range);
         }
         if let Some(limit) = w.at_most() {
@@ -15618,6 +15684,15 @@ impl Cx<'_> {
         dialect.wait_for(&mut api, wait)
     }
 
+    /// A wait on the event `e` names, refused where the host can't wake one
+    /// ([`crate::limits::Lack::EventWaits`]).
+    fn event_waits(&mut self, found: &Result<(EventWait, Ty), ()>, e: ast::Expr<'_>) {
+        if found.is_ok() {
+            let what = e.0.text();
+            self.lacks(crate::limits::Lack::EventWaits, e.range(), &what);
+        }
+    }
+
     /// `wait e`, perhaps `at_most: t`: what the event gives, optional when it may not
     /// come (an entity value that can go away, or a time limit), `bool` for an event
     /// with no values [T6; I4c].
@@ -15672,6 +15747,7 @@ impl Cx<'_> {
         // `foe.died =>`: it wins when the event comes; its values are not given
         // to the arm (PROVISIONAL: no syntax is decided for it) [I4c].
         if let Some(found) = self.event_ref(t) {
+            self.event_waits(&found, t);
             return match found {
                 Ok((ev, _)) => Trigger::Event(Box::new(ev)),
                 Err(()) => Trigger::Time(error_expr(t.range())),

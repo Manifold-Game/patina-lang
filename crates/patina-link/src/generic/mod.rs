@@ -35,9 +35,11 @@
 //! - a host of singletons can save and load the module's whole state through its
 //!   `guest.snapshot` exports.
 //!
-//! What it doesn't do yet: code that waits for an event, a change or another mod's
-//! call (each wake is a host's own), host ops (`random`), and conserved values. A
-//! mod that uses them fails to link with the reason.
+//! What it doesn't do yet: code that waits for an event (each wake is a host's
+//! own), `random`, conserved values, calls into another mod or onto another
+//! carrier, vars beyond plain values, and upgrades. It says so in the prelude it
+//! gives the checker ([`limits`]), which refuses each where it is written; the
+//! link's own refusals stay, for a script that reached it anyway (a compiler bug).
 
 mod events;
 pub mod guest;
@@ -54,11 +56,12 @@ pub use paused::TaskCalls;
 pub use traits::trait_fns;
 
 use std::any::Any;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use patina_backend::{HostBackend, LinkInput, Linked, PreludeSource};
 use patina_host::{BindingId, HostBundle};
 use patina_sema::HostPrelude;
+use patina_sema::limits::{Lack, Limits, Persisted};
 use wit_parser::{Resolve, WorldId};
 
 use crate::abi::CallPlan;
@@ -151,6 +154,43 @@ impl GenericBackend {
     pub fn tasks(&self) -> Option<&TaskCalls> {
         self.tasks.as_ref()
     }
+
+    /// What this backend can't carry of the language, as the prelude it gives the
+    /// checker says ([`patina_sema::limits`]): a host that checks scripts with an
+    /// interpreter's front end gives the front end these too, so both refuse alike.
+    pub fn limits(&self) -> &Limits {
+        &self.prelude.limits
+    }
+}
+
+/// What the generic backend can't carry for a host whose `guest` section routes
+/// `calls`, and which resumes paused calls when `tasks`: waits on events, random
+/// numbers, conserved amounts, calls into another mod or onto another carrier,
+/// vars beyond plain values and upgrades, always; code that pauses on a host with no
+/// `guest.tasks`, and `print` on one with no `guest.print`. A persisted var is kept
+/// only of the type `guest.persist` loads, and none without it. The checker refuses
+/// each where it is written, so none reaches [`link`] as its refusal.
+pub(super) fn limits(calls: &guest::GuestCalls, tasks: bool) -> Limits {
+    let mut lacks: BTreeSet<Lack> = [
+        Lack::EventWaits,
+        Lack::Random,
+        Lack::Conserved,
+        Lack::RemoteCalls,
+        Lack::KeptVars,
+        Lack::Upgrades,
+    ]
+    .into();
+    if !tasks {
+        lacks.insert(Lack::Pausing);
+    }
+    if calls.print.is_none() {
+        lacks.insert(Lack::Printing);
+    }
+    let persisted = match &calls.persist {
+        None => Persisted::Nothing,
+        Some(p) => Persisted::Only(p.ty),
+    };
+    Limits { lacks, persisted }
 }
 
 impl HostBackend for GenericBackend {

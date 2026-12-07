@@ -402,6 +402,9 @@ pub struct UpgradeSig {
     /// The old fields its body reads (`old.phase`), each once. The build fills it
     /// once the body is checked; empty until then [versioning-2].
     pub reads: Vec<String>,
+    /// The unit writes another `upgrade` after this one (P0960): what its host can't
+    /// carry of an upgrade is said once the unit has one.
+    pub again: bool,
 }
 
 /// A setting (`let` in a component): tuned per entity in the inspector, read by code.
@@ -3110,7 +3113,8 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                 }
                 Member::Upgrade(u) => {
                     let keyword_range = u.keyword().map_or(u.range(), |k| k.range);
-                    if let Some(first) = &sig.upgrade {
+                    if let Some(first) = &mut sig.upgrade {
+                        first.again = true;
                         out.diagnostics.push(
                             Diagnostic::error(
                                 "P0960",
@@ -3133,6 +3137,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                         member_index,
                         old_fields: Vec::new(),
                         reads: Vec::new(),
+                        again: false,
                     });
                 }
                 _ => {}
@@ -3938,18 +3943,18 @@ pub fn is_glue_block(c: &UnitSig) -> bool {
 
 /// What only the whole mod can say of its declarations: each struct has what its
 /// traits promise ([`check_traits`]), and no two declarations make one engine key
-/// ([`key_collisions`]). `amounts` are the mod's amount types: name, where it is
+/// ([`key_collisions`]). `conserved` are the mod's conserved types: name, where it is
 /// declared, and its file. Each diagnostic comes with the path of its file.
 pub fn check_mod(
     prelude: &HostPrelude,
-    components: &[UnitSig],
-    amounts: &[(String, TextRange, String)],
+    units: &[UnitSig],
+    conserved: &[(String, TextRange, String)],
 ) -> Vec<(String, Diagnostic)> {
-    let mut out = check_traits(prelude, components);
+    let mut out = check_traits(prelude, units);
     // A component's name is not a type's: `x.Name` would be two things. One of
     // the engine's types or plain enums may share it, as a mod's own type may
     // [X1]: in the mod's code the name is the component.
-    for c in components.iter().filter(|c| c.runs()) {
+    for c in units.iter().filter(|c| c.runs()) {
         if prelude.ty(&c.name).is_some()
             && !(Ty::builtin(&c.name).is_none()
                 && !prelude.is_built_in(&c.name)
@@ -3968,14 +3973,14 @@ pub fn check_mod(
             ));
         }
     }
-    out.extend(top_level_clashes(components));
-    out.extend(key_collisions(prelude, components, amounts));
+    out.extend(top_level_clashes(units));
+    out.extend(key_collisions(prelude, units, conserved));
     out.extend(carried_fields(prelude));
-    out.extend(needs_and_events(prelude, components));
+    out.extend(needs_and_events(prelude, units));
     // A type's functions have one name each, whichever block or file adds them: a
     // struct's own and those each `extend` of it adds. A brush's and a gizmo's are
     // their own, as a component's are: each brush has its `cell` [rung 16].
-    let holders: Vec<&UnitSig> = components
+    let holders: Vec<&UnitSig> = units
         .iter()
         .filter(|c| !c.runs() && c.holder.self_ty().is_some())
         .collect();
@@ -4002,6 +4007,8 @@ pub fn check_mod(
             ));
         }
     }
+    // What the host's backend can't carry, where the declarations say it.
+    out.extend(crate::limits::check_mod(prelude, units, conserved));
     out
 }
 

@@ -25,7 +25,8 @@ holds one.
 - **Kept in a map.** A unique struct is kept in flight in a map
   (`var seats: [int: Ticket] = [:]`), taken out with `remove`; not in a plain `var`,
   since nothing would take it out of one. The generic backend can't keep a unique
-  value between runs yet, so on a data-only host a unique value lives within a run.
+  value between runs yet, so on a data-only host a unique value lives within a run, and
+  a var that would keep one is refused (P0985).
 
 ```patina
 sole struct Key {
@@ -94,6 +95,7 @@ unique, so every rule above holds for it too, and an amount can't be destroyed: 
 burned (P0727).
 
 What a host keeps of an amount, and how a move is drafted and applied, is its own
-backend's: the generic backend has no conserved kinds yet, and refuses an amount at link.
+backend's: the generic backend has no conserved kinds yet, so a data-only host refuses an
+amount type where it is declared (P0983).
 The toy declares none, so this page has no example of one; Manifold's reference has
 them.

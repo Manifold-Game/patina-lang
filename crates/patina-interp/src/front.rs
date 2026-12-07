@@ -15,6 +15,7 @@ use patina_ir::frame::{self, FrameLayout};
 use patina_ir::lower::{Lowered, lower_body};
 use patina_ir::{Module, runtime};
 use patina_sema::dialect::{Dialect, MadeIn, ModSigs};
+use patina_sema::limits::Limits;
 use patina_sema::surface::SurfaceProfile;
 use patina_sema::thir::{BodyKind, Expr, ExprKind, Local, LocalId, Stmt};
 use patina_sema::{
@@ -34,6 +35,9 @@ pub struct Front {
     dialect: Arc<dyn Dialect>,
     /// The assets a script [`Front::check`] checks may name.
     assets: Assets,
+    /// What the host's backend can't carry, which the checker refuses where it is
+    /// written ([`patina_sema::limits`]).
+    limits: Limits,
 }
 
 impl std::fmt::Debug for Front {
@@ -66,7 +70,16 @@ impl Front {
             surface,
             dialect,
             assets: Assets::default(),
+            limits: Limits::default(),
         }
+    }
+
+    /// This front end, refusing what the host's backend can't carry as its build
+    /// does: the limits the backend's prelude gives the checker
+    /// (`patina_link::generic::GenericBackend::limits` for a data-only host).
+    pub fn with_limits(mut self, limits: Limits) -> Self {
+        self.limits = limits;
+        self
     }
 
     /// This front end, with the assets a script [`Front::check`] checks may name:
@@ -113,7 +126,14 @@ impl Front {
     /// A script through the front end's stages only: the parser, the items and the
     /// checker; not yet lowered.
     pub fn typed(&self, src: &str, assets: &Assets) -> Typed {
-        typed(&self.prelude, &self.surface, &*self.dialect, src, assets)
+        typed(
+            &self.prelude,
+            &self.surface,
+            &self.limits,
+            &*self.dialect,
+            src,
+            assets,
+        )
     }
 }
 
@@ -255,12 +275,14 @@ pub struct Typed {
 fn typed(
     prelude_text: &str,
     surface: &SurfaceProfile,
+    limits: &Limits,
     dialect: &dyn Dialect,
     src: &str,
     assets: &Assets,
 ) -> Typed {
     const FILE: &str = "scripts/t.pta";
     let (mut prelude, prelude_diags) = patina_sema::prelude::read(prelude_text, surface);
+    prelude.limits = limits.clone();
     assert!(
         prelude_diags.iter().all(|d| !d.is_error()),
         "the prelude: {prelude_diags:?}"
@@ -316,6 +338,13 @@ fn typed(
 
     let mut bodies: Vec<(usize, TypedBody, bool)> = Vec::new();
     let sf = ast::SourceFile::cast(&parse.tree).expect("a source file");
+    let cx = CheckCx {
+        components: &units,
+        prelude: &prelude,
+        assets,
+        amounts: &amounts,
+        dialect,
+    };
     for (ci, comp) in units.iter().enumerate() {
         let Some(members) = patina_sema::runs::members_of(sf, prelude.words(), comp) else {
             continue;
@@ -363,19 +392,17 @@ fn typed(
             }
         }
         for (syntax, resumable) in todo {
-            let checked = check_body(
-                CheckCx {
-                    components: &units,
-                    prelude: &prelude,
-                    assets,
-                    amounts: &amounts,
-                    dialect,
-                },
-                ci,
-                syntax,
-            );
+            let checked = check_body(cx, ci, syntax);
             diagnostics.extend(checked.diagnostics);
             bodies.push((ci, checked.body, resumable));
+        }
+        // The unit's `upgrade`, checked as the build checks it: the interpreter keeps
+        // no older copy, so it never runs one, and only what its check says is kept.
+        if let Some(u) = &comp.upgrade
+            && let Some(ast::Member::Upgrade(us)) = members.get(u.member_index).copied()
+        {
+            let checked = check_body(cx, ci, BodySyntax::Upgrade(us));
+            diagnostics.extend(checked.diagnostics);
         }
     }
     // The bodies the host's rules make of the checked ones (Manifold's: what the

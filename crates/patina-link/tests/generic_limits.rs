@@ -1,0 +1,183 @@
+//! What the generic backend can't carry is refused by the checker where a script writes
+//! it, with its own code, so a script that checks links: the backend puts its limits
+//! in the prelude it gives the checker (`GenericBackend::limits`). Each test builds a
+//! script with the database over a small host written here, and reads the build's
+//! errors; none reaches the link (P0990).
+
+use std::sync::Arc;
+
+use patina_backend::{PreludeSource, ShapeLedger};
+use patina_host::{HostBundle, WitSources};
+use patina_link::generic::GenericBackend;
+use patina_sema::Ty;
+use patina_sema::limits::{Lack, Persisted};
+
+const WIT: &str = r#"
+package test:limits@0.1.0;
+
+interface console {
+    print: func(msg: string);
+}
+
+world guest {
+    import console;
+    export run: func(entry: string) -> s64;
+}
+"#;
+
+/// A host of singletons that prints, resumes no paused call, keeps no persisted var,
+/// and declares a conserved kind (`coin`) it can't keep.
+const HOST_JSON: &str = r#"{
+  "contract_version": "0.1.0",
+  "types": {
+    "Console": { "members": {
+      "print": { "function": "test:limits/console#print", "sides": "host", "call_modes": ["write"] }
+    } }
+  },
+  "guest": {
+    "world": "test:limits/guest",
+    "entry": "run",
+    "print": "Console.print"
+  },
+  "surface": {
+    "version": 1,
+    "kinds": {
+      "thing": { "class": "attached", "shape": "body" },
+      "coin": { "class": "conserved", "shape": "bare" }
+    },
+    "sides": { "host": { "role": "authority" } },
+    "lowering": { "members": { "test:console": { "inline": "nothing" } } }
+  }
+}"#;
+
+const PRELUDE: &str = r#"
+host type Console: unit
+host let console: Console = "test:console"
+host fn Console.print(msg: string) = "Console.print"
+"#;
+
+fn backend(host_json: &str) -> GenericBackend {
+    let wit = WitSources {
+        packages: vec![(
+            "limits".into(),
+            vec![("limits/limits.wit".into(), WIT.into())],
+        )],
+    };
+    let bundle = HostBundle::from_texts(host_json, None, None, wit).expect("the bundle");
+    let prelude = PreludeSource {
+        name: "limits.pta".into(),
+        text: PRELUDE.into(),
+    };
+    GenericBackend::new("limits", bundle, prelude).expect("the host loads")
+}
+
+/// A line's end.
+const NL: char = '\n';
+
+/// The build's errors for `script` on the host `host_json` describes, each as
+/// `line:col CODE message`; none when it links.
+fn errors(host_json: &str, script: &str) -> Vec<String> {
+    let mut db = patina_db::Db::new(Arc::new(backend(host_json)));
+    db.set_file("scripts/main.pta", script.into());
+    let build = db.build("main", &ShapeLedger::default());
+    let errors: Vec<String> = build
+        .diagnostics
+        .iter()
+        .filter(|d| d.is_error())
+        .map(|d| {
+            let before = &script[..d.range.start as usize];
+            let line = before.matches(NL).count() + 1;
+            let col = before.len() - before.rfind(NL).map_or(0, |i| i + 1) + 1;
+            format!("{line}:{col} {} {}", d.code, d.message)
+        })
+        .collect();
+    if errors.is_empty() {
+        assert!(build.linked.is_some(), "a script that checks links");
+    }
+    errors
+}
+
+#[test]
+fn the_backend_says_what_it_cant_carry() {
+    let limits = backend(HOST_JSON).limits().clone();
+    for lack in [
+        Lack::Pausing,
+        Lack::EventWaits,
+        Lack::Random,
+        Lack::Conserved,
+        Lack::RemoteCalls,
+        Lack::KeptVars,
+        Lack::Upgrades,
+    ] {
+        assert!(limits.lacks(lack), "{lack:?}");
+    }
+    assert!(
+        !limits.lacks(Lack::Printing),
+        "the host names `guest.print`"
+    );
+    assert_eq!(limits.persisted, Persisted::Nothing);
+    assert_ne!(limits.persisted, Persisted::Only(Ty::Int));
+}
+
+#[test]
+fn an_amount_type_is_refused_where_it_is_declared() {
+    let script = "
+coin Gems
+
+thing Purse {
+    var count = 0
+}
+";
+    assert_eq!(
+        errors(HOST_JSON, script),
+        ["2:6 P0983 `Gems` is a conserved type, and this host keeps none"],
+    );
+}
+
+#[test]
+fn print_is_refused_on_a_host_with_nowhere_to_print() {
+    let quiet = HOST_JSON.replace(
+        r#""entry": "run",
+    "print": "Console.print""#,
+        r#""entry": "run""#,
+    );
+    assert!(!quiet.contains("\"print\": \"Console.print\""));
+    let script = r#"
+thing Greeter {
+    fn greet() {
+        print("hello")
+    }
+}
+"#;
+    assert_eq!(
+        errors(&quiet, script),
+        ["4:9 P0988 `print` writes a line to the host's log, and this host keeps none"],
+    );
+    // The host's own member still prints.
+    let own = "
+thing Greeter {
+    fn greet() {
+        console.print(\"hello\")
+    }
+}
+";
+    assert_eq!(errors(&quiet, own), Vec::<String>::new());
+}
+
+#[test]
+fn a_persisted_var_is_refused_on_a_host_that_keeps_none() {
+    let with_saved = HOST_JSON.replace(
+        r#""sides": { "host": { "role": "authority" } },"#,
+        r#""sides": { "host": { "role": "authority" } },
+    "modifiers": { "kept": { "class": "persist", "on": ["var"] } },"#,
+    );
+    let script = "
+thing Counter {
+    kept var count = 0
+}
+";
+    assert_eq!(
+        errors(&with_saved, script),
+        ["3:14 P0987 `Counter.count` is marked `kept`, and this host has no store to keep it in"],
+    );
+}

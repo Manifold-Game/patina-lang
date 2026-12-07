@@ -18,6 +18,7 @@ pub mod instances;
 pub mod interface;
 pub mod items;
 pub mod kinds;
+pub mod limits;
 pub mod prelude;
 pub mod purity;
 pub mod remote_starts;

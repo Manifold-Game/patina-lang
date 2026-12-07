@@ -355,9 +355,10 @@ A host of singletons saves a game through `guest.snapshot`: `save-state: func() 
 list<u8>` gives every unit's vars and paused calls; `load-state: func(state: list<u8>)`
 puts them into a fresh instance, which then tells `wake`. An empty list starts fresh.
 
-A mod that waits on a host with no `guest.tasks` fails to link. So does code that waits
-for an event, a change or another mod's call: those wakes are a host's own, and the
-generic backend has no way to raise them yet.
+On a host with no `guest.tasks`, code that waits is refused where it waits (P0980). So
+is a wait on an event (P0981), on any data-only host: that wake is a host's own, and the
+generic backend has no way to raise it yet. (A `wait until` is looked at on each resume,
+so it needs nothing of the host.)
 
 ## Memory, faults and runaway code
 
@@ -404,9 +405,18 @@ is the full case: a dialect of its game rules and a backend of its own.
 
 ## What a data-only host can't do yet
 
-- wait on events, changes or signals (each is a host's own wake);
-- show a readable error for a link refusal (it reads as P0990, "a compiler bug");
-- keep vars when a unit's vars change (the copy starts again);
-- reload code into a running instance;
-- reach another carrier's unit, or another mod's code;
-- draw random numbers, or keep conserved amounts.
+Each of these the checker refuses where a script writes it, with its own code, so a
+script that checks links:
+
+- wait on events (P0981; each is a host's own wake);
+- reach another carrier's unit, or another mod's code (P0984);
+- draw random numbers (P0982), or keep conserved amounts (P0983);
+- keep a unique value in a var between runs (P0985);
+- run an `upgrade` (P0986: no older copy is saved);
+- pause code without `guest.tasks` (P0980), print without `guest.print` (P0988), or
+  persist a var of a type `guest.persist` doesn't keep (P0987).
+
+The generic backend fills these in the prelude it gives the checker
+(`GenericBackend::limits`, `patina_sema::limits`); a front end that checks for it takes
+the same (`Front::with_limits`). Beyond them, a data-only host can't yet keep vars when
+a unit's vars change (the copy starts again), or reload code into a running instance.

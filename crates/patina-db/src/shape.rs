@@ -285,8 +285,9 @@ fn upgrade(u: &UpgradeSig, s: &mut Sides) {
         old_fields,
         // What the body reads: its own text, which keys it.
         reads: _,
+        again,
     } = u;
-    s.what(&(old, member_index, old_fields));
+    s.what(&(old, member_index, old_fields, again));
     s.place(&(old_range, keyword_range));
 }
 
@@ -443,6 +444,7 @@ pub fn host(prelude: &HostPrelude) -> Key {
         globals,
         server_assets,
         surface,
+        limits,
         // What a mod's build adds: none of the host's own.
         module: _,
         deps: _,
@@ -481,7 +483,7 @@ pub fn host(prelude: &HostPrelude) -> Key {
     // These hold no source positions of the mod, and their `Debug` text names every
     // field they have.
     key(&format!(
-        "{types:?}{members:?}{events:?}{globals:?}{server_assets:?}{text_per_reader}{surface:?}"
+        "{types:?}{members:?}{events:?}{globals:?}{server_assets:?}{text_per_reader}{surface:?}{limits:?}"
     ))
 }
 
@@ -498,8 +500,9 @@ pub fn types(prelude: &HostPrelude, host: Key, s: &mut Sides) {
         events,
         globals,
         server_assets: _,
-        // The host's words: hashed in [`host`].
+        // The host's words and limits: hashed in [`host`].
         surface: _,
+        limits: _,
         module,
         deps,
         optional,

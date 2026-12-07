@@ -108,8 +108,8 @@ actor Counter {
 The generic backend loads it through `guest.persist.load` (`Store.get("Counter.count")`)
 when the actor's frame is made, and saves it through `guest.persist.save` after every
 run. The key is `<unit>.<var>`. The load member must give an option of the var's type
-and the save member take it; a mod that persists a var of another type fails to link,
-with the reason.
+and the save member take it; a var of another type marked `saved` is refused where it is
+declared (P0987).
 
 ## 6. One copy per entity: `instances`
 
@@ -183,9 +183,9 @@ The toy runner resumes after each tick's bodies. On a host of instances, both fu
 take the handle first (`wake(handle: u64, at: s64)`, `resume(handle: u64, now: s64)`), and
 the paused calls are saved in the bytes `instances.save` is given.
 
-A mod that waits on a host with no `guest.tasks` fails to link. So does code that waits
-for an event, a change or another mod's call: a generic host has no way to raise those
-wakes yet.
+On a host with no `guest.tasks`, code that waits is refused where it waits (P0980). A
+wait on an event is refused on any generic host (P0981): it has no way to raise that
+wake yet.
 
 ## 8. Saving a game: `snapshot`
 
@@ -234,10 +234,13 @@ values, events (heard after the run that raised them, in the order raised), `on 
 `on tick` and `on every <n>t` timers (the runner calls them by name), and paused calls:
 `wait` for a time or a condition, `wait first`, `start` and cancel.
 
-It refuses, at link, with the reason:
+It can't carry, and the checker refuses where each is written (the backend's limits,
+`GenericBackend::limits`):
 
-- code that waits for an event, a change or another mod's call;
-- host ops (`random`) and conserved amounts, which need a host's own backend.
+- a wait on an event (P0981);
+- `random` (P0982) and conserved amounts (P0983), which need a host's own backend;
+- a call into another mod's code (P0984);
+- a var that would keep a unique value (P0985), and an `upgrade` (P0986).
 
 ## Try it
 

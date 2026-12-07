@@ -374,15 +374,16 @@ thing Later {
     }
 }
 ";
+    // The checker refuses the wait where it is written, before any link.
     let errors = build(&without, &prelude, script).expect_err("refused");
-    assert!(
-        errors.iter().any(|e| e.contains("names no `guest.tasks`")),
-        "{errors:#?}"
+    assert_eq!(
+        errors,
+        ["P0980 `wait` pauses here, and this host can't pause code: it resumes no paused call"],
     );
 }
 
 #[test]
-fn a_wait_for_an_event_is_refused_with_its_reason() {
+fn a_wait_for_an_event_is_refused_at_the_event() {
     let script = "
 thing Bell {
     event rung()
@@ -397,8 +398,8 @@ thing Bell {
 }
 ";
     let errors = build(HOST_JSON, PRELUDE, script).expect_err("refused");
-    assert!(
-        errors.iter().any(|e| e.contains("no way to wake it")),
-        "{errors:#?}"
+    assert_eq!(
+        errors,
+        ["P0981 this host can't wake a wait on an event: nothing tells it `rung` came"],
     );
 }

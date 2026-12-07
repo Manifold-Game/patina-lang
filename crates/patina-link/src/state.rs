@@ -18,7 +18,7 @@
 use patina_ir::build::{FnBuilder, i32c, i64c, l};
 use patina_ir::frame::{FrameLayout, SLOT, Stored, stored};
 use patina_ir::{BinOp, Function, Local, MemTy, UnOp, ValTy, runtime};
-use patina_sema::{Repr, Ty, UnitSig};
+use patina_sema::{Ty, UnitSig};
 
 use crate::codec::{
     VARINT_WRITE, advance, cells_size, decode_cells, decode_list, decode_map, encode_cells,
@@ -42,8 +42,11 @@ pub fn shape_hash(unit: &UnitSig) -> u64 {
 }
 
 /// Whether a var of type `ty` can be kept as bytes, or why not.
+///
+/// The rule is the checker's ([`patina_sema::limits::kept_between_runs`]), which
+/// refuses such a var where it is declared on a host whose backend keeps state so.
 pub fn keepable(ty: Ty) -> Result<(), String> {
-    if top_flat(ty).is_some() || nested_keepable(ty) {
+    if patina_sema::limits::kept_between_runs(ty) {
         Ok(())
     } else {
         Err(format!(
@@ -69,7 +72,7 @@ pub fn check(units: &[UnitSig]) -> Result<(), String> {
 fn top_flat(ty: Ty) -> Option<Vec<ValTy>> {
     let Ty::Host(h) = ty else { return None };
     let layout = h.repr.layout()?;
-    if layout.unique || nested_keepable(ty) {
+    if layout.unique || patina_sema::limits::kept_anywhere(ty) {
         return None;
     }
     let slots = patina_ir::lower::flat(ty);
@@ -77,38 +80,6 @@ fn top_flat(ty: Ty) -> Option<Vec<ValTy>> {
         .iter()
         .all(|t| matches!(t, ValTy::F64 | ValTy::I64))
         .then_some(slots)
-}
-
-/// Whether the cell codecs keep a value of type `ty`, wherever it stands.
-fn nested_keepable(ty: Ty) -> bool {
-    match ty {
-        Ty::Int
-        | Ty::Float
-        | Ty::Bool
-        | Ty::Str
-        | Ty::Text
-        | Ty::Enum(_)
-        | Ty::Moment
-        | Ty::Task
-        | Ty::Angle
-        | Ty::Time
-        | Ty::Distance
-        | Ty::Speed
-        | Ty::Acceleration
-        | Ty::Spin
-        | Ty::Rate
-        | Ty::Squared(_) => true,
-        Ty::Host(h) => h.repr == Repr::Handle || h.repr.is_layout("point"),
-        Ty::Struct(s) => !s.unique && s.fields.iter().all(|(_, t)| nested_keepable(*t)),
-        Ty::Payload(p) => p
-            .cases
-            .iter()
-            .all(|(_, fields)| fields.iter().all(|(_, t)| nested_keepable(*t))),
-        Ty::Opt(t) => !t.is_carrier() && nested_keepable(*t),
-        Ty::List(t) => nested_keepable(*t),
-        Ty::Map(kv) => nested_keepable(kv.0) && nested_keepable(kv.1),
-        _ => false,
-    }
 }
 
 /// How a var's value is written, by its type.

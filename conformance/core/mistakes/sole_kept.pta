@@ -1,0 +1,10 @@
+// A var is kept between runs, and the generic backend keeps only plain values: a var
+// that would keep a `sole` value is refused at the var.
+
+sole struct Key {
+    code: int
+}
+
+actor Vault {
+    var stash: [int: Key] = [:]
+}

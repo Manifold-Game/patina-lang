@@ -209,7 +209,7 @@ actor Shop {
   (`v.destroy()` spends it), never held across a wait.
 - A host's `conserved` kind (Manifold's `amount Coins`) makes amounts with
   `mint(n, reason:)`, `burn`, `split`, `merge`, `value`, `zero`. The generic backend
-  doesn't link amounts.
+  keeps none, so a data-only host refuses an amount type (P0983).
 
 ## Modules
 

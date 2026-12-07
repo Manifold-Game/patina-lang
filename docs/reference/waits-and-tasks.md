@@ -53,8 +53,8 @@ actor Ferry {
 ```
 
 **Waiting for an event** (`wait opened`, `wait door.moved`) is the core's language, and
-it is the host's to wake: the generic backend refuses it at link, since a data-only host
-has no way yet to say an event came. A task that needs one waits `until` a var a handler
+it is the host's to wake: a data-only host has no way yet to say an event came, so the
+checker refuses the wait at the event there (P0981). A task that needs one waits `until` a var a handler
 sets. Manifold's engine wakes event waits; see its reference.
 
 ## `wait first`
