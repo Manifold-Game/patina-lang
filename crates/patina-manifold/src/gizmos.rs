@@ -77,7 +77,7 @@ use patina_sema::{Ty, UnitSig};
 use crate::bindings::{ClientMember, EditorMember, Lowering};
 use crate::brushes::{Point, Sites, rewrite_faults_to, site_table};
 use crate::decls::{self, Part};
-use crate::glue::{self, Glue};
+use crate::glue;
 use patina_link::codec::{self, read_varint, read_varint32};
 
 /// The editor's kernel point a gizmo extends. Provisional: the host's (rung 18's
@@ -956,7 +956,7 @@ fn apply_fn(
             if !names_asset(s.ty) {
                 continue;
             }
-            if let Err(e) = Glue::store_start(
+            if let Err(e) = patina_link::start::store(
                 b,
                 m,
                 frame,

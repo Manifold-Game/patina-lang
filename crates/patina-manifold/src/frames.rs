@@ -486,7 +486,7 @@ impl Glue<'_> {
         let text = self.text_form();
         for &vi in &part.vars {
             let (_, vty, init) = part.member(fr.component, vi);
-            Glue::store_start(
+            patina_link::start::store(
                 &mut b,
                 m,
                 starts,
@@ -684,7 +684,7 @@ impl Glue<'_> {
         // Each frame starts at its declared values, then takes what the entity holds.
         let text = self.text_form();
         for (i, var) in fr.component.vars.iter().enumerate() {
-            Self::store_start(
+            patina_link::start::store(
                 &mut b,
                 m,
                 frame,
@@ -701,7 +701,7 @@ impl Glue<'_> {
         let setting_words = crate::decls::component_words(self.bundle);
         let setting_text = if setting_words { text.as_ref() } else { None };
         for (i, s) in fr.component.settings.iter().enumerate() {
-            Self::store_start(
+            patina_link::start::store(
                 &mut b,
                 m,
                 frame,

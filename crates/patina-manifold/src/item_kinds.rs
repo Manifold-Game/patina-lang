@@ -1422,7 +1422,7 @@ impl Glue<'_> {
         )[0];
         let text = self.text_form();
         for (i, var) in c.vars.iter().enumerate() {
-            Self::store_start(
+            patina_link::start::store(
                 b,
                 m,
                 frame,
@@ -1433,7 +1433,7 @@ impl Glue<'_> {
             )?;
         }
         for (i, s) in c.settings.iter().enumerate() {
-            Self::store_start(
+            patina_link::start::store(
                 b,
                 m,
                 frame,
