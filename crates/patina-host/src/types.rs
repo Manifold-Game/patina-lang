@@ -14,16 +14,18 @@
 //!   "narrow": "toy.find_pilot",
 //!   "aliases": { "Owner": "Actor" },
 //!   "clock": "Clock",
-//!   "units": { "t": "ticks" }
+//!   "units": { "t": "ticks" },
+//!   "crossing": ["Badge"]
 //! }
 //! ```
 //!
 //! The checker reads the prelude's `host type Spot: spot` through `reprs`, makes each
-//! of `handles` a type scripts name without a declaration (as `int`), and types a clock
-//! literal (`20:00`) as `clock`. The words are the host's; each entry's value names the
+//! of `handles` a type scripts name without a declaration (as `int`), types a clock
+//! literal (`20:00`) as `clock`, and lets a call between mods carry a value of the
+//! prelude's `host type Badge: handle` by value. The words are the host's; each entry's value names the
 //! core semantics they get.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value as Json;
 
@@ -59,6 +61,13 @@ pub struct TypeSurface {
     /// word with what it measures ([`UnitDecl`]). The lexer glues every unit
     /// spelling it knows to a number; what a host unit means is the profile's.
     pub units: BTreeMap<String, UnitDecl>,
+    /// The prelude's `handle` types whose value means the same thing in every mod's
+    /// run (`"crossing": ["ItemId"]`), so a call between mods carries it as its value
+    /// (`docs/reference/value-encoding.md`, "Host-run handles"). Another handle is
+    /// one run's own and doesn't cross. A flat layout crosses when it declares its
+    /// `wire` instead ([`FlatDecl::wire`]). A name no `handle` type of the prelude has
+    /// names nothing (a prelude a host trims for a test may leave the type out).
+    pub crossing: BTreeSet<String>,
 }
 
 /// How a prelude's `host type` of a representation word is carried.
@@ -212,6 +221,18 @@ impl TypeSurface {
                 _ => return Err(format!("surface: unit `{word}` measures `ticks`, not {v}")),
             };
             out.units.insert(word, unit);
+        }
+        match t.get("crossing") {
+            None | Some(Json::Null) => {}
+            Some(Json::Array(names)) => {
+                for n in names {
+                    let n = n.as_str().ok_or_else(|| {
+                        format!("surface: `types`: `crossing` is a list of type names, not {n}")
+                    })?;
+                    out.crossing.insert(n.to_string());
+                }
+            }
+            Some(_) => return Err("surface: `types`: `crossing` is a list of type names".into()),
         }
         out.validate()?;
         Ok(out)

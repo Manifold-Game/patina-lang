@@ -128,8 +128,8 @@ pub fn room(ty: Ty, vals: &[Local], k: &mut usize, texts: &mut Vec<Local>) -> i3
             Some(layout) => host::room(&layout, vals, k, texts),
             None => 0,
         },
-        // A placed thing or a team, by its lasting id; `none` of one is 0 [K2g]. An
-        // item's id (the one handle that crosses) by its value [O6].
+        // A placed thing, by its lasting id; `none` of one is 0 [K2g]. A handle the
+        // profile names `crossing`, by its value [O6].
         Ty::Host(h) if matches!(h.repr, Repr::Placed | Repr::Handle) => {
             *k += 1;
             VARINT
@@ -247,8 +247,8 @@ pub fn encode(b: &mut FnBuilder, ty: Ty, vals: &[Local], k: &mut usize, p: Local
             put_varint32(b, p, vals[*k]);
             *k += 1;
         }
-        // A placed thing or a team: its lasting id, a varint [K2g]; an item's id, its
-        // value [O6].
+        // A placed thing: its lasting id, a varint [K2g]; a handle the profile names
+        // `crossing`: its value [O6].
         Ty::Host(h) if matches!(h.repr, Repr::Placed | Repr::Handle) => {
             put_varint(b, p, l(vals[*k]));
             *k += 1;

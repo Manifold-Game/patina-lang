@@ -137,3 +137,11 @@ fn a_layout_may_say_how_its_values_cross_a_call() {
         assert!(err.contains(says), "{err}");
     }
 }
+
+#[test]
+fn a_type_section_names_the_handles_that_cross() {
+    let t = read(r#"{ "crossing": ["Badge", "Ticket"] }"#).expect("a type section");
+    assert!(t.crossing.contains("Badge") && t.crossing.contains("Ticket"));
+    assert!(read(r#"{ "crossing": "Badge" }"#).is_err());
+    assert!(read(r#"{ "crossing": [3] }"#).is_err());
+}

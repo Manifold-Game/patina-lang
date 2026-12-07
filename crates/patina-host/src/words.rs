@@ -108,7 +108,7 @@ impl<'s, T: Clone + PartialEq> Table<'s, T> {
 
 /// One profile made of several sources, each named as a message should name it (a
 /// plug-in, a file). Identical declarations of a word merge; different ones are an
-/// error that names both sources. Reserved words are the union. The result is checked
+/// error that names both sources. Reserved words, scope words and crossing handles are the union. The result is checked
 /// as one profile is, so a word declared as a kind by one source and as a modifier by
 /// another is refused too.
 pub fn merge<'s>(
@@ -138,6 +138,7 @@ pub fn merge<'s>(
     let mut reserved: Vec<String> = Vec::new();
     let mut host_forms: Vec<String> = Vec::new();
     let mut scopes: Vec<String> = Vec::new();
+    let mut crossing = std::collections::BTreeSet::new();
     for (source, p) in sources {
         // Taken apart whole, so a table added to the profile stops this compiling
         // until it is joined here.
@@ -168,6 +169,7 @@ pub fn merge<'s>(
             clock: ck,
             narrow: nw,
             units: un,
+            crossing: cr,
         } = types;
         kinds.add(source, k)?;
         modifiers.add(source, m)?;
@@ -234,6 +236,7 @@ pub fn merge<'s>(
                 scopes.push(word.clone());
             }
         }
+        crossing.extend(cr.iter().cloned());
         for target in hf2 {
             if !host_forms.contains(target) {
                 host_forms.push(target.clone());
@@ -265,6 +268,7 @@ pub fn merge<'s>(
     out.types.units = units.done();
     out.types.clock = clock.map(|(c, _)| c);
     out.types.narrow = narrow.map(|(n, _)| n);
+    out.types.crossing = crossing;
     out.lowering.members = lowered.done();
     out.lowering.tool = tool.map(|(t, _)| t).unwrap_or_default();
     out.validate()?;

@@ -122,7 +122,7 @@ them:
 |---|---|
 | a carrier (`"Entity": "carrier"`) | its handle, then its lasting id: two varints |
 | a narrowed carrier (`"Player": "narrowed"`) | five varints: its peer, its lasting id's high and low halves, its body's handle and lasting id |
-| `placed`, `handle` (a placed thing, a team, an item id) | its value as a varint; niche `00` |
+| `placed` (a placed thing, a team), and a `handle` type the profile names in `"crossing"` (Manifold's `ItemId`) | its value as a varint; niche `00` |
 | `asset` | its key, as a `string` |
 | a thing (a trait's carrier, Manifold's entity or block cell) | the host's reference to it (Manifold: an enum, `00` an entity's handle, offer and lasting id; `01` a block cell's handle, offer, world and zigzagged `x`, `y`, `z`) |
 | a trait value | its struct's name as a `string`, then its bytes as **bytes** |
@@ -159,7 +159,8 @@ don't. Manifold's profile declares:
 So a point `(1.5, 0, -2)` is `00 00 00 00 00 00 f8 3f`, `00 00 00 00 00 00 00 00`,
 `00 00 00 00 00 00 00 c0`; a block position `(1, -1, 64)` is `02 01 80 01`; an item
 stack held by handle 3, of kind `"cash:gold"`, 5 of it, is `03 09 63 61 73 68 3a 67 6f
-6c 64 0a`. A type whose layout declares no `wire` doesn't cross a call.
+6c 64 0a`. A type whose layout declares a `wire` crosses a call between mods (a
+`unique` one is handed over, as a host-run handle); one that declares none doesn't.
 
 A code generator for another language reads the parts from the host's profile, and the
 `patina-wire` crate names them (`patina_wire::host::Part`). The core's encoder reads

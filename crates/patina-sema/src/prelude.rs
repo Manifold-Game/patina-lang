@@ -1017,16 +1017,18 @@ impl HostPrelude {
                 .cases
                 .iter()
                 .all(|(_, fields)| fields.iter().all(|(_, t)| self.crosses_as(*t, text))),
-            // A placed thing or a team, by its lasting id [K2g; base-lib-2]; an
-            // item's id, by its value, which the callee's run means the same item by
-            // [O6]. Another handle is one machine's or the server's own.
-            // A block's place too, as its three whole numbers, and with it an `Area`,
-            // an enum whose cases hold them [areas; gaps/engine-backed].
+            // A carrier, and a placed thing, by its lasting id [K2g; base-lib-2]. A
+            // handle the profile names `crossing`, by its value, which the callee's
+            // run means the same thing by [O6]; another handle is one run's own. A
+            // host layout that declares its `wire`, as that says, unless it is
+            // unique (handed over instead, [`Self::travels`]) [areas; interop A1].
             Ty::Host(h) => {
                 ty.is_carrier()
                     || h.repr == Repr::Placed
-                    || h.repr.layout().is_some_and(|l| l.vector)
-                    || (h.repr == Repr::Handle && self.type_name(h.id) == "ItemId")
+                    || h.repr
+                        .layout()
+                        .is_some_and(|l| l.wire.is_some() && !l.unique)
+                    || (h.repr == Repr::Handle && self.handle_crosses(h.id))
             }
             // An optional of what crosses: whether it is there, then its value
             // [K2g; base-lib-2], a list or a map too (X4 batch).
@@ -1038,6 +1040,14 @@ impl HostPrelude {
             Ty::Map(kv) => self.crosses_as(kv.0, text) && self.crosses_as(kv.1, text),
             _ => false,
         }
+    }
+
+    /// Whether the host type `id`, carried as a `handle`, is one the profile names
+    /// `crossing`: its value means the same thing in every mod's run.
+    fn handle_crosses(&self, id: u16) -> bool {
+        self.types
+            .get(id as usize)
+            .is_some_and(|t| self.surface.types.crossing.contains(&t.name))
     }
 
     /// What a `pub fn` of a `pub` component may take and give in a call from
