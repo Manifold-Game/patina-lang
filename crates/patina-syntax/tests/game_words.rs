@@ -74,10 +74,9 @@
 //!   properties and drops) and the found-block types and nodes (`Ty::FoundBlock`,
 //!   X5's queries, Q1's `Script` dispatch in `data.rs`), which move with their
 //!   features, not alone.
-//! - `brush`, `gizmo`, `editor` and 32 of the `guest:` targets: `editor.rs`, the
-//!   editor side's table of what its code may call (`may_call`, `BRUSH_TARGETS`,
-//!   `GIZMO_DRAWS`), read by the checker's side refusals and the language server's
-//!   completion. It becomes the profile's side tables (`SideDecl::refuses`).
+//! - `editor`: the core's side role for code that runs in a host's editor
+//!   (`SideRole::Editor`, profile role `"editor"`, `UnitSig::on_editor`), which any
+//!   host with an editor may declare; not Manifold's word alone.
 //! - the other `guest:` targets: `check.rs`'s `TAGS_ADD`/`TAGS_REMOVE`, the
 //!   `world`/`world.players` receivers, `draw.text` and `spawn`, and `items.rs`'s
 //!   `part`: members the checker's own rules (tags, carried members, text, spawned
@@ -106,6 +105,7 @@
 //!   frame's layout, so a new spelling would orphan each saved frame holding one.
 //! - `patina-db.amount`: the `amounts` line of the reload shape's text
 //!   (`reload::ReloadShape`), which a build reads back from the last one's.
+//! - `editor` in `patina-host` and `patina-db`: the side role, as in the checker.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -226,6 +226,12 @@ const CORE_SENSES: &[Sense] = &[
             "bulk_item",
         ],
         why: "an element of a list, or of a loop over one",
+    },
+    Sense {
+        crates: &["patina-lsp", "patina-cli"],
+        idents: &["spawn", "spawn_scoped"],
+        why: "Rust's own: `std::thread::Builder::spawn` and `spawn_scoped`, the \
+              threads the language server and the command line run on",
     },
     Sense {
         crates: &["patina-lsp"],
