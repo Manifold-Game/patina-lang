@@ -59,9 +59,9 @@ pub fn trait_guard_fn(name: &str, stays: &[u64]) -> Function {
         vec![ValTy::I64, ValTy::I64, ValTy::I64],
         vec![ValTy::I32],
     );
-    let (own, handle, component) = (b.param(0), b.param(1), b.param(2));
+    let (own, handle, whose) = (b.param(0), b.param(1), b.param(2));
     for id in stays {
-        let is = b.bin64(BinOp::Eq, l(component), i64c(*id as i64));
+        let is = b.bin64(BinOp::Eq, l(whose), i64c(*id as i64));
         b.if_(l(is), |b| {
             let same = b.bin64(BinOp::Eq, l(own), l(handle));
             b.ret(vec![l(same)]);

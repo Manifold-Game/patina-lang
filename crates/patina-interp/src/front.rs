@@ -287,29 +287,29 @@ fn typed(
         .iter()
         .map(|a| (a.name.clone(), a.name_range, FILE.to_string()))
         .collect();
-    let mut components: Vec<UnitSig> = items.components.clone();
-    for (_, d) in patina_sema::items::component_params(&prelude, &mut components) {
+    let mut units: Vec<UnitSig> = items.components.clone();
+    for (_, d) in patina_sema::items::component_params(&prelude, &mut units) {
         diagnostics.push(d);
     }
     // What each component leaves to its traits' defaults is its own function, with
     // the trait's code [X3].
-    patina_sema::items::offered_defaults(&prelude, &mut components);
-    for (_, d) in patina_sema::items::check_mod(&prelude, &components, &amount_ranges) {
+    patina_sema::items::offered_defaults(&prelude, &mut units);
+    for (_, d) in patina_sema::items::check_mod(&prelude, &units, &amount_ranges) {
         diagnostics.push(d);
     }
     // The host's rules over the mod's signatures (Manifold's: the brain files the
     // assets carry, against the script, so each component learns its hooks [H2]).
     let mut memory = dialect.new_memory();
     dialect.mod_signatures(
-        &mut ModSigs::new(&prelude, assets, &mut components, &[], &mut memory),
+        &mut ModSigs::new(&prelude, assets, &mut units, &[], &mut memory),
         &mut diagnostics,
     );
-    patina_sema::items::mark_waits(&mut components);
-    patina_sema::items::waiting_timers(&mut components);
+    patina_sema::items::mark_waits(&mut units);
+    patina_sema::items::waiting_timers(&mut units);
 
     let mut bodies: Vec<(usize, TypedBody, bool)> = Vec::new();
     let sf = ast::SourceFile::cast(&parse.tree).expect("a source file");
-    for (ci, comp) in components.iter().enumerate() {
+    for (ci, comp) in units.iter().enumerate() {
         let Some(members) = patina_sema::runs::members_of(sf, prelude.words(), comp) else {
             continue;
         };
@@ -358,7 +358,7 @@ fn typed(
         for (syntax, resumable) in todo {
             let checked = check_body(
                 CheckCx {
-                    components: &components,
+                    components: &units,
                     prelude: &prelude,
                     assets,
                     amounts: &amounts,
@@ -376,11 +376,11 @@ fn typed(
     let made = {
         let seen: Vec<(usize, patina_sema::BodyRef, &TypedBody)> = bodies
             .iter()
-            .map(|(ci, body, _)| (*ci, body_ref(&components[*ci], body), body))
+            .map(|(ci, body, _)| (*ci, body_ref(&units[*ci], body), body))
             .collect();
         dialect.made_bodies(&MadeIn {
             prelude: &prelude,
-            units: &components,
+            units: &units,
             bodies: &seen,
         })
     };
@@ -390,7 +390,7 @@ fn typed(
     Typed {
         src: src.to_string(),
         diagnostics,
-        components,
+        components: units,
         prelude,
         amounts,
         bodies,

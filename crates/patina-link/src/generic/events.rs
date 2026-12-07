@@ -14,10 +14,12 @@
 
 use std::collections::BTreeMap;
 
-use patina_backend::{BodyRef, LinkInput};
+use patina_backend::BodyRef;
 use patina_ir::build::{FnBuilder, i32c, i64c, l};
+use patina_ir::lower::Lowered;
 use patina_ir::lower::flat;
 use patina_ir::{BinOp, Callee, Function, GlobalId, Inst, MemTy, Module, Operand, ValTy, runtime};
+use patina_sema::UnitSig;
 
 /// One event the mod's code raises.
 pub(super) struct Raised {
@@ -68,9 +70,13 @@ fn mem(t: ValTy) -> MemTy {
 }
 
 impl Events {
-    /// Every event the mod declares, each with the handlers that hear it.
-    pub(super) fn of(m: &mut Module, input: &LinkInput<'_>) -> Events {
-        let units = input.components;
+    /// Every event the mod's units declare, each with the handlers of `bodies`
+    /// that hear it.
+    pub(super) fn of(
+        m: &mut Module,
+        units: &[UnitSig],
+        bodies: &[(usize, BodyRef, &Lowered)],
+    ) -> Events {
         let mut raised = BTreeMap::new();
         for c in units {
             for e in &c.events {
@@ -88,7 +94,7 @@ impl Events {
         }
         // Each handler of an event, in the mod's order: its unit's, then its own.
         let mut hearers = Vec::new();
-        for (ci, body, lowered) in &input.bodies {
+        for (ci, body, lowered) in bodies {
             let BodyRef::Handler(hi) = body else { continue };
             let Some(event) = units[*ci].handlers.get(*hi).and_then(|h| h.script.clone()) else {
                 continue;
@@ -189,9 +195,9 @@ impl Events {
     }
 
     /// An `emit`, rewritten into a call of the function that queues its record.
-    pub(super) fn emit(&self, component: &str, event: &str, args: Vec<Operand>) -> Inst {
+    pub(super) fn emit(&self, unit: &str, event: &str, args: Vec<Operand>) -> Inst {
         Inst::Call {
-            callee: Callee::Func(emit_name(component, event)),
+            callee: Callee::Func(emit_name(unit, event)),
             args,
             results: vec![],
         }

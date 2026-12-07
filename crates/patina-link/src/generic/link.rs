@@ -67,7 +67,7 @@ pub(super) fn link(be: &GenericBackend, input: &LinkInput<'_>) -> Result<Linked,
     // bodies'.
     let prints = guest::print_fns(&m, be.guest.print);
     m.functions.extend(prints);
-    let events = Events::of(&mut m, input);
+    let events = Events::of(&mut m, units, &input.bodies);
     m.functions.extend(events.emit_fns());
     m.functions.extend(events.nested_fns());
     let table = m.global(0);
@@ -161,11 +161,11 @@ fn host_inst(
         Inst::Fault { .. } => out.push(Inst::Trap),
         // Heard after the run, by the handlers that hear it.
         Inst::Emit {
-            component,
+            component: unit,
             event,
             args,
             ..
-        } => out.push(events.emit(&component, &event, args)),
+        } => out.push(events.emit(&unit, &event, args)),
         // A nested run: what it raised is dropped when it fails.
         i @ (Inst::RunBegin | Inst::RunEnd { .. }) => events.nested(i, out),
         Inst::HostOp { op, .. } => {
@@ -264,24 +264,26 @@ fn run_fn(
     let ctx = b.call_fn(FRAMES, vec![], &[ValTy::I32])[0];
     let answer = b.local(ValTy::I64);
     let by_name: BTreeMap<&str, &Entry> = entries.iter().map(|e| (e.name.as_str(), e)).collect();
-    b.block_(|b| {
-        for (name, e) in by_name {
-            let d = m.data(name.as_bytes().to_vec());
-            let is = b.call_fn(
-                runtime::STR_EQ,
-                vec![l(p), l(n), Operand::Data(d), i32c(name.len() as i32)],
-                &[ValTy::I32],
-            )[0];
-            b.if_(l(is), |b| {
-                let args = vec![l(ctx), i64c(0), i64c(0)];
-                let r = b.call_fn(&e.function, args, &e.results);
-                let v = if e.gives_int { l(r[0]) } else { i64c(0) };
-                b.assign(answer, patina_ir::Expr::Op(v));
-                b.emit(Inst::Br(1));
-            });
-        }
-        b.emit(Inst::Trap);
-    });
+    // Each name compared in turn; the one that matches runs, and none matching
+    // traps.
+    let ran = b.local(ValTy::I32);
+    for (name, e) in by_name {
+        let d = m.data(name.as_bytes().to_vec());
+        let is = b.call_fn(
+            runtime::STR_EQ,
+            vec![l(p), l(n), Operand::Data(d), i32c(name.len() as i32)],
+            &[ValTy::I32],
+        )[0];
+        b.if_(l(is), |b| {
+            let args = vec![l(ctx), i64c(0), i64c(0)];
+            let r = b.call_fn(&e.function, args, &e.results);
+            let v = if e.gives_int { l(r[0]) } else { i64c(0) };
+            b.assign(answer, patina_ir::Expr::Op(v));
+            b.assign(ran, patina_ir::Expr::Op(i32c(1)));
+        });
+    }
+    let missed = b.bin32(patina_ir::BinOp::Eq, l(ran), i32c(0));
+    b.if_(l(missed), |b| b.emit(Inst::Trap));
     events.hear_all(&mut b, l(ctx));
     guest::save_persisted(&mut b, m, ctx, units, layouts, be.guest.persist.as_ref());
     b.ret(vec![l(answer)]);
