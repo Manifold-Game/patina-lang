@@ -9,7 +9,7 @@ publish.workspace = true
 patina-syntax = { path = "../patina-syntax" }
 
 [dev-dependencies]
-patina-host = { path = "../patina-host" }
+patina-backend = { path = "../patina-backend" }
 patina-interp = { path = "../patina-interp" }
-patina-manifold = { path = "../patina-manifold" }
 patina-sema = { path = "../patina-sema" }
+patina-toy = { path = "../patina-toy" }

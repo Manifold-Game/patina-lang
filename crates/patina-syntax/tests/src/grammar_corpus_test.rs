@@ -1,9 +1,13 @@
 /// Whatever the tree parser cannot read yet, it must still finish and keep every
-/// byte: every file of the corpus, scripts, mistakes and decision fragments.
+/// byte: every file of the core's corpus (the toy host's conformance cases, their
+/// mistakes, its prelude and example). A host holds its own corpus to the same.
 #[test]
 fn the_tree_parser_survives_every_example() {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
-    let mut stack = vec![root];
+    let here = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut stack = vec![
+        here.join("../../conformance/core"),
+        here.join("../../hosts/toy"),
+    ];
     let mut n = 0;
     while let Some(dir) = stack.pop() {
         for e in std::fs::read_dir(dir).unwrap().flatten() {
@@ -18,5 +22,5 @@ fn the_tree_parser_survives_every_example() {
             }
         }
     }
-    assert!(n > 100, "found only {n} files");
+    assert!(n >= 30, "found only {n} files");
 }

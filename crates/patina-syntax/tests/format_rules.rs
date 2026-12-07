@@ -912,21 +912,13 @@ fn lists_and_maps_written_out_format() {
 
 /// Rung 18's gizmo as built [E5]: a direction is a leading-dot name (`.up`), and
 /// `handle.arc`'s five labelled arguments stay as written, one per line or (as the
-/// example writes them) on one line (R1, the owner's decision of 2026-11-21).
+/// example writes them) on one line (R1, the owner's decision of 2026-11-21). The
+/// example's own file is formatted by the Manifold host's tests, beside it.
 #[test]
 fn a_gizmos_handle_and_directions_format() {
     same(
         "gizmo for Hinge {\n    on draw(selected: bool) {\n        let at = pivot.position\n        handle.arc(\n            around: at,\n            axis: .up,\n            from: 0deg,\n            to: open_angle,\n            radius: 1m,\n        ).drag(sets: open_angle, snap: 15deg)\n        if selected {\n            draw.label(\"{open_angle}\", at: at + 1.2m * .up)\n        }\n    }\n}\n",
     );
-    let example = std::fs::read_to_string(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../examples/scripts/10-scatter-brush/hinge_gizmo.pta"),
-    )
-    .unwrap();
-    assert_eq!(format(&example).unwrap(), example);
-    assert!(example.contains(
-        "        handle.arc(around: at, axis: .up, from: 0deg, to: open_angle, radius: 1m)\n"
-    ));
 }
 
 /// blocks-1's names [B1, B3, B6, B7]: a block's events and their values, a block read

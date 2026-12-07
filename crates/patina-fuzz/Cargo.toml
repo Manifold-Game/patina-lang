@@ -12,7 +12,7 @@ patina-host = { path = "../patina-host" }
 patina-interp = { path = "../patina-interp" }
 patina-ir = { path = "../patina-ir" }
 patina-lsp = { path = "../patina-lsp" }
-patina-manifold = { path = "../patina-manifold" }
+patina-toy = { path = "../patina-toy" }
 patina-sema = { path = "../patina-sema" }
 patina-syntax = { path = "../patina-syntax" }
 patina-wasm = { path = "../patina-wasm" }

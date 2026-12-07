@@ -12,9 +12,8 @@ patina-syntax = { path = "../patina-syntax" }
 
 [dev-dependencies]
 patina-interp = { path = "../patina-interp" }
-# The host prelude the tests check scripts with (`tests/support`). bridge(stage 7):
-# the toy host's replaces it.
-patina-manifold = { path = "../patina-manifold" }
+# The host prelude the tests check scripts with (`tests/support`): the toy host's.
+patina-toy = { path = "../patina-toy" }
 # The engine's deterministic maths (`manifold-det` pins this version): the oracle the
 # maths runtime is compared with, bit for bit [P7].
 libm = "=0.2.16"

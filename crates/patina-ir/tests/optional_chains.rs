@@ -6,7 +6,7 @@
 mod support;
 
 use crate::support::{compile, diagnostics};
-use patina_interp::world::{PLAYER, World};
+use patina_interp::world::World;
 
 const CHAINS: &str = "struct Inner {
     points: int
@@ -24,7 +24,7 @@ struct Score {
     }
 }
 
-component Keep {
+actor Keep {
     var score: Score? = none
     var out = 0
 
@@ -70,7 +70,7 @@ struct Score {
     inner: Inner
 }
 
-component Keep {
+actor Keep {
     var score: Score? = none
     var out = 0
 
@@ -88,61 +88,13 @@ component Keep {
     assert!(d.iter().any(|d| d.code == "P0327"), "{codes:?}");
 }
 
-const PURSES: &str = "component Purse {
-    var coins = 0
-
-    pub fn add(n: int) {
-        coins += n
-    }
-}
-
-component Trap {
-    var out = 0
-    var kept: Purse? = none
-
-    pub fn touch(p: Player) {
-        if let purse = p.Purse {
-            purse.add(1)
-            out += 1
-        }
-        p.Purse?.add(10)
-        kept = p.Purse?
-        if let k = kept {
-            k.add(100)
-            out += 1000
-        }
-    }
-}
-";
-
-#[test]
-fn an_entity_is_asked_for_a_component_it_may_not_carry() {
-    let c = compile(PURSES);
-    for (carries, out, coins) in [(true, 1001, 111), (false, 0, 0)] {
-        let mut w = World::new(&c);
-        w.m.host.has = Box::new(move |comp, _| comp == "Purse" && carries);
-        w.call("Trap.touch", &PLAYER).unwrap();
-        assert_eq!(w.int("Trap", "out"), out, "carries a purse: {carries}");
-        assert_eq!(w.int("Purse", "coins"), coins, "carries a purse: {carries}");
-        // Each ask is of the player's body.
-        let asked: Vec<_> =
-            w.m.host
-                .log
-                .iter()
-                .filter(|e| e.name == "patina.has.Purse")
-                .collect();
-        assert_eq!(asked.len(), 3, "{asked:?}");
-        assert!(asked.iter().all(|e| e.args == vec![PLAYER[3]]), "{asked:?}");
-    }
-}
-
 #[test]
 fn a_var_keeps_a_component_only_as_an_optional_of_a_component_there_is() {
-    let src = "component Purse {
+    let src = "actor Purse {
     var coins = 0
 }
 
-component Keep {
+actor Keep {
     var a: Purse
     var b: Pruse? = none
 }
@@ -163,7 +115,7 @@ component Keep {
 
 const REASONS: &str = "enum BuyError { gone, own_listing, too_poor(need: int), bag_full }
 
-component Shop {
+actor Shop {
     var out = 0
 
     fn reason(n: int) -> BuyError {
@@ -196,7 +148,7 @@ fn a_case_without_values_compares_beside_cases_with_values() {
 fn a_case_with_values_and_two_values_still_do_not_compare() {
     let src = "enum BuyError { gone, too_poor(need: int) }
 
-component Shop {
+actor Shop {
     fn same(a: BuyError, b: BuyError) -> bool => a == b
     fn poor(a: BuyError) -> bool => a == .too_poor(5)
 }

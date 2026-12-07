@@ -173,9 +173,8 @@ const CHAINS: &[&str] = &[".", "?."];
 fn scripts() -> Vec<PathBuf> {
     let here = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut stack = vec![
-        here.join("../../examples"),
-        here.join("../../tests/mods"),
-        here.join("../patina-manifold/prelude"),
+        here.join("../../conformance/core"),
+        here.join("../../hosts/toy"),
     ];
     let mut out = Vec::new();
     while let Some(dir) = stack.pop() {
@@ -212,7 +211,7 @@ fn same_as_the_rules(src: &str, what: &str) {
 #[test]
 fn every_line_break_is_classed_as_the_rules_say() {
     let files = scripts();
-    assert!(files.len() > 100, "found only {} scripts", files.len());
+    assert!(files.len() >= 30, "found only {} scripts", files.len());
     let mut breaks = 0;
     for path in &files {
         let src = std::fs::read_to_string(path).unwrap();
@@ -236,7 +235,7 @@ fn every_line_break_is_classed_as_the_rules_say() {
         );
         breaks += src.matches('\n').count();
     }
-    assert!(breaks > 3000, "only {breaks} lines");
+    assert!(breaks > 500, "only {breaks} lines");
     for src in [
         "",
         "\n\n\n",

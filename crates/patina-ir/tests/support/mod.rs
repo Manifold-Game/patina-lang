@@ -1,23 +1,15 @@
 //! The front end these tests check scripts with (`patina_interp::front::Front`), over
-//! Manifold's prelude with `Fail`'s one case `other`: no host's fail codes.
-//!
-//! bridge(stage 8): the toy host's prelude replaces Manifold's here, and the
-//! dev-dependency on `patina-manifold` goes. These tests' scripts write Manifold's
-//! words (`component`, `entity`, its members), so they are rewritten at the cut, or
-//! move with Manifold where they test its lowering.
+//! the toy host's prelude and profile (`hosts/toy`): the scripts write its words
+//! (`actor`). Lowering a host's own constructs is that host's test.
 
 #![allow(dead_code)]
 
 use patina_interp::front::{Checked, Compiled, Front, Typed};
 use patina_sema::{Assets, Diagnostic};
 
-/// The front end over Manifold's prelude.
+/// The front end over the toy host's prelude.
 pub fn front() -> Front {
-    Front::new(
-        patina_manifold::bindings::prelude_text(&["other".into()]),
-        patina_manifold::bindings::surface(),
-        std::sync::Arc::new(patina_manifold::dialect::ManifoldDialect),
-    )
+    patina_toy::ToyHost.front()
 }
 
 /// [`Front::compile`] on [`front`].

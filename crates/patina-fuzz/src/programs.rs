@@ -492,8 +492,11 @@ fn stmt(out: &mut String, s: &S, d: usize) {
     }
 }
 
-/// The component's name.
+/// The unit's name.
 pub const COMPONENT: &str = "L";
+
+/// The declaration word of the unit the program is (the toy host's `actor`).
+pub const KIND: &str = "actor";
 
 impl Program {
     /// The program as a Patina script.
@@ -501,7 +504,7 @@ impl Program {
         FUNCS.with(|f| *f.borrow_mut() = self.funcs.clone());
         let mut out = String::new();
         out += "enum Kind { p, q, r }\n\nenum Oops { bad, worse }\n\nstruct Pt {\n    a: int\n    b: float\n}\n\n";
-        let _ = writeln!(out, "component {COMPONENT} {{");
+        let _ = writeln!(out, "{KIND} {COMPONENT} {{");
         for o in &self.outs {
             let zero = match o.ty {
                 Ty::Int => "0",

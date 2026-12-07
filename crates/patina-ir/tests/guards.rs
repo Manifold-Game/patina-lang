@@ -10,7 +10,7 @@ use patina_interp::world::World;
 
 const SRC: &str = "enum Seen { picked(kind: int, amount: int), killed(victim: int), other }
 
-component Book {
+actor Book {
     var got = 0
     var arm = 0
 

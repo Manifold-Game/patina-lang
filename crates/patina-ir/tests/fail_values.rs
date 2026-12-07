@@ -10,7 +10,7 @@ use patina_interp::world::World;
 
 const SRC: &str = "enum BuyError { gone, too_poor(need: int, have: int), bag_full }
 
-component Shop {
+actor Shop {
     var said = 0
     var got = 0
     var seen: Moment

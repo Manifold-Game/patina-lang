@@ -8,8 +8,8 @@
 //! Each stage's stack is measured ([`patina_depth::stack_used`]), not run on a small
 //! stack: a stage that grows past its share is a number in this test's failure, with
 //! every other stage's beside it, not a process that ended. The table is printed
-//! (`--nocapture`). Fails without an engine, as the backend's tests do
-//! (`PATINA_SKIP_ENGINE_TESTS=1` measures the rest).
+//! (`--nocapture`). The link is the toy host's generic backend's, on the shapes that
+//! don't wait.
 //!
 //! The same is measured on wasm32 by `depth-probe` (`probe-wasm.sh`).
 
@@ -22,12 +22,6 @@ use stages::{STAGES, backend, measure};
 #[test]
 fn every_stage_fits_its_share_of_the_stack_at_the_limit() {
     let backend = backend();
-    if backend.is_none() && std::env::var_os("PATINA_SKIP_ENGINE_TESTS").is_none_or(|v| v != "1") {
-        panic!(
-            "no engine: set PATINA_MANIFOLD_ENGINE to a Manifold checkout (or link one at engine/); \
-             PATINA_SKIP_ENGINE_TESTS=1 measures every stage but the link"
-        );
-    }
     let mut over = Vec::new();
     eprintln!("| Shape | Levels | Parse | Check | Lower | Link | Drop |");
     eprintln!("|---|---:|---:|---:|---:|---:|---:|");

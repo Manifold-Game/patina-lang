@@ -6,7 +6,7 @@ mod support;
 use crate::support::compile;
 use patina_interp::world::World;
 
-const SRC: &str = "component Keep {
+const SRC: &str = "actor Keep {
     var best: int? = none
     var ratio: float? = 0.5
     var name: string? = \"first\"
@@ -43,7 +43,7 @@ fn optional_vars_are_written_and_read() {
 #[test]
 fn what_stays_refused() {
     let src = "pub amount Coins
-component Bad {
+actor Bad {
     var coins: Coins? = none
     var many: [int]? = none
 }

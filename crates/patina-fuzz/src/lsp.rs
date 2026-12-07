@@ -1,5 +1,5 @@
 //! The language server over an in-memory mod: [`MemMods`] checks the editor's
-//! buffers with the real database against the engine's host bundle, so hover,
+//! buffers with the real database against a host's backend, so hover,
 //! definition, completion and rename see a real analysis of whatever text they get.
 
 use std::collections::BTreeMap;
@@ -211,7 +211,8 @@ fn random_change(rng: &mut Rng, version: i64, text: &str, vocab: &[String]) -> V
 }
 
 /// A session with the server: initialize, open `text` as [`URI`] (beside the other
-/// files `others`, each `scripts/<name>`), then rounds of random requests and edits.
+/// files `others`, each `scripts/<name>`), then rounds of random requests and edits,
+/// whose edits insert `words`.
 /// Every answer that says the server tripped over a bug (an internal error) is the
 /// failure; a panic the server swallows is caught by the runner.
 pub fn session(
@@ -219,10 +220,11 @@ pub fn session(
     assets: &Assets,
     text: &str,
     others: &[(String, String)],
+    words: &[String],
     seed: u64,
 ) -> Result<(), String> {
     let mut rng = Rng::new(seed);
-    let vocab = crate::corpus::vocabulary();
+    let vocab = words;
     let mut s = Server::new(Box::new(MemMods::new(backend, assets)));
     let mut out = s.handle(vec![request(
         0,

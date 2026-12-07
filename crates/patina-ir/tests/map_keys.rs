@@ -8,7 +8,7 @@ use crate::support::compile;
 use patina_interp::Val;
 use patina_interp::world::World;
 
-const SRC: &str = "component Book {
+const SRC: &str = "actor Book {
     var counts: [string: int] = [:]
     var got = 0
     var n = 0

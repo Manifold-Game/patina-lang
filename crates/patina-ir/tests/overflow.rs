@@ -8,11 +8,8 @@ use patina_sema::{Assets, HostPrelude, ItemCx, check_handler, file_items};
 use patina_syntax::{LineIndex, ast, parse_file};
 
 fn prelude() -> HostPrelude {
-    patina_sema::prelude::read(
-        "host event use(user: Entity)\n",
-        &patina_manifold::bindings::surface(),
-    )
-    .0
+    let toy = patina_toy::ToyHost;
+    patina_sema::prelude::read(patina_toy::PRELUDE, &toy.bundle().description.surface).0
 }
 
 /// How a run ended.
@@ -205,7 +202,7 @@ impl Machine<'_> {
 /// Run `r = <expr>` (or the statements `body`) over state `a` and `b`.
 fn run(body: &str, a: i64, b: i64) -> End {
     let src = format!(
-        "component C {{\n    var a = 0\n    var b = 0\n    var r = 0\n\n    on use(by: Player) {{\n        {body}\n    }}\n}}\n"
+        "actor C {{\n    var a = 0\n    var b = 0\n    var r = 0\n\n    on start {{\n        {body}\n    }}\n}}\n"
     );
     let parse = parse_file(&src);
     assert!(parse.errors.is_empty(), "{:?}", parse.errors);

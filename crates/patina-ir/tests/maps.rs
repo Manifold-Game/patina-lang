@@ -16,7 +16,7 @@ const SRC: &str = "struct Listing {
     sold: bool
 }
 
-component House {
+actor House {
     var listings: [int: Listing] = [:]
     var scores: [int: int] = [:]
     var next = 1
@@ -253,7 +253,7 @@ fn errors(src: &str) -> Vec<(&'static str, u32, String)> {
 #[test]
 fn what_a_map_is_not() {
     let e = errors(
-        "component M {
+        "actor M {
     var a: [float: int] = [:]
     var b: [int: int] = [1: 2]
     var c: [int: int] = [:]

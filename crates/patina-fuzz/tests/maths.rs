@@ -11,7 +11,7 @@ use patina_fuzz::{base_seed, cases};
 use patina_interp::Val;
 use patina_interp::world::World;
 
-const SRC: &str = "component M {
+const SRC: &str = "actor M {
     pub fn sin_of(x: float) -> float { return sin(x * 1rad) }
     pub fn cos_of(x: float) -> float { return cos(x * 1rad) }
     pub fn tan_of(x: float) -> float { return tan(x * 1rad) }

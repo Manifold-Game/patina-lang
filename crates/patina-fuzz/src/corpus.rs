@@ -1,7 +1,7 @@
-//! The real Patina text mutations start from: every script of `examples/` (the
-//! corpus, its mistakes and the decision examples), every script of `conformance/`,
-//! and every `patina` code block of the language reference (`docs/reference/`, its
-//! error catalogue included).
+//! The real Patina text mutations start from. A host's corpus is read from its
+//! repository with [`Corpus::read`]: its scripts, and the ```` ```patina ```` blocks of
+//! its Markdown pages. The core's ([`core`]) is the toy host's: the conformance cases
+//! (`conformance/core/`), its prelude and its example (`hosts/toy/`).
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -12,6 +12,84 @@ use std::sync::OnceLock;
 pub struct Entry {
     pub name: String,
     pub text: String,
+}
+
+/// The files mutations start from, and the words token soup is made of.
+#[derive(Clone, Debug, Default)]
+pub struct Corpus {
+    pub entries: Vec<Entry>,
+    /// Every distinct token the entries are written with (as the lossless lexer
+    /// splits it), whitespace aside.
+    pub words: Vec<String>,
+}
+
+impl Corpus {
+    /// Every `.pta` file under `scripts` and every ```` ```patina ```` block of the
+    /// `.md` pages under `pages`, each folder relative to `root`. Fails when fewer
+    /// than `least` entries are found: a corpus that is missing is no corpus.
+    pub fn read(root: &Path, scripts: &[&str], pages: &[&str], least: usize) -> Corpus {
+        let mut files = Vec::new();
+        for dir in scripts {
+            walk(&root.join(dir), "pta", &mut files);
+        }
+        let name_of = |p: &Path| {
+            p.strip_prefix(root)
+                .unwrap_or(p)
+                .to_string_lossy()
+                .replace('\\', "/")
+        };
+        let mut entries: Vec<Entry> = files
+            .iter()
+            .filter_map(|p| {
+                let text = std::fs::read_to_string(p).ok()?;
+                Some(Entry {
+                    name: name_of(p),
+                    text,
+                })
+            })
+            .collect();
+        let mut mds = Vec::new();
+        for dir in pages {
+            walk(&root.join(dir), "md", &mut mds);
+        }
+        for p in mds {
+            let Ok(md) = std::fs::read_to_string(&p) else {
+                continue;
+            };
+            let name = name_of(&p);
+            for (i, text) in code_blocks(&md).into_iter().enumerate() {
+                entries.push(Entry {
+                    name: format!("{name}#{i}"),
+                    text,
+                });
+            }
+        }
+        assert!(
+            entries.len() >= least,
+            "the corpus is missing: {} files found under {}",
+            entries.len(),
+            root.display()
+        );
+        let mut words = BTreeSet::new();
+        for e in &entries {
+            for t in patina_syntax::lex::lex(&e.text) {
+                if !t.text.trim().is_empty() && t.text.len() < 40 {
+                    words.insert(t.text);
+                }
+            }
+        }
+        Corpus {
+            entries,
+            words: words.into_iter().collect(),
+        }
+    }
+}
+
+/// The core's corpus, read once: the toy host's conformance cases, prelude and
+/// example.
+pub fn core() -> &'static Corpus {
+    static CORE: OnceLock<Corpus> = OnceLock::new();
+    CORE.get_or_init(|| Corpus::read(&crate::root(), &["conformance/core", "hosts/toy"], &[], 30))
 }
 
 fn walk(dir: &Path, ext: &str, out: &mut Vec<std::path::PathBuf>) {
@@ -49,71 +127,4 @@ pub fn code_blocks(md: &str) -> Vec<String> {
         }
     }
     out
-}
-
-fn load() -> Vec<Entry> {
-    let root = crate::root();
-    let mut files = Vec::new();
-    walk(&root.join("examples"), "pta", &mut files);
-    walk(&root.join("conformance"), "pta", &mut files);
-    let mut out: Vec<Entry> = files
-        .iter()
-        .filter_map(|p| {
-            let text = std::fs::read_to_string(p).ok()?;
-            let name = p
-                .strip_prefix(&root)
-                .unwrap_or(p)
-                .to_string_lossy()
-                .replace('\\', "/");
-            Some(Entry { name, text })
-        })
-        .collect();
-    let mut pages = Vec::new();
-    walk(&root.join("docs/reference"), "md", &mut pages);
-    for p in pages {
-        let Ok(md) = std::fs::read_to_string(&p) else {
-            continue;
-        };
-        let name = p
-            .strip_prefix(&root)
-            .unwrap_or(&p)
-            .to_string_lossy()
-            .replace('\\', "/");
-        for (i, text) in code_blocks(&md).into_iter().enumerate() {
-            out.push(Entry {
-                name: format!("{name}#{i}"),
-                text,
-            });
-        }
-    }
-    assert!(
-        out.len() > 100,
-        "the corpus is missing: {} files found under {}",
-        out.len(),
-        root.display()
-    );
-    out
-}
-
-/// The corpus, read once.
-pub fn all() -> &'static [Entry] {
-    static ALL: OnceLock<Vec<Entry>> = OnceLock::new();
-    ALL.get_or_init(load)
-}
-
-/// Every distinct token the corpus is written with (as the lossless lexer splits
-/// it), whitespace aside: the words token soup is made of.
-pub fn vocabulary() -> &'static [String] {
-    static WORDS: OnceLock<Vec<String>> = OnceLock::new();
-    WORDS.get_or_init(|| {
-        let mut set = BTreeSet::new();
-        for e in all() {
-            for t in patina_syntax::lex::lex(&e.text) {
-                if !t.text.trim().is_empty() && t.text.len() < 40 {
-                    set.insert(t.text);
-                }
-            }
-        }
-        set.into_iter().collect()
-    })
 }

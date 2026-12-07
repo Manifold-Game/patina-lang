@@ -1,5 +1,6 @@
-//! The differential guard of the word-agnostic parser: every source of the corpus
-//! (`examples/`, `conformance/`, `tests/mods/`) but the rejected fragments, parsed
+//! The differential guard of the word-agnostic parser: every source of the core's
+//! corpus (the toy host's `conformance/core/` and `hosts/toy/`; a host runs the same
+//! guard over its own) but the rejected fragments, parsed
 //! into the generic tree, gives back its text byte for byte; and every script that
 //! is no mistake and no fragment parses with no error, each declaration of the
 //! host's with its word.
@@ -53,7 +54,7 @@ fn may_fail(rel: &str) -> bool {
 fn every_corpus_source_round_trips_through_the_generic_tree() {
     let root = root();
     let mut files = Vec::new();
-    for dir in ["examples", "conformance", "tests/mods"] {
+    for dir in ["conformance/core", "hosts/toy"] {
         scripts(&root.join(dir), &mut files);
     }
     files.sort();
@@ -105,7 +106,7 @@ fn every_corpus_source_round_trips_through_the_generic_tree() {
         }
         clean += 1;
     }
-    assert!(read >= 300, "found only {read} corpus sources");
-    assert!(clean >= 100, "only {clean} sources parsed clean");
+    assert!(read >= 30, "found only {read} corpus sources");
+    assert!(clean >= 20, "only {clean} sources parsed clean");
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }

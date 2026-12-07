@@ -61,7 +61,7 @@ fn bytes_at(w: &World<'_>, ptr: Val, len: Val) -> String {
 /// Compile one component with a function for each case, over its string, call
 /// each, and compare.
 fn run(cases: &[(String, Case)]) {
-    let mut src = String::from("component S {\n");
+    let mut src = String::from("actor S {\n");
     for (i, (s, c)) in cases.iter().enumerate() {
         src.push_str(&format!(
             "    pub fn f{i}() -> {} {{\n        let s: string = {}\n        return {}\n    }}\n",
@@ -344,7 +344,7 @@ fn every_operation_agrees_with_rusts_strings() {
 /// returned [decisions, Lists].
 #[test]
 fn a_split_list_is_a_list_a_run_makes() {
-    const SRC: &str = "component Keys {
+    const SRC: &str = "actor Keys {
     var looped = 0
     var counted = 0
     var firsts = 0
@@ -610,7 +610,7 @@ fn a_module_carries_only_the_string_functions_it_calls() {
     };
     assert!(names(strings::used(&runtime::functions())).is_empty());
     let c = compile(
-        "component K {
+        "actor K {
     var n = 0
     pub fn look() {
         let key: string = \"a/b\"
@@ -626,7 +626,7 @@ fn a_module_carries_only_the_string_functions_it_calls() {
         "prefixes and suffixes are lowered in place"
     );
     let c = compile(
-        "component K {
+        "actor K {
     var n = 0
     pub fn look() {
         let key: string = \"a/b\"
@@ -647,7 +647,7 @@ fn a_module_carries_only_the_string_functions_it_calls() {
 /// `name`, text), each as `(code, message, help)`.
 fn refused(body: &str) -> Vec<(&'static str, String, String)> {
     let src = format!(
-        "component R {{\n    var n = 0\n    pub fn look() {{\n        let key: string = \"a/b\"\n        let name = \"{{n}} left\"\n{body}\n    }}\n}}\n"
+        "actor R {{\n    var n = 0\n    pub fn look() {{\n        let key: string = \"a/b\"\n        let name = \"{{n}} left\"\n{body}\n    }}\n}}\n"
     );
     crate::support::diagnostics(&src)
         .into_iter()
@@ -742,7 +742,7 @@ fn text_is_not_taken_apart() {
 fn a_split_list_keeps_the_list_rules() {
     let (code, _, _) = one("        let parts = key.split(by: \"/\")\n        n = parts[0].length");
     assert_eq!(code, "P0329", "an item by its place may be none");
-    let src = "component R {
+    let src = "actor R {
     var n = 0
     pub fn look() {
         let key: string = \"a/b\"

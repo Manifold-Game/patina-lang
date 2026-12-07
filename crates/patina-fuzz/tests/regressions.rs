@@ -39,7 +39,7 @@ fn runs_to(src: &str, want: &[(&str, u64)]) {
 #[test]
 fn a_literal_beside_an_exact_division() {
     runs_to(
-        "component L {
+        "actor L {
     var of0 = 0.0
     var of1 = 0.0
 
@@ -138,7 +138,7 @@ fn a_long_run_as_wasm() {
 #[test]
 fn a_nan_never_wins_max_or_min() {
     runs_to(
-        "component L {
+        "actor L {
     var of0 = 0.0
     var of1 = 0.0
     var of2 = 0.0
@@ -179,7 +179,7 @@ fn a_nan_never_wins_max_or_min() {
 #[test]
 fn a_string_is_indexed_by_character_on_every_path() {
     runs_to(
-        "component L {
+        "actor L {
     var ob0 = false
     var ob1 = false
     var ob2 = false

@@ -324,7 +324,7 @@ fn a_fault_in_a_check_that_can_fire_stays() {
 
 // ---- lowered code, run both ways ----
 
-const SRC: &str = "component K {
+const SRC: &str = "actor K {
     var out = 0
 
     pub fn arith(a: int, b: int) -> int {
@@ -554,7 +554,7 @@ fn constants_src() -> (String, Vec<String>) {
         "4611686018427387904",
         "9223372036854775807",
     ];
-    let mut src = String::from("component C {\n    var out = 0\n");
+    let mut src = String::from("actor C {\n    var out = 0\n");
     let mut names = Vec::new();
     for (i, k) in ks.iter().enumerate() {
         let forms = [
@@ -609,7 +609,7 @@ fn a_power_of_two_is_a_shift_and_a_mask() {
     assert!(!pir.contains("RemS"), "{pir}");
     assert!(!pir.contains("DivS"), "{pir}");
     // The decided examples [B8].
-    let src = "component D {\n    pub fn d(a: int) -> int { return a div 16 }\n    pub fn r(a: int) -> int { return a % 16 }\n}\n";
+    let src = "actor D {\n    pub fn d(a: int) -> int { return a div 16 }\n    pub fn r(a: int) -> int { return a % 16 }\n}\n";
     let c = compile(src);
     let one = |q: &str| end(World::new(&c).call(q, &[Val::I64(-1)]));
     assert_eq!(one("D.d"), End::Vals(vec![-1]));
@@ -618,7 +618,7 @@ fn a_power_of_two_is_a_shift_and_a_mask() {
 
 #[test]
 fn a_counter_below_a_bound_is_not_checked() {
-    let src = "component W {
+    let src = "actor W {
     pub fn below(most: int, limit: float) -> int {
         var i = 0
         var z = 0.0
@@ -689,7 +689,7 @@ const CALLS: &str = "struct V {
     }
 }
 
-component S {
+actor S {
     var out = 0
 
     pub fn spring(count: int) -> int {

@@ -4,10 +4,10 @@
 //! Two properties, each a test file of this crate:
 //!
 //! - **Never crash** (`tests/never_crash.rs`): the lexer, the parser, the formatter,
-//!   the checker and lowering, a whole build against the engine's host bundle, and the
+//!   the checker and lowering, a whole build against a host's backend, and the
 //!   language server's requests never panic, hang or overflow the stack, on any text.
 //!   Inputs are random bytes, token soup from the corpus's own words, and mutations of
-//!   the real corpus (`examples/`, `conformance/`, the reference's code blocks).
+//!   the real corpus (the core's: the toy host's `conformance/core/` and `hosts/toy/`).
 //! - **Differential** (`tests/differential.rs`): generated programs that check, run
 //!   three ways (the PIR interpreter, the same PIR with the optimiser off, and the
 //!   wasm the backend makes in a separate wasm interpreter), give the same results,
@@ -22,14 +22,17 @@
 //!
 //! - [`rng`]: the seeded generator.
 //! - [`corpus`]: the real Patina text the mutations start from.
+//! - [`campaign`]: seeded cases from a corpus, run by a stage, failures minimised.
 //! - [`mutate`]: random bytes, token soup and mutations.
 //! - [`runner`]: one case on a thread with the compiler's stack and a deadline; panics
 //!   caught even where the code under test swallows them; minimising.
-//! - [`stages`]: each stage under test, as a function of the text.
+//! - [`stages`]: each stage under test, as a function of the text, on the toy host
+//!   (a host fuzzes its own backend with the same stages and [`campaign`]).
 //! - [`lsp`]: a language server over an in-memory mod, and its requests.
 //! - [`programs`]: well-typed programs and the oracle's answers.
 //! - [`exec`]: a compiled program run in the interpreter and in wasm.
 
+pub mod campaign;
 pub mod corpus;
 pub mod exec;
 pub mod lsp;

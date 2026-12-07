@@ -13,7 +13,7 @@ const SRC: &str = "struct Pair {
     b: int
 }
 
-component Book {
+actor Book {
     var total = 0
     var rows = 0
     var last = 0

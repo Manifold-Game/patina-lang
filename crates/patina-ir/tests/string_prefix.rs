@@ -7,7 +7,7 @@ use crate::support::compile;
 use patina_interp::Val;
 use patina_interp::world::World;
 
-const SRC: &str = "component Keys {
+const SRC: &str = "actor Keys {
     var starts = 0
     var found = 0
 
