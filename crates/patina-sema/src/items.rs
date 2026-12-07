@@ -3809,7 +3809,7 @@ pub fn glue_targets(
                 if let Some(g) = &mut components[gi].glue_for {
                     g.block = Some(key);
                 }
-                Ty::FoundBlock
+                Ty::FoundHandle
             }
             (None, None) => {
                 let own = components
@@ -3948,14 +3948,14 @@ fn no_component_param(
 /// Whether `c` is a glue mod's holder for a dependency's component that was found:
 /// what offers its traits for that component's type [X3; crossmod-1 G].
 pub fn is_glue(c: &UnitSig) -> bool {
-    c.glue_for.is_some() && matches!(c.holder, Holder::Extend(Ty::Remote(_) | Ty::FoundBlock))
+    c.glue_for.is_some() && matches!(c.holder, Holder::Extend(Ty::Remote(_) | Ty::FoundHandle))
 }
 
 /// Whether `c` is a glue mod's holder for a dependency's block type: what offers
 /// its traits for that type, run on one of its blocks [X3; the owner's decision,
 /// 2026-12-05]. Its type's key is its [`Glue::block`].
-pub fn is_glue_block(c: &UnitSig) -> bool {
-    is_glue(c) && c.holder == Holder::Extend(Ty::FoundBlock)
+pub fn is_glue_handle(c: &UnitSig) -> bool {
+    is_glue(c) && c.holder == Holder::Extend(Ty::FoundHandle)
 }
 
 /// What only the whole mod can say of its declarations: each struct has what its

@@ -477,11 +477,12 @@ pub enum Ty {
     /// type's key: the cell's value as read, whose properties are read as the
     /// type's definition gives them [B6; blocks-1]. No type a script writes.
     BlockState(Interned<String>),
-    /// A block in the world that a query found (`thing.block`): its type's offer
-    /// id and its cell, the thing's lasting form [X3, X5]. Asked whether it is a
-    /// block type (`.Conveyor`, the same block or none) and where it is
-    /// (`.position`, its centre). No type a script writes.
-    FoundBlock,
+    /// A unit of a per-handle kind ([`patina_host::surface::KindClass::PerHandle`])
+    /// that a query found, as a thing's handle part (`thing.<kind word>`): its
+    /// type's offer id and its cell, the thing's lasting form [X3, X5]. What else it
+    /// is asked (its type, where it is) is the host's dialect's to say
+    /// ([`crate::dialect::Query::Member`]). No type a script writes.
+    FoundHandle,
     /// A value that may be missing (`Task?`, `Team?`) [F1].
     Opt(Interned<Ty>),
     /// `none` before the context says what it is missing.
@@ -855,6 +856,11 @@ pub trait Names {
     fn host_named(&self, name: &str) -> String {
         crate::diag::host_named(crate::diag::HostWords::NEUTRAL, name)
     }
+    /// What a message calls a [`Ty::FoundHandle`]: the host's word for its
+    /// per-handle kind, or `handle`.
+    fn found_handle(&self) -> String {
+        "handle".into()
+    }
 }
 
 /// [`Names`] as an editor shows them outside a message: a host's type the mod's own
@@ -891,6 +897,9 @@ impl<N: Names> Names for Shown<N> {
     fn host_named(&self, name: &str) -> String {
         crate::diag::plain(&self.0.host_named(name))
     }
+    fn found_handle(&self) -> String {
+        self.0.found_handle()
+    }
 }
 
 impl Ty {
@@ -909,6 +918,7 @@ impl Ty {
             Ty::Squared(t) => format!("squared {}", t.name(n)),
             Ty::Payload(p) if n.hidden(self) => n.host_named(&p.name),
             Ty::Struct(s) if n.hidden(self) => n.host_named(&s.name),
+            Ty::FoundHandle => n.found_handle(),
             other => other.to_string(),
         }
     }
@@ -981,7 +991,7 @@ impl fmt::Display for Ty {
             Ty::Conserved(_) => "{conserved}",
             Ty::Task => "Task",
             Ty::BlockState(k) => return write!(f, "@{} as read", **k),
-            Ty::FoundBlock => "block",
+            Ty::FoundHandle => "{found handle}",
             Ty::Opt(t) => return write!(f, "{t}?"),
             Ty::None => "none",
             Ty::Unit => "nothing",

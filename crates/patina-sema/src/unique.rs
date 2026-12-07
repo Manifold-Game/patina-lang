@@ -2078,10 +2078,7 @@ impl Pass<'_> {
             | ExprKind::ToFloat(x)
             | ExprKind::VecOp(_, x)
             | ExprKind::ThingEntity(x)
-            | ExprKind::ThingBlock(x)
-            | ExprKind::BlockAs { value: x, .. }
-            | ExprKind::BlockCentre(x)
-            | ExprKind::BlockCell(x)
+            | ExprKind::ThingHandle(x)
             | ExprKind::ThingOn(x, _)
             | ExprKind::OwnThing { entity: x, .. }
             | ExprKind::ComponentOn(x, _)
