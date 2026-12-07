@@ -43,7 +43,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use patina_ir::build::{FnBuilder, i32c, i64c, l};
 use patina_ir::frame::FrameLayout;
-use patina_ir::lower::{HANDLER_PREFIX, START_TASK, has_component, task_rt};
+use patina_ir::lower::{HANDLER_PREFIX, START_TASK, task_rt};
 use patina_ir::{
     BinOp, Callee, Expr, Function, Inst, Local, MemTy, Module, Operand, ValTy, runtime,
 };
@@ -372,7 +372,7 @@ pub(super) fn kept_carrier_fns(m: &Module) -> Vec<Function> {
 /// `patina.has.<Unit>(handle) -> bool`: whether the host holds the unit's state for
 /// the handle, as `guest.instances.load` answers.
 fn has_fn(m: &mut Module, unit: &str) -> Function {
-    let mut b = FnBuilder::new(has_component(unit), vec![ValTy::I64], vec![ValTy::I32]);
+    let mut b = FnBuilder::new(format!("{HAS}{unit}"), vec![ValTy::I64], vec![ValTy::I32]);
     let (name, len) = data(m, unit);
     let handle = l(b.param(0));
     let r = b.call_fn(keep::LOAD, vec![name, len, handle], &[ValTy::I32; 3]);
