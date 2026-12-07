@@ -632,7 +632,7 @@ pub fn struct_change(
         }
         None => (
             "a struct's function changes nothing.".to_string(),
-            "Do this in a component, whose state it is.".to_string(),
+            "Do this in a function of what holds the state.".to_string(),
         ),
     };
     let d = Diagnostic::error(

@@ -629,7 +629,7 @@ impl Pass<'_> {
                 ),
             };
             let d = Diagnostic::error("P0720", at, message).help(
-                "Hand it on where the value is held, outside the struct's function: a component's function can take it.",
+                "Hand it on where the value is held, outside the struct's function: a function of what holds it can take it.",
             );
             return self.say(0, at, d);
         }

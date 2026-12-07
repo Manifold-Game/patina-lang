@@ -1009,6 +1009,16 @@ pub struct Glue {
 }
 
 impl UnitSig {
+    /// The word a message says for this unit: its kind's word in `prelude`'s profile
+    /// (`component` or `block` on Manifold, `actor` on the toy), else the host's noun
+    /// for a unit ([`crate::surface::Words::noun`]).
+    pub fn noun<'p>(&self, prelude: &'p HostPrelude) -> &'p str {
+        self.holder
+            .kind()
+            .and_then(|k| k.word(prelude.words().0))
+            .unwrap_or_else(|| prelude.words().noun("holder"))
+    }
+
     /// Its name in its own mod: `Conveyor` of a dependency's component the mod holds
     /// as `beltworks.Conveyor` ([`HostPrelude::dep_components`]) [X1].
     pub fn local_name(&self) -> &str {
@@ -2494,7 +2504,7 @@ fn rest_refused(dots: &SyntaxToken) -> Diagnostic {
     Diagnostic::error(
         "P0319",
         dots.range,
-        "only a function of the mod's components and structs takes any number of values",
+        "only a function of one of the mod's own types takes any number of values",
     )
     .help("a handler, an event, a request, an enum's case or a trait's function takes each value by name")
 }
@@ -3909,10 +3919,14 @@ fn no_component_param(
         return Diagnostic::error(
             "P0201",
             at,
-            format!("`{name}` is `{m}`'s component, and a parameter takes only this mod's own"),
+            format!(
+                "`{name}` is `{m}`'s {}, and a parameter takes only this mod's own",
+                c.noun(prelude)
+            ),
         )
         .help(format!(
-            "take the entity that carries it, `e: Entity with {name}`, and reach it there as `e.{local}`"
+            "take the {} that carries it, `e: Entity with {name}`, and reach it there as `e.{local}`",
+            prelude.words().noun("carrier")
         ));
     }
     let mut d = crate::diag::common::no_type(at, name);
@@ -3966,8 +3980,9 @@ pub fn check_mod(
                     "P0404",
                     c.name_range,
                     format!(
-                        "`{}` is already a type's name, so a component can't take it",
-                        c.name
+                        "`{}` is already a type's name, so {} can't take it",
+                        c.name,
+                        crate::surface::a(c.noun(prelude))
                     ),
                 ),
             ));
@@ -4228,8 +4243,11 @@ fn needs_and_events(prelude: &HostPrelude, components: &[UnitSig]) -> Vec<(Strin
                 .iter()
                 .filter(|c| c.is_attached())
                 .map(|c| c.name.as_str());
-            let mut d =
-                Diagnostic::error("P0210", *range, format!("there is no component `{name}`"));
+            let mut d = Diagnostic::error(
+                "P0210",
+                *range,
+                format!("there is no {} `{name}`", prelude.words().noun("holder")),
+            );
             if let Some(close) = closest(name, known) {
                 d = d.help(format!("did you mean `{close}`?"));
             }
@@ -4259,7 +4277,11 @@ fn needs_and_events(prelude: &HostPrelude, components: &[UnitSig]) -> Vec<(Strin
                         Diagnostic::error(
                             "P0407",
                             *range,
-                            format!("a component var keeps a `{name}` as `{name}?`: it is `none` until code sets it, and again once its entity is gone"),
+                            format!(
+                                "{} var keeps a `{name}` as `{name}?`: it is `none` until code sets it, and again once its {} is gone",
+                                crate::surface::a(c.noun(prelude)),
+                                prelude.words().noun("carrier")
+                            ),
                         )
                         .help(format!("write `var {}: {name}? = none`", v.name)),
                     ));
@@ -4294,8 +4316,11 @@ fn needs_and_events(prelude: &HostPrelude, components: &[UnitSig]) -> Vec<(Strin
                 {
                     continue;
                 }
-                let mut d =
-                    Diagnostic::error("P0210", *range, format!("there is no component `{name}`"));
+                let mut d = Diagnostic::error(
+                    "P0210",
+                    *range,
+                    format!("there is no {} `{name}`", prelude.words().noun("holder")),
+                );
                 if let Some(close) = closest(name, known()) {
                     d = d.help(format!("did you mean `{close}`?"));
                 }
@@ -4358,12 +4383,13 @@ fn needs_and_events(prelude: &HostPrelude, components: &[UnitSig]) -> Vec<(Strin
                     ));
                     continue;
                 }
+                let words = prelude.words();
                 let d = match components.iter().find(|x| x.name == *name) {
                     Some(x) => Diagnostic::error(
                         "P0210",
                         *range,
                         format!(
-                            "`{name}` is {}, not a component",
+                            "`{name}` is {}, not {}",
                             match x.holder {
                                 Holder::Struct(_) => "a struct".to_string(),
                                 Holder::Kind(k) if k.class() == KindClass::PerHandle => {
@@ -4371,13 +4397,18 @@ fn needs_and_events(prelude: &HostPrelude, components: &[UnitSig]) -> Vec<(Strin
                                     format!("{} type", crate::surface::a(word))
                                 }
                                 _ => "a type".to_string(),
-                            }
+                            },
+                            crate::surface::a(words.noun("holder")),
                         ),
                     )
-                    .help("`with` names components: what an entity carries"),
+                    .help(format!(
+                        "`with` names {}: what {} carries",
+                        words.noun("holders"),
+                        crate::surface::a(words.noun("carrier"))
+                    )),
                     None if prelude.component_clash(name).is_some() => {
                         let (a, b) = prelude.component_clash(name).unwrap_or_default();
-                        clash_error(name, "component", a, b, *range)
+                        clash_error(name, words.noun("holder"), a, b, *range)
                     }
                     None => {
                         let known = components
@@ -4387,7 +4418,7 @@ fn needs_and_events(prelude: &HostPrelude, components: &[UnitSig]) -> Vec<(Strin
                         let d = Diagnostic::error(
                             "P0210",
                             *range,
-                            format!("there is no component `{name}`"),
+                            format!("there is no {} `{name}`", words.noun("holder")),
                         );
                         match closest(name, known) {
                             Some(close) => d.help(format!("did you mean `{close}`?")),
@@ -4473,7 +4504,13 @@ fn needs_and_events(prelude: &HostPrelude, components: &[UnitSig]) -> Vec<(Strin
             if let Some((a, b)) = prelude.component_clash(&n.component) {
                 out.push((
                     c.file.clone(),
-                    clash_error(&n.component, "component", a, b, n.component_range),
+                    clash_error(
+                        &n.component,
+                        prelude.words().noun("holder"),
+                        a,
+                        b,
+                        n.component_range,
+                    ),
                 ));
                 continue;
             }
@@ -4484,7 +4521,11 @@ fn needs_and_events(prelude: &HostPrelude, components: &[UnitSig]) -> Vec<(Strin
             let mut d = Diagnostic::error(
                 "P0210",
                 n.component_range,
-                format!("there is no component `{}`", n.component),
+                format!(
+                    "there is no {} `{}`",
+                    prelude.words().noun("holder"),
+                    n.component
+                ),
             );
             if let Some(close) = closest(&n.component, known) {
                 d = d.help(format!("did you mean `{close}`?"));
@@ -4833,11 +4874,12 @@ pub fn check_traits(prelude: &HostPrelude, components: &[UnitSig]) -> Vec<(Strin
             let what = format!("`{}` offers no trait's function that acts", f.name);
             let help = match c.holder {
                 Holder::Struct(_) => {
-                    "Remove `acts`. A struct's other functions only work things out."
+                    "Remove `acts`. A struct's other functions only work things out.".to_string()
                 }
-                _ => {
-                    "Remove `acts`. A component's own functions may change it already; `acts` says a trait's function may."
-                }
+                _ => format!(
+                    "Remove `acts`. {}'s own functions may change it already; `acts` says a trait's function may.",
+                    capitalize(&crate::surface::a(c.noun(prelude)))
+                ),
             };
             out.push((
                 c.file.clone(),
@@ -5111,7 +5153,7 @@ fn type_name_check(kind: &str, name: &SyntaxToken, diags: &mut Vec<Diagnostic>) 
             name.range,
             format!("{kind} names are Capitalized: `{}`", name.text),
         )
-        .help("types and components start with a capital letter; values, fields and functions with a small one")
+        .help("types and the declarations that make them start with a capital letter; values, fields and functions with a small one")
         .fix(format!("rename it `{fixed}`"), name.range, fixed),
     );
 }
@@ -5331,7 +5373,7 @@ fn var_sig_in(
                             "P0407",
                             at,
                             format!(
-                                "a component var can't be {}: an item's id lasts the session, and a reload may change it",
+                                "this var can't be {}: an item's id lasts the session, and a reload may change it",
                                 a_type(cx.prelude, ty)
                             ),
                         )
@@ -5344,7 +5386,7 @@ fn var_sig_in(
                         "P0407",
                         at,
                         format!(
-                            "a component var can't be {}: a cue is the machine's that played it",
+                            "this var can't be {}: a cue is the machine's that played it",
                             a_type(cx.prelude, ty)
                         ),
                     )
@@ -5363,7 +5405,7 @@ fn var_sig_in(
                     Diagnostic::error(
                         "P0407",
                         at,
-                        "a component var can't keep a map by item ids: an item's id lasts the session, and a reload may change it",
+                        "this var can't keep a map by item ids: an item's id lasts the session, and a reload may change it",
                     )
                     .help("pass the id on as you run (`holder.Tracker.saw(item: item.id)`)"),
                 );
@@ -5379,7 +5421,7 @@ fn var_sig_in(
                 diags.push(Diagnostic::error(
                     "P0407",
                     at,
-                    format!("a component var can't be {what} in this compiler yet"),
+                    format!("this var can't be {what} in this compiler yet"),
                 ));
                 None
             }
@@ -5503,7 +5545,7 @@ fn var_sig_in(
                 diags.push(Diagnostic::error(
                     "P0407",
                     range,
-                    format!("a component var can't be {} in this compiler yet", vty.a()),
+                    format!("this var can't be {} in this compiler yet", vty.a()),
                 ));
                 return None;
             }
@@ -8157,7 +8199,10 @@ pub fn clash_error(name: &str, kind: &str, a: &str, b: &str, at: TextRange) -> D
     Diagnostic::error(
         "P0609",
         at,
-        format!("`{name}` is a {kind} of both `{a}` and `{b}`, so this can't say which."),
+        format!(
+            "`{name}` is {} of both `{a}` and `{b}`, so this can't say which.",
+            crate::surface::a(kind)
+        ),
     )
     .help(format!(
         "Say which: `{0}.{name}`, or name one for this file with `import {0}.{name} as …` at its top.",
@@ -8653,7 +8698,10 @@ fn handler_sig(
                     "`{component}` has no settings, so `settings_changed` never comes"
                 ),
             )
-            .help("a component hears it when one of its own `let` settings is tuned, reset, given a new default or cleared"),
+            .help(format!(
+                "{} hears it when one of its own `let` settings is tuned, reset, given a new default or cleared",
+                crate::surface::a(sig.noun(prelude))
+            )),
         );
         return None;
     }
@@ -8717,9 +8765,10 @@ fn handler_sig(
         }
         if let Some(p) = h.params().next() {
             diags.push(
-                crate::diag::common::given_nothing(p.range(), "on start").help(
-                    "write `on start { … }`: the component's own vars and `entity` are there",
-                ),
+                crate::diag::common::given_nothing(p.range(), "on start").help(format!(
+                    "write `on start {{ … }}`: the {}'s own vars and `entity` are there",
+                    sig.noun(prelude)
+                )),
             );
         }
         return Some(HandlerSig {

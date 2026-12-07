@@ -1279,6 +1279,21 @@ fn error_expr(range: TextRange) -> Expr {
     }
 }
 
+impl<'a> Cx<'a> {
+    /// The host's noun for `role` in a message ([`crate::surface::Words::noun`]):
+    /// `holder` reads `component` on Manifold and `actor` on the toy.
+    fn noun(&self, role: &str) -> &'a str {
+        let prelude: &'a HostPrelude = self.cx.prelude;
+        prelude.words().noun(role)
+    }
+
+    /// The word a message says for the unit whose code this is ([`UnitSig::noun`]).
+    fn unit_noun(&self) -> &'a str {
+        let unit = <Self as crate::dialect::BodyChecker>::unit(self);
+        unit.noun(self.cx.prelude)
+    }
+}
+
 impl Cx<'_> {
     /// The host's carrier type (Manifold's `Entity`).
     fn carrier(&self) -> Ty {
@@ -1926,7 +1941,8 @@ impl Cx<'_> {
                     );
                 } else {
                     d = d.help(format!(
-                        "declare it in the component: `event {}`",
+                        "declare it in the {}: `event {}`",
+                        self.unit_noun(),
                         name.text
                     ));
                 }
@@ -2474,11 +2490,12 @@ impl Cx<'_> {
         if !item.is_a_carrier() {
             let h = self.a(item);
             let at = t.range();
+            let holders = self.noun("holders");
             self.report(diag(|| {
                 Diagnostic::error(
                     "P0906",
                     at,
-                    format!("only an entity carries components, and this loop's items are {h}"),
+                    format!("only an entity carries {holders}, and this loop's items are {h}"),
                 )
                 .help("take the `with` out")
             }));
@@ -3700,11 +3717,13 @@ impl Cx<'_> {
                     return None;
                 };
                 let name = field.text.clone();
+                let unit = self.unit_noun();
                 self.report(diag(|| {
-                    Diagnostic::error("P0204", t.range, "members are used by their bare name")
-                        .help(format!(
-                            "write `{name}`, not `self.{name}`: `self` only passes the whole component"
-                        ))
+                    Diagnostic::error("P0204", t.range, "members are used by their bare name").help(
+                        format!(
+                            "write `{name}`, not `self.{name}`: `self` only passes the whole {unit}"
+                        ),
+                    )
                 }));
                 None
             }
@@ -3837,6 +3856,7 @@ impl Cx<'_> {
         }
         if let (Ty::Thing(t), Ty::Struct(_)) = (want.inner().unwrap_or(want), e.ty) {
             let name = self.cx.prelude.trait_name(t);
+            let holder = self.noun("holder");
             self.report(diag(|| {
                 Diagnostic::error(
                     "P0437",
@@ -3845,7 +3865,7 @@ impl Cx<'_> {
                         "A struct can't be held as a `{name}`: no struct offers it, so it holds only a thing found in the world."
                     ),
                 )
-                .help(format!("A `{name}` here is an entity's component that offers it, as `world.all({name})` finds them."))
+                .help(format!("A `{name}` here is an entity's {} that offers it, as `world.all({name})` finds them.", holder))
             }));
             return;
         }
@@ -4404,13 +4424,14 @@ impl Cx<'_> {
             if self.by_its_mod(on.ty, m, &id, name) {
                 let Some(ci) = self.mod_component(&id, &name.text) else {
                     let written = id.replace('-', "_");
+                    let holder = self.noun("holder");
                     self.report(diag(|| {
                         Diagnostic::error(
                             "P0438",
                             name.range,
-                            format!("`{written}` has no component `{}`.", name.text),
+                            format!("`{written}` has no {holder} `{}`.", name.text),
                         )
-                        .help("a mod's component is named by its mod when it is a `pub component` of that mod")
+                        .help(format!("a mod's {holder} is named by its mod when it is a `pub` one of that mod"))
                     }));
                     return error_expr(range);
                 };
@@ -4471,8 +4492,10 @@ impl Cx<'_> {
                 name.text, name.text
             ),
             (c, None) if c.is_a_carrier() => format!(
-                "`{}?` asks an entity for a component or the thing of a trait on it, and `{}` is neither",
-                name.text, name.text
+                "`{}?` asks an entity for {} or the thing of a trait on it, and `{}` is neither",
+                name.text,
+                crate::surface::a(self.noun("holder")),
+                name.text
             ),
             (ty, _) => format!(
                 "`{}?` asks an entity, and this is {}",
@@ -4480,10 +4503,11 @@ impl Cx<'_> {
                 self.a(ty)
             ),
         };
+        let holder = self.noun("holder");
         self.report(diag(|| {
-            Diagnostic::error("P0229", name.range, what).help(
-                "`x.Name?` is the component `Name` on entity `x`, or the thing on it that offers a `pub` trait, or none",
-            )
+            Diagnostic::error("P0229", name.range, what).help(format!(
+                "`x.Name?` is the {holder} `Name` on entity `x`, or the thing on it that offers a `pub` trait, or none",
+            ))
         }));
         error_expr(range)
     }
@@ -6170,13 +6194,14 @@ impl Cx<'_> {
             {
                 ok = false;
                 let w = w.clone();
+                let (holder, holders) = (self.noun("holder"), self.noun("holders"));
                 self.report(diag(|| {
                     Diagnostic::error(
                         "P0201",
                         at,
-                        format!("there is no component `{w}` in this mod"),
+                        format!("there is no {holder} `{w}` in this mod"),
                     )
-                    .help("a pattern's `with` names the mod's own components")
+                    .help(format!("a pattern's `with` names the mod's own {holders}"))
                 }));
             }
         }
@@ -6531,12 +6556,14 @@ impl Cx<'_> {
             || self.component.glue_for.is_some()
         {
             let client = self.component.client.is_some();
+            let holder = self.noun("holder");
             self.report(diag(|| {
-                let d = Diagnostic::error("P0204", t.range, "`self` is a component's own code's");
+                let a = crate::surface::a(holder);
+                let d = Diagnostic::error("P0204", t.range, format!("`self` is {a}'s own code's"));
                 if client {
-                    d.help("client code reads its own members by their bare names, and hands no component on")
+                    d.help(format!("client code reads its own members by their bare names, and hands no {holder} on"))
                 } else {
-                    d.help("`self` stands for the whole component in a component's code: here there is none")
+                    d.help(format!("`self` stands for the whole {holder} in {a}'s code: here there is none"))
                 }
             }));
             return error_expr(range);
@@ -6573,11 +6600,10 @@ impl Cx<'_> {
             return false;
         }
         let name = member.text.clone();
+        let unit = self.unit_noun();
         self.report(diag(|| {
             Diagnostic::error("P0204", t.range, "members are used by their bare name").help(
-                format!(
-                    "write `{name}`, not `self.{name}`: `self` only passes the whole component"
-                ),
+                format!("write `{name}`, not `self.{name}`: `self` only passes the whole {unit}"),
             )
         }));
         true
@@ -7598,7 +7624,10 @@ impl Cx<'_> {
             return say(
                 self,
                 range,
-                "`add` takes one of this mod's components, by its name".into(),
+                format!(
+                    "`add` takes one of this mod's {}, by its name",
+                    self.noun("holders")
+                ),
                 Some("as in `team.add(QuestProgress)`"),
             );
         };
@@ -7630,7 +7659,11 @@ impl Cx<'_> {
                 return say(
                     self,
                     t.range,
-                    format!("there is no component `{}` in this mod", t.text),
+                    format!(
+                        "there is no {} `{}` in this mod",
+                        self.noun("holder"),
+                        t.text
+                    ),
                     None,
                 );
             }
@@ -7640,8 +7673,9 @@ impl Cx<'_> {
                 self,
                 t.range,
                 format!(
-                    "`{}` has settings, which are set where it is placed: `add` takes a component without settings in this compiler",
-                    t.text
+                    "`{}` has settings, which are set where it is placed: `add` takes {} without settings in this compiler",
+                    t.text,
+                    crate::surface::a(self.noun("holder"))
                 ),
                 None,
             );
@@ -7721,11 +7755,12 @@ impl Cx<'_> {
         let what = match args.first().and_then(|a| a.value()) {
             Some(first) => self.query_of(first),
             None => {
+                let holder = crate::surface::a(self.noun("holder"));
                 self.report(diag(|| {
                     Diagnostic::error(
                         "P0912",
                         n.range,
-                        "`world.all` needs what to find: a component or a trait",
+                        format!("`world.all` needs what to find: {holder} or a trait"),
                     )
                     .help("as in `world.all(Freezable)`")
                 }));
@@ -7792,12 +7827,14 @@ impl Cx<'_> {
     /// before the type (`beltworks.Conveyor`) is one this mod depends on, or the
     /// one error is at the mod's name [X1].
     fn query_of(&mut self, first: ast::Expr<'_>) -> Option<QueryOf> {
+        let holder = self.noun("holder");
         let neither = |name: &str| {
             Diagnostic::error(
                 "P0912",
                 first.range(),
                 format!(
-                    "`world.all` finds things by a component or a trait, and `{name}` is neither."
+                    "`world.all` finds things by {} or a trait, and `{name}` is neither.",
+                    crate::surface::a(holder)
                 ),
             )
         };
@@ -7845,7 +7882,7 @@ impl Cx<'_> {
                     Diagnostic::error(
                         "P0912",
                         name.range,
-                        format!("`{}` has no component or trait `{}`", q.text, name.text),
+                        format!("`{}` has no {holder} or trait `{}`", q.text, name.text),
                     )
                 }));
                 return None;
@@ -7888,7 +7925,7 @@ impl Cx<'_> {
                 Diagnostic::error(
                     "P0912",
                     name.range,
-                    format!("there is no component or trait `{}`", name.text),
+                    format!("there is no {holder} or trait `{}`", name.text),
                 )
             }
         }));
@@ -7909,11 +7946,12 @@ impl Cx<'_> {
             Some(first) if args.len() == 1 => self.query_of(first),
             _ => {
                 self.args_alone(call);
+                let holder = crate::surface::a(self.noun("holder"));
                 self.report(diag(|| {
                     Diagnostic::error(
                         "P0912",
                         n.range,
-                        "`world.count` takes what to count: a component or a trait",
+                        format!("`world.count` takes what to count: {holder} or a trait"),
                     )
                     .help("as in `world.count(Enemy)`")
                 }));
@@ -8200,7 +8238,13 @@ impl Cx<'_> {
     /// P0609 for a component's name two dependencies share, written bare [X1].
     fn component_clash(&self, name: &str, at: TextRange) -> Option<Diagnostic> {
         let (a, b) = self.cx.prelude.component_clash(name)?;
-        Some(crate::items::clash_error(name, "component", a, b, at))
+        Some(crate::items::clash_error(
+            name,
+            self.noun("holder"),
+            a,
+            b,
+            at,
+        ))
     }
 
     /// P0210 for `name`, which no component has: what it is instead, or the
@@ -8482,11 +8526,12 @@ impl Cx<'_> {
     /// on, reached as any component on another entity is [M1].
     fn world_component(&mut self, world: Box<Expr>, ci: u16, range: TextRange) -> Expr {
         let Some(carrier) = self.cx.prelude.member(world.ty, "carrier").cloned() else {
+            let holders = self.noun("holders");
             self.report(diag(|| {
                 Diagnostic::error(
                     "P0909",
                     range,
-                    "a world's components can't be reached on this host yet",
+                    format!("a world's {holders} can't be reached on this host yet"),
                 )
             }));
             return error_expr(range);
@@ -9072,12 +9117,14 @@ impl Cx<'_> {
                         && !v.name.starts_with(crate::items::TIMER_VAR)
                 })
                 .map(|v| format!("{text}.{}", v.name));
+            let holder = self.noun("holder");
             self.report(diag(|| {
                 let d = Diagnostic::error(
                     "P0917",
                     c.range,
                     format!(
-                        "`{name}` needs something it can compare, but `{text}` is a component."
+                        "`{name}` needs something it can compare, but `{text}` is {}.",
+                        crate::surface::a(holder)
                     ),
                 );
                 match &number {
@@ -9468,13 +9515,16 @@ impl Cx<'_> {
             return MemberOf::EntityComponent(ci as u16);
         }
         let written = m.replace('-', "_");
+        let holder = self.noun("holder");
         self.report(diag(|| {
             Diagnostic::error(
                 "P0438",
                 n.range,
-                format!("`{written}` has no component `{}`.", n.text),
+                format!("`{written}` has no {holder} `{}`.", n.text),
             )
-            .help("a mod's component is named by its mod when it is a `pub component` of that mod")
+            .help(format!(
+                "a mod's {holder} is named by its mod when it is a `pub` one of that mod"
+            ))
         }));
         MemberOf::Refused
     }
@@ -11440,13 +11490,14 @@ impl Cx<'_> {
         let comp = &self.cx.components[ci as usize];
         if comp.foreign.is_some() {
             let c = comp.name.clone();
+            let holders = self.noun("holders");
             self.report(diag(|| {
                 Diagnostic::error(
                     "P0909",
                     n.range,
                     format!("client code reading another mod's `{c}` isn't built in this compiler yet"),
                 )
-                .help("read your own mod's components, or ask the other mod for a synced copy on one of yours")
+                .help(format!("read your own mod's {holders}, or ask the other mod for a synced copy on one of yours"))
             }));
             return error_expr(range);
         }
@@ -11614,11 +11665,12 @@ impl Cx<'_> {
             return Lookup::Done(Box::new(error_expr(range)));
         }
         if call.is_none() && (comp.var(&n.text).is_some() || comp.setting(&n.text).is_some()) {
+            let holder = self.noun("holder");
             self.report(diag(|| {
                 Diagnostic::error(
                     "P0909",
                     n.range,
-                    "reading another component's var isn't built in this compiler yet",
+                    format!("reading another {holder}'s var isn't built in this compiler yet"),
                 )
                 .help(format!(
                     "give `{}` a function that returns `{}`, and call that",
@@ -11644,12 +11696,13 @@ impl Cx<'_> {
             && comp.internal_fns.contains(&n.text)
         {
             let (c, module) = (comp.name.clone(), module.clone());
+            let holders = self.noun("holders");
             self.report(diag(|| {
                 Diagnostic::error(
                     "P0230",
                     n.range,
                     format!(
-                        "`{c}.{}` is internal to `{module}`: only its own mod's components call it",
+                        "`{c}.{}` is internal to `{module}`: only its own mod's {holders} call it",
                         n.text
                     ),
                 )
@@ -11682,6 +11735,7 @@ impl Cx<'_> {
         };
         // An `internal fn` is its mod's components' to call, as a `pub fn` is.
         if !f.public && !f.internal && ci != self.comp_index {
+            let holders = self.noun("holders");
             self.report(diag(|| {
                 Diagnostic::error(
                     "P0214",
@@ -11689,7 +11743,7 @@ impl Cx<'_> {
                     format!("`{}` is private to `{}`", n.text, comp.name),
                 )
                 .label_in(&comp.file, f.name_range, "declared here")
-                .help("mark it `pub fn` so other components can call it, or `internal fn` so only this mod's can")
+                .help(format!("mark it `pub fn` so other {holders} can call it, or `internal fn` so only this mod's can"))
             }));
         }
         self.whole_numbers = f.mints.as_ref().map(|m| format!("{m} are whole numbers."));
@@ -12968,13 +13022,16 @@ impl Cx<'_> {
             (_, t) if t.is_error() => None,
             (_, Ty::Map(_)) => {
                 let at = m.range;
+                let holder = self.noun("holder");
                 self.report(diag(|| {
                     Diagnostic::error(
                         "P0920",
                         at,
-                        "a map is read and changed in its own component's var in this compiler",
+                        format!(
+                            "a map is read and changed in its own {holder}'s var in this compiler"
+                        ),
                     )
-                    .help("call a function of its component that does it")
+                    .help(format!("call a function of its {holder} that does it"))
                 }));
                 None
             }
@@ -14139,7 +14196,7 @@ impl Cx<'_> {
                 );
             } else if known.is_empty() {
                 d = d.help(
-                    "an upgrade reads the vars older releases saved, and no older release of this component saved one it can read",
+                    "an upgrade reads the vars older releases saved, and no older release saved one it can read",
                 );
             } else {
                 d = d.help(format!("older copies saved: {}", known.join(", ")));
@@ -15179,20 +15236,24 @@ impl Cx<'_> {
             // A paused call belongs to a component on an entity; a struct's or an
             // extended type's function has none to belong to, nor one at the top of
             // a file [D4].
-            let (why, help) = match self.component.holder {
+            let (why, then) = match self.component.holder {
                 Holder::Struct(_) => (
                     "a struct's function only computes: it can't wait",
-                    "wait in a component's function, and call the struct's from there",
+                    "the struct's",
                 ),
                 Holder::Free => (
                     "a function at the top of a file only computes: it can't wait",
-                    "wait in a component's function, and call this one from there",
+                    "this one",
                 ),
                 _ => (
                     "a function added with `extend` can't wait in this compiler yet",
-                    "wait in a component's function, and call this one from there",
+                    "this one",
                 ),
             };
+            let help = format!(
+                "wait in {}'s function, and call {then} from there",
+                crate::surface::a(self.noun("holder"))
+            );
             self.diags
                 .push(Diagnostic::error("P0815", at, format!("{what}, and {why}")).help(help));
         } else if self.in_defer {
@@ -15638,11 +15699,12 @@ impl Cx<'_> {
             && c.foreign.is_some()
         {
             let name = c.name.clone();
+            let holder = self.noun("holder");
             self.report(diag(|| {
                 Diagnostic::error(
                     "P0820",
                     range,
-                    format!("waiting for an event of `{name}`, another mod's component, isn't built in this compiler"),
+                    format!("waiting for an event of `{name}`, another mod's {holder}, isn't built in this compiler"),
                 )
                 .help("hear it with a handler instead: `on …`")
             }));
@@ -16661,7 +16723,7 @@ fn upgrade_rules(body: &[Stmt], comp: &UnitSig, diags: &mut Vec<Diagnostic>) {
     fn refuse(diags: &mut Vec<Diagnostic>, range: TextRange, what: &str) {
         diags.push(
             Diagnostic::error("P0966", range, format!("an upgrade can't {what}")).help(
-                "an upgrade runs once per saved copy, without the world: it reads `old` and the settings, computes, and sets this component's vars",
+                "an upgrade runs once per saved copy, without the world: it reads `old` and the settings, computes, and sets its own vars",
             ),
         );
     }
@@ -16675,7 +16737,7 @@ fn upgrade_rules(body: &[Stmt], comp: &UnitSig, diags: &mut Vec<Diagnostic>) {
                 | ExprKind::ScriptCall { .. }
                 | ExprKind::AddComponent { .. }
                 | ExprKind::OptChain { .. } => (e.range, "call the host"),
-                ExprKind::Call { .. } => (e.range, "call the component's functions"),
+                ExprKind::Call { .. } => (e.range, "call its own functions"),
                 ExprKind::Start { .. } => (e.range, "start a task"),
                 ExprKind::Wait(_) => (e.range, "wait"),
                 ExprKind::Mint { .. }
