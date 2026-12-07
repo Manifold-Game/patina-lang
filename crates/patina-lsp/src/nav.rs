@@ -580,17 +580,14 @@ fn expr_sig(
                 .chain(&a.prelude.globals)
                 .find(|m| m.id == *binding);
             match m {
-                // `world.block_at(p, as: @kind)` is written as `block_at`, its answer
-                // typed by the kind [B6; blocks-1].
-                Some(m) if m.name == BLOCK_AS => {
+                // A member code writes under another's name (the profile's
+                // `written_as`) shows as written, its answer typed as the call's
+                // (Manifold's `world.block_at(p, as: @kind)`, typed by the kind [B6;
+                // blocks-1]).
+                Some(m) if a.prelude.surface.written_as(&m.name).is_some() => {
                     let mut written = m.clone();
-                    written.name = "block_at".into();
+                    written.name = a.prelude.surface.written_as(&m.name).unwrap_or_default().into();
                     written.result = e.ty;
-                    (Some(host_sig(&written, &cx)), Some(m.doc.clone()))
-                }
-                Some(m) if m.name == OPEN_BLOCK_SCREEN => {
-                    let mut written = m.clone();
-                    written.name = "open_screen".into();
                     (Some(host_sig(&written, &cx)), Some(m.doc.clone()))
                 }
                 Some(m) => (Some(host_sig(m, &cx)), Some(m.doc.clone())),
@@ -1059,16 +1056,6 @@ pub(crate) fn fn_sig(
     }
     s
 }
-
-/// The binding `world.block_at(p, as: @kind)` reaches: it is written `block_at`, so
-/// completion offers that name alone and hover and signature help say it so [B6;
-/// blocks-1].
-pub(crate) const BLOCK_AS: &str = "block_as";
-
-/// The binding `player.open_screen(@s, on: block)` reaches in a block's code: it is
-/// written `open_screen`, so completion never offers it and hover says it so
-/// [screens-text-1].
-pub(crate) const OPEN_BLOCK_SCREEN: &str = "open_block_screen";
 
 /// A host parameter's default as the prelude writes it (`none`, `true`, `.chat`), when
 /// it has one: a call may leave the parameter out [blocks-1: `by: Player? = none`,

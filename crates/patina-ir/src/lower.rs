@@ -2520,7 +2520,7 @@ impl Lw<'_> {
         // A setting pointing at a placed thing (or a team) is never optional: read
         // unset, it fails the run naming it [M1]. Not a read the checker made itself
         // (an empty range: whether an event came from it), which only compares.
-        if !self.layout.brush
+        if !self.layout.tool
             && !at.is_empty()
             && matches!(slot.ty, Ty::Host(h) if h.repr == Repr::Placed)
         {
@@ -2553,7 +2553,7 @@ impl Lw<'_> {
     /// ([`Names::kept_assets`]), make it its key now, once a run (criterion 4's C05).
     /// Its slot says whether it still is: a negative length (or count).
     fn asset_setting(&mut self, slot: Slot) {
-        if self.layout.brush || self.names.kept_assets.is_empty() {
+        if self.layout.tool || self.names.kept_assets.is_empty() {
             return;
         }
         let kept = |t: Ty| matches!(t, Ty::Host(h) if self.names.kept_assets.contains(&h.id));
@@ -4966,7 +4966,7 @@ impl Lw<'_> {
         let d = self.data(s.as_bytes().to_vec());
         // A block a brush's code names: its value and type, through the stroke's
         // table [rung 16].
-        if self.layout.brush
+        if self.layout.tool
             && Some(e.ty) == self.names.tool_value
             && let Some(named) = self.names.tool_named.clone()
         {
@@ -6398,7 +6398,7 @@ impl Lw<'_> {
         // A setting's thing gone before the engine cleared the setting fails the run
         // naming the setting, as an unset one does [M1].
         if let TK::Setting(i) = p.kind
-            && !self.layout.brush
+            && !self.layout.tool
             && !p.range.is_empty()
         {
             let gone = self.set(
@@ -7199,7 +7199,7 @@ impl Lw<'_> {
         let out = self.temp(ValTy::I64);
         // A brush draws from the stroke's seed and the position, the same on every
         // machine, so the preview is the result [E2, E3].
-        if self.layout.brush
+        if self.layout.tool
             && let Some(random) = self.names.tool_random.clone()
         {
             self.emit(Inst::Call {
@@ -7221,9 +7221,10 @@ impl Lw<'_> {
         vec![Operand::Local(out)]
     }
 
-    /// `a == b` (or `!=`) of two blocks in a brush's code: the same value, or the
-    /// same type the editor gave both [B6; rung 16].
-    fn brush_block_eq(&mut self, eq: bool, a: &[Operand], b: &[Operand]) -> Operand {
+    /// `a == b` (or `!=`) of two values of the tool's value type in a tool's code
+    /// (two blocks in Manifold's brush): the same value, or the same type the tool
+    /// gave both [B6; rung 16].
+    fn tool_value_eq(&mut self, eq: bool, a: &[Operand], b: &[Operand]) -> Operand {
         let i32_op = |o, x: &Operand, y: &Operand| Expr::Bin(o, ValTy::I32, x.clone(), y.clone());
         let value = self.set(ValTy::I32, i32_op(BinOp::Eq, &a[0], &b[0]));
         let ty = self.set(ValTy::I32, i32_op(BinOp::Eq, &a[1], &b[1]));
@@ -8662,11 +8663,11 @@ impl Lw<'_> {
             // In a brush's code a block is its value and its type: two blocks are
             // the same when their types are, so grass in any state is grass [B6;
             // rung 16]. A value the editor gave no type is the same only as itself.
-            (TB::Eq | TB::Ne, t) if self.layout.brush && Some(t) == self.names.tool_value => {
-                vec![self.brush_block_eq(op == TB::Eq, &av, &bv)]
+            (TB::Eq | TB::Ne, t) if self.layout.tool && Some(t) == self.names.tool_value => {
+                vec![self.tool_value_eq(op == TB::Eq, &av, &bv)]
             }
             // A blueprint in a brush's code is its number in the stroke [rung 16].
-            (TB::Eq | TB::Ne, t) if self.layout.brush && Some(t) == self.names.tool_index => {
+            (TB::Eq | TB::Ne, t) if self.layout.tool && Some(t) == self.names.tool_index => {
                 let o = if op == TB::Eq { BinOp::Eq } else { BinOp::Ne };
                 vec![self.set(
                     ValTy::I32,
