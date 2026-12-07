@@ -24,7 +24,8 @@
     "print": "Console.print",
     "persist": { "load": "Store.get", "save": "Store.set" },
     "tasks": { "resume": "resume", "wake": "toy:host/tasks#wake", "rate": 10, "cancel": "Task.cancel" },
-    "snapshot": { "save": "save-state", "load": "load-state" }
+    "snapshot": { "save": "save-state", "load": "load-state" },
+    "fire": "fire"
   },
   "surface": {
     "version": 1,
@@ -44,6 +45,14 @@
     },
     "handler_forms": {
       "tick": { "class": "every_tick" }
+    },
+    "events": {
+      "knock": {
+        "values": [
+          { "name": "times", "type": "int" },
+          { "name": "who", "type": "string" }
+        ]
+      }
     },
     "reserved": ["actor", "saved"],
     "words": {

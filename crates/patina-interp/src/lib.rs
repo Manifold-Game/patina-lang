@@ -18,6 +18,7 @@
 //! the first; where the two disagree, this one is wrong.
 
 pub mod front;
+pub mod waits;
 pub mod world;
 
 use std::collections::HashMap;

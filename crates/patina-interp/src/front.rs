@@ -474,7 +474,12 @@ fn lower_all(
     bodies: Vec<(usize, TypedBody, bool)>,
 ) -> Checked {
     let index = LineIndex::new(src);
-    let names = patina_ir::lower::Names::of(&prelude, &components, &amounts);
+    let mut names = patina_ir::lower::Names::of(&prelude, &components, &amounts);
+    // As the database's build lowers it: a race that resolves drops the events its
+    // calls paused on [I4c].
+    names.event_waits = bodies
+        .iter()
+        .any(|(_, b, _)| patina_sema::thir::waits_for_event(&b.stmts));
     let layouts: Vec<FrameLayout> = components.iter().map(frame::layout).collect();
     let mut module = Module::new();
     module.functions.extend(

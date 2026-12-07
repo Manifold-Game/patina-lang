@@ -2,8 +2,8 @@
 //!
 //! What the generic backend linked runs here as the toy host would run it: the
 //! module imports the toy's WIT functions the canonical ABI's way and exports
-//! `run(entry: string) -> s64`, `resume(now: s64)`, `save-state`, `load-state`,
-//! `cabi_realloc` and its memory. This tier answers
+//! `run(entry: string) -> s64`, `resume(now: s64)`, `fire(event: string, payload:
+//! list<u8>)`, `save-state`, `load-state`, `cabi_realloc` and its memory. This tier answers
 //! each import from the WIT's core signature alone (`store.get`'s `option<s64>`
 //! comes back through a return area: a flag byte, then the value at eight), and
 //! calls `run` and `resume`; the module itself loads and saves persisted vars,
@@ -35,6 +35,7 @@ pub struct Wasm {
     memory: Memory,
     run: TypedFunc<(i32, i32), i64>,
     resume: TypedFunc<i64, ()>,
+    fire: TypedFunc<(i32, i32, i32, i32), ()>,
     save_state: TypedFunc<(), i32>,
     load_state: TypedFunc<(i32, i32), ()>,
     realloc: TypedFunc<(i32, i32, i32, i32), i32>,
@@ -140,6 +141,7 @@ impl Wasm {
             core: core.to_vec(),
             run: export("run")?.typed(&st).map_err(typed)?,
             resume: export("resume")?.typed(&st).map_err(typed)?,
+            fire: export("fire")?.typed(&st).map_err(typed)?,
             save_state: export("save-state")?.typed(&st).map_err(typed)?,
             load_state: export("load-state")?.typed(&st).map_err(typed)?,
             realloc: export("cabi_realloc")?.typed(&st).map_err(typed)?,
@@ -153,6 +155,17 @@ impl Wasm {
         self.realloc
             .call(&mut self.store, (0, 0, 1, n.max(1)))
             .map_err(|e| format!("`cabi_realloc`: {e}"))
+    }
+
+    /// `bytes` in the module's memory, as the canonical ABI passes a string or a
+    /// list: where they are, and how many.
+    fn put(&mut self, bytes: &[u8]) -> Result<(i32, i32), String> {
+        let n = bytes.len() as i32;
+        let p = self.room(n)?;
+        self.memory
+            .write(&mut self.store, p as u32 as usize, bytes)
+            .map_err(|e| format!("bytes into the module's memory: {e}"))?;
+        Ok((p, n))
     }
 
     /// `save-state`: the bytes its return area points at.
@@ -214,6 +227,14 @@ impl Tier for Wasm {
     fn resume(&mut self, now: i64) -> Result<(), Stop> {
         self.resume
             .call(&mut self.store, now)
+            .map_err(|_| Stop::Fault)
+    }
+
+    fn fire(&mut self, event: &str, payload: &[u8]) -> Result<(), Stop> {
+        let (e, en) = self.put(event.as_bytes()).map_err(Stop::Broken)?;
+        let (p, pn) = self.put(payload).map_err(Stop::Broken)?;
+        self.fire
+            .call(&mut self.store, (e, en, p, pn))
             .map_err(|_| Stop::Fault)
     }
 

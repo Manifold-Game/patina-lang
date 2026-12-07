@@ -6,14 +6,15 @@
 //! copy of each actor, every var at its starting value. This tier answers what the
 //! generic backend's glue would ask the host (`Console.print`, `Store.get`,
 //! `Store.set`, `Clock.now`, `Task.cancel`) and does itself what the backend's link
-//! adds: a `saved` var's load and save, hearing what a body raised, and resuming
-//! paused calls (the world's tasks, resumed as the backend's pass resumes them).
+//! adds: a `saved` var's load and save, hearing what a body raised and what the
+//! host fires, waking the paused calls that wait for it, and resuming paused calls
+//! (the world's tasks, resumed as the backend's pass resumes them).
 //! It shares no code with [`super::wasm`] past the front end, so where they
 //! disagree one is wrong. It has no instance to save: a reload keeps its world,
 //! and the other tiers show that their saved bytes carry the same run.
 
 use std::cell::RefCell;
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::rc::Rc;
 
 use patina_interp::front::Compiled;
@@ -39,9 +40,11 @@ pub fn compile(src: &str) -> Result<Compiled, Refused> {
     let Some(mut c) = checked.compiled else {
         return Err(Refused::Mistakes(checked.diagnostics));
     };
-    // What a call through a trait value asks of a backend, made as the generic
-    // backend makes it.
+    // What a call through a trait value asks of a backend, and what a wait for an
+    // event reads its values with, made as the generic backend makes them.
     patina_link::generic::trait_fns(&mut c.module, &c.prelude).map_err(Refused::Broken)?;
+    let decoders = patina_link::generic::event_decoders(&c.module, &c.components, &c.prelude);
+    c.module.functions.extend(decoders);
     Ok(c)
 }
 
@@ -69,9 +72,14 @@ pub struct Interp<'c> {
     host: Rc<RefCell<Host>>,
     /// Each body a run may name, by the name.
     entries: BTreeMap<String, Runs>,
-    /// The handlers of each event (its unit's name and its own), in the mod's
-    /// order, each with how many of the event's values it takes.
-    heard: BTreeMap<(String, String), Vec<(String, usize)>>,
+    /// The handlers of each event, by the name a wait knows it by (a raise's
+    /// `core:door.opened`, a fired event's `host:knock`), in the mod's order, each
+    /// with how many of the event's values it takes.
+    heard: BTreeMap<String, Vec<(String, usize)>>,
+    /// Each event's values, by that name.
+    values: BTreeMap<String, Vec<Ty>>,
+    /// The events the mod's code waits for, by that name.
+    waited: BTreeSet<String>,
     /// The persisted vars: each unit's name, the var's, and its key.
     saved: Vec<(String, String, String)>,
     /// How much of the world's log the runner has read.
@@ -138,7 +146,15 @@ impl<'c> Interp<'c> {
         }));
 
         let mut entries = BTreeMap::new();
-        let mut heard: BTreeMap<(String, String), Vec<(String, usize)>> = BTreeMap::new();
+        let mut heard: BTreeMap<String, Vec<(String, usize)>> = BTreeMap::new();
+        let mut values = BTreeMap::new();
+        let prelude = &c.prelude;
+        for name in prelude.surface.events.keys() {
+            if let Some(e) = prelude.event(name) {
+                let tys = e.params.iter().map(|p| p.ty).collect();
+                values.insert(patina_sema::host_event_name(name), tys);
+            }
+        }
         let mut saved = Vec::new();
         let mut timers = BTreeMap::new();
         for (ci, u) in c.components.iter().enumerate() {
@@ -170,17 +186,26 @@ impl<'c> Interp<'c> {
                     },
                 );
             }
+            for e in &u.events {
+                let tys = e.params.iter().map(|(_, t)| *t).collect();
+                values.insert(patina_sema::raise_name(prelude, &u.name, &e.name), tys);
+            }
             for h in &u.handlers {
-                let (Some(event), Some(b)) = (
-                    &h.script,
-                    c.bodies.iter().find(|b| b.qualified == h.qualified),
-                ) else {
+                let event = match &h.script {
+                    Some((unit, event)) => patina_sema::raise_name(prelude, unit, event),
+                    // A handler of an event the host fires.
+                    None if h.every.is_none() && prelude.surface.events.contains_key(&h.event) => {
+                        patina_sema::host_event_name(&h.event)
+                    }
+                    None => continue,
+                };
+                let Some(b) = c.bodies.iter().find(|b| b.qualified == h.qualified) else {
                     continue;
                 };
                 let takes =
                     b.lowered.function.params.len() - patina_ir::lower::HANDLER_PREFIX.len();
                 heard
-                    .entry(event.clone())
+                    .entry(event)
                     .or_default()
                     .push((b.qualified.clone(), takes));
             }
@@ -189,11 +214,17 @@ impl<'c> Interp<'c> {
                 saved.push((u.name.clone(), v.name.clone(), key));
             }
         }
+        let waited =
+            patina_link::scan::called_with_prefix(&c.module, patina_ir::lower::task_rt::EVENT_TAKE)
+                .into_iter()
+                .collect();
         let mut me = Interp {
             world,
             host,
             entries,
             heard,
+            values,
+            waited,
             saved,
             seen: 0,
             timers,
@@ -232,7 +263,13 @@ impl<'c> Interp<'c> {
     fn pass(&mut self, now: i64) -> Result<(), Stop> {
         self.world.m.host.now = now;
         let due: Vec<i64> = (self.world.tasks.iter())
-            .filter(|t| t.fresh || t.cancelled || t.every || (0..=now).contains(&t.wake_at))
+            .filter(|t| {
+                t.fresh
+                    || t.cancelled
+                    || t.every
+                    || t.events.woke.is_some()
+                    || (0..=now).contains(&t.wake_at)
+            })
             .map(|t| t.id)
             .collect();
         for id in due {
@@ -263,15 +300,23 @@ impl<'c> Interp<'c> {
     }
 
     /// Hear every event raised since the log was last read: each one's handlers,
-    /// in turn, and what they raise after. What a nested run raised is dropped when
-    /// the run failed: its begin marks the queue's length, its end cuts back to it.
+    /// in turn, and what they raise after; then the paused calls that wait for it
+    /// are woken by it. What a nested run raised is dropped when the run failed:
+    /// its begin marks the queue's length, its end cuts back to it.
     fn hear(&mut self) -> Result<(), Stop> {
-        let mut queue = VecDeque::new();
+        self.hear_from(VecDeque::new())
+    }
+
+    /// [`Interp::hear`], the queue starting with `queue`: each event's name (as
+    /// [`Interp::heard`] keys it), its flat values, and where the log stood when it
+    /// was raised.
+    fn hear_from(&mut self, mut queue: VecDeque<(String, Vec<Val>, usize)>) -> Result<(), Stop> {
         let mut marks = Vec::new();
         loop {
             let log = &self.world.m.host.log;
             while self.seen < log.len() {
                 let e = &log[self.seen];
+                let at = self.seen;
                 self.seen += 1;
                 match e.name.as_str() {
                     "run_begin" => marks.push(queue.len()),
@@ -287,18 +332,39 @@ impl<'c> Interp<'c> {
                         {
                             // The subject first, then the values the event carries.
                             let args = e.args[1..].to_vec();
-                            queue.push_back(((unit.to_string(), event.to_string()), args));
+                            let name =
+                                patina_sema::raise_name(&self.world.mod_.prelude, unit, event);
+                            queue.push_back((name, args, at));
                         }
                     }
                 }
             }
-            let Some((event, args)) = queue.pop_front() else {
+            let Some((event, args, at)) = queue.pop_front() else {
                 return Ok(());
             };
             for (body, takes) in self.heard.get(&event).cloned().unwrap_or_default() {
                 self.call(&body, &args[..takes])?;
             }
+            if self.waited.contains(&event) {
+                let tys = self.values.get(&event).cloned().unwrap_or_default();
+                let bytes =
+                    super::values::encode(&tys, &args, &self.world.m.mem).map_err(Stop::Broken)?;
+                let key = patina_host::fnv1a(event.as_bytes(), patina_host::FNV_OFFSET) as i64;
+                self.world.deliver(key, at, &bytes);
+            }
         }
+    }
+
+    /// The host's event `event`, fired with the values `payload` holds: its
+    /// handlers hear it, and the paused calls that wait for it are woken.
+    fn fire_event(&mut self, event: &str, payload: &[u8]) -> Result<(), Stop> {
+        let name = patina_sema::host_event_name(event);
+        let Some(tys) = self.values.get(&name).cloned() else {
+            return Ok(());
+        };
+        let vals = super::values::decode(&tys, payload, &mut self.world).map_err(Stop::Broken)?;
+        let at = self.world.log_len();
+        self.hear_from(VecDeque::from([(name, vals, at)]))
     }
 }
 
@@ -323,9 +389,17 @@ impl Tier for Interp<'_> {
         self.finish()
     }
 
+    fn fire(&mut self, event: &str, payload: &[u8]) -> Result<(), Stop> {
+        self.fire_event(event, payload)?;
+        self.finish()
+    }
+
     fn wake(&self) -> i64 {
         let tasks = &self.world.tasks;
-        if tasks.iter().any(|t| t.fresh || t.cancelled || t.every) {
+        if tasks
+            .iter()
+            .any(|t| t.fresh || t.cancelled || t.every || t.events.woke.is_some())
+        {
             return 0;
         }
         tasks

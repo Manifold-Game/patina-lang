@@ -1,0 +1,32 @@
+// The host fires its own events (the toy's `knock`, declared in its profile's
+// `surface.events`): a handler hears one with its values, and a paused call that
+// waits for it wakes with them, as a struct named after the event when it carries
+// several. An event may be an arm of `wait first`.
+// run: ticks 12, fire 3 knock 2 ada, fire 8 knock 5 bo, call Porch.total
+
+actor Porch {
+    var knocks = 0
+
+    on knock(times: int, who: string) {
+        knocks += times
+        print("porch: {who} knocks {times} times")
+    }
+
+    fn answer() {
+        let k = wait knock
+        print("answer: {k.who} knocked {k.times} at {clock.now()}")
+        let again = wait first {
+            knock => 1
+            1s => 0
+        }
+        print("answer: again? {again} at {clock.now()}")
+    }
+
+    on start {
+        start answer()
+    }
+
+    fn total() -> int {
+        return knocks
+    }
+}

@@ -23,7 +23,9 @@ ten, Bevy's thousand) and passes the time when it resumes paused calls
 `wait 0s` pauses until the next resume.
 
 `wait until c` checks `c` first and doesn't pause when it already holds; after that it
-is checked at every resume.
+is checked at every resume. Nothing tells a host what `c` reads, so a call that waits
+until polls: while it waits, a data-only host is told its paused calls are due at the
+next resume (`wake(0)`), and resumes it each tick.
 
 ```patina
 actor Ferry {
@@ -52,15 +54,41 @@ actor Ferry {
 }
 ```
 
-**Waiting for an event** (`wait opened`, `wait door.moved`) is the core's language, and
-it is the host's to wake: a data-only host has no way yet to say an event came, so the
-checker refuses the wait at the event there (P0981). A task that needs one waits `until` a var a handler
-sets. Manifold's engine wakes event waits; see its reference.
+**Waiting for an event** pauses until the event is raised after the wait began, and
+gives its values: nothing for an event with none, its one value, or a struct named
+after the event with a field for each (`k.who`). The event is the unit's own (`wait
+opened`), one of a unit it needs (`wait door.opened`), or one its host fires (`wait
+knock`, the host's `surface.events`, [Events](events.md#host-events)). The run that
+hears the event wakes the call, after the event's handlers; the call takes it at the
+next resume. `at_most:` limits the wait: it gives an optional, `none` when the time ran
+out first.
+
+```patina
+actor Door {
+    event opened(by: int)
+
+    fn greet() {
+        let by = wait opened
+        print("welcome, {by}")
+        let next = wait opened, at_most: 2s
+        print("then {next ?? -1}")
+    }
+
+    on start {
+        start greet()
+    }
+}
+```
+
+On a data-only host a wait hears its own carrier's events and the host's: a wait for an
+event of a unit on another carrier (`wait foe.Health.died`) is refused at the event
+there (P0981), and so is any wait for an event on a host that resumes no paused calls.
+Manifold's engine wakes those too; see its reference.
 
 ## `wait first`
 
 `wait first { … }` waits for whichever arm happens first (P0810 for none). An arm is
-`until condition =>`, a time (`10s =>`), an event, or a call to a function that waits
+`until condition =>`, a time (`10s =>`), an event (`door.opened =>`), or a call to a function that waits
 (`run() =>`), each followed by a value or a block (P0809). The winning arm gives the
 value, as a `match` does; the others are cancelled, so their `defer`s run. An arm that
 already holds when the wait is reached wins at once; ties go to the first arm listed.

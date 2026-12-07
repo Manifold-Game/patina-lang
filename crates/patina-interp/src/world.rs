@@ -50,6 +50,8 @@ pub struct Task {
     pub cancelled: bool,
     /// It has not run since it was started.
     pub fresh: bool,
+    /// What it waits for of events, and the event that woke it.
+    pub events: crate::waits::TaskEvents,
 }
 
 /// A host function a test scripts: the binding's name (`Player.tell`), its
@@ -130,6 +132,11 @@ pub struct Stub {
     wake: (i64, i32),
     /// Tasks `start` made that the world has not taken yet.
     pub spawned: Vec<Task>,
+    /// The keys of the events the pause being built waits for.
+    pub(crate) waiting: Vec<i64>,
+    /// The event the task being resumed was woken by: its key, and where its bytes
+    /// are and how many, until its wait takes it.
+    pub(crate) woke: Option<(i64, u32, u32)>,
     next_task: i64,
     /// Whether this machine is the authority: a context block of the host's runs
     /// (Manifold's `server { }`).
@@ -180,6 +187,11 @@ fn alloc(heap: &mut u32, mem: &mut Memory, size: u32, align: u32) -> u32 {
 }
 
 impl Stub {
+    /// `size` bytes of the heap, aligned to `align`.
+    pub(crate) fn alloc(&mut self, mem: &mut Memory, size: u32, align: u32) -> u32 {
+        alloc(&mut self.heap, mem, size, align)
+    }
+
     fn event(&mut self, name: impl Into<String>, args: &[Val]) {
         self.log.push(Event {
             name: name.into(),
@@ -309,6 +321,15 @@ impl Host for Stub {
                     vals(vec![Val::I64(0), Val::I64(task_rt::GONE), Val::I64(0)])
                 }
             }
+            task_rt::ON_EVENT => {
+                self.on_event(args[1].i64())?;
+                vals(vec![])
+            }
+            task_rt::TAKE_EVENT => vals(self.take_event(args[0].i64())),
+            task_rt::EVENTS_CLEAR => {
+                self.waiting.clear();
+                vals(vec![])
+            }
             task_rt::KEEP_INNER => {
                 for i in (self.cursor..self.frames_in.len()).rev() {
                     let f = self.frames_in[i].clone();
@@ -357,6 +378,7 @@ impl Host for Stub {
                     every: false,
                     cancelled: false,
                     fresh: true,
+                    events: Default::default(),
                 });
                 self.event(name.clone(), &args[..5]);
                 vals(vec![Val::I64(id)])
@@ -640,6 +662,8 @@ impl<'m> World<'m> {
             cancelling: false,
             wake: (-1, 0),
             spawned: Vec::new(),
+            waiting: Vec::new(),
+            woke: None,
             next_task: 0,
             server: true,
             contexts: c
@@ -902,6 +926,8 @@ impl<'m> World<'m> {
         h.frames_out.clear();
         h.cancelling = false;
         h.wake = (-1, 0);
+        h.waiting.clear();
+        h.woke = None;
         let out = self.call(qualified, args)?;
         if out.first() != Some(&Val::I32(1)) {
             return Ok(None);
@@ -909,14 +935,17 @@ impl<'m> World<'m> {
         let h = &mut self.m.host;
         h.next_task += 1;
         let id = h.next_task;
-        self.tasks.push(Task {
+        let mut task = Task {
             id,
             stack: h.frames_out.drain(..).rev().collect(),
             wake_at: h.wake.0,
             every: h.wake.1 != 0,
             cancelled: false,
             fresh: false,
-        });
+            events: Default::default(),
+        };
+        h.keep_events(&mut task);
+        self.tasks.push(task);
         Ok(Some(id))
     }
 
@@ -927,7 +956,9 @@ impl<'m> World<'m> {
             .iter()
             .position(|t| t.id == id)
             .unwrap_or_else(|| panic!("no task {id}"));
-        let task = self.tasks[at].clone();
+        let mut task = self.tasks[at].clone();
+        self.m.host.begin_events(&mut self.m.mem, &mut task)?;
+        self.tasks[at].events.woke = None;
         let outer = task.stack.first().expect("a frame").function;
         let body = self
             .mod_
@@ -964,6 +995,7 @@ impl<'m> World<'m> {
                 t.wake_at = h.wake.0;
                 t.every = h.wake.1 != 0;
                 t.fresh = false;
+                h.keep_events(t);
                 Resumed::Paused
             }
             2 => {
@@ -986,7 +1018,13 @@ impl<'m> World<'m> {
         let due: Vec<i64> = self
             .tasks
             .iter()
-            .filter(|t| t.fresh || t.cancelled || t.every || (t.wake_at >= 0 && now >= t.wake_at))
+            .filter(|t| {
+                t.fresh
+                    || t.cancelled
+                    || t.every
+                    || t.events.woke.is_some()
+                    || (t.wake_at >= 0 && now >= t.wake_at)
+            })
             .map(|t| t.id)
             .collect();
         for id in due {

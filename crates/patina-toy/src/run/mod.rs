@@ -7,7 +7,10 @@
 //! tick 0), the mod's paused calls are resumed when the tick has reached the wake
 //! the mod last gave (`tasks.wake`); the toy has ten ticks a second, so `wait 1s`
 //! is ten ticks. A plan may reload the mod after a tick's work: its state saved,
-//! a fresh instance made and the state loaded there. Last, the plan's entry runs,
+//! a fresh instance made and the state loaded there. A plan may fire the host's
+//! events after a tick's bodies (`fire 3 knock 2 ada`: at tick 3, `knock` with
+//! the values `2` and `ada`), before the tick's paused calls resume: the event's
+//! handlers hear it, and the calls that wait for it wake. Last, the plan's entry runs,
 //! and its `int` is the run's answer. What a body `emit`s is heard after it by every handler of the event
 //! ([`patina_link::generic`] says the order); a `saved` var is read from the store
 //! when the mod starts and written back after every body.
@@ -22,6 +25,7 @@
 //! another interval.
 
 pub mod interp;
+pub mod values;
 pub mod wasm;
 
 use std::collections::BTreeMap;
@@ -39,12 +43,64 @@ pub struct Plan {
     pub call: Option<String>,
     /// The ticks after whose work the mod is reloaded ([`Tier::reload`]).
     pub reloads: Vec<u32>,
+    /// The host's events fired, each after its tick's bodies ([`Tier::fire`]).
+    pub fires: Vec<Fire>,
+}
+
+/// One of the host's events, fired by a plan.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Fire {
+    /// The tick after whose bodies it is fired.
+    pub tick: u32,
+    /// The event, as the toy's `surface.events` names it.
+    pub event: String,
+    /// Its values as written (`2`, `ada`), read by the types the event declares.
+    pub values: Vec<String>,
+}
+
+impl Fire {
+    /// The event's values as the bytes `fire` takes, read by the types the toy's
+    /// `surface.events` declares for it.
+    pub fn payload(&self) -> Result<Vec<u8>, String> {
+        let surface = crate::ToyHost.bundle().description.surface;
+        let decl = surface
+            .events
+            .get(&self.event)
+            .ok_or_else(|| format!("the toy fires no event `{}`", self.event))?;
+        if decl.values.len() != self.values.len() {
+            return Err(format!(
+                "`{}` carries {} values, and the plan gives {}",
+                self.event,
+                decl.values.len(),
+                self.values.len()
+            ));
+        }
+        let mut p = patina_link::generic::Payload::new();
+        for ((name, ty), v) in decl.values.iter().zip(&self.values) {
+            let bad = || {
+                format!(
+                    "`{}`'s `{name}` is a `{ty}`, and `{v}` is not one",
+                    self.event
+                )
+            };
+            p = match ty.as_str() {
+                "int" => p.int(v.parse().map_err(|_| bad())?),
+                "float" | "time" | "distance" | "angle" | "speed" => {
+                    p.float(v.parse().map_err(|_| bad())?)
+                }
+                "bool" => p.bool(v.parse().map_err(|_| bad())?),
+                "string" => p.string(v),
+                _ => return Err(bad()),
+            };
+        }
+        Ok(p.into_bytes())
+    }
 }
 
 impl Plan {
     /// The plan a script's header writes: a comment line `// run: ticks 3, reload
-    /// 2, call Counter.total` (any part may be left out, and `reload` given more
-    /// than once). No such line runs only the starts.
+    /// 2, fire 1 knock 2 ada, call Counter.total` (any part may be left out, and
+    /// `reload` and `fire` given more than once). No such line runs only the starts.
     pub fn of_script(text: &str) -> Result<Plan, String> {
         let mut plan = Plan::default();
         let Some(line) = text.lines().find_map(|l| l.trim().strip_prefix("// run:")) else {
@@ -59,6 +115,21 @@ impl Plan {
                         .map_err(|_| format!("`// run:` ticks `{n}` is no count"))?;
                 }
                 Some(("call", name)) => plan.call = Some(name.trim().to_string()),
+                Some(("fire", rest)) => {
+                    let mut words = rest.split_whitespace();
+                    let tick = words
+                        .next()
+                        .and_then(|t| t.parse().ok())
+                        .ok_or_else(|| format!("`// run:` fire `{rest}` names no tick"))?;
+                    let event = words
+                        .next()
+                        .ok_or_else(|| format!("`// run:` fire `{rest}` names no event"))?;
+                    plan.fires.push(Fire {
+                        tick,
+                        event: event.to_string(),
+                        values: words.map(str::to_string).collect(),
+                    });
+                }
                 Some(("reload", n)) => plan.reloads.push(
                     n.trim()
                         .parse()
@@ -180,6 +251,11 @@ pub trait Tier {
     /// Resume the mod's paused calls that are due at tick `now`, the handlers of
     /// what they raised, and save the persisted vars (`resume(now)`).
     fn resume(&mut self, now: i64) -> Result<(), Stop>;
+    /// Fire the host's event `event` with the values `payload` holds (as
+    /// [`Fire::payload`] writes them): its handlers and what they raise, the paused
+    /// calls that wait for it woken, and the persisted vars saved (`fire(event,
+    /// payload)`).
+    fn fire(&mut self, event: &str, payload: &[u8]) -> Result<(), Stop>;
     /// The tick the mod last said its paused calls are next due (`tasks.wake`): -1
     /// when none waits, 0 for the next resume.
     fn wake(&self) -> i64;
@@ -208,6 +284,12 @@ pub fn drive(tier: &mut dyn Tier, schedule: &Schedule, plan: &Plan) -> Result<Tr
     loop {
         for entry in due {
             if step(tier, &mut t, entry)?.is_none() {
+                t.store = tier.store();
+                return Ok(t);
+            }
+        }
+        for f in plan.fires.iter().filter(|f| f.tick == tick) {
+            if !fire(tier, &mut t, f)? {
                 t.store = tier.store();
                 return Ok(t);
             }
@@ -252,6 +334,21 @@ fn resume(tier: &mut dyn Tier, t: &mut Transcript, tick: i64) -> Result<bool, St
         Ok(()) => Ok(true),
         Err(Stop::Fault) => {
             t.fault = Some(format!("a call resumed at tick {tick}"));
+            Ok(false)
+        }
+        Err(Stop::Broken(e)) => Err(e),
+    }
+}
+
+/// Fire one of the host's events, keeping what its hearers printed: false when one
+/// faulted (the transcript says so).
+fn fire(tier: &mut dyn Tier, t: &mut Transcript, f: &Fire) -> Result<bool, String> {
+    let r = tier.fire(&f.event, &f.payload()?);
+    t.lines.extend(tier.take_lines());
+    match r {
+        Ok(()) => Ok(true),
+        Err(Stop::Fault) => {
+            t.fault = Some(format!("`{}` fired at tick {}", f.event, f.tick));
             Ok(false)
         }
         Err(Stop::Broken(e)) => Err(e),

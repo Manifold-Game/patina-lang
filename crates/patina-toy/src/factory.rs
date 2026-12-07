@@ -31,7 +31,7 @@ use crate::build::{Built, build, render};
 use crate::run::{self, Plan, Schedule};
 
 /// The commands, as the usage line lists them.
-const USAGE: &str = "check <dir>\nbuild <dir>\nrun <dir> [<entry>] [--ticks <n>] [--fresh]";
+const USAGE: &str = "check <dir>\nbuild <dir>\nrun <dir> [<entry>] [--ticks <n>] [--fresh] [--fire \"<tick> <event> <values>\"]";
 
 /// How many ticks `run` runs unless `--ticks` says.
 const TICKS: u32 = 3;
@@ -160,6 +160,7 @@ impl ToyHost {
         let mut entry = None;
         let mut ticks = TICKS;
         let mut fresh = false;
+        let mut fires = Vec::new();
         let mut it = args.iter();
         while let Some(a) = it.next() {
             match a.as_str() {
@@ -170,6 +171,13 @@ impl ToyHost {
                         .map_err(|_| format!("`--ticks {n}` is no count"))?;
                 }
                 "--fresh" if cmd == "run" => fresh = true,
+                "--fire" if cmd == "run" => {
+                    let f = it
+                        .next()
+                        .ok_or("`--fire` needs a tick, an event and its values")?;
+                    let plan = Plan::of_script(&format!("// run: fire {f}"))?;
+                    fires.extend(plan.fires);
+                }
                 other if dir.is_none() => dir = Some(PathBuf::from(other)),
                 other if cmd == "run" && entry.is_none() => entry = Some(other.to_string()),
                 other => return Err(format!("`{cmd}` doesn't take `{other}`")),
@@ -213,7 +221,8 @@ impl ToyHost {
                 let plan = Plan {
                     ticks,
                     call: entry,
-                    reloads: Vec::new(),
+                    fires,
+                    ..Plan::default()
                 };
                 let mut tier = run::wasm::Wasm::new(&built.linked.core, store)?;
                 let t = run::drive(&mut tier, &schedule, &plan)?;

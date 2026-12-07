@@ -168,6 +168,7 @@ scripts that need it, and the link says why.
 | `instances` | `{ "load": fn, "save": fn, "all"?: fn }` | one copy of each unit per handle, and which handles carry a unit ([Instances](#instances)) |
 | `tasks` | `{ "resume", "wake", "rate", "cancel" }` | how paused calls are resumed ([Paused calls](#paused-calls)) |
 | `snapshot` | `{ "save": export, "load": export }` | the exports a host of singletons saves and loads a mod's whole state through |
+| `fire` | an export | the export the host fires its own events through ([Events the host fires](#events-the-host-fires)) |
 
 ## The surface profile
 
@@ -370,10 +371,51 @@ A host of singletons saves a game through `guest.snapshot`: `save-state: func() 
 list<u8>` gives every unit's vars and paused calls; `load-state: func(state: list<u8>)`
 puts them into a fresh instance, which then tells `wake`. An empty list starts fresh.
 
-On a host with no `guest.tasks`, code that waits is refused where it waits (P0980). So
-is a wait on an event (P0981), on any data-only host: that wake is a host's own, and the
-generic backend has no way to raise it yet. (A `wait until` is looked at on each resume,
-so it needs nothing of the host.)
+A paused call may also wait for an event: its own carrier's (`wait opened`, `wait
+door.opened`) or one the host fires (below). The run that hears the event wakes the
+call, which is then due at the next resume (`wake(0)`); the host does nothing more. A
+`wait until` is looked at on each resume, so while one waits the module says `wake(0)`
+and the host resumes it each tick: it polls.
+
+On a host with no `guest.tasks`, code that waits is refused where it waits (P0980), and a
+wait on an event at the event (P0981). A wait for an event of a unit on another carrier
+(`wait foe.Health.died`) is refused on every data-only host (P0981): the module keeps
+no list of who waits on another carrier.
+
+## Events the host fires
+
+A host tells scripts that something happened by firing an event it declares in its
+profile, with the values it carries:
+
+```json
+"surface": {
+  "events": {
+    "knock": { "values": [ { "name": "times", "type": "int" }, { "name": "who", "type": "string" } ] }
+  }
+},
+"guest": { "fire": "fire" }
+```
+
+Each becomes a host event of the prelude, as `host event knock(times: int, who:
+string)` would declare it: a unit's handler hears it (`on knock(times: int, who:
+string)`), and a paused call waits for it (`let k = wait knock`, then `k.who`). A
+value's type is one a script writes: `int`, `float` or a quantity, `bool`, `string`, or
+one of the prelude's enums without values.
+
+`fire` names the world's export the host calls: `func(event: string, payload:
+list<u8>)`, or `func(event: string, handle: u64, payload: list<u8>)` on a host of
+instances, which fires it at that carrier's units. The payload is the values in order,
+as `patina_link::generic::Payload` writes them:
+
+```rust
+let payload = Payload::new().int(2).string("ada").into_bytes();
+guest.call_fire(&mut store, "knock", &payload)?;
+```
+
+A fire is a run: the event's handlers run, in the mod's order, then what they raised;
+the paused calls that wait for it wake, and the module tells `wake(0)` when that made
+one due. A name the host declares no event of does nothing. A profile that declares
+events names `guest.fire`, and the host loads only when the export has that shape.
 
 ## Memory, faults and runaway code
 
@@ -423,7 +465,8 @@ is the full case: a dialect of its game rules and a backend of its own.
 Each of these the checker refuses where a script writes it, with its own code, so a
 script that checks links:
 
-- wait on events (P0981; each is a host's own wake);
+- wait on an event of another carrier's unit, or on any event without `guest.tasks`
+  (P0981);
 - reach another mod's code (P0984), or, without `guest.instances`, another carrier's
   unit (P0984);
 - find every carrier of a unit without `instances.all`, or find by distance (P0989);

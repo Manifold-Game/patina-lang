@@ -23,6 +23,7 @@ pub struct ComponentTier {
     store: Store<Host>,
     run: TypedFunc<(String,), (i64,)>,
     resume: TypedFunc<(i64,), ()>,
+    fire: TypedFunc<(String, Vec<u8>), ()>,
     save_state: TypedFunc<(), (Vec<u8>,)>,
     load_state: TypedFunc<(Vec<u8>,), ()>,
 }
@@ -99,6 +100,7 @@ impl ComponentTier {
         Ok(ComponentTier {
             run: instance.get_typed_func(&mut st, "run").map_err(e)?,
             resume: instance.get_typed_func(&mut st, "resume").map_err(e)?,
+            fire: instance.get_typed_func(&mut st, "fire").map_err(e)?,
             save_state: instance.get_typed_func(&mut st, "save-state").map_err(e)?,
             load_state: instance.get_typed_func(&mut st, "load-state").map_err(e)?,
             engine,
@@ -123,6 +125,12 @@ impl Tier for ComponentTier {
     fn resume(&mut self, now: i64) -> Result<(), Stop> {
         self.resume
             .call(&mut self.store, (now,))
+            .map_err(|_| Stop::Fault)
+    }
+
+    fn fire(&mut self, event: &str, payload: &[u8]) -> Result<(), Stop> {
+        self.fire
+            .call(&mut self.store, (event.to_string(), payload.to_vec()))
             .map_err(|_| Stop::Fault)
     }
 

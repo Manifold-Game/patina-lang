@@ -31,7 +31,8 @@ interface tasks {
 /// qualified name (`Counter.start`, `Counter.tick`, `Counter.total`) and gets back
 /// the body's `int`, or 0. Each tick, after the bodies, it calls `resume` with the
 /// tick when the mod's last `wake` is due. `save-state` and `load-state` carry the
-/// mod's vars and paused calls into a fresh instance.
+/// mod's vars and paused calls into a fresh instance. `fire` tells the mod one of the
+/// toy's events happened (`surface.events`: `knock`).
 world toy-guest {
     import console;
     import store;
@@ -40,6 +41,10 @@ world toy-guest {
     export run: func(entry: string) -> s64;
     /// Run the paused calls due at tick `now`.
     export resume: func(now: s64);
+    /// The toy's event `event` happened, its values as `payload`'s bytes: its
+    /// handlers hear it, and the paused calls that wait for it wake at the next
+    /// `resume`.
+    export fire: func(event: string, payload: list<u8>);
     /// Every actor's vars and paused calls, as bytes.
     export save-state: func() -> list<u8>;
     /// Put back what `save-state` gave; an empty list starts the mod fresh.

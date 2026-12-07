@@ -140,5 +140,23 @@ actor Bells {
 A host declares the events its scripts hear in its prelude, and its kinds in the
 profile say which of them each kind hears. A Bevy script hears `on spawn`; Manifold's
 components hear `on use(by: Player)`. A host's own trigger families add shapes of their
-own (Manifold's `on request sell(…)`). The toy declares no events of its own: its
-actors hear `on start`, `on tick`, their timers and the mod's own events.
+own (Manifold's `on request sell(…)`).
+
+A host built on data alone may also declare, in its profile's `surface.events`, events
+it fires itself, each with the values it carries: the toy's `knock(times: int, who:
+string)`. A handler hears one like any event, and a paused call may wait for it (`wait
+knock`, [Waits and tasks](waits-and-tasks.md#wait)). The host fires one through its
+`fire` export with the values as bytes ([Writing a host](../hosts.md#events-the-host-fires)).
+Handlers of a fired event run as handlers of a raise do: in the mod's order, each in a
+run of its own, before what they raise.
+
+```patina
+actor Porch {
+    var knocks = 0
+
+    on knock(times: int, who: string) {
+        knocks += times
+        print("{who} knocks {times} times")
+    }
+}
+```

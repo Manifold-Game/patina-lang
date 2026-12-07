@@ -183,9 +183,56 @@ The toy runner resumes after each tick's bodies. On a host of instances, both fu
 take the handle first (`wake(handle: u64, at: s64)`, `resume(handle: u64, now: s64)`), and
 the paused calls are saved in the bytes `instances.save` is given.
 
-On a host with no `guest.tasks`, code that waits is refused where it waits (P0980). A
-wait on an event is refused on any generic host (P0981): it has no way to raise that
-wake yet.
+A call may wait for an event: its own actor's (`wait opened`), one of an actor it needs
+(`wait door.opened`), or one the toy fires (`wait knock`, section 7a). The run that
+hears the event wakes it, after the event's handlers, and it goes on at the next
+resume. A `wait until` polls: while one waits, the module says `wake(0)` and the toy
+resumes each tick (`conformance/core/wait_event.pta`, `wait_first.pta`).
+
+On a host with no `guest.tasks`, code that waits is refused where it waits (P0980), and
+a wait for an event at the event (P0981). A wait for an event of a unit on another
+carrier is refused on any generic host (P0981).
+
+## 7a. Telling scripts something happened: `events` and `fire`
+
+The toy fires one event of its own, `knock`, declared in the profile with its values:
+
+```json
+"surface": { "events": { "knock": { "values": [
+  { "name": "times", "type": "int" }, { "name": "who", "type": "string" } ] } } },
+"guest": { "fire": "fire" }
+```
+
+```wit
+world toy-guest { export fire: func(event: string, payload: list<u8>); }
+```
+
+A script hears it and waits for it without the prelude declaring it:
+
+```patina
+actor Porch {
+    on knock(times: int, who: string) {
+        print("{who} knocks {times} times")
+    }
+
+    fn answer() {
+        let k = wait knock
+        print("{k.who} knocked")
+    }
+
+    on start {
+        start answer()
+    }
+}
+```
+
+The host fires it with the values as bytes, in order: `fire("knock",
+Payload::new().int(2).string("ada").into_bytes())`
+(`patina_link::generic::Payload`). A fire is a run: the handlers hear the event, then
+what they raised, and the paused calls that wait for it wake at the next resume. On a
+host of instances `fire` takes the handle after the event's name, and only that
+carrier's units hear it. A conformance case fires one with `// run: …, fire 3 knock 2
+ada`, and `patina run <dir> --fire "3 knock 2 ada"` does the same.
 
 ## 8. Saving a game: `snapshot`
 
@@ -232,12 +279,13 @@ It runs every core rule: fails and their undoing (a failed call leaves no trace)
 optionals, structs, enums, lists, maps, strings, traits and generic functions, unique
 values, events (heard after the run that raised them, in the order raised), `on start`,
 `on tick` and `on every <n>t` timers (the runner calls them by name), and paused calls:
-`wait` for a time or a condition, `wait first`, `start` and cancel.
+`wait` for a time, a condition or an event, `wait first`, `start` and cancel, and the
+events the host fires.
 
 It can't carry, and the checker refuses where each is written (the backend's limits,
 `GenericBackend::limits`):
 
-- a wait on an event (P0981);
+- a wait for an event of a unit on another carrier (P0981);
 - `random` (P0982) and conserved amounts (P0983), which need a host's own backend;
 - a call into another mod's code (P0984);
 - a var that would keep a unique value (P0985), and an `upgrade` (P0986).
