@@ -1,0 +1,229 @@
+//! The toy runner: what the toy host does with a mod.
+//!
+//! A run follows a [`Plan`]. First every actor's `on start` runs, in the order the
+//! mod declares them. Then the clock ticks: at each tick (1, 2, …) `clock.now()`
+//! gives the tick, every actor's `on tick` runs, then each `on every` timer whose
+//! interval the tick completes. Last, the plan's entry runs, and its `int` is the
+//! run's answer. What a body `emit`s is heard after it by every handler of the event
+//! ([`patina_link::generic`] says the order); a `saved` var is read from the store
+//! when the mod starts and written back after every body.
+//!
+//! The run is the same on either tier, [`interp`] (the PIR interpreter over the
+//! front end's output) and [`wasm`] (the built component's core module on wasmi),
+//! and each gives a [`Transcript`]: the lines printed, the answer and the store.
+//! The two must agree; the conformance tests hold them to it.
+//!
+//! Timers: an interval is read from how the timer is written, in whole ticks
+//! (`on every 3t`). The toy has no other clock, and its runner refuses a mod with
+//! another interval. Code that waits isn't run yet: the generic backend refuses it.
+
+pub mod interp;
+pub mod wasm;
+
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
+
+use patina_sema::UnitSig;
+
+/// What a run does after every actor's `on start`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Plan {
+    /// How many ticks the clock runs.
+    pub ticks: u32,
+    /// The body run last, by its qualified name (`Counter.total`), whose `int` is the
+    /// run's answer.
+    pub call: Option<String>,
+}
+
+impl Plan {
+    /// The plan a script's header writes: a comment line `// run: ticks 3, call
+    /// Counter.total` (either part may be left out). No such line runs only the
+    /// starts.
+    pub fn of_script(text: &str) -> Result<Plan, String> {
+        let mut plan = Plan::default();
+        let Some(line) = text.lines().find_map(|l| l.trim().strip_prefix("// run:")) else {
+            return Ok(plan);
+        };
+        for part in line.split(',').map(str::trim).filter(|p| !p.is_empty()) {
+            match part.split_once(' ') {
+                Some(("ticks", n)) => {
+                    plan.ticks = n
+                        .trim()
+                        .parse()
+                        .map_err(|_| format!("`// run:` ticks `{n}` is no count"))?;
+                }
+                Some(("call", name)) => plan.call = Some(name.trim().to_string()),
+                _ => return Err(format!("`// run:` doesn't know `{part}`")),
+            }
+        }
+        Ok(plan)
+    }
+}
+
+/// What a run showed.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Transcript {
+    /// Every line printed, in order: by the core's `print` or `console.print`.
+    pub lines: Vec<String>,
+    /// The plan's entry's answer.
+    pub answer: Option<i64>,
+    /// The run ended at a fault in this body (its qualified name); nothing after
+    /// it ran.
+    pub fault: Option<String>,
+    /// The store when the run ended.
+    pub store: BTreeMap<String, i64>,
+}
+
+impl Transcript {
+    /// The transcript as text, as a conformance case's `.out` file writes it: the
+    /// lines, then `= <answer>`, `! fault in <body>`, and `store <key> = <value>`
+    /// for each key kept.
+    pub fn render(&self) -> String {
+        let mut out = String::new();
+        for l in &self.lines {
+            let _ = writeln!(out, "{l}");
+        }
+        if let Some(a) = self.answer {
+            let _ = writeln!(out, "= {a}");
+        }
+        if let Some(f) = &self.fault {
+            let _ = writeln!(out, "! fault in {f}");
+        }
+        for (k, v) in &self.store {
+            let _ = writeln!(out, "store {k} = {v}");
+        }
+        out
+    }
+}
+
+/// When the runner runs each body, from the mod's units.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Schedule {
+    /// Each actor's `on start`, by its handler's qualified name, in the mod's order.
+    pub starts: Vec<String>,
+    /// Each actor's `on tick`.
+    pub ticks: Vec<String>,
+    /// Each `on every` timer, with its interval in ticks.
+    pub timers: Vec<(String, u32)>,
+    /// Every body a plan may call: each handler and function that is given
+    /// nothing, by its qualified name.
+    pub entries: std::collections::BTreeSet<String>,
+}
+
+impl Schedule {
+    /// The schedule of a mod's units. Fails on a timer whose interval isn't a whole
+    /// count of ticks, written as one (`3t`).
+    pub fn of(units: &[UnitSig]) -> Result<Schedule, String> {
+        let mut s = Schedule::default();
+        for u in units {
+            for f in &u.fns {
+                if f.of_handler.is_none() && f.params.is_empty() {
+                    s.entries.insert(f.qualified.clone());
+                }
+            }
+            for h in &u.handlers {
+                if h.params.is_empty() {
+                    s.entries.insert(h.qualified.clone());
+                }
+                let Some(every) = &h.every else { continue };
+                if every == "start" && h.event == "start" {
+                    s.starts.push(h.qualified.clone());
+                } else if h.event == "tick" {
+                    s.ticks.push(h.qualified.clone());
+                } else {
+                    let n = every
+                        .strip_suffix('t')
+                        .and_then(|n| n.trim().parse::<u32>().ok())
+                        .filter(|n| *n > 0)
+                        .ok_or_else(|| {
+                            format!(
+                                "`{}`: the toy runs timers of a whole count of ticks, written as one (`on every 3t`)",
+                                h.qualified
+                            )
+                        })?;
+                    s.timers.push((h.qualified.clone(), n));
+                }
+            }
+        }
+        Ok(s)
+    }
+}
+
+/// Why a body didn't end.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Stop {
+    /// It faulted (a fault the code foresaw, or one of wasm's traps): the run ends.
+    Fault,
+    /// The runner or the tier could not run it: the mod or the host is wrong.
+    Broken(String),
+}
+
+/// A tier: something that runs a mod's bodies by name. The runner drives it.
+pub trait Tier {
+    /// Set what `clock.now()` gives.
+    fn set_now(&mut self, tick: i64);
+    /// Run the body named `entry` (a handler's qualified name, or a function's that
+    /// takes nothing), the handlers of what it raised, and save the persisted vars:
+    /// its `int`, or 0.
+    fn run(&mut self, entry: &str) -> Result<i64, Stop>;
+    /// The lines printed since the last call, in order.
+    fn take_lines(&mut self) -> Vec<String>;
+    /// The store as it is now.
+    fn store(&self) -> BTreeMap<String, i64>;
+}
+
+/// Drive `tier` through `plan`, running each body when `schedule` says.
+pub fn drive(tier: &mut dyn Tier, schedule: &Schedule, plan: &Plan) -> Result<Transcript, String> {
+    if let Some(call) = &plan.call
+        && !schedule.entries.contains(call)
+    {
+        return Err(format!(
+            "the mod has no `{call}` to call: a handler or a function that is given nothing"
+        ));
+    }
+    let mut t = Transcript::default();
+    tier.set_now(0);
+    let mut due: Vec<&str> = schedule.starts.iter().map(String::as_str).collect();
+    let mut tick = 0;
+    loop {
+        for entry in due {
+            if step(tier, &mut t, entry)?.is_none() {
+                t.store = tier.store();
+                return Ok(t);
+            }
+        }
+        if tick == plan.ticks {
+            break;
+        }
+        tick += 1;
+        tier.set_now(i64::from(tick));
+        due = schedule.ticks.iter().map(String::as_str).collect();
+        due.extend(
+            schedule
+                .timers
+                .iter()
+                .filter(|(_, every)| tick % every == 0)
+                .map(|(s, _)| s.as_str()),
+        );
+    }
+    if let Some(call) = &plan.call {
+        t.answer = step(tier, &mut t, call)?;
+    }
+    t.store = tier.store();
+    Ok(t)
+}
+
+/// Run one body, keeping what it printed: its answer, or `None` when it faulted
+/// (the transcript says where).
+fn step(tier: &mut dyn Tier, t: &mut Transcript, entry: &str) -> Result<Option<i64>, String> {
+    let r = tier.run(entry);
+    t.lines.extend(tier.take_lines());
+    match r {
+        Ok(v) => Ok(Some(v)),
+        Err(Stop::Fault) => {
+            t.fault = Some(entry.to_string());
+            Ok(None)
+        }
+        Err(Stop::Broken(e)) => Err(e),
+    }
+}

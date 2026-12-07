@@ -1,0 +1,20 @@
+// The toy host's prelude: what a mod's scripts can call. Each `host fn` is a
+// function of `wit/toy.wit`, named by `host.json`; the generic backend calls it
+// the canonical ABI's way, and the toy runner answers it.
+
+host type Console: unit
+host let console: Console = "toy:console"
+// Show one line.
+host fn Console.print(msg: string) = "Console.print"
+
+host type Store: unit
+host let store: Store = "toy:store"
+// The number kept under `key`, if one is.
+host fn Store.get(key: string) -> int? = "Store.get"
+// Keep `value` under `key`.
+host fn Store.set(key: string, value: int) = "Store.set"
+
+host type Clock: unit
+host let clock: Clock = "toy:clock"
+// The tick the host is on: 0 before the first, then 1, 2, …
+host fn Clock.now() -> int = "Clock.now"

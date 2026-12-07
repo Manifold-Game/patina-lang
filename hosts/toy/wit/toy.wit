@@ -1,0 +1,31 @@
+package toy:host@0.1.0;
+
+/// Lines of text the host shows.
+interface console {
+    /// Show one line.
+    print: func(msg: string);
+}
+
+/// Whole numbers the host keeps by key, outside any one run of a mod.
+interface store {
+    /// The number kept under `key`, if one is.
+    get: func(key: string) -> option<s64>;
+    /// Keep `value` under `key`.
+    set: func(key: string, value: s64);
+}
+
+/// The host's clock.
+interface clock {
+    /// The tick the host is on: 0 before the first, then 1, 2, …
+    now: func() -> s64;
+}
+
+/// What a mod's component is to the toy host: it calls `run` with a body's
+/// qualified name (`Counter.start`, `Counter.tick`, `Counter.total`) and gets back
+/// the body's `int`, or 0.
+world toy-guest {
+    import console;
+    import store;
+    import clock;
+    export run: func(entry: string) -> s64;
+}

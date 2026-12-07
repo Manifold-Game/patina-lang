@@ -1,0 +1,22 @@
+[package]
+name = "patina-toy"
+description = "The toy host: a small headless host described in data alone (hosts/toy), built by the generic backend, and its runner in two tiers. The template a host copies."
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[dependencies]
+patina-backend = { path = "../patina-backend" }
+patina-db = { path = "../patina-db" }
+patina-host = { path = "../patina-host" }
+patina-interp = { path = "../patina-interp" }
+patina-ir = { path = "../patina-ir" }
+patina-link = { path = "../patina-link" }
+patina-sema = { path = "../patina-sema" }
+patina-syntax = { path = "../patina-syntax" }
+wasmi.workspace = true
+
+[dev-dependencies]
+# The component itself, run as a host runs it: the canonical ABI's glue and the
+# toy's world, end to end. A test's dependency only, so the toy host stays light.
+wasmtime = { version = "48.0.6", default-features = false, features = ["component-model", "cranelift", "runtime", "std"] }
