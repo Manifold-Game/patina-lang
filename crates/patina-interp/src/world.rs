@@ -137,7 +137,7 @@ pub struct Stub {
     /// The event the task being resumed was woken by: its key, and where its bytes
     /// are and how many, until its wait takes it.
     pub(crate) woke: Option<(i64, u32, u32)>,
-    next_task: i64,
+    pub(crate) next_task: i64,
     /// Whether this machine is the authority: a context block of the host's runs
     /// (Manifold's `server { }`).
     pub server: bool,

@@ -10,7 +10,12 @@
 //! a fresh instance made and the state loaded there. A plan may fire the host's
 //! events after a tick's bodies (`fire 3 knock 2 ada`: at tick 3, `knock` with
 //! the values `2` and `ada`), before the tick's paused calls resume: the event's
-//! handlers hear it, and the calls that wait for it wake. Last, the plan's entry runs,
+//! handlers hear it, and the calls that wait for it wake. A plan may swap the mod's
+//! code after a tick's work (`swap 4`), as a host does when a script is saved while
+//! the mod runs: the program's next version ([`versions`]) takes over the running
+//! state, its vars carried by name ([`patina_link::carry`]: the transcript says
+//! what became of each that changed, `~ …`) and its paused calls where the new
+//! build has their wait sites (M4). Last, the plan's entry runs,
 //! and its `int` is the run's answer. What a body `emit`s is heard after it by every handler of the event
 //! ([`patina_link::generic`] says the order); a `saved` var is read from the store
 //! when the mod starts and written back after every body.
@@ -45,6 +50,36 @@ pub struct Plan {
     pub reloads: Vec<u32>,
     /// The host's events fired, each after its tick's bodies ([`Tier::fire`]).
     pub fires: Vec<Fire>,
+    /// The ticks after whose work the mod's code is swapped for its next version's
+    /// ([`Tier::swap`]).
+    pub swaps: Vec<u32>,
+}
+
+/// The line that starts a program's next version: what a plan's `swap` swaps in.
+pub const NEXT_VERSION: &str = "// next version";
+
+/// A program's versions: its text cut at each line that says [`NEXT_VERSION`]. A
+/// program with no such line is one version.
+pub fn versions(text: &str) -> Vec<String> {
+    let mut out = vec![String::new()];
+    for line in text.split_inclusive('\n') {
+        if line.trim() == NEXT_VERSION {
+            out.push(String::new());
+        } else if let Some(last) = out.last_mut() {
+            last.push_str(line);
+        }
+    }
+    out
+}
+
+/// One version of a mod, as the runner drives it: when it runs each body, and its
+/// units' vars as the next version reads them.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Version {
+    pub schedule: Schedule,
+    pub shapes: Vec<patina_link::carry::UnitShape>,
+    /// Its waits: where a paused call may be stopped.
+    pub waits: Vec<patina_link::carry::WaitShape>,
 }
 
 /// One of the host's events, fired by a plan.
@@ -99,8 +134,9 @@ impl Fire {
 
 impl Plan {
     /// The plan a script's header writes: a comment line `// run: ticks 3, reload
-    /// 2, fire 1 knock 2 ada, call Counter.total` (any part may be left out, and
-    /// `reload` and `fire` given more than once). No such line runs only the starts.
+    /// 2, fire 1 knock 2 ada, swap 2, call Counter.total` (any part may be left out,
+    /// and `reload`, `fire` and `swap` given more than once). No such line runs only
+    /// the starts.
     pub fn of_script(text: &str) -> Result<Plan, String> {
         let mut plan = Plan::default();
         let Some(line) = text.lines().find_map(|l| l.trim().strip_prefix("// run:")) else {
@@ -130,6 +166,11 @@ impl Plan {
                         values: words.map(str::to_string).collect(),
                     });
                 }
+                Some(("swap", n)) => plan.swaps.push(
+                    n.trim()
+                        .parse()
+                        .map_err(|_| format!("`// run:` swap `{n}` is no tick"))?,
+                ),
                 Some(("reload", n)) => plan.reloads.push(
                     n.trim()
                         .parse()
@@ -262,6 +303,11 @@ pub trait Tier {
     /// Save the mod's state, make a fresh instance and load the state there, as a
     /// host does across a save of its game (`save-state`, `load-state`).
     fn reload(&mut self) -> Result<(), String>;
+    /// Swap the mod's code for its next version's, its state carried over: what a
+    /// host does when a script is saved while the mod runs. The built tiers save the
+    /// state, make an instance of the next build and load the state there, whose
+    /// decoders carry it ([`patina_link::carry`]).
+    fn swap(&mut self) -> Result<(), String>;
     /// The lines printed since the last call, in order.
     fn take_lines(&mut self) -> Vec<String>;
     /// The store as it is now.
@@ -270,8 +316,31 @@ pub trait Tier {
 
 /// Drive `tier` through `plan`, running each body when `schedule` says.
 pub fn drive(tier: &mut dyn Tier, schedule: &Schedule, plan: &Plan) -> Result<Transcript, String> {
+    let one = Version {
+        schedule: schedule.clone(),
+        ..Version::default()
+    };
+    drive_versions(tier, std::slice::from_ref(&one), plan)
+}
+
+/// Drive `tier` through `plan`, running each body when the version running says:
+/// the first, then the next at each of the plan's swaps.
+pub fn drive_versions(
+    tier: &mut dyn Tier,
+    versions: &[Version],
+    plan: &Plan,
+) -> Result<Transcript, String> {
+    let (Some(first), Some(last)) = (versions.first(), versions.get(plan.swaps.len())) else {
+        return Err(format!(
+            "the plan swaps {} times and the program has {} versions",
+            plan.swaps.len(),
+            versions.len()
+        ));
+    };
+    let mut at = 0;
+    let mut schedule = &first.schedule;
     if let Some(call) = &plan.call
-        && !schedule.entries.contains(call)
+        && !last.schedule.entries.contains(call)
     {
         return Err(format!(
             "the mod has no `{call}` to call: a handler or a function that is given nothing"
@@ -300,6 +369,18 @@ pub fn drive(tier: &mut dyn Tier, schedule: &Schedule, plan: &Plan) -> Result<Tr
         }
         if plan.reloads.contains(&tick) {
             tier.reload()?;
+        }
+        for _ in plan.swaps.iter().filter(|s| **s == tick) {
+            let (old, new) = (&versions[at], &versions[at + 1]);
+            let notes = patina_link::carry::carry(&old.shapes, &new.shapes)
+                .into_iter()
+                .chain(patina_link::carry::paused_dropped(&old.waits, &new.waits));
+            for note in notes {
+                t.lines.push(format!("~ {}", note.message()));
+            }
+            tier.swap()?;
+            at += 1;
+            schedule = &new.schedule;
         }
         if tick == plan.ticks {
             break;

@@ -11,7 +11,11 @@
 //! (the world's tasks, resumed as the backend's pass resumes them).
 //! It shares no code with [`super::wasm`] past the front end, so where they
 //! disagree one is wrong. It has no instance to save: a reload keeps its world,
-//! and the other tiers show that their saved bytes carry the same run.
+//! and the other tiers show that their saved bytes carry the same run. A swap
+//! makes a world of the next version and carries the running one's vars and paused
+//! calls into it ([`swap`]), by the rule the built tiers' decoders follow.
+
+mod swap;
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -87,6 +91,8 @@ pub struct Interp<'c> {
     /// Each waiting timer's code (`<timer>#body`, by its function id): its unit and
     /// the hidden var that holds its task, let go when the task ends (T5).
     timers: BTreeMap<u32, (String, String)>,
+    /// The program's later versions, in order: what each swap takes up.
+    next: Vec<&'c Compiled>,
 }
 
 /// Why body `body` stopped, from the world's trap.
@@ -110,6 +116,26 @@ impl<'c> Interp<'c> {
     /// The script `c`, with the store as `store` holds it: its persisted vars read
     /// from it.
     pub fn new(c: &'c Compiled, store: BTreeMap<String, i64>) -> Interp<'c> {
+        let mut me = Interp::fresh(c, store);
+        for (unit, var, key) in me.saved.clone() {
+            let kept = me.host.borrow().store.get(&key).copied();
+            if let Some(v) = kept {
+                me.world.set_var(&unit, &var, &[Val::I64(v)]);
+            }
+        }
+        me
+    }
+
+    /// The first of `versions` (a program's versions, compiled), with the store as
+    /// `store` holds it; each swap takes up the next.
+    pub fn versions(versions: &'c [Compiled], store: BTreeMap<String, i64>) -> Interp<'c> {
+        let mut me = Interp::new(&versions[0], store);
+        me.next = versions[1..].iter().collect();
+        me
+    }
+
+    /// The script `c`, every var at its starting value.
+    fn fresh(c: &'c Compiled, store: BTreeMap<String, i64>) -> Interp<'c> {
         let host = Rc::new(RefCell::new(Host {
             store,
             ..Host::default()
@@ -218,7 +244,7 @@ impl<'c> Interp<'c> {
             patina_link::scan::called_with_prefix(&c.module, patina_ir::lower::task_rt::EVENT_TAKE)
                 .into_iter()
                 .collect();
-        let mut me = Interp {
+        Interp {
             world,
             host,
             entries,
@@ -228,14 +254,8 @@ impl<'c> Interp<'c> {
             saved,
             seen: 0,
             timers,
-        };
-        for (unit, var, key) in me.saved.clone() {
-            let kept = me.host.borrow().store.get(&key).copied();
-            if let Some(v) = kept {
-                me.world.set_var(&unit, &var, &[Val::I64(v)]);
-            }
+            next: Vec::new(),
         }
-        me
     }
 
     /// Call body `body` with the values `args`, as the world runs a body.
@@ -411,6 +431,26 @@ impl Tier for Interp<'_> {
     }
 
     fn reload(&mut self) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn swap(&mut self) -> Result<(), String> {
+        if self.next.is_empty() {
+            return Err("a swap with no next version".into());
+        }
+        let c = self.next.remove(0);
+        let mut fresh = Interp::fresh(c, BTreeMap::new());
+        {
+            let (mut to, mut from) = (fresh.host.borrow_mut(), self.host.borrow_mut());
+            to.store = std::mem::take(&mut from.store);
+            to.lines = std::mem::take(&mut from.lines);
+            to.now = from.now;
+        }
+        fresh.world.m.host.now = self.world.m.host.now;
+        swap::carry_vars(&self.world, &mut fresh.world)?;
+        fresh.world.take_tasks(&mut self.world);
+        fresh.next = std::mem::take(&mut self.next);
+        *self = fresh;
         Ok(())
     }
 

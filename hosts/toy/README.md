@@ -255,6 +255,16 @@ Each saved call names the function and the place it paused; a call whose place a
 build doesn't have is dropped, so a call never resumes into code that moved. A
 `// run: …, reload 5` line in a conformance case saves and loads the mod after tick 5.
 
+The same two exports swap a running mod's code for a new build of it: save the state
+from the old instance, make an instance of the new build, and load the state there.
+The new build's decoders carry each var by its name (or a `was` name), kept, widened
+(`int` to `float`, `T` to `T?`) or started again, and each paused call where the new
+build has its wait; `GenericLinked::carried_from` gives the notes to show
+([Writing a host](../../docs/hosts.md#swapping-a-running-mods-code)). A conformance
+case writes its next version after a line `// next version`, and `swap 4` in its
+`// run:` line swaps it in after tick 4: `conformance/core/swap_vars.pta` and
+`swap_paused.pta`, whose transcripts show each note as a line `~ …`.
+
 ## 9. Running for a long time
 
 A host runs a module many times, once each frame, for as long as the game runs. The
@@ -280,7 +290,8 @@ optionals, structs, enums, lists, maps, strings, traits and generic functions, u
 values, events (heard after the run that raised them, in the order raised), `on start`,
 `on tick` and `on every <n>t` timers (the runner calls them by name), and paused calls:
 `wait` for a time, a condition or an event, `wait first`, `start` and cancel, and the
-events the host fires.
+events the host fires. It carries a mod's state into a new build of it, its code
+swapped while it runs.
 
 It can't carry, and the checker refuses where each is written (the backend's limits,
 `GenericBackend::limits`):

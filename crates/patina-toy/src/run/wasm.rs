@@ -31,6 +31,8 @@ struct Host {
 pub struct Wasm {
     /// The module's bytes, for a reload's fresh instance.
     core: Vec<u8>,
+    /// The program's later versions' modules, in order: what each swap takes up.
+    next: Vec<Vec<u8>>,
     store: Store<Host>,
     memory: Memory,
     run: TypedFunc<(i32, i32), i64>,
@@ -139,6 +141,7 @@ impl Wasm {
         let typed = |e: wasmi::Error| format!("an export's type: {e}");
         Ok(Wasm {
             core: core.to_vec(),
+            next: Vec::new(),
             run: export("run")?.typed(&st).map_err(typed)?,
             resume: export("resume")?.typed(&st).map_err(typed)?,
             fire: export("fire")?.typed(&st).map_err(typed)?,
@@ -148,6 +151,15 @@ impl Wasm {
             store: st,
             memory,
         })
+    }
+
+    /// The first of `cores` (a program's versions' modules) instantiated, with the
+    /// store as `store` holds it; each swap takes up the next.
+    pub fn versions(cores: &[Vec<u8>], store: BTreeMap<String, i64>) -> Result<Wasm, String> {
+        let (first, rest) = cores.split_first().ok_or("a program of no versions")?;
+        let mut w = Wasm::new(first, store)?;
+        w.next = rest.to_vec();
+        Ok(w)
     }
 
     /// `n` bytes of room in the module's memory, as `cabi_realloc` gives it.
@@ -247,6 +259,21 @@ impl Tier for Wasm {
         let mut fresh = Wasm::new(&self.core, self.store.data().store.clone())?;
         fresh.store.data_mut().now = self.store.data().now;
         fresh.load(&state)?;
+        fresh.next = std::mem::take(&mut self.next);
+        *self = fresh;
+        Ok(())
+    }
+
+    fn swap(&mut self) -> Result<(), String> {
+        if self.next.is_empty() {
+            return Err("a swap with no next version".into());
+        }
+        let state = self.save()?;
+        let core = self.next.remove(0);
+        let mut fresh = Wasm::new(&core, self.store.data().store.clone())?;
+        fresh.store.data_mut().now = self.store.data().now;
+        fresh.load(&state)?;
+        fresh.next = std::mem::take(&mut self.next);
         *self = fresh;
         Ok(())
     }

@@ -18,8 +18,10 @@ mod support {
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use patina_link::carry::{UnitShape, WaitShape};
+use patina_link::generic::GenericLinked;
 use patina_toy::run::interp::Refused;
-use patina_toy::run::{self, Plan, Schedule};
+use patina_toy::run::{self, Plan, Schedule, Version};
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../conformance/core")
@@ -52,38 +54,68 @@ fn expect(want: &Path, got: &str, failures: &mut Vec<String>) {
     }
 }
 
-/// The program `src` on all three runners: their one transcript, or why not.
+/// The program `src` on all three runners: their one transcript, or why not. A
+/// program of several versions ([`run::versions`]) is built version by version, and
+/// its plan's swaps take each up in turn.
 fn transcript(src: &str) -> Result<String, String> {
     let plan = Plan::of_script(src)?;
-    let render = |d: &[patina_sema::Diagnostic]| {
+    let texts = run::versions(src);
+    let render = |text: &str, d: &[patina_sema::Diagnostic]| {
         patina_interp::front::render(
-            src,
+            text,
             &d.iter()
                 .filter(|d| d.is_error())
                 .cloned()
                 .collect::<Vec<_>>(),
         )
     };
-    let compiled = run::interp::compile(src).map_err(|r| match r {
-        Refused::Mistakes(d) => format!("the front end: {}", render(&d)),
-        Refused::Broken(e) => format!("the interpreter tier: {e}"),
-    })?;
-    let schedule = Schedule::of(&compiled.components)?;
-    let mut interp = run::interp::Interp::new(&compiled, BTreeMap::new());
-    let one = run::drive(&mut interp, &schedule, &plan)?;
+    let mut compiled = Vec::new();
+    for text in &texts {
+        compiled.push(run::interp::compile(text).map_err(|r| match r {
+            Refused::Mistakes(d) => format!("the front end: {}", render(text, &d)),
+            Refused::Broken(e) => format!("the interpreter tier: {e}"),
+        })?);
+    }
+    let mut versions = Vec::new();
+    for c in &compiled {
+        versions.push(Version {
+            schedule: Schedule::of(&c.components)?,
+            shapes: c
+                .components
+                .iter()
+                .map(|u| UnitShape::of(u, &c.prelude))
+                .collect(),
+            waits: WaitShape::of(c.bodies.iter().map(|b| &b.lowered)),
+        });
+    }
+    let mut interp = run::interp::Interp::versions(&compiled, BTreeMap::new());
+    let one = run::drive_versions(&mut interp, &versions, &plan)?;
 
-    let built = patina_toy::build::build("core", &[("scripts/main.pta".into(), src.into())])
-        .map_err(|d| format!("the build: {}", render(&d)))?;
-    assert_eq!(
-        Schedule::of(&built.units)?,
-        schedule,
-        "the build and the front end see the same handlers"
-    );
-    let mut wasm = run::wasm::Wasm::new(&built.linked.core, BTreeMap::new())?;
-    let two = run::drive(&mut wasm, &schedule, &plan)?;
-    let mut component =
-        support::component::ComponentTier::new(&built.linked.component, BTreeMap::new())?;
-    let three = run::drive(&mut component, &schedule, &plan)?;
+    let (mut cores, mut components) = (Vec::new(), Vec::new());
+    for (text, version) in texts.iter().zip(&versions) {
+        let built = patina_toy::build::build("core", &[("scripts/main.pta".into(), text.clone())])
+            .map_err(|d| format!("the build: {}", render(text, &d)))?;
+        assert_eq!(
+            Schedule::of(&built.units)?,
+            version.schedule,
+            "the build and the front end see the same handlers"
+        );
+        let linked = GenericLinked::of(&built.linked).expect("a generic link");
+        assert_eq!(
+            linked.shapes, version.shapes,
+            "the build and the front end see the same vars"
+        );
+        assert_eq!(
+            linked.waits, version.waits,
+            "the build and the front end see the same waits"
+        );
+        cores.push(built.linked.core);
+        components.push(built.linked.component);
+    }
+    let mut wasm = run::wasm::Wasm::versions(&cores, BTreeMap::new())?;
+    let two = run::drive_versions(&mut wasm, &versions, &plan)?;
+    let mut component = support::component::ComponentTier::versions(&components, BTreeMap::new())?;
+    let three = run::drive_versions(&mut component, &versions, &plan)?;
     let (one, two, three) = (one.render(), two.render(), three.render());
     if one != two || one != three {
         return Err(format!(

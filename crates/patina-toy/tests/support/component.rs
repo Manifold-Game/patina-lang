@@ -20,6 +20,8 @@ pub struct Host {
 pub struct ComponentTier {
     engine: Engine,
     component: Component,
+    /// The program's later versions, compiled, in order: what each swap takes up.
+    next: Vec<Component>,
     store: Store<Host>,
     run: TypedFunc<(String,), (i64,)>,
     resume: TypedFunc<(i64,), ()>,
@@ -34,6 +36,38 @@ impl ComponentTier {
         let component = Component::new(&engine, component).map_err(|e| format!("{e:?}"))?;
         let linker = Self::linker(&engine)?;
         Self::instance(engine, component, linker, store)
+    }
+
+    /// The first of `components` (a program's versions) instantiated with the store
+    /// as `store` holds it; each swap takes up the next.
+    pub fn versions(components: &[Vec<u8>], store: BTreeMap<String, i64>) -> Result<Self, String> {
+        let (first, rest) = components.split_first().ok_or("a program of no versions")?;
+        let mut tier = Self::new(first, store)?;
+        tier.next = rest
+            .iter()
+            .map(|c| Component::new(&tier.engine, c).map_err(|e| format!("{e:?}")))
+            .collect::<Result<_, _>>()?;
+        Ok(tier)
+    }
+
+    /// The state saved, `component` instantiated afresh, and the state loaded there.
+    fn take_over(&mut self, component: Component) -> Result<(), String> {
+        let e = |e: wasmtime::Error| format!("{e:?}");
+        let (state,) = self.save_state.call(&mut self.store, ()).map_err(e)?;
+        let mut fresh = Self::instance(
+            self.engine.clone(),
+            component,
+            Self::linker(&self.engine)?,
+            self.store.data().store.clone(),
+        )?;
+        fresh.store.data_mut().now = self.store.data().now;
+        fresh
+            .load_state
+            .call(&mut fresh.store, (state,))
+            .map_err(e)?;
+        fresh.next = std::mem::take(&mut self.next);
+        *self = fresh;
+        Ok(())
     }
 
     /// The toy's imports, answered from the store's [`Host`].
@@ -105,6 +139,7 @@ impl ComponentTier {
             load_state: instance.get_typed_func(&mut st, "load-state").map_err(e)?,
             engine,
             component,
+            next: Vec::new(),
             store: st,
         })
     }
@@ -139,21 +174,15 @@ impl Tier for ComponentTier {
     }
 
     fn reload(&mut self) -> Result<(), String> {
-        let e = |e: wasmtime::Error| format!("{e:?}");
-        let (state,) = self.save_state.call(&mut self.store, ()).map_err(e)?;
-        let mut fresh = Self::instance(
-            self.engine.clone(),
-            self.component.clone(),
-            Self::linker(&self.engine)?,
-            self.store.data().store.clone(),
-        )?;
-        fresh.store.data_mut().now = self.store.data().now;
-        fresh
-            .load_state
-            .call(&mut fresh.store, (state,))
-            .map_err(e)?;
-        *self = fresh;
-        Ok(())
+        self.take_over(self.component.clone())
+    }
+
+    fn swap(&mut self) -> Result<(), String> {
+        if self.next.is_empty() {
+            return Err("a swap with no next version".into());
+        }
+        let next = self.next.remove(0);
+        self.take_over(next)
     }
 
     fn take_lines(&mut self) -> Vec<String> {

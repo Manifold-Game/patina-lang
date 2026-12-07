@@ -1,0 +1,56 @@
+// A running mod's code swapped for a new version keeps its vars by name: a var of
+// the same type keeps its value, an `int` made a `float` and a `T` made a `T?` keep
+// theirs widened, and a var renamed with `was` keeps the old name's. A var whose
+// type can't hold its value starts again, a new var starts at its starting value,
+// and a var the new version doesn't have is dropped.
+// run: ticks 4, swap 2, call Shop.report
+
+enum Mood { calm, busy }
+
+actor Shop {
+    var sold = 0
+    var price = 3
+    var name = "corner"
+    var stock = 10
+    var label = "old"
+    var mood: Mood = .calm
+    var gone = 7
+
+    on tick {
+        sold += 1
+        stock -= 1
+        mood = .busy
+        print("sold {sold}, {stock} left")
+    }
+}
+// next version
+enum Mood { calm, busy }
+
+actor Shop {
+    var sold = 0
+    var price = 0.5
+    var name: string? = none
+    var left = 0 was stock
+    var label = 1
+    var mood: Mood = .calm
+    var fresh = 5
+
+    on tick {
+        sold += 1
+        left -= 1
+        print("sold {sold}, {left} left")
+    }
+
+    fn report() -> int {
+        if let n: string = name {
+            print("{n}: label {label}, fresh {fresh}")
+        }
+        if price > 2.5 {
+            print("the price is still 3")
+        }
+        if mood == .busy {
+            print("still busy")
+        }
+        return sold
+    }
+}

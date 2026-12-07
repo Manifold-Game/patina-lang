@@ -1,0 +1,6 @@
+loaf 1 at 3
+~ `Baker.knead` changed around a wait: a call paused in it is dropped
+bread 2 at 6
+bread 3 at 9
+bread 4 at 12
+= 4

@@ -319,8 +319,9 @@ names the handle among its `receivers` (`"entity": "carrier"`). A run:
 3. calls `save` for each copy the run changed.
 
 To attach a unit, keep an empty list for it; to detach it, drop the list. The bytes
-start with a hash of the unit's vars: when the vars change (a script was edited), the
-copy starts again at its starting values. A host can't keep both `instances` and
+keep each var under its name: when the vars change (a script was edited), a new build
+reads each var by its name and carries it over ([Swapping a running mod's
+code](#swapping-a-running-mods-code)). A host can't keep both `instances` and
 `persist`. The Bevy host keeps each copy on the entity's `Scripts` component.
 
 A host of instances also carries code that reaches past its own carrier: `other.Health?`
@@ -437,6 +438,38 @@ that bounded:
   the call stays paused where it was. Stop resuming that handle (the Bevy host sets its
   wake to `-1`) rather than fault on every frame.
 
+## Swapping a running mod's code
+
+A host swaps a running mod's code for a new build of it, when a script is saved, with
+the exports it already has: it saves the state from the old instance (`save-state`, on
+a host of singletons; a host of instances holds every copy's bytes already), makes an
+instance of the new build, and loads the state there (`load-state`). Nothing else is
+needed: the new build's decoders carry what they are given.
+
+- **Vars** go across by name: each var reads the bytes saved under its name, else under
+  one of its old names (`var left = 0 was stock`). A value of the same type is kept, an
+  `int` read into a `float` and a `T` into a `T?` are widened, and a value of any other
+  type starts the var again at its starting value; types are compared deeply, so a struct
+  given a field, or an enum a case, starts again too. A new var starts at its starting
+  value; a saved var the new build doesn't name is dropped. A unit the new build doesn't
+  have is dropped; a unit it adds starts fresh, and its `on start` isn't run.
+- **Paused calls** go on in the new code from the wait they are stopped at, when the new
+  build has that wait: the same function, the same place in it, the same locals, for
+  every frame of the call. Else the call is dropped, so a call never resumes into code
+  that moved (M4).
+- **What became of them**, for the host to show: `GenericLinked::carried_from(&old)`
+  compares the two builds and gives a note for each var that was widened, renamed, started
+  again, added or dropped, and for each function whose paused calls are dropped
+  (`patina_link::carry::Carried`, its `message()` the text, `loses()` whether a saved
+  value was lost). The notes come from the builds alone, so a host can show them before
+  it swaps.
+
+The same rule reads a saved game into a newer build of its mod. State saved before this
+format (a build before stage 14) reads as none: every var starts again, once.
+
+The toy swaps code in its conformance programs (`swap 4` in a plan; the program's next
+version after a line `// next version`), and the Bevy host with `PatinaControl::swap`.
+
 ## Beyond data: `Dialect` and `HostBackend`
 
 A host whose rules are tables needs neither trait. When it does:
@@ -472,11 +505,14 @@ script that checks links:
 - find every carrier of a unit without `instances.all`, or find by distance (P0989);
 - draw random numbers (P0982), or keep conserved amounts (P0983);
 - keep a unique value in a var between runs (P0985);
-- run an `upgrade` (P0986: no older copy is saved);
-- pause code without `guest.tasks` (P0980), print without `guest.print` (P0988), or
+- run an `upgrade` (P0986: saved vars are carried by name and widening alone, never
+  through an upgrade);
+- pause code without `guest.tasks`, or in a call onto another carrier's unit (P0980),
+  print without `guest.print` (P0988), or
   persist a var of a type `guest.persist` doesn't keep (P0987).
 
 The generic backend fills these in the prelude it gives the checker
 (`GenericBackend::limits`, `patina_sema::limits`); a front end that checks for it takes
-the same (`Front::with_limits`). Beyond them, a data-only host can't yet keep vars when
-a unit's vars change (the copy starts again), or reload code into a running instance.
+the same (`Front::with_limits`). Beyond them, a data-only host carries a var across
+versions only by the widenings above: a struct is carried whole or not at all, never
+field by field, and an enum's value never by its case's name.

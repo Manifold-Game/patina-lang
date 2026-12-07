@@ -18,6 +18,7 @@
 //! the first; where the two disagree, this one is wrong.
 
 pub mod front;
+pub mod swap;
 pub mod waits;
 pub mod world;
 

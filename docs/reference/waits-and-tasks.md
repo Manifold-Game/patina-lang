@@ -239,9 +239,20 @@ actor Saver {
 
 Each kept frame names its function, the place it paused and the shape of what it keeps.
 A new build that no longer has that place drops the call when the state is loaded, so a
-call never resumes into code that moved; the host is told the new wake. A change to a
-unit's vars starts the vars again but keeps the paused calls, whose frames are checked
-on their own.
+call never resumes into code that moved; the host is told the new wake. A build that
+has it carries the call on from that wait in the new code: a change to what the call
+prints after its wait shows at once. A function given a local, or a wait moved within
+it, drops the calls paused in it, and the host can say which functions those are
+(`patina_link::carry::paused_dropped`).
+
+The vars go across by name, each on its own ([Items](items.md#state-var)): a var of the
+same type keeps its value, an `int` made a `float` and a `T` made a `T?` keep theirs
+widened, a var renamed `var left = 0 was stock` keeps the old name's, and any other
+change of type starts the var again. A new var starts at its starting value, and one the
+new build doesn't have is dropped. The toy shows both through a swap of a running mod's
+code (its runner's `swap`, `conformance/core/swap_vars.pta` and `swap_paused.pta`); the
+generic backend's hosts swap code the same way, its state saved from the old build and
+loaded into the new ([Writing a host](../hosts.md#swapping-a-running-mods-code)).
 
 A host's own engine may do more: Manifold lets a call whose wait moved finish on its old
 code, and runs `on load` for a unit that lost one.
