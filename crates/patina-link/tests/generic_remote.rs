@@ -94,9 +94,10 @@ thing Attacker {
     }
 
     fn heal() -> int {
-        if let h = world.entity(handle: target).Health? {
-            // Another unit's state changes only through its functions.
-            return h.hit(by: -39)
+        if let p: Entity with Health = world.entity(handle: target) {
+            p.Health.hp = 42
+            p.Health.hp += 1
+            return p.Health.hp
         }
         return -1
     }
@@ -350,7 +351,7 @@ fn a_script_calls_and_reads_another_carriers_unit() {
     assert_eq!(i.run("Attacker.strike", 1), 7, "hit for 3 of 10");
     assert_eq!(i.run("Attacker.strike", 1), 4, "the target kept its hp");
     assert_eq!(i.run("Attacker.read", 1), 4, "read as a var");
-    assert_eq!(i.run("Attacker.heal", 1), 43, "healed through its function");
+    assert_eq!(i.run("Attacker.heal", 1), 43, "set, then added to");
     assert_eq!(i.run("Attacker.read", 1), 43);
 }
 
