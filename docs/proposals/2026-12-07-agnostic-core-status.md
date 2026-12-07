@@ -13,7 +13,7 @@ stage and found no difference: same diagnostics, same output bytes.
 |---|---|---|
 | Core language | `patina-lang`, branch `exp/agnostic-core` | 0 test failures; no route to Manifold (`cargo tree -i patina-manifold` is empty) |
 | Toy host | `hosts/toy` (`patina` binary) | 26 programs and 10 deliberate mistakes in `conformance/core`, run on the interpreter, on wasmi and as a wasmtime component, with identical results |
-| Bevy host | `hosts/bevy` (own workspace, Bevy 0.19.1) | 10 headless tests: scripts as components, per-entity state, Transform, time, input, spawn/despawn, waits, and a stopped runaway loop |
+| Bevy host | `hosts/bevy` (own workspace, Bevy 0.20.1 on Rust 1.97, branch `exp/agnostic-bevy`) | 22 tests: scripts as components, several scripts per entity, another entity's scripts through a handle, Transform fields as properties, time, input, spawn/despawn, waits, and a stopped runaway loop |
 | Manifold host | `Manifold-Game/patina-manifold`, branch `exp/agnostic-core`, pins core by rev | 2,117 tests, 0 failures; oracle zero-diff |
 
 How a host plugs in:
@@ -49,8 +49,8 @@ How a host plugs in:
   - show a readable error for a link refusal (it still shows P0990 "compiler bug");
   - migrate vars when a script changes (state resets);
   - hot reload;
-  - reach another entity's script, or run two scripts on one entity (Bevy).
-- **Bevy 0.20** needs Rust 1.97; the repos pin 1.96.
+  - wait, start or emit inside a call onto another entity's script, or find by
+    distance.
 - **The two internal entry names** `patina.map.find_player` and `patina.task.player_again`
   keep Manifold words. Renaming them changes built modules, so it waits for a new oracle
   baseline.
