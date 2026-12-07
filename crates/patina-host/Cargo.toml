@@ -7,5 +7,6 @@ publish.workspace = true
 
 [dependencies]
 patina-syntax = { path = "../patina-syntax" }
+patina-wire = { path = "../patina-wire" }
 serde_json.workspace = true
 wit-parser.workspace = true

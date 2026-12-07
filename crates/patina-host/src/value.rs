@@ -94,13 +94,11 @@ pub fn write_varint(mut v: u64, out: &mut Vec<u8>) {
     }
 }
 
-pub fn zigzag(v: i64) -> u64 {
-    ((v << 1) ^ (v >> 63)) as u64
-}
+/// A signed number as the unsigned one its varint carries: the value encoding's
+/// zigzag (`docs/reference/value-encoding.md`).
+pub use patina_wire::zigzag;
 
-fn unzigzag(v: u64) -> i64 {
-    ((v >> 1) as i64) ^ -((v & 1) as i64)
-}
+use patina_wire::unzigzag;
 
 /// Encode `value` as `ty`.
 pub fn encode(schemas: &Schemas, ty: &Ty, value: &Value) -> Result<Vec<u8>, String> {

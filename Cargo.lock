@@ -650,6 +650,7 @@ name = "patina-host"
 version = "0.0.0"
 dependencies = [
  "patina-syntax",
+ "patina-wire",
  "serde_json",
  "wit-parser",
 ]
@@ -686,6 +687,8 @@ dependencies = [
  "patina-ir",
  "patina-sema",
  "patina-wasm",
+ "patina-wire",
+ "patina-wire-derive",
  "wasmi",
  "wasmparser 0.254.2",
  "wit-parser",

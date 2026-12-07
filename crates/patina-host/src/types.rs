@@ -6,7 +6,8 @@
 //! "types": {
 //!   "reprs": {
 //!     "thing": "entity",
-//!     "spot": { "flat": ["f64", "f64", "f64"], "vector": true, "plain": true },
+//!     "spot": { "flat": ["f64", "f64", "f64"], "vector": true, "plain": true,
+//!               "wire": ["float", "float", "float"] },
 //!     "bag": { "flat": ["i32", "i64"], "unique": true }
 //!   },
 //!   "handles": { "Actor": "carrier", "Pilot": "narrowed" },
@@ -25,6 +26,11 @@
 use std::collections::BTreeMap;
 
 use serde_json::Value as Json;
+
+/// One part of how a flat layout's value is written in a call between mods
+/// ([`FlatDecl::wire`]): the value encoding's own vocabulary
+/// (`docs/reference/value-encoding.md`, "Host value types").
+pub use patina_wire::host::Part as WirePart;
 
 /// The words of a host's types.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -96,6 +102,11 @@ pub struct FlatDecl {
     /// a kept frame's bytes mean, so a frame kept when the layout was another is
     /// not one of these.
     pub kept_note: Option<String>,
+    /// How a value is written in a call between mods, slot by slot (`"wire":
+    /// ["float", "float", "float"]`; [`WirePart`]): its encoding as host data, which
+    /// the core's wire writes and a Rust code generator reads. A layout without one
+    /// is written as nothing.
+    pub wire: Option<Vec<WirePart>>,
 }
 
 /// How a flat layout's value keeps its slots across a wait ([`FlatDecl::kept`]).
@@ -273,6 +284,10 @@ fn repr(word: &str, v: &Json) -> Result<ReprDecl, String> {
         None | Some(Json::Null) => None,
         Some(k) => Some(kept(word, k)?),
     };
+    let wire = match v.get("wire") {
+        None | Some(Json::Null) => None,
+        Some(w) => Some(wire(word, w, &slots)?),
+    };
     let flat = FlatDecl {
         name: v.get("name").and_then(Json::as_str).map(str::to_string),
         slots,
@@ -284,6 +299,7 @@ fn repr(word: &str, v: &Json) -> Result<ReprDecl, String> {
             .get("kept_note")
             .and_then(Json::as_str)
             .map(str::to_string),
+        wire,
     };
     if flat.vector && (flat.slots.len() != 3 || flat.slots.windows(2).any(|w| w[0] != w[1])) {
         return Err(format!(
@@ -324,6 +340,53 @@ fn kept(word: &str, k: &Json) -> Result<Vec<Kept>, String> {
             _ => Err(bad()),
         })
         .collect()
+}
+
+/// A flat layout's `wire`: a list of [`WirePart`]'s words that covers `slots` in
+/// order, each part over slots of its kind (an `int` over an `i64`, a `float`
+/// over an `f64`, a `bool` over an `i32`, `text` over two `i32`s, a `varint` or a
+/// `handle` over a whole number).
+fn wire(word: &str, w: &Json, slots: &[Slot]) -> Result<Vec<WirePart>, String> {
+    let words = WirePart::ALL.map(WirePart::word).join("`, `");
+    let parts = w
+        .as_array()
+        .ok_or_else(|| format!("surface: representation `{word}`: `wire` is a list of `{words}`"))?
+        .iter()
+        .map(|p| {
+            p.as_str().and_then(WirePart::from_word).ok_or_else(|| {
+                format!("surface: representation `{word}`: a `wire` part is `{words}`, not {p}")
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut at = 0;
+    for part in &parts {
+        let over = slots.get(at..at + part.slots());
+        let fits = matches!(
+            (part, over),
+            (WirePart::Int, Some([Slot::I64]))
+                | (WirePart::Float, Some([Slot::F64]))
+                | (WirePart::Bool, Some([Slot::I32]))
+                | (
+                    WirePart::Varint | WirePart::Handle,
+                    Some([Slot::I32 | Slot::I64])
+                )
+                | (WirePart::Text, Some([Slot::I32, Slot::I32]))
+        );
+        if !fits {
+            return Err(format!(
+                "surface: representation `{word}`: `wire` part `{}` doesn't fit its slots at {at}",
+                part.word()
+            ));
+        }
+        at += part.slots();
+    }
+    if at != slots.len() {
+        return Err(format!(
+            "surface: representation `{word}`: `wire` covers {at} slots, not its {}",
+            slots.len()
+        ));
+    }
+    Ok(parts)
 }
 
 /// The object `key` of `t`, each word with its value (none: empty).

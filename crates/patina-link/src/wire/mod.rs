@@ -2,22 +2,28 @@
 //! trait promises [X3, X4].
 //!
 //! The host carries them as bytes it never reads; caller and callee agree on what they
-//! are by the trait's shape, which the backend spells (Manifold's `offers::shape`). The
-//! bytes are postcard, so a mod written against the engine's SDK reads and writes them
-//! with its own types: a whole number is a zigzag varint, a float or a quantity eight
-//! bytes, a bool one byte, an enum's case a varint (followed, for a case with values,
-//! by that case's values and no other's), a string its length and bytes (a `text` too:
-//! its message's bytes, a `pub fn`'s argument or result; rung 18, V), a struct its
-//! fields in order, a place three floats, a block's place three whole numbers (an
-//! `Area` is an enum of them), and an entity its handle and its lasting id as two
-//! varints. A unique value, an amount or an item stack, is the handle the run holds it
-//! by, which the callee holds from then on; a stack then its kind's key and its count.
-//! A list is postcard's sequence (its length, then each item) and a map a sequence of
-//! its entries in order, each its key then its value; each side builds its own rows
-//! from them [crossmod-1], a list of entities at an entity row's width [lists-seams
-//! S1]. In a call to a `pub fn` a thing is the engine's reference to it
-//! ([`encode_thing`]), and a struct's trait value its struct's name and its bytes, each
-//! a length and bytes [lists-seams S2, S3].
+//! are by the function's signature ([`spell`]). The bytes are **patina-wire 1**, the
+//! value encoding the core publishes (`docs/reference/value-encoding.md`), so a mod
+//! built by another toolchain writes and reads them with the `patina-wire` crate:
+//! every row here is built from that specification's primitives (`prim.rs`), and
+//! `tests/wire_agrees.rs` runs this module's code against the crate on random values.
+//!
+//! In short: a whole number is a zigzag varint, a float or a quantity eight bytes, a
+//! bool one byte, an enum's case a varint (followed, for a case with values, by that
+//! case's values and no other's), a string its length and bytes (a `text` too: its
+//! message's bytes, a `pub fn`'s argument or result; rung 18, V), a struct its fields
+//! in order, a list its length then each item, and a map its length then each entry's
+//! key and value in order; each side builds its own rows from them [crossmod-1], a
+//! list of entities at an entity row's width [lists-seams S1]. A `T?` is its `T` when
+//! `T` has a value it never takes, else a tag byte then its value [K2g].
+//!
+//! What the specification leaves to a host: a host's own value types are written as
+//! its profile's `wire` says (`host.rs`: Manifold's point, block position and item
+//! stack); an entity is its handle and its lasting id as two varints, and a unique
+//! value (an amount, a stack) the handle the run holds it by, which the callee holds
+//! from then on. In a call to a `pub fn` a thing is the engine's reference to it
+//! ([`encode_thing`]), and a struct's trait value its struct's name and its bytes,
+//! each a length and bytes [lists-seams S2, S3].
 //!
 //! Only what a `pub` trait's functions may take and give is here
 //! (`HostPrelude::crosses`), and what a component's event may carry besides
@@ -30,20 +36,15 @@ use patina_ir::lower::flat;
 use patina_ir::{BinOp, Expr, Inst, Local, MemTy, UnOp, ValTy, runtime};
 use patina_sema::{Repr, Ty};
 
-use crate::codec::{VARINT_WRITE, read_varint, read_varint32};
+use crate::codec::{read_varint, read_varint32};
 
+mod host;
+mod prim;
 mod rows;
+pub mod spell;
 
+use prim::*;
 pub use rows::*;
-
-fn advance(b: &mut FnBuilder, p: Local, by: i32) {
-    b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), i32c(by)));
-}
-
-fn put_varint(b: &mut FnBuilder, p: Local, v: patina_ir::Operand) {
-    let next = b.call_fn(VARINT_WRITE, vec![l(p), v], &[ValTy::I32])[0];
-    b.assign(p, Expr::Op(l(next)));
-}
 
 /// The most bytes the fixed part of a value of `ty` takes: everything but the
 /// bytes of its text, whose lengths are the locals pushed to `texts` (from `vals`,
@@ -52,7 +53,7 @@ pub fn room(ty: Ty, vals: &[Local], k: &mut usize, texts: &mut Vec<Local>) -> i3
     match ty {
         Ty::Int => {
             *k += 1;
-            10
+            VARINT
         }
         Ty::Float
         | Ty::Angle
@@ -63,42 +64,42 @@ pub fn room(ty: Ty, vals: &[Local], k: &mut usize, texts: &mut Vec<Local>) -> i3
         | Ty::Spin
         | Ty::Rate => {
             *k += 1;
-            8
+            FLOAT
         }
         Ty::Bool => {
             *k += 1;
-            1
+            BOOL
         }
         Ty::Enum(_) => {
             *k += 1;
-            5
+            VARINT32
         }
-        // Text, and an asset by its key [H2].
+        // Text, and an asset by its key [H2]: a length, counted at its widest.
         Ty::Str | Ty::Text => {
             texts.push(vals[*k + 1]);
             *k += 2;
-            10
+            VARINT
         }
         Ty::Host(h) if h.repr == Repr::Asset => {
             texts.push(vals[*k + 1]);
             *k += 2;
-            10
+            VARINT
         }
         t if t.is_carrier() => {
             *k += 2;
-            20
+            2 * VARINT
         }
         // A player: their peer, lasting id (high, low), and body (handle, lasting
         // id), five varints. Only a component's event carries one [H2].
         t if t.is_narrowed() => {
             *k += 5;
-            50
+            5 * VARINT
         }
         // A thing: its case, handle and offer, then the entity's lasting id or the
         // cell's world and place, eight varints at most [lists-seams S2].
         Ty::Thing(_) => {
             *k += flat(ty).len();
-            80
+            8 * VARINT
         }
         // A trait value held as bytes: its struct's name, then its bytes, each a
         // length and bytes. [`sized`] gives a decoded one's [lists-seams S3].
@@ -106,53 +107,44 @@ pub fn room(ty: Ty, vals: &[Local], k: &mut usize, texts: &mut Vec<Local>) -> i3
             texts.push(vals[*k + 1]);
             texts.push(vals[*k + 3]);
             *k += 4;
-            10
+            2 * VARINT32
         }
         Ty::Struct(s) => s.fields.iter().map(|(_, t)| room(*t, vals, k, texts)).sum(),
         Ty::Payload(p) => {
             *k += 1;
-            5 + p
-                .cases
-                .iter()
-                .map(|(_, fields)| {
-                    fields
-                        .iter()
-                        .map(|(_, t)| room(*t, vals, k, texts))
-                        .sum::<i32>()
-                })
-                .sum::<i32>()
+            VARINT32
+                + p.cases
+                    .iter()
+                    .map(|(_, fields)| {
+                        fields
+                            .iter()
+                            .map(|(_, t)| room(*t, vals, k, texts))
+                            .sum::<i32>()
+                    })
+                    .sum::<i32>()
         }
-        Ty::Host(h) if h.repr.is_layout("point") => {
-            *k += 3;
-            24
-        }
-        // A block's place: three whole numbers [areas].
-        Ty::Host(h) if h.repr.is_layout("blockpos") => {
-            *k += 3;
-            30
-        }
+        // A host's own value, as its profile's `wire` says.
+        Ty::Host(h) if host::wired(h.repr) => match h.repr.layout() {
+            Some(layout) => host::room(&layout, vals, k, texts),
+            None => 0,
+        },
         // A placed thing or a team, by its lasting id; `none` of one is 0 [K2g]. An
         // item's id (the one handle that crosses) by its value [O6].
         Ty::Host(h) if matches!(h.repr, Repr::Placed | Repr::Handle) => {
             *k += 1;
-            10
+            VARINT
         }
         // A `T?`: one whose `T` has a value it never takes is a `T`; any other says
         // whether it is there, then its value [K2g].
         Ty::Opt(t) if t.has_niche() => room(*t, vals, k, texts),
         Ty::Opt(t) => {
             *k += 1;
-            1 + room(*t, vals, k, texts)
+            TAG + room(*t, vals, k, texts)
         }
         // A unique value: the handle the run holds it by [X4; rung 13].
         Ty::Conserved(_) => {
             *k += 1;
-            5
-        }
-        // An item stack: its handle, then its kind's key and its count.
-        Ty::Host(h) if h.repr.is_layout("stack") => {
-            *k += 1;
-            5 + room(Ty::Str, vals, k, texts) + room(Ty::Int, vals, k, texts)
+            VARINT32
         }
         other => {
             *k += flat(other).len();
@@ -166,11 +158,7 @@ pub fn room(ty: Ty, vals: &[Local], k: &mut usize, texts: &mut Vec<Local>) -> i3
 pub fn encode(b: &mut FnBuilder, ty: Ty, vals: &[Local], k: &mut usize, p: Local) {
     match ty {
         Ty::Int => {
-            let v = vals[*k];
-            let dbl = b.bin64(BinOp::Shl, l(v), i64c(1));
-            let sign = b.bin64(BinOp::ShrS, l(v), i64c(63));
-            let zz = b.bin64(BinOp::Xor, l(dbl), l(sign));
-            put_varint(b, p, l(zz));
+            put_int(b, p, vals[*k]);
             *k += 1;
         }
         Ty::Float
@@ -181,31 +169,19 @@ pub fn encode(b: &mut FnBuilder, ty: Ty, vals: &[Local], k: &mut usize, p: Local
         | Ty::Acceleration
         | Ty::Spin
         | Ty::Rate => {
-            b.store(MemTy::F64, l(p), 0, l(vals[*k]));
-            advance(b, p, 8);
+            put_float(b, p, vals[*k]);
             *k += 1;
         }
         Ty::Bool => {
-            let nz = b.bin32(BinOp::Ne, l(vals[*k]), i32c(0));
-            b.store(MemTy::U8, l(p), 0, l(nz));
-            advance(b, p, 1);
+            put_bool(b, p, vals[*k]);
             *k += 1;
         }
         Ty::Enum(_) => {
-            let case = b.un(UnOp::ExtendU, ValTy::I32, l(vals[*k]));
-            put_varint(b, p, l(case));
+            put_varint32(b, p, vals[*k]);
             *k += 1;
         }
         Ty::Str | Ty::Text => {
-            let (at, n) = (vals[*k], vals[*k + 1]);
-            let n64 = b.un(UnOp::ExtendU, ValTy::I32, l(n));
-            put_varint(b, p, l(n64));
-            b.emit(Inst::Copy {
-                dst: l(p),
-                src: l(at),
-                len: l(n),
-            });
-            b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), l(n)));
+            put_text(b, p, vals[*k], vals[*k + 1]);
             *k += 2;
         }
         Ty::Host(h) if h.repr == Repr::Asset => encode(b, Ty::Str, vals, k, p),
@@ -228,14 +204,7 @@ pub fn encode(b: &mut FnBuilder, ty: Ty, vals: &[Local], k: &mut usize, p: Local
             let (name, nlen) = (vals[*k], vals[*k + 1]);
             let (bytes, n) = trait_bytes(b, t, vals[*k + 2], vals[*k + 3]);
             for (at, len) in [(name, nlen), (bytes, n)] {
-                let n64 = b.un(UnOp::ExtendU, ValTy::I32, l(len));
-                put_varint(b, p, l(n64));
-                b.emit(Inst::Copy {
-                    dst: l(p),
-                    src: l(at),
-                    len: l(len),
-                });
-                b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), l(len)));
+                put_text(b, p, at, len);
             }
             *k += 4;
         }
@@ -247,8 +216,7 @@ pub fn encode(b: &mut FnBuilder, ty: Ty, vals: &[Local], k: &mut usize, p: Local
         Ty::Payload(pl) => {
             let case = vals[*k];
             *k += 1;
-            let case64 = b.un(UnOp::ExtendU, ValTy::I32, l(case));
-            put_varint(b, p, l(case64));
+            put_varint32(b, p, case);
             // Only the case it is carries its values.
             for (ci, (_, fields)) in pl.cases.iter().enumerate() {
                 let start = *k;
@@ -265,35 +233,19 @@ pub fn encode(b: &mut FnBuilder, ty: Ty, vals: &[Local], k: &mut usize, p: Local
                 *k = start + width;
             }
         }
-        Ty::Host(h) if h.repr.is_layout("point") => {
-            for i in 0..3 {
-                b.store(MemTy::F64, l(p), 8 * i, l(vals[*k + i as usize]));
-            }
-            advance(b, p, 24);
-            *k += 3;
-        }
-        Ty::Host(h) if h.repr.is_layout("blockpos") => {
-            for _ in 0..3 {
-                encode(b, Ty::Int, vals, k, p);
+        // A host's own value, as its profile's `wire` says: Manifold's point,
+        // block position and item stack (its handle, which the callee holds from
+        // then on, then its kind's key and its count) [X4; ladder-on-base C1].
+        Ty::Host(h) if host::wired(h.repr) => {
+            if let Some(layout) = h.repr.layout() {
+                host::encode(b, &layout, vals, k, p);
             }
         }
         // A unique value: the handle the run holds it by, a varint, which the
         // callee holds from then on [X4; rung 13].
         Ty::Conserved(_) => {
-            let wide = b.un(UnOp::ExtendU, ValTy::I32, l(vals[*k]));
-            put_varint(b, p, l(wide));
+            put_varint32(b, p, vals[*k]);
             *k += 1;
-        }
-        // An item stack, unique too: the handle the run holds it by, which the callee
-        // holds from then on, then what it shows, its kind's key and its count (the
-        // engine keeps amounts and stacks in one table of held values) [X4; ladder-on-
-        // base C1].
-        Ty::Host(h) if h.repr.is_layout("stack") => {
-            let wide = b.un(UnOp::ExtendU, ValTy::I32, l(vals[*k]));
-            put_varint(b, p, l(wide));
-            *k += 1;
-            encode(b, Ty::Str, vals, k, p);
-            encode(b, Ty::Int, vals, k, p);
         }
         // A placed thing or a team: its lasting id, a varint [K2g]; an item's id, its
         // value [O6].
@@ -306,8 +258,7 @@ pub fn encode(b: &mut FnBuilder, ty: Ty, vals: &[Local], k: &mut usize, p: Local
         Ty::List(item) => {
             let (rows, n) = (vals[*k], vals[*k + 1]);
             *k += 2;
-            let n64 = b.un(UnOp::ExtendU, ValTy::I32, l(n));
-            put_varint(b, p, l(n64));
+            put_varint32(b, p, n);
             each_row(b, &[*item], rows, n, |b, parts| {
                 encode(b, *item, &parts[0], &mut 0, p);
             });
@@ -316,8 +267,7 @@ pub fn encode(b: &mut FnBuilder, ty: Ty, vals: &[Local], k: &mut usize, p: Local
             let (key, value) = (kv.0, kv.1);
             let (rows, n) = (vals[*k], vals[*k + 1]);
             *k += 2;
-            let n64 = b.un(UnOp::ExtendU, ValTy::I32, l(n));
-            put_varint(b, p, l(n64));
+            put_varint32(b, p, n);
             each_row(b, &[key, value], rows, n, |b, parts| {
                 encode(b, key, &parts[0], &mut 0, p);
                 encode(b, value, &parts[1], &mut 0, p);
@@ -327,8 +277,7 @@ pub fn encode(b: &mut FnBuilder, ty: Ty, vals: &[Local], k: &mut usize, p: Local
         // A byte saying whether it is there, then its value when it is [K2g].
         Ty::Opt(t) => {
             let tag = vals[*k];
-            b.store(MemTy::U8, l(p), 0, l(tag));
-            advance(b, p, 1);
+            put_tag(b, p, tag);
             *k += 1;
             let start = *k;
             b.if_(l(tag), |b| {
@@ -348,14 +297,7 @@ pub fn encode(b: &mut FnBuilder, ty: Ty, vals: &[Local], k: &mut usize, p: Local
 pub fn decode(b: &mut FnBuilder, ty: Ty, outs: &[Local], k: &mut usize, p: Local) {
     match ty {
         Ty::Int => {
-            let u = read_varint(b, p);
-            let half = b.bin64(BinOp::ShrU, l(u), i64c(1));
-            let low = b.bin64(BinOp::And, l(u), i64c(1));
-            let mask = b.bin64(BinOp::Sub, i64c(0), l(low));
-            b.assign(
-                outs[*k],
-                Expr::Bin(BinOp::Xor, ValTy::I64, l(half), l(mask)),
-            );
+            get_int(b, p, outs[*k]);
             *k += 1;
         }
         Ty::Float
@@ -366,41 +308,30 @@ pub fn decode(b: &mut FnBuilder, ty: Ty, outs: &[Local], k: &mut usize, p: Local
         | Ty::Acceleration
         | Ty::Spin
         | Ty::Rate => {
-            let v = b.load(MemTy::F64, l(p), 0);
-            b.assign(outs[*k], Expr::Op(l(v)));
-            advance(b, p, 8);
+            get_float(b, p, outs[*k]);
             *k += 1;
         }
         Ty::Bool => {
-            let v = b.load(MemTy::U8, l(p), 0);
-            b.assign(outs[*k], Expr::Bin(BinOp::Ne, ValTy::I32, l(v), i32c(0)));
-            advance(b, p, 1);
+            get_bool(b, p, outs[*k]);
             *k += 1;
         }
         Ty::Enum(_) => {
-            let v = read_varint(b, p);
-            b.assign(outs[*k], Expr::Un(UnOp::Wrap, ValTy::I64, l(v)));
+            get_varint32(b, p, outs[*k]);
             *k += 1;
         }
         Ty::Str | Ty::Text => {
-            let n = read_varint(b, p);
-            b.assign(outs[*k], Expr::Op(l(p)));
-            b.assign(outs[*k + 1], Expr::Un(UnOp::Wrap, ValTy::I64, l(n)));
-            b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), l(outs[*k + 1])));
+            get_text(b, p, outs[*k], outs[*k + 1]);
             *k += 2;
         }
         Ty::Host(h) if h.repr == Repr::Asset => decode(b, Ty::Str, outs, k, p),
         t if t.is_carrier() => {
-            let handle = read_varint(b, p);
-            b.assign(outs[*k], Expr::Op(l(handle)));
-            let id = read_varint(b, p);
-            b.assign(outs[*k + 1], Expr::Op(l(id)));
+            get_varint(b, p, outs[*k]);
+            get_varint(b, p, outs[*k + 1]);
             *k += 2;
         }
         t if t.is_narrowed() => {
             for i in 0..5 {
-                let v = read_varint(b, p);
-                b.assign(outs[*k + i], Expr::Op(l(v)));
+                get_varint(b, p, outs[*k + i]);
             }
             *k += 5;
         }
@@ -413,13 +344,7 @@ pub fn decode(b: &mut FnBuilder, ty: Ty, outs: &[Local], k: &mut usize, p: Local
         // [lists-seams S3].
         Ty::Trait(_) => {
             for j in [0, 2] {
-                let n = read_varint(b, p);
-                b.assign(outs[*k + j], Expr::Op(l(p)));
-                b.assign(outs[*k + j + 1], Expr::Un(UnOp::Wrap, ValTy::I64, l(n)));
-                b.assign(
-                    p,
-                    Expr::Bin(BinOp::Add, ValTy::I32, l(p), l(outs[*k + j + 1])),
-                );
+                get_text(b, p, outs[*k + j], outs[*k + j + 1]);
             }
             *k += 4;
         }
@@ -429,9 +354,8 @@ pub fn decode(b: &mut FnBuilder, ty: Ty, outs: &[Local], k: &mut usize, p: Local
             }
         }
         Ty::Payload(pl) => {
-            let v = read_varint(b, p);
             let case = outs[*k];
-            b.assign(case, Expr::Un(UnOp::Wrap, ValTy::I64, l(v)));
+            get_varint32(b, p, case);
             *k += 1;
             for (ci, (_, fields)) in pl.cases.iter().enumerate() {
                 let start = *k;
@@ -448,34 +372,17 @@ pub fn decode(b: &mut FnBuilder, ty: Ty, outs: &[Local], k: &mut usize, p: Local
                 *k = start + width;
             }
         }
-        Ty::Host(h) if h.repr.is_layout("point") => {
-            for i in 0..3 {
-                let v = b.load(MemTy::F64, l(p), 8 * i);
-                b.assign(outs[*k + i as usize], Expr::Op(l(v)));
-            }
-            advance(b, p, 24);
-            *k += 3;
-        }
-        Ty::Host(h) if h.repr.is_layout("blockpos") => {
-            for _ in 0..3 {
-                decode(b, Ty::Int, outs, k, p);
+        Ty::Host(h) if host::wired(h.repr) => {
+            if let Some(layout) = h.repr.layout() {
+                host::decode(b, &layout, outs, k, p);
             }
         }
         Ty::Conserved(_) => {
-            let v = read_varint(b, p);
-            b.assign(outs[*k], Expr::Un(UnOp::Wrap, ValTy::I64, l(v)));
+            get_varint32(b, p, outs[*k]);
             *k += 1;
-        }
-        Ty::Host(h) if h.repr.is_layout("stack") => {
-            let v = read_varint(b, p);
-            b.assign(outs[*k], Expr::Un(UnOp::Wrap, ValTy::I64, l(v)));
-            *k += 1;
-            decode(b, Ty::Str, outs, k, p);
-            decode(b, Ty::Int, outs, k, p);
         }
         Ty::Host(h) if matches!(h.repr, Repr::Placed | Repr::Handle) => {
-            let v = read_varint(b, p);
-            b.assign(outs[*k], Expr::Op(l(v)));
+            get_varint(b, p, outs[*k]);
             *k += 1;
         }
         // A list and a map into rows of this side's own [crossmod-1].
@@ -518,10 +425,8 @@ pub fn decode(b: &mut FnBuilder, ty: Ty, outs: &[Local], k: &mut usize, p: Local
         }
         Ty::Opt(t) if t.has_niche() => decode(b, *t, outs, k, p),
         Ty::Opt(t) => {
-            let v = b.load(MemTy::U8, l(p), 0);
-            advance(b, p, 1);
             let tag = outs[*k];
-            b.assign(tag, Expr::Bin(BinOp::Ne, ValTy::I32, l(v), i32c(0)));
+            get_tag(b, p, tag);
             *k += 1;
             let start = *k;
             b.if_(l(tag), |b| {

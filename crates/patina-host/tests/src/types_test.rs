@@ -101,3 +101,39 @@ fn a_layout_may_say_how_its_values_are_kept() {
         assert!(read(bad).is_err(), "{bad}");
     }
 }
+
+#[test]
+fn a_layout_may_say_how_its_values_cross_a_call() {
+    let t = read(
+        r#"{ "reprs": {
+          "spot": { "flat": ["f64", "f64", "f64"], "wire": ["float", "float", "float"] },
+          "bag": { "flat": ["i32", "i32", "i32", "i64"], "wire": ["handle", "text", "int"] },
+          "plain": { "flat": ["i64"] }
+        } }"#,
+    )
+    .expect("a type section");
+    let wire = |word: &str| match &t.reprs[word] {
+        ReprDecl::Flat(f) => f.wire.clone(),
+        ReprDecl::Core(_) => panic!("a flat layout"),
+    };
+    assert_eq!(wire("spot"), Some(vec![WirePart::Float; 3]));
+    assert_eq!(
+        wire("bag"),
+        Some(vec![WirePart::Handle, WirePart::Text, WirePart::Int])
+    );
+    assert_eq!(wire("plain"), None);
+    for (flat, parts, says) in [
+        (r#"["f64"]"#, r#"["int"]"#, "doesn't fit its slots at 0"),
+        (
+            r#"["i64", "i64"]"#,
+            r#"["int"]"#,
+            "covers 1 slots, not its 2",
+        ),
+        (r#"["i32"]"#, r#"["text"]"#, "doesn't fit its slots at 0"),
+        (r#"["i64"]"#, r#"["zigzag"]"#, "a `wire` part is"),
+    ] {
+        let text = format!(r#"{{ "reprs": {{ "x": {{ "flat": {flat}, "wire": {parts} }} }} }}"#);
+        let err = read(&text).expect_err(parts);
+        assert!(err.contains(says), "{err}");
+    }
+}

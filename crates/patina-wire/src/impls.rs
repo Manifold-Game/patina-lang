@@ -91,13 +91,13 @@ impl<T: Wire> Wire for Option<T> {
 /// `[T]`: its length, then each item.
 impl<T: Wire> Wire for Vec<T> {
     fn encode(&self, w: &mut Writer) {
-        w.len(self.len());
+        w.length(self.len());
         for item in self {
             item.encode(w);
         }
     }
     fn decode(r: &mut Reader<'_>) -> Result<Self, Error> {
-        let n = r.len()?;
+        let n = r.length()?;
         // An item takes a byte or more but for `nothing`: never reserve past what
         // the bytes could hold.
         let mut out = Vec::with_capacity(n.min(r.remaining()));
@@ -114,14 +114,14 @@ impl<T: Wire> Wire for Vec<T> {
 /// twice is [`Error::DuplicateKey`].
 impl<K: Wire + Ord, V: Wire> Wire for BTreeMap<K, V> {
     fn encode(&self, w: &mut Writer) {
-        w.len(self.len());
+        w.length(self.len());
         for (k, v) in self {
             k.encode(w);
             v.encode(w);
         }
     }
     fn decode(r: &mut Reader<'_>) -> Result<Self, Error> {
-        let n = r.len()?;
+        let n = r.length()?;
         let mut out = BTreeMap::new();
         for _ in 0..n {
             let k = K::decode(r)?;
