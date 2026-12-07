@@ -144,7 +144,6 @@ doesn't declare, or it is the compiler's own failure) says why instead.
 | [P0447](p04b.md#p0447-extend-names-traits-for-a-type-that-cant-offer-them-there) | error | `extend` names traits for a type that can't offer them there | `patina-sema/items.rs` |
 | [P0448](p04b.md#p0448-a-contract-mod-holds-something-other-than-traits-enums-and-structs) | error | A contract mod holds something other than traits, enums and structs | `patina-sema/interface.rs` |
 | [P0449](p04b.md#p0449-a-mod-uses-what-its-dependency-marks-deprecated) | warning | A mod uses what its dependency marks deprecated | `patina-sema/check.rs`, `patina-sema/data.rs`, `patina-sema/items.rs` |
-| [P0450](p04c.md#p0450-the-type-a-per-handle-unit-is-read-as-is-not-written-out) | error | The type a per-handle unit is read as is not written out | `patina-sema/check.rs` |
 | [P0452](p04c.md#p0452-a-word-stands-before-a-per-handle-kind) | error | A word stands before a per-handle kind | `patina-sema/blocks.rs` |
 | [P0453](p04c.md#p0453-a-per-handle-unit-has-no-definition) | error | A per-handle unit has no definition | `patina-sema/blocks.rs` |
 | [P0454](p04c.md#p0454-two-definitions-have-the-per-handle-units-name) | error | Two definitions have the per-handle unit's name | `patina-sema/blocks.rs` |
@@ -171,7 +170,6 @@ doesn't declare, or it is the compiler's own failure) says why instead.
 | [P0495](p04c.md#p0495-a-case-sums-two-values) | error | A case sums two values | `patina-sema/prelude.rs` |
 | [P0496](p04c.md#p0496-a-summing-modifier-is-not-on-an-enum-cases-value) | error | A summing modifier is not on an enum case's value | `patina-sema/items.rs` |
 | [P0497](p04c.md#p0497-an-event-carries-two-values-whose-cases-sum) | error | An event carries two values whose cases sum | `patina-sema/items.rs` |
-| [P0499](p04c.md#p0499-a-per-handle-unit-is-read-as-a-type-with-no-definition-known) | error | A per-handle unit is read as a type with no definition known | `patina-sema/check.rs` |
 | [P0501](p05.md#p0501-the-event-a-handler-names-doesnt-exist) | error | The event a handler names doesn't exist | `patina-sema/diag.rs`, `patina-sema/items.rs` |
 | [P0502](p05.md#p0502-a-handler-names-more-values-than-its-event-gives) | error | A handler names more values than its event gives | `patina-sema/diag.rs` |
 | [P0503](p05.md#p0503-a-handlers-value-is-given-a-type-the-event-doesnt-give) | error | A handler's value is given a type the event doesn't give | `patina-sema/diag.rs` |
