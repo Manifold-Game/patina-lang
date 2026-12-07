@@ -74,6 +74,7 @@
 extern crate alloc;
 
 mod error;
+pub mod host;
 mod impls;
 mod reader;
 pub mod signature;

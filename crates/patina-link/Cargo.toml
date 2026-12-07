@@ -11,11 +11,14 @@ patina-host = { path = "../patina-host" }
 patina-ir = { path = "../patina-ir" }
 patina-sema = { path = "../patina-sema" }
 patina-wasm = { path = "../patina-wasm" }
+patina-wire = { path = "../patina-wire" }
 wit-parser.workspace = true
 
 [dev-dependencies]
 # The tests build a script with the database, over a host written in the test.
 patina-db = { path = "../patina-db" }
 wasmparser.workspace = true
+# The agreement test's values, written and read as Rust types (`tests/wire_agrees.rs`).
+patina-wire-derive = { path = "../patina-wire-derive" }
 # A host that keeps instances, run: the built core module on an interpreter.
 wasmi.workspace = true

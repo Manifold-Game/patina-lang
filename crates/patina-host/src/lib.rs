@@ -76,16 +76,12 @@ pub struct HostBundle {
     pub digest: u64,
 }
 
-/// FNV-1a over bytes: a stable digest that needs no dependency.
-pub fn fnv1a(bytes: &[u8], mut hash: u64) -> u64 {
-    for b in bytes {
-        hash ^= u64::from(*b);
-        hash = hash.wrapping_mul(0x100_0000_01b3);
-    }
-    hash
-}
+/// FNV-1a over bytes, from a running hash: a stable digest, and the hash a
+/// signature is (`docs/reference/signatures.md`). Start from [`FNV_OFFSET`].
+pub use patina_wire::signature::fnv1a_from as fnv1a;
 
-pub const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
+/// FNV-1a's 64-bit offset basis.
+pub use patina_wire::signature::FNV_OFFSET;
 
 impl HostBundle {
     /// Build a bundle from its files' text: the host description, the payload

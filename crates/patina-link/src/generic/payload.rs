@@ -1,7 +1,8 @@
 //! The bytes a host fires an event with: its values, in order, as the module reads
-//! them ([`crate::wire`], postcard).
+//! them ([`crate::wire`], patina-wire 1, written with the `patina-wire` crate).
 
 use patina_sema::Ty;
+use patina_wire::Writer;
 
 /// An event's values as the bytes a generic host's `fire` export takes
 /// (`guest.fire`), written in the order the event declares them (`surface.events`).
@@ -18,10 +19,11 @@ use patina_sema::Ty;
 /// its unit as a script writes it: seconds, metres) eight little-endian bytes, a
 /// bool one byte, a string its length (a varint) and its UTF-8 bytes, and a case of
 /// an enum without values its index among the enum's cases (a varint). An event
-/// with no values is fired with no bytes.
+/// with no values is fired with no bytes. A host that has the `patina-wire` crate
+/// may write the same bytes with its `Writer` or `Wire` types.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Payload {
-    bytes: Vec<u8>,
+    writer: Writer,
 }
 
 impl Payload {
@@ -32,56 +34,43 @@ impl Payload {
 
     /// A whole number (`int`).
     pub fn int(mut self, v: i64) -> Payload {
-        self.varint(((v << 1) ^ (v >> 63)) as u64);
+        self.writer.int(v);
         self
     }
 
     /// A float (`float`), or a quantity in its unit.
     pub fn float(mut self, v: f64) -> Payload {
-        self.bytes.extend_from_slice(&v.to_le_bytes());
+        self.writer.float(v);
         self
     }
 
     /// A `bool`.
     pub fn bool(mut self, v: bool) -> Payload {
-        self.bytes.push(u8::from(v));
+        self.writer.bool(v);
         self
     }
 
     /// A `string`.
     pub fn string(mut self, v: &str) -> Payload {
-        self.varint(v.len() as u64);
-        self.bytes.extend_from_slice(v.as_bytes());
+        self.writer.text(v);
         self
     }
 
     /// A case of an enum without values, by its index among the enum's cases as
     /// the prelude declares them.
     pub fn case(mut self, index: u32) -> Payload {
-        self.varint(u64::from(index));
+        self.writer.case(index);
         self
     }
 
     /// The bytes written so far.
     pub fn bytes(&self) -> &[u8] {
-        &self.bytes
+        self.writer.as_bytes()
     }
 
     /// The bytes, to hand to `fire`.
     pub fn into_bytes(self) -> Vec<u8> {
-        self.bytes
-    }
-
-    fn varint(&mut self, mut v: u64) {
-        loop {
-            let byte = (v & 0x7f) as u8;
-            v >>= 7;
-            if v == 0 {
-                self.bytes.push(byte);
-                return;
-            }
-            self.bytes.push(byte | 0x80);
-        }
+        self.writer.into_bytes()
     }
 }
 

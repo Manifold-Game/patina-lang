@@ -64,7 +64,7 @@ impl Writer {
 
     /// A length: how many bytes of text, or items of a list or entries of a map,
     /// follow. A varint.
-    pub fn len(&mut self, n: usize) {
+    pub fn length(&mut self, n: usize) {
         self.varint(n as u64);
     }
 
@@ -75,7 +75,7 @@ impl Writer {
 
     /// A `string` or `text`: its length in bytes, then its UTF-8 bytes.
     pub fn text(&mut self, v: &str) {
-        self.len(v.len());
+        self.length(v.len());
         self.bytes.extend_from_slice(v.as_bytes());
     }
 

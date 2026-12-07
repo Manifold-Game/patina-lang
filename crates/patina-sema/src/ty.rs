@@ -67,6 +67,8 @@ pub struct FlatLayout {
     /// What a kept frame's shape says of the value after its name, when it is
     /// kept so (`patina_host::types::FlatDecl::kept_note`).
     pub kept_note: Option<String>,
+    /// How a value is written in a call between mods (`FlatDecl::wire`).
+    pub wire: Option<Vec<patina_host::types::WirePart>>,
 }
 
 /// A carriage by its name, as a kept frame's layout spells it (`Point`, `Asset`):
@@ -108,6 +110,7 @@ impl Repr {
                         plain: f.plain,
                         kept: f.kept.clone(),
                         kept_note: f.kept_note.clone(),
+                        wire: f.wire.clone(),
                     },
                 )));
             }

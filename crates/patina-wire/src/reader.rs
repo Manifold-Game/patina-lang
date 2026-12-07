@@ -109,7 +109,7 @@ impl<'a> Reader<'a> {
     /// A length. One longer than what is left can't be a text's, and is
     /// [`Error::End`] there; a list's items may take no bytes, so a list reads its
     /// items one by one.
-    pub fn len(&mut self) -> Result<usize, Error> {
+    pub fn length(&mut self) -> Result<usize, Error> {
         usize::try_from(self.varint()?).map_err(|_| Error::OutOfRange)
     }
 
@@ -120,7 +120,7 @@ impl<'a> Reader<'a> {
 
     /// A `string` or `text`: its length, then that many UTF-8 bytes.
     pub fn text(&mut self) -> Result<&'a str, Error> {
-        let n = self.len()?;
+        let n = self.length()?;
         let bytes = self.raw(n)?;
         core::str::from_utf8(bytes).map_err(|_| Error::Utf8)
     }

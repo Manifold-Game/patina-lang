@@ -25,7 +25,7 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream> {
             let cases = e
                 .variants
                 .iter()
-                .map(|v| variant_name(v))
+                .map(variant_name)
                 .collect::<syn::Result<Vec<_>>>()?;
             quote! { ::patina_wire::spell::plain_enum(#spelled, &[#(#cases),*]) }
         }

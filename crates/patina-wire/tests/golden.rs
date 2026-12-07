@@ -180,6 +180,38 @@ fn fails() {
     assert_eq!(answer(&failed), (true, vec![0x01, 0x0a]));
 }
 
+/// A host's value types, as Manifold's profile declares them (the page's "Host
+/// value types"), and a host-run handle.
+#[test]
+fn host_values() {
+    use patina_wire::host::Part;
+    assert_eq!(
+        ["int", "float", "bool", "varint", "handle", "text"].map(|w| Part::from_word(w)),
+        Part::ALL.map(Some)
+    );
+    // A point `(1.5, 0, -2)`: `["float", "float", "float"]`.
+    assert_eq!(
+        to_bytes(&(1.5f64, 0.0f64, -2.0f64)),
+        [
+            0, 0, 0, 0, 0, 0, 0xf8, 0x3f, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xc0
+        ]
+    );
+    // A block position `(1, -1, 64)`: `["int", "int", "int"]`.
+    assert_eq!(to_bytes(&(1i64, -1i64, 64i64)), [0x02, 0x01, 0x80, 0x01]);
+    // An item stack held by handle 3, of kind "cash:gold", 5 of it:
+    // `["handle", "text", "int"]`.
+    let mut w = Writer::new();
+    w.varint(3);
+    w.text("cash:gold");
+    w.int(5);
+    assert_eq!(
+        w.into_bytes(),
+        [
+            0x03, 0x09, b'c', b'a', b's', b'h', b':', b'g', b'o', b'l', b'd', 0x0a
+        ]
+    );
+}
+
 #[test]
 fn malformed() {
     assert_eq!(from_bytes::<i64>(&[0x80]), Err(Error::End));
