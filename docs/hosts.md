@@ -1,0 +1,412 @@
+# Writing a host
+
+A **host** is the program that runs Patina code: an engine, a game, a tool. Patina's
+compiler knows no host. A host describes itself, and the compiler builds scripts against
+that description into a WebAssembly component the host loads. This page takes a host
+author from nothing to scripts running. Two worked hosts go with it:
+
+- [the toy host](../hosts/toy/README.md), a complete host in four files, step by step;
+- [the Bevy host](../hosts/bevy/README.md), Patina scripts as components on Bevy
+  entities.
+
+The language itself, as scripts see it on any host, is [the reference](reference/README.md).
+
+## The three layers
+
+A host gives the compiler three things, from the most to the least declarative. Each
+layer's default is the empty case, so a host goes from data only, to data and a
+dialect, to a backend of its own.
+
+| Layer | What it is | Who needs it |
+|---|---|---|
+| **Data: the host bundle** (`patina-host`) | `host.json` (the members, how the host runs a script, and the `surface` of words), a WIT package, and a prelude `.pta` | Every host. A data-only host is a complete host. |
+| **`Dialect`** (`patina-sema`) | A Rust trait for checker rules too semantic for tables: joins with definition files, flow analyses, calls the host checks itself | Hosts with rules beyond the tables. Manifold has many; the toy and Bevy have none. |
+| **`HostBackend`** (`patina-backend`) | A Rust trait for lowering names, extra build steps, and linking what the host loads | Every host that builds code. The core's `GenericBackend` (`patina-link`) is one, driven by the bundle alone. |
+
+The toy and Bevy hosts are data plus the generic backend: about a hundred lines of Rust
+each, none of which compiles Patina.
+
+## From zero to running
+
+### 1. Say what your engine gives a script: WIT
+
+A host's functions are a [WIT](https://component-model.bytecodealliance.org/design/wit.html)
+package: the imports a script may call, and a world whose exports the host calls.
+
+```wit
+package toy:host@0.1.0;
+
+interface console { print: func(msg: string); }
+interface clock { now: func() -> s64; }
+
+world toy-guest {
+    import console;
+    import clock;
+    export run: func(entry: string) -> s64;
+}
+```
+
+`run` is the one export every generic host has: the host calls it with a body's
+qualified name (`Counter.tick`) and gets that body's `int` back, or 0.
+
+The generic backend carries strings, numbers, bools, records, options and results the
+canonical ABI's way, and three values of a profile's own: the carrier as a `u64`, a
+quantity as a float in its SI unit, and a flat layout (a vector) as a record of as many
+fields. A WIT type it can't carry is refused when the host loads, with the reason.
+
+### 2. Name each function in Patina: the prelude
+
+```text
+host type Console: unit
+host let console: Console = "toy:console"
+// Show one line.
+host fn Console.print(msg: string) = "Console.print"
+
+host type Clock: unit
+host let clock: Clock = "toy:clock"
+host fn Clock.now() -> int = "Clock.now"
+```
+
+`host type` declares a type and how it is carried; `host let` a global or, on a type, a
+property; `host fn` a member function; `host event` an event a kind hears. The string
+after `=` is the member's key in `host.json`. Comments above a line are what an editor
+shows. See [A host's words](reference/host-words.md#the-prelude).
+
+### 3. Join the two: `host.json`
+
+```json
+{
+  "contract_version": "0.1.0",
+  "types": {
+    "Console": { "members": {
+      "print": { "function": "toy:host/console#print", "sides": "stage", "call_modes": ["write"] }
+    } },
+    "Clock": { "members": {
+      "now": { "function": "toy:host/clock#now", "sides": "stage", "call_modes": ["read", "write"] }
+    } }
+  },
+  "guest": { "world": "toy:host/toy-guest", "entry": "run", "print": "Console.print" },
+  "surface": {
+    "kinds": { "actor": { "class": "attached", "shape": "body" } },
+    "sides": { "stage": { "role": "authority" } },
+    "reserved": ["actor"],
+    "words": { "holder": "actor", "holders": "actors" },
+    "lowering": { "members": {
+      "toy:console": { "inline": "nothing" },
+      "toy:clock": { "inline": "nothing" }
+    } }
+  }
+}
+```
+
+- **`types`**: each prelude type's members, each with the WIT function behind it
+  (`package/interface#function`), the sides that may call it, and its call modes
+  (`read` for code that only reads, `write` for code that changes things).
+- **`guest`**: how the host runs a script ([below](#the-guest-section)).
+- **`surface`**: the words scripts write ([below](#the-surface-profile)).
+
+### 4. Build
+
+```rust
+use std::sync::Arc;
+use patina_backend::{HostBackend, PreludeSource, ShapeLedger};
+use patina_db::Db;
+use patina_host::{HostBundle, WitSources};
+use patina_link::generic::GenericBackend;
+
+let wit = WitSources { packages: vec![("toy".into(), vec![("toy/toy.wit".into(), WIT.into())])] };
+let bundle = HostBundle::from_texts(HOST_JSON, None, None, wit)?;
+let prelude = PreludeSource { name: "toy.pta".into(), text: PRELUDE.into() };
+let backend = Arc::new(GenericBackend::new("toy", bundle, prelude)?);
+
+let mut db = Db::new(backend as Arc<dyn HostBackend>);
+db.set_file("scripts/main.pta", source);
+let build = db.build("game", &ShapeLedger::default());
+// build.diagnostics: every error and warning, with its code (P0301) and range.
+// build.linked: the component (`.component`) and its core module (`.core`).
+```
+
+`patina_link::generic::GenericLinked::of(&linked)` gives the mod's units, each with its
+handlers (`on start`, `on tick`, timers), so the host knows what to run and when.
+`crates/patina-toy/src/build.rs` is this step whole; `hosts/bevy/src/compile.rs` is the
+Bevy host's.
+
+### 5. Run
+
+Instantiate the component (wasmtime's component model, or the core module on any wasm
+runtime with the canonical ABI's glue), answer its imports, and call `run`:
+
+1. once at start, `run("<Unit>.start")` for each unit with an `on start`;
+2. each tick or frame, `run("<Unit>.tick")` for each unit whose handler form or timer
+   is due;
+3. whenever the host wants a value, `run("<Unit>.<fn>")` for a function.
+
+What a run raises is heard inside the same `run`, after its body. A run that faults
+traps: under wasmtime, make a fresh instance before the next run; no state is lost,
+since it is kept where the next sections say.
+
+### 6. A command line
+
+`patina_cli::main_with(&[&MyHost])` is a whole `patina` command over your host
+(`fmt`, `--version`, and your own commands). A host implements `patina_cli::HostFactory`:
+its `id`, whether it `claims` a project folder (by its manifest), its `usage`, and
+`run(cmd, args)`. The toy's is `crates/patina-toy/src/factory.rs`
+(`patina check|build|run`).
+
+## The guest section
+
+`guest` says what a mod's component is to a host built by the generic backend. Every
+field but `world` and `entry` is optional; a host that leaves one out can't link the
+scripts that need it, and the link says why.
+
+| Field | Shape | Means |
+|---|---|---|
+| `world` | `"pkg:name/world"` | the WIT world the component is built for |
+| `entry` | `"run"` | the export that runs a body: `func(entry: string) -> s64`, or with `handle: u64` on a host of instances |
+| `print` | a member key | where the core's `print(…)` goes: a member that takes one `string` |
+| `persist` | `{ "load": key, "save": key }` | the members that load and save a var a `persist` modifier marks, keyed `<unit>.<var>`; the load gives an option of the var's type |
+| `instances` | `{ "load": fn, "save": fn }` | one copy of each unit per handle ([Instances](#instances)) |
+| `tasks` | `{ "resume", "wake", "rate", "cancel" }` | how paused calls are resumed ([Paused calls](#paused-calls)) |
+| `snapshot` | `{ "save": export, "load": export }` | the exports a host of singletons saves and loads a mod's whole state through |
+
+## The surface profile
+
+`surface` is every word a host adds to the language. The parser never reads it: it reads
+a host's words by their shape, so formatting and an editor's syntax features need no
+host. The checker reads it after parsing. Every table is optional; an empty profile is
+a host whose scripts are the core language alone. JSON carries it, so a plug-in can
+generate it without a Patina parser.
+
+| Field | Holds | Toy | Manifold |
+|---|---|---|---|
+| `version` | the profile format's version; this compiler reads `1` | `1` | `1` |
+| `kinds` | declaration words, each a [kind](#kinds) | `actor` | `component`, `block`, `item`, `brush`, `gizmo`, `amount`, `data` |
+| `modifiers` | words before a declaration, member, field or case value, each a [modifier](#modifiers) | `saved`, `sole` | `sync`, `client`, `predicted`, `unique`, `sum`, `any` |
+| `sides` | where code runs, each `{ role, refuses }` ([sides](#sides-and-contexts)) | `stage` | `server`, `client`, `editor` |
+| `contexts` | words before a block statement, each `{ side, within, begin, end }` | | `server` |
+| `trigger_families` | words between `on` and a name, each `{ class: "call" }` | | `request` |
+| `trigger_options` | labelled values after a timer's interval, each `{ class: "chance" }` | | `chance` |
+| `var_clauses` | words after a var's starting value, each `{ class: "merge" }` | | `merge` |
+| `handler_forms` | `on <word>` with no event, each `{ class: "every_tick" }` | `tick` | `tick` |
+| `types` | how prelude types are carried, the host's handles, its clock literal and units ([types](#types)) | | `Entity`, `Player`, `TimeOfDay`, `t` |
+| `reserved` | words no script may use as a name | `actor`, `saved` | `sync`, `component`, … |
+| `words` | the nouns core messages fill in, by role (`holder`, `holders`, `carrier`, `host`, `host's`, `authority`, …) | `actor` | `component` |
+| `host_forms` | members whose calls the host's dialect checks itself, by target or a prefix ending `*` | | `guest:spawn`, … |
+| `lowering` | what the compiled code does for a member beyond a call ([lowering](#lowering)) | `inline: "nothing"` for its units | many |
+| `marks` | comments the dialect writes after a `pub fn` on the published surface, each `{ on: "fn", breaking }` | | `predicted` |
+
+### Kinds
+
+| Field | Values | Means |
+|---|---|---|
+| `class` | `attached`, `per_handle`, `per_handle_with_state`, `tool`, `attachment_for`, `conserved`, `records` | what the checker does with a declaration of it |
+| `shape` | `body`, `for`, `in_folder`, `bare` | `W Name { … }`, `W for Type { … }`, `W Name in "folder/"`, `W Name` |
+| `side` | a key of `sides` | the side its code runs on; the authority's when absent |
+| `hears.only` | an event | the one event it hears, and nothing else |
+| `hears.prefix` | `"Block."` | the host events it hears, by their short names under the prefix |
+| `hears.also` | events | host events it also hears by full name |
+| `hears.forms` | keys of `handler_forms` | the handler forms it takes |
+| `receivers` | `{ name: "carrier" \| "global" }` | names its code reads without declaring them |
+
+### Modifiers
+
+| Field | Values | Means |
+|---|---|---|
+| `class` | `side`, `rollback`, `replicate`, `affine`, `tick_sum`, `ref_way_out`, `persist` | the mechanism ([A host's words](reference/host-words.md#modifiers)) |
+| `on` | `kind`, `kind:<word>`, `struct`, `var`, `event`, `handler`, `case_field`, `field` | where it may be written |
+| `side` | a key of `sides` | for a `side` modifier, the side it puts code on |
+| `arg` | `{ optional, words, names }` | what may stand in brackets after it (`sync(owner)`) |
+| `events` | events | for a handler modifier, the events it may stand on |
+
+### Sides and contexts
+
+A side's `role` is `authority`, `local` or `editor`. Its `refuses` table names effects
+its code can't make, each `{ code, message, help }` in the host's own words: `wait`,
+`assign`, `emit`, `start`, `host_call`, `remote_call`, `add_unit`, `context`,
+`leave_context`, `no_value`. So a host whose sides differ only in what they may do needs
+no code:
+
+```json
+"sides": {
+  "host":    { "role": "authority" },
+  "preview": { "role": "local", "refuses": {
+    "wait": { "code": "T0001", "message": "preview code runs at once: it can't wait" }
+  } }
+}
+```
+
+A context's `side` is the side its block's code runs on; `within` the modifier class it
+may stand inside (`rollback`); `begin` and `end` the backend's entries lowering calls
+around the block when the host decides at run time whether it runs.
+
+### Types
+
+| Field | Shape | Means |
+|---|---|---|
+| `reprs` | `{ word: "entity" \| "unit" \| "handle" \| … }` or `{ word: { flat, vector, plain, unique, name, kept, kept_note } }` | how a `host type X: word` is carried: a core carriage, or a flat layout of `i32`/`i64`/`f64` slots |
+| `handles` | `{ Name: "carrier" \| "narrowed" }` | handle types scripts name as they name `int`; at most one of each, a narrowed one only with a carrier |
+| `aliases` | `{ Other: Name }` | other names of a handle |
+| `narrow` | an entry | the backend's function a match on a carrier calls to narrow it |
+| `clock` | a type name | the type of the clock literal (`20:00`) |
+| `units` | `{ word: "ticks" }` | units the host adds; `ticks` counts the host's ticks |
+
+### Lowering
+
+`lowering.members` maps a member's target (the string after a prelude line's `=`) to
+what the code does beyond a call:
+
+| Field | Means |
+|---|---|
+| `inline` | worked out with no call: `"nothing"`, `{ "axis": n }`, `{ "step": [x, y, z] }`, `{ "direction": [x, y, z] }`, `"random_offset"`, `"area_contains"`, `"area_cells"`, `"area_bounds"`, `"floor_cell"`, `"cell_centre"` |
+| `carrier` | the call is handed the run's carrier after its arguments |
+| `sited` | the host may refuse the call; it is handed its site and the carrier's lasting id |
+| `anchors`, `anchor` | arguments that are places the host may anchor to what it draws |
+| `job`, `receiver`, `done`, `event` | a job code waits for: the function that starts it, whether the receiver is passed, the reader of its end, and the event that wakes it |
+| `setting_arg` | the label of an argument that names a setting, passed as its index |
+
+`lowering.tool` names the types and entries a `tool` kind's code reads (Manifold's
+brushes).
+
+## Choosing words
+
+Host-declared words are unusual: most engines extend a fixed language with annotations.
+In Patina a host owns words, so who owns which word is a rule:
+
+1. **The core owns three lists**, and a profile may declare no word on any of them; a
+   profile that does is refused when it loads, naming the word and the list
+   ([Lexical structure](reference/lexical.md#words-of-the-language)):
+   - its **keywords**: `break`, `continue`, `defer`, `else`, `emit`, `event`, `fail`,
+     `fn`, `for`, `if`, `in`, `let`, `match`, `needs`, `on`, `pub`, `return`, `try`,
+     `var`, `wait`, `while`;
+   - its **words by position**: `every`, `start`, `self`, `struct`, `with`, `until` and
+     the rest, words only where the grammar expects them;
+   - its **future words**: `const`, `dyn`, `impl`, `macro`, `static`, `yield`.
+2. **A future word costs scripts nothing.** It stays a legal name until the core takes it,
+   and the core takes a new keyword only in a new edition, so old projects keep
+   compiling. Listing it only stops a host from claiming it.
+3. **A host's words are its keywords.** List each in `reserved`, so a script can't use it
+   as a name and get a confusing error later.
+4. **Merging profiles.** A host may build its profile from several sources, such as
+   plug-ins that each declare words: `patina_host::words::merge` joins them. Identical
+   declarations of one word merge; different ones are a load error that names both
+   sources. No word is silently shadowed.
+5. **One word, one table.** A word can't be both a kind and a modifier, and every name a
+   table refers to (a modifier's side, a kind's handler forms) must exist; the profile is
+   checked when it loads.
+6. **Prefer the core's neutral nouns** unless your engine has its own: an unfilled
+   `words` role reads "unit", "entity", "host".
+
+## Instances
+
+A host of **singletons** (the toy) has one copy of each unit, kept by the module itself
+between runs. A host of **instances** (Bevy, an engine with entities) wants a copy of a
+unit on each carrier that carries it. `guest.instances` names two functions the host
+gives:
+
+```wit
+load: func(unit: string, handle: u64) -> option<list<u8>>;
+save: func(unit: string, handle: u64, state: list<u8>);
+```
+
+The entry then takes the handle: `run(entry: string, handle: u64) -> s64`, and the kind
+names the handle among its `receivers` (`"entity": "carrier"`). A run:
+
+1. asks `load` for each unit's bytes on that handle: `none` means the handle doesn't
+   carry the unit (it runs on a fresh copy, kept nowhere, that hears no events); an
+   empty list means just attached (it starts at its starting values);
+2. runs the entry;
+3. calls `save` for each copy the run changed.
+
+To attach a unit, keep an empty list for it; to detach it, drop the list. The bytes
+start with a hash of the unit's vars: when the vars change (a script was edited), the
+copy starts again at its starting values. A host can't keep both `instances` and
+`persist`. The Bevy host keeps each copy on the entity's `Script` component.
+
+## Paused calls
+
+`wait`, `wait first` and `start` are the core's. A paused call is kept in its unit's
+state, after the vars: on a host of instances, in the bytes `instances.save` is given;
+on a host of singletons, in the module's kept memory. The host never sees a task. What
+it adds is time:
+
+```json
+"tasks": { "resume": "resume", "wake": "toy:host/tasks#wake", "rate": 10, "cancel": "Task.cancel" }
+```
+
+- **`rate`**: how many of the host's ticks make a second. The toy has 10, so `wait 1s` is
+  ten ticks; Bevy counts milliseconds and says 1000. The module never reads a clock.
+- **`wake`**: an import, `func(at: s64)` (`func(handle: u64, at: s64)` on a host of
+  instances). At the end of a run or a resume, when the earliest wake changed, the module
+  calls it: `-1` when nothing waits, `0` for "at your next resume", else the tick. The
+  host keeps that one number per handle.
+- **`resume`**: an export, `func(now: s64)` (or with the handle first). When its clock
+  reaches the wake, the host calls it; the module runs every paused call that is due, in
+  the order they were started, then what they raised.
+- **`cancel`**: the prelude member a script cancels a task with
+  (`host fn Task.cancel() = "Task.cancel"`). The backend answers it.
+
+A started call's first stretch runs in a resume, never inside the run that started it.
+A task's id hashes its unit's name into the high 32 bits and counts the unit's starts in
+the low, so ids survive a save and never repeat. Each kept frame names its function, its
+place and its shape: a build that no longer has that place drops the call when the state
+is loaded, and tells the host its wake again.
+
+A host of singletons saves a game through `guest.snapshot`: `save-state: func() ->
+list<u8>` gives every unit's vars and paused calls; `load-state: func(state: list<u8>)`
+puts them into a fresh instance, which then tells `wake`. An empty list starts fresh.
+
+A mod that waits on a host with no `guest.tasks` fails to link. So does code that waits
+for an event, a change or another mod's call: those wakes are a host's own, and the
+generic backend has no way to raise them yet.
+
+## Memory, faults and runaway code
+
+A host runs a module many times, for as long as the game runs. The generic backend keeps
+that bounded:
+
+- **Memory.** The heap is reset after every run and every resume. A singleton host's
+  vars and paused calls live in a kept region; an instance host's in the host's bytes.
+  A module's memory stops growing once warmed up: `crates/patina-toy/tests/memory.rs`
+  and `crates/patina-link/tests/generic_instances.rs` each run a handler 100,000 times
+  and check it.
+- **Faults.** A run that faults saves nothing, so its vars stay as they were. Under
+  wasmtime a trap leaves the instance unusable: make a fresh one before the next run. No
+  state is lost, because the state is the host's or the snapshot's.
+- **Runaway code.** A handler that never ends is the host's to stop. Under wasmtime, give
+  each run a fuel budget (`Config::consume_fuel`, `Store::set_fuel`) and treat running
+  out as a fault. The Bevy host's default is ten million per handler.
+- **A resumed call that faults** traps the whole resume: nothing it changed is kept, and
+  the call stays paused where it was. Stop resuming that handle (the Bevy host sets its
+  wake to `-1`) rather than fault on every frame.
+
+## Beyond data: `Dialect` and `HostBackend`
+
+A host whose rules are tables needs neither trait. When it does:
+
+- **`Dialect`** (`patina_sema::dialect`) is asked at fixed points of the checker, always
+  at leaves, never inside its recursive descent: `item` for each declaration of the
+  host's kinds; `enter_body` and `finish_body` around each body, with state of its own;
+  `resolve` for a member or a word call the tables don't answer; `place` for an
+  assignment to a host property; `wait_for` for a wait on a host job; `host_call` before
+  and after a host call's arguments; `effect` for each effect a body makes; `mod_bodies`
+  for whole-mod analyses over a summary the core computes. Plug-ins see narrow facades
+  (`ItemApi`, `BodyApi`), never the checker. A host declares the error codes its dialect
+  raises (`HostProfile.codes`); a code the core owns can't be one.
+  `DataOnlyDialect` is the default: every hook is "nothing".
+- **`HostBackend`** (`patina_backend`) is what the database builds through: the
+  `bundle`, the `prelude`, the `dialect`, the `debug_section` name (`patina.debug` by
+  default), `fill_names` for what lowering spells the host's things with, `saved_parts`
+  for the state a host versions across releases, and `link`, which turns the lowered mod
+  into what the host loads. `GenericBackend` implements it from the bundle alone.
+
+Manifold's layer ([patina-manifold](https://github.com/Manifold-Game/patina-manifold))
+is the full case: a dialect of its game rules and a backend of its own.
+
+## What a data-only host can't do yet
+
+- wait on events, changes or signals (each is a host's own wake);
+- show a readable error for a link refusal (it reads as P0990, "a compiler bug");
+- keep vars when a unit's vars change (the copy starts again);
+- reload code into a running instance;
+- reach another carrier's unit, or another mod's code;
+- draw random numbers, or keep conserved amounts.
