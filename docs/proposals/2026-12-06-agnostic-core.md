@@ -1444,3 +1444,148 @@ profile and dialect, and lowers through the profile alone. What is left:
   The core writes and reads them in order and nothing else.
 - **A host node says how it lowers** (`NodeLowering`), one of the computations the
   core knows; a node needing a call gets a variant naming the call when one moves.
+
+### Stage 6: the generic backend (2026-12-06)
+
+After this stage a second host can make checked Patina into a wasm component using
+core crates only: `patina_link::generic::GenericBackend` over a bundle and a prelude,
+with no backend code of the host's own.
+
+**Built.**
+
+- **A home for the generic half of a backend: `patina-link` (item 1).** A new core
+  crate, above `patina-wasm` and `patina-backend` and below every backend. Not
+  `patina-backend`: that crate is the seam the database and the language server
+  depend on, and they only check, so they should not compile codecs and a task
+  runtime. Not `patina-ir`: it is the lowering, and the link's glue is what a backend
+  does after it. Not `patina-wasm`: it knows no checker types, and the codecs and the
+  ABI shapes read `Ty`. Moved into it, each unchanged (about 3,400 lines):
+  - the postcard codecs (`codec/`: `mod`, `skips`, `rows`, `data`, `cells`,
+    `data_time`; Manifold keeps only its part encoder and decoder, which read its
+    part schemas);
+  - the cross-call wire (`wire/`; Manifold's `spell` moved to its `offers.rs`);
+  - starting values (`start.rs`), now with `start::store`, which writes them into a
+    frame (was `Glue::store_start`);
+  - the link's tail (`finish::finish`: inline, then the string, maths, map and list
+    libraries, `kept_push` when the backend keeps memory); assembling and
+    componentizing were already `patina-wasm`'s, and the atomic write and custom
+    sections stage 1's;
+  - the host-instruction rewrite walk (`rewrite::rewrite`, `say_at_traps`) and what a
+    module calls (`scan`);
+  - the guards of calls onto another entity (`guards`), a frame's fresh memory
+    (`frames::NEW`), the entries core code calls that a backend provides (`entries`:
+    `FAIL_HERE`, `FAIL_JOINED`);
+  - the task runtime over its state block (`tasks::task_runtime`, `race_runtime`,
+    `ticks`): Manifold's `Glue::task_runtime` fills a `TaskRuntime` (its held player
+    frame, its too-deep text, its event count) and calls it.
+- **Generic canonical-ABI lowering (item 2).** `patina_link::abi`. When a host loads,
+  `plan` matches each prelude member with its WIT function through
+  `patina_wasm::abi::import_sig` and `Layouts`: every parameter (the receiver first
+  when it carries values) and the result get a `Shape`, or the host is refused with
+  the member, the parameter and both types named. `glue` makes the function a call is
+  rewritten into (`patina.call.<Type>.<member>`): it lowers the body's flat values to
+  the canonical ABI's, passes a return area when the result is wider than one value,
+  calls the import and lifts the answer, flat or through memory. Carried: `int` as
+  `s64`, `u64`, `s32`, `u32`, `s8`, `u8` (a narrower one traps on a value that
+  doesn't fit), a host handle as `u64`/`s64`, `float` as `f64` or `f32` (the new
+  `UnOp::F32ToF64` reads an `f32` result back exactly), `bool`, `string`, a plain
+  enum as a WIT `enum` and a struct as a `record` (by name, `in_out` is `in-out`, any
+  order), `T?` as `option<T>` (niches included), lists of those as `list<T>`
+  (repacked between Patina's eight-byte rows and the canonical layout, the same
+  memory for `s64`, `u64` and `f64`), and `fails E` as `result<T, E>`. Manifold keeps
+  its bespoke lowerings.
+- **`GenericBackend` (item 3).** `patina_link::generic`. `host.json` gains a `guest`
+  section (`patina_host::description::Guest`: `world`, `entry`). `new` checks the
+  prelude, finds the world, checks that the entry is `func(entry: string) -> s64`,
+  plans every member and sets which the host admits in `read` mode. Its link adds the
+  bodies, rewrites host calls into glue and faults into traps (the reason, line and
+  site are in `patina.debug`), makes `patina.generic.frames` (one frame per unit,
+  made at the first call with every var and setting at its starting value,
+  `start::store`), exports the entry (`patina.generic.run`: the body by its
+  qualified name, `Greeter.start` or `Greeter.total`, run about no entity; its `int`
+  back, else 0; an unknown name traps) and `cabi_realloc`, finishes, checks that
+  every function called is defined, assembles with `patina.debug` and componentizes.
+  The test (`patina-link/tests/generic_backend.rs`) writes a WIT package, a host.json
+  and a prelude, builds a script that calls each kind of value through
+  `patina_db::Db`, and validates the core module and the component with
+  `wasmparser`; three more check that a host with `u16`, a wrong parameter count, an
+  enum whose cases differ, a result the member doesn't fail with, no guest world or
+  a wrong entry is refused at load with the reason.
+- **The guard (item 4).** `patina-link` joins the game-word guard.
+
+**Commits.**
+
+- 5dc302ff `link: a crate for the generic half of a backend; the codecs, the wire, starting values, the link's finish and the rewrite walk move into it`
+- a89950ed `link: what a backend asks of a module's code, the guards of calls onto another entity, and a frame's fresh memory move into core`
+- 97a47166 `link: the task runtime a resumable function calls is the core's, over its state block`
+- d1c471c7 `ir: an f32 a host gives back widens to an f64 exactly (UnOp::F32ToF64)`
+- 24ac3430 `link: a member's starting value is stored into its frame by the core (start::store)`
+- 338a9a1f `link: generic canonical-ABI lowering of a host call, from its WIT and the prelude`
+- a4c15bdc `link: GenericBackend, a whole backend for a host described in data alone`
+- this entry
+
+**Oracle.** "no difference in 261 cases" against `baseline-207b5c6a.json` at 97a47166 (the
+three moves) and at a4c15bdc (the stage's tip; binary sha256 prefix 92ca8a5b08312734):
+Manifold's output is byte-identical.
+
+**Tests.** `cargo test --workspace --no-fail-fast` at a4c15bdc: 2523 passed, 0 failed, 3
+ignored (stage 5b: 2519; new: the four of `generic_backend.rs`). clippy `-D warnings`
+(`--all-targets`: link, host, ir, wasm, interp, manifold, syntax), `cargo fmt --all`,
+`split_tests --check` and `git diff --check`: clean; `review_depth` passes.
+
+**Size.** New files: `abi/shape.rs` (378), `abi/values.rs` (437), `abi/call.rs`,
+`generic/mod.rs`, `generic/load.rs`, `generic/link.rs`; the largest file of
+`patina-link` is `wire/mod.rs` (759). None passes 1,000 lines; no function passes
+200.
+
+**Guard counts.** `patina-link` enters at 14 game words (`block` 10: the codecs'
+`BlockPos` and the wire's block values; `item` 4) and 6 old names (`components` of
+`LinkInput`). These are moved code's: Manifold's crate was not guarded, so the words
+are no new ones, and the guard now sees them. No other crate's counts changed: the
+crates this stage touched besides (`patina-ir`, `-wasm`, `-interp`, `-host`) gained
+no word and lost none.
+
+**Deferred, and why.**
+
+- **Code that waits.** The brief has the generic backend use the core task runtime.
+  It is in core (`tasks`), but a waiting body needs somewhere to keep its frames
+  between calls and something that wakes it (a tick, a clock), and the toy world's
+  only export is `run`. Which export resumes tasks, and how the host says time
+  passed, is the toy host's world (stage 7); until then a body that waits is a link
+  error naming it.
+- **Host ops and conserved values** (`random`, `Inst::Conserved`) are a link error:
+  a data-only host has no way to answer them yet. Stage 7 decides whether the toy
+  host declares `random`.
+- **A fault's reason at run time.** A fault traps; the reason is in the debug section
+  by site, but the trap doesn't say which site. A host that wants the words declares
+  a fault import in a later stage.
+- **WIT the lowering doesn't carry:** resources, variants, tuples, flags, `char`,
+  `s16`/`u16`, lists of lists or of options, records inside lists, and more than 16
+  core parameters. Each is refused when the host loads, with the reason.
+- **Moving Manifold's lowerings onto the generic path** is an optimisation, not this
+  split (the proposal says so).
+- **e2e/manifold was not run**, as in 5b: the oracle stands for it.
+
+**Design calls for the next stages.**
+
+- **Frames live in the instance's heap, which the generic backend never resets.**
+  The core runtime resets the heap after each export call; a data-only host keeps
+  its state between calls, and a frame's strings and lists point into the heap, so
+  nothing resets it and memory grows with every call's allocations. That is right
+  for the toy host's short runs. A long-running host (Bevy) needs frames copied out
+  through the moved codecs into a kept region (`runtime::kept_functions`) and the
+  heap reset after each call: the first change stage 7 or the Bevy host should make
+  if a run's garbage matters.
+- **The entry is one export, `run(entry: string) -> s64`, named in `host.json`.**
+  Bodies are found by their qualified names (handlers' and functions' with no
+  parameters), run about no entity (handle and id 0), with every unit's frame.
+  Units are singletons: the toy host has one of each actor. Entities with their own
+  frames need a carrier, which is the Bevy host's.
+- **`host.json`'s `guest` is how a data-only host names its world.** Manifold's
+  backend names its own worlds and ignores it.
+- **A member's WIT function is `host.json`'s `function` with the contract version
+  added** (`toy:host/store#get` and `0.1.0` give `toy:host/store@0.1.0#get`), as
+  Manifold's are.
+- **Members whose lowering is `inline`** (the profile's `"inline": "nothing"` for a
+  global like `console`) need no WIT; any other member must resolve to a WIT
+  function, or the host doesn't load.
