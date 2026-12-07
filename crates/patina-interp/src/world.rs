@@ -140,7 +140,7 @@ pub struct Stub {
     pub(crate) next_task: i64,
     /// Whether this machine is the authority: a context block of the host's runs
     /// (Manifold's `server { }`).
-    pub server: bool,
+    pub authority: bool,
     /// The entries lowering calls around the host's context blocks
     /// (`patina_host::surface::ContextEntries`), from the prelude's profile.
     contexts: Vec<patina_host::surface::ContextEntries>,
@@ -404,7 +404,7 @@ impl Host for Stub {
             // on the authority, which this world is unless a test says otherwise.
             n if self.contexts.iter().any(|c| c.begin == n) => {
                 self.event(name.clone(), args);
-                vals(vec![Val::I32(i32::from(self.server))])
+                vals(vec![Val::I32(i32::from(self.authority))])
             }
             n if n == lower::UPGRADE_MARK || self.contexts.iter().any(|c| c.end == n) => {
                 self.event(name.clone(), args);
@@ -665,7 +665,7 @@ impl<'m> World<'m> {
             waiting: Vec::new(),
             woke: None,
             next_task: 0,
-            server: true,
+            authority: true,
             contexts: c
                 .prelude
                 .surface

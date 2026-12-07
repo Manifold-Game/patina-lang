@@ -372,18 +372,18 @@ impl Names {
                 .all_members()
                 .map(|m| (m.id, m.name.clone()))
                 .collect(),
-            need_layouts: if components.iter().any(|c| c.client.is_some()) {
+            need_layouts: if components.iter().any(|c| c.local_side.is_some()) {
                 components
                     .iter()
                     .enumerate()
-                    .filter(|(_, c)| c.is_attached() && c.client.is_none())
+                    .filter(|(_, c)| c.is_attached() && c.local_side.is_none())
                     .map(|(i, c)| (i as u16, crate::frame::layout(c)))
                     .collect()
             } else {
                 BTreeMap::new()
             },
             need_owners: (0..components.len())
-                .filter(|_| components.iter().any(|c| c.client.is_some()))
+                .filter(|_| components.iter().any(|c| c.local_side.is_some()))
                 .flat_map(|i| {
                     components[i]
                         .vars
