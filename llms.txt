@@ -1,0 +1,265 @@
+# Patina
+
+> Patina (a working name) is a statically typed scripting language for games that
+> compiles to WebAssembly components. The compiler knows no engine: a host (an engine,
+> a game, a tool) describes itself in data, and scripts are checked and built against
+> that description. This file summarises the language and the host model for AI
+> assistants. Everything below is checked by this repository's tests; where a page of
+> the reference says more, it is linked.
+
+Repository layout: compiler crates under `crates/` (`patina-syntax`, `patina-host`,
+`patina-sema`, `patina-ir`, `patina-interp`, `patina-wasm`, `patina-backend`,
+`patina-link`, `patina-db`, `patina-lsp`, `patina-cli`), the toy host in `hosts/toy` and
+`crates/patina-toy`, the Bevy host in `hosts/bevy` (its own workspace), conformance
+programs in `conformance/core`.
+
+## Docs
+
+- [Language reference](docs/reference/README.md): every construct, for any host
+- [Lexical structure](docs/reference/lexical.md): names, keywords, literals, units, lines
+- [Types](docs/reference/types.md): numbers, quantities, strings, optionals, lists, maps, ranges
+- [Items](docs/reference/items.md): units, functions, structs, enums, traits, generic functions, aliases, extend
+- [Statements](docs/reference/statements.md): locals, assignment, if, match, loops, defer
+- [Expressions](docs/reference/expressions.md): precedence, calls and labels, closures
+- [Failure](docs/reference/failure.md): fails, fail, try, ??, undo, faults
+- [Events and handlers](docs/reference/events.md): event, emit, on, on start, timers
+- [Waits and tasks](docs/reference/waits-and-tasks.md): wait, wait first, start, Task
+- [Unique values](docs/reference/unique.md): values never copied, conserved amounts
+- [Modules](docs/reference/modules.md): a mod's namespace, pub, dependencies
+- [A host's words](docs/reference/host-words.md): how host-declared words appear in code
+- [Error codes](docs/reference/errors/README.md): every core diagnostic with an example
+- [Writing a host](docs/hosts.md): host bundle, surface profile, instances, paused calls
+- [Toy host](hosts/toy/README.md), [Bevy host](hosts/bevy/README.md)
+
+## The model in one paragraph
+
+A **mod** is a folder of `.pta` scripts under `scripts/`, built into one component. Its
+top-level **items** are units (a host's declaration kind, e.g. the toy's `actor`,
+Bevy's `script`, Manifold's `component`), structs, enums, traits, aliases, `extend`
+blocks, and top-level `fn` and `let`. A **unit** has settings (`let`), state (`var`),
+events, functions and handlers (`on …`). The host calls into the component to run a
+unit's handlers and functions; the code calls the host through members the host's
+prelude declares. Runs are atomic: nothing else runs between two lines of a run, and a
+failed or faulted run leaves no trace.
+
+## Example (toy host)
+
+```
+enum BuyError { sold_out, too_poor(need: int) }
+
+actor Shop {
+    let price = 3                 // a setting: read-only to code
+    saved var stock = 5           // `saved`: the toy host keeps it between runs
+    var purse = 0
+    event sold(count: int)
+
+    fn buy(money: int) -> int fails BuyError {
+        if stock < 1 { fail .sold_out }
+        if money < price { fail .too_poor(need: price - money) }
+        stock -= 1
+        purse += price
+        emit sold(count: 1)
+        return money - price
+    }
+
+    on tick {
+        match buy(2) {
+            change: int => print("sold, change {change}")
+            .sold_out => print("sold out")
+            .too_poor(need) => print("short by {need}")
+        }
+    }
+
+    on sold(count: int) {
+        print("{stock} left after selling {count}")
+    }
+}
+```
+
+## Syntax essentials
+
+- Comments: `//` to end of line. No block comments. Comment lines above a declaration
+  are its documentation.
+- Newline ends a statement; `;` separates statements on one line. A line continues when
+  it ends inside `(`/`[`, or with an operator, `,`, `=`, `=>`, `->`; or when the next
+  line starts with `&&`, `||`, `??`, `.` or `?.`.
+- Names: ASCII. Types, structs, enums, traits and units are Capitalized; values,
+  functions, fields, enum cases and events are lowercase. The compiler enforces it.
+- Keywords (never names): `break continue defer else emit event fail fn for if in let
+  match needs on pub return try var wait while`.
+- Words by position (names elsewhere): `acts as at_most deprecated div down_to enum
+  every extend fails false first host import internal look mod none ref self set start
+  step struct trait true type until upgrade was when where with`.
+- Future words no host may claim: `const dyn impl macro static yield`.
+- Code nests at most 256 levels.
+
+## Types
+
+- `int` (64-bit, overflow faults the run), `float` (64-bit), `bool`, `string` (internal
+  words), `text` (words for readers), `T?`, `[T]`, `[K: V]`, `Task`, and the mod's
+  structs, enums and traits. No implicit conversions except int→float, T→T?, 0→any
+  quantity.
+- Quantities are numbers with units, glued: `2s`, `500ms`, `8min`, `90deg`, `20m`,
+  `18m/s`, `9.8m/s/s`, `180deg/s`, `2/s`. Kinds: `time angle distance speed acceleration
+  spin rate`. Units carry through arithmetic (distance / time = speed); same-kind
+  division gives a plain float; `round(t / 1s)` makes a whole number. A host may add a
+  tick unit (`4t`), taken only in timer intervals.
+- `/` always divides exactly (`7 / 2` is `3.5`); `div` and `%` round toward minus
+  infinity. A float becomes an int only through `round`, `floor`, `ceil`.
+- Maths: `min`, `max` (two or more), `sin cos tan asin acos atan atan2 sqrt exp ln pow`.
+  `sin` takes an angle.
+- Strings: `"…"` with `{expr}` interpolation and escapes `\n \t \" \\ \{ \} \u{hex}`.
+  Interpolation takes ints, strings, text, enum cases and angles; a float, another
+  quantity or a bool must be converted first. Strings don't concatenate with `+`.
+  Methods: `length trimmed lowercased uppercased starts_with ends_with contains after
+  before first(n) last(n) split(by:)`, and `s[i]` (a `string?`).
+- Optionals: `v ?? fallback` (fallback may be `return`, `break`, `continue`, `fail …`),
+  `v?.member`, `if let x = v { … } else { … }`, `match v { none => …, x => … }`. Using
+  an optional as if present is an error.
+- Lists: `xs.count first last contains any filter map max_by min_by sort_by add
+  insert(v, at:) remove(at:)`, `xs[i]` (optional), `xs[i] = v`. Empty lists need a type:
+  `var q: [string] = []`.
+- Maps: insertion-ordered; keys are ints, strings, enum cases or host handles.
+  `m[k]` (optional), `m[k, or: d]` (also assignable: `m[k, or: 0] += 1`), `m.remove(k)`,
+  `contains count keys values`, `for k, v in m`. A var's map starts `[:]`.
+- Ranges: `a..b` (inclusive), `a until b`, `a down_to b`, `step n`; used by `for` and
+  `in`.
+
+## Items
+
+- Units: `<kind> Name { members }`; kinds come from the host. Members: `let` settings,
+  `var` state (starting value must be a literal, or `none`/`[]`/`[:]` with a type),
+  `pub var` (writable by the mod's other units), `event name(values)`, functions,
+  handlers, `needs name: OtherUnit` (another unit on the same carrier).
+- Functions: `fn name(first: T, second: U = default) -> R fails E { … }` or
+  `=> expr`. Calls pass the first argument bare and label the rest: `f(a, second: b)`.
+  A keyword parameter takes a body name: `fn hold(for length: time)`. Variadic:
+  `values: ..int`. `pub fn` is callable by other units and mods; `internal fn` only by
+  its own mod and the host.
+- Structs: `struct Pos { x: int, y: int = 0 }`, built with every field labelled
+  `Pos(x: 1)` (a same-named local shortens: `Pos(x, y)`). Values, compared with `==`.
+  Struct functions compute only.
+- Enums: `enum Reward { coins(count: int), nothing }`; `.case` where the type is known,
+  `Enum.case` elsewhere. A `match` must cover every case or use `else`.
+- Traits: a trait lists function signatures, one a line, each optionally with a default
+  body (`fn name() -> string => "shape"`); structs and units offer it with `: Shape`. `acts` marks a trait
+  function that may change state.
+- Generics: no type parameters. A parameter of trait type takes any struct offering it,
+  monomorphised per struct: `fn add(s: Shape)`.
+- `type Scores = [string: int]`; `extend Score { fn doubled() -> int => self.points * 2 }`;
+  top-level `let base = 40` and `fn cost(n: int) -> int => base + n`.
+
+## Statements and expressions
+
+- `let` (immutable) and `var` locals; `=` and `+= -= *= /=`; no `++`.
+- `if c { } else if … { } else { }` (conditions are bool, no truthiness); `if let`.
+- `match v { .case(a, label: b) where cond => expr, 3 => …, name: Type => …, else => … }`.
+- `for x in list`, `for k, v in map`, `for n in 1..10`, `while c`; `break`, `continue`.
+  A `while` whose condition nothing inside changes is an error; a loop that never waits
+  warns (P0890).
+- `return`, `emit name(values)`, `defer { … }` (runs when the block ends, however).
+- `if`/`else` and `match` are expressions. Closures: `x => expr`, `(a, b) => expr`; they
+  compute only, can sit in a `let`, and are passed to list functions.
+- Precedence (loose to tight): closures; `??`; `||`; `&&`; comparisons and `in` (not
+  chained); ranges; `+ -`; `* / div %`; prefix `! -` and `try`; calls, members, indexing.
+
+## Failure
+
+- `fn f() -> T fails E` where `E` is an enum; `fail .reason` inside.
+- Callers must handle: `match f() { v: T => …, .reason => … }`, `f() ?? fallback`,
+  `try f()` (inside a function failing with the same enum), or `if let v = f()`.
+- A failed call is undone: its changes to the mod's state and the events it raised are
+  rolled back, even when the caller handles it. Handlers can't fail. A function that can
+  fail can't wait.
+- Faults (overflow, `div` by zero, bad index) aren't reasons: the whole run is undone
+  and the host reports it.
+
+## Events
+
+- `event opened(by: int)`, `emit opened(by: 7)`, `on opened(by: int) { … }`; another
+  unit hears it through `needs`: `on door.opened(…)`.
+- Handlers never run inside the emitting run: what a run raises is heard after it, in
+  order raised, by every handler of the event in the mod; what handlers raise joins the
+  queue's end.
+- `on start` runs once per unit copy. `on every 2s` (or `on every 4t` with a host tick
+  unit) is a timer. A host may declare a handler form of class `every_tick` (`on tick` on
+  the toy, `on update` on Bevy).
+
+## Waits and tasks
+
+- `wait 2s`, `wait until cond`, `wait until cond, at_most: 2s` (gives a bool),
+  `wait first { until c => 1, f() => 2, 5s => 3 }`, and calling a function that waits
+  (the caller waits with it). No `async`/`await`.
+- `start f()` runs a waiting function alongside and gives a `Task`; `task.cancel()`
+  stops it at its wait, running its defers. A started call first runs at the host's next
+  resume. A handler or timer whose code waits runs as a task; a timer skips runs while
+  its task is going.
+- A wait stands alone on a line (or as a `let`/assignment/`return` value). Can't wait:
+  functions that can fail, defers, closures, struct and trait functions, loops over
+  maps, code holding a unique value.
+- Waiting calls nest at most 32 deep. Paused calls are saved with the unit's state and
+  survive a save and load; a call whose code moved is dropped on load.
+- Waiting on events (`wait opened`) is language, but the generic backend refuses it at
+  link; Manifold's engine supports it.
+
+## Unique values
+
+- A host's `affine` modifier (toy `sole struct`, Manifold `unique struct`) makes a struct
+  that can't be copied: handed over once, never used after, never left unspent
+  (`v.destroy()` spends it), never held across a wait.
+- A host's `conserved` kind (Manifold's `amount Coins`) makes amounts with
+  `mint(n, reason:)`, `burn`, `split`, `merge`, `value`, `zero`. The generic backend
+  doesn't link amounts.
+
+## Modules
+
+- All of a mod's files share one namespace; no imports between them.
+- `pub` puts an item or member on the mod's surface for other mods. A dependency's
+  `pub` names are visible bare; the mod's own names win; ambiguity is resolved with the
+  mod's name (`shapes.Pos`) or `import shapes.Pos as Spot`.
+- A `match` on another mod's enum needs `else`. Dependency `pub var`s are read-only.
+- On the generic backend, a mod uses a dependency's types but can't call its code yet.
+
+## Hosts
+
+- A host bundle is `host.json` + a WIT package + a prelude `.pta`. Data alone is a
+  complete host when built with `patina_link::generic::GenericBackend`.
+- Prelude lines: `host type Clock: unit`, `host let clock: Clock = "toy:clock"`,
+  `host fn Clock.now() -> int = "Clock.now"`, `host let Entity.translation: Vec3 = "…"`,
+  `host event spawn() = "Script.spawn"`. The string is the member's key in host.json,
+  which maps it to a WIT function (`toy:host/clock#now`).
+- `host.json` sections: `types` (members → WIT functions, sides, call modes), `guest`
+  (`world`, `entry` = `run(entry: string) -> s64`, `print`, `persist`, `instances`,
+  `tasks`, `snapshot`), and `surface` (the host's words).
+- `surface` tables: `kinds` (class `attached`/`per_handle`/`per_handle_with_state`/
+  `tool`/`attachment_for`/`conserved`/`records`; shape `body`/`for`/`in_folder`/`bare`;
+  `hears`; `receivers`; `side`), `modifiers` (class `persist`/`affine`/`replicate`/
+  `side`/`rollback`/`tick_sum`/`ref_way_out`; `on`; `arg`), `sides` (role, `refuses`),
+  `contexts`, `trigger_families`, `trigger_options`, `var_clauses`, `handler_forms`
+  (`every_tick`), `types` (reprs, handles, aliases, narrow, clock, units), `reserved`,
+  `words`, `host_forms`, `lowering`, `marks`.
+- Word ownership: a profile may not declare a core keyword, word by position or future
+  word; conflicting declarations from merged sources are a load error; a host lists its
+  own words in `reserved`.
+- Instances: `guest.instances` (`load(unit, handle) -> option<list<u8>>`,
+  `save(unit, handle, bytes)`) gives one copy of each unit per handle; `run` then takes
+  the handle.
+- Paused calls: `guest.tasks` = `resume` export (`now`), `wake` import (`-1` nothing
+  waits, `0` next resume, else the tick), `rate` (host ticks per second), `cancel`.
+  The host keeps one wake per handle and never sees a task.
+- Memory is bounded: the heap resets after every run and resume. A trap under wasmtime
+  needs a fresh instance; state is kept by the host or the snapshot. Use fuel to stop
+  runaway handlers.
+- Optional Rust plug-ins: `Dialect` (checker rules beyond tables, in `patina-sema`) and
+  `HostBackend` (lowering and linking, in `patina-backend`).
+- A command line over a host: `patina_cli::main_with(&[&MyHost])` with a
+  `HostFactory`.
+
+## Diagnostics
+
+- Every diagnostic has a stable code `P` + four digits (core codes `P0100`–`P0991`);
+  numbers never change. A host's dialect has its own codes.
+- Common ones: P0101 syntax, P0203 unknown name, P0301 wrong type, P0311 operator
+  doesn't fit, P0323 setting assigned, P0329 optional used as present, P0703 unhandled
+  failure, P0709 `try` without matching `fails`, P0712 incomplete `match`, P0721 unique
+  value used after hand-over, P0890 loop never waits (warning).

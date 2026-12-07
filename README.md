@@ -11,25 +11,58 @@ describes itself in data, and the compiler builds against that description.
 
 ## A taste
 
+On the toy host, the core's own small test host:
+
 ```rust
-// A counter the host keeps between runs: `saved` asks the host to store `count`.
 actor Counter {
-    saved var count = 0
+    saved var count = 0          // `saved`: the host keeps it between runs
+
+    on start { print("starting at {count}") }
 
     on tick {
         count += 1
         print("tick {clock.now()}: count {count}")
     }
-
-    fn total() -> int {
-        return count
-    }
 }
 ```
 
 ```sh
-cargo run -p patina-toy --bin patina -- run hosts/toy/examples/counter Counter.total
+cargo run -p patina-toy --bin patina -- run hosts/toy/examples/counter Counter.total --ticks 3
 ```
+
+On the Bevy host, the same language with Bevy's words: a script component turns its
+entity every frame.
+
+```rust
+script Spinner {
+    let speed = 90deg/s
+
+    on update {
+        entity.rotate_y(by: speed * time.delta)
+    }
+}
+```
+
+`actor`, `saved`, `on tick`, `script` and `on update` are words a host declares; `let`,
+`var`, `fn`, `on start`, quantities such as `90deg/s` and everything else are the
+language's, the same on every host.
+
+## Documentation
+
+- **[The language reference](docs/reference/README.md)**: every construct, type and
+  rule, for any host. Every example on it is built by the test suite on the toy host.
+- **[Error codes](docs/reference/errors/README.md)**: each core diagnostic, with a toy
+  example that gives it and the fix.
+- **[Writing a host](docs/hosts.md)**: from nothing to scripts running in your engine:
+  the host bundle, the profile of words, instances, paused calls and memory.
+- **[The toy host](hosts/toy/README.md)** and **[the Bevy host](hosts/bevy/README.md)**:
+  two hosts to copy.
+- **[Conformance](conformance/core/)**: programs with their expected output, run on the
+  interpreter, the core module on wasmi and the component on wasmtime, which must agree.
+- **[The grammar](docs/grammar.md)** and **[the compiler's
+  architecture](docs/compiler-architecture.md)**.
+- **[`llms.txt`](llms.txt)**: a compact summary of the language and the host model for
+  AI assistants.
 
 ## Hosts
 
@@ -40,13 +73,14 @@ the WIT of the functions a script may call, a prelude naming them in Patina, and
 - **The toy host** (`hosts/toy`, `crates/patina-toy`) is a complete host in four files,
   small enough to read in a sitting. It is the core's own test host, and its binary is
   this repository's `patina` command (`check`, `build`, `run`).
+- **The Bevy host** (`hosts/bevy`, its own workspace) runs scripts as components on Bevy
+  entities: per-entity state, `Transform`, time, input, spawning, waits.
 - **Manifold** is the first game host. Its layer (the Manifold backend, its `patina`
   command with `publish` and `watch`, its conformance ladder and its end-to-end tests)
   lives in its own repository,
   [patina-manifold](https://github.com/Manifold-Game/patina-manifold), which depends on
   this one by git.
-- **Your own.** [hosts/toy/README.md](hosts/toy/README.md) walks through describing an
-  engine to Patina, step by step; copy the toy to start.
+- **Your own.** [Writing a host](docs/hosts.md) says how; copy the toy to start.
 
 ## What lives here
 
@@ -74,11 +108,8 @@ The compiler must itself compile to `wasm32-unknown-unknown`, so a studio and th
 browser can run it. The runtime stays with the host: it loads Patina's WebAssembly,
 carries values across the sandbox, saves paused code and swaps code into a running game.
 
-The syntax is [the grammar](docs/grammar.md); how the compiler works is its
-[architecture](docs/compiler-architecture.md), and how it was built the slice reports
-([1](docs/slice-1-report.md) to [17](docs/slice-17-report.md)). The language reference,
-the decision record and the error catalogue are still written in Manifold's words, so
-they live with the Manifold host for now.
+How the compiler was built is in the slice reports ([1](docs/slice-1-report.md) to
+[17](docs/slice-17-report.md)) and the [proposals](docs/proposals/).
 
 ## A guard on game words
 
