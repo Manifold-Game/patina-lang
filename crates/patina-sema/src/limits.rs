@@ -21,7 +21,7 @@
 //! | Code | Refused | Where |
 //! |---|---|---|
 //! | P0980 | code that pauses (`wait`, `wait first`, a call of a function that waits) | the `wait` |
-//! | P0981 | a wait on an event | the event |
+//! | P0981 | a wait on an event, or on another carrier's event | the event |
 //! | P0982 | `random(…)`, once nothing else is wrong with the call | the call |
 //! | P0983 | a conserved amount type | its declaration |
 //! | P0984 | a call into another mod | the function's name |
@@ -53,6 +53,11 @@ pub enum Lack {
     /// A wait on an event, alone or as an arm of `wait first` (P0981). The host has
     /// no way to say the event came.
     EventWaits,
+    /// A wait on an event of a unit on another carrier (`wait foe.Health.died`),
+    /// alone or as an arm of `wait first` (P0981). The host wakes a paused call on
+    /// its own carrier's events and the events it fires, and keeps no list of who
+    /// waits on another carrier.
+    CarrierEventWaits,
     /// `random(in:)` and `random(from:)` (P0982). The host draws no numbers.
     Random,
     /// A conserved amount type (P0983). The host keeps no amounts.
@@ -202,6 +207,12 @@ pub fn refusal(lack: Lack, at: TextRange, what: &str) -> Option<Diagnostic> {
             format!("this host can't wake a wait on an event: nothing tells it `{what}` came"),
         )
         .help("hear the event in a handler that sets a var, and `wait until` the var"),
+        Lack::CarrierEventWaits => Diagnostic::error(
+            "P0981",
+            at,
+            format!("this host wakes a wait only on its own events and the ones it fires: nothing tells this paused call `{what}` came from another one"),
+        )
+        .help("hear the event in a handler on that unit, and set a var this code can `wait until`"),
         Lack::Random => Diagnostic::error(
             "P0982",
             at,

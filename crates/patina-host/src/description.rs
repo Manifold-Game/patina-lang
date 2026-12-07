@@ -140,6 +140,12 @@ pub struct Guest {
     /// through; `None` for a host that doesn't (a host of instances holds every
     /// unit's state already, and names none).
     pub snapshot: Option<GuestSnapshot>,
+    /// The world's export the host fires the events of its `surface.events`
+    /// through: `func(event: string, payload: list<u8>)`, or `func(event: string,
+    /// handle: u64, payload: list<u8>)` on a host that keeps instances, the payload
+    /// the event's values as bytes (`patina_link::generic::Payload`). `None` for a
+    /// host that fires no events.
+    pub fire: Option<String>,
 }
 
 /// How a host built by the generic backend resumes paused calls (`host.json`'s
@@ -461,6 +467,10 @@ impl HostDescription {
                 instances,
                 tasks: guest.get("tasks").map(guest_tasks).transpose()?,
                 snapshot: guest.get("snapshot").map(guest_snapshot).transpose()?,
+                fire: guest
+                    .get("fire")
+                    .and_then(|v| v.as_str())
+                    .map(str::to_string),
             });
         }
         if let Some(features) = j["features"].as_object() {

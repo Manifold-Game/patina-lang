@@ -1267,6 +1267,50 @@ impl HostPrelude {
     }
 }
 
+/// The events the host's profile declares (`surface.events`), as host events of
+/// the prelude: what `host event knock(times: int)` would declare, beside any the
+/// prelude declares itself. A value whose type the prelude doesn't name is the
+/// host's mistake, said as a diagnostic.
+fn surface_events(p: &mut HostPrelude, diags: &mut Vec<Diagnostic>) {
+    let events = p.surface.events.clone();
+    let mut next = p
+        .all_members()
+        .map(|m| m.id.0)
+        .chain(p.events.iter().map(|e| e.id.0))
+        .max()
+        .unwrap_or(0)
+        + 1;
+    for (name, decl) in &events {
+        if p.event(name).is_some() {
+            continue;
+        }
+        let mut params = Vec::new();
+        for (value, ty) in &decl.values {
+            match p.ty(ty) {
+                Some(t) => params.push(ParamSig {
+                    name: value.clone(),
+                    ty: t,
+                    default: None,
+                    look: false,
+                }),
+                None => diags.push(Diagnostic::error(
+                    "P0201",
+                    TextRange::default(),
+                    format!("host.json: the event `{name}`'s value `{value}` is of a type `{ty}` the prelude doesn't name"),
+                )),
+            }
+        }
+        p.events.push(HostEventSig {
+            name: name.clone(),
+            params,
+            target: Some(name.clone()),
+            id: BindingId(next),
+            doc: String::new(),
+        });
+        next += 1;
+    }
+}
+
 /// Read a prelude, in the words of the host's `surface` profile. Mistakes in it are
 /// the host's, reported as diagnostics.
 pub fn read(src: &str, surface: &patina_host::SurfaceProfile) -> (HostPrelude, Vec<Diagnostic>) {
@@ -1525,6 +1569,7 @@ pub fn read(src: &str, surface: &patina_host::SurfaceProfile) -> (HostPrelude, V
             needs,
         });
     }
+    surface_events(&mut p, &mut diags);
     // Everything declared so far is the host's own: a mod's types come after.
     p.host_enums = Some(p.enums.len());
     p.host_payloads = Some(p.payloads.len());

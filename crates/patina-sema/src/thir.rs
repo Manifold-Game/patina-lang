@@ -2512,6 +2512,28 @@ pub enum Node<'s> {
     Expr(&'s Expr),
 }
 
+/// Whether `stmts` wait for an event (or a job's end): alone, or as an arm of
+/// `wait first`. A backend's lowering of a race over calls then drops the events
+/// the calls paused on when it resolves [I4c] (`patina_ir::lower::Names::event_waits`).
+pub fn waits_for_event(stmts: &[Stmt]) -> bool {
+    let mut found = false;
+    walk(stmts, &mut |n| {
+        if let Node::Expr(e) = n
+            && let ExprKind::Wait(w) = &e.kind
+        {
+            found |= match &w.kind {
+                WaitKind::Event(_) | WaitKind::Job(_) => true,
+                WaitKind::First(arms) => {
+                    arms.iter().any(|a| matches!(a.trigger, Trigger::Event(_)))
+                }
+                _ => false,
+            };
+        }
+        !found
+    });
+    found
+}
+
 /// Visit every statement and expression of `stmts`, each before what is inside it.
 /// `visit` says whether to go on inside the one it is given.
 pub fn walk<'s>(stmts: &'s [Stmt], visit: &mut dyn FnMut(Node<'s>) -> bool) {

@@ -15690,8 +15690,9 @@ impl Cx<'_> {
     #[allow(clippy::type_complexity)]
     fn event_ref(&mut self, e: ast::Expr<'_>) -> Option<Result<(EventWait, Ty), ()>> {
         let range = e.range();
-        let script = |c: &UnitSig, ev: &crate::items::EventDecl, module: &str| {
-            let name = format!("{module}:{}.{}", crate::items::snake(&c.name), ev.name);
+        let prelude = self.cx.prelude;
+        let script = |c: &UnitSig, ev: &crate::items::EventDecl| {
+            let name = crate::items::raise_name(prelude, &c.name, &ev.name);
             let values: Vec<Ty> = ev.params.iter().map(|(_, t)| t).copied().collect();
             let gives = match values.as_slice() {
                 [] => Ty::Unit,
@@ -15716,14 +15717,19 @@ impl Cx<'_> {
         };
         // Keyed in the namespace the mod keys its events in, as its `emit` raises
         // them [K1].
-        let module = self.cx.prelude.key_ns(&self.cx.prelude.module).to_string();
         let (me, comps) = (self.component, self.cx.components);
         let found: Option<(EventWait, Ty, Option<&UnitSig>)> = match e.kind() {
             AK::Name(t) if self.lookup(&t.text).is_none() && me.var(&t.text).is_none() => {
                 let c = me;
-                let ev = c.events.iter().find(|ev| ev.name == t.text)?;
-                let (w, g) = script(c, ev, &module);
-                Some((w, g, Some(c)))
+                match c.events.iter().find(|ev| ev.name == t.text) {
+                    Some(ev) => {
+                        let (w, g) = script(c, ev);
+                        Some((w, g, Some(c)))
+                    }
+                    // An event the host fires (its profile's `surface.events`).
+                    None => Some((host_event_wait(prelude, &t.text)?, None))
+                        .map(|((w, g), o)| (w, g, o)),
+                }
             }
             AK::Field {
                 base: Some(b),
@@ -15791,7 +15797,7 @@ impl Cx<'_> {
                     Some(need) => {
                         let c = comps.iter().find(|c| c.name == need.component)?;
                         let ev = c.events.iter().find(|ev| ev.name == n.text)?;
-                        let (w, g) = script(c, ev, &module);
+                        let (w, g) = script(c, ev);
                         Some((w, g, Some(c)))
                     }
                     // `foe.Health.died`: the component's event on an entity value.
@@ -15801,7 +15807,7 @@ impl Cx<'_> {
                         };
                         let c = comps.iter().find(|c| c.name == cn.text)?;
                         let ev = c.events.iter().find(|ev| ev.name == n.text)?;
-                        let (mut w, g) = script(c, ev, &module);
+                        let (mut w, g) = script(c, ev);
                         let x = self.receiver(b);
                         if x.ty.is_error() {
                             return Some(Err(()));
@@ -15871,11 +15877,16 @@ impl Cx<'_> {
     }
 
     /// A wait on the event `e` names, refused where the host can't wake one
-    /// ([`crate::limits::Lack::EventWaits`]).
+    /// ([`crate::limits::Lack::EventWaits`]), or one on another carrier
+    /// ([`crate::limits::Lack::CarrierEventWaits`]).
     fn event_waits(&mut self, found: &Result<(EventWait, Ty), ()>, e: ast::Expr<'_>) {
-        if found.is_ok() {
+        if let Ok((w, _)) = found {
             let what = e.0.text();
-            self.lacks(crate::limits::Lack::EventWaits, e.range(), &what);
+            let lack = match w.on {
+                Some(_) => crate::limits::Lack::CarrierEventWaits,
+                None => crate::limits::Lack::EventWaits,
+            };
+            self.lacks(lack, e.range(), &what);
         }
     }
 
@@ -17027,4 +17038,33 @@ fn is_bare_case(case: &Expr, x: &Expr) -> bool {
         && p.cases
             .get(*c as usize)
             .is_some_and(|(_, fields)| fields.is_empty())
+}
+
+/// A wait for the host event `name` its profile declares (`surface.events`), and
+/// what it gives when it comes: nothing, its one value, or a struct of its values.
+/// `None` when the host fires no event of that name: a host event the prelude alone
+/// declares is heard by handlers, never waited for here.
+fn host_event_wait(prelude: &HostPrelude, name: &str) -> Option<(EventWait, Ty)> {
+    prelude.surface.events.get(name)?;
+    let ev = prelude.event(name)?;
+    let values: Vec<Ty> = ev.params.iter().map(|p| p.ty).collect();
+    let gives = match values.as_slice() {
+        [] => Ty::Unit,
+        [one] => *one,
+        _ => Ty::strukt(crate::ty::StructTy {
+            name: name.to_string(),
+            fields: ev.params.iter().map(|p| (p.name.clone(), p.ty)).collect(),
+            unique: false,
+            host: false,
+        }),
+    };
+    let key = crate::items::host_event_name(name);
+    let wait = EventWait {
+        on: None,
+        name: key.clone(),
+        decoder: key,
+        values,
+        limit: None,
+    };
+    Some((wait, gives))
 }

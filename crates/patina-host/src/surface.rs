@@ -95,6 +95,10 @@ pub struct SurfaceProfile {
     /// on a mod's published surface (`// predicted`), which a dependent reads back
     /// and a release is graded by, by their words ([`MarkDecl`]).
     pub marks: BTreeMap<String, MarkDecl>,
+    /// The events the host fires into a mod, by their names, each with the values
+    /// it carries ([`crate::events`]): heard by handlers and waited for by paused
+    /// calls, fired through the world's `guest.fire` export.
+    pub events: BTreeMap<String, crate::events::HostEventDecl>,
 }
 
 /// One surface mark: a comment (`// <word>`) the host's dialect puts after an
@@ -693,6 +697,10 @@ impl SurfaceProfile {
                 }
             };
             p.marks.insert(word.clone(), MarkDecl { on, breaking });
+        }
+        for (word, e) in entries(j, "events")? {
+            p.events
+                .insert(word.clone(), crate::events::parse(&word, e)?);
         }
         p.validate()?;
         Ok(p)

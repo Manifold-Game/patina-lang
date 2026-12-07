@@ -2438,25 +2438,9 @@ impl Db {
         );
         // Code that waits for an event: a race that resolves drops the events its
         // calls paused on [I4c]. Without one, every body is as it was.
-        names.event_waits = bodies.iter().any(|(_, _, body, _)| {
-            use patina_sema::thir::{ExprKind, Node, Trigger, WaitKind};
-            let mut found = false;
-            patina_sema::thir::walk(&body.stmts, &mut |n| {
-                if let Node::Expr(e) = n
-                    && let ExprKind::Wait(w) = &e.kind
-                {
-                    found |= match &w.kind {
-                        WaitKind::Event(_) | WaitKind::Job(_) => true,
-                        WaitKind::First(arms) => {
-                            arms.iter().any(|a| matches!(a.trigger, Trigger::Event(_)))
-                        }
-                        _ => false,
-                    };
-                }
-                !found
-            });
-            found
-        });
+        names.event_waits = bodies
+            .iter()
+            .any(|(_, _, body, _)| patina_sema::thir::waits_for_event(&body.stmts));
         // A mod's own generic functions: a copy for each struct type its calls give
         // one, and the function itself left out when nothing calls it as itself
         // [X3; generics per type]. A mod with none has none.

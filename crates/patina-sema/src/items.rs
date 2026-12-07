@@ -2252,6 +2252,22 @@ pub fn placed_things(prelude: &HostPrelude, components: &mut [UnitSig]) {
     }
 }
 
+/// The name an event of the mod's own is raised and waited for under, which its
+/// wake's key is a hash of: `<namespace>:<unit in snake case>.<event>`
+/// (`game:door.opened`), the namespace the one the mod keys what it declares in
+/// [K1]. A backend that wakes paused calls on events names a raise by it.
+pub fn raise_name(prelude: &crate::HostPrelude, unit: &str, event: &str) -> String {
+    let module = prelude.key_ns(&prelude.module);
+    format!("{module}:{}.{event}", snake(unit))
+}
+
+/// The name a host event of the profile's `surface.events` is waited for under:
+/// `host:<event>` (`host:knock`). It can be no raise's name, which has a `.`
+/// after its namespace's `:` and a unit.
+pub fn host_event_name(event: &str) -> String {
+    format!("host:{event}")
+}
+
 /// `CoinPurse` to `coin_purse`, as part keys spell a component.
 /// A dependency's component held under its mod's name (`beltworks.Conveyor`, X1)
 /// is keyed by its own name.
