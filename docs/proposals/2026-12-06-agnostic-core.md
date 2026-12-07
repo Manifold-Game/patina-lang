@@ -4378,3 +4378,119 @@ hosting Patina is easy.
 Bevy-words lane (`patina-words`, `patina-manifold-words`) still edits `hosts/bevy` and
 must move its Bevy changes to patina-bevy when it rebases. The repository has no
 licence yet, as the core has none.
+
+### Interop A1: value encoding (2026-12-07)
+
+Design sections 2 and 3 of the mod-interfaces proposal (the owner accepted its
+direction, the `.d.ts` model, on 2026-12-07): the value encoding published as a
+versioned spec with a Rust crate, and the signature hash and type spelling published
+and moved into the core. Interface format v2 is a later stage.
+
+**Built.**
+
+1. **`patina-wire`** (`crates/patina-wire`, `no_std` + `alloc`, no dependencies,
+   wasm32-safe) and **`patina-wire-derive`** (proc-macro, syn 2, behind the `derive`
+   feature).
+   - `Writer`/`Reader` for the primitives (`varint`, `int`, `float`, `bool`, `case`,
+     `length`, `tag`, `text`, `raw`), `Error`, `to_bytes`/`from_bytes`, and the
+     lengths and `NONE_CASE` (`u32::MAX`).
+   - `Wire` (`encode`/`decode`, plus `encode_option`/`decode_option`, so a type with
+     a niche writes its `T?` untagged) for `i8`–`i64`, `u8`–`u32` (all zigzag
+     `int`), `f64`, `bool`, `String`, `()`, `Box`, `Vec`, `BTreeMap` (duplicate keys
+     refused), `Option`, tuples to eight.
+   - `#[derive(Wire)]` for structs (named, tuple, unit) and enums, in declaration
+     order, a case by its position; an enum with no values gets the niche.
+     `#[derive(Spell)]` spells the Patina type (variants in snake case,
+     `#[wire(rename)]`; tuple fields refused, since Patina's are named).
+   - `signature`: `fnv1a`, `fnv1a_from`, `FNV_OFFSET`, `FNV_PRIME`, and `Signature`
+     (`new(name).param_of::<T>().returns_of::<R>().fails_of::<E>()`, `text`,
+     `hash`); `spell`: the grammar's forms and `Spell` for the core types.
+   - `host::Part`: the words of a host layout's `wire` (`int`, `float`, `bool`,
+     `varint`, `handle`, `text`).
+2. **The specs.** `docs/reference/value-encoding.md` (patina-wire 1: primitives,
+   every core row with a worked example, the niche rule, `fails`, host-run handles,
+   host value types, reading rules, conformance) and `docs/reference/signatures.md`
+   (the hash with its constants, the text's grammar, host spellings, five pinned
+   hashes). Linked from the reference index, `docs/hosts.md`, the architecture's
+   crate table and `llms.txt`.
+3. **The core uses it.** The wire is a code generator (it emits the wasm that encodes
+   at run time), so it can't call the crate; instead every row is built from
+   `wire/prim.rs`, one emitter per `Writer`/`Reader` method of the same name, and
+   `room` counts the crate's lengths. `tests/wire_agrees.rs` builds `enc`, `dec` and
+   `echo` exports for 19 types (every core row, nested optionals, lists, maps, a
+   struct holding rows, enums with and without values, and three host layouts),
+   runs them on wasmi against the crate on 300 random values each, both ways, and
+   checks each write fits the room reserved. `generic::Payload` writes with
+   `patina_wire::Writer`; `patina_host::fnv1a`, `FNV_OFFSET` and `zigzag` are the
+   crate's.
+4. **Host value types are host data.** A flat layout declares `"wire": [...]` in its
+   profile (`FlatDecl::wire`, checked part by part against its slots, carried on
+   `FlatLayout`); the wire writes it part by part (`wire/host.rs`), a run of floats
+   with one advance, as the point's code was. The three arms naming Manifold's
+   `point`, `blockpos` and `stack` are gone from the core; Manifold's
+   `prelude/surface.json` declares `["float","float","float"]`, `["int","int","int"]`
+   and `["handle","text","int"]`.
+5. **Signature spelling in the core.** `patina_link::wire::spell::spell(ty, prelude,
+   host)` spells a type on `patina_wire::spell`'s grammar, asking the host first at
+   every depth. Manifold's `offers::spell` is that call with its hook (a thing and a
+   trait value by their trait's key), and `xcalls::signature` and the trait shape's
+   `signature_text` build `Signature`s; Manifold keeps its own `amount <key>` rule
+   at the top level, where it was.
+
+**Commits.**
+
+Core (`exp/agnostic-wire`, off `exp/agnostic-core` 37b2e67a):
+
+- 765f1c0c `wire: patina-wire, Patina's value encoding for Rust, with #[derive(Wire, Spell)]`
+- 3c018a7a `link: the wire is built from patina-wire's primitives, host value types are
+  profile data, and signatures are spelled in the core`
+- f392c01d `docs: value-encoding.md (patina-wire 1) and signatures.md`
+- this log.
+
+Manifold (`exp/agnostic-wire`, off `exp/agnostic-core` b18fe08): `surface.json`'s
+three `wire` lists, `offers::spell` and `xcalls::signature` on the core's, and the
+pin on this log's commit, the lock files' rev lines edited by hand (the core commits
+are not pushed) with `patina-wire`'s entries added.
+
+**Verified.**
+
+- Core `cargo test --workspace`: 510 passed, 0 failed (473 before; 37 new: the
+  crate's 17 goldens, 7 derive tests, 2 signature tests and 6 doctests, 4 agreement
+  tests, 1 profile test). Toy conformance on the interpreter, wasmi and a wasmtime
+  component passed; the reference's examples build.
+- Manifold `cargo test --workspace` with the core linked: 2117 passed, 0 failed;
+  clippy `-D warnings` and `cargo fmt --check` on `patina-manifold` clean.
+- The oracle, with the CLI built on the core linked: "no difference in 261 cases"
+  against `baseline-4311470b.json` (and the same before any change).
+- Clippy `-D warnings` on the core workspace, `cargo fmt`, `split_tests.py --check`,
+  `git diff --check`, and `cargo build -p patina-wire --target
+  wasm32-unknown-unknown` (with and without `derive`). The game-word guard holds; no
+  new file over 1,000 lines (`wire/mod.rs` went from 759 to 664).
+
+**Deferred, and why.**
+
+- **`crosses` reads `wire`.** Which host types may cross a call is still the
+  checker's rule (`HostPrelude::crosses`: a vector layout, a placed thing, a carrier,
+  the handle named `ItemId`). The end state is "a flat layout crosses when it
+  declares `wire`" (and the `ItemId` name goes to the profile); it is a checker
+  change in `prelude.rs`, which the game-word lane is editing, so it waits for it.
+- **Carriers, narrowed carriers, things and trait values** stay the core's rows by
+  role (two and five varints, the engine's thing enum, name and bytes). They are
+  documented as host-run; a profile `wire` for a handle role, and the thing's form
+  as Manifold's data, belong with the call ABI (`docs/call-abi.md`, stage A).
+- **No version field on the wire.** Version 1 is what every compiler writes; the
+  spec says a later version must say how a reader tells them apart (the signature
+  text is the natural place).
+- **The engine SDK's typed `pub_fn`** (stage B) uses `patina-wire` and `Signature`;
+  `call-provider`'s postcard `u64` (a plain varint) is not Patina's `int` and must
+  move to it.
+
+**Design calls the next stage must know.**
+
+- The bytes are positional with no tags; `T?` is untagged only for a plain enum
+  (none = `ff ff ff ff 0f`) and a host's niche (placed, handle: `00`).
+- Every Rust integer is a zigzag `int`, unsigned ones too, unlike postcard.
+- `Spell` is separate from `Wire` (tuples have bytes but no Patina spelling); a typed
+  `pub_fn` needs both on each parameter.
+- A host's value types are encoded from its profile; a Rust code generator reads the
+  same `wire` lists through `patina_wire::host::Part`.
