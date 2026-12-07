@@ -443,7 +443,7 @@ pub fn flat(ty: Ty) -> Vec<ValTy> {
         | Ty::Squared(_) => vec![ValTy::F64],
         Ty::Bool | Ty::Enum(_) => vec![ValTy::I32],
         // A block read as a type: the cell's value [B6; blocks-1].
-        Ty::BlockState(_) => vec![ValTy::I32],
+        Ty::Keyed(_) => vec![ValTy::I32],
         // A block a query found: its type's offer id, then its cell as a wide
         // thing's lasting form holds it (its world's two halves, x and y in one
         // value, z and the case in the last) [X5].
@@ -9500,7 +9500,7 @@ impl Lw<'_> {
                 v.extend(Self::shape(*t));
                 v
             }
-            Ty::Bool | Ty::Enum(_) | Ty::Conserved(_) | Ty::BlockState(_) => vec![Piece::Int],
+            Ty::Bool | Ty::Enum(_) | Ty::Conserved(_) | Ty::Keyed(_) => vec![Piece::Int],
             Ty::Float
             | Ty::Angle
             | Ty::Time

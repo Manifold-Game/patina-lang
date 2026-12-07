@@ -364,7 +364,7 @@ pub fn members(a: &Analysis, ty: Ty, code: Option<&UnitSig>) -> Vec<Item> {
         // A block read as a type (`world.block_at(p, as: @base:farmland)`): the
         // properties its definition gives it, as the checker types them (a property
         // that names its values isn't built, P0463) [B6; blocks-1].
-        Ty::BlockState(key) => {
+        Ty::Keyed(key) => {
             if let Some(def) = a.assets.block_def(&key) {
                 for p in &def.properties {
                     let pty = match p.kind {

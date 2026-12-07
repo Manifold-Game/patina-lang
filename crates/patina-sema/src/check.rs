@@ -7208,7 +7208,9 @@ impl Cx<'_> {
             self.args_alone(Some(args));
             return None;
         };
-        let Some(member) = self.block_as_member(member, args) else {
+        let dialect = self.cx.dialect;
+        let typed = dialect.call_member(&mut crate::dialect::BodyApi::new(self), member, args);
+        let Some(member) = typed else {
             self.args_alone(Some(args));
             return None;
         };
@@ -9692,79 +9694,6 @@ impl Cx<'_> {
             )
         }));
         MemberOf::Unknown
-    }
-
-    /// `world.block_at(p, as: @kind)`: the cell read as that type, typed by the
-    /// kind's definition (the binding `World.block_as`, its answer a
-    /// [`Ty::BlockState`]) [B6; blocks-1]. Any other member as it is. None,
-    /// reported, when the kind is not written out (P0490) or no definition of it
-    /// is known (P0499).
-    #[inline(never)]
-    fn block_as_member(
-        &mut self,
-        member: Box<crate::prelude::HostMember>,
-        args: &[ast::Arg<'_>],
-    ) -> Option<Box<crate::prelude::HostMember>> {
-        let world = self.cx.prelude.global("world").map(|w| w.result);
-        if world != Some(member.receiver) {
-            return Some(member);
-        }
-        let as_arg = args
-            .iter()
-            .find(|a| a.label().is_some_and(|t| t.text == "as"));
-        let name = member.name.clone();
-        let member = match (name.as_str(), as_arg.is_some()) {
-            ("block_at", true) => match self.cx.prelude.member(member.receiver, "block_as") {
-                Some(m) => Box::new(m.clone()),
-                None => return Some(member),
-            },
-            ("block_as", true) => member,
-            _ => return Some(member),
-        };
-        if member.name != "block_as" {
-            return Some(member);
-        }
-        let value = as_arg.and_then(|a| a.value())?;
-        let AK::Literal(t) = value.kind() else {
-            let at = value.range();
-            self.report(diag(|| {
-                Diagnostic::error(
-                    "P0450",
-                    at,
-                    "the type a block is read as is written out here, so its properties are known: `as: @base:farmland`",
-                )
-            }));
-            return None;
-        };
-        if t.kind != SyntaxKind::Asset {
-            // Not a type of block at all: the argument's own check says so.
-            return Some(member);
-        }
-        let key = t.text.trim_start_matches('@').to_string();
-        if self.cx.assets.block_def(&key).is_none() {
-            if !self.cx.assets.has(&key, "block") {
-                // No such block: the argument's own check says so.
-                return Some(member);
-            }
-            let at = t.range;
-            self.report(diag(|| {
-                Diagnostic::error(
-                    "P0499",
-                    at,
-                    format!(
-                        "no definition of `{key}` is known, so its properties can't be read: it is neither this mod's nor a dependency's"
-                    ),
-                )
-                .help(format!(
-                    "a block's properties are read from its definition, listed in {}",
-                    crate::blocks::DECLARED
-                ))
-            }));
-            return None;
-        }
-        let mut member = member;
-        member.result = Ty::opt(Ty::block_state(&key));
-        Some(member)
     }
 
     /// `brain.recall(@k)`, `brain.remember(@k, value: v, for: t)` and
