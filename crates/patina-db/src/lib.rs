@@ -626,7 +626,7 @@ pub struct Analysis {
     /// The host's prelude with the mod's and its dependencies' types declared.
     pub prelude: HostPrelude,
     pub assets: Assets,
-    pub amounts: Vec<String>,
+    pub conserved: Vec<String>,
     /// Every checked body: its component, which body, the body, its file.
     pub bodies: Vec<(usize, BodyRef, TypedBody, String)>,
     /// The mod's screen and HUD files as this check read them, by path in the mod
@@ -651,7 +651,7 @@ impl Analysis {
             components: &self.components,
             prelude: &self.prelude,
             assets: &self.assets,
-            amounts: &self.amounts,
+            conserved: &self.conserved,
             dialect: self.backend.dialect(),
         })
     }
@@ -1042,11 +1042,11 @@ impl Db {
         path: &str,
         text: &str,
         parse: &Parse,
-        amounts: &[String],
+        conserved: &[String],
         prelude: &HostPrelude,
         types: Key,
     ) -> Arc<FileItems> {
-        let key = key(&(path, text, amounts, types));
+        let key = key(&(path, text, conserved, types));
         if let Some(i) = self.items.get(key, self.builds) {
             return i;
         }
@@ -1058,7 +1058,7 @@ impl Db {
                 prelude,
                 assets: &self.assets,
                 src: text,
-                amounts,
+                conserved,
                 file: path,
                 dialect: backend.dialect(),
             },
@@ -1085,9 +1085,9 @@ impl Db {
         let mut components: Vec<UnitSig> = Vec::new();
         let mut editor: Vec<UnitSig> = Vec::new();
         // Every file's amount types first: each file's items see every amount.
-        let mut amounts: Vec<String> = Vec::new();
+        let mut conserved: Vec<String> = Vec::new();
         let mut parses = Vec::new();
-        let mut amount_ranges: Vec<(String, patina_syntax::TextRange, String)> = Vec::new();
+        let mut conserved_ranges: Vec<(String, patina_syntax::TextRange, String)> = Vec::new();
         // The mod's enums, structs and traits join the prelude's: every file sees
         // them.
         let mut prelude = self.prelude.clone();
@@ -1118,7 +1118,7 @@ impl Db {
         for path in &paths {
             let text = self.files[path].clone();
             let parse = self.parse(&text, &mut stats);
-            amounts.extend(patina_sema::items::amounts_of(&parse.tree, host));
+            conserved.extend(patina_sema::items::conserved_of(&parse.tree, host));
             parses.push((path, text, parse));
         }
         // What each dependency says of itself: its surface, read as a file of
@@ -1138,12 +1138,12 @@ impl Db {
         // A dependency's `pub amount`s, after the mod's own: the mod's code names
         // them, mints one where its owner grants that, and hands them to the
         // owner's functions [X4; rung 13]. Each with its mod.
-        let mut amount_owners: Vec<(usize, String)> = Vec::new();
+        let mut conserved_owners: Vec<(usize, String)> = Vec::new();
         for (_, module, _, parse) in &surfaces {
-            for a in patina_sema::items::amounts_of(&parse.tree, host) {
-                if !amounts.contains(&a) {
-                    amount_owners.push((amounts.len(), module.clone()));
-                    amounts.push(a);
+            for a in patina_sema::items::conserved_of(&parse.tree, host) {
+                if !conserved.contains(&a) {
+                    conserved_owners.push((conserved.len(), module.clone()));
+                    conserved.push(a);
                 }
             }
         }
@@ -1163,7 +1163,7 @@ impl Db {
                 }))
                 .collect();
             // A struct's field may name a conserved amount [A6; lang-core-4].
-            prelude.amount_names = amounts.clone();
+            prelude.conserved_names = conserved.clone();
             for (file, d) in patina_sema::prelude::declare_types_from(&mut prelude, &trees) {
                 diagnostics.push(d.in_file(&file));
             }
@@ -1335,7 +1335,7 @@ impl Db {
                     diagnostics.push(d.in_file(path));
                 }
             }
-            let items = self.file_items(path, &text, &parse, &amounts, &prelude, types_shape);
+            let items = self.file_items(path, &text, &parse, &conserved, &prelude, types_shape);
             diagnostics.extend(
                 items
                     .diagnostics
@@ -1344,8 +1344,8 @@ impl Db {
                     .cloned()
                     .map(|d| d.or_file(path)),
             );
-            for a in &items.amounts {
-                amount_ranges.push((a.name.clone(), a.name_range, path.clone()));
+            for a in &items.conserved {
+                conserved_ranges.push((a.name.clone(), a.name_range, path.clone()));
             }
             for c in &items.components {
                 // A component's name is its own. The functions of a struct or of a
@@ -1386,7 +1386,7 @@ impl Db {
         // its functions named `<mod>::<Component>.<fn>`. They have no code here.
         let own_components = components.len();
         for (path, module, text, parse) in &surfaces {
-            let items = self.file_items(path, text, parse, &amounts, &prelude, types_shape);
+            let items = self.file_items(path, text, parse, &conserved, &prelude, types_shape);
             for c in items
                 .components
                 .iter()
@@ -1557,7 +1557,7 @@ impl Db {
         }
         // What only the whole mod can say: each struct and component has what its
         // traits promise [X3], and no two declarations make one engine key.
-        for (file, d) in patina_sema::items::check_mod(&prelude, &components, &amount_ranges) {
+        for (file, d) in patina_sema::items::check_mod(&prelude, &components, &conserved_ranges) {
             diagnostics.push(d.in_file(&file));
         }
         // The host's rules over the whole mod's signatures (Manifold's editor code,
@@ -1618,7 +1618,7 @@ impl Db {
                 components: &components,
                 prelude: &prelude,
                 assets: &self.assets,
-                amounts: &amounts,
+                conserved: &conserved,
                 dialect,
             };
             for c in &components {
@@ -1755,7 +1755,7 @@ impl Db {
             shape::types(&prelude, self.host_shape, &mut sides);
             shape::components(&components, &mut sides);
             let (what, places) = sides.keys();
-            (key(&(what, &amounts)), places)
+            (key(&(what, &conserved)), places)
         };
         let mut bodies: Vec<(usize, BodyRef, TypedBody, String)> = Vec::new();
         // What the database's own check found (`set_verify`).
@@ -1915,7 +1915,7 @@ impl Db {
                             components: &components,
                             prelude: &prelude,
                             assets: &self.assets,
-                            amounts: &amounts,
+                            conserved: &conserved,
                             dialect,
                         },
                         ci,
@@ -2034,7 +2034,7 @@ impl Db {
                         components: &all,
                         prelude: &prelude,
                         assets: &self.assets,
-                        amounts: &amounts,
+                        conserved: &conserved,
                         dialect,
                     },
                     hi,
@@ -2191,8 +2191,8 @@ impl Db {
                     scripts: &data_scripts,
                     manifest: self.manifest.as_deref(),
                     uses: &self.uses,
-                    amounts: &amounts,
-                    amount_owners: &amount_owners,
+                    conserved: &conserved,
+                    conserved_owners: &conserved_owners,
                 },
                 &Summaries {
                     access: &access,
@@ -2284,7 +2284,7 @@ impl Db {
                     components,
                     prelude,
                     assets: self.assets.clone(),
-                    amounts,
+                    conserved,
                     bodies,
                     screens: self
                         .screens
@@ -2353,7 +2353,7 @@ impl Db {
         // The functions that wait, by their ids, for [`function_clash`].
         let mut waiting: BTreeMap<u32, String> = BTreeMap::new();
         // The names lowering spells types with: part of what a lowered body is.
-        let mut names = patina_ir::lower::Names::of(&prelude, &components, &amounts);
+        let mut names = patina_ir::lower::Names::of(&prelude, &components, &conserved);
         // And the dependencies' components after the mod's own, as the checker numbers
         // them: a search for one names it [ladder-on-base C3].
         names
@@ -2589,8 +2589,8 @@ impl Db {
             ledger: ledger_before,
             uses: &self.uses,
             manifest: self.manifest.as_deref(),
-            amounts: &amounts,
-            amount_owners: &amount_owners,
+            conserved: &conserved,
+            conserved_owners: &conserved_owners,
             foreign: &foreign,
             prelude: &prelude,
             effects,
@@ -2628,7 +2628,7 @@ impl Db {
                     components: &components,
                     prelude: &prelude,
                     assets: &self.assets,
-                    amounts: &amounts,
+                    conserved: &conserved,
                     dialect,
                 };
                 // What its components offer to other mods: a trait that is `pub`,
@@ -2661,7 +2661,7 @@ impl Db {
                     &saved_parts,
                     &names,
                     &self.uses,
-                    &amounts,
+                    &conserved,
                     &part_kinds,
                     &linked.replicated_parts,
                     &offered,
@@ -2699,7 +2699,7 @@ impl Db {
                     &components,
                     &saved_parts,
                     &names,
-                    &amount_ranges,
+                    &conserved_ranges,
                     &upgraded,
                     reload::Live::of(&self.backend.bundle().description.features),
                 );

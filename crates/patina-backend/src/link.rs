@@ -57,10 +57,10 @@ pub struct LinkInput<'a> {
     /// engine reads them [TIER-2 A2]. None declares nothing.
     pub manifest: Option<&'a str>,
     /// The mod's amount types (`pub amount Coins`), by index.
-    pub amounts: &'a [String],
+    pub conserved: &'a [String],
     /// The amount types of `amounts` that are a dependency's, by index, each with
     /// its mod [X4; rung 13]. The rest are the mod's own.
-    pub amount_owners: &'a [(usize, String)],
+    pub conserved_owners: &'a [(usize, String)],
     /// The dependencies' `pub` components the mod's code calls through the host,
     /// their functions named `<mod>::<Component>.<fn>` [X4; rung 13].
     pub foreign: &'a [UnitSig],

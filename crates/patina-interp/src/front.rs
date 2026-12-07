@@ -265,7 +265,7 @@ pub struct Typed {
     pub diagnostics: Vec<Diagnostic>,
     pub components: Vec<UnitSig>,
     pub prelude: HostPrelude,
-    pub amounts: Vec<String>,
+    pub conserved: Vec<String>,
     /// Each body: its component, the typed body, whether it waits.
     pub bodies: Vec<(usize, TypedBody, bool)>,
 }
@@ -293,8 +293,8 @@ fn typed(
         .iter()
         .map(|e| Diagnostic::error(e.code, e.range, e.message.clone()))
         .collect();
-    let amounts = patina_sema::items::amounts_of(&parse.tree, prelude.words());
-    prelude.amount_names = amounts.clone();
+    let conserved = patina_sema::items::conserved_of(&parse.tree, prelude.words());
+    prelude.conserved_names = conserved.clone();
     for (_, d) in patina_sema::prelude::declare_types(&mut prelude, &[(FILE, &parse.tree)]) {
         diagnostics.push(d);
     }
@@ -305,14 +305,14 @@ fn typed(
             prelude: &prelude,
             assets,
             src,
-            amounts: &amounts,
+            conserved: &conserved,
             file: "",
             dialect,
         },
     );
     diagnostics.extend(items.diagnostics.iter().cloned());
-    let amount_ranges: Vec<(String, TextRange, String)> = items
-        .amounts
+    let conserved_ranges: Vec<(String, TextRange, String)> = items
+        .conserved
         .iter()
         .map(|a| (a.name.clone(), a.name_range, FILE.to_string()))
         .collect();
@@ -323,7 +323,7 @@ fn typed(
     // What each component leaves to its traits' defaults is its own function, with
     // the trait's code [X3].
     patina_sema::items::offered_defaults(&prelude, &mut units);
-    for (_, d) in patina_sema::items::check_mod(&prelude, &units, &amount_ranges) {
+    for (_, d) in patina_sema::items::check_mod(&prelude, &units, &conserved_ranges) {
         diagnostics.push(d);
     }
     // The host's rules over the mod's signatures (Manifold's: the brain files the
@@ -342,7 +342,7 @@ fn typed(
         components: &units,
         prelude: &prelude,
         assets,
-        amounts: &amounts,
+        conserved: &conserved,
         dialect,
     };
     for (ci, comp) in units.iter().enumerate() {
@@ -426,7 +426,7 @@ fn typed(
         diagnostics,
         components: units,
         prelude,
-        amounts,
+        conserved,
         bodies,
     }
 }
@@ -440,7 +440,7 @@ impl Typed {
             mut diagnostics,
             components,
             prelude,
-            amounts,
+            conserved,
             bodies,
         } = self;
         let src = src.as_str();
@@ -461,7 +461,7 @@ impl Typed {
                 compiled: None,
             };
         }
-        lower_all(src, diagnostics, components, prelude, amounts, bodies)
+        lower_all(src, diagnostics, components, prelude, conserved, bodies)
     }
 }
 
@@ -470,11 +470,11 @@ fn lower_all(
     diagnostics: Vec<Diagnostic>,
     components: Vec<UnitSig>,
     prelude: HostPrelude,
-    amounts: Vec<String>,
+    conserved: Vec<String>,
     bodies: Vec<(usize, TypedBody, bool)>,
 ) -> Checked {
     let index = LineIndex::new(src);
-    let mut names = patina_ir::lower::Names::of(&prelude, &components, &amounts);
+    let mut names = patina_ir::lower::Names::of(&prelude, &components, &conserved);
     // As the database's build lowers it: a race that resolves drops the events its
     // calls paused on [I4c].
     names.event_waits = bodies

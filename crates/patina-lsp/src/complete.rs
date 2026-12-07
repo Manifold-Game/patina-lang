@@ -809,7 +809,7 @@ pub fn names(a: &Analysis, rel: &str, offset: u32) -> Vec<Item> {
         .kind_words(patina_sema::surface::KindClass::Conserved)
         .next()
         .unwrap_or_default();
-    for n in &a.amounts {
+    for n in &a.conserved {
         out.push(Item::new(
             n.clone(),
             kind::STRUCT,

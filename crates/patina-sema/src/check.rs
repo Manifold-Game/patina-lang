@@ -44,7 +44,7 @@ pub struct CheckCx<'a> {
     pub prelude: &'a HostPrelude,
     pub assets: &'a Assets,
     /// The mod's amount types (`pub amount Coins`), by index.
-    pub amounts: &'a [String],
+    pub conserved: &'a [String],
     /// The host's checker rules ([`crate::dialect`]).
     pub dialect: &'a dyn crate::dialect::Dialect,
 }
@@ -62,7 +62,7 @@ impl Names for CheckCx<'_> {
             .map_or_else(|| "?".into(), |c| c.name.clone())
     }
     fn conserved_name(&self, id: u16) -> String {
-        self.amounts
+        self.conserved
             .get(id as usize)
             .cloned()
             .unwrap_or_else(|| "?".into())
@@ -667,7 +667,7 @@ pub fn check_handler(
             components,
             prelude,
             assets: &assets,
-            amounts: &[],
+            conserved: &[],
             dialect: crate::dialect::data_only(),
         },
         0,
@@ -1087,8 +1087,8 @@ enum MemberOf {
     /// The thing on an entity that offers a trait a `with` names (`e.Freezable`):
     /// its hidden local and the trait.
     TraitWith(LocalId, u16),
-    /// An amount's op.
-    Amount,
+    /// An op on a conserved value.
+    Conserved,
     /// An enum value's `.name`.
     EnumName,
     /// A host member.
@@ -3649,7 +3649,7 @@ impl Cx<'_> {
         let ty = crate::items::written_type_in(
             self.cx.prelude,
             &self.component.file,
-            self.cx.amounts,
+            self.cx.conserved,
             t,
             &mut said,
         );
@@ -4304,7 +4304,7 @@ impl Cx<'_> {
             prelude: self.cx.prelude,
             assets: self.cx.assets,
             src: "",
-            amounts: self.cx.amounts,
+            conserved: self.cx.conserved,
             file: &self.component.file,
             dialect: self.cx.dialect,
         };
@@ -7021,7 +7021,7 @@ impl Cx<'_> {
                 ty: Ty::Thing(t),
                 range,
             },
-            MemberOf::Amount => self.amount_op(receiver, n, call, range, how),
+            MemberOf::Conserved => self.conserved_op(receiver, n, call, range, how),
             MemberOf::EnumName => enum_name_of(receiver, range),
             MemberOf::Query => self.query(n, call.unwrap_or(&[]), range),
             MemberOf::DataAll => self.data_all(n, call.unwrap_or(&[]), range),
@@ -9544,11 +9544,11 @@ impl Cx<'_> {
         }
         // An amount: `balance.merge(coins)`, `coins.value` [O7].
         if let Ty::Conserved(_) = receiver.ty {
-            return MemberOf::Amount;
+            return MemberOf::Conserved;
         }
         // A stack splits and merges as an amount does, keeping its count [A6].
         if receiver.ty.is_unique_host() && called && matches!(n.text.as_str(), "split" | "merge") {
-            return MemberOf::Amount;
+            return MemberOf::Conserved;
         }
         // An enum value's case name, as players read it: `winner.name`.
         if let Ty::Enum(_) = receiver.ty
@@ -11351,7 +11351,7 @@ impl Cx<'_> {
 
     /// An op on an amount: `balance.merge(coins)`, `balance.split(n)`,
     /// `coins.burn(reason: …)`, `coins.value` [O7].
-    fn amount_op(
+    fn conserved_op(
         &mut self,
         receiver: Box<Expr>,
         n: &SyntaxToken,
@@ -11366,7 +11366,7 @@ impl Cx<'_> {
             _ => return error_expr(range),
         };
         let units = match am {
-            Some(am) => self.cx.amounts[am as usize].to_lowercase(),
+            Some(am) => self.cx.conserved[am as usize].to_lowercase(),
             None => "items".to_string(),
         };
         if am.is_none()
@@ -11382,7 +11382,7 @@ impl Cx<'_> {
             }));
             return error_expr(range);
         }
-        let amount_err = self.cx.prelude.host_ty("AmountError");
+        let conserved_err = self.cx.prelude.host_ty("AmountError");
         let (op, params, ty, fails): (ConservedUse, Vec<(String, Ty)>, Ty, Option<Ty>) =
             match (n.text.as_str(), call.is_some()) {
                 ("merge", true) => (
@@ -11395,7 +11395,7 @@ impl Cx<'_> {
                     ConservedUse::Split,
                     vec![("count".into(), Ty::Int)],
                     receiver.ty,
-                    amount_err,
+                    conserved_err,
                 ),
                 ("burn", true) => (
                     ConservedUse::Burn,
@@ -11406,7 +11406,7 @@ impl Cx<'_> {
                 ("value", false) if am.is_some() => (ConservedUse::Value, vec![], Ty::Int, None),
                 _ => {
                     let name = am.map_or("an ItemStack".to_string(), |am| {
-                        self.cx.amounts[am as usize].clone()
+                        self.cx.conserved[am as usize].clone()
                     });
                     self.report(diag(|| {
                         Diagnostic::error("P0206", n.range, format!("{name} has no `{}`", n.text))
@@ -11529,7 +11529,7 @@ impl Cx<'_> {
         }
         let mut d = match v.ty {
             Ty::Conserved(am) => {
-                let coins = self.cx.amounts[am as usize].to_ascii_lowercase();
+                let coins = self.cx.conserved[am as usize].to_ascii_lowercase();
                 Diagnostic::error(
                     "P0213",
                     var.range,
@@ -11551,7 +11551,7 @@ impl Cx<'_> {
         // The function that mints this amount, with the value as its first argument.
         if let Ty::Conserved(am) = v.ty
             && let Some(f) = comp.fns.iter().find(|f| {
-                f.public && f.mints.as_deref() == Some(self.cx.amounts[am as usize].as_str())
+                f.public && f.mints.as_deref() == Some(self.cx.conserved[am as usize].as_str())
             })
         {
             let rest: String = f
@@ -11564,7 +11564,7 @@ impl Cx<'_> {
             d = d
                 .help(format!(
                     "Call `{call}`: it mints the {} with a reason for the economy report.",
-                    self.cx.amounts[am as usize].to_ascii_lowercase()
+                    self.cx.conserved[am as usize].to_ascii_lowercase()
                 ))
                 .fix(format!("Use {}", f.name), range, call);
         }
@@ -12492,7 +12492,7 @@ impl Cx<'_> {
             AK::Field {
                 base: Some(base),
                 name: Some(m),
-            } if matches!(base.kind(), AK::Name(t) if self.cx.amounts.contains(&t.text)) => {
+            } if matches!(base.kind(), AK::Name(t) if self.cx.conserved.contains(&t.text)) => {
                 Callee::Mint(base, m)
             }
             // `Step.keep(velocity)`.
@@ -13908,7 +13908,7 @@ impl Cx<'_> {
         };
         let am = self
             .cx
-            .amounts
+            .conserved
             .iter()
             .position(|a| *a == t.text)
             .unwrap_or(0) as u16;
@@ -13945,7 +13945,7 @@ impl Cx<'_> {
         let count = checked.pop().unwrap_or_else(|| error_expr(range));
         Expr {
             kind: ExprKind::Mint {
-                amount: am,
+                kind: am,
                 count: Box::new(count),
                 reason: Box::new(reason),
             },
@@ -15058,7 +15058,7 @@ impl Cx<'_> {
 
     /// How much an amount holds, as a plain number: its cell's for the component's
     /// own var, the value's for one in flight [O7].
-    fn amount_value(&mut self, x: Expr) -> Expr {
+    fn conserved_value(&mut self, x: Expr) -> Expr {
         let range = x.range;
         let kind = match x.kind {
             ExprKind::Var(var) => ExprKind::ConservedVar {
@@ -15172,10 +15172,10 @@ impl Cx<'_> {
         // An amount compares with a plain number: how much it holds [O7]. It is
         // never added to, taken from or scaled.
         if ordering && matches!(a.ty, Ty::Conserved(_)) && b.ty == Ty::Int {
-            a = Box::new(self.amount_value(*a));
+            a = Box::new(self.conserved_value(*a));
         }
         if ordering && matches!(b.ty, Ty::Conserved(_)) && a.ty == Ty::Int {
-            b = Box::new(self.amount_value(*b));
+            b = Box::new(self.conserved_value(*b));
         }
         // A moment and a time [A8]: a moment later or earlier, how long between two
         // moments, and which comes first.

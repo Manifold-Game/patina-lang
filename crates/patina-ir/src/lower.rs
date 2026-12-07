@@ -89,7 +89,7 @@ pub struct Names {
     /// The mod's components (and other holders of functions), by index.
     pub components: Vec<String>,
     /// The mod's amount types, by index.
-    pub amounts: Vec<String>,
+    pub conserved: Vec<String>,
     /// Traits, by index.
     pub traits: Vec<String>,
     /// The host's functions that can fail, and what with [A1]: their status comes
@@ -241,7 +241,7 @@ impl Names {
     pub fn of(
         prelude: &patina_sema::HostPrelude,
         components: &[patina_sema::UnitSig],
-        amounts: &[String],
+        conserved: &[String],
     ) -> Names {
         // What the host's profile says lowering does for its members beyond a call.
         let lowering = &prelude.surface.lowering;
@@ -271,7 +271,7 @@ impl Names {
             tool_random: lowering.tool.random.clone(),
             host_types: prelude.types.iter().map(|t| t.name.clone()).collect(),
             components: components.iter().map(|c| c.name.clone()).collect(),
-            amounts: amounts.to_vec(),
+            conserved: conserved.to_vec(),
             traits: prelude.traits.iter().map(|t| t.name.clone()).collect(),
             fails: prelude
                 .members
@@ -1569,7 +1569,7 @@ impl Lw<'_> {
                 .unwrap_or_default(),
             Ty::Conserved(a) => self
                 .names
-                .amounts
+                .conserved
                 .get(usize::from(a))
                 .cloned()
                 .unwrap_or_default(),
@@ -1629,7 +1629,7 @@ impl Lw<'_> {
                 (Ty::Conserved(a), None) => format!(
                     "`{m}[{k_text}]` already holds {}: putting more there would lose them.",
                     self.names
-                        .amounts
+                        .conserved
                         .get(usize::from(a))
                         .map_or(String::new(), |n| n.to_lowercase())
                 ),
@@ -1927,7 +1927,7 @@ impl Lw<'_> {
             let what = match leaf {
                 Ty::Conserved(a) => self
                     .names
-                    .amounts
+                    .conserved
                     .get(usize::from(a))
                     .map_or(String::new(), |n| n.to_lowercase()),
                 _ => self.a_named(leaf),
@@ -2979,8 +2979,8 @@ impl Lw<'_> {
             TK::Call { .. } => self.expr_call(e),
             TK::RemoteCall { .. } => self.expr_remote_call(e),
             TK::Mint { .. } => self.expr_mint(e),
-            TK::ConservedVar { .. } => self.expr_amount_var(e),
-            TK::ConservedHeld { .. } => self.expr_amount_held(e),
+            TK::ConservedVar { .. } => self.expr_conserved_var(e),
+            TK::ConservedHeld { .. } => self.expr_conserved_held(e),
             TK::Try(..) => self.expr_try(e),
             TK::OrElse { .. } => self.expr_or_else(e),
             TK::OrExit { .. } => self.expr_or_exit(e),
@@ -7242,7 +7242,7 @@ impl Lw<'_> {
 
     fn expr_mint(&mut self, e: &TE) -> Vec<Operand> {
         let TK::Mint {
-            amount: _,
+            kind: _,
             count,
             reason,
         } = &e.kind
@@ -7268,7 +7268,7 @@ impl Lw<'_> {
         vec![Operand::Local(held)]
     }
 
-    fn expr_amount_var(&mut self, e: &TE) -> Vec<Operand> {
+    fn expr_conserved_var(&mut self, e: &TE) -> Vec<Operand> {
         let TK::ConservedVar { op, name, args, .. } = &e.kind else {
             unreachable!("`expr_amount_var` lowers its own kind")
         };
@@ -7359,7 +7359,7 @@ impl Lw<'_> {
         }
     }
 
-    fn expr_amount_held(&mut self, e: &TE) -> Vec<Operand> {
+    fn expr_conserved_held(&mut self, e: &TE) -> Vec<Operand> {
         let TK::ConservedHeld { op, target, args } = &e.kind else {
             unreachable!("`expr_amount_held` lowers its own kind")
         };
@@ -7407,7 +7407,7 @@ impl Lw<'_> {
                     _ => "it".to_string(),
                 };
                 let units = match e.ty {
-                    Ty::Conserved(a) => self.names.amounts.get(a as usize).cloned(),
+                    Ty::Conserved(a) => self.names.conserved.get(a as usize).cloned(),
                     t if t.is_unique_host() => Some("items".to_string()),
                     _ => None,
                 }

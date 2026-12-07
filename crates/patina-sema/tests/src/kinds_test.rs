@@ -36,7 +36,7 @@ fn items() -> FileItems {
             prelude: &prelude,
             assets: &Assets::default(),
             src,
-            amounts: &[],
+            conserved: &[],
             file: "",
             dialect: crate::dialect::data_only(),
         },

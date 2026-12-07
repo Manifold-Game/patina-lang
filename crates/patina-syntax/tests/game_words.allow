@@ -2,8 +2,7 @@
 # that only shrinks. Written by `PATINA_REGEN_GAME_WORDS=1 cargo test -p
 # patina-syntax --test game_words`; see that test for what counts.
 
-# patina-backend: 9 game words, 4 old names
-patina-backend.amount = 2
+# patina-backend: 7 game words, 4 old names
 patina-backend.old:component = 4
 patina-backend.realm = 1
 patina-backend.screen = 6
@@ -11,8 +10,8 @@ patina-backend.screen = 6
 # patina-cli: 1 game words, 0 old names
 patina-cli.spawn = 1
 
-# patina-db: 132 game words, 164 old names
-patina-db.amount = 67
+# patina-db: 66 game words, 164 old names
+patina-db.amount = 1
 patina-db.block = 24
 patina-db.client = 3
 patina-db.component = 1
@@ -30,14 +29,13 @@ patina-host.editor = 3
 patina-host.predicted = 10
 patina-host.server = 1
 
-# patina-interp: 21 game words, 35 old names
-patina-interp.amount = 17
+# patina-interp: 4 game words, 35 old names
 patina-interp.old:component = 35
 patina-interp.server = 3
 patina-interp.spawn = 1
 
-# patina-ir: 84 game words, 85 old names
-patina-ir.amount = 15
+# patina-ir: 70 game words, 85 old names
+patina-ir.amount = 1
 patina-ir.block = 46
 patina-ir.brush = 11
 patina-ir.client = 3
@@ -52,8 +50,7 @@ patina-link.block = 10
 patina-link.item = 4
 patina-link.old:component = 5
 
-# patina-lsp: 83 game words, 176 old names
-patina-lsp.amount = 2
+# patina-lsp: 81 game words, 176 old names
 patina-lsp.block = 54
 patina-lsp.editor = 4
 patina-lsp.item = 2
@@ -63,8 +60,7 @@ patina-lsp.screen = 17
 patina-lsp.spawn = 1
 patina-lsp.team = 1
 
-# patina-sema: 565 game words, 789 old names
-patina-sema.amount = 67
+# patina-sema: 498 game words, 789 old names
 patina-sema.block = 254
 patina-sema.brush = 7
 patina-sema.client = 43

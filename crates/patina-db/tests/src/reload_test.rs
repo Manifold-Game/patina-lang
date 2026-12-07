@@ -43,7 +43,7 @@ fn a_shape_reads_back_from_its_text() {
     };
     let mut shape = ReloadShape {
         uses: Some(vec!["gameplay.presentation".into(), "entity.others".into()]),
-        amounts: Some(vec![]),
+        conserved: Some(vec![]),
         offers: vec![],
         ..Default::default()
     };
