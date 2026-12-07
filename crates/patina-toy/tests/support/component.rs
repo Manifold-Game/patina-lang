@@ -9,24 +9,35 @@ use wasmtime::component::{Component, Linker, TypedFunc};
 use wasmtime::{Config, Engine, Store, StoreContextMut};
 
 /// What the toy's imports read and write.
-#[derive(Default)]
 pub struct Host {
     lines: Vec<String>,
     store: BTreeMap<String, i64>,
     now: i64,
+    wake: i64,
 }
 
 /// A component, instantiated.
 pub struct ComponentTier {
+    engine: Engine,
+    component: Component,
     store: Store<Host>,
     run: TypedFunc<(String,), (i64,)>,
+    resume: TypedFunc<(i64,), ()>,
+    save_state: TypedFunc<(), (Vec<u8>,)>,
+    load_state: TypedFunc<(Vec<u8>,), ()>,
 }
 
 impl ComponentTier {
     pub fn new(component: &[u8], store: BTreeMap<String, i64>) -> Result<Self, String> {
         let engine = Engine::new(&Config::new()).map_err(|e| e.to_string())?;
         let component = Component::new(&engine, component).map_err(|e| format!("{e:?}"))?;
-        let mut linker = Linker::<Host>::new(&engine);
+        let linker = Self::linker(&engine)?;
+        Self::instance(engine, component, linker, store)
+    }
+
+    /// The toy's imports, answered from the store's [`Host`].
+    fn linker(engine: &Engine) -> Result<Linker<Host>, String> {
+        let mut linker = Linker::<Host>::new(engine);
         let e = |e: wasmtime::Error| format!("{e:?}");
         let mut console = linker.instance("toy:host/console@0.1.0").map_err(e)?;
         console
@@ -57,18 +68,43 @@ impl ComponentTier {
                 Ok((s.data().now,))
             })
             .map_err(e)?;
+        let mut tasks = linker.instance("toy:host/tasks@0.1.0").map_err(e)?;
+        tasks
+            .func_wrap("wake", |mut s: StoreContextMut<'_, Host>, (at,): (i64,)| {
+                s.data_mut().wake = at;
+                Ok(())
+            })
+            .map_err(e)?;
+        Ok(linker)
+    }
+
+    /// `component` instantiated with the store as `store` holds it.
+    fn instance(
+        engine: Engine,
+        component: Component,
+        linker: Linker<Host>,
+        store: BTreeMap<String, i64>,
+    ) -> Result<Self, String> {
+        let e = |e: wasmtime::Error| format!("{e:?}");
         let mut st = Store::new(
             &engine,
             Host {
+                lines: Vec::new(),
                 store,
-                ..Host::default()
+                now: 0,
+                wake: -1,
             },
         );
         let instance = linker.instantiate(&mut st, &component).map_err(e)?;
-        let run = instance
-            .get_typed_func::<(String,), (i64,)>(&mut st, "run")
-            .map_err(e)?;
-        Ok(ComponentTier { store: st, run })
+        Ok(ComponentTier {
+            run: instance.get_typed_func(&mut st, "run").map_err(e)?,
+            resume: instance.get_typed_func(&mut st, "resume").map_err(e)?,
+            save_state: instance.get_typed_func(&mut st, "save-state").map_err(e)?,
+            load_state: instance.get_typed_func(&mut st, "load-state").map_err(e)?,
+            engine,
+            component,
+            store: st,
+        })
     }
 }
 
@@ -82,6 +118,34 @@ impl Tier for ComponentTier {
             Ok((v,)) => Ok(v),
             Err(_) => Err(Stop::Fault),
         }
+    }
+
+    fn resume(&mut self, now: i64) -> Result<(), Stop> {
+        self.resume
+            .call(&mut self.store, (now,))
+            .map_err(|_| Stop::Fault)
+    }
+
+    fn wake(&self) -> i64 {
+        self.store.data().wake
+    }
+
+    fn reload(&mut self) -> Result<(), String> {
+        let e = |e: wasmtime::Error| format!("{e:?}");
+        let (state,) = self.save_state.call(&mut self.store, ()).map_err(e)?;
+        let mut fresh = Self::instance(
+            self.engine.clone(),
+            self.component.clone(),
+            Self::linker(&self.engine)?,
+            self.store.data().store.clone(),
+        )?;
+        fresh.store.data_mut().now = self.store.data().now;
+        fresh
+            .load_state
+            .call(&mut fresh.store, (state,))
+            .map_err(e)?;
+        *self = fresh;
+        Ok(())
     }
 
     fn take_lines(&mut self) -> Vec<String> {

@@ -24,11 +24,14 @@ package. The toy's is `toy:host@0.1.0`:
 - `console.print(msg: string)` shows a line;
 - `store.get(key: string) -> option<s64>` and `store.set(key: string, value: s64)` keep
   numbers past the run;
-- `clock.now() -> s64` is the tick the host is on.
+- `clock.now() -> s64` is the tick the host is on;
+- `tasks.wake(at: s64)` is how the module says when its paused calls are next due
+  (section 7).
 
-Its world, `toy-guest`, imports the three interfaces and exports one function,
+Its world, `toy-guest`, imports the four interfaces and exports
 `run(entry: string) -> s64`: the host calls it with the name of the body to run
-(`Counter.tick`), and gets back that body's `int`, or 0.
+(`Counter.tick`), and gets back that body's `int`, or 0. It also exports `resume`,
+`save-state` and `load-state` (sections 7 and 8).
 
 The generic backend carries strings, numbers, bools, records, options and results across
 the boundary the canonical ABI's way. It also carries three of a profile's own values:
@@ -68,7 +71,9 @@ whether a call reads or writes:
 
 - `world` and `entry`: the world the component is built for, and its export;
 - `print`: the member the language's own `print(…)` goes through;
-- `persist`: the members that load and save a var the host keeps (below).
+- `persist`: the members that load and save a var the host keeps (below);
+- `tasks` and `snapshot`: how the host resumes paused calls and saves a mod's
+  state (sections 7 and 8).
 
 ## 4. Choose the words scripts write: `surface`
 
@@ -145,13 +150,71 @@ A host can't keep both `instances` and `persist`.
 `hosts/bevy` is a host built this way. It keeps each copy on the entity's `Script`
 component.
 
-## 7. Running for a long time
+## 7. Paused calls: `tasks`
+
+`wait`, `wait first` and `start` are the core's. A call that waits pauses, and the
+module keeps it in its unit's state, after the vars. What the host adds is time:
+
+```json
+"tasks": { "resume": "resume", "wake": "toy:host/tasks#wake", "rate": 10, "cancel": "Task.cancel" }
+```
+
+```wit
+interface tasks { wake: func(at: s64); }
+world toy-guest { import tasks; export resume: func(now: s64); }
+```
+
+- `rate` is how many of the host's ticks make a second. The toy has 10, so `wait 1s` is
+  ten ticks. Bevy counts milliseconds and says 1000.
+- At the end of a run or a resume, when the earliest wake has changed, the module calls
+  `wake`: `-1` when nothing waits, `0` for "at your next resume" (a call just started or
+  cancelled, or a `wait until`), else the tick. The host keeps that one number.
+- When its clock reaches the number, the host calls `resume(now)`. The module runs every
+  paused call that is due, in the order they were started, then hears what they raised
+  and saves the persisted vars, as after a run.
+- A started call's first stretch runs in a resume, never inside the run that started
+  it. A handler or a timer whose code waits starts that code as a call of its own; a
+  timer skips its runs while its last call is still going.
+- `cancel` names the prelude member a script cancels a task with
+  (`host fn Task.cancel() = "Task.cancel"` in `toy.pta`). The backend answers it; it has
+  no `types` entry.
+
+The toy runner resumes after each tick's bodies. On a host of instances, both functions
+take the handle first (`wake(handle: u64, at: s64)`, `resume(handle: u64, now: s64)`), and
+the paused calls are saved in the bytes `instances.save` is given.
+
+A mod that waits on a host with no `guest.tasks` fails to link. So does code that waits
+for an event, a change or another mod's call: a generic host has no way to raise those
+wakes yet.
+
+## 8. Saving a game: `snapshot`
+
+A host of singletons keeps a mod's state in the module. `guest.snapshot` names two
+exports that carry it out and back in:
+
+```json
+"snapshot": { "save": "save-state", "load": "load-state" }
+```
+
+```wit
+export save-state: func() -> list<u8>;
+export load-state: func(state: list<u8>);
+```
+
+`save-state` gives every unit's vars and paused calls as one list of bytes. A fresh
+instance given them through `load-state` goes on where the first left off, and calls
+`wake` with when its paused calls are next due. An empty list starts the mod fresh.
+Each saved call names the function and the place it paused; a call whose place a new
+build doesn't have is dropped, so a call never resumes into code that moved. A
+`// run: …, reload 5` line in a conformance case saves and loads the mod after tick 5.
+
+## 9. Running for a long time
 
 A host runs a module many times, once each frame, for as long as the game runs. The
 generic backend keeps that bounded:
 
-- **Memory.** The heap is reset after every run. A singleton host's vars live in a
-  kept region; an instance host's vars live in the host's bytes. A module's memory
+- **Memory.** The heap is reset after every run and every resume. A singleton
+  host's vars and paused calls live in a kept region; an instance host's vars live in the host's bytes. A module's memory
   stops growing once warmed up. `crates/patina-toy/tests/memory.rs` and
   `crates/patina-link/tests/generic_instances.rs` each run a handler 100,000 times and
   check this.
@@ -168,12 +231,12 @@ generic backend keeps that bounded:
 It runs every core rule: fails and their undoing (a failed call leaves no trace),
 optionals, structs, enums, lists, maps, strings, traits and generic functions, unique
 values, events (heard after the run that raised them, in the order raised), `on start`,
-`on tick` and `on every <n>t` timers (the runner calls them by name).
+`on tick` and `on every <n>t` timers (the runner calls them by name), and paused calls:
+`wait` for a time or a condition, `wait first`, `start` and cancel.
 
 It refuses, at link, with the reason:
 
-- code that waits (`wait 1s`): a task needs a host that wakes it, and the toy has no way
-  to say how yet;
+- code that waits for an event, a change or another mod's call;
 - host ops (`random`) and conserved amounts, which need a host's own backend.
 
 ## Try it
@@ -191,8 +254,9 @@ host = "toy"
 ```
 
 and its scripts under `scripts/`. `patina check <dir>` checks it, `build` builds the
-component, and `run <dir> <entry> [--ticks N]` runs every actor's `on start`, N ticks, then
-the entry, and prints what the run printed, its answer and the store.
+component, and `run <dir> <entry> [--ticks N]` runs every actor's `on start`, N ticks
+(resuming paused calls as they come due), then the entry, and prints what the run
+printed, its answer and the store.
 
 The conformance cases in `conformance/core/` run on the toy in three ways (the
 interpreter, the core module on wasmi, the component on wasmtime) and must agree.

@@ -1,0 +1,37 @@
+// `start` runs a call alongside its caller and gives its task; `cancel` stops the
+// task, which unwinds at the next resume. A timer whose code waits skips its runs
+// while its last is still going, and is let go when that ends (T5).
+// run: ticks 30
+
+actor Metronome {
+    var beats = 0
+    var running: Task? = none
+
+    fn beat() {
+        while true {
+            wait 0.2s
+            beats += 1
+            print("beat {beats} at {clock.now()}")
+        }
+    }
+
+    on start {
+        running = start beat()
+    }
+
+    on tick {
+        if clock.now() == 7 {
+            running?.cancel()
+            running = none
+            print("stopped at {clock.now()}")
+        }
+    }
+}
+
+actor Slow {
+    on every 4t {
+        print("slow begins at {clock.now()}")
+        wait 1s
+        print("slow ends at {clock.now()}")
+    }
+}

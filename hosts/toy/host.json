@@ -22,7 +22,9 @@
     "world": "toy:host/toy-guest",
     "entry": "run",
     "print": "Console.print",
-    "persist": { "load": "Store.get", "save": "Store.set" }
+    "persist": { "load": "Store.get", "save": "Store.set" },
+    "tasks": { "resume": "resume", "wake": "toy:host/tasks#wake", "rate": 10, "cancel": "Task.cancel" },
+    "snapshot": { "save": "save-state", "load": "load-state" }
   },
   "surface": {
     "version": 1,

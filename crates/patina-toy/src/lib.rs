@@ -56,6 +56,17 @@ impl ToyHost {
         HostBundle::from_texts(HOST_JSON, None, None, wit).expect("the toy host's bundle")
     }
 
+    /// How many of the toy's ticks make a second (`guest.tasks.rate`): what a
+    /// `wait 1s` waits, in ticks.
+    pub fn rate(self) -> u32 {
+        self.bundle()
+            .description
+            .guest
+            .and_then(|g| g.tasks)
+            .expect("the toy host resumes paused calls")
+            .rate
+    }
+
     /// The prelude, as the compiler and the language server name it.
     pub fn prelude_source(self) -> PreludeSource {
         PreludeSource {

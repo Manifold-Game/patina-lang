@@ -3,8 +3,12 @@
 //! A run follows a [`Plan`]. First every actor's `on start` runs, in the order the
 //! mod declares them. Then the clock ticks: at each tick (1, 2, …) `clock.now()`
 //! gives the tick, every actor's `on tick` runs, then each `on every` timer whose
-//! interval the tick completes. Last, the plan's entry runs, and its `int` is the
-//! run's answer. What a body `emit`s is heard after it by every handler of the event
+//! interval the tick completes. After a tick's bodies (and after the starts, at
+//! tick 0), the mod's paused calls are resumed when the tick has reached the wake
+//! the mod last gave (`tasks.wake`); the toy has ten ticks a second, so `wait 1s`
+//! is ten ticks. A plan may reload the mod after a tick's work: its state saved,
+//! a fresh instance made and the state loaded there. Last, the plan's entry runs,
+//! and its `int` is the run's answer. What a body `emit`s is heard after it by every handler of the event
 //! ([`patina_link::generic`] says the order); a `saved` var is read from the store
 //! when the mod starts and written back after every body.
 //!
@@ -15,7 +19,7 @@
 //!
 //! Timers: an interval is read from how the timer is written, in whole ticks
 //! (`on every 3t`). The toy has no other clock, and its runner refuses a mod with
-//! another interval. Code that waits isn't run yet: the generic backend refuses it.
+//! another interval.
 
 pub mod interp;
 pub mod wasm;
@@ -33,12 +37,14 @@ pub struct Plan {
     /// The body run last, by its qualified name (`Counter.total`), whose `int` is the
     /// run's answer.
     pub call: Option<String>,
+    /// The ticks after whose work the mod is reloaded ([`Tier::reload`]).
+    pub reloads: Vec<u32>,
 }
 
 impl Plan {
-    /// The plan a script's header writes: a comment line `// run: ticks 3, call
-    /// Counter.total` (either part may be left out). No such line runs only the
-    /// starts.
+    /// The plan a script's header writes: a comment line `// run: ticks 3, reload
+    /// 2, call Counter.total` (any part may be left out, and `reload` given more
+    /// than once). No such line runs only the starts.
     pub fn of_script(text: &str) -> Result<Plan, String> {
         let mut plan = Plan::default();
         let Some(line) = text.lines().find_map(|l| l.trim().strip_prefix("// run:")) else {
@@ -53,6 +59,11 @@ impl Plan {
                         .map_err(|_| format!("`// run:` ticks `{n}` is no count"))?;
                 }
                 Some(("call", name)) => plan.call = Some(name.trim().to_string()),
+                Some(("reload", n)) => plan.reloads.push(
+                    n.trim()
+                        .parse()
+                        .map_err(|_| format!("`// run:` reload `{n}` is no tick"))?,
+                ),
                 _ => return Err(format!("`// run:` doesn't know `{part}`")),
             }
         }
@@ -166,6 +177,15 @@ pub trait Tier {
     /// takes nothing), the handlers of what it raised, and save the persisted vars:
     /// its `int`, or 0.
     fn run(&mut self, entry: &str) -> Result<i64, Stop>;
+    /// Resume the mod's paused calls that are due at tick `now`, the handlers of
+    /// what they raised, and save the persisted vars (`resume(now)`).
+    fn resume(&mut self, now: i64) -> Result<(), Stop>;
+    /// The tick the mod last said its paused calls are next due (`tasks.wake`): -1
+    /// when none waits, 0 for the next resume.
+    fn wake(&self) -> i64;
+    /// Save the mod's state, make a fresh instance and load the state there, as a
+    /// host does across a save of its game (`save-state`, `load-state`).
+    fn reload(&mut self) -> Result<(), String>;
     /// The lines printed since the last call, in order.
     fn take_lines(&mut self) -> Vec<String>;
     /// The store as it is now.
@@ -192,6 +212,13 @@ pub fn drive(tier: &mut dyn Tier, schedule: &Schedule, plan: &Plan) -> Result<Tr
                 return Ok(t);
             }
         }
+        if !resume(tier, &mut t, i64::from(tick))? {
+            t.store = tier.store();
+            return Ok(t);
+        }
+        if plan.reloads.contains(&tick) {
+            tier.reload()?;
+        }
         if tick == plan.ticks {
             break;
         }
@@ -211,6 +238,24 @@ pub fn drive(tier: &mut dyn Tier, schedule: &Schedule, plan: &Plan) -> Result<Tr
     }
     t.store = tier.store();
     Ok(t)
+}
+
+/// Resume the paused calls due at `tick`, if the mod's wake has come, keeping what
+/// they printed: false when one faulted (the transcript says so).
+fn resume(tier: &mut dyn Tier, t: &mut Transcript, tick: i64) -> Result<bool, String> {
+    if !(0..=tick).contains(&tier.wake()) {
+        return Ok(true);
+    }
+    let r = tier.resume(tick);
+    t.lines.extend(tier.take_lines());
+    match r {
+        Ok(()) => Ok(true),
+        Err(Stop::Fault) => {
+            t.fault = Some(format!("a call resumed at tick {tick}"));
+            Ok(false)
+        }
+        Err(Stop::Broken(e)) => Err(e),
+    }
 }
 
 /// Run one body, keeping what it printed: its answer, or `None` when it faulted

@@ -5,16 +5,19 @@
 //! toy prelude, with no backend, and run by [`patina_interp::world::World`]: one
 //! copy of each actor, every var at its starting value. This tier answers what the
 //! generic backend's glue would ask the host (`Console.print`, `Store.get`,
-//! `Store.set`, `Clock.now`) and does itself what the backend's link adds: a
-//! `saved` var's load and save, and hearing what a body raised. It shares no code
-//! with [`super::wasm`] past the front end, so where they disagree one is wrong.
+//! `Store.set`, `Clock.now`, `Task.cancel`) and does itself what the backend's link
+//! adds: a `saved` var's load and save, hearing what a body raised, and resuming
+//! paused calls (the world's tasks, resumed as the backend's pass resumes them).
+//! It shares no code with [`super::wasm`] past the front end, so where they
+//! disagree one is wrong. It has no instance to save: a reload keeps its world,
+//! and the other tiers show that their saved bytes carry the same run.
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, VecDeque};
 use std::rc::Rc;
 
 use patina_interp::front::Compiled;
-use patina_interp::world::World;
+use patina_interp::world::{Resumed, World};
 use patina_interp::{Memory, Trap, Val};
 use patina_sema::{Assets, Diagnostic, Ty};
 
@@ -48,6 +51,8 @@ struct Host {
     lines: Vec<String>,
     store: BTreeMap<String, i64>,
     now: i64,
+    /// The tasks `Task.cancel` was given since the world last took them.
+    cancels: Vec<i64>,
 }
 
 /// A body a name runs, and what it gives back.
@@ -71,6 +76,18 @@ pub struct Interp<'c> {
     saved: Vec<(String, String, String)>,
     /// How much of the world's log the runner has read.
     seen: usize,
+    /// Each waiting timer's code (`<timer>#body`, by its function id): its unit and
+    /// the hidden var that holds its task, let go when the task ends (T5).
+    timers: BTreeMap<u32, (String, String)>,
+}
+
+/// Why body `body` stopped, from the world's trap.
+fn stop(t: Trap, body: &str) -> Stop {
+    match t {
+        Trap::Host(e) => Stop::Broken(e),
+        Trap::OutOfFuel => Stop::Broken(format!("`{body}` never ends")),
+        _ => Stop::Fault,
+    }
 }
 
 /// A string the code handed over, as its pointer and length.
@@ -90,6 +107,7 @@ impl<'c> Interp<'c> {
             ..Host::default()
         }));
         let mut world = World::new(c);
+        world.m.host.rate = i64::from(ToyHost.rate());
         let h = host.clone();
         world.m.host.hook = Some(Box::new(move |name, args, mem| {
             let mut h = h.borrow_mut();
@@ -107,6 +125,10 @@ impl<'c> Interp<'c> {
                     Some(vec![])
                 }
                 "Clock.now" => Some(vec![Val::I64(h.now)]),
+                "Task.cancel" => {
+                    h.cancels.push(args[0].i64());
+                    Some(vec![])
+                }
                 _ => None,
             }
         }));
@@ -118,7 +140,17 @@ impl<'c> Interp<'c> {
         let mut entries = BTreeMap::new();
         let mut heard: BTreeMap<(String, String), Vec<(String, usize)>> = BTreeMap::new();
         let mut saved = Vec::new();
+        let mut timers = BTreeMap::new();
         for (ci, u) in c.components.iter().enumerate() {
+            for h in u.handlers.iter().filter(|h| h.every.is_some()) {
+                let body = patina_sema::items::timer_body_name(&h.qualified);
+                let var = patina_sema::items::timer_task_var(&h.qualified);
+                if u.fns.iter().any(|f| f.qualified == body) && u.vars.iter().any(|v| v.name == var)
+                {
+                    let id = patina_ir::suspend::function_id(&body);
+                    timers.insert(id, (u.name.clone(), var));
+                }
+            }
             for b in c.bodies.iter().filter(|b| b.component == ci) {
                 // A timer's code is named by its handler (`Counter.tick`).
                 let name = u
@@ -164,6 +196,7 @@ impl<'c> Interp<'c> {
             heard,
             saved,
             seen: 0,
+            timers,
         };
         for (unit, var, key) in me.saved.clone() {
             let kept = me.host.borrow().store.get(&key).copied();
@@ -177,11 +210,56 @@ impl<'c> Interp<'c> {
     /// Call body `body` with the values `args`, as the world runs a body.
     fn call(&mut self, body: &str, args: &[Val]) -> Result<Vec<Val>, Stop> {
         self.world.m.fuel = 10_000_000;
-        self.world.call(body, args).map_err(|t| match t {
-            Trap::Host(e) => Stop::Broken(e),
-            Trap::OutOfFuel => Stop::Broken(format!("`{body}` never ends")),
-            _ => Stop::Fault,
-        })
+        let out = self.world.call(body, args).map_err(|t| stop(t, body));
+        self.settle();
+        out
+    }
+
+    /// The tasks a body started join the world's, and the ones it cancelled are
+    /// marked: both are seen at the next resume.
+    fn settle(&mut self) {
+        let started: Vec<_> = self.world.m.host.spawned.drain(..).collect();
+        self.world.tasks.extend(started);
+        let cancels = std::mem::take(&mut self.host.borrow_mut().cancels);
+        for id in cancels {
+            self.world.cancel(id);
+        }
+    }
+
+    /// The backend's pass ([`patina_link::generic::paused`]): the tasks due at `now`,
+    /// chosen before any runs, each resumed in the order they were started. One that
+    /// ended lets its waiting timer go (T5).
+    fn pass(&mut self, now: i64) -> Result<(), Stop> {
+        self.world.m.host.now = now;
+        let due: Vec<i64> = (self.world.tasks.iter())
+            .filter(|t| t.fresh || t.cancelled || t.every || (0..=now).contains(&t.wake_at))
+            .map(|t| t.id)
+            .collect();
+        for id in due {
+            let Some(task) = self.world.tasks.iter().find(|t| t.id == id) else {
+                continue;
+            };
+            let outer = task.stack.first().map(|f| f.function);
+            self.world.m.fuel = 10_000_000;
+            let r = self.world.resume(id).map_err(|t| stop(t, "a resumed call"));
+            self.settle();
+            if let (Resumed::Finished | Resumed::Cancelled, Some((unit, var))) =
+                (r?, outer.and_then(|f| self.timers.get(&f)))
+            {
+                self.world.set_var(unit, var, &[Val::I64(0)]);
+            }
+        }
+        Ok(())
+    }
+
+    /// After a run or a resume: what it raised heard, and the persisted vars saved.
+    fn finish(&mut self) -> Result<(), Stop> {
+        self.hear()?;
+        for (unit, var, key) in &self.saved {
+            let v = self.world.int(unit, var);
+            self.host.borrow_mut().store.insert(key.clone(), v);
+        }
+        Ok(())
     }
 
     /// Hear every event raised since the log was last read: each one's handlers,
@@ -227,6 +305,7 @@ impl<'c> Interp<'c> {
 impl Tier for Interp<'_> {
     fn set_now(&mut self, tick: i64) {
         self.host.borrow_mut().now = tick;
+        self.world.m.host.now = tick;
     }
 
     fn run(&mut self, entry: &str) -> Result<i64, Stop> {
@@ -235,12 +314,30 @@ impl Tier for Interp<'_> {
         };
         let (body, gives_int) = (runs.body.clone(), runs.gives_int);
         let out = self.call(&body, &[])?;
-        self.hear()?;
-        for (unit, var, key) in &self.saved {
-            let v = self.world.int(unit, var);
-            self.host.borrow_mut().store.insert(key.clone(), v);
-        }
+        self.finish()?;
         Ok(if gives_int { out[0].i64() } else { 0 })
+    }
+
+    fn resume(&mut self, now: i64) -> Result<(), Stop> {
+        self.pass(now)?;
+        self.finish()
+    }
+
+    fn wake(&self) -> i64 {
+        let tasks = &self.world.tasks;
+        if tasks.iter().any(|t| t.fresh || t.cancelled || t.every) {
+            return 0;
+        }
+        tasks
+            .iter()
+            .map(|t| t.wake_at)
+            .filter(|at| *at >= 0)
+            .min()
+            .unwrap_or(-1)
+    }
+
+    fn reload(&mut self) -> Result<(), String> {
+        Ok(())
     }
 
     fn take_lines(&mut self) -> Vec<String> {

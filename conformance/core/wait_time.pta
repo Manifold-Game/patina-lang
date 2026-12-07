@@ -1,0 +1,30 @@
+// Waiting for a time: a started call runs at the next resume, and `wait` pauses
+// it until the host's clock has moved on that far. The toy has ten ticks a second,
+// so `wait 1s` is ten ticks. A handler whose code waits starts that code as a call
+// of its own (M2).
+// run: ticks 25
+
+actor Kettle {
+    var boiled = 0
+
+    fn heat() {
+        print("on at {clock.now()}")
+        wait 1s
+        print("warm at {clock.now()}")
+        wait 0.5s
+        boiled += 1
+        print("boiled at {clock.now()} ({boiled})")
+    }
+
+    on start {
+        start heat()
+    }
+}
+
+actor Alarm {
+    on start {
+        print("set at {clock.now()}")
+        wait 2s
+        print("rings at {clock.now()}")
+    }
+}

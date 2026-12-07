@@ -28,8 +28,7 @@
 //! - a call that can fail, and fails, is undone: the frames it changed are put
 //!   back and what it raised is dropped ([`undo`]);
 //! - a call through a trait value works out its struct among the mod's own
-//!   ([`trait_fns`]).
-//!
+//!   ([`trait_fns`]);
 //! - code that waits (`wait`, `wait first`, `start`) is kept paused in the unit's
 //!   state and resumed by the host's `resume`, on a host that names
 //!   `guest.tasks` ([`paused`]);

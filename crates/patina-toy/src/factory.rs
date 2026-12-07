@@ -210,7 +210,11 @@ impl ToyHost {
                     project.store()
                 };
                 let schedule = Schedule::of(&built.units)?;
-                let plan = Plan { ticks, call: entry };
+                let plan = Plan {
+                    ticks,
+                    call: entry,
+                    reloads: Vec::new(),
+                };
                 let mut tier = run::wasm::Wasm::new(&built.linked.core, store)?;
                 let t = run::drive(&mut tier, &schedule, &plan)?;
                 print!("{}", t.render());

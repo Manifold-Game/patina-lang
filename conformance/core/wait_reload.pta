@@ -1,0 +1,26 @@
+// A paused call survives a reload: the mod's state is saved, a fresh instance
+// made and the state loaded there, and the call goes on where it paused, its
+// locals as they were.
+// run: ticks 30, reload 5, reload 12, call Saver.sum
+
+actor Saver {
+    var total = 0
+
+    fn count(from: int) {
+        var n = from
+        while n < from + 3 {
+            wait 0.5s
+            n += 1
+            total += n
+            print("n {n} at {clock.now()}")
+        }
+    }
+
+    on start {
+        start count(10)
+    }
+
+    fn sum() -> int {
+        return total
+    }
+}

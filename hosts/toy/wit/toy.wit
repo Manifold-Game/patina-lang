@@ -20,12 +20,28 @@ interface clock {
     now: func() -> s64;
 }
 
+/// When the mod's paused calls are next due. The module calls it; scripts never do.
+interface tasks {
+    /// The earliest tick a paused call waits for: -1 when none waits, 0 for the
+    /// next resume (a call just started or cancelled, or a `wait until`).
+    wake: func(at: s64);
+}
+
 /// What a mod's component is to the toy host: it calls `run` with a body's
 /// qualified name (`Counter.start`, `Counter.tick`, `Counter.total`) and gets back
-/// the body's `int`, or 0.
+/// the body's `int`, or 0. Each tick, after the bodies, it calls `resume` with the
+/// tick when the mod's last `wake` is due. `save-state` and `load-state` carry the
+/// mod's vars and paused calls into a fresh instance.
 world toy-guest {
     import console;
     import store;
     import clock;
+    import tasks;
     export run: func(entry: string) -> s64;
+    /// Run the paused calls due at tick `now`.
+    export resume: func(now: s64);
+    /// Every actor's vars and paused calls, as bytes.
+    export save-state: func() -> list<u8>;
+    /// Put back what `save-state` gave; an empty list starts the mod fresh.
+    export load-state: func(state: list<u8>);
 }
