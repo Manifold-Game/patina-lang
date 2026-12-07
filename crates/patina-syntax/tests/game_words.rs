@@ -71,9 +71,13 @@
 //! checker still has stays for a reason of its own, and leaves with what it names:
 //!
 //! - `block`: the block readers of `blocks.rs` (`BlockSig`, a definition's
-//!   properties and drops) and the found-block types and nodes (`Ty::FoundBlock`,
-//!   X5's queries, Q1's `Script` dispatch in `data.rs`), which move with their
-//!   features, not alone.
+//!   properties and drops, which want an asset-extension seam like `UnitExt`), block
+//!   timers (`BlockTimer`, which want handler extension data), X5's queries and Q1's
+//!   `Script` dispatch in `data.rs`, which move with their features, not alone. A
+//!   found unit's handle is the core's (`Ty::FoundHandle`, `ExprKind::ThingHandle`,
+//!   spelled with the profile's per-handle kind word); its members are the dialect's,
+//!   lowered in place through `NodeLowering::Inline` (`patina_ir::inline`), and a
+//!   host value read as keyed data is `Ty::Keyed`, typed by `Dialect::call_member`.
 //! - `editor`: the core's side role for code that runs in a host's editor
 //!   (`SideRole::Editor`, profile role `"editor"`, `UnitSig::on_editor`), which any
 //!   host with an editor may declare; not Manifold's word alone.
@@ -81,8 +85,6 @@
 //!   `world`/`world.players` receivers, `draw.text` and `spawn`, and `items.rs`'s
 //!   `part`: members the checker's own rules (tags, carried members, text, spawned
 //!   names, gizmo parts) still find by target; each wants a lowering flag.
-//! - `request`: `on request`'s handlers (`items.rs`) and their senders and records
-//!   (`instances.rs`), a trigger family the core reads by its word.
 //! - `team`: team kinds (`TeamKind`, `team_kind_named`) and team checks in
 //!   `items.rs` and `check.rs`.
 //! - `realm`: realm components and their events (`items.rs`) and realm listing in
@@ -91,8 +93,12 @@
 //!   bare word `item` the held-item check matches).
 //! - `spawn`: spawned names (`spawned_names`, `is_spawn`).
 //! - `component`: the word `component` in the clash messages' kind of thing.
-//! - `loot` and `screen`: a block definition's drops (`blocks.rs`) and the
-//!   prelude's screens.
+//! - `loot`: a block definition's drops (`blocks.rs`), which leave with the block
+//!   readers.
+//!
+//! A call family's handlers (`on request` on Manifold) go by the core's name for
+//! them (`call_name`, `TriggerClass::Call`), and a host's view files by the core's
+//! (`ViewsIn`, `check_views`, `DataFiles::is_view`), so neither word is left.
 //!
 //! # Entries that stay in other crates, and why
 //!

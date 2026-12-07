@@ -142,7 +142,7 @@ pub fn rename(
         What::Component(_) | What::Fn(..) => {}
     }
     if !matches!(what, What::Fn(..)) {
-        screens(a, what, &old, new, &mut out);
+        views(a, what, &old, new, &mut out);
     }
     brains(a, what, &old, new, &mut out);
     data_scripts(a, what, &old, new, &mut out);
@@ -289,8 +289,8 @@ fn at(
     text: &str,
     offset: u32,
 ) -> Result<Option<(TextRange, What)>, String> {
-    if rel.ends_with(".ui.ron") {
-        return Ok(crate::data::screen_binding(a, text, offset));
+    if crate::data::is_view(a, rel) {
+        return Ok(crate::data::view_binding(a, text, offset));
     }
     if rel.starts_with("data/archetypes/") && rel.ends_with(".ron") {
         return Ok(archetype_key(a, rel, offset).or_else(|| archetype_field(a, rel, offset)));
@@ -513,7 +513,7 @@ fn was_clause(
 }
 
 /// The screens' bound paths that name the component, or its var.
-fn screens(a: &Analysis, what: What, old: &str, new: &str, out: &mut Renamed) {
+fn views(a: &Analysis, what: What, old: &str, new: &str, out: &mut Renamed) {
     let ci = match what {
         What::Component(ci) | What::Var(ci, _) | What::Setting(ci, _) | What::Fn(ci, _) => ci,
     };
@@ -523,9 +523,9 @@ fn screens(a: &Analysis, what: What, old: &str, new: &str, out: &mut Renamed) {
     let Some(data) = a.backend.data_files() else {
         return;
     };
-    for (file, text) in &a.screens {
-        let mut strings = data.screen_bindings(text);
-        strings.extend(data.screen_subject(text));
+    for (file, text) in &a.views {
+        let mut strings = data.view_bindings(text);
+        strings.extend(data.view_subject(text));
         for (path, range) in strings {
             // A string written with escapes isn't its text: left alone.
             if text.get(range.start as usize..range.end as usize) != Some(path.as_str()) {

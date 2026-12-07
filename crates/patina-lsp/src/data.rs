@@ -48,14 +48,14 @@ enum Found {
     Block(String),
 }
 
-/// Whether `rel` is a screen file.
-fn is_screen(rel: &str) -> bool {
-    rel.ends_with(".ui.ron")
+/// Whether `rel` is one of the host's view files ([`patina_backend::DataFiles::is_view`]).
+pub(crate) fn is_view(a: &Analysis, rel: &str) -> bool {
+    a.backend.data_files().is_some_and(|d| d.is_view(rel))
 }
 
 fn found(a: &Analysis, rel: &str, text: &str, offset: u32) -> Option<(TextRange, Found)> {
-    if is_screen(rel) {
-        return in_screen(a, text, offset);
+    if is_view(a, rel) {
+        return in_view(a, text, offset);
     }
     if let Some(def) = block_file(a, rel) {
         return in_block(def, offset);
@@ -117,11 +117,11 @@ fn in_block(def: &BlockDef, offset: u32) -> Option<(TextRange, Found)> {
 }
 
 /// A screen's binding under the cursor: its component, or its var.
-fn in_screen(a: &Analysis, text: &str, offset: u32) -> Option<(TextRange, Found)> {
+fn in_view(a: &Analysis, text: &str, offset: u32) -> Option<(TextRange, Found)> {
     let (path, range) = a
         .backend
         .data_files()?
-        .screen_bindings(text)
+        .view_bindings(text)
         .into_iter()
         .find(|(_, r)| holds(*r, offset))?;
     let prefix = format!("{}:", a.mod_id);
@@ -154,12 +154,12 @@ fn in_screen(a: &Analysis, text: &str, offset: u32) -> Option<(TextRange, Found)
 
 /// The component or var a screen's binding names under the cursor, and the range of
 /// its name there: what a rename renames [C5].
-pub(crate) fn screen_binding(
+pub(crate) fn view_binding(
     a: &Analysis,
     text: &str,
     offset: u32,
 ) -> Option<(TextRange, crate::rename::What)> {
-    match in_screen(a, text, offset)? {
+    match in_view(a, text, offset)? {
         (r, Found::Component(ci)) => Some((r, crate::rename::What::Component(ci))),
         (r, Found::Var(ci, vi)) => Some((r, crate::rename::What::Var(ci, vi))),
         _ => None,
@@ -571,7 +571,7 @@ fn data_assets(a: &Analysis, kind: &str) -> Vec<Item> {
 }
 
 pub fn completion(a: &Analysis, rel: &str, text: &str, offset: u32) -> Option<(u32, Vec<Item>)> {
-    if is_screen(rel) {
+    if is_view(a, rel) {
         return None;
     }
     if let Some(def) = block_file(a, rel) {

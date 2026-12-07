@@ -35,7 +35,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 use patina_backend::{
-    BodyRef, HostBackend, HostMemory, LinkInput, Linked, NamesIn, SavedPart, ScreensIn, ShapeLedger,
+    BodyRef, HostBackend, HostMemory, LinkInput, Linked, NamesIn, SavedPart, ShapeLedger, ViewsIn,
 };
 use patina_ir::lower::{Lowered, lower_body};
 use patina_ir::{SourceFile, frame};
@@ -631,7 +631,7 @@ pub struct Analysis {
     pub bodies: Vec<(usize, BodyRef, TypedBody, String)>,
     /// The mod's screen and HUD files as this check read them, by path in the mod
     /// (`assets/ui/hud/counter.ui.ron`): what a rename follows into [C5].
-    pub screens: Vec<(String, String)>,
+    pub views: Vec<(String, String)>,
     /// The mod's archetype files and patches of archetypes as this check read them,
     /// by path in the mod (`data/archetypes/magpie.ron`): a renamed component's keys
     /// follow into them [the owner's decision, 2026-12-05].
@@ -679,7 +679,7 @@ pub struct Db {
     /// Scripts by path relative to the mod root (`scripts/counter.pta`).
     files: BTreeMap<String, String>,
     /// Screen and HUD files by path (`assets/ui/hud/counter.ui.ron`).
-    screens: BTreeMap<String, String>,
+    views: BTreeMap<String, String>,
     /// Data files of the kinds the scripts declare, by path under `data/`
     /// (`quests/harvest.ron`) [Q2].
     data: BTreeMap<String, String>,
@@ -762,7 +762,7 @@ impl Db {
             manifest: None,
             backend,
             files: BTreeMap::new(),
-            screens: BTreeMap::new(),
+            views: BTreeMap::new(),
             data: BTreeMap::new(),
             namespace: None,
             parses: Cache::new(),
@@ -977,8 +977,8 @@ impl Db {
         self.manifest = manifest;
     }
 
-    pub fn set_screen(&mut self, path: &str, text: String) {
-        self.screens.insert(path.to_string(), text);
+    pub fn set_view(&mut self, path: &str, text: String) {
+        self.views.insert(path.to_string(), text);
     }
 
     /// A data file, by its path under `data/` (`quests/harvest.ron`): checked when
@@ -1010,7 +1010,7 @@ impl Db {
 
     pub fn remove_file(&mut self, path: &str) {
         self.files.remove(path);
-        self.screens.remove(path);
+        self.views.remove(path);
     }
 
     /// A script, or a data file by its path in the mod (`data/quests/harvest.ron`).
@@ -1022,8 +1022,8 @@ impl Db {
         })
     }
 
-    pub fn screen(&self, path: &str) -> Option<&str> {
-        self.screens.get(path).map(String::as_str)
+    pub fn view(&self, path: &str) -> Option<&str> {
+        self.views.get(path).map(String::as_str)
     }
 
     fn parse(&mut self, text: &str, stats: &mut Stats) -> Arc<Parse> {
@@ -1095,7 +1095,7 @@ impl Db {
         // The host's words, apart from the prelude the build fills in.
         let surface = self.prelude.surface.clone();
         let host = Words(&surface);
-        prelude.screens = self
+        prelude.views = self
             .assets
             .iter()
             .filter(|(_, kind)| *kind == "screen_subject")
@@ -2257,12 +2257,12 @@ impl Db {
 
         // The host's check of the mod's screen files: Manifold's screens bind only
         // real, synced state, both ways [C5].
-        diagnostics.extend(self.backend.check_screens(
-            &ScreensIn {
+        diagnostics.extend(self.backend.check_views(
+            &ViewsIn {
                 key_ns: prelude.key_ns(mod_id),
                 components: &components,
                 scripts: &self.files,
-                screens: &self.screens,
+                views: &self.views,
             },
             &mut self.host_memory,
         ));
@@ -2286,8 +2286,8 @@ impl Db {
                     assets: self.assets.clone(),
                     conserved,
                     bodies,
-                    screens: self
-                        .screens
+                    views: self
+                        .views
                         .iter()
                         .map(|(p, t)| (p.clone(), t.clone()))
                         .collect(),

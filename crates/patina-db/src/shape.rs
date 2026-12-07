@@ -470,7 +470,7 @@ pub fn host(prelude: &HostPrelude) -> Key {
         data_kinds: _,
         dep_data_kinds: _,
         component_keys: _,
-        screens: _,
+        views: _,
         key_namespaces: _,
         aliases: _,
         text_per_reader,
@@ -525,7 +525,7 @@ pub fn types(prelude: &HostPrelude, host: Key, s: &mut Sides) {
         data_kinds,
         dep_data_kinds,
         component_keys,
-        screens,
+        views,
         key_namespaces,
         aliases,
         text_per_reader: _,
@@ -550,7 +550,7 @@ pub fn types(prelude: &HostPrelude, host: Key, s: &mut Sides) {
         clashes,
         shadowed,
         component_keys,
-        screens,
+        views,
         key_namespaces,
         // And a dependency's `sync(viewers)` vars: which screens client code opens
         // [A5].
