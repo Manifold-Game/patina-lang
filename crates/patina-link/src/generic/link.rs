@@ -142,6 +142,9 @@ pub(super) fn link(be: &GenericBackend, input: &LinkInput<'_>) -> Result<Linked,
         });
     }
     super::traits::trait_fns(&mut m, input.prelude)?;
+    // A var that holds an entity keeps the host's handle as it is.
+    let kept = remote::kept_carrier_fns(&m);
+    m.functions.extend(kept);
 
     let cancel = be
         .tasks

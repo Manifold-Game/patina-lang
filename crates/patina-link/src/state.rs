@@ -51,8 +51,8 @@ pub fn keepable(ty: Ty) -> Result<(), String> {
     } else {
         Err(format!(
             "a var of type `{ty}` can't be kept between runs by this backend: it keeps \
-             numbers, quantities, bools, strings, enums, structs, optionals, lists and \
-             maps of these, and host handles and vectors"
+             numbers, quantities, bools, strings, enums, structs, entities, optionals, \
+             lists and maps of these, and host handles and vectors"
         ))
     }
 }

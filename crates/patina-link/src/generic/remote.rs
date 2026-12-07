@@ -28,6 +28,11 @@
 //! values, which is never saved. Reads give the starting values, writes go nowhere,
 //! and nothing traps, as a host call on a gone carrier is harmless.
 //!
+//! **A handle kept in a var.** `var target: Entity? = none` keeps the host's handle
+//! between runs as it is ([`kept_carrier_fns`]): a generic host's handle is its
+//! lasting id. One kept after its carrier went comes back as itself, and the host's
+//! answers for it say it has gone (`load` gives none, so `target.Health?` is none).
+//!
 //! **What a call onto a unit may not do.** Its code runs on another handle inside
 //! the caller's run, so it may not wait or start a task (the paused calls it would
 //! make would be the caller's), and may not `emit` (what it raised would be heard on
@@ -38,7 +43,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use patina_ir::build::{FnBuilder, i32c, i64c, l};
 use patina_ir::frame::FrameLayout;
-use patina_ir::lower::{HANDLER_PREFIX, START_TASK, has_component};
+use patina_ir::lower::{HANDLER_PREFIX, START_TASK, has_component, task_rt};
 use patina_ir::{
     BinOp, Callee, Expr, Function, Inst, Local, MemTy, Module, Operand, ValTy, runtime,
 };
@@ -339,6 +344,29 @@ fn remote_entry(
     b.emit(Inst::SetGlobal(record.at, l(callers)));
     b.ret(out.into_iter().map(l).collect());
     b.finish()
+}
+
+/// The entries that keep an entity a var holds between runs, when the module's
+/// state codecs call them ([`task_rt::VAR_FOUND`], [`task_rt::VAR_KEPT`]): a generic
+/// host's handle is its lasting id, so what is written is the handle, and what is
+/// read is the id written with it.
+pub(super) fn kept_carrier_fns(m: &Module) -> Vec<Function> {
+    let mut out = Vec::new();
+    if scan::module_calls(m, task_rt::VAR_FOUND) {
+        let mut b = FnBuilder::new(
+            task_rt::VAR_FOUND,
+            vec![ValTy::I64, ValTy::I64],
+            vec![ValTy::I64],
+        );
+        b.ret(vec![l(b.param(1))]);
+        out.push(b.finish());
+    }
+    if scan::module_calls(m, task_rt::VAR_KEPT) {
+        let mut b = FnBuilder::new(task_rt::VAR_KEPT, vec![ValTy::I64], vec![ValTy::I64]);
+        b.ret(vec![l(b.param(0))]);
+        out.push(b.finish());
+    }
+    out
 }
 
 /// `patina.has.<Unit>(handle) -> bool`: whether the host holds the unit's state for

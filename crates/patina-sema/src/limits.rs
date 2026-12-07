@@ -58,8 +58,8 @@ pub enum Lack {
     /// carrier.
     RemoteCalls,
     /// A var whose value the backend keeps between runs only if it is plain (P0985):
-    /// numbers, quantities, bools, strings, enums, structs, optionals, lists and
-    /// maps of these, host handles and the host's points and number layouts. A unique
+    /// numbers, quantities, bools, strings, enums, structs, entities, optionals, lists
+    /// and maps of these, host handles and the host's points and number layouts. A unique
     /// value is not, alone or held in a list, a map, a struct or an optional.
     KeptVars,
     /// `upgrade(old)` (P0986). The host saves no older copy for one to read.
@@ -152,13 +152,16 @@ pub fn kept_anywhere(ty: Ty) -> bool {
         | Ty::Spin
         | Ty::Rate
         | Ty::Squared(_) => true,
+        // An entity, kept as its handle; the backend says what a handle kept from an
+        // earlier run is now (`patina.var.entity.found`).
+        t if t.is_carrier() => true,
         Ty::Host(h) => h.repr == Repr::Handle || h.repr.is_layout("point"),
         Ty::Struct(s) => !s.unique && s.fields.iter().all(|(_, t)| kept_anywhere(*t)),
         Ty::Payload(p) => p
             .cases
             .iter()
             .all(|(_, fields)| fields.iter().all(|(_, t)| kept_anywhere(*t))),
-        Ty::Opt(t) => !t.is_carrier() && kept_anywhere(*t),
+        Ty::Opt(t) => kept_anywhere(*t),
         Ty::List(t) => kept_anywhere(*t),
         Ty::Map(kv) => kept_anywhere(kv.0) && kept_anywhere(kv.1),
         _ => false,
@@ -300,7 +303,7 @@ fn var_refusal(
                 "P0985",
                 v.name_range,
                 format!(
-                    "this host can't keep a var of type `{}` between runs: it keeps numbers, quantities, bools, strings, enums, structs, optionals, lists and maps of these, and its handles and points",
+                    "this host can't keep a var of type `{}` between runs: it keeps numbers, quantities, bools, strings, enums, structs, entities, optionals, lists and maps of these, and its handles and points",
                     v.ty
                 ),
             )
