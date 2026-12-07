@@ -2174,3 +2174,95 @@ and 1/0; db 135/164 and **132**/164; host 14/0 and 14/0; interp 29/35 and 29/35;
   through `HostNode.reads`.
 - `NodeLowering::Call`'s callee is the node's first text value: a host names its
   functions per node without the core knowing the scheme.
+
+### Stage 5c: the checker's game rules leave the core, part 2 (2026-12-07)
+
+Run on the cut repositories as part 1 was, the core linked into Manifold with
+`tools/link-core.sh` and pinned with `tools/pin-core.sh` at the end.
+
+**Built, in order, each committed with an oracle run.**
+
+1. **World edits are host jobs.** `WaitKind::Fill` is `WaitKind::Job(call)`: a host
+   member the profile lowers as a `job`. A new hook, `Dialect::wait_for(cx,
+   WaitFor)`, is asked for every `wait e` before the core reads `e` as an event;
+   Manifold's `dialect::jobs` answers `wait world.fill/replace/revert(…)` (P0808 on a
+   non-edit, P0889 for `undo:`), and the edits are profile host forms, so the call
+   anywhere else is P0824 (`jobs::edit_form`). `BodyApi` gained `expr_handled`,
+   `unhandled` and `wait_site`. The language server's job note is any `job` member's.
+2. **Realm calls are a word call.** A call on a bare word asks the dialect first
+   (`Query::WordCall { word, at, name, args, range, how }`); Manifold's `realm`
+   answers `realm.report(player, …)` (P0208, P0228, P0905) through `BodyApi::remote_call`
+   and `missing`. `Callee::Realm` and the core's realm functions are gone.
+3. **The editor's cell rules.** A new hook, `Dialect::host_call(cx, HostCallStep)`,
+   is asked before a host member's arguments are checked (`Before`) and after
+   (`Checked`), and may refuse the call. Manifold's `dialect::calls` holds P0476,
+   P0515, P0946, P0947, P0948 and P0952, with the brush fix and drag state in its
+   `BodyState` (`cell`, `mask`, `cell_at`, `drag_refused`, `brush_fix`); `Cx` lost
+   them. `BodyApi` gained `quiet`/`set_quiet`.
+4. **`Pat::Player` is `Pat::Narrowed`.** The profile names the entry that narrows a
+   carrier (`types.narrow`, which goes with a `narrowed` handle); the IR and the
+   interpreter call it by that name (`patina_ir::PLAYER_OF` is gone).
+5. **Surface marks.** The profile declares them (`marks`: word, `on: "fn"`,
+   `breaking`); the dialect gives the mod's functions' marks (`ModOutputs::marks`, by
+   unit and function), which the interface writes after each `pub fn` line. A
+   dependency's `FnSig::marks` are read back from the line its name is on
+   (`interface::line_at`, `line_marks`); the grade compares a line's code and its
+   declared marks, a lost breaking mark breaking. `Predictable` moved to Manifold
+   (`dialect::marks`), and `LinkInput::marks` replaced `LinkInput::predictable`.
+   Gone: `ModOutputs::predictable`, `predictable_mark`, `marked`, the uncalled
+   `surface_marks` hook, `SurfaceItem` and `Mark`.
+6. **Interpreter leaks and entry names.** A job's lowering names its end
+   (`"done"`, the reader of the event that woke the call, and `"event"`), so
+   `FILL_DONE` and `FILL_EVENT` are Manifold's (`fill.rs`); the tool section names
+   its entries (`"named"`, `"random"`), so `BRUSH_NAMED` and `BRUSH_RANDOM` are
+   Manifold's (`brushes.rs`) and the core keeps `TOOL_NO_TYPE`. The interpreter's
+   `Stub` answers no host's ops: a test's `Stub::ops` hook does (Manifold's tests
+   give `block_props` for `prop.*`), and its conserved cells are `ConservedCells`
+   (`Stub::conserved`). `front::ASSETS` is gone: `Front::with_assets` gives the
+   assets a script may name.
+7. **The guard** is lowered to the counts found, and its docs give each of
+   `patina-sema`'s remaining entries its reason.
+
+Each `Diagnostic::error` construction moved verbatim. Manifold's `codes.in` gained
+P0228, P0476, P0515, P0824, P0889, P0946, P0947, P0948 and P0952 (`borrowed.in`
+P0208, P0808 and P0905), and its error index is regenerated.
+
+**Verified.** Oracle, with the core linked: no difference in 261 cases after each of
+items 1 to 6. Core `cargo test --workspace`: 434 passed, 0 failed (432 and two new
+profile tests, the toy's conformance on its three tiers among them); `hosts/bevy`: 7
+passed.
+Manifold `cargo test --workspace`: 2117 passed, 0 failed, after items 5 and 6.
+Clippy `-D warnings`, `cargo fmt`, `split_tests.py --check` and `git diff --check`
+clean in the three workspaces. No new file over 1,000 lines.
+
+**Guard (game words / old names), before and after:** backend 9/4 and 9/4; cli 1/0
+and 1/0; db 132/164 and 132/164; host 14/0 and 14/0; interp 29/35 and **21**/35; ir
+90/85 and **84**/85; link 14/5 and 14/5; lsp 83/176 and 83/176; sema 622/819 and
+**570/796**; toy 0/5 and 0/5.
+
+**Deferred, and why.**
+
+- **Unit marks** (`viewers_vars`, `block_key`, with `block_head`) and
+  `internal_fns`: the interface's remaining text readers. They are marks on a unit
+  (a var's audience, a block's type key) or the core's own (`// internal`), read by
+  holder name; they want `MarkOn::Unit` and a unit's range on the surface, which the
+  item pass doesn't keep for a dependency's units yet.
+- **Entry names with a game word**: `patina.map.find_player` (a map keyed by the
+  narrowed handle) and `patina.task.player_again`. They are the core runtime's own
+  functions, and their names are in every built module: renaming them changes the
+  oracle's builds, so it waits for a baseline re-cut. The other `patina.*` names are
+  the core runtime's ABI and name no game.
+- **`editor.rs`** (the editor side's call table) and the side and audience words
+  (`client`, `server`, `sync`, `predicted`): they become the profile's side tables;
+  the guard's docs give each remaining sema entry's reason.
+- **The found-block nodes** and **`ScriptCall`** stay, as part 1 said.
+
+**Design calls the next stage must know.**
+
+- A dialect hook that may refuse a call (`host_call`) returns a `Verdict`; the core
+  turns a refusal into an error expression, so the dialect never builds the core's
+  THIR for a refused call.
+- A job's lowering is whole in the profile (`job`, `receiver`, `done`, `event`): a
+  host adds a waited job with no core change.
+- A surface mark is a word on a line, read back by the line its item's name is on;
+  the core knows no mark's meaning, only whether losing it breaks.
