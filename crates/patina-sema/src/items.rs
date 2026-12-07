@@ -577,7 +577,7 @@ pub struct HandlerSig {
     pub every: Option<String>,
     /// `on request sell(…)`: a request players send, by its name [A7]. Its first
     /// parameter is who sent it; the others are the values it carries.
-    pub request: Option<String>,
+    pub call_name: Option<String>,
     /// A block's `on every`: how the engine runs it, worked out from what it is
     /// written with [B4]. `None` for anything else, and for an interval this
     /// compiler could not work out (said where it is written).
@@ -8650,7 +8650,7 @@ fn handler_sig(
     let head = HandlerHead {
         handler: h,
         event: heard.join("."),
-        request: host.request(h),
+        call_name: host.call_name(h),
         form: form_of(sig, h, cx),
     };
     // The host's rules for a handler of its kind, before the core reads it.
@@ -8664,7 +8664,7 @@ fn handler_sig(
     let hears = kind.map(|k| &k.hears);
     // A kind that hears one event hears only that, and no other kind hears it.
     if let Some(only) = hears.and_then(|x| x.only.as_deref())
-        && (head.request.is_some() || head.event != only)
+        && (head.call_name.is_some() || head.event != only)
     {
         diags.push(Diagnostic::error(
             patina_syntax::NOT_PATINA,
@@ -8673,7 +8673,7 @@ fn handler_sig(
         ));
         return None;
     }
-    if head.request.is_none()
+    if head.call_name.is_none()
         && hears.is_none_or(|x| x.only.is_none())
         && let Some((owner, _)) = host
             .0
@@ -8688,8 +8688,8 @@ fn handler_sig(
         ));
         return None;
     }
-    if let Some(name) = head.request {
-        return request_sig(sig, members, h, name, member_index, cx, diags);
+    if let Some(name) = head.call_name {
+        return call_sig(sig, members, h, name, member_index, cx, diags);
     }
     let words = h.event();
     let event_name: Vec<&str> = words.iter().map(|t| t.text.as_str()).collect();
@@ -8771,7 +8771,7 @@ fn handler_sig(
             source: None,
             every: Some(form.clone()),
             block_timer: None,
-            request: None,
+            call_name: None,
         });
     }
     // `on start` [D5]: once, when the component first exists on its entity (a
@@ -8809,7 +8809,7 @@ fn handler_sig(
             source: None,
             every: Some("start".to_string()),
             block_timer: None,
-            request: None,
+            call_name: None,
         });
     }
     // A timer: `on every 0.5s` [T5]. How often is checked with its code.
@@ -8850,7 +8850,7 @@ fn handler_sig(
             source: None,
             every: Some(text),
             block_timer: None,
-            request: None,
+            call_name: None,
         };
         // The host's rules for a timer of its kind (Manifold's block timers [B4]).
         let step = ItemStep::Timer {
@@ -8968,7 +8968,7 @@ fn handler_sig(
             source,
             every: None,
             block_timer: None,
-            request: None,
+            call_name: None,
         });
     }
     // A kind hears the host's events under its prefix by their short names (a
@@ -9191,7 +9191,7 @@ fn handler_sig(
         action,
         source: None,
         every: None,
-        request: None,
+        call_name: None,
         block_timer: None,
     };
     // The host's rules for a handler of one of its events (Manifold's client code
@@ -9217,7 +9217,7 @@ fn rollback_hears(words: Words<'_>, event: &str) -> bool {
 
 /// A value a request carries as it is: a number, a bool, a string or an enum case
 /// [A7].
-fn request_plain(ty: Ty) -> bool {
+fn call_plain(ty: Ty) -> bool {
     matches!(ty, Ty::Int | Ty::Float | Ty::Bool | Ty::Str | Ty::Enum(_))
 }
 
@@ -9225,7 +9225,7 @@ fn request_plain(ty: Ty) -> bool {
 /// `BlockPos` (three whole numbers) or an `Entity` (sent as the id its sender's
 /// client knows it by, and found again on arrival in that client's view). Neither
 /// optional nor with a default in this compiler.
-pub fn request_place(ty: Ty) -> bool {
+pub fn call_place(ty: Ty) -> bool {
     match ty {
         t if t.is_carrier() => true,
         Ty::Host(h) => h.repr.layout().is_some_and(|l| l.vector),
@@ -9238,7 +9238,7 @@ pub fn request_place(ty: Ty) -> bool {
 /// field, of the root), whose full id is `<entry key>/<id>`. The kind, and the
 /// root's field (none for the root itself). One place only: a record found in two
 /// would say neither.
-pub fn request_record(prelude: &HostPrelude, ty: Ty) -> Option<(usize, Option<usize>)> {
+pub fn call_record(prelude: &HostPrelude, ty: Ty) -> Option<(usize, Option<usize>)> {
     let sig = prelude.structs.iter().find(|s| s.ty == ty)?;
     if !sig
         .shape()
@@ -9268,7 +9268,7 @@ pub fn request_record(prelude: &HostPrelude, ty: Ty) -> Option<(usize, Option<us
 
 /// A request value's default, written out: of its type, or `none` for one that
 /// may be none. A record has none: it is found by what is sent.
-fn request_default(
+fn call_default(
     d: ast::Expr<'_>,
     ty: Ty,
     cx: &ItemCx<'_>,
@@ -9308,7 +9308,7 @@ fn request_default(
 /// A function parameter's default [base-lib-3]: a value of its type written out, known
 /// before any code runs, as a var's start and a setting's default are (P0409). It is
 /// filled in at the call, in the mod and in a dependent. A request's default is
-/// [`request_default`]'s (P0512).
+/// [`call_default`]'s (P0512).
 fn param_default(
     d: ast::Expr<'_>,
     ty: Ty,
@@ -9356,7 +9356,7 @@ fn param_default(
 /// first, then the values it carries, each of a kind a request can carry. What a
 /// request carries is not checked by the engine: the handler's code decodes it, and
 /// drops a request whose values are not these.
-fn request_sig(
+fn call_sig(
     sig: &UnitSig,
     members: &[(String, TextRange)],
     h: ast::Handler<'_>,
@@ -9370,7 +9370,7 @@ fn request_sig(
     let family = h
         .family()
         .and_then(|f| f.word())
-        .map_or("request", |w| w.text.as_str());
+        .map_or("", |w| w.text.as_str());
     let event = format!("{family} {}", name.text);
     if let Some(p) = cx.words().marked(h.modifiers(), ModifierClass::Rollback) {
         diags.push(crate::diag::common::rollback_on_wrong_event(
@@ -9396,15 +9396,15 @@ fn request_sig(
             (0, None) => cx.prelude.narrowed(),
             (0, Some(t)) if t.is_narrowed() => t,
             (0, Some(_)) => {
-                diags.push(request_sender(&name.text, at));
+                diags.push(call_sender(&name.text, at));
                 Ty::Error
             }
-            (_, Some(t)) if request_plain(t) || request_place(t) => t,
+            (_, Some(t)) if call_plain(t) || call_place(t) => t,
             // One that may be left out or sent as none [rung 13].
-            (_, Some(t @ Ty::Opt(inner))) if request_plain(*inner) => t,
+            (_, Some(t @ Ty::Opt(inner))) if call_plain(*inner) => t,
             // A data record, sent as its full id and found in its kind's entries
             // [rung 13, spec 1.11].
-            (_, Some(t @ Ty::Struct(_))) if request_record(cx.prelude, t).is_some() => t,
+            (_, Some(t @ Ty::Struct(_))) if call_record(cx.prelude, t).is_some() => t,
             (_, Some(_)) => {
                 diags.push(
                     Diagnostic::error(
@@ -9437,7 +9437,7 @@ fn request_sig(
                 None
             }
             (Some(_), _) if ty.is_error() => None,
-            (Some(d), _) if request_place(ty) => {
+            (Some(d), _) if call_place(ty) => {
                 diags.push(Diagnostic::error(
                     "P0512",
                     d.range(),
@@ -9445,7 +9445,7 @@ fn request_sig(
                 ));
                 None
             }
-            (Some(d), _) => request_default(d, ty, cx, diags),
+            (Some(d), _) => call_default(d, ty, cx, diags),
             (None, _) => None,
         };
         if default.is_none()
@@ -9488,7 +9488,7 @@ fn request_sig(
         });
     }
     if params.is_empty() {
-        diags.push(request_sender(&name.text, range));
+        diags.push(call_sender(&name.text, range));
     }
     Some(HandlerSig {
         event: event.clone(),
@@ -9502,13 +9502,13 @@ fn request_sig(
         action: None,
         source: None,
         every: None,
-        request: Some(name.text.clone()),
+        call_name: Some(name.text.clone()),
         block_timer: None,
     })
 }
 
 /// A request's first parameter is not who sent it.
-fn request_sender(name: &str, at: TextRange) -> Diagnostic {
+fn call_sender(name: &str, at: TextRange) -> Diagnostic {
     Diagnostic::error(
         "P0513",
         at,

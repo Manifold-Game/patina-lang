@@ -150,7 +150,7 @@ impl<'p> Words<'p> {
 
     /// The name of a handler's trigger of a call family: `sell` of `on request
     /// sell(…)` [A7].
-    pub fn request<'a>(self, h: ast::Handler<'a>) -> Option<&'a SyntaxToken> {
+    pub fn call_name<'a>(self, h: ast::Handler<'a>) -> Option<&'a SyntaxToken> {
         let family = h.family()?;
         let decl = self.0.trigger_families.get(&family.word()?.text)?;
         (decl.class == TriggerClass::Call)
