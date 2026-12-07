@@ -1,8 +1,10 @@
 //! The front end these tests check scripts with (`patina_interp::front::Front`), over
 //! Manifold's prelude with `Fail`'s one case `other`: no host's fail codes.
 //!
-//! bridge(stage 7): the toy host's prelude replaces Manifold's here, and the
-//! dev-dependency on `patina-manifold` goes.
+//! bridge(stage 8): the toy host's prelude replaces Manifold's here, and the
+//! dev-dependency on `patina-manifold` goes. These tests' scripts write Manifold's
+//! words (`component`, `entity`, its members), so they are rewritten at the cut, or
+//! move with Manifold where they test its lowering.
 
 #![allow(dead_code)]
 

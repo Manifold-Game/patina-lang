@@ -36,8 +36,9 @@ use std::sync::Arc;
 use patina::disk::{Disk, MemDisk};
 use patina::driver::{FixedHost, Session};
 use patina_host::{HostBundle, WitSources};
-// bridge(stage 7): the browser build is Manifold's, its bundle from the texts the
-// page holds; a host's `HostFactory` makes the backend from stage 7.
+// bridge(stage 8): the browser build is Manifold's, its bundle from the texts the
+// page holds; it moves with Manifold at the cut, and a host's browser build makes
+// its backend from its own bundle.
 use patina_manifold::Backend;
 
 /// The stack the module is linked with, in bytes (`build.rs`): the compiler's,

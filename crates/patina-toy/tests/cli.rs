@@ -1,0 +1,77 @@
+//! `patina-toy` on the example project: a counter whose `saved` count carries on
+//! from one run to the next, and the host that claims it by its `patina.toml`.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+/// The example, copied to a folder of its own, so its runs keep their store there.
+fn counter(name: &str) -> PathBuf {
+    let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../hosts/toy/examples/counter");
+    let dir = std::env::temp_dir().join(format!("patina-toy-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("scripts")).unwrap();
+    std::fs::copy(from.join("patina.toml"), dir.join("patina.toml")).unwrap();
+    std::fs::copy(
+        from.join("scripts/counter.pta"),
+        dir.join("scripts/counter.pta"),
+    )
+    .unwrap();
+    dir
+}
+
+/// `patina-toy` with `args`: its exit code and what it printed.
+fn toy(args: &[&str]) -> (i32, String, String) {
+    let out = Command::new(env!("CARGO_BIN_EXE_patina-toy"))
+        .args(args)
+        .output()
+        .unwrap();
+    (
+        out.status.code().unwrap_or(-1),
+        String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n"),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+    )
+}
+
+#[test]
+fn the_counter_saves_its_count_between_runs() {
+    let dir = counter("runs");
+    let d = dir.to_str().unwrap();
+    let (code, first, err) = toy(&["run", d, "Counter.total"]);
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(
+        first,
+        "starting at 0\ntick 1: count 1\ntick 2: count 2\nevery other tick\n\
+         tick 3: count 3\n= 3\nstore Counter.count = 3\n"
+    );
+    let (_, second, _) = toy(&["run", d, "Counter.total", "--ticks", "1"]);
+    assert_eq!(
+        second,
+        "starting at 3\ntick 1: count 4\n= 4\nstore Counter.count = 4\n"
+    );
+    let (_, fresh, _) = toy(&["run", d, "--fresh", "--ticks", "0"]);
+    assert_eq!(fresh, "starting at 0\nstore Counter.count = 0\n");
+}
+
+#[test]
+fn check_build_and_a_mistake() {
+    let dir = counter("check");
+    let d = dir.to_str().unwrap();
+    assert_eq!(toy(&["check", d]).1, "counter: 1 script checked\n");
+    let (code, built, _) = toy(&["build", d]);
+    assert_eq!(code, 0);
+    assert!(built.starts_with("counter: built "), "{built}");
+    assert!(dir.join("target/counter.wasm").is_file());
+
+    std::fs::write(
+        dir.join("scripts/counter.pta"),
+        "actor Counter {\n    saved var count = 0\n    on tick {\n        count = \"no\"\n    }\n}\n",
+    )
+    .unwrap();
+    let (code, _, err) = toy(&["check", d]);
+    assert_eq!(code, 1);
+    assert!(err.starts_with("scripts/counter.pta:4:"), "{err}");
+
+    let (code, _, err) = toy(&["run", "--host", "manifold", d]);
+    assert_eq!(code, 2);
+    assert!(err.contains("no host `manifold` (it has: toy)"), "{err}");
+}

@@ -22,10 +22,11 @@ use std::time::{Duration, Instant};
 use patina_backend::{HostBackend, Linked, ShapeLedger};
 use patina_db::{Analysis, Db, ReloadShape, Stats};
 use patina_host::HostBundle;
-// bridge(stage 7): a mod folder is read as Manifold lays it out (its data, brains,
+// bridge(stage 8): a mod folder is read as Manifold lays it out (its data, brains,
 // blocks, screens and models; `mod.toml`'s `uses` and `[[extends]]`) and its backend
-// is made from an engine checkout. Stage 7's `patina-cli::main_with` takes a
-// `HostFactory` for each host, which finds its bundle and reads its folders.
+// is made from an engine checkout. The command line picks its host already
+// (`patina_cli::main_with`, `crate::host::ManifoldHost`); the session, its disk and
+// its watch move to `patina-cli` at the cut, over what a host reads of its folders.
 use patina_manifold::{Backend, ManifoldLinked};
 use patina_sema::Diagnostic;
 use patina_syntax::LineIndex;
@@ -532,8 +533,8 @@ struct DirAssets {
 impl Session {
     /// Manifold's backend, for what the session still reads of a mod folder as
     /// Manifold lays it out (its data files and brains, its release track).
-    // bridge(stage 7): a host's mod folder layout comes from its `HostFactory`
-    // (`patina-cli::main_with`); until then the command line is Manifold's.
+    // bridge(stage 8): a host's mod folder layout comes from its `HostFactory`
+    // when the session moves to `patina-cli`; until then the session is Manifold's.
     fn manifold(&self) -> &Backend {
         Backend::of(&*self.db.backend).expect("the command line builds Manifold mods")
     }
@@ -1346,8 +1347,8 @@ impl Session {
         for (rel, text) in &linked.data_files {
             self.write(&self.m.dir.join(rel), text.as_bytes())?;
         }
-        // bridge(stage 7): the contract summary and `[[extends]]` are Manifold's
-        // package; a host's own files come from its `HostFactory`.
+        // bridge(stage 8): the contract summary and `[[extends]]` are Manifold's
+        // package; a host's own files come from its `HostFactory` at the cut.
         self.write(
             &self.m.dir.join("contract.toml"),
             linked.manifold().contract_toml.as_bytes(),

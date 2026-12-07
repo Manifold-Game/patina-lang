@@ -648,6 +648,7 @@ name = "patina"
 version = "0.0.0"
 dependencies = [
  "patina-backend",
+ "patina-cli",
  "patina-db",
  "patina-host",
  "patina-ir",
@@ -668,6 +669,13 @@ dependencies = [
  "patina-host",
  "patina-ir",
  "patina-sema",
+ "patina-syntax",
+]
+
+[[package]]
+name = "patina-cli"
+version = "0.0.0"
+dependencies = [
  "patina-syntax",
 ]
 
@@ -817,6 +825,7 @@ name = "patina-toy"
 version = "0.0.0"
 dependencies = [
  "patina-backend",
+ "patina-cli",
  "patina-db",
  "patina-host",
  "patina-interp",

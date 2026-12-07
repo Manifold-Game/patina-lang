@@ -15,9 +15,12 @@
 //! - [`run`]: the runner, which drives a mod the toy's way ([`run::Plan`]: every
 //!   actor's `on start`, then ticks) on one of two tiers, the interpreter
 //!   ([`run::interp`]) or the built component's core module on wasmi
-//!   ([`run::wasm`]), which must agree.
+//!   ([`run::wasm`]), which must agree;
+//! - [`factory`]: the host on the command line, `patina-toy check|build|run`
+//!   (`patina_cli::main_with(&[&ToyHost])`).
 
 pub mod build;
+pub mod factory;
 pub mod run;
 
 use std::sync::Arc;

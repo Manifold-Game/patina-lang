@@ -7,8 +7,9 @@ use std::sync::{Arc, OnceLock};
 
 use patina_backend::HostBackend;
 use patina_db::Db;
-// bridge(stage 7): the fuzz corpus is Manifold mods, read as Manifold lays out
-// their data, against Manifold's backend; the toy host gives it a second host.
+// bridge(stage 8): the fuzz corpus is Manifold mods, read as Manifold lays out
+// their data, against Manifold's backend. At the cut its seeds are the toy's
+// (`conformance/core`) and its backend the toy's; Manifold keeps a corpus of its own.
 use patina_manifold::Backend;
 use patina_sema::Assets;
 
@@ -61,7 +62,8 @@ pub fn format(text: &str) -> Result<(), String> {
 
 /// The front end the engine-free stages check with (`patina_interp::front`):
 /// Manifold's prelude with no host's fail codes (`Fail`'s one case `other`).
-// bridge(stage 7): the toy host's prelude replaces Manifold's.
+// bridge(stage 8): the toy host's prelude (`patina_toy::ToyHost::front`) replaces
+// Manifold's when the corpus does: today's seeds write Manifold's words.
 pub fn front() -> patina_interp::front::Front {
     patina_interp::front::Front::new(
         patina_manifold::bindings::prelude_text(&["other".into()]),

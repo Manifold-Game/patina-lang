@@ -13,6 +13,7 @@ members = [
     "crates/patina-manifold",
     "crates/patina-db",
     "crates/patina-lsp",
+    "crates/patina-cli",
     "crates/patina",
     "crates/patina-corpus",
     "crates/patina-depth",

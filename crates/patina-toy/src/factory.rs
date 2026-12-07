@@ -1,0 +1,255 @@
+//! The toy host on the command line: [`patina_cli::HostFactory`] for `patina-toy`.
+//!
+//! ```text
+//! patina-toy check <dir>
+//! patina-toy build <dir>
+//! patina-toy run <dir> [<entry>] [--ticks <n>] [--fresh]
+//! ```
+//!
+//! A toy project is a folder whose `patina.toml` names the host:
+//!
+//! ```toml
+//! [package]
+//! name = "counter"
+//! host = "toy"
+//! ```
+//!
+//! and whose scripts are every `.pta` under `scripts/`. `check` checks them; `build`
+//! writes the component to `target/<name>.wasm`; `run` builds, then runs the core
+//! module on wasmi as the toy host does ([`crate::run`]): every actor's `on start`,
+//! `--ticks` ticks (3 unless named), then `<entry>`, printing what the run printed,
+//! the entry's answer and the store. The store is kept in `target/store.txt`
+//! between runs, so a `saved` var carries on; `--fresh` starts from an empty one.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use patina_cli::HostFactory;
+
+use crate::ToyHost;
+use crate::build::{Built, build, render};
+use crate::run::{self, Plan, Schedule};
+
+/// The commands, as the usage line lists them.
+const USAGE: &str = "check <dir>\nbuild <dir>\nrun <dir> [<entry>] [--ticks <n>] [--fresh]";
+
+/// How many ticks `run` runs unless `--ticks` says.
+const TICKS: u32 = 3;
+
+/// A toy project, read.
+struct Project {
+    dir: PathBuf,
+    name: String,
+    /// Each script by its path in the project (`scripts/main.pta`), and its text.
+    scripts: Vec<(String, String)>,
+}
+
+/// `[package]`'s value of `key` in a `patina.toml`: a `key = "value"` line.
+fn package_value(text: &str, key: &str) -> Option<String> {
+    let mut in_package = false;
+    for line in text.lines().map(str::trim) {
+        if line.starts_with('[') {
+            in_package = line == "[package]";
+            continue;
+        }
+        let Some((k, v)) = line.split_once('=') else {
+            continue;
+        };
+        if in_package && k.trim() == key {
+            return Some(v.trim().trim_matches('"').to_string());
+        }
+    }
+    None
+}
+
+/// Every `.pta` under `dir`, by its path from `root`, in order.
+fn scripts(root: &Path, dir: &Path, out: &mut Vec<(String, String)>) -> Result<(), String> {
+    let mut entries: Vec<PathBuf> = std::fs::read_dir(dir)
+        .map_err(|e| format!("{}: {e}", dir.display()))?
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .collect();
+    entries.sort();
+    for p in entries {
+        if p.is_dir() {
+            scripts(root, &p, out)?;
+        } else if p.extension().is_some_and(|x| x == "pta") {
+            let text = std::fs::read_to_string(&p).map_err(|e| format!("{}: {e}", p.display()))?;
+            let rel = p.strip_prefix(root).unwrap_or(&p);
+            let rel: Vec<String> = rel
+                .components()
+                .map(|c| c.as_os_str().to_string_lossy().into_owned())
+                .collect();
+            out.push((rel.join("/"), text));
+        }
+    }
+    Ok(())
+}
+
+impl Project {
+    fn read(dir: &Path) -> Result<Project, String> {
+        let manifest = dir.join("patina.toml");
+        let text = std::fs::read_to_string(&manifest)
+            .map_err(|e| format!("{}: {e}", manifest.display()))?;
+        let name = package_value(&text, "name")
+            .ok_or_else(|| format!("{}: `[package]` names no `name`", manifest.display()))?;
+        let mut found = Vec::new();
+        let at = dir.join("scripts");
+        if at.is_dir() {
+            scripts(dir, &at, &mut found)?;
+        }
+        if found.is_empty() {
+            return Err(format!("{}: no scripts under `scripts/`", dir.display()));
+        }
+        Ok(Project {
+            dir: dir.to_path_buf(),
+            name,
+            scripts: found,
+        })
+    }
+
+    /// The project built, or its diagnostics printed.
+    fn build(&self) -> Option<Built> {
+        let text = |path: &str| {
+            self.scripts
+                .iter()
+                .find(|(p, _)| p == path)
+                .map(|(_, t)| t.as_str())
+        };
+        match build(&self.name, &self.scripts) {
+            Ok(b) => {
+                for d in &b.warnings {
+                    eprintln!("{}", render(d, text));
+                }
+                Some(b)
+            }
+            Err(ds) => {
+                for d in &ds {
+                    eprintln!("{}", render(d, text));
+                }
+                None
+            }
+        }
+    }
+
+    fn store_path(&self) -> PathBuf {
+        self.dir.join("target/store.txt")
+    }
+
+    /// The store a run starts from: `key = value` lines.
+    fn store(&self) -> BTreeMap<String, i64> {
+        let text = std::fs::read_to_string(self.store_path()).unwrap_or_default();
+        text.lines()
+            .filter_map(|l| {
+                let (k, v) = l.split_once('=')?;
+                Some((k.trim().to_string(), v.trim().parse().ok()?))
+            })
+            .collect()
+    }
+
+    fn keep(&self, store: &BTreeMap<String, i64>) -> Result<(), String> {
+        let text: String = store.iter().map(|(k, v)| format!("{k} = {v}\n")).collect();
+        let path = self.store_path();
+        std::fs::create_dir_all(self.dir.join("target")).map_err(|e| e.to_string())?;
+        std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))
+    }
+}
+
+impl ToyHost {
+    fn run_command(self, cmd: &str, args: &[String]) -> Result<i32, String> {
+        let mut dir = None;
+        let mut entry = None;
+        let mut ticks = TICKS;
+        let mut fresh = false;
+        let mut it = args.iter();
+        while let Some(a) = it.next() {
+            match a.as_str() {
+                "--ticks" if cmd == "run" => {
+                    let n = it.next().ok_or("`--ticks` needs a count")?;
+                    ticks = n
+                        .parse()
+                        .map_err(|_| format!("`--ticks {n}` is no count"))?;
+                }
+                "--fresh" if cmd == "run" => fresh = true,
+                other if dir.is_none() => dir = Some(PathBuf::from(other)),
+                other if cmd == "run" && entry.is_none() => entry = Some(other.to_string()),
+                other => return Err(format!("`{cmd}` doesn't take `{other}`")),
+            }
+        }
+        let dir = dir.ok_or_else(|| format!("`{cmd}` needs a project's folder"))?;
+        let project = Project::read(&dir)?;
+        let Some(built) = project.build() else {
+            return Ok(1);
+        };
+        match cmd {
+            "check" => {
+                let n = project.scripts.len();
+                let s = if n == 1 { "" } else { "s" };
+                println!("{}: {n} script{s} checked", project.name);
+                Ok(0)
+            }
+            "build" => {
+                let out = project
+                    .dir
+                    .join("target")
+                    .join(format!("{}.wasm", project.name));
+                std::fs::create_dir_all(project.dir.join("target")).map_err(|e| e.to_string())?;
+                std::fs::write(&out, &built.linked.component)
+                    .map_err(|e| format!("{}: {e}", out.display()))?;
+                println!(
+                    "{}: built {} ({} bytes)",
+                    project.name,
+                    out.display(),
+                    built.linked.component.len()
+                );
+                Ok(0)
+            }
+            _ => {
+                let store = if fresh {
+                    BTreeMap::new()
+                } else {
+                    project.store()
+                };
+                let schedule = Schedule::of(&built.units)?;
+                let plan = Plan { ticks, call: entry };
+                let mut tier = run::wasm::Wasm::new(&built.linked.core, store)?;
+                let t = run::drive(&mut tier, &schedule, &plan)?;
+                print!("{}", t.render());
+                project.keep(&t.store)?;
+                Ok(if t.fault.is_some() { 1 } else { 0 })
+            }
+        }
+    }
+}
+
+impl HostFactory for ToyHost {
+    fn id(&self) -> &str {
+        crate::ID
+    }
+
+    fn claims(&self, dir: &Path) -> bool {
+        std::fs::read_to_string(dir.join("patina.toml"))
+            .ok()
+            .and_then(|t| package_value(&t, "host"))
+            .is_some_and(|h| h == crate::ID)
+    }
+
+    fn usage(&self) -> String {
+        format!("{USAGE}\n")
+    }
+
+    fn version(&self) -> String {
+        format!(
+            "host toy (contract {}, `toy:host@0.1.0`)\n",
+            self.bundle().description.contract_version
+        )
+    }
+
+    fn run(&self, cmd: &str, args: &[String]) -> Result<i32, String> {
+        match cmd {
+            "check" | "build" | "run" => self.run_command(cmd, args),
+            other => Err(format!(
+                "the toy host has no command `{other}`: it has check, build and run"
+            )),
+        }
+    }
+}

@@ -52,9 +52,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use patina_db::{Build, Db};
-// bridge(stage 7): the conformance ladder builds Manifold mods, read as Manifold
-// lays out their data (blocks, brains, models), against Manifold's backend; stage 7
-// gives it `conformance/core` and the toy host.
+// bridge(stage 8): the conformance ladder builds Manifold mods, read as Manifold
+// lays out their data (blocks, brains, models), against Manifold's backend, and moves
+// to Manifold at the cut. The core's own cases, `conformance/core`, run on the toy
+// host (`crates/patina-toy/tests/conformance.rs`).
 use patina_manifold::Backend;
 use patina_sema::surface::{KindClass, Words};
 use patina_sema::{Assets, Diagnostic, Interface};

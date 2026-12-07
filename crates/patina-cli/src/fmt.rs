@@ -15,6 +15,7 @@
 //! left as it is), or the command line is wrong.
 //!
 //! The formatting itself is `patina_syntax::format::format`, which the language server calls too.
+//! It needs no host, so every host's command has it ([`crate::main_with`]).
 
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
