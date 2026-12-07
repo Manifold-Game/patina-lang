@@ -14,12 +14,12 @@
 //! it calls or starts, as [`crate::purity`] works out what computes only. Each side is
 //! a list, sorted, and empty brackets when it is empty:
 //!
-//! - a var or a setting of the function's own component, by its name (`count`); of
-//!   another of the mod's components, by the component and its name
+//! - a var or a setting of the function's own unit, by its name (`count`); of
+//!   another of the mod's units, by the unit and its name
 //!   (`Gauge.level`); a block's properties, `block`;
 //! - a host member, by its type and name (`Entity.position`, `World.spawn`): a member
 //!   the host admits in `read` mode reads, any other changes, as for a score [H3];
-//! - an event it emits, `event opened`; a component it adds, `adds Frozen`; an amount
+//! - an event it emits, `event opened`; a unit it adds, `adds Frozen`; an amount
 //!   it makes, `Coins.mint`; `random`, which it reads;
 //! - another mod's function it calls, by that mod (`belts.Belt.push`): it reads when
 //!   that mod's surface says it computes only (or it reads a `pub var`), and changes
@@ -41,7 +41,7 @@ use crate::thir::{ConservedUse, ExprKind, MapOp, Node, Place, Stmt, walk};
 /// One thing a function reads or changes.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Thing {
-    /// A var or a setting of the mod's component `.0`, by its name.
+    /// A var or a setting of the mod's unit `.0`, by its name.
     Member(usize, String),
     /// Anything else, as the line says it.
     Named(String),
@@ -53,12 +53,12 @@ enum Thing {
 struct Found {
     reads: BTreeSet<Thing>,
     changes: BTreeSet<Thing>,
-    /// The mod's own functions it calls or starts: component, function.
+    /// The mod's own functions it calls or starts: unit, function.
     calls: BTreeSet<(usize, usize)>,
 }
 
-/// What function `func` of component `component` reads and changes, as its line
-/// says it (`@reads(…) @changes(…)`), for each of `bodies`, keyed by component and
+/// What function `func` of `unit` reads and changes, as its line
+/// says it (`@reads(…) @changes(…)`), for each of `bodies`, keyed by unit and
 /// function name.
 pub fn lines(
     units: &[UnitSig],
@@ -328,8 +328,8 @@ fn of_body(b: &BodyIn<'_>, units: &[UnitSig], prelude: &HostPrelude, remote: Rem
     out
 }
 
-/// A var or a setting of component `c`: the mod's own by its index (named against
-/// the function's component when the line is said), a dependency's by its mod.
+/// A var or a setting of unit `c`: the mod's own by its index (named against
+/// the function's unit when the line is said), a dependency's by its mod.
 fn member(units: &[UnitSig], c: usize, name: &str) -> Thing {
     match units.get(c).and_then(|c| c.foreign.as_ref()) {
         Some(module) => Thing::Named(format!("{module}.{}.{name}", units[c].name)),

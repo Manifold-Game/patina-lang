@@ -12,7 +12,7 @@ use crate::surface::{KindClass, Words};
 use crate::ty::Ty;
 
 /// What a contract mod (`kind = "contract"` in `mod.toml`) may hold: traits, enums and
-/// structs, the vocabulary two mods agree on, and no code. A component of any kind,
+/// structs, the vocabulary two mods agree on, and no code. A unit of any kind,
 /// an `extend`, an amount, a data kind, a host item or a struct's function is an error
 /// (P0448) [X2; crossmod-1]. A trait's default stays: it is compiled into each
 /// offerer.
@@ -67,7 +67,7 @@ pub fn contract_check(tree: &SyntaxNode, host: Words<'_>) -> Vec<crate::Diagnost
     out
 }
 
-/// P0449 where a mod's own files name a type or component its dependency marks
+/// P0449 where a mod's own files name a type or unit its dependency marks
 /// `deprecated("…")` [X6; crossmod-1 I]. A name the mod declares itself is its own.
 /// (A deprecated function or event is warned where it is called or heard.)
 pub fn deprecated_uses(
@@ -127,9 +127,9 @@ pub fn deprecated_uses(
     out
 }
 
-/// P0621 where a mod's own files name a type or component of an optional dependency
+/// P0621 where a mod's own files name a type or unit of an optional dependency
 /// outside an `if mod` block for it [X5; crossmod-1 O]: when the mod isn't loaded the
-/// name is nothing. A component's `needs` of one is outside every block. A name the
+/// name is nothing. A unit's `needs` of one is outside every block. A name the
 /// mod declares itself is its own.
 pub fn optional_uses(
     prelude: &crate::prelude::HostPrelude,
@@ -162,7 +162,7 @@ pub fn optional_uses(
         f: &mut dyn FnMut(&'a SyntaxToken, bool, &[String]),
     ) {
         use patina_syntax::{SyntaxElement as E, SyntaxKind as K};
-        // A name declares, except one a `with` lists: that names a component
+        // A name declares, except one a `with` lists: that names a unit
         // (`Player with Purse`).
         let inside = inside || node.kind == K::Name;
         // `if mod x { … }`: its block, and nothing after it, is x's.
@@ -242,7 +242,7 @@ pub fn optional_uses(
 }
 
 /// A function a dependency's surface lists: a `pub fn` of one of its `pub`
-/// components, its signature as the mod being built names its types, and whether
+/// units, its signature as the mod being built names its types, and whether
 /// it computes only [H3, X4]: what a call of it from this mod does, and what the
 /// host's rules may name of it. Its body stays with its mod.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]

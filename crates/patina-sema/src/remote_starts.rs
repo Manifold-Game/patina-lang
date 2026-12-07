@@ -2,9 +2,9 @@
 //! arm of `wait first`) [X4, M3; lists-seams S4, S5].
 //!
 //! The checker writes such a call as a start, or a call, of a function of the
-//! caller's own component whose index isn't known yet ([`PENDING`]), its one argument
+//! caller's own unit whose index isn't known yet ([`PENDING`]), its one argument
 //! the dependency's call as written. [`add`] makes that function, one for each
-//! component and dependency function: it takes the entity the call is made on and
+//! unit and dependency function: it takes the entity the call is made on and
 //! the call's arguments, makes the call and waits with it (a waiting
 //! [`ExprKind::RemoteCall`], the host's `call-waiting`), and gives back what it gives.
 //! Then the start or the race is of a function of the mod's own: the started `Task` is
@@ -19,16 +19,16 @@ use crate::thir::{BodyKind, Expr, ExprKind, Local, LocalId, Mut, Stmt, TypedBody
 /// The function index the checker writes before [`add`] has made the function.
 pub const PENDING: usize = usize::MAX;
 
-/// The function component `component` makes for its started or raced calls of the
+/// The function `unit` makes for its started or raced calls of the
 /// dependency's function `callee` (its qualified name).
 pub fn wrapper_name(unit: &str, callee: &str) -> String {
     format!("{unit}.{}~started", callee.replace(['.', ':'], "_"))
 }
 
-/// Make the function each pending start or call names, in the component of the
+/// Make the function each pending start or call names, in the unit of the
 /// body it is written in, and give every pending start or call its index and its
 /// arguments (the entity, then the call's own). The new functions, with their
-/// bodies (the component's index, the function's, the body).
+/// bodies (the unit's index, the function's, the body).
 pub fn add(units: &mut [UnitSig], bodies: &mut [&mut TypedBody]) -> Vec<(usize, usize, TypedBody)> {
     let mut out: Vec<(usize, usize, TypedBody)> = Vec::new();
     for body in bodies.iter_mut() {
@@ -83,7 +83,7 @@ pub fn add(units: &mut [UnitSig], bodies: &mut [&mut TypedBody]) -> Vec<(usize, 
     out
 }
 
-/// The function `wrapper` of component `ci`: dependency function `df` of component
+/// The function `wrapper` of unit `ci`: dependency function `df` of unit
 /// `dc` called on the entity it is given, waited on, its result given back.
 #[allow(clippy::too_many_arguments)]
 fn make(

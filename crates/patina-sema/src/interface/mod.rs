@@ -42,14 +42,14 @@ use crate::surface::{KindClass, SideRole, Words};
 /// refused (P0230).
 pub const INTERNAL: &str = "// internal fn ";
 
-/// How the surface marks a `sync(viewers)` var of any of the mod's components, `pub`
+/// How the surface marks a `sync(viewers)` var of any of the mod's units, `pub`
 /// or not, on a line of its own after the declarations: `// viewers Auction.bids`.
 /// Only the players the server opened a screen for have one, so a dependent's client
 /// code opening a screen that shows it is refused (P0891) [A5; the owner's decision,
 /// 2026-12-05]. A comment: it names a var, never declares one.
 pub const VIEWERS: &str = "// viewers ";
 
-/// The `sync(viewers)` vars a surface marks ([`VIEWERS`]), by component and var name.
+/// The `sync(viewers)` vars a surface marks ([`VIEWERS`]), by unit and var name.
 pub fn viewers_vars(text: &str) -> BTreeSet<(String, String)> {
     text.lines()
         .filter_map(|l| l.trim().strip_prefix(VIEWERS))
@@ -203,7 +203,7 @@ impl Interface {
     /// The surface of `module`, from its scripts: each `(path, text, tree)`, in
     /// path order. Positions and private items leave no trace in it, so an edit
     /// that changes nothing `pub` gives the same surface. `computes` are the
-    /// functions that compute only, by component and function name, from the
+    /// functions that compute only, by unit and function name, from the
     /// mod's check ([`crate::purity`]); a function not among them is taken to
     /// change things.
     pub fn of(
@@ -236,7 +236,7 @@ impl Interface {
     ) -> Interface {
         let mut text = String::new();
         // The mod's own traits that aren't `pub`: a dependent can't name them, so a
-        // component's or a struct's offer of one stays off its surface.
+        // unit's or a struct's offer of one stays off its surface.
         let private_traits: BTreeSet<String> = files
             .iter()
             .filter_map(|(_, _, tree)| ast::SourceFile::cast(tree))
@@ -302,10 +302,10 @@ impl Interface {
                 item.push('}');
                 items.push((s.range().start, item));
             }
-            // A `pub` component, with its `pub` events and its `pub` functions as
+            // A `pub` unit, with its `pub` events and its `pub` functions as
             // signatures: what a dependent names, hears and calls, and what its
             // brain file may name [H2, X4]. Their code stays with the mod. A `pub`
-            // component with neither is still on the surface: a dependent names it
+            // unit with neither is still on the surface: a dependent names it
             // (`with Hinge`) [K2e, K2b; base-lib-1].
             for c in host.items(sf, KindClass::Attached) {
                 let is_pub = c.is_pub();
@@ -316,7 +316,7 @@ impl Interface {
                 let word = c.word().map_or("", |w| w.text.as_str());
                 let mut fns = String::new();
                 for m in c.members() {
-                    // A setting, as it is written: a component's settings are its data
+                    // A setting, as it is written: a unit's settings are its data
                     // face, which other mods' data sets and a gizmo for it ties handles
                     // to [E5; ladder-on-base C2]. Game code in a dependent doesn't read
                     // them: its calls reach functions and `pub var`s only.
@@ -491,7 +491,7 @@ impl Interface {
                 text.push_str("\n\n");
             }
         }
-        // Each component's `sync(viewers)` vars, `pub` or not: a dependent's client
+        // Each unit's `sync(viewers)` vars, `pub` or not: a dependent's client
         // code opens no screen that shows one [A5].
         let mut viewers: Vec<String> = Vec::new();
         for (_, _, tree) in files {

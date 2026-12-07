@@ -1,11 +1,11 @@
-//! A component's state frame: where each var and setting lives in linear memory while
+//! A unit's state frame: where each var and setting lives in linear memory while
 //! a run is working on it. The host backend fills the frame from the engine's parts
 //! before a handler runs and writes it back after; code reads and writes the frame.
 //! Every slot is eight bytes: an int is an `i64`, a float or quantity an `f64`, a bool
 //! or enum case an `i32`, a string, asset key or part name its pointer and length as
 //! two `i32`s. Vars come first, then settings.
 //!
-//! A component with a map or list var has one more slot at the end: which vars the run has
+//! A unit with a map or list var has one more slot at the end: which vars the run has
 //! written ([`FrameLayout::dirty`]), a bit a var (`1 << (var % 64)`). Writing a part
 //! back re-encodes it to see whether it changed, which for a map is the whole map; a
 //! part none of whose vars was written is left as it is instead. A bit is never
@@ -28,7 +28,7 @@ pub struct FrameLayout {
     /// How many of the slots are vars; the settings follow.
     pub vars: usize,
     pub size: u32,
-    /// Where the vars the run wrote are marked, in a component with a map or list
+    /// Where the vars the run wrote are marked, in a unit with a map or list
     /// var.
     pub dirty: Option<u32>,
     /// A frame of a unit of the tool class ([`KindClass::Tool`], Manifold's brush)

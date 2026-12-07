@@ -29,7 +29,7 @@ const NOT_PATINA: &str = patina_syntax::NOT_PATINA;
 pub struct ReplicateSpec {
     pub range: TextRange,
     /// `None` for no word in brackets; the meaning the profile gives a listed word
-    /// (`owner`, `viewers`), else the word as written (a component's name).
+    /// (`owner`, `viewers`), else the word as written (a unit's name).
     pub audience: Option<String>,
 }
 
@@ -240,8 +240,8 @@ impl<'p> Words<'p> {
 ///
 /// | Role | Neutral noun | What it is | Manifold's |
 /// |---|---|---|---|
-/// | `holder` | unit | a declaration whose members code runs on a carrier | component |
-/// | `holders` | units | the plural | components |
+/// | `holder` | unit | a declaration whose members code runs on a carrier | unit |
+/// | `holders` | units | the plural | units |
 /// | `carrier` | entity | what carries holders | entity |
 /// | `host` | host | the host, as code qualifies its own types (`engine.Aim`) | engine |
 /// | `host's` | host's | the host as an owner ("the engine's `Aim`") | engine's |
@@ -280,7 +280,7 @@ pub const NOUNS: &[(&str, &str)] = &[
     ("local action help", "handle it in local code"),
 ];
 
-/// `noun` with its article, as a message says it: "a component", "an entity". A
+/// `noun` with its article, as a message says it: "a unit", "an entity". A
 /// noun that starts with `u` takes "a" ("a unit"): a host whose noun is said
 /// otherwise gives the phrase as a role of its own.
 pub fn a(noun: &str) -> String {

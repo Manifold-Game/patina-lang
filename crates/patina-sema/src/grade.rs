@@ -16,7 +16,7 @@
 //! - **internal:** the surface is the same.
 //!
 //! A `pub type` alias is graded by the type it spells out, every alias it names
-//! spelled out and its components a set [F12, F16]: one gone (or no longer `pub`) or
+//! spelled out and its units a set [F12, F16]: one gone (or no longer `pub`) or
 //! naming another type is breaking, one added compatible, and one written another way
 //! that spells out the same type (`Entity with Mood, Stats` for `Entity with Stats,
 //! Mood`) compatible.
@@ -63,10 +63,10 @@ struct Item {
     /// What it is, as said in words (`struct`, `enum`).
     kind: String,
     /// Its parts by name: a struct's fields, an enum's cases, a trait's functions and
-    /// events, a component's functions, events and vars. A part's text is what is
+    /// events, a unit's functions, events and vars. A part's text is what is
     /// compared; whether it has a default says whether adding it breaks.
     parts: BTreeMap<String, (String, bool)>,
-    /// The rest of its head (what a component offers, an amount's line, the type an
+    /// The rest of its head (what a unit offers, an amount's line, the type an
     /// alias spells out).
     head: String,
     /// A type alias as written, spaces collapsed: written another way, with the same
@@ -208,7 +208,7 @@ fn items(text: &str, host: Words<'_>) -> BTreeMap<String, Item> {
             },
         );
     }
-    // A component, with what it offers, and each line of its body: a function's
+    // A unit, with what it offers, and each line of its body: a function's
     // signature with its marks, an event, a var.
     for c in host.items(sf, KindClass::Attached) {
         let Some(name) = c.name() else { continue };
@@ -317,7 +317,7 @@ fn after_modifiers<'a>(host: Words<'_>, mut rest: &'a str) -> &'a str {
 }
 
 /// Written type `t` spelled out: each alias of `aliases` it names replaced by the
-/// type that alias names, its components and theirs a set, sorted (`Critter with
+/// type that alias names, its units and theirs a set, sorted (`Critter with
 /// Stone` is `Entity with Mood, Stats, Stone`). An alias naming itself stays a name.
 fn spelled(
     aliases: &BTreeMap<String, ast::TypeRef<'_>>,

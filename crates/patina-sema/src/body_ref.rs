@@ -1,6 +1,6 @@
 //! Which body of a holder a checked, lowered or linked function is.
 
-/// Which body of a component (or any holder: a block, an item kind, a struct's
+/// Which body of a unit (or any holder: a block, an item kind, a struct's
 /// functions) a function is. The database keys its checked and lowered bodies by it,
 /// a backend links them by it, a host's checker rules ([`crate::dialect`]) see the
 /// mod's bodies by it, and the language server finds what a body's code says by it.
@@ -10,7 +10,7 @@ pub enum BodyRef {
     Handler(usize),
     /// A function, by its place in the holder's functions.
     Fn(usize),
-    /// The component's `upgrade(old)` [O5].
+    /// The unit's `upgrade(old)` [O5].
     Upgrade,
     /// A function a host's rules made for the holder, by the host's own count
     /// ([`crate::dialect::Dialect::made_bodies`]): Manifold's for a setting or `var`

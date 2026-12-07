@@ -7,20 +7,20 @@
 //! and the checker types only what does. The server runs that check
 //! ([`crate::server`]); this module reads its [`Analysis`].
 //!
-//! - **Members** by the receiver's type: a component's vars, settings and functions;
+//! - **Members** by the receiver's type: a unit's vars, settings and functions;
 //!   the host's members on a type (an entity's on a player's body), and the
-//!   components an entity can carry; a struct's fields and the functions an `extend`
+//!   units an entity can carry; a struct's fields and the functions an `extend`
 //!   gives it; a trait's functions; a list's. Only what the code at the cursor may
 //!   call: a brush's members (`edit`, `area.scatter`) in a brush, a gizmo's
 //!   (`handle`) in a gizmo, and in a brush only what the editor's sandbox has [E1].
 //! - **Cases** of an enum where the type is known: in a match arm, an argument, after
 //!   `==`, `!=` or `=`, after the enum's name (`Axis.`).
 //! - **Asset keys** from the catalog, of the kind the argument takes when it is known.
-//! - **Events** after `on`: the host's, and those of the components a component
+//! - **Events** after `on`: the host's, and those of the units a unit
 //!   needs (`hinge.opened`); in editor code its one event (a brush's `stroke`, a
 //!   gizmo's `draw`), which no other code hears.
 //! - **Names** in scope: the body's locals declared above the cursor, the
-//!   component's members, the host's functions, the types.
+//!   unit's members, the host's functions, the types.
 //! - **Signature help**: the call around the cursor, its parameters and which one
 //!   the cursor is in (by position, or by its label).
 
@@ -392,7 +392,7 @@ pub fn members(a: &Analysis, ty: Ty, code: Option<&UnitSig>) -> Vec<Item> {
         };
         out.push(Item::new(m.name.clone(), k, nav::host_sig(m, &cx)).doc(Some(m.doc.clone())));
     }
-    // The components an entity can carry: `player.CoinPurse`.
+    // The units an entity can carry: `player.CoinPurse`.
     if ty.fits(a.prelude.carrier()) {
         for c in a.units.iter().filter(|c| c.is_attached()) {
             out.push(Item::new(
@@ -440,7 +440,7 @@ fn op_item(op: nav::Op) -> Item {
 fn unit_members(a: &Analysis, c: &UnitSig, out: &mut Vec<Item>) {
     let cx = a.names();
     // What the host's rules let the unit's code read of its own (Manifold's gizmo
-    // reads its component's settings and not its vars, P0959, nor a setting that
+    // reads its unit's settings and not its vars, P0959, nor a setting that
     // names an asset, P0969) [rung 18].
     for v in c.vars.iter().filter(|v| offers(a, Some(c), Offer::Var(v))) {
         out.push(
@@ -537,7 +537,7 @@ pub fn asset_kind(a: &Analysis, ty: Ty) -> Option<String> {
     a.prelude.types.get(h.id as usize)?.asset_kind.clone()
 }
 
-/// The component whose body holds `offset` in the file `rel`.
+/// The unit whose body holds `offset` in the file `rel`.
 pub fn unit_at<'a>(a: &'a Analysis, rel: &str, offset: u32) -> Option<&'a UnitSig> {
     a.bodies
         .iter()
@@ -545,7 +545,7 @@ pub fn unit_at<'a>(a: &'a Analysis, rel: &str, offset: u32) -> Option<&'a UnitSi
         .map(|(_, _, b, _)| &a.units[b.unit_index as usize])
         .next()
         .or_else(|| {
-            // Between members: the component around the cursor.
+            // Between members: the unit around the cursor.
             let tree = &a.files.iter().find(|(p, ..)| p == rel)?.2.tree;
             let sf = patina_syntax::ast::SourceFile::cast(tree)?;
             // The host's declaration around it. One declared for a type (`gizmo for
@@ -568,8 +568,8 @@ fn offers(a: &Analysis, code: Option<&UnitSig>, offer: Offer<'_>) -> bool {
     a.backend.dialect().offers(code, offer)
 }
 
-/// The events a handler of the component around `offset` can hear: the host's, and
-/// those of the components it needs (`hinge.opened`). Editor code hears its own
+/// The events a handler of the unit around `offset` can hear: the host's, and
+/// those of the units it needs (`hinge.opened`). Editor code hears its own
 /// event alone, and no other code hears it [E2, E5].
 pub fn events(a: &Analysis, rel: &str, offset: u32) -> Vec<Item> {
     let cx = a.names();
@@ -669,7 +669,7 @@ pub fn events(a: &Analysis, rel: &str, offset: u32) -> Vec<Item> {
 }
 
 /// The names in scope at `offset` in `rel`: the body's locals declared above it, the
-/// component's members, the host's functions and the types.
+/// unit's members, the host's functions and the types.
 pub fn names(a: &Analysis, rel: &str, offset: u32) -> Vec<Item> {
     let cx = a.names();
     let mut out = Vec::new();
@@ -701,7 +701,7 @@ pub fn names(a: &Analysis, rel: &str, offset: u32) -> Vec<Item> {
     let comp = unit_at(a, rel, offset);
     if let Some(c) = comp {
         unit_members(a, c, &mut out);
-        // The host's functions on the component's entity, called bare
+        // The host's functions on the unit's entity, called bare
         // (`play_sound(…)`).
         if c.is_attached() || c.is(KindClass::PerHandle) {
             for m in a.prelude.members.iter().filter(|m| {
@@ -1116,7 +1116,7 @@ fn fn_sig(a: &Analysis, c: &UnitSig, f: &patina_sema::FnSig) -> Sig {
     sig
 }
 
-/// The function `name` called on no value, at `offset` of `rel`: the component's own,
+/// The function `name` called on no value, at `offset` of `rel`: the unit's own,
 /// the host's, a struct's literal.
 pub fn sig_named(a: &Analysis, rel: &str, offset: u32, name: &str) -> Option<Sig> {
     let cx = a.names();

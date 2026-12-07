@@ -1,19 +1,19 @@
-//! Rename [C5, dec:523-528; compiler-fixes]: a component, a component's var, or a
-//! component's function, renamed everywhere the mod names it.
+//! Rename [C5, dec:523-528; compiler-fixes]: a unit, a unit's var, or a
+//! unit's function, renamed everywhere the mod names it.
 //!
 //! - **The scripts**: every name in the mod's own files that goes to the same
 //!   declaration ([`nav::definition`]), inside text's `{…}` too, so a local or
-//!   another component's member of the same name is left alone. An `upgrade`'s reads
+//!   another unit's member of the same name is left alone. An `upgrade`'s reads
 //!   of `old.<var>` are the released shape's names and are left as they are.
-//! - **The screens** (`.ui.ron`): a bound path names a component by its key
+//! - **The screens** (`.ui.ron`): a bound path names a unit by its key
 //!   (`e/game:quest_progress.open`, `all(game:score, by: points)`, a block's
 //!   `game:jar--public`), so the key and the var follow.
 //! - **The brain files** (`Script("…")`, H2): a name that goes to the var or the
 //!   function, bare, `Magpie.shininess` or `world.Seasons.grazing_factor`, and the
-//!   component's name in the last two. A bare name the new name would make two
-//!   components' is written with its component (`Magpie.glint`).
+//!   unit's name in the last two. A bare name the new name would make two
+//!   units' is written with its unit (`Magpie.glint`).
 //! - **The archetypes** (`data/archetypes/*.ron`, and patches of archetypes): a
-//!   renamed component's keys, its parts' too (`game:magpie--settings`,
+//!   renamed unit's keys, its parts' too (`game:magpie--settings`,
 //!   `game:magpie--public`), so a creature still carries it; a creature a game saved
 //!   keeps the old key, and the rename warns of it [the owner's decision, 2026-12-05].
 //!   A renamed var's field where they set it (`"game:sign--public": (label: …)`, a
@@ -21,17 +21,17 @@
 //!   lands; a saved creature's value follows by the var's `was` [the owner's
 //!   decision, 2026-12-05].
 //! - **The data files** (a quest's `Check(Script("world.Homes.has_bed"))`, Q1): a
-//!   renamed function's name, and a renamed component's, as in the brain files [the
+//!   renamed function's name, and a renamed unit's, as in the brain files [the
 //!   owner's decision, 2026-12-05].
 //! - **Saved values**: a renamed var gets `was <old name>`, newest first, so a game's
 //!   saved values load into it (dec:3188, "the studio's Rename adds it"). A renamed
-//!   component keeps no saved values yet (the engine's D10): the rename says so.
+//!   unit keeps no saved values yet (the engine's D10): the rename says so.
 //! - **Settings** [A1; the owner's decision, 2026-12-05]: a setting is renamed as a
 //!   var is, its `was` written the same way, so a placed thing's saved value of it
 //!   carries over; the archetypes' fields of the settings part
 //!   (`"game:lamp--settings": (reach: …)`) follow.
 //!
-//! Anything else under the cursor (a local, a type that isn't a component, a
+//! Anything else under the cursor (a local, a type that isn't a unit, a
 //! dependency's) can't be renamed yet: the server says which.
 
 use std::collections::BTreeMap;
@@ -42,7 +42,7 @@ use patina_syntax::{SyntaxKind as K, SyntaxNode, SyntaxToken, TextRange};
 
 use crate::nav::{self, Place, holds};
 
-/// What a rename renames: a component of the mod, one of its vars, settings or
+/// What a rename renames: a unit of the mod, one of its vars, settings or
 /// functions, by index into [`Analysis::units`] and its vars, settings or
 /// functions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -220,7 +220,7 @@ fn name_of(a: &Analysis, what: What) -> &str {
     }
 }
 
-/// A var or a setting of a component, as the part that holds it counts it: the
+/// A var or a setting of a unit, as the part that holds it counts it: the
 /// var's index, or the setting's in the settings part.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Slot {
@@ -506,7 +506,7 @@ fn was_clause(
     }
 }
 
-/// The screens' bound paths that name the component, or its var.
+/// The screens' bound paths that name the unit, or its var.
 fn views(a: &Analysis, what: What, old: &str, new: &str, out: &mut Renamed) {
     let ci = match what {
         What::Unit(ci) | What::Var(ci, _) | What::Setting(ci, _) | What::Fn(ci, _) => ci,
@@ -587,7 +587,7 @@ fn word_at(s: &str, w: &str) -> bool {
         .is_some_and(|rest| !rest.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_'))
 }
 
-/// A function the component's own source writes, not one the build makes (a
+/// A function the unit's own source writes, not one the build makes (a
 /// getter, a held value's, a default's or a handler's): what a brain file and a
 /// rename can name.
 fn own_fn(f: &patina_sema::items::FnSig) -> bool {
@@ -613,7 +613,7 @@ enum Member {
     Setting(usize),
 }
 
-/// A `Script("…")` name of the mod's own, in parts: the component it writes (with
+/// A `Script("…")` name of the mod's own, in parts: the unit it writes (with
 /// where that starts in the name) and the member's name (and where it starts).
 /// `None` for another mod's (`base-logic:flee_score`).
 struct SlotName<'s> {
@@ -641,8 +641,8 @@ fn slot_name(name: &str) -> Option<SlotName<'_>> {
     })
 }
 
-/// The component a slot's name goes to, and its member, as the brain check
-/// resolves it [H2]: the component it writes, or the one component of the mod that
+/// The unit a slot's name goes to, and its member, as the brain check
+/// resolves it [H2]: the unit it writes, or the one unit of the mod that
 /// has a bare name.
 fn slot_target(a: &Analysis, n: &SlotName<'_>) -> Option<(usize, Option<Member>)> {
     let mine = |c: &UnitSig| c.foreign.is_none() && c.is_attached();
@@ -685,7 +685,7 @@ fn slots(a: &Analysis) -> Vec<(&str, &patina_sema::brains::Slot)> {
         .collect()
 }
 
-/// What the cursor is on in a brain file's `Script("…")`: the component part of
+/// What the cursor is on in a brain file's `Script("…")`: the unit part of
 /// `Magpie.shininess`, or the member it names.
 fn brain_slot(a: &Analysis, rel: &str, offset: u32) -> Option<(TextRange, What)> {
     let (_, slot) = slots(a)
@@ -709,10 +709,10 @@ fn brain_slot(a: &Analysis, rel: &str, offset: u32) -> Option<(TextRange, What)>
     }
 }
 
-/// The brain files' names that go to what is renamed [H2]: a component's name
+/// The brain files' names that go to what is renamed [H2]: a unit's name
 /// where a slot writes it, a var's or a function's where a slot names it. A bare
-/// name another component would also have after the rename is written with its
-/// component, as the brain check asks (P0481).
+/// name another unit would also have after the rename is written with its
+/// unit, as the brain check asks (P0481).
 fn brains(a: &Analysis, what: What, old: &str, new: &str, out: &mut Renamed) {
     let (ci, member) = match what {
         What::Unit(ci) => (ci, None),
@@ -758,8 +758,8 @@ fn brains(a: &Analysis, what: What, old: &str, new: &str, out: &mut Renamed) {
     }
 }
 
-/// The archetype files' keys that name component `ci` of the mod, each with where
-/// its component's name is in it: its own key and its parts'
+/// The archetype files' keys that name unit `ci` of the mod, each with where
+/// its unit's name is in it: its own key and its parts'
 /// (`game:magpie--settings`), as a map's key or a patch's path names them
 /// ([`patina_backend::DataFiles::archetype_keys`]). A key written with escapes isn't
 /// its text: left alone.
@@ -793,7 +793,7 @@ fn archetype_keys(a: &Analysis, ci: usize) -> Vec<(&str, TextRange, &str)> {
     out
 }
 
-/// The archetypes' keys that name the renamed component, renamed with it [the
+/// The archetypes' keys that name the renamed unit, renamed with it [the
 /// owner's decision, 2026-12-05]: the keys it had, for the warning that a saved
 /// creature keeps them.
 fn archetypes(a: &Analysis, ci: usize, new: &str, out: &mut Renamed) -> Vec<String> {
@@ -808,8 +808,8 @@ fn archetypes(a: &Analysis, ci: usize, new: &str, out: &mut Renamed) -> Vec<Stri
     keys
 }
 
-/// What the cursor is on in an archetype file: the component's name in a key of
-/// one of the mod's components (`game:magpie--settings`).
+/// What the cursor is on in an archetype file: the unit's name in a key of
+/// one of the mod's units (`game:magpie--settings`).
 fn archetype_key(a: &Analysis, rel: &str, offset: u32) -> Option<(TextRange, What)> {
     (0..a.units.len()).find_map(|ci| {
         archetype_keys(a, ci)
@@ -819,7 +819,7 @@ fn archetype_key(a: &Analysis, rel: &str, offset: u32) -> Option<(TextRange, Wha
     })
 }
 
-/// The archetype files' field names that set var or setting `slot` of component
+/// The archetype files' field names that set var or setting `slot` of unit
 /// `ci`: in a value of the part that holds it (`"game:sign--public": (label: …)`,
 /// `"game:lamp--settings": (reach: …)`), or a patch's path step after that part
 /// ([`patina_backend::DataFiles::archetype_fields`]) [the owner's decisions, 2026-12-05;
@@ -864,7 +864,7 @@ fn archetype_fields(a: &Analysis, ci: usize, slot: Slot) -> Vec<(&str, TextRange
 }
 
 /// What the cursor is on in an archetype file: a field that sets a var or a setting
-/// of one of the mod's components (`label` in `"game:sign--public": (label: …)`,
+/// of one of the mod's units (`label` in `"game:sign--public": (label: …)`,
 /// `reach` in `"game:lamp--settings": (reach: …)`).
 fn archetype_field(a: &Analysis, rel: &str, offset: u32) -> Option<(TextRange, What)> {
     a.units.iter().enumerate().find_map(|(ci, c)| {
@@ -880,7 +880,7 @@ fn archetype_field(a: &Analysis, rel: &str, offset: u32) -> Option<(TextRange, W
 }
 
 /// A `Script("world.<Component>.<function>")` a data file writes that names one of
-/// the mod's components [Q1]: its file, the component, and where the component's
+/// the mod's units [Q1]: its file, the unit, and where the unit's
 /// name and the function's are in the file, with the function's name. A name
 /// written with escapes isn't its text: left alone.
 struct DataScript<'a> {
@@ -923,7 +923,7 @@ fn data_script_names(a: &Analysis) -> Vec<DataScript<'_>> {
     out
 }
 
-/// The function a data file's script names, by index into its component's.
+/// The function a data file's script names, by index into its unit's.
 fn data_script_fn(a: &Analysis, s: &DataScript<'_>) -> Option<usize> {
     a.units[s.ci]
         .fns
@@ -932,7 +932,7 @@ fn data_script_fn(a: &Analysis, s: &DataScript<'_>) -> Option<usize> {
 }
 
 /// The data files' `Script("…")` names that go to what is renamed, as the brain
-/// files' do [Q1; the owner's decision, 2026-12-05]: a component's name where one
+/// files' do [Q1; the owner's decision, 2026-12-05]: a unit's name where one
 /// writes it, a function's where one names it. A var is no `Script`'s.
 fn data_scripts(a: &Analysis, what: What, old: &str, new: &str, out: &mut Renamed) {
     for s in data_script_names(a) {
@@ -951,7 +951,7 @@ fn data_scripts(a: &Analysis, what: What, old: &str, new: &str, out: &mut Rename
 }
 
 /// What the cursor is on in a data file's `Script("world.Homes.has_bed")`: the
-/// component's name, or the function's.
+/// unit's name, or the function's.
 fn data_slot(a: &Analysis, rel: &str, offset: u32) -> Option<(TextRange, What)> {
     let names = data_script_names(a);
     let s = names

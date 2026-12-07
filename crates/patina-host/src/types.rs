@@ -170,7 +170,7 @@ pub enum Slot {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum HandleRole {
     /// What the host's units are on (`"carrier"`): the type of a unit's holder, which
-    /// a component of the mod on another one is carried as. At most one.
+    /// a unit of the mod on another one is carried as. At most one.
     Carrier,
     /// The carrier narrowed (`"narrowed"`): a value of it is a carrier too, and a
     /// match on a carrier narrows to it (Manifold's `Player`, whose body is an

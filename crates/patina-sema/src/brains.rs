@@ -14,7 +14,7 @@
 //! mod declares; the engine is the authority on everything else in the file.
 //!
 //! The checks both ways are Manifold's (its dialect): what each
-//! `Script(…)` names, what each component learns of its brains, and the getters the
+//! `Script(…)` names, what each unit learns of its brains, and the getters the
 //! compiler makes for a target.
 // bridge(stage 4): these definition types move to the host with the checker's
 // memory and script rules that still read them.
@@ -34,7 +34,7 @@ pub enum SlotShape {
     Target,
     /// A step of a state: a function giving `Outcome`, which may wait.
     Task,
-    /// An impulse's or a transition's event: an `event` the component declares.
+    /// An impulse's or a transition's event: an `event` the unit declares.
     Event,
 }
 
@@ -377,9 +377,9 @@ pub fn archetypes_running(assets: &Assets, key: &str) -> Vec<String> {
 pub const ARCHETYPE_BRAIN: &str = "archetype_brain";
 pub const ARCHETYPE_BRAIN_PATCH: &str = "archetype_brain_patch";
 
-// ---- What a component learns of the brain files [H2] -------------------------------
+// ---- What a unit learns of the brain files [H2] -------------------------------
 
-/// The member of a component a brain file names [H2].
+/// The member of a unit a brain file names [H2].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum HookMember {
     Fn(usize),
@@ -399,7 +399,7 @@ pub enum Candidate {
     Drop,
 }
 
-/// One place a brain file names a member of a component [H2].
+/// One place a brain file names a member of a unit [H2].
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct HookUse {
     /// The name as the brain file writes it: `shininess`, `Magpie.shininess`.
@@ -413,7 +413,7 @@ pub struct HookUse {
     pub candidate: Candidate,
     /// Its line in the brain file.
     pub line: u32,
-    /// A world component's function, named `world.Seasons.grazing_factor`: the
+    /// A world unit's function, named `world.Seasons.grazing_factor`: the
     /// brain's hook runs on the creature and calls it on the world's carrier, as
     /// `world.Seasons.grazing_factor()` would [H2].
     pub world: bool,

@@ -140,7 +140,7 @@ impl Front {
 /// A body as it was checked and lowered.
 pub struct Body {
     pub qualified: String,
-    /// The component's (or holder's) index.
+    /// The unit's (or holder's) index.
     pub unit: usize,
     pub typed: TypedBody,
     pub lowered: Lowered,
@@ -266,7 +266,7 @@ pub struct Typed {
     pub units: Vec<UnitSig>,
     pub prelude: HostPrelude,
     pub conserved: Vec<String>,
-    /// Each body: its component, the typed body, whether it waits.
+    /// Each body: its unit, the typed body, whether it waits.
     pub bodies: Vec<(usize, TypedBody, bool)>,
 }
 
@@ -320,14 +320,14 @@ fn typed(
     for (_, d) in patina_sema::items::unit_params(&prelude, &mut units) {
         diagnostics.push(d);
     }
-    // What each component leaves to its traits' defaults is its own function, with
+    // What each unit leaves to its traits' defaults is its own function, with
     // the trait's code [X3].
     patina_sema::items::offered_defaults(&prelude, &mut units);
     for (_, d) in patina_sema::items::check_mod(&prelude, &units, &conserved_ranges, dialect) {
         diagnostics.push(d);
     }
     // The host's rules over the mod's signatures (Manifold's: the brain files the
-    // assets carry, against the script, so each component learns its hooks [H2]).
+    // assets carry, against the script, so each unit learns its hooks [H2]).
     let mut memory = dialect.new_memory();
     dialect.mod_signatures(
         &mut ModSigs::new(&prelude, assets, &mut units, &[], &mut memory),

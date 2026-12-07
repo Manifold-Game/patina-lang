@@ -81,7 +81,7 @@ pub(super) fn each_row(
 
 /// Read `n` rows of `parts` from the wire at `p` into the rows at `rows`. A slot
 /// holding less than eight bytes is zeroed first, as a map's key is compared whole,
-/// and so is what a row holds past its values (an entity row's component, which a
+/// and so is what a row holds past its values (an entity row's unit, which a
 /// list of entities never reads) [lists-seams S1].
 pub(super) fn fill_rows(b: &mut FnBuilder, parts: &[Ty], rows: Local, n: Local, p: Local) {
     let stride = row_width(parts) as i32;

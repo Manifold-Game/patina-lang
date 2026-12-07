@@ -1,5 +1,5 @@
 //! Group kinds (`"groups"` in `surface`): asset kinds whose entries are groups of
-//! players, each entry keyed like a component, so the component names the group's
+//! players, each entry keyed like a unit, so the unit names the group's
 //! kind.
 //!
 //! ```json
@@ -8,8 +8,8 @@
 //! }
 //! ```
 //!
-//! With that table, a component whose key the data declares as a `crew_kind` entry
-//! is a kind of crew. Code names that kind by the component where a value of a host
+//! With that table, a unit whose key the data declares as a `crew_kind` entry
+//! is a kind of crew. Code names that kind by the unit where a value of a host
 //! type carried as a `crew_kind` asset is wanted (`player.crew(Watch)`), and
 //! `sync(Watch) var` shows a var to the players who share a crew of that kind with
 //! the entity's owner (`Audience::Group`). The checker's messages call such a group

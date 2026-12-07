@@ -8,7 +8,7 @@
 //!
 //! A task's record holds only its stack, so the task that continues a waiting call is
 //! one whose outermost frame says so: two functions the compiler makes for each such
-//! `pub fn` `F` of a `pub component`, as typed code of the component, lowered with
+//! `pub fn` `F` of a `pub component`, as typed code of the unit, lowered with
 //! the mod's own:
 //!
 //! - `F~begin(params) -> task`: `start F~waits(params)`, what the entry calls;
@@ -39,7 +39,7 @@ pub fn finish_entry(qualified: &str) -> String {
 
 /// Whether `f` of `c` answers another mod's call, or the host's, from a task: a
 /// `pub fn` (or an `internal fn`, the host's to call) that waits, of one of the mod's
-/// own `pub` components.
+/// own `pub` units.
 pub fn served(c: &UnitSig, f: &FnSig) -> bool {
     c.is_attached()
         && c.public
@@ -53,8 +53,8 @@ pub fn served(c: &UnitSig, f: &FnSig) -> bool {
 
 /// Whether `f` of `c` can answer from a task a call the mod's own code makes on
 /// another entity (`bell.Bell.toll(3)`, where `toll` waits) [M3; patina-1.0.md 166]:
-/// a `pub` or `internal` function that waits, of one of the mod's own components,
-/// whatever that component's `pub`. The caller starts its task in the module, and
+/// a `pub` or `internal` function that waits, of one of the mod's own units,
+/// whatever that unit's `pub`. The caller starts its task in the module, and
 /// waits on the task's key as a caller across mods does.
 pub fn answers_another_entity(c: &UnitSig, f: &FnSig) -> bool {
     c.is_attached()
@@ -75,8 +75,8 @@ pub fn answers_from_task(c: &UnitSig, f: &FnSig) -> bool {
 }
 
 /// The two functions for each function another mod may call and wait on, or the
-/// mod's own code waits on from another entity (`waited`), added to its component,
-/// with their bodies (the component's index, the function's, the body). `body_of`
+/// mod's own code waits on from another entity (`waited`), added to its unit,
+/// with their bodies (the unit's index, the function's, the body). `body_of`
 /// gives a function's checked body, whose place the new ones take.
 pub fn add(
     units: &mut [UnitSig],

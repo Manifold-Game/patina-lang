@@ -58,7 +58,7 @@ fn bytes_at(w: &World<'_>, ptr: Val, len: Val) -> String {
     String::from_utf8(b.to_vec()).expect("the operations keep UTF-8 whole")
 }
 
-/// Compile one component with a function for each case, over its string, call
+/// Compile one unit with a function for each case, over its string, call
 /// each, and compare.
 fn run(cases: &[(String, Case)]) {
     let mut src = String::from("actor S {\n");
@@ -643,7 +643,7 @@ fn a_module_carries_only_the_string_functions_it_calls() {
 
 // ---- what the checker refuses -----------------------------------------------------
 
-/// The errors of a component whose `look` runs `body` (with `key`, a string, and
+/// The errors of a unit whose `look` runs `body` (with `key`, a string, and
 /// `name`, text), each as `(code, message, help)`.
 fn refused(body: &str) -> Vec<(&'static str, String, String)> {
     let src = format!(

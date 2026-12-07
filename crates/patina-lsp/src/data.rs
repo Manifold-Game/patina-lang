@@ -1,7 +1,7 @@
 //! Hover and definition in a mod's data and screen files [Q2, C5].
 //!
 //! - **Screens** (`.ui.ron`): a bound path (`me/game:quest_progress.open`) names a
-//!   component of the mod and its var: the hover says the var's declaration and doc,
+//!   unit of the mod and its var: the hover says the var's declaration and doc,
 //!   the definition goes to it.
 //! - **Data files** of a kind the mod declares (`pub data Chapter in "quests/"`): the
 //!   file is read as the checker reads it (`patina_sema::data::read`) and walked with
@@ -31,9 +31,9 @@ enum Found {
     Case(Ty, String),
     /// An asset key, with the kind the field takes.
     Asset(String, Option<String>),
-    /// A component of the mod (a screen's binding).
+    /// A unit of the mod (a screen's binding).
     Unit(usize),
-    /// A component's var (a screen's binding).
+    /// A unit's var (a screen's binding).
     Var(usize, usize),
 }
 
@@ -54,7 +54,7 @@ fn found(a: &Analysis, rel: &str, text: &str, offset: u32) -> Option<(TextRange,
     walk(a, &node, root.ty, offset)
 }
 
-/// A screen's binding under the cursor: its component, or its var.
+/// A screen's binding under the cursor: its unit, or its var.
 fn in_view(a: &Analysis, text: &str, offset: u32) -> Option<(TextRange, Found)> {
     let (path, range) = a
         .backend
@@ -63,7 +63,7 @@ fn in_view(a: &Analysis, text: &str, offset: u32) -> Option<(TextRange, Found)> 
         .into_iter()
         .find(|(_, r)| holds(*r, offset))?;
     let prefix = format!("{}:", a.mod_id);
-    // `all(game:score, by: points)` names a component; a path names one and a var.
+    // `all(game:score, by: points)` names a unit; a path names one and a var.
     let inner = path.strip_prefix("all(").unwrap_or(&path);
     let at = inner.find(&prefix)?;
     let start = range.start + (path.len() - inner.len()) as u32 + at as u32;
@@ -90,7 +90,7 @@ fn in_view(a: &Analysis, text: &str, offset: u32) -> Option<(TextRange, Found)> 
     holds(var_range, offset).then_some((var_range, Found::Var(ci, vi)))
 }
 
-/// The component or var a screen's binding names under the cursor, and the range of
+/// The unit or var a screen's binding names under the cursor, and the range of
 /// its name there: what a rename renames [C5].
 pub(crate) fn view_binding(
     a: &Analysis,

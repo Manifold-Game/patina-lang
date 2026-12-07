@@ -524,7 +524,7 @@ pub const FLUSH_FRAMES: &str = "patina.frames.flush";
 /// Read the run's frames again after a call on another entity: the call may have
 /// come back to this run's entity and changed it, or failed and been undone.
 pub const RELOAD_FRAMES: &str = "patina.frames.reload";
-/// The entry the host backend provides for calling component function `f` of the
+/// The entry the host backend provides for calling unit function `f` of the
 /// mod on another entity: `patina.remote.CoinPurse.earn(handle, id, params…)`.
 /// `(id ptr, id len) -> bool`: whether the dependency with that id loaded
 /// (`calls.is-loaded`), which `if mod` asks [crossmod-1 O, the engine's E2].
@@ -532,7 +532,7 @@ pub const MOD_LOADED: &str = "patina.host.mod_loaded";
 
 /// The entry the host backend provides for `entity.Trait?` of trait `t` (by its index
 /// in the prelude's traits): `(handle i64) -> (found i32, thing…)`, the first
-/// offering component the engine names for the entity (`entity.offering-on`)
+/// offering unit the engine names for the entity (`entity.offering-on`)
 /// [crossmod-1 T, the engine's E6].
 pub fn thing_on_entry(t: u16) -> String {
     format!("patina.thing_on.{t}")
@@ -558,7 +558,7 @@ pub fn remote_answer_entry(qualified: &str) -> String {
 /// `patina.guard.remote.CoinPurse.earn(own handle, target's handle) -> bool`. The
 /// host backend provides it, since the answer is the callee's: code that cannot
 /// reach beyond its own entity cannot see or change the caller's, unless the two
-/// are one entity. Code that reaches further but only to some components
+/// are one entity. Code that reaches further but only to some units
 /// (`Names::framed_guards`) is also given the caller's frame table first: it sees
 /// and changes only those, of which the table says which the run holds.
 pub fn remote_guard(qualified: &str) -> String {
@@ -571,7 +571,7 @@ pub fn trait_guard(name: &str) -> String {
 }
 
 /// The entry the host backend provides for a list operation's bulk read of one var
-/// of one of the mod's components on each entity of a list [lists-seams S7]:
+/// of one of the mod's units on each entity of a list [lists-seams S7]:
 /// `patina.bulk.Health.hp#get(rows, n) -> values`, one row a list item: whether it
 /// was read, then the var's flat values (eight bytes each), as the getter would give
 /// each.
@@ -589,7 +589,7 @@ pub fn trait_each_entry(name: &str) -> String {
 }
 
 /// The entry the host backend provides for a function a trait promises, called on
-/// a thing that offers it, whichever mod's component that is [X3]:
+/// a thing that offers it, whichever mod's unit that is [X3]:
 /// `patina.trait.Freezable.freeze(handle, id, component, params…)`. One per
 /// function of a trait the mod calls, never one per offerer.
 pub fn trait_entry(name: &str) -> String {
@@ -609,7 +609,7 @@ pub fn own_handle_trait_entry(name: &str) -> String {
 pub fn query_trait_entry(name: &str) -> String {
     format!("patina.query.trait.{name}")
 }
-/// The same for every entity carrying a component of the mod: a list of entities
+/// The same for every entity carrying a unit of the mod: a list of entities
 /// ([`ENTITY_BYTES`] each).
 pub fn query_unit_entry(name: &str) -> String {
     format!("patina.query.component.{name}")
@@ -671,26 +671,26 @@ pub const PRINT: &str = "patina.print.";
 /// text, else as its key [C11; screens-text-1 E5].
 pub const PRINT_TEXT: &str = "patina.print_text.";
 /// `patina.client.owners.<c>(ctx)`: client code is about to read a `sync(owner)` var
-/// of the needed component `c` (by index), which only its owner's machine is sent.
+/// of the needed unit `c` (by index), which only its owner's machine is sent.
 /// The host backend provides it, since it knows what the run's table says of the
 /// part: on a machine that doesn't have the part it ends the run, as reading `me`
 /// before there is one does [P6; the owner's rule, 2026-11-24].
 pub const OWNERS_PART: &str = "patina.client.owners.";
-/// `patina.client.remote.<c>.<part>(handle) -> frame`: component `c`'s part on another
+/// `patina.client.remote.<c>.<part>(handle) -> frame`: unit `c`'s part on another
 /// entity as this machine holds it, decoded into a fresh frame of `c`, for client
 /// code's `other.Part.reach` [D3]. `<part>` is `sync`, `owner` or `settings`. The
 /// host backend provides it; when the machine doesn't hold the part (the entity is
-/// out of view or lacks the component, or the part is its owner's) it ends the run
+/// out of view or lacks the unit, or the part is its owner's) it ends the run
 /// quietly, as reading `me` before there is one does.
 pub const REMOTE_PART: &str = "patina.client.remote.";
 
-/// [`REMOTE_PART`]'s name for component `c`'s part `part`.
+/// [`REMOTE_PART`]'s name for unit `c`'s part `part`.
 pub fn remote_part_name(c: u16, part: &str) -> String {
     format!("{REMOTE_PART}{c}.{part}")
 }
-/// `patina.add.<c>(handle, id)`: the mod's component `c` (by index) added to the
+/// `patina.add.<c>(handle, id)`: the mod's unit `c` (by index) added to the
 /// entity with its starting values when the entity has none (the backend makes one
-/// for each component code adds) [rung 13].
+/// for each unit code adds) [rung 13].
 pub const ADD_UNIT: &str = "patina.add.";
 
 /// The type of a value a tool's code names that its host gave no type: it is the
@@ -698,7 +698,7 @@ pub const ADD_UNIT: &str = "patina.add.";
 pub const TOOL_NO_TYPE: i32 = -1;
 
 /// A thing in a list: its entity's handle and lasting id, and the type id of the
-/// component on it that offers the trait, eight bytes each.
+/// unit on it that offers the trait, eight bytes each.
 pub const THING_BYTES: u32 = 24;
 /// A thing in a mod that can need a block's lasting form ([`lower::wide_things`]):
 /// its handle, its offer, and its lasting form (an entity's id, or a cell), six
@@ -706,7 +706,7 @@ pub const THING_BYTES: u32 = 24;
 pub const WIDE_THING_BYTES: u32 = 48;
 /// An entity in a list: its handle and its lasting id, in a row as wide as a
 /// thing's. A list is the host's answer as it gave it (`entity.offering`'s rows),
-/// and a row there also holds the component it was found by, which a list of
+/// and a row there also holds the unit it was found by, which a list of
 /// entities does not read.
 pub const ENTITY_BYTES: u32 = THING_BYTES;
 

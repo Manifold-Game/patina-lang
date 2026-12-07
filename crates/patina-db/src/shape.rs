@@ -3,7 +3,7 @@
 //!
 //! A body's check reads the whole mod's signatures, so its key holds a hash of them.
 //! That hash must leave nothing out, or a save reuses a stale check and writes a
-//! component that does not match the source. So every signature struct is taken apart
+//! unit that does not match the source. So every signature struct is taken apart
 //! here with a **full pattern**, with no `..`: a field added to one of them stops this
 //! file compiling until it is put on one of two sides.
 //!
@@ -102,7 +102,7 @@ fn param(p: &HandlerParam, s: &mut Sides) {
     } = p;
     s.what(&(name, label, ty, filter, with, default));
     s.place(&(name_range, with_at, with_ranges));
-    // The component a parameter takes (`d: Door`) [the owner's decision,
+    // The unit a parameter takes (`d: Door`) [the owner's decision,
     // 2026-12-05].
     if let Some((c, at)) = held {
         s.what(c);
@@ -124,7 +124,7 @@ fn var(v: &VarSig, s: &mut Sides) {
     } = v;
     s.what(&(name, ty, audience, init, was, public, persist));
     s.place(name_range);
-    // The component a var keeps (`var hill: Zone?`) [M1].
+    // The unit a var keeps (`var hill: Zone?`) [M1].
     if let Some((c, at)) = held {
         s.what(c);
         s.place(at);
@@ -338,13 +338,13 @@ fn unit(c: &UnitSig, s: &mut Sides) {
     if !internal_fns.is_empty() {
         s.what(internal_fns);
     }
-    // The type a `for` declaration is for (a gizmo's component [E5]): said only for
+    // The type a `for` declaration is for (a gizmo's unit [E5]): said only for
     // one, so every other shape is what it was.
     if let Some((target, at)) = for_type {
         s.what(target);
         s.place(at);
     }
-    // A glue mod's dependency component and the traits it offers for it
+    // A glue mod's dependency unit and the traits it offers for it
     // [crossmod-1 G]: said only for a glue.
     if let Some(g) = glue_for {
         s.what(&(

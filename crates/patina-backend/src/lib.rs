@@ -50,10 +50,10 @@ pub struct PreludeSource {
 
 /// What a screen check sees of the mod ([`HostBackend::check_views`]).
 pub struct ViewsIn<'a> {
-    /// The namespace the mod keys its components in.
+    /// The namespace the mod keys its units in.
     pub key_ns: &'a str,
-    /// The mod's components, blocks and holders, then its dependencies' `pub`
-    /// components, as the checker numbers them.
+    /// The mod's units, blocks and holders, then its dependencies' `pub`
+    /// units, as the checker numbers them.
     pub units: &'a [UnitSig],
     /// The mod's scripts, by path in the mod (`scripts/counter.pta`).
     pub scripts: &'a BTreeMap<String, String>,
@@ -65,10 +65,10 @@ pub struct ViewsIn<'a> {
 pub struct NamesIn<'a> {
     /// The mod's id: its functions are named by it.
     pub mod_id: &'a str,
-    /// The namespace the mod keys its components, parts and events in.
+    /// The namespace the mod keys its units, parts and events in.
     pub key_ns: &'a str,
-    /// The mod's components, blocks and holders, then its dependencies' `pub`
-    /// components, as the checker numbers them.
+    /// The mod's units, blocks and holders, then its dependencies' `pub`
+    /// units, as the checker numbers them.
     pub units: &'a [UnitSig],
 }
 
@@ -149,13 +149,13 @@ pub trait HostBackend: Send + Sync {
     }
 
     /// Fill in what lowering spells the host's things with, beyond the names every
-    /// host has: the asset settings kept as ids, where each component's state is
+    /// host has: the asset settings kept as ids, where each unit's state is
     /// watched from, how text is written for its readers.
     fn fill_names(&self, names: &mut Names, cx: &NamesIn<'_>) {
         let _ = (names, cx);
     }
 
-    /// How the host's data files name the mod's components and state, for an
+    /// How the host's data files name the mod's units and state, for an
     /// editor's rename and definition; none for a host without such files.
     fn data_files(&self) -> Option<&dyn DataFiles> {
         None

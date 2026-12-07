@@ -495,7 +495,7 @@ pub struct DataCheck {
     /// them: words for players, which the build keys by their words in the mod's
     /// catalog, as the engine keys them at load as their writer's [data-text-keys].
     pub texts: Vec<DataText>,
-    /// Every `Script("…")` the files write: checked against the mod's components
+    /// Every `Script("…")` the files write: checked against the mod's units
     /// once they are known (by the host's rules: Manifold's) [Q1].
     pub scripts: Vec<ScriptUse>,
 }
@@ -1605,8 +1605,8 @@ impl Cx<'_> {
         }
     }
 
-    /// A field of type `Script`: `Script("world.Homes.has_bed")`, a world component's
-    /// function, whose name is checked once the components are known [Q1].
+    /// A field of type `Script`: `Script("world.Homes.has_bed")`, a world unit's
+    /// function, whose name is checked once the units are known [Q1].
     fn script(&mut self, v: &Node, ty: Ty, field: &str, held_by: Option<&(String, String)>) {
         match (ty, &v.value) {
             (Ty::Opt(_), Value::Ident(n)) if n == "None" => {}
@@ -1694,7 +1694,7 @@ pub fn script_shaped(f: &crate::items::FnSig) -> bool {
 }
 
 /// The functions a `Script` value can be in a run of this build: each name the mod's
-/// data writes (`world.Homes.has_bed`) that is one of its own components' functions
+/// data writes (`world.Homes.has_bed`) that is one of its own units' functions
 /// given a `Player` and giving a `bool`, as `(name, component, function)` by index,
 /// in name order, once each. What code calls a `Script` with is one of these, or a
 /// function another mod's data names, which the engine calls in that mod

@@ -655,7 +655,7 @@ impl<'a> HostItem<'a> {
     }
 }
 
-/// A member of a component, in source order.
+/// A member of a unit, in source order.
 #[derive(Clone, Copy, Debug)]
 pub enum Member<'a> {
     Var(VarMember<'a>),
@@ -717,7 +717,7 @@ impl<'a> FnMember<'a> {
     pub fn is_pub(self) -> bool {
         has_pub(self.0)
     }
-    /// `internal fn`: every component of its mod may call it, and no other mod.
+    /// `internal fn`: every unit of its mod may call it, and no other mod.
     pub fn internal(self) -> Option<&'a SyntaxToken> {
         self.0
             .tokens()
@@ -1193,8 +1193,8 @@ impl<'a> TypeRef<'a> {
     pub fn is_ref(self) -> bool {
         self.0.node(K::RefMark).is_some()
     }
-    /// The components a `with` clause names: `Player with CoinPurse`.
-    /// The `with` list's components, each with the mod that qualifies it:
+    /// The units a `with` clause names: `Player with CoinPurse`.
+    /// The `with` list's units, each with the mod that qualifies it:
     /// `(Some(beltworks), Conveyor)` of `with beltworks.Conveyor` [X1].
     pub fn with_qualified(self) -> Vec<(Option<&'a SyntaxToken>, &'a SyntaxToken)> {
         let mut out = Vec::new();

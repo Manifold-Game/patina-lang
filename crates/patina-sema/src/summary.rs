@@ -73,7 +73,7 @@ pub fn summarize<L: Lattice>(own: Vec<L>, calls: &[Vec<Call<L::Edge>>]) -> Vec<L
 }
 
 /// [`summarize`] with the fold given as a function: for a summary whose fold needs
-/// what the pass knows besides the call (the mod's components, its prelude), and
+/// what the pass knows besides the call (the mod's units, its prelude), and
 /// for a pass with more than one kind of summary of the same functions.
 pub fn summarize_by<L: Clone, E>(
     own: Vec<L>,

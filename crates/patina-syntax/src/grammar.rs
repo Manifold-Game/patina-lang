@@ -1201,7 +1201,7 @@ impl Parser {
                 if self.at("}") || self.at_eof() {
                     break;
                 }
-                // A field or a function may be marked, as a component's members are
+                // A field or a function may be marked, as a unit's members are
                 // [X6].
                 self.prefixes();
                 let run = self.modifiers_ahead(0);
@@ -1260,7 +1260,7 @@ impl Parser {
                 if self.at("}") || self.at_eof() {
                     break;
                 }
-                // A function or an event may be marked, as a component's members
+                // A function or an event may be marked, as a unit's members
                 // are [X6].
                 self.prefixes();
                 if self.at("fn") {
@@ -1302,7 +1302,7 @@ impl Parser {
                 if self.at("}") || self.at_eof() {
                     break;
                 }
-                // A function may be marked, as a component's members are.
+                // A function may be marked, as a unit's members are.
                 self.prefixes();
                 if self.at("fn")
                     || (self.at("pub") && self.peek_nth(1).is_some_and(|t| t.text == "fn"))
@@ -1384,8 +1384,8 @@ impl Parser {
         (self.at("pub") || self.at("internal")) && self.peek_nth(1).is_some_and(|t| t.text == "let")
     }
 
-    /// `internal fn` ahead, or `pub internal fn`: a component's function every
-    /// component of its mod may call, and no other mod (`internal` is a keyword only
+    /// `internal fn` ahead, or `pub internal fn`: a unit's function every
+    /// unit of its mod may call, and no other mod (`internal` is a keyword only
     /// before `fn`, as `deprecated(…)` is before an item).
     fn internal_fn_ahead(&mut self) -> bool {
         let at = usize::from(self.at("pub"));
@@ -1396,7 +1396,7 @@ impl Parser {
     fn fn_member(&mut self) {
         self.start(K::FnMember);
         let public = self.eat("pub");
-        // `internal fn`: its mod's components may call it, no other mod.
+        // `internal fn`: its mod's units may call it, no other mod.
         if self.at("internal") && self.peek_nth(1).is_some_and(|t| t.text == "fn") {
             if public {
                 self.error_here(
@@ -1928,7 +1928,7 @@ impl Parser {
                 self.start(K::WithClause);
                 self.bump();
                 loop {
-                    // `with beltworks.Conveyor`: the mod, then the component [X1].
+                    // `with beltworks.Conveyor`: the mod, then the unit [X1].
                     let qualified = self.at_kind(K::Ident)
                         && self
                             .peek_nth(1)
@@ -1958,7 +1958,7 @@ impl Parser {
         self.finish();
     }
 
-    /// Whether the `,` here goes on with a `with` list: another component or trait
+    /// Whether the `,` here goes on with a `with` list: another unit or trait
     /// follows it. What follows decides: a `with` item is a name alone, where the
     /// next parameter is `name:` or `label name:` (`target: Entity with Effects, for
     /// length: time`), and a trailing comma (`with A,)`) ends the list too [F16].
@@ -2796,7 +2796,7 @@ impl Parser {
             self.bump();
             self.type_ref();
         } else if self.at_kind(K::Ident) && next_is(self, 1, "with") {
-            // `Entity with Effects`: a type and the components it carries [F2].
+            // `Entity with Effects`: a type and the units it carries [F2].
             self.type_ref();
         } else if self.at("-")
             && self

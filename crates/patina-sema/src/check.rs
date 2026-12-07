@@ -1,4 +1,4 @@
-//! Checking one body: names resolve (locals, parameters, the component's members, the
+//! Checking one body: names resolve (locals, parameters, the unit's members, the
 //! host), types are inferred from values and enforced, and the result is a
 //! [`TypedBody`]. Inference is local and bidirectional: an expected type is pushed down
 //! where it is known (a string literal is `text` where text is expected [C11]; a bare
@@ -37,7 +37,7 @@ pub struct Checked {
     pub diagnostics: Vec<Diagnostic>,
 }
 
-/// What a body is checked against: the mod's components, the host and the assets.
+/// What a body is checked against: the mod's units, the host and the assets.
 #[derive(Clone, Copy)]
 pub struct CheckCx<'a> {
     pub units: &'a [UnitSig],
@@ -86,18 +86,18 @@ impl Names for CheckCx<'_> {
     }
 }
 
-/// The body to check: a handler or a function of component `component`.
+/// The body to check: a handler or a function of `unit`.
 pub enum BodySyntax<'a> {
     Handler(usize, ast::Handler<'a>),
     Fn(usize, ast::FnMember<'a>),
-    /// The component's `upgrade(old)` [O5].
+    /// The unit's `upgrade(old)` [O5].
     Upgrade(ast::UpgradeMember<'a>),
     /// A handler whose code waits, checked as its own function (`fns[i]`), which
     /// the handler starts [M2].
     HandlerFn(usize, ast::Handler<'a>),
 }
 
-/// Check handler `handler` of component `component` (an index into `cx.units`).
+/// Check handler `handler` of `unit` (an index into `cx.units`).
 ///
 /// The body alone: the caller runs the mod's own checks ([`crate::items::check_mod`]:
 /// what `needs` and `with` name, the traits offered, keys that collide) once for
@@ -660,7 +660,7 @@ impl crate::dialect::BodyChecker for Cx<'_> {
     }
 }
 
-/// The old entry point: check handler `handler` of `component`, alone in its mod.
+/// The old entry point: check handler `handler` of `unit`, alone in its mod.
 pub fn check_handler(
     unit: &UnitSig,
     handler: &crate::items::HandlerSig,
@@ -685,7 +685,7 @@ pub fn check_handler(
         0,
         BodySyntax::Handler(i, syntax),
     );
-    // The mod's own checks, for a mod of this one component: with its first
+    // The mod's own checks, for a mod of this one unit: with its first
     // handler, so that checking each handler says them once.
     if i == 0 {
         let mut own: Vec<Diagnostic> =
@@ -719,7 +719,7 @@ struct Cx<'a> {
     /// What the body fails with, when it can [A1].
     fails: Option<Ty>,
     kind: BodyKind,
-    /// Each parameter's `with` components and where a `with` clause would go.
+    /// Each parameter's `with` units and where a `with` clause would go.
     withs: Vec<(LocalId, Vec<String>, u32)>,
     /// A trait a `with` names on an entity local (`if let e: Entity with Freezable =
     /// x`, `on use(by: Entity with Freezable)`): the entity, the trait's name, the
@@ -809,11 +809,11 @@ struct Cx<'a> {
     /// an entry's key, or the map a loop goes over [A5]. Taken by [`Self::expr`].
     map_ok: bool,
     /// The mod the next member names its type by: a found block's block type
-    /// (`thing.block?.beltworks.Conveyor`), an entity's component
+    /// (`thing.block?.beltworks.Conveyor`), an entity's unit
     /// (`by.belta.Gauge`) [X1, X5]. Taken by [`Self::found_block_member`] and
     /// [`Self::member_of`].
     member_mod: Option<String>,
-    /// The parameters that take one of the mod's components (`d: Door`): a `pub var`
+    /// The parameters that take one of the mod's units (`d: Door`): a `pub var`
     /// of it is changed through them as through `entity.Door` [the owner's
     /// decision, 2026-12-05].
     taken: Vec<LocalId>,
@@ -1062,9 +1062,9 @@ enum Callee<'a> {
     HolderOwn(&'a SyntaxToken),
     /// A function at the top of a file of the mod, by its holder [D4].
     TopFn(usize, &'a SyntaxToken),
-    /// A bare name in a component: one of its functions.
+    /// A bare name in a unit: one of its functions.
     OwnFn(&'a SyntaxToken),
-    /// Any other bare name in a component.
+    /// Any other bare name in a unit.
     Own(&'a SyntaxToken),
     /// `print(…)` (0), `print.warn(…)` (1), `print.error(…)` (2).
     Print(u8, &'a SyntaxToken),
@@ -1074,14 +1074,14 @@ enum Callee<'a> {
 
 /// What `receiver.name` is (see [`Cx::member_of`]).
 enum MemberOf {
-    /// A setting's placed thing carrying a component (`let hill: Zone`): that
-    /// component's function or `pub var`, on the thing [K2d; base-lib-4].
+    /// A setting's placed thing carrying a unit (`let hill: Zone`): that
+    /// unit's function or `pub var`, on the thing [K2d; base-lib-4].
     Carried(u16),
     /// `ticket.destroy()` on a unique struct [A6; lang-core-4].
     Destroy,
     /// `kind.names` on a trait value: its struct's names [Q7; versioning-1].
     TraitNames,
-    /// A function of a needed component, by its index.
+    /// A function of a needed unit, by its index.
     Needed(u16),
     /// `v.dot(w)`, `v.without(along: w)` [K14; base-lib-4].
     VecCall,
@@ -1093,9 +1093,9 @@ enum MemberOf {
     HolderFn(usize),
     /// A place's coordinate, length or direction.
     Place,
-    /// A function of a component on another entity.
+    /// A function of a unit on another entity.
     Remote(u16),
-    /// A component of the mod on an entity: `player.CoinPurse`.
+    /// A unit of the mod on an entity: `player.CoinPurse`.
     EntityUnit(u16),
     /// The thing on an entity that offers a trait a `with` names (`e.Freezable`):
     /// its hidden local and the trait.
@@ -1140,7 +1140,7 @@ enum MemberOf {
     Map,
     /// What a list is asked: `.first`, `.max_by(…)` [T3].
     ListFn(ListFn),
-    /// A component of the world itself: `world.Waves` [M1].
+    /// A unit of the world itself: `world.Waves` [M1].
     WorldUnit(u16),
     /// `entity.nearby(…)` [T1].
     Nearby,
@@ -1275,8 +1275,8 @@ fn node_text(e: ast::Expr<'_>) -> String {
     e.0.text().trim().to_string()
 }
 
-/// Where an assignment to a `pub var` of another component of the mod goes: the
-/// entity it is on (none for a needed component, on this one), the component, and
+/// Where an assignment to a `pub var` of another unit of the mod goes: the
+/// entity it is on (none for a needed unit, on this one), the unit, and
 /// the var [C3].
 struct Through {
     entity: Option<Box<Expr>>,
@@ -1689,7 +1689,7 @@ impl Cx<'_> {
         if let Some(st) = self.host_set(place_expr, op_tok, a.value(), range) {
             return st;
         }
-        // A `pub var` of another component of the mod: changed through the function
+        // A `pub var` of another unit of the mod: changed through the function
         // made for it [C3].
         let mut through = None;
         let (place, place_ty, place_name) = match self.pub_var_target(place_expr) {
@@ -1827,7 +1827,7 @@ impl Cx<'_> {
     }
 
     /// The statement an assignment is: to its place, or, for a `pub var` of another
-    /// component of the mod, a call of the function made to change it that way
+    /// unit of the mod, a call of the function made to change it that way
     /// ([`crate::items::setter_name`]) [C3].
     fn assigned(
         &mut self,
@@ -1879,9 +1879,9 @@ impl Cx<'_> {
         })
     }
 
-    /// `player.Wallet.coins`, `wallet.coins` (a needed component's) or `w.coins` (a
-    /// parameter that takes the component) assigned to, where the var is a `pub var`
-    /// of the mod's own component: what changes it, its type and how it is written
+    /// `player.Wallet.coins`, `wallet.coins` (a needed unit's) or `w.coins` (a
+    /// parameter that takes the unit) assigned to, where the var is a `pub var`
+    /// of the mod's own unit: what changes it, its type and how it is written
     /// [C3]. `Some(None)` when the entity's side has a
     /// mistake (reported); `None` for any other place.
     fn pub_var_target(&mut self, place: ast::Expr<'_>) -> Option<Option<(Through, Ty, String)>> {
@@ -1892,7 +1892,7 @@ impl Cx<'_> {
         else {
             return None;
         };
-        // `d.shut = false`, `d` a parameter that takes the component (`d: Door`).
+        // `d.shut = false`, `d` a parameter that takes the unit (`d: Door`).
         let taken = match base.kind() {
             AK::Name(t) => self
                 .lookup(&t.text)
@@ -2030,7 +2030,7 @@ impl Cx<'_> {
 
     fn expr_stmt(&mut self, e: ast::ExprStmt<'_>) -> Option<Stmt> {
         let written = e.expr()?;
-        // `owner?.CoinPurse?.add(bounty)`: through a component the entity may not
+        // `owner?.CoinPurse?.add(bounty)`: through a unit the entity may not
         // carry [C2].
         if let AK::Call {
             callee: Some(callee),
@@ -2049,7 +2049,7 @@ impl Cx<'_> {
             let range = statement_range(e.syntax());
             return Some(self.opt_unit_call(source, unit, ci as u16, f, &args, range));
         }
-        // `crypt.Waves?.f()`: a world's component, called when the world is open;
+        // `crypt.Waves?.f()`: a world's unit, called when the world is open;
         // when it is not, nothing [O8; reach].
         if let AK::Call {
             callee: Some(callee),
@@ -2204,7 +2204,7 @@ impl Cx<'_> {
         }));
     }
 
-    /// Whether a `wait` could stand in the code being checked: a component's own
+    /// Whether a `wait` could stand in the code being checked: a unit's own
     /// code on the server, outside a closure, a `defer`, predicted code, `on
     /// catch_up`, a started call's arguments and a function that can fail. Where none
     /// can, a loop that never waits is no mistake to warn about [M8].
@@ -2238,7 +2238,7 @@ impl Cx<'_> {
     /// its code leaves it or waits, and nothing its condition reads can change.
     ///
     /// It answers yes only when it is sure. The condition may read locals, the
-    /// component's own vars and settings, and what the world holds (a run sees the
+    /// unit's own vars and settings, and what the world holds (a run sees the
     /// world as it was when it began: its own spawns and despawns apply after it);
     /// anything else it reads might change, and the answer is no. The code may not
     /// write one of those locals or vars, and when the condition reads a var it may
@@ -2395,7 +2395,7 @@ impl Cx<'_> {
                 };
                 self.scopes.push(Vec::new());
                 let (local, thing) = self.loop_local(f, name, item);
-                // What a query for a component found has that component, however
+                // What a query for a unit found has that unit, however
                 // the list came here; and what the loop's filter says each item it
                 // runs for has [M8].
                 let mut carried = self.carried(&list);
@@ -2487,9 +2487,9 @@ impl Cx<'_> {
     }
 
     /// `for foe: Entity with Effects in entities` [M8]: the type after the loop's
-    /// name is its items' type, and the components it names are what an item must
+    /// name is its items' type, and the units it names are what an item must
     /// carry for the loop to run for it (the mod's, a dependency's, or a part of the
-    /// engine's such as `Brain`; an alias spelled out). Those components; none
+    /// engine's such as `Brain`; an alias spelled out). Those units; none
     /// without a filter, or when it is wrong (reported, P0906).
     fn loop_filter(&mut self, f: ast::ForStmt<'_>, item: Ty) -> Vec<String> {
         let Some(t) = f.filter() else {
@@ -3208,7 +3208,7 @@ impl Cx<'_> {
                 self.old_ok = self.is_old_field(v);
                 // A call that can fail is this statement's to speak of.
                 self.handling = true;
-                // `if let purse = player.CoinPurse`: the component, when the entity
+                // `if let purse = player.CoinPurse`: the unit, when the entity
                 // carries one [C2]; a trait's thing likewise [X3].
                 let x = match self.asked_shape(v).filter(|_| i.let_type().is_none()) {
                     Some((src, n)) => self.asked_or_member(src, n, v.range()),
@@ -3343,7 +3343,7 @@ impl Cx<'_> {
     }
 
     /// The name an `if let` binds, in a scope of its own (left open for the block),
-    /// the components its type says the value must have [F2], and each trait its
+    /// the units its type says the value must have [F2], and each trait its
     /// `with` names ([`TraitBound`]).
     fn if_let_binding(
         &mut self,
@@ -3353,7 +3353,7 @@ impl Cx<'_> {
         range: TextRange,
     ) -> (LocalId, Vec<String>, Vec<TraitBound>) {
         // `if let p: Player with CoinPurse = to`: a player or an entity that is
-        // always there, narrowed by the components it must have [F2].
+        // always there, narrowed by the units it must have [F2].
         let narrows = i
             .let_type()
             .is_some_and(|t| !self.cx.prelude.with_of(t).is_empty() || self.let_thing(t).is_some());
@@ -3377,7 +3377,7 @@ impl Cx<'_> {
             }
         };
         // `if let t: Entity with Effects = …`: a type the value must be, and
-        // components it must have; the branch runs only when it has them [F2].
+        // units it must have; the branch runs only when it has them [F2].
         let mut with_names: Vec<String> = Vec::new();
         let mut with = Vec::new();
         let mut traits: Vec<String> = Vec::new();
@@ -3411,7 +3411,7 @@ impl Cx<'_> {
                         with.push(self.held(&w));
                     }
                     // A part of the engine's an entity may have (`Brain`): tested as
-                    // a component is, and reached as one [F12].
+                    // a unit is, and reached as one [F12].
                     None if crate::items::host_part(self.cx.prelude, &w) => {
                         with_names.push(w.clone());
                         with.push(w);
@@ -3422,7 +3422,7 @@ impl Cx<'_> {
                     None if self.with_trait(&w).is_some() => {
                         traits.push(w);
                     }
-                    // An alias's wrong component is said at the alias.
+                    // An alias's wrong unit is said at the alias.
                     None if self.cx.prelude.with_from_alias(t, &w) => {}
                     None => {
                         let d = self.no_unit(&w, at);
@@ -3470,7 +3470,7 @@ impl Cx<'_> {
         }
         if inner.is_a_carrier() {
             // What the value is known to carry already (it came from a query for a
-            // component) the name carries too.
+            // unit) the name carries too.
             for c in self.carried(value) {
                 if !with_names.contains(&c) {
                     with_names.push(c);
@@ -3754,7 +3754,7 @@ impl Cx<'_> {
                 self.unknown_name(t);
                 None
             }
-            // `self.times += 1` in a component: the member by its bare name (P0204,
+            // `self.times += 1` in a unit: the member by its bare name (P0204,
             // independent audit, 2026-12-05, finding 20).
             AK::Field {
                 base: Some(base),
@@ -4034,7 +4034,7 @@ impl Cx<'_> {
                 range,
             };
         }
-        // One of the mod's components (`d: Door`, `by.Door`) where a trait it offers
+        // One of the mod's units (`d: Door`, `by.Door`) where a trait it offers
         // is wanted: the thing of it on its entity, as `self` is [the owner's
         // decision, 2026-12-05].
         if let (Ty::Thing(tr), Ty::Remote(ci)) = (want, out.ty)
@@ -4057,7 +4057,7 @@ impl Cx<'_> {
         body_of(out, want)
     }
 
-    /// The offer of trait `tr` by the mod's own component `ci`, when it offers it:
+    /// The offer of trait `tr` by the mod's own unit `ci`, when it offers it:
     /// its type id, the `fnv1a` of its key, a kept thing's offer.
     fn own_offer(&self, ci: u16, tr: u16) -> Option<u64> {
         let c = self.cx.units.get(ci as usize)?;
@@ -4301,7 +4301,7 @@ impl Cx<'_> {
         self.expr(inner, expected)
     }
 
-    /// A group kind's component named where a value of the group kind's type is
+    /// A group kind's unit named where a value of the group kind's type is
     /// wanted (Manifold's `TeamKind`): its kind's key, as if written `@game:party`,
     /// when the mod's data declares it ([`patina_host::surface::SurfaceProfile::groups`])
     /// [M6; rung 13]. Out of line: [`Self::name`] is on every expression's path.
@@ -4468,7 +4468,7 @@ impl Cx<'_> {
     /// `entity.Freezable?`: the thing on the entity that offers the trait, or none,
     /// as the engine answers (`entity.offering-on`) [C2, X3; crossmod-1 T, the
     /// engine's E6]. A trait any mod may offer; on an entity value. `player.CoinPurse?`:
-    /// the component on the entity, or none when it carries none [C2].
+    /// the unit on the entity, or none when it carries none [C2].
     fn asked(
         &mut self,
         base: Option<ast::Expr<'_>>,
@@ -4478,7 +4478,7 @@ impl Cx<'_> {
         let (Some(base), Some(name)) = (base, name) else {
             return error_expr(range);
         };
-        // `by.belta.Gauge?`: that mod's component on the entity, or none [X1].
+        // `by.belta.Gauge?`: that mod's unit on the entity, or none [X1].
         if let AK::Field {
             base: Some(inner),
             name: Some(m),
@@ -4528,7 +4528,7 @@ impl Cx<'_> {
     }
 
     /// `on.Name?` of a value already checked: the thing on it that offers trait
-    /// `Name`, or its component `Name` (the mod's or a dependency's), or none.
+    /// `Name`, or its unit `Name` (the mod's or a dependency's), or none.
     #[inline(never)]
     fn asked_on(&mut self, on: Expr, name: &SyntaxToken, range: TextRange) -> Expr {
         let prelude = self.cx.prelude;
@@ -4685,9 +4685,9 @@ impl Cx<'_> {
         }
     }
 
-    /// Whether `on.m.n`, on a value of type `on`, names mod `id`'s component `n`
+    /// Whether `on.m.n`, on a value of type `on`, names mod `id`'s unit `n`
     /// (`by.belta.Gauge`): `on` is an entity or a player, and `m` is no member the
-    /// host gives it, or `id` has the component [X1; the owner's decision,
+    /// host gives it, or `id` has the unit [X1; the owner's decision,
     /// 2026-12-05].
     fn by_its_mod(&self, on: Ty, m: &SyntaxToken, id: &str, n: &SyntaxToken) -> bool {
         on.is_a_carrier()
@@ -4695,7 +4695,7 @@ impl Cx<'_> {
                 || self.mod_unit(id, &n.text).is_some())
     }
 
-    /// Mod `id`'s component `name`, by its index: a dependency's `pub` one, or the
+    /// Mod `id`'s unit `name`, by its index: a dependency's `pub` one, or the
     /// mod's own when `id` is its own [X1].
     fn mod_unit(&self, id: &str, name: &str) -> Option<usize> {
         let prelude = self.cx.prelude;
@@ -4726,7 +4726,7 @@ impl Cx<'_> {
         range: TextRange,
     ) -> Expr {
         let value = self.asked_base(inner);
-        // `foes.first?.belta.Gauge`: the component of that mod on the entity, when
+        // `foes.first?.belta.Gauge`: the unit of that mod on the entity, when
         // there is one [X1].
         let entity = matches!(value.ty, Ty::Opt(t) if self.by_its_mod(*t, m, &id, n));
         if entity || matches!(value.ty, Ty::Opt(t) if *t == Ty::FoundHandle) {
@@ -4741,7 +4741,7 @@ impl Cx<'_> {
     }
 
     /// `inner.m.n`, `m` naming mod `id` ([`Self::mod_member`]): on a found block,
-    /// whether it is that mod's block type `n`; on an entity, that mod's component
+    /// whether it is that mod's block type `n`; on an entity, that mod's unit
     /// `n` on it ([`Self::by_its_mod`]); on anything else, `inner.m` read as
     /// [`Self::field`] reads it, then its `n`. `inner` is checked once.
     #[allow(clippy::too_many_arguments)]
@@ -4763,7 +4763,7 @@ impl Cx<'_> {
                 && matches!(receiver.ty, Ty::Opt(_))
                 && matches!(&receiver.kind, ExprKind::OptChain { then, .. }
                     if then.ty == Ty::FoundHandle));
-        // `by.belta.Gauge`: the component of that mod on the entity [X1].
+        // `by.belta.Gauge`: the unit of that mod on the entity [X1].
         let entity = self.by_its_mod(receiver.ty, m, &id, n)
             || (!matches!(inner.kind(), AK::Paren(_))
                 && matches!(&receiver.kind, ExprKind::OptChain { then, .. }
@@ -5143,7 +5143,7 @@ impl Cx<'_> {
                 }
             }
             // A dependency's function that waits: started as a function of this
-            // component that makes the call and waits with it, so the task is this
+            // unit that makes the call and waits with it, so the task is this
             // mod's to keep and cancel [X4, M3; lists-seams S4].
             ExprKind::RemoteCall {
                 entity,
@@ -5298,7 +5298,7 @@ impl Cx<'_> {
         Some(index)
     }
 
-    /// The place a list that changes is kept: a `var` local or a component var
+    /// The place a list that changes is kept: a `var` local or a unit var
     /// [lang-core-2]. Said when it is neither.
     fn list_place(&mut self, list: &Expr, what: &str) -> Option<Place> {
         match list.kind {
@@ -5591,7 +5591,7 @@ impl Cx<'_> {
 
     /// What an arm matches: a case (with a pattern for each of its values, when the
     /// enum's cases carry some), the success of a failing call (bound to a local of
-    /// type `subject`), a player or an entity carrying components, a literal, a name
+    /// type `subject`), a player or an entity carrying units, a literal, a name
     /// for the whole value, or `else`. `taken` gets the names nested patterns give
     /// and the tests they and literals make [C18]. `None` for a pattern the parser
     /// could not read, or one that is a mistake (reported): its arm's code is not
@@ -5702,7 +5702,7 @@ impl Cx<'_> {
         Some(Pat::None)
     }
 
-    /// A type as a pattern writes it: its name and the components it must carry,
+    /// A type as a pattern writes it: its name and the units it must carry,
     /// an alias spelled out [F12].
     fn type_written(&self, t: ast::TypeRef<'_>) -> (String, Vec<String>) {
         let prelude = self.cx.prelude;
@@ -6159,7 +6159,7 @@ impl Cx<'_> {
 
     /// An arm that says what the value is by a type: `Player =>`, `who: Player =>`,
     /// `Entity with Effects =>`, `foe: Entity with Effects =>`. Only an entity is
-    /// matched so: as a player, or as any entity, with the components it carries
+    /// matched so: as a player, or as any entity, with the units it carries
     /// [F2, C18].
     #[allow(clippy::too_many_arguments)]
     #[inline(never)]
@@ -6251,13 +6251,13 @@ impl Cx<'_> {
         })
     }
 
-    /// Whether each of `with` is a component of the mod (reported when not): a
+    /// Whether each of `with` is a unit of the mod (reported when not): a
     /// pattern tests for the mod's own [F2].
     fn known_units(&mut self, with: &[String], at: TextRange) -> bool {
         let mut ok = true;
         for w in with {
             // A part of the engine's an entity may have (`Brain`) is tested as a
-            // component is [F12].
+            // unit is [F12].
             if self.attached_named(w).is_none()
                 && !crate::items::host_part(self.cx.prelude, w)
                 && !self.alias_says(w)
@@ -6617,9 +6617,9 @@ impl Cx<'_> {
         }
     }
 
-    /// `self` in a component's code: the whole component, as `entity.Door` is. It
+    /// `self` in a unit's code: the whole unit, as `entity.Door` is. It
     /// is kept (`var kept: Door? = none`, a list of them), and handed where a
-    /// trait the component offers is wanted, as the thing of it on this entity
+    /// trait the unit offers is wanted, as the thing of it on this entity
     /// (the member entry of docs/decisions.md). Its members are still read by
     /// their bare names (`self.clicks` is P0204, [`Self::member_through_self`]).
     #[inline(never)]
@@ -6664,7 +6664,7 @@ impl Cx<'_> {
     }
 
     /// `self.clicks`, read, changed or called: a member is used by its bare name,
-    /// and `self` only hands the whole component on (P0204). True when said.
+    /// and `self` only hands the whole unit on (P0204). True when said.
     fn member_through_self(&mut self, base: ast::Expr<'_>, member: &SyntaxToken) -> bool {
         let AK::Name(t) = base.kind() else {
             return false;
@@ -6801,7 +6801,7 @@ impl Cx<'_> {
                         ty: m.result,
                         range,
                     },
-                    // No such component: the `needs` line's error (the mod-level
+                    // No such unit: the `needs` line's error (the mod-level
                     // check).
                     _ => error_expr(range),
                 },
@@ -6826,7 +6826,7 @@ impl Cx<'_> {
             };
         }
         // A constant written at the top of a file [D4]: its value, in place. A
-        // component's own member of the name is closer, and found above.
+        // unit's own member of the name is closer, and found above.
         if let Some(c) = self.top_const(&t.text) {
             return const_expr(&c.init, c.ty, range);
         }
@@ -6842,8 +6842,8 @@ impl Cx<'_> {
                 range,
             };
         }
-        // A group kind's component where its kind is wanted: its kind, keyed like the
-        // component (`player.team(Party)`) [M6; rung 13].
+        // A group kind's unit where its kind is wanted: its kind, keyed like the
+        // unit (`player.team(Party)`) [M6; rung 13].
         if expected.is_some()
             && self.cx.prelude.unit_keys.contains_key(&t.text)
             && let Some(e) = self.group_kind_named(t, expected, range)
@@ -6918,7 +6918,7 @@ impl Cx<'_> {
             .and_then(|k| profile.receiver(k, &t.text));
         match own {
             // The entity the unit is on [decided under the owner's delegation,
-            // 2026-11-11: a component on an item is on the player holding it].
+            // 2026-11-11: a unit on an item is on the player holding it].
             Some(Receiver::Carrier) => Some(Expr {
                 kind: ExprKind::SelfEntity,
                 ty: self.carrier(),
@@ -6985,7 +6985,7 @@ impl Cx<'_> {
         match self.member_of(&receiver, n, call, range) {
             MemberOf::HolderFn(ci) => self.holder_call(ci, receiver, n, call, range, how),
             MemberOf::Host(member) => self.host_member(receiver, member, n, call, range, how),
-            // A dependency's component the run needs (`hinge.toggle()`): its function
+            // A dependency's unit the run needs (`hinge.toggle()`): its function
             // on this entity, through the host, as on another entity [K2a].
             MemberOf::Needed(ci) if self.cx.units[ci as usize].foreign.is_some() => {
                 let me = Box::new(Expr {
@@ -7015,8 +7015,8 @@ impl Cx<'_> {
             MemberOf::HolderFn(_) | MemberOf::Host(_) | MemberOf::Needed(_) => {
                 unreachable!("told apart in `member`")
             }
-            // A setting that points at a placed thing carrying a component (`let hill:
-            // Zone`, the mod's or a dependency's): the component's function, or its
+            // A setting that points at a placed thing carrying a unit (`let hill:
+            // Zone`, the mod's or a dependency's): the unit's function, or its
             // `pub var` read, on that thing (`hill.only_team(Side)`) [K2d; base-lib-4].
             // Told apart in `member_of` and handled here (call K): `member` is a level
             // of every nested call on a value.
@@ -7348,7 +7348,7 @@ impl Cx<'_> {
     }
 
     /// `world.all(What)`, `world.all(What, within: distance, of: place)`: what is
-    /// looked for is a trait (things of any mod that offer it) or a component of
+    /// looked for is a trait (things of any mod that offer it) or a unit of
     /// the mod, and is a type, never a value.
     /// `data.all(Chapter)`: every entry of the kind whose files are `Chapter`s, as
     /// a list, in key order [Q2; rung 13].
@@ -7641,9 +7641,9 @@ impl Cx<'_> {
         }
     }
 
-    /// `team.add(QuestProgress)`: the mod's own component added to an entity, a
+    /// `team.add(QuestProgress)`: the mod's own unit added to an entity, a
     /// player's body or a placed thing's entity, with its starting values, when it
-    /// has none. Only a component's own mod adds it (C3), and one with settings
+    /// has none. Only a unit's own mod adds it (C3), and one with settings
     /// is placed by data [rung 13].
     #[inline(never)]
     fn add_unit(&mut self, receiver: Box<Expr>, args: &[ast::Arg<'_>], range: TextRange) -> Expr {
@@ -7748,7 +7748,7 @@ impl Cx<'_> {
             [a] if a.label().is_none() => a.value(),
             _ => None,
         };
-        // A component var's list: one item more, written back [lang-core-2].
+        // A unit var's list: one item more, written back [lang-core-2].
         if let (ExprKind::Var(i), Some(value)) = (&list.kind, value) {
             let item = self.expr(value, Some(*item_ty));
             self.expect(&item, *item_ty, "the item");
@@ -7915,7 +7915,7 @@ impl Cx<'_> {
                         return None;
                     }
                 };
-                // A dependency's component, as the mod holds it [X1].
+                // A dependency's unit, as the mod holds it [X1].
                 let held = prelude.unit_name("", Some(id), &name.text);
                 if let Some(c) = self
                     .cx
@@ -7959,7 +7959,7 @@ impl Cx<'_> {
         {
             return Some(QueryOf::Trait(t as u16));
         }
-        // The mod's own component, or a dependency's `pub` one: the engine finds what
+        // The mod's own unit, or a dependency's `pub` one: the engine finds what
         // carries it by its part, whichever mod placed it [ladder-on-base C3].
         if let Some(c) = self.attached_named(&name.text) {
             return Some(QueryOf::Unit(c as u16));
@@ -7985,7 +7985,7 @@ impl Cx<'_> {
         None
     }
 
-    /// `world.count(What)`: how many things carry a component or offer a trait [T1].
+    /// `world.count(What)`: how many things carry a unit or offer a trait [T1].
     /// In a function of its own: `member` is a level of every nested call, and
     /// holds only what it needs across one (call K).
     fn world_count(
@@ -8198,7 +8198,7 @@ impl Cx<'_> {
         dialect.resolve(&mut api, q)
     }
 
-    /// [`Self::member`] of a setting's placed thing's component: its function on that
+    /// [`Self::member`] of a setting's placed thing's unit: its function on that
     /// thing, as on another entity [K2d; base-lib-4].
     #[inline(never)]
     fn carried_call(
@@ -8219,7 +8219,7 @@ impl Cx<'_> {
         self.remote_call(entity, ci, n, call, range, how)
     }
 
-    /// The component a setting's placed thing carries (`let hill: Zone`), when `n`
+    /// The unit a setting's placed thing carries (`let hill: Zone`), when `n`
     /// is one of its functions or a var it lets others read [K2d; base-lib-4]. A
     /// member of the placed thing's own type (`Marker.position`) is that type's.
     #[inline(never)]
@@ -8238,7 +8238,7 @@ impl Cx<'_> {
     }
 
     /// The `pub` trait (the mod's or a dependency's) `name` is, where it isn't a
-    /// component: what a `with` may name besides components [X3; trait-remainders].
+    /// unit: what a `with` may name besides units [X3; trait-remainders].
     fn with_trait(&self, name: &str) -> Option<u16> {
         if self.attached_named(name).is_some() {
             return None;
@@ -8249,8 +8249,8 @@ impl Cx<'_> {
             .filter(|_| prelude.is_foreign(name) || prelude.publics.contains(name))
     }
 
-    /// What code reads a var of the component as: its type, or for one that keeps
-    /// a component (`var hill: Zone?`) that component on the entity it keeps,
+    /// What code reads a var of the unit as: its type, or for one that keeps
+    /// a unit (`var hill: Zone?`) that unit on the entity it keeps,
     /// carried as the entity is [M1].
     fn var_ty(&self, v: &crate::items::VarSig) -> Ty {
         match &v.held {
@@ -8262,7 +8262,7 @@ impl Cx<'_> {
         }
     }
 
-    /// Whether one of the mod's type aliases names `name` among its components: a
+    /// Whether one of the mod's type aliases names `name` among its units: a
     /// wrong one is said at the alias, not where the alias is used [F12].
     fn alias_says(&self, name: &str) -> bool {
         self.cx
@@ -8280,13 +8280,13 @@ impl Cx<'_> {
             .position(|c| c.is_attached() && c.name == held)
     }
 
-    /// The name the mod holds a component under, as this body's file writes it:
+    /// The name the mod holds a unit under, as this body's file writes it:
     /// what its `import`s rename is the dependency's [X1].
     fn held(&self, written: &str) -> String {
         self.cx.prelude.unit_name(&self.unit.file, None, written)
     }
 
-    /// P0609 for a component's name two dependencies share, written bare [X1].
+    /// P0609 for a unit's name two dependencies share, written bare [X1].
     fn unit_clash(&self, name: &str, at: TextRange) -> Option<Diagnostic> {
         let (a, b) = self.cx.prelude.unit_clash(name)?;
         Some(crate::items::clash_error(
@@ -8298,8 +8298,8 @@ impl Cx<'_> {
         ))
     }
 
-    /// P0210 for `name`, which no component has: what it is instead, or the
-    /// closest component's name.
+    /// P0210 for `name`, which no unit has: what it is instead, or the
+    /// closest unit's name.
     fn no_unit(&self, name: &str, at: TextRange) -> Diagnostic {
         if let Some(d) = self.unit_clash(name, at) {
             return d;
@@ -8358,7 +8358,7 @@ impl Cx<'_> {
         d
     }
 
-    /// Whether component `of` needs `component`, itself or through what it needs:
+    /// Whether unit `of` needs `unit`, itself or through what it needs:
     /// an entity with an `Enemy` has everything `Enemy` needs [T8].
     fn needs_it(&self, of: &str, unit: &str, depth: usize) -> bool {
         if depth > 8 {
@@ -8375,8 +8375,8 @@ impl Cx<'_> {
             })
     }
 
-    /// The mod's components an entity value is known to carry, from where it came:
-    /// a query for a component, a list of what one found, a local that holds one.
+    /// The mod's units an entity value is known to carry, from where it came:
+    /// a query for a unit, a list of what one found, a local that holds one.
     /// For a list, what each of its items carries.
     fn carried(&self, e: &Expr) -> Vec<String> {
         match &e.kind {
@@ -8430,7 +8430,7 @@ impl Cx<'_> {
     /// `if foe.pending { start <the held function>(foe, …) } else { the call }`, so a
     /// call on an entity spawned in this run is made when it exists [rung 9 §2.6;
     /// patina-1.0.md 167]. The held function is one [`crate::items::held_calls`] made
-    /// for this component and this callee; with none, the call is made as it stands,
+    /// for this unit and this callee; with none, the call is made as it stands,
     /// and fails if the entity is still to come. A local or a var is read again at no
     /// cost, so the entity is worked out once more for the call.
     fn held_call(&self, e: &Expr) -> Option<Stmt> {
@@ -8485,7 +8485,7 @@ impl Cx<'_> {
             }
             _ => return None,
         };
-        // A component call's receiver is typed as that component on its entity
+        // A unit call's receiver is typed as that unit on its entity
         // (`Remote`); a host call's is the entity itself.
         if !(on.ty.is_carrier() || matches!(on.ty, Ty::Remote(_)))
             || !matches!(on.kind, ExprKind::Local(_) | ExprKind::Var(_))
@@ -8574,8 +8574,8 @@ impl Cx<'_> {
         }
     }
 
-    /// `world.Waves`: the component on the entity the world's own components are
-    /// on, reached as any component on another entity is [M1].
+    /// `world.Waves`: the unit on the entity the world's own units are
+    /// on, reached as any unit on another entity is [M1].
     fn world_unit(&mut self, world: Box<Expr>, ci: u16, range: TextRange) -> Expr {
         let Some(carrier) = self.cx.prelude.member(world.ty, "carrier").cloned() else {
             let holders = self.noun("holders");
@@ -8602,8 +8602,8 @@ impl Cx<'_> {
     }
 
     /// `crypt.Waves?.f()` as a statement: when the world is open and its carrier
-    /// has the component, the call; else nothing [O8; reach]. Anything but a world
-    /// before the component is the `?.` misuse it always was.
+    /// has the unit, the call; else nothing [O8; reach]. Anything but a world
+    /// before the unit is the `?.` misuse it always was.
     fn opt_world_call(
         &mut self,
         source: ast::Expr<'_>,
@@ -8686,7 +8686,7 @@ impl Cx<'_> {
     }
 
     /// `owner?.CoinPurse?.add(bounty)` as a statement: when the value is there and
-    /// carries the component, the call; else nothing [F1, C2]. It is the `if let`
+    /// carries the unit, the call; else nothing [F1, C2]. It is the `if let`
     /// that says the same: `if let p: Player with CoinPurse = owner { … }`.
     fn opt_unit_call(
         &mut self,
@@ -8716,7 +8716,7 @@ impl Cx<'_> {
         self.carried_call_stmt(value, inner, unit, ci, f, args, range)
     }
 
-    /// `value`'s component `ci` called when `value` (of `inner` when it is there) is
+    /// `value`'s unit `ci` called when `value` (of `inner` when it is there) is
     /// there and carries one: the `if let … with` it means, as a statement; what the
     /// call gives is not kept [C2].
     #[allow(clippy::too_many_arguments)]
@@ -8917,7 +8917,7 @@ impl Cx<'_> {
             };
         }
         let args = call.unwrap_or(&[]);
-        // A closure kept in a `let`, or a function of the component, named where
+        // A closure kept in a `let`, or a function of the unit, named where
         // the closure goes [T2; lang-core-1].
         if let [one] = args
             && one.label().is_none()
@@ -9097,7 +9097,7 @@ impl Cx<'_> {
         out
     }
 
-    /// A function of the component given to a list function by its name
+    /// A function of the unit given to a list function by its name
     /// (`foes.filter(is_weak)`): the closure that calls it with each item, its
     /// parameter's name the function's own [T2; lang-core-1].
     #[inline(never)]
@@ -9150,7 +9150,7 @@ impl Cx<'_> {
     }
 
     /// `max_by` and `min_by` put items in order by a number: a plain one or a
-    /// quantity. A component is t2's mistake (designed:
+    /// quantity. A unit is t2's mistake (designed:
     /// examples/scripts/04-tower-defense/mistakes/t2).
     fn comparable(&mut self, kind: ListFn, key: &Expr, written: Option<ast::Expr<'_>>) {
         if key.ty == Ty::Int || key.ty.is_floating() || key.ty.is_error() {
@@ -9296,7 +9296,7 @@ impl Cx<'_> {
         range: TextRange,
     ) -> MemberOf {
         let called = call.is_some();
-        // `by.belta.Gauge`: the component of the mod named first [X1; the owner's
+        // `by.belta.Gauge`: the unit of the mod named first [X1; the owner's
         // decision, 2026-12-05].
         if receiver.ty.is_a_carrier()
             && let Some(m) = self.member_mod.take()
@@ -9325,7 +9325,7 @@ impl Cx<'_> {
         {
             return MemberOf::Destroy;
         }
-        // A needed component's function: `hinge.toggle()`.
+        // A needed unit's function: `hinge.toggle()`.
         if let Ty::Needed(ci) = receiver.ty {
             return MemberOf::Needed(ci);
         }
@@ -9343,7 +9343,7 @@ impl Cx<'_> {
                 return MemberOf::Str(None);
             }
         }
-        // `team.add(QuestProgress)`: a component of the mod's added [rung 13].
+        // `team.add(QuestProgress)`: a unit of the mod's added [rung 13].
         if called
             && n.text == "add"
             && (receiver.ty.is_a_carrier()
@@ -9426,7 +9426,7 @@ impl Cx<'_> {
         if let Ty::Map(_) = receiver.ty {
             return MemberOf::Map;
         }
-        // A component of the world itself: `world.Waves` [M1], the mod's own or a
+        // A unit of the world itself: `world.Waves` [M1], the mod's own or a
         // dependency's (`world.Mail`, base-items'), whose calls go through the host
         // to the world's carrier [base-lib-3]. The experience's (`experience.Ledger`)
         // and another world's (`crypt.Waves`) alike, on their carriers [O8;
@@ -9499,7 +9499,7 @@ impl Cx<'_> {
         {
             return MemberOf::HolderFn(ci);
         }
-        // A component on another entity: `player.CoinPurse.earn(1)`.
+        // A unit on another entity: `player.CoinPurse.earn(1)`.
         if let Ty::Remote(ci) = receiver.ty {
             return MemberOf::Remote(ci);
         }
@@ -9517,7 +9517,7 @@ impl Cx<'_> {
         {
             return MemberOf::TraitWith(hidden, t);
         }
-        // Another entity's component: `player.CoinPurse` [C2].
+        // Another entity's unit: `player.CoinPurse` [C2].
         if receiver.ty.is_a_carrier()
             && !called
             && let Some(ci) = self.attached_named(&n.text)
@@ -9528,7 +9528,7 @@ impl Cx<'_> {
         }
         // After a qualified query (`for belt in world.all(beltworks.Conveyor)`) the
         // value carries the qualification: `belt.Conveyor` is beltworks', where the
-        // value is known to carry exactly one component of that name [X1; the
+        // value is known to carry exactly one unit of that name [X1; the
         // owner's decision, 2026-12-04].
         if receiver.ty.is_a_carrier()
             && !called
@@ -9536,7 +9536,7 @@ impl Cx<'_> {
         {
             return MemberOf::EntityUnit(ci as u16);
         }
-        // A component's name two dependencies share: which is meant? [X1]
+        // A unit's name two dependencies share: which is meant? [X1]
         if receiver.ty.is_a_carrier()
             && !called
             && let Some(d) = self.unit_clash(&n.text, n.range)
@@ -9566,8 +9566,8 @@ impl Cx<'_> {
         MemberOf::Host(member)
     }
 
-    /// `receiver.m.n` on an entity, `m` naming mod `m`: that mod's component `n` on
-    /// it, as `receiver.n` names a component by its bare name; P0438 when the mod
+    /// `receiver.m.n` on an entity, `m` naming mod `m`: that mod's unit `n` on
+    /// it, as `receiver.n` names a unit by its bare name; P0438 when the mod
     /// has none [X1; the owner's decision, 2026-12-05].
     fn unit_by_its_mod(&mut self, receiver: &Expr, m: &str, n: &SyntaxToken) -> MemberOf {
         if let Some(ci) = self.mod_unit(m, &n.text) {
@@ -9724,7 +9724,7 @@ impl Cx<'_> {
             // No such kind: the argument's own check says so.
             return Some(member);
         };
-        // The creature's brains: those that name one of the component's members
+        // The creature's brains: those that name one of the unit's members
         // [open question 9]. With none, any kind the mod declares.
         let brains: Vec<&crate::brains::BrainDef> = assets
             .brains()
@@ -10109,7 +10109,7 @@ impl Cx<'_> {
 
     /// `condition(player)`: a struct's `Script` field, which data names
     /// (`Script("world.Homes.has_bed")`), called with a player for a `bool`: the
-    /// world component's function the value names, on the world's carrier [Q1; the
+    /// world unit's function the value names, on the world's carrier [Q1; the
     /// owner's decision, 2026-12-04]. Which functions it can be is what the mod's
     /// data names ([`crate::data::script_targets`]).
     #[inline(never)]
@@ -10302,7 +10302,7 @@ impl Cx<'_> {
         }
     }
 
-    /// The type or component the body belongs to, for messages: `Pull.step`.
+    /// The type or unit the body belongs to, for messages: `Pull.step`.
     fn holder_name(&self) -> String {
         self.unit.name.clone()
     }
@@ -10799,14 +10799,14 @@ impl Cx<'_> {
         Some(reason)
     }
 
-    /// Whether the entity value `e` carries `component`, as far as the checker
+    /// Whether the entity value `e` carries `unit`, as far as the checker
     /// knows: what its `with` says (a parameter's, an `if let`'s, a pattern's),
-    /// what a query for a component found or a spawn made, every player's body's
-    /// components, the run's own component and needs, and through each of those
+    /// what a query for a unit found or a spawn made, every player's body's
+    /// units, the run's own unit and needs, and through each of those
     /// what they need [C2]. `None` when nothing says what it carries: what a
     /// function gives, a struct's field, the host's own entities
     /// (`player.realm`, `world.carrier`); the engine refuses such a call at run
-    /// time when the entity has no such component.
+    /// time when the entity has no such unit.
     fn carries(&self, e: &Expr, unit: &str) -> Option<bool> {
         let has = |w: &String| w == unit || self.needs_it(w, unit, 0);
         if e.ty.is_narrowed() && self.cx.assets.players_carry(unit) {
@@ -10840,7 +10840,7 @@ impl Cx<'_> {
         }
     }
 
-    /// What value `e` is known to carry, by the names the mod holds components
+    /// What value `e` is known to carry, by the names the mod holds units
     /// under: a local's `with` (a query's, a filter's, an `if let`'s, a
     /// parameter's), or what the expression itself found. Empty when nothing is
     /// known.
@@ -10864,8 +10864,8 @@ impl Cx<'_> {
         }
     }
 
-    /// The dependency's component `e.bare` is, where `e` is known to carry exactly
-    /// one component of that name and it is held qualified (`beltworks.Conveyor`,
+    /// The dependency's unit `e.bare` is, where `e` is known to carry exactly
+    /// one unit of that name and it is held qualified (`beltworks.Conveyor`,
     /// two dependencies having a `Conveyor`): the qualification its query or `with`
     /// wrote carries to the value [X1; the owner's decision, 2026-12-04].
     fn carried_qualified(&self, e: &Expr, bare: &str) -> Option<usize> {
@@ -10948,7 +10948,7 @@ impl Cx<'_> {
         }));
     }
 
-    /// When `value` is a local whose `with` could say it carries `component` (a
+    /// When `value` is a local whose `with` could say it carries `unit` (a
     /// parameter, an `if let`'s name, or a copy of one), P0212 at its declaration
     /// with the fix that adds the `with`, and `used` labelled where it was needed;
     /// whether it was one.
@@ -11029,7 +11029,7 @@ impl Cx<'_> {
         true
     }
 
-    /// A function of a component on another entity: `player.CoinPurse.earn(1)`.
+    /// A function of a unit on another entity: `player.CoinPurse.earn(1)`.
     fn remote_call(
         &mut self,
         receiver: Box<Expr>,
@@ -11088,13 +11088,13 @@ impl Cx<'_> {
         range: TextRange,
         how: How,
     ) -> Expr {
-        // Client code reads a synced var or a setting of a component on another
+        // Client code reads a synced var or a setting of a unit on another
         // entity, or on its world's, realm's or experience's carrier, as this
         // machine holds it [D3].
         if call.is_none() && self.unit.local_side.is_some() {
             return self.remote_read(receiver, ci, n, range);
         }
-        // A var of the component, read: a call of the function made to read it
+        // A var of the unit, read: a call of the function made to read it
         // ([`crate::items::remote_reads`]) [C3].
         if call.is_none() {
             let comp = &self.cx.units[ci as usize];
@@ -11137,7 +11137,7 @@ impl Cx<'_> {
         // its key [M3; patina-1.0.md 166].
         let owner = &self.cx.units[ci as usize];
         let callee = &owner.fns[func];
-        // An `internal fn` is its mod's components' to call, as a `pub fn` is.
+        // An `internal fn` is its mod's units' to call, as a `pub fn` is.
         if !callee.public && !callee.internal {
             let c = owner.name.clone();
             self.report(diag(|| {
@@ -11314,7 +11314,7 @@ impl Cx<'_> {
         e
     }
 
-    /// `x.Component.var = …` or `+=`: another component's state [C3], and an
+    /// `x.Component.var = …` or `+=`: another unit's state [C3], and an
     /// amount, which is never added to [O7].
     fn foreign_assign(
         &mut self,
@@ -11329,7 +11329,7 @@ impl Cx<'_> {
         else {
             return None;
         };
-        // `other.Conveyor.load`, or `belt.load` of a needed component.
+        // `other.Conveyor.load`, or `belt.load` of a needed unit.
         let (ci, owner_text) = match base.kind() {
             AK::Field {
                 base: Some(owner),
@@ -11420,7 +11420,7 @@ impl Cx<'_> {
         Some(None)
     }
 
-    /// `need.f(…)`, or the component's own `f(…)`. Only the arguments are checked
+    /// `need.f(…)`, or the unit's own `f(…)`. Only the arguments are checked
     /// here, since that is where the checker goes a level deeper: finding the
     /// function and making the call of it are functions of their own (call K).
     fn unit_call(
@@ -11458,7 +11458,7 @@ impl Cx<'_> {
     }
 
     /// `other.Part.reach` in client code [D3]: a `sync` or `sync(owner)` var, or a
-    /// setting, of component `ci` on the entity `receiver`. A var only the server
+    /// setting, of unit `ci` on the entity `receiver`. A var only the server
     /// has is refused (P0856); a name that is neither is P0854: client code calls
     /// no other entity's function.
     #[inline(never)]
@@ -11527,7 +11527,7 @@ impl Cx<'_> {
         }
     }
 
-    /// The function `n` of component `ci` a call names, or why there is none.
+    /// The function `n` of unit `ci` a call names, or why there is none.
     fn call_target(
         &mut self,
         ci: u16,
@@ -11592,7 +11592,7 @@ impl Cx<'_> {
             }
             return Lookup::Done(Box::new(error_expr(range)));
         }
-        // And its settings [D2]: what data says the component is, the same on every
+        // And its settings [D2]: what data says the unit is, the same on every
         // machine, so its settings part goes wherever the entity is seen.
         if call.is_none()
             && self.unit.local_side.is_some()
@@ -11604,7 +11604,7 @@ impl Cx<'_> {
                 range,
             }));
         }
-        // C3 lets any code read a var, and a setting: a needed component's is read
+        // C3 lets any code read a var, and a setting: a needed unit's is read
         // through the function made to read it ([`crate::items::remote_reads`]). A
         // dependency's setting is read only when it is `pub let` [X4].
         if call.is_none()
@@ -11672,7 +11672,7 @@ impl Cx<'_> {
             )));
             return Lookup::Done(Box::new(error_expr(range)));
         }
-        // A dependency's `internal fn`: its own mod's components call it, no other
+        // A dependency's `internal fn`: its own mod's units call it, no other
         // mod does, and the engine refuses one that tries.
         if let Some(module) = &comp.foreign
             && comp.internal_fns.contains(&n.text)
@@ -11715,7 +11715,7 @@ impl Cx<'_> {
             self.diags.push(d);
             return Lookup::Unknown;
         };
-        // An `internal fn` is its mod's components' to call, as a `pub fn` is.
+        // An `internal fn` is its mod's units' to call, as a `pub fn` is.
         if !f.public && !f.internal && ci != self.comp_index {
             let holders = self.noun("holders");
             self.report(diag(|| {
@@ -12437,7 +12437,7 @@ impl Cx<'_> {
             // A struct's or extended type's own function, or one of the type's.
             AK::Name(t) if !self.unit.runs() && !self.unit.on_editor() => Callee::HolderOwn(t),
             AK::Name(t) if self.unit.func(&t.text).is_some() => Callee::OwnFn(t),
-            // Not the component's own: a function of its entity, if it has one.
+            // Not the unit's own: a function of its entity, if it has one.
             AK::Name(t) => Callee::Own(t),
             _ => Callee::Other,
         }
@@ -12460,7 +12460,7 @@ impl Cx<'_> {
         {
             return e;
         }
-        // Not the component's own function: a function of its entity
+        // Not the unit's own function: a function of its entity
         // (`play_sound(…)` plays from the entity) [decisions: calls default
         // sensibly]. A block is no entity.
         if !self.unit.is(KindClass::PerHandle)
@@ -12480,9 +12480,9 @@ impl Cx<'_> {
 
     /// A call of one of the prelude's free functions by its bare name (`min`,
     /// `max`, `random`, `now`, `random_offset`, and the refused `after`), in any
-    /// function: a component's, a struct's or an `extend`'s. `None` for any other
+    /// function: a unit's, a struct's or an `extend`'s. `None` for any other
     /// name. None of these is a function of an entity (the prelude has none so
-    /// named), so a component's entity functions can't hide them.
+    /// named), so a unit's entity functions can't hide them.
     fn free_call(
         &mut self,
         t: &SyntaxToken,
@@ -12539,7 +12539,7 @@ impl Cx<'_> {
 
     /// `after(7s, then: say_three)`: a call scheduled for later, the option M2
     /// rejected for `wait` (`examples/scripts/03-minigame/compare/nowait.pta`). Code
-    /// waits where it stands, and the error says so at the line. A component's own
+    /// waits where it stands, and the error says so at the line. A unit's own
     /// function named `after` is an ordinary call and never comes here.
     fn after_call(&mut self, t: &SyntaxToken, args: &[ast::Arg<'_>], range: TextRange) -> Expr {
         let delay = args
@@ -12807,7 +12807,7 @@ impl Cx<'_> {
                 self.args_alone(call);
                 return error_expr(range);
             }
-            // `crypt.Waves?.total()` read as a value: another world's component is
+            // `crypt.Waves?.total()` read as a value: another world's unit is
             // called through `?.` only as a statement, a call that gives nothing, as
             // `?.` on an item's own stack is (P0908) [O8; reach].
             Ty::Remote(_)
@@ -12859,7 +12859,7 @@ impl Cx<'_> {
         chain_of(value, local, then, range)
     }
 
-    /// The value before a `?.`: `x.Name` asks the entity `x` for its component or
+    /// The value before a `?.`: `x.Name` asks the entity `x` for its unit or
     /// the thing on it that offers trait `Name`, as `x.Name?` does, so
     /// `player.CoinPurse?.add(1)` is called only when the player carries one [C2,
     /// X3]. Anything else is checked as it is.
@@ -12871,7 +12871,7 @@ impl Cx<'_> {
         }
     }
 
-    /// `x.Name` whose `Name` is a component (the mod's or a dependency's) or a trait
+    /// `x.Name` whose `Name` is a unit (the mod's or a dependency's) or a trait
     /// an entity may be asked for: `x` and the name.
     fn asked_shape<'a>(&self, e: ast::Expr<'a>) -> Option<(ast::Expr<'a>, &'a SyntaxToken)> {
         let AK::Field {
@@ -13009,7 +13009,7 @@ impl Cx<'_> {
         }));
     }
 
-    /// The var of the body's own component that a map is, as what it is asked of
+    /// The var of the body's own unit that a map is, as what it is asked of
     /// stands: its index, its key's type and its value's [A5].
     fn map_of(&mut self, m: &Expr) -> Option<(usize, Ty, Ty)> {
         match (&m.kind, m.ty) {
@@ -13099,7 +13099,7 @@ impl Cx<'_> {
             return error_expr(range);
         };
         match (&m.kind, or) {
-            // A component var's map asked by its name, as before [A5].
+            // A unit var's map asked by its name, as before [A5].
             (ExprKind::Var(i), None) => Expr {
                 kind: ExprKind::MapKey {
                     op: MapOp::Get,
@@ -13191,7 +13191,7 @@ impl Cx<'_> {
             self.args_alone(call);
             return error_expr(range);
         };
-        // Not a component var's map read by its name: what it is asked, of the
+        // Not a unit var's map read by its name: what it is asked, of the
         // map wherever it is [lang-core-2].
         let ExprKind::Var(var) = m.kind else {
             return self.map_member_at(m, n, call, range);
@@ -13240,7 +13240,7 @@ impl Cx<'_> {
         }
     }
 
-    /// What a map that is not a component var's is asked: `count`, `keys`,
+    /// What a map that is not a unit var's is asked: `count`, `keys`,
     /// `values`, `contains(k)`, and `remove(k)` from a `var` local [lang-core-2].
     #[inline(never)]
     fn map_member_at(
@@ -13553,7 +13553,7 @@ impl Cx<'_> {
     }
 
     /// `m[k] = v` on a map a `var` local holds, and `m[k, or: d] += v` on one a
-    /// local or a component var holds: the key worked out once, into a local no
+    /// local or a unit var holds: the key worked out once, into a local no
     /// source names [A5; lang-core-2].
     #[allow(clippy::too_many_arguments)]
     #[inline(never)]
@@ -13687,7 +13687,7 @@ impl Cx<'_> {
         let l = f.list()?;
         self.map_ok = true;
         let m = self.expr(l, None);
-        // Not a component var's map read by its name: over the map wherever it is
+        // Not a unit var's map read by its name: over the map wherever it is
         // [lang-core-2].
         if let (Some((key_ty, value_ty)), false) =
             (m.ty.map_types(), matches!(m.kind, ExprKind::Var(_)))
@@ -14909,7 +14909,7 @@ impl Cx<'_> {
         binary_of(op, a, b, Ty::Bool, range)
     }
 
-    /// How much an amount holds, as a plain number: its cell's for the component's
+    /// How much an amount holds, as a plain number: its cell's for the unit's
     /// own var, the value's for one in flight [O7].
     fn conserved_value(&mut self, x: Expr) -> Expr {
         let range = x.range;
@@ -15144,7 +15144,7 @@ impl Cx<'_> {
         binary_of(op, a, b, ty, range)
     }
 
-    /// Whether a wait may stand here: in a component's function (not a struct's or an
+    /// Whether a wait may stand here: in a unit's function (not a struct's or an
     /// extended type's), one that can't fail, or a handler's or a timer's own code,
     /// which runs as a task; never among a started call's arguments or inside `defer`
     /// [M2, A2, A4, H5, T5].
@@ -15224,7 +15224,7 @@ impl Cx<'_> {
             return;
         }
         if let Holder::Struct(_) | Holder::Extend(_) | Holder::Free = self.unit.holder {
-            // A paused call belongs to a component on an entity; a struct's or an
+            // A paused call belongs to a unit on an entity; a struct's or an
             // extended type's function has none to belong to, nor one at the top of
             // a file [D4].
             let (why, then) = match self.unit.holder {
@@ -15546,10 +15546,10 @@ impl Cx<'_> {
     }
 
     /// The event `e` names, if it names one [T6; lang-core-3 I4c]:
-    /// - the component's own (`opened`), on its own entity;
-    /// - a needed component's (`hinge.opened`), on the same entity;
+    /// - the unit's own (`opened`), on its own entity;
+    /// - a needed unit's (`hinge.opened`), on the same entity;
     /// - `arrived` of a `PathFollower` need (`mover.arrived`);
-    /// - a component's on an entity value (`foe.Health.died`).
+    /// - a unit's on an entity value (`foe.Health.died`).
     ///
     /// With the event, what it gives when it comes (its value, a struct of its
     /// values, or nothing). `Err` when it names an event this compiler can't wait
@@ -15667,7 +15667,7 @@ impl Cx<'_> {
                         let (w, g) = script(c, ev);
                         Some((w, g, Some(c)))
                     }
-                    // `foe.Health.died`: the component's event on an entity value.
+                    // `foe.Health.died`: the unit's event on an entity value.
                     None => {
                         let AK::Field { name: Some(cn), .. } = b.kind() else {
                             return None;
@@ -15822,7 +15822,7 @@ impl Cx<'_> {
             (_, Ty::Time) => Trigger::Time(x),
             (ExprKind::Call { waits: Some(_), .. }, _) => Trigger::Call(x),
             // Another mod's function that waits: raced as a function of this
-            // component that makes the call and waits with it, which a losing arm
+            // unit that makes the call and waits with it, which a losing arm
             // cancels with the call [X4, M3; lists-seams S5].
             (ExprKind::RemoteCall { waits: Some(_), .. }, _) => {
                 let (ty, at) = (x.ty, x.range);
@@ -16357,7 +16357,7 @@ fn thing_entity(thing: Box<Expr>, carrier: Ty, range: TextRange) -> Expr {
     }
 }
 
-/// Component `ci` on the entity `receiver`: `player.CoinPurse` [C2].
+/// Unit `ci` on the entity `receiver`: `player.CoinPurse` [C2].
 /// The statement a trait a `with` names wraps its code in: `if let <hidden> =
 /// <entity>.<Trait>? { body } else { otherwise }` [X3; trait-remainders].
 /// A loop's body over `local`, run only for an item that carries each of `with`
@@ -16536,7 +16536,7 @@ fn body_of(e: Expr, want: Ty) -> Expr {
     e
 }
 
-/// A component's name as words: `CoinPurse` is "coin purse", `Effects` "effects".
+/// A unit's name as words: `CoinPurse` is "coin purse", `Effects` "effects".
 fn noun_words(unit: &str) -> String {
     let mut out = String::new();
     for (i, c) in unit.chars().enumerate() {
@@ -16714,7 +16714,7 @@ fn arm_leaves(stmts: &[Stmt]) -> bool {
     matches!(stmts.last(), Some(Stmt::Return { .. } | Stmt::Fail { .. }))
 }
 
-/// What an `upgrade` may do [O5]: compute and set this component's vars. It runs
+/// What an `upgrade` may do [O5]: compute and set this unit's vars. It runs
 /// with no world (the engine calls it in `pure` mode), so it can't call functions,
 /// emit, wait, start, fail or touch amounts, and it sets only the vars a saved copy
 /// carries as plain values or an enum's case (versioning-2: the engine's E2).

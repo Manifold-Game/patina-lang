@@ -5,7 +5,7 @@
 //! seconds, as a `time` is held.
 //!
 //! Only the data wire spells a time so: the engine's canonical bytes of a kind's
-//! entries, and of a struct a trait value names. A component's state, a call's
+//! entries, and of a struct a trait value names. A unit's state, a call's
 //! arguments and a save hold a time as its float. The codec's generation says which
 //! it is writing with [`data_wire`]: the data codec's functions turn it on while
 //! they are made.

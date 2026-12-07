@@ -173,7 +173,7 @@ fn where_is_never_part_of_a_type_alias() {
         ]
     );
     assert_eq!(&src[p.errors[0].range.start as usize..][..5], "where");
-    // The component after it is read.
+    // The unit after it is read.
     assert_eq!(count(&p, K::KindItem), 1);
 }
 

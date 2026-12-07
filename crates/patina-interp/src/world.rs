@@ -1,5 +1,5 @@
 //! A world for lowered Patina code with no backend: one entity carrying every
-//! component of the mod, the task runtime a function that waits calls
+//! unit of the mod, the task runtime a function that waits calls
 //! (`patina.task.*`), and a task system that resumes paused calls the way
 //! the core task runtime does (`patina_link::tasks`): a task's frames are handed over outermost
 //! first, the function is called in mode 1 with zeroed arguments, the frames it pushes
@@ -58,7 +58,7 @@ pub struct Task {
 /// arguments and the memory; `None` leaves the default (zeros).
 pub type HostHook = Box<dyn FnMut(&str, &[Val], &mut Memory) -> Option<Vec<Val>>>;
 
-/// Whether the entity with a handle carries a component of the mod, by its name.
+/// Whether the entity with a handle carries a unit of the mod, by its name.
 pub type HasHook = Box<dyn FnMut(&str, i64) -> bool>;
 
 /// The player whose body the entity with a handle is: their peer and id
@@ -120,7 +120,7 @@ pub struct Stub {
     pub rate: i64,
     /// The next free byte of the heap (a bump allocator; nothing is freed).
     pub heap: u32,
-    /// The frame table and each component's frame (address, size).
+    /// The frame table and each unit's frame (address, size).
     pub ctx: u32,
     pub frames: Vec<(u32, u32)>,
     saved: Vec<Vec<Vec<u8>>>,
@@ -146,7 +146,7 @@ pub struct Stub {
     contexts: Vec<patina_host::surface::ContextEntries>,
     /// The profile's entry that narrows a carrier ([`Stub::players`] answers it).
     narrow: Option<String>,
-    /// Whether the entity with this handle carries the component.
+    /// Whether the entity with this handle carries the unit.
     pub has: HasHook,
     /// The player whose body the entity with this handle is: their peer and id
     /// (the profile's `types.narrow`); none by default.
@@ -638,7 +638,7 @@ pub struct World<'m> {
 }
 
 impl<'m> World<'m> {
-    /// A world with one entity carrying every component, each var and setting at
+    /// A world with one entity carrying every unit, each var and setting at
     /// its starting value. Ticks are 20 a second.
     pub fn new(c: &'m Compiled) -> World<'m> {
         let mut bindings = HashMap::new();

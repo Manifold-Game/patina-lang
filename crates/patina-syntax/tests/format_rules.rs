@@ -885,7 +885,7 @@ fn c02_a_strings_operations_are_spaced_as_members_and_calls() {
     ));
 }
 
-/// Rung 16's syntax [E1, E6]: a brush and a gizmo are spaced as a component is; a range
+/// Rung 16's syntax [E1, E6]: a brush and a gizmo are spaced as a unit is; a range
 /// as a setting's type touches its ends, a minus touches its number, `step` is spaced.
 #[test]
 fn a_brush_a_gizmo_and_range_settings_format() {
@@ -973,7 +973,7 @@ fn map_literals_unique_structs_ticks_and_loot_rolls_format() {
     );
 }
 
-/// items-1: an item formats as a component does, and its merge rule keeps the space
+/// items-1: an item formats as a unit does, and its merge rule keeps the space
 /// before its dot (`merge.mean` would read as a member).
 #[test]
 fn an_item_and_its_merge_rules_format_as_written() {

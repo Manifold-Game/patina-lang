@@ -6,7 +6,7 @@ use patina_sema::{Ty, UnitSig};
 use crate::ledger::KindlessRow;
 
 /// One part of a holder's saved state, as the host keeps it: a named unit of
-/// fields saved and versioned together. Manifold keeps a component's vars in a part
+/// fields saved and versioned together. Manifold keeps a unit's vars in a part
 /// per audience (`counter`, `counter--public`) and its settings in one more
 /// (`counter--settings`); a host that saves nothing has no parts
 /// ([`crate::HostBackend::saved_parts`]).

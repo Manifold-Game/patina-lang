@@ -18,7 +18,7 @@
 //! - **Definition** goes to the declaration: within the mod, a local, a member, a
 //!   function (a trait's default in the trait's file), an event, an enum case (one
 //!   nested in an arm's pattern is its case value's type's), a struct and its
-//!   fields, a trait, a component; outside it, a [`Place`] the server finds: the
+//!   fields, a trait, a unit; outside it, a [`Place`] the server finds: the
 //!   host's prelude (a member, an event, a type, an enum's case) or a dependency's
 //!   declaration (its own files when its folder is known, else its surface).
 
@@ -403,7 +403,7 @@ pub fn hover(
                 out.markdown.push_str("\n\n");
                 out.markdown.push_str(&doc);
             }
-            // A dependency's type by its name, or its component, unless the mod's own
+            // A dependency's type by its name, or its unit, unless the mod's own
             // of the name wins [X1].
             let module = a.prelude.origins.get(&tok.text).cloned().or_else(|| {
                 let named = || a.units.iter().filter(|c| c.name == tok.text);
@@ -475,7 +475,7 @@ fn origin(
 }
 
 /// "Deprecated: …", for what a dependency marks `deprecated("…")`: a type or
-/// component by its name, a member as `Component.member` [X6; crossmod-1 I].
+/// unit by its name, a member as `Component.member` [X6; crossmod-1 I].
 fn deprecated_note(a: &Analysis, key: &str, md: &mut String) {
     if let Some(why) = a.prelude.deprecated.get(key) {
         md.push_str("\n\n**Deprecated**");
@@ -959,7 +959,7 @@ pub fn setting_doc(c: &UnitSig, s: &patina_sema::items::SettingSig) -> Option<St
     let place = if c.is(KindClass::Tool) {
         "An option of the brush, in the editor's Tool Options"
     } else if c.is(KindClass::AttachmentFor) {
-        // A gizmo reads its component's settings; the inspector edits them.
+        // A gizmo reads its unit's settings; the inspector edits them.
         "A setting of the component, in the inspector"
     } else {
         "A setting, in the inspector"
@@ -1340,7 +1340,7 @@ fn name_sig(a: &Analysis, rel: &str, tok: &SyntaxToken) -> Option<(String, Optio
             return handler_event(a, h);
         }
     }
-    // A type, wherever it is named: a component or block (not the holder of a
+    // A type, wherever it is named: a unit or block (not the holder of a
     // struct's functions, which has the struct's name).
     let name = tok.text.as_str();
     if let Some(c) = a.units.iter().find(|c| {
@@ -1496,10 +1496,10 @@ fn range_note(tree: &SyntaxNode, text: &str, offset: u32) -> Option<(TextRange, 
 /// host's prelude, or a dependency's own files.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Decl {
-    /// A type: a component or block, a struct, an enum, a trait, an amount, a data
+    /// A type: a unit or block, a struct, an enum, a trait, an amount, a data
     /// kind, a host type.
     Type(String),
-    /// A type's member: a component's var, setting, function, event or need; a
+    /// A type's member: a unit's var, setting, function, event or need; a
     /// struct's field; a trait's function; a host member on that type (`Player.tell`).
     Member(String, String),
     /// A host member on no type (`play_sound`).

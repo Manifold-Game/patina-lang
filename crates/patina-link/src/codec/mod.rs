@@ -78,7 +78,7 @@ pub fn varint_read() -> Function {
 
 /// [`VARINT_READ_ROWS`]: [`varint_read`] with no loop, each of the ten bytes a
 /// `u64` may take read at its own offset, the value given back at the byte that
-/// ends it. A map is read whole at every run of its component, a row's ids and
+/// ends it. A map is read whole at every run of its unit, a row's ids and
 /// moments are many bytes each, and a loop's own bookkeeping was most of a byte's
 /// cost; a part with no map keeps the smaller loop.
 pub fn varint_read_rows() -> Function {

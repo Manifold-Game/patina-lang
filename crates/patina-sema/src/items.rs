@@ -34,7 +34,7 @@ pub enum Audience {
     Viewers,
     /// `sync(Party)`: the owner and the players who share a group of that kind with
     /// the owner's player; on a group's own entity, its members [M6]. The kind is a
-    /// component whose key the data declares as an entry of a group kind the profile
+    /// unit whose key the data declares as an entry of a group kind the profile
     /// names ([`patina_host::surface::SurfaceProfile::groups`]); it goes by its key's
     /// type id (FNV-1a of `base:party`).
     Group(u64),
@@ -304,7 +304,7 @@ impl Assets {
         self.kinds.is_empty()
     }
 
-    /// Whether every player's body carries the mod's component `component`
+    /// Whether every player's body carries the mod's `unit`
     /// (`player_component` entries, from the archetype players join as) [C2].
     pub fn players_carry(&self, unit: &str) -> bool {
         let snake = crate::items::snake(unit);
@@ -341,10 +341,10 @@ pub struct VarSig {
     /// `pub var`: other mods read it, through the function its mod makes for it
     /// [C3, X4; K2b].
     pub public: bool,
-    /// `var hill: Zone? = none`: the component (the mod's or a dependency's) on the
+    /// `var hill: Zone? = none`: the unit (the mod's or a dependency's) on the
     /// entity it keeps, and where its name is written [M1]. Kept as an `Entity?` is
     /// (`ty`), by the entity's lasting id, `none` once it is gone; code reads it as
-    /// the component on that entity.
+    /// the unit on that entity.
     pub held: Option<(String, TextRange)>,
     /// A persist modifier is written before it (the toy host's `saved var`): the
     /// host keeps its value outside the running instance, and a new instance starts
@@ -352,7 +352,7 @@ pub struct VarSig {
     pub persist: bool,
 }
 
-/// `upgrade(old) { … }`: how a saved copy of the component from an older release
+/// `upgrade(old) { … }`: how a saved copy of the unit from an older release
 /// becomes this one [O5].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UpgradeSig {
@@ -361,7 +361,7 @@ pub struct UpgradeSig {
     pub old_range: TextRange,
     /// The `upgrade` keyword.
     pub keyword_range: TextRange,
-    /// Its place among the component's members (for the body query).
+    /// Its place among the unit's members (for the body query).
     pub member_index: usize,
     /// The vars an upgrade can read from an older copy (`old.time_left`), each
     /// with the type it had in the newest earlier version that saved it. The build
@@ -375,7 +375,7 @@ pub struct UpgradeSig {
     pub again: bool,
 }
 
-/// A setting (`let` in a component): tuned per entity in the inspector, read by code.
+/// A setting (`let` in a unit): tuned per entity in the inspector, read by code.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SettingSig {
     pub name: String,
@@ -389,15 +389,15 @@ pub struct SettingSig {
     pub plain_number: bool,
     /// The comment at the end of the line: its tooltip [E6].
     pub tooltip: Option<String>,
-    /// The components what it points at must carry, as written: `Enemy` of
+    /// The units what it points at must carry, as written: `Enemy` of
     /// `let goblin: Prefab with Enemy`, and `Button` of `let lever: Button` (a placed
     /// thing that carries the mod's `Button`) [M1, C2].
     pub with: Vec<(String, TextRange)>,
     /// The type as it is written, when the setting points at a placed thing
-    /// (`Marker`, `Button`): the name may be one of the mod's components, which only
+    /// (`Marker`, `Button`): the name may be one of the mod's units, which only
     /// the whole mod can say ([`placed_things`]).
     pub named: Option<(String, TextRange)>,
-    /// The written type is one of the mod's components (`let lever: Button`): a
+    /// The written type is one of the mod's units (`let lever: Button`): a
     /// placed thing carrying it, whose events a handler may hear
     /// (`on lever.pressed`) [T7]. Set by [`placed_things`].
     pub carries: bool,
@@ -493,7 +493,7 @@ pub struct HandlerParam {
     pub ty: Ty,
     /// A narrower type than the event's: the handler runs only for those [D21].
     pub filter: Option<Ty>,
-    /// The components a `with` clause requires (`Player with CoinPurse`): the
+    /// The units a `with` clause requires (`Player with CoinPurse`): the
     /// handler runs only for entities that have them [C2].
     pub with: Vec<String>,
     /// Where a `with` clause would go: the end of the written type, or of the name.
@@ -502,9 +502,9 @@ pub struct HandlerParam {
     pub with_ranges: Vec<TextRange>,
     /// A request's value the sender may leave out: what it is then [rung 13].
     pub default: Option<Const>,
-    /// `d: Door`: a parameter that takes one of the mod's components, the component
+    /// `d: Door`: a parameter that takes one of the mod's units, the unit
     /// on the entity a call passes, and where its name is written. Its `ty` is that
-    /// component's ([`Ty::Remote`]), set for the whole mod by
+    /// unit's ([`Ty::Remote`]), set for the whole mod by
     /// [`unit_params`] [the owner's decision, 2026-12-05].
     pub held: Option<(String, TextRange)>,
 }
@@ -520,15 +520,15 @@ impl HandlerParam {
 pub struct HandlerSig {
     pub event: String,
     pub event_id: BindingId,
-    /// A script event of the mod instead of a host one: the component that
+    /// A script event of the mod instead of a host one: the unit that
     /// declares it and the event (`on hinge.opened` is `("Hinge", "opened")`).
     pub script: Option<(String, String)>,
     pub event_range: TextRange,
     pub params: Vec<HandlerParam>,
     /// `Counter.use`, or `LockedDoor.use(Player)` for a filtered one when the
-    /// component has several: the handler's identity across edits.
+    /// unit has several: the handler's identity across edits.
     pub qualified: String,
-    /// The handler's place among its component's members (for the body query).
+    /// The handler's place among its unit's members (for the body query).
     pub member_index: usize,
     /// `predicted on …`: it also runs on the presser's machine, at once; the
     /// `predicted` keyword's range [P2].
@@ -540,7 +540,7 @@ pub struct HandlerSig {
     /// event alone [T7].
     pub source: Option<usize>,
     /// `on every 0.5s`: a timer, and how often as it is written [T5]. Its code is a
-    /// function of the component that waits and runs again ([`FnSig::timer`]), which
+    /// function of the unit that waits and runs again ([`FnSig::timer`]), which
     /// this handler starts once for each entity; nothing else runs it.
     pub every: Option<String>,
     /// `on request sell(…)`: a request players send, by its name [A7]. Its first
@@ -568,13 +568,13 @@ impl HandlerSig {
     }
 }
 
-/// A function of a component: `pub fn toggle()`.
+/// A function of a unit: `pub fn toggle()`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FnSig {
     pub name: String,
     pub name_range: TextRange,
     pub public: bool,
-    /// `internal fn`: every component of its mod may call it, and no other mod;
+    /// `internal fn`: every unit of its mod may call it, and no other mod;
     /// it isn't on the mod's surface, and the engine refuses another mod's call.
     pub internal: bool,
     pub params: Vec<HandlerParam>,
@@ -592,9 +592,9 @@ pub struct FnSig {
     /// Its body has a `wait` of its own.
     pub waits_itself: bool,
     /// The functions of the mod it calls, as written: `count_down` (its own
-    /// component's) or `hinge.toggle` (a needed one's), for [`mark_waits`].
+    /// unit's) or `hinge.toggle` (a needed one's), for [`mark_waits`].
     pub calls: Vec<(Option<String>, String)>,
-    /// The body of handler `i` of the component, when that handler's code may wait:
+    /// The body of handler `i` of the unit, when that handler's code may wait:
     /// the handler starts this function, which runs as a task [M2].
     pub of_handler: Option<usize>,
     /// Where its result's type is written (its name, when it gives nothing back).
@@ -604,13 +604,13 @@ pub struct FnSig {
     /// `acts`: a struct's function offering a trait's function that may change the
     /// world [Q5]. Every other struct function computes only [H3].
     pub acts: bool,
-    /// A trait's default, which this component did not write itself [X3]: the
+    /// A trait's default, which this unit did not write itself [X3]: the
     /// trait whose function `name` gives the code.
     pub default_of: Option<DefaultOf>,
     /// The code of an `on every` timer [T5], and how long its interval is now: what
     /// the engine's timer runs each time it is due. The index is of its handler.
     pub timer: Option<usize>,
-    /// It gives the value of a var or a setting of its component and does nothing
+    /// It gives the value of a var or a setting of its unit and does nothing
     /// else: how another entity's is read (`foe.Health.current`). Made for each one
     /// the mod's code reads that way ([`remote_reads`]); no source names it.
     pub getter: Option<Got>,
@@ -631,7 +631,7 @@ pub struct FnSig {
 /// The call a held function makes ([`FnSig::held`]), on the entity it is given.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Held {
-    /// A function of one of the mod's components on it: `foe.Enemy.mark()`.
+    /// A function of one of the mod's units on it: `foe.Enemy.mark()`.
     Unit { unit: String, func: String },
     /// A function the host gives it, through something it has (`PathFollower` of
     /// `foe.PathFollower.follow(road)`) or on itself (`foe.despawn()`).
@@ -652,14 +652,14 @@ impl Held {
     }
 }
 
-/// What a getter gives ([`FnSig::getter`]): a var or a setting of its component, by
+/// What a getter gives ([`FnSig::getter`]): a var or a setting of its unit, by
 /// its index.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Got {
     Var(usize),
     Setting(usize),
     /// Not a getter: the function changes var `.0` by its one value, the way `.1`
-    /// does (`None` sets it), for another component of its mod [C3].
+    /// does (`None` sets it), for another unit of its mod [C3].
     Set(usize, Option<crate::thir::BinOp>),
 }
 
@@ -677,7 +677,7 @@ pub struct DefaultOf {
     pub trait_name: String,
 }
 
-/// What holds a set of functions: a unit of one of the host's kinds (a component, a
+/// What holds a set of functions: a unit of one of the host's kinds (a unit, a
 /// block type: declared by the host's surface profile), or a struct or an extended
 /// type, whose functions only compute and are reached through a value
 /// (`pull.step(…)`, `entity.motion.pull(…)`), or a file's top-level functions. The
@@ -733,7 +733,7 @@ pub struct UnitSig {
     /// functions.
     pub holder: Holder,
     /// A side modifier that puts it on the local side (Manifold's `client
-    /// component`): the word, if written [P6].
+    /// unit`): the word, if written [P6].
     pub local_side: Option<TextRange>,
     /// The side its code runs on: its kind's side ([`crate::surface::Words::kind_side`]),
     /// or the side a modifier puts it on. The authority's for anything else.
@@ -767,16 +767,16 @@ pub struct UnitSig {
     /// its `pub` functions' signatures, which the mod's code calls on another
     /// entity through the host (X4). None for the mod's own.
     pub foreign: Option<String>,
-    /// A dependency's component: the `internal fn`s its surface names (`// internal
+    /// A dependency's unit: the `internal fn`s its surface names (`// internal
     /// fn tell`), which its own mod calls and a dependent can't (P0230). Empty for
     /// the mod's own.
     pub internal_fns: Vec<String>,
     /// The type a declaration of a `for` kind is for, as written (`Hinge` of
     /// Manifold's `gizmo for Hinge`) [E5]. None for anything else.
     pub for_type: Option<(String, TextRange)>,
-    /// A glue mod's `extend dep.Component: Trait { … }`: the dependency's component
+    /// A glue mod's `extend dep.Component: Trait { … }`: the dependency's unit
     /// it adds functions to, and offers the traits for [X3; crossmod-1 G]. Its
-    /// holder is `Extend(Remote(c))` once [`glue_targets`] finds the component.
+    /// holder is `Extend(Remote(c))` once [`glue_targets`] finds the unit.
     pub glue_for: Option<Glue>,
     /// The constants written at the top of the file (`let`), for a [`Holder::Free`]
     /// [D4]. Each is its value, which code reads in place. Empty for anything else.
@@ -786,12 +786,12 @@ pub struct UnitSig {
 /// What a glue mod's `extend` names [X3; crossmod-1 G].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Glue {
-    /// The component's name, and where it is written.
+    /// The unit's name, and where it is written.
     pub name: String,
     pub at: TextRange,
     /// The dependency it is qualified by (`beltworks` of `beltworks.Conveyor`).
     pub module: Option<String>,
-    /// The traits it offers for that component, as written.
+    /// The traits it offers for that unit, as written.
     pub traits: Vec<(String, TextRange)>,
     /// The type key of the dependency's `pub` per-handle unit it names (Manifold's
     /// `pub block`), as that mod's surface names it, when it names one and not a unit
@@ -811,7 +811,7 @@ impl UnitSig {
             .unwrap_or_else(|| prelude.words().noun("holder"))
     }
 
-    /// Its name in its own mod: `Conveyor` of a dependency's component the mod holds
+    /// Its name in its own mod: `Conveyor` of a dependency's unit the mod holds
     /// as `beltworks.Conveyor` ([`HostPrelude::dep_units`]) [X1].
     pub fn local_name(&self) -> &str {
         match &self.foreign {
@@ -832,7 +832,7 @@ impl UnitSig {
         self.class() == Some(class)
     }
     /// A unit attached to entities, one copy for each entity that carries it (a
-    /// component).
+    /// unit).
     pub fn is_attached(&self) -> bool {
         self.is(KindClass::Attached)
     }
@@ -1052,13 +1052,13 @@ pub fn enums_of(tree: &SyntaxNode) -> Vec<crate::prelude::EnumSig> {
 ///
 /// Found by how the code is written, on the names that can hold such an entity (see
 /// [`made_carriers`]): the spawn's own local, an `Entity` parameter of a function of
-/// the component that one of them is handed to, an `Entity` var one is put in. So a
+/// the unit that one of them is handed to, an `Entity` var one is put in. So a
 /// helper never handed a spawned entity (`start_for(user: Entity)`) costs nothing.
 /// The callee must give nothing back, wait for nothing and not be able to fail, or
 /// there is no such function and the call fails where it is made when the entity is
 /// still to come.
 pub fn held_calls(files: &[(&str, &SyntaxNode)], prelude: &HostPrelude, units: &mut [UnitSig]) {
-    // What each component calls that way, and each call's arguments: by the label
+    // What each unit calls that way, and each call's arguments: by the label
     // each is written with (none for the first, which is taken by its place).
     type Labels = Vec<Option<String>>;
     let mut found: Vec<(String, Held, Vec<Labels>)> = Vec::new();
@@ -1245,11 +1245,11 @@ pub fn held_calls(files: &[(&str, &SyntaxNode)], prelude: &HostPrelude, units: &
     }
 }
 
-/// Each body of a component, with the names in it that may hold an entity spawned
+/// Each body of a unit, with the names in it that may hold an entity spawned
 /// in this run, by how the code is written [patina-1.0.md 167]: a local bound to
 /// what a member that makes a carrier gave (`makers`, by the value it is called on
-/// and its name: Manifold's `world.spawn`); an `Entity` parameter of a function of the component
-/// that some call in the component hands one of these names to (by position or by
+/// and its name: Manifold's `world.spawn`); an `Entity` parameter of a function of the unit
+/// that some call in the unit hands one of these names to (by position or by
 /// label, through any number of such calls); an `Entity` var one of them is set to
 /// (`made = foe`). A predicted handler's names count too: it can spawn only in
 /// `server { }`, and the checker holds nothing outside it.
@@ -1261,7 +1261,7 @@ fn made_carriers<'a>(
     let entity = |t: Option<ast::TypeRef<'_>>| {
         t.is_some_and(|t| !t.optional() && t.name().is_some_and(|n| n.text == "Entity"))
     };
-    // The component's `Entity` vars.
+    // The unit's `Entity` vars.
     let vars: Vec<&str> = c
         .members()
         .filter_map(|m| match m {
@@ -1402,16 +1402,16 @@ pub fn getter_name(var: &str) -> String {
     format!("{var}#get")
 }
 
-/// A function for each var and setting of a component that code reads on another
+/// A function for each var and setting of a unit that code reads on another
 /// entity (`foe.Health.current`): the read is a call of it, as any call onto
-/// another entity's component is [C3]. Found by how the mod's code is written (a name, a
-/// component's name, one of its vars), in every file: a read no body turns out to
+/// another entity's unit is [C3]. Found by how the mod's code is written (a name, a
+/// unit's name, one of its vars), in every file: a read no body turns out to
 /// make costs one small function nobody calls.
 pub fn remote_reads(files: &[&SyntaxNode], host: Words<'_>, units: &mut [UnitSig]) {
     let mut read: Vec<(String, String)> = Vec::new();
-    // A `pub var` of a `pub` component is read by other mods: its function is made
+    // A `pub var` of a `pub` unit is read by other mods: its function is made
     // whether or not this mod reads it [K2b; the owner, 2026-11-20]. A dependency's
-    // component lists only those.
+    // unit lists only those.
     for tree in files {
         let Some(sf) = ast::SourceFile::cast(tree) else {
             continue;
@@ -1446,8 +1446,8 @@ pub fn remote_reads(files: &[&SyntaxNode], host: Words<'_>, units: &mut [UnitSig
             }
         }
     }
-    // What a component reads of one it needs by the name it gave it (`belt.load`),
-    // and the `pub var`s other components of the mod change (`player.Wallet.coins
+    // What a unit reads of one it needs by the name it gave it (`belt.load`),
+    // and the `pub var`s other units of the mod change (`player.Wallet.coins
     // += 1`, `wallet.coins = 0`) [C3, X4].
     let mut written: Vec<(String, String, Option<crate::thir::BinOp>)> = Vec::new();
     for tree in files {
@@ -1550,9 +1550,9 @@ pub fn remote_reads(files: &[&SyntaxNode], host: Words<'_>, units: &mut [UnitSig
             }
         }
     }
-    // What a function reads and changes of a component it takes (`fn take(d: Door)`,
+    // What a function reads and changes of a unit it takes (`fn take(d: Door)`,
     // then `d.opens`), by the parameter's name [the owner's decision, 2026-12-05]: a
-    // name that is no component's makes nothing.
+    // name that is no unit's makes nothing.
     for tree in files {
         for node in tree.descendants() {
             let Some(f) = ast::FnMember::cast(node) else {
@@ -1682,8 +1682,8 @@ pub fn remote_reads(files: &[&SyntaxNode], host: Words<'_>, units: &mut [UnitSig
             });
         }
     }
-    // A `pub var` another component of its mod changes: a function of its own
-    // component that changes it, one for each way it is changed (`=`, `+=`, …), as
+    // A `pub var` another unit of its mod changes: a function of its own
+    // unit that changes it, one for each way it is changed (`=`, `+=`, …), as
     // its own code would [C3]. Another mod's code never does (X4).
     for c in units
         .iter_mut()
@@ -1760,7 +1760,7 @@ fn set_op(text: &str) -> Option<Option<crate::thir::BinOp>> {
     })
 }
 
-/// The name of the function that changes a `pub var` for another component of its
+/// The name of the function that changes a `pub var` for another unit of its
 /// mod, the way `op` does ([`Got::Set`]): no source can write it [C3].
 pub fn setter_name(var: &str, op: Option<crate::thir::BinOp>) -> String {
     use crate::thir::BinOp;
@@ -1779,7 +1779,7 @@ pub fn setter_name(var: &str, op: Option<crate::thir::BinOp>) -> String {
 pub const SOURCE: &str = "source#";
 
 /// The owner a handler of a trait's event names it by (`on Watched.changed`): the
-/// trait, marked so no component's name can be it [X3; crossmod-1 E1].
+/// trait, marked so no unit's name can be it [X3; crossmod-1 E1].
 pub fn trait_owner(name: &str) -> String {
     format!("trait {name}")
 }
@@ -1792,7 +1792,7 @@ pub fn owner_trait(owner: &str) -> Option<&str> {
 /// What each handler of one of the mod's events is given [T7]: the event says what
 /// its values are, and the handler names as many of them as it wants, from the
 /// first. A type the handler wrote must be the event's. Only the whole mod knows
-/// the event (another component's, in another file), so the handlers' parameters
+/// the event (another unit's, in another file), so the handlers' parameters
 /// get their types here, and so do the functions the waiting ones became.
 pub fn event_values(prelude: &HostPrelude, units: &mut [UnitSig]) -> Vec<(String, Diagnostic)> {
     let mut out = Vec::new();
@@ -1821,7 +1821,7 @@ pub fn event_values(prelude: &HostPrelude, units: &mut [UnitSig]) -> Vec<(String
                 continue;
             };
             // Client code hears an event only on the machines it reaches: a `sync`
-            // event of a component it needs [C9].
+            // event of a unit it needs [C9].
             if local_side
                 && declared
                     .iter()
@@ -1936,7 +1936,7 @@ pub fn event_values(prelude: &HostPrelude, units: &mut [UnitSig]) -> Vec<(String
             }
             let params = h.params.clone();
             // An event of a placed thing a setting points at is heard by every
-            // entity that has the component: the handler is told which thing raised
+            // entity that has the unit: the handler is told which thing raised
             // it (its lasting id), before the event's values, and runs for its own
             // setting's thing alone ([`SOURCE`]).
             if h.source.is_some() {
@@ -1990,14 +1990,14 @@ pub fn event_values(prelude: &HostPrelude, units: &mut [UnitSig]) -> Vec<(String
     out
 }
 
-/// Which settings point at a placed thing that carries one of the mod's components
-/// (`let lever: Button`): only the whole mod knows its components' names. In the
-/// mod's code a component's name wins over one of the engine's types [X1], so
+/// Which settings point at a placed thing that carries one of the mod's units
+/// (`let lever: Button`): only the whole mod knows its units' names. In the
+/// mod's code a unit's name wins over one of the engine's types [X1], so
 /// `let m: Marker` beside the mod's own `component Marker` is one of those too.
 ///
-/// A dependency's component counts too (`let hill: Zone` of base-logic's `Zone`), and
-/// a component's name wins over an engine type's there as well: the setting is a
-/// placed thing (a `Marker`), whose members are the component's [K2d; base-lib-4].
+/// A dependency's unit counts too (`let hill: Zone` of base-logic's `Zone`), and
+/// a unit's name wins over an engine type's there as well: the setting is a
+/// placed thing (a `Marker`), whose members are the unit's [K2d; base-lib-4].
 pub fn placed_things(prelude: &HostPrelude, units: &mut [UnitSig]) {
     let names: Vec<String> = units
         .iter()
@@ -2033,8 +2033,8 @@ pub fn host_event_name(event: &str) -> String {
     format!("host:{event}")
 }
 
-/// `CoinPurse` to `coin_purse`, as part keys spell a component.
-/// A dependency's component held under its mod's name (`beltworks.Conveyor`, X1)
+/// `CoinPurse` to `coin_purse`, as part keys spell a unit.
+/// A dependency's unit held under its mod's name (`beltworks.Conveyor`, X1)
 /// is keyed by its own name.
 pub fn snake(name: &str) -> String {
     let name = name.rsplit('.').next().unwrap_or(name);
@@ -2056,7 +2056,7 @@ pub fn snake(name: &str) -> String {
 /// closed over the calls between them ([`crate::summary`]).
 pub fn mark_waits(units: &mut [UnitSig]) {
     // Every function of the mod, in order, and each one's callees: a call names its
-    // callee by its name on a component (its own, a need's, or one called on another
+    // callee by its name on a unit (its own, a need's, or one called on another
     // entity), and every function of that name there is one it may run.
     let nodes: Vec<(usize, usize)> = units
         .iter()
@@ -2085,7 +2085,7 @@ pub fn mark_waits(units: &mut [UnitSig]) {
                         Some(n) => c
                             .need(n)
                             .and_then(|(_, nd)| units.iter().position(|x| x.name == nd.unit))
-                            // Not a need: a component by its name, called on another
+                            // Not a need: a unit by its name, called on another
                             // entity [M3; patina-1.0.md 166].
                             .or_else(|| units.iter().position(|x| x.is_attached() && x.name == *n)),
                     }?;
@@ -2131,7 +2131,7 @@ pub fn timer_body_name(timer: &str) -> String {
 
 /// A timer whose code waits (T5; dec:134-137, 806-808): its code becomes a function
 /// of its own, `<timer>#body`, that the timer's run starts as a task owned by the
-/// component and keeps in a hidden var, `task#…`. While that var holds a task the
+/// unit and keeps in a hidden var, `task#…`. While that var holds a task the
 /// timer's runs skip; the task system lets it go when the task ends, however it
 /// ends. The timer's run itself waits for nothing. Run after [`mark_waits`].
 pub fn waiting_timers(units: &mut [UnitSig]) {
@@ -2209,8 +2209,8 @@ fn body_calls(body: &SyntaxNode) -> (bool, Vec<(Option<String>, String)>) {
                             name: Some(m),
                         } => match b.kind() {
                             ExprKind::Name(t) => calls.push((Some(t.text.clone()), m.text.clone())),
-                            // A call on another entity's component (`bell.Bell.toll()`),
-                            // by the component's name: one that waits makes this
+                            // A call on another entity's unit (`bell.Bell.toll()`),
+                            // by the unit's name: one that waits makes this
                             // function wait with it [M3; patina-1.0.md 166].
                             ExprKind::Field {
                                 base: Some(_),
@@ -2238,7 +2238,7 @@ fn body_calls(body: &SyntaxNode) -> (bool, Vec<(Option<String>, String)>) {
 /// `sum` goes on an enum case's value, which a raise sums (`picked_up(kind: Item,
 /// sum amount: int)`), and nowhere else [rung 13, E4].
 /// `..` before a parameter's type (`values: ..int`, any number of them) goes on a
-/// function of the mod's own components and structs: not on a handler, an event, a
+/// function of the mod's own units and structs: not on a handler, an event, a
 /// request, an enum's case, a trait's function or a host item [C12].
 fn rest_outside_fns(node: &SyntaxNode, in_fn: bool, diags: &mut Vec<Diagnostic>) {
     use patina_syntax::SyntaxKind as K;
@@ -2339,7 +2339,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
     sum_outside_cases(tree, words, false, &mut out.diagnostics);
     rest_outside_fns(tree, false, &mut out.diagnostics);
     // Types are Capitalized and values lowercase, everywhere a name is declared
-    // [C8]: the types and what they hold here, a component's members below, a
+    // [C8]: the types and what they hold here, a unit's members below, a
     // body's locals in the checker.
     for e in sf.enums() {
         if let Some(name) = e.name() {
@@ -2718,7 +2718,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
             }
         }
         // The events its traits promise are its own to raise, with the values the
-        // trait says they carry [X3; trait events, 2026-12-04]. One the component
+        // trait says they carry [X3; trait events, 2026-12-04]. One the unit
         // declares itself is that event, and carries the same values.
         for &(t, at) in &sig.offers {
             let tr = &cx.prelude.traits[t as usize];
@@ -2994,7 +2994,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
         // A handler's code is the module's function `<Component>.<event>`, and so is
         // a function of that name: one name for two bodies, of which the module kept
         // one [BK1]. Until every handler has a name no function can have, a
-        // function is not named like an event its component handles.
+        // function is not named like an event its unit handles.
         for f in sig.fns.iter().filter(|f| f.of_handler.is_none()) {
             if let Some(h) = sig.handlers.iter().find(|h| h.event == f.name) {
                 out.diagnostics.push(
@@ -3011,8 +3011,8 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                 );
             }
         }
-        // A predicted handler runs on the presser's machine when its component is
-        // there, and a component is there by what that machine has of it: a synced
+        // A predicted handler runs on the presser's machine when its unit is
+        // there, and a unit is there by what that machine has of it: a synced
         // var or a setting [P2]. With neither, the handler could never run there.
         if !sig.vars.iter().any(|v| v.audience != Audience::Authority)
             && sig.settings.is_empty()
@@ -3083,9 +3083,9 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
         };
         let holder = match cx.prelude.ty(&name.text) {
             Some(ty @ (Ty::Host(_) | Ty::Struct(_))) => Holder::Extend(ty),
-            // No type: a dependency's component, which a glue mod extends, found for
+            // No type: a dependency's unit, which a glue mod extends, found for
             // the whole mod by [`glue_targets`] [X3; crossmod-1 G]. Every block that
-            // names one component is one holder.
+            // names one unit is one holder.
             None => {
                 let module = (path.len() > 1).then(|| path[0].text.clone());
                 let traits: Vec<(String, TextRange)> = e
@@ -3203,7 +3203,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                 continue;
             }
             if let Some(mut fs) = fn_sig(&sig, &named, f, member_index, cx, &mut out.diagnostics) {
-                // Only a component's function pauses (the checker refuses a wait
+                // Only a unit's function pauses (the checker refuses a wait
                 // here): nothing downstream meets a holder's function that waits.
                 fs.waits = false;
                 fs.waits_itself = false;
@@ -3250,7 +3250,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
     out
 }
 
-/// The components a component's signature names (what its `with`s ask, what its
+/// The units a unit's signature names (what its `with`s ask, what its
 /// settings point at), as the mod holds them: a dependency's this file imports
 /// under another name is named by the mod's name for it [X1].
 fn held_names(prelude: &HostPrelude, file: &str, c: &mut UnitSig) {
@@ -3519,12 +3519,12 @@ fn top_level(
 }
 
 /// Each glue mod's `extend dep.Component: Trait { … }` [X3; crossmod-1 G]: the
-/// dependency's `pub` component it names, which its functions' `self` is (its `pub`
+/// dependency's `pub` unit it names, which its functions' `self` is (its `pub`
 /// functions and vars, through the host, as a needed one's are), and the traits it
-/// offers for that component's type. Or a dependency's `pub block`, whose blocks its
+/// offers for that unit's type. Or a dependency's `pub block`, whose blocks its
 /// functions run on, `self` the block as a search finds it (its type and its
 /// `.position`) [the owner's decision, 2026-12-05]. A name no dependency gives a
-/// `pub` component or block is P0424, and the mod's own component or block type
+/// `pub` unit or block is P0424, and the mod's own unit or block type
 /// offers its traits where it is declared.
 pub fn glue_targets(prelude: &HostPrelude, units: &mut [UnitSig]) -> Vec<(String, Diagnostic)> {
     let mut out = Vec::new();
@@ -3623,11 +3623,11 @@ pub fn glue_targets(prelude: &HostPrelude, units: &mut [UnitSig]) -> Vec<(String
     out
 }
 
-/// Each function's parameter that takes one of the mod's components (`fn take(d:
+/// Each function's parameter that takes one of the mod's units (`fn take(d:
 /// Door)`): its type is that component on the entity a call passes, as `entity.Door`
 /// and `self` are ([`Ty::Remote`]) [the owner's decision, 2026-12-05]. Only the
-/// mod's own: a dependency's component is reached on the entity that carries it
-/// (`e: Entity with Gauge`, then `e.Gauge`), and a name no component of the mod has
+/// mod's own: a dependency's unit is reached on the entity that carries it
+/// (`e: Entity with Gauge`, then `e.Gauge`), and a name no unit of the mod has
 /// is P0201. A dependency's function, from its surface, takes its own mod's.
 pub fn unit_params(prelude: &HostPrelude, units: &mut [UnitSig]) -> Vec<(String, Diagnostic)> {
     let mut out = Vec::new();
@@ -3640,7 +3640,7 @@ pub fn unit_params(prelude: &HostPrelude, units: &mut [UnitSig]) -> Vec<(String,
                     continue;
                 };
                 // As the mod holds it: a dependency's surface names its own mod's
-                // components bare [X1].
+                // units bare [X1].
                 let held = match &foreign {
                     Some(m) => prelude.unit_name("", Some(m), &name),
                     None => name.clone(),
@@ -3669,8 +3669,8 @@ pub fn unit_params(prelude: &HostPrelude, units: &mut [UnitSig]) -> Vec<(String,
     out
 }
 
-/// P0201 for a parameter's type `name` that is none of the mod's components: a
-/// dependency's component, which a parameter doesn't take, or no component at all.
+/// P0201 for a parameter's type `name` that is none of the mod's units: a
+/// dependency's unit, which a parameter doesn't take, or no unit at all.
 fn no_unit_param(
     prelude: &HostPrelude,
     units: &[UnitSig],
@@ -3697,7 +3697,7 @@ fn no_unit_param(
         ));
     }
     let mut d = crate::diag::common::no_type(at, name);
-    // The mod's own components, and its types a parameter may name.
+    // The mod's own units, and its types a parameter may name.
     let known = units
         .iter()
         .filter(|c| c.is_attached() && c.foreign.is_none())
@@ -3709,8 +3709,8 @@ fn no_unit_param(
     d
 }
 
-/// Whether `c` is a glue mod's holder for a dependency's component that was found:
-/// what offers its traits for that component's type [X3; crossmod-1 G].
+/// Whether `c` is a glue mod's holder for a dependency's unit that was found:
+/// what offers its traits for that unit's type [X3; crossmod-1 G].
 pub fn is_glue(c: &UnitSig) -> bool {
     c.glue_for.is_some() && matches!(c.holder, Holder::Extend(Ty::Remote(_) | Ty::FoundHandle))
 }
@@ -3735,9 +3735,9 @@ pub fn check_mod(
     dialect: &dyn crate::dialect::Dialect,
 ) -> Vec<(String, Diagnostic)> {
     let mut out = check_traits(prelude, units);
-    // A component's name is not a type's: `x.Name` would be two things. One of
+    // A unit's name is not a type's: `x.Name` would be two things. One of
     // the engine's types or plain enums may share it, as a mod's own type may
-    // [X1]: in the mod's code the name is the component.
+    // [X1]: in the mod's code the name is the unit.
     for c in units.iter().filter(|c| c.runs()) {
         if prelude.ty(&c.name).is_some()
             && !(Ty::builtin(&c.name).is_none()
@@ -3764,7 +3764,7 @@ pub fn check_mod(
     out.extend(needs_and_events(prelude, units, dialect));
     // A type's functions have one name each, whichever block or file adds them: a
     // struct's own and those each `extend` of it adds. A brush's and a gizmo's are
-    // their own, as a component's are: each brush has its `cell` [rung 16].
+    // their own, as a unit's are: each brush has its `cell` [rung 16].
     let holders: Vec<&UnitSig> = units
         .iter()
         .filter(|c| !c.runs() && c.holder.self_ty().is_some())
@@ -3897,7 +3897,7 @@ fn not_carried(ty: Ty) -> Option<Ty> {
 /// Declarations of one kind that each make a key: name, where it is, its file.
 type Keyed<'a> = Vec<(&'a str, TextRange, &'a str)>;
 
-/// The engine names a component's parts, a motion kind and an amount kind by the
+/// The engine names a unit's parts, a motion kind and an amount kind by the
 /// declaration's name in snake case ([`crate::items::snake`]), so two names that
 /// spell alike there (`CoinPurse` and `Coin_purse`) would share one key, and one
 /// would be read with the other's codec. An error at the second of the two.
@@ -3982,15 +3982,15 @@ fn key_collisions(
     out
 }
 
-/// What a component needs and hears exists: the component a `needs` names, and the
+/// What a unit needs and hears exists: the unit a `needs` names, and the
 /// event of `on hinge.opened` among those `Hinge` declares. Said where each is
 /// declared, used or not.
 ///
-/// A `needs` may name a dependency's `pub` component (K2a), whose `pub` events a
+/// A `needs` may name a dependency's `pub` unit (K2a), whose `pub` events a
 /// handler hears (K2b). `P0607` is kept for the rule that belongs here: a handler of
 /// another mod's `pub` event is an error at the event's name when that mod is not
 /// under `[deps]` in mod.toml, since the engine delivers such an event only to mods
-/// that list its raiser (and name its key). A dependency's component is known only
+/// that list its raiser (and name its key). A dependency's unit is known only
 /// through its surface, so no such handler can be written yet. There is no central
 /// list of codes: `P0606` (an asset of a mod that is no dependency) is the code
 /// before it.
@@ -4000,7 +4000,7 @@ fn needs_and_events(
     dialect: &dyn crate::dialect::Dialect,
 ) -> Vec<(String, Diagnostic)> {
     let mut out = Vec::new();
-    // Each component a type alias of the mod's names: one of the mod's or a
+    // Each unit a type alias of the mod's names: one of the mod's or a
     // dependency's, a part of the engine's an entity may have, or a `pub` trait.
     // Said at the alias, once, and not where it is used [F12, F16].
     let public_trait = |name: &str| {
@@ -4043,7 +4043,7 @@ fn needs_and_events(
             .find(|c| c.is_attached() && c.foreign.is_none() && c.name == name)
     };
     for c in units {
-        // What a var keeps (`var hill: Zone?`) is a component, the mod's or a
+        // What a var keeps (`var hill: Zone?`) is a unit, the mod's or a
         // dependency's [M1].
         for v in &c.vars {
             let Some((name, range)) = &v.held else {
@@ -4077,7 +4077,7 @@ fn needs_and_events(
             }
             out.push((c.file.clone(), d));
         }
-        // What a setting's thing must carry is a component of the mod; so is the
+        // What a setting's thing must carry is a unit of the mod; so is the
         // type of a setting that points at a placed thing, unless it is one of the
         // engine's (`Marker`).
         for s in &c.settings {
@@ -4088,7 +4088,7 @@ fn needs_and_events(
                     .map(|c| c.name.as_str())
             };
             for (name, range) in &s.with {
-                // `Prefab with Zone`: the mod's component or a dependency's [M1].
+                // `Prefab with Zone`: the mod's unit or a dependency's [M1].
                 if units.iter().any(|x| x.is_attached() && x.name == *name) {
                     continue;
                 }
@@ -4102,7 +4102,7 @@ fn needs_and_events(
                 }
                 out.push((c.file.clone(), d));
             }
-            // A dependency's component too: a placed thing carrying it [K2d].
+            // A dependency's unit too: a placed thing carrying it [K2d].
             if let Some((name, range)) = &s.named
                 && real(name).is_none()
                 && !units
@@ -4117,7 +4117,7 @@ fn needs_and_events(
                 out.push((c.file.clone(), d));
             }
         }
-        // What a parameter's `with` names is a component (the mod's or a
+        // What a parameter's `with` names is a unit (the mod's or a
         // dependency's): a handler whose `with` names none would run for everyone.
         let params = c
             .handlers
@@ -4215,7 +4215,7 @@ fn needs_and_events(
             if real(&n.unit).is_some() || host_part(prelude, &n.unit) {
                 continue;
             }
-            // A dependency's `pub` component: the run needs it on its entity, calls
+            // A dependency's `pub` unit: the run needs it on its entity, calls
             // its `pub` functions there through the host and hears its `pub` events
             // [K2a, K2b; base-lib-1]. Client code and a block can't yet: their runs
             // reach only the mod's own parts.
@@ -4297,7 +4297,7 @@ fn needs_and_events(
                 ));
                 continue;
             }
-            // A placed thing that carries none of the mod's components, nor a
+            // A placed thing that carries none of the mod's units, nor a
             // dependency's [K2d], has no events to hear.
             if let Some(i) = h.source
                 && real(owner).is_none()
@@ -4320,8 +4320,8 @@ fn needs_and_events(
                 out.push((c.file.clone(), d));
                 continue;
             }
-            // An unknown component is the `needs` line's error. A dependency's
-            // component lists only its `pub` events [K2b].
+            // An unknown unit is the `needs` line's error. A dependency's
+            // unit lists only its `pub` events [K2b].
             let Some(of) = real(owner).or_else(|| {
                 units
                     .iter()
@@ -4418,12 +4418,12 @@ pub fn scope_events(prelude: &HostPrelude, units: &mut [UnitSig]) -> Vec<(String
     out
 }
 
-/// Each struct and component of the mod offers its traits: every function a trait
+/// Each struct and unit of the mod offers its traits: every function a trait
 /// promises, with exactly its types, unless the trait gives a default [X3].
 pub fn check_traits(prelude: &HostPrelude, units: &[UnitSig]) -> Vec<(String, Diagnostic)> {
     let mut out = Vec::new();
     // Who offers what: each struct (its functions take `self` first) and each
-    // component that names a trait.
+    // unit that names a trait.
     struct Offerer<'a> {
         name: &'a str,
         file: &'a str,
@@ -4456,7 +4456,7 @@ pub fn check_traits(prelude: &HostPrelude, units: &[UnitSig]) -> Vec<(String, Di
             traits: c.offers.iter().map(|(t, _)| *t).collect(),
         });
     }
-    // A glue mod's, for a dependency's component: its functions take `self` first
+    // A glue mod's, for a dependency's unit: its functions take `self` first
     // [crossmod-1 G].
     for c in units.iter().filter(|c| is_glue(c)) {
         offerers.push(Offerer {
@@ -4587,7 +4587,7 @@ pub fn check_traits(prelude: &HostPrelude, units: &[UnitSig]) -> Vec<(String, Di
         }
     }
     // `acts` says a function offers a trait's function that may change the world:
-    // a struct's, a component's or a block type's, for a trait that says so [Q5;
+    // a struct's, a unit's or a block type's, for a trait that says so [Q5;
     // trait-remainders]. (A trait's `acts` that the function leaves out is P0426
     // above.)
     for c in units {
@@ -4635,11 +4635,11 @@ pub fn check_traits(prelude: &HostPrelude, units: &[UnitSig]) -> Vec<(String, Di
     out
 }
 
-/// The functions a component leaves to its traits' defaults, added to it as its own
+/// The functions a unit leaves to its traits' defaults, added to it as its own
 /// [X3]: the trait's code, compiled into each offerer that did not write the
 /// function. A struct offering a trait too: a call through the trait on a data
 /// value reaches its default as it reaches the struct's own [rung 13]. Run once
-/// every file's items are known and before anything reads the components'
+/// every file's items are known and before anything reads the units'
 /// functions.
 pub fn offered_defaults(prelude: &HostPrelude, units: &mut [UnitSig]) {
     for c in units
@@ -4661,14 +4661,14 @@ pub fn offered_defaults(prelude: &HostPrelude, units: &mut [UnitSig]) {
                 continue;
             };
             for tf in tr.fns.iter().filter(|f| f.has_default) {
-                // A member of that name is the component's own answer (or its own
+                // A member of that name is the unit's own answer (or its own
                 // mistake, said where it is declared).
                 if c.member_range(&tf.name).is_some() {
                     continue;
                 }
                 let qualified = format!("{}.{}", c.name, tf.name);
                 // A struct's function is handed the struct first, as `self`; a glue
-                // mod's, the dependency's component.
+                // mod's, the dependency's unit.
                 let me = match c.holder {
                     Holder::Struct(ty) | Holder::Extend(ty) => Some(("self".to_string(), ty)),
                     _ => None,
@@ -4734,9 +4734,9 @@ fn trait_fn_sig(
 }
 
 /// A holder for each of the mod's own traits with a default that nothing of the mod
-/// offers: its defaults copied in, as an offering component's are, so their code is
+/// offers: its defaults copied in, as an offering unit's are, so their code is
 /// checked though nothing runs it yet [X3]. A holder of its own, checked beside the
-/// mod's components and never built.
+/// mod's units and never built.
 pub fn unoffered_trait_holders(prelude: &HostPrelude, units: &[UnitSig]) -> Vec<UnitSig> {
     let mut out = Vec::new();
     for (t, tr) in prelude.traits.iter().enumerate() {
@@ -4878,7 +4878,7 @@ fn capitalize(s: &str) -> String {
     }
 }
 
-/// A type's name starts with a capital letter [C8]: a component, a struct, an enum,
+/// A type's name starts with a capital letter [C8]: a unit, a struct, an enum,
 /// a trait, an amount.
 fn type_name_check(kind: &str, name: &SyntaxToken, diags: &mut Vec<Diagnostic>) {
     if is_capitalized(&name.text) {
@@ -4989,7 +4989,7 @@ fn broken(node: &SyntaxNode) -> bool {
             .any(|t| t.kind == SyntaxKind::ErrorToken)
 }
 
-/// A var's signature. `client`: the component is a `client component`, whose vars
+/// A var's signature. `client`: the unit is a `client component`, whose vars
 /// are each machine's own (a cue may be kept in one) [P6; tags-and-cues].
 fn var_sig(
     v: ast::VarMember<'_>,
@@ -5023,7 +5023,7 @@ fn var_sig_in(
             Some("owner") => Audience::Owner,
             // Players with a screen open on it [C4].
             Some("viewers") => Audience::Viewers,
-            // Players who share a group of that kind: a group kind's component, as
+            // Players who share a group of that kind: a group kind's unit, as
             // `player.team(Party)` names it [M6].
             Some(kind)
                 if !cx.prelude.surface.groups.is_empty()
@@ -5062,7 +5062,7 @@ fn var_sig_in(
             }
         },
     };
-    // `var hill: Zone? = none`: a name no type has may be a component, the mod's or
+    // `var hill: Zone? = none`: a name no type has may be a unit, the mod's or
     // a dependency's, on an entity the var keeps; whether there is one is checked
     // with the whole mod in view ([`needs_and_events`]) [M1].
     // It starts as `none`: a var written with another starting value names no type.
@@ -5100,16 +5100,16 @@ fn var_sig_in(
                 None
             }
             Some(ty) if var_type_ok(ty) => Some((ty, at)),
-            // A cue is this machine's own: a client component's var keeps one, and no
+            // A cue is this machine's own: a client unit's var keeps one, and no
             // other [P6; tags-and-cues].
             Some(ty) if holds_handle(ty) => {
-                // A world is the server's to name, and any component may keep one
+                // A world is the server's to name, and any unit may keep one
                 // [O8; experience-worlds].
                 let lasting = lasting(cx.prelude, ty);
                 if local_side || lasting == Lasting::Saved {
                     return Some((ty, at));
                 }
-                // An item's id lasts the session, and a server component's vars
+                // An item's id lasts the session, and a server unit's vars
                 // save: a reload may give the item another id [O6].
                 if lasting == Lasting::Session {
                     diags.push(
@@ -5139,7 +5139,7 @@ fn var_sig_in(
                 None
             }
             // A map keyed by an item's id: the ids last the session, so a server
-            // component's var can't keep one; a client component's, which doesn't
+            // unit's var can't keep one; a client unit's, which doesn't
             // save, may [O6; item-id].
             Some(ty)
                 if matches!(ty, Ty::Map(kv) if lasting(cx.prelude, kv.0) == Lasting::Session) =>
@@ -5324,15 +5324,15 @@ fn var_sig_in(
     })
 }
 
-/// The component a var's written type names (`Zone?`): a single capitalised name
+/// The unit a var's written type names (`Zone?`): a single capitalised name
 /// that is no type, no amount and no list, map or range, or a dependency's
-/// component named by its mod (`belta.Gauge?`), and its place [M1, X1].
+/// unit named by its mod (`belta.Gauge?`), and its place [M1, X1].
 fn held_unit(cx: &ItemCx<'_>, t: ast::TypeRef<'_>) -> Option<(String, TextRange)> {
     if t.is_map() || t.is_list() || t.range_type().is_some() {
         return None;
     }
     let n = t.name()?;
-    // `belta.Gauge?`: a dependency's component named by its mod, as the mod holds it
+    // `belta.Gauge?`: a dependency's unit named by its mod, as the mod holds it
     // [X1; the owner's decision, 2026-12-05].
     if let Some(q) = t.qualifier() {
         let prelude = cx.prelude;
@@ -5360,7 +5360,7 @@ fn held_unit(cx: &ItemCx<'_>, t: ast::TypeRef<'_>) -> Option<(String, TextRange)
     .then(|| (n.text.clone(), n.range))
 }
 
-/// The types a component var may have in this compiler.
+/// The types a unit var may have in this compiler.
 /// A `Cue` or a `Cue?`: what client code keeps of a cue it played [tags-and-cues].
 fn holds_handle(ty: Ty) -> bool {
     matches!(ty.inner().unwrap_or(ty), Ty::Host(h) if h.repr == crate::ty::Repr::Handle)
@@ -5420,7 +5420,7 @@ fn var_type_ok(ty: Ty) -> bool {
         Ty::Opt(t) => match *t {
             Ty::Task | Ty::Enum(_) => true,
             // An entity that may not be there: kept by its lasting id, and found
-            // again each time the component's state is read [T6].
+            // again each time the unit's state is read [T6].
             t if t.is_carrier() => true,
             // A block's place too, three whole numbers [B6]. A time of day and a
             // player as plain values (below).
@@ -6407,9 +6407,9 @@ fn setting_sig_in(
                 }
                 Some(ty)
             }
-            // A name that is no type may be one of the mod's components: a placed
+            // A name that is no type may be one of the mod's units: a placed
             // thing that carries it (`let lever: Button`) [M1]. Whether there is
-            // such a component is checked with the whole mod in view. One that may
+            // such a unit is checked with the whole mod in view. One that may
             // be `none` is refused as a host's placed thing is (`let hill: Zone?`,
             // base-logic's `Zone` since ladder-on-base 2).
             None if s.init().is_none() && cx.prelude.host_ty("Marker").is_some() => {
@@ -6866,8 +6866,8 @@ fn setting_value(
         }
         ExprKind::Paren(Some(inner)) => setting_value(inner, want, cx, diags),
         ExprKind::List(items) => list_value(e, items, want, cx, diags),
-        // A group kind's component where a value of the group kind's type is
-        // wanted: its kind, keyed like the component (`Party` is `game:party`)
+        // A group kind's unit where a value of the group kind's type is
+        // wanted: its kind, keyed like the unit (`Party` is `game:party`)
         // [M6; rung 13].
         ExprKind::Name(t)
             if want.and_then(|w| group_kind(cx.prelude, w)).is_some()
@@ -6904,7 +6904,7 @@ fn setting_value(
 }
 
 /// The host type carried as a group kind's asset that `ty` is, or holds as an
-/// optional, with that asset kind: what a group kind's component names where it is
+/// optional, with that asset kind: what a group kind's unit names where it is
 /// wanted (Manifold's `TeamKind`) [M6; rung 13].
 pub(crate) fn group_kind(prelude: &HostPrelude, ty: Ty) -> Option<(Ty, &str)> {
     let inner = match ty {
@@ -6917,7 +6917,7 @@ pub(crate) fn group_kind(prelude: &HostPrelude, ty: Ty) -> Option<(Ty, &str)> {
     Some((inner, kind.as_str()))
 }
 
-/// The group kind whose entry the data declares at component key `key`, if any.
+/// The group kind whose entry the data declares at unit key `key`, if any.
 pub(crate) fn group_of<'p>(
     prelude: &'p HostPrelude,
     assets: &Assets,
@@ -6942,7 +6942,7 @@ fn first_group(prelude: &HostPrelude) -> (&str, &str) {
         .map_or(("group", "groups"), |g| (g.word.as_str(), g.files.as_str()))
 }
 
-/// A component named as a group's kind (of group kind `kind`) whose entry the mod's
+/// A unit named as a group's kind (of group kind `kind`) whose entry the mod's
 /// data doesn't declare.
 pub(crate) fn no_group_kind(
     prelude: &HostPrelude,
@@ -7855,7 +7855,7 @@ pub struct Imports {
 }
 
 /// The `import`s of file `file`: each names a mod this one depends on and a `pub`
-/// component or type of it (`import beltworks.Conveyor`), which the file then calls
+/// unit or type of it (`import beltworks.Conveyor`), which the file then calls
 /// by that name or by the one after `as` (`as Belt`) [D6, X1]. `surfaces` is what
 /// each dependency declares `pub`, and `own` the names the mod's own code declares:
 /// an import never takes one of them, as the mod's own names win.
@@ -7967,7 +7967,7 @@ pub fn imports_of(
     out
 }
 
-/// P0609: a component's name two dependencies share, written bare: which is
+/// P0609: a unit's name two dependencies share, written bare: which is
 /// meant? Qualifying it says, and so does an `import` [X1].
 pub fn clash_error(name: &str, kind: &str, a: &str, b: &str, at: TextRange) -> Diagnostic {
     Diagnostic::error(
@@ -8191,7 +8191,7 @@ fn fn_sig(
                 .help("a parameter of a mod's function takes what it is given: hand it on, put it somewhere, or give it back"),
             );
         }
-        // `d: Door`: one of the mod's components, which the whole mod's
+        // `d: Door`: one of the mod's units, which the whole mod's
         // [`unit_params`] finds; kept as an entity until then [the owner's
         // decision, 2026-12-05].
         let held = p.ty().and_then(|t| held_unit(cx, t));
@@ -8333,7 +8333,7 @@ fn fn_sig(
     })
 }
 
-/// Whether `name` is something of the host's that an entity has and a component may
+/// Whether `name` is something of the host's that an entity has and a unit may
 /// need: a host type carried as its entity (`PathFollower`), which entities reach
 /// by its name (`foe.PathFollower`).
 pub fn host_part(prelude: &HostPrelude, name: &str) -> bool {
@@ -8454,7 +8454,7 @@ fn handler_sig(
     let event_name: Vec<&str> = words.iter().map(|t| t.text.as_str()).collect();
     let event_name = event_name.join(".");
     let range = h.event_range();
-    // An event of something of the host's the component needs (`on mover.arrived`,
+    // An event of something of the host's the unit needs (`on mover.arrived`,
     // with `needs mover: PathFollower`) is the host's event of that name.
     let (words, event_name) = match words.as_slice() {
         [need, ev] => match sig
@@ -8467,7 +8467,7 @@ fn handler_sig(
         },
         _ => (words, event_name),
     };
-    // `on settings_changed` [dec:71-76] is heard for the component's own settings:
+    // `on settings_changed` [dec:71-76] is heard for the unit's own settings:
     // one with none hears nothing.
     if let [_] = words.as_slice()
         && event_name == "settings_changed"
@@ -8533,7 +8533,7 @@ fn handler_sig(
             call_name: None,
         });
     }
-    // `on start` [D5]: once, when the component first exists on its entity (a
+    // `on start` [D5]: once, when the unit first exists on its entity (a
     // spawn, an add, a reload that adds it), on the engine's starting row of a
     // timer of its own. A copy a save restores has started already, and doesn't.
     if head.form == Some(HandlerForm::Start) {
@@ -8619,10 +8619,10 @@ fn handler_sig(
         ask_host(cx, item, sig, &mut Vec::new(), diags, step);
         return Some(timer);
     }
-    // A script event: of a component this one needs (`on hinge.opened`), or its own
+    // A script event: of a unit this one needs (`on hinge.opened`), or its own
     // (`on changed`) [T7].
-    // A placed thing a setting points at that carries one of the mod's components
-    // raises that component's events: `on start_button.pressed` [T7].
+    // A placed thing a setting points at that carries one of the mod's units
+    // raises that unit's events: `on start_button.pressed` [T7].
     let source = match words.as_slice() {
         [of, _] => sig
             .settings

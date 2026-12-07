@@ -1,7 +1,7 @@
 //! items-1: what the tree parser reads for item behaviour [O6].
 //!
 //! - `item Lantern { … }` and `item Lantern: Carried { … }`: behaviour for an item
-//!   kind, with a component's members.
+//!   kind, with a unit's members.
 //! - `item` stays a name: inside an item's code it is the stack a run is about.
 //! - `merge .mean` after an item var's starting value, before or after `was`.
 

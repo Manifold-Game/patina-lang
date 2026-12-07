@@ -1,4 +1,4 @@
-//! lang-core-1, item 5: a component var may be optional of any plain type, text, a
+//! lang-core-1, item 5: a unit var may be optional of any plain type, text, a
 //! moment or a player (dec:226-234), run by the interpreter; and what stays refused.
 
 mod support;

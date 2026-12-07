@@ -6,16 +6,16 @@
 //!
 //! | The edit | The engine | Here |
 //! |---|---|---|
-//! | a new component, or a component's first synced var or first setting (a new part) | adds it live where it says `reload_adds_components`; before that, refuses: "a component was added", needs a restart | nothing; before that flag, warning `P0970` at the component or member |
-//! | a part that starts or stops being sent to players' machines (predicted code reaches a component's settings, or no longer does) | refuses: its replication changed, needs a restart | warning `P0970` at the component |
-//! | a node added to or dropped from `[permissions] uses` | re-approves it live where it says `reload_reapproves_uses`; before that, refuses: needs a restart | nothing; before that flag, warning `P0970` at the component |
+//! | a new unit, or a unit's first synced var or first setting (a new part) | adds it live where it says `reload_adds_components`; before that, refuses: "a unit was added", needs a restart | nothing; before that flag, warning `P0970` at the unit or member |
+//! | a part that starts or stops being sent to players' machines (predicted code reaches a unit's settings, or no longer does) | refuses: its replication changed, needs a restart | warning `P0970` at the unit |
+//! | a node added to or dropped from `[permissions] uses` | re-approves it live where it says `reload_reapproves_uses`; before that, refuses: needs a restart | nothing; before that flag, warning `P0970` at the unit |
 //! | a new amount type | its data file loads at the next start | warning `P0970` at the amount |
 //! | a var moved to another audience (`var` to `sync var`) | resets it on every copy | warning `P0971` at the var |
 //! | a var's kind changed to one its values don't convert to, and no `upgrade` sets it | resets it on every copy | warning `P0971` at the var |
 //! | a var's type changed and its kind did not (`time` to `float`), and no `upgrade` sets it | keeps the saved value as it is | warning `P0971` at the var |
-//! | a var removed (no `was` names it) | drops its value from every copy | warning `P0972` at the component |
-//! | a component removed (its script emptied, deleted or renamed away) | takes it off every entity, its values with it | warning `P0972` at the file it was in |
-//! | a var that holds items or coins removed, or its component removed | sends them to lost-and-found (E9) | error `P0975` (Q10): they can't leave the mod's hands [A6] |
+//! | a var removed (no `was` names it) | drops its value from every copy | warning `P0972` at the unit |
+//! | a unit removed (its script emptied, deleted or renamed away) | takes it off every entity, its values with it | warning `P0972` at the file it was in |
+//! | a var that holds items or coins removed, or its unit removed | sends them to lost-and-found (E9) | error `P0975` (Q10): they can't leave the mod's hands [A6] |
 //! | a var that holds items or coins moved to another audience, or changed so it starts again | leaves them in cells no entry names | error `P0975` (Q10) |
 //! | a map whose value's struct changes which fields hold coins or stacks, so its items are kept in other cells (a holding field taken out, a second given to a struct with one) | leaves what the old cells hold where no entry names it | error `P0975` (D11) |
 //! | a var that holds items or coins renamed with `was` | moves its cells with it (E9) | applies live |
@@ -28,9 +28,9 @@
 //! names carry values over, safe widenings convert, an `upgrade` runs on each copy.
 //!
 //! **What the game runs** is a [`ReloadShape`]: the shape of the last build that
-//! reached it. `patina watch` keeps it in memory. Every component the compiler
+//! reached it. `patina watch` keeps it in memory. Every unit the compiler
 //! builds carries its own in a custom section ([`SECTION`]), so `patina build` reads
-//! it from the component on the disk before it writes the next one: it is by
+//! it from the unit on the disk before it writes the next one: it is by
 //! construction the shape of the code the engine loads from that folder. The shape
 //! ledger is the fallback for a component built before the section existed; it is
 //! every part the mod ever had, so it can't say what was removed.
@@ -165,7 +165,7 @@ pub struct PartShape {
 pub struct ReloadShape {
     /// Each part, by local id.
     pub parts: BTreeMap<String, PartShape>,
-    /// Each component, by its base part's local id: its name and the file that
+    /// Each unit, by its base part's local id: its name and the file that
     /// declares it. Empty when not known (a shape read from the ledger, which is
     /// every part there ever was, not what a game runs).
     pub units: BTreeMap<String, (String, String)>,
@@ -174,7 +174,7 @@ pub struct ReloadShape {
     pub uses: Option<Vec<String>>,
     /// Its amount types; `None` when not known.
     pub conserved: Option<Vec<String>>,
-    /// What its components offer to other mods: each component (by its base
+    /// What its units offer to other mods: each unit (by its base
     /// part's local id) and trait, as `conveyor:Freezable`. Empty when nothing is
     /// offered, and when it is not known (a shape read from the ledger, or from a
     /// component built before this compiler wrote the line): either way there is
@@ -187,9 +187,9 @@ pub struct ReloadShape {
 }
 
 impl ReloadShape {
-    /// The shape of a build's components. `saved_parts` is each component's saved
+    /// The shape of a build's units. `saved_parts` is each unit's saved
     /// parts, by its index ([`patina_backend::HostBackend::saved_parts`]; none for a
-    /// holder that isn't a component, or past the list's end), `kinds` each part's declared kinds, by
+    /// holder that isn't a unit, or past the list's end), `kinds` each part's declared kinds, by
     /// local id, `replicated` the parts declared as sent to players' machines,
     /// `versions` each part's persist version and `drafts` the parts whose version
     /// is a draft: all as the build declares them.
@@ -310,7 +310,7 @@ impl ReloadShape {
 
     /// The shape as the text a component carries ([`SECTION`]): a header line, then
     /// a line each for the permissions (`uses`), the amount types (`amounts`), every
-    /// component (`component <base part> <Name> <file>`), and every part (`part
+    /// unit (`component <base part> <Name> <file>`), and every part (`part
     /// <local id> <replicated|server|?> <version|?>`, then `draft` when it is one)
     /// followed by its fields (`field <name>
     /// <type> <kind|?>`, then what it holds when it holds items or coins). Names,
@@ -323,7 +323,7 @@ impl ReloadShape {
         if let Some(conserved) = &self.conserved {
             let _ = writeln!(out, "amounts {}", conserved.join(" "));
         }
-        // Written only when something is offered: a component that offers nothing
+        // Written only when something is offered: a unit that offers nothing
         // carries the shape it always did.
         if !self.offers.is_empty() {
             let _ = writeln!(out, "offers {}", self.offers.join(" "));
@@ -571,7 +571,7 @@ fn carried(old: &FieldShape, ty: &str, kind: Option<&str>) -> Carried {
 /// flags, so an edit it takes isn't said to need a restart.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Live {
-    /// A new component, or a new part of one (`reload_adds_components`).
+    /// A new unit, or a new part of one (`reload_adds_components`).
     pub adds_units: bool,
     /// A node added to or dropped from `[permissions] uses`
     /// (`reload_reapproves_uses`).
@@ -600,15 +600,15 @@ impl Live {
 pub struct Said {
     pub diagnostics: Vec<Diagnostic>,
     /// An edit the engine rejects the whole reload for (a change of who a part is
-    /// sent to; before [`Live`]'s flags, a new component or part, or of the mod's
+    /// sent to; before [`Live`]'s flags, a new unit or part, or of the mod's
     /// permissions): the game keeps the code it runs, so the next save is compared
     /// with that.
     pub refused: bool,
 }
 
 /// Compare a build with the shape the game runs: one diagnostic per edit that needs
-/// a restart or loses saved values. `saved_parts` is each component's saved parts,
-/// by its index, as [`ReloadShape::of`] takes them. `upgraded` is, for each component by name, the
+/// a restart or loses saved values. `saved_parts` is each unit's saved parts,
+/// by its index, as [`ReloadShape::of`] takes them. `upgraded` is, for each unit by name, the
 /// vars its `upgrade` sets: such a var's value is the upgrade's business. `live` is
 /// what the engine's reload takes beyond code, and `prelude`
 /// the host's words, which name a timer's unit in what is said.
@@ -761,7 +761,7 @@ pub fn check(
                 continue;
             };
             // Who the part is sent to: only a settings part's can change, when
-            // predicted code starts or stops reaching the component.
+            // predicted code starts or stops reaching the unit.
             let now = after.parts.get(&p.local_id).and_then(|s| s.replicated);
             if let (Some(was), Some(now)) = (old.replicated, now)
                 && was != now
@@ -1025,8 +1025,8 @@ pub fn check(
             );
         }
     }
-    // A component the game runs that no script declares any more. The engine applies
-    // that live: it takes the component off every entity. A script seen half saved
+    // A unit the game runs that no script declares any more. The engine applies
+    // that live: it takes the unit off every entity. A script seen half saved
     // looks the same, so say it before the package is written.
     for (base, (name, file)) in &before.units {
         if after.units.contains_key(base) {
@@ -1096,8 +1096,8 @@ pub fn check(
             .in_file(&c.file),
         );
     }
-    // A component that offered a trait to other mods and no longer does: their
-    // queries stop finding it at the reload [X3]. (A component that is gone
+    // A unit that offered a trait to other mods and no longer does: their
+    // queries stop finding it at the reload [X3]. (A unit that is gone
     // altogether is said above.)
     for gone in before.offers.iter().filter(|o| !after.offers.contains(o)) {
         let Some((base, tr)) = gone.split_once(':') else {

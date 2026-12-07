@@ -1,6 +1,6 @@
-//! An optional chain gives an optional [F11, T8]; an entity is asked for a component
+//! An optional chain gives an optional [F11, T8]; an entity is asked for a unit
 //! with `x.Name?`, `x.Name?.f()` and `if let c = x.Name` [C2]; a var keeps a
-//! component (`var kept: Purse? = none`) [M1]; and a case that carries no values
+//! unit (`var kept: Purse? = none`) [M1]; and a case that carries no values
 //! compares with `==` beside cases that do [A3]. Run by the interpreter.
 
 mod support;

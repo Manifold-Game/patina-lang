@@ -12,9 +12,9 @@
 //!
 //! A checked body is stored relative to its own start, so text added above a handler
 //! reuses its check. Linking a module from cached functions is cheap; the wasm and
-//! component encoders run on every build.
+//! unit encoders run on every build.
 //!
-//! **A key leaves nothing out.** A stale result reused is a component that does not
+//! **A key leaves nothing out.** A stale result reused is a unit that does not
 //! match the source, so each key is built so that it cannot be incomplete, not by
 //! listing what a stage happens to read today:
 //!
@@ -264,7 +264,7 @@ fn getter(ci: usize, comp: &UnitSig, fi: usize, got: patina_sema::Got) -> TypedB
     use patina_sema::thir::{BodyKind, ConservedUse, Expr, ExprKind, Local, LocalId, Place, Stmt};
     let f = &comp.fns[fi];
     let range = patina_syntax::TextRange::empty(f.name_range.start);
-    // The function that changes a `pub var` for another component of its mod: the
+    // The function that changes a `pub var` for another unit of its mod: the
     // var, changed by its one value as an assignment in its own code would [C3].
     if let patina_sema::Got::Set(var, op) = got {
         let ty = f.params.first().map_or(patina_sema::Ty::Error, |p| p.ty);
@@ -420,7 +420,7 @@ struct CheckedBody {
     places: Option<Key>,
 }
 
-/// A body of the mod, as the build holds it: its component, which body, its typed
+/// A body of the mod, as the build holds it: its unit, which body, its typed
 /// code and its file.
 type Body = (usize, BodyRef, TypedBody, String);
 
@@ -623,25 +623,25 @@ pub struct Analysis {
     pub files: Vec<(String, String, Arc<Parse>)>,
     /// How many of [`Self::files`] are the mod's own.
     pub own_files: usize,
-    /// The mod's components, blocks and holders, then a dependency's `pub`
-    /// components (each with `foreign` set).
+    /// The mod's units, blocks and holders, then a dependency's `pub`
+    /// units (each with `foreign` set).
     pub units: Vec<UnitSig>,
     /// The host's prelude with the mod's and its dependencies' types declared.
     pub prelude: HostPrelude,
     pub assets: Assets,
     pub conserved: Vec<String>,
-    /// Every checked body: its component, which body, the body, its file.
+    /// Every checked body: its unit, which body, the body, its file.
     pub bodies: Vec<(usize, BodyRef, TypedBody, String)>,
     /// The mod's screen and HUD files as this check read them, by path in the mod
     /// (`assets/ui/hud/counter.ui.ron`): what a rename follows into [C5].
     pub views: Vec<(String, String)>,
     /// The mod's archetype files and patches of archetypes as this check read them,
-    /// by path in the mod (`data/archetypes/magpie.ron`): a renamed component's keys
+    /// by path in the mod (`data/archetypes/magpie.ron`): a renamed unit's keys
     /// follow into them [the owner's decision, 2026-12-05].
     pub archetypes: Vec<(String, String)>,
     /// Every `Script("…")` the mod's data files write (a quest's
     /// `Check(Script("world.Homes.has_bed"))`), by file and where inside its quotes:
-    /// a renamed function, or its component, follows into them, as into brain files
+    /// a renamed function, or its unit, follows into them, as into brain files
     /// [Q1; the owner's decision, 2026-12-05].
     pub scripts: Vec<patina_sema::data::ScriptUse>,
 }
@@ -704,17 +704,17 @@ pub struct Db {
     /// The `pub` surface of each mod this one depends on, by the mod's id [X1,
     /// X6]: what the build sees of them, and all it sees.
     interfaces: BTreeMap<String, Interface>,
-    /// The last build's functions that compute only, by component and function
+    /// The last build's functions that compute only, by unit and function
     /// name [H3]: what the mod's surface marks ([`Db::interface`]).
     computes_only: BTreeSet<(String, String)>,
     /// What each of the last build's functions reads and changes, as its published
-    /// interface says it, by component and function name [X6; Q40]
+    /// interface says it, by unit and function name [X6; Q40]
     /// ([`Db::published_interface`]).
     effects: BTreeMap<(String, String), String>,
     /// The last build's functions' surface marks (the host dialect's words), by
     /// holder and function name [K3; base-lib-4]: what the surface writes.
     marks: BTreeMap<(String, String), Vec<String>>,
-    /// The mod's own functions that wait, by component and name: marked on its
+    /// The mod's own functions that wait, by unit and name: marked on its
     /// surface (`@waits`) [M3, X4].
     waiting: BTreeSet<(String, String)>,
     /// The dependencies `mod.toml` marks `optional = true`, by id [X5].
@@ -1181,7 +1181,7 @@ impl Db {
                 diagnostics.push(d.in_file(&file));
             }
         }
-        // What each dependency's surface lists of its components' functions: what
+        // What each dependency's surface lists of its units' functions: what
         // a brain file may name as `Script("mod:name")` [X4, H2].
         let dep_fns: Vec<patina_sema::interface::DepFn> = surfaces
             .iter()
@@ -1198,8 +1198,8 @@ impl Db {
         // The files of the kinds of data the scripts declare, checked against the
         // mod's structs [Q2, Q6].
         let namespace = self.namespace.clone().unwrap_or_else(|| mod_id.to_string());
-        // Each dependency's `pub` component, and the name it is held under: one the
-        // mod's own components or another dependency's also have is held qualified
+        // Each dependency's `pub` unit, and the name it is held under: one the
+        // mod's own units or another dependency's also have is held qualified
         // (`beltworks.Conveyor`), and named so or through an `import` [X1].
         let mut own_names: BTreeSet<String> = BTreeSet::new();
         {
@@ -1235,7 +1235,7 @@ impl Db {
             for (_, module, _, parse) in &surfaces {
                 if let Some(sf) = ast::SourceFile::cast(&parse.tree) {
                     // Its `pub` per-handle units too (Manifold's blocks): a type of
-                    // one is named as a component is, so one two dependencies share
+                    // one is named as a unit is, so one two dependencies share
                     // is P0609 written bare [X5].
                     let per_handle = host
                         .items(sf, KindClass::PerHandle)
@@ -1257,7 +1257,7 @@ impl Db {
                 prelude.dep_units.push((m.clone(), n.clone(), held));
             }
         }
-        // Each dependency's `sync(viewers)` vars, by its components' keys [A5].
+        // Each dependency's `sync(viewers)` vars, by its units' keys [A5].
         for (_, module, text, _) in &surfaces {
             for (c, v) in patina_sema::interface::viewers_vars(text) {
                 let key = format!(
@@ -1268,8 +1268,8 @@ impl Db {
                 prelude.dep_viewers.insert(key);
             }
         }
-        // Each component's key, in its mod's key namespace: a team kind's entry is
-        // keyed like its component [M6; rung 13].
+        // Each unit's key, in its mod's key namespace: a team kind's entry is
+        // keyed like its unit [M6; rung 13].
         for (_, module, _, parse) in &surfaces {
             if let Some(sf) = patina_syntax::ast::SourceFile::cast(&parse.tree) {
                 for c in host.items(sf, KindClass::Attached) {
@@ -1314,7 +1314,7 @@ impl Db {
         // The words its data files write for `text` fields: the mod's catalog's
         // [data-text-keys].
         let data_texts = data_check.texts;
-        // Its `Script("…")`s, checked once the components are known [Q1]. Their
+        // Its `Script("…")`s, checked once the units are known [Q1]. Their
         // names are what its code's `Script` values can be: a call of one picks
         // among them [the owner's decision, 2026-12-04].
         let data_scripts = data_check.scripts;
@@ -1366,7 +1366,7 @@ impl Db {
                 conserved_ranges.push((a.name.clone(), a.name_range, path.clone()));
             }
             for c in &items.units {
-                // A component's name is its own. The functions of a struct or of a
+                // A unit's name is its own. The functions of a struct or of a
                 // type an `extend` adds to are held under the type's name, by as many
                 // holders as there are places that add some (the struct itself, an
                 // `extend` in each file): those are not declared twice.
@@ -1394,11 +1394,11 @@ impl Db {
             }
             parsed.push((path.clone(), text, parse));
         }
-        // Editor code (brushes, gizmos) after every component of the game [E1]: the
-        // game's components keep the places they have in a mod without it, so its
+        // Editor code (brushes, gizmos) after every unit of the game [E1]: the
+        // game's units keep the places they have in a mod without it, so its
         // frame table, and every byte of the game's code, is the same.
         units.append(&mut editor);
-        // A dependency's `pub` components, as its surface declares them: their
+        // A dependency's `pub` units, as its surface declares them: their
         // `pub` functions, which the mod's code calls on another entity through the
         // host [X4; rung 13]. After the mod's own, each flagged as its mod's and
         // its functions named `<mod>::<Component>.<fn>`. They have no code here.
@@ -1442,7 +1442,7 @@ impl Db {
                     .map(|(_, f)| f)
                     .collect();
                 for f in &mut c.fns {
-                    // Its surface names its own mod's components bare: each `with`
+                    // Its surface names its own mod's units bare: each `with`
                     // is the one the mod holds as that mod's [X1].
                     for w in f.params.iter_mut().flat_map(|p| p.with.iter_mut()) {
                         if let Some((.., held)) = prelude
@@ -1533,24 +1533,24 @@ impl Db {
             parsed.push((path, text, parse));
         }
 
-        // A glue mod's `extend dep.Component: Trait`, on the dependency's component
+        // A glue mod's `extend dep.Component: Trait`, on the dependency's unit
         // [X3; crossmod-1 G].
         for (file, d) in patina_sema::items::glue_targets(&prelude, &mut units) {
             diagnostics.push(d.in_file(&file));
         }
-        // A function's parameter that takes one of the mod's components (`d: Door`)
+        // A function's parameter that takes one of the mod's units (`d: Door`)
         // [the owner's decision, 2026-12-05].
         for (file, d) in patina_sema::items::unit_params(&prelude, &mut units) {
             diagnostics.push(d.in_file(&file));
         }
-        // What each component leaves to its traits' defaults is its own function,
+        // What each unit leaves to its traits' defaults is its own function,
         // with the trait's code [X3].
         patina_sema::items::offered_defaults(&prelude, &mut units);
         for (file, d) in patina_sema::items::scope_events(&prelude, &mut units) {
             diagnostics.push(d.in_file(&file));
         }
-        // What another entity's code reads of a component's vars is a function of
-        // that component [C3].
+        // What another entity's code reads of a unit's vars is a function of
+        // that unit [C3].
         patina_sema::items::remote_reads(
             &parsed[..own_files]
                 .iter()
@@ -1592,7 +1592,7 @@ impl Db {
         ) {
             diagnostics.push(d.in_file(&file));
         }
-        // What only the whole mod can say: each struct and component has what its
+        // What only the whole mod can say: each struct and unit has what its
         // traits promise [X3], and no two declarations make one engine key.
         for (file, d) in patina_sema::items::check_mod(
             &prelude,
@@ -1603,8 +1603,8 @@ impl Db {
             diagnostics.push(d.in_file(&file));
         }
         // The host's rules over the whole mod's signatures (Manifold's editor code,
-        // whose gizmos find their components [E1 to E5], and its brain files checked
-        // against the components both ways [H2]).
+        // whose gizmos find their units [E1 to E5], and its brain files checked
+        // against the units both ways [H2]).
         let backend = Arc::clone(&self.backend);
         let dialect = backend.dialect();
         dialect.mod_signatures(
@@ -1623,7 +1623,7 @@ impl Db {
         patina_sema::items::mark_waits(&mut units);
         patina_sema::items::waiting_timers(&mut units);
         // Which settings point at a placed thing carrying one of the mod's
-        // components [M1].
+        // units [M1].
         patina_sema::items::placed_things(&prelude, &mut units);
         // What each handler of one of the mod's events is given [T7].
         for (file, d) in patina_sema::items::event_values(&prelude, &mut units) {
@@ -1816,7 +1816,7 @@ impl Db {
             let Some(members) = patina_sema::runs::members_of(sf, prelude.words(), comp) else {
                 continue;
             };
-            // Each body with the file its code is in: the component's own, but for
+            // Each body with the file its code is in: the unit's own, but for
             // a trait's default, whose code is where the trait is declared.
             let mut todo: Vec<(
                 BodyRef,
@@ -2039,7 +2039,7 @@ impl Db {
         }
         diagnostics.append(&mut stale);
         // A trait's defaults that nothing of the mod offers yet: checked as an
-        // offering component's are, and never built [X3].
+        // offering unit's are, and never built [X3].
         for holder in patina_sema::items::unoffered_trait_holders(&prelude, &units) {
             let mut all = units.clone();
             all.push(holder);
@@ -2104,7 +2104,7 @@ impl Db {
             bodies.push((ci, which, body, file));
         }
         // A dependency's function that waits, started or raced: a function of the
-        // caller's component that makes the call and waits with it [lists-seams S4,
+        // caller's unit that makes the call and waits with it [lists-seams S4,
         // S5].
         let made = {
             let mut refs: Vec<&mut TypedBody> = bodies.iter_mut().map(|(_, _, b, _)| b).collect();
@@ -2365,7 +2365,7 @@ impl Db {
             }
         }
 
-        // From here on the components are the mod's own: a dependency's go to the
+        // From here on the units are the mod's own: a dependency's go to the
         // backend apart, as what the mod calls through the host [X4; rung 13].
         let foreign = units.split_off(own_units);
 
@@ -2385,7 +2385,7 @@ impl Db {
         let mut waiting: BTreeMap<u32, String> = BTreeMap::new();
         // The names lowering spells types with: part of what a lowered body is.
         let mut names = patina_ir::lower::Names::of(&prelude, &units, &conserved);
-        // And the dependencies' components after the mod's own, as the checker numbers
+        // And the dependencies' units after the mod's own, as the checker numbers
         // them: a search for one names it [ladder-on-base C3].
         names.units.extend(foreign.iter().map(|c| c.name.clone()));
         // A mod's things are wide when it can need a block's lasting form: a
@@ -2405,7 +2405,7 @@ impl Db {
                     _ => false,
                 }
             }
-            // A thing in a list kept across a wait, or in a component's var, is
+            // A thing in a list kept across a wait, or in a unit's var, is
             // kept past the tick too [C19; lang-core-2].
             let kept = bodies.iter().any(|(ci, which, body, _)| {
                 matches!(which, BodyRef::Fn(fi) if units[*ci].fns[*fi].waits)
@@ -2454,7 +2454,7 @@ impl Db {
             })
             .collect();
         // What lowering spells the host's things with: Manifold's asset settings
-        // kept as ids, where each component's state is watched from, and text for
+        // kept as ids, where each unit's state is watched from, and text for
         // each reader.
         self.backend.fill_names(
             &mut names,
@@ -2658,7 +2658,7 @@ impl Db {
                     conserved: &conserved,
                     dialect,
                 };
-                // What its components offer to other mods: a trait that is `pub`,
+                // What its units offer to other mods: a trait that is `pub`,
                 // its own or a dependency's.
                 let offered: Vec<String> = units
                     .iter()
@@ -2672,7 +2672,7 @@ impl Db {
                         })
                     })
                     .collect();
-                // The saved parts the reload check compares: each component's.
+                // The saved parts the reload check compares: each unit's.
                 let saved_parts: Vec<Vec<SavedPart>> = units
                     .iter()
                     .map(|c| {
@@ -2699,7 +2699,7 @@ impl Db {
                     .last
                     .clone()
                     .unwrap_or_else(|| ReloadShape::from_ledger(ledger_before));
-                // The vars each component's `upgrade` sets: theirs to carry over.
+                // The vars each unit's `upgrade` sets: theirs to carry over.
                 let mut upgraded: BTreeMap<String, std::collections::BTreeSet<String>> =
                     BTreeMap::new();
                 for (ci, which, body, _) in &bodies {

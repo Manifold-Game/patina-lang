@@ -289,7 +289,7 @@ pub fn instantiate(
 }
 
 /// Every copy the bodies' calls ask for, and those the copies' own calls ask for,
-/// each made once from its generic function's body (`generic` finds it by component
+/// each made once from its generic function's body (`generic` finds it by unit
 /// and function).
 pub fn all<'b>(
     units: &[UnitSig],
@@ -357,7 +357,7 @@ pub fn called_as_itself<'b>(
     found
 }
 
-/// Whether function `func` of `component` is generic: it takes a trait value, and
+/// Whether function `func` of `unit` is generic: it takes a trait value, and
 /// a call with a struct for each calls a copy.
 pub fn is_generic(units: &[UnitSig], unit: u16, func: usize) -> bool {
     !trait_params(units, unit, func).is_empty()

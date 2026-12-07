@@ -13,7 +13,7 @@ pub fn new_fn() -> Function {
     let size = b.bin32(BinOp::And, l(size), i32c(!7));
     let p = b.call_fn(runtime::ALLOC, vec![l(size), i32c(8)], &[ValTy::I32])[0];
     // One instruction whatever the size: a loop here made every call onto another
-    // entity cost in proportion to the number of components in the mod.
+    // entity cost in proportion to the number of units in the mod.
     b.emit(Inst::Zero {
         dst: l(p),
         len: l(size),

@@ -21,7 +21,7 @@ pub enum SurfaceTy {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct BindingId(pub u32);
 
-/// An event a component can handle: `on use(by: Player)`.
+/// An event a unit can handle: `on use(by: Player)`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EventSig {
     pub name: String,

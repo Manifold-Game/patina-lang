@@ -7,7 +7,7 @@
 //! - `check`: the parser, the items and the checker (`typed`);
 //! - `lower`: lowering every body, the optimiser, and the module it makes;
 //! - `link`: the generic backend's link, whole (the host rewrite, the wasm encoder,
-//!   the component), for a shape that doesn't wait: the generic backend runs no code
+//!   the unit), for a shape that doesn't wait: the generic backend runs no code
 //!   that waits yet;
 //! - `drop`: dropping the typed and lowered bodies.
 //!

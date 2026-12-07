@@ -124,29 +124,29 @@ pub enum ExprKind {
     /// A case of a prelude enum.
     EnumCase(u16, u16),
     Local(LocalId),
-    /// A var of the body's own component, by its index.
+    /// A var of the body's own unit, by its index.
     Var(usize),
-    /// A setting of the body's own component, by its index.
+    /// A setting of the body's own unit, by its index.
     Setting(usize),
-    /// The entity the component is on: `entity`.
+    /// The entity the unit is on: `entity`.
     SelfEntity,
     /// A node of the host's own ([`HostExpr`]): its dialect builds it, its backend
     /// lowers it.
     Host(Box<HostExpr>),
-    /// A needed component (`hinge`), by its index in the mod: only a call's receiver.
+    /// A needed unit (`hinge`), by its index in the mod: only a call's receiver.
     Need(u16),
-    /// A synced var of a needed component, read by client code [P6].
+    /// A synced var of a needed unit, read by client code [P6].
     NeedVar {
         unit: u16,
         var: usize,
     },
-    /// A needed component's setting, read by client code [D2]: its settings part
+    /// A needed unit's setting, read by client code [D2]: its settings part
     /// goes to every machine that sees the entity.
     NeedSetting {
         unit: u16,
         setting: usize,
     },
-    /// A synced var (or, with `setting`, a setting) of component `component` on
+    /// A synced var (or, with `setting`, a setting) of `unit` on
     /// another entity, read by client code as this machine holds it: `tower.Part.reach`,
     /// `world.Board.playing` [D3]. `member` is the var's or the setting's index.
     RemoteRead {
@@ -186,7 +186,7 @@ pub enum ExprKind {
         level: u8,
         text: Box<Expr>,
     },
-    /// `entity.add(C)`: the mod's own component `component` added to the entity
+    /// `entity.add(C)`: the mod's own `unit` added to the entity
     /// with its starting values, when the entity has none [rung 13].
     AddUnit {
         entity: Box<Expr>,
@@ -237,7 +237,7 @@ pub enum ExprKind {
         /// Why the host cannot run it, when it has no target: the call fails the run.
         missing: Option<String>,
     },
-    /// A function of the mod on the same entity: the body's own component's, or a
+    /// A function of the mod on the same entity: the body's own unit's, or a
     /// needed one's (`hinge.toggle()`).
     Call {
         unit: u16,
@@ -250,7 +250,7 @@ pub enum ExprKind {
         /// (`count_down()`) [M3].
         waits: Option<String>,
     },
-    /// `start f()`: a task running `f` alongside, owned by the component [M3].
+    /// `start f()`: a task running `f` alongside, owned by the unit [M3].
     Start {
         unit: u16,
         func: usize,
@@ -279,7 +279,7 @@ pub enum ExprKind {
     Interp(Vec<InterpPart>),
     /// `wait …`: the run pauses here [M2, O4].
     Wait(Box<Wait>),
-    /// A function of a mod component on another entity: `player.CoinPurse.earn(1)`.
+    /// A function of a mod unit on another entity: `player.CoinPurse.earn(1)`.
     RemoteCall {
         entity: Box<Expr>,
         unit: u16,
@@ -407,7 +407,7 @@ pub enum ExprKind {
         name: String,
     },
     /// `world.all(Freezable, within: 6m, of: place)`: everything that offers a
-    /// trait or carries a component, nearest first when a place is given, in the
+    /// trait or carries a unit, nearest first when a place is given, in the
     /// order of their ids when not [T1, X3].
     Query {
         of: QueryOf,
@@ -415,7 +415,7 @@ pub enum ExprKind {
         region: Option<(Box<Expr>, Box<Expr>)>,
     },
     /// A function a trait promises, called on a thing that offers it: whichever
-    /// mod's component that is [X3]. `name` is `Freezable.freeze`.
+    /// mod's unit that is [X3]. `name` is `Freezable.freeze`.
     TraitCall {
         thing: Box<Expr>,
         trait_id: u16,
@@ -436,15 +436,15 @@ pub enum ExprKind {
     /// index in the prelude's traits), or none, as the engine answers
     /// (`entity.offering-on`) [C2, X3; crossmod-1 T, the engine's E6].
     ThingOn(Box<Expr>, u16),
-    /// `self` where a trait the component offers is wanted: the thing of the
-    /// component on `entity` (its own), whose offer is the component's type id
+    /// `self` where a trait the unit offers is wanted: the thing of the
+    /// unit on `entity` (its own), whose offer is the unit's type id
     /// (the `fnv1a` of its key), as a kept thing's is.
     OwnThing {
         entity: Box<Expr>,
         offer: u64,
     },
     /// `player.CoinPurse?`: the entity (a player's body) when it carries the
-    /// component named `.1` (the mod's or a dependency's), else none: a
+    /// unit named `.1` (the mod's or a dependency's), else none: a
     /// `Remote?` [C2].
     UnitOn(Box<Expr>, String),
     /// How many a list holds: `things.count`.
@@ -465,7 +465,7 @@ pub enum ExprKind {
         param: Option<LocalId>,
         arg: Option<Box<Expr>>,
     },
-    /// What a map in var `var` of the body's own component is asked [A5]: an entry
+    /// What a map in var `var` of the body's own unit is asked [A5]: an entry
     /// by its key (`listings[id]`, a `V?`; a look when `V` is unique), the entry
     /// taken out (`remove`), whether it has one (`contains`). `key` is the key.
     MapKey {
@@ -478,7 +478,7 @@ pub enum ExprKind {
         op: MapAll,
         var: usize,
     },
-    /// What a map that is not read through its component var is asked: an entry
+    /// What a map that is not read through its unit var is asked: an entry
     /// by its key (a `V?`; a `V` with `or`, the default worked out only when the
     /// key has none), whether it has one, or the entry taken out of a map a `var`
     /// local holds [A5; lang-core-2].
@@ -825,12 +825,12 @@ impl ListFn {
 pub enum QueryOf {
     /// A trait, by its index in the prelude's traits: things of any mod.
     Trait(u16),
-    /// A component of the mod, by its index.
+    /// A unit of the mod, by its index.
     Unit(u16),
 }
 
 /// A node of a host's own in typed code: something its scripts write that only it
-/// gives meaning (Manifold's `team`, the team a team kind's component is on). The
+/// gives meaning (Manifold's `team`, the team a team kind's unit is on). The
 /// host's dialect builds it and its backend lowers it; the core walks its `args` and
 /// reads what its [`HostNode`] says of it, and nothing else.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -891,7 +891,7 @@ pub struct HostNode {
     /// (`team`); `None` for one a message says `…` of.
     pub shown: Option<&'static str>,
     /// Whether its value, given its `args`' values, can't change while a run lasts
-    /// (the entity a component is on, the team it is on): a `wait until` reading it
+    /// (the entity a unit is on, the team it is on): a `wait until` reading it
     /// needn't watch it, and a loop whose condition reads only such values never
     /// ends unless its code changes one.
     pub steady: bool,
@@ -928,7 +928,7 @@ pub struct HostPlace {
 pub enum NodeLowering {
     /// The lasting id of the run's carrier, with no code: the node is the carrier
     /// itself, read as another type (Manifold's `team`, the entity a team kind's
-    /// component is on, as a `Team`). It takes no values.
+    /// unit is on, as a `Team`). It takes no values.
     CarrierId,
     /// An op of the host's own (`patina_ir::Inst::HostOp`), named the node's name:
     /// its fixed values as the op's, its args' values in, its type's values out.
@@ -1529,7 +1529,7 @@ pub enum WaitKind {
     /// `wait 7s`.
     Time(Expr),
     /// `wait until c`: rechecked when what it reads changes, if that is only its
-    /// component's state ([`watched_reads`]); every tick if not [I5].
+    /// unit's state ([`watched_reads`]); every tick if not [I5].
     Until(Expr),
     /// `wait first { … }`: the first arm that happens wins; the others are cancelled
     /// [O4].
@@ -1674,7 +1674,7 @@ pub enum Stmt {
         range: TextRange,
     },
     Expr(Expr),
-    /// `emit opened`: an event of the body's own component, by its index.
+    /// `emit opened`: an event of the body's own unit, by its index.
     Emit {
         event: usize,
         name: String,
@@ -1746,7 +1746,7 @@ pub enum Stmt {
         body: Vec<Stmt>,
         range: TextRange,
     },
-    /// `for k, v in m` over a map that is not read through its component var:
+    /// `for k, v in m` over a map that is not read through its unit var:
     /// each entry as the map was when the loop began [A5; lang-core-2].
     ForMapAt {
         key: LocalId,
@@ -1764,7 +1764,7 @@ pub enum Stmt {
     IfLet {
         local: LocalId,
         value: Expr,
-        /// The components the value must have (`if let t: Entity with Effects`),
+        /// The units the value must have (`if let t: Entity with Effects`),
         /// by name [F2].
         with: Vec<String>,
         then: Vec<Stmt>,
@@ -2035,7 +2035,7 @@ pub enum BodyKind {
     Handler,
     /// A function: called.
     Fn,
-    /// A component's `upgrade(old)`: run once per saved copy from an older
+    /// A unit's `upgrade(old)`: run once per saved copy from an older
     /// release, with no world [O5].
     Upgrade,
 }
@@ -2046,7 +2046,7 @@ pub struct TypedBody {
     /// `Counter.use`, `Hinge.toggle`.
     pub qualified: String,
     pub unit: String,
-    /// The component's index in the mod.
+    /// The unit's index in the mod.
     pub unit_index: u16,
     pub kind: BodyKind,
     /// The handler's event (empty for a function).
@@ -2309,7 +2309,7 @@ pub fn children<'e>(e: &'e Expr, ex: &mut dyn FnMut(&'e Expr), st: &mut dyn FnMu
 }
 
 /// What a `wait until`'s condition reads that can change while its call waits
-/// [I5]: its component's own vars and settings, by index. Only a run changes
+/// [I5]: its unit's own vars and settings, by index. Only a run changes
 /// them, and the engine says when one has.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Watched {
@@ -2320,7 +2320,7 @@ pub struct Watched {
 /// [`Watched`] of a `wait until`'s condition, or `None` when it reads anything
 /// else that can change while its call waits: a call, the clock, the world,
 /// another entity, a block, data, a conserved amount or an item stack (each kept
-/// apart from its component's state). Such a condition is checked every tick
+/// apart from its unit's state). Such a condition is checked every tick
 /// (dec:502-505). A local or a constant can't change while the call waits: only
 /// its own code sets one. A condition that reads nothing that can change is
 /// `None` too: it is checked every tick, as before.
@@ -2412,7 +2412,7 @@ pub fn watched_reads(e: &Expr) -> Option<Watched> {
     (ok && (!w.vars.is_empty() || !w.settings.is_empty())).then_some(w)
 }
 
-/// Whether a value of this type is kept with its component's vars: not a
+/// Whether a value of this type is kept with its unit's vars: not a
 /// conserved amount or an item stack, which are kept apart [A6, O7].
 fn kept_with_vars(t: Ty) -> bool {
     match t {

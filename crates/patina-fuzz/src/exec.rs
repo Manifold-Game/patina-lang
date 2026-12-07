@@ -273,7 +273,7 @@ impl Instance {
             memory,
             ctx: 0,
         };
-        // A table of each component's frame, and each frame zeroed.
+        // A table of each unit's frame, and each frame zeroed.
         me.ctx = me.setup((c.units.len() as u32 * 4).max(4), 8)?;
         for (ci, layout) in c.layouts.iter().enumerate() {
             let size = layout.size.max(8);
@@ -341,7 +341,7 @@ impl Instance {
         }
     }
 
-    /// The bits of var `name` of `component`'s frame.
+    /// The bits of var `name` of `unit`'s frame.
     pub fn var(&self, c: &Compiled, unit: &str, name: &str) -> Result<u64, String> {
         let ci = c.unit(unit);
         let i = c.units[ci]

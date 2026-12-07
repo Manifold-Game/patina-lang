@@ -149,8 +149,8 @@ pub trait Dialect: Send + Sync {
 
     /// Once every file's items exist: rules over the whole mod's signatures, which
     /// may fill in what each unit learns from the others or from the mod's assets
-    /// (Manifold's gizmos find their components; its brain files are checked against
-    /// the scripts, and each component learns its brains). Diagnostics go to `out`,
+    /// (Manifold's gizmos find their units; its brain files are checked against
+    /// the scripts, and each unit learns its brains). Diagnostics go to `out`,
     /// each in its file.
     #[inline(never)]
     fn mod_signatures(&self, m: &mut ModSigs<'_>, out: &mut Vec<crate::Diagnostic>) {

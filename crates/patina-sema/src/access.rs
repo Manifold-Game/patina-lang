@@ -1,15 +1,15 @@
-//! What a body touches: the vars it reads and writes, the components whose
+//! What a body touches: the vars it reads and writes, the units whose
 //! settings it reads, whether its code can reach beyond its own entity, and what
 //! the code it reaches there may touch, each closed over the functions of the mod
 //! it calls.
 //!
 //! The backend loads an entity's parts into a frame for a run and writes back what
-//! changed. Without this it loads and compares every part of every component the
+//! changed. Without this it loads and compares every part of every unit the
 //! run could reach, for every call; with it, a call onto another entity's
-//! component reads the parts its function uses and writes back the parts it can
+//! unit reads the parts its function uses and writes back the parts it can
 //! change, and a caller's own frames are left alone when the callee cannot come
 //! back to them: when it stays on its own entity, or when nothing it reaches can
-//! touch a component the caller holds (`elsewhere`). The declarations a mod hands
+//! touch a unit the caller holds (`elsewhere`). The declarations a mod hands
 //! the engine say the same thing per function.
 //!
 //! **A summary may say more than the code does, never less.** A read the summary
@@ -28,20 +28,20 @@ use crate::thir::{BodyKind, ExprKind, Node, Place, Stmt, TypedBody, walk};
 /// What a body touches, itself and through the functions of the mod it calls.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Access {
-    /// The vars read: a component's index in the mod, and the var's in it.
+    /// The vars read: a unit's index in the mod, and the var's in it.
     pub reads: BTreeSet<(u16, usize)>,
     /// The vars it may change.
     pub writes: BTreeSet<(u16, usize)>,
-    /// The components whose settings it reads.
+    /// The units whose settings it reads.
     pub settings: BTreeSet<u16>,
     /// Its code can reach another entity or another mod (a call onto another
-    /// entity's component, a call through a trait), so code it does not name may
+    /// entity's unit, a call through a trait), so code it does not name may
     /// run inside it, on any entity.
     pub reaches: bool,
-    /// It may touch anything of the components its run reaches.
+    /// It may touch anything of the units its run reaches.
     pub everything: bool,
     /// What the code it reaches may touch, on whatever entity it runs, its own
-    /// included: the mod's components whose parts that code may read or write.
+    /// included: the mod's units whose parts that code may read or write.
     pub elsewhere: BTreeSet<u16>,
     /// The code it reaches may touch anything: a call through a trait, or a
     /// function with no summary.
@@ -78,7 +78,7 @@ impl Access {
         }
     }
 
-    /// Anything of the components its run reaches, and nothing beyond: a host's
+    /// Anything of the units its run reaches, and nothing beyond: a host's
     /// amount call or a map entry's cell, which runs no code of a mod's.
     fn here() -> Access {
         Access {
@@ -116,7 +116,7 @@ impl Access {
             )
     }
 
-    /// Whether var `var` of component `c` is read (or written: a part is encoded
+    /// Whether var `var` of unit `c` is read (or written: a part is encoded
     /// whole, so what is written is read first).
     pub fn reads_var(&self, c: u16, var: usize) -> bool {
         self.everything || self.reads.contains(&(c, var)) || self.writes.contains(&(c, var))
@@ -136,15 +136,15 @@ impl Access {
     }
 }
 
-/// A body to summarise: the component it belongs to (by index), which of the
-/// component's functions it is (`None` for a handler or an upgrade), and its code.
+/// A body to summarise: the unit it belongs to (by index), which of the
+/// unit's functions it is (`None` for a handler or an upgrade), and its code.
 pub struct BodyIn<'a> {
     pub unit: usize,
     pub func: Option<usize>,
     pub body: &'a TypedBody,
 }
 
-/// Functions of the mod a body calls: a component's index and the function's.
+/// Functions of the mod a body calls: a unit's index and the function's.
 type Calls = BTreeSet<(u16, usize)>;
 
 /// What one body does itself, the functions it calls on its own entity, and those
@@ -186,7 +186,7 @@ fn own(b: &BodyIn<'_>) -> (Access, Calls, Calls) {
                 ExprKind::Var(i) | ExprKind::MapAll { var: i, .. } => {
                     a.reads.insert((c, *i));
                 }
-                // A change to a list in a component var: its var is read and
+                // A change to a list in a unit var: its var is read and
                 // written [lang-core-2].
                 ExprKind::ListEdit {
                     place: Place::Var(i),
@@ -243,7 +243,7 @@ fn own(b: &BodyIn<'_>) -> (Access, Calls, Calls) {
                     a.reaches = true;
                     a.elsewhere_any = true;
                 }
-                // `team.add(QuestProgress)`: the component's parts on another
+                // `team.add(QuestProgress)`: the unit's parts on another
                 // entity [rung 13].
                 ExprKind::AddUnit { unit, .. } => {
                     a.reaches = true;
@@ -267,14 +267,14 @@ fn own(b: &BodyIn<'_>) -> (Access, Calls, Calls) {
     (a, calls, remote)
 }
 
-/// The components a run of component `c` reaches on its entity: `c` and, closed
-/// over, the components each needs.
+/// The units a run of unit `c` reaches on its entity: `c` and, closed
+/// over, the units each needs.
 pub fn reach(units: &[UnitSig], c: usize) -> Vec<usize> {
     let mut out = vec![c];
     let mut k = 0;
     while k < out.len() {
         for n in &units[out[k]].needs {
-            // A component by its name: a struct's holder may share one.
+            // A unit by its name: a struct's holder may share one.
             if let Some(i) = units
                 .iter()
                 .position(|x| x.is_attached() && x.name == n.unit)
@@ -288,8 +288,8 @@ pub fn reach(units: &[UnitSig], c: usize) -> Vec<usize> {
     out
 }
 
-/// What a call of `theirs`, a function of component `c`, on another entity may
-/// touch, there or further: its component's parts, the vars and settings it
+/// What a call of `theirs`, a function of unit `c`, on another entity may
+/// touch, there or further: its unit's parts, the vars and settings it
 /// reads and writes, every part its run reaches when it may touch anything, and
 /// what it reaches further.
 fn there(c: u16, theirs: &Access, units: &[UnitSig]) -> Access {
@@ -321,11 +321,11 @@ fn there(c: u16, theirs: &Access, units: &[UnitSig]) -> Access {
 enum Reach {
     /// On the caller's own entity: the callee's summary is the caller's too.
     Here,
-    /// On another entity's component `.0`: what the callee may touch there.
+    /// On another entity's unit `.0`: what the callee may touch there.
     There(u16),
 }
 
-/// Each body's summary, in the order given. `components` are the mod's, which
+/// Each body's summary, in the order given. `units` are the mod's, which
 /// the bodies' indices name.
 pub fn summaries(bodies: &[BodyIn<'_>], units: &[UnitSig]) -> Vec<Access> {
     use crate::summary::Call;

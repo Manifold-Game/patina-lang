@@ -117,7 +117,7 @@ pub struct HostNeeds {
     pub when: Option<usize>,
 }
 
-/// A `host event`: what a component's `on` handler hears.
+/// A `host event`: what a unit's `on` handler hears.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HostEventSig {
     pub name: String,
@@ -130,7 +130,7 @@ pub struct HostEventSig {
 }
 
 /// The type of a struct's field a data file fills with `Script("world.Homes.has_bed")`:
-/// a world component's function that computes only, held as its name [Q1].
+/// a world unit's function that computes only, held as its name [Q1].
 pub const SCRIPT: &str = "Script";
 
 /// A host's surface, read from its prelude.
@@ -156,7 +156,7 @@ pub struct StructSig {
     /// For each field that is a `ref` (or a list of them), the record type it names:
     /// in a run the field is the record's id, a `string` [Q6].
     pub refs: Vec<Option<String>>,
-    /// Each field that is a `Script` (or a list of them): a world component's
+    /// Each field that is a `Script` (or a list of them): a world unit's
     /// function that computes only, which data names `Script("world.Homes.has_bed")`;
     /// in a run the field is the name, a `string` [Q1].
     pub scripts: Vec<bool>,
@@ -287,7 +287,7 @@ pub struct HostPrelude {
     /// The mod's own types that are `pub`: its dependents see them [X4].
     pub publics: std::collections::BTreeSet<String>,
     /// What a dependency's surface marks `deprecated("…")`, with its words: a type
-    /// or component by its name, a component's member as `Component.member`. A use
+    /// or unit by its name, a unit's member as `Component.member`. A use
     /// of one is a warning, P0449 [X6; crossmod-1 I].
     pub deprecated: std::collections::BTreeMap<String, String>,
     /// A name two dependencies both declare, with the two mods: neither is in
@@ -344,9 +344,9 @@ pub struct HostPrelude {
     /// moment in text are written for the reader, and text never goes into a
     /// `string`. `false`: text is its words, as a string is.
     pub text_per_reader: bool,
-    /// Each component the mod's code can name (its own and its dependencies'), by
-    /// name, and its key (`game:party`): a team's kind is a component, and its
-    /// `manifold:team-kind` entry is keyed like it, so a component named where a
+    /// Each unit the mod's code can name (its own and its dependencies'), by
+    /// name, and its key (`game:party`): a team's kind is a unit, and its
+    /// `manifold:team-kind` entry is keyed like it, so a unit named where a
     /// `TeamKind` is wanted is that key [M6; rung 13].
     pub unit_keys: std::collections::BTreeMap<String, String>,
     /// The namespace a mod keys what it declares in, by mod id, where it is not the
@@ -358,12 +358,12 @@ pub struct HostPrelude {
     pub aliases: Vec<AliasSig>,
     /// Each file's `import`s [D6, X1].
     pub imports: Vec<Import>,
-    /// Each dependency's `pub` component: its mod, its name, and the name the mod
+    /// Each dependency's `pub` unit: its mod, its name, and the name the mod
     /// being built holds it under. That is its own name, unless the mod or another
-    /// dependency has a component of that name: then `beltworks.Conveyor`, which code
+    /// dependency has a unit of that name: then `beltworks.Conveyor`, which code
     /// names by qualifying it or through an `import` [X1].
     pub dep_units: Vec<(String, String, String)>,
-    /// Each dependency's `sync(viewers)` vars its surface marks, as `<component
+    /// Each dependency's `sync(viewers)` vars its surface marks, as `<unit
     /// key>.<var>` (`base:auction.bids`): what a screen client code opens may not
     /// show (P0891) [A5].
     pub dep_viewers: std::collections::BTreeSet<String>,
@@ -379,7 +379,7 @@ pub struct HostPrelude {
 }
 
 /// `pub type Critter = Entity with Stats, Brain`: a name for a type and the
-/// components it carries [F12, F16]. Spelled out wherever it is named: `Critter
+/// units it carries [F12, F16]. Spelled out wherever it is named: `Critter
 /// with Stone` is an `Entity` with `Stats`, `Brain` and `Stone`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AliasSig {
@@ -388,10 +388,10 @@ pub struct AliasSig {
     pub ty: Ty,
     /// That type's name, every alias spelled out: `Entity` for `StoneCritter`.
     pub base: String,
-    /// The components it carries, an alias it names first: `Stats, Brain, Stone`.
+    /// The units it carries, an alias it names first: `Stats, Brain, Stone`.
     pub with: Vec<String>,
-    /// The components its own `with` names, where it names them: what the build
-    /// checks against the mod's components, at the alias.
+    /// The units its own `with` names, where it names them: what the build
+    /// checks against the mod's units, at the alias.
     pub own_with: Vec<(String, TextRange)>,
     pub public: bool,
     pub file: String,
@@ -737,7 +737,7 @@ impl HostPrelude {
         self.aliases.iter().find(|a| a.name == name)
     }
 
-    /// The components a written type says its value carries, an alias it names
+    /// The units a written type says its value carries, an alias it names
     /// spelled out first (`Critter with Stone`: `Stats`, `Brain`, `Stone`), each
     /// where it is written: an alias's at the alias's name [F12, F16]. Each once.
     pub fn with_of(&self, t: ast::TypeRef<'_>) -> Vec<(String, TextRange)> {
@@ -755,7 +755,7 @@ impl HostPrelude {
         out
     }
 
-    /// The components a written type's own `with` list names, by the name the mod
+    /// The units a written type's own `with` list names, by the name the mod
     /// holds each under: a qualified one (`with beltworks.Conveyor`) by its mod's
     /// [X1].
     pub fn with_held(&self, t: ast::TypeRef<'_>) -> Vec<(String, TextRange)> {
@@ -768,7 +768,7 @@ impl HostPrelude {
             .collect()
     }
 
-    /// Whether `name`, among a written type's components at `at`, came from an alias
+    /// Whether `name`, among a written type's units at `at`, came from an alias
     /// the type names: the alias's own declaration is where a wrong one is said.
     pub fn with_from_alias(&self, t: ast::TypeRef<'_>, name: &str) -> bool {
         t.name()
@@ -845,7 +845,7 @@ impl HostPrelude {
             .map_or(self.module.as_str(), String::as_str)
     }
 
-    /// The namespace mod `module` keys its components, parts, events, amounts and
+    /// The namespace mod `module` keys its units, parts, events, amounts and
     /// traits in: its `mod.toml`'s `namespace` when it names one, else its id, as the
     /// engine's `key_namespace()` [K1]. Its functions are still named by its id
     /// (`base-items::CoinPurse.earn`): a call is routed to a mod, and two mods may
@@ -937,10 +937,10 @@ impl HostPrelude {
             .find(|i| i.file == file && i.called == called)
     }
 
-    /// The name the mod holds a component under, as file `file` writes it: `written`
-    /// itself, a dependency's component the file imports under that name, or one
+    /// The name the mod holds a unit under, as file `file` writes it: `written`
+    /// itself, a dependency's unit the file imports under that name, or one
     /// qualified by its mod (`beltworks.Conveyor`) [X1]. A name two dependencies
-    /// share, written bare, is held by neither: no component has it.
+    /// share, written bare, is held by neither: no unit has it.
     pub fn unit_name(&self, file: &str, module: Option<&str>, written: &str) -> String {
         match module.map(|m| self.mod_id(m)) {
             Some(m) if m == self.module => written.to_string(),
@@ -997,7 +997,7 @@ impl HostPrelude {
         })
     }
 
-    /// Why no component is called `name`, when two dependencies both have one [X1].
+    /// Why no unit is called `name`, when two dependencies both have one [X1].
     pub fn unit_clash(&self, name: &str) -> Option<(&str, &str)> {
         let mut of = self
             .dep_units
@@ -1082,7 +1082,7 @@ impl HostPrelude {
             .is_some_and(|t| self.surface.types.crossing.contains(&t.name))
     }
 
-    /// What a `pub fn` of a `pub` component may take and give in a call from
+    /// What a `pub fn` of a `pub` unit may take and give in a call from
     /// another mod [X4; rung 13]: what crosses, a player, an asset by its key, and
     /// a unique amount or item stack, which the callee holds from then on (unique
     /// values pass across such calls freely, X4; the stack built in ladder-on-base,
@@ -1137,7 +1137,7 @@ impl HostPrelude {
         Self::extends_entity(ty) || (!ty.is_narrowed() && !ty.is_unique() && self.travels(ty))
     }
 
-    /// Why another mod can't call `f`, a `pub fn` of a `pub` component, if it
+    /// Why another mod can't call `f`, a `pub fn` of a `pub` unit, if it
     /// can't [X4; rung 13].
     pub fn not_callable(&self, f: &crate::items::FnSig) -> Option<String> {
         // A failure crosses as its error's value, which undoes only the call
@@ -1162,7 +1162,7 @@ impl HostPrelude {
             .then(|| "what it gives back can't cross between mods".to_string())
     }
 
-    /// Whether a component's event can carry a value of `ty` in this compiler:
+    /// Whether a unit's event can carry a value of `ty` in this compiler:
     /// what [`Self::crosses`], an asset (its key) or a player besides (`event
     /// hid(kind: Item)`, `event befriended(player: Player)`) [H2], and, as a call to a
     /// `pub fn` carries them, a list or a map, a thing and a struct's trait value
@@ -1266,7 +1266,7 @@ pub(crate) const TRAIT_CARRIES: &str = "A `pub` trait's functions take and give 
 pub(crate) const EVENT_CARRIES: &str = "An event carries plain values, places, entities, players, assets, enums, structs of those, lists and maps of them, things, a struct's trait value, and any of them that may be missing; not a `text`, an amount or an item stack.";
 
 /// The type a trait's signature writes (a function's parameter or result, an
-/// event's value), as a component's function would read it: a list, a map, an
+/// event's value), as a unit's function would read it: a list, a map, an
 /// optional, a thing or a struct's trait value too [X4 (b)]. What names no type is
 /// [`Ty::Error`], said where it is written.
 fn signature_type(prelude: &HostPrelude, file: &str, t: Option<ast::TypeRef<'_>>) -> Ty {
@@ -2006,7 +2006,7 @@ pub fn declare_types_from(
     let mut renamed_structs: Vec<(String, String, Vec<&patina_syntax::SyntaxToken>)> = Vec::new();
     // The traits some struct offers, the mod's or its dependencies': a field of one is
     // any struct offering it (a data record's); a field of any other trait is a thing
-    // found in the world, which components and blocks offer [X3; lang-core-4, PROVISIONAL].
+    // found in the world, which units and blocks offer [X3; lang-core-4, PROVISIONAL].
     let mut struct_offered: std::collections::BTreeSet<String> = prelude
         .structs
         .iter()
@@ -2031,7 +2031,7 @@ pub fn declare_types_from(
             }
         }
     }
-    // `Script` is a world component's function in data, unless the mod names a type
+    // `Script` is a world unit's function in data, unless the mod names a type
     // so [Q1].
     let script_builtin = !files.iter().any(|(_, tree)| {
         ast::SourceFile::cast(tree).is_some_and(|sf| {
@@ -2111,7 +2111,7 @@ pub fn declare_types_from(
             }
             return Some((wrap(ty), r, sc));
         }
-        // A world component's function data names, `Script("world.Homes.has_bed")`:
+        // A world unit's function data names, `Script("world.Homes.has_bed")`:
         // its name in a run [Q1]. A type of the mod's named `Script` is that type.
         if script && n.text == SCRIPT && p.ty(SCRIPT).is_none() {
             return Some((wrap(Ty::Str), None, true));
@@ -2638,7 +2638,7 @@ pub fn declare_types_from(
             }
         }
     }
-    // The mod's own components that aren't `pub`: a `pub type` can't name one
+    // The mod's own units that aren't `pub`: a `pub type` can't name one
     // [F12, X4; the owner's decision, 2026-12-04].
     let private_units: Vec<String> = files
         .iter()
@@ -2716,7 +2716,7 @@ pub fn declare_types_from(
                 );
             }
         }
-        // A `pub` component's `pub fn`s, `pub event`s, `pub var`s and `pub let`s are
+        // A `pub` unit's `pub fn`s, `pub event`s, `pub var`s and `pub let`s are
         // on the surface too, so what they take, give, carry and hold is `pub` [X4]. A
         // var with no type written is what its starting value names
         // (`pub var mood = Mood.glad`).
@@ -2754,7 +2754,7 @@ pub fn declare_types_from(
                 private_named(&format!("{}.{member}", cname.text), what, names);
             }
         }
-        // A `pub type` is on the surface [F12]: the types it names and the components
+        // A `pub type` is on the surface [F12]: the types it names and the units
         // its `with` names are `pub` too, as a `pub struct`'s fields' are [the
         // owner's decision, 2026-12-04].
         let mut aliases = Vec::new();
@@ -2872,7 +2872,7 @@ pub fn declare_types_from(
     diags
 }
 
-/// A dependency's surface whose `pub` component names a type it doesn't make `pub`
+/// A dependency's surface whose `pub` unit names a type it doesn't make `pub`
 /// (a dependency that doesn't compile as it is): refused, where the dependent would
 /// otherwise take the call's value as nothing [X4]. Kept apart from the
 /// dependency's other mistakes, which are its own and left out.
@@ -3468,7 +3468,7 @@ fn init_type_name(init: Option<ast::Expr<'_>>) -> Option<&patina_syntax::SyntaxT
     }
 }
 
-/// The components a written type's `with` clauses name, a list's and a map's items'
+/// The units a written type's `with` clauses name, a list's and a map's items'
 /// included: `Stats` and `Brain` of `[Entity with Stats, Brain]`.
 fn type_withs<'a>(t: Option<ast::TypeRef<'a>>, out: &mut Vec<&'a patina_syntax::SyntaxToken>) {
     let Some(t) = t else { return };
@@ -3688,7 +3688,7 @@ fn field_default(
 }
 
 /// A dependency's surface's `deprecated("…")` items and members, into `out`: a
-/// type by its name, a member as `Type.member` (a component's function, event and
+/// type by its name, a member as `Type.member` (a unit's function, event and
 /// `pub var`, a struct's field, a trait's function) [X6; crossmod-1 I].
 pub(crate) fn deprecations(
     sf: ast::SourceFile<'_>,

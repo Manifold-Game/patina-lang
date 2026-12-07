@@ -286,7 +286,7 @@ pub enum Query<'a> {
     Name(&'a patina_syntax::SyntaxToken, TextRange),
     /// A member of a typed value (`me.Wand`, `soil.moisture`), asked before the
     /// core's own lookup of the host's members and the language's (a value the
-    /// core has already told apart, a dependency's component by its mod or a unit a
+    /// core has already told apart, a dependency's unit by its mod or a unit a
     /// setting carries, is not asked): the expression it is, its receiver cloned
     /// into it. A dialect answers only the members its rules give meaning, and
     /// says nothing of the rest. An answer to a call (`call`, its arguments as

@@ -33,7 +33,7 @@ fn checksum(xs: &[i64]) -> i64 {
     xs.iter().fold(7, |s, x| (s * 31 + x).rem_euclid(MOD))
 }
 
-/// Patina's version of [`checksum`], a function of the component.
+/// Patina's version of [`checksum`], a function of the unit.
 const CHECKSUM: &str = "    fn checksum(xs: [int]) -> int {
         var s = 7
         for x in xs {

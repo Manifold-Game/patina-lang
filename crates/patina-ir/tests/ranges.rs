@@ -371,7 +371,7 @@ const CLOSURES: &str = "actor Pick {
 ";
 
 /// A closure kept in a `let` is used where a list function takes one, as often as
-/// wanted, reading the names it uses when it runs; a function of the component
+/// wanted, reading the names it uses when it runs; a function of the unit
 /// that takes one value is named where a closure goes.
 #[test]
 fn a_kept_closure_and_a_named_function_fit_where_a_closure_does() {

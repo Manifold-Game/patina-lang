@@ -1,12 +1,12 @@
 //! Lowering a typed body to PIR.
 //!
 //! A handler or function becomes one function: `Counter.use(ctx, self_handle, self_id,
-//! params…)`. `ctx` points at the run's frame table: one `i32` per component of the mod,
-//! the address of that component's state frame ([`crate::frame`]) on the run's entity,
-//! filled by the host backend for the components the run can reach. `self_handle` and
+//! params…)`. `ctx` points at the run's frame table: one `i32` per unit of the mod,
+//! the address of that unit's state frame ([`crate::frame`]) on the run's entity,
+//! filled by the host backend for the units the run can reach. `self_handle` and
 //! `self_id` are the entity the run is about; the values follow, flattened. A call to a
 //! function of the mod (`hinge.toggle()`) passes the same table and entity, so sibling
-//! components share one run. Statements start with a [`Inst::Pos`], so the line table
+//! units share one run. Statements start with a [`Inst::Pos`], so the line table
 //! has a row for each. Integer arithmetic that overflows faults (decisions, "Types and
 //! values": the run fails, the same way in dev and release); `div` and `%` round down
 //! [B8] and fault on a zero divisor, saying so before they trap. Floats and quantities
@@ -86,7 +86,7 @@ pub struct Names {
     pub tool_random: Option<String>,
     /// The host's types, by id.
     pub host_types: Vec<String>,
-    /// The mod's components (and other holders of functions), by index.
+    /// The mod's units (and other holders of functions), by index.
     pub units: Vec<String>,
     /// The mod's amount types, by index.
     pub conserved: Vec<String>,
@@ -95,7 +95,7 @@ pub struct Names {
     /// The host's functions that can fail, and what with [A1]: their status comes
     /// first among what they give.
     pub fails: Vec<(patina_host::BindingId, Ty)>,
-    /// Each component's vars' names, by component and var: a map entry's cell is
+    /// Each unit's vars' names, by unit and var: a map entry's cell is
     /// named after its var (`listings/7`) [A5].
     pub vars: Vec<Vec<String>>,
     /// The host's context blocks whose code runs between two entries of the
@@ -121,7 +121,7 @@ pub struct Names {
     pub wide_things: bool,
     /// The functions (qualified) whose guard, called on another entity, reads the
     /// caller's frame table: their code reaches further, but only to some of the
-    /// mod's components (`patina_sema::access::Access::guard_reads_frames`).
+    /// mod's units (`patina_sema::access::Access::guard_reads_frames`).
     pub framed_guards: std::collections::BTreeSet<String>,
     /// The mod's own functions (qualified) that answer from a task of their own
     /// (`patina_sema::waiting::answers_from_task`): a waiting call of one on another
@@ -135,13 +135,13 @@ pub struct Names {
     /// record's trait field may hold, and the trait's functions' names [Q2].
     pub trait_offers: Vec<Vec<(String, Ty)>>,
     pub trait_fns: Vec<Vec<String>>,
-    /// The frames of the components client code reads, by component: those it needs
+    /// The frames of the units client code reads, by unit: those it needs
     /// in the run's frame table [P6; rung 14], and any other on another entity, in
-    /// the frame its part is read into [D3]. Every component's, in a mod with
+    /// the frame its part is read into [D3]. Every unit's, in a mod with
     /// client code.
     pub need_layouts: BTreeMap<u16, crate::frame::FrameLayout>,
-    /// Of those components' vars, the ones only the entity's owner's machine has
-    /// (`sync(owner)`), by component and var: a read asks first whether this
+    /// Of those units' vars, the ones only the entity's owner's machine has
+    /// (`sync(owner)`), by unit and var: a read asks first whether this
     /// machine has them ([`crate::OWNERS_PART`]).
     pub need_owners: std::collections::BTreeSet<(u16, usize)>,
     /// The members with anchored arguments (the profile's `anchors`: Manifold's
@@ -163,9 +163,9 @@ pub struct Names {
     /// `setting_arg`: Manifold's handle `drag`), and its place among their
     /// arguments: the setting is passed as its index, not its value [E5; rung 18].
     pub drag: Vec<(patina_host::BindingId, usize)>,
-    /// Where each component's vars and settings are kept, when the host wakes a
+    /// Where each unit's vars and settings are kept, when the host wakes a
     /// paused call on a change to one (`task_watch_same_tick`) [I5]: by
-    /// component, the engine's type id of each var's part and of the settings
+    /// unit, the engine's type id of each var's part and of the settings
     /// part. Told by the host's backend; empty when it doesn't, and then every
     /// `wait until` is checked each tick, as before.
     pub watch_parts: BTreeMap<String, WatchParts>,
@@ -181,7 +181,7 @@ pub struct Names {
     /// value is then the host's message, a key and its arguments [C11;
     /// screens-text-1]. `None`: text is its words, as a string is.
     pub text: Option<crate::text::TextForm>,
-    /// Each component's settings' names, and each host member's name by its binding:
+    /// Each unit's settings' names, and each host member's name by its binding:
     /// what a value in text is named by in the catalog [C11; screens-text-1].
     pub settings: Vec<Vec<String>>,
     pub member_names: BTreeMap<patina_host::BindingId, String>,
@@ -191,12 +191,12 @@ pub struct Names {
     pub inline: crate::inline::HostInline,
 }
 
-/// Where one component's state is kept ([`Names::watch_parts`]) [I5].
+/// Where one unit's state is kept ([`Names::watch_parts`]) [I5].
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct WatchParts {
     /// Each var's part, by var; `None` for one that can't be watched.
     pub vars: Vec<Option<u64>>,
-    /// The settings part, when the component has settings.
+    /// The settings part, when the unit has settings.
     pub settings: Option<u64>,
 }
 
@@ -496,7 +496,7 @@ pub fn flat(ty: Ty) -> Vec<ValTy> {
         // A value passed where a trait is wanted: its type's name, then its bytes.
         Ty::Trait(_) => vec![ValTy::I32; 4],
         // A thing: its entity (handle and lasting id) and the type id of the
-        // component on it that offers the trait [X3]. In a mod whose things are
+        // unit on it that offers the trait [X3]. In a mod whose things are
         // wide: its handle, its offer and its lasting form ([`wide_things`]).
         Ty::Thing(_) if wide_things() => vec![ValTy::I64; 6],
         Ty::Thing(_) => vec![ValTy::I64; 3],
@@ -559,7 +559,7 @@ pub fn none_of(ty: Ty) -> Vec<Operand> {
 }
 
 /// `patina.has.<Component>(handle) -> bool`: whether an entity carries one of the
-/// mod's components (an `if let … with` narrows by it) [F2].
+/// mod's units (an `if let … with` narrows by it) [F2].
 pub fn has_unit_entry(unit: &str) -> String {
     format!("patina.has.{unit}")
 }
@@ -693,12 +693,12 @@ fn zero_of(t: ValTy) -> Operand {
 /// the entity's handle and its durable id.
 pub const HANDLER_PREFIX: [ValTy; 3] = [ValTy::I32, ValTy::I64, ValTy::I64];
 
-/// The frame table's slot for component `index`.
+/// The frame table's slot for unit `index`.
 pub fn ctx_offset(index: u16) -> u32 {
     u32::from(index) * 4
 }
 
-/// Lower a body of the component whose frame is `layout`.
+/// Lower a body of the unit whose frame is `layout`.
 pub fn lower_handler(
     body: &TypedBody,
     layout: &FrameLayout,
@@ -710,7 +710,7 @@ pub fn lower_handler(
 
 /// Lower a body; `resumable` for a function that waits (module docs of
 /// [`crate::suspend`]).
-/// `patina.upgrade.mark(var)`: an upgrade set component var `var` [O5].
+/// `patina.upgrade.mark(var)`: an upgrade set unit var `var` [O5].
 pub const UPGRADE_MARK: &str = "patina.upgrade.mark";
 
 /// `patina.upgrade.old.<Component>.<name>() -> (there, value…)`: an older copy's
@@ -725,7 +725,7 @@ thread_local! {
 
 /// Whether the things of the mod being built are wide: 48 bytes (handle, offer,
 /// and the lasting form: an entity's id or a cell), not 24 (handle, lasting id,
-/// component). A mod's things are wide when it can need a block's lasting form:
+/// unit). A mod's things are wide when it can need a block's lasting form:
 /// it keeps one past the tick, or its own blocks offer a trait it searches
 /// [X3, E7]. Set for the mod by [`with_thing_width`].
 pub fn wide_things() -> bool {
@@ -796,7 +796,7 @@ fn lower_body_in(
             slots[i] = flat(l.ty).into_iter().map(|t| f.local(t)).collect();
         }
     }
-    // The component's own frame, from the run's table.
+    // The unit's own frame, from the run's table.
     let frame = f.local(ValTy::I32);
     let analysis = resumable.then(|| suspend::analyze(body, names));
     let mut lw = Lw {
@@ -921,9 +921,9 @@ struct Lw<'a> {
     sites: Vec<SrcPos>,
     /// Instruction lists being filled, innermost last.
     out: Vec<Vec<Inst>>,
-    /// The component's frame.
+    /// The unit's frame.
     frame: Local,
-    /// The body's component's name.
+    /// The body's unit's name.
     unit: &'a str,
     ret: Ty,
     fails: Option<Ty>,
@@ -1553,7 +1553,7 @@ impl Lw<'_> {
         }
     }
 
-    /// The name of var `var` of the body's component.
+    /// The name of var `var` of the body's unit.
     fn var_name(&self, var: usize) -> String {
         self.names
             .vars
@@ -1791,7 +1791,7 @@ impl Lw<'_> {
         self.loop_close(labels);
     }
 
-    /// `for k, v in m` over a map that is not read through its component var: each
+    /// `for k, v in m` over a map that is not read through its unit var: each
     /// entry in the order it was put in, from the rows the map had when the loop
     /// began [A5; lang-core-2].
     fn stmt_for_map_at(&mut self, s: &Stmt) {
@@ -2316,10 +2316,10 @@ impl Lw<'_> {
         }
     }
 
-    /// `if let x = v` (with components `with`): whether the branch runs, and the
+    /// `if let x = v` (with units `with`): whether the branch runs, and the
     /// value it binds.
     fn let_some(&mut self, ty: Ty, v: Vec<Operand>, with: &[String]) -> (Operand, Vec<Operand>) {
-        // A value that is always there is narrowed by its components alone [F2].
+        // A value that is always there is narrowed by its units alone [F2].
         let some = match ty {
             Ty::Opt(_) => self.is_some(ty, &v),
             _ => Operand::I32(1),
@@ -2328,7 +2328,7 @@ impl Lw<'_> {
         if with.is_empty() {
             return (some, inner);
         }
-        // Its components are its body's: a player kept by id is found first.
+        // Its units are its body's: a player kept by id is found first.
         let inner = self.found_player(ty.inner().unwrap_or(ty), inner);
         // An entity is its handle and durable id; the handle reaches its parts. A
         // player's parts are its body's: the last two of its values, where a call
@@ -2487,7 +2487,7 @@ impl Lw<'_> {
         }
     }
 
-    /// In a component with a map var, var `var` is marked written, so its part is
+    /// In a unit with a map var, var `var` is marked written, so its part is
     /// written back ([`crate::frame::FrameLayout::dirty`]).
     fn mark_written(&mut self, var: usize) {
         let Some(at) = self.layout.dirty else { return };
@@ -2544,7 +2544,7 @@ impl Lw<'_> {
         v
     }
 
-    /// The name of setting `i` of the component being lowered.
+    /// The name of setting `i` of the unit being lowered.
     fn setting_name(&self, i: usize) -> String {
         let ci = self.body.unit_index as usize;
         self.names
@@ -2946,7 +2946,7 @@ impl Lw<'_> {
             TK::SelfEntity => vec![Operand::Local(SELF_HANDLE), Operand::Local(SELF_ID)],
             TK::Host(h) => self.expr_host(h, e.ty),
             TK::Need(_) => vec![],
-            // Client code's read of a needed component's var: client components are
+            // Client code's read of a needed unit's var: client units are
             // not built yet (the build refuses them before lowering), so this never
             // runs.
             TK::NeedVar { .. } | TK::NeedSetting { .. } => self.expr_need_var(e),
@@ -3005,7 +3005,7 @@ impl Lw<'_> {
             TK::ThingEntity(..) => self.expr_thing_entity(e),
             TK::ThingHandle(..) => self.expr_thing_handle(e),
             TK::ThingOn(..) => self.expr_thing_on(e),
-            // `self` as a thing of its component: the entity, and its component's
+            // `self` as a thing of its unit: the entity, and its unit's
             // offer (a wide thing: its handle, its offer and its lasting id).
             TK::OwnThing { entity, offer } => {
                 let v = self.expr(entity);
@@ -3075,11 +3075,11 @@ impl Lw<'_> {
         vec![]
     }
 
-    /// A thing is its entity (handle and lasting id), then the component that
+    /// A thing is its entity (handle and lasting id), then the unit that
     /// offers. A wide thing is its handle for the tick (what the engine's search
     /// calls it by, not the entity's), its offer, then its lasting form, whose
     /// first value is an entity's lasting id (the engine's `found-lasting::entity`):
-    /// the entity is found again by that id, as a wide thing's own component is
+    /// the entity is found again by that id, as a wide thing's own unit is
     /// called, or is gone.
     #[inline(never)]
     fn expr_thing_entity(&mut self, e: &TE) -> Vec<Operand> {
@@ -3446,7 +3446,7 @@ impl Lw<'_> {
 
     /// What a nested pattern reads [C18]: whether a value is a case (its first
     /// value, the case's number), one value of a case (its cells, whichever case
-    /// the value is), or whether an entity carries components (as `if let … with`
+    /// the value is), or whether an entity carries units (as `if let … with`
     /// tests it).
     fn expr_pattern_part(&mut self, e: &TE) -> Vec<Operand> {
         match &e.kind {
@@ -3542,7 +3542,7 @@ impl Lw<'_> {
     }
 
     /// A list operation over entities whose closure only reads one var of one of
-    /// the mod's components on its item (and constants, locals, its own vars),
+    /// the mod's units on its item (and constants, locals, its own vars),
     /// with every read made at once before it [lists-seams S7]: one call of
     /// [`crate::bulk_entry`] for the getter, its answer read where the closure
     /// reads the var. The meaning is the per-item reads': the closure changes
@@ -3590,7 +3590,7 @@ impl Lw<'_> {
                     ..
                 } if args.is_empty()
                     && qualified.ends_with("#get")
-                    // The mod's own component: a dependency's (`mod::Component`) is
+                    // The mod's own unit: a dependency's (`mod::Component`) is
                     // read through a call between mods, its part another mod's.
                     && !qualified.contains("::")
                     && matches!(entity.kind, TK::Local(l) if l == param) =>
@@ -4300,7 +4300,7 @@ impl Lw<'_> {
         }
     }
 
-    /// `player.CoinPurse?` [C2]: whether the entity carries the component, then the
+    /// `player.CoinPurse?` [C2]: whether the entity carries the unit, then the
     /// entity (its handle and lasting id), as an `if let … with` asks it.
     #[inline(never)]
     fn expr_unit_on(&mut self, e: &TE) -> Vec<Operand> {
@@ -4372,7 +4372,7 @@ impl Lw<'_> {
 
     /// `item.Glowing?.glow(…)`: the trait's function on the item run's own stack,
     /// through the host ([`crate::own_handle_trait_entry`]), which calls the one item
-    /// component of its kind that offers it and does nothing when none does
+    /// unit of its kind that offers it and does nothing when none does
     /// [items-1, R12.5]. It gives nothing and can't fail (P0908).
     #[inline(never)]
     fn expr_own_handle_trait_call(&mut self, e: &TE) -> Vec<Operand> {
@@ -4956,7 +4956,7 @@ impl Lw<'_> {
         out
     }
 
-    /// A component var's value. A map read as a value is held twice from here on
+    /// A unit var's value. A map read as a value is held twice from here on
     /// ([`Self::share_map`]) [lang-core-2].
     fn expr_var(&mut self, i: usize) -> Vec<Operand> {
         let slot = self.layout.var(i);
@@ -5034,7 +5034,7 @@ impl Lw<'_> {
     }
 
     /// `m[k]`, `m[k, or: d]`, `m.contains(k)` and, from a `var` local,
-    /// `m.remove(k)` on a map that is not read through its component var
+    /// `m.remove(k)` on a map that is not read through its unit var
     /// [A5; lang-core-2].
     fn expr_map_at(&mut self, e: &TE) -> Vec<Operand> {
         let TK::MapAt { op, home, key, or } = &e.kind else {
@@ -5489,9 +5489,9 @@ impl Lw<'_> {
             .collect()
     }
 
-    /// A needed component's synced var, read by client code [P6; rung 14]: from that
-    /// component's frame in the run's table, which the run decodes from the part the
-    /// entity carries, as a call to the needed component's function finds it. A
+    /// A needed unit's synced var, read by client code [P6; rung 14]: from that
+    /// unit's frame in the run's table, which the run decodes from the part the
+    /// entity carries, as a call to the needed unit's function finds it. A
     /// `sync(owner)` var is on its owner's machine only: the backend is asked first,
     /// and ends the run on a machine without it ([`crate::OWNERS_PART`]).
     fn expr_need_var(&mut self, e: &TE) -> Vec<Operand> {
@@ -5542,7 +5542,7 @@ impl Lw<'_> {
 
     /// `other.Part.reach` in client code [D3]: the part holding the member, read
     /// from the entity as this machine holds it into a fresh frame of the
-    /// component ([`crate::REMOTE_PART`]), and the member's slot of that frame.
+    /// unit ([`crate::REMOTE_PART`]), and the member's slot of that frame.
     #[inline(never)]
     fn expr_remote_read(&mut self, e: &TE) -> Vec<Operand> {
         let TK::RemoteRead {
@@ -5942,7 +5942,7 @@ impl Lw<'_> {
         ]
     }
 
-    /// `entity.add(C)`: the backend's add for component `c` [rung 13].
+    /// `entity.add(C)`: the backend's add for unit `c` [rung 13].
     #[inline(never)]
     fn expr_add(&mut self, entity: &TE, c: u16) -> Vec<Operand> {
         let args = self.expr(entity);
@@ -7069,7 +7069,7 @@ impl Lw<'_> {
         // nested run of one that can fail, has ended. A call chain that comes back
         // to this run's entity then sees its changes and loses none. A callee that
         // cannot come back (it is called on another entity, and its code stays
-        // there or reaches only components this run holds no frame of) needs
+        // there or reaches only units this run holds no frame of) needs
         // neither: its guard says which, from the frame table when it reaches
         // further.
         let mut guard_args = vec![Operand::Local(SELF_HANDLE), on];
@@ -8881,7 +8881,7 @@ pub mod task_rt {
     /// [`GONE`].
     pub const NARROWED_AGAIN: &str = "patina.task.narrowed_again";
     /// `(stored handle i64, lasting id i64) -> handle i64`: the entity a var holds,
-    /// as its component's state is read from the engine. Its handle in this run;
+    /// as its unit's state is read from the engine. Its handle in this run;
     /// 0 when it was spawned in this tick and is not in the world yet; [`GONE`]
     /// when it is gone, which the var then reads as `none`. On a player's machine,
     /// which cannot look an entity up, the handle it was sent.
@@ -9512,7 +9512,7 @@ impl Lw<'_> {
             // call goes on: its handle is only good inside one run [T6].
             Ty::Remote(_) => vec![Piece::Handle, Piece::Long],
             t if t.is_carrier() => vec![Piece::Handle, Piece::Long],
-            // A thing: its entity, and which of its components offers the trait.
+            // A thing: its entity, and which of its units offers the trait.
             // A wide thing is kept as it is: its lasting form finds it again.
             Ty::Thing(_) if wide_things() => vec![Piece::Long; 6],
             Ty::Thing(_) => vec![Piece::Handle, Piece::Long, Piece::Long],
@@ -10204,7 +10204,7 @@ impl Lw<'_> {
     }
 
     /// The parts of this entity a `wait until c` is woken by, when the host can
-    /// wake a paused call on a change and `c` reads only its component's state
+    /// wake a paused call on a change and `c` reads only its unit's state
     /// ([`patina_sema::thir::watched_reads`]) [I5]: their type ids, in order.
     fn watches(&self, c: &TE) -> Option<Vec<u64>> {
         let parts = self.names.watch_parts.get(self.unit)?;

@@ -445,7 +445,7 @@ pub enum Ty {
     /// instantiated for each [X3]. By its index in the prelude's traits.
     Trait(u16),
     /// A thing that offers a trait, whatever mod it is from (`thing: Freezable`):
-    /// an entity and the component on it that offers the trait, by reference [X3].
+    /// an entity and the unit on it that offers the trait, by reference [X3].
     /// Only what the trait promises can be called on it. By the trait's index in
     /// the prelude's traits.
     Thing(u16),
@@ -464,9 +464,9 @@ pub enum Ty {
     Host(HostTy),
     /// An enum of the host's prelude, by its index there.
     Enum(u16),
-    /// A component of the mod (what a `needs` names), by its index in the mod.
+    /// A unit of the mod (what a `needs` names), by its index in the mod.
     Needed(u16),
-    /// A component of the mod on another entity (`player.CoinPurse`), by its index:
+    /// A unit of the mod on another entity (`player.CoinPurse`), by its index:
     /// carried as that entity.
     Remote(u16),
     /// A unit of a conserved kind the mod declares (a host's

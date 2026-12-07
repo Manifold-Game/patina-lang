@@ -244,7 +244,7 @@ fn run(body: &str, a: i64, b: i64) -> End {
         mem: vec![0; 4096],
         line: 0,
     };
-    // The frame table at 512 holds the one component's frame, at 1024.
+    // The frame table at 512 holds the one unit's frame, at 1024.
     let frame = 1024i64;
     m.locals[0] = 512;
     m.mem[512..516].copy_from_slice(&(frame as i32).to_le_bytes());

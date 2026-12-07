@@ -26,7 +26,7 @@
 //! each a length and bytes [lists-seams S2, S3].
 //!
 //! Only what a `pub` trait's functions may take and give is here
-//! (`HostPrelude::crosses`), and what a component's event may carry besides
+//! (`HostPrelude::crosses`), and what a unit's event may carry besides
 //! (`HostPrelude::carries`: an asset, as its key's text, and a player); the
 //! checker refuses the rest where it is written.
 
@@ -90,7 +90,7 @@ pub fn room(ty: Ty, vals: &[Local], k: &mut usize, texts: &mut Vec<Local>) -> i3
             2 * VARINT
         }
         // A player: their peer, lasting id (high, low), and body (handle, lasting
-        // id), five varints. Only a component's event carries one [H2].
+        // id), five varints. Only a unit's event carries one [H2].
         t if t.is_narrowed() => {
             *k += 5;
             5 * VARINT

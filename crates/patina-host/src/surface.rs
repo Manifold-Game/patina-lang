@@ -107,7 +107,7 @@ pub struct SurfaceProfile {
     /// and signature help show it as written ([`SurfaceProfile::written_as`]).
     pub written_as: BTreeMap<String, String>,
     /// Group kinds: asset kinds whose entries are groups of players, each keyed like
-    /// the component that names its kind (Manifold's `team_kind`), by the asset kind
+    /// the unit that names its kind (Manifold's `team_kind`), by the asset kind
     /// ([`crate::groups`]). `sync(<component>)` names one as a var's audience.
     pub groups: BTreeMap<String, GroupDecl>,
     /// Scope words: a word before an event's name in a handler (`on realm.happened`,
@@ -157,7 +157,7 @@ pub struct KindDecl {
     /// Which events its handlers hear.
     pub hears: KindHears,
     /// The names its code reads without declaring them, each with what it is
-    /// (`"entity": "carrier"`: the entity a component is on). A receiver one kind
+    /// (`"entity": "carrier"`: the entity a unit is on). A receiver one kind
     /// declares is no name in another kind's code ([`Receiver`]).
     pub receivers: BTreeMap<String, Receiver>,
 }
@@ -394,7 +394,7 @@ pub struct ModifierArg {
     /// (`"owner": "owner"`: only the player who owns the entity).
     pub words: BTreeMap<String, String>,
     /// Whether the name of one of the mod's declarations may stand there too
-    /// (`sync(Party)`: a component that names a group kind, [`SurfaceProfile::groups`]).
+    /// (`sync(Party)`: a unit that names a group kind, [`SurfaceProfile::groups`]).
     pub names: bool,
 }
 

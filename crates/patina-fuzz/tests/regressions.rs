@@ -3,7 +3,7 @@
 use patina_fuzz::exec;
 use patina_fuzz::programs::Outcome;
 
-/// `src`'s component `L`'s `go`, run in the interpreter (optimised and not) and as
+/// `src`'s unit `L`'s `go`, run in the interpreter (optimised and not) and as
 /// wasm: each answer of `want` the same on every path.
 fn runs_to(src: &str, want: &[(&str, u64)]) {
     let names: Vec<String> = want.iter().map(|(n, _)| n.to_string()).collect();

@@ -32,13 +32,13 @@ pub struct EffectRecord {
 /// host's to work out.
 pub struct LinkInput<'a> {
     pub mod_id: &'a str,
-    /// The namespace the mod keys its components, parts, events and amounts in: its
+    /// The namespace the mod keys its units, parts, events and amounts in: its
     /// `mod.toml`'s `namespace`, else its id [K1]. Its functions are named by
     /// `mod_id`.
     pub key_ns: &'a str,
     pub files: Vec<SourceFile>,
     pub units: &'a [UnitSig],
-    /// Each body's lowered function, by component index and which body.
+    /// Each body's lowered function, by unit index and which body.
     pub bodies: Vec<(usize, BodyRef, &'a Lowered)>,
     /// A part's persist version, by its local id.
     pub persist: &'a dyn Fn(&str) -> u16,
@@ -61,7 +61,7 @@ pub struct LinkInput<'a> {
     /// The amount types of `amounts` that are a dependency's, by index, each with
     /// its mod [X4; rung 13]. The rest are the mod's own.
     pub conserved_owners: &'a [(usize, String)],
-    /// The dependencies' `pub` components the mod's code calls through the host,
+    /// The dependencies' `pub` units the mod's code calls through the host,
     /// their functions named `<mod>::<Component>.<fn>` [X4; rung 13].
     pub foreign: &'a [UnitSig],
     /// The surface marks of the mod's functions (the host dialect's words, as
@@ -74,7 +74,7 @@ pub struct LinkInput<'a> {
     /// (the dialect's `HandlerEffects`, placed in the mod's files): a backend writes
     /// what its runtime reads of them ([`patina_ir::HostRecord`]).
     pub effects: Vec<EffectRecord>,
-    /// What each body touches (`patina_sema::access`), by component index and
+    /// What each body touches (`patina_sema::access`), by unit index and
     /// which body. A body with no entry is taken to touch everything.
     pub access: BTreeMap<(usize, BodyRef), patina_sema::access::Access>,
     /// The mod's things are wide (`patina_ir::lower::wide_things`): as its bodies
@@ -92,7 +92,7 @@ pub struct LinkInput<'a> {
     /// since the engine keys words as their writer's [data-text-keys].
     pub data_texts: &'a [patina_sema::data::DataText],
     /// The mod's data files, by path under `data/`: the text its archetypes write
-    /// for its components is read from them [data-text-keys].
+    /// for its units is read from them [data-text-keys].
     pub data: &'a BTreeMap<String, String>,
 }
 

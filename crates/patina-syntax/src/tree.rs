@@ -130,10 +130,10 @@ pub enum SyntaxKind {
     VarMember,
     /// `was items_on_belt, load`: a var's old names, newest first [O5].
     WasClause,
-    /// `upgrade(old) { … }`: how a saved component from an older release becomes
+    /// `upgrade(old) { … }`: how a saved unit from an older release becomes
     /// this one [O5].
     UpgradeMember,
-    /// `let name = …` in a component: a setting.
+    /// `let name = …` in a unit: a setting.
     SettingMember,
     Handler,
     /// The event a handler reacts to: `use`, `entity.motion.ended`.
@@ -165,7 +165,7 @@ pub enum SyntaxKind {
     EnumItem,
     /// One case of an enum.
     EnumCase,
-    /// `needs hinge: Hinge`: a sibling component.
+    /// `needs hinge: Hinge`: a sibling unit.
     NeedsMember,
     /// `event opened`.
     EventMember,
@@ -183,7 +183,7 @@ pub enum SyntaxKind {
     /// dependency's `pub` name, named in this file by the last word [D6, X1].
     ImportItem,
     /// `pub type Critter = Entity with Stats, Brain`: a name for a type and the
-    /// components it carries [F12, F16].
+    /// units it carries [F12, F16].
     TypeAlias,
     /// `ref` before a type: the id of a record of that type in the same data [Q6].
     RefMark,
@@ -243,7 +243,7 @@ pub enum SyntaxKind {
     TraitItem,
     /// `extend Motions { fn pull(…) … }`: functions added to a type.
     ExtendItem,
-    /// `: Motion, Freezable` after a struct's or component's name [X3].
+    /// `: Motion, Freezable` after a struct's or unit's name [X3].
     TraitList,
     /// `beltworks.` before a type's name: the mod it belongs to [X1].
     ModQualifier,

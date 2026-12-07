@@ -44,7 +44,7 @@ pub struct Remote<'a> {
     pub in_read: bool,
 }
 
-/// One function's body: component `component`'s function `func`.
+/// One function's body: `unit`'s function `func`.
 pub struct BodyIn<'a> {
     pub unit: usize,
     pub func: usize,
@@ -69,7 +69,7 @@ pub enum Act {
     Start,
     /// `fail`: a hook's answer can't be one; a struct's function's may [rung 13].
     Fails,
-    /// A call of the mod's function: component, function.
+    /// A call of the mod's function: unit, function.
     Call(usize, usize),
 }
 
@@ -226,7 +226,7 @@ fn events(
                         .and_then(|t| t.fns.get(*method))
                         .filter(|tf| tf.acts)
                         .map(|_| Act::Change(format!("calls `{f}`, which acts"))),
-                    // On a thing that offers the trait (an entity's component or a
+                    // On a thing that offers the trait (an entity's unit or a
                     // block, any mod's): what the trait promises of the function,
                     // when the engine runs its callee in `read` mode. A function
                     // the trait doesn't mark `acts` computes only, and every
@@ -360,7 +360,7 @@ impl<'b> Purity<'b> {
         self.bodies
     }
 
-    /// Function `func` of component `component`'s place among the bodies.
+    /// Function `func` of `unit`'s place among the bodies.
     pub fn body(&self, unit: usize, func: usize) -> Option<usize> {
         self.index.get(&(unit, func)).copied()
     }
@@ -482,7 +482,7 @@ impl<'b> Purity<'b> {
 
 /// The core's rule [H3; rung 13, questions 1 and 2]: a struct's functions compute
 /// only, unless one acts; they may read anything, and change nothing. So does a
-/// component's or a block type's function that offers a trait's function the trait
+/// unit's or a block type's function that offers a trait's function the trait
 /// doesn't mark `acts`: what a caller through the trait counts on [H3, C16;
 /// trait-remainders]. Each is P0491 at the first change, with a fix that removes it
 /// when it is a statement of its own.
@@ -636,7 +636,7 @@ pub fn struct_change(
     if help.is_empty() { d } else { d.help(help) }
 }
 
-/// The trait a component's or block type's function `fname` offers a function of
+/// The trait a unit's or block type's function `fname` offers a function of
 /// that the trait doesn't mark `acts` (one that computes only) [trait-remainders].
 fn quiet_trait_fn(prelude: &HostPrelude, c: &UnitSig, fname: &str) -> Option<u16> {
     c.offers.iter().map(|(t, _)| *t).find(|t| {
@@ -647,7 +647,7 @@ fn quiet_trait_fn(prelude: &HostPrelude, c: &UnitSig, fname: &str) -> Option<u16
     })
 }
 
-/// What a component's or block type's function that offers a trait's function that
+/// What a unit's or block type's function that offers a trait's function that
 /// computes only, and changes something, is told: the trait's `///` words when it
 /// has them, as [`struct_change`]'s [H3, C16; trait-remainders].
 fn offered_change(prelude: &HostPrelude, c: &UnitSig, fname: &str, at: TextRange) -> Diagnostic {
