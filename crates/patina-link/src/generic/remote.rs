@@ -3,10 +3,12 @@
 //!
 //! The checker already types reaching another carrier's unit: `other.Health?` is the
 //! unit on that carrier or none, `if let h = other.Health? { … }` and `with Health`
-//! narrow to it, and through a narrowed handle `h.hp` reads a `pub var` and
-//! `h.hit(by: 2)` calls a `pub fn` (another unit's state changes only through its
-//! functions). Lowering makes each a call of an entry the backend provides; this
-//! module provides them, from the host's `guest.instances` alone:
+//! narrow to it. Through the narrowed unit `h.hp` reads a `pub var` and
+//! `h.hit(by: 2)` calls a `pub fn`; through a narrowed carrier
+//! (`if let p: Entity with Health = other`) `p.Health.hp = 3` and `+=` write one,
+//! through the setter the checker makes. Lowering makes each a call of an entry the
+//! backend provides; this module provides them, from the host's `guest.instances`
+//! alone:
 //!
 //! | Entry | What it does here |
 //! |---|---|
