@@ -1622,9 +1622,11 @@ pub enum Pat {
         case: u16,
         binds: Vec<Option<LocalId>>,
     },
-    /// `Player =>`, `who: Player =>`: the entity is a player's body; the local is
-    /// that player, when the arm names it [F2].
-    Player(Option<LocalId>),
+    /// The host's narrowed handle, matched on a carrier (Manifold's `Player =>`,
+    /// `who: Player =>`: the entity is a player's body) [F2]: the pattern the
+    /// profile declares with its narrowed handle and the entry that tests for it
+    /// (`types.narrow`). The local is the narrowed value, when the arm names it.
+    Narrowed(Option<LocalId>),
     /// Any value, the whole of it given to the local when there is one: `n =>`,
     /// `e: Entity =>`, `Entity with Effects =>`, and an arm whose pattern is a
     /// literal (`3 =>`), whose test is then its guard [C18].

@@ -60,7 +60,7 @@ pub type HostHook = Box<dyn FnMut(&str, &[Val], &mut Memory) -> Option<Vec<Val>>
 pub type HasHook = Box<dyn FnMut(&str, i64) -> bool>;
 
 /// The player whose body the entity with a handle is: their peer and id
-/// (`patina.host.find_player`), by the handle.
+/// (the profile's narrowing entry, `types.narrow`), by the handle.
 pub type PlayersHook = Box<dyn FnMut(i64) -> Option<(i64, i64, i64)>>;
 
 /// The block a block's run is about, in a test [B2]: its properties by name, and
@@ -136,10 +136,12 @@ pub struct Stub {
     /// The entries lowering calls around the host's context blocks
     /// (`patina_host::surface::ContextEntries`), from the prelude's profile.
     contexts: Vec<patina_host::surface::ContextEntries>,
+    /// The profile's entry that narrows a carrier ([`Stub::players`] answers it).
+    narrow: Option<String>,
     /// Whether the entity with this handle carries the component.
     pub has: HasHook,
     /// The player whose body the entity with this handle is: their peer and id
-    /// (`patina.host.find_player`); none by default.
+    /// (the profile's `types.narrow`); none by default.
     pub players: PlayersHook,
     /// The handle of another entity a paused call kept, by its lasting id; `None`
     /// (and no hook) is an entity that is gone.
@@ -393,7 +395,7 @@ impl Host for Stub {
                 self.printed.push((level, line));
                 vals(vec![])
             }
-            patina_ir::PLAYER_OF => {
+            n if self.narrow.as_deref() == Some(n) => {
                 self.event(name.clone(), args);
                 match (self.players)(args[0].i64()) {
                     Some((a, b, c)) => {
@@ -648,6 +650,7 @@ impl<'m> World<'m> {
                 .values()
                 .filter_map(|x| x.entries.clone())
                 .collect(),
+            narrow: c.prelude.surface.types.narrow.clone(),
             has: Box::new(|_, _| true),
             players: Box::new(|_| None),
             again: None,

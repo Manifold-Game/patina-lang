@@ -10,6 +10,7 @@
 //!     "bag": { "flat": ["i32", "i64"], "unique": true }
 //!   },
 //!   "handles": { "Actor": "carrier", "Pilot": "narrowed" },
+//!   "narrow": "toy.find_pilot",
 //!   "aliases": { "Owner": "Actor" },
 //!   "clock": "Clock",
 //!   "units": { "t": "ticks" }
@@ -38,6 +39,13 @@ pub struct TypeSurface {
     pub handles: BTreeMap<String, HandleRole>,
     /// Other names of a handle type (`"Holder": "Entity"`): the same type.
     pub aliases: BTreeMap<String, String>,
+    /// The backend's entry a match on a carrier calls to narrow it (`"narrow"`):
+    /// given the carrier's handle, whether it is the narrowed handle's, then the
+    /// narrowed value's three other values (Manifold's `patina.host.find_player`:
+    /// whether an entity is a player's body, and the player's peer and id). The
+    /// narrowed handle's pattern (`Pilot =>`, `who: Pilot =>`) is this test. A host
+    /// declares one exactly when it declares a narrowed handle.
+    pub narrow: Option<String>,
     /// The type of the clock literal (`20:00`), when the host has one: a time of the
     /// host's day in whole seconds from midnight, named so in scripts.
     pub clock: Option<String>,
@@ -163,6 +171,7 @@ impl TypeSurface {
     pub(crate) fn from_json(t: &Json) -> Result<TypeSurface, String> {
         let mut out = TypeSurface {
             clock: t.get("clock").and_then(Json::as_str).map(str::to_string),
+            narrow: t.get("narrow").and_then(Json::as_str).map(str::to_string),
             ..TypeSurface::default()
         };
         for (word, v) in object(t, "reprs")? {
@@ -197,8 +206,9 @@ impl TypeSurface {
         Ok(out)
     }
 
-    /// One carrier at most, a narrowed handle only with one, aliases of declared
-    /// handles, and no name both a handle and the clock's type.
+    /// One carrier at most, a narrowed handle only with one and with its `narrow`
+    /// entry, aliases of declared handles, and no name both a handle and the
+    /// clock's type.
     pub(crate) fn validate(&self) -> Result<(), String> {
         let count = |role| self.handles.values().filter(|r| **r == role).count();
         if count(HandleRole::Carrier) > 1 {
@@ -210,6 +220,12 @@ impl TypeSurface {
         if count(HandleRole::Narrowed) == 1 && count(HandleRole::Carrier) == 0 {
             return Err(
                 "surface: a `narrowed` handle narrows a `carrier` the host declares".into(),
+            );
+        }
+        if (count(HandleRole::Narrowed) == 1) != self.narrow.is_some() {
+            return Err(
+                "surface: a `narrowed` handle and `narrow`, the entry that narrows to it, go together"
+                    .into(),
             );
         }
         for (alias, to) in &self.aliases {

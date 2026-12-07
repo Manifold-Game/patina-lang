@@ -1696,12 +1696,12 @@ impl Pass<'_> {
                     self.flow = match arm.pat {
                         Pat::Case(_) | Pat::CaseOf { .. } => failed.clone(),
                         Pat::Else => otherwise.clone(),
-                        Pat::Ok(_) | Pat::Player(_) | Pat::Bind(_) | Pat::None => ok.clone(),
+                        Pat::Ok(_) | Pat::Narrowed(_) | Pat::Bind(_) | Pat::None => ok.clone(),
                     };
                     self.scopes.push(Vec::new());
                     match &arm.pat {
                         Pat::Ok(Some(id)) => self.bind(*id, sv.clone(), scrutinee.range),
-                        Pat::Player(Some(id)) | Pat::Bind(Some(id)) => {
+                        Pat::Narrowed(Some(id)) | Pat::Bind(Some(id)) => {
                             self.bind(*id, Val::Plain, scrutinee.range)
                         }
                         Pat::CaseOf { binds, .. } => {

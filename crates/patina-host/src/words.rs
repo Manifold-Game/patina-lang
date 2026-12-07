@@ -130,6 +130,7 @@ pub fn merge<'s>(
     let mut lowered = Table::new("member's lowering");
     let mut tool: Option<(ToolTypes, &str)> = None;
     let mut clock: Option<(String, &str)> = None;
+    let mut narrow: Option<(String, &str)> = None;
     let mut reserved: Vec<String> = Vec::new();
     let mut host_forms: Vec<String> = Vec::new();
     for (source, p) in sources {
@@ -155,6 +156,7 @@ pub fn merge<'s>(
             handles: hd,
             aliases: al,
             clock: ck,
+            narrow: nw,
             units: un,
         } = types;
         kinds.add(source, k)?;
@@ -197,6 +199,17 @@ pub fn merge<'s>(
                 None => clock = Some((c.clone(), source)),
             }
         }
+        if let Some(n) = nw {
+            match &narrow {
+                Some((have, _)) if have == n => {}
+                Some((have, first)) => {
+                    return Err(format!(
+                        "surface: the narrowing entry is `{have}` by `{first}` and `{n}` by `{source}`"
+                    ));
+                }
+                None => narrow = Some((n.clone(), source)),
+            }
+        }
         for word in r {
             if !reserved.contains(word) {
                 reserved.push(word.clone());
@@ -227,6 +240,7 @@ pub fn merge<'s>(
     out.types.aliases = aliases.done();
     out.types.units = units.done();
     out.types.clock = clock.map(|(c, _)| c);
+    out.types.narrow = narrow.map(|(n, _)| n);
     out.lowering.members = lowered.done();
     out.lowering.tool = tool.map(|(t, _)| t).unwrap_or_default();
     out.validate()?;

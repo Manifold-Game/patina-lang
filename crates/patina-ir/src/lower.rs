@@ -107,6 +107,11 @@ pub struct Names {
     /// A var of the mod can keep a player: one read from it is their id until
     /// their body is needed [A5]. A mod with none has no code for it.
     pub keeps_players: bool,
+    /// The backend's entry a match on a carrier calls to narrow it to the host's
+    /// narrowed handle (the profile's `types.narrow`): given the carrier's handle,
+    /// `(found, three values)`. `None` for a host with no narrowed handle, whose
+    /// carriers never narrow.
+    pub narrow: Option<String>,
     /// The mod's things are wide ([`wide_things`]): it keeps one past the tick,
     /// or its own blocks offer a trait it searches [X3, E7].
     pub wide_things: bool,
@@ -283,6 +288,7 @@ impl Names {
                     Some((m.id, JobStart { glue, receiver }))
                 })
                 .collect(),
+            narrow: prelude.surface.types.narrow.clone(),
             keeps_players: components
                 .iter()
                 .any(|c| c.vars.iter().any(|v| holds_player(v.ty))),
@@ -4598,7 +4604,7 @@ impl Lw<'_> {
             return (Operand::Local(sel), rest);
         }
         if ty.is_carrier()
-            && !arms.iter().any(|a| matches!(a.pat, Pat::Player(_)))
+            && !arms.iter().any(|a| matches!(a.pat, Pat::Narrowed(_)))
             && arms.iter().any(|a| matches!(a.pat, Pat::Bind(_)))
         {
             return (Operand::I32(1), v);
@@ -4616,11 +4622,21 @@ impl Lw<'_> {
             self.temp(ValTy::I64),
             self.temp(ValTy::I64),
         ];
-        self.emit(Inst::Call {
-            callee: Callee::Func(crate::PLAYER_OF.into()),
-            args: vec![v[0].clone()],
-            results: vec![found, player[0], player[1], player[2]],
-        });
+        // The host's test of whether it is the narrowed handle's (Manifold's: a
+        // player's body); a host with none never narrows.
+        match &self.names.narrow {
+            Some(test) => self.emit(Inst::Call {
+                callee: Callee::Func(test.clone()),
+                args: vec![v[0].clone()],
+                results: vec![found, player[0], player[1], player[2]],
+            }),
+            None => {
+                self.emit(Inst::Set(found, Expr::Op(Operand::I32(0))));
+                for p in player {
+                    self.emit(Inst::Set(p, Expr::Op(Operand::I64(0))));
+                }
+            }
+        }
         let sel = self.set(
             ValTy::I32,
             Expr::Un(UnOp::Eqz, ValTy::I32, Operand::Local(found)),
@@ -4637,7 +4653,7 @@ impl Lw<'_> {
     fn match_binds(&mut self, pat: &Pat, (cases, ok, carried, whole): &ArmValues) {
         let cases = *cases;
         match pat {
-            Pat::Ok(Some(id)) | Pat::Player(Some(id)) => self.bind(*id, ok.to_vec()),
+            Pat::Ok(Some(id)) | Pat::Narrowed(Some(id)) => self.bind(*id, ok.to_vec()),
             // The whole value matched on [C18].
             Pat::Bind(Some(id)) => self.bind(*id, whole.to_vec()),
             Pat::CaseOf { case, binds } => {
@@ -4655,7 +4671,7 @@ impl Lw<'_> {
                 }
             }
             Pat::Ok(None)
-            | Pat::Player(None)
+            | Pat::Narrowed(None)
             | Pat::Bind(None)
             | Pat::Case(_)
             | Pat::None
@@ -7631,7 +7647,7 @@ impl Lw<'_> {
         let want = match pat {
             Pat::Ok(_) => -1,
             Pat::Case(c) | Pat::CaseOf { case: c, .. } => i32::from(*c),
-            Pat::Player(_) => 0,
+            Pat::Narrowed(_) => 0,
             Pat::None => NONE_ARM,
             // Any value that is there [C18, dec:235].
             Pat::Bind(_) if optional => {
@@ -11273,7 +11289,7 @@ impl Lw<'_> {
             let case = match arm.pat {
                 Pat::Case(c) | Pat::CaseOf { case: c, .. } => i32::from(c),
                 Pat::Ok(_) => -1,
-                Pat::Player(_) => 0,
+                Pat::Narrowed(_) => 0,
                 Pat::None => NONE_ARM,
                 Pat::Bind(_) | Pat::Else => -2,
             };
@@ -11308,7 +11324,7 @@ impl Lw<'_> {
             let want = match arm.pat {
                 Pat::Case(c) | Pat::CaseOf { case: c, .. } => Some(i32::from(c)),
                 Pat::Ok(_) => Some(-1),
-                Pat::Player(_) => Some(0),
+                Pat::Narrowed(_) => Some(0),
                 Pat::None => Some(NONE_ARM),
                 Pat::Bind(_) | Pat::Else => None,
             };

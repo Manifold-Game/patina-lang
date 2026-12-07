@@ -985,7 +985,7 @@ impl Walk<'_> {
                     // The names the arm's pattern gives values to.
                     match &a.pat {
                         patina_sema::thir::Pat::Ok(Some(id))
-                        | patina_sema::thir::Pat::Player(Some(id))
+                        | patina_sema::thir::Pat::Narrowed(Some(id))
                         | patina_sema::thir::Pat::Bind(Some(id)) => self.declare(Live::Local(*id)),
                         patina_sema::thir::Pat::CaseOf { binds, .. } => {
                             for id in binds.iter().flatten() {

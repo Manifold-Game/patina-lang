@@ -6130,7 +6130,7 @@ impl Cx<'_> {
             self.withs.push((id, with.to_vec(), at.end));
         }
         Some(if ty.is_narrowed() {
-            Pat::Player(local)
+            Pat::Narrowed(local)
         } else {
             Pat::Bind(local)
         })

@@ -14,6 +14,7 @@ fn a_type_section_reads_its_layouts_handles_clock_and_units() {
             "bag": { "flat": ["i32", "i64"], "unique": true }
           },
           "handles": { "Actor": "carrier", "Pilot": "narrowed" },
+          "narrow": "toy.find_pilot",
           "aliases": { "Owner": "Actor" },
           "clock": "Clock",
           "units": { "t": "ticks" }
@@ -31,6 +32,7 @@ fn a_type_section_reads_its_layouts_handles_clock_and_units() {
     );
     assert_eq!(t.handle("Owner"), Some(("Actor", HandleRole::Carrier)));
     assert_eq!(t.handle("Pilot"), Some(("Pilot", HandleRole::Narrowed)));
+    assert_eq!(t.narrow.as_deref(), Some("toy.find_pilot"));
     assert!(t.is_built_in("Clock") && t.is_built_in("Owner") && !t.is_built_in("Spot"));
     assert!(t.is_ticks("t") && !t.is_ticks("s"));
 }
@@ -46,6 +48,11 @@ fn a_type_section_must_be_consistent() {
             r#"{ "handles": { "P": "narrowed" } }"#,
             "narrows a `carrier`",
         ),
+        (
+            r#"{ "handles": { "A": "carrier", "P": "narrowed" } }"#,
+            "go together",
+        ),
+        (r#"{ "handles": { "A": "carrier" }, "narrow": "x" }"#, "go together"),
         (
             r#"{ "handles": { "A": "carrier" }, "aliases": { "B": "C" } }"#,
             "doesn't declare",
