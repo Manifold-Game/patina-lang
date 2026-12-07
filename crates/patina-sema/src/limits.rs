@@ -58,6 +58,10 @@ pub enum Lack {
     /// its own carrier's events and the events it fires, and keeps no list of who
     /// waits on another carrier.
     CarrierEventWaits,
+    /// A call onto another carrier's unit of a function that waits (P0980): the
+    /// host runs such a call inside the caller's run, on the other carrier's copy,
+    /// and has nowhere to keep it paused ([`remote_wait_refusal`]).
+    CarrierCallWaits,
     /// `random(in:)` and `random(from:)` (P0982). The host draws no numbers.
     Random,
     /// A conserved amount type (P0983). The host keeps no amounts.
@@ -232,7 +236,7 @@ pub fn refusal(lack: Lack, at: TextRange, what: &str) -> Option<Diagnostic> {
             format!("this host saves no older copy of `{what}`, so its `upgrade` would never run"),
         )
         .help("leave the upgrade out: a var starts at its starting value"),
-        Lack::Conserved | Lack::KeptVars => return None,
+        Lack::Conserved | Lack::KeptVars | Lack::CarrierCallWaits => return None,
     })
 }
 
@@ -260,6 +264,19 @@ pub fn remote_refusal(
         ),
     };
     Diagnostic::error("P0984", at, message).help(help)
+}
+
+/// P0980 at `at`: a call of `name`, a function that waits, onto another carrier's
+/// unit ([`Lack::CarrierCallWaits`]). `carrier` is the host's noun for one.
+pub fn remote_wait_refusal(at: TextRange, name: &str, carrier: &str) -> Diagnostic {
+    Diagnostic::error(
+        "P0980",
+        at,
+        format!(
+            "`{name}` waits, and this host runs a call onto another {carrier}'s unit inside this run: it can't keep that call paused"
+        ),
+    )
+    .help("let that unit wait in its own code: set a `pub var` of it that its own code waits for with `wait until`")
 }
 
 /// What a body reaches past its own carrier that `prelude`'s limits refuse, built in

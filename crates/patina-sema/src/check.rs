@@ -11210,13 +11210,27 @@ impl Cx<'_> {
             Some(_) => crate::limits::Lack::ModCalls,
             None => crate::limits::Lack::OtherCarriers,
         };
-        if self.cx.prelude.limits.lacks(lack)
-            && !x.ty.is_error()
-            && self.diags.iter().filter(|d| d.is_error()).count() == errors
-        {
+        let clean =
+            !x.ty.is_error() && self.diags.iter().filter(|d| d.is_error()).count() == errors;
+        if self.cx.prelude.limits.lacks(lack) && clean {
             let carrier = self.cx.prelude.words().noun("carrier");
             self.report(diag(|| {
                 crate::limits::remote_refusal(n.range, &n.text, module.as_deref(), carrier)
+            }));
+        } else if clean
+            && self
+                .cx
+                .prelude
+                .limits
+                .lacks(crate::limits::Lack::CarrierCallWaits)
+            && let ExprKind::RemoteCall {
+                component, func, ..
+            } = &x.kind
+            && self.cx.components[*component as usize].fns[*func].waits
+        {
+            let carrier = self.cx.prelude.words().noun("carrier");
+            self.report(diag(|| {
+                crate::limits::remote_wait_refusal(n.range, &n.text, carrier)
             }));
         }
         x

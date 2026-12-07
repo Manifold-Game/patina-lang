@@ -286,3 +286,45 @@ thing Watcher {
         "{refused:#?}"
     );
 }
+
+#[test]
+fn a_call_onto_another_carrier_of_a_function_that_waits_is_refused_at_the_call() {
+    // The call runs inside the caller's run, on the other carrier's copy: the host
+    // has nowhere to keep it paused. A host that pauses code says so at the call.
+    let wit = INSTANCES_WIT.replace(
+        "world guest {",
+        "interface tasks {\n    wake: func(handle: u64, at: s64);\n}\n\nworld guest {\n    \
+         import tasks;\n    export resume: func(handle: u64, now: s64);",
+    );
+    let json = INSTANCES_JSON.replace(
+        r#""entry": "run","#,
+        r#""entry": "run",
+    "tasks": { "resume": "resume", "wake": "test:reach/tasks#wake", "rate": 10 },"#,
+    );
+    let script = "
+thing Health {
+    pub var hp = 10
+
+    pub fn heal() {
+        wait 1s
+        hp += 1
+    }
+}
+
+thing Medic {
+    fn help() {
+        if let h = world.entity(handle: 2).Health? {
+            h.heal()
+        }
+    }
+}
+";
+    let refused = errors(&json, &wit, script);
+    assert_eq!(
+        refused,
+        [
+            "14:15 P0980 `heal` waits, and this host runs a call onto another entity's unit \
+          inside this run: it can't keep that call paused"
+        ],
+    );
+}

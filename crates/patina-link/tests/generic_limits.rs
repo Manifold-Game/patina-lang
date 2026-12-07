@@ -103,6 +103,8 @@ fn the_backend_says_what_it_cant_carry() {
     for lack in [
         Lack::Pausing,
         Lack::EventWaits,
+        Lack::CarrierEventWaits,
+        Lack::CarrierCallWaits,
         Lack::Random,
         Lack::Conserved,
         Lack::ModCalls,
