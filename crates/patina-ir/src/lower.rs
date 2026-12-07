@@ -21,7 +21,7 @@ use std::collections::BTreeMap;
 use patina_host::surface::ContextEntries;
 use patina_host::types::{Kept, Slot as LayoutSlot};
 use patina_sema::thir::{
-    AmountOp, BinOp as TB, BodyKind, Expr as TE, ExprKind as TK, InterpPart, ListEdit, ListFn,
+    BinOp as TB, BodyKind, ConservedUse, Expr as TE, ExprKind as TK, InterpPart, ListEdit, ListFn,
     LocalId, MapAll, MapOp, Pat, Place, QueryOf, RangeKind, RoundMode, Stmt, StrOp, Trigger,
     UnOp as TU, WaitKind,
 };
@@ -94,9 +94,6 @@ pub struct Names {
     /// Each component's vars' names, by component and var: a map entry's cell is
     /// named after its var (`listings/7`) [A5].
     pub vars: Vec<Vec<String>>,
-    /// Each block's properties' names, by holder and property, in its
-    /// definition's order (none for anything else) [B2].
-    pub props: Vec<Vec<String>>,
     /// The host's context blocks whose code runs between two entries of the
     /// backend's, by their word (the profile's `contexts`, [`ContextEntries`]).
     pub contexts: BTreeMap<String, ContextEntries>,
@@ -284,15 +281,6 @@ impl Names {
                     let glue = l.job.clone()?;
                     let receiver = l.job_receiver;
                     Some((m.id, JobStart { glue, receiver }))
-                })
-                .collect(),
-            props: components
-                .iter()
-                .map(|c| {
-                    c.block()
-                        .and_then(|b| b.def.as_ref())
-                        .map(|d| d.properties.iter().map(|p| p.name.clone()).collect())
-                        .unwrap_or_default()
                 })
                 .collect(),
             keeps_players: components
@@ -698,12 +686,6 @@ pub fn lower_handler(
 /// Lower a body; `resumable` for a function that waits (module docs of
 /// [`crate::suspend`]).
 /// `patina.upgrade.mark(var)`: an upgrade set component var `var` [O5].
-/// The backend's function answering `me.<item>` for item component `c` (its
-/// `T?`, flat) [items-1, R12.3].
-pub fn held_item_name(c: usize) -> String {
-    format!("patina.held.{c}")
-}
-
 pub const UPGRADE_MARK: &str = "patina.upgrade.mark";
 
 /// `patina.upgrade.old.<Component>.<name>() -> (there, value…)`: an older copy's
@@ -2395,77 +2377,31 @@ impl Lw<'_> {
                 .map(|l| Operand::Local(*l))
                 .collect(),
             Place::Var(i) => self.load_slot(self.layout.var(i)),
-            Place::BlockProp(i) => {
-                let ty = self.prop_ty(i);
-                self.get_prop(i, ty)
+            // A place of the host's own: read as its read node, its key the node's
+            // fixed value.
+            Place::Host(p) => {
+                let node = patina_sema::thir::HostExpr {
+                    node: p.read,
+                    args: Vec::new(),
+                    imm: vec![patina_sema::thir::HostImm::Text((*p.key).clone())],
+                };
+                self.host_node(&node, &[], p.ty)
             }
         }
     }
 
-    /// The name of property `i` of the body's block [B2].
-    fn prop_name(&self, i: u16) -> String {
-        self.names
-            .props
-            .get(self.body.component_index as usize)
-            .and_then(|p| p.get(i as usize))
-            .cloned()
-            .unwrap_or_default()
-    }
-
-    /// How property `i` is carried: an `i64`, or an `i32` for a bool.
-    fn prop_ty(&self, i: u16) -> ValTy {
-        let mut ty = ValTy::I64;
-        patina_sema::thir::walk(&self.body.stmts, &mut |n| match n {
-            patina_sema::thir::Node::Expr(e) if matches!(e.kind, TK::BlockProp(j) if j == i) => {
-                ty = flat(e.ty).first().copied().unwrap_or(ValTy::I64);
-                false
-            }
-            _ => true,
-        });
-        ty
-    }
-
-    /// `soil.moisture`: a property of a block read as a type, from the host [B6;
-    /// blocks-1]. Out of line, as every arm of `expr` that holds values of its own
-    /// (call K).
-    #[inline(never)]
-    fn expr_block_of(&mut self, e: &TE) -> Vec<Operand> {
-        let TK::BlockOf { value, key, name } = &e.kind else {
-            return vec![];
-        };
-        let ty = flat(e.ty).first().copied().unwrap_or(ValTy::I64);
-        let v = self.expr(value);
-        let out = self.temp(ty);
-        self.emit(Inst::HostOp {
-            op: HostOp::new(
-                host_ops::PROP_OF,
-                vec![Imm::Text(key.clone()), Imm::Text(name.clone())],
-            ),
-            args: v,
-            results: vec![out],
-        });
-        vec![Operand::Local(out)]
-    }
-
-    /// `block.stage`: the property's value, read from the host [B2].
-    fn get_prop(&mut self, i: u16, ty: ValTy) -> Vec<Operand> {
-        let out = self.temp(ty);
-        self.emit(Inst::HostOp {
-            op: HostOp::new(host_ops::PROP_GET, vec![Imm::Text(self.prop_name(i))]),
-            args: vec![],
-            results: vec![out],
-        });
-        vec![Operand::Local(out)]
-    }
-
     fn write_place(&mut self, place: Place, vals: Vec<Operand>) {
         match place {
-            // `block.stage = …`: set as the mod, checked by the host [B2].
-            Place::BlockProp(i) => self.emit(Inst::HostOp {
-                op: HostOp::new(host_ops::PROP_SET, vec![Imm::Text(self.prop_name(i))]),
-                args: vals,
-                results: vec![],
-            }),
+            // A place of the host's own: written as its write node, the value its
+            // one arg.
+            Place::Host(p) => {
+                let node = patina_sema::thir::HostExpr {
+                    node: p.write,
+                    args: Vec::new(),
+                    imm: vec![patina_sema::thir::HostImm::Text((*p.key).clone())],
+                };
+                self.host_node(&node, &vals, Ty::Unit);
+            }
             Place::Local(id) => {
                 let ls = self.slots[id.0 as usize].clone();
                 for (l, v) in ls.into_iter().zip(vals) {
@@ -2982,7 +2918,7 @@ impl Lw<'_> {
             TK::Var(i) => self.expr_var(*i),
             TK::Setting(i) => self.expr_setting(*i, e.range),
             TK::SelfEntity => vec![Operand::Local(SELF_HANDLE), Operand::Local(SELF_ID)],
-            TK::Host(h) => self.expr_host(h),
+            TK::Host(h) => self.expr_host(h, e.ty),
             TK::Need(_) => vec![],
             // Client code's read of a needed component's var: client components are
             // not built yet (the build refuses them before lowering), so this never
@@ -3012,8 +2948,6 @@ impl Lw<'_> {
             TK::HostCall {
                 missing: Some(..), ..
             } => self.expr_host_call_missing(e),
-            TK::BlockProp(..) => self.expr_leaf(e),
-            TK::BlockOf { .. } => self.expr_block_of(e),
             TK::Random { .. } => self.expr_random(e),
             TK::HostCall { missing: None, .. } => self.expr_host_call(e),
             TK::Call {
@@ -3025,8 +2959,8 @@ impl Lw<'_> {
             TK::Call { .. } => self.expr_call(e),
             TK::RemoteCall { .. } => self.expr_remote_call(e),
             TK::Mint { .. } => self.expr_mint(e),
-            TK::AmountVar { .. } => self.expr_amount_var(e),
-            TK::AmountHeld { .. } => self.expr_amount_held(e),
+            TK::ConservedVar { .. } => self.expr_amount_var(e),
+            TK::ConservedHeld { .. } => self.expr_amount_held(e),
             TK::Try(..) => self.expr_try(e),
             TK::OrElse { .. } => self.expr_or_else(e),
             TK::OrExit { .. } => self.expr_or_exit(e),
@@ -3035,7 +2969,6 @@ impl Lw<'_> {
             TK::None => self.expr_leaf(e),
             TK::OptChain { .. } => self.expr_opt_chain(e),
             TK::EnumName(..) => self.expr_enum_name(e),
-            TK::HeldItem(..) => self.expr_held_item(e),
             TK::TraitName(x) => self.expr_trait_name(x),
             TK::TraitNames(x) => self.expr_trait_names(x),
             TK::Interp(parts) => self.interp(parts, e),
@@ -3103,10 +3036,6 @@ impl Lw<'_> {
             }
             // `[]`: no rows yet.
             TK::EmptyList | TK::EmptyMap => vec![Operand::I32(0), Operand::I32(0)],
-            TK::BlockProp(i) => {
-                let ty = flat(e.ty).first().copied().unwrap_or(ValTy::I64);
-                self.get_prop(*i, ty)
-            }
             TK::None => none_of(e.ty),
             _ => unreachable!("`expr_leaf` lowers the kinds with nothing inside"),
         }
@@ -6416,7 +6345,7 @@ impl Lw<'_> {
         match place {
             Place::Local(id) => self.body.local(id).ty,
             Place::Var(i) => self.layout.var(i).ty,
-            Place::BlockProp(_) => Ty::Error,
+            Place::Host(_) => Ty::Error,
         }
     }
 
@@ -7305,14 +7234,14 @@ impl Lw<'_> {
     }
 
     fn expr_amount_var(&mut self, e: &TE) -> Vec<Operand> {
-        let TK::AmountVar { op, name, args, .. } = &e.kind else {
+        let TK::ConservedVar { op, name, args, .. } = &e.kind else {
             unreachable!("`expr_amount_var` lowers its own kind")
         };
         let (component, var) = (self.component.to_string(), name.clone());
         let vals: Vec<Vec<Operand>> = args.iter().map(|a| self.expr(a)).collect();
         let id = Operand::Local(SELF_ID);
         match op {
-            AmountOp::Merge => {
+            ConservedUse::Merge => {
                 self.emit(Inst::Conserved {
                     op: ConservedOp::Put {
                         unit: component,
@@ -7323,7 +7252,7 @@ impl Lw<'_> {
                 });
                 vec![]
             }
-            AmountOp::Split => {
+            ConservedUse::Split => {
                 let n = vals[0][0].clone();
                 self.negative_count(n.clone(), e.range);
                 let (s, h) = (self.temp(ValTy::I32), self.temp(ValTy::I32));
@@ -7337,7 +7266,7 @@ impl Lw<'_> {
                 });
                 vec![Operand::Local(s), Operand::Local(h)]
             }
-            AmountOp::Value => {
+            ConservedUse::Value => {
                 let v = self.temp(ValTy::I64);
                 self.emit(Inst::Conserved {
                     op: ConservedOp::ValueOf {
@@ -7349,7 +7278,7 @@ impl Lw<'_> {
                 });
                 vec![Operand::Local(v)]
             }
-            AmountOp::Burn => {
+            ConservedUse::Burn => {
                 // The cell's whole value, taken and burned.
                 let (s, h) = (self.temp(ValTy::I32), self.temp(ValTy::I32));
                 let all = self.temp(ValTy::I64);
@@ -7396,13 +7325,13 @@ impl Lw<'_> {
     }
 
     fn expr_amount_held(&mut self, e: &TE) -> Vec<Operand> {
-        let TK::AmountHeld { op, target, args } = &e.kind else {
+        let TK::ConservedHeld { op, target, args } = &e.kind else {
             unreachable!("`expr_amount_held` lowers its own kind")
         };
         let t = self.expr(target);
         let vals: Vec<Vec<Operand>> = args.iter().map(|a| self.expr(a)).collect();
         match op {
-            AmountOp::Merge => {
+            ConservedUse::Merge => {
                 self.emit(Inst::Conserved {
                     op: ConservedOp::Merge,
                     args: vec![t[0].clone(), vals[0][0].clone()],
@@ -7415,7 +7344,7 @@ impl Lw<'_> {
                 }
                 vec![]
             }
-            AmountOp::Split => {
+            ConservedUse::Split => {
                 // A value the run holds can't be busy: the one way a split of it
                 // fails is asking for more than it holds, and that ends the run at
                 // the line, saying both (Q1).
@@ -7475,7 +7404,7 @@ impl Lw<'_> {
                 }
                 vec![Operand::Local(h)]
             }
-            AmountOp::Burn => {
+            ConservedUse::Burn => {
                 let mut a = vec![t[0].clone()];
                 a.extend(vals[0].clone());
                 self.emit(Inst::Conserved {
@@ -7485,7 +7414,7 @@ impl Lw<'_> {
                 });
                 vec![]
             }
-            AmountOp::Value => {
+            ConservedUse::Value => {
                 let v = self.temp(ValTy::I64);
                 self.emit(Inst::Conserved {
                     op: ConservedOp::HeldValue,
@@ -7813,29 +7742,67 @@ impl Lw<'_> {
     /// A node of the host's own: the code its declaration says
     /// ([`patina_sema::thir::NodeLowering`]).
     #[inline(never)]
-    fn expr_host(&mut self, h: &patina_sema::thir::HostExpr) -> Vec<Operand> {
-        match h.node.lowering {
-            // The carrier by its lasting id: nothing to compute [base-lib-4].
-            patina_sema::thir::NodeLowering::CarrierId => vec![Operand::Local(SELF_ID)],
+    fn expr_host(&mut self, h: &patina_sema::thir::HostExpr, ty: Ty) -> Vec<Operand> {
+        let mut args = Vec::new();
+        for (i, a) in h.args.iter().enumerate() {
+            if let patina_sema::thir::NodeLowering::Call {
+                carrier_at: Some(at),
+            } = h.node.lowering
+                && usize::from(at) == i
+            {
+                args.push(Operand::Local(SELF_HANDLE));
+                args.push(Operand::Local(SELF_ID));
+            }
+            args.extend(self.expr(a));
         }
+        self.host_node(h, &args, ty)
     }
 
-    /// `me.Wand` [items-1, R12.3]: the backend's function for the item answers its
-    /// `Wand?`, whether the player holds one first, then its synced vars. Out of line:
-    /// [`Self::expr`] recurses through every nested expression, and its frame is the
-    /// depth limit's (review_depth).
-    #[inline(never)]
-    fn expr_held_item(&mut self, e: &TE) -> Vec<Operand> {
-        let TK::HeldItem(component) = e.kind else {
-            unreachable!("`expr_held_item` lowers its own kind")
-        };
-        let results: Vec<_> = flat(e.ty).into_iter().map(|t| self.temp(t)).collect();
-        self.emit(Inst::Call {
-            callee: Callee::Func(held_item_name(component as usize)),
-            args: vec![],
-            results: results.clone(),
-        });
-        results.into_iter().map(Operand::Local).collect()
+    /// What host node `h` lowers to, its args' values `args` worked out (the run's
+    /// carrier among them where its lowering takes it), giving a value of type `ty`.
+    fn host_node(
+        &mut self,
+        h: &patina_sema::thir::HostExpr,
+        args: &[Operand],
+        ty: Ty,
+    ) -> Vec<Operand> {
+        use patina_sema::thir::{HostImm, NodeLowering};
+        match h.node.lowering {
+            // The carrier by its lasting id: nothing to compute [base-lib-4].
+            NodeLowering::CarrierId => vec![Operand::Local(SELF_ID)],
+            NodeLowering::Op => {
+                let results: Vec<Local> = flat(ty).into_iter().map(|t| self.temp(t)).collect();
+                let imm = h
+                    .imm
+                    .iter()
+                    .map(|i| match i {
+                        HostImm::Int(n) => Imm::Int(*n),
+                        HostImm::Text(t) => Imm::Text(t.clone()),
+                    })
+                    .collect();
+                self.emit(Inst::HostOp {
+                    op: HostOp::new(h.node.name, imm),
+                    args: args.to_vec(),
+                    results: results.clone(),
+                });
+                results.into_iter().map(Operand::Local).collect()
+            }
+            NodeLowering::Call { carrier_at } => {
+                // The carrier goes last when no arg comes after it.
+                let mut args = args.to_vec();
+                if carrier_at.is_some_and(|at| usize::from(at) >= h.args.len()) {
+                    args.push(Operand::Local(SELF_HANDLE));
+                    args.push(Operand::Local(SELF_ID));
+                }
+                let results: Vec<Local> = flat(ty).into_iter().map(|t| self.temp(t)).collect();
+                self.emit(Inst::Call {
+                    callee: Callee::Func(h.text(0).unwrap_or_default().to_string()),
+                    args,
+                    results: results.clone(),
+                });
+                results.into_iter().map(Operand::Local).collect()
+            }
+        }
     }
 
     #[inline(never)]
@@ -8059,7 +8026,9 @@ impl Lw<'_> {
             TK::HostCall { binding, .. } => {
                 self.names.pure_of(*binding).is_none() && !self.names.reads.contains(binding)
             }
-            TK::AmountVar { op, .. } | TK::AmountHeld { op, .. } => *op != AmountOp::Value,
+            TK::ConservedVar { op, .. } | TK::ConservedHeld { op, .. } => {
+                *op != ConservedUse::Value
+            }
             TK::MapKey { op, .. } => *op == patina_sema::thir::MapOp::Remove,
             _ => false,
         };

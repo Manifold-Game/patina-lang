@@ -40,7 +40,7 @@ use crate::check::CheckCx;
 use crate::diag::Diagnostic;
 use crate::items::UnitSig;
 use crate::thir::{
-    AmountOp, BodyKind, Expr, ExprKind, InterpPart, ListEdit, ListFn, Local, LocalId, MapAll,
+    BodyKind, ConservedUse, Expr, ExprKind, InterpPart, ListEdit, ListFn, Local, LocalId, MapAll,
     MapOp, Node, Pat, Place, Stmt, Trigger, WaitKind, walk,
 };
 use crate::ty::Ty;
@@ -419,7 +419,7 @@ impl Pass<'_> {
             ExprKind::Var(i) => self.b.component.vars[*i].name.clone(),
             ExprKind::Setting(i) => self.b.component.settings[*i].name.clone(),
             ExprKind::SelfEntity => "entity".into(),
-            ExprKind::Host(h) => h.node.shown.into(),
+            ExprKind::Host(h) => h.node.shown.unwrap_or("…").into(),
             _ => "…".into(),
         }
     }
@@ -970,13 +970,6 @@ impl Pass<'_> {
         }
     }
 
-    /// Whether `list` is a roll of a loot table (`Loot.roll(…)`) [B7; blocks-1b].
-    fn rolls_loot(&self, list: &Expr) -> bool {
-        matches!(&list.kind, ExprKind::HostCall { binding, .. }
-            if self.cx.prelude.binding(*binding).and_then(|m| m.target.as_deref())
-                == Some(crate::check::LOOT_ROLL))
-    }
-
     /// P0726: code inside a loop over a roll's stacks that `does` (returns, breaks
     /// out, waits) while stacks are still to come [B7; blocks-1b].
     fn roll_left(&mut self, at: TextRange, does: &str) {
@@ -1013,8 +1006,8 @@ impl Pass<'_> {
             ExprKind::HostCall { binding, .. } => {
                 self.cx.prelude.binding(*binding).and_then(|m| m.fails)
             }
-            ExprKind::AmountVar {
-                op: AmountOp::Split,
+            ExprKind::ConservedVar {
+                op: ConservedUse::Split,
                 ..
             } => self.cx.prelude.host_ty("AmountError"),
             _ => None,
@@ -1221,10 +1214,13 @@ impl Pass<'_> {
                 // A roll's stacks, or a list of them a local keeps: the loop takes
                 // the list, and each item is the turn's to hand on [B7; blocks-1b].
                 let spends = list.ty.is_unique() && !matches!(v, Val::Look(_));
-                let whose = match &v {
-                    _ if self.rolls_loot(list) => "the roll".to_string(),
-                    Val::Place(id, path, _) => format!("`{}`", self.place_text(*id, path)),
-                    _ => "its list".to_string(),
+                let named = self.cx.dialect.list_named(self.cx.prelude, list);
+                let whose = match (&v, named) {
+                    (_, Some(name)) => name.to_string(),
+                    (Val::Place(id, path, _), None) => {
+                        format!("`{}`", self.place_text(*id, path))
+                    }
+                    (_, None) => "its list".to_string(),
                 };
                 let item = match &v {
                     Val::Look(s) => Val::Look(s.clone()),
@@ -1453,8 +1449,6 @@ impl Pass<'_> {
                 _ => fresh(e.ty),
             },
             ExprKind::None => Val::Empty,
-            // A held item's synced vars: plain values read from the player's machine.
-            ExprKind::HeldItem(_) => Val::Plain,
             ExprKind::Some(x) => self.value(x),
             ExprKind::HostCall {
                 binding,
@@ -1572,7 +1566,6 @@ impl Pass<'_> {
                 }
                 Val::Fresh
             }
-            ExprKind::BlockProp(_) => Val::Plain,
             ExprKind::Random { low, high } => {
                 for x in [low, high] {
                     let v = self.value(x);
@@ -1580,16 +1573,16 @@ impl Pass<'_> {
                 }
                 Val::Plain
             }
-            ExprKind::AmountVar { op, name, args, .. } => {
+            ExprKind::ConservedVar { op, name, args, .. } => {
                 let vals: Vec<Val> = args.iter().map(|a| self.value(a)).collect();
                 match op {
-                    AmountOp::Merge => {
+                    ConservedUse::Merge => {
                         for (v, a) in vals.into_iter().zip(args) {
                             self.take(v, Some(format!("`{name}`")), a.range);
                         }
                         Val::Plain
                     }
-                    AmountOp::Split => {
+                    ConservedUse::Split => {
                         vals.iter().for_each(|v| self.read(v, None));
                         Val::Fresh
                     }
@@ -1599,30 +1592,30 @@ impl Pass<'_> {
                     }
                 }
             }
-            ExprKind::AmountHeld { op, target, args } => {
+            ExprKind::ConservedHeld { op, target, args } => {
                 let t = self.value(target);
                 let vals: Vec<Val> = args.iter().map(|a| self.value(a)).collect();
                 match op {
                     // `into.merge(other)` keeps `into`.
-                    AmountOp::Merge => {
+                    ConservedUse::Merge => {
                         self.read(&t, None);
                         for (v, a) in vals.into_iter().zip(args) {
                             self.take(v, None, a.range);
                         }
                         Val::Plain
                     }
-                    AmountOp::Burn => {
+                    ConservedUse::Burn => {
                         vals.iter().for_each(|v| self.read(v, None));
                         self.take(t, None, target.range);
                         Val::Plain
                     }
                     // A split keeps the rest where it was.
-                    AmountOp::Split => {
+                    ConservedUse::Split => {
                         self.read(&t, None);
                         vals.iter().for_each(|v| self.read(v, None));
                         Val::Fresh
                     }
-                    AmountOp::Value => {
+                    ConservedUse::Value => {
                         self.read(&t, Some(e));
                         Val::Plain
                     }
@@ -2057,7 +2050,7 @@ impl Pass<'_> {
                         Some(format!("`{}`", self.local(*id).name))
                     }
                     Place::Var(i) => Some(format!("`{}`", self.b.component.vars[*i].name)),
-                    Place::BlockProp(_) => None,
+                    Place::Host(_) => None,
                 };
                 if let Some(x) = value {
                     let v = self.value(x);
@@ -2082,7 +2075,6 @@ impl Pass<'_> {
             | ExprKind::ToInt(_, x)
             | ExprKind::ToFloat(x)
             | ExprKind::VecOp(_, x)
-            | ExprKind::BlockOf { value: x, .. }
             | ExprKind::ThingEntity(x)
             | ExprKind::ThingBlock(x)
             | ExprKind::BlockAs { value: x, .. }

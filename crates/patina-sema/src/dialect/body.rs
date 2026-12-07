@@ -35,6 +35,8 @@ pub(crate) trait BodyChecker {
     fn timer(&self) -> bool;
     /// The body is a handler's code that waits, checked as its function [M2].
     fn handler_fn(&self) -> bool;
+    /// `name` is a local in scope where the checker is.
+    fn is_local(&self, name: &str) -> bool;
     /// The statement being checked, its line end included.
     fn stmt_range(&self) -> TextRange;
     /// The code being checked is inside a context block.
@@ -215,6 +217,12 @@ impl<'a> BodyApi<'a> {
     /// Whether the code being checked is inside a context block (`server { }`).
     pub fn in_context(&self) -> bool {
         self.ck.in_context()
+    }
+
+    /// Whether `name` is a local in scope where the checker is: a name the code
+    /// declared, which hides any of the host's.
+    pub fn is_local(&self, name: &str) -> bool {
+        self.ck.is_local(name)
     }
 
     /// The body's local `id`: its name, type and where it is declared.

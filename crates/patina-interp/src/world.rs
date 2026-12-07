@@ -478,15 +478,15 @@ impl Stub {
         self.event(format!("op:{} {:?}", op.name, op.imm), args);
         let prop = |i: usize| op.text(i).unwrap_or_default().to_string();
         Ok(match op.name.as_str() {
-            H::PROP_GET | H::PROP_OF => {
-                let name = prop(usize::from(op.name == H::PROP_OF));
+            "prop.get" | "prop.of" => {
+                let name = prop(usize::from(op.name == "prop.of"));
                 let v = self.cell.props.get(&name).copied().unwrap_or(0);
                 match results.first() {
                     Some(ValTy::I32) => vec![Val::I32(v as i32)],
                     _ => vec![Val::I64(v)],
                 }
             }
-            H::PROP_SET => {
+            "prop.set" => {
                 let v = match args.first() {
                     Some(Val::I32(b)) => i64::from(*b),
                     Some(v) => v.i64(),

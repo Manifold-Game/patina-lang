@@ -259,8 +259,8 @@ fn own(b: &BodyIn<'_>) -> (Access, Calls, Calls) {
                 // Not modelled exactly: see the module's note. An amount's call
                 // runs no code of a mod's: what it touches is the run's own.
                 ExprKind::Mint { .. }
-                | ExprKind::AmountVar { .. }
-                | ExprKind::AmountHeld { .. } => {
+                | ExprKind::ConservedVar { .. }
+                | ExprKind::ConservedHeld { .. } => {
                     a.absorb(&Access::here());
                 }
                 ExprKind::Wait(_) | ExprKind::OldField(_) => {

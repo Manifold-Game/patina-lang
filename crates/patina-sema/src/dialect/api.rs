@@ -284,8 +284,25 @@ pub enum Query<'a> {
     /// reads it as its kind's receiver or the host's global (Manifold's `team`, and
     /// `entity` where there is none): the name, and the expression's range.
     Name(&'a patina_syntax::SyntaxToken, TextRange),
-    /// A member of a typed value the core has no member of that name for.
+    /// A member of a typed value (`me.Wand`, `soil.moisture`), asked before the
+    /// core's own lookup of the host's members and the language's (a value the
+    /// core has already told apart, a dependency's component by its mod or a unit a
+    /// setting carries, is not asked): the expression it is, its receiver cloned
+    /// into it. A dialect answers only the members its rules give meaning, and
+    /// says nothing of the rest. An answer to a call (`call`, its arguments as
+    /// written) checks them itself.
     Member {
+        receiver: &'a crate::thir::Expr,
+        name: &'a patina_syntax::SyntaxToken,
+        call: Option<&'a [ast::Arg<'a>]>,
+        /// The whole expression, call included: the answer's range.
+        range: TextRange,
+    },
+    /// A member of a typed value the core and the host give its type none of,
+    /// before the core says so: an answer means the host said what is wrong itself
+    /// (Manifold's members only players have, on a parameter that could be any
+    /// entity [F2]), and its expression is not used.
+    Missing {
         receiver: &'a crate::thir::Expr,
         name: &'a patina_syntax::SyntaxToken,
         called: bool,
@@ -294,6 +311,19 @@ pub enum Query<'a> {
     /// ([`patina_host::surface::SurfaceProfile::host_forms`]): the dialect checks
     /// it, and answers every form its profile lists.
     HostForm(super::HostFormCall<'a>),
+}
+
+/// What [`super::Dialect::place`] makes of an assignment to `base.field`.
+pub enum PlaceAnswer {
+    /// Nothing of the host's: the core reads the place.
+    Pass,
+    /// The host's, and refused: it said why. Nothing is assigned.
+    Refused,
+    /// The host's own place, with its name as a message says it (`block.stage`).
+    Place {
+        place: crate::thir::HostPlace,
+        name: String,
+    },
 }
 
 /// An effect the checker meets in a body, as [`super::Dialect::effect`] is told it

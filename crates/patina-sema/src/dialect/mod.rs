@@ -18,7 +18,8 @@
 //! | [`Dialect::item`] | each step of reading a declaration of a host kind | [`ItemApi`], [`ItemStep`] |
 //! | [`Dialect::mod_signatures`] | once every file's items exist | [`ModSigs`] |
 //! | [`Dialect::enter_body`] | a body's check starts | [`BodyHead`] |
-//! | [`Dialect::resolve`] | a name, member or call the core can't resolve | [`BodyApi`], [`Query`] |
+//! | [`Dialect::resolve`] | a name, member or call: before the core's own reading, or where it found none | [`BodyApi`], [`Query`] |
+//! | [`Dialect::place`] | an assignment to `base.field` | [`BodyApi`], [`PlaceAnswer`] |
 //! | [`Dialect::effect`] | the checker meets an effect it judges at the site | [`BodyApi`], [`EffectAtom`] |
 //! | [`Dialect::finish_body`] | a body's check ends | [`BodyApi`] |
 //! | [`Dialect::made_bodies`] | every body is checked | [`MadeIn`] |
@@ -94,8 +95,8 @@ pub use body::{BodyApi, HostCall, HostForm, HostFormCall};
 
 pub use api::{
     BodyHead, BodyIn, BodyStart, EffectAtom, EffectSite, HandlerEffects, HandlerForm, HandlerHead,
-    ItemApi, ItemStep, MadeIn, Mark, ModBodies, ModOutputs, ModSigs, Query, Summaries, SurfaceItem,
-    Verdict, WaitStage,
+    ItemApi, ItemStep, MadeIn, Mark, ModBodies, ModOutputs, ModSigs, PlaceAnswer, Query, Summaries,
+    SurfaceItem, Verdict, WaitStage,
 };
 pub use codes::{CORE_CODES, CodeInfo, check_codes};
 
@@ -162,15 +163,59 @@ pub trait Dialect: Send + Sync {
     }
 
     /// A name the code reads without declaring it ([`Query::Name`], asked before the
-    /// kind's receivers and the core's "unknown name"), or a call of a host form
+    /// kind's receivers and the core's "unknown name"), a member of a typed value
+    /// ([`Query::Member`], asked before the core's own lookup), a call of a host form
     /// ([`Query::HostForm`]: a host member the profile's `host_forms` lists, whose
-    /// call the host checks itself): the typed expression it is, or `None` for the
-    /// core's. A dialect answers every host form its profile lists: the core makes
-    /// one it leaves of no type, unreported.
+    /// call the host checks itself), or a member none has ([`Query::Missing`]): the
+    /// typed expression it is, or `None` for the core's. A dialect answers every host
+    /// form its profile lists: the core makes one it leaves of no type, unreported.
     #[inline(never)]
     fn resolve(&self, cx: &mut BodyApi<'_>, q: Query<'_>) -> Option<crate::thir::Expr> {
         let _ = (cx, q);
         None
+    }
+
+    /// An assignment to `base.field` (`block.stage = 1`), before the core reads the
+    /// place: a place of the host's own ([`crate::thir::HostPlace`]), a refusal the
+    /// host said why of, or [`PlaceAnswer::Pass`] for the core's.
+    #[inline(never)]
+    fn place(
+        &self,
+        cx: &mut BodyApi<'_>,
+        base: patina_syntax::ast::Expr<'_>,
+        field: &patina_syntax::SyntaxToken,
+        range: TextRange,
+    ) -> PlaceAnswer {
+        let _ = (cx, base, field, range);
+        PlaceAnswer::Pass
+    }
+
+    /// How a message names the list `e` is, where the host has a name for it
+    /// (Manifold's "the roll", for the stacks `Loot.roll(table)` gives): a loop
+    /// over unique values that waits says whose they are. `None` says "its list".
+    fn list_named(
+        &self,
+        prelude: &crate::prelude::HostPrelude,
+        e: &crate::thir::Expr,
+    ) -> Option<&'static str> {
+        let _ = (prelude, e);
+        None
+    }
+
+    /// What an editor's hover says of a host node of type `ty` in unit `unit`'s
+    /// code: its signature and its docs, each if the host has one to say. `assets`
+    /// are the mod's, and `names` spells types as the editor shows them.
+    #[inline(never)]
+    fn describe(
+        &self,
+        node: &crate::thir::HostExpr,
+        ty: crate::ty::Ty,
+        unit: &crate::items::UnitSig,
+        assets: &crate::items::Assets,
+        names: &dyn crate::ty::Names,
+    ) -> (Option<String>, Option<String>) {
+        let _ = (node, ty, unit, assets, names);
+        (None, None)
     }
 
     /// An effect the checker judges where it is written (a wait, an assignment, an

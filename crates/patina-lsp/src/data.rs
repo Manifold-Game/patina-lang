@@ -295,7 +295,7 @@ pub fn hover(a: &Analysis, rel: &str, text: &str, offset: u32) -> Option<Hover> 
                 PropKind::Bool => Ty::Bool,
                 PropKind::Enum(_) => Ty::Str,
             };
-            let (sig, doc) = nav::block_prop_sig(def, i, ty, &cx);
+            let (sig, doc) = patina_sema::blocks::prop_sig(def, i, ty, &cx);
             let sig = match &p.kind {
                 PropKind::Enum(cases) => format!("block.{}: {}", p.name, cases.join(" | ")),
                 _ => sig?,

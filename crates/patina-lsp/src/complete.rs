@@ -371,7 +371,8 @@ pub fn members(a: &Analysis, ty: Ty, class: Option<KindClass>) -> Vec<Item> {
                         patina_sema::blocks::PropKind::Bool => Ty::Bool,
                         patina_sema::blocks::PropKind::Enum(_) => continue,
                     };
-                    let (sig, doc) = nav::block_of_sig(a, &key, &p.name, pty);
+                    let (sig, doc) =
+                        patina_sema::blocks::prop_of_sig(&a.assets, &key, &p.name, pty, &a.names());
                     out.push(
                         Item::new(p.name.clone(), kind::PROPERTY, sig.unwrap_or_default()).doc(doc),
                     );

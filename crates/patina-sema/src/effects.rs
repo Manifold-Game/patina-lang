@@ -34,7 +34,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::items::UnitSig;
 use crate::prelude::{HostPrelude, MemberKind};
 use crate::purity::{BodyIn, Remote};
-use crate::thir::{AmountOp, ExprKind, MapOp, Node, Place, Stmt, walk};
+use crate::thir::{ConservedUse, ExprKind, MapOp, Node, Place, Stmt, walk};
 
 /// How the line a function's reads and changes are on starts.
 pub const READS: &str = "// reads ";
@@ -147,11 +147,14 @@ fn of_body(
                     }
                     out.changes.insert(var(*i));
                 }
+                // A place of the host's own: what its write node reads.
                 Stmt::Assign {
-                    place: Place::BlockProp(_),
+                    place: Place::Host(p),
                     ..
                 } => {
-                    out.changes.insert(Thing::Named("block".into()));
+                    if let Some(r) = p.write.reads {
+                        out.changes.insert(Thing::Named(r.into()));
+                    }
                 }
                 Stmt::MapSet { var: i, .. } => {
                     out.changes.insert(var(*i));
@@ -194,20 +197,25 @@ fn of_body(
                     out.changes.insert(var(*i));
                 }
                 ExprKind::ListEdit {
-                    place: Place::BlockProp(_),
+                    place: Place::Host(p),
                     ..
                 } => {
-                    out.changes.insert(Thing::Named("block".into()));
+                    if let Some(r) = p.write.reads {
+                        out.changes.insert(Thing::Named(r.into()));
+                    }
                 }
-                ExprKind::AmountVar { op, var: i, .. } => {
-                    if *op == AmountOp::Value {
+                ExprKind::ConservedVar { op, var: i, .. } => {
+                    if *op == ConservedUse::Value {
                         out.reads.insert(var(*i));
                     } else {
                         out.changes.insert(var(*i));
                     }
                 }
-                ExprKind::BlockProp(_) | ExprKind::BlockOf { .. } => {
-                    out.reads.insert(Thing::Named("block".into()));
+                // A node of the host's own: what it says it reads.
+                ExprKind::Host(h) => {
+                    if let Some(r) = h.node.reads {
+                        out.reads.insert(Thing::Named(r.into()));
+                    }
                 }
                 ExprKind::NeedVar { component, var: v } => {
                     let c = usize::from(*component);

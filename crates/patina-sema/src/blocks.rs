@@ -1577,3 +1577,86 @@ fn edit(range: TextRange, insert: impl Into<String>) -> Edit {
         file: None,
     }
 }
+
+/// What an editor says of a property of a block read as a type (`soil.moisture`):
+/// its type and range from the kind's definition, the mod's own or a dependency's [B6; blocks-1].
+pub fn prop_of_sig(
+    assets: &crate::items::Assets,
+    key: &str,
+    name: &str,
+    ty: crate::ty::Ty,
+    cx: &dyn crate::ty::Names,
+) -> (Option<String>, Option<String>) {
+    let sig = format!("let @{key}.{name}: {}", ty.name(cx));
+    let Some(def) = assets.block_def(key) else {
+        return (Some(sig), None);
+    };
+    let range = match def
+        .properties
+        .iter()
+        .find(|p| p.name == name)
+        .map(|p| &p.kind)
+    {
+        Some(PropKind::Int { min, max }) => format!(", from {min} to {max}"),
+        _ => String::new(),
+    };
+    (
+        Some(sig),
+        Some(format!(
+            "A property of `@{key}`{range}, as its definition gives it ({}). It reads as the cell held it when `world.block_at(p, as:)` read it: a read value, not the block.",
+            def.file_name()
+        )),
+    )
+}
+
+/// What `block.<name>` is, property `i` of the run's block's definition `def`: its
+/// type, its values, and each state and part of its model that switches on it, as
+/// the definition gives them [B2; blocks E6]:
+///
+/// ```text
+/// A property of `game:glowcap`, from 0 to 2 (glowcap.block.ron).
+///
+/// Per state:
+/// - `stage 0`: its own model
+/// - `stage 2`: light 10 `#40C0FF`, loot `game:glowcap`
+///
+/// 1 part of its model is drawn only on some of its values.
+/// ```
+pub fn prop_sig(
+    def: &BlockDef,
+    i: usize,
+    ty: crate::ty::Ty,
+    cx: &dyn crate::ty::Names,
+) -> (Option<String>, Option<String>) {
+    let Some(p) = def.properties.get(i) else {
+        return (None, None);
+    };
+    let sig = format!("block.{}: {}", p.name, ty.name(cx));
+    let values = match &p.kind {
+        PropKind::Int { min, max } => format!(", from {min} to {max}"),
+        PropKind::Bool => String::new(),
+        PropKind::Enum(cases) => format!(", one of {}", cases.join(", ")),
+    };
+    let mut doc = format!("A property of `{}`{values} ({}).", def.key, def.file_name());
+    let states: Vec<String> = def
+        .states
+        .iter()
+        .filter(|s| s.when.names(&p.name))
+        .map(|s| format!("- `{}`: {}", s.when.words(), s.changes()))
+        .collect();
+    if !states.is_empty() {
+        doc.push_str("\n\nPer state:\n");
+        doc.push_str(&states.join("\n"));
+    }
+    let parts = def.parts.iter().filter(|w| w.names(&p.name)).count();
+    if parts > 0 {
+        let (n, are) = match parts {
+            1 => ("1 part".to_string(), "is"),
+            n => (format!("{n} parts"), "are"),
+        };
+        doc.push_str(&format!(
+            "\n\n{n} of its model {are} drawn only on some of its values."
+        ));
+    }
+    (Some(sig), Some(doc))
+}

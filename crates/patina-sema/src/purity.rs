@@ -31,7 +31,7 @@ use crate::diag::{Diagnostic, file_name};
 use crate::items::UnitSig;
 use crate::prelude::{HostPrelude, MemberKind};
 use crate::thir::{
-    AmountOp, ExprKind, MapOp, Node, Place, Stmt, Trigger, TypedBody, WaitKind, walk,
+    ConservedUse, ExprKind, MapOp, Node, Place, Stmt, Trigger, TypedBody, WaitKind, walk,
 };
 
 /// What a call on another entity is to a score [H3; creatures-1 item 9]: the
@@ -130,11 +130,16 @@ fn events(
                         let at = TextRange::new(range.start, range.start + name.len() as u32);
                         Some((Act::Change(format!("changes `{name}`")), at, *range))
                     }
+                    // A place of the host's own: "changes its block".
                     Stmt::Assign {
-                        place: Place::BlockProp(_),
+                        place: Place::Host(p),
                         range,
                         ..
-                    } => Some((Act::Change("changes its block".into()), *range, *range)),
+                    } => Some((
+                        Act::Change(format!("changes its {}", p.write.reads.unwrap_or("host"))),
+                        *range,
+                        *range,
+                    )),
                     Stmt::MapSet { var, range, .. } => Some((
                         Act::Change(format!("changes `{}`", comp.vars[*var].name)),
                         *range,
@@ -257,8 +262,8 @@ fn events(
                         "adds `{}`",
                         components[*component as usize].name
                     ))),
-                    ExprKind::AmountVar { op, .. } | ExprKind::AmountHeld { op, .. }
-                        if *op != AmountOp::Value =>
+                    ExprKind::ConservedVar { op, .. } | ExprKind::ConservedHeld { op, .. }
+                        if *op != ConservedUse::Value =>
                     {
                         Some(Act::Change("moves an amount".into()))
                     }

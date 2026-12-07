@@ -330,6 +330,12 @@ fn free<T>(table: &mut Table<T>) {
     table.count = 0;
 }
 
+/// A name kept as a `Copy` handle, interned with the host's type names: what a
+/// host's place says it is ([`crate::thir::HostPlace::key`]).
+pub fn intern_name(name: &str) -> Interned<String> {
+    intern(&NAMES, name.to_string())
+}
+
 /// How many values are interned now: what [`collect`] would free.
 pub fn interned() -> usize {
     lock(&OPTS).count

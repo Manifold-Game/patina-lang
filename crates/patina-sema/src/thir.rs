@@ -269,10 +269,6 @@ pub enum ExprKind {
     },
     /// An enum value's case name, as players read it: `winner.name`.
     EnumName(Box<Expr>),
-    /// An item of the mod the local player holds, read on their machine by client
-    /// code (`me.Wand`), by the item's index: its synced vars as a struct, `none`
-    /// when they hold none [items-1, R12.3].
-    HeldItem(u16),
     /// A data record's trait value in a `string`: its struct's name (`"Collect"`)
     /// [rung 13, after stage 6].
     TraitName(Box<Expr>),
@@ -306,16 +302,6 @@ pub enum ExprKind {
         name: Box<Expr>,
         player: Box<Expr>,
     },
-    /// `block.stage`: a property of the block this run is about, by its index in
-    /// the block's definition [B2].
-    BlockProp(u16),
-    /// `soil.moisture`: property `name` of a block read as type `key`
-    /// (`world.block_at(p, as: @base:farmland)`) [B6; blocks-1].
-    BlockOf {
-        value: Box<Expr>,
-        key: String,
-        name: String,
-    },
     /// `random(in: 2..4)`: a whole number from `low` to `high`, both ends in, drawn
     /// from the world's seed so replays match [T4].
     Random {
@@ -329,16 +315,16 @@ pub enum ExprKind {
         reason: Box<Expr>,
     },
     /// An amount op on the body's own amount var (its cell): `balance.merge(c)`.
-    AmountVar {
-        op: AmountOp,
+    ConservedVar {
+        op: ConservedUse,
         var: usize,
         /// The var's name: its cell's path.
         name: String,
         args: Vec<Expr>,
     },
     /// An amount op on a value in flight: `coins.burn(reason: …)`.
-    AmountHeld {
-        op: AmountOp,
+    ConservedHeld {
+        op: ConservedUse,
         target: Box<Expr>,
         args: Vec<Expr>,
     },
@@ -862,6 +848,44 @@ pub struct HostExpr {
     pub node: &'static HostNode,
     /// The values it works on, worked out first, in order.
     pub args: Vec<Expr>,
+    /// What it is about that no run works out (a property's name, a type's key, the
+    /// backend's function it calls), in the order its node's docs give: the fixed
+    /// values its lowering hands the backend.
+    pub imm: Vec<HostImm>,
+}
+
+impl HostExpr {
+    /// A node of kind `node` on values `args`, with no fixed values.
+    pub fn new(node: &'static HostNode, args: Vec<Expr>) -> Self {
+        HostExpr {
+            node,
+            args,
+            imm: Vec::new(),
+        }
+    }
+
+    /// Fixed value `i` as text, if it is.
+    pub fn text(&self, i: usize) -> Option<&str> {
+        match self.imm.get(i)? {
+            HostImm::Text(s) => Some(s),
+            HostImm::Int(_) => None,
+        }
+    }
+
+    /// Fixed value `i` as a number, if it is.
+    pub fn int(&self, i: usize) -> Option<u64> {
+        match self.imm.get(i)? {
+            HostImm::Int(n) => Some(*n),
+            HostImm::Text(_) => None,
+        }
+    }
+}
+
+/// A fixed value of a host node ([`HostExpr::imm`]).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum HostImm {
+    Int(u64),
+    Text(String),
 }
 
 /// What the core's passes need to know of a kind of host node ([`HostExpr`]). A
@@ -873,8 +897,8 @@ pub struct HostNode {
     /// Its name, one of the host's own: what the backend lowers it by.
     pub name: &'static str,
     /// How a message names a value of it, where the core says what code reads
-    /// (`team`).
-    pub shown: &'static str,
+    /// (`team`); `None` for one a message says `…` of.
+    pub shown: Option<&'static str>,
     /// Whether its value, given its `args`' values, can't change while a run lasts
     /// (the entity a component is on, the team it is on): a `wait until` reading it
     /// needn't watch it, and a loop whose condition reads only such values never
@@ -882,6 +906,29 @@ pub struct HostNode {
     pub steady: bool,
     /// The code a node of it lowers to ([`NodeLowering`]).
     pub lowering: NodeLowering,
+    /// What of the host's a node of it reads, as a function's published effects
+    /// name it (Manifold's `block`, for a property of the run's block): a function
+    /// that reads it doesn't compute only, and one that writes a place of it
+    /// ([`HostPlace`]) "changes its block". `None` for a node that reads only its
+    /// values.
+    pub reads: Option<&'static str>,
+}
+
+/// A place of the host's own that code assigns to (Manifold's `block.stage = 1`):
+/// read and written through host nodes the host's backend lowers. Its dialect makes
+/// it ([`crate::dialect::Dialect::place`]); the core reads its type and flags.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct HostPlace {
+    /// The node a read of it is (`+=` reads it first), lowered as its
+    /// [`HostNode::lowering`] says with [`Self::key`] as its one fixed value.
+    pub read: &'static HostNode,
+    /// The node a write of it is, its value the one arg.
+    pub write: &'static HostNode,
+    /// Which of the host's places it is (a property's name): both nodes' fixed
+    /// value.
+    pub key: crate::ty::Interned<String>,
+    /// Its type.
+    pub ty: Ty,
 }
 
 /// The code a host node lowers to: one of the computations the core knows, so
@@ -892,6 +939,14 @@ pub enum NodeLowering {
     /// itself, read as another type (Manifold's `team`, the entity a team kind's
     /// component is on, as a `Team`). It takes no values.
     CarrierId,
+    /// An op of the host's own (`patina_ir::Inst::HostOp`), named the node's name:
+    /// its fixed values as the op's, its args' values in, its type's values out.
+    /// The host's backend lowers the op.
+    Op,
+    /// A call of the backend's function the node's first fixed value names (text):
+    /// its args' values in, its type's values out. With `carrier_at`, the run's
+    /// carrier (its handle and lasting id) goes in before arg `carrier_at`.
+    Call { carrier_at: Option<u8> },
 }
 
 // Written out, not derived: a derived `clone` is one function holding the temporaries
@@ -910,7 +965,6 @@ impl Clone for ExprKind {
             K::EnumCase(e, c) => K::EnumCase(*e, *c),
             K::Local(id) => K::Local(*id),
             K::Var(i) => K::Var(*i),
-            K::BlockProp(i) => K::BlockProp(*i),
             K::Setting(i) => K::Setting(*i),
             K::SelfEntity => K::SelfEntity,
             K::Host(h) => K::Host(h.clone()),
@@ -927,7 +981,6 @@ impl Clone for ExprKind {
             K::DataRevision { kind } => K::DataRevision { kind: *kind },
             K::EmptyList => K::EmptyList,
             K::None => K::None,
-            K::HeldItem(c) => K::HeldItem(*c),
             K::MapAll { op, var } => K::MapAll { op: *op, var: *var },
             K::EmptyMap => K::EmptyMap,
             K::Error => K::Error,
@@ -972,7 +1025,6 @@ impl Clone for ExprKind {
             | K::Wait(_)
             | K::OldField(_)
             | K::StructLit { .. }
-            | K::BlockOf { .. }
             | K::MapKey { .. }
             | K::MapAt { .. }
             | K::MapPut { .. }
@@ -983,8 +1035,8 @@ impl Clone for ExprKind {
             | K::Call { .. }
             | K::Start { .. }
             | K::RemoteCall { .. }
-            | K::AmountVar { .. }
-            | K::AmountHeld { .. } => clone_call(self),
+            | K::ConservedVar { .. }
+            | K::ConservedHeld { .. } => clone_call(self),
             K::OptChain { .. }
             | K::Mint { .. }
             | K::OrElse { .. }
@@ -1111,11 +1163,6 @@ fn clone_owned(k: &ExprKind) -> ExprKind {
     match k {
         K::Str(s) => K::Str(s.clone()),
         K::Asset(s) => K::Asset(s.clone()),
-        K::BlockOf { value, key, name } => K::BlockOf {
-            value: value.clone(),
-            key: key.clone(),
-            name: name.clone(),
-        },
         K::Random { low, high } => K::Random {
             low: low.clone(),
             high: high.clone(),
@@ -1275,18 +1322,18 @@ fn clone_call(k: &ExprKind) -> ExprKind {
             fails: *fails,
             waits: waits.clone(),
         },
-        K::AmountVar {
+        K::ConservedVar {
             op,
             var,
             name,
             args,
-        } => K::AmountVar {
+        } => K::ConservedVar {
             op: *op,
             var: *var,
             name: name.clone(),
             args: args.clone(),
         },
-        K::AmountHeld { op, target, args } => K::AmountHeld {
+        K::ConservedHeld { op, target, args } => K::ConservedHeld {
             op: *op,
             target: target.clone(),
             args: args.clone(),
@@ -1548,7 +1595,7 @@ pub enum Trigger {
 
 /// What a conserved amount does (decisions: things that can't be copied, O7).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum AmountOp {
+pub enum ConservedUse {
     /// `into.merge(other)`: `other` joins `into`.
     Merge,
     /// `from.split(n)`: `n` of it in flight; fails `.not_enough` or `.busy`.
@@ -1605,8 +1652,8 @@ pub struct Arm {
 pub enum Place {
     Local(LocalId),
     Var(usize),
-    /// `block.stage = …`: a property of the block this run is about [B2].
-    BlockProp(u16),
+    /// A place of the host's own ([`HostPlace`]): Manifold's `block.stage = …`.
+    Host(HostPlace),
 }
 
 // `Clone` by hand, below: a statement nests once a level of the code, and a body is
@@ -2138,7 +2185,7 @@ pub fn children<'e>(e: &'e Expr, ex: &mut dyn FnMut(&'e Expr), st: &mut dyn FnMu
         }
         ExprKind::Call { args, .. }
         | ExprKind::Start { args, .. }
-        | ExprKind::AmountVar { args, .. }
+        | ExprKind::ConservedVar { args, .. }
         | ExprKind::StructLit { fields: args, .. }
         | ExprKind::CaseValue { args, .. }
         | ExprKind::ListOf(args) => args.iter().for_each(&mut *ex),
@@ -2150,7 +2197,6 @@ pub fn children<'e>(e: &'e Expr, ex: &mut dyn FnMut(&'e Expr), st: &mut dyn FnMu
         }
         ExprKind::Destroy(v) => ex(v),
         ExprKind::Field { base: a, .. }
-        | ExprKind::BlockOf { value: a, .. }
         | ExprKind::VecOp(_, a)
         | ExprKind::ToTrait { value: a, .. } => ex(a),
         ExprKind::RemoteCall { entity, args, .. } => {
@@ -2169,7 +2215,7 @@ pub fn children<'e>(e: &'e Expr, ex: &mut dyn FnMut(&'e Expr), st: &mut dyn FnMu
                 ex(a);
             }
         }
-        ExprKind::AmountHeld { target, args, .. } => {
+        ExprKind::ConservedHeld { target, args, .. } => {
             ex(target);
             args.iter().for_each(&mut *ex);
         }
@@ -2247,7 +2293,6 @@ pub fn children<'e>(e: &'e Expr, ex: &mut dyn FnMut(&'e Expr), st: &mut dyn FnMu
         },
         // What holds no code.
         ExprKind::Int(_)
-        | ExprKind::BlockProp(_)
         | ExprKind::Float(_)
         | ExprKind::Bool(_)
         | ExprKind::ModLoaded(_)
@@ -2268,7 +2313,6 @@ pub fn children<'e>(e: &'e Expr, ex: &mut dyn FnMut(&'e Expr), st: &mut dyn FnMu
         | ExprKind::OldField(_)
         | ExprKind::MapAll { .. }
         | ExprKind::EmptyMap
-        | ExprKind::HeldItem(_)
         | ExprKind::Error => {}
     }
 }
@@ -2598,7 +2642,7 @@ fn map_expr(e: &mut Expr, f: &mut dyn FnMut(Mut<'_>)) {
             }
         }
         ExprKind::Call { args, .. }
-        | ExprKind::AmountVar { args, .. }
+        | ExprKind::ConservedVar { args, .. }
         | ExprKind::Start { args, .. }
         | ExprKind::StructLit { fields: args, .. }
         | ExprKind::CaseValue { args, .. }
@@ -2611,7 +2655,6 @@ fn map_expr(e: &mut Expr, f: &mut dyn FnMut(Mut<'_>)) {
         }
         ExprKind::Destroy(v) => map_expr(v, f),
         ExprKind::Field { base: x, .. }
-        | ExprKind::BlockOf { value: x, .. }
         | ExprKind::VecOp(_, x)
         | ExprKind::ToTrait { value: x, .. }
         | ExprKind::CaseIs { value: x, .. }
@@ -2674,7 +2717,7 @@ fn map_expr(e: &mut Expr, f: &mut dyn FnMut(Mut<'_>)) {
             }
         },
         ExprKind::RemoteCall { entity, args, .. }
-        | ExprKind::AmountHeld {
+        | ExprKind::ConservedHeld {
             target: entity,
             args,
             ..

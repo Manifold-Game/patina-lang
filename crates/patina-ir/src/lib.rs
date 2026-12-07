@@ -419,11 +419,13 @@ impl Inst {
 /// matches on, and its fixed values, which are no run's (a property's name, a type's
 /// key, a site). The core gives it no meaning beyond its values going in and out.
 ///
-/// Lowering emits the names [`host_ops`] lists; a host's backend lowers each it is
-/// given, and a backend that meets an op it doesn't know refuses the build.
+/// Lowering emits the names [`host_ops`] lists, and a host node's whose lowering is
+/// an op by its node's name (`patina_sema::thir::NodeLowering::Op`); a host's
+/// backend lowers each it is given, and a backend that meets an op it doesn't know
+/// refuses the build.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct HostOp {
-    /// The op's name (`random`, `prop.get`).
+    /// The op's name (`random`, or a host node's).
     pub name: String,
     /// Its fixed values, in the order its name's docs give.
     pub imm: Vec<Imm>,
@@ -471,17 +473,6 @@ pub mod host_ops {
     /// mod's code), the same on every machine that runs it [T4]. Every host that
     /// runs code calling `random(in:)` answers it.
     pub const RANDOM: &str = "random";
-    /// A property of the unit the run is about, by its name (fixed value 0) in the
-    /// unit's definition: a whole number (`i64`), or a bool as an `i32` [B2].
-    /// bridge(stage 5c): emitted for the checker's block-property node until it is
-    /// a host node the backend lowers itself.
-    pub const PROP_GET: &str = "prop.get";
-    /// Set that property (fixed value 0) to the arg [B2]. bridge(stage 5c).
-    pub const PROP_SET: &str = "prop.set";
-    /// Property `name` (fixed value 1) of a value read as host type `key` (fixed
-    /// value 0), the value the arg (`world.block_at(p, as: @base:farmland)?.moisture`)
-    /// [B6; blocks-1]. bridge(stage 5c).
-    pub const PROP_OF: &str = "prop.of";
 }
 
 /// Which op on a conserved value ([`Inst::Conserved`]).

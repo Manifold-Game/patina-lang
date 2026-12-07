@@ -258,7 +258,7 @@ fn surface_names(
 /// The body of the function that reads a var for another entity's code
 /// ([`patina_sema::FnSig::getter`]): it gives the var back.
 fn getter(ci: usize, comp: &UnitSig, fi: usize, got: patina_sema::Got) -> TypedBody {
-    use patina_sema::thir::{AmountOp, BodyKind, Expr, ExprKind, Local, LocalId, Place, Stmt};
+    use patina_sema::thir::{BodyKind, ConservedUse, Expr, ExprKind, Local, LocalId, Place, Stmt};
     let f = &comp.fns[fi];
     let range = patina_syntax::TextRange::empty(f.name_range.start);
     // The function that changes a `pub var` for another component of its mod: the
@@ -297,8 +297,8 @@ fn getter(ci: usize, comp: &UnitSig, fi: usize, got: patina_sema::Got) -> TypedB
     let kind = match got {
         // An amount is read as how much its cell holds [O7].
         patina_sema::Got::Var(i) if matches!(comp.vars[i].ty, patina_sema::Ty::Conserved(_)) => {
-            ExprKind::AmountVar {
-                op: AmountOp::Value,
+            ExprKind::ConservedVar {
+                op: ConservedUse::Value,
                 var: i,
                 name: comp.vars[i].name.clone(),
                 args: Vec::new(),
