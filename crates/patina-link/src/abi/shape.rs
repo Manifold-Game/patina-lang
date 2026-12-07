@@ -56,6 +56,10 @@ pub struct Field {
 pub enum Shape {
     /// An `int` (or a host handle, carried as an int) as a WIT integer.
     Int(IntWidth),
+    /// The host's carrier (its entity type) as a `u64` or `s64`: Patina carries a
+    /// handle and a lasting id, and a generic host's handle is both, so the handle
+    /// goes out and comes back as the two.
+    Carrier(IntWidth),
     /// A `float` as an `f64`.
     F64,
     /// A `float` as an `f32`: rounded to the nearest on the way out, exact on the
@@ -97,7 +101,7 @@ impl Shape {
     pub fn patina_len(&self) -> usize {
         match self {
             Shape::Int(_) | Shape::F64 | Shape::F32 | Shape::Bool | Shape::Enum { .. } => 1,
-            Shape::Str | Shape::List { .. } => 2,
+            Shape::Str | Shape::List { .. } | Shape::Carrier(_) => 2,
             Shape::Record(fields) => fields.iter().map(|f| f.shape.patina_len()).sum(),
             Shape::Option { inner, niche, .. } => inner.patina_len() + usize::from(niche.is_none()),
         }
@@ -107,6 +111,7 @@ impl Shape {
     pub fn patina_flat(&self) -> Vec<ValTy> {
         match self {
             Shape::Int(_) => vec![ValTy::I64],
+            Shape::Carrier(_) => vec![ValTy::I64, ValTy::I64],
             Shape::F64 | Shape::F32 => vec![ValTy::F64],
             Shape::Bool | Shape::Enum { .. } => vec![ValTy::I32],
             Shape::Str | Shape::List { .. } => vec![ValTy::I32, ValTy::I32],
@@ -134,7 +139,7 @@ impl Shape {
     /// The canonical ABI's flat values' types, in WIT order.
     pub fn canonical_flat(&self) -> Vec<ValTy> {
         match self {
-            Shape::Int(IntWidth::S64 | IntWidth::U64) => vec![ValTy::I64],
+            Shape::Int(IntWidth::S64 | IntWidth::U64) | Shape::Carrier(_) => vec![ValTy::I64],
             Shape::Int(_) | Shape::Bool | Shape::Enum { .. } => vec![ValTy::I32],
             Shape::F64 => vec![ValTy::F64],
             Shape::F32 => vec![ValTy::F32],
@@ -257,8 +262,15 @@ impl Matcher<'_> {
             (Ty::Int, Type::U8) => Ok(Shape::Int(IntWidth::U8)),
             (_, Type::U64) if handle => Ok(Shape::Int(IntWidth::U64)),
             (_, Type::S64) if handle => Ok(Shape::Int(IntWidth::S64)),
-            (Ty::Float, Type::F64) => Ok(Shape::F64),
-            (Ty::Float, Type::F32) => Ok(Shape::F32),
+            (t, Type::U64) if t.is_carrier() => Ok(Shape::Carrier(IntWidth::U64)),
+            (t, Type::S64) if t.is_carrier() => Ok(Shape::Carrier(IntWidth::S64)),
+            // A float, or a quantity in its unit (a `distance` in metres, an
+            // `angle` in radians, a `time` in seconds).
+            (t, Type::F64) if t.is_floating() => Ok(Shape::F64),
+            (t, Type::F32) if t.is_floating() => Ok(Shape::F32),
+            (Ty::Host(h), Type::Id(_)) if h.repr.layout().is_some() => {
+                self.flat_shape(ty, wit).ok_or_else(mismatch)?
+            }
             (Ty::Bool, Type::Bool) => Ok(Shape::Bool),
             (Ty::Str, Type::String) => Ok(Shape::Str),
             (Ty::Enum(e), Type::Id(_)) => self.enum_shape(e, wit).ok_or_else(mismatch)?,
@@ -332,6 +344,43 @@ impl Matcher<'_> {
             }
             _ => Err(mismatch()),
         }
+    }
+
+    /// A host type of a flat layout (`"vec3": { "flat": ["f64", "f64", "f64"] }`)
+    /// matched to a WIT `record` of as many fields, slot by slot in order: a float
+    /// slot as an `f64` or `f32`, a whole one as any WIT integer an `int` is.
+    fn flat_shape(&self, ty: Ty, wit: &Type) -> Option<Result<Shape, String>> {
+        let Some(TypeDefKind::Record(r)) = def(self.resolve, wit) else {
+            return None;
+        };
+        let slots = patina_ir::lower::flat(ty);
+        if r.fields.len() != slots.len() {
+            return Some(Err(format!(
+                "`{ty}` has {} values and WIT `{}` {} fields",
+                slots.len(),
+                wit_name(self.resolve, wit),
+                r.fields.len()
+            )));
+        }
+        let offsets = self.layouts.offsets(r.fields.iter().map(|f| &f.ty));
+        let mut fields = Vec::new();
+        for (at, ((f, offset), slot)) in r.fields.iter().zip(offsets).zip(slots).enumerate() {
+            let as_ty = match slot {
+                ValTy::F64 => Ty::Float,
+                ValTy::I64 => Ty::Int,
+                _ => {
+                    return Some(Err(format!(
+                        "`{ty}`'s value {at} is no float or whole number: the generic backend \
+                         carries a flat layout of those only"
+                    )));
+                }
+            };
+            match self.shape(as_ty, &f.ty) {
+                Ok(shape) => fields.push(Field { at, offset, shape }),
+                Err(e) => return Some(Err(format!("field `{}`: {e}", f.name))),
+            }
+        }
+        Some(Ok(Shape::Record(fields)))
     }
 
     /// An enum matched to a WIT `enum` with the same case names, in any order.

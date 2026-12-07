@@ -87,6 +87,7 @@ fn widen(b: &mut FnBuilder, width: IntWidth, v: Operand) -> Operand {
 pub fn lower(b: &mut FnBuilder, m: &mut Module, shape: &Shape, vals: &[Operand]) -> Vec<Operand> {
     match shape {
         Shape::Int(w) => vec![narrow(b, *w, vals[0].clone())],
+        Shape::Carrier(_) => vec![vals[0].clone()],
         Shape::F64 | Shape::Str => vals.to_vec(),
         Shape::F32 => vec![l(b.un(UnOp::F64ToF32, ValTy::F64, vals[0].clone()))],
         Shape::Bool => vec![vals[0].clone()],
@@ -139,6 +140,7 @@ fn present_of<'v>(
 pub fn lift(b: &mut FnBuilder, m: &mut Module, shape: &Shape, vals: &[Operand]) -> Vec<Operand> {
     match shape {
         Shape::Int(w) => vec![widen(b, *w, vals[0].clone())],
+        Shape::Carrier(_) => vec![vals[0].clone(), vals[0].clone()],
         Shape::F64 | Shape::Str => vals.to_vec(),
         Shape::F32 => vec![l(b.un(UnOp::F32ToF64, ValTy::F32, vals[0].clone()))],
         Shape::Bool => vec![l(b.bin32(BinOp::Ne, vals[0].clone(), i32c(0)))],
@@ -222,6 +224,7 @@ pub fn store(
             };
             b.store(ty, addr.clone(), offset, v);
         }
+        Shape::Carrier(_) => b.store(MemTy::I64, addr.clone(), offset, vals[0].clone()),
         Shape::F64 => b.store(MemTy::F64, addr.clone(), offset, vals[0].clone()),
         Shape::F32 => {
             let bits = b.un(UnOp::F64ToF32Bits, ValTy::F64, vals[0].clone());
@@ -286,6 +289,10 @@ pub fn load(
             };
             let raw = b.load(ty, addr.clone(), offset);
             vec![widen(b, *w, l(raw))]
+        }
+        Shape::Carrier(_) => {
+            let v = b.load(MemTy::I64, addr.clone(), offset);
+            vec![l(v), l(v)]
         }
         Shape::F64 => vec![l(b.load(MemTy::F64, addr.clone(), offset))],
         Shape::F32 => {

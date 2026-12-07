@@ -31,8 +31,14 @@ Its world, `toy-guest`, imports the three interfaces and exports one function,
 (`Counter.tick`), and gets back that body's `int`, or 0.
 
 The generic backend carries strings, numbers, bools, records, options and results across
-the boundary the canonical ABI's way. A WIT type it can't carry is refused when the
-host loads, with the reason, never when a mod builds.
+the boundary the canonical ABI's way. It also carries three of a profile's own values:
+
+- the carrier, the handle a unit runs for, as a `u64`;
+- a quantity, as a float in its SI unit (metres, radians, seconds);
+- a host type of a flat layout, such as a vector, as a `record` of as many fields.
+
+A WIT type it can't carry is refused when the host loads, with the reason, never when a
+mod builds.
 
 ## 2. Give each function a name in Patina: the prelude
 
@@ -99,6 +105,63 @@ when the actor's frame is made, and saves it through `guest.persist.save` after 
 run. The key is `<unit>.<var>`. The load member must give an option of the var's type
 and the save member take it; a mod that persists a var of another type fails to link,
 with the reason.
+
+## 6. One copy per entity: `instances`
+
+The toy has one stage, so each actor has one copy. An engine with entities wants a
+copy of a script on each entity that carries it. `guest.instances` names two
+functions the host gives:
+
+```json
+"instances": { "load": "my:host/instances#load", "save": "my:host/instances#save" }
+```
+
+```wit
+load: func(unit: string, handle: u64) -> option<list<u8>>;
+save: func(unit: string, handle: u64, state: list<u8>);
+```
+
+The entry then takes the handle a run is for: `run(entry: string, handle: u64) -> s64`.
+The kind names the handle in `receivers` (`"entity": "carrier"`), so a script writes
+`entity.translate(…)`.
+
+A run works through these steps:
+
+1. It asks `load` for each unit's bytes on that handle.
+   - `none` means the handle doesn't carry the unit. That unit runs on a fresh copy
+     that is kept nowhere and hears no events.
+   - An empty list means the unit was just attached, so it starts at its starting
+     values.
+2. It runs the entry.
+3. It calls `save` for each copy the run changed.
+
+To attach a unit, the host keeps an empty list for it. To detach it, the host drops
+the list.
+
+The bytes start with a hash of the unit's vars. If the vars have changed since the
+bytes were saved (a script was edited), the copy starts again at its starting values.
+A host can't keep both `instances` and `persist`.
+
+`hosts/bevy` is a host built this way. It keeps each copy on the entity's `Script`
+component.
+
+## 7. Running for a long time
+
+A host runs a module many times, once each frame, for as long as the game runs. The
+generic backend keeps that bounded:
+
+- **Memory.** The heap is reset after every run. A singleton host's vars live in a
+  kept region; an instance host's vars live in the host's bytes. A module's memory
+  stops growing once warmed up. `crates/patina-toy/tests/memory.rs` and
+  `crates/patina-link/tests/generic_instances.rs` each run a handler 100,000 times and
+  check this.
+- **Faults.** A run that faults (an overflow, an unhandled fail) saves nothing. Its
+  vars stay as they were. Under wasmtime, though, a trap leaves the instance
+  unusable. Make a fresh instance before the next run. No state is lost, because the
+  state is the host's.
+- **Runaway code.** A handler that never ends is the host's to stop. Under wasmtime,
+  give each run a fuel budget (`Config::consume_fuel`, `Store::set_fuel`), and treat
+  running out of fuel as a fault. Starting an instance spends fuel too.
 
 ## What the generic backend runs, and what it doesn't yet
 

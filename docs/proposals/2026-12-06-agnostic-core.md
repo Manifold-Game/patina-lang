@@ -291,6 +291,9 @@ both tiers. Today's 114 conformance folders move to Manifold unchanged. They are
 Bevy has its own release cadence and heavy dependencies, so `patina-bevy` gets its own
 workspace (or repository), outside the core's.
 
+Stage 9 built a smaller first cut than this plan describes: script components on
+entities, not components that scripts declare. Its log says why.
+
 ## Verification: the compatibility oracle
 
 Fixed point 1 is checked mechanically, not by inspection. Before any refactor, stage 0 builds a
@@ -1899,3 +1902,165 @@ for Patina, moved from patina-lang at 4f3f04c1`.
   Cargo.lock in one commit.
 - **Cross-repository checks read `patina_syntax::CORE_ROOT`**, never a sibling
   path.
+
+### Stage 9: the Bevy host (2026-12-06)
+
+Two parts:
+
+- **9a** gave the core two general mechanisms that the toy did not need: one copy of a
+  unit per host handle, and memory that stays bounded over a long run.
+- **9b** built `patina-bevy` in `hosts/bevy`, its own Cargo workspace. Bevy apps use
+  it to run Patina scripts as components on entities.
+
+**Built: 9a, the core.**
+
+- **Instances per handle (`guest.instances`).** A host names two functions:
+  `load(unit, handle) -> option<list<u8>>` and `save(unit, handle, list<u8>)`. The
+  entry then takes the handle: `run(entry, handle) -> s64`. A run proceeds in order:
+  - It loads every attached unit's bytes for that handle.
+  - A unit the handle doesn't carry (`none`) runs on a fresh copy, which is not
+    saved and hears no events.
+  - The run then saves each copy whose bytes changed.
+
+  To attach a unit, the host keeps an empty list for it; to detach, it drops the list.
+  `persist` together with `instances` is refused at load. The new
+  `patina_link::state` encodes a unit's vars as bytes. The bytes start with a hash of
+  the unit's var shape, and a mismatch starts the copy at its starting values. A var
+  type that can't be kept is refused at link.
+- **Bounded memory.** Frames are made fresh each run, and the heap is reset after
+  every run.
+  - A singleton host (the toy) keeps its units' vars as one blob in a kept region,
+    which the heap goes around.
+  - An instance host keeps the vars in the host's bytes.
+
+  Two tests run a handler 100,000 times and check that memory is the same as after
+  warm-up: `patina-toy/tests/memory.rs` on the toy, and `generic_instances.rs` on
+  wasmi.
+- **Waits and tasks** stay out of scope (see "Deferred").
+
+**Built: 9b, `patina-bevy`.**
+
+- **The bundle** has three parts:
+  - `wit/bevy.wit` (`patina:bevy@0.1.0`): transform, entities, time, keyboard, log
+    and instances.
+  - `host.json`, whose `surface` defines:
+    - the kind `script`, attached, with the receiver `entity` as the carrier;
+    - the handler form `update`, every tick;
+    - a `vec3` flat layout, a vector whose axes are distances;
+    - `Entity` as the carrier handle;
+    - the unit directions `.east/.west/.up/.down/.south/.north` as inline
+      directions.
+  - `bevy.pta`, which declares the members:
+    - `Entity`: translation, rotation, scale and their setters, translate,
+      rotate_x/y/z and despawn;
+    - `world.spawn(script:, at:)`;
+    - `time.delta/.elapsed`;
+    - `keys.pressed/just_pressed`;
+    - `log.info/warn`;
+    - the host event `spawn`.
+- **Three WIT shapes in the core ABI**, which every generic host now gets:
+  - the carrier as `u64`/`s64`;
+  - a quantity as `f32`/`f64` in its SI unit;
+  - a flat-layout host type, such as a vector, as a WIT `record` of as many fields.
+
+  `generic_shapes.rs` runs them on wasmi.
+- **The plugin.**
+  - **Compiling.** `compile(&[(name, text)])` returns a `Compiled` or every error as
+    `file:line:col CODE message`.
+  - **The plugin.** `PatinaPlugin::new(compiled)` loads the component through
+    wasmtime 48 and adds an exclusive system on `Update`, in `PatinaSet`.
+  - **Attaching.** `Script::new("Spinner")` attaches a script, and each entity's vars
+    live in its `Script`. The system runs `on spawn` once, then `on update`, for each
+    entity.
+  - **Host calls** reach the world through a pointer that is lent only for the length
+    of a call.
+  - **Faults.** A handler that faults or spends its fuel budget (`with_fuel`, default
+    ten million) is logged. Its vars are kept as they were, the instance is
+    re-made, and the other scripts go on.
+- **Proofs.** `tests/headless.rs` runs `MinimalPlugins` with a manual 100 ms step and
+  checks six things:
+  - a Spinner turns by `90deg/s * elapsed` about +Y;
+  - a Mover slides east at 2 m/s and despawns past 5 m;
+  - two Countdowns attached a frame apart despawn a frame apart, so each has its own
+    vars;
+  - a script spawns an entity running another script;
+  - the arrow keys steer;
+  - a handler that never ends is stopped each frame, its vars undone, while a Spinner
+    beside it misses no frame.
+
+  `tests/compile.rs` checks that the bundle loads and the examples compile.
+  `examples/spinning.rs` is a windowed scene behind the `window` feature. It passes
+  clippy but was never run.
+- **READMEs.**
+  - `hosts/bevy/README.md` is for Bevy developers. It covers a quick start, writing a
+    script component, adding a host member (with a worked example across the four
+    places) and what isn't supported.
+  - `hosts/toy/README.md` gained the three new WIT shapes, a section on instances, and
+    one on running for a long time: memory, faults, and fuel under wasmtime.
+
+**Commits.** Core (`exp/agnostic-core`):
+
+- 93404901 `generic backend: a unit's state kept as bytes between runs, the heap reset
+  after each, and instances per host handle` (9a)
+- the 9b commit, which carries this entry
+
+patina-manifold: unchanged.
+
+**Proofs.**
+
+1. Core `cargo test --workspace`: 432 passed, 0 failed, 0 ignored. That is stage 8's
+   426 plus 4 instance tests, 1 memory test and 1 shape test. `patina-toy`'s
+   conformance passes on all three runners.
+2. `hosts/bevy` `cargo test`: 7 passed (1 compile test and 6 headless), with no
+   window.
+3. clippy `--all-targets -D warnings`, `cargo fmt --all`, `split_tests.py --check .`
+   and `git diff --check` are clean. The core was checked with `--workspace`, and
+   `hosts/bevy` both with and without `--features window`. No new file is over 1,000
+   lines; the largest is `keep.rs` at 318.
+4. The Manifold oracle, with Manifold's `patina` built against this core (release,
+   linked by `tools/link-core.sh`, then `--off`): "no difference in 261 cases"
+   against `baseline-207b5c6a.json`. patina-manifold does not name the changed APIs
+   (`abi::shape`, `generic`, `state`), so its tests were not re-run.
+
+**Deferred, and why.**
+
+- **Bevy 0.20.** The current release, 0.20.1, needs Rust 1.97, and the core pins
+  1.96. 0.19.1 is pinned, and the bump comes with the toolchain.
+- **Waits and tasks.** A task needs a host that wakes it, plus state that outlives
+  the run: a wake list per handle. That is not cheap, so a script that waits is
+  still refused at link.
+- **Another entity's script.** Reading or calling another entity's script vars and
+  functions needs cross-handle frames: a load of another handle's unit inside a run.
+  The 9a mechanism could carry it, but the lowering of a call on a held entity's
+  script does not exist yet.
+- **One script per entity.** `Script` holds one name. Several scripts per entity
+  means a component per script, or a list.
+- **Settable host properties.** `entity.translation = v` needs the core to lower an
+  assignment to a host property as its setter. The setters are explicit for now.
+- **Narrower loads.** A run loads every attached unit's bytes. Loading only the
+  units a body touches is an optimisation for hosts with many units per handle.
+- **Migrating state.** A changed var shape discards the copy. Matching vars by name
+  would keep the rest.
+- **Hot reload, script-declared components, reflection, schedules beyond `Update`,
+  resources and events.** These are the larger plugin the plan above describes. This
+  stage's job was the mechanism and a small surface that a Bevy developer can read in
+  one sitting.
+
+**Design calls.**
+
+- **Scripts compile at startup, not in a build script.** The compiler is a library, a
+  game's scripts compile in milliseconds, and an edited script needs no rebuild. A
+  game that ships its scripts already built calls `compile` in a build script and
+  uses `Compiled::from_parts`.
+- **Script components on entities (`Script::new`), not components that scripts
+  declare.** The host stays four files plus a small crate. A script's state is
+  opaque bytes on its entity: despawning the entity removes the state with it, and
+  saving the world saves the state.
+- **The host owns instance state.** The heap resets after every run, which bounds
+  memory by construction. A fault saves nothing, so re-making a wasmtime instance
+  after a trap loses nothing.
+- **The carrier crosses as its bits.** A Bevy `Entity` is `to_bits`, and an entity
+  that has gone reads as the identity transform and ignores writes, so a stale handle
+  is harmless.
+- **Fuel, not epochs.** The budget is deterministic and per handler, so a test can
+  prove a runaway is stopped.
