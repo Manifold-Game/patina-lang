@@ -26,7 +26,6 @@
 //! | [`Dialect::finish_body`] | a body's check ends | [`BodyApi`] |
 //! | [`Dialect::made_bodies`] | every body is checked | [`MadeIn`] |
 //! | [`Dialect::mod_bodies`] | once over every checked body | [`ModBodies`], [`Summaries`] |
-//! | [`Dialect::surface_marks`] | the mod's published surface is written | [`SurfaceItem`] |
 //!
 //! Every hook has a default that does nothing, so a host implements only the ones
 //! its rules need. Hooks are called at the leaves of the checker, never inside its
@@ -97,8 +96,8 @@ pub use body::{BodyApi, CallHow, HostCall, HostCallStep, HostForm, HostFormCall,
 
 pub use api::{
     BodyHead, BodyIn, BodyStart, EffectAtom, EffectSite, HandlerEffects, HandlerForm, HandlerHead,
-    ItemApi, ItemStep, MadeIn, Mark, ModBodies, ModOutputs, ModSigs, PlaceAnswer, Query, Summaries,
-    SurfaceItem, Verdict, WaitStage,
+    ItemApi, ItemStep, MadeIn, ModBodies, ModOutputs, ModSigs, PlaceAnswer, Query, Summaries,
+    Verdict, WaitStage,
 };
 pub use codes::{CORE_CODES, CodeInfo, check_codes};
 
@@ -276,21 +275,11 @@ pub trait Dialect: Send + Sync {
     /// Once over every checked body of the mod, with the core's summaries of what
     /// each does: whole-mod rules over code (Manifold's predicted, client and editor
     /// code, request values, brain hooks, permissions), and what the host's backend
-    /// reads of them (effect sites, predictable functions).
+    /// reads of them (effect sites), and the surface marks of the mod's functions
+    /// ([`ModOutputs::marks`]).
     #[inline(never)]
     fn mod_bodies(&self, m: &ModBodies<'_>, sums: &Summaries<'_>, out: &mut ModOutputs) {
         let _ = (m, sums, out);
-    }
-
-    /// The comment marks the mod's published surface carries for one item, each with
-    /// whether losing it breaks a dependent.
-    ///
-    /// Not called yet (bridge(stage 4): the interface writes the host's marks from
-    /// here, not from the checker's own predicted and viewers marks).
-    #[inline(never)]
-    fn surface_marks(&self, item: SurfaceItem<'_>, sums: &Summaries<'_>) -> Vec<Mark> {
-        let _ = (item, sums);
-        Vec::new()
     }
 }
 

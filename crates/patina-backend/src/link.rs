@@ -64,9 +64,10 @@ pub struct LinkInput<'a> {
     /// The dependencies' `pub` components the mod's code calls through the host,
     /// their functions named `<mod>::<Component>.<fn>` [X4; rung 13].
     pub foreign: &'a [UnitSig],
-    /// The mod's functions predicted code in another mod may call, by qualified
-    /// name: declared so to the engine [K3; base-lib-4].
-    pub predictable: &'a BTreeSet<String>,
+    /// The surface marks of the mod's functions (the host dialect's words, as
+    /// `predicted`), by qualified name: what a backend declares of them to its
+    /// runtime [K3; base-lib-4].
+    pub marks: &'a BTreeMap<String, Vec<String>>,
     /// The host prelude with the mod's own enums after its own.
     pub prelude: &'a HostPrelude,
     /// Where handlers' code makes the effects the host compares between machines

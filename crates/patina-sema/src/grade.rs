@@ -35,7 +35,7 @@
 //! a new major version (a new minor one below 1.0), a compatible one a new minor one (a
 //! new patch below 1.0), and any release a version above the last.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::surface::{KindClass, Words};
 use patina_syntax::{SyntaxKind as K, SyntaxNode, ast, parse_file};
@@ -358,25 +358,35 @@ fn spelled(
 }
 
 /// The marks a function's surface line `new` gained over `old`, when that is all
-/// that changed: `// computes only` [H3] and the predicted marks [K3], each kept by
-/// a dependent built against `old`. None when anything else changed or one was lost.
-fn gained_marks_only(old: &str, new: &str) -> Option<()> {
-    const GAINABLE: [&str; 3] = [
-        crate::interface::COMPUTES_ONLY,
-        "// predicted on its first",
-        "// predicted",
-    ];
-    let strip = |line: &str| {
-        GAINABLE
-            .iter()
-            .fold(line.to_string(), |l, m| l.replace(&format!(" {m}"), ""))
+/// that changed: `// computes only` [H3] and the host's surface marks the profile
+/// declares (Manifold's `// predicted`, K3), each kept by a dependent built against
+/// `old`. None when anything else changed or a mark that breaks when lost was lost.
+fn gained_marks_only(old: &str, new: &str, host: Words<'_>) -> Option<()> {
+    let computes = crate::interface::COMPUTES_ONLY.trim_start_matches("// ");
+    let marks: Vec<(&str, bool)> = std::iter::once((computes, true))
+        .chain(host.fn_marks())
+        .collect();
+    // The line's code, and its marks: each ` // <word>` the profile declares.
+    let split = |line: &str| {
+        let mut code = String::new();
+        let mut has = BTreeSet::new();
+        for (i, part) in line.split(" // ").enumerate() {
+            match marks.iter().find(|(m, _)| i > 0 && *m == part.trim()) {
+                Some(&(m, breaking)) => {
+                    has.insert((m, breaking));
+                }
+                None if i > 0 => {
+                    code.push_str(" // ");
+                    code.push_str(part);
+                }
+                None => code.push_str(part),
+            }
+        }
+        (code, has)
     };
-    let kept = GAINABLE.iter().all(|m| !old.contains(m) || new.contains(m));
-    // `// predicted` is in `// predicted on its first`: one becoming the other is a
-    // change of what is asked of the first parameter.
-    let same_predicted = !old.contains("// predicted")
-        || crate::items::Predictable::of_line(old) == crate::items::Predictable::of_line(new);
-    (kept && same_predicted && strip(old) == strip(new)).then_some(())
+    let ((old_code, old_marks), (new_code, new_marks)) = (split(old), split(new));
+    let kept = old_marks.iter().all(|m| !m.1 || new_marks.contains(m));
+    (kept && old_code == new_code).then_some(())
 }
 
 /// Whether struct field `new` is `old` marked `any` (Q39), and nothing else changed
@@ -566,7 +576,7 @@ pub fn grade(old: &str, new: &str, host: Words<'_>) -> Graded {
                     format!("`{name}`'s `{part}` gained `any`"),
                     &mut grade,
                 ),
-                Some((t, _)) if t != text && gained_marks_only(text, t).is_none() => note(
+                Some((t, _)) if t != text && gained_marks_only(text, t, host).is_none() => note(
                     Grade::Breaking,
                     format!("`{name}`'s `{part}` changed"),
                     &mut grade,

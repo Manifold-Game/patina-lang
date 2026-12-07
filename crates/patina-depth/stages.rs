@@ -69,7 +69,7 @@ fn link(backend: &dyn HostBackend, c: &Compiled) -> usize {
         amounts: &[],
         amount_owners: &[],
         foreign: &[],
-        predictable: &Default::default(),
+        marks: &Default::default(),
         prelude: &c.prelude,
         effects: Vec::new(),
         access: Default::default(),

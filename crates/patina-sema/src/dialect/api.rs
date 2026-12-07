@@ -12,7 +12,7 @@ use crate::access::Access;
 use crate::data::ScriptUse;
 use crate::diag::Diagnostic;
 use crate::interface::DepFn;
-use crate::items::{Assets, FnSig, HandlerSig, ItemCx, Predictable, UnitSig};
+use crate::items::{Assets, HandlerSig, ItemCx, UnitSig};
 use crate::prelude::{HostMember, HostPrelude};
 use crate::purity::Purity;
 use crate::thir::{BodyKind, TypedBody};
@@ -535,27 +535,9 @@ pub struct ModOutputs {
     pub after_files: Vec<Diagnostic>,
     /// Each handler's effect sites, for the debug section.
     pub effects: Vec<HandlerEffects>,
-    /// The mod's functions predicted code in another mod may call, by unit and
-    /// function ([`Predictable`]).
-    // bridge(stage 4): the interface reads these marks through `surface_marks`.
-    pub predictable: BTreeMap<(usize, usize), Predictable>,
-}
-
-/// One item of the mod's published surface, as [`super::Dialect::surface_marks`]
-/// is asked about it.
-#[derive(Clone, Copy)]
-pub enum SurfaceItem<'a> {
-    /// A unit.
-    Unit(&'a UnitSig),
-    /// A function of a unit.
-    Fn(&'a UnitSig, &'a FnSig),
-}
-
-/// A comment mark on the published surface (`// predicted`).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Mark {
-    /// The mark's text, without its `// `.
-    pub text: String,
-    /// Whether a release that loses it breaks a dependent.
-    pub breaking: bool,
+    /// The surface marks of the mod's functions (`predicted`), by unit and function:
+    /// each a word the host's profile declares ([`patina_host::surface::MarkDecl`]),
+    /// which the core writes after the function's line on the mod's published
+    /// surface.
+    pub marks: BTreeMap<(usize, usize), Vec<String>>,
 }

@@ -91,6 +91,36 @@ pub struct SurfaceProfile {
     /// compiled code works out itself, members handed the run's carrier or site,
     /// anchors, jobs and setting arguments ([`LoweringSurface`]).
     pub lowering: LoweringSurface,
+    /// Surface marks: comments the host's dialect writes after an item's signature
+    /// on a mod's published surface (`// predicted`), which a dependent reads back
+    /// and a release is graded by, by their words ([`MarkDecl`]).
+    pub marks: BTreeMap<String, MarkDecl>,
+}
+
+/// One surface mark: a comment (`// <word>`) the host's dialect puts after an
+/// item's signature on its mod's published surface. The core writes it where the
+/// dialect says ([`MarkOn`]), reads it back for a dependent, and grades a release
+/// that loses it by [`MarkDecl::breaking`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MarkDecl {
+    /// What carries it.
+    pub on: MarkOn,
+    /// Whether a release that loses it breaks a dependent built against it. One
+    /// gained never does.
+    pub breaking: bool,
+}
+
+/// What a surface mark is written on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MarkOn {
+    /// A `pub fn`'s line.
+    Fn,
+}
+
+impl MarkOn {
+    fn parse(s: &str) -> Option<MarkOn> {
+        (s == "fn").then_some(MarkOn::Fn)
+    }
 }
 
 /// One declaration kind: the word that opens it, the shape it is written in, and the
@@ -650,6 +680,19 @@ impl SurfaceProfile {
         p.host_forms = strings(root, "host_forms", "surface")?;
         if let Some(l) = j.get("lowering").filter(|l| !l.is_null()) {
             p.lowering = LoweringSurface::from_json(l)?;
+        }
+        for (word, m) in entries(j, "marks")? {
+            let on = tag(m, "on", &word, MarkOn::parse)?;
+            let breaking = match m.get("breaking") {
+                None | Some(Json::Null) => true,
+                Some(Json::Bool(b)) => *b,
+                Some(_) => {
+                    return Err(format!(
+                        "surface: mark `{word}`: `breaking` is not true or false"
+                    ));
+                }
+            };
+            p.marks.insert(word.clone(), MarkDecl { on, breaking });
         }
         p.validate()?;
         Ok(p)

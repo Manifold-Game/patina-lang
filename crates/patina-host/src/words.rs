@@ -128,6 +128,7 @@ pub fn merge<'s>(
     let mut units = Table::new("unit");
     let mut words = Table::new("message word");
     let mut lowered = Table::new("member's lowering");
+    let mut marks = Table::new("surface mark");
     let mut tool: Option<(ToolTypes, &str)> = None;
     let mut clock: Option<(String, &str)> = None;
     let mut narrow: Option<(String, &str)> = None;
@@ -150,6 +151,7 @@ pub fn merge<'s>(
             words: w,
             host_forms: hf2,
             lowering,
+            marks: mk,
         } = p;
         let TypeSurface {
             reprs: rp,
@@ -172,6 +174,7 @@ pub fn merge<'s>(
         aliases.add(source, al)?;
         units.add(source, un)?;
         words.add(source, w)?;
+        marks.add(source, mk)?;
         let LoweringSurface {
             members: lm,
             tool: lt,
@@ -233,6 +236,7 @@ pub fn merge<'s>(
         reserved,
         words: words.done(),
         host_forms,
+        marks: marks.done(),
         ..SurfaceProfile::default()
     };
     out.types.reprs = reprs.done();

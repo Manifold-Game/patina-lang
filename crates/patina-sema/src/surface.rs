@@ -208,6 +208,16 @@ impl<'p> Words<'p> {
         self.0.word(role, neutral)
     }
 
+    /// The surface marks the host writes after a `pub fn`'s line, each with whether
+    /// losing it breaks a dependent ([`patina_host::surface::MarkDecl`]).
+    pub fn fn_marks(self) -> impl Iterator<Item = (&'p str, bool)> {
+        self.0
+            .marks
+            .iter()
+            .filter(|(_, m)| m.on == patina_host::surface::MarkOn::Fn)
+            .map(|(w, m)| (w.as_str(), m.breaking))
+    }
+
     /// The host's phrases for itself (its `host` and `host's` words): how code names
     /// its own type where the mod's hides it (`engine.Aim`), and how messages say it
     /// ("the engine's `Aim`", [`crate::diag::host_named`]).

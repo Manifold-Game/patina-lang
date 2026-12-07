@@ -52,7 +52,10 @@ fn a_type_section_must_be_consistent() {
             r#"{ "handles": { "A": "carrier", "P": "narrowed" } }"#,
             "go together",
         ),
-        (r#"{ "handles": { "A": "carrier" }, "narrow": "x" }"#, "go together"),
+        (
+            r#"{ "handles": { "A": "carrier" }, "narrow": "x" }"#,
+            "go together",
+        ),
         (
             r#"{ "handles": { "A": "carrier" }, "aliases": { "B": "C" } }"#,
             "doesn't declare",

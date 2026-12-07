@@ -386,7 +386,8 @@ impl<'a> BodyApi<'a> {
         range: TextRange,
         how: CallHow,
     ) -> Expr {
-        self.ck.remote_call(receiver, unit, name, args, range, how.0)
+        self.ck
+            .remote_call(receiver, unit, name, args, range, how.0)
     }
 
     /// Whether host member `member`, called at `at`, is one the host has declared

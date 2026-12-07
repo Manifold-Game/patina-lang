@@ -174,3 +174,27 @@ fn a_kind_names_its_receivers_and_a_profile_its_host_forms() {
             .contains("receiver `me` is `owner`")
     );
 }
+
+#[test]
+fn a_profile_declares_its_surface_marks() {
+    let p = SurfaceProfile::parse(
+        r#"{
+          "version": 1,
+          "marks": {
+            "cached": { "on": "fn" },
+            "hinted": { "on": "fn", "breaking": false }
+          }
+        }"#,
+    )
+    .expect("a profile");
+    assert_eq!(
+        p.marks.get("cached"),
+        Some(&MarkDecl {
+            on: MarkOn::Fn,
+            breaking: true
+        })
+    );
+    assert!(!p.marks["hinted"].breaking);
+    let bad = r#"{ "version": 1, "marks": { "cached": { "on": "var" } } }"#;
+    assert!(SurfaceProfile::parse(bad).unwrap_err().contains("`on` is `var`"));
+}

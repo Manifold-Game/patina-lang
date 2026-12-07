@@ -740,47 +740,11 @@ pub struct FnSig {
     /// Its last parameter takes any number of values (`values: ..int`), given bare
     /// and seen inside as a list [C12].
     pub rest: bool,
-    /// A dependency's function its surface marks safe in predicted code: its body
-    /// does only what both machines answer [K3; base-lib-4]. The mod's own are
-    /// judged by their bodies.
-    pub predictable: Predictable,
-}
-
-/// Whether predicted code may call a dependency's function, on the caller's own
-/// body ([`FnSig::predictable`]) [K3; base-lib-4].
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub enum Predictable {
-    /// Only inside `server { }`.
-    #[default]
-    No,
-    /// Anywhere in predicted code, called on the caller's own body.
-    Yes,
-    /// So, and given the caller's own body as its first parameter (an `extend`'s
-    /// `self`, its receiver): it asks the press's reaction for something there
-    /// (`start(…)` on `Motions`, `user.start_cooldown(…)`).
-    OnFirst,
-}
-
-impl Predictable {
-    /// The words a surface writes after the function's signature.
-    pub fn mark(self) -> Option<&'static str> {
-        match self {
-            Predictable::No => None,
-            Predictable::Yes => Some("// predicted"),
-            Predictable::OnFirst => Some("// predicted on its first"),
-        }
-    }
-
-    /// What a surface line's words say.
-    pub fn of_line(line: &str) -> Predictable {
-        if line.contains("// predicted on its first") {
-            Predictable::OnFirst
-        } else if line.contains("// predicted") {
-            Predictable::Yes
-        } else {
-            Predictable::No
-        }
-    }
+    /// The host's surface marks its line carries (`predicted`), by their words, as
+    /// the profile declares them ([`patina_host::surface::MarkDecl`]): a
+    /// dependency's, read back from its surface. The mod's own are its dialect's to
+    /// work out ([`crate::dialect::ModOutputs::marks`]).
+    pub marks: Vec<String>,
 }
 
 /// The call a held function makes ([`FnSig::held`]), on the entity it is given.
@@ -1470,7 +1434,7 @@ pub fn held_calls(
         all.extend(params.into_iter().map(|(n, ty, _)| param(n, ty)));
         let qualified = format!("{}.{name}", c.name);
         c.fns.push(FnSig {
-            predictable: Predictable::No,
+            marks: Vec::new(),
             name,
             name_range: at,
             public: false,
@@ -1908,7 +1872,7 @@ pub fn remote_reads(files: &[&SyntaxNode], host: Words<'_>, components: &mut [Un
                 other => other,
             };
             c.fns.push(FnSig {
-                predictable: Predictable::No,
+                marks: Vec::new(),
                 name,
                 name_range: at,
                 public: true,
@@ -1962,7 +1926,7 @@ pub fn remote_reads(files: &[&SyntaxNode], host: Words<'_>, components: &mut [Un
             };
             let at = v.name_range;
             c.fns.push(FnSig {
-                predictable: Predictable::No,
+                marks: Vec::new(),
                 qualified: format!("{}.{name}", c.name),
                 name,
                 name_range: at,
@@ -2398,7 +2362,7 @@ pub fn waiting_timers(components: &mut [UnitSig]) {
             added.push((
                 fi,
                 FnSig {
-                    predictable: Predictable::No,
+                    marks: Vec::new(),
                     name: qualified
                         .strip_prefix(&format!("{}.", c.name))
                         .unwrap_or(&qualified)
@@ -3054,7 +3018,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                                 .map(|b| body_calls(b.syntax()).1)
                                 .unwrap_or_default();
                             sig.fns.push(FnSig {
-                                predictable: Predictable::No,
+                                marks: Vec::new(),
                                 name: format!("{}#run", hs.event),
                                 name_range: hs.event_range,
                                 public: false,
@@ -3115,7 +3079,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                             let (waits_itself, calls) = body_calls(body.syntax());
                             if waits_itself || !calls.is_empty() {
                                 sig.fns.push(FnSig {
-                                    predictable: Predictable::No,
+                                    marks: Vec::new(),
                                     name: format!("{}#wait", hs.event),
                                     name_range: hs.event_range,
                                     public: false,
@@ -4936,7 +4900,7 @@ fn trait_fn_sig(
     me: Option<(String, Ty)>,
 ) -> FnSig {
     FnSig {
-        predictable: Predictable::No,
+        marks: Vec::new(),
         name: tf.name.clone(),
         name_range: at,
         public: false,
@@ -8517,7 +8481,7 @@ fn fn_sig(
         })
     });
     Some(FnSig {
-        predictable: Predictable::No,
+        marks: Vec::new(),
         name: name.text.clone(),
         name_range: name.range,
         public: f.is_pub(),

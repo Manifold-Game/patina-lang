@@ -708,9 +708,9 @@ pub struct Db {
     /// interface says it, by component and function name [X6; Q40]
     /// ([`Db::published_interface`]).
     effects: BTreeMap<(String, String), String>,
-    /// The last build's functions predicted code in another mod may call, by
-    /// holder and function name [K3; base-lib-4]: what the surface marks.
-    predictable: BTreeMap<(String, String), patina_sema::items::Predictable>,
+    /// The last build's functions' surface marks (the host dialect's words), by
+    /// holder and function name [K3; base-lib-4]: what the surface writes.
+    marks: BTreeMap<(String, String), Vec<String>>,
     /// The mod's own functions that wait, by component and name: marked on its
     /// surface (`// waits`) [M3, X4].
     waiting: BTreeSet<(String, String)>,
@@ -775,7 +775,7 @@ impl Db {
             interfaces: BTreeMap::new(),
             computes_only: BTreeSet::new(),
             effects: BTreeMap::new(),
-            predictable: BTreeMap::new(),
+            marks: BTreeMap::new(),
             waiting: BTreeSet::new(),
             optional_deps: BTreeSet::new(),
             contract: false,
@@ -866,13 +866,13 @@ impl Db {
         self.check_only = true;
         let checked = self.build(mod_id, &ShapeLedger::default());
         self.check_only = false;
-        let (computes, waits, predictable) = if checked.has_errors() {
+        let (computes, waits, marks) = if checked.has_errors() {
             (BTreeSet::new(), BTreeSet::new(), BTreeMap::new())
         } else {
             (
                 std::mem::take(&mut self.computes_only),
                 std::mem::take(&mut self.waiting),
-                std::mem::take(&mut self.predictable),
+                std::mem::take(&mut self.marks),
             )
         };
         let mut stats = Stats::default();
@@ -894,7 +894,7 @@ impl Db {
         // dependent asks a found block by it [X5].
         let assets = &self.assets;
         let host = self.prelude.words();
-        Interface::of_marked(mod_id, host, &files, &computes, &waits, &predictable)
+        Interface::of_marked(mod_id, host, &files, &computes, &waits, &marks)
             .in_namespace(self.namespace.as_deref())
             .with_block_keys(|name| {
                 let local = patina_sema::items::snake(name);
@@ -1409,7 +1409,6 @@ impl Db {
                 c.offers.clear();
                 // A function its surface marks `// waits` waits, so a call to it
                 // waits with it (M3) or is refused where that isn't built (P0215).
-                let waits = patina_sema::interface::marked(text, patina_sema::interface::WAITS);
                 // Its `internal fn`s, named on its surface: a call of one is refused
                 // with why (P0230).
                 c.internal_fns = patina_sema::interface::internal_fns(text)
@@ -1417,7 +1416,6 @@ impl Db {
                     .filter(|(comp, _)| *comp == c.name)
                     .map(|(_, f)| f)
                     .collect();
-                let holder = c.name.clone();
                 for f in &mut c.fns {
                     // Its surface names its own mod's components bare: each `with`
                     // is the one the mod holds as that mod's [X1].
@@ -1432,10 +1430,13 @@ impl Db {
                     }
                     f.qualified = format!("{module}::{}", f.qualified);
                     // As its own wait: what `mark_waits` starts from.
-                    f.waits_itself = waits.contains(&(holder.clone(), f.name.clone()));
+                    let line = patina_sema::interface::line_at(text, f.name_range);
+                    f.waits_itself = line.contains(patina_sema::interface::WAITS);
                     f.waits = f.waits_itself;
-                    f.predictable =
-                        patina_sema::interface::predictable_mark(text, &holder, &f.name);
+                    f.marks = patina_sema::interface::line_marks(
+                        line,
+                        prelude.words().fn_marks().map(|m| m.0),
+                    );
                 }
                 c.name = held;
                 components.push(c);
@@ -1477,11 +1478,13 @@ impl Db {
                 if c.fns.is_empty() {
                     continue;
                 }
-                let holder = c.name.clone();
                 for f in &mut c.fns {
                     f.qualified = format!("{module}::{}", f.qualified);
-                    f.predictable =
-                        patina_sema::interface::predictable_mark(text, &holder, &f.name);
+                    let line = patina_sema::interface::line_at(text, f.name_range);
+                    f.marks = patina_sema::interface::line_marks(
+                        line,
+                        prelude.words().fn_marks().map(|m| m.0),
+                    );
                 }
                 components.push(c);
             }
@@ -2209,20 +2212,21 @@ impl Db {
             &texts,
         ));
         let handler_effects = host.effects;
-        let predictable = host.predictable;
-        let predictable_fns: BTreeSet<String> = predictable
-            .keys()
-            .map(|&(ci, fi)| components[ci].fns[fi].qualified.clone())
-            .collect();
-        self.predictable = predictable
+        let fn_marks: BTreeMap<String, Vec<String>> = host
+            .marks
             .iter()
-            .map(|(&(ci, fi), p)| {
+            .map(|(&(ci, fi), m)| (components[ci].fns[fi].qualified.clone(), m.clone()))
+            .collect();
+        self.marks = host
+            .marks
+            .iter()
+            .map(|(&(ci, fi), m)| {
                 (
                     (
                         components[ci].name.clone(),
                         components[ci].fns[fi].name.clone(),
                     ),
-                    *p,
+                    m.clone(),
                 )
             })
             .collect();
@@ -2587,7 +2591,7 @@ impl Db {
             }
         }
         let input = LinkInput {
-            predictable: &predictable_fns,
+            marks: &fn_marks,
             mod_id,
             key_ns: prelude.key_ns(mod_id),
             files,

@@ -21,7 +21,7 @@
 
 use std::collections::BTreeSet;
 
-use patina_syntax::{SyntaxNode, SyntaxToken, ast};
+use patina_syntax::{SyntaxNode, SyntaxToken, TextRange, ast};
 
 use crate::prelude::HostPrelude;
 use crate::surface::{KindClass, SideRole, Words};
@@ -119,34 +119,26 @@ pub fn internal_fns(text: &str) -> BTreeSet<(String, String)> {
     out
 }
 
-/// The functions of `text` (a surface) whose line carries `mark`, by component and
-/// function name: how a dependent reads [`WAITS`] and [`COMPUTES_ONLY`] back.
-// bridge(stage 4): reads the surface text in Manifold's words; stage 4 reads
-// the generated surface through the host's profile.
-pub fn marked(text: &str, mark: &str) -> BTreeSet<(String, String)> {
-    let mut out = BTreeSet::new();
-    let mut component: Option<String> = None;
-    for line in text.lines() {
-        let t = line.trim();
-        if let Some(rest) = t.strip_prefix("pub component ") {
-            component = rest
-                .split(|c: char| !c.is_alphanumeric() && c != '_')
-                .next()
-                .map(str::to_string);
-            continue;
-        }
-        if t == "}" {
-            component = None;
-            continue;
-        }
-        if let (Some(c), Some(rest)) = (&component, t.strip_prefix("pub fn "))
-            && t.contains(mark)
-            && let Some(name) = rest.split('(').next()
-        {
-            out.insert((c.clone(), name.trim().to_string()));
-        }
-    }
-    out
+/// The line of `text` (a surface) that holds `at`, without its line break: a
+/// function's, by its name's range, for the marks a dependent reads back from it
+/// ([`WAITS`], [`line_marks`]).
+pub fn line_at(text: &str, at: TextRange) -> &str {
+    let at = (at.start as usize).min(text.len());
+    let start = text[..at].rfind('\n').map_or(0, |i| i + 1);
+    let end = text[at..].find('\n').map_or(text.len(), |i| at + i);
+    &text[start..end]
+}
+
+/// The host's surface marks (`known`, the profile's words) a surface `line` carries
+/// after its code, each written ` // <word>`, in the line's order.
+pub fn line_marks<'k>(line: &str, known: impl IntoIterator<Item = &'k str>) -> Vec<String> {
+    let known: Vec<&str> = known.into_iter().collect();
+    line.split(" // ")
+        .skip(1)
+        .map(str::trim)
+        .filter(|m| known.contains(m))
+        .map(str::to_string)
+        .collect()
 }
 
 /// The `pub` surface of the mod `module`.
@@ -237,16 +229,16 @@ impl Interface {
         )
     }
 
-    /// [`Interface::of`], with each function predicted code in another mod may call
-    /// marked after its signature (`// predicted`), by holder and function name
-    /// [K3; base-lib-4].
+    /// [`Interface::of`], with each function's surface marks, the host dialect's
+    /// words (`// predicted`), written after its signature, by holder and function
+    /// name [K3; base-lib-4].
     pub fn of_marked(
         module: &str,
         host: Words<'_>,
         files: &[(&str, &str, &SyntaxNode)],
         computes: &BTreeSet<(String, String)>,
         waits: &BTreeSet<(String, String)>,
-        predictable: &std::collections::BTreeMap<(String, String), crate::items::Predictable>,
+        marks: &std::collections::BTreeMap<(String, String), Vec<String>>,
     ) -> Interface {
         let mut text = String::new();
         // The mod's own traits that aren't `pub`: a dependent can't name them, so a
@@ -404,7 +396,7 @@ impl Interface {
                         fns.push(' ');
                         fns.push_str(WAITS);
                     }
-                    fns.push_str(&format!("{{PREDICTABLE:{}:{}}}", name.text, fname.text));
+                    fns.push_str(&format!("{{MARKS:{}:{}}}", name.text, fname.text));
                     fns.push('\n');
                 }
                 // The `pub` traits it offers: a dependent hears their events on it
@@ -482,7 +474,7 @@ impl Interface {
                         fns.push_str(&format!(" fails {}", one_line(r.syntax())));
                     }
                     let holder = path.last().copied().unwrap_or_default();
-                    fns.push_str(&format!("{{PREDICTABLE:{holder}:{}}}", fname.text));
+                    fns.push_str(&format!("{{MARKS:{holder}:{}}}", fname.text));
                     fns.push('\n');
                 }
                 if !fns.is_empty() {
@@ -526,7 +518,7 @@ impl Interface {
         }
         Interface {
             module: module.to_string(),
-            text: fill_marks(&text, predictable),
+            text: fill_marks(&text, marks),
             namespace: None,
         }
     }
@@ -557,59 +549,34 @@ impl Interface {
     }
 }
 
-/// The surface's places for predictable marks (`{PREDICTABLE:<holder>:<fn>}`), each
-/// filled with its function's mark, or removed.
+/// The surface's places for functions' marks (`{MARKS:<holder>:<fn>}`), each
+/// filled with its function's marks (` // <word>` each), or removed.
 fn fill_marks(
     text: &str,
-    marks: &std::collections::BTreeMap<(String, String), crate::items::Predictable>,
+    marks: &std::collections::BTreeMap<(String, String), Vec<String>>,
 ) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
-    while let Some(at) = rest.find("{PREDICTABLE:") {
+    while let Some(at) = rest.find("{MARKS:") {
         out.push_str(&rest[..at]);
-        let tail = &rest[at + "{PREDICTABLE:".len()..];
+        let tail = &rest[at + "{MARKS:".len()..];
         let Some(end) = tail.find('}') else {
             rest = tail;
             break;
         };
         let (holder, fname) = tail[..end].split_once(':').unwrap_or(("", ""));
-        if let Some(mark) = marks
+        for mark in marks
             .get(&(holder.to_string(), fname.to_string()))
-            .and_then(|p| p.mark())
+            .into_iter()
+            .flatten()
         {
-            out.push(' ');
+            out.push_str(" // ");
             out.push_str(mark);
         }
         rest = &tail[end + 1..];
     }
     out.push_str(rest);
     out
-}
-
-/// What a dependency's surface says of predicted code calling `holder`'s function
-/// `fname` (`pub component Holder { … }` or `extend Holder { … }`) [K3; base-lib-4].
-// bridge(stage 4): reads the surface text in Manifold's words; stage 4 reads
-// the generated surface through the host's profile.
-pub fn predictable_mark(text: &str, holder: &str, fname: &str) -> crate::items::Predictable {
-    let mut inside = false;
-    for line in text.lines() {
-        let t = line.trim();
-        if t == format!("pub component {holder} {{")
-            || t == format!("extend {holder} {{")
-            || (t.starts_with("extend ") && t.ends_with(&format!(".{holder} {{")))
-        {
-            inside = true;
-            continue;
-        }
-        if t == "}" {
-            inside = false;
-            continue;
-        }
-        if inside && t.starts_with(&format!("pub fn {fname}(")) {
-            return crate::items::Predictable::of_line(t);
-        }
-    }
-    crate::items::Predictable::No
 }
 
 /// `deprecated("why") ` as an item or member writes it, for a surface that writes
