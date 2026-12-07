@@ -155,7 +155,7 @@ fn find_world(resolve: &Resolve, name: &str) -> Result<WorldId, String> {
         .ok_or_else(|| format!("the host's WIT has no world `{name}`"))
 }
 
-/// `guest.instances`' two functions, each checked to be what its role needs.
+/// `guest.instances`' functions, each checked to be what its role needs.
 fn instance_calls(
     resolve: &Resolve,
     layouts: &Layouts,
@@ -203,10 +203,30 @@ fn instance_calls(
             i.save
         ));
     }
+    let all = match &i.all {
+        None => None,
+        Some(all) => {
+            let (iface, func) = function_of(all, version)?;
+            let f = patina_wasm::abi::function(resolve, &iface, &func)?;
+            let handles = f.result.as_ref().is_some_and(|t| {
+                matches!(abi::shape::def(resolve, t), Some(TypeDefKind::List(e))
+                    if unalias(resolve, e) == Type::U64)
+            });
+            let named = f.params.len() == 1 && unalias(resolve, &f.params[0].ty) == Type::String;
+            if !(named && handles) {
+                return Err(format!(
+                    "host.json: `guest.instances.all` names `{all}`, which must be \
+                     `func(unit: string) -> list<u64>`"
+                ));
+            }
+            Some(patina_wasm::abi::import_sig(resolve, &iface, &func)?)
+        }
+    };
     Ok(super::keep::InstanceCalls {
         load: patina_wasm::abi::import_sig(resolve, &load_iface, &load_fn)?,
         save: patina_wasm::abi::import_sig(resolve, &save_iface, &save_fn)?,
         payload,
+        all,
     })
 }
 

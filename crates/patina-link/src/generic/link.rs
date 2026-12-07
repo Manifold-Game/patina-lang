@@ -12,9 +12,9 @@ use patina_ir::{Callee, Function, Inst, Local, MemTy, Module, Operand, ValTy, ru
 use patina_sema::{Ty, UnitSig};
 
 use super::events::Events;
-use super::keep::{self, Keeping};
+use super::keep::{self, Keeping, Tasks};
 use super::paused::{self, Paused};
-use super::{DEBUG_SECTION, GenericBackend, guest, undo};
+use super::{DEBUG_SECTION, GenericBackend, guest, remote, undo};
 use crate::{abi, frames, rewrite, scan, start};
 
 /// The compiler, as the module's name section and its debug section name it.
@@ -93,6 +93,17 @@ pub(super) fn link(be: &GenericBackend, input: &LinkInput<'_>) -> Result<Linked,
     m.functions.push(made);
     m.functions.push(frames::new_fn());
     m.functions.extend(undo::frame_saves(&layouts));
+    // What code that reaches another carrier's units calls.
+    let reach = remote::Reach {
+        keeping: &keeping,
+        units,
+        layouts: &layouts,
+        paused: paused.as_ref(),
+        frames: FRAMES,
+    };
+    let (reached, imports) = remote::functions(&mut m, &reach)?;
+    m.functions.extend(reached);
+    m.imports.extend(imports);
     let run = Around {
         be,
         keeping: &keeping,
@@ -356,6 +367,7 @@ impl Around<'_> {
             units: self.units,
             layouts: self.layouts,
             paused: self.paused,
+            tasks: Tasks::Own,
         };
         let started = self.keeping.begin(b, m, &scope);
         let before = self.paused.map(|p| p.before(b, always));
