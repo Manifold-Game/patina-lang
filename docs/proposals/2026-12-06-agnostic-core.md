@@ -294,6 +294,56 @@ workspace (or repository), outside the core's.
 Stage 9 built a smaller first cut than this plan describes: script components on
 entities, not components that scripts declare. Its log says why.
 
+## Paused calls on a generic host (stage 10)
+
+`wait`, `wait first` and `start` are core language: the checker types them, and
+lowering makes each function that waits a state machine that pushes its frames and
+sets a wake (`patina_ir::suspend`, the core task runtime in `patina_link::tasks`).
+What a host adds is where paused calls are kept between runs and when they go on.
+Manifold keeps them in its engine (`manifold:core/tasks`). A generic host keeps them
+**in the module's own state**, so a data-only host needs no task store of its own.
+
+- **Where they live.** A paused call belongs to the unit whose code started it, on
+  the run's handle. It is kept in that unit's state bytes, after its vars: a host
+  that keeps instances (`guest.instances`) holds them with the vars it already
+  holds, and a host of singletons keeps them in the module's kept region. Saving an
+  instance saves its paused calls; loading it into a fresh module resumes them. A
+  mod with no code that waits keeps the stage 9 format unchanged.
+- **Time is the host's.** The host counts time in ticks of its own and says how many
+  make a second (`guest.tasks.rate`: the toy's 10, Bevy's 1,000, milliseconds). The
+  module never reads a clock: the host passes `now` when it resumes.
+- **One export and one import.** The world exports `resume(now: s64)` (on a host of
+  instances, `resume(handle: u64, now: s64)`), which runs, in the order they were
+  started, every paused call of the handle that is due: one just started, one
+  cancelled, one whose wake has come (`now >= at`) and one that waits on a condition
+  (`wait until`, every resume). The world imports `wake(at: s64)` (`wake(handle: u64,
+  at: s64)`), which the module calls at the end of a run or a resume whenever the
+  handle's earliest wake changed: `-1` when nothing waits, `0` for "at your next
+  resume", else the tick. The host keeps that one number per handle (its wake list)
+  and calls `resume` when its clock reaches it: nothing is resumed, or even loaded,
+  that isn't due.
+- **When code runs.** As on Manifold, a started call's first stretch runs in a
+  resume, never inside the `run` that started it; a handler or timer whose code waits
+  is the core's started function (M2, T5). Calls started during a resume wait for the
+  next one. What a resumed stretch raises is heard after the resume, as after a run.
+  A waiting timer's hidden task var is let go when its task ends (T5).
+- **Ids and cancel.** A task's id is its unit's name hashed into the high half and
+  the unit's count of starts into the low half, so ids survive a save and never
+  repeat on a handle. `guest.tasks.cancel` names the prelude member that cancels a
+  task (`host fn Task.cancel() = "Task.cancel"`); the backend answers it itself.
+- **Surviving a change of code.** Each saved frame names its function, site and
+  layout (M4). A frame the module has no site for drops its task at load, so a
+  call never resumes into code that moved. A change to the unit's vars resets the
+  vars (stage 9a) but keeps the paused calls, whose frames are checked on their own.
+- **Hosts of singletons save through two exports.** `guest.snapshot` names
+  `save-state: func() -> list<u8>` and `load-state: func(state: list<u8>)`: every
+  unit's vars and paused calls as one blob, for a host that saves a game.
+- **The profile is unchanged.** Waits are the core's, so `surface` declares nothing
+  new; everything is in `guest`. A mod that waits on a host with no `guest.tasks` is
+  refused at link. So is code that waits for an event, a change or another mod's
+  call: those wakes are host-specific (Manifold's `pause-on`, watches and signals),
+  and a generic host has no way to raise them yet.
+
 ## Verification: the compatibility oracle
 
 Fixed point 1 is checked mechanically, not by inspection. Before any refactor, stage 0 builds a
