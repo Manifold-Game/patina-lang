@@ -644,6 +644,11 @@ pub fn add_base(assets: &mut Assets, base: &Path) {
     }
 }
 
+/// The core's conformance cases, written on the toy host's prelude: not Manifold's,
+/// so the ladder doesn't climb them (`crates/patina-toy/tests/conformance.rs` runs
+/// them).
+pub const CORE_CASES: &str = "conformance/core";
+
 /// Every file the ladder climbs: `examples/` (generated from the sketchbook) and
 /// `conformance/` (each decided sketch of the sketchbook written out whole, by hand: a
 /// folder per decision, `conformance/<ID>/`, on the base library like the folders of
@@ -665,6 +670,9 @@ pub fn corpus_files(root: &Path) -> Vec<PathBuf> {
     let mut files = Vec::new();
     walk(&root.join("examples"), &mut files);
     walk(&root.join("conformance"), &mut files);
+    // The core's own cases are the toy host's, run by `patina-toy`'s tests.
+    let core = root.join(CORE_CASES);
+    files.retain(|f| !f.starts_with(&core));
     files.sort();
     files
 }

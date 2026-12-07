@@ -340,6 +340,9 @@ def corpus_units(repo: Path, base_labels: list[str], base: list[tuple[str, str]]
     units: list[Unit] = []
     for root in roots:
         for d in sorted(p for p in root.iterdir() if p.is_dir()):
+            # The core's own cases are the toy host's (`patina-toy`), not Manifold's.
+            if d == repo / "conformance/core":
+                continue
             folder = Folder(repo, d.relative_to(repo).as_posix(), catalog)
             if not folder.scripts and not folder.mistakes:
                 continue
