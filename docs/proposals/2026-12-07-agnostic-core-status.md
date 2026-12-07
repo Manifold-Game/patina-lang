@@ -40,10 +40,13 @@ venture built on it.
 ## Not done
 
 - **Manifold words still named in the core.** The guard `crates/patina-syntax/tests/game_words.allow`
-  counts them, and the count may only shrink. After stage 13 (game words) there are 276,
-  from 923: sema 178, lsp 46, db 30, ir 15 and the rest small. Most of what is left is
-  `block`: `blocks.rs`, block timers and the language server's block files. Then come
-  `item`, the `guest:` targets, `spawn` and `loot`. Each has a plan in the stage 13 log.
+  counts them, and the count may only shrink. After stage 13 (game words) there are 82,
+  from 923: sema 47, ir 15, db 10 and the rest small. Block definitions, rules and
+  timers are Manifold's now, behind asset, unit and handler data the core never reads.
+  What is left is the `guest:` targets and `spawn` (a binding role the profile should
+  give), `item`'s held-item and item-trait checks, and X5's and Q1's `block` uses in
+  `data.rs`. Each has a plan in the stage 13 log; the rest are the core's own senses
+  or saved formats, with the reason in the guard.
 - **`e2e/manifold` ran on 2026-12-07** (engine 71884f387, Enki 936e588): 544 passed, 3
   failed, 42 ignored over 168 binaries. The three are `magpie` tests that time out at
   1,200 ticks; they flake on the pre-split compiler too, with identical mod builds. Getting
