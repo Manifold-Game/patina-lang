@@ -1271,6 +1271,24 @@ struct Through {
     var: String,
 }
 
+/// Whether working `e` out twice gives the same value and does nothing: a local, a
+/// var or setting of the body's own unit, the body's entity, a needed unit, or a
+/// field of one. A compound assignment to a host member that is set reads its
+/// receiver twice, once to read the member and once to set it.
+fn reads_alike(e: &Expr) -> bool {
+    match &e.kind {
+        ExprKind::Local(_)
+        | ExprKind::Var(_)
+        | ExprKind::Setting(_)
+        | ExprKind::SelfEntity
+        | ExprKind::Need(_) => true,
+        ExprKind::ThingEntity(of) | ExprKind::BodyOf(of) | ExprKind::Field { base: of, .. } => {
+            reads_alike(of)
+        }
+        _ => false,
+    }
+}
+
 fn error_expr(range: TextRange) -> Expr {
     Expr {
         kind: ExprKind::Error,
@@ -9980,8 +9998,43 @@ impl Cx<'_> {
             .find(|m| m.kind == MemberKind::Set && m.name == n.text)
             .map(|m| Box::new(m.clone()))?;
         if op.text != "=" {
-            let at = op.range;
-            let name = n.text.clone();
+            return Some(self.host_set_compound(receiver, member, n, op, value, range));
+        }
+        let ty = member.params.first().map_or(Ty::Error, |p| p.ty);
+        let value = self.expr(value?, Some(ty));
+        self.expect(&value, ty, &format!("`{}`", n.text));
+        let call = self.host_call_of(Box::new(receiver), member, vec![value], n.range, range);
+        Some(Some(Stmt::Expr(call)))
+    }
+
+    /// `entity.translation += by` on a host member that is set: the host's member of
+    /// the same name that is read (`host let`) read, the operator applied, and the
+    /// result set, as `x op= v` is `x = x op v` for a var. P0227 when the host
+    /// declares no such read (it keeps no answer to change), or when the receiver is
+    /// not one [`reads_alike`] twice (`spawn(…).translation += v` would spawn two).
+    fn host_set_compound(
+        &mut self,
+        receiver: Expr,
+        set: Box<crate::prelude::HostMember>,
+        n: &SyntaxToken,
+        op_tok: &SyntaxToken,
+        value: Option<ast::Expr<'_>>,
+        range: TextRange,
+    ) -> Option<Stmt> {
+        let read = self
+            .cx
+            .prelude
+            .members_of(receiver.ty)
+            .find(|m| m.kind == MemberKind::Let && m.name == n.text)
+            .map(|m| Box::new(m.clone()));
+        let op = match op_tok.text.as_str() {
+            "+=" => BinOp::Add,
+            "-=" => BinOp::Sub,
+            "*=" => BinOp::Mul,
+            _ => BinOp::FDiv,
+        };
+        let (at, name) = (op_tok.range, n.text.clone());
+        let Some(read) = read else {
             self.report(diag(|| {
                 Diagnostic::error(
                     "P0227",
@@ -9989,13 +10042,42 @@ impl Cx<'_> {
                     format!("`{name}` is set with `=`: the engine keeps no answer to change"),
                 )
             }));
-            return Some(None);
+            return None;
+        };
+        if !reads_alike(&receiver) {
+            let what = op_tok.text.clone();
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0227",
+                    at,
+                    format!(
+                        "`{what}` reads `{name}` and then sets it, so what it is of would be \
+                         worked out twice"
+                    ),
+                )
+                .help(format!(
+                    "put what it is of in a `let` first, and change that one's `.{name}`"
+                ))
+            }));
+            return None;
         }
-        let ty = member.params.first().map_or(Ty::Error, |p| p.ty);
-        let value = self.expr(value?, Some(ty));
-        self.expect(&value, ty, &format!("`{}`", n.text));
-        let call = self.host_call_of(Box::new(receiver), member, vec![value], n.range, range);
-        Some(Some(Stmt::Expr(call)))
+        let ty = set.params.first().map_or(Ty::Error, |p| p.ty);
+        // `*=` and `/=` scale by a plain number; `+=` and `-=` take the member's type.
+        let scales = matches!(op, BinOp::Mul | BinOp::FDiv);
+        let value = self.expr(value?, (!scales).then_some(ty));
+        let current =
+            self.host_call_of(Box::new(receiver.clone()), read, Vec::new(), n.range, range);
+        let changed = self.arithmetic(
+            op,
+            Box::new(current),
+            Box::new(value),
+            op_tok.range,
+            range,
+            Some(ty),
+        );
+        self.expect(&changed, ty, &format!("`{name}`"));
+        let call = self.host_call_of(Box::new(receiver), set, vec![changed], n.range, range);
+        Some(Stmt::Expr(call))
     }
 
     /// A host member that is not a call with arguments: a value read, or a value
