@@ -2994,3 +2994,143 @@ core is not pushed, so the lock files' rev lines were edited by hand).
   feature, and none is special-cased.
 - A refusal the checker can make where it types a construct goes there; one built in
   several places goes in `limits::reaches`, over a body with no other error.
+
+### Stage 14: events, carried state and swapped code on generic hosts (2026-12-07)
+
+Three things a data-only host couldn't do, in the order asked: wait on events and
+signals, keep a unit's state across a changed script, and swap a running mod's code.
+The toy host and the core are the full proof (conformance programs on all three
+tiers); the Bevy host got only its API and one headless test each, since it moves
+to its own repository next.
+
+**Built.**
+
+1. **Waits on events** (`patina-host`, `patina-sema`, `patina-link`,
+   `patina-interp`, `patina-toy`).
+   - A host declares the events it fires in its profile (`surface.events`: each
+     event's values, named and typed; `patina_host::events::HostEventDecl`), and names
+     the export that takes one (`guest.fire`: `func(event: string, payload:
+     list<u8>)`, the handle second on a host of instances; checked at load,
+     `generic::tasks_load::check_fire`). Its values are written with
+     `patina_link::generic::Payload` (zigzag varints, 8-byte floats, a byte a bool,
+     length-prefixed strings, an enum case's index), which the module decodes with
+     the wire's own decoder. The checker gives each a host event (`on knock(…)`,
+     `wait knock`); an unknown name is P0203 as before.
+   - A paused call waits for an event of its own carrier's units (`wait opened`,
+     `wait door.opened`) or one the host fires, alone, with `at_most:`, or as an arm
+     of `wait first`. The pause keeps the keys of what it waits for (up to 16) and
+     how far the event queue had gone; a raise or a fire delivers to every kept task
+     that waits for its key, after the event's handlers, and the task is due at the
+     next resume, where the wait takes the event's bytes (`generic::paused::waits`;
+     the task section grows an event part, flagged in its head, so a section of
+     stage 10 still reads). The interpreter tier does the same in Rust
+     (`patina_interp::waits`). Signals between scripts are these raises: any unit
+     on the carrier hears and wakes.
+   - A wait for another carrier's unit's event (`wait foe.Health.died`) is refused
+     where it is written (`Lack::CarrierEventWaits`, P0981, with help), and so is a
+     call onto another carrier's unit of a function that waits
+     (`Lack::CarrierCallWaits`, P0980): both reached the link as P0990 before.
+   - `wait until` on a generic host polls: the backend wakes the call at the next
+     resume (`wake(0)`), and the condition is read then. The reference says so.
+2. **State carried across a changed script** (`patina_link::carry`,
+   `patina_link::state`). The state format is eight bytes naming it, then a record
+   per var: its name's key, its length, its deep type's key, its value. A new build
+   reads each var from the record of its name, else its `was` names (newest first);
+   a value of the same deep type is kept, an `int` into a `float` and a `T` into a
+   `T?` are widened, and any other type starts the var again. Types compare deeply
+   (`carry::deep`: a struct by its fields, an enum by its cases), so a struct given
+   a field starts again rather than misreading. A module of singletons keeps each
+   unit's bytes under its name's key too, so a unit added or removed doesn't shift
+   the others. `carry::carry` and `carry::paused_dropped` give the notes a host
+   shows (`Carried`: widened, renamed, reset, added, dropped, a unit dropped, a
+   function whose paused calls drop), from the two builds alone;
+   `GenericLinked::carried_from(&old)` is the host's call.
+3. **Swapping a running mod's code.** No new export: a host saves the state from
+   the old instance, instantiates the new build and loads the state, and the new
+   build's decoders carry it; paused calls go on in the new code from their wait
+   when every frame's function, site and layout exist in the new build (M4), else
+   they are dropped. The toy's runner swaps in a program's next version (`swap N`
+   in a plan, versions cut at `// next version`) on all three tiers: the built
+   tiers save, instantiate and load; the interpreter carries vars by the same rule
+   (copying text into the new memory) and the tasks the new build knows
+   (`World::take_tasks`). The transcript shows each note as `~ …`. The Bevy plugin's
+   `PatinaControl` resource fires `signal` at an entity's scripts
+   (`fire(entity, "signal", payload)`), swaps in new code at the next frame
+   (`swap(compiled)`; instance state is the host's already, so nothing is saved or
+   loaded) and gives the notes (`take_notes`).
+
+**New tests.** Conformance `wait_event` (own-carrier waits, `at_most`, a race),
+`wait_fired` (a fired event's handler and wait, as a struct, as a `wait first` arm),
+`swap_vars` (kept, widened int and optional, renamed with `was`, reset, added,
+dropped) and `swap_paused` (a call goes on in new code; one whose function changed
+around its wait drops); the mistake `event_wait_unknown` replaces `event_wait`, which
+builds now. `patina-link`: an event wait across saves, both refusals. Bevy:
+`tests/control.rs`, an event wait and a swap.
+
+**Commits.**
+
+Core (`exp/agnostic-core`):
+
+- 8c76681c `host, sema: a host declares the events it fires (surface.events), and a
+  wait names them`
+- c0d63013 `link: generic paused calls wait for events, and a generic host fires its
+  own`
+- eb1e652b `interp, toy: event waits on every tier, fired events, conformance and docs`
+- 00f06f10 `sema: a call onto another carrier of a function that waits is refused at
+  the call`
+- d95abb21 `link: saved state carries each var by name into another build of its unit`
+- 70ec4f1d `toy: swapping a running mod's code, on every tier`
+- ac543439 `bevy: PatinaControl fires `signal` at an entity's scripts and swaps their
+  code`
+- a4ae6259 `stage 14: the game-word guard holds; the toy README on carried instance
+  state`
+- this log and the status page.
+
+Manifold (`exp/agnostic-core`): the pin on this log's commit, with
+`ir-tests/tests/review_sites.rs`'s `Task` literal given its new `events` field. The
+core commits are not pushed, so the lock files' rev lines were edited by hand.
+
+**Verified.**
+
+- Core `cargo test --workspace`: 473 passed, 0 failed. Toy conformance on the
+  interpreter, wasmi and a wasmtime component: 31 programs and 17 mistakes (27 and 17
+  before), the three tiers identical.
+- `hosts/bevy` `cargo test`: 24 passed, 0 failed (22 before; `tests/control.rs`).
+- Manifold `cargo test --workspace` with the core linked: 2,117 passed, 0 failed.
+- The oracle, with the CLI built on the core linked: no difference in 261 cases
+  against `baseline-4311470b.json`. Manifold's backend keeps its own state format,
+  so the generic format's change doesn't reach it.
+- The game-word guard held (the new code names none of Manifold's words). Clippy
+  `-D warnings` on the core workspace and `hosts/bevy`, `cargo fmt`,
+  `split_tests.py --check` and `git diff --check` clean. No new file over 1,000 lines
+  (the largest, `state.rs`, is 400).
+
+**Deferred, and why.**
+
+- **Bevy file watch.** `PatinaControl::swap` takes new code; watching `scripts/`
+  wants a watcher dependency or a poll per frame, more than a few lines, and the
+  Bevy host moves to its own repository next.
+- **A struct carried field by field, an enum by its case names.** The rule carries
+  a value whole (same deep type) or widens it; Manifold's engine converts records
+  field by field. It needs a decoder that walks the old type's fields, which the
+  format already allows (the old type is only a key, so the old type's text would
+  have to travel too).
+- **Waits on another carrier's event.** A list of who waits where, kept by the host;
+  refused as P0981 until then.
+- **`start` or `emit` in a call onto another carrier** still reach the link (P0990):
+  the checker knows whether a function waits (`FnSig::waits`), not whether it starts
+  a task or raises, transitively.
+- **P0986's wording** ("saves no older copy") predates carried state: the backend now
+  keeps state across builds, but still runs no `upgrade`.
+- **State saved before this stage** reads as none: every var starts again once.
+
+**Design calls the next stage must know.**
+
+- An event a host fires is data (`surface.events`), its values a fixed wire
+  (`Payload`); a host fires through one export, by name.
+- A wait for an event is woken by the run that hears it and resumed at the next
+  resume, never inside the raise: the order of handlers then waits is fixed.
+- Saved vars travel by name and deep type; the rule (`carry`) is shared by the
+  generated decoders, the interpreter tier and the host's notes, so they can't
+  disagree.
+- A swap is save, new instance, load: no host needs a reload export.
