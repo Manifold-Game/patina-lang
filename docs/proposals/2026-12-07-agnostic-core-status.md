@@ -1,4 +1,4 @@
-# Agnostic core: where it stands (2026-12-07, after stage 12 and the Bevy lane)
+# Agnostic core: where it stands (2026-12-07, after stage 13)
 
 A short status page for the [agnostic-core proposal](2026-12-06-agnostic-core.md). The
 proposal's stage log has the detail: every commit, test count and design call.
@@ -15,7 +15,7 @@ its cross-carrier paths put through stage 12's limits.
 
 | | Where | Proof |
 |---|---|---|
-| Core language | `patina-lang`, branch `exp/agnostic-core` | 470 tests, 0 failures; no route to Manifold (`cargo tree -i patina-manifold` is empty) |
+| Core language | `patina-lang`, branch `exp/agnostic-core` | 474 tests, 0 failures; no route to Manifold (`cargo tree -i patina-manifold` is empty) |
 | Toy host | `hosts/toy` (`patina` binary) | 27 programs and 17 deliberate mistakes in `conformance/core`, run on the interpreter, on wasmi and as a wasmtime component, with identical results |
 | Bevy host | `hosts/bevy` (own workspace, Bevy 0.20.1 on Rust 1.97, pinned there alone) | 22 tests: scripts as components, several scripts per entity, another entity's scripts through a handle, Transform fields as properties, time, input, spawn/despawn, waits, and a stopped runaway loop |
 | Manifold host | `Manifold-Game/patina-manifold`, branch `exp/agnostic-core`, pins core by rev | 2,117 tests, 0 failures; oracle zero-diff against the stage 12 baseline |
@@ -33,9 +33,10 @@ How a host plugs in:
 ## Not done
 
 - **Manifold words still named in the core.** The guard `crates/patina-syntax/tests/game_words.allow`
-  counts them, and the count may only shrink. Sema has 565, each with a written reason, then
-  db 132, ir 84, lsp 83 and the rest small. The largest groups are the found-block nodes and
-  `ScriptCall` (core features build them), the editor rules, and the side and audience words.
+  counts them, and the count may only shrink. After stage 13 (game words) there are 276,
+  from 923: sema 178, lsp 46, db 30, ir 15 and the rest small. Most of what is left is
+  `block`: `blocks.rs`, block timers and the language server's block files. Then come
+  `item`, the `guest:` targets, `spawn` and `loot`. Each has a plan in the stage 13 log.
 - **`e2e/manifold` ran on 2026-12-07** (engine 71884f387, Enki 936e588): 544 passed, 3
   failed, 42 ignored over 168 binaries. The three are `magpie` tests that time out at
   1,200 ticks; they flake on the pre-split compiler too, with identical mod builds. Getting
