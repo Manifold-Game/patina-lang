@@ -36,9 +36,12 @@ How a host plugs in:
   today's engine without a long cold build. Every component Manifold builds is byte-identical
   to `main`'s (the oracle hashes every output), so runtime behaviour can't differ for the
   sources the oracle covers. e2e's inline Rust-assembled scripts aren't covered.
-- **Docs.** The language reference, decisions and error catalogue still live in the Manifold
-  repo, worded for Manifold. Rewriting them for the toy host is next before anyone outside
-  reads them.
+- **Docs.** Stage 11 gave the core its own language reference and error catalogue,
+  built on the toy host, with `docs/hosts.md`, the README and `llms.txt`; Manifold's
+  reference keeps its own words and links the core's. Left: 94 core codes with no toy
+  example (each says why), core messages that still say "component" on the toy, and
+  Manifold's prose pages still repeat some of the core's rules inside sections that
+  carry its own. `decisions.md` still lives in Manifold.
 - **Generic hosts can't yet:**
   - wait on events, changes or signals, which are each host's own;
   - show a readable error for a link refusal (it still shows P0990 "compiler bug");

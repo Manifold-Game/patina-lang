@@ -2438,3 +2438,101 @@ commit is not pushed, so `Cargo.lock`'s rev lines were edited by hand.
   tasks started or cancelled during a pass wait for the next one.
 - Task ids are the unit's name hash in the high 32 bits and the unit's count of
   starts in the low; they survive a save and never repeat on a handle.
+
+### Stage 11: documentation for readers outside Manifold (2026-12-07)
+
+**Built.**
+
+1. **The language reference** (`docs/reference/`), for any host: lexical structure,
+   types, items, statements, expressions, failure, events, waits and tasks, unique
+   values, modules, and how a host's words appear in code (`host-words.md`). It is
+   Manifold's reference with Manifold taken out, in plain words. Every example (56 on
+   the prose pages) is a whole script built on the toy host by
+   `crates/patina-toy/tests/reference.rs`, ported from Manifold's reference test; a
+   fence's `fails=`/`warns=` says which mistake it shows.
+2. **The core's error catalogue** (`docs/reference/errors/`, pages p01 to p09b, and a
+   generated index). Every code the core crates raise, 276, has an entry: 182 with a
+   toy example that gives it first, and 94 marked "No toy example" with the reason. The
+   test checks that the codes it finds raised in the core equal `CORE_CODES`, that each
+   has an entry, that each entry shows its mistake or says why not, and that the index
+   is current (`PATINA_REGEN_REFERENCE=1` rewrites it). No code number changed.
+3. **`docs/hosts.md`, "Writing a host"**: the three layers (bundle, `Dialect`,
+   `HostBackend`), the `host.json` sections with a table of every `surface` field,
+   the `guest` section, choosing words and who owns a word, instances, paused calls,
+   memory, and what the generic backend can't do yet. It links the toy and Bevy
+   READMEs.
+4. **README**: a toy `Counter` and Bevy's `Spinner`, links to the reference, the error
+   catalogue, hosts, conformance and `llms.txt`; the working-name notice stays.
+   **`llms.txt`** (265 lines) claims only what a test proves; its `Shop` example
+   compiles on the toy.
+5. **Manifold's side**: its error catalogue keeps the 127 codes Manifold raises (its
+   own and the core codes it borrows); p01 is gone, and each page's head links the
+   core's catalogue. Its index lists every code, linking a core-only code to the
+   core's page. Its reference test reads both catalogues: a code of Manifold's must be
+   explained here, any other in the core's. Its prose pages keep Manifold's words
+   (kinds, components and blocks, `sync`, things, entities and players, the clocks,
+   the text catalogue, randomness, waits in the engine) and drop the sections the core
+   page covers (comments, numbers, optionals, ranges, structs, enums, closures and the
+   like), each page leading with a link to its core page.
+
+**Commits.**
+
+Core (`exp/agnostic-core`):
+
+- 3d16e461 `reference: the core's error catalogue on the toy host, and the test that
+  compiles the reference`
+- b84bef05 `reference: the language reference for any host, every example built on
+  the toy host`
+- 885c482a `docs: writing a host, from nothing to scripts running`
+- 6bc43742 `README and llms.txt: Patina for readers outside Manifold`
+- this log.
+
+Manifold (`exp/agnostic-core`): ba6d31e `Reference: Manifold's own words, linking the core's
+  language reference (stage 11)`, which also pins the core at 6bc43742. The commit is
+  not pushed, so `Cargo.lock`'s rev lines were edited by hand.
+
+**Verified.**
+
+- Core `cargo test --workspace`: 448 passed, 0 failed (444 before; the four
+  new tests are the toy's reference test).
+- Manifold `cargo test --workspace` with the core linked: 2117 passed, 0
+  failed. Its reference test passes against both catalogues.
+- No compiler code changed (docs and tests only), so the oracle wasn't re-run.
+- Every relative link and anchor in both repos' Markdown resolves, and every link
+  from Manifold into the core's reference names a heading that exists.
+- Clippy `-D warnings` on `patina-toy`, `cargo fmt`, `split_tests.py --check` and
+  `git diff --check` clean. No new file over 1,000 lines (the largest, `hosts.md`, is
+  412).
+
+**Deferred, and why.**
+
+- **94 core codes have no toy example.** Most are rules no data-only host reaches
+  (a host's handler forms, contexts or types the toy doesn't declare), compiler
+  invariants, or link refusals; each entry says which. A richer test host would show
+  some of them.
+- **What the generic backend refuses at link** shows as P0990 (stage 10's deferral);
+  the reference and `hosts.md` name each limit: waits on events, changes or signals,
+  `random`, conserved amounts, calls into another mod's code, keeping unique values
+  in vars or maps, and `upgrade`/`old`.
+- **Core messages that still say "component"** on the toy (P0210, P0407, among
+  others) read oddly for a host whose unit is an actor; they change Manifold's
+  recorded messages, so they wait for an oracle re-cut.
+- **Two `on start` handlers in one actor** give no error on the toy; the reference
+  doesn't claim either way.
+- **Manifold's catalogue pages p04 (1,472 lines) and p08 (2,144)** are still over
+  1,000 lines; they are older files, trimmed by this stage, not new.
+- **Manifold's prose pages** still say some of what the core says inside sections
+  that also carry Manifold's rules (lists, maps, `if`, loops, waits); splitting those
+  sentences out is a later pass.
+
+**Design calls the next stage must know.**
+
+- The core reference is built only on the toy host. A page about a host's words
+  (`host-words.md`) uses the toy's; a host's own reference covers its words and links
+  the core's pages for the language.
+- A code belongs to one catalogue: the core's for every code the core crates raise,
+  a host's for its own. A host's catalogue may also explain a core code it raises in
+  its own situations (Manifold's borrowed codes); its index links every other code to
+  the core's page. Code numbers never move.
+- Core docs link to Manifold only as one host among three; Manifold's docs link the
+  core by `https://github.com/Manifold-Game/patina-lang/blob/HEAD/docs/…` URLs.
