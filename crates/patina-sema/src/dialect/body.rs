@@ -50,6 +50,9 @@ pub(crate) trait BodyChecker {
     fn report_finding(&mut self, d: Diagnostic);
     /// The host's per-body state ([`super::BodyStart::state`]).
     fn host_state(&mut self) -> &mut (dyn Any + Send);
+    /// The mod a member being looked up was named by (`thing.block?.beltworks.Conveyor`),
+    /// taken: it qualifies only the one member [X1].
+    fn take_member_mod(&mut self) -> Option<String>;
     /// Check `e`, wanting `want` where that is known.
     fn expr(&mut self, e: ast::Expr<'_>, want: Option<Ty>) -> Expr;
     /// Check `e` as [`Self::expr`] does, where a count of ticks (`20t`) is a time
@@ -280,6 +283,14 @@ impl<'a> BodyApi<'a> {
     /// rule (unique values [A6]): each flow rule's findings are its own.
     pub fn report_finding(&mut self, d: Diagnostic) {
         self.ck.report_finding(d);
+    }
+
+    /// The mod the member a [`super::Query::Member`] asks of was named by, when it
+    /// was (`thing.block?.beltworks.Conveyor`: `beltworks`), taken: it qualifies
+    /// that member alone [X1]. A dialect that answers the member takes it; one that
+    /// doesn't leaves it for the core.
+    pub fn take_member_mod(&mut self) -> Option<String> {
+        self.ck.take_member_mod()
     }
 
     /// Check expression `e`, wanting `want` where that is known: the typed

@@ -76,6 +76,14 @@ impl Names for CheckCx<'_> {
     fn host_named(&self, name: &str) -> String {
         crate::diag::host_named(self.prelude.words().host(), name)
     }
+    fn found_handle(&self) -> String {
+        self.prelude
+            .surface
+            .kind_words(KindClass::PerHandle)
+            .next()
+            .unwrap_or("handle")
+            .to_string()
+    }
 }
 
 /// The body to check: a handler or a function of component `component`.
@@ -499,6 +507,10 @@ impl crate::dialect::BodyChecker for Cx<'_> {
 
     fn host_state(&mut self) -> &mut (dyn std::any::Any + Send) {
         &mut *self.host
+    }
+
+    fn take_member_mod(&mut self) -> Option<String> {
+        self.member_mod.take()
     }
 
     fn expr(&mut self, e: ast::Expr<'_>, want: Option<Ty>) -> Expr {
@@ -1116,15 +1128,9 @@ enum MemberOf {
     TraitFn(u16, usize),
     /// A thing's `.entity`.
     ThingEntity,
-    /// A thing's `.block`: the block it is, or none [X3, X5].
-    ThingBlock,
-    /// A found block asked whether it is block type `.0`, by key (`.Conveyor`)
-    /// [X5].
-    BlockAs(String),
-    /// A found block's `.position`, its centre [X5].
-    BlockCentre,
-    /// A found block's `.cell`, where it is as a `BlockPos` [A6].
-    BlockCell,
+    /// A thing's `.<kind word>` (Manifold's `.block`): the unit of a per-handle
+    /// kind it is, or none [X3, X5].
+    ThingHandle,
     /// A member of the entity a thing is on, which a thing has too: `.position`.
     OfThingEntity(Box<crate::prelude::HostMember>),
     /// A list's `.count`.
@@ -4715,7 +4721,7 @@ impl Cx<'_> {
         // `foes.first?.belta.Gauge`: the component of that mod on the entity, when
         // there is one [X1].
         let entity = matches!(value.ty, Ty::Opt(t) if self.by_its_mod(*t, m, &id, n));
-        if entity || matches!(value.ty, Ty::Opt(t) if *t == Ty::FoundBlock) {
+        if entity || matches!(value.ty, Ty::Opt(t) if *t == Ty::FoundHandle) {
             self.member_mod = Some(id);
             let out = self.opt_member_on(value, n, None, range, How::default());
             self.member_mod = None;
@@ -4744,17 +4750,17 @@ impl Cx<'_> {
     ) -> Expr {
         let receiver = self.receiver(inner);
         // As [`Self::chained`] goes on after a `?.`.
-        let found_block = receiver.ty == Ty::FoundBlock
+        let found_handle = receiver.ty == Ty::FoundHandle
             || (!matches!(inner.kind(), AK::Paren(_))
                 && matches!(receiver.ty, Ty::Opt(_))
                 && matches!(&receiver.kind, ExprKind::OptChain { then, .. }
-                    if then.ty == Ty::FoundBlock));
+                    if then.ty == Ty::FoundHandle));
         // `by.belta.Gauge`: the component of that mod on the entity [X1].
         let entity = self.by_its_mod(receiver.ty, m, &id, n)
             || (!matches!(inner.kind(), AK::Paren(_))
                 && matches!(&receiver.kind, ExprKind::OptChain { then, .. }
                     if self.by_its_mod(then.ty, m, &id, n)));
-        if found_block || entity {
+        if found_handle || entity {
             self.member_mod = Some(id);
             let out = self.chained(inner, receiver, n, None, range, How::default());
             self.member_mod = None;
@@ -7056,34 +7062,10 @@ impl Cx<'_> {
                 range,
             },
             MemberOf::ThingEntity => thing_entity(receiver, self.carrier(), range),
-            MemberOf::ThingBlock => Expr {
-                kind: ExprKind::ThingBlock(receiver),
-                ty: Ty::opt(Ty::FoundBlock),
+            MemberOf::ThingHandle => Expr {
+                kind: ExprKind::ThingHandle(receiver),
+                ty: Ty::opt(Ty::FoundHandle),
                 range,
-            },
-            MemberOf::BlockAs(key) => Expr {
-                kind: ExprKind::BlockAs {
-                    value: receiver,
-                    key,
-                },
-                ty: Ty::opt(Ty::FoundBlock),
-                range,
-            },
-            MemberOf::BlockCentre => match self.cx.prelude.host_ty("Vec3") {
-                Some(ty) => Expr {
-                    kind: ExprKind::BlockCentre(receiver),
-                    ty,
-                    range,
-                },
-                None => error_expr(range),
-            },
-            MemberOf::BlockCell => match self.cx.prelude.host_ty("BlockPos") {
-                Some(ty) => Expr {
-                    kind: ExprKind::BlockCell(receiver),
-                    ty,
-                    range,
-                },
-                None => error_expr(range),
             },
             MemberOf::OfThingEntity(member) => {
                 self.of_thing_entity(receiver, member, n, call, range)
@@ -7264,10 +7246,12 @@ impl Cx<'_> {
     }
 
     /// Where a thing is, read on the thing: `thing.position`. A thing that is a
-    /// block is at its cell's centre; any other at its entity's position. As
-    /// `thing.block?.position ?? thing.entity.position`, so a mod that asks has wide
-    /// things, which tell a cell from an entity [X3, X5]. The thing is read twice,
-    /// as a thing is a value read from a local or a list.
+    /// unit of a per-handle kind is where the host's dialect says that unit's
+    /// `.position` is (Manifold's block: its cell's centre); any other at its
+    /// entity's position. As `thing.block?.position ?? thing.entity.position`, so a
+    /// mod that asks has wide things, which tell a cell from an entity [X3, X5]. The
+    /// thing is read twice, as a thing is a value read from a local or a list. A
+    /// host whose dialect gives a found unit no `.position` reads the entity's.
     #[inline(never)]
     fn of_thing_entity(
         &mut self,
@@ -7290,20 +7274,23 @@ impl Cx<'_> {
         }
         let ty = on_entity.ty;
         self.scopes.push(Vec::new());
-        let found = self.declare("?", Ty::FoundBlock, false, thing.range, None);
+        let found = self.declare("?", Ty::FoundHandle, false, thing.range, None);
         self.scopes.pop();
-        let centre = Expr {
-            kind: ExprKind::BlockCentre(Box::new(Expr {
-                kind: ExprKind::Local(found),
-                ty: Ty::FoundBlock,
-                range,
-            })),
-            ty,
+        // Where the found unit is: what the host's dialect says its `.position` is.
+        let local = Expr {
+            kind: ExprKind::Local(found),
+            ty: Ty::FoundHandle,
             range,
         };
+        let Some(centre) = self
+            .host_member_query(&local, n, None, range)
+            .filter(|c| c.ty == ty)
+        else {
+            return on_entity;
+        };
         let block = Expr {
-            kind: ExprKind::ThingBlock(thing),
-            ty: Ty::opt(Ty::FoundBlock),
+            kind: ExprKind::ThingHandle(thing),
+            ty: Ty::opt(Ty::FoundHandle),
             range,
         };
         Expr {
@@ -9423,9 +9410,16 @@ impl Cx<'_> {
             self.might_be_none(receiver);
             return MemberOf::Unknown;
         }
-        // A block a query found: what type it is, and where [X5].
-        if receiver.ty == Ty::FoundBlock {
-            return self.found_block_member(n, called);
+        // A unit of a per-handle kind a query found: the host's dialect says what
+        // it is asked ([`crate::dialect::Query::Member`], above); nothing else
+        // [X5].
+        if receiver.ty == Ty::FoundHandle {
+            self.member_mod = None;
+            let word = self.cx.found_handle();
+            self.report(diag(|| {
+                Diagnostic::error("P0438", n.range, format!("A {word} has no `{}`.", n.text))
+            }));
+            return MemberOf::Unknown;
         }
         // A thing that offers a trait: what the trait promises, and where it is.
         if let Ty::Thing(t) = receiver.ty {
@@ -9666,7 +9660,7 @@ impl Cx<'_> {
                 return MemberOf::Unknown;
             }
             (None, false) if n.text == "entity" => return MemberOf::ThingEntity,
-            (None, false) if n.text == "block" => return MemberOf::ThingBlock,
+            (None, false) if n.text == self.cx.found_handle() => return MemberOf::ThingHandle,
             (None, false) if n.text == "position" => {
                 if let Some(m) = self.host_member_of(self.carrier(), "position") {
                     return MemberOf::OfThingEntity(m);
@@ -9691,88 +9685,11 @@ impl Cx<'_> {
                 )
             };
             Diagnostic::error("P0438", n.range, format!("A `{name}` has no `{}`.", n.text)).help(
-                format!("{promises} `.entity`, `.block` and `.position` work too."),
+                format!(
+                    "{promises} `.entity`, `.{}` and `.position` work too.",
+                    self.cx.found_handle()
+                ),
             )
-        }));
-        MemberOf::Unknown
-    }
-
-    /// What a found block is asked (`thing.block?…`) [X5]: whether it is a block
-    /// type, by the type's name (`.Conveyor`, the mod's own or a dependency's `pub
-    /// block`: the same block, or none), `.position`, its centre, and `.cell`, where
-    /// it is as a `BlockPos` [A6]. A dependency's
-    /// block type is asked by the key its surface names; a name two dependencies
-    /// share, written bare, is P0609, as a component's is.
-    fn found_block_member(&mut self, n: &SyntaxToken, called: bool) -> MemberOf {
-        // `thing.block?.beltworks.Conveyor`: the type named by its mod [X1].
-        let module = self.member_mod.take();
-        if !called && module.is_none() && n.text == "position" {
-            return MemberOf::BlockCentre;
-        }
-        // `self.cell`: where it is, the cell `world.set_block` takes [A6; the owner's
-        // decision, 2026-12-05].
-        if !called && module.is_none() && n.text == "cell" {
-            return MemberOf::BlockCell;
-        }
-        // The mod's own block type of the name, a dependency's the file imports
-        // under it, or the one dependency's that has it [X1]; named by its mod,
-        // that mod's.
-        let held = match &module {
-            Some(m) => self.cx.prelude.component_name("", Some(m), &n.text),
-            None => self.held(&n.text),
-        };
-        let block = self.cx.components.iter().find(|c| {
-            c.is(KindClass::PerHandle)
-                    && c.name == held
-                    // Named by its mod, that mod's: a dependency's, or the mod's own.
-                    && module.as_ref().is_none_or(|m| match &c.foreign {
-                        Some(f) => f == m,
-                        None => *m == self.cx.prelude.module,
-                    })
-        });
-        if !called && let Some(c) = block {
-            // Its type's key: its definition's, or the one its mod's surface names.
-            let key = c.block().and_then(|b| b.key.clone());
-            if key.is_none()
-                && let Some(m) = c.foreign.clone()
-            {
-                // A surface written before surfaces named blocks' keys.
-                self.report(diag(|| {
-                    Diagnostic::error(
-                        "P0438",
-                        n.range,
-                        format!("`{m}` doesn't say which block type its `{}` is.", n.text),
-                    )
-                    .help(format!(
-                        "its surface was written before surfaces named blocks' keys: build against a release of `{m}` built since"
-                    ))
-                }));
-            }
-            // A block of the mod's own with no definition is reported where it is
-            // declared.
-            return key.map_or(MemberOf::Unknown, MemberOf::BlockAs);
-        }
-        if let Some(m) = module {
-            self.report(diag(|| {
-                Diagnostic::error(
-                    "P0438",
-                    n.range,
-                    format!("`{}` has no block type `{}`.", m.replace('-', "_"), n.text),
-                )
-                .help("a mod's block type is named by its mod when it is a `pub block` of that mod")
-            }));
-            return MemberOf::Unknown;
-        }
-        if !called && let Some((a, b)) = self.cx.prelude.component_clash(&n.text) {
-            let d = crate::items::clash_error(&n.text, "block type", a, b, n.range);
-            self.report(diag(|| d));
-            return MemberOf::Unknown;
-        }
-        self.report(diag(|| {
-            Diagnostic::error("P0438", n.range, format!("A block has no `{}`.", n.text))
-                .help(
-                    "ask it whether it is a block type by the type's name (`.Conveyor`), or where it is (`.position`, its centre; `.cell`, its `BlockPos`)",
-                )
         }));
         MemberOf::Unknown
     }
@@ -12821,7 +12738,7 @@ impl Cx<'_> {
         // A glue on a block has no entity: a function that acts at a place reaches
         // the world (`play_cue(@crackle, at: self.position)`) [A6; the owner's
         // decision, 2026-12-05].
-        if me_ty == Ty::FoundBlock
+        if me_ty == Ty::FoundHandle
             && let Some(e) = self.world_reaching_call(t, args, range, how)
         {
             return e;

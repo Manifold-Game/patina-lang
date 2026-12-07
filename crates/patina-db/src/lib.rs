@@ -2401,19 +2401,20 @@ impl Db {
             let own_offers_searched = components.iter().any(|c| {
                 c.is(KindClass::PerHandle) && c.offers.iter().any(|(t, _)| searched.contains(t))
             });
-            // A thing asked the block it is (`thing.block`) needs its cell [X5].
-            let mut blocks_asked = false;
+            // A thing asked the per-handle unit it is (`thing.block`) needs its
+            // cell [X5].
+            let mut handles_asked = false;
             for (_, _, body, _) in &bodies {
                 patina_sema::thir::walk(&body.stmts, &mut |n| {
                     if let Node::Expr(e) = n
-                        && let ExprKind::ThingBlock(_) = &e.kind
+                        && let ExprKind::ThingHandle(_) = &e.kind
                     {
-                        blocks_asked = true;
+                        handles_asked = true;
                     }
                     true
                 });
             }
-            names.wide_things = kept || own_offers_searched || blocks_asked;
+            names.wide_things = kept || own_offers_searched || handles_asked;
         }
         // The callees whose guard reads a caller's frame table, so a call on
         // another entity passes it them.
