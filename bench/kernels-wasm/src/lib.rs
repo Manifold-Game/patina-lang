@@ -1,7 +1,7 @@
 //! `bench/kernels` exported from a bare wasm module, each as `(a, b) -> answer` with
-//! its sizes passed in (as a setting is read at run time): the sandbox's
-//! decomposition runs this module on the engine's own wasmtime, plain, metered, and
-//! metered with NaNs canonicalised (`e2e/manifold/tests/speed.rs`, `sandbox`).
+//! its sizes passed in (as a setting is read at run time): a host takes its sandbox's
+//! costs apart by running this module on its own wasm engine, plain, metered, and
+//! metered with NaNs canonicalised (Manifold's is patina-manifold's e2e speed test).
 
 use patina_bench_kernels as k;
 

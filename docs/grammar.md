@@ -3,7 +3,7 @@
 Patina's grammar as the compiler reads it. The authority is the tree parser,
 `crates/patina-syntax/src/grammar.rs`; this page is written from it, and says where the
 checker narrows what the grammar allows. What each construct means is in the
-[language reference](reference/README.md). Syntax that is decided and not yet in the
+[language reference](https://github.com/Manifold-Game/patina-manifold/blob/HEAD/docs/reference/README.md). Syntax that is decided and not yet in the
 parser is listed at the end, with the questions still open.
 
 Notation: `X?` optional, `X*` zero or more, `X+` one or more, `( … )` grouping, `|`
@@ -249,7 +249,7 @@ of a string is never data) and checks them against the scripts:
 
 ## Decided, not in the grammar yet
 
-None today: every construct decided in [decisions.md](decisions.md) is in the grammar
+None today: every construct decided in [decisions.md](https://github.com/Manifold-Game/patina-manifold/blob/HEAD/docs/decisions.md) is in the grammar
 above.
 
 ## Open

@@ -1,4 +1,4 @@
-"""The speed benchmark's CPython row (docs/performance.md): the five kernels as a
+"""The speed benchmark's CPython row (patina-manifold's docs/performance.md): the five kernels as a
 Python programmer writes them, each run WARM times and then timed RUNS times
 in-process. One JSON line per kernel on stdout.
 

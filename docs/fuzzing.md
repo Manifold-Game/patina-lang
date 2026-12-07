@@ -8,8 +8,8 @@ runner on stable Rust, on every platform: no `cargo fuzz`, no nightly.
 
 - **Never crash** (`tests/never_crash.rs`). The lexer, the tree parser
   and the expression parser; the formatter; the checker and lowering
-  (`patina_interp::front`); a whole build against the engine's host bundle (the
-  database's every stage, the Manifold backend, the wasm and the link); and the
+  (`patina_interp::front`); a whole build against the toy host's bundle (the
+  database's every stage, the generic backend, the wasm and the link); and the
   language server's requests (hover, definition, completion, signature help, rename,
   code actions, formatting, edits) over an in-memory mod. None may panic (a panic the
   code catches itself, as the language server does, counts too), run past a deadline,
@@ -20,13 +20,13 @@ runner on stable Rust, on every platform: no `cargo fuzz`, no nightly.
 - **Differential** (`tests/differential.rs`). Generated well-typed programs
   (`src/programs.rs`: ints, floats, bools, time, distance and speed; lists, maps,
   optionals, a struct, an enum; `if`, `match`, every loop, `break`, `continue`,
-  closures, the maths functions, functions of the component and functions that
+  closures, the maths functions, functions of the actor and functions that
   `fail`, handled with `??`, `match` and `try`, their work undone) run four ways: the
   PIR interpreter on the optimised PIR and on the PIR with the optimiser off, and the
   wasm the backend makes from each in `wasmi`, an interpreter that shares no code
   with the others. Every answer must be the same bits on all four (any NaN with any
   NaN), and the same as an oracle that evaluates the program in Rust as the language
-  reference says, with `libm` (the engine's deterministic maths) for `sin`, `exp`,
+  reference says, with `libm` (deterministic maths, as a host runs it) for `sin`, `exp`,
   `pow` and the rest. A run that fails (an overflow, a zero divisor, a write outside a
   list) must fail on every path, with the same words on the compiled ones.
 - **The maths** (`tests/maths.rs`). Each maths function, compiled from Patina, gives
@@ -38,8 +38,8 @@ runner on stable Rust, on every platform: no `cargo fuzz`, no nightly.
   run (`PATINA_FUZZ_CASES`) is as strict as a short one.
 
 Inputs for the never-crash tests are random text, token soup made of the corpus's
-own words, and mutations of the real corpus (`examples/`, `conformance/` and the
-reference's code blocks): tokens and lines deleted, duplicated, swapped or replaced,
+own words, and mutations of the real corpus (`conformance/core` and the toy host's
+scripts, `corpus::core()`): tokens and lines deleted, duplicated, swapped or replaced,
 characters dropped in, the file cut short, pieces of other files spliced in, and
 nesting and chains around the language's depth limit (`MAX_NESTING`).
 
@@ -52,8 +52,10 @@ crate's tests and takes about a minute:
 cargo nextest run -p patina-fuzz
 ```
 
-The build and language-server tests need the engine's host bundle, as every engine test
-does (`PATINA_MANIFOLD_ENGINE`; `PATINA_SKIP_ENGINE_TESTS=1` skips them).
+A host runs the same campaigns over its own corpus and backend: `campaign::fuzz` takes
+the corpus (`Corpus::read`) and the stage. Manifold's, over its examples, conformance
+folders, test mods and reference, with a whole build against the engine's host bundle,
+is `crates/fuzz` in the patina-manifold repository.
 
 A long run sets how many cases each test runs, and where the seeds start (a new seed
 is new cases); it prints its progress:

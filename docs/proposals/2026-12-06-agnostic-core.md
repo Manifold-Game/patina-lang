@@ -391,7 +391,7 @@ difference.)*
 
 ### Stage 0: the oracle (2026-12-06)
 
-**Built.** `tools/oracle/` ([README](../../tools/oracle/README.md)): `oracle.py capture
+**Built.** `tools/oracle/` ([README](https://github.com/Manifold-Game/patina-manifold/blob/HEAD/tools/oracle/README.md)): `oracle.py capture
 --patina <exe> --out <file>`, `compare <baseline> <new>` (differences by case; exit 1 on
 any) and `list`. It drives the `patina` CLI, `check` then `build`, over 261 cases at 12
 jobs in about 4.5 minutes:
