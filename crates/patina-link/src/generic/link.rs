@@ -500,7 +500,7 @@ fn waits_for(name: &str) -> Option<&'static str> {
         }
         task_rt::WATCH => "waits for a change",
         task_rt::ON_SIGNAL | task_rt::TAKE_SIGNAL => "waits for another mod's call",
-        task_rt::PLAYER_AGAIN => "keeps a narrowed handle across a wait",
+        task_rt::NARROWED_AGAIN => "keeps a narrowed handle across a wait",
         n if n.starts_with(task_rt::EVENT_TAKE) => "waits for an event",
         _ => return None,
     })

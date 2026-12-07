@@ -57,9 +57,12 @@ pub fn format(text: &str) -> Result<(), String> {
 }
 
 /// The front end the backend-free stages check with (`patina_interp::front`): the
-/// toy host's prelude and profile, with no rules of a host's own.
+/// toy host's prelude and profile, with no rules of a host's own, and none of what its
+/// link can't carry refused ([`patina_sema::limits`]): these stages have no link.
 pub fn front() -> patina_interp::front::Front {
-    ToyHost.front()
+    ToyHost
+        .front()
+        .with_limits(patina_sema::limits::Limits::default())
 }
 
 /// The checker and lowering, with no backend (`patina_interp::front`: the parser,

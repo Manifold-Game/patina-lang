@@ -1494,7 +1494,7 @@ impl Lw<'_> {
         let at = self.temp(ValTy::I32);
         let (find, key) = match key_ty {
             Ty::Str => (crate::maps::FIND_TEXT, key.get(..2)),
-            t if t.is_narrowed() => (crate::maps::FIND_PLAYER, key.get(1..3)),
+            t if t.is_narrowed() => (crate::maps::FIND_NARROWED, key.get(1..3)),
             // An entity by its lasting id, not this run's handle [lang-core-4].
             t if t.is_carrier() => (crate::maps::FIND_ENTITY, key.get(1..2)),
             _ => (crate::maps::FIND, key.get(..1)),
@@ -6453,7 +6453,7 @@ impl Lw<'_> {
         self.emit_if(
             unknown,
             vec![Inst::Call {
-                callee: Callee::Func(task_rt::PLAYER_AGAIN.into()),
+                callee: Callee::Func(task_rt::NARROWED_AGAIN.into()),
                 args: vec![Operand::Local(ls[1]), Operand::Local(ls[2])],
                 results: vec![ls[0], ls[3], ls[4]],
             }],
@@ -8928,9 +8928,10 @@ pub mod task_rt {
     /// for this run. No id (0) is no entity (0); one that is gone is [`GONE`].
     pub const AGAIN: &str = "patina.task.again";
     /// `(id high i64, id low i64) -> (peer i64, body handle i64, body id i64)`: the
-    /// player a paused call kept, as they are now: where they are connected, and
-    /// their body. One who has left has no peer (0) and the body [`GONE`].
-    pub const PLAYER_AGAIN: &str = "patina.task.player_again";
+    /// narrowed handle (a player, on Manifold) a paused call kept, as it is now: where
+    /// it is connected, and its body. One that has left has no peer (0) and the body
+    /// [`GONE`].
+    pub const NARROWED_AGAIN: &str = "patina.task.narrowed_again";
     /// `(stored handle i64, lasting id i64) -> handle i64`: the entity a var holds,
     /// as its component's state is read from the engine. Its handle in this run;
     /// 0 when it was spawned in this tick and is not in the world yet; [`GONE`]
@@ -10023,7 +10024,7 @@ impl Lw<'_> {
                         self.emit(Inst::Set(ls[half], Expr::Op(v)));
                     }
                     self.emit(Inst::Call {
-                        callee: Callee::Func(task_rt::PLAYER_AGAIN.into()),
+                        callee: Callee::Func(task_rt::NARROWED_AGAIN.into()),
                         args: vec![Operand::Local(ls[k + 1]), Operand::Local(ls[k + 2])],
                         results: vec![ls[k], ls[k + 3], ls[k + 4]],
                     });
@@ -12812,7 +12813,7 @@ enum Piece {
     Handle,
     /// A player (five values): the two halves of their id are kept, and where
     /// they are connected, their body and its lasting id are found again when the
-    /// frame is read ([`task_rt::PLAYER_AGAIN`]).
+    /// frame is read ([`task_rt::NARROWED_AGAIN`]).
     Player,
     /// A zigzag varint of an `i64`.
     Long,

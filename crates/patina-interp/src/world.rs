@@ -302,7 +302,7 @@ impl Host for Stub {
             }
             // The one player here, as they were handed to the handler; anyone else
             // has left.
-            task_rt::PLAYER_AGAIN => {
+            task_rt::NARROWED_AGAIN => {
                 if [args[0], args[1]] == [PLAYER[1], PLAYER[2]] {
                     vals(vec![PLAYER[0], PLAYER[3], PLAYER[4]])
                 } else {

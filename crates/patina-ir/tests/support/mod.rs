@@ -7,9 +7,14 @@
 use patina_interp::front::{Checked, Compiled, Front, Typed};
 use patina_sema::{Assets, Diagnostic};
 
-/// The front end over the toy host's prelude.
+/// The front end over the toy host's prelude. The toy's own build refuses what its
+/// data-only link can't carry (`random`, an `upgrade`: [`patina_sema::limits`]); these
+/// tests lower the core's constructs, which the interpreter runs, so this front end
+/// takes the prelude without those limits.
 pub fn front() -> Front {
-    patina_toy::ToyHost.front()
+    patina_toy::ToyHost
+        .front()
+        .with_limits(patina_sema::limits::Limits::default())
 }
 
 /// [`Front::compile`] on [`front`].
