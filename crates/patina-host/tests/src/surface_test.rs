@@ -196,5 +196,9 @@ fn a_profile_declares_its_surface_marks() {
     );
     assert!(!p.marks["hinted"].breaking);
     let bad = r#"{ "version": 1, "marks": { "cached": { "on": "var" } } }"#;
-    assert!(SurfaceProfile::parse(bad).unwrap_err().contains("`on` is `var`"));
+    assert!(
+        SurfaceProfile::parse(bad)
+            .unwrap_err()
+            .contains("`on` is `var`")
+    );
 }

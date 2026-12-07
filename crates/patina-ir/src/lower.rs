@@ -80,6 +80,10 @@ pub struct Names {
     /// The host type a tool's code reads as its number in the stroke (the profile's
     /// `lowering.tool.index`; Manifold's `Blueprint`) [rung 16].
     pub tool_index: Option<Ty>,
+    /// The backend's entries a tool's code calls for a value it names and for a
+    /// draw (the profile's `lowering.tool.named` and `.random`) [rung 16; E2, E3].
+    pub tool_named: Option<String>,
+    pub tool_random: Option<String>,
     /// The host's types, by id.
     pub host_types: Vec<String>,
     /// The mod's components (and other holders of functions), by index.
@@ -202,6 +206,11 @@ pub use patina_host::lowering::Inline as Pure;
 pub struct JobStart {
     pub glue: String,
     pub receiver: bool,
+    /// The glue that reads the job's end from the event that woke the call
+    /// (`lowering.members.<target>.done`).
+    pub done: String,
+    /// The host event the job's end wakes the call with (`<Type>.<event>`).
+    pub event: String,
 }
 
 /// The most cells an area's `cells` lists: as many as a fill takes [B6; areas].
@@ -258,6 +267,8 @@ impl Names {
                 .index
                 .as_deref()
                 .and_then(|n| prelude.host_ty(n)),
+            tool_named: lowering.tool.named.clone(),
+            tool_random: lowering.tool.random.clone(),
             host_types: prelude.types.iter().map(|t| t.name.clone()).collect(),
             components: components.iter().map(|c| c.name.clone()).collect(),
             amounts: amounts.to_vec(),
@@ -285,7 +296,16 @@ impl Names {
                 .filter_map(|(m, l)| {
                     let glue = l.job.clone()?;
                     let receiver = l.job_receiver;
-                    Some((m.id, JobStart { glue, receiver }))
+                    let (done, event) = (l.job_done.clone()?, l.job_event.clone()?);
+                    Some((
+                        m.id,
+                        JobStart {
+                            glue,
+                            receiver,
+                            done,
+                            event,
+                        },
+                    ))
                 })
                 .collect(),
             narrow: prelude.surface.types.narrow.clone(),
@@ -663,12 +683,6 @@ fn zero_of(t: ValTy) -> Operand {
         ValTy::F32 => Operand::F32(0),
     }
 }
-
-/// `patina.world.fill_done(ptr, len) -> (status, changed, words, len)`: a
-/// `FillDone` read [world-fill].
-pub const FILL_DONE: &str = "patina.world.fill_done";
-/// The engine's event a fill's end wakes its task with.
-pub const FILL_EVENT: &str = "World.fill_done";
 
 /// The parameters every handler and function takes before its own: the frame table,
 /// the entity's handle and its durable id.
@@ -4952,11 +4966,14 @@ impl Lw<'_> {
         let d = self.data(s.as_bytes().to_vec());
         // A block a brush's code names: its value and type, through the stroke's
         // table [rung 16].
-        if self.layout.brush && Some(e.ty) == self.names.tool_value {
+        if self.layout.brush
+            && Some(e.ty) == self.names.tool_value
+            && let Some(named) = self.names.tool_named.clone()
+        {
             let value = self.temp(ValTy::I32);
             let ty = self.temp(ValTy::I32);
             self.emit(Inst::Call {
-                callee: Callee::Func(crate::BRUSH_NAMED.into()),
+                callee: Callee::Func(named),
                 args: vec![Operand::Data(d), Operand::I32(len)],
                 results: vec![value, ty],
             });
@@ -7182,9 +7199,11 @@ impl Lw<'_> {
         let out = self.temp(ValTy::I64);
         // A brush draws from the stroke's seed and the position, the same on every
         // machine, so the preview is the result [E2, E3].
-        if self.layout.brush {
+        if self.layout.brush
+            && let Some(random) = self.names.tool_random.clone()
+        {
             self.emit(Inst::Call {
-                callee: Callee::Func(crate::BRUSH_RANDOM.into()),
+                callee: Callee::Func(random),
                 args: vec![lo, hi],
                 results: vec![out],
             });
@@ -7210,7 +7229,7 @@ impl Lw<'_> {
         let ty = self.set(ValTy::I32, i32_op(BinOp::Eq, &a[1], &b[1]));
         let typed = self.set(
             ValTy::I32,
-            i32_op(BinOp::Ne, &a[1], &Operand::I32(crate::BRUSH_NO_TYPE)),
+            i32_op(BinOp::Ne, &a[1], &Operand::I32(crate::TOOL_NO_TYPE)),
         );
         let ty = self.set(ValTy::I32, i32_op(BinOp::And, &ty, &typed));
         let same = self.set(ValTy::I32, i32_op(BinOp::Or, &value, &ty));
@@ -10712,9 +10731,10 @@ impl Lw<'_> {
     /// `wait world.fill(area, with: @kind)` [B6; world-fill]. Starting, the mod's
     /// glue asks the engine to fill (the job's glue, [`Names::edits`]: the area's
     /// flat values, the block's key): a refusal is the wait's failure at once, else the job is kept and the
-    /// call pauses on `(job, World.fill_done)` (I4c's `on_event`). Resumed with that
-    /// event, its `FillDone` is the count changed or the failure ([`FILL_DONE`]); a
-    /// resume of anything else pauses again. Gives the status (-1 a success, else
+    /// call pauses on `(job, <its event>)` (I4c's `on_event`; Manifold's
+    /// `World.fill_done`). Resumed with that event, the job's reader of its end
+    /// ([`JobStart::done`]) gives the count changed or the failure; a resume of
+    /// anything else pauses again. Gives the status (-1 a success, else
     /// the `FillError` case), the count and what the failure carries.
     fn site_fill(&mut self, e: &TE, call: &TE) -> Vec<Operand> {
         let k = self.site_at(e);
@@ -10731,11 +10751,20 @@ impl Lw<'_> {
         let outs: Vec<Local> = tys.into_iter().map(|t| self.temp(t)).collect();
         let done = self.temp(ValTy::I32);
         self.emit(Inst::Set(done, Expr::Op(Operand::I32(0))));
-        let Some(job) = job else {
+        let start = match &call.kind {
+            TK::HostCall { binding, .. } => self
+                .names
+                .edits
+                .iter()
+                .find(|(b, _)| b == binding)
+                .map(|(_, j)| j.clone()),
+            _ => None,
+        };
+        let (Some(job), Some(start)) = (job, start) else {
             self.emit(Inst::Trap);
             return outs.into_iter().map(Operand::Local).collect();
         };
-        let key = Operand::I64(Self::event_key(FILL_EVENT));
+        let key = Operand::I64(Self::event_key(&start.event));
         let is = self.rs_is(k);
         // -- resumed: the fill done, or something else --
         self.out.push(Vec::new());
@@ -10755,7 +10784,7 @@ impl Lw<'_> {
         let mut done_outs = vec![outs[0], outs[1]];
         done_outs.extend(outs[1 + gives..].iter().copied());
         let mut on_done = vec![Inst::Call {
-            callee: Callee::Func(FILL_DONE.into()),
+            callee: Callee::Func(start.done.clone()),
             args: vec![Operand::Local(ptr), Operand::Local(len)],
             results: done_outs,
         }];

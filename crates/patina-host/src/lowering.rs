@@ -14,10 +14,12 @@
 //!     "toy:camera.move":  { "sited": true },
 //!     "toy:draw.line":    { "anchors": [0, 1] },
 //!     "toy:actor.socket": { "anchor": true },
-//!     "toy:world.paint":  { "job": "toy.paint.start" },
+//!     "toy:world.paint":  { "job": "toy.paint.start", "done": "toy.paint.done",
+//!                           "event": "World.painted" },
 //!     "toy:dial.drag":    { "setting_arg": "sets" }
 //!   },
-//!   "tool": { "value": "Tile", "index": "Stamp" }
+//!   "tool": { "value": "Tile", "index": "Stamp", "named": "toy.stamp.named",
+//!             "random": "toy.stamp.random" }
 //! }
 //! ```
 //!
@@ -74,6 +76,13 @@ pub struct MemberLowering {
     /// The job's call takes its receiver's values before its arguments
     /// (`"receiver": true`).
     pub job_receiver: bool,
+    /// A job's reader of its end (`"done": "<glue>"`): given the bytes of the event
+    /// that woke the waiting call, it gives the wait's status, what the job gives and
+    /// what its failure carries. A job has one.
+    pub job_done: Option<String>,
+    /// The host event a job's end wakes its waiting call with (`"event":
+    /// "<Type>.<event>"`). A job has one.
+    pub job_event: Option<String>,
     /// The label of an argument that names one of the unit's settings, passed as
     /// the setting's index rather than its value (`"setting_arg": "sets"`).
     pub setting_arg: Option<String>,
@@ -117,6 +126,12 @@ pub struct ToolTypes {
     pub value: Option<String>,
     /// The host type a tool's code reads as a number in the stroke (`"index"`).
     pub index: Option<String>,
+    /// The backend's entry that gives a value a tool's code names, as its value and
+    /// its type, through the stroke's table (`"named"`).
+    pub named: Option<String>,
+    /// The backend's entry a tool's code draws from (`random(in:)`): the same on
+    /// every machine, from the stroke's seed and the place (`"random"`).
+    pub random: Option<String>,
 }
 
 impl LoweringSurface {
@@ -149,6 +164,8 @@ impl LoweringSurface {
             out.tool = ToolTypes {
                 value: name("value"),
                 index: name("index"),
+                named: name("named"),
+                random: name("random"),
             };
         }
         Ok(out)
@@ -183,7 +200,17 @@ fn member(target: &str, v: &Json) -> Result<MemberLowering, String> {
         anchor: flag("anchor"),
         job: text("job"),
         job_receiver: flag("receiver"),
+        job_done: text("done"),
+        job_event: text("event"),
         setting_arg: text("setting_arg"),
+    })
+    .and_then(|m| {
+        if m.job.is_some() != (m.job_done.is_some() && m.job_event.is_some()) {
+            return Err(format!(
+                "surface: `lowering`: `{target}`: a `job` goes with its `done` and its `event`"
+            ));
+        }
+        Ok(m)
     })
 }
 

@@ -63,7 +63,8 @@ pub type HasHook = Box<dyn FnMut(&str, i64) -> bool>;
 /// (the profile's narrowing entry, `types.narrow`), by the handle.
 pub type PlayersHook = Box<dyn FnMut(i64) -> Option<(i64, i64, i64)>>;
 
-/// The block a block's run is about, in a test [B2]: its properties by name, and
+/// The unit a run is about, in a test [B2]: values by name the host's own ops read
+/// and write through the test's [`Stub::ops`] (Manifold's block properties), and
 /// the draws `random(in:)` gives, in order (none: each draw is its range's low
 /// end) [T4].
 #[derive(Clone, Debug, Default)]
@@ -72,16 +73,16 @@ pub struct Cell {
     pub draws: std::collections::VecDeque<i64>,
 }
 
-/// Conserved amounts as the engine keeps them [O7]: what each cell of the one
+/// Conserved values as a host keeps them [O7]: what each cell of the one
 /// entity holds, by its path (`balance`, `listings/7`), and what runs hold, by
 /// handle (from 1). A run is balanced when it ends holding nothing.
 #[derive(Clone, Debug, Default)]
-pub struct Amounts {
+pub struct ConservedCells {
     pub cells: BTreeMap<String, i64>,
     pub held: Vec<Option<i64>>,
 }
 
-impl Amounts {
+impl ConservedCells {
     /// A value a run holds now: its handle.
     pub fn hold(&mut self, v: i64) -> i32 {
         self.held.push(Some(v));
@@ -147,9 +148,12 @@ pub struct Stub {
     /// (and no hook) is an entity that is gone.
     pub again: Option<Box<dyn FnMut(i64) -> Option<i64>>>,
     pub hook: Option<HostHook>,
-    pub amounts: Amounts,
-    /// The block a block's code runs for [B2].
+    pub conserved: ConservedCells,
+    /// The unit a run's code is about: its values and draws [B2, T4].
     pub cell: Cell,
+    /// Answers the host's own ops ([`patina_ir::host_ops`]) beside `random(in:)`,
+    /// on the test's [`Cell`]: none answers none.
+    pub ops: Option<OpHook>,
     bindings: HashMap<BindingId, String>,
     /// The lines `print` wrote, each with its level (0 info, 1 warn, 2 error).
     pub printed: Vec<(u8, String)>,
@@ -158,6 +162,11 @@ pub struct Stub {
     /// write ([`Stub::hook`]). None by default.
     pub on_print: Option<PrintHook>,
 }
+
+/// A host's op a test answers ([`Stub::ops`]): the op, its values, the types of
+/// what it gives and the test's cell; `None` for an op it doesn't know.
+pub type OpHook =
+    Box<dyn FnMut(&patina_ir::HostOp, &[Val], &[ValTy], &mut Cell) -> Option<Vec<Val>>>;
 
 /// Told each line `print` writes, with its level ([`Stub::on_print`]).
 pub type PrintHook = Box<dyn FnMut(u8, &str)>;
@@ -468,8 +477,9 @@ impl Host for Stub {
 }
 
 impl Stub {
-    /// An op of the host's own ([`patina_ir::host_ops`]): the test's unit's
-    /// properties, its draws [B2, T4]. Logged as `op:<name> <fixed values>`.
+    /// An op of the host's own ([`patina_ir::host_ops`]): the draws of the test's
+    /// unit [T4], and what the test's [`Stub::ops`] answers [B2]. Logged as
+    /// `op:<name> <fixed values>`.
     fn host_op(
         &mut self,
         op: &patina_ir::HostOp,
@@ -478,25 +488,14 @@ impl Stub {
     ) -> Result<Vec<Val>, Trap> {
         use patina_ir::host_ops as H;
         self.event(format!("op:{} {:?}", op.name, op.imm), args);
-        let prop = |i: usize| op.text(i).unwrap_or_default().to_string();
+        if let Some(answer) = self
+            .ops
+            .as_mut()
+            .and_then(|h| h(op, args, results, &mut self.cell))
+        {
+            return Ok(answer);
+        }
         Ok(match op.name.as_str() {
-            "prop.get" | "prop.of" => {
-                let name = prop(usize::from(op.name == "prop.of"));
-                let v = self.cell.props.get(&name).copied().unwrap_or(0);
-                match results.first() {
-                    Some(ValTy::I32) => vec![Val::I32(v as i32)],
-                    _ => vec![Val::I64(v)],
-                }
-            }
-            "prop.set" => {
-                let v = match args.first() {
-                    Some(Val::I32(b)) => i64::from(*b),
-                    Some(v) => v.i64(),
-                    None => 0,
-                };
-                self.cell.props.insert(prop(0), v);
-                vec![]
-            }
             H::RANDOM => {
                 let (lo, hi) = (args[0].i64(), args[1].i64());
                 let v = self.cell.draws.pop_front().unwrap_or(lo);
@@ -524,8 +523,8 @@ impl Stub {
         let path = |p: Val, n: Val| -> Result<String, Trap> {
             Ok(String::from_utf8_lossy(mem.read(p.i32() as u32, n.i32() as u32)?).into_owned())
         };
-        let a = &mut self.amounts;
-        let taken = |a: &mut Amounts, cell: String, count: i64| {
+        let a = &mut self.conserved;
+        let taken = |a: &mut ConservedCells, cell: String, count: i64| {
             let have = a.cells.get(&cell).copied().unwrap_or(0);
             if count < 0 || count > have {
                 return vec![Val::I32(0), Val::I32(0)];
@@ -655,8 +654,9 @@ impl<'m> World<'m> {
             players: Box::new(|_| None),
             again: None,
             hook: None,
-            amounts: Amounts::default(),
+            conserved: ConservedCells::default(),
             cell: Cell::default(),
+            ops: None,
             bindings,
             printed: Vec::new(),
             on_print: None,

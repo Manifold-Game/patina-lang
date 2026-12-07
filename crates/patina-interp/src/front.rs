@@ -32,6 +32,8 @@ pub struct Front {
     prelude: String,
     surface: SurfaceProfile,
     dialect: Arc<dyn Dialect>,
+    /// The assets a script [`Front::check`] checks may name.
+    assets: Assets,
 }
 
 impl std::fmt::Debug for Front {
@@ -63,7 +65,15 @@ impl Front {
             prelude: prelude_text.into(),
             surface,
             dialect,
+            assets: Assets::default(),
         }
+    }
+
+    /// This front end, with the assets a script [`Front::check`] checks may name:
+    /// one `kind key` a line, in the host's asset kinds.
+    pub fn with_assets(mut self, assets: &str) -> Self {
+        self.assets = Assets::parse(assets);
+        self
     }
 
     /// The prelude's text, as given.
@@ -90,9 +100,9 @@ impl Front {
     }
 
     /// Check one script and, when it has no error, lower every body. The script may
-    /// name the assets of [`ASSETS`].
+    /// name the assets given to [`Front::with_assets`].
     pub fn check(&self, src: &str) -> Checked {
-        self.check_with(src, &Assets::parse(ASSETS))
+        self.check_with(src, &self.assets)
     }
 
     /// [`Front::check`], with the assets the script may name.
@@ -106,9 +116,6 @@ impl Front {
         typed(&self.prelude, &self.surface, &*self.dialect, src, assets)
     }
 }
-
-/// The assets a test's script may name: one `kind key` a line.
-pub const ASSETS: &str = "action test:act\nitem test:key\nsound test:thud\ntag test:tag/marked\n";
 
 /// A body as it was checked and lowered.
 pub struct Body {

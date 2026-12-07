@@ -17,11 +17,13 @@ fn a_lowering_section_reads_each_members_flags() {
             "toy:camera.move": { "sited": true },
             "toy:draw.line": { "anchors": [0, 1] },
             "toy:actor.socket": { "anchor": true },
-            "toy:paint": { "job": "toy.paint.start" },
-            "toy:unpaint": { "job": "toy.paint.undo", "receiver": true },
+            "toy:paint": { "job": "toy.paint.start", "done": "toy.paint.done",
+                           "event": "World.painted" },
+            "toy:unpaint": { "job": "toy.paint.undo", "receiver": true,
+                             "done": "toy.paint.done", "event": "World.painted" },
             "toy:dial.drag": { "setting_arg": "sets" }
           },
-          "tool": { "value": "Tile", "index": "Stamp" }
+          "tool": { "value": "Tile", "index": "Stamp", "named": "toy.stamp.named" }
         }"#,
     )
     .expect("a lowering section");
@@ -43,6 +45,8 @@ fn a_lowering_section_reads_each_members_flags() {
     let paint = l.member("toy:paint").expect("a job");
     assert_eq!(paint.job.as_deref(), Some("toy.paint.start"));
     assert!(!paint.job_receiver && l.member("toy:unpaint").is_some_and(|m| m.job_receiver));
+    assert_eq!(paint.job_done.as_deref(), Some("toy.paint.done"));
+    assert_eq!(paint.job_event.as_deref(), Some("World.painted"));
     assert_eq!(
         l.member("toy:dial.drag")
             .and_then(|m| m.setting_arg.as_deref()),
@@ -50,6 +54,8 @@ fn a_lowering_section_reads_each_members_flags() {
     );
     assert_eq!(l.tool.value.as_deref(), Some("Tile"));
     assert_eq!(l.tool.index.as_deref(), Some("Stamp"));
+    assert_eq!(l.tool.named.as_deref(), Some("toy.stamp.named"));
+    assert_eq!(l.tool.random, None);
     assert!(l.member("toy:anything.else").is_none());
 }
 
@@ -65,4 +71,15 @@ fn an_inline_member_names_a_computation_the_core_knows() {
         assert!(read(bad).is_err(), "{bad}");
     }
     assert_eq!(read("{}").expect("empty"), LoweringSurface::default());
+}
+
+#[test]
+fn a_job_names_its_end() {
+    let half = read(r#"{ "members": { "t": { "job": "t.start", "done": "t.done" } } }"#);
+    assert!(
+        half.unwrap_err()
+            .contains("goes with its `done` and its `event`")
+    );
+    let stray = read(r#"{ "members": { "t": { "done": "t.done", "event": "T.done" } } }"#);
+    assert!(stray.is_err());
 }
