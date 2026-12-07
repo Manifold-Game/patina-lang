@@ -12,3 +12,8 @@ patina-ir = { path = "../patina-ir" }
 patina-sema = { path = "../patina-sema" }
 patina-wasm = { path = "../patina-wasm" }
 wit-parser.workspace = true
+
+[dev-dependencies]
+# The tests build a script with the database, over a host written in the test.
+patina-db = { path = "../patina-db" }
+wasmparser.workspace = true

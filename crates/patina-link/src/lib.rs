@@ -29,6 +29,7 @@ pub mod codec;
 pub mod entries;
 pub mod finish;
 pub mod frames;
+pub mod generic;
 pub mod guards;
 pub mod rewrite;
 pub mod scan;

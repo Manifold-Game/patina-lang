@@ -2,7 +2,7 @@
 //! crates' code (the agnostic-core proposal, stage 4).
 //!
 //! Patina's core (`patina-syntax`, `-host`, `-sema`, `-ir`, `-wasm`, `-interp`,
-//! `-backend`, `-db` and `-lsp`) knows a host only through its profile and its
+//! `-backend`, `-link`, `-db` and `-lsp`) knows a host only through its profile and its
 //! plug-ins. Every place its code still names one of Manifold's words is counted,
 //! by crate and word, against an exact allowlist (`game_words.allow`, beside this
 //! file) that may only shrink: a new place fails, and so does a place removed
@@ -76,6 +76,7 @@ const CRATES: &[&str] = &[
     "patina-wasm",
     "patina-interp",
     "patina-backend",
+    "patina-link",
     "patina-db",
     "patina-lsp",
 ];

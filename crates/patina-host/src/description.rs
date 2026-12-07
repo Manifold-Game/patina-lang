@@ -103,6 +103,23 @@ pub struct HostDescription {
     /// The bridged resources a mod's system may read, by name (`frame_clock`):
     /// empty from a host that publishes none (client for rung 14, E3).
     pub resources: BTreeMap<String, Resource>,
+    /// What a mod's component is to a host built by the generic backend
+    /// (`host.json`'s `guest`): `None` from a host whose backend says that itself.
+    pub guest: Option<Guest>,
+}
+
+/// The component a host built by the generic backend loads (`host.json`'s
+/// `guest`): the WIT world it targets, and the export the host runs a mod's code
+/// through.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Guest {
+    /// The world, as `package/world` (`toy:host/toy-guest`; the package's version
+    /// may follow, `toy:host/toy-guest@0.1.0`).
+    pub world: String,
+    /// The world's exported function the host calls to run a body:
+    /// `func(entry: string) -> s64`, given the body's qualified name
+    /// (`Greeter.start`).
+    pub entry: String,
 }
 
 /// A bridged resource a mod's system may read (`resources.frame_clock`).
@@ -255,6 +272,19 @@ impl HostDescription {
                 fail_codes: code_names(&hooks["fail_codes"]),
                 exit_codes: code_names(&hooks["exit_codes"]),
                 slots,
+            });
+        }
+        if let Some(guest) = j["guest"].as_object() {
+            let field = |name: &str| {
+                guest
+                    .get(name)
+                    .and_then(|v| v.as_str())
+                    .map(str::to_string)
+                    .ok_or_else(|| format!("host.json: `guest` names no `{name}`"))
+            };
+            out.guest = Some(Guest {
+                world: field("world")?,
+                entry: field("entry")?,
             });
         }
         if let Some(features) = j["features"].as_object() {

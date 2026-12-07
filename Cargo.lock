@@ -306,10 +306,12 @@ name = "patina-link"
 version = "0.0.0"
 dependencies = [
  "patina-backend",
+ "patina-db",
  "patina-host",
  "patina-ir",
  "patina-sema",
  "patina-wasm",
+ "wasmparser 0.254.2",
  "wit-parser",
 ]
 

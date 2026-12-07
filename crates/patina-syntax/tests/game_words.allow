@@ -45,6 +45,11 @@ patina-ir.old:component = 89
 patina-ir.spawn = 2
 patina-ir.sync = 1
 
+# patina-link: 14 game words, 6 old names
+patina-link.block = 10
+patina-link.item = 4
+patina-link.old:component = 6
+
 # patina-lsp: 100 game words, 176 old names
 patina-lsp.amount = 4
 patina-lsp.block = 69
