@@ -278,6 +278,11 @@ pub enum ModifierClass {
     /// A field listing records of which one is enough, which a circle of records may
     /// pass through: `any requires_any: [ref Quest]`.
     RefWayOut,
+    /// A var whose value the host keeps outside the running instance, so a new
+    /// instance of the mod starts from the value the last one left: the toy host's
+    /// `saved var best = 0`. How it is kept is the backend's: the generic backend
+    /// loads and saves it through the members `host.json`'s `guest.persist` names.
+    Persist,
 }
 
 impl ModifierClass {
@@ -289,6 +294,7 @@ impl ModifierClass {
             "affine" => ModifierClass::Affine,
             "tick_sum" => ModifierClass::TickSum,
             "ref_way_out" => ModifierClass::RefWayOut,
+            "persist" => ModifierClass::Persist,
             _ => return None,
         })
     }

@@ -378,6 +378,10 @@ pub struct VarSig {
     /// (`ty`), by the entity's lasting id, `none` once it is gone; code reads it as
     /// the component on that entity.
     pub held: Option<(String, TextRange)>,
+    /// A persist modifier is written before it (the toy host's `saved var`): the
+    /// host keeps its value outside the running instance, and a new instance starts
+    /// from it ([`patina_host::surface::ModifierClass::Persist`]).
+    pub persist: bool,
 }
 
 /// `upgrade(old) { … }`: how a saved copy of the component from an older release
@@ -2415,6 +2419,7 @@ pub fn waiting_timers(components: &mut [UnitSig]) {
                     was: Vec::new(),
                     public: false,
                     held: None,
+                    persist: false,
                 },
             ));
         }
@@ -2781,6 +2786,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                                 was: Vec::new(),
                                 public: false,
                                 held: None,
+                                persist: false,
                             });
                             true
                         }
@@ -5255,6 +5261,10 @@ fn var_sig_in(
     let name = v.name()?;
     lower_name_check(name, diags);
     mod_name_check(cx.prelude, name, diags);
+    let persist = cx
+        .words()
+        .modifier(v.modifiers(), ModifierClass::Persist)
+        .is_some();
     let audience = match cx.words().sync(v.modifiers()) {
         None => Audience::Server,
         Some(s) => match s.audience.as_deref() {
@@ -5446,6 +5456,7 @@ fn var_sig_in(
             was: v.was().iter().map(|t| t.text.clone()).collect(),
             public: v.is_pub(),
             held: None,
+            persist,
         });
     }
     let init = v
@@ -5550,6 +5561,7 @@ fn var_sig_in(
         was: v.was().iter().map(|t| t.text.clone()).collect(),
         public: v.is_pub(),
         held,
+        persist,
     })
 }
 

@@ -15,6 +15,7 @@ fn counter(audience: Audience) -> UnitSig {
             was: vec![],
             public: false,
             held: None,
+            persist: false,
         }],
         settings: vec![],
         needs: vec![],

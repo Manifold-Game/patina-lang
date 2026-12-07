@@ -426,8 +426,17 @@ fn kind_item(profile: &SurfaceProfile, item: ast::KindItem<'_>, out: &mut Vec<Di
         ));
     }
     let target = ModifierTarget::Kind(Some(word.text.clone()));
-    let what = format!("a `{}`", word.text);
+    let what = format!("{} `{}`", article(&word.text), word.text);
     modifiers(profile, item.modifiers(), &target, &what, out);
+}
+
+/// `a` or `an`, as the word read aloud starts: by its first letter, which serves
+/// the words a profile declares.
+fn article(word: &str) -> &'static str {
+    match word.chars().next() {
+        Some('a' | 'e' | 'i' | 'o' | 'u') => "an",
+        _ => "a",
+    }
 }
 
 /// A handler's modifiers, its trigger family and its trigger options.

@@ -291,6 +291,9 @@ fn typed(
     for (_, d) in patina_sema::items::component_params(&prelude, &mut components) {
         diagnostics.push(d);
     }
+    // What each component leaves to its traits' defaults is its own function, with
+    // the trait's code [X3].
+    patina_sema::items::offered_defaults(&prelude, &mut components);
     for (_, d) in patina_sema::items::check_mod(&prelude, &components, &amount_ranges) {
         diagnostics.push(d);
     }
@@ -337,6 +340,17 @@ fn typed(
             }
         }
         for (fi, f) in comp.fns.iter().enumerate() {
+            if let Some(d) = &f.default_of {
+                // The trait's own function: the script declares the trait.
+                let fs = sf
+                    .traits()
+                    .find(|t| t.name().is_some_and(|n| n.text == d.trait_name))
+                    .and_then(|t| t.fns().find(|x| x.name().is_some_and(|n| n.text == f.name)));
+                if let Some(fs) = fs {
+                    todo.push((BodySyntax::Fn(fi, fs), f.waits));
+                }
+                continue;
+            }
             if let Some(ast::Member::Fn(fs)) = members.get(f.member_index).copied() {
                 todo.push((BodySyntax::Fn(fi, fs), f.waits));
             }

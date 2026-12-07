@@ -151,7 +151,14 @@ pub struct Stub {
     bindings: HashMap<BindingId, String>,
     /// The lines `print` wrote, each with its level (0 info, 1 warn, 2 error).
     pub printed: Vec<(u8, String)>,
+    /// Told each line `print` writes as it is written, with its level: how a host
+    /// built on this world keeps the lines in order with what its own members
+    /// write ([`Stub::hook`]). None by default.
+    pub on_print: Option<PrintHook>,
 }
+
+/// Told each line `print` writes, with its level ([`Stub::on_print`]).
+pub type PrintHook = Box<dyn FnMut(u8, &str)>;
 
 fn alloc(heap: &mut u32, mem: &mut Memory, size: u32, align: u32) -> u32 {
     let a = align.max(1);
@@ -379,8 +386,11 @@ impl Host for Stub {
                     .and_then(|l| l.parse().ok())
                     .unwrap_or(0);
                 let text = mem.read(args[0].i32() as u32, args[1].i32() as u32)?;
-                self.printed
-                    .push((level, String::from_utf8_lossy(text).into_owned()));
+                let line = String::from_utf8_lossy(text).into_owned();
+                if let Some(tell) = self.on_print.as_mut() {
+                    tell(level, &line);
+                }
+                self.printed.push((level, line));
                 vals(vec![])
             }
             patina_ir::PLAYER_OF => {
@@ -646,6 +656,7 @@ impl<'m> World<'m> {
             cell: Cell::default(),
             bindings,
             printed: Vec::new(),
+            on_print: None,
         };
         let mut m = Machine::new(&c.module, stub);
         m.host.heap = m.heap_base();

@@ -120,6 +120,27 @@ pub struct Guest {
     /// `func(entry: string) -> s64`, given the body's qualified name
     /// (`Greeter.start`).
     pub entry: String,
+    /// The host member the core's `print(…)` writes its line through, by its
+    /// prelude target (`Console.print`, a member that takes one `string`); `None`
+    /// for a host with nowhere to print, whose mods can't link a `print`.
+    pub print: Option<String>,
+    /// How the host keeps the vars a persist modifier marks
+    /// ([`crate::surface::ModifierClass::Persist`]); `None` for a host that keeps
+    /// none, whose mods can't link such a var.
+    pub persist: Option<GuestPersist>,
+}
+
+/// How a host built by the generic backend keeps a persisted var (`host.json`'s
+/// `guest.persist`): two host members, each by its prelude target, called with the
+/// var's key, its unit's and its own name (`Counter.best`). A var is loaded when
+/// the instance makes its unit's frame, and saved after each run that ends.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct GuestPersist {
+    /// `(key: string) -> T?`: the value kept under the key, or none (the var then
+    /// starts at its starting value). `Store.get`.
+    pub load: String,
+    /// `(key: string, value: T)`: keep the value under the key. `Store.set`.
+    pub save: String,
 }
 
 /// A bridged resource a mod's system may read (`resources.frame_clock`).
@@ -282,9 +303,29 @@ impl HostDescription {
                     .map(str::to_string)
                     .ok_or_else(|| format!("host.json: `guest` names no `{name}`"))
             };
+            let persist = match guest.get("persist") {
+                None => None,
+                Some(p) => {
+                    let part = |name: &str| {
+                        p.get(name)
+                            .and_then(|v| v.as_str())
+                            .map(str::to_string)
+                            .ok_or_else(|| format!("host.json: `guest.persist` names no `{name}`"))
+                    };
+                    Some(GuestPersist {
+                        load: part("load")?,
+                        save: part("save")?,
+                    })
+                }
+            };
             out.guest = Some(Guest {
                 world: field("world")?,
                 entry: field("entry")?,
+                print: guest
+                    .get("print")
+                    .and_then(|v| v.as_str())
+                    .map(str::to_string),
+                persist,
             });
         }
         if let Some(features) = j["features"].as_object() {

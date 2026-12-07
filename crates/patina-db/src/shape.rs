@@ -120,8 +120,9 @@ fn var(v: &VarSig, s: &mut Sides) {
         was,
         public,
         held,
+        persist,
     } = v;
-    s.what(&(name, ty, audience, init, was, public));
+    s.what(&(name, ty, audience, init, was, public, persist));
     s.place(name_range);
     // The component a var keeps (`var hill: Zone?`) [M1].
     if let Some((c, at)) = held {
