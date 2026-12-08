@@ -24,9 +24,9 @@ holds one.
   somewhere first. A closure can't hand one over (P0725).
 - **Kept in a map.** A unique struct is kept in flight in a map
   (`var seats: [int: Ticket] = [:]`), taken out with `remove`; not in a plain `var`,
-  since nothing would take it out of one. The generic backend can't keep a unique
-  value between runs yet, so on a data-only host a unique value lives within a run, and
-  a var that would keep one is refused (P0985).
+  since nothing would take it out of one. A data-only host keeps one between runs in
+  its ledger (`guest.ledger`); on a host with no ledger a unique value lives within a
+  run, and a var that would keep one is refused (P0985).
 
 ```patina
 sole struct Key {
@@ -95,7 +95,26 @@ unique, so every rule above holds for it too, and an amount can't be destroyed: 
 burned (P0727).
 
 What a host keeps of an amount, and how a move is drafted and applied, is its own
-backend's: the generic backend has no conserved kinds yet, so a data-only host refuses an
-amount type where it is declared (P0983).
-The toy declares none, so this page has no example of one; Manifold's reference has
-them.
+backend's. The generic backend keeps amounts in the ledger a host names
+(`guest.ledger`, [Conserved amounts: the ledger](../hosts.md#conserved-amounts-the-ledger)):
+each var or map entry that keeps one is a cell, and each run is a transaction, so a run
+that fails puts back what it took. A data-only host with no ledger refuses an amount
+type where it is declared (P0983). The toy keeps a ledger, and its conserved kind is
+`stock`:
+
+```patina
+stock Coins
+
+actor Bank {
+    var vault: Coins = Coins.zero
+
+    on start {
+        vault.merge(Coins.mint(10, reason: "opening"))
+        let fee = vault.split(3) ?? return
+        let tip = fee.split(1)
+        tip.burn("tip")
+        vault.merge(fee)
+        print("the vault holds {vault.value}")
+    }
+}
+```

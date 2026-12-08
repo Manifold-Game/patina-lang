@@ -1,4 +1,4 @@
-# Agnostic core: the final state (2026-12-08, after stages 18, 19 and 21)
+# Agnostic core: the final state (2026-12-08, after stages 18, 19, 19b and 21)
 
 The status page of the [agnostic-core proposal](2026-12-06-agnostic-core.md), whose stage
 log has the detail: every commit, test count and design call. This page says what is
@@ -71,7 +71,9 @@ How a host plugs in:
   resumed by the host, events the host fires, and state carried by name into a new
   build, so a host swaps a running mod's code, and, with `guest.mods`, calls between
   mods, traits across them and `if mod`; with `guest.random`, `guest.find` and
-  `guest.persist`, random numbers, finding carriers, and upgrades across releases.
+  `guest.persist`, random numbers, finding carriers, and upgrades across releases;
+  with `guest.ledger` (stage 19b), conserved amounts and the unique values vars keep,
+  each run a transaction.
 
 [Writing a host](../hosts.md) is the guide, with the toy's and Bevy's READMEs.
 
@@ -87,10 +89,9 @@ How a host plugs in:
   - *waits on another carrier's events, and waiting calls onto another carrier* (P0980,
     P0981): route a fired event to the handles whose paused calls wait for it, and run a
     call onto another carrier as a paused call of the callee's instance;
-  - *conserved amounts, and unique values kept in vars* (P0983, P0985): a
-    `guest.ledger` whose runs are transactions, planned in the stage 19 log entry
-    (a WIT `ledger` interface over the IR's `Conserved` ops, undo nested with `fails`,
-    a sole value a ledger cell of count one);
+  - *moving a ledger's cells when a swap renames or drops the var that keeps an
+    amount* (stage 19b): the cell stays under the old name, kept, not lost; a swap
+    would hand the ledger the old and new names, as it carries the vars by name;
   - *another mod's events* (P0984; before stage 18 a handler of one built and was never
     called): a `guest.mods` member through which the host routes a raised event to each
     loaded mod that hears it, as `fire` does for the host's own;
@@ -106,7 +107,7 @@ How a host plugs in:
     mods;
   - *several mods on Bevy, and in the toy's `patina run`*: Bevy needs mods as assets with
     manifests, routed by its own `calls::Router`; the toy's CLI a project folder of mods.
-- **Decisions not yet proved.** 1 of the core's 149 says `untested` (stage 21 proved 18
+- **Decisions not yet proved.** 1 of the core's 150 says `untested` (stage 21 proved 18
   of 19): a host call's refusal read with the host's reason. *Plan:* a refusal the
   generic backend reads (a member that `refuses`, answered with a `result`, which faults
   at the call's line with the reason), then a toy member that refuses proves it.
@@ -148,6 +149,9 @@ Each is recorded with its reason in the proposal's stage log:
   state belongs to the host.
 - What a generic host can't carry is a lack its backend fills from what `host.json`
   declares, never a rule for one host.
+- A generic host keeps amounts in a ledger it names (`guest.ledger`): every run a
+  transaction, every call that can fail one inside it; a sole struct needs no cell of
+  its own (stage 19b).
 - A member the checker treats specially carries a role in the profile, never a target
   name; a handle type's lifetime is profile data.
 - Before launch, backward compatibility keeps nothing (the owner, 2026-12-07): the formats

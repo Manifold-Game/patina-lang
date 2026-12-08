@@ -169,6 +169,7 @@ scripts that need it, and the link says why.
 | `instances` | `{ "load": fn, "save": fn }` | one copy of each unit per handle ([Instances](#instances)) |
 | `find` | `{ "all"?: fn, "near"?: fn }` | which handles carry a unit, and which of them are near a place ([Finding carriers](#finding-carriers)) |
 | `random` | fn | the host's seeded draw `random(…)` takes its numbers from ([Random numbers](#random-numbers)) |
+| `ledger` | `"pkg:name/interface"` | the interface that keeps conserved amounts and the unique values vars keep, with each run a transaction ([Conserved amounts: the ledger](#conserved-amounts-the-ledger)) |
 | `tasks` | `{ "resume", "wake", "rate", "cancel" }` | how paused calls are resumed ([Paused calls](#paused-calls)) |
 | `snapshot` | `{ "save": export, "load": export }` | the exports a host of singletons saves and loads a mod's whole state through |
 | `fire` | an export | the export the host fires its own events through ([Events the host fires](#events-the-host-fires)) |
@@ -387,6 +388,53 @@ host that replays or predicts runs draws from a seed, so a run draws the same nu
 each time; the toy keeps a count of its draws and mixes it with its seed and the site.
 `random(in: 1..6)`, `random(in: 0.0..1.0)` and `random(from: list)` all draw through it.
 Without `guest.random`, a call of `random` is refused at the call (P0982).
+
+## Conserved amounts: the ledger
+
+`guest.ledger` names a WIT interface (`"toy:host/ledger"`) that keeps a mod's amounts,
+and the unique values its vars keep, outside any one run. Its ten functions have fixed
+names and shapes:
+
+```wit
+interface ledger {
+    begin: func();
+    end: func(keep: bool) -> bool;
+    mint: func(kind: string, count: s64, reason: string) -> u32;
+    take: func(handle: u64, cell: string, count: s64) -> option<u32>;
+    put: func(handle: u64, cell: string, held: u32);
+    value: func(handle: u64, cell: string) -> s64;
+    split: func(held: u32, count: s64) -> option<u32>;
+    merge: func(into: u32, other: u32);
+    burn: func(held: u32, reason: string);
+    held-value: func(held: u32) -> s64;
+}
+```
+
+- **Cells.** Each var that keeps an amount is a cell, named `<Unit>.<var>`
+  (`Bank.vault`); a map's value is a cell of its own, `<Unit>.<var>/<key>`, and
+  `<Unit>.<var>/<key>/<field>` for an amount inside a struct the map keeps. `handle` is
+  the run's handle, 0 on a host of singletons. The names are the mod's own: a host that
+  loads several mods keeps each mod's cells apart (the toy writes `bank::Bank.vault`).
+- **Held values.** What a run holds (a minted amount, one taken out of a cell, one split
+  off) is a handle the host gives, from 1. A held value lives until the outermost run
+  ends, and crosses a call between mods as it is. `merge` and `burn` spend one; a spent
+  or unknown handle is the module's error, and the host traps the run.
+- **Transactions.** Each run is one: `begin` comes before its code and `end(true)`
+  after the handlers of what it raised, before its vars are kept. Each call that can
+  fail is one inside it, ended with whether it failed, so a failed call between mods
+  undoes only its own part. The outermost `end(true)` answers false when the run still
+  holds a value, which it would lose: the host undoes the whole run and the module
+  traps. A run that traps is the host's to undo (the toy keeps a copy at each `begin`;
+  a host with a large ledger keeps a journal). `take` and `split` answer none when the
+  cell or value holds less than asked, which is the `fails` of a var's split; the role
+  `conserved_error` names the error it fails with (the toy's `StockError`).
+- **What it keeps.** An amount as a var's own value or a map's value; a unique struct
+  in a map's entry (its plain fields are kept in the module's bytes, its amounts in
+  cells, and the checker alone keeps it whole). `mint` and `burn` pass the kind and the
+  reason for a host that audits them.
+
+Without `guest.ledger`, an amount type is refused where it is declared (P0983), and a
+var that would keep a unique value at the var (P0985).
 
 ## Paused calls
 
@@ -675,8 +723,10 @@ script that checks links:
   offers one by distance (P0989);
 - hear another mod's event (P0984), or call a function of another mod that waits
   (P0980);
-- draw random numbers without `guest.random` (P0982), or keep conserved amounts (P0983);
-- keep a unique value in a var between runs (P0985);
+- draw random numbers without `guest.random` (P0982), or keep conserved amounts without
+  `guest.ledger` (P0983);
+- keep a unique value in a var between runs without `guest.ledger`, or a trait value
+  in one at all (P0985);
 - run an `upgrade` without `guest.persist`, on a host of `instances`, or in a unit
   that marks no persisted var (P0986: a running mod's vars are carried by name and
   widening alone, never through an upgrade);

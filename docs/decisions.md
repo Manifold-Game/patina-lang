@@ -376,7 +376,7 @@ toy host's `decisions` test checks every one.
 - A unique struct is held as an amount is: a copy is P0721, and one never handed on
   "would vanish here". `destroy()` spends one; a struct holding a counted unique value
   isn't destroyed (P0727), and a unique struct isn't kept in a plain `var` (P0407),
-  since nothing takes it out of one. It is kept in flight and in a map's entry. <!-- proof: conformance conformance/core/mistakes/sole_kept.pta; error P0721; error P0407 -->
+  since nothing takes it out of one. It is kept in flight and in a map's entry. <!-- proof: conformance conformance/core/sole_kept.pta; error P0721; error P0407 -->
 
 ## Lists
 
@@ -611,6 +611,12 @@ toy host's `decisions` test checks every one.
   declares, never a rule for one host; until it is filled, the checker refuses each where
   the script writes it (P0980 to P0989) [decided under the owner's delegation,
   2026-12-07]. <!-- proof: error P0982; error P0985; error P0986; error P0987; test crates/patina-link/tests/generic_reach_limits.rs::a_wait_for_an_event_of_another_carriers_unit_is_refused_at_the_event -->
+- A generic host keeps conserved amounts and the unique values its vars keep in a ledger
+  its `host.json` names (`guest.ledger`, a WIT interface of ten fixed functions). Every
+  run is a transaction, and every call that can fail one inside it, so a failed call
+  between mods undoes only its own part; a run that would end still holding a value is
+  undone and traps. A host without a ledger refuses amounts (P0983) and unique values in
+  vars (P0985) [stage 19b, 2026-12-08]. <!-- proof: conformance conformance/core/stocks.pta; conformance conformance/core/stock_undone.pta; conformance conformance/core/stock_lost.pta; conformance conformance/mods/stocks.pta; test crates/patina-link/tests/generic_limits.rs::a_ledger_keeps_amounts_and_unique_values -->
 
 ## Saved state across versions
 
