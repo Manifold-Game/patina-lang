@@ -1,0 +1,40 @@
+// Order: things are worked out left to right as written (operands, arguments, list
+// items, a struct literal's fields), and a value is what it was when it was worked
+// out. In `x op= e`, `e` is worked out first, then `x` is read.
+// run: call Order.go
+
+struct Pair {
+    a: int
+    b: int
+}
+
+actor Order {
+    var n = 1
+
+    fn note(k: int) -> int {
+        print("worked out {k}")
+        return k
+    }
+
+    fn bump() -> int {
+        n += 10
+        return 1
+    }
+
+    fn three(x: int, y: int, z: int) -> int {
+        return x * 100 + y * 10 + z
+    }
+
+    fn go() -> int {
+        let sum = note(1) + note(2) * note(3)
+        let called = three(note(4), y: note(5), z: note(6))
+        let items = [note(7), note(8), note(9)]
+        let p = Pair(b: note(11), a: note(10))
+        print("sum {sum} called {called} items {items.count} pair {p.a} {p.b}")
+        let early = n + bump()
+        print("early {early}, n {n}")
+        n += bump()
+        print("compound n {n}")
+        return n
+    }
+}

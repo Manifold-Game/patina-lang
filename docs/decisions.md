@@ -99,7 +99,7 @@ toy host's `decisions` test checks every one.
   other [decided under the owner's delegation, 2026-11-11]. <!-- proof: conformance conformance/core/wait_event.pta -->
 - An event a unit emits reaches handlers in its own mod, and handlers in other mods only
   when it is a `pub event`, since across mods only `pub` things exist (X4) [decided under
-  the owner's delegation, 2026-11-10]. <!-- proof: untested a `pub event` heard by another mod on the toy -->
+  the owner's delegation, 2026-11-10]. <!-- proof: test crates/patina-toy/tests/mods_and_files.rs::another_mod_hears_a_pub_event_and_not_a_private_one; conformance conformance/core/events.pta -->
 - Event parameters are matched by position. The name is the handler's; an optional type
   filters, and the most specific handler runs, none if nothing fits. A value of the
   mod's own events narrows as a host event's does [built 2026-12-05]. <!-- proof: error P0503 -->
@@ -129,7 +129,7 @@ toy host's `decisions` test checks every one.
   struct literal's fields. A value is what it was when it was worked out, so a later
   operand that changes a local does not change an earlier one. In `x op= e`, `e` is
   worked out first; then `x` is read and the operator applied, so `x` is never held
-  across a call or a wait [decided under the owner's delegation, 2026-11-11]. <!-- proof: untested the order of operands -->
+  across a call or a wait [decided under the owner's delegation, 2026-11-11]. <!-- proof: conformance conformance/core/order.pta -->
 - A call onto another unit sees what the caller has done so far, and the caller sees what
   the call did, its changes to the caller's own unit included. A call that fails leaves
   both as they were before it [decided under the owner's delegation, 2026-11-13]. <!-- proof: test crates/patina-link/tests/generic_remote.rs::a_call_that_comes_back_to_the_callers_own_carrier_sees_and_keeps_its_changes -->
@@ -149,12 +149,12 @@ toy host's `decisions` test checks every one.
   may stand; anywhere else it is P0902. <!-- proof: test crates/patina-syntax/tests/src/lex_test.rs::quantities_and_errors; error P0902 -->
 - `2/s` is a rate: a number over a time is a rate, a number over a rate is a time, and a
   rate times a time is a number [decided under the owner's delegation, 2026-11-14]. Rates
-  take any time unit (`30/min`, `5/h`, `5m/min`). <!-- proof: untested rates over each time unit; error P0902 -->
+  take any time unit (`30/min`, `5/h`, `5m/min`). <!-- proof: conformance conformance/core/rates.pta; error P0902 -->
 - `+=`, `-=`, `*=` and `/=` exist; `++` and `--` don't [C6]. <!-- proof: test crates/patina-syntax/tests/src/lib_test.rs::rejected_syntax_is_refused -->
 - `round(x)`, `floor(x)` and `ceil(x)` make a plain float a whole number; `round` takes
   halves away from zero, exactly, for every float. A quantity is made plain first
   (`round(t / 1s)`), and a value past the largest int saturates [decided under the
-  owner's delegation, 2026-11-11]. <!-- proof: untested rounding at the edges -->
+  owner's delegation, 2026-11-11]. <!-- proof: conformance conformance/core/rounding.pta -->
 - `/` always divides exactly: `7 / 2` is 3.5. Whole-number division is `div` (`//` is a
   comment) and the remainder is `%`; both round down, towards minus infinity, so
   `-1 div 16` is -1 and `-1 % 16` is 15 and grid maths works at negative coordinates. A
@@ -224,9 +224,9 @@ toy host's `decisions` test checks every one.
   (P0719) [decided under the owner's delegation, 2026-11-14; decided by the owner,
   2026-11-20]. <!-- proof: test crates/patina-ir/tests/match_full.rs::literal_arms_take_their_values; test crates/patina-ir/tests/match_full.rs::patterns_inside_a_cases_values_test_and_name_them; test crates/patina-ir/tests/match_full.rs::what_a_match_in_full_refuses; error P0717; error P0903 -->
 - A case's values may have defaults (`failed(reason: Fail = .other)`), so `.failed` is
-  `.failed(.other)` [decided under the owner's delegation, 2026-11-16]. <!-- proof: untested a case's default values on the toy -->
+  `.failed(.other)` [decided under the owner's delegation, 2026-11-16]. <!-- proof: conformance conformance/core/case_defaults.pta -->
 - An enum value's `.name` is its case as people read it: `red` is "Red", `in_out` is
-  "In out" [decided under the owner's delegation, 2026-11-11]. <!-- proof: untested `.name` on the toy -->
+  "In out" [decided under the owner's delegation, 2026-11-11]. <!-- proof: conformance conformance/core/enum_names.pta -->
 
 ## Failure
 
@@ -242,7 +242,7 @@ toy host's `decisions` test checks every one.
 - Every host call's answer is read: a refusal fails the run at the line, with what was
   refused and the host's reason. A host may declare an answer that is no refusal, and
   then the call returns normally [decided under the owner's delegation, 2026-11-10 and
-  2026-11-13]. <!-- proof: untested a host's refusal on the toy -->
+  2026-11-13]. <!-- proof: untested a refusal on a generic host, whose backend reads no refusal with its reason yet (the profile's `sited` members are Manifold's backend's alone) -->
 - Write failing functions check-first. It is reliable, because nothing runs between a
   check and the action [A2]. <!-- proof: no-code a way of writing code -->
 - Undoing is the safety net. A function that fails leaves no trace: its changes, and those
@@ -267,13 +267,13 @@ toy host's `decisions` test checks every one.
   time goes on; going away cancels nothing, so no `defer` runs. Back after its time, the
   call wakes once and doesn't catch up: its next wait counts from then. An event raised
   while it was away isn't seen. `on every` keeps its place in its interval and never runs
-  twice to make up [accepted 2026-11-10]. <!-- proof: untested an owner away and back on the toy -->
+  twice to make up [accepted 2026-11-10]. <!-- proof: conformance conformance/core/away.pta; test crates/patina-ir/tests/proofs_kept.rs::an_owner_away_and_back_wakes_its_call_once_and_its_next_wait_counts_from_then -->
 - Calling a function that waits makes the caller wait. `start f()` runs it alongside
   instead and returns a `Task` you can keep and `cancel()`. A unit's tasks stop when it
   goes away [M3]. Starting a function that doesn't wait is an error, since it would be
   the same as calling it [decided under the owner's delegation, 2026-11-11]. <!-- proof: conformance conformance/core/tasks.pta; test crates/patina-link/tests/generic_tasks.rs::a_started_task_runs_until_cancelled; error P0813 -->
 - A call that waits may be nested 32 deep; the call that would make a 33rd frame fails
-  at that call [decided under the owner's delegation, 2026-11-13]. <!-- proof: untested the 33rd frame -->
+  at that call [decided under the owner's delegation, 2026-11-13]. <!-- proof: conformance conformance/core/deep_waits.pta -->
 - `wait until condition` pauses until the condition is true. It checks the condition
   first and doesn't pause when it already holds. A backend rechecks it only when
   something it reads changes where it can tell, and once a tick otherwise [T6; decided
@@ -311,7 +311,7 @@ toy host's `decisions` test checks every one.
   [decided under the owner's delegation, 2026-11-11 and 2026-11-13]. <!-- proof: test crates/patina-db/tests/proofs_b_waits.rs::two_waits_of_one_function_with_one_id_stop_the_build -->
 - A resumed call whose saved frame matches none of its function's waits fails the run;
   it never runs from the function's first line. A task cancelled before its first lines
-  run never runs them [decided under the owner's delegation, 2026-11-11]. <!-- proof: untested a frame that matches no wait -->
+  run never runs them [decided under the owner's delegation, 2026-11-11]. <!-- proof: test crates/patina-ir/tests/proofs_kept.rs::a_frame_that_matches_no_wait_fails_the_run_and_never_runs_the_first_line; conformance conformance/core/cancel_first.pta -->
 - A wait stands on a line of its own: a statement, or a `let`, assignment or `return`
   value (`let winner = wait first { … }`), anywhere in blocks, or at the top of an arm
   of a `match` or `wait first` that is itself such a statement; never inside an
@@ -361,9 +361,9 @@ toy host's `decisions` test checks every one.
   O7; the core's since 2026-12-06]. <!-- proof: error P0983 -->
 - `split` of a value the run holds can't fail: asking for more than it holds fails the
   run at the line, with both numbers. `split` of a `var` keeps `fails` [decided by the
-  owner, 2026-11-15]. <!-- proof: untested a run's `split` on a host that keeps amounts; error P0703 -->
+  owner, 2026-11-15]. <!-- proof: test crates/patina-ir/tests/proofs_kept.rs::a_runs_split_of_more_than_it_holds_fails_the_run_with_both_numbers; error P0703 -->
 - None of an amount is a value of its own: a split of 0 gives it at once, and a merge or
-  burn of it does nothing [decided under the owner's delegation, 2026-11-15]. <!-- proof: untested an amount of 0 on a host that keeps amounts -->
+  burn of it does nothing [decided under the owner's delegation, 2026-11-15]. <!-- proof: test crates/patina-ir/tests/proofs_kept.rs::an_amount_of_nothing_splits_merges_and_burns_to_no_change -->
 - A function's parameter of a unique type takes what it is given, always: the body must
   hand it on, on every path, or it "would vanish". The mode is never worked out from the
   body, since then editing a `pub fn`'s body could change what another mod compiled
@@ -418,9 +418,9 @@ toy host's `decisions` test checks every one.
   P0903 [built 2026-12-01]. <!-- proof: test crates/patina-ir/tests/lists_values.rs::sort_by_is_stable_and_matches_rust; test crates/patina-ir/tests/lists_values.rs::sort_by_strings_floats_and_map; test crates/patina-ir/tests/lists_values.rs::what_list_changes_refuse; error P0903; test crates/patina-ir/tests/proofs_b_time.rs::sort_by_puts_a_nan_last_and_orders_quantities_and_moments; test crates/patina-ir/tests/proofs_b_time.rs::sort_by_refuses_an_enum_key -->
 - A `for` over a list may `wait` inside it, and goes on over the list as it was when it
   began; over a list of a host's handles it may not, since one gone while it waits would
-  move the items after it [decided by the owner, 2026-11-20]. <!-- proof: untested a list of handles in a loop that waits -->
+  move the items after it [decided by the owner, 2026-11-20]. <!-- proof: test crates/patina-ir/tests/proofs_kept.rs::a_loop_over_handles_may_not_wait_and_one_over_numbers_may; error P0819 -->
 - `upgrade(old)` can't read an older list, map or handle var, and says so with words
-  [decided by the owner, 2026-11-20]. <!-- proof: untested on a host that keeps older copies -->
+  [decided by the owner, 2026-11-20]. <!-- proof: test crates/patina-toy/tests/kept_state.rs::an_upgrade_cant_read_an_older_list_or_map_and_says_so; error P0963 -->
 
 ## Maps
 
@@ -442,7 +442,7 @@ toy host's `decisions` test checks every one.
   by the owner, 2026-11-20]. <!-- proof: error P0920; test crates/patina-ir/tests/maps_values.rs::maps_are_values; test crates/patina-ir/tests/map_index.rs::narrowed_keys_are_found_by_their_lasting_id; test crates/patina-ir/tests/maps_values.rs::a_map_and_its_copies_match_an_ordered_map; test crates/patina-ir/tests/maps.rs::what_a_map_is_not; error P0903; test crates/patina-ir/tests/maps_values.rs::a_loop_over_a_map_that_waits_is_refused -->
 - A map written out with entries (`[1: "a", 2: "b"]`) is typed by the map wanted, else
   by its first entry, and its entries go in in written order. A repeated key is no
-  error: the later value replaces the earlier and keeps its place, as `m[k] = v` would. <!-- proof: untested a repeated key written out -->
+  error: the later value replaces the earlier and keeps its place, as `m[k] = v` would. <!-- proof: conformance conformance/core/map_repeated.pta -->
 
 ## Ranges
 
@@ -482,7 +482,7 @@ toy host's `decisions` test checks every one.
 
 - A file may declare `fn` and `let` at its top, beside its items. Any of the mod's code
   calls such a function and reads such a constant by its bare name, from any file [D4;
-  decided under the owner's delegation, 2026-12-02]. <!-- proof: untested a top-level function on the toy -->
+  decided under the owner's delegation, 2026-12-02]. <!-- proof: conformance conformance/core/top_level.pta; test crates/patina-toy/tests/mods_and_files.rs::a_top_level_function_and_constant_are_read_from_another_file -->
 - The closest name wins: a local, then the unit's (or struct's) own member, then the top
   of the files, then the host's. A top-level function may not take the name of one of
   the language's own (`min`, `max`, `random`, `print`, `round`, …): that is P0420 where it
@@ -516,7 +516,7 @@ toy host's `decisions` test checks every one.
   move rules, since they may change things. <!-- proof: error P0720 -->
 - `extend T { fn … }` adds functions to a host's type or a struct within a mod: inside,
   the value is `self` and the type's functions are called bare; outside they are called
-  on a value like the type's own [decided under the owner's delegation, 2026-11-11]. <!-- proof: untested `extend` on the toy -->
+  on a value like the type's own [decided under the owner's delegation, 2026-11-11]. <!-- proof: conformance conformance/core/extend.pta -->
 - A trait's default function is compiled into each offerer that leaves it out, as its
   own function, and is checked once, in the trait, against the trait alone. A trait's
   events are the offerer's own [decided under the owner's delegation, 2026-11-14]. <!-- proof: conformance conformance/core/traits.pta -->
@@ -631,7 +631,7 @@ toy host's `decisions` test checks every one.
   when the cases are the release's, else the released enum, a type of its own named
   `Weather as saved`, whose cases are compared with `==`. Reading an old case as today's
   enum would have no case for one the release removed, which is what an upgrade most
-  often handles [O5; decided under the owner's delegation, 2026-11-22]. <!-- proof: untested on a host that keeps older copies -->
+  often handles [O5; decided under the owner's delegation, 2026-11-22]. <!-- proof: test crates/patina-toy/tests/kept_state.rs::an_old_enum_var_reads_as_the_case_its_release_saved -->
 - An enum case renamed is written `rain was drizzle`; several old names, newest first,
   go in brackets (`storm was [gale, squall]`), since commas separate cases. A struct
   renamed is written `struct Gather: Task was Collect`, after its traits. An old name
@@ -640,7 +640,7 @@ toy host's `decisions` test checks every one.
 - A save that a running program can't take live still compiles and is written; the
   compiler says so at the line, as a warning, comparing with the last build of the
   session, else with the shape ledger [decided under the owner's delegation,
-  2026-11-11]. <!-- proof: untested on a host that versions kept state -->
+  2026-11-11]. <!-- proof: test crates/patina-toy/tests/kept_state.rs::a_save_that_cant_be_taken_live_is_written_with_a_warning -->
 
 ## Debugging
 

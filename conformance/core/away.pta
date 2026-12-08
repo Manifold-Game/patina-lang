@@ -1,0 +1,38 @@
+// A paused call waits with its owner. While the owner is away (the toy takes the
+// actors' carrier away for ticks 3 to 12) nothing of it runs and time goes on; going
+// away cancels nothing, so no `defer` runs. Back after its time, the call wakes once
+// and doesn't catch up: its next wait counts from then. An event raised while it was
+// away isn't seen, and `on every` keeps its place in its interval, never running
+// twice to make up.
+// run: ticks 22, away 3 12, fire 6 knock 1 ada, fire 15 knock 2 bo
+
+actor Walker {
+    var steps = 0
+
+    fn walk() {
+        defer {
+            print("walk ends at {clock.now()}")
+        }
+        print("set off at {clock.now()}")
+        wait 0.5s
+        steps += 1
+        print("step {steps} at {clock.now()}")
+        wait 0.5s
+        steps += 1
+        print("step {steps} at {clock.now()}")
+    }
+
+    fn listen() {
+        let k = wait knock
+        print("heard {k.who} at {clock.now()}")
+    }
+
+    on start {
+        start walk()
+        start listen()
+    }
+
+    on every 4t {
+        print("every 4t at {clock.now()}")
+    }
+}

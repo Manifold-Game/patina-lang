@@ -1,0 +1,25 @@
+// A map written out with entries goes in in written order; a repeated key is no
+// error: the later value replaces the earlier and keeps its place, as `m[k] = v`
+// would.
+// run: call Dict.go
+
+actor Dict {
+    fn go() -> int {
+        let m = [3: "c", 1: "a", 3: "z", 2: "b"]
+        var said = ""
+        for k, v in m {
+            said = "{said} {k}={v}"
+        }
+        print("count {m.count}:{said}")
+        var n: [string: int] = [:]
+        n["x"] = 1
+        n["y"] = 2
+        n["x"] = 9
+        var same = ""
+        for k, v in n {
+            same = "{same} {k}={v}"
+        }
+        print("by assignment:{same}")
+        return m.count
+    }
+}

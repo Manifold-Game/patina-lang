@@ -1,0 +1,37 @@
+// `extend T { fn … }` adds functions to a host's type or a struct within a mod:
+// inside, the value is `self` and the type's functions are called bare; outside they
+// are called on a value like the type's own.
+// run: call Shop.go
+
+struct Price {
+    cents: int
+
+    fn whole() -> int {
+        return cents div 100
+    }
+}
+
+extend Price {
+    fn doubled() -> Price {
+        return Price(cents: cents * 2)
+    }
+
+    fn label() -> string {
+        return "{whole()}.{self.cents % 100}"
+    }
+}
+
+extend Clock {
+    fn later(by: int) -> int {
+        return now() + by
+    }
+}
+
+actor Shop {
+    fn go() -> int {
+        let p = Price(cents: 1250)
+        print("{p.label()} doubled {p.doubled().label()}")
+        print("later {clock.later(by: 5)}")
+        return p.doubled().whole()
+    }
+}
