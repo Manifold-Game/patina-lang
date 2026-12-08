@@ -1,0 +1,59 @@
+// Saved state across versions: a struct's new field starts at its default (its
+// starting value), a case's new value at its default; a case renamed (`rain was
+// drizzle`) and a struct renamed (`struct Spot was Post`) keep what was saved under
+// the old name.
+// run: ticks 1, swap 1, call Den.report
+
+enum Weather { sun, drizzle }
+
+enum Mood { calm, cross }
+
+enum Job { idle, carry(load: int) }
+
+struct Post {
+    x: int
+}
+
+actor Den {
+    var at: Post? = none
+    var sky: Weather = .sun
+    var job: Job = .idle
+
+    on tick {
+        at = Post(x: 2)
+        sky = .drizzle
+        job = .carry(load: 3)
+    }
+}
+// next version
+enum Weather { sun, storm was [gale, squall], rain was drizzle }
+
+enum Mood { calm, cross }
+
+enum Job { idle, haul(load: int, far: int = 7) was carry }
+
+struct Spot was Post {
+    x: int
+    rooms: int = 4
+    name: string = "den"
+    mood: Mood = .cross
+    tag: int? = none
+}
+
+actor Den {
+    var at: Spot? = none
+    var sky: Weather = .sun
+    var job: Job = .idle
+
+    fn report() -> int {
+        if let s = at {
+            print("x {s.x}, {s.rooms} rooms, {s.name}, {s.mood}, tag {s.tag ?? -1}")
+        }
+        print("sky {sky}")
+        match job {
+            .haul(load, far) => print("haul {load} {far}")
+            .idle => print("idle")
+        }
+        return 0
+    }
+}

@@ -25,9 +25,10 @@ A host's types, functions and events are declared in its **prelude**, a `.pta` f
 ([A host's words](host-words.md#the-prelude)). The toy's is
 [`hosts/toy/toy.pta`](../../hosts/toy/toy.pta).
 
-A mod's own type may take the name of one of the host's: in the mod's code the name is
-the mod's, so a name the host gains later never breaks it. Only the language's own
-types, and a host's handle types, can't be taken (P0404).
+A mod's own type may take the name of one of the host's, a handle type (the toy's
+`Spot`) included: in the mod's code the name is the mod's, so a name the host gains later
+never breaks it, and the host's is written with the host's qualifier (`toy.Spot`). Only
+the language's own types can't be taken (P0404).
 
 ## Numbers
 

@@ -10588,7 +10588,7 @@ impl Cx<'_> {
         args: &[ast::Arg<'_>],
         range: TextRange,
     ) -> Expr {
-        // A list, a trait's struct or a `ref` in it: only a data file gives one here.
+        // A trait's struct or a `ref` in it: only a data file gives one here.
         if sig.from_data_only() {
             for a in args {
                 if let Some(v) = a.value() {
@@ -10602,7 +10602,7 @@ impl Cx<'_> {
                     name.range,
                     format!("a `{sname}` comes from data in this compiler: code reads one, and can't write one"),
                 )
-                .help("it holds a list, a trait's struct or a `ref`, which only a data file fills")
+                .help("it holds a trait's struct or a `ref`, which only a data file fills")
             }));
             return error_expr(range);
         }

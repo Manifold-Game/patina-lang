@@ -1,0 +1,18 @@
+// Files and names: a mod's own type may take the name of one of the host's types, a
+// handle type (`Spot`) included. Inside the mod the mod's type wins, and the host's
+// is reached with the host's qualifier (`toy.Spot`).
+// run: call Counter.go
+
+struct Spot { x: int }
+
+actor Counter {
+    fn here(s: toy.Spot) -> int { return 1 }
+    fn go() -> int {
+        var n = 0
+        for s in world.all(Counter) {
+            n += here(s)
+        }
+        let mine = Spot(x: 3)
+        return n + mine.x
+    }
+}

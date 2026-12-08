@@ -1,0 +1,11 @@
+~ `Den.at.rooms` is new: it starts at its starting value
+~ `Den.at.name` is new: it starts at its starting value
+~ `Den.at.mood` is new: it starts at its starting value
+~ `Den.at.tag` is new: it starts at its starting value
+~ `Den.sky` saved as `drizzle` is `rain` now
+~ `Den.job` saved as `carry` is `haul` now
+~ `Den.job.haul.far` is new: it starts at its starting value
+x 2, 4 rooms, den, Cross, tag -1
+sky Rain
+haul 3 7
+= 0

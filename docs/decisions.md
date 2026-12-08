@@ -29,7 +29,7 @@ toy host's `decisions` test checks every one.
   is. Only the language's own words stay reserved (P0404). This replaced a rule under
   which any name a host gained could break a mod that was fine the day before [decided
   under the owner's delegation, 2026-11-14; the qualifier the owner's decision,
-  2026-12-04; enums, structs and traits built 2026-12-05]. <!-- proof: error P0404 -->
+  2026-12-04; enums, structs and traits built 2026-12-05; handle types 2026-12-08]. <!-- proof: error P0404; conformance conformance/core/host_type_name.pta -->
 - A function cannot be named like an event its unit handles [decided under the owner's
   delegation, 2026-11-13]. <!-- proof: error P0416 -->
 - A name that code reads bare (a local, a setting, a var, a function, a `needs` name, an
@@ -195,7 +195,8 @@ toy host's `decisions` test checks every one.
   `T?` is wanted is there, and `if let`, `??` (with a value, `return` or `fail`) and `?.`
   read one. Underneath, a `T?` whose `T` has a value it never takes (a task's id 0, an
   enum's -1) is carried as a `T`; any other carries whether it is there first [decided
-  under the owner's delegation, 2026-11-11 and 2026-11-13]. <!-- proof: conformance conformance/core/optionals.pta; test crates/patina-ir/tests/optional_vars.rs::optional_vars_are_written_and_read -->
+  under the owner's delegation, 2026-11-11 and 2026-11-13]. A struct's field may be
+  optional wherever the struct is kept [the audit's fixes, 2026-12-08]. <!-- proof: conformance conformance/core/optionals.pta; conformance conformance/core/struct_fields.pta; test crates/patina-ir/tests/optional_vars.rs::optional_vars_are_written_and_read -->
 - `match` uses `=>`, `none =>` and `else =>`. Matching on a name narrows it in each arm.
   `match` can produce a value. The formatter aligns a run of arms' arrows, `else =>`
   included; an arm much wider than the others starts a new run, as gofmt does: two arms
@@ -403,10 +404,10 @@ toy host's `decisions` test checks every one.
   the same on every host, and nothing traps at run time. `s[i]` is a `string?`, the
   character at index `i` from 0 [decided by the owner, 2026-11-20 and 2026-12-05]. <!-- proof: test crates/patina-ir/tests/strings.rs::every_operation_agrees_with_rusts_strings; test crates/patina-ir/tests/strings.rs::any_bytes_are_read_inside_and_never_trap; test crates/patina-ir/tests/strings.rs::a_string_is_asked_in_its_own_words; test crates/patina-ir/tests/strings.rs::each_operation_on_cases_picked_by_hand; test crates/patina-fuzz/tests/regressions.rs::a_string_is_indexed_by_character_on_every_path; error P0918 -->
 - A list is written out anywhere and is kept: in a `var`, across a `wait`, and handed to
-  a task. A kept list holds at most 65,536 items. A `..T` parameter (`fn min(values:
+  a task, and in a struct's field built in code. A kept list holds at most 65,536 items. A `..T` parameter (`fn min(values:
   ..int)`) is a list of its arguments, taken by a unit's and a struct's functions only
   [decided under the owner's delegation, 2026-11-14 and 2026-11-16; decided by the
-  owner, 2026-11-20]. <!-- proof: test crates/patina-ir/tests/variadics.rs::values_given_bare_are_the_list_inside; error P0319 -->
+  owner, 2026-11-20]. <!-- proof: test crates/patina-ir/tests/variadics.rs::values_given_bare_are_the_list_inside; error P0319; conformance conformance/core/struct_fields.pta -->
 - `xs[i]` counts from 0 and gives a `T?`, `none` outside the list. `xs[i] = v` and
   `insert(v, at: i)` fail the run at the line when the place is outside the list;
   `remove(at: i)` gives the item, or `none`. A list changes by `add`, `insert`,
@@ -635,7 +636,9 @@ toy host's `decisions` test checks every one.
   `T?`) converts automatically [O5]. A rename is written `var load = 0.0 was
   items_on_belt`. A struct is carried field by field, each field as a var is, and an
   enum by its case's name, a case's values as fields; a case the enum lost starts again
-  [stage 19, decided under the owner's delegation, 2026-12-08]. <!-- proof: conformance conformance/core/swap_vars.pta; conformance conformance/core/swap_parts.pta; test crates/patina-db/tests/src/reload_test.rs::kinds_convert_as_the_engine_converts_them; error P0966 -->
+  [stage 19, decided under the owner's delegation, 2026-12-08]. A field or a case's
+  value the saved one lacks starts at its default, its starting value [the audit's
+  fixes, 2026-12-08]. <!-- proof: conformance conformance/core/swap_vars.pta; conformance conformance/core/swap_parts.pta; conformance conformance/core/swap_renames.pta; test crates/patina-db/tests/src/reload_test.rs::kinds_convert_as_the_engine_converts_them; error P0966 -->
 - Anything else is handled in `upgrade(old) { … }`, which runs once per kept copy from
   an older release, reads old fields as maybe-nothing (`if let` or `??`), only assigns
   this unit's vars and can't reach the world, call, emit, wait, start or fail. Nothing is
@@ -656,7 +659,8 @@ toy host's `decisions` test checks every one.
   go in brackets (`storm was [gale, squall]`), since commas separate cases. A struct
   renamed is written `struct Gather: Task was Collect`, after its traits. An old name
   can't be a name in use now (P0976) or be given twice (P0977) [O5, Q7; decided under the
-  owner's delegation, 2026-11-21]. <!-- proof: error P0976; error P0977 -->
+  owner's delegation, 2026-11-21]. A value saved under an old name is carried as the
+  case or struct it was renamed to [the audit's fixes, 2026-12-08]. <!-- proof: error P0976; error P0977; conformance conformance/core/swap_renames.pta -->
 - A save that a running program can't take live still compiles and is written; the
   compiler says so at the line, as a warning, comparing with the last build of the
   session, else with the shape ledger [decided under the owner's delegation,

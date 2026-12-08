@@ -21,6 +21,7 @@
 use patina_ir::build::{FnBuilder, i32c, i64c, l};
 use patina_ir::frame::SLOT;
 use patina_ir::{BinOp, Inst, Local, MemTy, UnOp, ValTy, runtime};
+use patina_sema::items::Const;
 use patina_sema::{HostPrelude, Ty};
 
 use super::{FIND, RECORD_HEAD};
@@ -50,6 +51,23 @@ fn cases(i: u16, prelude: &HostPrelude) -> Vec<String> {
         .get(usize::from(i))
         .map(|e| e.cases.clone())
         .unwrap_or_default()
+}
+
+/// Whether `name`, a saved case's key, is case `case` of enum `enum_name`: its
+/// own name's key or an old name's (`rain was drizzle`).
+fn is_case(
+    b: &mut FnBuilder,
+    name: Local,
+    prelude: &HostPrelude,
+    enum_name: &str,
+    case: &str,
+) -> Local {
+    let is = b.bin64(BinOp::Eq, l(name), i64c(carry::key(case) as i64));
+    for old in carry::case_was(prelude, enum_name, case) {
+        let was = b.bin64(BinOp::Eq, l(name), i64c(carry::key(&old) as i64));
+        b.assign(is, patina_ir::Expr::Bin(BinOp::Or, ValTy::I32, l(is), l(was)));
+    }
+    is
 }
 
 /// The cells the fields take.
@@ -174,7 +192,7 @@ fn encode_fields(
 /// the slot at `offset`, advancing both: a struct field by field, each from the
 /// record of its name; an enum by its case's name. A field no record holds, a field
 /// saved as a type it doesn't take, and a case `ty` doesn't have keep the cells'
-/// starting value.
+/// starting value, a struct's field or a case's value with a default its default.
 pub fn decode(
     b: &mut FnBuilder,
     ty: Ty,
@@ -185,14 +203,24 @@ pub fn decode(
 ) {
     let at = |k: u32| offset + SLOT * k;
     match ty {
-        Ty::Struct(s) => decode_fields(b, &s.fields, prelude, (p, f), offset, k),
+        Ty::Struct(s) => {
+            let defaults = prelude
+                .struct_of(ty)
+                .map(|sig| sig.defaults.clone())
+                .unwrap_or_default();
+            decode_fields(b, (&s.fields, &defaults), prelude, (p, f), offset, k)
+        }
         Ty::Enum(i) => {
             let name = b.load(MemTy::I64, l(p), 0);
             let len = b.load(MemTy::I32, l(p), 8);
             advance(b, p, i32c(12));
             advance(b, p, l(len));
+            let enum_name = prelude
+                .enums
+                .get(usize::from(i))
+                .map_or(String::new(), |e| e.name.clone());
             for (ci, case) in cases(i, prelude).iter().enumerate() {
-                let is = b.bin64(BinOp::Eq, l(name), i64c(carry::key(case) as i64));
+                let is = is_case(b, name, prelude, &enum_name, case);
                 b.if_(l(is), |b| {
                     b.store(MemTy::I32, l(f), at(*k), i32c(ci as i32))
                 });
@@ -210,10 +238,18 @@ pub fn decode(
             *k += 1;
             for (ci, (case, fields)) in pl.cases.iter().enumerate() {
                 let start = *k;
-                let is = b.bin64(BinOp::Eq, l(name), i64c(carry::key(case) as i64));
+                let is = is_case(b, name, prelude, &pl.name, case);
+                let defaults = prelude.case_defaults(ty, ci);
                 b.if_(l(is), |b| {
                     b.store(MemTy::I32, l(f), at(tag), i32c(ci as i32));
-                    decode_fields(b, fields, prelude, (p, f), offset, &mut start.clone());
+                    decode_fields(
+                        b,
+                        (fields, &defaults),
+                        prelude,
+                        (p, f),
+                        offset,
+                        &mut start.clone(),
+                    );
                 });
                 *k = start + width(fields);
             }
@@ -245,10 +281,11 @@ pub fn decode(
     }
 }
 
-/// A struct's (or a case's) fields from their records, each into its cells.
+/// A struct's (or a case's) fields from their records, each into its cells; a field
+/// with nothing to carry and a default (`defaults`, by field) starts at it.
 fn decode_fields(
     b: &mut FnBuilder,
-    fields: &[(String, Ty)],
+    (fields, defaults): (&[(String, Ty)], &[Option<Const>]),
     prelude: &HostPrelude,
     (p, f): (Local, Local),
     offset: u32,
@@ -257,7 +294,7 @@ fn decode_fields(
     let len = b.load(MemTy::I32, l(p), 0);
     let start = b.bin32(BinOp::Add, l(p), i32c(4));
     let end = b.bin32(BinOp::Add, l(start), l(len));
-    for (name, t) in fields {
+    for (i, (name, t)) in fields.iter().enumerate() {
         let cell = *k;
         *k += patina_ir::lower::flat(*t).len() as u32;
         let key = i64c(carry::key(name) as i64);
@@ -265,6 +302,7 @@ fn decode_fields(
         let typed = b.bin32(BinOp::GeU, l(r[1]), i32c(8));
         let found = b.bin32(BinOp::Ne, l(r[0]), i32c(0));
         let found = b.bin32(BinOp::And, l(found), l(typed));
+        let carried = b.set(ValTy::I32, patina_ir::Expr::Op(i32c(0)));
         b.if_(l(found), |b| {
             let saved = b.load(MemTy::I64, l(r[0]), 0);
             let q = b.bin32(BinOp::Add, l(r[0]), i32c(8));
@@ -272,12 +310,51 @@ fn decode_fields(
             for (text, how) in carry::sources(*t, prelude) {
                 let is = b.bin64(BinOp::Eq, l(saved), i64c(carry::key(&text) as i64));
                 b.if_(l(is), |b| {
+                    b.assign(carried, patina_ir::Expr::Op(i32c(1)));
                     carry_cells(b, *t, how, prelude, [q, rest], f, (offset, cell))
                 });
             }
         });
+        // A new field starts at its starting value: its default [decisions: Saved
+        // state across versions; the audit's fixes, 2026-12-08].
+        if let Some(Some(c)) = defaults.get(i) {
+            let fresh = b.un(UnOp::Eqz, ValTy::I32, l(carried));
+            b.if_(l(fresh), |b| default_cells(b, *t, c, f, offset + SLOT * cell));
+        }
     }
     b.assign(p, patina_ir::Expr::Op(l(end)));
+}
+
+/// A field's default `c`, of type `ty`, into the cells of `f` from byte `at`, as
+/// [`crate::start::cells`] lays a starting value out; text is built in the call's
+/// heap. A default with no cells (a compiler bug the build reports elsewhere) writes
+/// nothing.
+fn default_cells(b: &mut FnBuilder, ty: Ty, c: &Const, f: Local, at: u32) {
+    use crate::start::Cell;
+    let Ok(cells) = crate::start::cells(ty, c, None) else {
+        return;
+    };
+    let mut at = at;
+    for cell in cells {
+        match cell {
+            Cell::I32(n) => b.store(MemTy::I32, l(f), at, i32c(n)),
+            Cell::I64(n) => b.store(MemTy::I64, l(f), at, i64c(n)),
+            Cell::F64(bits) => b.store(MemTy::F64, l(f), at, patina_ir::Operand::F64(bits)),
+            Cell::Text(bytes) => {
+                let n = bytes.len() as i32;
+                let buf = b.call_fn(runtime::ALLOC, vec![i32c(n), i32c(1)], &[ValTy::I32])[0];
+                for (off, byte) in bytes.iter().enumerate() {
+                    b.store(MemTy::U8, l(buf), off as u32, i32c(i32::from(*byte)));
+                }
+                b.store(MemTy::I32, l(f), at, l(buf));
+                at += SLOT;
+                b.store(MemTy::I32, l(f), at, i32c(n));
+            }
+            // A list default isn't written out in a struct's field.
+            Cell::List { .. } => {}
+        }
+        at += SLOT;
+    }
 }
 
 /// A saved value at `q` (`rest` bytes) into the cells of `f` from cell `k` of the

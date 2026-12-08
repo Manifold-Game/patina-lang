@@ -163,8 +163,9 @@ pub struct StructSig {
 }
 
 impl StructSig {
-    /// Whether it holds what only data can give it in this compiler: a list, a
-    /// trait's struct or a `ref`.
+    /// Whether it holds what only data can give it in this compiler: a trait's
+    /// struct or a `ref`. A list is written out anywhere, a struct's field included
+    /// [decisions: Lists].
     pub fn from_data_only(&self) -> bool {
         self.refs.iter().any(Option::is_some)
             || self.shape().fields.iter().any(|(_, t)| {
@@ -172,7 +173,7 @@ impl StructSig {
                     Ty::Opt(inner) => **inner,
                     t => *t,
                 };
-                matches!(t, Ty::List(_) | Ty::Trait(_))
+                matches!(t, Ty::Trait(_))
             })
     }
 
@@ -1924,9 +1925,10 @@ pub fn declare_types_from(
             // an enum whose cases carry values by its shape (`enum Step`) [the
             // owner's decision, 2026-11-14], and a struct or a trait (`struct
             // Body`, `trait Motion`) by its own type, the host's being
-            // `engine.Body` [the owner's decisions, 2026-11-14 and 2026-12-04].
-            // Declared below, and noted.
-            let word = Ty::builtin(&n.text).is_some() || prelude.is_built_in(&n.text);
+            // `engine.Body` [the owner's decisions, 2026-11-14 and 2026-12-04]. A
+            // host's handle type (`Spot`, Manifold's `Entity`) is the host's too
+            // [the audit's fixes, 2026-12-08]. Declared below, and noted.
+            let word = Ty::builtin(&n.text).is_some();
             if !word && prelude.ty(&n.text).is_some() {
                 prelude.shadowed.insert(n.text.clone());
             }

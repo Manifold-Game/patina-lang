@@ -5520,7 +5520,9 @@ fn var_type_ok(ty: Ty) -> bool {
             // A `unique struct` isn't kept in a plain var: nothing takes it out of one,
             // so reading it would copy it. A map holds one, and `remove` takes it out
             // [A6; lang-core-4].
-            Ty::Struct(s) => !s.unique && s.fields.iter().all(|(_, f)| record_field_ok(*f)),
+            // It holds what a kept list's struct may: one kept in a var is kept as
+            // one in a kept list is [the audit's fixes, 2026-12-08].
+            Ty::Struct(s) => !s.unique && list_item_ok(*t),
             // A plain value, text or a player that may be missing: the engine's
             // `Option` of its kind, saved and synced (dec:226-234; lang-core-1).
             Ty::Int
@@ -5677,8 +5679,10 @@ fn record_field_ok(ty: Ty) -> bool {
         t if t.is_clock() || t.is_float_vector() => true,
         Ty::Struct(s) => s.fields.iter().all(|(_, f)| record_field_ok(*f)),
         // A thing a kept record holds may be missing: it reads `none` once its entity
-        // is gone [lang-core-4, PROVISIONAL].
-        Ty::Opt(t) => matches!(*t, Ty::Thing(_)),
+        // is gone [lang-core-4, PROVISIONAL]. Every type has an optional, so a field
+        // of a plain value or a struct of them may be missing too, one level deep
+        // [decisions: "Every type has an optional"; the audit's fixes, 2026-12-08].
+        Ty::Opt(t) => matches!(*t, Ty::Thing(_)) || (!matches!(*t, Ty::Opt(_)) && record_field_ok(*t)),
         _ => false,
     }
 }

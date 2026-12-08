@@ -75,8 +75,8 @@ local `actor` or `saved`, and a script on another host can. See
 [A host's words](host-words.md).
 
 The built-in types (`int`, `float`, `bool`, `string`, `text`, `time`, `angle`,
-`distance`, `speed`, `acceleration`, `spin`, `rate`, `Task`) and a host's handle types
-can't be taken as a type's name. `true`, `false` and `none` are values, and `self` is the
+`distance`, `speed`, `acceleration`, `spin`, `rate`, `Task`) can't be taken as a type's
+name. A host's types can: inside the mod the mod's type wins. `true`, `false` and `none` are values, and `self` is the
 value a struct's function is called on.
 
 ## Literals

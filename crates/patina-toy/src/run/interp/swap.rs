@@ -9,6 +9,7 @@ use patina_interp::Val;
 use patina_interp::world::World;
 use patina_link::carry::{self, Carry, UnitShape};
 use patina_link::state::keyed::keyed;
+use patina_sema::items::Const;
 use patina_sema::{HostPrelude, Ty, UnitSig};
 
 /// Whether a value of `ty` is numbers alone, which its flat values copy whole.
@@ -157,22 +158,42 @@ fn by_name(
 ) -> Result<Vec<Val>, String> {
     match (old_ty, new_ty) {
         (Ty::Struct(o), Ty::Struct(n)) => {
-            fields((&o.fields, &n.fields), (vals, start), preludes, worlds)
+            let defaults = preludes
+                .1
+                .struct_of(new_ty)
+                .map(|sig| sig.defaults.clone())
+                .unwrap_or_default();
+            fields(
+                (&o.fields, &n.fields, &defaults),
+                (vals, start),
+                preludes,
+                worlds,
+            )
         }
         (o @ (Ty::Enum(_) | Ty::Payload(_)), n @ (Ty::Enum(_) | Ty::Payload(_))) => {
             let Some((case, saved, from)) = saved_case(o, vals, preludes.0) else {
                 return Ok(start.to_vec());
             };
             let now = enum_cases(n, preludes.1);
-            let Some(ci) = now.iter().position(|(c, _)| *c == case) else {
+            // By its name, else the case renamed from it (`rain was drizzle`).
+            let enum_name = enum_name(n, preludes.1);
+            let Some(ci) = now.iter().position(|(c, _)| *c == case).or_else(|| {
+                now.iter().position(|(c, _)| {
+                    carry::case_was(preludes.1, &enum_name, c).contains(&case)
+                })
+            }) else {
                 return Ok(start.to_vec());
             };
             let mut out = start.to_vec();
             out[0] = Val::I32(ci as i32);
             let to = 1 + now[..ci].iter().map(|(_, fs)| width(fs)).sum::<usize>();
             let fs = &now[ci].1;
+            let defaults = match n {
+                Ty::Payload(_) => preludes.1.case_defaults(n, ci),
+                _ => Vec::new(),
+            };
             let got = fields(
-                (&saved, fs),
+                (&saved, fs, &defaults),
                 (from, &start[to..to + width(fs)]),
                 preludes,
                 worlds,
@@ -203,18 +224,23 @@ fn by_name(
 }
 
 /// A struct's (or a case's) fields `old`, flat as `vals`, into the fields `new`,
-/// each by its name: a field with nothing to carry keeps its starting values.
+/// each by its name: a field with nothing to carry starts at its default
+/// (`defaults`, by field), else keeps its starting values.
 fn fields(
-    (old, new): (&Fields, &Fields),
+    (old, new, defaults): (&Fields, &Fields, &[Option<Const>]),
     (vals, start): (&[Val], &[Val]),
     preludes: Preludes<'_>,
     (ow, nw): (&World<'_>, &mut World<'_>),
 ) -> Result<Vec<Val>, String> {
     let mut out = Vec::new();
     let mut at = 0;
-    for (name, t) in new {
+    for (i, (name, t)) in new.iter().enumerate() {
         let n = width(&[(name.clone(), *t)]);
-        let here = &start[at..at + n];
+        let fresh = match defaults.get(i) {
+            Some(Some(c)) => default_vals(*t, c, nw)?,
+            _ => start[at..at + n].to_vec(),
+        };
+        let here = &fresh[..];
         at += n;
         let saved = old.iter().enumerate().find(|(_, (o, _))| o == name);
         let Some((j, (_, ot))) = saved else {
@@ -239,6 +265,40 @@ fn fields(
         }
     }
     Ok(out)
+}
+
+/// A field's default `c`, of type `ty`, as flat values of `new`, its text put in
+/// `new`'s memory, as the built tiers' decoders write it.
+fn default_vals(ty: Ty, c: &Const, new: &mut World<'_>) -> Result<Vec<Val>, String> {
+    use patina_link::start::Cell;
+    let mut out = Vec::new();
+    for cell in patina_link::start::cells(ty, c, None)? {
+        match cell {
+            Cell::I32(n) => out.push(Val::I32(n)),
+            Cell::I64(n) => out.push(Val::I64(n)),
+            Cell::F64(bits) => out.push(Val::F64(f64::from_bits(bits))),
+            Cell::Text(bytes) => {
+                let at = new
+                    .put(&bytes)
+                    .map_err(|e| format!("a field's default: {e:?}"))?;
+                out.extend([Val::I32(at as i32), Val::I32(bytes.len() as i32)]);
+            }
+            Cell::List { .. } => return Err("a list default in a struct's field".into()),
+        }
+    }
+    Ok(out)
+}
+
+/// The name of enum type `ty`, whose renamed cases [`carry::case_was`] finds.
+fn enum_name(ty: Ty, prelude: &HostPrelude) -> String {
+    match ty {
+        Ty::Payload(p) => p.name.clone(),
+        Ty::Enum(i) => prelude
+            .enums
+            .get(usize::from(i))
+            .map_or(String::new(), |e| e.name.clone()),
+        _ => String::new(),
+    }
 }
 
 /// The flat values the fields take.
