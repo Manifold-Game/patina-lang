@@ -4282,7 +4282,10 @@ impl Cx<'_> {
                 Diagnostic::error(
                     "P0920",
                     range,
-                    format!("a map's keys are ints, strings, players, entities, enum cases, teams or item ids, and this is {what}"),
+                    format!(
+                        "a map's keys are {}, and this is {what}",
+                        crate::items::map_keys_said(self.cx.prelude)
+                    ),
                 )
             }));
             return error_expr(range);
@@ -4421,6 +4424,9 @@ impl Cx<'_> {
         let Some(operand) = operand else {
             return error_expr(range);
         };
+        if self.wait_operand(operand) {
+            return error_expr(range);
+        }
         match op.text.as_str() {
             "-" => {
                 // The smallest int: its digits alone are one too big for an int, so
@@ -11269,54 +11275,58 @@ impl Cx<'_> {
             return error_expr(range);
         }
         let conserved_err = self.cx.prelude.role_ty(TypeRole::ConservedError);
-        let (op, params, ty, fails): (ConservedUse, Vec<(String, Ty)>, Ty, Option<Ty>) =
-            match (n.text.as_str(), call.is_some()) {
-                ("merge", true) => (
-                    ConservedUse::Merge,
-                    vec![("other".into(), receiver.ty)],
-                    Ty::Unit,
-                    None,
-                ),
-                ("split", true) => (
-                    ConservedUse::Split,
-                    vec![("count".into(), Ty::Int)],
-                    receiver.ty,
-                    conserved_err,
-                ),
-                ("burn", true) => (
-                    ConservedUse::Burn,
-                    vec![("reason".into(), Ty::Str)],
-                    Ty::Unit,
-                    None,
-                ),
-                ("value", false) if am.is_some() => (ConservedUse::Value, vec![], Ty::Int, None),
-                // A counted value leaves by a burn with its reason, or handed on;
-                // never destroyed [O7; unique.md].
-                ("destroy", true) => {
-                    let what = self.a(receiver.ty);
-                    let host = self.noun("host");
-                    self.report(diag(|| {
-                        Diagnostic::error(
-                            "P0727",
-                            n.range,
-                            format!("this is {what}, which the {host} keeps count of: it can't be destroyed"),
-                        )
-                        .help("burn it with a reason, `burn(reason: \"…\")`, or hand it on")
-                    }));
-                    return error_expr(range);
-                }
-                _ => {
-                    let name = match am {
-                        Some(am) => self.cx.conserved[am as usize].clone(),
-                        None => self.a(receiver.ty),
-                    };
-                    self.report(diag(|| {
-                        Diagnostic::error("P0206", n.range, format!("{name} has no `{}`", n.text))
-                            .help("an amount can `merge`, `split`, `burn` and read its `value`")
-                    }));
-                    return error_expr(range);
-                }
-            };
+        let (op, params, ty, fails): (ConservedUse, Vec<(String, Ty)>, Ty, Option<Ty>) = match (
+            n.text.as_str(),
+            call.is_some(),
+        ) {
+            ("merge", true) => (
+                ConservedUse::Merge,
+                vec![("other".into(), receiver.ty)],
+                Ty::Unit,
+                None,
+            ),
+            ("split", true) => (
+                ConservedUse::Split,
+                vec![("count".into(), Ty::Int)],
+                receiver.ty,
+                conserved_err,
+            ),
+            ("burn", true) => (
+                ConservedUse::Burn,
+                vec![("reason".into(), Ty::Str)],
+                Ty::Unit,
+                None,
+            ),
+            ("value", false) if am.is_some() => (ConservedUse::Value, vec![], Ty::Int, None),
+            // A counted value leaves by a burn with its reason, or handed on;
+            // never destroyed [O7; unique.md].
+            ("destroy", true) => {
+                let what = self.a(receiver.ty);
+                let host = self.noun("host");
+                self.report(diag(|| {
+                    Diagnostic::error(
+                        "P0727",
+                        n.range,
+                        format!(
+                            "this is {what}, which the {host} keeps count of: it can't be destroyed"
+                        ),
+                    )
+                    .help("burn it with a reason, `burn(reason: \"…\")`, or hand it on")
+                }));
+                return error_expr(range);
+            }
+            _ => {
+                let name = match am {
+                    Some(am) => self.cx.conserved[am as usize].clone(),
+                    None => self.a(receiver.ty),
+                };
+                self.report(diag(|| {
+                    Diagnostic::error("P0206", n.range, format!("{name} has no `{}`", n.text))
+                        .help("an amount can `merge`, `split`, `burn` and read its `value`")
+                }));
+                return error_expr(range);
+            }
+        };
         // `burn`'s reason is labelled: its first argument is the reason.
         let params: Vec<(String, Ty)> = params;
         let args = match call {
@@ -14580,6 +14590,26 @@ impl Cx<'_> {
     }
 
     /// `a op b` as parsed: both sides are there and `op` is an operator.
+    /// A `wait` written as an operator's operand (`1 + wait slow()`), in parentheses
+    /// or not: a wait stands on a line of its own, so it is P0811 where it is written,
+    /// before what the operator would make of a wait's value [M2]. A call that waits
+    /// is found after checking, by `patina_ir::suspend::misplaced_site`.
+    fn wait_operand(&mut self, operand: ast::Expr<'_>) -> bool {
+        let mut at = operand;
+        while let AK::Paren(Some(inner)) = at.kind() {
+            at = inner;
+        }
+        let AK::Wait(w) = at.kind() else {
+            return false;
+        };
+        let site = w.keyword().map_or(at.range(), |k| k.range);
+        self.report(diag(|| {
+            Diagnostic::error("P0811", site, "this waits in the middle of an expression")
+                .help("put the wait on a line of its own, or keep its value with `let x = …`")
+        }));
+        true
+    }
+
     fn operator(
         &mut self,
         lhs: Option<ast::Expr<'_>>,
@@ -14591,6 +14621,9 @@ impl Cx<'_> {
         let (Some(lhs), Some(rhs)) = (lhs, rhs) else {
             return error_expr(range);
         };
+        if self.wait_operand(lhs) | self.wait_operand(rhs) {
+            return error_expr(range);
+        }
         let Some(bop) = BinOp::parse(&op.text) else {
             if matches!(op.text.as_str(), ".." | "until" | "down_to" | "step") {
                 return self.range_expr(lhs, op, rhs, range, expected);

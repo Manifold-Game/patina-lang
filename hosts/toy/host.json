@@ -82,6 +82,7 @@
         "vec3": { "name": "Vec3", "flat": ["f64", "f64", "f64"], "vector": true, "plain": true }
       },
       "handles": { "Spot": "carrier" },
+      "units": { "t": "ticks" },
       "roles": { "place": "Vec3", "conserved_error": "StockError" }
     },
     "reserved": ["actor", "saved"],

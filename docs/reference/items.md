@@ -363,9 +363,8 @@ A trait value whose struct isn't known where it is passed (a struct's field of t
 trait's type) is found by its struct's name instead, once a call. A trait value is its
 struct's name in a `string`.
 
-**On the generic backend** a generic function must be called somewhere in its mod: it
-has a copy only for the structs it is called with, so one that no code calls links to
-nothing, and the build refuses it.
+A generic function has a copy for each struct type it is called with. One that no code
+calls has no copy and costs nothing: it builds, and is left out of the module.
 
 ## Type aliases
 

@@ -23,7 +23,8 @@ holds one.
 - **Not held across a wait** (P0724): a wait ends the run, so the value must be put
   somewhere first. A closure can't hand one over (P0725).
 - **Kept in a map.** A unique struct is kept in flight in a map
-  (`var seats: [int: Ticket] = [:]`), taken out with `remove`; not in a plain `var`,
+  (`var seats: [int: Ticket] = [:]`, whose keys are ints, P0920), taken out with
+`remove`; not in a plain `var`,
   since nothing would take it out of one. A data-only host keeps one between runs in
   its ledger (`guest.ledger`); on a host with no ledger a unique value lives within a
   run, and a var that would keep one is refused (P0985).

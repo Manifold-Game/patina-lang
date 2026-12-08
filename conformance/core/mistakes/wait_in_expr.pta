@@ -1,0 +1,10 @@
+// Waits (M2): a wait stands on a line of its own, so one written as an operand is
+// P0811 where it is written, before what the operator makes of it.
+
+actor Oven {
+    var loaves = 0
+
+    fn bake() {
+        loaves = 1 + wait 10s
+    }
+}

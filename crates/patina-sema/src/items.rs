@@ -547,6 +547,11 @@ pub struct HandlerSig {
     /// function of the unit that waits and runs again ([`FnSig::timer`]), which
     /// this handler starts once for each entity; nothing else runs it.
     pub every: Option<String>,
+    /// How long a timer's interval is, when it is folded from literals, the unit's
+    /// settings, `*` and `/` ([`crate::interval::Interval::of`]): what a data-only
+    /// host times the timer by. `None` for any other handler, and for an interval
+    /// its host works out itself (Manifold's engine reads the text).
+    pub interval: Option<crate::interval::Interval>,
     /// `on request sell(…)`: a request players send, by its name [A7]. Its first
     /// parameter is who sent it; the others are the values it carries.
     pub call_name: Option<String>,
@@ -5596,6 +5601,28 @@ pub(crate) fn map_key_ok(ty: Ty) -> bool {
         || matches!(ty, Ty::Host(h) if matches!(h.repr, crate::ty::Repr::Placed | crate::ty::Repr::Handle))
 }
 
+/// What a map's keys may be, as a message lists them: ints, strings, enum cases and
+/// each of the host's types [`map_key_ok`] takes, by name (Manifold's `Player`,
+/// the toy's `Spot`).
+pub(crate) fn map_keys_said(prelude: &HostPrelude) -> String {
+    use crate::ty::Repr;
+    let mut kinds: Vec<String> = vec!["ints".into(), "strings".into(), "enum cases".into()];
+    kinds.extend(
+        prelude
+            .types
+            .iter()
+            .filter(|t| {
+                matches!(
+                    t.repr,
+                    Repr::Carrier(_) | Repr::Narrowed(_) | Repr::Placed | Repr::Handle
+                )
+            })
+            .map(|t| format!("`{}`s", t.name)),
+    );
+    let last = kinds.pop().unwrap_or_default();
+    format!("{} or {last}", kinds.join(", "))
+}
+
 /// A key of a map a var keeps: what [`map_key_ok`] takes but a handle, which a
 /// save would outlive (an item's id lasts the session) [O6].
 fn saved_map_key_ok(ty: Ty) -> bool {
@@ -5682,7 +5709,9 @@ fn record_field_ok(ty: Ty) -> bool {
         // is gone [lang-core-4, PROVISIONAL]. Every type has an optional, so a field
         // of a plain value or a struct of them may be missing too, one level deep
         // [decisions: "Every type has an optional"; the audit's fixes, 2026-12-08].
-        Ty::Opt(t) => matches!(*t, Ty::Thing(_)) || (!matches!(*t, Ty::Opt(_)) && record_field_ok(*t)),
+        Ty::Opt(t) => {
+            matches!(*t, Ty::Thing(_)) || (!matches!(*t, Ty::Opt(_)) && record_field_ok(*t))
+        }
         _ => false,
     }
 }
@@ -7760,8 +7789,9 @@ pub fn literal(
                         "P0902",
                         t.range,
                         format!(
-                            "`{}` is counted in ticks, and how long a tick lasts is the world's: outside a block's timer (`on every 20t`), this compiler takes times in `ms`, `s`, `min`, `h` and `d`",
-                            t.text
+                            "`{}` is counted in ticks, whose length is the {}: only a timer's interval (`on every 20t`) takes it, and a time anywhere else is in `ms`, `s`, `min`, `h` or `d`",
+                            t.text,
+                            prelude.words().noun("host's")
                         ),
                     )
                     .help("write it in seconds or minutes (`2/s`, `30/min`, `0.5s`)"),
@@ -7867,22 +7897,27 @@ pub fn written_type_in(
                 "P0920",
                 key_ref.range(),
                 format!(
-                    "a map's keys are ints, strings, players, entities, enum cases, teams or item ids in this compiler, and this is {}",
+                    "a map's keys are {}, and this is {}",
+                    map_keys_said(prelude),
                     a_type(prelude, key)
                 ),
             ));
             return Some(Ty::Error);
         }
         // A one-of-a-kind value is kept in a cell named by its int key
-        // (`listings/7`) [A5, A6].
+        // (`listings/7`) [A5, A6; decided 2026-12-08]: a number names the cell the
+        // same in every save and on every host, as text or a handle need not.
         if key != Ty::Int && value.is_unique() {
             diags.push(
                 Diagnostic::error(
                     "P0920",
                     key_ref.range(),
-                    "a map that holds items or coins has int keys in this compiler",
+                    format!(
+                        "a map that holds {} has int keys: each entry is kept under its number",
+                        prelude.words().noun("held")
+                    ),
                 )
-                .help("key it by an int, and keep the text in the value"),
+                .help("key it by an int, and keep the name in the value"),
             );
             return Some(Ty::Error);
         }
@@ -8625,6 +8660,7 @@ fn handler_sig(
             action: None,
             source: None,
             every: Some(form.clone()),
+            interval: None,
             ext: Default::default(),
             call_name: None,
         });
@@ -8663,6 +8699,7 @@ fn handler_sig(
             action: None,
             source: None,
             every: Some("start".to_string()),
+            interval: None,
             ext: Default::default(),
             call_name: None,
         });
@@ -8704,6 +8741,7 @@ fn handler_sig(
             action: None,
             source: None,
             every: Some(text),
+            interval: crate::interval::Interval::of(how_often, &sig.settings, prelude),
             ext: Default::default(),
             call_name: None,
         };
@@ -8825,6 +8863,7 @@ fn handler_sig(
             action: None,
             source,
             every: None,
+            interval: None,
             ext: Default::default(),
             call_name: None,
         });
@@ -9049,6 +9088,7 @@ fn handler_sig(
         action,
         source: None,
         every: None,
+        interval: None,
         call_name: None,
         ext: Default::default(),
     };
@@ -9360,6 +9400,7 @@ fn call_sig(
         action: None,
         source: None,
         every: None,
+        interval: None,
         call_name: Some(name.text.clone()),
         ext: Default::default(),
     })

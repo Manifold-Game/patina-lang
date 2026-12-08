@@ -15,6 +15,7 @@ pub mod effects;
 pub mod grade;
 pub mod instances;
 pub mod interface;
+pub mod interval;
 pub mod items;
 pub mod kinds;
 pub mod limits;

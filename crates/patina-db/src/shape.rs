@@ -262,10 +262,19 @@ fn handler(h: &HandlerSig, s: &mut Sides) {
         action,
         source,
         every,
+        interval,
         call_name,
         ext,
     } = h;
-    s.what(&(event, event_id, script, qualified, member_index, every));
+    s.what(&(
+        event,
+        event_id,
+        script,
+        qualified,
+        member_index,
+        every,
+        interval,
+    ));
     s.what(call_name);
     ext.shape(&mut s.what, &mut s.places);
     s.what(source);

@@ -235,7 +235,7 @@ own failure) says why instead, under **No toy example**.
 | [P0808](p08.md#p0808-wait-is-given-something-that-isnt-a-time) | error | `wait` is given something that isn't a time | `patina-sema/check.rs` |
 | [P0809](p08.md#p0809-an-arm-of-wait-first-isnt-something-to-wait-for) | error | An arm of `wait first` isn't something to wait for | `patina-sema/check.rs` |
 | [P0810](p08.md#p0810-wait-first-has-no-arms) | error | `wait first` has no arms | `patina-sema/check.rs` |
-| [P0811](p08.md#p0811-a-wait-in-the-middle-of-an-expression) | error | A wait in the middle of an expression | `patina-db/lib.rs`, `patina-interp/front.rs` |
+| [P0811](p08.md#p0811-a-wait-in-the-middle-of-an-expression) | error | A wait in the middle of an expression | `patina-db/lib.rs`, `patina-interp/front.rs`, `patina-sema/check.rs` |
 | [P0812](p08.md#p0812-a-function-that-can-fail-is-started) | error | A function that can fail is started | `patina-sema/check.rs` |
 | [P0813](p08.md#p0813-a-started-function-doesnt-wait) | error | A started function doesn't wait | `patina-sema/check.rs` |
 | [P0814](p08.md#p0814-start-is-given-something-other-than-a-function-of-the-mod) | error | `start` is given something other than a function of the mod | `patina-sema/check.rs` |

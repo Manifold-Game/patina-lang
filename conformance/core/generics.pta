@@ -1,7 +1,7 @@
 // X3, generics: a function whose parameters are a trait takes any struct offering
 // it, one call a copy for each struct type it is given; a copy's call of another
 // generic function is that function's copy too, and two trait parameters may be
-// given two different structs.
+// given two different structs. One that no code calls builds and is left out.
 // run: call Game.go
 
 trait Scored {
@@ -25,6 +25,10 @@ struct Gem: Scored {
 }
 
 actor Game {
+    fn never_called(s: Scored) -> int {
+        return s.score() + 1
+    }
+
     fn twice(s: Scored) -> int {
         return s.score() * 2
     }

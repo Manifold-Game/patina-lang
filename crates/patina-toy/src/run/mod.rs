@@ -303,9 +303,11 @@ pub struct Schedule {
 }
 
 impl Schedule {
-    /// The schedule of a mod's units. Fails on a timer whose interval isn't a whole
-    /// count of ticks, written as one (`3t`).
+    /// The schedule of a mod's units. Each timer runs every whole count of the toy's
+    /// ticks nearest its interval, at least one; fails on a timer whose interval the
+    /// core didn't work out ([`patina_sema::interval::Interval::of`]).
     pub fn of(units: &[UnitSig]) -> Result<Schedule, String> {
+        let rate = crate::ToyHost.rate();
         let mut s = Schedule::default();
         for u in units {
             for f in &u.fns {
@@ -323,16 +325,14 @@ impl Schedule {
                 } else if h.event == "tick" {
                     s.ticks.push(h.qualified.clone());
                 } else {
-                    let n = every
-                        .strip_suffix('t')
-                        .and_then(|n| n.trim().parse::<u32>().ok())
-                        .filter(|n| *n > 0)
-                        .ok_or_else(|| {
-                            format!(
-                                "`{}`: the toy runs timers of a whole count of ticks, written as one (`on every 3t`)",
-                                h.qualified
-                            )
-                        })?;
+                    // The interval the core worked out, run every whole count of the
+                    // toy's ticks nearest it (10 a second): `on every 1s` every tenth.
+                    let n = h.interval.map(|i| i.ticks_at(rate)).ok_or_else(|| {
+                        format!(
+                            "`{}`: the toy times a timer whose interval is written from literals, settings, `*` and `/`",
+                            h.qualified
+                        )
+                    })?;
                     s.timers.push((h.qualified.clone(), n));
                 }
             }

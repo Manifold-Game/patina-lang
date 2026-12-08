@@ -1,16 +1,27 @@
 // T5: `on every` runs a timer's code each time its interval passes; two timers keep
-// their own intervals.
-// run: ticks 6
+// their own intervals. An interval is a count of ticks or a time, from literals and
+// settings (`1 / rate`); the toy runs a timer every whole count of its ticks nearest
+// it, at 10 a second.
+// run: ticks 20
 
 actor Bells {
+    let rate = 2/s
     var rung = 0
 
-    on every 2t {
+    on every 4t {
         rung += 1
         print("ding at {clock.now()} ({rung})")
     }
 
-    on every 3t {
+    on every 6t {
         print("dong at {clock.now()}")
+    }
+
+    on every 1s {
+        print("a second at {clock.now()}")
+    }
+
+    on every 1 / rate {
+        print("half a second at {clock.now()}")
     }
 }

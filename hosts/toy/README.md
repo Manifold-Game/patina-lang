@@ -92,6 +92,9 @@ The parser knows no item words. Each one is the profile's:
   host's one stage, with vars, settings, functions, events and handlers. `hears` lists
   the handler forms it may use besides the core's (`on start`, `on every 3t`, events).
 - **`handler_forms`**: `tick` is `on tick`, run every tick (`every_tick`).
+- **`types.units`**: `t` counts the toy's ticks, so a timer may be `on every 4t`. The
+  toy steps 10 times a second (`guest.tasks.rate`), and runs a timer every whole count
+  of ticks nearest its interval: `on every 1s` every tenth tick.
 - **`modifiers`**: each is a word for one of the core's mechanisms, by its `class`.
   `saved` is `persist`: a var the host keeps between runs. `sole` is `affine`: a struct
   that can't be copied, only handed over or destroyed.

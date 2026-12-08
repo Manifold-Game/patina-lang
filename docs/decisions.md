@@ -271,6 +271,11 @@ toy host's `decisions` test checks every one.
   call wakes once and doesn't catch up: its next wait counts from then. An event raised
   while it was away isn't seen. `on every` keeps its place in its interval and never runs
   twice to make up [accepted 2026-11-10]. <!-- proof: conformance conformance/core/away.pta; test crates/patina-ir/tests/proofs_kept.rs::an_owner_away_and_back_wakes_its_call_once_and_its_next_wait_counts_from_then -->
+- `on every` takes a time (`2s`, `1 / rate`) or a count of the host's ticks (`4t`), from
+  literals, settings, `*` and `/`. The core works out its length and tells the host,
+  whose clock it runs on: a host that steps in ticks runs it every whole count of ticks
+  nearest that length, at least one, so `on every 1s` runs every tenth tick on the toy
+  [decided under the owner's delegation, 2026-12-08]. <!-- proof: conformance conformance/core/every.pta -->
 - Calling a function that waits makes the caller wait. `start f()` runs it alongside
   instead and returns a `Task` you can keep and `cancel()`. A unit's tasks stop when it
   goes away [M3]. Starting a function that doesn't wait is an error, since it would be
@@ -446,7 +451,9 @@ toy host's `decisions` test checks every one.
   float, `text` and `bool` keys. A map is kept in a local, passed, given back, in a
   struct's field, a list's item or another map's value, and across a `wait` and into a
   task. A `for` over a map may not `wait` inside it; a loop over its keys may [decided
-  by the owner, 2026-11-20]. <!-- proof: error P0920; test crates/patina-ir/tests/maps_values.rs::maps_are_values; test crates/patina-ir/tests/map_index.rs::narrowed_keys_are_found_by_their_lasting_id; test crates/patina-ir/tests/maps_values.rs::a_map_and_its_copies_match_an_ordered_map; test crates/patina-ir/tests/maps.rs::what_a_map_is_not; error P0903; test crates/patina-ir/tests/maps_values.rs::a_loop_over_a_map_that_waits_is_refused -->
+  by the owner, 2026-11-20]. A map that keeps unique or conserved values has `int` keys:
+  each entry is a cell named by its key, and a number names it the same in every save
+  and on every host [decided under the owner's delegation, 2026-12-08]. <!-- proof: error P0920; conformance conformance/core/sole_kept.pta; test crates/patina-ir/tests/maps_values.rs::maps_are_values; test crates/patina-ir/tests/map_index.rs::narrowed_keys_are_found_by_their_lasting_id; test crates/patina-ir/tests/maps_values.rs::a_map_and_its_copies_match_an_ordered_map; test crates/patina-ir/tests/maps.rs::what_a_map_is_not; error P0903; test crates/patina-ir/tests/maps_values.rs::a_loop_over_a_map_that_waits_is_refused -->
 - A map written out with entries (`[1: "a", 2: "b"]`) is typed by the map wanted, else
   by its first entry, and its entries go in in written order. A repeated key is no
   error: the later value replaces the earlier and keeps its place, as `m[k] = v` would. <!-- proof: conformance conformance/core/map_repeated.pta -->

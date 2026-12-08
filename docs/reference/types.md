@@ -247,7 +247,9 @@ actor Queue {
 empty with its type (`var scores: [string: int] = [:]`). A var's map starts empty
 (P0920): code fills it. A map keeps the order its keys
 were added in, so loops, saves and replays match. Keys are `int`s, `string`s, enum cases
-and a host's handles; struct, `float`, `text` and `bool` keys are refused (P0920).
+and a host's handles; struct, `float`, `text` and `bool` keys are refused (P0920). A map
+that keeps [unique or conserved values](unique.md) has `int` keys, since each entry is
+kept under its number (P0920).
 
 | | |
 |---|---|

@@ -181,9 +181,10 @@ actor Scores {
 
 `random(in: a..b)` gives a whole number (both ends in) or a quantity in a range, and
 `random(from: list)` an item. Where the numbers come from is the host's: a host that
-replays or predicts seeds them so every machine draws the same. The generic backend
-doesn't draw yet, so a data-only host's scripts can't call `random` (P0982, at the
-call). Code that computes only (a closure, a struct's function) can't draw.
+replays or predicts seeds them so every machine draws the same. A data-only host names
+its seeded draw in its `host.json` (`guest.random`); on one that names none, a call of
+`random` is refused at the call (P0982). Code that computes only (a closure, a struct's
+function) can't draw.
 
 ## Expressions that can't be used as values
 

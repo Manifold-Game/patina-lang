@@ -107,8 +107,10 @@ copy exists.
 - A run that fails is undone; the timer runs again a whole interval later.
 - A timer whose code waits runs it as a task; while the task waits, the timer's runs are
   skipped.
-- When a timer is due is the host's: it reads each timer from the unit's description
-  (`on every 4t` on the toy runs every fourth tick).
+- When a timer is due is the host's: the core works out the interval's length and puts
+  it in the unit's description, and a host that steps in ticks runs the timer every
+  whole count of ticks nearest it, at least one. The toy steps 10 times a second, so
+  `on every 4t` runs every fourth tick and `on every 1s` every tenth.
 
 A host may declare **handler forms**, timers the core runs itself under a word of the
 host's: the toy's and Manifold's `on tick` is a timer of one tick, Bevy's `on update`
