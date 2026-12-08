@@ -1087,7 +1087,8 @@ enum MemberOf {
     VecCall,
     /// A struct's field: its index and type.
     Field(usize, Ty),
-    /// A struct's `Script` field called with a player: `condition(player)` [Q1].
+    /// A struct's field of the host's data script type, called with its one value:
+    /// `condition(player)` [Q1].
     Script(usize),
     /// A function of a struct or of a type an `extend` added to, by its holder.
     HolderFn(usize),
@@ -1186,13 +1187,6 @@ use crate::dialect::PlaceAnswer;
 /// on a place type is the host's.
 const PLACE_MEMBERS: &[&str] = &["x", "y", "z", "length", "normal"];
 
-/// `play_cue`'s target: in client code it gives the `Cue` it played [tags-and-cues].
-pub const PLAY_CUE: &str = "Client.play_sound";
-
-/// The entity functions that act at a place they are given (`at:`) and on no
-/// entity, so a bare call of one reaches the world where there is no entity (a
-/// block's code, a glue on a block) [A6; the owner's decision, 2026-12-05].
-pub const WORLD_REACHING: &[&str] = &[PLAY_CUE];
 /// A time of day by its name, in seconds from midnight: `.midnight`, `.dawn`
 /// (06:00), `.noon` and `.dusk` (18:00), as the engine's sky has them [TIER-2 A5].
 pub fn time_of_day_named(name: &str) -> Option<i64> {
@@ -1338,11 +1332,6 @@ impl Cx<'_> {
     /// The host's carrier type (Manifold's `Entity`).
     fn carrier(&self) -> Ty {
         self.cx.prelude.carrier()
-    }
-
-    /// The host's narrowed carrier type (Manifold's `Player`).
-    fn narrowed(&self) -> Ty {
-        self.cx.prelude.narrowed()
     }
 
     /// Report `d` (see [`diag`]).
@@ -1606,16 +1595,26 @@ impl Cx<'_> {
             None => init.ty,
         };
         if ty == Ty::Unit {
-            // A cue, kept outside client code [P6; tags-and-cues].
-            let cue = matches!(&init.kind, ExprKind::HostCall { binding, .. }
-                if self.cx.prelude.binding(*binding).and_then(|m| m.target.as_deref()) == Some(PLAY_CUE));
+            // A call that gives its handle only in local code (`local_gives`), kept
+            // elsewhere [P6; tags-and-cues].
+            let local_only = match &init.kind {
+                ExprKind::HostCall { binding, .. } => {
+                    let p = self.cx.prelude;
+                    p.binding(*binding).and_then(|m| {
+                        let gives = p.lowering_of(m)?.local_gives.as_deref()?;
+                        Some((m.name.clone(), gives.to_string()))
+                    })
+                }
+                _ => None,
+            };
             let local_code = self.noun("local code");
             self.report(diag(|| {
                 let d = Diagnostic::error("P0303", init.range, "this gives no value to keep");
-                if cue {
-                    d.help(format!("a cue is kept only in {local_code}: there `play_cue` plays on that machine and gives the `Cue`, which `stop` ends; here it plays for the players near it"))
-                } else {
-                    d
+                match local_only {
+                    Some((name, gives)) => d.help(format!(
+                        "`{name}` gives a `{gives}` to keep only in {local_code}, where it acts on that machine alone; here it gives nothing"
+                    )),
+                    None => d,
                 }
             }));
         }
@@ -9459,8 +9458,8 @@ impl Cx<'_> {
             if !called && let Some((index, ty)) = s.field(&n.text) {
                 return MemberOf::Field(index, ty);
             }
-            // A `Script` data names, called: `condition(player)` [Q1; the owner's
-            // decision, 2026-12-04].
+            // A data script, called: `condition(player)` [Q1; the owner's decision,
+            // 2026-12-04].
             if called
                 && let Some((index, Ty::Str)) = s.field(&n.text)
                 && self
@@ -9850,11 +9849,18 @@ impl Cx<'_> {
             }
         }
         let missing = self.missing(&member, at);
-        // Client code's `play_cue` plays on this machine and gives the cue, which
-        // `stop` ends; elsewhere it gives nothing [P6; owner 2026-11-21; tags-and-cues].
-        let ty = match member.target.as_deref() {
-            Some(PLAY_CUE) if self.unit.local_side.is_some() => {
-                self.cx.prelude.host_ty("Cue").unwrap_or(member.result)
+        // A member that acts on a local machine alone gives its handle in that
+        // side's code (`local_gives`; Manifold's `play_cue` gives the `Cue` that
+        // `stop` ends), and elsewhere what it declares [P6; owner 2026-11-21;
+        // tags-and-cues].
+        let local_gives = self
+            .cx
+            .prelude
+            .lowering_of(&member)
+            .and_then(|l| l.local_gives.as_deref());
+        let ty = match local_gives {
+            Some(gives) if self.unit.local_side.is_some() => {
+                self.cx.prelude.host_ty(gives).unwrap_or(member.result)
             }
             _ => member.result,
         };
@@ -10121,11 +10127,12 @@ impl Cx<'_> {
         self.diags.push(d);
     }
 
-    /// `condition(player)`: a struct's `Script` field, which data names
-    /// (`Script("world.Homes.has_bed")`), called with a player for a `bool`: the
-    /// world unit's function the value names, on the world's carrier [Q1; the
-    /// owner's decision, 2026-12-04]. Which functions it can be is what the mod's
-    /// data names ([`crate::data::script_targets`]).
+    /// `condition(player)`: a struct's field of the host's data script type
+    /// ([`HostPrelude::script`]), which data names (`Script("world.Homes.has_bed")`),
+    /// called with one value of the type it takes for a `bool`: the unit's function
+    /// the value names, on the carrier of the host's global [Q1; the owner's
+    /// decision, 2026-12-04]. Which functions it can be is what the mod's data names
+    /// ([`crate::data::script_targets`]).
     #[inline(never)]
     fn script_call(
         &mut self,
@@ -10135,14 +10142,19 @@ impl Cx<'_> {
         args: &[ast::Arg<'_>],
         range: TextRange,
     ) -> Expr {
+        let prelude = self.cx.prelude;
+        let script = prelude.script().map_or("", |d| d.name.as_str());
+        let takes = prelude.script_takes();
         let Some(first) = args.first() else {
             self.report(diag(|| {
                 Diagnostic::error(
                     "P0313",
                     n.range,
                     format!(
-                        "`{}` is a `Script`: it is called with a player, `{}(player)`",
-                        n.text, n.text
+                        "`{}` is a `{script}`: it is called with {}, `{}(…)`",
+                        n.text,
+                        crate::items::a_type(prelude, takes),
+                        n.text
                     ),
                 )
             }));
@@ -10153,19 +10165,19 @@ impl Cx<'_> {
                 Diagnostic::error(
                     "P0314",
                     l.range,
-                    "a `Script` is given its player without a label",
+                    format!("a `{script}` is given its value without a label"),
                 )
             }));
         }
         self.extra_args(&n.text, 1, &args[1..]);
-        let player = match first.value() {
-            Some(v) => self.expr(v, Some(self.narrowed())),
+        let arg = match first.value() {
+            Some(v) => self.expr(v, Some(takes)),
             None => error_expr(range),
         };
-        self.expect(&player, self.narrowed(), "a `Script`'s player");
-        let targets = crate::data::script_targets(&self.cx.prelude.data_scripts, self.cx.units);
+        self.expect(&arg, takes, &format!("a `{script}`'s value"));
+        let targets = crate::data::script_targets(prelude, &prelude.data_scripts, self.cx.units);
         let name = self.declare("script#", Ty::Str, false, n.range, None);
-        let who = self.declare("player#", self.narrowed(), false, n.range, None);
+        let who = self.declare("arg#", takes, false, n.range, None);
         let Some(pick) =
             crate::data::script_call(self.cx.prelude, self.cx.units, &targets, name, who, range)
         else {
@@ -10186,7 +10198,7 @@ impl Cx<'_> {
                     },
                     Stmt::Let {
                         local: who,
-                        init: player,
+                        init: arg,
                         range,
                     },
                 ],
@@ -12680,10 +12692,11 @@ impl Cx<'_> {
         self.member(receiver, t, Some(args), range, how)
     }
 
-    /// A bare call, where there is no entity (a block's code, a glue on a block), of
-    /// an entity's function that acts at a place it is given rather than on the
-    /// entity ([`WORLD_REACHING`]): it reaches the world, as it would from an entity
-    /// [A6; the owner's decision, 2026-12-05]. `None` for any other name.
+    /// A bare call, where there is no carrier (a per-handle unit's code, a glue on
+    /// one), of a carrier's function that acts at a place it is given rather than on
+    /// the carrier (its profile's `acts_at_place`): it is still a call, on the run's
+    /// own carrier, as it would be from one [A6; the owner's decision, 2026-12-05].
+    /// `None` for any other name.
     fn world_reaching_call(
         &mut self,
         t: &SyntaxToken,
@@ -12692,7 +12705,12 @@ impl Cx<'_> {
         how: How,
     ) -> Option<Expr> {
         let member = self.cx.prelude.member(self.carrier(), &t.text)?;
-        if !WORLD_REACHING.contains(&member.target.as_deref()?) {
+        if !self
+            .cx
+            .prelude
+            .lowering_of(member)
+            .is_some_and(|l| l.acts_at_place)
+        {
             return None;
         }
         // The function reads no entity of it: the run's own stands in.

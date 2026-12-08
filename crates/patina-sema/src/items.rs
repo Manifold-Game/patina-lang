@@ -3828,16 +3828,13 @@ pub fn check_mod(
     out
 }
 
-/// The most bytes a motion's values may take: the engine's `MAX_MOTION_PARAMS`
-/// (`manifold-player/src/motion.rs`), past which it refuses the motion's start
-/// (`too-large`). A struct whose values could take more is P0851.
-pub const MOTION_BYTES: u32 = 64;
-
-/// A struct that offers one of the host's traits (a motion) is handed to the host
-/// as its values, written out as bytes: each field must be one those bytes can
-/// carry, or the host's side would read the fields after it from the wrong place.
-/// An error at the field's type. A motion's values must also fit the engine's
-/// limit at their largest, or its start could fail: an error at the struct.
+/// A struct that offers one of the host's traits (Manifold's `Motion`) is handed to
+/// the host as its values, written out as bytes: each field must be one those bytes
+/// can carry, or the host's side would read the fields after it from the wrong
+/// place. An error at the field's type. Where the host takes the trait's structs
+/// at a fixed size (its profile's `types.traits`, [`patina_host::types::TraitDecl`]),
+/// the values must also fit it at their largest, or the host could refuse them: an
+/// error at the struct (P0851).
 fn carried_fields(prelude: &HostPrelude) -> Vec<(String, Diagnostic)> {
     let mut out = Vec::new();
     for s in prelude.structs.iter().filter(|s| !s.file.is_empty()) {
@@ -3883,7 +3880,15 @@ fn carried_fields(prelude: &HostPrelude) -> Vec<(String, Diagnostic)> {
         }
         let shape = s.shape();
         let size = s.ty.postcard_size();
-        if tr.name == "Motion" && size > MOTION_BYTES {
+        let limit = prelude
+            .surface
+            .types
+            .traits
+            .get(&tr.name)
+            .and_then(|t| t.bytes);
+        if let Some(limit) = limit
+            && size > limit
+        {
             let each: Vec<String> = shape
                 .fields
                 .iter()
@@ -3895,14 +3900,16 @@ fn carried_fields(prelude: &HostPrelude) -> Vec<(String, Diagnostic)> {
                     "P0851",
                     s.name_range,
                     format!(
-                        "`{}`'s values can take up to {size} bytes, and the {} starts a motion of at most {MOTION_BYTES}",
+                        "`{}`'s values can take up to {size} bytes, and the {} takes a `{}` of at most {limit}",
                         s.name,
-                        prelude.words().noun("host")
+                        prelude.words().noun("host"),
+                        tr.name
                     ),
                 )
                 .help(format!(
-                    "At their largest, in bytes: {}. A number takes up to 10, a place 24, a float or quantity 8. Split it into two motions, or keep the values the motion doesn't step with in the {} that starts it.",
+                    "At their largest, in bytes: {}. A number takes up to 10, a place 24, a float or quantity 8. Split it into two structs offering `{}`, or keep the values it doesn't need in the {} that hands it over.",
                     each.join(", "),
+                    tr.name,
                     prelude.words().noun("holder")
                 )),
             ));
@@ -4907,7 +4914,7 @@ pub fn type_name(prelude: &HostPrelude, ty: Ty) -> String {
     ty.name(&N(prelude))
 }
 
-fn capitalize(s: &str) -> String {
+pub(crate) fn capitalize(s: &str) -> String {
     let mut c = s.chars();
     match c.next() {
         Some(f) => f.to_ascii_uppercase().to_string() + c.as_str(),
@@ -5141,29 +5148,29 @@ fn var_sig_in(
                 None
             }
             Some(ty) if var_type_ok(ty) => Some((ty, at)),
-            // A cue is this machine's own: a client unit's var keeps one, and no
-            // other [P6; tags-and-cues].
+            // A handle one machine made (a cue it played): a local unit's var keeps
+            // one, and no other [P6; tags-and-cues].
             Some(ty) if holds_handle(ty) => {
-                // A world is the server's to name, and any unit may keep one
-                // [O8; experience-worlds].
+                // A handle the host keeps for as long as it keeps saves (a world's
+                // space): any unit may keep one [O8; experience-worlds].
                 let lasting = lasting(cx.prelude, ty);
                 if local_side || lasting == Lasting::Saved {
                     return Some((ty, at));
                 }
-                // An item's id lasts the session, and a server unit's vars
-                // save: a reload may give the item another id [O6].
+                // A handle that lasts the session (an item's id), and the
+                // authority's vars save: a reload may give the thing another [O6].
                 if lasting == Lasting::Session {
                     diags.push(
                         Diagnostic::error(
                             "P0407",
                             at,
                             format!(
-                                "this var can't be {}: an item's id lasts the session, and a reload may change it",
+                                "this var can't be {}: its value lasts the session, and a reload may give the thing another",
                                 a_type(cx.prelude, ty)
                             ),
                         )
                         .help(format!(
-                            "pass it on as you run (`holder.Tracker.saw(item: item.id)`), or keep it in a `{} {}`'s var, which doesn't save",
+                            "pass it on as you run, to the function that needs it, or keep it in a `{} {}`'s var, which doesn't save",
                             cx.words().local_side_word(),
                             cx.words().noun("holder")
                         )),
@@ -5175,7 +5182,7 @@ fn var_sig_in(
                         "P0407",
                         at,
                         format!(
-                            "this var can't be {}: a cue is the machine's that played it",
+                            "this var can't be {}: its value is the machine's that made it",
                             a_type(cx.prelude, ty)
                         ),
                     )
@@ -5188,12 +5195,10 @@ fn var_sig_in(
                 );
                 None
             }
-            // A map keyed by an item's id: the ids last the session, so a server
-            // unit's var can't keep one; a client unit's, which doesn't
+            // A map keyed by a handle that lasts the session (an item's id): the
+            // authority's unit's var can't keep one; a local unit's, which doesn't
             // save, may [O6; item-id].
-            Some(ty)
-                if matches!(ty, Ty::Map(kv) if lasting(cx.prelude, kv.0) == Lasting::Session) =>
-            {
+            Some(ty @ Ty::Map(kv)) if lasting(cx.prelude, kv.0) == Lasting::Session => {
                 if local_side {
                     return Some((ty, at));
                 }
@@ -5201,9 +5206,12 @@ fn var_sig_in(
                     Diagnostic::error(
                         "P0407",
                         at,
-                        "this var can't keep a map by item ids: an item's id lasts the session, and a reload may change it",
+                        format!(
+                            "this var can't keep a map keyed by `{}`: its keys last the session, and a reload may give the things others",
+                            type_name(cx.prelude, kv.0)
+                        ),
                     )
-                    .help("pass the id on as you run (`holder.Tracker.saw(item: item.id)`)"),
+                    .help("pass each key on as you run, to the function that needs it"),
                 );
                 None
             }

@@ -195,7 +195,7 @@ fn event(e: &EventDecl, s: &mut Sides) {
     } = e;
     s.what(&(name, public, params));
     if let Some(a) = synced {
-        s.what(&format!("sync {a:?}"));
+        s.what(&format!("replicated {a:?}"));
     }
     s.place(name_range);
 }

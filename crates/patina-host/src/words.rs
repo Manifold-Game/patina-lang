@@ -132,6 +132,8 @@ pub fn merge<'s>(
     let mut events = Table::new("host event");
     let mut written = Table::new("member's written name");
     let mut groups = Table::new("group kind");
+    let mut traits = Table::new("host trait");
+    let mut script: Option<(crate::types::ScriptDecl, &str)> = None;
     let mut tool: Option<(ToolTypes, &str)> = None;
     let mut clock: Option<(String, &str)> = None;
     let mut narrow: Option<(String, &str)> = None;
@@ -172,6 +174,8 @@ pub fn merge<'s>(
             units: un,
             crossing: cr,
             lasting: ls,
+            traits: tr,
+            script: st,
         } = types;
         kinds.add(source, k)?;
         modifiers.add(source, m)?;
@@ -190,6 +194,7 @@ pub fn merge<'s>(
         events.add(source, ev)?;
         written.add(source, wa)?;
         groups.add(source, gr)?;
+        traits.add(source, tr)?;
         let LoweringSurface {
             members: lm,
             tool: lt,
@@ -215,6 +220,18 @@ pub fn merge<'s>(
                     ));
                 }
                 None => clock = Some((c.clone(), source)),
+            }
+        }
+        if let Some(sd) = st {
+            match &script {
+                Some((have, _)) if have == sd => {}
+                Some((have, first)) => {
+                    return Err(format!(
+                        "surface: the data's function type is `{}` by `{first}` and `{}` by `{source}`",
+                        have.name, sd.name
+                    ));
+                }
+                None => script = Some((sd.clone(), source)),
             }
         }
         if let Some(n) = nw {
@@ -273,6 +290,8 @@ pub fn merge<'s>(
     out.types.narrow = narrow.map(|(n, _)| n);
     out.types.crossing = crossing;
     out.types.lasting = lasting;
+    out.types.traits = traits.done();
+    out.types.script = script.map(|(s, _)| s);
     out.lowering.members = lowered.done();
     out.lowering.tool = tool.map(|(t, _)| t).unwrap_or_default();
     out.validate()?;

@@ -145,3 +145,44 @@ fn a_type_section_names_the_handles_that_cross() {
     assert!(read(r#"{ "crossing": "Badge" }"#).is_err());
     assert!(read(r#"{ "crossing": [3] }"#).is_err());
 }
+
+#[test]
+fn a_type_section_reads_its_trait_limits_and_its_data_script_type() {
+    let t = read(
+        r#"{
+          "handles": { "Actor": "carrier", "Pilot": "narrowed" },
+          "narrow": "toy.find_pilot",
+          "traits": { "Gait": { "bytes": 32 }, "Mark": {} },
+          "script": { "name": "Rule", "global": "stage", "takes": "Pilot" }
+        }"#,
+    )
+    .expect("a type section");
+    assert_eq!(t.traits["Gait"].bytes, Some(32));
+    assert_eq!(t.traits["Mark"].bytes, None);
+    let s = t.script.expect("a data script type");
+    assert_eq!(
+        (s.name.as_str(), s.global.as_str(), s.takes.as_str()),
+        ("Rule", "stage", "Pilot")
+    );
+    // A host that declares none has neither.
+    let none = read("{}").expect("an empty section");
+    assert!(none.traits.is_empty() && none.script.is_none());
+}
+
+#[test]
+fn a_trait_limit_is_a_count_and_a_data_script_type_names_all_three() {
+    for (text, says) in [
+        (r#"{ "traits": { "Gait": { "bytes": -1 } } }"#, "is a count"),
+        (
+            r#"{ "traits": { "Gait": { "bytes": "64" } } }"#,
+            "is a count",
+        ),
+        (
+            r#"{ "script": { "name": "Rule", "takes": "Pilot" } }"#,
+            "names its `global`",
+        ),
+    ] {
+        let err = read(text).expect_err(text);
+        assert!(err.contains(says), "{text}: {err}");
+    }
+}

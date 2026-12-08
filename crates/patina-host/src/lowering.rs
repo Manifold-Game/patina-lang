@@ -20,7 +20,8 @@
 //!     "toy:stage":        { "steady": true },
 //!     "toy:stage.make":   { "makes_carrier": true },
 //!     "toy:draw.words":   { "label": true },
-//!     "toy:model.part":   { "part": true }
+//!     "toy:model.part":   { "part": true },
+//!     "toy:draw.flash":   { "acts_at_place": true, "local_gives": "Flash" }
 //!   },
 //!   "tool": { "value": "Tile", "index": "Stamp", "named": "toy.stamp.named",
 //!             "random": "toy.stamp.random" }
@@ -106,6 +107,17 @@ pub struct MemberLowering {
     /// Manifold's `entity.model.part`): a setting may hold one, read when the
     /// setting is.
     pub part: bool,
+    /// It acts at a place it is given and reads nothing of the carrier it is called
+    /// on (`"acts_at_place": true`; Manifold's `play_cue(@k, at: p)`): written bare
+    /// in code that has no carrier (a per-handle unit's, a glue on one), it is still
+    /// a call, on the run's own carrier.
+    pub acts_at_place: bool,
+    /// What the call gives in code of a local side (`"local_gives": "Cue"`): it acts
+    /// on that machine alone and gives a value of this host type, the handle of what
+    /// it did there (Manifold's `play_cue` gives the `Cue` that `stop` ends).
+    /// Anywhere else it gives what the member declares. A `let` that keeps the call
+    /// where it gives nothing says so.
+    pub local_gives: Option<String>,
 }
 
 /// What the compiled code works out itself for an inline member
@@ -227,6 +239,8 @@ fn member(target: &str, v: &Json) -> Result<MemberLowering, String> {
         makes_carrier: flag("makes_carrier"),
         label: flag("label"),
         part: flag("part"),
+        acts_at_place: flag("acts_at_place"),
+        local_gives: text("local_gives"),
     })
     .and_then(|m| {
         if m.job.is_some() != (m.job_done.is_some() && m.job_event.is_some()) {

@@ -2939,7 +2939,7 @@ impl Lw<'_> {
             TK::ToTrait { .. } => self.expr_to_trait(e),
             TK::VecOp(..) => self.expr_vec_op(e),
             TK::VecWith(..) => self.expr_vec_with(e),
-            TK::ScriptCall { name, player } => self.expr_script_call(name, player),
+            TK::ScriptCall { name, arg } => self.expr_script_call(name, arg),
             TK::Local(..) => self.expr_local(e),
             TK::Var(i) => self.expr_var(*i),
             TK::Setting(i) => self.expr_setting(*i, e.range),
@@ -5296,16 +5296,16 @@ impl Lw<'_> {
         vec![Operand::Data(d), Operand::I32(len), Operand::Local(buf), n]
     }
 
-    /// A `Script` value none of the mod's own functions answers to, called with a
-    /// player for a `bool`: [`crate::DATA_CALL_SCRIPT`], which the backend makes [Q1;
-    /// the owner's decision, 2026-12-05].
-    fn expr_script_call(&mut self, name: &TE, player: &TE) -> Vec<Operand> {
+    /// A data script value none of the mod's own functions answers to, called with
+    /// its one value for a `bool`: [`crate::DATA_CALL_SCRIPT`], which the backend
+    /// makes [Q1; the owner's decision, 2026-12-05].
+    fn expr_script_call(&mut self, name: &TE, arg: &TE) -> Vec<Operand> {
         let mut args = self.expr(name);
         // The run's entity, handle and lasting id: the world the script reads is
         // the one it is in, as `world` is the run's [O8; reach].
         args.push(Operand::Local(SELF_HANDLE));
         args.push(Operand::Local(SELF_ID));
-        args.extend(self.expr(player));
+        args.extend(self.expr(arg));
         let out = self.temp(ValTy::I32);
         self.emit(Inst::Call {
             callee: Callee::Func(crate::DATA_CALL_SCRIPT.into()),
@@ -8783,7 +8783,8 @@ impl Lw<'_> {
 }
 
 /// The most bytes [`Lw::postcard_out`] writes for a value of type `ty`: the
-/// checker's own measure, which refuses a motion past the engine's limit (P0851).
+/// checker's own measure, which refuses a struct past the size its host trait
+/// takes (P0851).
 fn postcard_size(ty: Ty) -> u32 {
     ty.postcard_size()
 }
@@ -9405,7 +9406,7 @@ impl Lw<'_> {
                 if n > 0 {
                     self.fault_if(
                         Operand::I32(1),
-                        "this value holds something the engine can't carry as plain values".into(),
+                        "this value holds something the host can't take as plain values".into(),
                         at,
                     );
                 }

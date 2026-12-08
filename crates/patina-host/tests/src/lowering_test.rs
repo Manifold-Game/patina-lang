@@ -101,3 +101,19 @@ fn a_member_says_the_role_the_checker_finds_it_by() {
     assert!(m("toy:draw.words").label);
     assert!(m("toy:model.part").part);
 }
+
+#[test]
+fn a_member_may_act_at_a_place_and_give_a_handle_in_local_code() {
+    let l = read(
+        r#"{ "members": {
+          "toy:draw.flash": { "acts_at_place": true, "local_gives": "Flash" },
+          "toy:draw.line": { "anchors": [0, 1] }
+        } }"#,
+    )
+    .expect("a lowering section");
+    let flash = l.member("toy:draw.flash").expect("the member");
+    assert!(flash.acts_at_place);
+    assert_eq!(flash.local_gives.as_deref(), Some("Flash"));
+    let line = l.member("toy:draw.line").expect("the member");
+    assert!(!line.acts_at_place && line.local_gives.is_none());
+}
