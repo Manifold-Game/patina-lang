@@ -556,6 +556,15 @@ code waits for on another carrier sends it (`send`) on a key made of that carrie
 handle and the event, and the waiting call listens for that key. On a host without
 both, that wait is refused at the event (P0981).
 
+A carrier can go away while a call waits on one of its events. A host that says so
+(`"instances": { …, "gone": true }`) sends the carrier's **gone notice** when it drops
+the carrier: an answer with no values (`send`'s way, or straight to `deliver`) on the
+key `patina_ir::carrier_gone_key(handle)`, to each handle that listens for it. Every
+wait on that carrier's events also listens for the notice, and the resume it makes
+finds the carrier gone, so the wait ends with `none` (`wait d.Door.opened ?? -1` gives
+-1). Without `gone`, such a wait waits for the event alone. The net runner takes a node
+away with `gone 3 after 2` in a plan (`conformance/net/carrier_gone.pta`).
+
 ## Events the host fires
 
 A host tells scripts that something happened by firing an event it declares in its

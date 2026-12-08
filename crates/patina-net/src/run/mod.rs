@@ -9,8 +9,12 @@
 //! 0), each node's paused calls are resumed when the beat has reached the wake that
 //! node last gave (`tasks.wake`); the net host has ten beats a second, so `wait 1s`
 //! is ten beats. A plan may reload the mod after a beat's work: every node's copies
-//! kept as bytes by the host, a fresh instance made, and the copies read back. Last,
-//! the plan's entry runs on its node, and its `int` is the run's answer.
+//! kept as bytes by the host, a fresh instance made, and the copies read back. A plan
+//! may take a node away after a beat's work (`gone 2 after 5`): its copies are
+//! dropped, nothing of it runs again, and the host sends its gone notice
+//! (`guest.instances.gone`), so each paused call waiting on one of its events ends
+//! with `none`. Last, the plan's entry runs on its node, and its `int` is the run's
+//! answer.
 //!
 //! A call onto another node's part goes through the host, which runs it in a run of
 //! its own about that node ([`patina_link::generic::calls`]); a call back into a
@@ -43,14 +47,18 @@ pub struct Plan {
     pub beats: u32,
     /// The beats after whose work the mod is reloaded ([`NodeTier::reload`]).
     pub reloads: Vec<u32>,
+    /// The nodes taken away, each after a beat's work ([`NodeTier::gone`]): the
+    /// beat, then the node.
+    pub gone: Vec<(u32, u64)>,
     /// The body run last, on a node: its `int` is the run's answer.
     pub call: Option<(u64, String)>,
 }
 
 impl Plan {
     /// The plan a script's header writes: a comment line `// run: node 1 Ringer,
-    /// node 2 Bell Lamp, beats 12, reload 3, call 1 Ringer.report`. `node` and
-    /// `reload` may be given more than once, the nodes in the order they are made.
+    /// node 2 Bell Lamp, beats 12, reload 3, gone 2 after 5, call 1 Ringer.report`.
+    /// `node`, `reload` and `gone` may be given more than once, the nodes in the
+    /// order they are made.
     pub fn of_script(text: &str) -> Result<Plan, String> {
         let mut plan = Plan::default();
         let Some(line) = text.lines().find_map(|l| l.trim().strip_prefix("// run:")) else {
@@ -73,6 +81,18 @@ impl Plan {
                 }
                 (Some("beats"), Some(n)) => plan.beats = count("beats", n)?,
                 (Some("reload"), Some(n)) => plan.reloads.push(count("reload", n)?),
+                (Some("gone"), Some(h)) => {
+                    let node = u64::from(count("gone", h)?);
+                    let beat = match (words.next(), words.next()) {
+                        (Some("after"), Some(n)) => count("gone", n)?,
+                        _ => {
+                            return Err(format!(
+                                "`// run:` `{part}` says `gone <node> after <beat>`"
+                            ));
+                        }
+                    };
+                    plan.gone.push((beat, node));
+                }
                 (Some("call"), Some(h)) => {
                     let entry = words
                         .next()
@@ -156,6 +176,10 @@ pub trait NodeTier {
     /// Every node's copies kept as the host keeps them, a fresh instance made, and
     /// the copies read back there: what a host does across a save of its game.
     fn reload(&mut self) -> Result<(), String>;
+    /// Node `node` taken away: its copies, wake and keys dropped, then its gone
+    /// notice sent ([`patina_ir::carrier_gone_key`], no values) to each node whose
+    /// paused calls listen for it, a run of its own each.
+    fn gone(&mut self, node: u64) -> Result<(), Stop>;
     /// The lines logged since the last call, in order.
     fn take_lines(&mut self) -> Vec<String>;
     /// Where and why the last run that faulted did, as the module said it through
@@ -171,7 +195,7 @@ pub fn drive(
     plan: &Plan,
     units: &[UnitSig],
 ) -> Result<Transcript, String> {
-    let nodes = plan.carried(units)?;
+    let mut nodes = plan.carried(units)?;
     let mut t = Transcript::default();
     tier.set_now(0);
     let mut due = &schedule.starts;
@@ -198,6 +222,15 @@ pub fn drive(
         }
         if plan.reloads.contains(&beat) {
             tier.reload()?;
+        }
+        for (_, node) in plan.gone.iter().filter(|(at, _)| *at == beat) {
+            nodes.retain(|(n, _)| n != node);
+            t.lines.push(format!("~ node {node} is gone"));
+            let r = tier.gone(*node);
+            let at = || format!("node {node}'s gone notice at beat {beat}");
+            if !keep(tier, &mut t, r, at)? {
+                return Ok(t);
+            }
         }
         if beat == plan.beats {
             break;

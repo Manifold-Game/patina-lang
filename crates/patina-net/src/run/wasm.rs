@@ -162,6 +162,13 @@ impl NetWasm {
         f: impl FnOnce(&mut Store<Host>, &Exports) -> Result<T, wasmi::Error>,
     ) -> Result<T, Stop> {
         let v = self.one_run(node, f)?;
+        self.hand_on()?;
+        Ok(v)
+    }
+
+    /// What the runs sent past their nodes handed on, in order: each answer to the
+    /// nodes that listen for its key, a run of its own each.
+    fn hand_on(&mut self) -> Result<(), Stop> {
         while let Some(sent) = self.store.data_mut().outbox.take_next() {
             // An event of another mod: the net runs one mod, so none hears it.
             let Sent::Answer { key, payload } = sent else {
@@ -179,7 +186,7 @@ impl NetWasm {
                 })?;
             }
         }
-        Ok(v)
+        Ok(())
     }
 
     /// `f`, as a run about node `node`, without handing on what it sent.
@@ -244,6 +251,20 @@ impl NodeTier for NetWasm {
         };
         self.store = Store::new(&self.engine, host);
         imports::fill_pool(&self.engine, &self.module, &mut self.store)
+    }
+
+    fn gone(&mut self, node: u64) -> Result<(), Stop> {
+        let h = self.store.data_mut();
+        h.nodes.retain(|(n, _)| *n != node);
+        h.copies.retain(|(_, n), _| *n != node);
+        h.wakes.remove(&node);
+        h.listening.remove(&node);
+        let key = patina_ir::carrier_gone_key(node as i64) as u64;
+        h.outbox.send(Sent::Answer {
+            key,
+            payload: Vec::new(),
+        });
+        self.hand_on()
     }
 
     fn take_lines(&mut self) -> Vec<String> {

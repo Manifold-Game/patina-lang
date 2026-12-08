@@ -569,6 +569,16 @@ pub fn carrier_event_key(handle: i64, event_key: i64) -> i64 {
     }
     k | i64::MIN
 }
+/// The key a carrier's gone notice comes on ([`carrier_event_key`] of
+/// [`GONE_EVENT_KEY`]): a host that keeps instances and says `guest.instances.gone`
+/// sends an answer with no values on it when the carrier `handle` goes away, and each
+/// call waiting on one of that carrier's events ends with `none`.
+pub fn carrier_gone_key(handle: i64) -> i64 {
+    carrier_event_key(handle, GONE_EVENT_KEY)
+}
+/// What [`carrier_gone_key`] mixes as the event: `carrier gone`'s FNV-1a hash, less
+/// its top bit, which no event a script raises is named.
+pub const GONE_EVENT_KEY: i64 = 0x3bde_f9f3_d857_a43e;
 /// FNV-1a's 64-bit prime, what [`carrier_event_key`] mixes with.
 pub const FNV_PRIME: i64 = 0x0000_0100_0000_01b3;
 /// What [`carrier_event_key`] mixes in last, so no answer's key (its unit, task and

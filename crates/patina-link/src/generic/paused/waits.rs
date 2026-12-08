@@ -167,13 +167,35 @@ pub(in crate::generic) fn carrier_key_fn() -> Function {
     b.finish()
 }
 
-/// [`task_rt::GONE_ON`] on a host that wakes waits on other carriers' events: a
-/// generic host's handle is its lasting id and it keeps no list of carriers gone, so
-/// the pause waits for the event alone.
-pub(in crate::generic) fn gone_on_fn() -> Function {
+/// [`task_rt::GONE_ON`] on a host that wakes waits on other carriers' events. On
+/// one that sends gone notices (`gone`, `guest.instances.gone`) the pause also
+/// waits for the carrier's ([`patina_ir::carrier_gone_key`]), and the resume it
+/// makes finds the carrier gone ([`came_of_gone`]), so the wait ends with `none`.
+/// On any other the pause waits for the event alone.
+pub(in crate::generic) fn gone_on_fn(gone: bool) -> Function {
     let mut b = FnBuilder::new(task_rt::GONE_ON, vec![ValTy::I64], vec![]);
+    if gone {
+        let handle = b.param(0);
+        let key = gone_key(&mut b, handle);
+        b.call_fn(task_rt::ON_SIGNAL, vec![l(key)], &[]);
+    }
     b.ret(vec![]);
     b.finish()
+}
+
+/// The key carrier `handle`'s gone notice comes on ([`patina_ir::carrier_gone_key`]).
+fn gone_key(b: &mut FnBuilder, handle: Local) -> Local {
+    let event = i64c(patina_ir::GONE_EVENT_KEY);
+    b.call_fn(CARRIER_KEY, vec![l(handle), event], &[ValTy::I64])[0]
+}
+
+/// Whether this resume came of carrier `handle`'s gone notice: read, not taken, so
+/// every handle the resume finds again of that carrier is gone.
+pub(super) fn came_of_gone(b: &mut FnBuilder, state: GlobalId, handle: Local) -> Local {
+    let key = gone_key(b, handle);
+    let s = st(b, state);
+    let woke = b.load(MemTy::I64, l(s), S_WOKE_KEY);
+    b.bin64(BinOp::Eq, l(woke), l(key))
 }
 
 /// What the pause waits for, one key more (`key`, as it is kept); a pause that

@@ -114,8 +114,11 @@ pub(super) fn link(be: &GenericBackend, input: &LinkInput<'_>) -> Result<Linked,
         events.waited_len(answers),
         answers,
     )?;
+    // A host that sends gone notices ends a wait on a carrier that goes away.
+    let gone = !carrier_keys.is_empty() && be.instances.as_ref().is_some_and(|i| i.gone);
     if let Some(p) = paused.as_mut() {
         p.carrier_keys.clone_from(&carrier_keys);
+        p.gone = gone;
     }
     m.functions
         .extend(keeping.functions(units, &layouts, input.prelude));
@@ -270,7 +273,7 @@ pub(super) fn link(be: &GenericBackend, input: &LinkInput<'_>) -> Result<Linked,
     // A var that holds an entity keeps the host's handle as it is.
     let kept = remote::kept_carrier_fns(&m);
     m.functions.extend(kept);
-    let placed = place.functions(&m, !carrier_keys.is_empty());
+    let placed = place.functions(&m, !carrier_keys.is_empty(), gone);
     m.functions.extend(placed);
     let (glue, imports) = calls::glue_fns(&m, &be.mods);
     m.functions.extend(glue);
@@ -553,7 +556,7 @@ impl RunPlace {
     /// [`patina_ir::RUN_CTX`] and [`patina_ir::RUN_HANDLE`], each when `m`'s code
     /// calls it; and the carrier key and the gone-carrier check a wait on another
     /// carrier's event calls (`carrier_events`, [`paused`]'s `waits`).
-    fn functions(&self, m: &Module, carrier_events: bool) -> Vec<Function> {
+    fn functions(&self, m: &Module, carrier_events: bool, gone: bool) -> Vec<Function> {
         let mut out = Vec::new();
         if let (Some(g), true) = (self.ctx, scan::module_calls(m, patina_ir::RUN_CTX)) {
             let mut b = FnBuilder::new(patina_ir::RUN_CTX, vec![], vec![ValTy::I32]);
@@ -573,7 +576,7 @@ impl RunPlace {
         if carrier_events {
             out.push(paused::carrier_key_fn());
             if scan::module_calls(m, task_rt::GONE_ON) {
-                out.push(paused::gone_on_fn());
+                out.push(paused::gone_on_fn(gone));
             }
         }
         out

@@ -27,7 +27,9 @@ finds every node that carries one (`world.all(Door)`, `guest.find.all`). A call 
 another node's part is routed through the host (`guest.mods.call`), a run of its own on
 that node: it may wait, start a task and `emit` there, and a paused call may wait for
 another node's event (`wait d.Door.opened`), carried between the runs as an answer
-(`guest.tasks.signals`).
+(`guest.tasks.signals`). When a node goes away, the host sends its gone notice
+(`guest.instances.gone`), and a call waiting on one of its events ends with `none`
+(a plan's `gone 3 after 2`).
 
 | Word | Class | What it shows |
 |---|---|---|

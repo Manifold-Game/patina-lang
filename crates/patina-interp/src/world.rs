@@ -209,6 +209,11 @@ pub struct Stub<'h> {
     /// With it, a wait on another carrier's event waits for that carrier's signal
     /// ([`patina_ir::carrier_event_key`]), as the generic backend's does.
     pub carrier: Option<i64>,
+    /// Whether the host sends a carrier's gone notice (`guest.instances.gone`): a
+    /// wait on another carrier's event also waits for it
+    /// ([`patina_ir::carrier_gone_key`]), and the resume it makes finds that carrier
+    /// gone, as the generic backend's does. False by default.
+    pub gone: bool,
 }
 
 impl Stub<'_> {
@@ -381,8 +386,12 @@ impl Host for Stub<'_> {
             task_rt::AGAIN => {
                 let id = args[0].i64();
                 let (me, my_id) = self.me();
+                let gone_now = self.carrier.is_some()
+                    && self.gone
+                    && matches!(self.woke, Some((k, ..)) if k == patina_ir::carrier_gone_key(id));
                 let handle = match id {
                     0 => 0,
+                    _ if gone_now => task_rt::GONE,
                     id if id == my_id => me,
                     other => match self.again.as_mut().and_then(|f| f(other)) {
                         Some(h) => h,
@@ -415,7 +424,12 @@ impl Host for Stub<'_> {
             patina_ir::RUN_HANDLE => vals(vec![Val::I64(self.me().0)]),
             patina_ir::RUN_CTX => vals(vec![Val::I32(self.ctx as i32)]),
             // A carrier's handle is its lasting id; one gone isn't listed here.
-            task_rt::GONE_ON if self.carrier.is_some() => vals(vec![]),
+            task_rt::GONE_ON if self.carrier.is_some() => {
+                if self.gone {
+                    self.on_signal(patina_ir::carrier_gone_key(args[0].i64()))?;
+                }
+                vals(vec![])
+            }
             task_rt::ON_SIGNAL => {
                 self.on_signal(args[0].i64())?;
                 vals(vec![])
@@ -810,6 +824,7 @@ impl<'m> World<'m> {
             on_print: None,
             calls: None,
             carrier: None,
+            gone: false,
         };
         let mut m = Machine::new(&c.module, stub);
         m.host.heap = m.heap_base();

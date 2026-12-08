@@ -291,6 +291,27 @@ impl<'c> InterpMods<'c> {
         Ok(InterpMods { mods })
     }
 
+    /// Each world told the host sends a carrier's gone notice
+    /// (`guest.instances.gone`): a wait on another carrier's event also waits for
+    /// it ([`patina_interp::world::Stub::gone`]).
+    pub fn send_gone_notices(&mut self) {
+        for w in &self.mods.worlds {
+            w.borrow_mut().world.m.host.gone = true;
+        }
+    }
+
+    /// Carrier `handle` gone: its world runs nothing again, and its gone notice
+    /// ([`patina_ir::carrier_gone_key`], no values) goes to each world whose paused
+    /// calls wait for it, a run of its own each, as the built tiers hand it on.
+    pub fn gone(&mut self, handle: u64) -> Result<(), Stop> {
+        let key = patina_ir::carrier_gone_key(handle as i64);
+        self.mods.host.borrow_mut().outbox.send(Sent::Answer {
+            key: key as u64,
+            payload: Vec::new(),
+        });
+        self.in_run_after(Ok(()))
+    }
+
     /// The world of the carrier with handle `handle`, on carriers of one mod.
     pub fn world_on(&self, handle: u64) -> Option<usize> {
         self.mods
@@ -321,7 +342,14 @@ impl<'c> InterpMods<'c> {
         m: usize,
         f: impl FnOnce(&mut Interp<'c>) -> Result<T, Stop>,
     ) -> Result<T, Stop> {
-        let v = self.one_run(m, f)?;
+        let v = self.one_run(m, f);
+        self.in_run_after(v)
+    }
+
+    /// What the runs sent handed on, in order, each delivery a run of its own, after
+    /// a run that gave `v`.
+    fn in_run_after<T>(&mut self, v: Result<T, Stop>) -> Result<T, Stop> {
+        let v = v?;
         loop {
             let next = self.mods.host.borrow_mut().outbox.take_next();
             match next {

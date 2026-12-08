@@ -66,6 +66,11 @@ pub(super) fn load(bundle: &HostBundle, source: &PreludeSource) -> Result<Loaded
                      (`guest.instances`), so it names no `guest.persist`"
                     .into());
             }
+            let signals = (guest.tasks.as_ref()).is_some_and(|t| t.signals.is_some());
+            if i.gone && !signals {
+                return Err("host.json: `guest.instances.gone` sends its notice as an answer, so the host names `guest.tasks.signals`"
+                    .into());
+            }
             Some(instance_calls(&resolve, &layouts, i, &d.contract_version)?)
         }
     };
@@ -313,6 +318,7 @@ fn instance_calls(
         load: patina_wasm::abi::import_sig(resolve, &load_iface, &load_fn)?,
         save: patina_wasm::abi::import_sig(resolve, &save_iface, &save_fn)?,
         payload,
+        gone: i.gone,
     })
 }
 

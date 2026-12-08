@@ -182,6 +182,10 @@ pub(super) struct Paused<'a> {
     /// The events the mod's code waits for on another carrier, by key ([`waits`]):
     /// none unless the host keeps instances and carries answers.
     pub(in crate::generic) carrier_keys: Vec<i64>,
+    /// Whether the host sends a carrier's gone notice to the calls waiting on its
+    /// events (`guest.instances.gone`): a resume that notice made finds the
+    /// carrier gone ([`again`]).
+    pub(in crate::generic) gone: bool,
 }
 
 /// What a run's start knew, for its end to tell the host what changed: the
@@ -290,6 +294,7 @@ impl<'a> Paused<'a> {
             answers,
             current: m.global(0),
             carrier_keys: Vec::new(),
+            gone: false,
         }))
     }
 
@@ -324,7 +329,7 @@ impl<'a> Paused<'a> {
             self.run_end(),
             self.start_task(),
             self.cancel(),
-            again(),
+            again(self.gone.then_some(self.state)),
             self.known(),
             self.call(),
             self.earliest(),
@@ -794,9 +799,16 @@ impl<'a> Paused<'a> {
 }
 
 /// `patina.task.again(id) -> handle`: the entity a paused call kept, found again.
-/// A generic host's handles are their own lasting ids, so it is the id.
-fn again() -> Function {
+/// A generic host's handles are their own lasting ids, so it is the id; on a host
+/// that sends gone notices (`gone`, the state block), [`task_rt::GONE`] when this
+/// resume came of the carrier's ([`waits::came_of_gone`]).
+fn again(gone: Option<GlobalId>) -> Function {
     let mut b = FnBuilder::new(task_rt::AGAIN, vec![ValTy::I64], vec![ValTy::I64]);
+    if let Some(state) = gone {
+        let handle = b.param(0);
+        let is = waits::came_of_gone(&mut b, state, handle);
+        b.if_(l(is), |b| b.ret(vec![i64c(task_rt::GONE)]));
+    }
     b.ret(vec![l(b.param(0))]);
     b.finish()
 }

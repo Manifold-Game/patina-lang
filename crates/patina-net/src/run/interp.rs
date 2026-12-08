@@ -3,6 +3,7 @@
 //! ([`InterpMods::on_carriers`]). The net host's members are answered as its
 //! [`Profile`] says, and finding nodes ([`find`]) from the plan's nodes.
 
+use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
@@ -36,11 +37,11 @@ pub fn compile(analysis: &patina_db::Analysis) -> Result<ModCode, String> {
 /// `world.all(Unit)` answered from `nodes`: every node that carries the unit, in
 /// the order they were made, a row of [`patina_ir::ENTITY_BYTES`] each (its handle,
 /// its lasting id, which is its handle, and no generation).
-pub fn find(nodes: Rc<Vec<(u64, BTreeSet<String>)>>) -> FindHook {
+pub fn find(nodes: Rc<RefCell<Vec<(u64, BTreeSet<String>)>>>) -> FindHook {
     Box::new(
         move |name: &str, _args: &[Val], mem: &mut Memory, heap: &mut u32| {
             let unit = name.strip_prefix("patina.query.unit.")?;
-            let handles: Vec<u64> = (nodes.iter())
+            let handles: Vec<u64> = (nodes.borrow().iter())
                 .filter(|(_, carried)| carried.contains(unit))
                 .map(|(h, _)| *h)
                 .collect();
@@ -66,6 +67,8 @@ pub fn find(nodes: Rc<Vec<(u64, BTreeSet<String>)>>) -> FindHook {
 /// The mod on the interpreter, a world for each node.
 pub struct NetInterp<'c> {
     mods: InterpMods<'c>,
+    /// Each node's handle and the parts it carries, by name: what finding answers.
+    named: Rc<RefCell<Vec<(u64, BTreeSet<String>)>>>,
 }
 
 impl<'c> NetInterp<'c> {
@@ -76,8 +79,11 @@ impl<'c> NetInterp<'c> {
         let named = (nodes.iter())
             .map(|(h, cs)| (*h, cs.iter().map(|ci| units[*ci].name.clone()).collect()))
             .collect();
-        let mods = InterpMods::on_carriers(code, nodes, &profile(), find(Rc::new(named)))?;
-        Ok(NetInterp { mods })
+        let named = Rc::new(RefCell::new(named));
+        let mut mods = InterpMods::on_carriers(code, nodes, &profile(), find(named.clone()))?;
+        // The net host sends a node's gone notice (`guest.instances.gone`).
+        mods.send_gone_notices();
+        Ok(NetInterp { mods, named })
     }
 
     /// The world of node `node`.
@@ -110,6 +116,11 @@ impl NodeTier for NetInterp<'_> {
     fn reload(&mut self) -> Result<(), String> {
         // The worlds hold their state as values: a reload leaves it as it was.
         Ok(())
+    }
+
+    fn gone(&mut self, node: u64) -> Result<(), Stop> {
+        self.named.borrow_mut().retain(|(n, _)| *n != node);
+        self.mods.gone(node)
     }
 
     fn take_lines(&mut self) -> Vec<String> {

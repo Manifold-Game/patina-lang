@@ -336,12 +336,20 @@ pub struct GuestSnapshot {
 ///
 /// Attaching a unit is the host keeping an empty state for it; detaching is the
 /// host dropping it. The module keeps nothing between runs.
+///
+/// `gone: true` says the host tells the paused calls when a carrier goes away: it
+/// sends an answer with no values on the carrier's gone key
+/// (`patina_ir::carrier_gone_key(handle)`, through `guest.tasks.signals`), and a
+/// call waiting on that carrier's event ends with `none`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct GuestInstances {
     /// The WIT function that gives a unit's state for a handle.
     pub load: String,
     /// The WIT function that keeps a unit's state for a handle.
     pub save: String,
+    /// Whether the host sends a carrier's gone notice to the calls waiting on it
+    /// (`guest.instances.gone`).
+    pub gone: bool,
 }
 
 /// How a host built by the generic backend keeps a persisted var (`host.json`'s
@@ -627,6 +635,7 @@ impl HostDescription {
                     Some(GuestInstances {
                         load: part("load")?,
                         save: part("save")?,
+                        gone: p.get("gone").and_then(|v| v.as_bool()).unwrap_or(false),
                     })
                 }
             };

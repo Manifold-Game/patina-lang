@@ -156,6 +156,12 @@ impl ComponentTier {
         f: impl FnOnce(&mut Store<Host>, Exports) -> wasmtime::Result<T>,
     ) -> Result<T, Stop> {
         let v = self.one_run(node, f)?;
+        self.hand_on()?;
+        Ok(v)
+    }
+
+    /// What the runs sent past their nodes handed on, in order.
+    fn hand_on(&mut self) -> Result<(), Stop> {
         while let Some(sent) = self.store.data_mut().outbox.take_next() {
             let Sent::Answer { key, payload } = sent else {
                 continue;
@@ -174,7 +180,7 @@ impl ComponentTier {
                 })?;
             }
         }
-        Ok(v)
+        Ok(())
     }
 
     fn one_run<T>(
@@ -237,6 +243,20 @@ impl NodeTier for ComponentTier {
         };
         self.store = Self::instantiate(&self.engine, &self.component, host)?;
         Ok(())
+    }
+
+    fn gone(&mut self, node: u64) -> Result<(), Stop> {
+        let h = self.store.data_mut();
+        h.nodes.retain(|(n, _)| *n != node);
+        h.copies.retain(|(_, n), _| *n != node);
+        h.wakes.remove(&node);
+        h.listening.remove(&node);
+        let key = patina_ir::carrier_gone_key(node as i64) as u64;
+        h.outbox.send(Sent::Answer {
+            key,
+            payload: Vec::new(),
+        });
+        self.hand_on()
     }
 
     fn take_lines(&mut self) -> Vec<String> {

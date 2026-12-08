@@ -62,6 +62,9 @@ pub struct InstanceCalls {
     pub save: CoreSig,
     /// Where the list is in the load's `option<list<u8>>`.
     pub payload: u32,
+    /// Whether the host sends a carrier's gone notice (`guest.instances.gone`,
+    /// [`patina_ir::carrier_gone_key`]).
+    pub gone: bool,
 }
 
 /// Where a module keeps its units' state between runs.
