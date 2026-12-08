@@ -1,43 +1,42 @@
-//! What a save does to a running game (decisions O5; the engine's live state
-//! migration, as built). Each build is compared with the code the game runs, and an
-//! edit the engine can't apply live, or one that loses saved values, is reported at
-//! its line before the package is written, so `patina watch` (and later the studio,
-//! before the save) says it first:
+//! What a save does to a running game: the host's live reload of a mod's state. Each
+//! build is compared with the code the game runs, and an edit the host can't apply
+//! live, or one that loses saved values, is reported at its line before the package
+//! is written, so `patina watch` says it first. Messages name the host's things in its
+//! profile's words ([`patina_sema::surface::Words::noun`]).
 //!
-//! | The edit | The engine | Here |
+//! | The edit | The host | Here |
 //! |---|---|---|
-//! | a new unit, or a unit's first synced var or first setting (a new part) | adds it live where it says `reload_adds_units`; before that, refuses: "a unit was added", needs a restart | nothing; before that flag, warning `P0970` at the unit or member |
-//! | a part that starts or stops being sent to players' machines (predicted code reaches a unit's settings, or no longer does) | refuses: its replication changed, needs a restart | warning `P0970` at the unit |
-//! | a node added to or dropped from `[permissions] uses` | re-approves it live where it says `reload_reapproves_uses`; before that, refuses: needs a restart | nothing; before that flag, warning `P0970` at the unit |
-//! | a new amount type | its data file loads at the next start | warning `P0970` at the amount |
-//! | a var moved to another audience (`var` to `sync var`) | resets it on every copy | warning `P0971` at the var |
+//! | a new unit, or a unit's first replicated var or first setting (a new part) | adds it live where it says `reload_adds_units`; before that, refuses: needs a restart | nothing; before that flag, warning `P0970` at the unit or member |
+//! | a part that starts or stops being sent to local machines (rollback code reaches a unit's settings, or no longer does) | refuses: its replication changed, needs a restart | warning `P0970` at the unit |
+//! | a node added to or dropped from the mod's permissions | re-approves it live where it says `reload_reapproves_uses`; before that, refuses: needs a restart | nothing; before that flag, warning `P0970` at the unit |
+//! | a new conserved type | reads it at the next start | warning `P0970` at its declaration |
+//! | a var moved to another audience (plain to replicated) | resets it on every copy | warning `P0971` at the var |
 //! | a var's kind changed to one its values don't convert to, and no `upgrade` sets it | resets it on every copy | warning `P0971` at the var |
 //! | a var's type changed and its kind did not (`time` to `float`), and no `upgrade` sets it | keeps the saved value as it is | warning `P0971` at the var |
 //! | a var removed (no `was` names it) | drops its value from every copy | warning `P0972` at the unit |
-//! | a unit removed (its script emptied, deleted or renamed away) | takes it off every entity, its values with it | warning `P0972` at the file it was in |
-//! | a var that holds items or coins removed, or its unit removed | sends them to lost-and-found (E9) | error `P0975` (Q10): they can't leave the mod's hands [A6] |
-//! | a var that holds items or coins moved to another audience, or changed so it starts again | leaves them in cells no entry names | error `P0975` (Q10) |
-//! | a map whose value's struct changes which fields hold coins or stacks, so its items are kept in other cells (a holding field taken out, a second given to a struct with one) | leaves what the old cells hold where no entry names it | error `P0975` (D11) |
-//! | a var that holds items or coins renamed with `was` | moves its cells with it (E9) | applies live |
-//! | a block's timer whose interval changed, or one taken away | keeps the timer it took at load (E10) | warning `P0970` at the timer or the block |
+//! | a unit removed (its script emptied, deleted or renamed away) | takes it off every carrier, its values with it | warning `P0972` at the file it was in |
+//! | a var that holds conserved or unique values removed, or its unit removed | can't keep them | error `P0975`: they can't leave the mod's hands |
+//! | such a var moved to another audience, or changed so it starts again | leaves them in cells no entry names | error `P0975` |
+//! | a map whose value's struct changes which fields hold them, so its entries are kept in other cells | leaves what the old cells hold where no entry names it | error `P0975` |
+//! | such a var renamed with `was` | moves its cells with it | applies live |
+//! | a timer the host takes when the mod loads whose interval changed, or one taken away | keeps the timer it took at load | warning `P0970` at the timer or its unit |
 //!
-//! The engine says what its development reload takes live with contract flags
-//! ([`Live`]): an engine without one is told the edit needs a restart.
+//! The host says what its development reload takes live with contract flags
+//! ([`Live`]): a host without one is told the edit needs a restart.
 //!
 //! Everything else applies live: new vars start at their starting value, `was`
 //! names carry values over, safe widenings convert, an `upgrade` runs on each copy.
 //!
 //! **What the game runs** is a [`ReloadShape`]: the shape of the last build that
-//! reached it. `patina watch` keeps it in memory. Every unit the compiler
-//! builds carries its own in a custom section ([`SECTION`]), so `patina build` reads
-//! it from the unit on the disk before it writes the next one: it is by
-//! construction the shape of the code the engine loads from that folder. The shape
-//! ledger is the fallback for a component built before the section existed; it is
-//! every part the mod ever had, so it can't say what was removed.
+//! reached it. `patina watch` keeps it in memory. Every unit the compiler builds
+//! carries its own in a custom section ([`SECTION`]), so `patina build` reads it from
+//! the component on the disk before it writes the next one: it is by construction the
+//! shape of the code the host loads from that folder. The shape ledger is the
+//! fallback for a component with no section; it is every part the mod ever had, so it
+//! can't say what was removed.
 //!
 //! **Kinds, not names.** Whether a changed var keeps its value is decided on the
-//! declared field kinds with the engine's own rule ([`conversion`] mirrors
-//! `manifold-engine/src/persist_migrate.rs`), not on type names.
+//! declared field kinds with the host's own rule ([`conversion`]), not on type names.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -46,6 +45,7 @@ use patina_backend::ledger::{self, ShapeLedger};
 use patina_backend::{SavedPart, belongs_to};
 use patina_sema::items::snake;
 use patina_sema::kinds::KindClass;
+use patina_sema::surface::ModifierClass;
 use patina_sema::{Diagnostic, Names, UnitSig};
 
 /// The custom section a component carries its [`ReloadShape`] in.
@@ -623,6 +623,12 @@ pub fn check(
         return Said::default();
     }
     let refused = std::cell::Cell::new(false);
+    // The host's words for what the messages name.
+    let words = prelude.words();
+    let host = words.noun("host");
+    let holder = words.noun("holder");
+    let holders = words.noun("holders");
+    let held = words.noun("held");
     // The engine takes the code; this piece waits for a start.
     let restart = |range, what: String| {
         Diagnostic::warning("P0970", range, format!("this edit needs a restart: {what}"))
@@ -663,7 +669,7 @@ pub fn check(
                         restart(
                             range,
                             format!(
-                                "`{name}` runs as it did: the engine takes {a_unit}'s timers when the mod loads"
+                                "`{name}` runs as it did: the {host} takes {a_unit}'s timers when the mod loads"
                             ),
                         )
                         .in_file(file),
@@ -674,7 +680,7 @@ pub fn check(
                 let d = restart(
                     holder.map_or(Default::default(), |c| c.name_range),
                     format!(
-                        "`{name}` goes on running: the engine takes {a_unit}'s timers when the mod loads, and keeps them"
+                        "`{name}` goes on running: the {host} takes {a_unit}'s timers when the mod loads, and keeps them"
                     ),
                 );
                 out.push(match holder {
@@ -701,7 +707,7 @@ pub fn check(
                 refuses(
                     c.name_range,
                     format!(
-                        "`{}` is a new component, and the engine adds components only at a start",
+                        "`{}` is a new {holder}, and the {host} adds {holders} only at a start",
                         c.name
                     ),
                 )
@@ -742,7 +748,7 @@ pub fn check(
                     refuses(
                         range,
                         format!(
-                            "{what}, which adds a part (`{}`) to the component",
+                            "{what}, which adds a part (`{}`) to the {holder}",
                             p.local_id
                         ),
                     )
@@ -756,27 +762,29 @@ pub fn check(
             if let (Some(was), Some(now)) = (old.replicated, now)
                 && was != now
             {
+                let machines = words.noun("local machines");
+                let rollback = words.modifier_word(ModifierClass::Rollback, "rollback");
                 let what = match (p.settings, now) {
                     (true, true) => format!(
-                        "`{}`'s settings start being sent to players' machines (predicted code reads them now)",
+                        "`{}`'s settings start being sent to {machines} ({rollback} code reads them now)",
                         c.name
                     ),
                     (true, false) => format!(
-                        "`{}`'s settings stop being sent to players' machines (no predicted code reads them any more)",
+                        "`{}`'s settings stop being sent to {machines} (no {rollback} code reads them any more)",
                         c.name
                     ),
                     (false, true) => {
-                        format!("`{}` starts being sent to players' machines", p.local_id)
+                        format!("`{}` starts being sent to {machines}", p.local_id)
                     }
                     (false, false) => {
-                        format!("`{}` stops being sent to players' machines", p.local_id)
+                        format!("`{}` stops being sent to {machines}", p.local_id)
                     }
                 };
                 out.push(
                     refuses(
                         c.name_range,
                         format!(
-                            "{what}, and the engine changes who a part is sent to only at a start"
+                            "{what}, and the {host} changes who a part is sent to only at a start"
                         ),
                     )
                     .in_file(file),
@@ -833,7 +841,9 @@ pub fn check(
                 };
                 // An upgrade that sets it and doesn't run: the copies are a draft's.
                 let upgrade_help = if sets(&v.name) {
-                    "publish first: `upgrade` runs only for copies a release saved, and these were saved by a development draft, which the engine carries over by name".to_string()
+                    format!(
+                        "publish first: `upgrade` runs only for copies a release saved, and these were saved by a development draft, which the {host} carries over by name"
+                    )
                 } else {
                     format!(
                         "add `upgrade(old) {{ if let before = old.{old_name} {{ {} = … }} }}`",
@@ -912,12 +922,12 @@ pub fn check(
                                 "P0975",
                                 v.name_range,
                                 format!(
-                                    "`{}` keeps coins or stacks in {lost}, which this save no longer names: that would lose them.",
+                                    "`{}` keeps {held} in {lost}, which this save no longer names: that would lose them.",
                                     v.name
                                 ),
                             )
                             .help(format!(
-                                "keep which fields of `{}`'s value hold coins or stacks as they are, empty it in one release, and change them in the next",
+                                "keep which fields of `{}`'s value hold {held} as they are, empty it in one release, and change them in the next",
                                 v.name
                             ))
                             .in_file(file),
@@ -978,7 +988,7 @@ pub fn check(
         // (Q10, A6).
         for (n, (_, f)) in was_at.iter().filter(|(n, _)| !kept.contains(*n)) {
             if let Some(what) = &f.holds {
-                out.push(holds_removed(c.name_range, n, what).in_file(file));
+                out.push(holds_removed(c.name_range, n, what, &words).in_file(file));
             }
         }
         let dropped: Vec<&str> = was_at
@@ -1036,7 +1046,7 @@ pub fn check(
                     "P0975",
                     patina_syntax::TextRange::default(),
                     format!(
-                        "this save removes the component `{name}`, whose `{var}` holds {what}: removing it would lose them. Empty it in one release, remove it in the next."
+                        "this save removes the {holder} `{name}`, whose `{var}` holds {what}: removing it would lose them. Empty it in one release, remove it in the next."
                     ),
                 )
                 .in_file(file),
@@ -1063,12 +1073,13 @@ pub fn check(
                 "P0972",
                 patina_syntax::TextRange::default(),
                 format!(
-                    "this save removes the component `{name}`: every entity that has one loses it{with}"
+                    "this save removes the {holder} `{name}`: every {} that has one loses it{with}",
+                    words.noun("carrier")
                 ),
             )
             .help(match live.adds_units {
-                true => "if its script is only being saved or moved, save again: a component that comes back starts at its starting values",
-                false => "if its script is only being saved or moved, save again before the game reloads; a component that comes back later needs a restart",
+                true => format!("if its script is only being saved or moved, save again: {} that comes back starts at its starting values", patina_sema::surface::a(holder)),
+                false => format!("if its script is only being saved or moved, save again before the game reloads; {} that comes back later needs a restart", patina_sema::surface::a(holder)),
             })
             .in_file(file),
         );
@@ -1108,18 +1119,22 @@ pub fn check(
                     c.name
                 ),
             )
-            .help("a mod that asks for what offers the trait finds this component no more, from the reload on; offer it again and it is found again")
+            .help(format!("a mod that asks for what offers the trait finds this {holder} no more, from the reload on; offer it again and it is found again"))
             .in_file(&c.file),
         );
     }
     if let (Some(a), Some(b)) = (&before.conserved, &after.conserved) {
+        let amount = words
+            .first_of(KindClass::Conserved)
+            .and_then(|k| k.word(&prelude.surface))
+            .unwrap_or("conserved");
         for (name, range, file) in conserved_ranges {
             if b.contains(name) && !a.contains(name) {
                 out.push(
                     restart(
                         *range,
                         format!(
-                            "`{name}` is a new amount type, whose kind the engine reads at a start"
+                            "`{name}` is a new {amount} type, whose kind the {host} reads at a start"
                         ),
                     )
                     .in_file(file),
@@ -1133,8 +1148,14 @@ pub fn check(
     }
 }
 
-/// Q10's words for a var that holds items or coins and is gone.
-fn holds_removed(range: patina_syntax::TextRange, var: &str, what: &str) -> Diagnostic {
+/// Q10's words for a var that holds conserved or unique values and is gone, in the
+/// host's `words`.
+fn holds_removed(
+    range: patina_syntax::TextRange,
+    var: &str,
+    what: &str,
+    words: &patina_sema::surface::Words<'_>,
+) -> Diagnostic {
     Diagnostic::error(
         "P0975",
         range,
@@ -1142,7 +1163,11 @@ fn holds_removed(range: patina_syntax::TextRange, var: &str, what: &str) -> Diag
             "`{var}` holds {what}: removing it would lose them. Empty it in one release, remove it in the next."
         ),
     )
-    .help("a var that holds items or coins hands them on before it goes: give them back, mail them, or burn them on purpose")
+    .help(format!(
+        "a var that holds {} hands them on before it goes: {}",
+        words.noun("held"),
+        words.noun("held help")
+    ))
 }
 
 fn article(ty: &str) -> String {

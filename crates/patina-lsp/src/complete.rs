@@ -418,8 +418,10 @@ pub fn members(a: &Analysis, ty: Ty, code: Option<&UnitSig>) -> Vec<Item> {
                 c.name.clone(),
                 kind::CLASS,
                 format!(
-                    "item {}? (client code: the one this machine's player holds)",
-                    c.name
+                    "{} {}? ({}: the one this machine's player holds)",
+                    c.noun(&a.prelude),
+                    c.name,
+                    a.prelude.words().noun("local code")
                 ),
             ));
         }

@@ -1797,6 +1797,9 @@ pub fn owner_trait(owner: &str) -> Option<&str> {
 pub fn event_values(prelude: &HostPrelude, units: &mut [UnitSig]) -> Vec<(String, Diagnostic)> {
     let mut out = Vec::new();
     let traits: Vec<&str> = prelude.traits.iter().map(|t| t.name.as_str()).collect();
+    // The host's words for what the messages below name.
+    let words = prelude.words();
+    let sync = words.modifier_word(ModifierClass::Replicate, "replicated");
     // Each event: whose it is, its name, and the values it carries.
     type Declared = (String, String, Vec<(String, Ty)>, bool);
     let declared: Vec<Declared> = units
@@ -1832,9 +1835,16 @@ pub fn event_values(prelude: &HostPrelude, units: &mut [UnitSig]) -> Vec<(String
                     Diagnostic::error(
                         "P0853",
                         h.event_range,
-                        format!("`{owner}.{event}` stays on the server: client code hears an event marked `sync`"),
+                        format!(
+                            "`{owner}.{event}` stays on {}: {} hears an event marked `{sync}`",
+                            words.noun("authority"),
+                            words.noun("local code")
+                        ),
                     )
-                    .help(format!("declare it `sync event {event}` in `{owner}` for players' machines to hear it")),
+                    .help(format!(
+                        "declare it `{sync} event {event}` in `{owner}` for {} to hear it",
+                        words.noun("local machines")
+                    )),
                 ));
                 for p in &mut h.params {
                     p.ty = Ty::Error;
@@ -1851,11 +1861,16 @@ pub fn event_values(prelude: &HostPrelude, units: &mut [UnitSig]) -> Vec<(String
                         "P0853",
                         h.event_range,
                         format!(
-                            "`{}` stays on the server: client code hears an event marked `sync`",
-                            h.event
+                            "`{}` stays on {}: {} hears an event marked `{sync}`",
+                            h.event,
+                            words.noun("authority"),
+                            words.noun("local code")
                         ),
                     )
-                    .help("hear a trait's event in server code"),
+                    .help(format!(
+                        "hear a trait's event in {}",
+                        words.noun("authority code")
+                    )),
                 ));
                 for p in &mut h.params {
                     p.ty = Ty::Error;
@@ -1912,9 +1927,10 @@ pub fn event_values(prelude: &HostPrelude, units: &mut [UnitSig]) -> Vec<(String
                 p.filter = None;
                 if p.ty != Ty::None && p.ty != *ty && !p.ty.is_error() && !ty.is_error() {
                     let narrowing = p.ty.is_narrowed() && ty.is_carrier();
-                    let help = narrowing.then_some(
-                        "client code takes a `sync` event's values as the event gives them: write `Entity`, and match the value for a player",
-                    );
+                    let help = narrowing.then(|| format!(
+                        "{} takes a `{sync}` event's values as the event gives them: write `Entity`, and match the value for a player",
+                        words.noun("local code")
+                    ));
                     let d = crate::diag::common::value_is_not(
                         p.name_range,
                         &event_name,
@@ -2653,6 +2669,9 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                             }
                             params.push((pn.text.clone(), ty));
                         }
+                        let sync = cx
+                            .words()
+                            .modifier_word(ModifierClass::Replicate, "replicated");
                         let synced = cx.words().replicate(e.modifiers()).map(|s| match s.audience.as_deref() {
                             None => Audience::Public,
                             Some("owner") => Audience::Owner,
@@ -2661,9 +2680,9 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                                     Diagnostic::error(
                                         "P0406",
                                         s.range,
-                                        format!("`sync({other})` isn't supported for an event by this compiler yet"),
+                                        format!("`{sync}({other})` isn't supported for an event by this compiler yet"),
                                     )
-                                    .help("use `sync` (everyone who can see it) or `sync(owner)`"),
+                                    .help(format!("use `{sync}` (everyone who can see it) or `{sync}(owner)`")),
                                 );
                                 Audience::Public
                             }
@@ -2696,11 +2715,12 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                                             "P0406",
                                             nm.range,
                                             format!(
-                                                "a `sync` event carries values players' machines can read: `{pn}` is {}",
+                                                "a `{sync}` event carries values {} can read: `{pn}` is {}",
+                                                cx.words().noun("local machines"),
                                                 a_type(cx.prelude, *ty)
                                             ),
                                         )
-                                        .help("carry numbers, text, enum cases or places; keep the rest in a `sync var`"),
+                                        .help(format!("carry numbers, text, enum cases or places; keep the rest in a `{sync} var`")),
                                     );
                                 }
                             }
@@ -3007,13 +3027,17 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                         ),
                     )
                     .label(h.event_range, "handled here")
-                    .help("rename the function: the handler's code and the function would be one name to the engine"),
+                    .help(format!(
+                        "rename the function: the handler's code and the function would be one name to the {}",
+                        cx.words().noun("host")
+                    )),
                 );
             }
         }
         // A predicted handler runs on the presser's machine when its unit is
         // there, and a unit is there by what that machine has of it: a synced
         // var or a setting [P2]. With neither, the handler could never run there.
+        let words = cx.words();
         if !sig.vars.iter().any(|v| v.audience != Audience::Authority)
             && sig.settings.is_empty()
             && let Some(at) = sig.handlers.iter().find_map(|h| h.rollback)
@@ -3023,11 +3047,18 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                     "P0844",
                     at,
                     format!(
-                        "`{}` has a predicted handler, but nothing the player's machine has: it would never run there",
-                        sig.name
+                        "`{}` has a {} handler, but nothing {} has: it would never run there",
+                        sig.name,
+                        words.modifier_word(ModifierClass::Rollback, "rollback"),
+                        words.noun("local machine")
                     ),
                 )
-                .help("give the component a `sync` var or a setting: a plain `var` exists only on the server"),
+                .help(format!(
+                    "give the {} a `{}` var or a setting: a plain `var` exists only on {}",
+                    words.noun("holder"),
+                    words.modifier_word(ModifierClass::Replicate, "replicated"),
+                    words.noun("authority")
+                )),
             );
         }
         // The host's rules over the whole unit, its members read.
@@ -3838,13 +3869,15 @@ fn carried_fields(prelude: &HostPrelude) -> Vec<(String, Diagnostic)> {
                     "P0427",
                     at,
                     format!(
-                        "{what}, and a `{}` can't carry one: the engine keeps it as plain values",
-                        tr.name
+                        "{what}, and a `{}` can't carry one: the {} keeps it as plain values",
+                        tr.name,
+                        prelude.words().noun("host")
                     ),
                 )
                 .help(format!(
-                    "a struct offering `{}` holds numbers, quantities, bools, enum cases, places, and structs or `?` of those; keep anything else in the component that starts it",
-                    tr.name
+                    "a struct offering `{}` holds numbers, quantities, bools, enum cases, places, and structs or `?` of those; keep anything else in the {} that starts it",
+                    tr.name,
+                    prelude.words().noun("holder")
                 )),
             ));
         }
@@ -3862,13 +3895,15 @@ fn carried_fields(prelude: &HostPrelude) -> Vec<(String, Diagnostic)> {
                     "P0851",
                     s.name_range,
                     format!(
-                        "`{}`'s values can take up to {size} bytes, and the engine starts a motion of at most {MOTION_BYTES}",
-                        s.name
+                        "`{}`'s values can take up to {size} bytes, and the {} starts a motion of at most {MOTION_BYTES}",
+                        s.name,
+                        prelude.words().noun("host")
                     ),
                 )
                 .help(format!(
-                    "At their largest, in bytes: {}. A number takes up to 10, a place 24, a float or quantity 8. Split it into two motions, or keep the values the motion doesn't step with in the component that starts it.",
-                    each.join(", ")
+                    "At their largest, in bytes: {}. A number takes up to 10, a place 24, a float or quantity 8. Split it into two motions, or keep the values the motion doesn't step with in the {} that starts it.",
+                    each.join(", "),
+                    prelude.words().noun("holder")
                 )),
             ));
         }
@@ -3906,6 +3941,7 @@ fn key_collisions(
     units: &[UnitSig],
     conserved: &[(String, TextRange, String)],
 ) -> Vec<(String, Diagnostic)> {
+    let host = prelude.words().noun("host");
     // What makes a key: what it is, and each one's name, place and file.
     let kinds: [(&str, Keyed<'_>); 3] = [
         (
@@ -3963,17 +3999,17 @@ fn key_collisions(
                 "P0415",
                 *range,
                 format!(
-                    "`{name}` and `{first}` are one {what} to the engine: both are `{key}` there"
+                    "`{name}` and `{first}` are one {what} to the {host}: both are `{key}` there"
                 ),
             )
             .help(format!(
-                "the engine names a {what} by its name in small letters with `_` between the words: rename one of them"
+                "the {host} names a {what} by its name in small letters with `_` between the words: rename one of them"
             ));
             if first_file == file {
                 d = d.label(*first_range, format!("`{first}` is declared here"));
             } else {
                 d = d.help(format!(
-                    "the engine names a {what} by its name in small letters with `_` between the words: rename one of them (`{first}` is in {first_file})"
+                    "the {host} names a {what} by its name in small letters with `_` between the words: rename one of them (`{first}` is in {first_file})"
                 ));
             }
             out.push((file.to_string(), d));
@@ -4231,13 +4267,14 @@ fn needs_and_events(
                             "P0223",
                             n.unit_range,
                             format!(
-                                "`{}` is `{module}`'s: {} needs only its own mod's components",
+                                "`{}` is `{module}`'s: {} needs only its own mod's {}",
                                 n.unit,
                                 if c.is(KindClass::PerHandle) {
-                                    "a block"
+                                    crate::surface::a(c.noun(prelude))
                                 } else {
-                                    "client code"
-                                }
+                                    prelude.words().noun("local code").to_string()
+                                },
+                                prelude.words().noun("holders")
                             ),
                         )
                         .help(format!(
@@ -5016,6 +5053,9 @@ fn var_sig_in(
         .words()
         .modifier(v.modifiers(), ModifierClass::Persist)
         .is_some();
+    let sync = cx
+        .words()
+        .modifier_word(ModifierClass::Replicate, "replicated");
     let audience = match cx.words().replicate(v.modifiers()) {
         None => Audience::Authority,
         Some(s) => match s.audience.as_deref() {
@@ -5038,11 +5078,11 @@ fn var_sig_in(
                             "P0406",
                             s.range,
                             format!(
-                                "`sync({kind})` shows a value to players who share a {word} of a kind, and `{kind}` is a {word}'s kind only where the data declares the {word} kind `{key}`"
+                                "`{sync}({kind})` shows a value to players who share a {word} of a kind, and `{kind}` is a {word}'s kind only where the data declares the {word} kind `{key}`"
                             ),
                         )
                         .help(format!(
-                            "declare `data/{files}/{file}.ron` with `id: \"{key}\"`, or use `sync`, `sync(owner)` or `sync(viewers)`"
+                            "declare `data/{files}/{file}.ron` with `id: \"{key}\"`, or use `{sync}`, `{sync}(owner)` or `{sync}(viewers)`"
                         )),
                     );
                 }
@@ -5054,9 +5094,9 @@ fn var_sig_in(
                     Diagnostic::error(
                         "P0406",
                         s.range,
-                        format!("`sync({other})` names no audience: no {word} kind is called `{other}`"),
+                        format!("`{sync}({other})` names no audience: no {word} kind is called `{other}`"),
                     )
-                    .help(format!("use `sync` (everyone who can see it), `sync(owner)`, `sync(viewers)` (players with a screen open on it) or `sync(Party)`, a {word} kind")),
+                    .help(format!("use `{sync}` (everyone who can see it), `{sync}(owner)`, `{sync}(viewers)` (players with a screen open on it) or `{sync}(Party)`, a {word} kind")),
                 );
                 Audience::Public
             }
@@ -5092,8 +5132,9 @@ fn var_sig_in(
                     "P0407",
                     at,
                     format!(
-                        "`{}` nests {} deep, and the engine keeps at most 8: lists, maps (two each), structs and optionals count",
+                        "`{}` nests {} deep, and the {} keeps at most 8: lists, maps (two each), structs and optionals count",
                         name.text,
+                        cx.words().noun("host"),
                         composite_depth(ty)
                     ),
                 ));
@@ -5121,7 +5162,11 @@ fn var_sig_in(
                                 a_type(cx.prelude, ty)
                             ),
                         )
-                        .help("pass it on as you run (`holder.Tracker.saw(item: item.id)`), or keep it in a `client component`'s var, which doesn't save"),
+                        .help(format!(
+                            "pass it on as you run (`holder.Tracker.saw(item: item.id)`), or keep it in a `{} {}`'s var, which doesn't save",
+                            cx.words().local_side_word(),
+                            cx.words().noun("holder")
+                        )),
                     );
                     return None;
                 }
@@ -5134,7 +5179,12 @@ fn var_sig_in(
                             a_type(cx.prelude, ty)
                         ),
                     )
-                    .help("keep it in a `client component`'s var, where client code plays and stops it"),
+                    .help(format!(
+                        "keep it in a `{} {}`'s var, where {} plays and stops it",
+                        cx.words().local_side_word(),
+                        cx.words().noun("holder"),
+                        cx.words().noun("local code")
+                    )),
                 );
                 None
             }
@@ -8025,7 +8075,11 @@ pub fn mod_known(prelude: &HostPrelude, t: ast::TypeRef<'_>, diags: &mut Vec<Dia
             diags.push(Diagnostic::error(
                 "P0201",
                 n.range,
-                format!("the engine has no type `{}`", n.text),
+                format!(
+                    "the {} has no type `{}`",
+                    prelude.words().noun("host"),
+                    n.text
+                ),
             ));
             return false;
         }

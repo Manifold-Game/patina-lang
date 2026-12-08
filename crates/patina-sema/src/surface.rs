@@ -221,6 +221,33 @@ impl<'p> Words<'p> {
             .map(|(w, m)| (w.as_str(), m.breaking))
     }
 
+    /// The word the host writes for its modifier of `class` (`sync` for
+    /// [`ModifierClass::Replicate`] on Manifold), else `neutral`: how a message
+    /// names the modifier it asks the writer to add or take away.
+    pub fn modifier_word(self, class: ModifierClass, neutral: &'p str) -> &'p str {
+        self.0
+            .modifiers
+            .iter()
+            .find(|(_, m)| m.class == class)
+            .map_or(neutral, |(w, _)| w.as_str())
+    }
+
+    /// The word of the side modifier that puts code on the local side (`client` of
+    /// `client component` on Manifold), else `local`.
+    pub fn local_side_word(self) -> &'p str {
+        self.0
+            .modifiers
+            .iter()
+            .find(|(_, m)| {
+                m.class == ModifierClass::Side
+                    && m.side
+                        .as_deref()
+                        .and_then(|s| self.0.side(s))
+                        .is_some_and(|s| s.role == SideRole::Local)
+            })
+            .map_or("local", |(w, _)| w.as_str())
+    }
+
     /// The host's phrases for itself (its `host` and `host's` words): how code names
     /// its own type where the mod's hides it (`engine.Aim`), and how messages say it
     /// ("the engine's `Aim`", [`crate::diag::host_named`]).
@@ -249,6 +276,8 @@ impl<'p> Words<'p> {
 /// | `local code` | local code | code on the local side | client code |
 /// | `local machine` | the local side | where local code runs | the player's machine |
 /// | `local machines` | local sides | the plural | players' machines |
+/// | `authority code` | the authority's code | code that runs where the world is decided | server code |
+/// | `held` | conserved or unique values | what a var may hold that can't be lost | items or coins |
 ///
 /// Phrases, for messages whose words are the host's beyond a noun: a role says what
 /// the phrase completes, and the host writes it whole, so its grammar is its own.
@@ -260,6 +289,8 @@ impl<'p> Words<'p> {
 /// | `local hears help` | P0853's help | draw each frame in `on frame(dt: time)`; the server's code hears the rest |
 /// | `local action` | "`@aim` is …: only client code hears it" (P0514) | a Local action |
 /// | `local action help` | P0514's help | handle it in a `client component` (…) |
+/// | `held help` | "a var that holds {held} hands them on before it goes: …" (P0975's help) | give them back, mail them, or burn them on purpose |
+/// | `destroy help` | P0727's help: how a value the host counts is let go | burn its coins with a reason, or hand its stack on |
 pub const NOUNS: &[(&str, &str)] = &[
     ("holder", "unit"),
     ("holders", "units"),
@@ -270,6 +301,8 @@ pub const NOUNS: &[(&str, &str)] = &[
     ("local code", "local code"),
     ("local machine", "the local side"),
     ("local machines", "local sides"),
+    ("authority code", "the authority's code"),
+    ("held", "conserved or unique values"),
     ("rollback others", "other events"),
     (
         "local hears",
@@ -278,6 +311,8 @@ pub const NOUNS: &[(&str, &str)] = &[
     ("local hears help", "handle it in the authority's code"),
     ("local action", "a local action"),
     ("local action help", "handle it in local code"),
+    ("held help", "hand them on, or burn them on purpose"),
+    ("destroy help", "burn what it holds, or hand it on"),
 ];
 
 /// `noun` with its article, as a message says it: "a unit", "an entity". A

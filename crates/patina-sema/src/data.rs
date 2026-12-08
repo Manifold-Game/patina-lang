@@ -922,6 +922,14 @@ fn lower_words(name: &str) -> String {
     crate::items::snake(name).replace('_', " ")
 }
 
+impl<'a> Cx<'a> {
+    /// The host's word for itself in a message (`engine` on Manifold).
+    fn host_word(&self) -> &'a str {
+        let prelude: &'a HostPrelude = self.prelude;
+        prelude.words().noun("host")
+    }
+}
+
 impl Cx<'_> {
     fn err(
         &mut self,
@@ -1372,13 +1380,14 @@ impl Cx<'_> {
                         let ename = self.prelude.enums[e as usize].name.clone();
                         let near = closest(c, cases.iter().map(String::as_str)).map(str::to_string);
                         let now = renamed_case(self.prelude, &ename, c);
+                        let host = self.host_word();
                         let d = self.err("P0611", v.range, format!("`{ename}` has no case `{c}`"));
                         // An old name: the data says the case's name now [O5].
                         if let Some(now) = now {
                             *d = d
                                 .clone()
                                 .help(format!(
-                                    "`{c}` is `{now}` now: the engine reads data by today's names"
+                                    "`{c}` is `{now}` now: the {host} reads data by today's names"
                                 ))
                                 .fix(format!("Use {now}"), v.range, now);
                         } else if let Some(n) = near {
@@ -1412,12 +1421,13 @@ impl Cx<'_> {
                         } => *r,
                         _ => v.range,
                     };
+                    let host = self.host_word();
                     let d = self.err("P0611", v.range, format!("`{pname}` has no case `{case}`"));
                     if let Some(now) = now {
                         *d = d
                             .clone()
                             .help(format!(
-                                "`{case}` is `{now}` now: the engine reads data by today's names"
+                                "`{case}` is `{now}` now: the {host} reads data by today's names"
                             ))
                             .fix(format!("Use {now}"), at, now);
                     } else if let Some(n) = near {
@@ -1478,13 +1488,14 @@ impl Cx<'_> {
                 // takes the struct of the name in the kind's mod's schema first,
                 // then the others the field takes [X1; K5].
                 if let Some((q, bare)) = n.split_once('.') {
+                    let host = self.host_word();
                     let d = self.err(
                         "P0610",
                         r,
                         format!("a data file names a struct by its own name: `{bare}`, not `{n}`"),
                     );
                     *d = d.clone().help(format!(
-                        "the engine reads `{bare}` in the schema of the kind's mod first, then in this mod's and the trait's; `{q}.` is no name to it"
+                        "the {host} reads `{bare}` in the schema of the kind's mod first, then in this mod's and the trait's; `{q}.` is no name to it"
                     ));
                     return;
                 }
@@ -1573,9 +1584,10 @@ impl Cx<'_> {
                         // A struct's old name: the data says its name now [Q7].
                         let now = renamed_struct(self.prelude, &n)
                             .filter(|now| offering.iter().any(|s| s.name == *now));
+                        let host = self.host_word();
                         let help = match (&now, near) {
                             (Some(now), _) => format!(
-                                "`{n}` is `{now}` now: the engine reads data by today's names"
+                                "`{n}` is `{now}` now: the {host} reads data by today's names"
                             ),
                             (None, Some(c)) => format!("did you mean `{c}`?"),
                             (None, None) if names.is_empty() => {

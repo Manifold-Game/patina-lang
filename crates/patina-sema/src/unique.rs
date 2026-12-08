@@ -803,7 +803,7 @@ impl Pass<'_> {
                         "Give it with a call that takes it, merge it into a var, or `burn(\"…\")` it on purpose."
                     }
                     Ty::List(_) => {
-                        "Loop over it and hand each stack on, give it to a function that takes it, or return it."
+                        "Loop over it and hand each value on, give it to a function that takes it, or return it."
                     }
                     _ => "Give it with a call that takes it, put it in a map, or return it.",
                 }
@@ -984,9 +984,9 @@ impl Pass<'_> {
         let d = Diagnostic::error(
             "P0726",
             at,
-            format!("this {does} while {whose} still has stacks to hand on: each one would vanish"),
+            format!("this {does} while {whose} still has unique values to hand on: each one would vanish"),
         )
-        .help("hand each stack on in its turn and let the loop end: put what comes after the loop, or test before rolling");
+        .help("hand each value on in its turn and let the loop end: put what comes after the loop, or test before rolling");
         self.say(2, at, d);
     }
 

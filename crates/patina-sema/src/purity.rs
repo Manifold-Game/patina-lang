@@ -249,7 +249,8 @@ fn events(
                             )))
                         } else if !remote.in_read {
                             Some(Act::Change(format!(
-                                "calls `{f}` through a trait, on what this engine doesn't call in `read` mode"
+                                "calls `{f}` through a trait, on what this {} doesn't call in `read` mode",
+                                prelude.words().noun("host")
                             )))
                         } else {
                             None

@@ -161,7 +161,9 @@ pub fn rename(
             }
             if !c.vars.is_empty() {
                 out.notes.push(format!(
-                    "`{old}` is now `{new}`: a game's saved values of `{old}` don't follow a renamed component yet (the engine keeps them by its name), so its vars start again at their starting values"
+                    "`{old}` is now `{new}`: a game's saved values of `{old}` don't follow a renamed {} yet (the {} keeps them by its name), so its vars start again at their starting values",
+                    a.prelude.words().noun("holder"),
+                    a.prelude.words().noun("host")
                 ));
             }
             if c.public {
@@ -335,8 +337,9 @@ fn at(
             return Ok(Some((range, What::Fn(ci, fi))));
         }
     }
+    let a_holder = patina_sema::surface::a(a.prelude.words().noun("holder"));
     Err(format!(
-        "`{word}` can't be renamed yet: a component, and a component's var, setting or function, can"
+        "`{word}` can't be renamed yet: {a_holder}, and {a_holder}'s var, setting or function, can"
     ))
 }
 
@@ -359,7 +362,8 @@ fn check_new(a: &Analysis, what: What, new: &str) -> Result<(), String> {
         What::Unit(ci) => {
             if !first.is_ascii_uppercase() {
                 return Err(format!(
-                    "a component's name starts with a capital: `{}`",
+                    "{}'s name starts with a capital: `{}`",
+                    patina_sema::surface::a(a.prelude.words().noun("holder")),
                     capitalised(new)
                 ));
             }

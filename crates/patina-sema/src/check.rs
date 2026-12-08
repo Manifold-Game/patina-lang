@@ -1318,6 +1318,15 @@ impl<'a> Cx<'a> {
         prelude.words().noun(role)
     }
 
+    /// The host's word for its replicate modifier in a message (`sync` on
+    /// Manifold), else `replicated`.
+    fn sync_word(&self) -> &'a str {
+        let prelude: &'a HostPrelude = self.cx.prelude;
+        prelude
+            .words()
+            .modifier_word(crate::surface::ModifierClass::Replicate, "replicated")
+    }
+
     /// The word a message says for the unit whose code this is ([`UnitSig::noun`]).
     fn unit_noun(&self) -> &'a str {
         let unit = <Self as crate::dialect::BodyChecker>::unit(self);
@@ -1600,10 +1609,11 @@ impl Cx<'_> {
             // A cue, kept outside client code [P6; tags-and-cues].
             let cue = matches!(&init.kind, ExprKind::HostCall { binding, .. }
                 if self.cx.prelude.binding(*binding).and_then(|m| m.target.as_deref()) == Some(PLAY_CUE));
+            let local_code = self.noun("local code");
             self.report(diag(|| {
                 let d = Diagnostic::error("P0303", init.range, "this gives no value to keep");
                 if cue {
-                    d.help("a cue is kept only in client code: there `play_cue` plays on that machine and gives the `Cue`, which `stop` ends; here it plays for the players near it")
+                    d.help(format!("a cue is kept only in {local_code}: there `play_cue` plays on that machine and gives the `Cue`, which `stop` ends; here it plays for the players near it"))
                 } else {
                     d
                 }
@@ -2442,9 +2452,9 @@ impl Cx<'_> {
                             Diagnostic::error(
                                 "P0726",
                                 range,
-                                format!("this loop waits while {whose} still has stacks to hand on: each one would vanish"),
+                                format!("this loop waits while {whose} still has unique values to hand on: each one would vanish"),
                             )
-                            .help("hand each stack on in its turn and let the loop end: wait after the loop")
+                            .help("hand each value on in its turn and let the loop end: wait after the loop")
                         }));
                     }
                     return Some(self.for_in_waiting(name, local, list, body, range));
@@ -4202,13 +4212,14 @@ impl Cx<'_> {
             && let Some((field, _)) = s.fields.iter().find(|(_, t)| t.is_unique())
         {
             let (name, field) = (s.name.clone(), field.clone());
+            let (host, help) = (self.noun("host"), self.noun("destroy help"));
             self.report(diag(|| {
                 Diagnostic::error(
                     "P0727",
                     range,
-                    format!("a `{name}` holds `{field}`, which the engine keeps count of: it can't be destroyed"),
+                    format!("a `{name}` holds `{field}`, which the {host} keeps count of: it can't be destroyed"),
                 )
-                .help("burn its coins with a reason, or hand its stack on: what is left of it then ends with nothing to keep")
+                .help(format!("{help}: what is left of it then ends with nothing to keep"))
             }));
             return error_expr(range);
         }
@@ -4268,11 +4279,12 @@ impl Cx<'_> {
             return error_expr(range);
         }
         if v.is_unique() {
+            let held = self.noun("held");
             self.report(diag(|| {
                 Diagnostic::error(
                     "P0920",
                     range,
-                    "a map that holds items or coins is filled in its var, one entry at a time: `listings[id] = sold`",
+                    format!("a map that holds {held} is filled in its var, one entry at a time: `listings[id] = sold`"),
                 )
             }));
             return error_expr(range);
@@ -9928,11 +9940,12 @@ impl Cx<'_> {
         };
         let (at, name) = (op_tok.range, n.text.clone());
         let Some(read) = read else {
+            let host = self.noun("host");
             self.report(diag(|| {
                 Diagnostic::error(
                     "P0227",
                     at,
-                    format!("`{name}` is set with `=`: the engine keeps no answer to change"),
+                    format!("`{name}` is set with `=`: the {host} keeps no answer to change"),
                 )
             }));
             return None;
@@ -10011,12 +10024,13 @@ impl Cx<'_> {
                 self.host_call_of(receiver, member, Vec::new(), n.range, range)
             }
             (MemberKind::Set, _) => {
+                let host = self.noun("host");
                 self.report(diag(|| {
                     Diagnostic::error(
                         "P0226",
                         n.range,
                         format!(
-                            "`{}` is set, not read: the engine keeps no answer to read",
+                            "`{}` is set, not read: the {host} keeps no answer to read",
                             n.text
                         ),
                     )
@@ -11220,9 +11234,9 @@ impl Cx<'_> {
                 Diagnostic::error(
                     "P0206",
                     n.range,
-                    format!("a stack kept in a var can't `{}` where it is kept", n.text),
+                    format!("a unique value kept in a var can't `{}` where it is kept", n.text),
                 )
-                .help("take it out of the var first (`let s = stack ?? return`), then split or merge it")
+                .help("take it out of the var first (`let s = held ?? return`), then split or merge it")
             }));
             return error_expr(range);
         }
@@ -11473,27 +11487,31 @@ impl Cx<'_> {
         if comp.foreign.is_some() {
             let c = comp.name.clone();
             let holders = self.noun("holders");
+            let local_code = self.noun("local code");
+            let sync = self.sync_word();
             self.report(diag(|| {
                 Diagnostic::error(
                     "P0909",
                     n.range,
-                    format!("client code reading another mod's `{c}` isn't built in this compiler yet"),
+                    format!("{local_code} reading another mod's `{c}` isn't built in this compiler yet"),
                 )
-                .help(format!("read your own mod's {holders}, or ask the other mod for a synced copy on one of yours"))
+                .help(format!("read your own mod's {holders}, or ask the other mod for a `{sync}` copy on one of yours"))
             }));
             return error_expr(range);
         }
         let (member, ty, setting) = if let Some((i, v)) = comp.var(&n.text) {
             if v.audience == crate::items::Audience::Authority {
                 let c = comp.name.clone();
+                let (authority, local_code) = (self.noun("authority"), self.noun("local code"));
+                let (carrier, sync) = (self.noun("carrier"), self.sync_word());
                 self.report(diag(|| {
                     Diagnostic::error(
                         "P0856",
                         n.range,
-                        format!("`{}` is the server's: client code can't read it", n.text),
+                        format!("`{}` is {authority}'s: {local_code} can't read it", n.text),
                     )
                     .help(format!(
-                        "client code reads what every machine that sees the entity has: make it `sync var {}` in `{c}`",
+                        "{local_code} reads what every machine that sees the {carrier} has: make it `{sync} var {}` in `{c}`",
                         n.text
                     ))
                 }));
@@ -11504,12 +11522,17 @@ impl Cx<'_> {
             (i, s.ty, true)
         } else {
             let c = comp.name.clone();
+            let (local_code, carrier, sync) = (
+                self.noun("local code"),
+                self.noun("carrier"),
+                self.sync_word(),
+            );
             self.report(diag(|| {
                 Diagnostic::error(
                     "P0854",
                     n.range,
                     format!(
-                        "client code reads `{c}`'s synced vars and settings on another entity, and calls none of its functions"
+                        "{local_code} reads `{c}`'s `{sync}` vars and settings on another {carrier}, and calls none of its functions"
                     ),
                 )
             }));
@@ -11564,27 +11587,30 @@ impl Cx<'_> {
                             self.cx.prelude.surface.group_word()
                         )
                     };
+                    let (local_code, sync) = (self.noun("local code"), self.sync_word());
                     self.report(diag(|| {
                         Diagnostic::error(
                             "P0856",
                             n.range,
-                            format!("`{}` is shown to {who}: client code can't read it", n.text),
+                            format!("`{}` is shown to {who}: {local_code} can't read it", n.text),
                         )
                         .help(format!(
-                            "client code reads a `sync var` or a `sync(owner) var`; a screen shows `{}` to {who}",
+                            "{local_code} reads a `{sync} var` or a `{sync}(owner) var`; a screen shows `{}` to {who}",
                             n.text
                         ))
                     }));
                 }
                 crate::items::Audience::Authority => {
+                    let (authority, local_code) = (self.noun("authority"), self.noun("local code"));
+                    let (carrier, sync) = (self.noun("carrier"), self.sync_word());
                     self.report(diag(|| {
                         Diagnostic::error(
                             "P0856",
                             n.range,
-                            format!("`{}` is the server's: client code can't read it", n.text),
+                            format!("`{}` is {authority}'s: {local_code} can't read it", n.text),
                         )
                         .help(format!(
-                            "client code reads what every machine that sees the entity has: make it `sync var {}` in `{}`",
+                            "{local_code} reads what every machine that sees the {carrier} has: make it `{sync} var {}` in `{}`",
                             n.text, comp.name
                         ))
                     }));
@@ -11662,11 +11688,12 @@ impl Cx<'_> {
             return Lookup::Done(Box::new(error_expr(range)));
         }
         if call.is_none() {
+            let holder = self.noun("holder");
             self.report(diag(|| Diagnostic::error(
                 "P0213",
                 n.range,
                 format!(
-                    "another component's state is changed only through its functions: call one of `{}`'s",
+                    "another {holder}'s state is changed only through its functions: call one of `{}`'s",
                     comp.name
                 ),
             )));
@@ -12814,11 +12841,12 @@ impl Cx<'_> {
                 if matches!(&value.kind, ExprKind::HostCall { receiver, .. }
                     if self.cx.prelude.member(receiver.ty, "open_carrier").is_some()) =>
             {
+                let holder = self.noun("holder");
                 self.report(diag(|| {
                     Diagnostic::error(
                         "P0908",
                         name.range,
-                        "another world's component is reached with `?.` only to call a function that gives nothing, as a statement of its own",
+                        format!("another world's {holder} is reached with `?.` only to call a function that gives nothing, as a statement of its own"),
                     )
                     .help("call a function of it that gives nothing, as a statement: `crypt.Waves?.start()`")
                 }));
@@ -16761,7 +16789,7 @@ fn upgrade_rules(body: &[Stmt], comp: &UnitSig, diags: &mut Vec<Diagnostic>) {
                 Stmt::Emit { range, .. } => (*range, "emit events"),
                 Stmt::Fail { range, .. } => (*range, "fail"),
                 Stmt::Defer { range, .. } => (*range, "defer"),
-                Stmt::Context { range, .. } => (*range, "have a `server { }` block"),
+                Stmt::Context { range, .. } => (*range, "have a context block"),
                 _ => return true,
             },
         };

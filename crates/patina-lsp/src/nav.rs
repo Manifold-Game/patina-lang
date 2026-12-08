@@ -927,17 +927,22 @@ pub(crate) fn item_sig(c: &UnitSig, surface: &SurfaceProfile) -> String {
 /// An item's doc: its `///` lines; for editor code, also where it runs [E1, E5].
 fn item_doc(a: &Analysis, c: &UnitSig) -> Option<String> {
     let mut doc = member_doc(a, &c.file, c.name_range).unwrap_or_default();
+    let words = a.prelude.words();
     let runs = if c.is(KindClass::Tool) {
-        "Editor code: it paints the world in the editor, never in a player's game. Its settings are its options in Tool Options."
+        "Editor code: it paints the world in the editor, never in a player's game. Its settings are its options in Tool Options.".to_string()
     } else if c.is(KindClass::AttachmentFor) {
-        "Editor code: it draws handles in the editor on every entity with the component, never in a player's game. It reads the component's settings and its parts' places, not its vars, which are the running game's; a handle's drag sets a setting."
+        let holder = words.noun("holder");
+        format!(
+            "Editor code: it draws handles in the editor on every {} with the {holder}, never in a player's game. It reads the {holder}'s settings and its parts' places, not its vars, which are the running game's; a handle's drag sets a setting.",
+            words.noun("carrier")
+        )
     } else {
         return (!doc.is_empty()).then_some(doc);
     };
     if !doc.is_empty() {
         doc.push_str("\n\n");
     }
-    doc.push_str(runs);
+    doc.push_str(&runs);
     Some(doc)
 }
 
@@ -956,15 +961,14 @@ pub fn setting_sig(s: &patina_sema::items::SettingSig, cx: &dyn Names) -> String
 /// an option in the editor's Tool Options, an angle in degrees there [E6; rung 16].
 pub fn setting_doc(c: &UnitSig, s: &patina_sema::items::SettingSig) -> Option<String> {
     let mut doc = s.tooltip.clone().unwrap_or_default();
-    let place = if c.is(KindClass::Tool) {
-        "An option of the brush, in the editor's Tool Options"
-    } else if c.is(KindClass::AttachmentFor) {
-        // A gizmo reads its unit's settings; the inspector edits them.
-        "A setting of the component, in the inspector"
+    let mut said = if c.is(KindClass::Tool) {
+        "An option, in the editor's Tool Options".to_string()
+    } else if let (true, Some((of, _))) = (c.is(KindClass::AttachmentFor), &c.for_type) {
+        // It reads the settings of the unit it is for; the inspector edits them.
+        format!("A setting of `{of}`, in the inspector")
     } else {
-        "A setting, in the inspector"
+        "A setting, in the inspector".to_string()
     };
-    let mut said = place.to_string();
     if let Some(r) = &s.range {
         said.push_str(&format!(
             ": a slider over `{}`, which keeps the value inside",
