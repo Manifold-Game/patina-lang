@@ -81,7 +81,7 @@ toy host's `decisions` test checks every one.
   so there is never any ambiguity; neither may a loop's name or an `if let` name [the
   last two decided under the owner's delegation, 2026-11-13]. `self` only passes the
   whole unit: `self.clicks`, read, changed or called, is P0204, and so is `self` in code
-  with no unit of its own (a top-level function) [built 2026-12-05]. <!-- proof: error P0202; error P0204; error P0201 -->
+  with no unit of its own (a top-level function) [built 2026-12-05]. <!-- proof: error P0202; error P0204; error P0201; conformance conformance/core/self_as_trait.pta -->
 - `var`s can be read anywhere, but only their own unit changes them, through `pub fn`.
   `pub var` opts out [C3]: any unit of its mod changes it, through a function the
   compiler makes for it, so the var's layout stays its unit's own. <!-- proof: error P0213 -->
@@ -254,7 +254,7 @@ toy host's `decisions` test checks every one.
   call are one nested run, undone together, however the failure is handled [decided by
   the owner, 2026-11-16; amends A2]. A run stopped by fuel metering is undone back to its
   last `wait`, and a paused call whose stretch fails is cancelled at that wait, so its
-  `defer`s run [accepted 2026-11-10]. <!-- proof: conformance conformance/core/fail_undoes.pta; conformance conformance/net/carrier_fails.pta -->
+  `defer`s run [accepted 2026-11-10]. <!-- proof: conformance conformance/core/fail_undoes.pta; conformance conformance/core/fail_drops_task.pta; conformance conformance/net/carrier_fails.pta -->
 - A function that can fail can't `wait`, so its half-done state is never seen. <!-- proof: error P0807 -->
 - A fault while running, such as a value that must be there and isn't, fails the run
   and is reported with its file, its line and its reason. A data-only host hears it

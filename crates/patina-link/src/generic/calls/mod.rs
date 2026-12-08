@@ -81,6 +81,19 @@ pub fn unit_id(mod_id: &str, unit: &str) -> u64 {
     fnv(&format!("{mod_id}::{unit}"))
 }
 
+/// A unit's offer: the value a thing of it carries, so the id the host lists it by
+/// for a trait it offers (the table's `offer` lines) and serves that trait's
+/// functions by. The `fnv1a` of the unit's key (`game:door`), as the checker gives
+/// `self` passed where a trait the unit offers is wanted, so a thing the mod makes of
+/// its own unit and one the host hands it are the same value. A unit the front keyed
+/// no thing of (none named its key) is offered by its [`unit_id`].
+pub fn offer_id(prelude: &HostPrelude, mod_id: &str, unit: &str) -> u64 {
+    match prelude.unit_keys.get(unit) {
+        Some(key) => patina_host::fnv1a(key.as_bytes(), patina_host::FNV_OFFSET),
+        None => unit_id(mod_id, unit),
+    }
+}
+
 /// The FNV-1a hash of `text`: every id of the call ABI.
 fn fnv(text: &str) -> u64 {
     fnv1a(text.as_bytes())

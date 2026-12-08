@@ -579,7 +579,7 @@ that bounded:
 - **Faults.** A fault the code foresaw (an int that overflows, a split of more than a
   value holds) is said through `guest.fault` just before the trap: its file and line,
   then its reason with the values it names. A fault of the task runtime's own (calls
-  that wait nested too deep) traps without a word for now. A run that faults saves
+  that wait nested too deep) has no site: its reason alone is said. A run that faults saves
   nothing, so its vars stay as they were. Under
   wasmtime a trap leaves the instance unusable: make a fresh one before the next run. No
   state is lost, because the state is the host's or the snapshot's.
@@ -695,10 +695,12 @@ declares `guest.mods`. Each field names a member of the host's WIT, as `print` d
 `call` and `serve` come together; `things` needs them, since a thing found is called
 through `call`. Every value crosses as [`patina-wire 1`](reference/value-encoding.md)
 bytes, which the host never reads. A call names its target by two ids, each an FNV-1a
-hash: the unit's (`<mod>::<Unit>`) and the function's (`<mod>::<Unit>.<fn>`, or
-`<trait's mod>::<Trait>::<fn>` for a call through a trait, whichever mod's unit offers
-it). A find by trait names the trait's key and shape, hashed, so a mod built against
-another shape of the trait finds nothing.
+hash: the unit's (`<mod>::<Unit>`) and the function's (`<mod>::<Unit>.<fn>`). A call
+through a trait names instead the offering unit's offer, the hash of its key
+(`game:door`, the value a thing of it carries, so `self` passed where a trait is wanted
+is the same thing `things` finds), and `<trait's mod>::<Trait>::<fn>`, whichever mod's
+unit offers it. A find by trait names the trait's key and shape, hashed, so a mod built
+against another shape of the trait finds nothing.
 
 A linked mod says what it serves, calls and offers in its component's custom section
 `patina:calls` (`GenericLinked::calls`, `patina_link::generic::calls::CallTable`). A host

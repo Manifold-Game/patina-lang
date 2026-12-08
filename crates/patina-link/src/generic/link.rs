@@ -286,17 +286,12 @@ pub(super) fn link(be: &GenericBackend, input: &LinkInput<'_>) -> Result<Linked,
         transactions::lower(&mut m, tx);
         m.imports.extend(tx.imports());
     }
-    let cancel = be
-        .tasks
-        .as_ref()
-        .and_then(|t| t.cancel)
-        .map(|c| (c, paused.is_some()));
     let faults = super::faults::Faults::of(&mut m, be.fault.as_ref());
     let mut used = Used::default();
     for i in 0..m.functions.len() {
         let body = std::mem::take(&mut m.functions[i].body);
         m.functions[i].body = rewrite::rewrite(body, |inst, out| {
-            host_inst(be, &events, &faults, cancel, inst, out, &mut used)
+            host_inst(be, &events, &faults, paused.as_ref(), inst, out, &mut used)
         })?;
     }
     m.functions.extend(faults.functions());
@@ -375,16 +370,17 @@ fn host_inst(
     be: &GenericBackend,
     events: &Events,
     faults: &super::faults::Faults,
-    cancel: Option<(BindingId, bool)>,
+    paused: Option<&Paused>,
     i: Inst,
     out: &mut Vec<Inst>,
     used: &mut Used,
 ) -> Result<(), String> {
+    let cancel = be.tasks.as_ref().and_then(|t| t.cancel);
     match i {
         // `task.cancel()`: the backend's own. A mod with no code that waits has
         // started no task to cancel.
-        Inst::HostCall { binding, args, .. } if Some(binding) == cancel.map(|c| c.0) => {
-            if cancel.is_some_and(|c| c.1) {
+        Inst::HostCall { binding, args, .. } if Some(binding) == cancel => {
+            if paused.is_some() {
                 out.push(Inst::Call {
                     callee: Callee::Func(paused::CANCEL.into()),
                     args,
@@ -419,8 +415,14 @@ fn host_inst(
         Inst::Emit {
             unit, event, args, ..
         } => out.push(events.emit(&unit, &event, args)),
-        // A nested run: what it raised is dropped when it fails.
-        i @ (Inst::RunBegin | Inst::RunEnd { .. }) => events.nested(i, out),
+        // A nested run: what it raised, and the tasks it started, are dropped when
+        // it fails.
+        i @ (Inst::RunBegin | Inst::RunEnd { .. }) => {
+            if let Some(p) = paused {
+                p.nested(&i, out);
+            }
+            events.nested(i, out);
+        }
         // `random(in:)`: the host's draw, given the call's site, the run's subject
         // and the range ([`patina_ir::host_ops::RANDOM`]'s values are the range's
         // ends, then the subject).

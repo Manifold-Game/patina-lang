@@ -72,6 +72,21 @@ pub fn compile_reading(
     // mod's call (one mod alone: nothing to send), made as the generic backend
     // makes them.
     patina_link::generic::trait_fns(&mut c.module, &c.prelude).map_err(Refused::Broken)?;
+    // A call through a thing of the script's own unit (`self` passed where a trait it
+    // offers is wanted): the call ABI's trait entries, each own offer called as
+    // `patina.remote.<q>`, which the one carrier answers directly.
+    let abi = patina_link::generic::calls::CallAbi {
+        mod_id: "",
+        prelude: &c.prelude,
+        units: &c.units,
+        foreign: &[],
+        own: patina_link::generic::calls::OwnOffers::Remote,
+        by_handle: false,
+        answers: false,
+        carriers: false,
+    };
+    let fs = abi.functions(&c.module, false).map_err(Refused::Broken)?;
+    c.module.functions.extend(fs);
     let waiting = patina_link::generic::calls::waiting_fns(&c.module, "", &c.units, false, false);
     c.module.functions.extend(waiting);
     let decoders = patina_link::generic::event_decoders(&c.module, &c.units, &c.prelude);
@@ -573,15 +588,13 @@ impl<'c> Interp<'c> {
     /// Why body `body` stopped, from the world's trap; a fault the code foresaw is
     /// kept, said as the built tiers' modules say it: its file and line, then why.
     fn stopped(&self, t: Trap, body: &str) -> Stop {
-        // A fault of the runtime's own has no site (line 0): the built tiers' task
-        // runtime fails it without a word (`patina.host.fail_here`), and so does this.
-        if let Trap::Fault { reason, file, line } = &t
-            && *line > 0
-        {
+        // A fault of the runtime's own has no site (line 0): its reason alone, as the
+        // built tiers' task runtime says it (`patina.host.fail_here`).
+        if let Trap::Fault { reason, file, line } = &t {
             let path = self.world.m.module.files.get(*file as usize);
             let why = match path {
-                Some(f) => format!("{}:{line}: {reason}", f.path),
-                None => reason.clone(),
+                Some(f) if *line > 0 => format!("{}:{line}: {reason}", f.path),
+                _ => reason.clone(),
             };
             self.host.borrow_mut().fault = Some(why);
         }

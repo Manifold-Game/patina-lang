@@ -1,2 +1,2 @@
 bottom reached
-! fault in a call resumed at tick 2
+! fault in a call resumed at tick 2: calls that wait are nested too deep (at most 32)

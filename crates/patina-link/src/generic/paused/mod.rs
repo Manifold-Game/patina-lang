@@ -50,6 +50,7 @@ use patina_ir::{
 use patina_sema::UnitSig;
 use patina_wasm::abi::CoreSig;
 
+use super::marks::Marks;
 use crate::tasks::{FRAME, MAX_FRAMES, STATE_SIZE};
 
 pub(super) use section::{DECODE, ENCODE};
@@ -108,6 +109,11 @@ const CALL: &str = "patina.generic.tasks.call";
 const KNOWN: &str = "patina.generic.tasks.known";
 /// `patina.generic.tasks.wake(handle, at)`: the host told.
 const WAKE: &str = "patina.generic.tasks.wake";
+/// `patina.generic.tasks.run_begin()`: a nested run begins, the table's length kept.
+const RUN_BEGIN: &str = "patina.generic.tasks.run_begin";
+/// `patina.generic.tasks.run_end(ok)`: when the nested run failed, the tasks it
+/// started are dropped, and each unit's count of starts put back.
+const RUN_END: &str = "patina.generic.tasks.run_end";
 
 /// A task record's fields ([`REC`] bytes; the module docs' table).
 const ID: u32 = 0;
@@ -156,6 +162,9 @@ pub(super) struct Paused<'a> {
     room: GlobalId,
     /// Each unit's count of starts, eight bytes apiece.
     counts: GlobalId,
+    /// The table's length at each open nested run's begin: a task started inside a
+    /// call that can fail joins its transaction ([`super::marks`]).
+    nested: Marks,
     /// Whether reading the run's state dropped a paused call (its code moved, or its
     /// bytes were wrong): the host's wake is then stale, and is told again.
     dropped: GlobalId,
@@ -274,6 +283,7 @@ impl<'a> Paused<'a> {
             len: m.global(0),
             room: m.global(0),
             counts: m.global(0),
+            nested: Marks::new(m),
             dropped: m.global(0),
             state: m.global(0),
             events,
@@ -310,10 +320,11 @@ impl<'a> Paused<'a> {
         out.extend([
             self.clear(),
             self.push(),
+            self.nested.begin_fn(RUN_BEGIN, self.len),
+            self.run_end(),
             self.start_task(),
             self.cancel(),
             again(),
-            fail_here(),
             self.known(),
             self.call(),
             self.earliest(),
@@ -407,8 +418,46 @@ impl<'a> Paused<'a> {
             b.store(MemTy::I64, l(counts), (u * 8) as u32, i64c(0));
         }
         b.emit(Inst::SetGlobal(self.counts, l(counts)));
+        self.nested.clear(&mut b);
         b.ret(vec![]);
         b.finish()
+    }
+
+    /// A nested run's begin or end, rewritten into what marks the table: a call of
+    /// [`RUN_BEGIN`] or [`RUN_END`]. Anything else is pushed as it is.
+    pub(in crate::generic) fn nested(&self, i: &Inst, out: &mut Vec<Inst>) {
+        let (name, args) = match i {
+            Inst::RunBegin => (RUN_BEGIN, vec![]),
+            Inst::RunEnd { ok } => (RUN_END, vec![ok.clone()]),
+            _ => return,
+        };
+        out.push(Inst::Call {
+            callee: Callee::Func(name.into()),
+            args,
+            results: vec![],
+        });
+    }
+
+    /// [`RUN_END`]: when the nested run failed, each task it started dropped (the
+    /// records past its begin's mark) and its unit's count of starts taken back, so
+    /// the next start is given the id it would have had.
+    fn run_end(&self) -> Function {
+        self.nested.end_fn(RUN_END, self.len, |b, mark| {
+            let i = b.set(ValTy::I32, Expr::Op(l(mark)));
+            b.loop_(|b| {
+                let done = b.bin32(BinOp::GeS, l(i), Operand::Global(self.len));
+                b.emit(Inst::BrIf(l(done), 1));
+                let rec = self.rec(b, l(i));
+                let unit = b.load(MemTy::I32, l(rec), UNIT);
+                let at = b.bin32(BinOp::Mul, l(unit), i32c(8));
+                let count = b.bin32(BinOp::Add, Operand::Global(self.counts), l(at));
+                let n = b.load(MemTy::I64, l(count), 0);
+                let n = b.bin64(BinOp::Sub, l(n), i64c(1));
+                b.store(MemTy::I64, l(count), 0, l(n));
+                b.assign(i, Expr::Bin(BinOp::Add, ValTy::I32, l(i), i32c(1)));
+                b.emit(Inst::Br(0));
+            });
+        })
     }
 
     /// [`PUSH`]: a record at the table's end, the table moved to twice the room
@@ -749,18 +798,6 @@ impl<'a> Paused<'a> {
 fn again() -> Function {
     let mut b = FnBuilder::new(task_rt::AGAIN, vec![ValTy::I64], vec![ValTy::I64]);
     b.ret(vec![l(b.param(0))]);
-    b.finish()
-}
-
-/// [`crate::entries::FAIL_HERE`]: the run ends, failed. A generic host's run that
-/// fails traps; the debug section says where.
-fn fail_here() -> Function {
-    let mut b = FnBuilder::new(
-        crate::entries::FAIL_HERE,
-        vec![ValTy::I32, ValTy::I32],
-        vec![],
-    );
-    b.emit(Inst::Trap);
     b.finish()
 }
 

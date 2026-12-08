@@ -40,6 +40,8 @@ use patina_ir::{
 };
 use patina_sema::{HostPrelude, Ty, UnitSig};
 
+use super::marks::Marks;
+
 /// One event the mod's code raises, or the host fires.
 pub(super) struct Raised {
     /// Its number in the queue's records.
@@ -99,11 +101,8 @@ pub(super) struct Events {
     queue: GlobalId,
     len: GlobalId,
     cap: GlobalId,
-    /// The queue's length at each open nested run's begin: where, how many bytes,
-    /// and room for how many.
-    marks: GlobalId,
-    depth: GlobalId,
-    room: GlobalId,
+    /// The queue's length at each open nested run's begin.
+    nested: Marks,
     /// The host carries events between mods: what other mods may hear is told.
     raise: bool,
     /// The events the mod's code waits for on another carrier, by the key a pause
@@ -276,9 +275,7 @@ impl Events {
             queue: m.global(0),
             len: m.global(0),
             cap: m.global(0),
-            marks: m.global(0),
-            depth: m.global(0),
-            room: m.global(0),
+            nested: Marks::new(m),
             raise: between.carried,
             carrier_keys: BTreeSet::new(),
         }
@@ -359,41 +356,10 @@ impl Events {
         if !self.any() {
             return Vec::new();
         }
-        let mut b = FnBuilder::new(RUN_BEGIN, vec![], vec![]);
-        let need = b.bin32(BinOp::Add, Operand::Global(self.depth), i32c(4));
-        let full = b.bin32(BinOp::GtS, l(need), Operand::Global(self.room));
-        b.if_(l(full), |b| {
-            let twice = b.bin32(BinOp::Mul, Operand::Global(self.room), i32c(2));
-            let room = b.bin32(BinOp::Add, l(twice), i32c(64));
-            let p = b.call_fn(runtime::ALLOC, vec![l(room), i32c(4)], &[ValTy::I32])[0];
-            b.emit(Inst::Copy {
-                dst: l(p),
-                src: Operand::Global(self.marks),
-                len: Operand::Global(self.depth),
-            });
-            b.emit(Inst::SetGlobal(self.marks, l(p)));
-            b.emit(Inst::SetGlobal(self.room, l(room)));
-        });
-        let at = b.bin32(
-            BinOp::Add,
-            Operand::Global(self.marks),
-            Operand::Global(self.depth),
-        );
-        b.store(MemTy::I32, l(at), 0, Operand::Global(self.len));
-        b.emit(Inst::SetGlobal(self.depth, l(need)));
-        let begin = b.finish();
-
-        let mut b = FnBuilder::new(RUN_END, vec![ValTy::I32], vec![]);
-        let ok = b.param(0);
-        let depth = b.bin32(BinOp::Sub, Operand::Global(self.depth), i32c(4));
-        b.emit(Inst::SetGlobal(self.depth, l(depth)));
-        let failed = b.bin32(BinOp::Eq, l(ok), i32c(0));
-        b.if_(l(failed), |b| {
-            let at = b.bin32(BinOp::Add, Operand::Global(self.marks), l(depth));
-            let len = b.load(MemTy::I32, l(at), 0);
-            b.emit(Inst::SetGlobal(self.len, l(len)));
-        });
-        vec![begin, b.finish()]
+        vec![
+            self.nested.begin_fn(RUN_BEGIN, self.len),
+            self.nested.end_fn(RUN_END, self.len, |_, _| {}),
+        ]
     }
 
     /// An `emit`, rewritten into a call of the function that queues its record.
@@ -445,11 +411,10 @@ impl Events {
     /// At a run's start: an empty queue, with no memory yet. What an earlier run
     /// left (its memory was reset, or it trapped) is gone.
     pub(super) fn clear(&self, b: &mut FnBuilder) {
-        for g in [
-            self.queue, self.len, self.cap, self.marks, self.depth, self.room,
-        ] {
+        for g in [self.queue, self.len, self.cap] {
             b.emit(Inst::SetGlobal(g, i32c(0)));
         }
+        self.nested.clear(b);
     }
 
     /// In the entry export, after the body: hear the queue's records in order, each

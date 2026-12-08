@@ -193,7 +193,7 @@ impl CallAbi<'_> {
             for &(tr, _) in &u.offers {
                 if self.crosses(tr) {
                     t.offers.push(Offer {
-                        unit: super::unit_id(self.mod_id, &u.name),
+                        unit: super::offer_id(self.prelude, self.mod_id, &u.name),
                         find: super::find_id(self.prelude, tr),
                         trait_key: super::trait_key(self.prelude, tr),
                     });
@@ -260,15 +260,20 @@ impl CallAbi<'_> {
         Ok(b.finish())
     }
 
-    /// The mod's own units that offer trait `t`'s function `method`: each unit's id
-    /// and its function's qualified name.
+    /// The offer of the mod's own unit `u` ([`super::offer_id`]).
+    fn offer_of(&self, u: &UnitSig) -> u64 {
+        super::offer_id(self.prelude, self.mod_id, &u.name)
+    }
+
+    /// The mod's own units that offer trait `t`'s function `method`: each unit's
+    /// offer ([`super::offer_id`]) and its function's qualified name.
     pub(super) fn own_offers(&self, t: u16, method: &str) -> Vec<(u64, String)> {
         self.units
             .iter()
             .filter(|u| u.offers.iter().any(|(x, _)| *x == t))
             .filter_map(|u| {
                 let (_, f) = u.func(method)?;
-                Some((super::unit_id(self.mod_id, &u.name), f.qualified.clone()))
+                Some((self.offer_of(u), f.qualified.clone()))
             })
             .collect()
     }
@@ -344,7 +349,7 @@ impl CallAbi<'_> {
             .units
             .iter()
             .filter(|u| u.offers.iter().any(|(x, _)| *x == t))
-            .map(|u| super::unit_id(self.mod_id, &u.name))
+            .map(|u| self.offer_of(u))
             .collect();
         let mut b = FnBuilder::new(
             patina_ir::trait_guard(name),
@@ -495,6 +500,7 @@ impl CallAbi<'_> {
             }
             for &(t, _) in u.offers.iter().filter(|(t, _)| self.crosses(*t)) {
                 let key = super::trait_key(self.prelude, t);
+                let unit = self.offer_of(u);
                 for tf in &self.prelude.traits[t as usize].fns {
                     let Some((_, f)) = u.func(&tf.name) else {
                         continue;
