@@ -196,7 +196,7 @@ own failure) says why instead, under **No toy example**.
 | [P0623](p06.md#p0623-if-mod-names-a-required-dependency) | warning | `if mod` names a required dependency | `patina-sema/check.rs` |
 | [P0631](p06.md#p0631-a-one-of-modifier-marks-a-field-that-isnt-a-list-of-refs) | error | A one-of modifier marks a field that isn't a list of refs | `patina-sema/prelude.rs` |
 | [P0632](p06.md#p0632-a-kind-of-data-holds-a-trait-no-struct-can-offer) | error | A kind of data holds a trait no struct can offer | `patina-sema/data_traits.rs` |
-| [P0701](p07a.md#p0701-an-amounts-var-doesnt-start-at-zero) | error | An amount's var doesn't start at zero | `patina-sema/items.rs` |
+| [P0701](p07a.md#p0701-an-amounts-var-doesnt-start-at-zero) | error | An amount's var doesn't start at zero | `patina-sema/check.rs`, `patina-sema/items.rs` |
 | [P0702](p07a.md#p0702-a-function-fails-with-something-other-than-an-enum) | error | A function fails with something other than an enum | `patina-sema/items.rs` |
 | [P0703](p07a.md#p0703-a-call-that-can-fail-isnt-handled) | error | A call that can fail isn't handled | `patina-sema/check.rs` |
 | [P0704](p07a.md#p0704-fail-in-a-function-that-doesnt-say-it-fails) | error | `fail` in a function that doesn't say it fails | `patina-sema/check.rs` |

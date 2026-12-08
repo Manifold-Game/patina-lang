@@ -1,0 +1,13 @@
+// Conserved amounts (D34): `Coins.zero` is only a var's starting value. A `let` of it
+// in code is P0701, said with what to write instead, not "nothing called `Coins`".
+
+stock Coins
+
+actor Bank {
+    var vault: Coins = Coins.zero
+
+    fn open() {
+        let none = Coins.zero
+        vault.merge(none)
+    }
+}

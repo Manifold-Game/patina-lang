@@ -4632,6 +4632,14 @@ impl Cx<'_> {
         {
             return self.old_field(n, range);
         }
+        // `Coins.zero` anywhere but a var's starting value: an amount appears only
+        // through `mint`, so an empty one is a var's start alone [O7].
+        if let AK::Name(t) = b.kind()
+            && self.lookup(&t.text).is_none()
+            && self.cx.conserved.contains(&t.text)
+        {
+            return self.conserved_field(t, n, range);
+        }
         // `Axis.yaw`: an enum case; `beltworks.Speed.fast` of a dependency's enum
         // by its mod [X1].
         if let Some(Ty::Enum(id)) = self.type_expr(b) {
@@ -13787,6 +13795,35 @@ impl Cx<'_> {
     ) -> Expr {
         let ty = self.type_expr(base).unwrap_or(Ty::Error);
         self.case_value(ty, n, Some(args), range)
+    }
+
+    /// `Coins.zero` (or another member) read as a value of a conserved type `t`: an
+    /// empty amount is only a var's starting value (P0701), and nothing else of the
+    /// type is a value.
+    fn conserved_field(&mut self, t: &SyntaxToken, n: &SyntaxToken, range: TextRange) -> Expr {
+        let d = if n.text == "zero" {
+            Diagnostic::error(
+                "P0701",
+                range,
+                format!(
+                    "`{}.zero` is only a var's starting value: an amount is made with `mint`",
+                    t.text
+                ),
+            )
+            .help(format!(
+                "start a var with it (`var balance: {0} = {0}.zero`); in code, `c.split(0)` gives an empty one",
+                t.text
+            ))
+        } else {
+            Diagnostic::error("P0206", n.range, format!("{} has no `{}`", t.text, n.text)).help(
+                format!(
+                    "{} are made with `{}.mint(n, reason: \"…\")`",
+                    t.text, t.text
+                ),
+            )
+        };
+        self.report(diag(|| d));
+        error_expr(range)
     }
 
     fn mint_call(
