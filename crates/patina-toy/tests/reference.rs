@@ -8,6 +8,15 @@
 //!   make one mod together share a `mod=` name; a block's `file=` is its path in the
 //!   mod (`scripts/door.pta`); `id=` is its mod id (`game` when not given); `deps=`
 //!   names other groups of the page whose `pub` surfaces it is built against.
+//! - **A dependency another toolchain built** is a ```` ```patina-interface ```` block:
+//!   the interface text that mod ships, its header line first
+//!   (`docs/reference/interfaces.md`). Its `mod=` names the group a `deps=` names, and
+//!   its `id=` the mod. A dependent is built against the text as a host reads it, so
+//!   the block itself builds nothing.
+//! - **What a host's project file says of the mod**, which the toy's `patina.toml` has
+//!   no key for, a `patina` fence says itself: `missing=` names dependencies that ship
+//!   no interface at all, `optional=` the dependencies marked optional, and
+//!   `contract=yes` makes the mod a contract mod.
 //! - **Every core error code is in the catalogue.** The codes the core's sources
 //!   raise and the codes `docs/reference/errors/` explains are the same set, and the
 //!   catalogue's index (`docs/reference/errors/README.md`) is generated from both:
@@ -91,13 +100,38 @@ struct Example {
     fails: Option<String>,
     warns: BTreeSet<String>,
     deps: Vec<String>,
+    /// A ```` ```patina-interface ```` group's text: a dependency another
+    /// toolchain built, which builds nothing itself.
+    interface: Option<String>,
+    /// Dependencies that ship no interface (`missing=`).
+    missing: Vec<String>,
+    /// Dependencies marked optional (`optional=`).
+    optional: BTreeSet<String>,
+    /// Whether the mod is a contract mod (`contract=yes`).
+    contract: bool,
 }
 
 /// The examples of a page, in order of first line: each lone ```` ```patina ````
-/// block, and each `mod=` group.
+/// block, each `mod=` group, and each ```` ```patina-interface ```` block.
 fn examples(page: &str) -> Result<Vec<Example>, String> {
     let mut groups: Vec<Example> = Vec::new();
     for (n, f) in fences(page).into_iter().enumerate() {
+        if f.lang == "patina-interface" {
+            let Some(name) = f.attrs.get("mod") else {
+                return Err(format!("line {}: an interface needs `mod=`", f.line));
+            };
+            if groups.iter().any(|g| g.name == *name) {
+                return Err(format!("line {}: `{name}` twice", f.line));
+            }
+            groups.push(Example {
+                name: name.clone(),
+                line: f.line,
+                id: f.attrs.get("id").cloned().unwrap_or_else(|| name.clone()),
+                interface: Some(f.text),
+                ..Example::default()
+            });
+            continue;
+        }
         if f.lang != "patina" {
             continue;
         }
@@ -135,6 +169,9 @@ fn examples(page: &str) -> Result<Vec<Example>, String> {
                 "fails" => g.fails = Some(v.clone()),
                 "warns" => g.warns.extend(list()),
                 "deps" => g.deps.extend(list()),
+                "missing" => g.missing.extend(list()),
+                "optional" => g.optional.extend(list()),
+                "contract" if v == "yes" => g.contract = true,
                 _ => return Err(format!("line {}: unknown attribute `{k}`", f.line)),
             }
         }
@@ -145,7 +182,13 @@ fn examples(page: &str) -> Result<Vec<Example>, String> {
 /// The database for `ex`, built against the surfaces of `deps`.
 fn db_of(ex: &Example, deps: Vec<Interface>) -> Db {
     let mut db = Db::new(ToyHost.backend() as Arc<dyn HostBackend>);
-    db.set_interfaces(deps);
+    let missing = ex
+        .missing
+        .iter()
+        .map(|id| Interface::missing(id, "it was built by a tool that writes none"));
+    db.set_interfaces(deps.into_iter().chain(missing).collect());
+    db.set_optional_deps(ex.optional.clone());
+    db.set_contract(ex.contract);
     for (path, text) in &ex.files {
         db.set_file(path, text.clone());
     }
@@ -248,6 +291,15 @@ fn every_example_in_the_reference_compiles() {
         };
         let mut surfaces: BTreeMap<String, Interface> = BTreeMap::new();
         for ex in &examples {
+            if let Some(text) = &ex.interface {
+                match Interface::read_section(&ex.id, text.as_bytes()) {
+                    Ok(read) => {
+                        surfaces.insert(ex.name.clone(), read);
+                    }
+                    Err(why) => failures.push(format!("{rel}:{}: {why}", ex.line)),
+                }
+                continue;
+            }
             count += 1;
             let mut deps = Vec::new();
             for d in &ex.deps {
@@ -606,5 +658,27 @@ fn a_fence_says_what_its_example_is() {
     assert_eq!(ex[0].files[0].0, "scripts/example0.pta");
     assert_eq!(ex[1].files.len(), 2);
     assert_eq!(ex[1].fails.as_deref(), Some("P0301"));
+    let ex = examples(
+        "```patina-interface mod=belts id=belts
+patina-interface 2 producer=x/1 edition=2026 ns=belts
+```
+         ```patina deps=belts missing=old optional=belts contract=yes
+actor A {}
+```
+",
+    )
+    .unwrap();
+    assert_eq!(ex.len(), 2);
+    assert!(
+        ex[0]
+            .interface
+            .as_deref()
+            .is_some_and(|t| t.starts_with("patina-interface 2"))
+    );
+    assert_eq!(
+        (ex[1].missing.clone(), ex[1].contract),
+        (vec!["old".to_string()], true)
+    );
+    assert!(ex[1].optional.contains("belts"));
     assert_eq!(slug("A `let` can't be changed"), "a-let-cant-be-changed");
 }
