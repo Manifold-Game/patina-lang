@@ -93,6 +93,15 @@ What the stages built, in order:
   runner (`crates/patina-net/src/run`) runs a mod on many nodes on the interpreter and
   wasmi (a pool of instances, one for each depth of calls), and `conformance/net/`
   holds each of these the same on those and on wasmtime.
+- **Stage 24: the generic host's leftovers.** Every fault the module says names its
+  file and line on all three tiers (a site table in the debug section, and a site
+  register set before calls that can fail the run); a host member that `refuses` is
+  answered with a `result` and faults at the call's line with the host's reason (the
+  last untested decision proved); a swap moves the ledger cells of a var renamed with
+  `was`, and the host refuses one that would lose an amount (P0975); a wait on a
+  carrier that goes away ends with `none` (`guest.instances.gone`); finding what
+  offers a trait near a place (`guest.mods.near`); and the toy's `patina run` takes a
+  project of several mods.
 
 How a host plugs in:
 
@@ -130,21 +139,30 @@ How a host plugs in:
     P0981): since stage 22b the net host carries them, and no test host keeps
     instances without `guest.tasks.signals`.
 - **What a data-only host can't do yet** (the checker refuses each where it is written):
-  - *moving a ledger's cells when a swap renames or drops the var that keeps an
-    amount* (stage 19b): the cell stays under the old name, kept, not lost; a swap
-    would hand the ledger the old and new names, as it carries the vars by name;
-  - *`upgrade` on a host of instances* (P0986): the host would keep each copy's
-    release beside its bytes, and run the upgrade where it loads an older one;
-  - *finding what offers a trait by distance* (P0989): a `guest.mods` member that lists
-    offers near a place;
+  - *`upgrade` on a host of instances* (P0986). *Plan* (stage 24 left it, the largest
+    item): the saved part of a unit on a host of instances is all its vars; the state
+    bytes gain a record of the release the copy was kept at (a key no var has,
+    `--version`, beside the vars: no host change), the decoder reads it, and where it
+    is older than the build's the copy's first load runs the `upgrade(old)`, `old.x`
+    read from the loaded bytes' record of `x` (`patina.state.find` and the record's
+    type key) instead of the store. A swap must not run it (a running mod is carried
+    by name alone), so a swap re-keys the record to the new build's version before it
+    loads, which the host does by loading through a `release: bool` the entry is told.
+    Lift `Lack::Upgrades` for `instances`, then the net runner's plan gains `release`
+    (a new build, every copy's bytes kept), proved on its three tiers;
   - *carrying what a list or a map holds by its parts' names*: their items are in the
     cell codecs Manifold's engine shares, so it waits for a format change on both sides;
-  - *several mods on Bevy, and in the toy's `patina run`*: Bevy needs mods as assets with
-    manifests, routed by its own `calls::Router`; the toy's CLI a project folder of mods.
-- **Decisions not yet proved.** 1 of the core's 150 says `untested` (stage 21 proved 18
-  of 19): a host call's refusal read with the host's reason. *Plan:* a refusal the
-  generic backend reads (a member that `refuses`, answered with a `result`, which faults
-  at the call's line with the reason), then a toy member that refuses proves it.
+  - *several mods on Bevy*: Bevy needs mods as assets with manifests, routed by its own
+    `calls::Router`;
+  - *several mods, and timers, on the net runner*. *Plan:* the net `Plan` takes the
+    conformance/mods `// mod` lines as the toy's does (`patina_toy::mods::parse` and
+    `build_all`, the router `by_handle` with each mod registered); `NetWasm` keeps a
+    pool for each mod, as the toy's `Wasm::together` keeps one instance for each, with
+    the router choosing the pool; `Schedule` names bodies by mod and takes `on every`
+    timers as the toy's does (`tick % every == 0` on the beat). The interpreter tier is
+    `InterpMods::on_carriers` given several `ModCode`s, one world for each (mod, node).
+- **Decisions not yet proved.** None: stage 24 proved the last (a host call's
+  refusal, read with the host's reason); `decision-proofs.md` says 0 untested.
 - **Host names the core still holds.** Stage 21, part 2 moved the globals, types and
   events into the profile's role tables (`globals`, `types.roles`, `event_roles`,
   `types.type_calls`, `part_waits`, lowering `bare`). Left, each with its plan:
@@ -157,7 +175,13 @@ How a host plugs in:
   - conserved amounts and traits written from Rust: the core reads both from any
     producer, but the Rust SDK has no `Amount<K>` type and keeps no trait records;
   - a Rust mod hearing another mod's events through its bindings;
-  - line tables for a Rust trap: planned in the engine's typed-calls spec;
+  - line tables for a Rust trap. *Plan:* the core's site table is the `patina.debug`
+    section (`patina_wasm::debug`), and its line rows (kind 4) map a code offset to a
+    file and line. A Rust mod's toolchain writes the same section from its DWARF
+    lines, a host whose runtime gives a trap's code offset (wasmtime's backtrace)
+    reads it with `SiteTable::line_at(function, offset)`, and a Rust panic hook says
+    its message through the host's `guest.fault(none, why)` before it traps, as a
+    Patina run's end-of-run check does;
   - `patina-wire` on crates.io: the owner's to publish.
 - **The Bevy plugin doesn't watch its script files:** a game compiles and calls
   `PatinaControl::swap`. *Plan:* a file watcher behind a feature, for the community to
@@ -165,13 +189,8 @@ How a host plugs in:
 - **`e2e/manifold`** last ran at stage 16 (545 passed, the 2 known `magpie` flakes);
   stage 17 changed no format the engine reads, so it didn't run again. The release gates
   and browser tests weren't run in this migration.
-- **Pins** (stage 23, nothing pushed). Manifold pins this core at stage 23's head, which
-  its new cross-mod test needs, so push the core first. The engine's
-  `exp/agnostic-interop` (`10a5124188`) still pins core `8657d60b` and Manifold `3dbc95f`
-  (pushed), and moves with the next Manifold pin. patina-bevy is at `1ff70cc` (stage 19's
-  core): stage 23 changes nothing it uses, since it runs one mod at a time. Manifold's `e2e/manifold/Cargo.lock`
-  was edited by hand (rev lines only) and is resolved only when the e2e suite next runs
-  against an engine checkout.
+- **Pins.** Core `249a8dc3` and later (stage 24 on `7dcfa00e`, nothing pushed);
+  Manifold `40dcb55` pins core `0c0a8663`; Bevy `1ff70cc`; engine `10a5124188`.
 
 ## Decisions taken under the owner's delegation
 

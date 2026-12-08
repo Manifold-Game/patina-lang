@@ -5632,3 +5632,107 @@ this log.
 - clippy `-D warnings` on patina-fuzz, -toy, -host, -link and -syntax
   (`--all-targets`); `cargo fmt --all`; `split_tests --check`; `git diff --check`:
   clean.
+
+### Stage 24: the generic host's leftovers (2026-12-08)
+
+The leftovers the status page listed for a data-only host, on `249a8dc3`, rebased onto
+`7dcfa00e` (the fuzzing extension; no conflicts). Seven goals: five built, two left
+with a written plan (the status page's deferred list).
+
+**Built:**
+
+1. **Runtime fault lines** (`aaf81d21`). Every fault the module says through
+   `guest.fault` names its file and line, on the interpreter, wasmi and wasmtime. The
+   member's shape is now `func(site: option<u32>, why: string)`: a site of the
+   module's site table, which is the `patina.debug` section the backend already
+   writes (kind 5, a site's file, line and column), read by a host with
+   `patina_link::generic::sites::SiteTable` (`place(site)`, `say(site, why)`). A
+   foreseen fault passes its own site; a fault of the runtime's own (`FAIL_HERE`: waits
+   nested too deep, a refusal, a pause that waits for too much) passes the *site
+   register*, a global a statement sets from a constant just before it calls code that
+   can fail the run (a fixed point over the call graph, `faults::can_fail`) and each
+   export clears; a check at a run's end (`FAIL_RUN`: the run still holds a conserved
+   value) passes none, and the host names the run. The interpreter keeps the same rule
+   (`Machine::file`, restored per frame; `placed`). `deep_waits.out` gained its line,
+   `stock_lost.out` its reason; both hosts' WIT take the new shape (the net host gained
+   `log.fault`). How a Rust mod's trap plugs in is on the status page (Interop).
+2. **A host call's refusal** (`eeb43d09`). A member that says `"refuses": true` is
+   answered with `result<T, string>`; the glue reads an `err` and fails the run at the
+   call's line with ``"`Store.spend` was refused: " + the host's reason``
+   (`FAIL_JOINED`, made by the backend). The toy's `Store.spend` refuses to spend more
+   than a key keeps (`conformance/core/refused.pta`, three tiers); the interpreter's
+   `Stub::refusals` hook does the same. The last untested decision is proved:
+   `decision-proofs.md` says 152 entries, 148 proved, 4 with no code, 0 untested.
+3. **A ledger's cells move on a swap** (`a5f219cc`). `carry::cell_moves(old, new)`
+   compares two builds' vars that keep conserved amounts (`VarShape::keeps`): a var
+   renamed with `was` moves its cell and every cell under it (`Bank.jars/7`); one
+   dropped, its unit dropped, or changed so it starts again is a reason to refuse the
+   swap (P0975, as `decisions.md` says amounts leave only by `burn`). The toy's runner
+   hands the moves to each tier's ledger (`Tier::swap(moves)`, `Ledger::rename`), or
+   declines the version (`Tier::decline`) and runs the old code on
+   (`swap_stock_renamed.pta`, `swap_stock_dropped.pta`).
+4. **A wait on a carrier that goes away** (`ef7e4c04`). `guest.instances.gone: true`
+   says the host sends a carrier's gone notice when it drops one: an answer with no
+   values on `patina_ir::carrier_gone_key(handle)`. `GONE_ON` makes the pause listen
+   for it too, and `again(id)` gives `GONE` when the resume came of it, so the wait
+   ends with `none`. The net host declares it; its plan takes `gone 3 after 2`
+   (`NodeTier::gone`), proved on three tiers (`conformance/net/carrier_gone.pta`).
+5. **What offers a trait, by distance** (`7de6de38`). `guest.mods.near`,
+   `func(find, x, y, z, within) -> list<tuple<u64, u64>>`, the place the prelude's
+   `place` role; the call ABI's trait query asks it when the code gives a region, and
+   `Lack::TraitsNear` is lacked only without it. The toy names it
+   (`conformance/mods/find_trait_near.pta`); P0989's catalogue example moved to the
+   net host, which lists no offers.
+6. **Several mods on the toy's command line** (`bff06d02`). A project whose one script
+   is written as several mods (the conformance/mods format) is checked, built (a
+   component per mod) and run together (`mods::run_together`, `mods::router`); a CLI
+   test runs `find_trait.pta` as a project.
+
+**Left, each with its plan on the status page:** `upgrade` on a host of instances
+(P0986; the largest item: a version record in the copy's bytes, the upgrade reading the
+old copy's record, a swap that doesn't run it, and a release step on the net runner),
+and several mods and timers on the net runner.
+
+**Calls made overnight:**
+
+1. **The site table is the debug section, the site a register.** wasmi gives no
+   backtrace, so the module must say where it is. A number per fault, read in a table
+   beside the code, keeps lines out of every call; a register set only before calls
+   into code that can fail the run costs nothing elsewhere.
+2. **`fault` takes `option<u32>`.** A check at a run's end belongs to no statement;
+   `none` says so rather than a made-up site.
+3. **The register isn't cleared in `cabi_realloc`.** The host calls it inside an
+   import (to hand back a string), and clearing it there lost the refusal's site.
+4. **Traps the host raises are the host's to describe** (re-entry), and traps only a
+   host breaking its contract reaches (an answer misread, an unknown entry) stay bare.
+5. **`refuses` is a member's own field**, beside its function, not a lowering flag; a
+   member can't both refuse and fail with a script's error type.
+6. **A refused swap runs the old code on**, rather than ending the run: what a host
+   does with a save it can't take live. The compiler's P0975 says it at the var first;
+   the host's check is the backstop, by name and type alone.
+7. **The gone notice is an answer on a derived key**, not a new export: hosts of
+   instances already route answers to the handles listening, so the notice reuses
+   `deliver`, and `guest.instances.gone` only says the host sends it. A resume that
+   came of the notice finds the carrier gone; the read doesn't take it, so every
+   handle of that carrier the resume finds again is gone.
+8. **`guest.mods.near` is its own member**, not a region on `things`, so a host that
+   lists offers needn't know places.
+9. **A project of several mods is one script in the conformance/mods format**, as the
+   brief named, rather than a folder of mod folders with manifests (Bevy's case).
+10. **Left `upgrade` on instances and the net runner's mods** as the largest items, with
+    plans, per the brief.
+
+**Verified:**
+
+- `cargo test --workspace --no-fail-fast` once, after the rebase (patina-fuzz in it):
+  119 test binaries, 592 passed, 0 failed, 1 ignored. While iterating: the toy's,
+  the net host's and the mods' conformance, and the touched crates' tests.
+- clippy `-D warnings` (`--all-targets`) on patina-link, -interp, -toy, -net, -host,
+  -ir, -wasm and -fuzz; `cargo fmt --all`; `split_tests --check`; `git diff --check`:
+  clean.
+- The oracle, once at the end: Manifold's release CLI (`40dcb55`) built on this core
+  through `tools/link-core.sh` (unlinked after, `Cargo.lock` put back), against
+  `baseline-7f714520.json`: no difference in 261 cases (the engine input is
+  `engine-interop` `10a5124188`, so the records compare on outputs only). No output
+  changed, so no new baseline. Manifold constructs none of the changed types and
+  implements neither runner trait, so its own tests didn't run.
