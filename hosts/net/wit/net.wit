@@ -5,6 +5,10 @@ package net:host@0.1.0;
 interface log {
     /// Write one line.
     line: func(msg: string);
+    /// Why a run is about to trap, and where: at `site`, a site of the module's
+    /// debug section (its file and line), then its reason; no site for a check at
+    /// the run's end. The module calls it; scripts never do.
+    fault: func(site: option<u32>, why: string);
 }
 
 /// The host's clock.

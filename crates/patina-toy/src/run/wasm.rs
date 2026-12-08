@@ -32,6 +32,7 @@ mod states;
 use std::collections::BTreeMap;
 
 use patina_link::generic::calls::Router;
+use patina_link::generic::sites::SiteTable;
 use wasmi::{Caller, Engine, Extern, Linker, Memory, Module, Store, TypedFunc};
 
 use super::entered::Entered;
@@ -64,8 +65,11 @@ struct Exports {
 /// What the toy's imports read and write.
 struct Host {
     lines: Vec<String>,
-    /// What a module said through `console.fault` before it trapped.
+    /// What a module said through `console.fault` before it trapped: its site's
+    /// place in its mod's site table, then its reason.
     fault: Option<String>,
+    /// Each mod's site table, which a fault's site is read in.
+    sites: Vec<SiteTable>,
     store: BTreeMap<String, i64>,
     now: i64,
     /// What each mod last gave `tasks.wake`.
@@ -366,9 +370,13 @@ fn linker(engine: &Engine, i: usize) -> Result<Linker<Host>, String> {
         .func_wrap(
             CONSOLE,
             "fault",
-            |mut c: Caller<'_, Host>, p: i32, n: i32| {
+            |mut c: Caller<'_, Host>, known: i32, site: i32, p: i32, n: i32| {
                 let why = text(&c, p, n)?;
-                c.data_mut().fault = Some(why);
+                let h = c.data_mut();
+                let m = h.router.innermost().map_or(0, |(m, _)| m);
+                let site = (known != 0).then_some(site as u32);
+                let said = h.sites.get(m).map_or(why.clone(), |s| s.say(site, &why));
+                h.fault = Some(said);
                 Ok(())
             },
         )
@@ -576,6 +584,7 @@ impl Wasm {
         let host = Host {
             lines: Vec::new(),
             fault: None,
+            sites: cores.iter().map(|c| SiteTable::of(c)).collect(),
             store,
             now: 0,
             wakes: vec![-1; mods.len()],
@@ -695,6 +704,7 @@ impl Wasm {
         let host = Host {
             lines: Vec::new(),
             fault: None,
+            sites: cores.iter().map(|c| SiteTable::of(c)).collect(),
             store: old.store.clone(),
             now: old.now,
             wakes: vec![-1; cores.len()],

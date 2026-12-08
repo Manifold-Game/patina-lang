@@ -228,6 +228,12 @@ impl Router {
         self.running.len()
     }
 
+    /// The run in progress the host is answering now, the innermost: its mod and
+    /// handle (0 on a host of singletons). None between runs.
+    pub fn innermost(&self) -> Option<(usize, u64)> {
+        self.running.last().copied()
+    }
+
     /// The innermost run ends.
     pub fn leave(&mut self) {
         self.running.pop();

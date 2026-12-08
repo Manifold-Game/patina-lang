@@ -14,6 +14,7 @@
 use std::collections::BTreeMap;
 
 use patina_link::generic::calls::Router;
+use patina_link::generic::sites::SiteTable;
 use patina_toy::run::entered::{Entered, Undo};
 use patina_toy::run::ledger::Ledger;
 use patina_toy::run::outbox::{Outbox, Sent};
@@ -42,8 +43,11 @@ struct Exports {
 /// What the toy's imports read and write.
 pub struct Host {
     lines: Vec<String>,
-    /// What a component said through `console.fault` before it trapped.
+    /// What a component said through `console.fault` before it trapped: its site's
+    /// place in its mod's site table, then its reason.
     fault: Option<String>,
+    /// Each mod's site table, which a fault's site is read in.
+    sites: Vec<SiteTable>,
     store: BTreeMap<String, i64>,
     now: i64,
     wakes: Vec<i64>,
@@ -83,8 +87,9 @@ pub struct ComponentTier {
     components: Vec<Component>,
     /// Each mod's id; one mod alone is named by nothing.
     ids: Vec<String>,
-    /// The program's later versions, compiled, in order: what each swap takes up.
-    next: Vec<Component>,
+    /// The program's later versions, compiled, with their site tables, in order:
+    /// what each swap takes up.
+    next: Vec<(Component, SiteTable)>,
     store: Store<Host>,
 }
 
@@ -112,6 +117,7 @@ impl ComponentTier {
         let host = Host {
             lines: Vec::new(),
             fault: None,
+            sites: mods.iter().map(|(_, c)| SiteTable::of(c)).collect(),
             store,
             now: 0,
             wakes: vec![-1; mods.len()],
@@ -140,8 +146,8 @@ impl ComponentTier {
         let mut tier = Self::new(first, store)?;
         tier.next = rest
             .iter()
-            .map(|c| Component::new(&tier.engine, c).map_err(err))
-            .collect::<Result<_, _>>()?;
+            .map(|c| Ok((Component::new(&tier.engine, c).map_err(err)?, SiteTable::of(c))))
+            .collect::<Result<_, String>>()?;
         Ok(tier)
     }
 
@@ -178,7 +184,12 @@ impl ComponentTier {
 
     /// Every mod's state saved, `components` instantiated afresh, and the states
     /// loaded there.
-    fn take_over(&mut self, components: Vec<Component>, carry: bool) -> Result<(), String> {
+    fn take_over(
+        &mut self,
+        components: Vec<Component>,
+        sites: Vec<SiteTable>,
+        carry: bool,
+    ) -> Result<(), String> {
         let mut states = Vec::new();
         for m in (0..self.components.len()).filter(|_| carry) {
             let e = self.store.data().mods[m];
@@ -189,6 +200,7 @@ impl ComponentTier {
         let host = Host {
             lines: Vec::new(),
             fault: None,
+            sites,
             store: old.store.clone(),
             now: old.now,
             wakes: vec![-1; components.len()],
@@ -297,8 +309,11 @@ impl ComponentTier {
         console
             .func_wrap(
                 "fault",
-                |mut s: StoreContextMut<'_, Host>, (why,): (String,)| {
-                    s.data_mut().fault = Some(why);
+                |mut s: StoreContextMut<'_, Host>, (site, why): (Option<u32>, String)| {
+                    let h = s.data_mut();
+                    let m = h.router.innermost().map_or(0, |(m, _)| m);
+                    let said = h.sites.get(m).map_or(why.clone(), |t| t.say(site, &why));
+                    h.fault = Some(said);
                     Ok(())
                 },
             )
@@ -556,23 +571,24 @@ impl Tier for ComponentTier {
     }
 
     fn reload(&mut self) -> Result<(), String> {
-        self.take_over(self.components.clone(), true)
+        let sites = self.store.data().sites.clone();
+        self.take_over(self.components.clone(), sites, true)
     }
 
     fn swap(&mut self) -> Result<(), String> {
         if self.next.is_empty() || self.components.len() != 1 {
             return Err("a swap with no next version".into());
         }
-        let next = self.next.remove(0);
-        self.take_over(vec![next], true)
+        let (next, sites) = self.next.remove(0);
+        self.take_over(vec![next], vec![sites], true)
     }
 
     fn release(&mut self) -> Result<(), String> {
         if self.next.is_empty() || self.components.len() != 1 {
             return Err("a release with no next version".into());
         }
-        let next = self.next.remove(0);
-        self.take_over(vec![next], false)
+        let (next, sites) = self.next.remove(0);
+        self.take_over(vec![next], vec![sites], false)
     }
 
     fn take_lines(&mut self) -> Vec<String> {

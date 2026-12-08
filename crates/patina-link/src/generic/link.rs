@@ -294,8 +294,6 @@ pub(super) fn link(be: &GenericBackend, input: &LinkInput<'_>) -> Result<Linked,
             host_inst(be, &events, &faults, paused.as_ref(), inst, out, &mut used)
         })?;
     }
-    m.functions.extend(faults.functions());
-    m.imports.extend(faults.import());
     for id in &used.bindings {
         let glue = abi::glue(&mut m, &be.plans[id]);
         m.functions.push(glue);
@@ -312,6 +310,9 @@ pub(super) fn link(be: &GenericBackend, input: &LinkInput<'_>) -> Result<Linked,
         func: runtime::REALLOC.into(),
     });
 
+    // Last, once every function is made: what a fault calls, and the site register
+    // each statement that can fail the run sets.
+    faults.finish(&mut m);
     crate::finish::finish(
         &mut m,
         crate::finish::Finish {
@@ -665,7 +666,7 @@ impl Around<'_> {
         let keep = |b: &mut FnBuilder, m: &mut Module| {
             self.events.hear_all(b, l(ctx), handle, carried.as_ref());
             if let Some(tx) = tx {
-                tx.end(b, i32c(1));
+                tx.end(b, m, i32c(1));
             }
             let persist = self.be.guest.persist.as_ref();
             guest::save_persisted(b, m, ctx, self.units, self.layouts, persist);

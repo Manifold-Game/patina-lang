@@ -115,4 +115,8 @@ impl NodeTier for NetInterp<'_> {
     fn take_lines(&mut self) -> Vec<String> {
         self.mods.take_lines()
     }
+
+    fn take_fault(&mut self) -> Option<String> {
+        self.mods.take_fault()
+    }
 }

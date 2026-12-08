@@ -25,6 +25,7 @@ mod imports;
 use std::collections::{BTreeMap, BTreeSet};
 
 use patina_link::generic::calls::Router;
+use patina_link::generic::sites::SiteTable;
 use patina_toy::run::outbox::{Outbox, Sent};
 use wasmi::{Engine, Memory, Module, Store, TypedFunc};
 
@@ -64,6 +65,11 @@ struct Level {
 /// What the net host's imports read and write.
 struct Host {
     lines: Vec<String>,
+    /// What the module said through `log.fault` before it trapped: its site's place,
+    /// then its reason.
+    fault: Option<String>,
+    /// The module's site table, which a fault's site is read in.
+    sites: SiteTable,
     now: i64,
     /// Each node's handle and the parts it carries, by name, in the order made.
     nodes: Vec<(u64, BTreeSet<String>)>,
@@ -125,6 +131,8 @@ impl NetWasm {
         router.register(mod_id, &BTreeMap::new(), table)?;
         let host = Host {
             lines: Vec::new(),
+            fault: None,
+            sites: SiteTable::of(core),
             now: 0,
             nodes,
             copies: BTreeMap::new(),
@@ -222,6 +230,8 @@ impl NodeTier for NetWasm {
         let old = self.store.data();
         let host = Host {
             lines: Vec::new(),
+            fault: None,
+            sites: old.sites.clone(),
             now: old.now,
             nodes: old.nodes.clone(),
             copies: old.copies.clone(),
@@ -238,5 +248,9 @@ impl NodeTier for NetWasm {
 
     fn take_lines(&mut self) -> Vec<String> {
         std::mem::take(&mut self.store.data_mut().lines)
+    }
+
+    fn take_fault(&mut self) -> Option<String> {
+        self.store.data_mut().fault.take()
     }
 }

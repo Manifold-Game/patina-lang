@@ -22,8 +22,9 @@ A host's functions are a [WIT](https://component-model.bytecodealliance.org/desi
 package. The toy's is `toy:host@0.1.0`:
 
 - `console.print(msg: string)` shows a line;
-- `console.fault(why: string)` is where a run that faults says where and why, just
-  before it traps;
+- `console.fault(site: option<u32>, why: string)` is where a run that faults says
+  where and why, just before it traps: the site is a number the module's site table
+  (its debug section) turns into a file and line;
 - `store.get(key: string) -> option<s64>` and `store.set(key: string, value: s64)` keep
   numbers past the run;
 - `clock.now() -> s64` is the tick the host is on;
@@ -77,8 +78,10 @@ whether a call reads or writes:
 
 - `world` and `entry`: the world the component is built for, and its export;
 - `print`: the member the language's own `print(…)` goes through;
-- `fault`: `console.fault`, where a run that faults says its file, line and reason
-  before it traps, which the toy shows after `! fault in <body>:`;
+- `fault`: `console.fault`, where a run that faults says its site and reason before
+  it traps; the toy reads the site's file and line in the module's site table
+  (`patina_link::generic::sites::SiteTable`) and shows them after `! fault in
+  <body>:`;
 - `persist`: the members that load and save a var the host keeps (below);
 - `tasks` and `snapshot`: how the host resumes paused calls and saves a mod's
   state (sections 7 and 8);

@@ -83,8 +83,10 @@ impl Val {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Trap {
     /// A fault the code foresaw (`Inst::Fault`): its reason, and the file (an index
-    /// of the module's `files`) and line its site names; line 0 for a fault of the
-    /// runtime's own with no site (calls that wait nested too deep).
+    /// of the module's `files`) and line its site names. A fault of the runtime's own
+    /// (calls that wait nested too deep, a call the host refused), which a host gives
+    /// with line 0, is placed at the statement in progress; line 0 is left for one
+    /// that no statement made.
     Fault {
         reason: String,
         file: u32,
@@ -228,6 +230,8 @@ pub struct Machine<'m, H> {
     pub fuel: u64,
     /// The line of the last statement begun.
     pub line: u32,
+    /// The file (an index of the module's `files`) of the last statement begun.
+    pub file: u32,
     /// When set, the steps taken in each function's own body, by its name: what a
     /// cost test reads to say where a call's steps go.
     pub profile: Option<std::collections::BTreeMap<&'m str, u64>>,
@@ -265,6 +269,7 @@ impl<'m, H: Host> Machine<'m, H> {
             host,
             fuel: 10_000_000,
             line: 0,
+            file: 0,
             profile: None,
             by_name: module
                 .functions
@@ -294,9 +299,9 @@ impl<'m, H: Host> Machine<'m, H> {
         }
         let mut locals: Vec<Val> = f.locals.iter().map(|t| Val::zero(*t)).collect();
         locals[..args.len()].copy_from_slice(args);
-        let line = self.line;
+        let (line, file) = (self.line, self.file);
         let flow = self.run(f, &mut locals, &f.body)?;
-        self.line = line;
+        (self.line, self.file) = (line, file);
         let out = match flow {
             Flow::Return(v) => v,
             Flow::Normal if f.results.is_empty() => Vec::new(),
@@ -325,6 +330,20 @@ impl<'m, H: Host> Machine<'m, H> {
             Operand::F32(b) => Val::F32(f32::from_bits(*b)),
             Operand::Data(d) => Val::I32(self.data_at[d.0 as usize] as i32),
             Operand::Global(g) => Val::I32(self.globals[g.0 as usize]),
+        }
+    }
+
+    /// A trap the host gave, placed: a fault of the runtime's own with no site of
+    /// its own (line 0: calls that wait nested too deep, a call the host refused) is
+    /// at the statement in progress, as the generic backend's site register puts it.
+    fn placed(&self, t: Trap) -> Trap {
+        match t {
+            Trap::Fault { reason, line: 0, .. } if self.line > 0 => Trap::Fault {
+                reason,
+                file: self.file,
+                line: self.line,
+            },
+            t => t,
         }
     }
 
@@ -453,7 +472,8 @@ impl<'m, H: Host> Machine<'m, H> {
                     } else {
                         let tys: Vec<ValTy> =
                             results.iter().map(|l| f.locals[l.0 as usize]).collect();
-                        match self.host.call(&mut self.mem, callee, &vals, &tys)? {
+                        let reply = self.host.call(&mut self.mem, callee, &vals, &tys);
+                        match reply.map_err(|t| self.placed(t))? {
                             Reply::Values(v) => v,
                             Reply::Call(name, args) => self.call(&name, &args)?,
                         }
@@ -501,7 +521,7 @@ impl<'m, H: Host> Machine<'m, H> {
                     ));
                 }
                 Inst::Trap => return Err(Trap::Unreachable { line: self.line }),
-                Inst::Pos(p) => self.line = p.line,
+                Inst::Pos(p) => (self.line, self.file) = (p.line, p.file),
                 Inst::Fault {
                     reason, site, text, ..
                 } => {
@@ -526,7 +546,10 @@ impl<'m, H: Host> Machine<'m, H> {
                 | Inst::HostOp { args, results, .. } => {
                     let vals: Vec<Val> = args.iter().map(|a| self.op(locals, a)).collect();
                     let tys: Vec<ValTy> = results.iter().map(|l| f.locals[l.0 as usize]).collect();
-                    let out = self.host.inst(&mut self.mem, i, &vals, &tys)?;
+                    let out = self
+                        .host
+                        .inst(&mut self.mem, i, &vals, &tys)
+                        .map_err(|t| self.placed(t))?;
                     Self::set_results(f, locals, results, out, &|| format!("{i:?}"))?;
                 }
                 // The subject, then the values the event carries, flat.

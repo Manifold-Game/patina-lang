@@ -9,6 +9,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use patina_link::generic::calls::{CallTable, Router};
+use patina_link::generic::sites::SiteTable;
 use patina_net::run::{NodeTier, Stop};
 use patina_toy::run::outbox::{Outbox, Sent};
 use wasmtime::component::{Component, Linker, TypedFunc};
@@ -45,6 +46,11 @@ struct Level {
 /// What the net host's imports read and write.
 pub struct Host {
     lines: Vec<String>,
+    /// What the component said through `log.fault` before it trapped: its site's
+    /// place, then its reason.
+    fault: Option<String>,
+    /// The component's site table, which a fault's site is read in.
+    sites: SiteTable,
     now: i64,
     nodes: Vec<(u64, BTreeSet<String>)>,
     copies: BTreeMap<(String, u64), Vec<u8>>,
@@ -95,11 +101,14 @@ impl ComponentTier {
         nodes: Vec<(u64, BTreeSet<String>)>,
     ) -> Result<Self, String> {
         let engine = Engine::new(&Config::new()).map_err(err)?;
+        let sites = SiteTable::of(component);
         let component = Component::new(&engine, component).map_err(err)?;
         let mut router = Router::by_handle();
         router.register(mod_id, &BTreeMap::new(), table)?;
         let host = Host {
             lines: Vec::new(),
+            fault: None,
+            sites,
             now: 0,
             nodes,
             copies: BTreeMap::new(),
@@ -214,6 +223,8 @@ impl NodeTier for ComponentTier {
         let old = self.store.data();
         let host = Host {
             lines: old.lines.clone(),
+            fault: None,
+            sites: old.sites.clone(),
             now: old.now,
             nodes: old.nodes.clone(),
             copies: old.copies.clone(),
@@ -230,6 +241,10 @@ impl NodeTier for ComponentTier {
 
     fn take_lines(&mut self) -> Vec<String> {
         std::mem::take(&mut self.store.data_mut().lines)
+    }
+
+    fn take_fault(&mut self) -> Option<String> {
+        self.store.data_mut().fault.take()
     }
 }
 
@@ -266,6 +281,14 @@ fn linker(engine: &Engine) -> wasmtime::Result<Linker<Host>> {
         "line",
         |mut s: Cx<'_>, (msg,): (String,)| {
             s.data_mut().lines.push(msg);
+            Ok(())
+        },
+    )?;
+    linker.instance("net:host/log@0.1.0")?.func_wrap(
+        "fault",
+        |mut s: Cx<'_>, (site, why): (Option<u32>, String)| {
+            let h = s.data_mut();
+            h.fault = Some(h.sites.say(site, &why));
             Ok(())
         },
     )?;

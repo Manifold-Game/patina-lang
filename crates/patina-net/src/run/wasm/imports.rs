@@ -188,6 +188,16 @@ fn linker(engine: &Engine) -> Result<Linker<Host>, wasmi::errors::LinkerError> {
         c.data_mut().lines.push(line);
         Ok(())
     })?;
+    l.func_wrap(
+        LOG,
+        "fault",
+        |mut c: Caller<'_, Host>, known: i32, site: i32, p: i32, n: i32| {
+            let why = text(&c, p, n)?;
+            let h = c.data_mut();
+            h.fault = Some(h.sites.say((known != 0).then_some(site as u32), &why));
+            Ok(())
+        },
+    )?;
     l.func_wrap(CLOCK, "now", |c: Caller<'_, Host>| c.data().now)?;
     l.func_wrap(NODE, "glow", |_: Caller<'_, Host>, _node: i64, _to: f64| {})?;
     l.func_wrap(

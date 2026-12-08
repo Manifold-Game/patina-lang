@@ -158,6 +158,9 @@ pub trait NodeTier {
     fn reload(&mut self) -> Result<(), String>;
     /// The lines logged since the last call, in order.
     fn take_lines(&mut self) -> Vec<String>;
+    /// Where and why the last run that faulted did, as the module said it through
+    /// `log.fault` (`scripts/main.pta:9: …`), if it said.
+    fn take_fault(&mut self) -> Option<String>;
 }
 
 /// Drive `tier` through `plan`, running each body when `schedule` says, on the
@@ -226,7 +229,10 @@ fn keep(
     match r {
         Ok(()) => Ok(true),
         Err(Stop::Fault) => {
-            t.fault = Some(at());
+            t.fault = Some(match tier.take_fault() {
+                Some(why) => format!("{}: {why}", at()),
+                None => at(),
+            });
             Ok(false)
         }
         Err(Stop::Broken(e)) => Err(e),

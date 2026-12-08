@@ -65,7 +65,8 @@ P0851), a type called by name (`Batch.mint`, P0467), and a member it hasn't buil
 `run(entry, handle)` runs a body about a node. `guest.tasks` resumes each node's paused
 calls (`resume(handle, now)`) and carries answers between runs (`signals`);
 `guest.mods` routes calls and events between mods; `guest.transactions` makes every run
-a transaction. [Writing a host](../../docs/hosts.md) says what each member does.
+a transaction; `guest.fault` (`log.fault`) hears where a run faulted, as a site of the
+module's site table, and why. [Writing a host](../../docs/hosts.md) says what each member does.
 
 ## The runner
 

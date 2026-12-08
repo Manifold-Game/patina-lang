@@ -173,7 +173,7 @@ scripts that need it, and the link says why.
 | `instances` | `{ "load": fn, "save": fn }` | one copy of each unit per handle ([Instances](#instances)) |
 | `find` | `{ "all"?: fn, "near"?: fn }` | which handles carry a unit, and which of them are near a place ([Finding carriers](#finding-carriers)) |
 | `random` | fn | the host's seeded draw `random(…)` takes its numbers from ([Random numbers](#random-numbers)) |
-| `fault` | fn | `func(why: string)`: what a run that faults says before it traps, its file and line (`scripts/bank.pta:9: `), then its reason with the values it names; a host that names none hears only the trap |
+| `fault` | fn | `func(site: option<u32>, why: string)`: what a run that faults says before it traps, the site it faulted at (a number the module's site table turns into its file and line) and its reason with the values it names ([Memory, faults and runaway code](#memory-faults-and-runaway-code)); a host that names none hears only the trap |
 | `transactions` | `"pkg:name/interface"` | the interface each run begins and ends as a transaction through, so a run that fails is undone ([Runs as transactions](#runs-as-transactions)); a host with a ledger, or that carries calls between mods, names it |
 | `ledger` | `"pkg:name/interface"` | the interface that keeps conserved amounts and the unique values vars keep, changed as part of each run's transaction ([Conserved amounts: the ledger](#conserved-amounts-the-ledger)) |
 | `tasks` | `{ "resume", "wake", "rate", "cancel", "signals"? }` | how paused calls are resumed ([Paused calls](#paused-calls)), and how an answer reaches a paused call of another mod's function ([Waiting calls between mods](#waiting-calls-between-mods)) |
@@ -576,11 +576,28 @@ that bounded:
   A module's memory stops growing once warmed up: `crates/patina-toy/tests/memory.rs`
   and `crates/patina-link/tests/generic_instances.rs` each run a handler 100,000 times
   and check it.
-- **Faults.** A fault the code foresaw (an int that overflows, a split of more than a
-  value holds) is said through `guest.fault` just before the trap: its file and line,
-  then its reason with the values it names. A fault of the task runtime's own (calls
-  that wait nested too deep) has no site: its reason alone is said. A run that faults saves
-  nothing, so its vars stay as they were. Under
+- **Faults.** A run that faults says where and why through `guest.fault` just
+  before the trap: a **site**, and its reason with the values it names. The site is a
+  number; the module's **site table**, in the debug section the backend writes beside
+  the code (`patina.debug`), gives each site's file and line. A host reads it once when
+  it loads the module and shows `scripts/bank.pta:9: `+` overflowed: …`:
+
+  ```rust
+  let sites = patina_link::generic::sites::SiteTable::of(&component_bytes);
+  // in the host's `fault(site, why)`:
+  let line = sites.say(site, &why);
+  ```
+
+  Which site a fault names: a fault the code foresaw (an int that overflows, a split
+  of more than a value holds) is at its own expression; a fault of the runtime's own
+  checks (calls that wait nested too deep, a pause that waits for too much, a call
+  the host refused) is at the statement that called into the check. The module keeps
+  one global for that, set from a constant only before a call that can fail the run
+  so; no other statement carries a line. A check at a run's end (a run that would
+  lose a conserved value) has no site: the host names the run. A shipped build keeps
+  no debug section, so its faults say their reasons alone. A run that faults saves
+  nothing, so its vars stay as they were. A trap the host raises inside its own
+  function (a call it can't route) is the host's to describe. Under
   wasmtime a trap leaves the instance unusable: make a fresh one before the next run. No
   state is lost, because the state is the host's or the snapshot's.
 - **Runaway code.** A handler that never ends is the host's to stop. Under wasmtime, give

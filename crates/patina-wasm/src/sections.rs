@@ -48,6 +48,21 @@ pub fn custom_section(component: &[u8], name: &str) -> Option<Vec<u8>> {
     found
 }
 
+/// The data of custom section `name` of the core module `bytes` holds, whether
+/// `bytes` is that module or a component that embeds it: the first such section, at
+/// any depth. A component keeps its core module's own sections (the debug section a
+/// module's backend wrote) inside the module; a host reads them here.
+pub fn module_custom_section(bytes: &[u8], name: &str) -> Option<Vec<u8>> {
+    for payload in Parser::new(0).parse_all(bytes) {
+        if let Payload::CustomSection(section) = payload.ok()?
+            && section.name() == name
+        {
+            return Some(section.data().to_vec());
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 #[path = "../tests/src/sections_test.rs"]
 mod tests;

@@ -25,6 +25,7 @@
   "guest": {
     "world": "net:host/net-guest",
     "entry": "run",
+    "fault": "net:host/log#fault",
     "instances": { "load": "net:host/instances#load", "save": "net:host/instances#save" },
     "tasks": {
       "resume": "resume",

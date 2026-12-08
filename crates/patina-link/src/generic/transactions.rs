@@ -20,7 +20,7 @@
 //!
 //! The outermost `end` answers false when the host refused to keep the run (its
 //! ledger's run still holds a value, which it would lose): the host has undone it,
-//! and the module traps, so the run keeps nothing. A run that traps leaves its
+//! and the module fails the run, saying so, so the run keeps nothing. A run that traps leaves its
 //! transactions open: the host undoes them.
 
 use std::collections::BTreeMap;
@@ -28,6 +28,11 @@ use std::collections::BTreeMap;
 use patina_ir::build::{FnBuilder, i32c, l};
 use patina_ir::{Callee, Function, Import, Inst, Module, Operand, ValTy};
 use patina_wasm::abi::CoreSig;
+
+/// Why a run the host refused to keep fails: it would lose a conserved value. A
+/// host's interpreter says the same.
+pub const HELD_AT_END: &str =
+    "the run ends holding a conserved value, which it would lose: the host undid the run";
 use wit_parser::Resolve;
 
 /// The transactions' functions, by name, and the shape each must have.
@@ -88,12 +93,19 @@ impl TransactionCalls {
     }
 
     /// At a run's end: its transaction ends, kept when `keep` is nonzero. When the
-    /// host refused to keep it, it has undone it, and the run traps here, before
-    /// anything of it is kept.
-    pub(super) fn end(&self, b: &mut FnBuilder, keep: Operand) {
+    /// host refused to keep it, it has undone it, and the run fails here, before
+    /// anything of it is kept, saying why at no statement ([`super::faults::FAIL_RUN`]).
+    pub(super) fn end(&self, b: &mut FnBuilder, m: &mut Module, keep: Operand) {
         let ok = b.call(self.callee("end"), vec![keep], &[ValTy::I32])[0];
         let lost = b.un(patina_ir::UnOp::Eqz, ValTy::I32, l(ok));
-        b.if_(l(lost), |b| b.emit(Inst::Trap));
+        let why = m.data(HELD_AT_END.as_bytes());
+        b.if_(l(lost), |b| {
+            b.call_fn(
+                super::faults::FAIL_RUN,
+                vec![patina_ir::Operand::Data(why), i32c(HELD_AT_END.len() as i32)],
+                &[],
+            );
+        });
     }
 
     /// At the end of a run that keeps nothing (a served call that failed): its

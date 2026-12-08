@@ -90,6 +90,7 @@ pub mod paused;
 mod payload;
 pub mod releases;
 mod remote;
+pub mod sites;
 mod tasks_load;
 mod traits;
 pub mod transactions;
@@ -119,8 +120,8 @@ pub const DEBUG_SECTION: &str = "patina.debug";
 /// s64) -> s64`.
 const RANDOM_SHAPE: &str = "func(u64, u64, s64, s64) -> s64";
 
-/// The shape `guest.fault` names: `func(why: string)`.
-const FAULT_SHAPE: &str = "func(string)";
+/// The shape `guest.fault` names: `func(site: option<u32>, why: string)`.
+const FAULT_SHAPE: &str = "func(option<u32>, string)";
 
 /// What a generic link gives its host beside the component (`Linked::host`): the
 /// mod's units, whose handlers say what a host's runner runs, and when (each unit's

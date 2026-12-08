@@ -684,6 +684,8 @@ impl<'c> Interp<'c> {
     fn finish(&mut self) -> Result<(), Stop> {
         self.hear()?;
         if !transaction::end(&self.host, true) {
+            let why = patina_link::generic::transactions::HELD_AT_END;
+            self.host.borrow_mut().fault = Some(why.into());
             return Err(Stop::Fault);
         }
         for (unit, var, key) in &self.saved {
