@@ -27,8 +27,7 @@ patina-interface 2 producer=cargo-mod/0.3.1 edition=2026 ns=belts
 
 Every key is required, each once, in any order, and no other key is read. A header that
 breaks one of these rules is refused (P0239), and so is an edition the compiler doesn't
-read. Version 1 (`patina-interface 1 <namespace>`, written by Patina before marks were
-syntax) is still read: its comment marks are read as version 2's.
+read. Version 2 is the only version a compiler reads; any other is refused (P0239).
 
 ## The declarations
 
@@ -98,7 +97,7 @@ leaves them out:
 
 An interface whose producer isn't `patina` declares what its mod offers across the
 [value encoding](value-encoding.md); some of what a Patina mod's interface says can only
-be kept by a Patina run, so version 1 of a foreign surface may not say it:
+be kept by a Patina run, so a foreign surface may not say it yet:
 
 | Not yet | Why | Code |
 |---|---|---|

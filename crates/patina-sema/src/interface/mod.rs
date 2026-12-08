@@ -108,7 +108,7 @@ pub struct Interface {
     /// that is not its id (`base` for `base-items`) [K1].
     pub namespace: Option<String>,
     /// The tool that wrote it: Patina's compiler, or another toolchain's, whose
-    /// surface may declare only what a foreign surface's version 1 allows
+    /// surface may declare only what a foreign surface allows
     /// ([`foreign`]).
     pub producer: Producer,
     /// Why the dependency has no interface, when it ships none: a mod another
@@ -149,20 +149,14 @@ impl Interface {
 
     /// The surface of `module` from what [`SECTION`] (or an `interface.pta`) holds,
     /// or why it can't be read: not UTF-8 text, or a header this compiler doesn't
-    /// read ([`Header::read`]). A version 1 section's comment marks are read as
-    /// version 2's ([`marks::upgrade_v1`]).
+    /// read ([`Header::read`]).
     pub fn read_section(module: &str, data: &[u8]) -> Result<Interface, String> {
         let text = std::str::from_utf8(data).map_err(|_| "the interface is not UTF-8 text")?;
         let (head, rest) = text.split_once('\n').unwrap_or((text, ""));
         let header = Header::read(head.trim_end_matches('\r'), module)?;
-        let text = if header.version == 1 {
-            marks::upgrade_v1(rest)
-        } else {
-            rest.to_string()
-        };
         Ok(Interface {
             module: module.to_string(),
-            text,
+            text: rest.to_string(),
             namespace: header.namespace,
             producer: header.producer,
             missing: None,

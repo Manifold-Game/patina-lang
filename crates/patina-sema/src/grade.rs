@@ -109,8 +109,7 @@ fn by_id(text: &str) -> String {
 /// The surface's declarations by name (`Short`, `Ledger`), each mod a type is
 /// qualified by named by its id ([`by_id`]).
 fn items(text: &str, host: Words<'_>) -> BTreeMap<String, Item> {
-    // Every mark on its declaration's line, a version 1 surface's as version 2's,
-    // without what a released interface says a function reads and changes: those
+    // Every mark on its declaration's line, without what a released interface says a function reads and changes: those
     // marks are for readers, and grading ignores them [Q40].
     let text = marks::without(&marks::normalize(text), &[marks::READS, marks::CHANGES]);
     let parse = parse_file(&by_id(&text));

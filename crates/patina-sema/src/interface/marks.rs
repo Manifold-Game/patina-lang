@@ -15,11 +15,6 @@
 //! ([`crate::surface::Words::fn_marks`]). A mark is written only in an interface: in a
 //! mod's own scripts the checker works each out of the code, and one written there is
 //! refused ([`in_scripts`], P0234).
-//!
-//! Version 1 of the format wrote marks as comments after the signature
-//! (`pub fn open() // computes only // waits`) and a key as a comment line inside its
-//! unit (`// key belts:conveyor`). [`upgrade_v1`] rewrites such text as version 2's,
-//! so every reader reads marks one way.
 
 use std::collections::BTreeMap;
 
@@ -162,10 +157,9 @@ pub fn without(text: &str, words: &[&str]) -> String {
 }
 
 /// Interface text with every mark on its declaration's line: a line of marks alone
-/// joined to the line after it, and version 1's comment marks rewritten
-/// ([`upgrade_v1`]). What a reader that compares lines reads ([`crate::grade`]).
+/// joined to the line after it. What a reader that compares lines reads
+/// ([`crate::grade`]).
 pub fn normalize(text: &str) -> String {
-    let text = upgrade_v1(text);
     let mut out = String::with_capacity(text.len());
     let mut pending = String::new();
     for line in text.split_inclusive('\n') {
@@ -188,67 +182,4 @@ pub fn normalize(text: &str) -> String {
         }
     }
     out
-}
-
-/// Version 1's comment marks rewritten as version 2's: a `pub fn`'s
-/// `// computes only`, `// waits` and host marks (`// predicted`), written after its
-/// signature, become marks before it; a unit's `// key ns:name` line becomes
-/// `@key(ns:name)` before the unit; a released interface's
-/// `// reads …; changes …` line becomes `@reads(…) @changes(…)`. Text with none of
-/// them is returned as it is.
-pub fn upgrade_v1(text: &str) -> String {
-    let mut out: Vec<String> = Vec::new();
-    // The line in `out` of the unit the lines being read are in.
-    let mut head: Option<usize> = None;
-    for line in text.split_inclusive('\n') {
-        let (body, end) = match line.strip_suffix('\n') {
-            Some(b) => (b, "\n"),
-            None => (line, ""),
-        };
-        let indent = &body[..body.len() - body.trim_start().len()];
-        let t = body.trim();
-        if !body.starts_with(char::is_whitespace) && t.ends_with('{') {
-            head = Some(out.len());
-        }
-        if let Some(k) = t.strip_prefix("// key ")
-            && let Some(h) = head
-        {
-            out[h] = format!("@key({}) {}", k.trim(), out[h]);
-            continue;
-        }
-        if let Some(said) = t.strip_prefix("// reads ")
-            && let Some((reads, changes)) = said.split_once("; changes ")
-        {
-            let list = |s: &str| {
-                if s.trim() == "nothing" {
-                    String::new()
-                } else {
-                    s.trim().to_string()
-                }
-            };
-            out.push(format!(
-                "{indent}@reads({}) @changes({}){end}",
-                list(reads),
-                list(changes)
-            ));
-            continue;
-        }
-        let code = t.split(" // ").next().unwrap_or("");
-        let signature = code
-            .strip_prefix("deprecated(")
-            .and_then(|r| r.split_once(") ").map(|(_, r)| r))
-            .unwrap_or(code);
-        if signature.starts_with("pub fn ") && t.contains(" // ") {
-            let marks: Vec<String> = t
-                .split(" // ")
-                .skip(1)
-                .map(|m| m.trim().replace(' ', "_"))
-                .collect();
-            let prefix: String = marks.iter().map(|m| format!("@{m} ")).collect();
-            out.push(format!("{indent}{prefix}{code}{end}"));
-            continue;
-        }
-        out.push(line.to_string());
-    }
-    out.concat()
 }

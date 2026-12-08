@@ -66,16 +66,16 @@ fn patina_writes_a_version_2_header_and_marks_as_syntax() {
 }
 
 #[test]
-fn version_1_sections_are_still_read_with_their_marks_upgraded() {
+fn only_version_2_is_read() {
     let v1 =
         "patina-interface 1 -\npub actor Belt {\n    pub fn fast() -> int // computes only\n}\n";
-    let read = Interface::read_section("belts", v1.as_bytes()).unwrap();
-    assert!(read.producer.is_patina());
+    assert!(Interface::read_section("belts", v1.as_bytes()).is_err());
     assert_eq!(
-        read.text,
-        "pub actor Belt {\n    @computes_only pub fn fast() -> int\n}\n"
+        codes(v1),
+        [
+            "P0239 the interface's header can't be read: `1` is not an interface version this compiler reads (2)"
+        ]
     );
-    assert!(codes(v1).is_empty(), "{:?}", codes(v1));
 }
 
 const FOREIGN: &str = "patina-interface 2 producer=cargo-mod/0.3.1 edition=2026 ns=belts\n";
@@ -189,12 +189,6 @@ fn marks_read_back_from_a_line() {
     assert_eq!(
         marks::normalize("pub actor A {\n    @reads(a) @changes()\n    pub fn f()\n}\n"),
         "pub actor A {\n    @reads(a) @changes() pub fn f()\n}\n"
-    );
-    assert_eq!(
-        marks::upgrade_v1(
-            "pub actor A {\n    // key ns:a\n    // reads nothing; changes b\n    pub fn f() // waits // predicted\n}\n"
-        ),
-        "@key(ns:a) pub actor A {\n    @reads() @changes(b)\n    @waits @predicted pub fn f()\n}\n"
     );
 }
 

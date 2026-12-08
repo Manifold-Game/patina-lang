@@ -9,12 +9,10 @@
 //! patina-interface 2 producer=patina/0.4.0 edition=2026 ns=belts
 //! ```
 //!
-//! - `2` is the format's version. Version 1 (`patina-interface 1 <namespace>`, `-`
-//!   for none) wrote its marks as comments; it is still read, its marks rewritten as
-//!   version 2's ([`super::marks::upgrade_v1`]).
+//! - `2` is the format's version, and the only one read.
 //! - `producer` is the tool that wrote it and the tool's version. Diagnostics about
 //!   the interface name it ("declared by cargo-mod 0.3"); grading treats every
-//!   producer alike. Version 1 was written only by Patina.
+//!   producer alike.
 //! - `edition` is the language edition the declarations are written in
 //!   ([`patina_syntax::EDITION`]).
 //! - `ns` is the namespace the mod keys what it declares in: its `mod.toml`'s, or
@@ -35,8 +33,7 @@ const MAGIC: &str = "patina-interface";
 pub struct Producer {
     /// The tool's name (`patina`, `cargo-mod`).
     pub tool: String,
-    /// Its version, as it says it (`0.3.1`); empty when unknown (a version 1
-    /// section).
+    /// Its version, as it says it (`0.3.1`).
     pub version: String,
 }
 
@@ -54,7 +51,7 @@ impl Producer {
 
     /// Whether Patina's compiler wrote it: its interface says what the checker
     /// worked out of the mod's code. Another producer's says what that tool says,
-    /// and may declare only what version 1 of a foreign surface allows
+    /// and may declare only what a foreign surface allows
     /// ([`super::foreign`]).
     pub fn is_patina(&self) -> bool {
         self.tool == Self::PATINA
@@ -82,7 +79,7 @@ impl fmt::Display for Producer {
 /// An interface section's first line, read.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Header {
-    /// The format's version: 1 or 2.
+    /// The format's version: 2, the only one read.
     pub version: u32,
     /// Who wrote it.
     pub producer: Producer,
@@ -115,20 +112,6 @@ impl Header {
         }
         let version = words.next().unwrap_or("");
         match version {
-            // `patina-interface 1 <namespace>`: Patina's own, before marks were
-            // syntax.
-            "1" => {
-                let ns = words.next().unwrap_or("-");
-                Ok(Header {
-                    version: 1,
-                    producer: Producer {
-                        tool: Producer::PATINA.to_string(),
-                        version: String::new(),
-                    },
-                    edition: patina_syntax::EDITION.to_string(),
-                    namespace: (ns != "-" && ns != module).then(|| ns.to_string()),
-                })
-            }
             "2" => {
                 let (mut producer, mut edition, mut ns) = (None, None, None);
                 for word in words {
@@ -173,7 +156,7 @@ impl Header {
                 })
             }
             other => Err(format!(
-                "`{other}` is not an interface version this compiler reads (1 or {VERSION})"
+                "`{other}` is not an interface version this compiler reads ({VERSION})"
             )),
         }
     }

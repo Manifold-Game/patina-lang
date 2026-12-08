@@ -74,7 +74,7 @@ fn unknown_marks(iface: &Interface, tree: &SyntaxNode, host: Words<'_>) -> Vec<D
         .collect()
 }
 
-/// P0235–P0237 and P0239: what version 1 of a foreign surface doesn't allow.
+/// P0235–P0237 and P0239: what a foreign surface doesn't allow.
 fn not_yet(
     iface: &Interface,
     tree: &SyntaxNode,
