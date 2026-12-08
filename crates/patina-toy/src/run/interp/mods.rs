@@ -226,7 +226,7 @@ impl<'c> InterpMods<'c> {
     ) -> Result<T, Stop> {
         let v = self.one_run(m, f)?;
         loop {
-            let next = self.mods.host.borrow_mut().outbox.next();
+            let next = self.mods.host.borrow_mut().outbox.take_next();
             match next {
                 None => return Ok(v),
                 Some(Sent::Raised {

@@ -628,7 +628,7 @@ impl Wasm {
     /// own whose sends join the queue: an event to the `hear` of every mod that
     /// hears it, an answer to the `deliver` of every mod that listens for its key.
     fn hand_on(&mut self) -> Result<(), Stop> {
-        while let Some(sent) = self.store.data_mut().outbox.next() {
+        while let Some(sent) = self.store.data_mut().outbox.take_next() {
             match sent {
                 Sent::Raised {
                     from,

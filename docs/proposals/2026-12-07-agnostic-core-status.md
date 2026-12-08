@@ -1,4 +1,4 @@
-# Agnostic core: the final state (2026-12-08, after stages 18, 19, 19b, 21 and 23)
+# Agnostic core: the final state (2026-12-08, after stages 18 to 23)
 
 The status page of the [agnostic-core proposal](2026-12-06-agnostic-core.md), whose stage
 log has the detail: every commit, test count and design call. This page says what is
@@ -69,6 +69,12 @@ What the stages built, in order:
   writes the host's value types as Rust from the profile's roles; `cargo mod publish`
   grades a Rust release; and the engine's `docs/architecture/call-abi.md` writes up the
   ABI as built.
+- **Stage 20: what mods share on a data-only host.** `guest.mods.raise` and `hear` carry
+  another mod's events; `guest.tasks.signals` carries an answer from one mod's run to
+  another's paused call, so a mod calls a dependency's function that waits; and
+  `guest.transactions` makes every run a transaction the host sees, so a call into
+  another mod is part of the caller's run and is undone with it (`docs/decisions.md`,
+  Failure). The toy declares all three, the same on its three runners.
 
 How a host plugs in:
 
@@ -79,10 +85,12 @@ How a host plugs in:
   canonical-ABI calls from WIT, an instance per handle, bounded memory, paused calls
   resumed by the host, events the host fires, and state carried by name into a new
   build, so a host swaps a running mod's code, and, with `guest.mods`, calls between
-  mods, traits across them and `if mod`; with `guest.random`, `guest.find` and
-  `guest.persist`, random numbers, finding carriers, and upgrades across releases;
-  with `guest.ledger` (stage 19b), conserved amounts and the unique values vars keep,
-  each run a transaction.
+  mods, traits across them and `if mod`, with `raise` and `hear` each other's events;
+  with `guest.tasks.signals`, waiting calls between mods; with `guest.random`,
+  `guest.find` and `guest.persist`, random numbers, finding carriers, and upgrades
+  across releases; with `guest.transactions`, each run a transaction, a call into
+  another mod part of the caller's; with `guest.ledger` (stage 19b), conserved amounts
+  and the unique values vars keep.
 
 [Writing a host](../hosts.md) is the guide, with the toy's and Bevy's READMEs.
 
@@ -96,24 +104,24 @@ How a host plugs in:
   (P0990, P0991) and the prelude's own errors stay without one.
 - **What a data-only host can't do yet** (the checker refuses each where it is written):
   - *waits on another carrier's events, and waiting calls onto another carrier* (P0980,
-    P0981): route a fired event to the handles whose paused calls wait for it, and run a
-    call onto another carrier as a paused call of the callee's instance;
+    P0981), and *starting or emitting inside a call onto another carrier* (P0990 at
+    link): stage 20's machinery carries all three, once a call onto another carrier
+    goes through the host as a call between mods does (`call` and `serve` with the
+    handle, the router keeping running-ness by mod and handle): the callee is then a run
+    of its own on its handle, with its own tasks and event queue, inside the caller's
+    transaction; a waiting call onto it answers with a key, as between mods; and a wait
+    on its event listens for a key of the handle and the event, which the host hands on
+    when the event is raised. The toy keeps one copy of each actor, so it can't show
+    them: the proof is the test host of instances and Bevy (stage 20's log);
   - *moving a ledger's cells when a swap renames or drops the var that keeps an
     amount* (stage 19b): the cell stays under the old name, kept, not lost; a swap
     would hand the ledger the old and new names, as it carries the vars by name;
-  - *another mod's events* (P0984; before stage 18 a handler of one built and was never
-    called): a `guest.mods` member through which the host routes a raised event to each
-    loaded mod that hears it, as `fire` does for the host's own;
   - *`upgrade` on a host of instances* (P0986): the host would keep each copy's
     release beside its bytes, and run the upgrade where it loads an older one;
   - *finding what offers a trait by distance* (P0989): a `guest.mods` member that lists
     offers near a place;
   - *carrying what a list or a map holds by its parts' names*: their items are in the
     cell codecs Manifold's engine shares, so it waits for a format change on both sides;
-  - *starting or emitting inside a call onto another carrier* (P0990 at link): a mod-wide
-    pass over the typed bodies;
-  - *a function that waits, called from another mod* (P0980): a paused call that spans
-    mods;
   - *several mods on Bevy, and in the toy's `patina run`*: Bevy needs mods as assets with
     manifests, routed by its own `calls::Router`; the toy's CLI a project folder of mods.
 - **Decisions not yet proved.** 1 of the core's 150 says `untested` (stage 21 proved 18

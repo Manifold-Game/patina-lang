@@ -426,7 +426,7 @@ impl ComponentTier {
         f: impl FnOnce(&mut Store<Host>, Exports) -> wasmtime::Result<T>,
     ) -> Result<T, Stop> {
         let v = self.one_run(m, f)?;
-        while let Some(sent) = self.store.data_mut().outbox.next() {
+        while let Some(sent) = self.store.data_mut().outbox.take_next() {
             match sent {
                 Sent::Raised {
                     from,

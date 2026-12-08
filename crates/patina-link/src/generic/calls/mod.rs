@@ -15,7 +15,12 @@
 //!   function called, and, when it returned, what it raised heard, its persisted vars
 //!   saved and its state kept; when it failed, nothing of the run is kept, and the
 //!   answer is `err` with the error's value. The caller reads the answer as the call's
-//!   result, or as its failure, which undoes only that call.
+//!   result, or as its failure, which undoes only that call;
+//! - the callee's run is a transaction inside the caller's ([`super::transactions`],
+//!   which a host that carries calls names): what it changed is kept only as long
+//!   as the caller's run is. When the caller, or a call that can fail around the
+//!   call, fails afterwards, or the run faults, the host undoes the callee's changes
+//!   with the caller's own (`docs/decisions.md`, Failure).
 //!
 //! **What each mod says of itself.** A linked mod's [`CallTable`] lists what it
 //! serves (each function with its ids and [signature](patina_wire::signature)), the

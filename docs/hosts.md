@@ -169,11 +169,12 @@ scripts that need it, and the link says why.
 | `instances` | `{ "load": fn, "save": fn }` | one copy of each unit per handle ([Instances](#instances)) |
 | `find` | `{ "all"?: fn, "near"?: fn }` | which handles carry a unit, and which of them are near a place ([Finding carriers](#finding-carriers)) |
 | `random` | fn | the host's seeded draw `random(…)` takes its numbers from ([Random numbers](#random-numbers)) |
-| `ledger` | `"pkg:name/interface"` | the interface that keeps conserved amounts and the unique values vars keep, with each run a transaction ([Conserved amounts: the ledger](#conserved-amounts-the-ledger)) |
-| `tasks` | `{ "resume", "wake", "rate", "cancel" }` | how paused calls are resumed ([Paused calls](#paused-calls)) |
+| `transactions` | `"pkg:name/interface"` | the interface each run begins and ends as a transaction through, so a run that fails is undone ([Runs as transactions](#runs-as-transactions)); a host with a ledger, or that carries calls between mods, names it |
+| `ledger` | `"pkg:name/interface"` | the interface that keeps conserved amounts and the unique values vars keep, changed as part of each run's transaction ([Conserved amounts: the ledger](#conserved-amounts-the-ledger)) |
+| `tasks` | `{ "resume", "wake", "rate", "cancel", "signals"? }` | how paused calls are resumed ([Paused calls](#paused-calls)), and how an answer reaches a paused call of another mod's function ([Waiting calls between mods](#waiting-calls-between-mods)) |
 | `snapshot` | `{ "save": export, "load": export }` | the exports a host of singletons saves and loads a mod's whole state through |
 | `fire` | an export | the export the host fires its own events through ([Events the host fires](#events-the-host-fires)) |
-| `mods` | `{ "call", "serve", "loaded"?, "things"? }` | how mods loaded together call each other, find what offers a trait, and ask which mods are loaded ([Calls on a data-only host](#calls-on-a-data-only-host)) |
+| `mods` | `{ "call", "serve", "loaded"?, "things"?, "raise"?, "hear"? }` | how mods loaded together call each other, find what offers a trait, ask which mods are loaded ([Calls on a data-only host](#calls-on-a-data-only-host)), and hear each other's events ([Events between mods](#events-between-mods)) |
 
 ## The surface profile
 
@@ -389,16 +390,48 @@ each time; the toy keeps a count of its draws and mixes it with its seed and the
 `random(in: 1..6)`, `random(in: 0.0..1.0)` and `random(from: list)` all draw through it.
 Without `guest.random`, a call of `random` is refused at the call (P0982).
 
+## Runs as transactions
+
+`guest.transactions` names a WIT interface (`"toy:host/transactions"`) of two
+functions, which the module calls; scripts never do:
+
+```wit
+interface transactions {
+    begin: func();
+    end: func(keep: bool) -> bool;
+}
+```
+
+Every run is a transaction: `begin` comes before its code, and `end(true)` after the
+handlers of what it raised, before its vars are kept. Each call that can fail is one
+inside it, ended with whether it failed, and so is a call another mod serves. A
+transaction undone is the host's to put back:
+
+- **its ledger's cells and held values** ([below](#conserved-amounts-the-ledger)). The
+  outermost `end(true)` answers false when the run still holds a value, which it would
+  lose: the host undoes the whole run and the module traps;
+- **every mod a call entered within it.** A call into another mod is part of the
+  caller's run: when the caller, or a call that can fail around the call, fails
+  afterwards, the callee's changes are undone with the caller's own, however the
+  callee's own run ended. So the host keeps each mod's state (on a host of singletons,
+  its `snapshot.save`), its persisted vars, and how much it had queued to hand on
+  (events, answers) as they were before the first call into the mod within the
+  transaction, and puts them back when the transaction is undone. A transaction kept
+  gives what it kept to the one around it, which keeps its own older copy.
+
+A run that traps leaves its transactions open: the host undoes them all. The toy keeps
+a copy at each `begin`; a host with a large ledger keeps a journal. A host that names
+`guest.ledger` or `guest.mods.call` must name `guest.transactions`, and loads only when
+it does.
+
 ## Conserved amounts: the ledger
 
 `guest.ledger` names a WIT interface (`"toy:host/ledger"`) that keeps a mod's amounts,
-and the unique values its vars keep, outside any one run. Its ten functions have fixed
-names and shapes:
+and the unique values its vars keep, outside any one run. Its eight functions have
+fixed names and shapes:
 
 ```wit
 interface ledger {
-    begin: func();
-    end: func(keep: bool) -> bool;
     mint: func(kind: string, count: s64, reason: string) -> u32;
     take: func(handle: u64, cell: string, count: s64) -> option<u32>;
     put: func(handle: u64, cell: string, held: u32);
@@ -419,15 +452,11 @@ interface ledger {
   off) is a handle the host gives, from 1. A held value lives until the outermost run
   ends, and crosses a call between mods as it is. `merge` and `burn` spend one; a spent
   or unknown handle is the module's error, and the host traps the run.
-- **Transactions.** Each run is one: `begin` comes before its code and `end(true)`
-  after the handlers of what it raised, before its vars are kept. Each call that can
-  fail is one inside it, ended with whether it failed, so a failed call between mods
-  undoes only its own part. The outermost `end(true)` answers false when the run still
-  holds a value, which it would lose: the host undoes the whole run and the module
-  traps. A run that traps is the host's to undo (the toy keeps a copy at each `begin`;
-  a host with a large ledger keeps a journal). `take` and `split` answer none when the
-  cell or value holds less than asked, which is the `fails` of a var's split; the role
-  `conserved_error` names the error it fails with (the toy's `StockError`).
+- **Transactions.** The ledger changes as part of each run's transaction
+  ([Runs as transactions](#runs-as-transactions)), so a failed call undoes its own
+  part of it. `take` and `split` answer none when the cell or value holds less than
+  asked, which is the `fails` of a var's split; the role `conserved_error` names the
+  error it fails with (the toy's `StockError`).
 - **What it keeps.** An amount as a var's own value or a map's value; a unique struct
   in a map's entry (its plain fields are kept in the module's bytes, its amounts in
   cells, and the checker alone keeps it whole). `mint` and `burn` pass the kind and the
@@ -658,15 +687,68 @@ A call runs the callee's function in a run of its own, on the same store: its fr
 made, the function called, and, when it returns, what it raised heard, its persisted
 vars saved and its state kept. When it fails, nothing of that run is kept, and the
 caller gets `err`: the failure undoes that call alone, and the caller handles it as it
-handles any `fails`. Fuel is the run's, so a callee that runs away ends the run that
-started it, and a callee that traps traps its caller. A mod already running can't be
-called again until its run returns (`Router::enter`): the host traps that call, so a
+handles any `fails`. The callee's run is a transaction inside the caller's
+([Runs as transactions](#runs-as-transactions)): what it kept lasts only as long as the
+caller's run does, so a caller that fails after the call, or a run that faults, undoes
+the callee's changes too. Fuel is the run's, so a callee that runs away ends the run
+that started it, and a callee that traps traps its caller. A mod already running can't
+be called again until its run returns (`Router::enter`): the host traps that call, so a
 call never touches its caller's state.
 
 The toy is the worked case: `patina-toy`'s `run::wasm` routes calls between components
 in one wasmi store, and its `tests/mods.rs` runs several mods together on the
 interpreter, wasmi and wasmtime ([the toy's README](../hosts/toy/README.md)). On a
 host of singletons, a mod reaches its own units directly, never through `call`.
+
+### Events between mods
+
+A `pub` event of a `pub` unit is heard by the mods that depend on its mod
+(`on vault.paid(amount: int)`) when the host carries it, which `guest.mods` declares:
+
+| Field | WIT | Means |
+|---|---|---|
+| `raise` | an import, `func(event: u64, handle: u64, payload: list<u8>)` | an event this mod's run raised, for other mods: its id, the handle it is about, its values |
+| `hear` | an export of the same shape | another mod's event, handed to this one |
+
+An event's id is the FNV-1a hash of `<mod>::<Unit>.<event>`; its values are
+[`patina-wire 1`](reference/value-encoding.md) bytes. A mod's call table lists the
+events it tells and those it hears, each with the hash of its spelled shape, so the
+router refuses a hearer built against another shape of the event
+(`Router::register`) and knows who hears what (`Router::hearers`). The raising mod's
+own handlers hear the event inside its run; the host keeps what a run raised until the
+outermost run ends, then hands each event, in the order raised, to the `hear` of every
+other mod that hears it, each a run of its own; what those runs raise joins the back of
+the queue. What an undone transaction raised is dropped with it. Without `raise` and
+`hear`, a handler of another mod's event is refused at the event (P0984).
+
+### Waiting calls between mods
+
+A mod may call a dependency's function that waits (`let total = belt.haul(3)`, where
+`haul` waits) when the host carries an answer from one run to another, which
+`guest.tasks` declares:
+
+```json
+"tasks": { "…": "…", "signals": { "send": "toy:host/tasks#send", "listen": "toy:host/tasks#listen", "deliver": "deliver" } }
+```
+
+| Field | WIT | Means |
+|---|---|---|
+| `send` | an import, `func(key: u64, payload: list<u8>)` | an answer, sent on a key |
+| `listen` | an import, `func(keys: list<u64>)`, the handle first on a host of instances | every key this handle's paused calls wait for, told at a run's end when it changed and after a load |
+| `deliver` | an export, `func(key: u64, payload: list<u8>)`, the handle first on a host of instances | an answer on a key the handle listens for |
+
+The call goes through `call` and `serve` as any call between mods does, its signature
+marked as waiting. The callee doesn't run the function inside the call: it starts a
+task of its own that does, and answers at once with the **key** the result will come
+on (its unit, the task and the handle, hashed, the top bit set; no event's key has it).
+The caller's call pauses on that key. When the callee's task returns, its run sends the
+result on the key; the host hands it, after that run, to the `deliver` of each handle
+listening for it, and the caller's paused call resumes with it at its next resume. Both
+sides keep their paused calls across a save and a reload. A cancelled caller leaves the
+callee's task running, and its answer finds no one listening; a function that waits
+can't fail, so an answer is always a result. Without `signals`, such a call is refused
+where the dependent makes it (P0980); a mod with a `pub fn` that waits builds either
+way, and its own code starts it as any call that waits.
 
 A toolchain for another language joins in two directions:
 
@@ -724,8 +806,8 @@ script that checks links:
 - find every carrier of a unit without `guest.find.all`, or by distance without
   `guest.find.near`, find what offers a trait without `guest.mods.things`, or find what
   offers one by distance (P0989);
-- hear another mod's event (P0984), or call a function of another mod that waits
-  (P0980);
+- hear another mod's event without `guest.mods.raise` and `hear` (P0984), or call a
+  function of another mod that waits without `guest.tasks.signals` (P0980);
 - draw random numbers without `guest.random` (P0982), or keep conserved amounts without
   `guest.ledger` (P0983);
 - keep a unique value in a var between runs without `guest.ledger`, or a trait value

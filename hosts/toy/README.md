@@ -78,7 +78,10 @@ whether a call reads or writes:
 - `persist`: the members that load and save a var the host keeps (below);
 - `tasks` and `snapshot`: how the host resumes paused calls and saves a mod's
   state (sections 7 and 8);
-- `random` and `find`: the host's seeded draw and how it finds carriers (section 11).
+- `random` and `find`: the host's seeded draw and how it finds carriers (section 11);
+- `mods` and `transactions`: how mods call each other and hear each other's events,
+  and how a run that fails undoes what it did, in its own mod and in those it called
+  (section 10);
 - `ledger`: where stocks, the toy's conserved amounts, are kept (section 12).
 
 ## 4. Choose the words scripts write: `surface`
@@ -216,6 +219,19 @@ On a host with no `guest.tasks`, code that waits is refused where it waits (P098
 a wait for an event at the event (P0981). A wait for an event of a unit on another
 carrier is refused on any generic host (P0981).
 
+The toy also carries an answer from one mod's run to another's paused call, so a mod
+may call a dependency's function that waits (section 10):
+
+```json
+"signals": { "send": "toy:host/tasks#send", "listen": "toy:host/tasks#listen", "deliver": "deliver" }
+```
+
+The callee starts the function as a task of its own and answers at once with the key
+its result will come on; the caller's call pauses on that key, and tells `listen` the
+keys it waits for. When the callee's task returns, its run `send`s the result on the
+key, and after that run the toy hands it to the `deliver` export of each mod that
+listens for it (`conformance/mods/wait_call.pta`, `wait_call_cancel.pta`).
+
 ## 7a. Telling scripts something happened: `events` and `fire`
 
 The toy fires one event of its own, `knock`, declared in the profile with its values:
@@ -317,15 +333,33 @@ Several mods run on the toy at once, each its own component, and call each other
   "call": "toy:host/mods#call",
   "serve": "serve",
   "loaded": "toy:host/mods#loaded",
-  "things": "toy:host/mods#things"
-}
+  "things": "toy:host/mods#things",
+  "raise": "toy:host/mods#raise",
+  "hear": "hear"
+},
+"transactions": "toy:host/transactions"
 ```
 
 - A call of a dependency's function (`vault.store(5)`, where `vault: Bank` is `bank`'s)
   goes to the host's `mods.call` with the unit's and function's ids and the arguments as
   patina-wire bytes. The host routes it to the mod that serves the unit and calls that
-  mod's `serve` export, which runs the function as a run of its own: kept when it
-  returns, undone when it fails, and the failure is the caller's to handle.
+  mod's `serve` export, which runs the function as a run of its own: undone when it
+  fails, and the failure is the caller's to handle.
+- A call is part of the caller's run: what the callee changed is kept only as long as
+  the caller's run is. Every run is a transaction (`transactions.begin` and `end`), and
+  so is each call that can fail. Before the first call into a mod within a
+  transaction, the toy keeps the mod's state (`save-state`) and the store; when the
+  transaction is undone (the caller fails after the call, or the run faults), it puts
+  them back (`load-state`) and drops what the mod raised since
+  (`conformance/mods/fails_after_call.pta`, `acts_undone.pta`,
+  `fault_after_call.pta`). `src/run/entered.rs` keeps them for all three runners.
+- A `pub` event of a `pub` actor is heard by the mods that depend on its mod
+  (`on belt.carried(load: int, by: string)`): the module `raise`s it with its id and
+  values, and after the outermost run ends the toy hands it to the `hear` export of each
+  other mod that hears it, each a run of its own, in the order raised
+  (`conformance/mods/events.pta`).
+- A call of a dependency's function that waits pauses until the callee's task sends
+  the result (section 7, `conformance/mods/wait_call.pta`).
 - `world.all(Named)` asks `mods.things` for every loaded mod's actor that offers the
   trait, and a call through what it finds (`n.name()`) goes to the offering mod.
 - `if mod belts { … }` asks `mods.loaded("belts")`.
@@ -373,8 +407,9 @@ call of the WIT's `ledger` interface, and the toy answers them from
 - each var or map entry that keeps a stock is a cell (`Bank.vault`,
   `Bank.boxes/4`), and among several mods the toy names it by the mod
   (`bank::Bank.vault`);
-- each run is a transaction, and each call that can fail one inside it: a failed call
-  puts back what it took, and a failed call into another mod undoes only its own part
+- the ledger changes as part of each run's transaction (section 10's
+  `transactions`), and each call that can fail is one inside it: a failed call puts
+  back what it took, and a failed call into another mod undoes only its own part
   (`conformance/mods/stocks.pta`);
 - a run that would end still holding a stock is undone, and fails
   (`conformance/core/stock_lost.pta`); a run that traps is undone too;
@@ -401,9 +436,11 @@ It can't carry, and the checker refuses where each is written (the backend's lim
 
 - a wait for an event of a unit on another carrier (P0981);
 - finding what offers a trait by distance (P0989);
-- hearing another mod's event (P0984), or calling a function of another mod that
-  waits (P0980);
 - a var that would keep a trait value (P0985).
+
+On a host that declares less than the toy, more is refused: another mod's event without
+`mods.raise` and `hear` (P0984), and a call of another mod's function that waits
+without `tasks.signals` (P0980).
 
 ## Try it
 

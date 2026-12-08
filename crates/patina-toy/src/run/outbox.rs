@@ -49,7 +49,7 @@ impl Outbox {
     }
 
     /// The oldest thing sent, taken off the queue.
-    pub fn next(&mut self) -> Option<Sent> {
+    pub fn take_next(&mut self) -> Option<Sent> {
         self.sent.pop_front()
     }
 
