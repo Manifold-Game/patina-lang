@@ -26,7 +26,11 @@ fn checked(text: &str) -> (Vec<Diagnostic>, Arc<patina_db::Analysis>) {
 /// The modifiers of the `variable` token at the `nth` `word` of `text`, if there is one.
 fn modifiers_at(text: &str, word: &str, nth: usize) -> Option<Vec<&'static str>> {
     let (_, a) = checked(text);
-    let at = text.match_indices(word).nth(nth).expect("the word is there").0 as u32;
+    let at = text
+        .match_indices(word)
+        .nth(nth)
+        .expect("the word is there")
+        .0 as u32;
     let t = tokens(text, Some((&a, FILE)))
         .into_iter()
         .find(|t| t.range.start == at && TYPES[t.ty as usize] == "variable")?;

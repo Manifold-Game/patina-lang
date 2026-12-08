@@ -42,9 +42,15 @@ fn a_hosts_saved_kinds_convert_by_their_roles() {
     assert_eq!(conversion("Actor", "Option(Actor)"), Some(Widen));
     assert_eq!(conversion("List(Actor)", "List(Actor)"), Some(Same));
     assert_eq!(conversion("Actor", "I64"), None);
-    assert_eq!(conversion("Asset(toy:sound)", "Asset(toy:sound)"), Some(Same));
+    assert_eq!(
+        conversion("Asset(toy:sound)", "Asset(toy:sound)"),
+        Some(Same)
+    );
     assert_eq!(conversion("Asset(toy:sound)", "Asset(toy:tune)"), None);
-    assert_eq!(conversion("AssetRef(toy:sound)", "AssetRef(toy:sound)"), None);
+    assert_eq!(
+        conversion("AssetRef(toy:sound)", "AssetRef(toy:sound)"),
+        None
+    );
     let mut surface = patina_sema::surface::SurfaceProfile::default();
     surface.saved_kinds.insert("handle".into(), "Actor".into());
     surface.saved_kinds.insert("asset".into(), "Asset".into());

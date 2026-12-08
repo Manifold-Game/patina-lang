@@ -242,9 +242,8 @@ impl Assets {
     /// `player_component`, the archetype players join as) [C2].
     pub fn narrowed_carry(&self, kind: &str, unit: &str) -> bool {
         let snake = crate::items::snake(unit);
-        self.iter().any(|(key, k)| {
-            k == kind && key.split_once(':').is_some_and(|(_, c)| c == snake)
-        })
+        self.iter()
+            .any(|(key, k)| k == kind && key.split_once(':').is_some_and(|(_, c)| c == snake))
     }
 
     /// Read a catalog: one `kind key` per line, `#` comments.

@@ -135,7 +135,8 @@ pub enum AssetRole {
 
 impl AssetRole {
     /// Every role, with its key in the table.
-    pub const ALL: &[(AssetRole, &'static str)] = &[(AssetRole::NarrowedCarries, "narrowed_carries")];
+    pub const ALL: &[(AssetRole, &'static str)] =
+        &[(AssetRole::NarrowedCarries, "narrowed_carries")];
 
     /// The role's key in the `asset_roles` table.
     pub fn key(self) -> &'static str {
