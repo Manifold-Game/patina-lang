@@ -168,7 +168,9 @@ over, as [section 8](#8-saving-a-game-snapshot) says of a swap.
 A host can't keep both `instances` and `persist`.
 
 The Bevy host ([patina-bevy](https://github.com/Manifold-Game/patina-bevy)) is built
-this way. It keeps each copy on the entity's `Scripts` component.
+this way. It keeps each copy on the entity's `Scripts` component. So is the core's
+second test host, [the net host](../net/README.md): a copy of each part on each node,
+on which the error catalogue's examples that need other carriers build.
 
 ## 7. Paused calls: `tasks`
 

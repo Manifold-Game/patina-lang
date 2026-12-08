@@ -7,7 +7,8 @@ taken.
 
 ## Done
 
-Patina is a host-neutral language with three hosts: the toy, Bevy and Manifold. The core
+Patina is a host-neutral language with three hosts: the toy, Bevy and Manifold, and a
+second test host, the net host, on which the error catalogue's examples build. The core
 names no host: `cargo tree -i patina-manifold` is empty, and the game-word guard
 (`crates/patina-syntax/tests/game_words.allow`) counts 3 Manifold words left in the core,
 from 923, each the core's own sense of the word (the IR printer's wasm `block`, the
@@ -15,7 +16,8 @@ language server's `items` field twice).
 
 | | Where | Proof |
 |---|---|---|
-| Core language | `patina-lang`, branch `exp/agnostic-core` | `cargo test --workspace`: 572 tests, the reference and catalogue test and the toy's conformance among them |
+| Core language | `patina-lang`, branch `exp/agnostic-core` | `cargo test --workspace`: 573 tests, the reference and catalogue test and the toy's conformance among them |
+| Net host | `hosts/net`, `crates/patina-net` | the error catalogue's examples that need a host of instances, a local side, replication, rollback, records, input or a host that lacks the toy's print, random numbers and ledger, built by the reference test |
 | Toy host | `hosts/toy` (`patina` binary) | the programs and deliberate mistakes in `conformance/core`, run on the interpreter, on wasmi and as a wasmtime component, with identical results |
 | Bevy host | `Manifold-Game/patina-bevy`, branch `exp/agnostic-core`, pins the core by rev (Bevy 0.20.1 on Rust 1.97) | 24 tests (3 ignored): scripts as components, several on an entity, another entity's scripts, `Transform` fields, time, input, spawning, waits, a stopped runaway loop, signals, swapped code |
 | Manifold host | `Manifold-Game/patina-manifold`, branch `exp/agnostic-core`, pins the core by rev | its workspace's 2,113 tests; the compatibility oracle, no difference in 261 cases against the stage 16 baseline |
@@ -75,6 +77,13 @@ What the stages built, in order:
   `guest.transactions` makes every run a transaction the host sees, so a call into
   another mod is part of the caller's run and is undone with it (`docs/decisions.md`,
   Failure). The toy declares all three, the same on its three runners.
+- **Stage 22: the second test host.** `hosts/net` is a data-only host that declares what
+  the toy doesn't (nodes with a copy of each part, a local side, replication, rollback,
+  records, input, a per-handle kind, calls from another side, summing cases, crews) and
+  lacks what the toy has (print, random numbers, a ledger). The reference test builds
+  a fence on the host it names, with the data files and assets a mod folder would hold.
+  57 of the 72 codes with no example gained one (47 on the net host, 10 on the toy,
+  whose lines were stale); 15 are left, each with its reason.
 
 How a host plugs in:
 
@@ -96,12 +105,16 @@ How a host plugs in:
 
 ## Deferred, each with its plan
 
-- **Codes with no toy example.** 76 of the 274 (86 before stage 17), each with a line
-  saying why: a host feature the toy doesn't declare, a compiler invariant, or a prelude
-  error no mod writes. *Plan:* a second test host for the reference
-  test, a profile with a local side, replication, rollback, records, conserved kinds and
-  input on the generic backend, so those examples build too; the compiler's invariants
-  (P0990, P0991) and the prelude's own errors stay without one.
+- **Codes with no example.** 15 of the 273 (72 before stage 22, 86 before stage 17),
+  each with a line saying why, and none for want of a test host:
+  - the compiler's invariants (P0990, P0991) and the prelude's own errors (P0801 to
+    P0803, P0823), which no mod writes;
+  - text that can't hold it (P0100, a byte that isn't UTF-8) or that no one writes
+    (P0102, 257 levels deep);
+  - Manifold's own: its brains (P0487 to P0489), still in the core until their stage,
+    and a rule only its dialect raises (P0514);
+  - limits the generic backend's formats never reach: one saved part per unit (P0971),
+    65,535 releases (P0973), amounts in ledger cells rather than saved parts (P0975).
 - **What a data-only host can't do yet** (the checker refuses each where it is written):
   - *waits on another carrier's events, and waiting calls onto another carrier* (P0980,
     P0981), and *starting or emitting inside a call onto another carrier* (P0990 at
@@ -111,8 +124,9 @@ How a host plugs in:
     of its own on its handle, with its own tasks and event queue, inside the caller's
     transaction; a waiting call onto it answers with a key, as between mods; and a wait
     on its event listens for a key of the handle and the event, which the host hands on
-    when the event is raised. The toy keeps one copy of each actor, so it can't show
-    them: the proof is the test host of instances and Bevy (stage 20's log);
+    when the event is raised. Stage 22 built the host of instances to show them on (the
+    net host) but not its runner: the link's half and the runner's, file by file, are in
+    stage 22's log;
   - *moving a ledger's cells when a swap renames or drops the var that keeps an
     amount* (stage 19b): the cell stays under the old name, kept, not lost; a swap
     would hand the ledger the old and new names, as it carries the vars by name;
@@ -178,6 +192,9 @@ Each is recorded with its reason in the proposal's stage log:
 - Before launch, backward compatibility keeps nothing (the owner, 2026-12-07): the formats
   the core writes say its words, and the readers of older formats are gone, interface
   version 1's last.
+- The core's examples build on real hosts, never a mutated one: a second test host
+  (the net host, stage 22) declares what the toy doesn't and lacks what it has, in
+  neutral words, so each refusal and each host feature has a host that shows it.
 - A message names a host's things through the profile's `words` roles, with the core's
   neutral noun where a host gives none.
 - A code belongs to one catalogue, and a decision to one `decisions.md`: the language's in

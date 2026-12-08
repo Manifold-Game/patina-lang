@@ -55,7 +55,8 @@ P0851), a type called by name (`Batch.mint`, P0467), and a member it hasn't buil
   itself, so it names no `guest.persist` or `guest.snapshot`, and runs no `upgrade`.
 - **Waits across nodes:** a call onto another node's part runs inside the caller's run,
   so a function that waits there, and a wait on another node's event, are refused
-  (P0980, P0981).
+  (P0980, P0981). The plan to carry both, by routing such a call through `mods.call`
+  and `serve` with the node's handle, is in the agnostic-core proposal's stage 22 log.
 
 ## The guest
 

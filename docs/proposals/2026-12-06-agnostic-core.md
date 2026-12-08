@@ -4942,3 +4942,165 @@ on stage 23 (`cf79c52d`), onto which the work was rebased before the final test 
   no `generic::events` or `calls` item), so neither is re-pinned or tested. Manifold's
   checkout was fast-forwarded to `d6f9743` for the oracle build.
 - Nothing is pushed.
+
+### Stage 22: the second test host, and the catalogue's examples on it (2026-12-08)
+
+The status page's first deferred item: a second data-only test host on the generic
+backend, so the error catalogue's codes that the toy can't show build on a real host.
+The status page counted 76 codes of 274 with no example; the catalogue holds 273, and 72
+of them had none when the stage began.
+
+**What was built.**
+
+- **The net host** (`hosts/net`: `wit/net.wit`, `host.json`, `net.pta`, a README;
+  `crates/patina-net` gives `NetHost`'s bundle, backend and front end in 82 lines). It declares, through its profile only, what the toy doesn't:
+  - `part`, an attached kind whose receiver is `node`: a copy of each part on each node
+    (`guest.instances`), so code reaches another node's parts and adds one;
+  - `slot` (per handle), `table` (records in a folder), `credit` (conserved);
+  - the modifiers `local` (a side), `shared` (replication, with audiences `owner` and
+    `viewers`), `ahead` (rollback on `press` and `release`), `adds` (a summing case),
+    `either` (a list of refs of which one is enough) and `sole` (a unique struct);
+  - the sides `main` and `local`, a `main { }` context, the trigger family `ask`, the
+    every-tick form `on beat`, the group kind `crew_kind`, a `Vec3` place, `Node` and
+    `Peer` handles, `Batch` called by its type's name, a `Tween` trait the host takes as
+    16 bytes, an editor's `Anchor`, a member it only sets (`node.glow`), one it hasn't
+    built (`log.keep()`), and input events of an `Action`;
+  - `guest.tasks` with signals, `guest.mods` and `guest.transactions`.
+
+  It lacks what the toy has: `print` (its scripts write `log.line`), random numbers, a
+  ledger, a store, snapshots and releases, so each "without `guest.…`" refusal has an
+  example on a host that really lacks it.
+- **The reference test builds a fence on the host it names.** A fence takes `host=net`
+  (the toy is the default); ` ```ron mod=<group> file=data/<folder>/<name>.ron ` gives a
+  group's data files; `assets=kind:key,…` its asset catalogue and
+  `strangers=kind:key@mod` another mod's assets. The index's intro says so, and the
+  game-word guard reads `patina-net`.
+- **The catalogue: 57 of the 72 codes gained an example.**
+  - On the net host (47): P0219, P0223, P0226, P0227, P0406, P0413, P0427, P0441,
+    P0467, P0478, P0494 to P0497, P0507, P0509, P0512, P0513, P0602, P0604, P0606,
+    P0610 to P0620, P0631, P0632, P0830, P0844, P0851, P0853, P0854, P0856, P0905,
+    P0909, P0980 (a waiting function called onto another node), P0981 (a wait on
+    another node's event), P0982, P0983 and P0988; and P0985's unique half (a `sole`
+    struct a var's map keeps).
+  - On the toy (10), whose "no toy example" lines were stale: P0220, P0229, P0330,
+    P0414, P0701, P0726, P0727, P0910, P0912, P0913.
+  - Left (15), each with its reason: the compiler's invariants (P0990, P0991); the
+    prelude's own errors (P0801 to P0803, P0823); text that can't hold it (P0100) or
+    that no one writes (P0102); Manifold's brains (P0487 to P0489) and a rule only its
+    dialect raises (P0514); limits the generic backend's formats never reach (P0971,
+    P0973, P0975).
+- **Docs.** `hosts.md` lists the net host among the worked hosts; the toy README's
+  section 6 names it as a host of instances; the status page has the stage, the counts
+  and the deferred item's new state. `decision-proofs.md` was regenerated and didn't
+  change (no decision moved).
+
+**Calls made overnight.**
+
+1. **The second test host is a crate and a folder of its own** (`patina-net`,
+   `hosts/net`), not a second profile inside `patina-toy`: the toy's runner and CLI stay
+   one host's, and the reference test reaches the net host as a dev-dependency.
+2. **One host for every concept the toy lacks**, not one per concept. Instances, a
+   local side, replication, rollback, records, a conserved kind and input don't
+   conflict in one profile, and two fence values keep the catalogue readable. Its words
+   are neutral (node, part, slot, table, credit, crew); no role is spelled in Rust.
+3. **The net host lacks what the toy has** (print, random numbers, a ledger, a store),
+   so the refusals for a missing `guest` member build on a real host rather than on a
+   toy with a member cut out for the test.
+4. **The every-tick form is `beat`**, since `step` is a word the core reads by
+   position, which a profile can't claim.
+5. **Ten "no toy example" lines were stale**, the toy could already build them, so they
+   got toy examples rather than net ones.
+6. **P0467's intro was wrong**: it said a conserved kind's mint, but the code is raised by
+   a type called by name (`types.type_calls`) that mints a unique layout. The page's
+   text changed; the core's message didn't.
+7. **The reasons for P0487 to P0489, P0514, P0971 and P0975 were rewritten**: they
+   aren't toy lacks but Manifold's brains, a dialect's rule, and formats the generic
+   backend never fills that way.
+8. **Mod groups on one page get distinct names** (`shelves-p0610`), since the reference
+   test joins every fence of a page's group into one mod.
+9. **Goal 2 (waits and calls across carriers) is left as a written plan, not half
+   built.** The link's half is clear (below), but the proof the brief asks for, the
+   same programs on the interpreter, wasmi and wasmtime, needs a runner of a host of
+   instances on all three, which doesn't exist: the interpreter tier is a world of
+   singletons, and the toy's runners keep one copy of each actor. Lifting the two lacks
+   without that runner would change what the checker accepts on every host with
+   instances, unproved. So P0980 and P0981 keep their carrier cases refused, and their
+   net examples show that.
+
+**Deferred, with a plan: waits and calls across carriers (P0980, P0981, P0990 at link).**
+
+The link's half, in `crates/patina-link/src/generic`:
+
+1. *A call onto another carrier goes through the host* on a host that keeps instances
+   and names `mods.call`. `calls/abi.rs`'s `functions()` lowers the module's own
+   `patina.remote.<Unit.fn>`, `remote_wait.` and `remote_answer.` calls (the names
+   without `::`) through `call_through`, with the own mod's unit and function ids and
+   the target handle, as it lowers another mod's; `serving()` adds the module's own
+   remotely called functions to what `serve` dispatches, as `serve-own` lines of the
+   call table, which the router routes only from the same mod.
+2. `remote.rs` then builds no in-module entry for those, and so neither the guards that
+   flush frames nor `Graph::refuse_what_cant_run_inside`: `start` and `emit` run in the
+   callee's own run, which is the P0990-at-link refusal lifted.
+3. `calls/router.rs` keeps running-ness by mod and handle (`running: Vec<(usize, u64)>`,
+   `enter(m, handle)`), so a call onto another node of the running mod is a run of its
+   own, inside the caller's transaction (stage 20's `entered`), and a call back into a
+   running mod and handle is refused as it is between mods.
+4. A host of instances keeps no state in the module between runs (each copy is loaded
+   and saved), so a host serves a call into a running mod on another instance of the
+   same component: a pool of instances, taken one per nesting depth. This is what lets
+   a component-model host re-enter a mod at all.
+5. `generic::limits` lifts `CarrierCallWaits` where instances, `mods.call` and
+   `tasks.signals` are all declared: a waiting call onto another carrier answers with
+   `answer_key(unit, task, handle)` as between mods (stage 20).
+6. It lifts `CarrierEventWaits` where instances and `tasks.signals` are declared:
+   `paused/waits.rs`'s `ON_EVENT` on an entity other than the run's own pushes
+   `carrier_event_key(handle, event)` (FNV-style, the top bit set) and listens on it;
+   `TAKE_EVENT` for another entity reads `TAKE_SIGNAL`; and a run whose unit raises an
+   event that the program waits on across carriers (a list the link knows statically)
+   sends that key with the payload. The host drops a key no one listens for.
+
+The runner's half, in `crates/patina-net/src/run`, one mod on many nodes:
+
+1. A plan header in the toy's style (`// run:`) with `nodes N`, `add <node> <Unit>`
+   and the toy's `ticks`, `call` and `fire` taking a node.
+2. Three tiers, sharing nothing past the front end: the interpreter with a
+   `patina_interp::world::World` per handle and a host hook that routes a carrier call
+   to the target's world; wasmi and wasmtime with the instance pool of point 4, the
+   host keeping each (unit, handle)'s bytes, wakes and listened keys.
+3. `conformance/net/`: a part on two nodes; a waiting call onto another node (two in
+   flight, a reload between); a wait on another node's event; `start` and `emit` inside
+   a call onto another node; a call that fails after a call onto another node (undone
+   with the caller).
+4. Then P0980's and P0981's net examples move to the cases still refused (a host of
+   instances without `tasks.signals`, a fixture), the net README's lacks lose "waits
+   across nodes", and `hosts.md`'s can't-do list loses both carrier lines. Bevy, which
+   runs one mod, gains the event waits (point 6) only when it declares signals.
+
+Size: the link's half is a few hundred lines; the runner, about the toy's (2,700 lines
+across three tiers). A stage of its own.
+
+**Commits** (on `exp/agnostic-core`, on `e2944cb7`):
+
+- `a9af0df0` "net: the second test host, and the reference's examples built on it";
+- `fd97a4a0` "docs: the error catalogue's examples on the net host, and the toy's stale
+  lines";
+- "Stage 22 log, status and plan" (this entry, the status page and the READMEs).
+
+**Verified.**
+
+- **Core:**
+  - while iterating: patina-toy's `reference` (every catalogue example on its host; a
+    fence changed to the wrong code fails it) and `decisions`, patina-net's `loads`,
+    patina-syntax's `game_words`;
+  - at the end, `cargo test --workspace`: 573 passed, 0 failed, across 114 test
+    results (572 at stage 20; the new one is `loads`);
+  - clippy `-D warnings --all-targets` on patina-net, patina-toy and patina-syntax,
+    `cargo fmt --all`, `split_tests.py --check` and `git diff --check`: clean.
+- **The oracle**, once at the end. Manifold's CLI built on the linked core
+  (`tools/link-core.sh`, then `--off` with its `Cargo.lock` put back) against
+  `baseline-7f714520.json`: no difference in 261 cases. The engine input is
+  `engine-interop` at `10a5124188`, so the record names a different engine and nothing
+  else. No core source changed this stage (a new crate, tests and docs), so cargo found
+  Manifold's release build fresh.
+- **Manifold and Bevy** use nothing that changed, so neither is re-pinned or tested.
+- Nothing is pushed.
