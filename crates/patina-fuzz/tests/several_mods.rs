@@ -24,9 +24,13 @@ fn check(p: &Program) -> Result<(), String> {
     let plan = Plan::of_script(&src)?;
     let mut seen: Vec<(&str, String)> = Vec::new();
     for (who, mut tier) in mods.tiers()? {
-        let mut t = run::drive(tier.as_mut(), &mods.schedule, &plan)?.render();
-        // Every loaded mod's state, after the plan.
-        for (k, spec) in mods.specs.iter().enumerate().filter(|(_, s)| !s.unloaded) {
+        let ran = run::drive(tier.as_mut(), &mods.schedule, &plan)?;
+        let mut t = ran.render();
+        // Every loaded mod's state, after the plan; none after a fault, which ends a
+        // plan (a component a trap went through can't be entered again), and which
+        // the model never expects: the transcript shows it.
+        let read = ran.fault.is_none();
+        for (k, spec) in (mods.specs.iter().enumerate()).filter(|(_, s)| read && !s.unloaded) {
             let got = tier.run(&multi::report(k));
             t += &format!(
                 "{} = {}

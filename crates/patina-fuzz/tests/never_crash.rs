@@ -76,7 +76,7 @@ fn a_whole_build_on_the_net_host_never_crashes() {
     let (backend, assets) = stages::net_backend();
     fuzz(
         "build-net",
-        300,
+        1500,
         Duration::from_secs(60),
         corpus::net(),
         move |t| stages::build(&backend, &assets, &[("a.pta".to_string(), t.to_string())]),
@@ -89,7 +89,7 @@ fn the_language_server_on_the_net_host_never_crashes() {
     let words = &corpus::net().words;
     fuzz(
         "lsp-net",
-        60,
+        400,
         Duration::from_secs(90),
         corpus::net(),
         move |t| patina_fuzz::lsp::session(&backend, &assets, t, &[], words, fnv(t)),
@@ -169,7 +169,7 @@ fn profile_check(p: &Profile) -> Result<(), String> {
 fn changed_host_profiles_load_or_are_refused() {
     programs(
         "profile",
-        400,
+        1500,
         Duration::from_secs(30),
         |r: &mut Rng| {
             let host = r.index(HOSTS.len());

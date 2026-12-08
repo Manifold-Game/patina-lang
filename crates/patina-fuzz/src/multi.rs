@@ -329,6 +329,11 @@ enum Body {
     Top,
     /// A handler of an event: it raises nothing, nor calls what may.
     Hear,
+    /// A handler of the actor's own event, as [`Body::Hear`]; it also asks no
+    /// `world.all(Tr)`. The event may be raised by a function another mod called, and
+    /// then its handlers run at the end of that call, inside the caller's run: a poke
+    /// of the caller would call back into a mod whose run is in progress, a trap.
+    OwnHear,
     /// Inside `if mod`: the mod's own state only.
     IfMod,
 }
@@ -417,7 +422,7 @@ impl Gen<'_> {
         for f in 0..own {
             targets.push((None, f));
         }
-        if body == Body::Hear {
+        if matches!(body, Body::Hear | Body::OwnHear) {
             targets.retain(|(d, f)| !self.may_raise(d.unwrap_or(me), *f));
         }
         if targets.is_empty() {
@@ -577,7 +582,7 @@ pub fn program(rng: &mut Rng) -> Program {
         }
         if g.mods[k].event && g.rng.chance(1, 2) {
             let n = 1 + g.rng.below(3);
-            g.mods[k].own_hear = Some(g.body(Body::Hear, true, n).0);
+            g.mods[k].own_hear = Some(g.body(Body::OwnHear, true, n).0);
         }
         let required: Vec<usize> = g.mods[k].required().collect();
         for j in required {
