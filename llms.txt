@@ -32,8 +32,9 @@ their own repositories: the Bevy host in
 - [Interfaces](docs/reference/interfaces.md): patina-interface 2, the declarations a dependent reads, for any toolchain (`patina interface check`)
 - [Value encoding](docs/reference/value-encoding.md): patina-wire 1, the bytes of a value across a call, for any toolchain (crate `patina-wire`)
 - [Signatures](docs/reference/signatures.md): the FNV-1a hash a call is checked by, and the type spelling it hashes
-- [Error codes](docs/reference/errors/README.md): every core diagnostic with an example
-- [Writing a host](docs/hosts.md): host bundle, surface profile, instances, paused calls
+- [Error codes](docs/reference/errors/README.md): every core diagnostic with an example, or why the toy can't give it
+- [Writing a host](docs/hosts.md): host bundle, surface profile, instances, paused calls, mods that call each other across languages
+- [Design decisions](docs/decisions.md): the language's decisions, each with its proof
 - [Toy host](hosts/toy/README.md), [Bevy host](https://github.com/Manifold-Game/patina-bevy)
 
 ## The model in one paragraph
@@ -259,6 +260,12 @@ actor Shop {
   `HostBackend` (lowering and linking, in `patina-backend`).
 - A command line over a host: `patina_cli::main_with(&[&MyHost])` with a
   `HostFactory`.
+- Calls between mods in any language: each mod ships its interface (Patina
+  declarations, `patina-interface 2`, in the component's `patina:interface` section or
+  `interface.pta`), values cross in `patina-wire 1`, and caller and callee agree by a
+  signature hash. Another toolchain writes version 2 with its own `producer=` and may not
+  declare conserved or unique values, waiting functions or offered traits (P0235–P0237).
+  The call ABI (ids, routing, access) is the host's backend's.
 
 ## Diagnostics
 

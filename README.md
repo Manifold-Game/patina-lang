@@ -52,9 +52,16 @@ language's, the same on every host.
 - **[The language reference](docs/reference/README.md)**: every construct, type and
   rule, for any host. Every example on it is built by the test suite on the toy host.
 - **[Error codes](docs/reference/errors/README.md)**: each core diagnostic, with a toy
-  example that gives it and the fix.
+  example that gives it and the fix, or why no toy script can give it.
+- **[Interfaces](docs/reference/interfaces.md)**, **[the value
+  encoding](docs/reference/value-encoding.md)** and **[signatures](docs/reference/signatures.md)**:
+  what another language's toolchain writes and reads so its mods and Patina's call each
+  other.
 - **[Writing a host](docs/hosts.md)**: from nothing to scripts running in your engine:
-  the host bundle, the profile of words, instances, paused calls and memory.
+  the host bundle, the profile of words, instances, paused calls, memory, and mods that
+  call each other across languages.
+- **[Design decisions](docs/decisions.md)**: why the language is as it is, each decision
+  with the test that proves it.
 - **[The toy host](hosts/toy/README.md)** and **[the Bevy
   host](https://github.com/Manifold-Game/patina-bevy)**: two hosts to copy.
 - **[Conformance](conformance/core/)**: programs with their expected output, run on the

@@ -1,111 +1,136 @@
-# Agnostic core: where it stands (2026-12-07, after stage 16)
+# Agnostic core: the final state (2026-12-07, after stage 17)
 
-A short status page for the [agnostic-core proposal](2026-12-06-agnostic-core.md). The
-proposal's stage log has the detail: every commit, test count and design call.
+The status page of the [agnostic-core proposal](2026-12-06-agnostic-core.md), whose stage
+log has the detail: every commit, test count and design call. This page says what is
+done, what is deferred and how each deferred item would be built, and the decisions
+taken.
 
 ## Done
 
-Patina is now a host-neutral language with three hosts. Stages 0 to 11 kept Manifold's
-output byte-identical: the compatibility oracle compiled 261 Manifold sources after each
-and found no difference. Stage 12, the oracle re-cut, changed Manifold's recorded output
-on purpose (readable messages and host-neutral entry names), classified every
-difference against its cause, and recorded a new baseline. The Bevy lane (Bevy 0.20,
-several scripts an entity, another entity's scripts) was then rebased onto stage 12,
-its cross-carrier paths put through stage 12's limits. Stage 14 gave generic hosts
-waits on events, state carried across a changed script, and swapping a running mod's
-code (Manifold's output unchanged: oracle zero-diff). Interop A1 published the value
-encoding (`patina-wire`). Stage 15 gave interfaces their second format (marks as `@`
-syntax, a header naming the producer, checks on another toolchain's interface,
-`patina interface check`; `docs/reference/interfaces.md`) and moved the last game words
-that had a plan. Its only change to Manifold's output is the hash a component keeps of
-a dependency's interface text, now read with `@` marks; the code built is
-byte-identical. Stage 16, the rename sweep, gave every core name that called a unit
-`component` its own word and, as backward compatibility no longer keeps a word, made
-the formats the core writes and reads say the core's words too (the reload shape's
-format 3, `host.json`'s `rollback` and `types`, the built names), dropping the readers
-of older formats. The code built is unchanged (every differing component compared as
-text with the names mapped back), and the oracle's baseline is
-`baseline-7f714520.json`.
+Patina is a host-neutral language with three hosts: the toy, Bevy and Manifold. The core
+names no host: `cargo tree -i patina-manifold` is empty, and the game-word guard
+(`crates/patina-syntax/tests/game_words.allow`) counts 3 Manifold words left in the core,
+from 923, each the core's own sense of the word (the IR printer's wasm `block`, the
+language server's `items` field twice).
 
 | | Where | Proof |
 |---|---|---|
-| Core language | `patina-lang`, branch `exp/agnostic-core` | 537 tests, 0 failures; no route to Manifold (`cargo tree -i patina-manifold` is empty) |
-| Toy host | `hosts/toy` (`patina` binary) | 31 programs and 17 deliberate mistakes in `conformance/core`, run on the interpreter, on wasmi and as a wasmtime component, with identical results |
-| Bevy host | `Manifold-Game/patina-bevy`, branch `exp/agnostic-core`, pins core by rev (Bevy 0.20.1 on Rust 1.97) | 24 tests: scripts as components, several scripts per entity, another entity's scripts through a handle, Transform fields as properties, time, input, spawn/despawn, waits, a stopped runaway loop, a fired `signal` waking a wait, and swapped code keeping each entity's state |
-| Manifold host | `Manifold-Game/patina-manifold`, branch `exp/agnostic-core`, pins core by rev | 2,113 tests, 0 failures; oracle zero-diff against the stage 16 baseline; `e2e/manifold` 545 passed, the 2 known `magpie` flakes |
+| Core language | `patina-lang`, branch `exp/agnostic-core` | `cargo test --workspace`: 543 tests, the reference and catalogue test and the toy's conformance among them |
+| Toy host | `hosts/toy` (`patina` binary) | the programs and deliberate mistakes in `conformance/core`, run on the interpreter, on wasmi and as a wasmtime component, with identical results |
+| Bevy host | `Manifold-Game/patina-bevy`, branch `exp/agnostic-core`, pins the core by rev (Bevy 0.20.1 on Rust 1.97) | 24 tests (3 ignored): scripts as components, several on an entity, another entity's scripts, `Transform` fields, time, input, spawning, waits, a stopped runaway loop, signals, swapped code |
+| Manifold host | `Manifold-Game/patina-manifold`, branch `exp/agnostic-core`, pins the core by rev | its workspace's 2,113 tests; the compatibility oracle, no difference in 261 cases against the stage 16 baseline |
+| Mod interfaces | the core, and the engine's `exp/agnostic-interop` | a Patina mod and a Rust mod call each other through the interfaces `cargo mod` writes and reads ([the mod-interfaces proposal](2026-12-07-mod-interfaces.md)) |
+
+What the stages built, in order:
+
+- **Stages 0 to 11: the split.** The oracle (stage 0) compiled 261 Manifold sources after
+  every stage and found no difference: the host seams, the surface (the parser knows no
+  host word), the `Dialect` trait, host kinds and forms, the typed tree, the host-neutral
+  IR, the generic backend, the toy host, the cut (the core's crates stop depending on
+  Manifold's), the Bevy host, waits and tasks on generic hosts, and documentation for
+  readers outside Manifold.
+- **Stage 12: the oracle re-cut.** Readable messages and host-neutral entry names
+  changed Manifold's recorded output on purpose; every difference was classified against
+  its cause, and a new baseline recorded.
+- **Stages 13 to 16: the words.** Game words left the core for the host profile (roles,
+  lasting, receivers, the run's own handle); events, carried state and swapped code came
+  to generic hosts; interfaces got their second format; and the rename sweep gave every
+  core name its own word and made the formats the core writes say the core's words.
+- **Interop: mods in any language.** The value encoding (`patina-wire 1` and its crate),
+  signatures, interface format v2 with `patina interface check`, and on the engine typed
+  `#[pub_fn]` and `cargo mod` interfaces and bindings.
+- **Stage 17: documentation and the last cleanup.** The error catalogue gained toy
+  examples, the language's decisions moved to the core with their proofs, Manifold's
+  prose links the core's rules instead of repeating them, the core's messages say the
+  host's words, and the interface version 1 reader is gone.
 
 How a host plugs in:
-- **Data:** `host.json` with a `surface` section (its words, kinds, sides, triggers, types, marks), plus WIT and a prelude. A data-only host is complete.
-- **`Dialect`** (optional): checker rules that are too semantic for data.
+
+- **Data:** `host.json` with a `surface` section (its words, kinds, sides, triggers, types,
+  marks), plus WIT and a prelude. A data-only host is complete.
+- **`Dialect`** (optional): checker rules too semantic for data.
 - **`HostBackend`:** lowering and linking. `GenericBackend` gives any data-only host
   canonical-ABI calls from WIT, an instance per handle, bounded memory, paused calls
-  (`wait`, `wait first`, tasks) resumed by the host, events the host fires
-  (`surface.events`, `guest.fire`) that handlers hear and waits wake on, and state
-  carried by name into a new build, so a host swaps a running mod's code with save,
-  new instance, load (`GenericLinked::carried_from` gives the notes to show).
+  resumed by the host, events the host fires, and state carried by name into a new
+  build, so a host swaps a running mod's code.
 
-`hosts/toy/README.md` is the guide to describing an engine to Patina, and patina-bevy's
-README is the Bevy quick start. The Bevy host moved out of the core on 2026-12-07: it is
-a starter that shows hosting Patina is easy, and full Bevy support is a community
-venture built on it.
+[Writing a host](../hosts.md) is the guide, with the toy's and Bevy's READMEs.
 
-## Not done
+## Deferred, each with its plan
 
-- **Manifold words still named in the core.** The guard `crates/patina-syntax/tests/game_words.allow`
-  counts them, and the count may only shrink. After stage 16 there are 3, from 923
-  (24 after stage 15): the IR printer's `block` instruction and the language server's
-  `items` field, twice. `old:component` is 0 (1,233 before the sweep). What the guard
-  does not count: about thirty messages still say a Manifold word in prose (`sync`,
-  "stays on the server"), waiting for the profile's nouns to fill them; and the
-  interface v1 reader stays until the base library is rebuilt with v2.
-- **Interfaces from other toolchains.** The format, its checks (P0233 to P0239) and
-  `patina interface check` are ready; the engine's `cargo mod` writes v2 on the
-  `exp/agnostic-interop` engine branch (interop stage C), whose `host.json` words
-  stage 16 moved on `exp/agnostic-names`.
-- **`e2e/manifold` ran again at stage 16** (engine `exp/agnostic-names`, Enki 936e588):
-  545 passed and 2 known `magpie` flakes over 168 binaries, after a counter test's
-  reload-shape line, three test callers' renamed core names and a setup fix (the Enki
-  tests build the engine from outside the checkout, so the linked core's patch stays
-  out of the engine's build). The release gates and browser tests weren't run. See the
-  proposal's "Stage 16" and "e2e run (2026-12-07)".
-- **Docs.** Stage 11 gave the core its own language reference and error catalogue,
-  built on the toy host, with `docs/hosts.md`, the README and `llms.txt`; Manifold's
-  reference keeps its own words and links the core's. Left: 98 core codes with no toy
-  example (each says why), and Manifold's prose pages still repeat some of the core's
-  rules inside sections that carry its own. `decisions.md` still lives in Manifold.
-- **Generic hosts can't yet** (since stage 12 the checker refuses each where the script
-  writes it, P0980 to P0989):
-  - wait on an event of another carrier's unit (P0981; its own carrier's events and
-    the host's wake a wait, and a `wait until` polls), or call a function that waits
-    onto another carrier's unit (P0980);
-  - draw `random` (P0982), keep conserved types (P0983), call into another mod (P0984),
-    keep unique values in vars (P0985), run an `upgrade` (P0986), or keep a persisted
-    var of a type the host doesn't name (P0987);
-  - reach another carrier's unit without `guest.instances` (P0984), find every carrier
-    of a unit without `guest.instances.all`, or find by distance (P0989);
-  - carry a changed struct field by field, or an enum by its case names (a var whose
-    type changed beyond `int` to `float` or `T` to `T?` starts again);
-  - start or emit inside a call onto another carrier's script, or find things by a
-    trait.
-
-  The last two, and a narrowed handle kept across a wait, still reach the link (P0990):
-  the first needs a mod-wide pass over the typed bodies, and no data-only host offers
-  traits on carriers or declares a narrowed handle yet. The Bevy plugin doesn't watch
-  its script files: a game compiles and calls `PatinaControl::swap`.
+- **Codes with no toy example.** 76 of the 274 (86 before stage 17), each with a line
+  saying why: a host feature the toy doesn't declare, a compiler invariant, or a prelude
+  error no mod writes. *Plan:* a second test host for the reference
+  test, a profile with a local side, replication, rollback, records, conserved kinds and
+  input on the generic backend, so those examples build too; the compiler's invariants
+  (P0990, P0991) and the prelude's own errors stay without one.
+- **What a data-only host can't do yet** (the checker refuses each where it is written):
+  - *waits on another carrier's events, and waiting calls onto another carrier* (P0980,
+    P0981): route a fired event to the handles whose paused calls wait for it, and run a
+    call onto another carrier as a paused call of the callee's instance;
+  - *`random`* (P0982): a `guest.random` member naming the host's seeded draw;
+  - *conserved amounts, and unique values kept in vars* (P0983, P0985): a host ledger
+    declared in `guest`, which the backend's mint, burn and hand-over call;
+  - *calls into another mod* (P0984): a generic call ABI in `GenericBackend` (ids from the
+    interface, a `guest.call` import that routes by id) on the pieces the interop work
+    specified: the interface, the encoding and the signature hash;
+  - *`upgrade`* (P0986) *and the reload warnings* (P0970 to P0974): the generic backend
+    declares saved parts for its persisted vars, so the shape ledger versions them;
+  - *finding by distance, or every carrier without `instances.all`* (P0989): a host
+    member for each, declared in `guest`;
+  - *carrying a changed struct field by field, or an enum by its case names*: the carry
+    reads the new build's decoders by field and case name;
+  - *`if mod`*, which builds to a call the generic backend doesn't provide (P0990): a
+    `guest.mods` member that says whether a mod is loaded;
+  - *starting or emitting inside a call onto another carrier, and finding things by a
+    trait* (P0990 at link): a mod-wide pass over the typed bodies, and traits on carriers
+    in the profile.
+- **Manifold rules still in the core.** The messages say the host's words now, but a few
+  rules are Manifold's in substance: the `Motion` trait's byte limit (P0851), a played
+  cue's help (P0303), the held item id's example in P0407's help, `Script` taking a
+  player, a run-time fault's "engine" in the postcard writer, and the shape
+  fingerprint's `sync`. *Plan:* move each to Manifold's dialect with its code, in a pass
+  that changes Manifold's recorded output under the oracle.
+- **Decisions not yet proved.** 19 of the core's 149 say `untested`. *Plan:* a test each, as
+  [decision-proofs.md](../decision-proofs.md) lists them.
+- **Interop:** functions that wait, conserved and unique values and offered traits in
+  another toolchain's interface; host value types as Rust types; events and data keys in
+  a Rust mod's interface; grading a Rust release; line tables for a Rust trap;
+  `patina-wire` on crates.io; Manifold's `docs/call-abi.md`. Each is in the
+  [mod-interfaces proposal](2026-12-07-mod-interfaces.md#deferred).
+- **The Bevy plugin doesn't watch its script files:** a game compiles and calls
+  `PatinaControl::swap`. *Plan:* a file watcher behind a feature, for the community to
+  add to the starter.
+- **`e2e/manifold`** last ran at stage 16 (545 passed, the 2 known `magpie` flakes);
+  stage 17 changed no format the engine reads, so it didn't run again. The release gates
+  and browser tests weren't run in this migration.
+- **The pins are local.** The engine's `exp/agnostic-interop` pins this core's last
+  commit and Manifold's, and Manifold and patina-bevy pin the core's, in commits nobody
+  has pushed: push the core, then Manifold and patina-bevy, then the engine, or cargo
+  can't fetch what they pin.
 
 ## Decisions taken under the owner's delegation
 
-Each is recorded with its reason in the proposal:
+Each is recorded with its reason in the proposal's stage log:
+
 - The parser recognises host words by shape, not spelling. `every` stays a core word.
-- Who owns a word:
-  - the core keywords, plus the future words `const`, `dyn`, `impl`, `macro`, `static` and
-    `yield`, can't be claimed by a host;
-  - the core takes a new keyword only in a new edition;
-  - conflicting profile declarations are a load error.
+- Who owns a word: the core keywords, plus the future words `const`, `dyn`, `impl`,
+  `macro`, `static` and `yield`, can't be claimed by a host; the core takes a new keyword
+  only in a new edition; conflicting profile declarations are a load error.
 - Conserved values (make, merge, split, burn) are core, not a host op.
 - Each binary registers its host with `main_with`, rather than through dylib plug-ins.
 - Bevy scripts compile at startup. Fuel, not epochs, stops a runaway handler. Instance
   state belongs to the host.
 - What a generic host can't carry is a lack its backend fills from what `host.json`
-  declares (`guest.instances` lets scripts reach another carrier, its `all` lets them
-  find every carrier), never a rule for one host.
+  declares, never a rule for one host.
+- A member the checker treats specially carries a role in the profile, never a target
+  name; a handle type's lifetime is profile data.
+- Before launch, backward compatibility keeps nothing (the owner, 2026-12-07): the formats
+  the core writes say its words, and the readers of older formats are gone, interface
+  version 1's last.
+- A message names a host's things through the profile's `words` roles, with the core's
+  neutral noun where a host gives none.
+- A code belongs to one catalogue, and a decision to one `decisions.md`: the language's in
+  the core, a host's in its own, which links the core's.
+- An interface is Patina declaration text (the `.d.ts` model), the same for every
+  producer; what only a Patina run can keep is refused from another.

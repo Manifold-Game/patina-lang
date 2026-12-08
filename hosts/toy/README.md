@@ -320,6 +320,9 @@ and its scripts under `scripts/`. `patina check <dir>` checks it, `build` builds
 component, and `run <dir> <entry> [--ticks N]` runs every actor's `on start`, N ticks
 (resuming paused calls as they come due), then the entry, and prints what the run
 printed, its answer and the store.
+`patina interface check <file>` reads an interface another toolchain wrote as a
+dependent's build would, and lists what it refuses
+([interfaces](../../docs/reference/interfaces.md)).
 
 The conformance cases in `conformance/core/` run on the toy in three ways (the
 interpreter, the core module on wasmi, the component on wasmtime) and must agree.

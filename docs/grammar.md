@@ -251,7 +251,7 @@ of a string is never data) and checks them against the scripts:
 
 ## Decided, not in the grammar yet
 
-None today: every construct decided in [decisions.md](https://github.com/Manifold-Game/patina-manifold/blob/HEAD/docs/decisions.md) is in the grammar
+None today: every construct decided in [decisions.md](decisions.md) is in the grammar
 above.
 
 ## Open

@@ -1,10 +1,22 @@
 # Proposal: a host-neutral Patina core, and Manifold as one host
 
-**Status: experimental, in progress on `exp/agnostic-core` (2026-12-06).** The owner asked for
-the split and settled its four fixed points (below). This document records the design and the
-stage plan. It was written from [three read-only audits](agnostic-core-audits/) of `main` at 207b5c6a: the surface
-language, the checker and the backend and tools. Each stage records what it built in
-[the stage log](#stage-log) at the end.
+**Status: built (2026-12-07), on `exp/agnostic-core`.** The owner asked for the split and
+settled its four fixed points (below).
+
+**Outcome.** Patina's core names no host, and three hosts run it: the toy (data only, the
+core's test host), Bevy (data and a small plugin, in its own repository) and Manifold (a
+dialect and a backend of its own, in its own repository). Every Manifold program compiled
+byte-identically through the split (stages 0 to 11); the deliberate changes after it
+(readable messages, host-neutral names, interface format v2) were each classified by the
+compatibility oracle against their cause. Generic hosts got paused calls, events, carried
+state and swapped code; mods in any language call each other through Patina interfaces
+([the mod-interfaces proposal](2026-12-07-mod-interfaces.md)). What a data-only host still
+can't do, and the plan for each, is on [the status page](2026-12-07-agnostic-core-status.md).
+
+The rest of this document is the design as proposed, written from
+[three read-only audits](agnostic-core-audits/) of `main` at 207b5c6a (the surface language,
+the checker, and the backend and tools), and [the stage log](#stage-log), where each stage
+records what it built.
 
 ## Why
 
@@ -3813,3 +3825,104 @@ pushed, so each `Cargo.lock`'s rev lines were edited by hand.
   `split_tests.py --check`, `git diff --check`: all clean (`e2e/manifold`'s own
   `cargo fmt --check` reports older drift in files this stage did not touch). No new file is over 1,000
   lines.
+
+### Stage 17: documentation and the last cleanup (2026-12-07)
+
+The last stage: the docs a reader outside Manifold needs, and the cleanup stage 16 left.
+
+**Part 1: docs.**
+
+1. **The error catalogue.** Before the stage, 86 of the 274 core codes had no toy example;
+   now 76 do (198 have one). New examples: P0230 (its reason was stale: since stage 16 a
+   dependency's internal functions are read under the toy's `actor`), P0233, P0235 to
+   P0239, P0448, P0508 (on the toy's `knock` event) and P0621. The reference test learned
+   three fences: a ```` ```patina-interface ```` block is the interface a dependency
+   built by another toolchain ships (named by `deps=`, building nothing itself), and a
+   `patina` fence may say what a host's project file would (`missing=<id>`, a dependency
+   with no interface; `optional=<id>`; `contract=yes`). Stale reasons were tightened
+   (P0964 and P0970 to P0975: the toy keeps its `saved` vars in its store, not in parts
+   the shape ledger versions). Each code still without one says why in a line: a host
+   feature the toy doesn't declare, a compiler invariant, or a prelude error no mod
+   writes.
+2. **`decisions.md` split.** The language's decisions moved to the core's new
+   `docs/decisions.md`, host-neutral: 149 entries in 19 sections, 126 proved, 4 with no
+   code, 19 `untested` (a part no core test, error or conformance program shows yet).
+   Manifold's file went from 668 entries to 540 (494 proved, 39 not built, 7 no code,
+   none untested): 172 moved, and 44 mixed entries kept only their Manifold part there.
+   Manifold's file links the core's. The core's checker is
+   `crates/patina-toy/tests/decisions.rs`: a proof names only core tests, core errors
+   (raised by a test, a conformance mistake or a catalogue example), conformance
+   programs or reference examples, and the test keeps `docs/decision-proofs.md` current.
+   Manifold's checker reads its smaller file unchanged.
+3. **Manifold's prose deduplicated.** Nine pages (its reference's statements, types,
+   expressions, lexical, items, waits and tasks, events, components and data, and
+   `limits.md`) link the core reference's headings instead of restating its rules and
+   keep only Manifold's; with the decisions split, about 1,630 lines went and 400 came.
+4. **The mod-interfaces proposal** moved into the core as
+   `docs/proposals/2026-12-07-mod-interfaces.md`, marked built, with a stage log (A1;
+   stage 15's interface v2; the engine's B and C; this stage's version 2 only) and its
+   deferrals. `docs/hosts.md` gained "Mods that call each other across languages".
+5. **The top-level docs:** the README and `llms.txt` link the interfaces, the encoding,
+   signatures and `decisions.md`; the toy's README names `patina interface check`; the
+   status page is rewritten as the final state, and this proposal's top has its outcome.
+
+**Part 2: the cleanup.**
+
+1. **Messages in the host's words.** The reload, item, check, data and language-server
+   messages that said Manifold's nouns (the engine, the server, client code, players'
+   machines, component, `sync`, predicted, items or coins) read the profile's: the
+   `Words::noun` roles, four new ones (`authority code`, `held`, `held help`, `destroy
+   help`), and `Words::modifier_word` and `local_side_word` for a modifier's or the local
+   side's word. Manifold's `surface.json` names the new roles, so its messages say what
+   they said, except a moved value's "coins or stacks", now "items or coins", and a few
+   neutral rewordings no Manifold word reproduced ("`sync` vars" for "synced vars", "a
+   context block" for "a `server { }` block", "unique values" for "stacks" in P0706 and
+   P0726). A tool's setting, hovered, says "An option of the brush" again, the kind
+   named by the word the profile declares it with. Pinned:
+   `crates/patina-toy/tests/messages.rs` (P0201 and P0415 on the toy say `toy` and
+   `actor`) and the surface unit tests. The locals holding those words are
+   named `replicate` and `conserved_word`, so the game-word guard holds at 3.
+2. **The interface v1 reader is gone** (`marks::upgrade_v1`, the header's version 1
+   branch): a version 1 section is P0239. What was found: the driver builds every
+   dependency it has the source of, and reads a component's section only for a folder
+   with no scripts, so no build of the oracle reads base's version 1 components; the
+   oracle builds base from source (its `base/<pack>` cases and the shared dependency
+   folder). Two of Manifold's test supports read base's committed release interfaces
+   (`.patina/interface.pta`, version 1 comment marks); they now build each pack's surface
+   from its scripts (`review_driver_support/base_surfaces.rs`), as the driver does. Base's
+   committed release files keep their comment marks until base is rebuilt; grading reads
+   them as version 2 text, so their old marks read as comments.
+3. **The engine's pins.** On `exp/agnostic-interop`, `patina-wire` and `patina-sema`
+   move from 14c4ea9e to this stage's last core commit, and `patina-manifold` (for
+   cargo-mod's tests) from 15d3fc9 to Manifold's, in the engine's `Cargo.toml` and
+   `Cargo.lock` and in the standalone locks that carry `patina-wire`
+   (`manifold-host-web`, `manifold-launcher-web`, `canary-web`). No manifest of a pinned
+   crate changed between the pins, so each lock changes only in its rev lines. The
+   test-mod fixtures stay as built at Manifold 904a57d.
+4. **Manifold's tests on version 2.** Its grading tests wrote interfaces with version
+   1's comment marks; they write `@waits`, `@computes_only`, `@predicted`, `@key(…)` and
+   `@reads(…) @changes(…)`.
+
+**Commits.** Core: c5cfee6e (catalogue), 47f4eac9 (decisions), d87cac17 (messages),
+3eab0575 (version 2 only), 46cec5f3 (mod-interfaces proposal, hosts.md), 7d3d349b (the
+guard's locals), c55170ad (a tool's option names its kind), then this log. Manifold:
+1c2f46e (decisions, prose), efede01 (profile words, base surfaces), 61e10d5 (the
+grading tests' version 2 marks), then the pin on this log's commit. patina-bevy: the
+pin on this log's commit. The engine: the pins above. Nothing is pushed.
+
+**Verified.**
+
+- Core: `cargo test --workspace`, 543 passed (537 before: the decisions checker, the
+  toy's message pins and the surface test are new), the reference and catalogue test
+  and the toy's conformance among them; after the last change, `patina-lsp` again (17).
+- Manifold: the full workspace, 2,113 passed, after four failures fixed and rerun alone:
+  the two grading tests on version 1 marks, the brush hover's wording, and the in-wasm
+  build test, which compiled during the `setting_doc` change.
+- patina-bevy: 24 passed, 3 ignored; clippy with and without `window`.
+- The oracle against `baseline-7f714520.json` (engine 9cd936e4c6): no difference in
+  261 cases, so no new baseline.
+- Clippy `-D warnings`, `cargo fmt`, `split_tests.py --check` and `git diff --check`
+  clean in each repository. `e2e/manifold` didn't run: no format the engine reads
+  changed.
+
+**Deferred.** On [the status page](2026-12-07-agnostic-core-status.md), each with its plan.
