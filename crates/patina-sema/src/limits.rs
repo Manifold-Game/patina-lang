@@ -26,6 +26,7 @@
 //! | P0983 | a conserved amount type, on a host that keeps no ledger | its declaration |
 //! | P0984 | a call into another mod | the function's name |
 //! | P0984 | a unit on another carrier: a call or var of it, or asking whether a carrier has it (`?`, `with`) | the call's name, or what asks |
+//! | P0984 | a call onto another carrier's unit whose code starts a task or emits, on a host that runs it inside the caller's run | the call's name |
 //! | P0984 | `if mod`, on a host that doesn't say which mods are loaded | the mod's name |
 //! | P0984 | a handler of another mod's event, on a host that tells a mod only its own | the event |
 //! | P0985 | a var whose value the backend can't keep between runs (a unique value, without a ledger) | the var |
@@ -58,13 +59,24 @@ pub enum Lack {
     EventWaits,
     /// A wait on an event of a unit on another carrier (`wait foe.Health.died`),
     /// alone or as an arm of `wait first` (P0981). The host wakes a paused call on
-    /// its own carrier's events and the events it fires, and keeps no list of who
-    /// waits on another carrier.
+    /// its own carrier's events and the events it fires, and carries no event from
+    /// another carrier's run to it. A host of instances that carries answers between
+    /// runs (the generic backend's `guest.tasks.signals`) does: the raising
+    /// carrier's run sends the event on.
     CarrierEventWaits,
     /// A call onto another carrier's unit of a function that waits (P0980): the
     /// host runs such a call inside the caller's run, on the other carrier's copy,
-    /// and has nowhere to keep it paused ([`remote_wait_refusal`]).
+    /// and has nowhere to keep it paused ([`remote_wait_refusal`]). A host of
+    /// instances that routes calls and carries answers between runs runs it as a
+    /// run of its own on that carrier, whose task answers the caller's paused call.
     CarrierCallWaits,
+    /// A call onto another carrier's unit of a function whose code, or what it
+    /// calls, starts a task or emits (P0984): the host runs such a call inside the
+    /// caller's run, so the task would be the caller's and the event heard on the
+    /// caller's carrier ([`carrier_effect_refusal`]). A host of instances that routes
+    /// calls (the generic backend's `guest.mods.call`) runs it as a run of its own on
+    /// that carrier.
+    CarrierCallEffects,
     /// A call into another mod of a function that waits (P0980): the callee's
     /// paused call answers later, in a run of its own, and the host carries no
     /// answer from that run to the caller's paused call (the generic backend's
@@ -331,6 +343,7 @@ pub fn refusal(lack: Lack, at: TextRange, what: &str) -> Option<Diagnostic> {
         | Lack::KeptVars
         | Lack::KeptUnique
         | Lack::CarrierCallWaits
+        | Lack::CarrierCallEffects
         | Lack::ModCallWaits => {
             return None;
         }
@@ -361,6 +374,28 @@ pub fn remote_refusal(
         ),
     };
     Diagnostic::error("P0984", at, message).help(help)
+}
+
+/// P0984 at `at`: a call of `name` onto another carrier's unit, whose code `what`
+/// ("starts a task", "calls `ring`, which emits `rung`") at `place` (its file and
+/// line), on a host that runs the call inside the caller's run
+/// ([`Lack::CarrierCallEffects`]). `carrier` is the host's noun for one.
+pub fn carrier_effect_refusal(
+    at: TextRange,
+    name: &str,
+    what: &str,
+    place: (&str, u32),
+    carrier: &str,
+) -> Diagnostic {
+    Diagnostic::error(
+        "P0984",
+        at,
+        format!(
+            "`{name}` {what} ({} line {}), and this host runs a call onto another {carrier}'s unit inside this run: what it starts or emits would be this {carrier}'s",
+            place.0, place.1
+        ),
+    )
+    .help("have that unit start or emit in its own code: set a `pub var` of it that a handler there acts on")
 }
 
 /// P0980 at `at`: a call of `name`, a function that waits, into another mod

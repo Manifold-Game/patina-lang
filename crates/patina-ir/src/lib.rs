@@ -521,6 +521,13 @@ pub const RESTORE_FRAMES: &str = "patina.frames.restore";
 /// what that call reads of this run's entity is what the run has made of it. The
 /// host backend provides it.
 pub const FLUSH_FRAMES: &str = "patina.frames.flush";
+/// `() -> i64`: the handle the run in progress is about. A backend that routes a
+/// call onto another carrier through its host calls the mod's own function directly
+/// when the target is this handle ([`RUN_CTX`] its frames). The host backend
+/// provides it; an interpreter answers it from its world.
+pub const RUN_HANDLE: &str = "patina.run.handle";
+/// `() -> i32`: the frame table of the run in progress ([`RUN_HANDLE`]).
+pub const RUN_CTX: &str = "patina.run.ctx";
 /// Read the run's frames again after a call on another entity: the call may have
 /// come back to this run's entity and changed it, or failed and been undone.
 pub const RELOAD_FRAMES: &str = "patina.frames.reload";
@@ -548,6 +555,25 @@ pub fn remote_entry(qualified: &str) -> String {
 pub fn remote_wait_entry(qualified: &str) -> String {
     format!("patina.remote_wait.{qualified}")
 }
+/// The key a wait on another carrier's event listens on: the event's key (less its
+/// top bit, as a pause keeps it) mixed with the carrier's handle, FNV-style, the top
+/// bit set, as an answer's key is ([`lower::task_rt::ON_SIGNAL`]). A host that keeps
+/// instances and carries answers between runs wakes such a wait with a signal: the
+/// run whose unit raised the event sends its values on this key, and the host hands
+/// them to whoever listens. The generic backend's link computes the same in the
+/// module; an interpreter calls this.
+pub fn carrier_event_key(handle: i64, event_key: i64) -> i64 {
+    let mut k = event_key & i64::MAX;
+    for part in [handle, CARRIER_EVENT_DOMAIN] {
+        k = (k ^ part).wrapping_mul(FNV_PRIME);
+    }
+    k | i64::MIN
+}
+/// FNV-1a's 64-bit prime, what [`carrier_event_key`] mixes with.
+pub const FNV_PRIME: i64 = 0x0000_0100_0000_01b3;
+/// What [`carrier_event_key`] mixes in last, so no answer's key (its unit, task and
+/// handle mixed) is likely to be one: `carrier event`'s FNV-1a hash.
+pub const CARRIER_EVENT_DOMAIN: i64 = 0xde88_99d9_5885_632f_u64 as i64;
 /// The entry that reads the result a waiting call's signal brought (a
 /// `CallResult`'s bytes): `(ptr i32, len i32) -> results…` [crossmod-1 W].
 pub fn remote_answer_entry(qualified: &str) -> String {

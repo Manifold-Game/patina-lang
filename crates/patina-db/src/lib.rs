@@ -2056,6 +2056,11 @@ impl Db {
         diagnostics.extend(patina_sema::purity::check_structs(
             &purity, &units, &prelude, &texts,
         ));
+        // A call onto another carrier that starts a task or emits, on a host that
+        // runs it inside the caller's run (P0984).
+        diagnostics.extend(patina_sema::purity::check_carrier_calls(
+            &purity, &units, &prelude, &texts,
+        ));
         let handler_effects = host.effects;
         let fn_marks: BTreeMap<String, Vec<String>> = host
             .marks

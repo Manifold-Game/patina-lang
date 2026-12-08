@@ -58,6 +58,8 @@ pub struct BodyIn<'a> {
 pub enum Act {
     /// A change [H3], said as a clause: "changes `seen`".
     Change(String),
+    /// `emit`, a change too, said as a clause: "emits `opened`".
+    Emit(String),
     /// `random`: its answer depends on when it is asked.
     Random,
     /// A wait; `until` when it waits until something is true.
@@ -90,7 +92,7 @@ impl Act {
     /// How a message says it, for one found through a call: "changes `seen`".
     pub fn clause(&self) -> String {
         match self {
-            Act::Change(what) => what.clone(),
+            Act::Change(what) | Act::Emit(what) => what.clone(),
             Act::Random => "asks `random`".into(),
             Act::Wait { until: true } => "waits until something is true".into(),
             Act::Wait { until: false } => "waits".into(),
@@ -146,7 +148,7 @@ fn events(
                         *range,
                     )),
                     Stmt::Emit { name, range, .. } => {
-                        Some((Act::Change(format!("emits `{name}`")), *range, *range))
+                        Some((Act::Emit(format!("emits `{name}`")), *range, *range))
                     }
                     Stmt::Fail { range, .. } => Some((Act::Fails, *range, *range)),
                     _ => None,
@@ -317,7 +319,65 @@ pub fn changes(act: &Act) -> bool {
 /// What a struct's function may not do: change anything, ask `random` or start a
 /// task. It may read anything, fail and wait [rung 13, question 1].
 fn struct_refuses(act: &Act) -> bool {
-    matches!(act, Act::Change(_) | Act::Random | Act::Start)
+    matches!(
+        act,
+        Act::Change(_) | Act::Emit(_) | Act::Random | Act::Start
+    )
+}
+
+/// What a call onto another carrier's unit may not do on a host that runs it
+/// inside the caller's run ([`crate::limits::Lack::CarrierCallEffects`]): start a
+/// task, or `emit`.
+fn carrier_refuses(act: &Act) -> bool {
+    matches!(act, Act::Start | Act::Emit(_))
+}
+
+/// A host that runs a call onto another carrier's unit inside the caller's run
+/// ([`crate::limits::Lack::CarrierCallEffects`]) refuses one whose function, or what
+/// it calls, starts a task or emits: the task would be the caller's, and what it
+/// raised heard on the caller's carrier. P0984 at the function's name, saying what
+/// does it and where. A call of a function that waits is refused for that instead
+/// ([`crate::limits::Lack::CarrierCallWaits`]).
+pub fn check_carrier_calls(
+    purity: &Purity<'_>,
+    units: &[UnitSig],
+    prelude: &HostPrelude,
+    texts: &BTreeMap<String, String>,
+) -> Vec<Diagnostic> {
+    let mut out = Vec::new();
+    if !prelude
+        .limits
+        .lacks(crate::limits::Lack::CarrierCallEffects)
+    {
+        return out;
+    }
+    let bad = purity.closure(carrier_refuses);
+    let carrier = prelude.words().noun("carrier");
+    for b in purity.bodies() {
+        walk(&b.body.stmts, &mut |n| {
+            if let Node::Expr(e) = n
+                && let ExprKind::RemoteCall {
+                    unit,
+                    func,
+                    waits: None,
+                    ..
+                } = &e.kind
+                && units[*unit as usize].foreign.is_none()
+                && let Some(j) = purity.body(*unit as usize, *func)
+                && bad[j]
+            {
+                let name = &units[*unit as usize].fns[*func].name;
+                let (what, file, line) = purity.chain(units, texts, &carrier_refuses, &bad, j);
+                let at = name_in(texts.get(b.file), e.range, name);
+                out.push(
+                    crate::limits::carrier_effect_refusal(at, name, &what, (&file, line), carrier)
+                        .in_file(b.file),
+                );
+            }
+            true
+        });
+    }
+    out
 }
 
 /// Every function's events, and which of them compute only, closed over the calls
