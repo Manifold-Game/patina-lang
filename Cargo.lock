@@ -706,6 +706,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "patina-net"
+version = "0.0.0"
+dependencies = [
+ "patina-backend",
+ "patina-host",
+ "patina-interp",
+ "patina-link",
+ "patina-sema",
+]
+
+[[package]]
 name = "patina-sema"
 version = "0.0.0"
 dependencies = [
@@ -728,6 +739,7 @@ dependencies = [
  "patina-interp",
  "patina-ir",
  "patina-link",
+ "patina-net",
  "patina-sema",
  "patina-syntax",
  "wasmi",

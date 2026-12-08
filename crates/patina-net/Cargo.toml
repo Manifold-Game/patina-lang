@@ -1,0 +1,13 @@
+[package]
+name = "patina-net"
+description = "The net host: a second test host described in data alone (hosts/net), with many nodes, a local side beside the authority, and the profile words the toy doesn't declare. The reference test builds its examples on it."
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[dependencies]
+patina-backend = { path = "../patina-backend" }
+patina-host = { path = "../patina-host" }
+patina-interp = { path = "../patina-interp" }
+patina-link = { path = "../patina-link" }
+patina-sema = { path = "../patina-sema" }

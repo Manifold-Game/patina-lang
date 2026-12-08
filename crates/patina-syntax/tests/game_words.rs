@@ -128,6 +128,7 @@ const CRATES: &[&str] = &[
     "patina-lsp",
     "patina-cli",
     "patina-toy",
+    "patina-net",
 ];
 
 /// Manifold's words (module docs): kinds, modifiers, sides, receivers and the words

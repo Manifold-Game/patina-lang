@@ -6,6 +6,10 @@ that description into a WebAssembly component the host loads. This page takes a 
 author from nothing to scripts running. Two worked hosts go with it:
 
 - [the toy host](../hosts/toy/README.md), a complete host in four files, step by step;
+- [the net host](../hosts/net/README.md), the core's second test host: many nodes, a
+  local side, replication, rollback, records and input, and none of the toy's `print`,
+  random numbers or ledger, so the error catalogue's examples build on one host or the
+  other;
 - [the Bevy host](https://github.com/Manifold-Game/patina-bevy), Patina scripts as
   components on Bevy entities, in its own repository: a starter that shows hosting
   Patina is easy, for the community to grow.

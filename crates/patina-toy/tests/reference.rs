@@ -8,6 +8,17 @@
 //!   make one mod together share a `mod=` name; a block's `file=` is its path in the
 //!   mod (`scripts/door.pta`); `id=` is its mod id (`game` when not given); `deps=`
 //!   names other groups of the page whose `pub` surfaces it is built against.
+//! - **The host an example is built on** is the toy unless its fence names
+//!   another: `host=net` builds the group on the net host (`hosts/net`), the second
+//!   test host, which declares what the toy doesn't (many nodes, a local side,
+//!   replication, rollback, records, input) and lacks what the toy has (`print`,
+//!   `random`, a ledger). A group's dependencies are built on its host.
+//! - **What else a mod holds:** a ```` ```ron ```` block with `mod=` and
+//!   `file=data/<folder>/<name>.ron` is one of the group's data files, read as the
+//!   records of the kind whose folder it is in. A fence's `assets=` lists the asset
+//!   keys the mod's catalogue holds, each `kind:key` (`sound:game:boom`), and
+//!   `strangers=` those only a mod it doesn't depend on declares, each
+//!   `kind:key@mod`.
 //! - **A dependency another toolchain built** is a ```` ```patina-interface ```` block:
 //!   the interface text that mod ships, its header line first
 //!   (`docs/reference/interfaces.md`). Its `mod=` names the group a `deps=` names, and
@@ -29,8 +40,8 @@
 //!   `PATINA_REGEN_REFERENCE=1` writes it, and without it the test fails when it is
 //!   stale.
 //! - **Every entry shows its mistake.** Each code's entry has an example that gives
-//!   it (`fails=` or `warns=` that code), or says why the toy host can't show one, in
-//!   a paragraph that starts `**No toy example.**`.
+//!   it (`fails=` or `warns=` that code), on the toy or the net host, or says why
+//!   neither can show one, in a paragraph that starts `**No toy example.**`.
 //!
 //! `PATINA_REFERENCE=<text>` checks only the pages whose path contains `<text>`, and
 //! every failure is listed, not the first.
@@ -41,6 +52,8 @@ use std::sync::Arc;
 
 use patina_backend::{HostBackend, ShapeLedger};
 use patina_db::{Build, Db};
+use patina_net::NetHost;
+use patina_sema::Assets;
 use patina_sema::interface::Interface;
 use patina_syntax::LineIndex;
 use patina_toy::ToyHost;
@@ -119,6 +132,21 @@ struct Example {
     after: Option<String>,
     /// The group whose release this one is built against (`released=`).
     released: Option<String>,
+    /// The host it is built on (`host=`): the toy's id unless the fence names one.
+    host: String,
+    /// Its data files, each by its path under `data/` (```` ```ron file=data/… ````).
+    data: Vec<(String, String)>,
+    /// The asset keys its catalogue holds (`assets=`), each kind and key.
+    assets: Vec<(String, String)>,
+    /// Keys only a mod it doesn't depend on declares (`strangers=`): kind, key and
+    /// that mod's id.
+    strangers: Vec<(String, String, String)>,
+}
+
+/// `kind:key` read as its kind and key (the key keeps its own `:`).
+fn kind_key(item: &str) -> Option<(String, String)> {
+    let (kind, key) = item.split_once(':')?;
+    Some((kind.to_string(), key.to_string()))
 }
 
 /// The examples of a page, in order of first line: each lone ```` ```patina ````
@@ -142,6 +170,22 @@ fn examples(page: &str) -> Result<Vec<Example>, String> {
             });
             continue;
         }
+        if f.lang == "ron" {
+            let (Some(group), Some(path)) = (f.attrs.get("mod"), f.attrs.get("file")) else {
+                continue;
+            };
+            let Some(under) = path.strip_prefix("data/") else {
+                return Err(format!("line {}: a data file is under `data/`", f.line));
+            };
+            let Some(g) = groups.iter_mut().find(|g| g.name == *group) else {
+                return Err(format!(
+                    "line {}: `mod={group}` names no group above it",
+                    f.line
+                ));
+            };
+            g.data.push((under.to_string(), f.text));
+            continue;
+        }
         if f.lang != "patina" {
             continue;
         }
@@ -157,6 +201,7 @@ fn examples(page: &str) -> Result<Vec<Example>, String> {
                     name: group.clone(),
                     line: f.line,
                     id: "game".into(),
+                    host: patina_toy::ID.into(),
                     ..Example::default()
                 });
                 groups.len() - 1
@@ -184,6 +229,21 @@ fn examples(page: &str) -> Result<Vec<Example>, String> {
                 "contract" if v == "yes" => g.contract = true,
                 "after" => g.after = Some(v.clone()),
                 "released" => g.released = Some(v.clone()),
+                "host" if [patina_toy::ID, patina_net::ID].contains(&v.as_str()) => {
+                    g.host = v.clone()
+                }
+                "assets" | "strangers" => {
+                    for item in v.split(',') {
+                        let bad = || format!("line {}: `{k}` has `{item}`", f.line);
+                        if k == "assets" {
+                            g.assets.push(kind_key(item).ok_or_else(bad)?);
+                        } else {
+                            let (kk, owner) = item.rsplit_once('@').ok_or_else(bad)?;
+                            let (kind, key) = kind_key(kk).ok_or_else(bad)?;
+                            g.strangers.push((kind, key, owner.to_string()));
+                        }
+                    }
+                }
                 _ => return Err(format!("line {}: unknown attribute `{k}`", f.line)),
             }
         }
@@ -193,7 +253,25 @@ fn examples(page: &str) -> Result<Vec<Example>, String> {
 
 /// The database for `ex`, built against the surfaces of `deps`.
 fn db_of(ex: &Example, deps: Vec<Interface>) -> Db {
-    let mut db = Db::new(ToyHost.backend() as Arc<dyn HostBackend>);
+    let backend: Arc<dyn HostBackend> = match ex.host.as_str() {
+        patina_net::ID => NetHost.backend(),
+        _ => ToyHost.backend(),
+    };
+    let mut db = Db::new(backend);
+    if !ex.assets.is_empty() || !ex.strangers.is_empty() {
+        let mut assets = Assets::default();
+        for (kind, key) in &ex.assets {
+            assets.add(kind, key.clone());
+        }
+        for (kind, key, owner) in &ex.strangers {
+            assets.add(kind, key.clone());
+            assets.set_stranger(kind, key, owner);
+        }
+        db.set_assets(assets);
+    }
+    for (path, text) in &ex.data {
+        db.set_data(path, text.clone());
+    }
     let missing = ex
         .missing
         .iter()
@@ -579,10 +657,13 @@ fn index(
          the core's codes: the language's own rules, the same on every host. A host's own\n\
          rules have codes of their own, explained in its documentation (Manifold's are in\n\
          [patina-manifold](https://github.com/Manifold-Game/patina-manifold/blob/HEAD/docs/reference/errors/README.md)).\n\n\
-         Each code is explained on its page with an example on the toy host that gives it,\n\
-         and the fix. The examples are compiled by the reference's test, so each gives the\n\
-         code it is under. A code no toy script can give (it needs a host word the toy\n\
-         doesn't declare, or it is the compiler's own failure) says why instead.\n\n\
+         Each code is explained on its page with an example that gives it, and the fix. An\n\
+         example is built on the toy host, or on the net host (`hosts/net`), the second\n\
+         test host, which declares what the toy doesn't (many nodes, a local side,\n\
+         replication, rollback, records, input) and lacks what the toy has. The examples\n\
+         are compiled by the reference's test, so each gives the code it is under. A code\n\
+         neither host can give (only a host's dialect raises it, or it is the compiler's\n\
+         own failure) says why instead, under **No toy example**.\n\n\
          | Page | Codes | What it covers |\n|---|---|---|\n",
     );
     for (page, codes, what) in PAGES {

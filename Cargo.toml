@@ -10,6 +10,7 @@ members = [
     "crates/patina-backend",
     "crates/patina-link",
     "crates/patina-toy",
+    "crates/patina-net",
     "crates/patina-db",
     "crates/patina-lsp",
     "crates/patina-cli",

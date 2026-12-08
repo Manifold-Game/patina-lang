@@ -24,6 +24,8 @@ patina-syntax = { path = "../patina-syntax" }
 wasmi.workspace = true
 
 [dev-dependencies]
+# The second test host: the reference test builds the examples that name it.
+patina-net = { path = "../patina-net" }
 # The component itself, run as a host runs it: the canonical ABI's glue and the
 # toy's world, end to end. A test's dependency only, so the toy host stays light.
 wasmtime = { version = "48.0.6", default-features = false, features = ["component-model", "cranelift", "runtime", "std"] }
