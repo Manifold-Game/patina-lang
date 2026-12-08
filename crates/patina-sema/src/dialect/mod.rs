@@ -28,6 +28,7 @@
 //! | [`Dialect::made_bodies`] | every body is checked | [`MadeIn`] |
 //! | [`Dialect::mod_bodies`] | once over every checked body | [`ModBodies`], [`Summaries`] |
 //! | [`Dialect::offers`] | an editor lists what code may write | [`UnitSig`](crate::UnitSig), [`Offer`] |
+//! | [`Dialect::data_refs`] | an editor renames a unit or a member | [`Assets`](crate::items::Assets), [`DataRef`] |
 //!
 //! Every hook has a default that does nothing, so a host implements only the ones
 //! its rules need. Hooks are called at the leaves of the checker, never inside its
@@ -97,7 +98,7 @@ pub(crate) use body::BodyChecker;
 pub use body::{BodyApi, CallHow, HostCall, HostCallStep, HostForm, HostFormCall, WaitFor};
 
 pub use api::{
-    BodyHead, BodyIn, BodyStart, EffectAtom, EffectSite, HandlerEffects, HandlerForm, HandlerHead,
+    BodyHead, BodyIn, BodyStart, DataRef, EffectAtom, EffectSite, HandlerEffects, HandlerForm, HandlerHead,
     ItemApi, ItemStep, MadeIn, ModBodies, ModOutputs, ModSigs, Offer, PlaceAnswer, Query,
     Summaries, Verdict, WaitStage,
 };
@@ -310,6 +311,17 @@ pub trait Dialect: Send + Sync {
     fn offers(&self, code: Option<&crate::UnitSig>, offer: Offer<'_>) -> bool {
         let _ = (code, offer);
         true
+    }
+
+    /// Every place the mod's own data files name a member of one of its units, which
+    /// an editor's rename of the member, or of its unit, follows into (Manifold's brain
+    /// files' `Script("Magpie.shininess")`, read into its asset data). `assets` are the
+    /// mod's. The core resolves each name as the editor does a member's: the unit it
+    /// writes, or the one unit of the mod with a member of a bare name. The default
+    /// names none.
+    fn data_refs(&self, assets: &crate::items::Assets) -> Vec<DataRef> {
+        let _ = assets;
+        Vec::new()
     }
 
     /// What a unit of a per-handle kind needs (`need Shelf` in a block): the host

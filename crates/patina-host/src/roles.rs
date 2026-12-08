@@ -1,5 +1,6 @@
-//! The roles a host gives its prelude's globals, types and events: the profile's
-//! `globals` and `event_roles` tables and the type section's `roles` table.
+//! The roles a host gives its prelude's globals, types and events, its asset kinds and
+//! the kinds its saved state is told in: the profile's `globals`, `event_roles`,
+//! `asset_roles` and `saved_kinds` tables and the type section's `roles` table.
 //!
 //! Some of the core's rules are about one of a host's globals or types: `all(T)` finds
 //! the mod's units in the host's world, a data script names a unit of that world, a
@@ -10,7 +11,9 @@
 //! ```json
 //! "globals": { "world": "stage", "data": "records" },
 //! "types": { "roles": { "place": "Spot", "cell": "Tile", "conserved_error": "Short" } },
-//! "event_roles": { "settings_changed": "retuned" }
+//! "event_roles": { "settings_changed": "retuned" },
+//! "asset_roles": { "narrowed_carries": "crew_part" },
+//! "saved_kinds": { "handle": "Actor", "asset": "Asset" }
 //! ```
 //!
 //! A role the host doesn't fill is a rule its scripts never meet: a host with no
@@ -119,6 +122,64 @@ impl EventRole {
     }
 }
 
+/// A role one of the host's asset kinds (the kinds of its data entries, `item`,
+/// `sound`) plays.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum AssetRole {
+    /// The units every narrowed handle's carrier carries (`"narrowed_carries"`;
+    /// Manifold's `player_component`, the units the archetype players join as
+    /// lists): each entry's key is `<namespace>:<unit in snake case>`, and a unit
+    /// it names is known to be on a narrowed handle without a `with`.
+    NarrowedCarries,
+}
+
+impl AssetRole {
+    /// Every role, with its key in the table.
+    pub const ALL: &[(AssetRole, &'static str)] = &[(AssetRole::NarrowedCarries, "narrowed_carries")];
+
+    /// The role's key in the `asset_roles` table.
+    pub fn key(self) -> &'static str {
+        Self::ALL
+            .iter()
+            .find(|(r, _)| *r == self)
+            .map_or("", |(_, k)| k)
+    }
+}
+
+/// A role one of the host's words for a saved field's kind plays: the kinds its
+/// backend tells its runtime a part's fields are
+/// (`patina_backend::PartKinds`), which the shape ledger and the reload shape keep.
+/// The core's own kinds (`I64`, `U64`, `F64`, `Bool`, `String`, and `Option(…)`,
+/// `List(…)`, `Record(…)`, `Enum(…)` around others) need no role. A host's kind that
+/// plays none converts to no kind, itself included: the reload check says a var of it
+/// starts again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum SavedKindRole {
+    /// A carrier's handle a var keeps (`"handle"`; Manifold's `EntityRef`): the
+    /// same value in every build, so it carries over to itself.
+    Handle,
+    /// A reference to one of the host's assets, written with its registry
+    /// (`"asset"`; Manifold's `AssetRef`, as `AssetRef(manifold:item)`): it carries
+    /// over while its registry is the same.
+    Asset,
+}
+
+impl SavedKindRole {
+    /// Every role, with its key in the table.
+    pub const ALL: &[(SavedKindRole, &'static str)] = &[
+        (SavedKindRole::Handle, "handle"),
+        (SavedKindRole::Asset, "asset"),
+    ];
+
+    /// The role's key in the `saved_kinds` table.
+    pub fn key(self) -> &'static str {
+        Self::ALL
+            .iter()
+            .find(|(r, _)| *r == self)
+            .map_or("", |(_, k)| k)
+    }
+}
+
 /// Read a role table (`"globals"` or `"roles"`): each role's key with the name that
 /// plays it. `keys` are the roles there are; `what` names the table in an error.
 pub(crate) fn read(
@@ -159,6 +220,16 @@ pub(crate) fn global_keys() -> Vec<&'static str> {
 /// The event roles' keys.
 pub(crate) fn event_keys() -> Vec<&'static str> {
     EventRole::ALL.iter().map(|(_, k)| *k).collect()
+}
+
+/// The asset roles' keys.
+pub(crate) fn asset_keys() -> Vec<&'static str> {
+    AssetRole::ALL.iter().map(|(_, k)| *k).collect()
+}
+
+/// The saved-kind roles' keys.
+pub(crate) fn saved_kind_keys() -> Vec<&'static str> {
+    SavedKindRole::ALL.iter().map(|(_, k)| *k).collect()
 }
 
 /// The type roles' keys.

@@ -5,7 +5,6 @@
 pub mod access;
 pub mod asset_ext;
 mod body_ref;
-pub mod brains;
 pub mod check;
 pub mod data;
 mod data_traits;
@@ -41,7 +40,7 @@ pub use items::{
     timer_body_name, timer_task_var,
 };
 pub use kinds::{KindId, UnitExt};
-pub use patina_host::roles::{GlobalRole, TypeRole};
+pub use patina_host::roles::{AssetRole, GlobalRole, SavedKindRole, TypeRole};
 pub use prelude::HostPrelude;
 pub use thir::TypedBody;
 pub use ty::{HostTy, Names, Repr, Ty};

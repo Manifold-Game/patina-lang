@@ -69,7 +69,7 @@ fn link(backend: &dyn HostBackend, c: &Compiled) -> usize {
         access: Default::default(),
         wide_things: false,
         settings_read: Default::default(),
-        memory_types: Default::default(),
+        assets: &Default::default(),
         data_texts: &[],
         data: &Default::default(),
     };

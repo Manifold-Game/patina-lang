@@ -157,9 +157,6 @@ own failure) says why instead, under **No toy example**.
 | [P0469](p04c.md#p0469-randomin-is-not-given-a-range-it-can-draw-from) | error | `random(in:)` is not given a range it can draw from | `patina-sema/check.rs` |
 | [P0478](p04c.md#p0478-a-per-handle-unit-hears-another-holders-event) | error | A per-handle unit hears another holder's event | `patina-sema/items.rs` |
 | [P0479](p04c.md#p0479-a-value-written-to-be-fixed-has-a--in-it) | error | A value written to be fixed has a `{…}` in it | `patina-sema/items.rs` |
-| [P0487](p04c.md#p0487-a-script-uses-a-memory-its-creatures-brain-doesnt-list) | error | A script uses a memory its creature's brain doesn't list | `patina-sema/check.rs` |
-| [P0488](p04c.md#p0488-a-memorys-type-cant-be-read-or-written-from-a-script) | error | A memory's type can't be read or written from a script | `patina-sema/check.rs` |
-| [P0489](p04c.md#p0489-a-memorys-kind-is-not-written-out) | error | A memory's kind is not written out | `patina-sema/check.rs` |
 | [P0491](p04c.md#p0491-code-that-only-works-things-out-changes-something) | error | Code that only works things out changes something | `patina-sema/purity.rs` |
 | [P0494](p04c.md#p0494-a-summed-value-is-not-an-int) | error | A summed value is not an `int` | `patina-sema/prelude.rs` |
 | [P0495](p04c.md#p0495-a-case-sums-two-values) | error | A case sums two values | `patina-sema/prelude.rs` |

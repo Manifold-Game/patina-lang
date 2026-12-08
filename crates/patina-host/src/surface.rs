@@ -126,6 +126,14 @@ pub struct SurfaceProfile {
     /// role's key (`"event_roles": { "settings_changed": "settings_changed" }`;
     /// [`crate::roles::EventRole`]).
     pub event_roles: BTreeMap<String, String>,
+    /// Which of the host's asset kinds plays each role the core's rules name, by the
+    /// role's key (`"asset_roles": { "narrowed_carries": "player_component" }`;
+    /// [`crate::roles::AssetRole`]).
+    pub asset_roles: BTreeMap<String, String>,
+    /// Which of the host's words for a saved field's kind plays each role the
+    /// reload check's conversions name, by the role's key (`"saved_kinds": {
+    /// "handle": "EntityRef", "asset": "AssetRef" }`; [`crate::roles::SavedKindRole`]).
+    pub saved_kinds: BTreeMap<String, String>,
 }
 
 /// One surface mark: a comment (`// <word>`) the host's dialect puts after an
@@ -719,6 +727,16 @@ impl SurfaceProfile {
             &crate::roles::event_keys(),
             "event_roles",
         )?;
+        p.asset_roles = crate::roles::read(
+            j.get("asset_roles"),
+            &crate::roles::asset_keys(),
+            "asset_roles",
+        )?;
+        p.saved_kinds = crate::roles::read(
+            j.get("saved_kinds"),
+            &crate::roles::saved_kind_keys(),
+            "saved_kinds",
+        )?;
         if let Some(l) = j.get("lowering").filter(|l| !l.is_null()) {
             p.lowering = LoweringSurface::from_json(l)?;
         }
@@ -818,6 +836,16 @@ impl SurfaceProfile {
     /// The name of the prelude's event that plays `role`, if one does.
     pub fn event_for(&self, role: crate::roles::EventRole) -> Option<&str> {
         self.event_roles.get(role.key()).map(String::as_str)
+    }
+
+    /// The asset kind that plays `role`, if one does.
+    pub fn asset_kind_for(&self, role: crate::roles::AssetRole) -> Option<&str> {
+        self.asset_roles.get(role.key()).map(String::as_str)
+    }
+
+    /// The host's word for a saved field's kind that plays `role`, if one does.
+    pub fn saved_kind_for(&self, role: crate::roles::SavedKindRole) -> Option<&str> {
+        self.saved_kinds.get(role.key()).map(String::as_str)
     }
 
     /// The kind `word` declares, if the host has it.

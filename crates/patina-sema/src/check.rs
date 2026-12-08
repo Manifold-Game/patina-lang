@@ -30,7 +30,7 @@ use crate::thir::{
     RoundMode, Stmt, StrOp, Trigger, TypedBody, UnOp, VecOp, VecWith, Wait, WaitKind,
 };
 use crate::ty::{Names, Ty};
-use patina_host::roles::{GlobalRole, TypeRole};
+use patina_host::roles::{AssetRole, GlobalRole, TypeRole};
 use patina_host::surface::Receiver;
 
 pub struct Checked {
@@ -7228,10 +7228,6 @@ impl Cx<'_> {
             member: &member,
             args,
         });
-        let Some(member) = self.memory_member(member, args) else {
-            self.args_alone(Some(args));
-            return None;
-        };
         let dialect = self.cx.dialect;
         let typed = dialect.call_member(&mut crate::dialect::BodyApi::new(self), member, args);
         let Some(member) = typed else {
@@ -9728,114 +9724,6 @@ impl Cx<'_> {
         MemberOf::Unknown
     }
 
-    /// `brain.recall(@k)`, `brain.remember(@k, value: v, for: t)` and
-    /// `brain.forget(@k)`, typed by the kind data declares: `member` with its
-    /// value's type the kind's [H6]. Any other member as it is. None, reported,
-    /// when the kind is not written out, is one the creature's brain doesn't list,
-    /// or is of a type this compiler doesn't read.
-    fn memory_member(
-        &mut self,
-        member: Box<crate::prelude::HostMember>,
-        args: &[ast::Arg<'_>],
-    ) -> Option<Box<crate::prelude::HostMember>> {
-        let brain_ty = self.cx.prelude.host_ty("Brain");
-        if brain_ty != Some(member.receiver)
-            || !matches!(member.name.as_str(), "recall" | "remember" | "forget")
-        {
-            return Some(member);
-        }
-        let first = args.first().and_then(|a| a.value())?;
-        let AK::Literal(t) = first.kind() else {
-            let at = first.range();
-            self.report(diag(|| {
-                Diagnostic::error(
-                    "P0489",
-                    at,
-                    "a memory's kind is written out here, so its type is known: `@game:friend`",
-                )
-            }));
-            return None;
-        };
-        if t.kind != SyntaxKind::Asset {
-            // Not a kind at all: the argument's own check says so.
-            return Some(member);
-        }
-        let key = t.text.trim_start_matches('@');
-        let (assets, unit) = (self.cx.assets, self.unit);
-        let Some(kind) = assets.memory_kind(key) else {
-            // No such kind: the argument's own check says so.
-            return Some(member);
-        };
-        // The creature's brains: those that name one of the unit's members
-        // [open question 9]. With none, any kind the mod declares.
-        let brains: Vec<&crate::brains::BrainDef> = assets
-            .brains()
-            .filter(|b| unit.brains.contains(&b.key))
-            .collect();
-        if let Some(b) = brains.first()
-            && !brains.iter().any(|b| {
-                crate::brains::memories_of(assets, &b.key)
-                    .iter()
-                    .any(|m| m == key)
-            })
-        {
-            let creature = b.key.rsplit(':').next().unwrap_or(&b.key).replace('_', " ");
-            let (file, at) = (b.file_name().to_string(), t.range);
-            self.report(diag(|| {
-                Diagnostic::error(
-                    "P0487",
-                    at,
-                    format!("the {creature}'s brain ({file}) doesn't remember `{key}`: add it to its `memories`"),
-                )
-            }));
-            return None;
-        }
-        use crate::brains::MemoryType as M;
-        // A tick is how long ago it was, on the play clock; a list of entities a
-        // list [H6; creatures-1].
-        let value = match &kind.value {
-            M::Entity => Some(self.carrier()),
-            M::Position => self.cx.prelude.role_ty(TypeRole::Place),
-            M::Flag => Some(Ty::Bool),
-            M::Int => Some(Ty::Int),
-            M::Number => Some(Ty::Float),
-            M::Tick => Some(Ty::Time),
-            M::EntityList(_) => Some(Ty::list(self.carrier())),
-            // A tag, by its key: the engine keeps its id [engine E2; creatures-1b].
-            M::Tag => self.cx.prelude.host_ty("Tag"),
-            M::Unknown(_) => None,
-        };
-        let Some(value) = value else {
-            let what = match &kind.value {
-                M::Unknown(n) => format!("`{n}`"),
-                _ => String::new(),
-            };
-            let at = t.range;
-            self.report(diag(|| {
-                Diagnostic::error(
-                    "P0488",
-                    at,
-                    format!(
-                        "`{key}` remembers {what}, which this compiler can't read or write yet"
-                    ),
-                )
-                .help("a memory of an entity, a list of entities, a place, a flag, an int, a number, a tick or a tag works")
-            }));
-            return None;
-        };
-        let mut member = member;
-        match member.name.as_str() {
-            "recall" => member.result = Ty::opt(value),
-            "remember" => {
-                if let Some(p) = member.params.get_mut(1) {
-                    p.ty = value;
-                }
-            }
-            _ => {}
-        }
-        Some(member)
-    }
-
     /// The host binding `member` on `receiver`, with its checked arguments.
     // Its own frame: `member` calls it on every host call, a level of the nested
     // calls (call K).
@@ -10866,7 +10754,14 @@ impl Cx<'_> {
     /// time when the entity has no such unit.
     fn carries(&self, e: &Expr, unit: &str) -> Option<bool> {
         let has = |w: &String| w == unit || self.needs_it(w, unit, 0);
-        if e.ty.is_narrowed() && self.cx.assets.players_carry(unit) {
+        let carried_by_narrowed = self
+            .cx
+            .prelude
+            .surface
+            .asset_kind_for(AssetRole::NarrowedCarries);
+        if e.ty.is_narrowed()
+            && carried_by_narrowed.is_some_and(|kind| self.cx.assets.narrowed_carry(kind, unit))
+        {
             return Some(true);
         }
         let known = |carried: Vec<String>| match carried.is_empty() {

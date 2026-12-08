@@ -505,6 +505,23 @@ pub struct Summaries<'a> {
     pub purity: &'a Purity<'a>,
 }
 
+/// One place a host's data file names a member of one of the mod's units
+/// ([`super::Dialect::data_refs`]): Manifold's brain file's `Script("Magpie.shininess")`.
+/// An editor's rename of the member, or of its unit, follows into it.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct DataRef {
+    /// The file, as the mod names it (`data/brains/magpie.ron`).
+    pub file: String,
+    /// The name as written: a bare `member`, `Unit.member`, or a unit of the host's
+    /// world's under its global (`world.Seasons.grazing_factor`, the profile's
+    /// [`GlobalRole::World`](patina_host::roles::GlobalRole)). A name with a `:` is
+    /// another mod's, and is left alone.
+    pub name: String,
+    /// Where the name is in the file: a name written with escapes, whose range is
+    /// longer than its text, is left alone.
+    pub range: TextRange,
+}
+
 /// One place a handler's code makes an effect the host compares between machines
 /// (Manifold's predicted handlers), for the debug section.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]

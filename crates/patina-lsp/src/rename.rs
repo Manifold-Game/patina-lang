@@ -8,10 +8,12 @@
 //! - **The screens** (`.ui.ron`): a bound path names a unit by its key
 //!   (`e/game:quest_progress.open`, `all(game:score, by: points)`, a block's
 //!   `game:jar--public`), so the key and the var follow.
-//! - **The brain files** (`Script("…")`, H2): a name that goes to the var or the
-//!   function, bare, `Magpie.shininess` or `world.Seasons.grazing_factor`, and the
-//!   unit's name in the last two. A bare name the new name would make two
-//!   units' is written with its unit (`Magpie.glint`).
+//! - **The host's data files that name members** (the dialect's
+//!   [`data_refs`](patina_sema::dialect::Dialect::data_refs): Manifold's brain files'
+//!   `Script("…")`, H2): a name that goes to the var or the function, bare,
+//!   `Magpie.shininess` or `world.Seasons.grazing_factor`, and the unit's name in
+//!   the last two. A bare name the new name would make two units' is written with
+//!   its unit (`Magpie.glint`).
 //! - **The archetypes** (`data/archetypes/*.ron`, and patches of archetypes): a
 //!   renamed unit's keys, its parts' too (`game:magpie--settings`,
 //!   `game:magpie--public`), so a creature still carries it; a creature a game saved
@@ -21,7 +23,7 @@
 //!   lands; a saved creature's value follows by the var's `was` [the owner's
 //!   decision, 2026-12-05].
 //! - **The data files** (a quest's `Check(Script("world.Homes.has_bed"))`, Q1): a
-//!   renamed function's name, and a renamed unit's, as in the brain files [the
+//!   renamed function's name, and a renamed unit's, as in the host's data files above [the
 //!   owner's decision, 2026-12-05].
 //! - **Saved values**: a renamed var gets `was <old name>`, newest first, so a game's
 //!   saved values load into it (dec:3188, "the studio's Rename adds it"). A renamed
@@ -37,6 +39,7 @@
 use std::collections::BTreeMap;
 
 use patina_db::Analysis;
+use patina_sema::dialect::DataRef;
 use patina_sema::items::UnitSig;
 use patina_syntax::{SyntaxKind as K, SyntaxNode, SyntaxToken, TextRange};
 
@@ -138,7 +141,7 @@ pub fn rename(
     if !matches!(what, What::Fn(..)) {
         views(a, what, &old, new, &mut out);
     }
-    brains(a, what, &old, new, &mut out);
+    data_ref_edits(a, what, &old, new, &mut out);
     data_scripts(a, what, &old, new, &mut out);
     if let What::Var(ci, _) | What::Setting(ci, _) = what {
         for (file, range) in archetype_fields(a, ci, member_slot(what)) {
@@ -191,7 +194,7 @@ pub fn rename(
         What::Fn(ci, fi) => {
             if a.units[ci].fns[fi].public {
                 out.notes.push(format!(
-                    "`{}.{old}` is `pub`: other mods that call it, or whose brain files name it, break, and publishing grades the rename as a breaking change",
+                    "`{}.{old}` is `pub`: other mods that call it, or whose data files name it, break, and publishing grades the rename as a breaking change",
                     a.units[ci].name
                 ));
             }
@@ -292,7 +295,7 @@ fn at(
         return Ok(archetype_key(a, rel, offset).or_else(|| archetype_field(a, rel, offset)));
     }
     if rel.ends_with(".ron") {
-        return Ok(brain_slot(a, rel, offset).or_else(|| data_slot(a, rel, offset)));
+        return Ok(data_ref_at(a, rel, offset).or_else(|| data_slot(a, rel, offset)));
     }
     let Some((_, _, parse)) = a.files.iter().find(|(p, ..)| p == rel) else {
         return Ok(None);
@@ -671,36 +674,29 @@ fn slot_target(a: &Analysis, n: &SlotName<'_>) -> Option<(usize, Option<Member>)
     Some((ci, member_of(&a.units[ci], n.member.0)))
 }
 
-/// Every `Script("…")` of the mod's brains and state trees, with its file: the
-/// slots a rename follows into. An event's name is the event's, not a member's.
-fn slots(a: &Analysis) -> Vec<(&str, &patina_sema::brains::Slot)> {
-    let brains = a
-        .assets
-        .brains()
-        .flat_map(|b| b.slots.iter().map(move |s| (b.file.as_str(), s)));
-    let trees = a
-        .assets
-        .trees()
-        .flat_map(|t| t.slots.iter().map(move |s| (t.file.as_str(), s)));
-    brains
-        .chain(trees)
-        .filter(|(_, s)| {
-            s.shape != patina_sema::brains::SlotShape::Event
-                // A name written with escapes isn't its text: left alone.
-                && s.range.end - s.range.start == s.name.len() as u32
-        })
+/// Every place the host's data files name a member of the mod's units
+/// ([`patina_sema::dialect::Dialect::data_refs`]: Manifold's brain files'
+/// `Script("…")`s), as a rename follows into them. A name written with escapes isn't
+/// its text: left alone.
+fn data_refs(a: &Analysis) -> Vec<DataRef> {
+    a.backend
+        .dialect()
+        .data_refs(&a.assets)
+        .into_iter()
+        .filter(|r| r.range.end - r.range.start == r.name.len() as u32)
         .collect()
 }
 
-/// What the cursor is on in a brain file's `Script("…")`: the unit part of
+/// What the cursor is on in a host data file's member name: the unit part of
 /// `Magpie.shininess`, or the member it names.
-fn brain_slot(a: &Analysis, rel: &str, offset: u32) -> Option<(TextRange, What)> {
-    let (_, slot) = slots(a)
-        .into_iter()
-        .find(|(file, s)| *file == rel && holds(s.range, offset))?;
-    let n = slot_name(a, &slot.name)?;
+fn data_ref_at(a: &Analysis, rel: &str, offset: u32) -> Option<(TextRange, What)> {
+    let refs = data_refs(a);
+    let r = refs
+        .iter()
+        .find(|r| r.file == rel && holds(r.range, offset))?;
+    let n = slot_name(a, &r.name)?;
     let (ci, member) = slot_target(a, &n)?;
-    let start = slot.range.start;
+    let start = r.range.start;
     if let Some((comp, at)) = n.unit {
         let range = TextRange::new(start + at as u32, start + (at + comp.len()) as u32);
         if holds(range, offset) {
@@ -716,11 +712,11 @@ fn brain_slot(a: &Analysis, rel: &str, offset: u32) -> Option<(TextRange, What)>
     }
 }
 
-/// The brain files' names that go to what is renamed [H2]: a unit's name
-/// where a slot writes it, a var's or a function's where a slot names it. A bare
-/// name another unit would also have after the rename is written with its
-/// unit, as the brain check asks (P0481).
-fn brains(a: &Analysis, what: What, old: &str, new: &str, out: &mut Renamed) {
+/// The host data files' names that go to what is renamed [H2]: a unit's name where
+/// one writes it, a var's or a function's where one names it. A bare name another
+/// unit would also have after the rename is written with its unit, as Manifold's
+/// brain check asks (P0481).
+fn data_ref_edits(a: &Analysis, what: What, old: &str, new: &str, out: &mut Renamed) {
     let (ci, member) = match what {
         What::Unit(ci) => (ci, None),
         What::Var(ci, vi) => (ci, Some(Member::Var(vi))),
@@ -731,14 +727,14 @@ fn brains(a: &Analysis, what: What, old: &str, new: &str, out: &mut Renamed) {
     let clash = a.units.iter().enumerate().any(|(i, c)| {
         i != ci && c.foreign.is_none() && c.is_attached() && member_of(c, new).is_some()
     });
-    for (file, slot) in slots(a) {
-        let Some(n) = slot_name(a, &slot.name) else {
+    for r in data_refs(a) {
+        let Some(n) = slot_name(a, &r.name) else {
             continue;
         };
         if slot_target(a, &n).map(|(c, _)| c) != Some(ci) {
             continue;
         }
-        let start = slot.range.start;
+        let (file, start) = (r.file.as_str(), r.range.start);
         match member {
             None => {
                 if let Some((c, at)) = n.unit

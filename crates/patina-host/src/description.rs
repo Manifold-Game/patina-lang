@@ -100,9 +100,10 @@ pub struct HostDescription {
     /// machines (`host.json`'s `assets_rollback`). `None` when the description has
     /// no such table: then only the authority resolves any.
     pub rollback_assets: Option<BTreeMap<String, bool>>,
-    /// What the host says of brain hooks (`exports.brain_hooks`, E10, E12); `None`
-    /// from a host that publishes no tables.
-    pub brain_hooks: Option<BrainHooks>,
+    /// The host's own tables (`host.json`'s `exports`), by name, as written: what its
+    /// backend reads of its own runtime (Manifold's brain hook tables). The core
+    /// reads none of them.
+    pub exports: BTreeMap<String, Json>,
     /// The bridged resources a mod's system may read, by name (`frame_clock`):
     /// empty from a host that publishes none (client for rung 14, E3).
     pub resources: BTreeMap<String, Resource>,
@@ -382,21 +383,6 @@ pub struct Resource {
     pub sides: String,
 }
 
-/// The host's tables for brain hooks [H2, H4]: where a brain file may name script
-/// code and the shape each place expects, and the codes a task's failure and its
-/// stop are numbered by. The compiler keeps no list of its own.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct BrainHooks {
-    /// The fail codes' names, in code order (`full` is 12).
-    pub fail_codes: Vec<String>,
-    /// Why a task stops (`ExitCode`), in code order.
-    pub exit_codes: Vec<String>,
-    /// Each place a `Script(…)` may stand: its path in the brain's schema
-    /// (`Task.MoveTo.target`, `Cond.All`) and the shape it expects (`score`,
-    /// `condition`, `target`, `task`, `event`).
-    pub slots: Vec<(Vec<String>, String)>,
-}
-
 /// One name a part of `guest` gives (`guest.tasks` names `resume`).
 fn guest_name(section: &Json, of: &str, name: &str) -> Result<String, String> {
     section
@@ -474,20 +460,6 @@ fn guest_snapshot(s: &Json) -> Result<GuestSnapshot, String> {
         save: guest_name(s, "snapshot", "save")?,
         load: guest_name(s, "snapshot", "load")?,
     })
-}
-
-/// Names of a code table (`[{ "code": 0, "name": "…" }, …]`), in code order.
-fn code_names(j: &Json) -> Vec<String> {
-    let mut rows: Vec<(u64, String)> = j
-        .as_array()
-        .map(|a| {
-            a.iter()
-                .filter_map(|r| Some((r["code"].as_u64()?, r["name"].as_str()?.to_string())))
-                .collect()
-        })
-        .unwrap_or_default();
-    rows.sort();
-    rows.into_iter().map(|(_, n)| n).collect()
 }
 
 impl HostDescription {
@@ -574,31 +546,11 @@ impl HostDescription {
                     .collect(),
             );
         }
-        let hooks = &j["exports"]["brain_hooks"];
-        if hooks["fail_codes"].is_array() || hooks["slots"].is_array() {
-            let slots = hooks["slots"]
-                .as_array()
-                .map(|a| {
-                    a.iter()
-                        .flat_map(|row| {
-                            let shape = row["shape"].as_str().unwrap_or("").to_string();
-                            row["at"]
-                                .as_array()
-                                .into_iter()
-                                .flatten()
-                                .filter_map(|at| at.as_str())
-                                .map(move |at| {
-                                    (at.split('.').map(str::to_string).collect(), shape.clone())
-                                })
-                        })
-                        .collect()
-                })
-                .unwrap_or_default();
-            out.brain_hooks = Some(BrainHooks {
-                fail_codes: code_names(&hooks["fail_codes"]),
-                exit_codes: code_names(&hooks["exit_codes"]),
-                slots,
-            });
+        if let Some(exports) = j["exports"].as_object() {
+            out.exports = exports
+                .iter()
+                .map(|(name, table)| (name.clone(), table.clone()))
+                .collect();
         }
         if let Some(guest) = j["guest"].as_object() {
             let field = |name: &str| {

@@ -30,7 +30,7 @@ fn a_bundle_needs_no_contract_and_no_signatures() {
     assert!(bundle.schemas.payloads.is_empty());
     assert!(bundle.schemas.types.is_empty());
     assert!(bundle.signatures.is_empty());
-    assert!(bundle.description.brain_hooks.is_none());
+    assert!(bundle.description.exports.is_empty());
     assert!(bundle.description.types.contains_key("Console"));
     assert!(bundle.wit.resolve().is_ok(), "its WIT parses");
 }

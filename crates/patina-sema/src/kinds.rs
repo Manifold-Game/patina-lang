@@ -101,6 +101,15 @@ pub trait KindData: Any + Clone + PartialEq + fmt::Debug + Send + Sync {
         None
     }
 
+    /// Whether the host's data names the unit's function `func` (by its index in
+    /// [`crate::UnitSig::fns`]): the host calls it from there (Manifold's brain file
+    /// naming a hook), so a build never leaves out a generic one as reached only
+    /// through its copies ([`crate::instances::left_out`]). `false` by default.
+    fn names_fn(&self, func: usize) -> bool {
+        let _ = func;
+        false
+    }
+
     /// Make this the data a dependent keeps of a dependency's `pub` unit: its code and
     /// host data stay with its mod, and `key` is the type key the dependency's surface
     /// names ([`crate::interface::handle_key`]). Unchanged by default.
@@ -116,6 +125,7 @@ trait Erased: Any + fmt::Debug + Send + Sync {
     fn shape_dyn(&self, what: &mut dyn Hasher, places: &mut dyn Hasher);
     fn handle_key_dyn(&self) -> Option<&str>;
     fn for_dependent_dyn(&mut self, key: Option<&str>);
+    fn names_fn_dyn(&self, func: usize) -> bool;
     fn load_form_dyn(&self, settings: &[crate::items::SettingSig]) -> Option<String>;
     fn type_name(&self) -> &'static str;
     fn as_any(&self) -> &dyn Any;
@@ -145,6 +155,10 @@ impl<T: KindData> Erased for T {
 
     fn load_form_dyn(&self, settings: &[crate::items::SettingSig]) -> Option<String> {
         self.load_form(settings)
+    }
+
+    fn names_fn_dyn(&self, func: usize) -> bool {
+        self.names_fn(func)
     }
 
     fn type_name(&self) -> &'static str {
@@ -202,6 +216,11 @@ impl UnitExt {
     /// What the first value that names one takes at load ([`KindData::load_form`]).
     pub fn load_form(&self, settings: &[crate::items::SettingSig]) -> Option<String> {
         self.0.iter().find_map(|d| d.load_form_dyn(settings))
+    }
+
+    /// Whether any value names the unit's function `func` ([`KindData::names_fn`]).
+    pub fn names_fn(&self, func: usize) -> bool {
+        self.0.iter().any(|d| d.names_fn_dyn(func))
     }
 
     /// Whether nothing is stored.

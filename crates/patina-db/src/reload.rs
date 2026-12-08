@@ -46,7 +46,7 @@ use patina_backend::{SavedPart, belongs_to};
 use patina_sema::items::snake;
 use patina_sema::kinds::KindClass;
 use patina_sema::surface::ModifierClass;
-use patina_sema::{Diagnostic, Names, UnitSig};
+use patina_sema::{Diagnostic, Names, SavedKindRole, UnitSig};
 
 /// The custom section a component carries its [`ReloadShape`] in.
 pub const SECTION: &str = "patina:reload-shape";
@@ -478,13 +478,36 @@ pub enum Conversion {
     Widen,
 }
 
+/// The host's words for the saved kinds the conversions name beside the core's own
+/// (the profile's `saved_kinds`, [`SavedKindRole`]): Manifold's `EntityRef` and
+/// `AssetRef`. A role the host fills with no word is one its saved state never holds.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct HostKinds<'a> {
+    /// The kind of a carrier's handle a var keeps ([`SavedKindRole::Handle`]).
+    pub handle: Option<&'a str>,
+    /// The kind of an asset reference, written `<word>(<registry>)`
+    /// ([`SavedKindRole::Asset`]).
+    pub asset: Option<&'a str>,
+}
+
+impl<'a> HostKinds<'a> {
+    /// The words `surface` gives the roles.
+    pub fn of(surface: &'a patina_sema::surface::SurfaceProfile) -> Self {
+        HostKinds {
+            handle: surface.saved_kind_for(SavedKindRole::Handle),
+            asset: surface.saved_kind_for(SavedKindRole::Asset),
+        }
+    }
+}
+
 /// Whether and how a value of declared kind `old` converts to kind `new`, by the
-/// engine's rule (`manifold-engine/src/persist_migrate.rs`, `conversion`), on kinds
-/// as the ledger spells them: the same kind, any integer to `F64`, `T` to an option
-/// of what `T` converts to, options element by element; records and enums always
-/// convert (field by field, case by name); anything else does not, and the engine
-/// starts the var again.
-pub fn conversion(old: &str, new: &str) -> Option<Conversion> {
+/// host's runtime's rule (Manifold's engine's `persist_migrate.rs`, `conversion`), on
+/// kinds as the ledger spells them: the same kind, any integer to `F64`, `T` to an
+/// option of what `T` converts to, options element by element; records and enums
+/// always convert (field by field, case by name); a host's handle kind to itself, and
+/// its asset kind to itself of the same registry (`host`); anything else does not,
+/// and the host starts the var again.
+pub fn conversion(old: &str, new: &str, host: HostKinds<'_>) -> Option<Conversion> {
     let int = |k: &str| matches!(k, "I64" | "U64");
     let inner = |k: &str, of: &str| -> Option<String> {
         k.strip_prefix(of)
@@ -498,26 +521,29 @@ pub fn conversion(old: &str, new: &str) -> Option<Conversion> {
     if int(old) && new == "F64" {
         return Some(Conversion::Widen);
     }
-    // (`EntityRef`: an entity in a var, which is the same value in every build.)
-    if matches!(old, "F64" | "Bool" | "String" | "EntityRef") && old == new {
+    // (A handle in a var is the same value in every build.)
+    let plain = |k: &str| matches!(k, "F64" | "Bool" | "String") || host.handle == Some(k);
+    if plain(old) && old == new {
         return Some(Conversion::Same);
     }
-    if let (Some(a), Some(b)) = (inner(old, "AssetRef"), inner(new, "AssetRef")) {
+    if let Some(asset) = host.asset
+        && let (Some(a), Some(b)) = (inner(old, asset), inner(new, asset))
+    {
         return (a == b).then_some(Conversion::Same);
     }
     if let (Some(a), Some(b)) = (inner(old, "Option"), inner(new, "Option")) {
-        return conversion(&a, &b);
+        return conversion(&a, &b, host);
     }
     // A list, a map's stored form among them, element by element [A5].
     if let (Some(a), Some(b)) = (inner(old, "List"), inner(new, "List")) {
-        return conversion(&a, &b);
+        return conversion(&a, &b, host);
     }
     let is = |k: &str, of: &str| inner(k, of).is_some();
     if (is(old, "Record") && is(new, "Record")) || (is(old, "Enum") && is(new, "Enum")) {
         return Some(Conversion::Same);
     }
     if let Some(b) = inner(new, "Option") {
-        return conversion(old, &b).map(|_| Conversion::Widen);
+        return conversion(old, &b, host).map(|_| Conversion::Widen);
     }
     None
 }
@@ -534,7 +560,7 @@ enum Carried {
     Reset,
 }
 
-fn carried(old: &FieldShape, ty: &str, kind: Option<&str>) -> Carried {
+fn carried(old: &FieldShape, ty: &str, kind: Option<&str>, host: HostKinds<'_>) -> Carried {
     let (Some(old_kind), Some(kind)) = (old.kind.as_deref(), kind) else {
         // Kinds not known on one side: by the types' names, as before kinds were
         // recorded (`int` to `float`, `T` to `T?`).
@@ -547,7 +573,7 @@ fn carried(old: &FieldShape, ty: &str, kind: Option<&str>) -> Carried {
             Carried::Reset
         };
     };
-    match conversion(old_kind, kind) {
+    match conversion(old_kind, kind, host) {
         None => Carried::Reset,
         Some(Conversion::Widen) => Carried::Fine,
         // A plain value read as another type. A record or an enum is carried by
@@ -939,7 +965,7 @@ pub fn check(
                 if sets(&v.name) && upgrade_runs {
                     continue;
                 }
-                match carried(old, &ty, kind) {
+                match carried(old, &ty, kind, HostKinds::of(&prelude.surface)) {
                     Carried::Fine => {}
                     Carried::Reset if old.holds.is_some() => out.extend(restarts_held(format!(
                         "as {} every copy of it starts again empty",

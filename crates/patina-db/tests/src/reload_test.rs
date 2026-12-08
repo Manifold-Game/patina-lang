@@ -1,8 +1,9 @@
 use super::*;
 
 #[test]
-fn kinds_convert_as_the_engine_converts_them() {
+fn kinds_convert_as_the_host_converts_them() {
     use Conversion::{Same, Widen};
+    let conversion = |old: &str, new: &str| conversion(old, new, HostKinds::default());
     assert_eq!(conversion("I64", "I64"), Some(Same));
     assert_eq!(conversion("F64", "F64"), Some(Same));
     assert_eq!(conversion("I64", "F64"), Some(Widen));
@@ -22,14 +23,32 @@ fn kinds_convert_as_the_engine_converts_them() {
         Some(Same)
     );
     assert_eq!(conversion("Record(x:I64)", "Enum(x)"), None);
-    assert_eq!(
-        conversion("AssetRef(manifold:item)", "AssetRef(manifold:item)"),
-        Some(Same)
-    );
-    assert_eq!(
-        conversion("AssetRef(manifold:item)", "AssetRef(manifold:tag)"),
-        None
-    );
+    // A host's words play no role unless its profile gives them one.
+    assert_eq!(conversion("Actor", "Actor"), None);
+    assert_eq!(conversion("Asset(toy:sound)", "Asset(toy:sound)"), None);
+}
+
+/// A host's handle and asset kinds convert by the roles its profile's `saved_kinds`
+/// gives them, in any word (stage 25).
+#[test]
+fn a_hosts_saved_kinds_convert_by_their_roles() {
+    use Conversion::{Same, Widen};
+    let host = HostKinds {
+        handle: Some("Actor"),
+        asset: Some("Asset"),
+    };
+    let conversion = |old: &str, new: &str| conversion(old, new, host);
+    assert_eq!(conversion("Actor", "Actor"), Some(Same));
+    assert_eq!(conversion("Actor", "Option(Actor)"), Some(Widen));
+    assert_eq!(conversion("List(Actor)", "List(Actor)"), Some(Same));
+    assert_eq!(conversion("Actor", "I64"), None);
+    assert_eq!(conversion("Asset(toy:sound)", "Asset(toy:sound)"), Some(Same));
+    assert_eq!(conversion("Asset(toy:sound)", "Asset(toy:tune)"), None);
+    assert_eq!(conversion("AssetRef(toy:sound)", "AssetRef(toy:sound)"), None);
+    let mut surface = patina_sema::surface::SurfaceProfile::default();
+    surface.saved_kinds.insert("handle".into(), "Actor".into());
+    surface.saved_kinds.insert("asset".into(), "Asset".into());
+    assert_eq!(HostKinds::of(&surface), host);
 }
 
 #[test]

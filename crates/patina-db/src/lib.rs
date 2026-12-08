@@ -2451,7 +2451,7 @@ impl Db {
                 })
                 .map(|(ci, _, _, _)| *ci)
                 .collect(),
-            memory_types: self.assets.memory_types(),
+            assets: &self.assets,
             data_texts: &data_texts,
             data: &self.data,
         };

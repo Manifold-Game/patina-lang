@@ -116,13 +116,6 @@ pub struct Assets {
     /// What the host keeps of the assets beyond their keys and kinds, by type
     /// ([`crate::asset_ext`]): read by its dialect's rules, never by the core's.
     data: crate::asset_ext::AssetExt,
-    /// The mod's own brains and state trees, by key [H2]: what its hooks are
-    /// checked against, both ways. A dependency's are not here.
-    brains: BTreeMap<String, crate::brains::BrainDef>,
-    trees: BTreeMap<String, crate::brains::TreeDef>,
-    /// The memory kinds the mod, its dependencies and the engine declare, by key
-    /// [H6]: what `brain.recall` and `remember` are typed by.
-    memory_kinds: BTreeMap<String, crate::brains::MemoryKindDef>,
     /// Keys entries were released under (their data's `was: [..]`), `(old key,
     /// kind)` to the key now: the engine resolves an old key to the entry with a
     /// warning, and so does the checker (P0449) [X6, renamed data keys].
@@ -166,59 +159,6 @@ impl Assets {
             .map(|((old, kind), key)| (kind.as_str(), old.as_str(), key.as_str()))
     }
 
-    /// What one brain file holds: its brains and trees as the mod's own (each
-    /// brain's activities also `activity` assets [H6]), its memory kinds (also
-    /// `memory` assets).
-    pub fn add_brain_data(&mut self, data: crate::brains::BrainData) {
-        for b in data.brains {
-            for a in &b.activities {
-                self.add("activity", a.id.clone());
-            }
-            self.brains.insert(b.key.clone(), b);
-        }
-        for t in data.trees {
-            self.trees.insert(t.key.clone(), t);
-        }
-        for k in data.memory_kinds {
-            self.add_memory_kind(k);
-        }
-    }
-
-    /// A memory kind, from any mod's data or the engine's; its key is a `memory`
-    /// asset too.
-    pub fn add_memory_kind(&mut self, def: crate::brains::MemoryKindDef) {
-        self.add("memory", def.key.clone());
-        self.memory_kinds.insert(def.key.clone(), def);
-    }
-
-    /// The mod's own brains, in key order.
-    pub fn brains(&self) -> impl Iterator<Item = &crate::brains::BrainDef> {
-        self.brains.values()
-    }
-
-    /// The mod's own brain `key`, as its file writes it.
-    pub fn brain(&self, key: &str) -> Option<&crate::brains::BrainDef> {
-        self.brains.get(key)
-    }
-
-    /// The mod's own state trees, in key order.
-    pub fn trees(&self) -> impl Iterator<Item = &crate::brains::TreeDef> {
-        self.trees.values()
-    }
-
-    /// The memory kind `key`, when one is declared.
-    pub fn memory_kind(&self, key: &str) -> Option<&crate::brains::MemoryKindDef> {
-        self.memory_kinds.get(key)
-    }
-
-    /// Every memory kind's value type, by key: how a backend writes and reads a
-    /// memory of each [H6; creatures-1].
-    pub fn memory_types(&self) -> BTreeMap<String, crate::brains::MemoryType> {
-        self.memory_kinds
-            .iter()
-            .map(|(k, d)| (k.clone(), d.value.clone()))
-            .collect()
-    }
     /// The host's asset data of type `T`, if it keeps any.
     pub fn data<T: crate::asset_ext::AssetData>(&self) -> Option<&T> {
         self.data.get()
@@ -249,15 +189,6 @@ impl Assets {
             self.set_stranger(kind, key, mod_id);
         }
         self.data.merge(&other.data);
-        for def in other.brains.values() {
-            self.brains.insert(def.key.clone(), def.clone());
-        }
-        for def in other.trees.values() {
-            self.trees.insert(def.key.clone(), def.clone());
-        }
-        for def in other.memory_kinds.values() {
-            self.memory_kinds.insert(def.key.clone(), def.clone());
-        }
     }
 
     /// `key` as a `kind` is declared only by mod `mod_id`, which the mod being
@@ -304,12 +235,15 @@ impl Assets {
         self.kinds.is_empty()
     }
 
-    /// Whether every player's body carries the mod's `unit`
-    /// (`player_component` entries, from the archetype players join as) [C2].
-    pub fn players_carry(&self, unit: &str) -> bool {
+    /// Whether every narrowed handle's carrier carries the mod's `unit`: an entry of
+    /// asset kind `kind` names it (`<namespace>:<unit in snake case>`). `kind` is the
+    /// asset kind that plays the profile's
+    /// [`AssetRole::NarrowedCarries`](patina_host::roles::AssetRole) (Manifold's
+    /// `player_component`, the archetype players join as) [C2].
+    pub fn narrowed_carry(&self, kind: &str, unit: &str) -> bool {
         let snake = crate::items::snake(unit);
-        self.iter().any(|(key, kind)| {
-            kind == "player_component" && key.split_once(':').is_some_and(|(_, c)| c == snake)
+        self.iter().any(|(key, k)| {
+            k == kind && key.split_once(':').is_some_and(|(_, c)| c == snake)
         })
     }
 
@@ -758,19 +692,8 @@ pub struct UnitSig {
     /// filled by its dialect's [`crate::dialect::Dialect::item`] as the declaration
     /// is read.
     pub ext: UnitExt,
-    /// The mod's brains that name one of its members, by key [H2]: what its
-    /// `brain.recall` and `remember` are checked against. Set for the whole mod by
-    /// the host's brain rules (Manifold's `dialect::brains::check_mod`).
-    pub brains: Vec<String>,
-    /// Each place a brain file names one of its members, in the files' order [H2].
-    /// Set for the whole mod by the host's brain rules (Manifold's `dialect::brains::check_mod`).
-    pub hooks: Vec<crate::brains::HookUse>,
-    /// Its events a brain hears (`Event([Script("spooked")])`, H6): each by its
-    /// index in `events`, with the name as the brain file writes it, which the
-    /// brain's signal is. Set for the whole mod by the host's brain rules (Manifold's `dialect::brains::check_mod`).
-    pub brain_events: Vec<(usize, String)>,
-    /// `pub component`: another mod's brain file may name its `pub` functions
-    /// [X4, H2].
+    /// `pub component`: another mod's code, and the host's data files another mod
+    /// writes, may name its `pub` functions [X4].
     pub public: bool,
     /// A dependency's `pub component`, by that mod's id, as its surface declares it:
     /// its `pub` functions' signatures, which the mod's code calls on another
@@ -2452,9 +2375,6 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
             offers: Vec::new(),
             unknown_offers: false,
             ext: UnitExt::default(),
-            brains: Vec::new(),
-            hooks: Vec::new(),
-            brain_events: Vec::new(),
             public: comp.public,
             foreign: None,
             internal_fns: Vec::new(),
@@ -3214,9 +3134,6 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
             offers: Vec::new(),
             unknown_offers: false,
             ext: UnitExt::default(),
-            brains: Vec::new(),
-            hooks: Vec::new(),
-            brain_events: Vec::new(),
             public: false,
             foreign: None,
             internal_fns: Vec::new(),
@@ -3417,9 +3334,6 @@ fn top_level(
         offers: Vec::new(),
         unknown_offers: false,
         ext: UnitExt::default(),
-        brains: Vec::new(),
-        hooks: Vec::new(),
-        brain_events: Vec::new(),
         public: false,
         foreign: None,
         internal_fns: Vec::new(),
@@ -4863,9 +4777,6 @@ pub fn unoffered_trait_holders(prelude: &HostPrelude, units: &[UnitSig]) -> Vec<
             offers: vec![(t, tr.name_range)],
             unknown_offers: false,
             ext: UnitExt::default(),
-            brains: Vec::new(),
-            hooks: Vec::new(),
-            brain_events: Vec::new(),
             public: false,
             foreign: None,
             internal_fns: Vec::new(),

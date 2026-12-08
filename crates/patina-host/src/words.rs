@@ -137,6 +137,8 @@ pub fn merge<'s>(
     let mut global_roles = Table::new("global role");
     let mut part_waits = Table::new("part wait");
     let mut event_roles = Table::new("event role");
+    let mut asset_roles = Table::new("asset role");
+    let mut saved_kinds = Table::new("saved kind role");
     let mut script: Option<(crate::types::ScriptDecl, &str)> = None;
     let mut tool: Option<(ToolTypes, &str)> = None;
     let mut clock: Option<(String, &str)> = None;
@@ -172,6 +174,8 @@ pub fn merge<'s>(
             globals: gl,
             part_waits: pw,
             event_roles: er,
+            asset_roles: ar,
+            saved_kinds: sk,
         } = p;
         let TypeSurface {
             reprs: rp,
@@ -209,6 +213,8 @@ pub fn merge<'s>(
         global_roles.add(source, gl)?;
         part_waits.add(source, pw)?;
         event_roles.add(source, er)?;
+        asset_roles.add(source, ar)?;
+        saved_kinds.add(source, sk)?;
         let LoweringSurface {
             members: lm,
             tool: lt,
@@ -310,6 +316,9 @@ pub fn merge<'s>(
     out.types.roles = type_roles.done();
     out.globals = global_roles.done();
     out.part_waits = part_waits.done();
+    out.event_roles = event_roles.done();
+    out.asset_roles = asset_roles.done();
+    out.saved_kinds = saved_kinds.done();
     out.types.script = script.map(|(s, _)| s);
     out.lowering.members = lowered.done();
     out.lowering.tool = tool.map(|(t, _)| t).unwrap_or_default();

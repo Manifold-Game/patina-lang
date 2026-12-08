@@ -83,10 +83,11 @@ pub struct LinkInput<'a> {
     /// The holders (by index) whose code reads a setting while it runs: a block
     /// among them reads its kind settings for its runs [B1].
     pub settings_read: BTreeSet<usize>,
-    /// Every memory kind's value type, by key (`Assets::memory_types`): how a
-    /// creature's memory of a tick or a list is written and read [H6;
-    /// creatures-1].
-    pub memory_types: BTreeMap<String, patina_sema::brains::MemoryType>,
+    /// The assets the mod can name, with the host's data of them
+    /// ([`patina_sema::asset_ext`]): what its own data files told its dialect, which
+    /// its glue may read (Manifold's memory kinds, how a creature's memory of a tick
+    /// or a list is written and read [H6; creatures-1]).
+    pub assets: &'a patina_sema::Assets,
     /// The words the mod's data files write for `text` fields, as the data checker
     /// read them ([`patina_sema::data::DataCheck::texts`]): the mod's catalog's,
     /// since the engine keys words as their writer's [data-text-keys].

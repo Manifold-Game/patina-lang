@@ -320,9 +320,6 @@ fn unit(c: &UnitSig, s: &mut Sides) {
         // Read only by the mod's own check, which its file's text reruns.
         unknown_offers: _,
         ext,
-        brains,
-        hooks,
-        brain_events,
         public,
         foreign,
         internal_fns,
@@ -331,7 +328,8 @@ fn unit(c: &UnitSig, s: &mut Sides) {
         consts,
     } = c;
     // The host's kind data (an item's merge rules and `Carried` [items-1], a block's
-    // definition): said only when the host keeps some.
+    // definition, what Manifold's brain files name of it [H2]): said only when the
+    // host keeps some.
     if !ext.is_empty() {
         ext.shape(&mut s.what, &mut s.places);
     }
@@ -364,14 +362,7 @@ fn unit(c: &UnitSig, s: &mut Sides) {
         ));
         s.place(&(g.at, g.traits.iter().map(|(_, at)| *at).collect::<Vec<_>>()));
     }
-    // What brain files name of it: which brains are its, and each hook's place
-    // and shape [H2].
-    s.what(&(brains, hooks, public));
-    // The events a brain hears [H6]: said only when there are some, so every
-    // other shape is what it was.
-    if !brain_events.is_empty() {
-        s.what(brain_events);
-    }
+    s.what(public);
     s.what(&offers.iter().map(|(t, _)| *t).collect::<Vec<_>>());
     s.place(&offers.iter().map(|(_, at)| *at).collect::<Vec<_>>());
     s.what(&(vars.len(), settings.len(), needs.len(), events.len()));

@@ -387,10 +387,7 @@ fn may_be_left_out(
         && !f.internal
         && f.default_of.is_none()
         && !offers
-        && !c
-            .hooks
-            .iter()
-            .any(|h| h.member == crate::brains::HookMember::Fn(func))
+        && !c.ext.names_fn(func)
 }
 
 /// The generic functions reached only through their copies, left out of the module.
