@@ -62,6 +62,7 @@ pub fn functions() -> Vec<Function> {
         utf8(),
         moment_text(),
         clock_text(),
+        float_text(),
     ]
 }
 
@@ -72,6 +73,13 @@ pub fn functions() -> Vec<Function> {
 pub const MOMENT_TEXT: &str = "patina.rt.moment_text";
 /// `clock_text(seconds) -> (p, len)`: a time of day, `20:00` [A8].
 pub const CLOCK_TEXT: &str = "patina.rt.clock_text";
+/// `float_text(x) -> (p, len)`: a float as text and strings write it, the same on
+/// every host: rounded to six places after the point, the zeros after the last
+/// other digit left off but one digit always there (`3.5`, `2.0`, `0.333333`);
+/// from 10^12 up, one digit before the point and the power of ten after an `e`
+/// (`1.5e12`); `NaN`, `inf` and `-inf` as themselves. A negative that rounds to
+/// nothing is `0.0` [the owner's decision, 2026-12-04: a float goes in text].
+pub const FLOAT_TEXT: &str = "patina.rt.float_text";
 
 /// Two digits of `n` (0 to 99) at `p`.
 fn two_digits(b: &mut FnBuilder, p: Local, at: u32, n: Local) {
@@ -219,6 +227,123 @@ fn clock_text() -> Function {
     b.finish()
 }
 
+/// The bytes `word` in a new string, returned.
+fn give_word(b: &mut FnBuilder, word: &str) {
+    let n = word.len() as i32;
+    let buf = b.call_fn(runtime::ALLOC, vec![i32c(n), i32c(1)], &[ValTy::I32])[0];
+    for (off, ch) in word.bytes().enumerate() {
+        b.store(MemTy::U8, l(buf), off as u32, i32c(i32::from(ch)));
+    }
+    b.ret(vec![l(buf), i32c(n)]);
+}
+
+/// [`FLOAT_TEXT`]. Every step is an IEEE operation or an int's, so the digits are
+/// the same wherever it runs.
+fn float_text() -> Function {
+    let f = |v: f64| Operand::F64(v.to_bits());
+    let fbin = |b: &mut FnBuilder, op: BinOp, ty: ValTy, x: Operand, y: Operand| {
+        b.set(ty, Expr::Bin(op, ValTy::F64, x, y))
+    };
+    let mut b = FnBuilder::new(FLOAT_TEXT, vec![ValTy::F64], vec![ValTy::I32, ValTy::I32]);
+    let x = b.param(0);
+    let nan = fbin(&mut b, BinOp::Ne, ValTy::I32, l(x), l(x));
+    b.if_(l(nan), |b| give_word(b, "NaN"));
+    let neg = fbin(&mut b, BinOp::LtS, ValTy::I32, l(x), f(0.0));
+    let a = b.un(UnOp::FAbs, ValTy::F64, l(x));
+    let inf = fbin(&mut b, BinOp::Eq, ValTy::I32, l(a), f(f64::INFINITY));
+    b.if_(l(inf), |b| {
+        b.if_else(l(neg), |b| give_word(b, "-inf"), |b| give_word(b, "inf"));
+    });
+    // From 10^12 up, a digit before the point and a power of ten.
+    let big = fbin(&mut b, BinOp::GeS, ValTy::I32, l(a), f(1e12));
+    let m = b.set(ValTy::F64, Expr::Op(l(a)));
+    let e = b.set(ValTy::I64, Expr::Op(i64c(0)));
+    b.if_(l(big), |b| {
+        b.loop_(|b| {
+            let small = b.set(
+                ValTy::I32,
+                Expr::Bin(BinOp::LtS, ValTy::F64, l(m), Operand::F64(10f64.to_bits())),
+            );
+            b.emit(Inst::BrIf(l(small), 1));
+            b.assign(
+                m,
+                Expr::Bin(BinOp::DivS, ValTy::F64, l(m), Operand::F64(10f64.to_bits())),
+            );
+            b.assign(e, Expr::Bin(BinOp::Add, ValTy::I64, l(e), i64c(1)));
+            b.emit(Inst::Br(0));
+        });
+    });
+    // Millionths, rounded half up: below 10^18, so an int holds them.
+    let millionths = fbin(&mut b, BinOp::Mul, ValTy::F64, l(m), f(1e6));
+    let half = fbin(&mut b, BinOp::Add, ValTy::F64, l(millionths), f(0.5));
+    let down = b.un(UnOp::FFloor, ValTy::F64, l(half));
+    let scaled = b.un(UnOp::F64ToI64, ValTy::F64, l(down));
+    let scaled = b.set(ValTy::I64, Expr::Op(l(scaled)));
+    // 9.9999996e12 rounds to ten: one more power of ten.
+    let ten = b.bin64(BinOp::GeS, l(scaled), i64c(10_000_000));
+    let ten = b.bin32(BinOp::And, l(ten), l(big));
+    b.if_(l(ten), |b| {
+        b.assign(scaled, Expr::Op(i64c(1_000_000)));
+        b.assign(e, Expr::Bin(BinOp::Add, ValTy::I64, l(e), i64c(1)));
+    });
+    let whole = b.bin64(BinOp::DivS, l(scaled), i64c(1_000_000));
+    let part = b.bin64(BinOp::RemS, l(scaled), i64c(1_000_000));
+    // Six digits after the point, zeros first: the digits of 10^6 + part, past the 1.
+    let padded = b.bin64(BinOp::Add, l(part), i64c(1_000_000));
+    let wr = b.call_fn(runtime::INT_TO_STR, vec![l(whole)], &[ValTy::I32, ValTy::I32]);
+    let pr = b.call_fn(runtime::INT_TO_STR, vec![l(padded)], &[ValTy::I32, ValTy::I32]);
+    let er = b.call_fn(runtime::INT_TO_STR, vec![l(e)], &[ValTy::I32, ValTy::I32]);
+    let digits = b.bin32(BinOp::Add, l(pr[0]), i32c(1));
+    // The zeros at the end left off, one digit kept.
+    let keep = b.set(ValTy::I32, Expr::Op(i32c(6)));
+    b.loop_(|b| {
+        let one = b.bin32(BinOp::LeS, l(keep), i32c(1));
+        b.emit(Inst::BrIf(l(one), 1));
+        let at = b.bin32(BinOp::Add, l(digits), l(keep));
+        let at = b.bin32(BinOp::Sub, l(at), i32c(1));
+        let last = b.load(MemTy::U8, l(at), 0);
+        let zero = b.bin32(BinOp::Ne, l(last), i32c(48));
+        b.emit(Inst::BrIf(l(zero), 1));
+        b.assign(keep, Expr::Bin(BinOp::Sub, ValTy::I32, l(keep), i32c(1)));
+        b.emit(Inst::Br(0));
+    });
+    // A minus only for a value that is something after rounding.
+    let some = b.bin64(BinOp::Ne, l(scaled), i64c(0));
+    let some = b.bin32(BinOp::Or, l(some), l(big));
+    let minus = b.bin32(BinOp::And, l(neg), l(some));
+    let buf = b.call_fn(runtime::ALLOC, vec![i32c(32), i32c(1)], &[ValTy::I32])[0];
+    let p = b.set(ValTy::I32, Expr::Op(l(buf)));
+    b.if_(l(minus), |b| {
+        b.store(MemTy::U8, l(p), 0, i32c(i32::from(b'-')));
+        b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), i32c(1)));
+    });
+    let put = |b: &mut FnBuilder, src: Operand, len: Operand| {
+        b.emit(Inst::Copy {
+            dst: l(p),
+            src,
+            len: len.clone(),
+        });
+        b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), len));
+    };
+    put(&mut b, l(wr[0]), l(wr[1]));
+    b.store(MemTy::U8, l(p), 0, i32c(i32::from(b'.')));
+    b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), i32c(1)));
+    put(&mut b, l(digits), l(keep));
+    b.if_(l(big), |b| {
+        b.store(MemTy::U8, l(p), 0, i32c(i32::from(b'e')));
+        b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), i32c(1)));
+        b.emit(Inst::Copy {
+            dst: l(p),
+            src: l(er[0]),
+            len: l(er[1]),
+        });
+        b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), l(er[1])));
+    });
+    let len = b.bin32(BinOp::Sub, l(p), l(buf));
+    b.ret(vec![l(buf), l(len)]);
+    b.finish()
+}
+
 /// The functions `fns` call, and those they call in turn, and no others.
 pub fn used(fns: &[Function]) -> Vec<Function> {
     let names = [
@@ -232,6 +357,7 @@ pub fn used(fns: &[Function]) -> Vec<Function> {
         UTF8,
         MOMENT_TEXT,
         CLOCK_TEXT,
+        FLOAT_TEXT,
     ];
     let mut called = BTreeSet::new();
     for f in fns {

@@ -175,7 +175,9 @@ toy host's `decisions` test checks every one.
 - `text` is for words people read: it is collected for translation, and `{count}`
   becomes a variable. `string` is internal and never translated [C11]. A float, a time
   and the other quantities go in text for the reader; a bool never does (P0328) [the
-  owner's decision, 2026-12-04]. <!-- proof: error P0328 -->
+  owner's decision, 2026-12-04]. The core writes them the same on every host where the
+  host doesn't write them for each reader; `print` takes a string [the audit's fixes,
+  2026-12-08]. <!-- proof: conformance conformance/core/text_values.pta; error P0328 -->
 - Text knows the escapes `\n`, `\t`, `\"`, `\\`, `\{`, `\}` and `\u{hex}`; any other is
   an error at the escape. A backslash never continues text onto the next line, and text
   that never closes on its line is one error. A `}` with nothing to close is text. Text

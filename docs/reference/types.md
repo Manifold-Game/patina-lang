@@ -127,13 +127,21 @@ where it goes.
 
 - **Text never goes into a `string`** (P0328): a string's words are the same for every
   reader. A `string` in text is shown as written.
-- **`{…}` puts a value in:** an `int`, a `string`, `text`, an enum case (by its name)
-  and an `angle` (in whole degrees, `90°`), and a host's own values where its profile
-  says so. Anything else is refused (P0328): make a whole number of a `float` or a
-  quantity first (`{round(t / 1s)}s`), and choose the words with a `bool`
-  (`if open { "open" } else { "shut" }`).
-- **`print("…")`** writes a line for the host's log, a string. Where it goes is the
-  host's (`guest.print` in `host.json`; the toy shows it).
+- **`{…}` puts a value in:** an `int`, a `float`, a quantity, a `string`, `text`, an
+  enum case (by its name), an `angle` (in whole degrees, `90°`), a moment and a time of
+  day, and a host's own values where its profile says so. A `bool` never goes in
+  (P0328): choose the words with it (`if open { "open" } else { "shut" }`). A trait
+  value goes in a `string`, as its struct's name.
+- **A float is written the same on every host:** rounded to six places, with the
+  zeros after its last other digit left off but one digit after the point always
+  (`3.5`, `2.0`, `0.333333`); from 10^12 up, one digit before the point and the power
+  of ten (`1.5e12`); `NaN`, `inf` and `-inf`. A quantity is its number in its own unit
+  and the unit: `90.0 s`, `3.0 m`, `5.0 m/s`, `0.5/s`, a spin as `180.0°/s`. A host
+  that shows text in each reader's own language writes the values in text for its
+  reader instead.
+- **`print("…")`** writes a line for the host's log. It takes one `string`, its values
+  put in as a string writes them; a `text` value shows as it stands. Where the line
+  goes is the host's (`guest.print` in `host.json`; the toy shows it).
 
 A `string` has `length`, `trimmed`, `lowercased` and `uppercased` (ASCII letters only),
 `starts_with(s)`, `ends_with(s)`, `contains(s)`, `after(prefix)` and `before(suffix)`

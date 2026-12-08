@@ -7637,20 +7637,16 @@ impl Cx<'_> {
         let name = if level == 0 { "print" } else { t.text.as_str() };
         self.lacks(crate::limits::Lack::Printing, t.range, name);
         let Some(v) = value else {
-            let msg = format!("`{name}` takes one text to write: `print(\"{{count}} left\")`");
+            let msg = format!("`{name}` takes one string to write: `print(\"{{count}} left\")`");
             self.report(diag(|| Diagnostic::error("P0221", range, msg)));
             self.args_alone(Some(args));
             return error_expr(range);
         };
-        // Where text is a message for each reader, words written for the log are
-        // a string, never collected for translation; a text value shows its key
-        // [C11; screens-text-1].
-        let wanted = if self.cx.prelude.text_per_reader {
-            Ty::Str
-        } else {
-            Ty::Text
-        };
-        let text = self.expr(v, Some(wanted));
+        // Words written for the log are a string, on every host: never collected
+        // for translation, and a value in them is written as a string writes it (a
+        // trait value by its struct's name). A text value shows as it stands: its
+        // key where text is a message for each reader [C11; screens-text-1].
+        let text = self.expr(v, Some(Ty::Str));
         if !matches!(text.ty, Ty::Text | Ty::Str) && !text.ty.is_error() {
             self.expect(&text, Ty::Text, "what `print` writes");
         }
@@ -16138,6 +16134,17 @@ impl Cx<'_> {
             t if per_reader && Some(t) == action => *x,
             // An angle in whole degrees with `°`: `90°` [rung 16]. Words, in text too.
             Ty::Angle => angle_shown(x, true),
+            // A float, and a quantity as its number in its own unit then the unit,
+            // written by the core the same for every reader (`3.5`, `2.0 s`,
+            // `1.5 m/s`) where the host doesn't write it for each reader [C11; the
+            // owner's decision, 2026-12-04].
+            Ty::Float
+            | Ty::Time
+            | Ty::Distance
+            | Ty::Speed
+            | Ty::Acceleration
+            | Ty::Rate
+            | Ty::Spin => float_shown(x),
             // A moment as its date and time in UTC, a time of day as `20:00`: the
             // same for every reader [A8; dec:1871]. Words, in text too.
             t if t == Ty::Moment || t.is_clock() => {
@@ -16190,30 +16197,11 @@ impl Cx<'_> {
             other => {
                 let what = self.a(other);
                 // A bool is never shown in text, for any reader: the code chooses
-                // the words [C11; the owner's decision, 2026-12-04]. Without text
-                // for each reader (an older engine), a number or a quantity waits
-                // on it [M7]: an int it can show; a quantity as a whole number of
-                // its unit.
+                // the words [C11; the owner's decision, 2026-12-04].
                 let help = match other {
                     Ty::Bool => {
                         "a yes or no is never shown in text, so each reader reads words the mod chose (the owner's decision of 2026-12-04, decisions.md): choose them with the value, `if x { \"open\" } else { \"shut\" }`"
                     }
-                    Ty::Float if self.cx.prelude.text_per_reader => {
-                        "a string's words are the same for every reader: make it an int first, `{round(x)}`, or the whole of it text"
-                    }
-                    Ty::Float => "make it an int first: `{round(x)}`",
-                    Ty::Time => "make it a whole number of seconds first: `{round(x / 1s)}`",
-                    Ty::Distance => "make it a whole number of metres first: `{round(x / 1m)}`",
-                    Ty::Speed => {
-                        "make it a whole number of metres a second first: `{round(x / 1m/s)}`"
-                    }
-                    Ty::Acceleration => {
-                        "make it a whole number of metres a second squared first: `{round(x / 1m/s/s)}`"
-                    }
-                    Ty::Spin => {
-                        "make it a whole number of degrees a second first: `{round(x / 1deg/s)}`"
-                    }
-                    Ty::Rate => "make it a whole number a second first: `{round(x * 1s)}`",
                     _ => "show the parts of it that text takes",
                 };
                 self.report(diag(|| {
@@ -16222,11 +16210,11 @@ impl Cx<'_> {
                         x.range,
                         if self.cx.prelude.text_per_reader && !string {
                             format!(
-                                "text shows ints, floats, times, distances, speeds, accelerations, rates, strings, text, enum cases, angles, moments, times of day and actions, but this is {what}"
+                                "text shows ints, floats, quantities, strings, text, enum cases, angles, moments, times of day and actions, but this is {what}"
                             )
                         } else {
                             format!(
-                                "text shows ints, strings, enum cases, angles, moments and times of day in this compiler, but this is {what}"
+                                "text shows ints, floats, quantities, strings, enum cases, angles, moments and times of day, but this is {what}"
                             )
                         },
                     )
@@ -16693,6 +16681,53 @@ fn ends_in_value(b: ast::Block<'_>) -> bool {
 /// An angle in text: its whole degrees, rounded to the nearest, then `°` (`90°`)
 /// [decided under the owner's delegation, 2026-11-18].
 #[inline(never)]
+/// A float, or a quantity's number in its own unit and the unit's words after it,
+/// as the core writes it in text and strings (`StrOp::FloatText`): `3.5`, `2.0 s`,
+/// `4.0 m`; a spin in degrees a second, `180.0°/s`.
+fn float_shown(x: Box<Expr>) -> Expr {
+    let range = x.range;
+    let (number, unit) = match x.ty {
+        Ty::Spin => (
+            Box::new(Expr {
+                kind: ExprKind::Binary(
+                    BinOp::Mul,
+                    x,
+                    Box::new(Expr {
+                        kind: ExprKind::Float((180.0 / std::f64::consts::PI).to_bits()),
+                        ty: Ty::Float,
+                        range,
+                    }),
+                ),
+                ty: Ty::Float,
+                range,
+            }),
+            Some("°/s"),
+        ),
+        Ty::Time => (x, Some(" s")),
+        t => (x, unit_words(t)),
+    };
+    let written = Expr {
+        kind: ExprKind::StrOp {
+            op: StrOp::FloatText,
+            s: number,
+            arg: None,
+        },
+        ty: Ty::Str,
+        range,
+    };
+    match unit {
+        None => written,
+        Some(unit) => Expr {
+            kind: ExprKind::Interp(vec![
+                crate::thir::InterpPart::Value(written),
+                crate::thir::InterpPart::Lit(unit.into()),
+            ]),
+            ty: Ty::Str,
+            range,
+        },
+    }
+}
+
 fn angle_shown(x: Box<Expr>, string: bool) -> Expr {
     let range = x.range;
     let degrees = Expr {

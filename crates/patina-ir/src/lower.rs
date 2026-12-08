@@ -5754,13 +5754,13 @@ impl Lw<'_> {
                 let args = self.expr(s);
                 call(self, crate::text::KEY, args, &pair)
             }
-            // A moment or a time of day as it stands in text [A8].
-            (StrOp::MomentText | StrOp::ClockText, _) => {
+            // A moment, a time of day or a float as it stands in text [A8].
+            (StrOp::MomentText | StrOp::ClockText | StrOp::FloatText, _) => {
                 let args = self.expr(s);
-                let f = if op == StrOp::MomentText {
-                    rt::MOMENT_TEXT
-                } else {
-                    rt::CLOCK_TEXT
+                let f = match op {
+                    StrOp::MomentText => rt::MOMENT_TEXT,
+                    StrOp::ClockText => rt::CLOCK_TEXT,
+                    _ => rt::FLOAT_TEXT,
                 };
                 call(self, f, args, &pair)
             }

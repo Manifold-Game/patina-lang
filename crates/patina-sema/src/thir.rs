@@ -621,6 +621,10 @@ pub enum StrOp {
     MomentText,
     /// Not written: a time of day (`s`) as it stands in text, `20:00` [A8].
     ClockText,
+    /// Not written: a float, or a quantity's number in its own unit (`s`), as it
+    /// stands in text and strings, `3.5` (`patina_ir::strings::FLOAT_TEXT`) [the
+    /// owner's decision, 2026-12-04].
+    FloatText,
     /// Not written: a text's key, where only words can go (client code's label,
     /// screens-text-1 ask E6) [C11].
     TextKey,
@@ -662,7 +666,7 @@ impl StrOp {
             StrOp::Split => "split",
             StrOp::Lowercased => "lowercased",
             StrOp::Uppercased => "uppercased",
-            StrOp::MomentText | StrOp::ClockText | StrOp::TextKey | StrOp::At => "",
+            StrOp::MomentText | StrOp::ClockText | StrOp::FloatText | StrOp::TextKey | StrOp::At => "",
         }
     }
 
@@ -687,7 +691,7 @@ impl StrOp {
             StrOp::Last => "fn string.last(n: int) -> string",
             StrOp::Split => "fn string.split(by: string) -> [string]",
             StrOp::At => "string[i: int] -> string?",
-            StrOp::MomentText | StrOp::ClockText | StrOp::TextKey => "",
+            StrOp::MomentText | StrOp::ClockText | StrOp::FloatText | StrOp::TextKey => "",
         }
     }
 
@@ -734,7 +738,7 @@ impl StrOp {
                  values), as a string of that one character: `\"Zoë\"[2]` is `\"ë\"`. `none` \
                  when `i` is outside the string."
             }
-            StrOp::MomentText | StrOp::ClockText | StrOp::TextKey => "",
+            StrOp::MomentText | StrOp::ClockText | StrOp::FloatText | StrOp::TextKey => "",
         }
     }
 
