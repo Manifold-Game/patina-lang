@@ -15,12 +15,17 @@ pub struct ModCalls {
     pub loaded: Option<CoreSig>,
     /// `things`' import.
     pub things: Option<CoreSig>,
+    /// `raise`'s import, and the name of the world's `hear` export: events between
+    /// mods ([`super::super::events`]).
+    pub raise: Option<(CoreSig, String)>,
 }
 
 /// The shape `call` and `serve` have.
 const CALL_SHAPE: &str = "func(u64, u64, u64, list<u8>) -> result<list<u8>, list<u8>>";
 const LOADED_SHAPE: &str = "func(string) -> bool";
 const THINGS_SHAPE: &str = "func(u64, option<u64>) -> list<tuple<u64, u64>>";
+/// The shape `raise` and `hear` have.
+const RAISE_SHAPE: &str = "func(u64, u64, list<u8>)";
 
 /// `guest.mods`, checked: each member's function in the WIT, of its shape.
 pub(in crate::generic) fn mod_calls(
@@ -38,18 +43,15 @@ pub(in crate::generic) fn mod_calls(
         };
     let call = match (import("call", &mods.call, CALL_SHAPE)?, &mods.serve) {
         (Some(sig), Some(serve)) => {
-            let f = super::super::tasks_load::export(resolve, world, serve)?;
-            let found = members::shape_of(
-                resolve,
-                &f.params.iter().map(|p| p.ty).collect::<Vec<_>>(),
-                f.result,
-            );
-            if found != CALL_SHAPE {
-                return Err(format!(
-                    "host.json: `guest.mods.serve` names `{serve}`, which must be `{CALL_SHAPE}`, not `{found}`"
-                ));
-            }
+            members::export(resolve, world, "mods.serve", serve, CALL_SHAPE)?;
             Some((sig, serve.clone()))
+        }
+        _ => None,
+    };
+    let raise = match (import("raise", &mods.raise, RAISE_SHAPE)?, &mods.hear) {
+        (Some(sig), Some(hear)) => {
+            members::export(resolve, world, "mods.hear", hear, RAISE_SHAPE)?;
+            Some((sig, hear.clone()))
         }
         _ => None,
     };
@@ -57,5 +59,6 @@ pub(in crate::generic) fn mod_calls(
         call,
         loaded: import("loaded", &mods.loaded, LOADED_SHAPE)?,
         things: import("things", &mods.things, THINGS_SHAPE)?,
+        raise,
     })
 }

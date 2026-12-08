@@ -83,6 +83,30 @@ pub fn function_id(mod_id: &str, qualified: &str) -> u64 {
     fnv1a(format!("{mod_id}::{qualified}").as_bytes())
 }
 
+/// An event's id: the hash of `<mod>::<Unit>.<event>`, the mod named by its id and
+/// the unit by its own name there. Another mod hears it by this id
+/// ([`super::events`]).
+pub fn event_id(mod_id: &str, unit: &str, event: &str) -> u64 {
+    fnv(&format!("{mod_id}::{unit}.{event}"))
+}
+
+/// The signature of event `name` carrying `values`: what the mod that raises it and
+/// the mods that hear it agree on, as a call's signature is.
+pub fn event_signature(prelude: &HostPrelude, name: &str, values: &[Ty]) -> u64 {
+    let spelled: Vec<String> = values.iter().map(|t| spelled(prelude, *t)).collect();
+    fnv(&format!("event {name}({})", spelled.join(", ")))
+}
+
+/// The hash a call's [`signature`] is kept by in a [`CallTable`]: a function that
+/// waits is marked, so a mod built against a function that doesn't wait never
+/// calls one that does, whose answer comes later.
+pub fn call_signature(sig: &Signature, waits: bool) -> u64 {
+    match waits {
+        false => sig.hash(),
+        true => fnv(&format!("{} waits", sig.text())),
+    }
+}
+
 /// A trait function's id: the hash of `<trait's mod>::<Trait>::<fn>`, whichever
 /// mod's unit offers it.
 pub fn method_id(trait_key: &str, method: &str) -> u64 {
@@ -169,13 +193,35 @@ pub struct Offer {
     pub trait_key: String,
 }
 
-/// What a linked mod serves, calls and offers: what a host reads to route calls
-/// between mods ([`Router`]). Written as text, one line each:
+/// One event of a mod's own that other mods may hear: its id ([`event_id`]), its
+/// values' [`event_signature`], and its name (`bank::Bank.paid`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Raises {
+    pub event: u64,
+    pub signature: u64,
+    pub name: String,
+}
+
+/// One event of another mod that a mod hears: that mod, the event's id, the
+/// signature it was built against, and the name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Hears {
+    pub module: String,
+    pub event: u64,
+    pub signature: u64,
+    pub name: String,
+}
+
+/// What a linked mod serves, calls and offers, and the events it tells other mods
+/// and hears of theirs: what a host reads to route calls and events between mods
+/// ([`Router`]). Written as text, one line each:
 ///
 /// ```text
 /// serve <unit> <function> <signature> <name>
 /// call <mod> <unit> <function> <signature> <name>
 /// offer <unit> <find> <trait key>
+/// raise <event> <signature> <name>
+/// hear <mod> <event> <signature> <name>
 /// ```
 ///
 /// each id sixteen hex digits.
@@ -184,6 +230,8 @@ pub struct CallTable {
     pub serves: Vec<Served>,
     pub calls: Vec<Called>,
     pub offers: Vec<Offer>,
+    pub raises: Vec<Raises>,
+    pub hears: Vec<Hears>,
 }
 
 impl CallTable {
@@ -208,10 +256,22 @@ impl CallTable {
                 o.unit, o.find, o.trait_key
             ));
         }
+        for r in &self.raises {
+            out.push_str(&format!(
+                "raise {:016x} {:016x} {}\n",
+                r.event, r.signature, r.name
+            ));
+        }
+        for h in &self.hears {
+            out.push_str(&format!(
+                "hear {} {:016x} {:016x} {}\n",
+                h.module, h.event, h.signature, h.name
+            ));
+        }
         out
     }
 
-    /// A table from its text; a line that isn't one of the three is refused.
+    /// A table from its text; a line that isn't one of the five is refused.
     pub fn read(text: &str) -> Result<CallTable, String> {
         let mut t = CallTable::default();
         for line in text.lines().filter(|l| !l.trim().is_empty()) {
@@ -248,6 +308,23 @@ impl CallTable {
                         unit: id(w.first().copied())?,
                         find: id(w.get(1).copied())?,
                         trait_key: w.get(2).ok_or_else(bad)?.to_string(),
+                    });
+                }
+                Some("raise") => {
+                    let w: Vec<&str> = rest.splitn(3, ' ').collect();
+                    t.raises.push(Raises {
+                        event: id(w.first().copied())?,
+                        signature: id(w.get(1).copied())?,
+                        name: w.get(2).ok_or_else(bad)?.to_string(),
+                    });
+                }
+                Some("hear") => {
+                    let w: Vec<&str> = rest.splitn(4, ' ').collect();
+                    t.hears.push(Hears {
+                        module: w.first().ok_or_else(bad)?.to_string(),
+                        event: id(w.get(1).copied())?,
+                        signature: id(w.get(2).copied())?,
+                        name: w.get(3).ok_or_else(bad)?.to_string(),
                     });
                 }
                 _ => return Err(bad()),

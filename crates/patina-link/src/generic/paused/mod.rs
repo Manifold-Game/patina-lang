@@ -64,6 +64,23 @@ pub struct TaskCalls {
     pub rate: u32,
     /// The prelude member that cancels a task, which the backend answers itself.
     pub cancel: Option<BindingId>,
+    /// How a paused call waits for an answer another run sends
+    /// (`guest.tasks.signals`), when the host carries answers.
+    pub signals: Option<SignalCalls>,
+}
+
+/// How answers reach paused calls in other runs, as the host loaded
+/// (`guest.tasks.signals`; [`signals`]).
+#[derive(Clone, Debug)]
+pub struct SignalCalls {
+    /// The host's function an answer is sent through: `send(key, payload)`.
+    pub send: CoreSig,
+    /// The host's function told the keys a handle's paused calls wait for:
+    /// `listen(keys)`, or `listen(handle, keys)`.
+    pub listen: CoreSig,
+    /// The world's export an answer comes in through: `deliver(key, payload)`, or
+    /// `deliver(handle, key, payload)`.
+    pub deliver: String,
 }
 
 /// `patina.generic.task.cancel(task)`: the task is resumed once more, cancelled, at

@@ -206,8 +206,15 @@ pub struct GuestFind {
 ///   `find` names, on one handle or on all, which `world.all(Opens)` and
 ///   `other.Opens?` ask.
 ///
+/// - `raise`, the host's `func(event: u64, handle: u64, payload: list<u8>)`: an
+///   event a mod's unit raised that other mods may hear (a `pub` event of a `pub`
+///   unit), its values in patina-wire 1, told after the run's own handlers heard it;
+/// - `hear`, the world's export of the same shape the host tells a mod another
+///   mod's event through, after the run that raised it: a run of its own, in which
+///   the mod's handlers of the event hear it.
+///
 /// `call` and `serve` go together, and `things` needs them: a thing is called
-/// through the host.
+/// through the host. `raise` and `hear` go together.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct GuestMods {
     /// The host's function a call into another mod goes through.
@@ -218,6 +225,10 @@ pub struct GuestMods {
     pub loaded: Option<String>,
     /// The host's function that lists what offers a trait.
     pub things: Option<String>,
+    /// The host's function a mod tells an event other mods may hear through.
+    pub raise: Option<String>,
+    /// The world's export another mod's event comes into this mod through.
+    pub hear: Option<String>,
 }
 
 /// How a host built by the generic backend resumes paused calls (`host.json`'s
@@ -232,7 +243,9 @@ pub struct GuestMods {
 ///   `interface#function`, the contract's version added as a member's is);
 /// - `rate`, how many of the host's ticks make a second: what `wait 2s` counts in;
 /// - `cancel`, optionally, the prelude member that cancels a task (`Task.cancel`,
-///   from `host fn Task.cancel() = "Task.cancel"`), which the backend answers itself.
+///   from `host fn Task.cancel() = "Task.cancel"`), which the backend answers itself;
+/// - `signals`, optionally, how a paused call waits for an answer another run
+///   gives ([`GuestSignals`]): a call of another mod's function that waits.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct GuestTasks {
     /// The world's export that resumes what is due.
@@ -243,6 +256,31 @@ pub struct GuestTasks {
     pub rate: u32,
     /// The prelude member that cancels a task, by its target.
     pub cancel: Option<String>,
+    /// How answers reach paused calls in other runs.
+    pub signals: Option<GuestSignals>,
+}
+
+/// How a paused call waits for an answer another run gives (`host.json`'s
+/// `guest.tasks.signals`): a call of another mod's function that waits pauses on a
+/// key, and the run that ends the callee's task sends the answer on that key. The
+/// module keeps which keys its paused calls wait for; the host carries each answer
+/// from the run that sent it to the handles that wait for its key:
+///
+/// - `send`, the host's `func(key: u64, payload: list<u8>)`: an answer, sent;
+/// - `listen`, the host's `func(keys: list<u64>)` (`func(handle: u64, keys:
+///   list<u64>)` on a host of instances): every key the handle's paused calls wait
+///   for, told at the end of a run when the list changed, as `wake` is;
+/// - `deliver`, the world's export `func(key: u64, payload: list<u8>)` (with the
+///   handle first on a host of instances) the host hands an answer to a handle that
+///   listens for its key through, after the run that sent it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct GuestSignals {
+    /// The host's function an answer is sent through.
+    pub send: String,
+    /// The host's function told the keys a handle waits for.
+    pub listen: String,
+    /// The world's export an answer comes in through.
+    pub deliver: String,
 }
 
 /// The exports a host of singletons saves and loads a module's state through
@@ -348,6 +386,16 @@ fn guest_tasks(t: &Json) -> Result<GuestTasks, String> {
         wake: guest_name(t, "tasks", "wake")?,
         rate,
         cancel: t.get("cancel").and_then(Json::as_str).map(str::to_string),
+        signals: t
+            .get("signals")
+            .map(|s| -> Result<GuestSignals, String> {
+                Ok(GuestSignals {
+                    send: guest_name(s, "tasks.signals", "send")?,
+                    listen: guest_name(s, "tasks.signals", "listen")?,
+                    deliver: guest_name(s, "tasks.signals", "deliver")?,
+                })
+            })
+            .transpose()?,
     })
 }
 
@@ -368,7 +416,13 @@ fn guest_mods(v: &Json) -> Result<GuestMods, String> {
         serve: member("serve"),
         loaded: member("loaded"),
         things: member("things"),
+        raise: member("raise"),
+        hear: member("hear"),
     };
+    if mods.raise.is_some() != mods.hear.is_some() {
+        return Err("host.json: `guest.mods` names `raise` and `hear` together: an event one mod raises comes out of one and into the others"
+            .into());
+    }
     if mods.call.is_some() != mods.serve.is_some() {
         return Err("host.json: `guest.mods` names `call` and `serve` together: a call into another mod comes out of one and into the other"
             .into());

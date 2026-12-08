@@ -291,15 +291,14 @@ pub(super) fn limits(d: &Declared<'_>) -> Limits {
         Lack::KeptVars,
         // `guest.mods.things` lists offers, not places.
         Lack::TraitsNear,
-        // The call ABI carries calls between mods, not events: a mod hears only
-        // what its own units raise.
-        Lack::ModEvents,
     ]
     .into();
     let lacking = [
         (d.mods.call.is_none(), Lack::ModCalls),
         (d.mods.loaded.is_none(), Lack::ModsLoaded),
         (d.mods.things.is_none(), Lack::FindingByTrait),
+        // A mod hears another's events only through the host.
+        (d.mods.raise.is_none(), Lack::ModEvents),
         (!d.instances, Lack::OtherCarriers),
         (d.find.all.is_none(), Lack::Finding),
         (d.find.near.is_none(), Lack::FindingNear),

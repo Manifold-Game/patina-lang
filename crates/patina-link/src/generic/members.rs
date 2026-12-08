@@ -3,7 +3,7 @@
 //! the shape its role needs when the host loads.
 
 use patina_wasm::abi::CoreSig;
-use wit_parser::{Resolve, Type, TypeDefKind};
+use wit_parser::{Resolve, Type, TypeDefKind, WorldId};
 
 use crate::abi::shape::{def, unalias};
 
@@ -30,6 +30,29 @@ pub(in crate::generic) fn import(
         ));
     }
     patina_wasm::abi::import_sig(resolve, &iface, &func)
+}
+
+/// That the world's export `name`, which `guest.<role>` names, is `shape`
+/// ([`shape_of`]'s spelling).
+pub(in crate::generic) fn export(
+    resolve: &Resolve,
+    world: WorldId,
+    role: &str,
+    name: &str,
+    shape: &str,
+) -> Result<(), String> {
+    let f = super::tasks_load::export(resolve, world, name)?;
+    let found = shape_of(
+        resolve,
+        &f.params.iter().map(|p| p.ty).collect::<Vec<_>>(),
+        f.result,
+    );
+    if found != shape {
+        return Err(format!(
+            "host.json: `guest.{role}` names `{name}`, which must be `{shape}`, not `{found}`"
+        ));
+    }
+    Ok(())
 }
 
 /// A function's shape as WIT writes it, its parameters' names left out.

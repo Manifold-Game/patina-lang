@@ -11,7 +11,7 @@ use patina_ir::lower::{HANDLER_PREFIX, Lowered, task_rt};
 use patina_ir::{Callee, Function, Inst, Local, MemTy, Module, Operand, ValTy, runtime};
 use patina_sema::{Ty, UnitSig};
 
-use super::events::Events;
+use super::events::{self, Events};
 use super::keep::{self, Keeping, Tasks};
 use super::paused::{self, Paused};
 use super::releases::{self, Releases};
@@ -30,6 +30,8 @@ const RESUME: &str = "patina.generic.resume";
 const FIRE: &str = "patina.generic.fire";
 /// The serve export's function (`guest.mods.serve`).
 const SERVE_EXPORT: &str = "patina.generic.serve.export";
+/// The hear export's function (`guest.mods.hear`).
+const HEAR_EXPORT: &str = "patina.generic.hear.export";
 
 /// The snapshot's load export when the mod waits: the state put back, then the
 /// host told when the loaded paused calls are next due.
@@ -79,7 +81,12 @@ pub(super) fn link(be: &GenericBackend, input: &LinkInput<'_>) -> Result<Linked,
     m.functions.extend(prints);
     let upgrades = releases::functions(&mut m, units, be.guest.persist.as_ref());
     m.functions.extend(upgrades);
-    let events = Events::of(&mut m, units, &input.bodies, input.prelude);
+    let between = events::Between {
+        mod_id: input.mod_id,
+        foreign: input.foreign,
+        carried: be.mods.raise.is_some(),
+    };
+    let events = Events::of(&mut m, units, &input.bodies, input.prelude, &between);
     m.functions.extend(events.emit_fns());
     m.functions.extend(events.nested_fns());
     m.functions.extend(events.decoders());
@@ -119,7 +126,7 @@ pub(super) fn link(be: &GenericBackend, input: &LinkInput<'_>) -> Result<Linked,
         },
         by_handle: keeping.by_handle(),
     };
-    let table = match be.mods.call {
+    let mut table = match be.mods.call {
         Some(_) => {
             let table = abi.table(&m);
             let fs = abi.functions(&m, input.wide_things)?;
@@ -128,6 +135,9 @@ pub(super) fn link(be: &GenericBackend, input: &LinkInput<'_>) -> Result<Linked,
         }
         None => calls::CallTable::default(),
     };
+    if be.mods.raise.is_some() {
+        (table.raises, table.hears) = events.table(input.prelude, units, &between);
+    }
     // What code that reaches another carrier's units calls.
     let reach = remote::Reach {
         keeping: &keeping,
@@ -161,6 +171,14 @@ pub(super) fn link(be: &GenericBackend, input: &LinkInput<'_>) -> Result<Linked,
         m.exports.push(patina_ir::Export {
             name: serve.clone(),
             func: SERVE_EXPORT.into(),
+        });
+    }
+    if let Some((_, hear)) = &be.mods.raise {
+        let f = hear_fn(&mut m, &run);
+        m.functions.push(f);
+        m.exports.push(patina_ir::Export {
+            name: hear.clone(),
+            func: HEAR_EXPORT.into(),
         });
     }
     if let Some(t) = &be.tasks {
@@ -256,13 +274,13 @@ pub(super) fn link(be: &GenericBackend, input: &LinkInput<'_>) -> Result<Linked,
         },
     )?;
     let component = patina_wasm::component::componentize(&core.bytes, &be.resolve, be.world)?;
-    let component = match be.mods.call {
-        Some(_) => patina_wasm::sections::with_custom_section(
+    let component = match be.mods.call.is_some() || be.mods.raise.is_some() {
+        true => patina_wasm::sections::with_custom_section(
             component,
             calls::SECTION,
             table.write().as_bytes(),
         ),
-        None => component,
+        false => component,
     };
     Ok(Linked {
         component,
@@ -635,6 +653,27 @@ fn fire_fn(m: &mut Module, run: &Around<'_>) -> Function {
     };
     run.around(&mut b, m, &handle, |b, m, _| {
         run.events.fire(b, m, name, payload);
+    });
+    b.ret(vec![]);
+    b.finish()
+}
+
+/// The hear export's function (`guest.mods.hear`): `hear(event: u64, handle: u64,
+/// payload: list<u8>)`, another mod's event the host hands this one, as the
+/// canonical ABI passes it. Between a run's start and end ([`Around::around`]) the
+/// event of that id is queued with the values the payload holds
+/// ([`Events::hear`]): the mod's handlers of it hear it. On a host of singletons
+/// the run is about handle 0, whatever the host passes.
+fn hear_fn(m: &mut Module, run: &Around<'_>) -> Function {
+    let params = vec![ValTy::I64, ValTy::I64, ValTy::I32, ValTy::I32];
+    let mut b = FnBuilder::new(HEAR_EXPORT, params, vec![]);
+    let (event, payload) = (b.param(0), b.param(2));
+    let handle = match run.keeping.by_handle() {
+        true => l(b.param(1)),
+        false => i64c(0),
+    };
+    run.around(&mut b, m, &handle, |b, _, _| {
+        run.events.hear(b, event, payload);
     });
     b.ret(vec![]);
     b.finish()

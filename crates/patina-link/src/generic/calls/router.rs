@@ -17,7 +17,10 @@ use super::CallTable;
 /// 3. answers the module's `guest.mods.call` by [`Router::route`] then
 ///    [`Router::enter`] (which refuses re-entry) and the target's `serve`, then
 ///    [`Router::leave`]; `guest.mods.loaded` by [`Router::loaded`]; and
-///    `guest.mods.things` by [`Router::offers`].
+///    `guest.mods.things` by [`Router::offers`];
+/// 4. keeps what a run tells through `guest.mods.raise` until the run that started
+///    it all returns, then hands each event to the `hear` export of every mod
+///    [`Router::hearers`] names, each a run of its own, in turn.
 #[derive(Clone, Debug, Default)]
 pub struct Router {
     mods: Vec<(String, CallTable)>,
@@ -83,8 +86,57 @@ impl Router {
                 Some(_) => {}
             }
         }
+        self.check_hears(id, deps, &table)?;
         self.mods.push((id.to_string(), table));
         Ok(self.mods.len() - 1)
+    }
+
+    /// That each event mod `id` hears (its `table`'s `hear` lines) is of a mod its
+    /// manifest declares and, when that mod is loaded, one it raises with the values
+    /// `id` was built against.
+    fn check_hears(
+        &self,
+        id: &str,
+        deps: &BTreeMap<String, bool>,
+        table: &CallTable,
+    ) -> Result<(), String> {
+        for hear in &table.hears {
+            if !deps.contains_key(&hear.module) {
+                return Err(format!(
+                    "`{id}` hears `{}`, and its manifest doesn't declare `{}`",
+                    hear.name, hear.module
+                ));
+            }
+            let Some(from) = self.index(&hear.module) else {
+                continue;
+            };
+            match self.mods[from].1.raises.iter().find(|r| r.event == hear.event) {
+                None => {
+                    return Err(format!(
+                        "`{id}` hears `{}`, which `{}` doesn't raise",
+                        hear.name, hear.module
+                    ));
+                }
+                Some(r) if r.signature != hear.signature => {
+                    return Err(format!(
+                        "`{id}` was built against another `{}` than `{}` raises: build it again",
+                        hear.name, hear.module
+                    ));
+                }
+                Some(_) => {}
+            }
+        }
+        Ok(())
+    }
+
+    /// Every mod that hears event `event` ([`super::event_id`]), in the order the
+    /// mods were loaded: where the host hands an event a run told it
+    /// (`guest.mods.raise`).
+    pub fn hearers(&self, event: u64) -> Vec<usize> {
+        (self.mods.iter().enumerate())
+            .filter(|(_, (_, t))| t.hears.iter().any(|h| h.event == event))
+            .map(|(i, _)| i)
+            .collect()
     }
 
     /// Mod `id`'s index, when it is loaded.

@@ -1,11 +1,11 @@
 //! Loading a generic host's paused calls and snapshot (`guest.tasks`,
 //! `guest.snapshot`): each export and import checked to be what its role needs.
 
-use patina_host::description::{GuestSnapshot, GuestTasks};
+use patina_host::description::{GuestSignals, GuestSnapshot, GuestTasks};
 use patina_sema::{HostPrelude, Ty};
 use wit_parser::{Function, Resolve, Type, TypeDefKind, WorldId, WorldItem, WorldKey};
 
-use super::paused::TaskCalls;
+use super::paused::{SignalCalls, TaskCalls};
 use crate::abi::shape::{def, unalias};
 
 /// `guest.tasks`, checked: the world exports `resume`, the host's `wake` is what a
@@ -59,11 +59,55 @@ pub(super) fn task_calls(
             Some(m.id)
         }
     };
+    let signals = t
+        .signals
+        .as_ref()
+        .map(|s| signal_calls(resolve, world, s, version, by_handle))
+        .transpose()?;
     Ok(TaskCalls {
         resume: t.resume.clone(),
         wake: patina_wasm::abi::import_sig(resolve, &iface, &func)?,
         rate: t.rate,
         cancel,
+        signals,
+    })
+}
+
+/// `guest.tasks.signals`, checked: `send` and `listen` are the host's functions of
+/// their shapes, and the world exports `deliver` ([`SignalCalls`]).
+fn signal_calls(
+    resolve: &Resolve,
+    world: WorldId,
+    s: &GuestSignals,
+    version: &str,
+    by_handle: bool,
+) -> Result<SignalCalls, String> {
+    let handle = if by_handle { "u64, " } else { "" };
+    let send = super::members::import(
+        resolve,
+        "tasks.signals.send",
+        &s.send,
+        "func(u64, list<u8>)",
+        version,
+    )?;
+    let listen = super::members::import(
+        resolve,
+        "tasks.signals.listen",
+        &s.listen,
+        &format!("func({handle}list<u64>)"),
+        version,
+    )?;
+    super::members::export(
+        resolve,
+        world,
+        "tasks.signals.deliver",
+        &s.deliver,
+        &format!("func({handle}u64, list<u8>)"),
+    )?;
+    Ok(SignalCalls {
+        send,
+        listen,
+        deliver: s.deliver.clone(),
     })
 }
 

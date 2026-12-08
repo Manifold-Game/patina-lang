@@ -33,7 +33,24 @@ pub(in crate::generic) fn glue_fns(m: &Module, calls: &ModCalls) -> (Vec<Functio
         out.push(loaded_glue(loaded));
         imports.push(loaded.import());
     }
+    if let Some((raise, _)) = &calls.raise
+        && scan::module_calls(m, super::super::events::RAISE)
+    {
+        out.push(raise_glue(raise));
+        imports.push(raise.import());
+    }
     (out, imports)
+}
+
+/// [`super::super::events::RAISE`]: `raise(event, handle, payload: list<u8>)`, its
+/// values passed as they are.
+fn raise_glue(sig: &CoreSig) -> Function {
+    let params = vec![ValTy::I64, ValTy::I64, ValTy::I32, ValTy::I32];
+    let mut b = FnBuilder::new(super::super::events::RAISE, params, vec![]);
+    let args = (0..4).map(|i| l(b.param(i))).collect();
+    b.call(import(sig), args, &[]);
+    b.ret(vec![]);
+    b.finish()
 }
 
 fn import(sig: &CoreSig) -> Callee {
