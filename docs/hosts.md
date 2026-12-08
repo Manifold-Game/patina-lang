@@ -204,7 +204,7 @@ scripts that need it, and the link says why.
 | `tasks` | `{ "resume", "wake", "rate", "cancel", "signals"? }` | how paused calls are resumed ([Paused calls](#paused-calls)), and how an answer reaches a paused call of another mod's function ([Waiting calls between mods](#waiting-calls-between-mods)) |
 | `snapshot` | `{ "save": export, "load": export }` | the exports a host of singletons saves and loads a mod's whole state through |
 | `fire` | an export | the export the host fires its own events through ([Events the host fires](#events-the-host-fires)) |
-| `mods` | `{ "call", "serve", "loaded"?, "things"?, "raise"?, "hear"? }` | how mods loaded together call each other, find what offers a trait, ask which mods are loaded ([Calls on a data-only host](#calls-on-a-data-only-host)), and hear each other's events ([Events between mods](#events-between-mods)) |
+| `mods` | `{ "call", "serve", "loaded"?, "things"?, "near"?, "raise"?, "hear"? }` | how mods loaded together call each other, find what offers a trait, ask which mods are loaded ([Calls on a data-only host](#calls-on-a-data-only-host)), and hear each other's events ([Events between mods](#events-between-mods)) |
 
 ## The surface profile
 
@@ -414,9 +414,9 @@ floats; the toy's `"roles": { "place": "Vec3" }`). The
 module makes each handle an entity of the list, its handle as its lasting id. A host
 of singletons names them too: its units' one copy stands on the carriers it lists (the
 toy has one spot, handle 0, at the origin). Code that finds a way the host doesn't is
-refused where it finds (P0989); so is finding what offers a trait by distance
-(`world.all(Opens, within:, of:)`), on every data-only host, since `guest.mods.things`
-lists offers, not places.
+refused where it finds (P0989). Finding what offers a trait by distance
+(`world.all(Opens, within:, of:)`) asks `guest.mods.near` ([below](#mods-that-call-each-other-across-languages)),
+and is refused on a host that names none.
 
 ## Random numbers
 
@@ -751,6 +751,7 @@ declares `guest.mods`. Each field names a member of the host's WIT, as `print` d
 | `serve` | an export of the same shape | another mod's call of this one's function, run as a run of its own |
 | `loaded` | an import, `func(name: string) -> bool` | whether a mod is loaded: what `if mod name` asks of an optional dependency |
 | `things` | an import, `func(find: u64, on: option<u64>) -> list<tuple<u64, u64>>` | what offers a trait, on one handle or on all: each one's handle and offering unit |
+| `near` | an import, `func(find: u64, x: f64, y: f64, z: f64, within: f64) -> list<tuple<u64, u64>>` | what offers a trait within `within` metres of the place, nearest first, its rows as `things`' (the place is the prelude's `place` role); what `world.all(Opens, within:, of:)` finds |
 
 `call` and `serve` come together; `things` needs them, since a thing found is called
 through `call`. Every value crosses as [`patina-wire 1`](reference/value-encoding.md)
@@ -892,8 +893,8 @@ script that checks links:
   dependency without `guest.mods.loaded`, or, without `guest.instances`, reach another
   carrier's unit (P0984);
 - find every carrier of a unit without `guest.find.all`, or by distance without
-  `guest.find.near`, find what offers a trait without `guest.mods.things`, or find what
-  offers one by distance (P0989);
+  `guest.find.near`, find what offers a trait without `guest.mods.things`, or by
+  distance without `guest.mods.near` (P0989);
 - hear another mod's event without `guest.mods.raise` and `hear` (P0984), or call a
   function of another mod that waits without `guest.tasks.signals` (P0980);
 - draw random numbers without `guest.random` (P0982), or keep conserved amounts without

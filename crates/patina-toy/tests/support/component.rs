@@ -463,6 +463,19 @@ impl ComponentTier {
             },
         )
         .map_err(err)?;
+        mods.func_wrap(
+            "things-near",
+            |s: StoreContextMut<'_, Host>, (find, x, y, z, within): (u64, f64, f64, f64, f64)| {
+                // Every carrier stands on the toy's one spot: all of them, or none.
+                let offers = match stage::near([x, y, z], within).is_empty() {
+                    true => Vec::new(),
+                    false => s.data().router.offers(find),
+                };
+                let rows: Vec<(u64, u64)> = offers.into_iter().map(|(_, u)| (0, u)).collect();
+                Ok((rows,))
+            },
+        )
+        .map_err(err)?;
         Ok(linker)
     }
 

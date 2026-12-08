@@ -305,16 +305,13 @@ pub(super) struct Declared<'a> {
 /// `guest.tasks.signals`. The checker refuses each where it is written,
 /// so none reaches [`link`] as its refusal.
 pub(super) fn limits(d: &Declared<'_>) -> Limits {
-    let mut lacks: BTreeSet<Lack> = [
-        Lack::KeptVars,
-        // `guest.mods.things` lists offers, not places.
-        Lack::TraitsNear,
-    ]
-    .into();
+    let mut lacks: BTreeSet<Lack> = [Lack::KeptVars].into();
     let lacking = [
         (d.mods.call.is_none(), Lack::ModCalls),
         (d.mods.loaded.is_none(), Lack::ModsLoaded),
         (d.mods.things.is_none(), Lack::FindingByTrait),
+        // Offers near a place: `guest.mods.near` knows where they are.
+        (d.mods.near.is_none(), Lack::TraitsNear),
         // A mod hears another's events only through the host.
         (d.mods.raise.is_none(), Lack::ModEvents),
         (!d.instances, Lack::OtherCarriers),

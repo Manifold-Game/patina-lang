@@ -6,7 +6,7 @@ use patina_ir::build::{FnBuilder, i32c, l};
 use patina_ir::{BinOp, Callee, Function, Import, MemTy, Module, ValTy, runtime};
 use patina_wasm::abi::CoreSig;
 
-use super::{CALL, ModCalls, THINGS};
+use super::{CALL, ModCalls, THINGS, THINGS_NEAR};
 use crate::scan;
 
 /// The low-level functions `m`'s code calls, over `calls`' imports, and the imports.
@@ -26,6 +26,12 @@ pub(in crate::generic) fn glue_fns(m: &Module, calls: &ModCalls) -> (Vec<Functio
     {
         out.push(things_glue(things));
         imports.push(things.import());
+    }
+    if let Some(near) = &calls.near
+        && scan::module_calls(m, THINGS_NEAR)
+    {
+        out.push(things_near_glue(near));
+        imports.push(near.import());
     }
     if let Some(loaded) = &calls.loaded
         && scan::module_calls(m, patina_ir::MOD_LOADED)
@@ -87,6 +93,22 @@ fn things_glue(sig: &CoreSig) -> Function {
     );
     let area = b.call_fn(runtime::ALLOC, vec![i32c(8), i32c(4)], &[ValTy::I32])[0];
     let args = vec![l(b.param(0)), l(b.param(1)), l(b.param(2)), l(area)];
+    b.call(import(sig), args, &[]);
+    let rows = b.load(MemTy::I32, l(area), 0);
+    let n = b.load(MemTy::I32, l(area), 4);
+    b.ret(vec![l(rows), l(n)]);
+    b.finish()
+}
+
+/// [`THINGS_NEAR`]: `near(find, x, y, z, within) -> list<tuple<u64, u64>>`, its
+/// return area the list.
+fn things_near_glue(sig: &CoreSig) -> Function {
+    let mut params = vec![ValTy::I64];
+    params.extend([ValTy::F64; 4]);
+    let mut b = FnBuilder::new(THINGS_NEAR, params, vec![ValTy::I32; 2]);
+    let area = b.call_fn(runtime::ALLOC, vec![i32c(8), i32c(4)], &[ValTy::I32])[0];
+    let mut args: Vec<_> = (0..5).map(|i| l(b.param(i))).collect();
+    args.push(l(area));
     b.call(import(sig), args, &[]);
     let rows = b.load(MemTy::I32, l(area), 0);
     let n = b.load(MemTy::I32, l(area), 4);

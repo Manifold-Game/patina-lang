@@ -15,6 +15,8 @@ pub struct ModCalls {
     pub loaded: Option<CoreSig>,
     /// `things`' import.
     pub things: Option<CoreSig>,
+    /// `near`'s import: what offers a trait near a place.
+    pub near: Option<CoreSig>,
     /// `raise`'s import, and the name of the world's `hear` export: events between
     /// mods ([`super::super::events`]).
     pub raise: Option<(CoreSig, String)>,
@@ -24,6 +26,7 @@ pub struct ModCalls {
 const CALL_SHAPE: &str = "func(u64, u64, u64, list<u8>) -> result<list<u8>, list<u8>>";
 const LOADED_SHAPE: &str = "func(string) -> bool";
 const THINGS_SHAPE: &str = "func(u64, option<u64>) -> list<tuple<u64, u64>>";
+const NEAR_SHAPE: &str = "func(u64, f64, f64, f64, f64) -> list<tuple<u64, u64>>";
 /// The shape `raise` and `hear` have.
 const RAISE_SHAPE: &str = "func(u64, u64, list<u8>)";
 
@@ -59,6 +62,7 @@ pub(in crate::generic) fn mod_calls(
         call,
         loaded: import("loaded", &mods.loaded, LOADED_SHAPE)?,
         things: import("things", &mods.things, THINGS_SHAPE)?,
+        near: import("near", &mods.near, NEAR_SHAPE)?,
         raise,
     })
 }

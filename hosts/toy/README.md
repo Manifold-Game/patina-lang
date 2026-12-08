@@ -33,7 +33,7 @@ package. The toy's is `toy:host@0.1.0`:
 - `clock.now() -> s64` is the tick the host is on;
 - `tasks.wake(at: s64)` is how the module says when its paused calls are next due
   (section 7);
-- `mods.call`, `mods.loaded` and `mods.things` are how mods running together reach
+- `mods.call`, `mods.loaded`, `mods.things` and `mods.things-near` are how mods running together reach
   each other (section 10).
 
 Its world, `toy-guest`, imports the five interfaces and exports
@@ -349,6 +349,7 @@ Several mods run on the toy at once, each its own component, and call each other
   "serve": "serve",
   "loaded": "toy:host/mods#loaded",
   "things": "toy:host/mods#things",
+  "near": "toy:host/mods#things-near",
   "raise": "toy:host/mods#raise",
   "hear": "hear"
 },
@@ -376,7 +377,10 @@ Several mods run on the toy at once, each its own component, and call each other
 - A call of a dependency's function that waits pauses until the callee's task sends
   the result (section 7, `conformance/mods/wait_call.pta`).
 - `world.all(Named)` asks `mods.things` for every loaded mod's actor that offers the
-  trait, and a call through what it finds (`n.name()`) goes to the offering mod.
+  trait, and a call through what it finds (`n.name()`) goes to the offering mod;
+  `world.all(Named, within: 5m, of: place)` asks `mods.things-near` for those near a
+  place, which is all of them or none, on the toy's one spot
+  (`conformance/mods/find_trait_near.pta`).
 - `if mod belts { … }` asks `mods.loaded("belts")`.
 
 Each component names what it serves, calls and offers in its custom section

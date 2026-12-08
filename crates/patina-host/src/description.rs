@@ -246,6 +246,10 @@ pub struct GuestMods {
     pub loaded: Option<String>,
     /// The host's function that lists what offers a trait.
     pub things: Option<String>,
+    /// The host's function that lists what offers a trait near a place, nearest
+    /// first: `func(find: u64, x: f64, y: f64, z: f64, within: f64) ->
+    /// list<tuple<u64, u64>>`, the place the prelude's `place` role.
+    pub near: Option<String>,
     /// The host's function a mod tells an event other mods may hear through.
     pub raise: Option<String>,
     /// The world's export another mod's event comes into this mod through.
@@ -445,6 +449,7 @@ fn guest_mods(v: &Json) -> Result<GuestMods, String> {
         serve: member("serve"),
         loaded: member("loaded"),
         things: member("things"),
+        near: member("near"),
         raise: member("raise"),
         hear: member("hear"),
     };

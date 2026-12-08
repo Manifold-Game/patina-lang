@@ -70,6 +70,10 @@ pub const CALL: &str = "patina.generic.call";
 /// offers the trait `find` names, on handle `on` when `on_one`, else on every
 /// handle: each row 16 bytes, the handle then the offering unit's id.
 pub const THINGS: &str = "patina.generic.things";
+/// `patina.generic.things_near(find i64, x f64, y f64, z f64, within f64) -> (rows
+/// i32, n i32)`: what offers the trait `find` names within `within` metres of the
+/// place, nearest first, its rows as [`THINGS`]' (`guest.mods.near`).
+pub const THINGS_NEAR: &str = "patina.generic.things_near";
 /// `patina.generic.serve(ctx i32, unit i64, function i64, handle i64, args i32, len
 /// i32) -> (ok i32, bytes i32, len i32)`: the mod's own function another mod called,
 /// run on the frames `ctx` (the serve export's run makes them). A pair of ids the mod

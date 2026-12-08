@@ -1,0 +1,22 @@
+// Finding what offers a trait near a place: the toy lists the offers within a
+// distance of a place (`guest.mods.near`), and every one stands on its one spot, at
+// the origin. Within 5m of a place 1m east, the lamp is found; within 5m of one 9m
+// east, nothing is.
+// run: call lamps::Lamp.count
+// mod lamps
+pub trait Named {
+    fn name() -> string
+}
+
+pub actor Lamp: Named {
+    fn name() -> string => "lamp"
+
+    fn count() -> int {
+        let near = world.all(Named, within: 5m, of: .east * 1m)
+        let far = world.all(Named, within: 5m, of: .east * 9m)
+        for n in near {
+            print("near: {n.name()}")
+        }
+        return near.count * 10 + far.count
+    }
+}

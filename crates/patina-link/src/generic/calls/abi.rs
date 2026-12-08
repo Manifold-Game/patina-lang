@@ -102,6 +102,10 @@ pub struct CallAbi<'a> {
     /// A call onto another carrier's unit of the mod's own goes through the host:
     /// on a host that keeps instances and routes calls ([`super::carriers`]).
     pub carriers: bool,
+    /// The host lists what offers a trait near a place (`guest.mods.near`): a
+    /// query by distance asks it ([`super::THINGS_NEAR`]). Else the checker refuses
+    /// one (P0989).
+    pub near: bool,
 }
 
 /// One function the mod serves: its ids, and its unit function.
@@ -419,6 +423,17 @@ impl CallAbi<'_> {
             &[ValTy::I32; 2],
         );
         let (offers, n) = (r[0], r[1]);
+        if self.near {
+            // Near a place: the host's list of those within the distance instead.
+            let region = b.param(0);
+            b.if_(l(region), |b| {
+                let mut args = vec![i64c(find as i64)];
+                args.extend([2, 3, 4, 1].map(|i| l(b.param(i))));
+                let r = b.call_fn(super::THINGS_NEAR, args, &[ValTy::I32; 2]);
+                b.assign(offers, Expr::Op(l(r[0])));
+                b.assign(n, Expr::Op(l(r[1])));
+            });
+        }
         let row = shape.bytes();
         let size = b.bin32(BinOp::Mul, l(n), i32c(row));
         let size = b.bin32(BinOp::Add, l(size), i32c(8));

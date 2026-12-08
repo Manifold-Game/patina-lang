@@ -110,6 +110,11 @@ pub fn compile_mod_for(analysis: &Analysis, instances: bool) -> Result<ModCode, 
         // The host carries answers between runs (`guest.tasks.signals`).
         answers: true,
         carriers: instances,
+        // What offers a trait near a place, where the host lists them.
+        near: !c
+            .prelude
+            .limits
+            .lacks(patina_sema::limits::Lack::TraitsNear),
     };
     let mut table = abi.table(&c.module);
     // The toy carries events between mods (`guest.mods.raise`).
@@ -464,9 +469,15 @@ impl Mods<'_> {
                         .send(Sent::Answer { key, payload });
                     vec![]
                 }),
-            calls::THINGS => {
-                // One entity here carries every mod's units.
-                let offers = self.router.borrow().offers(args[0].i64() as u64);
+            calls::THINGS | calls::THINGS_NEAR => {
+                // One entity here carries every mod's units, on the toy's one spot.
+                let mut offers = self.router.borrow().offers(args[0].i64() as u64);
+                if name == calls::THINGS_NEAR {
+                    let place = [args[1].f64(), args[2].f64(), args[3].f64()];
+                    if super::super::stage::near(place, args[4].f64()).is_empty() {
+                        offers.clear();
+                    }
+                }
                 let p = alloc(heap, mem, (offers.len() as u32 * 16).max(8), 8);
                 let mut out = Ok(vec![Val::I32(p as i32), Val::I32(offers.len() as i32)]);
                 for (k, (_, unit)) in offers.iter().enumerate() {

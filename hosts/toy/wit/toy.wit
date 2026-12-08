@@ -78,6 +78,10 @@ interface mods {
     /// What offers the trait `find` names (its key and shape, hashed), on `on` or on
     /// every handle: each one's handle and offering unit.
     things: func(find: u64, on: option<u64>) -> list<tuple<u64, u64>>;
+    /// What offers the trait `find` names within `within` metres of the place
+    /// `(x, y, z)`, nearest first: each one's handle and offering unit. The toy's
+    /// carriers all stand on its one spot, at the origin.
+    things-near: func(find: u64, x: f64, y: f64, z: f64, within: f64) -> list<tuple<u64, u64>>;
     /// An event other mods may hear (a `pub` event of a `pub` actor), raised about
     /// `handle`: its id (`<mod>::<Actor>.<event>`, hashed) and its values' bytes.
     /// The toy hands it, after the run that raised it ends, to the `hear` export of

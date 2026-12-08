@@ -153,6 +153,7 @@ pub(super) fn link(be: &GenericBackend, input: &LinkInput<'_>) -> Result<Linked,
         by_handle: keeping.by_handle(),
         answers: signals.is_some(),
         carriers,
+        near: be.mods.near.is_some(),
     };
     let mut table = match be.mods.call {
         Some(_) => {

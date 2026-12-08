@@ -44,6 +44,7 @@
       "serve": "serve",
       "loaded": "toy:host/mods#loaded",
       "things": "toy:host/mods#things",
+      "near": "toy:host/mods#things-near",
       "raise": "toy:host/mods#raise",
       "hear": "hear"
     },

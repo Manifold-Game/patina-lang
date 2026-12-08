@@ -545,6 +545,17 @@ fn linker(engine: &Engine, i: usize) -> Result<Linker<Host>, String> {
             },
         )
         .map_err(wrap)?;
+    linker
+        .func_wrap(
+            MODS,
+            "things-near",
+            |mut c: Caller<'_, Host>, find: i64, x: f64, y: f64, z: f64, within: f64, ret: i32| {
+                // Every carrier stands on the toy's one spot: all of them, or none.
+                let here = !super::stage::near([x, y, z], within).is_empty();
+                things(&mut c, find, i32::from(!here), i64::from(!here), ret)
+            },
+        )
+        .map_err(wrap)?;
     Ok(linker)
 }
 

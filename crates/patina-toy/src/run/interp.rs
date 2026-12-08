@@ -84,6 +84,10 @@ pub fn compile_reading(
         by_handle: false,
         answers: false,
         carriers: false,
+        near: !c
+            .prelude
+            .limits
+            .lacks(patina_sema::limits::Lack::TraitsNear),
     };
     let fs = abi.functions(&c.module, false).map_err(Refused::Broken)?;
     c.module.functions.extend(fs);
