@@ -4578,3 +4578,206 @@ there (P0983, P0985). A host that names none refuses them as before.
 - **P0985's unique half has no toy example**, since the toy keeps a ledger; P0983 has
   none for the same reason. The second test host the status page plans (a profile with
   no ledger) would give both.
+
+### Stage 23: the interop leftovers (2026-12-08)
+
+The interop items deferred since stage C of the
+[mod-interfaces proposal](2026-12-07-mod-interfaces.md#deferred). Each is closed or left
+with a written plan. Three repositories: the core (`exp/agnostic-s23`, rebased onto stage
+19b's `8c0dc501`), the engine (`exp/agnostic-interop`) and Manifold (`patina-manifold-laneb`).
+
+**What was built.**
+
+- **What another toolchain's interface may declare (core).** It now reads as Patina's
+  where the host keeps the promise:
+  - a function marked `@waits`. P0236 is retired. A host whose calls between mods can't
+    pause refuses the dependent's call (P0980 on a data-only host; stage 20 lifts it), so
+    the callee's producer doesn't matter;
+  - conserved kinds, amounts, and the host's own unique values (Manifold's item stack);
+  - a unit that offers a trait. `foreign::offers_of_units` runs the checker's own offer
+    rules (`items::check_traits`, P0425 to P0428) over the declared units, and P0237
+    names a trait function with a default that the unit doesn't declare.
+
+  Still refused:
+  - a unique struct, or a function that takes or gives one (P0235, now "declares a unique
+    struct");
+  - a struct that offers a trait (P0237, now "offers a trait it can't keep");
+  - code (P0239).
+
+  The catalogue entries, [Interfaces](../reference/interfaces.md) ("What another
+  toolchain may write"), [Value encoding](../reference/value-encoding.md) ("Any producer
+  may take or give one"), [Writing a host](../hosts.md) and `decisions.md` say so, with
+  proofs.
+- **Trait shapes (core).** `patina_wire::signature::TraitShape` builds a trait's shape
+  text and its two hashes. The shape text is each function's signature and `;`, then
+  `event name;` or `event name(types);`. Manifold hashes the shape alone; a data-only
+  host's find hashes `<key>#<shape>` (`keyed_hash`).
+  - The generic backend's find id is built with it (`generic::calls::find_id`). A
+    no-values event is now `event x;` there, as it is on Manifold (it was `event x();`).
+  - [Signatures](../reference/signatures.md#trait-shapes) gains the rule and two pinned
+    hashes, and links Manifold's call ABI.
+- **Engine: functions that wait.** A `#[pub_fn]` returning `calls::Answer<R>` (or
+  `Result<Answer<R>, E>`) may wait.
+  - `Answer::Later(task)` hands the call to a task: the macro calls `wait-in`.
+  - The records say `waits`, and the interface marks the function `@waits`.
+  - The task finishes the call typed, with `calls::finish_returned` or `finish_failed`.
+  - `call-provider`'s `slow_add` is now one (it was over raw bytes), and
+    `mod_calls_e2e`'s waiting tests pass unchanged.
+- **Engine: events.** `#[pub_event(Component)]` goes on a `Wire` + `Spell` struct.
+  - Its name is `EVENT`, `<component key name>.<event>`, as a Patina mod raises its
+    unit's events.
+  - `raise(entity)` calls `messages.raise`, public.
+  - `cargo mod build` writes it into the component's declaration:
+    `pub event slowed(n: int)`.
+  - The interface records are version 2 (`waits`, `events`).
+- **Engine: the host's value types.** `cargo mod bindings` writes
+  `src/bindings/host.rs` (`cargo_mod::host_types`) from Manifold's prelude.
+  - Each type is written by its role, never its name: carrier, narrowed carrier,
+    placed, a crossing handle, asset, or a flat layout with a `wire`.
+  - Each implements `Wire` by hand and spells itself as its prelude name.
+  - A bound mod's `Vec3` resolves to `host::Vec3`. A `#[pub_fn]` taking one spells it
+    `Vec3`, which the writer reads as a host type.
+  - A unique layout and a handle that doesn't cross get none, and a declaration that
+    names one is left out, named.
+- **Engine: grading a Rust release.** `cargo mod publish` builds the mod, then grades
+  `cargo_mod::release` (the component's interface section and its public data keys)
+  against `.patina/interface.pta`.
+  - The record is the one `patina publish` keeps.
+  - Grading uses `patina_sema::grade` in Manifold's words. The data keys are read by the
+    same `patina_manifold::assets` readers the Patina driver uses.
+  - A version that understates the change is refused before anything is published.
+  - The record is written after the `.mod` is.
+- **Engine: the call ABI.** `docs/architecture/call-abi.md` is the ABI as built, for any
+  toolchain. It covers:
+  - the id texts and the declarations;
+  - the imports and the export;
+  - Manifold's value rows and spellings;
+  - waits step by step;
+  - trait shapes, events and amounts;
+  - the interface section and the limits.
+
+  `rust-and-patina.md`, `mod-calls.md` and the typed-calls spec (a "Stage 23" section and
+  a stage-log entry) are updated.
+- **Manifold.** `crossmod.rs` gains
+  `w_a_rust_mods_function_that_waits_and_its_event_are_read_as_patinas`: an interface
+  as `cargo mod build` writes it, with `@waits`, a host type and an event. A Patina mod
+  calls the function and hears the event, clean, and declares the use. The errors
+  README is regenerated, and the core pin moves to this stage's head.
+
+**Calls made overnight.**
+
+1. **A wait is the host's to allow, not the producer's.** The checker can't see how a
+   callee waits, only that it does, and the caller waits the same way for any callee.
+   So `@waits` from any producer reads as Patina's. A host that can't pause calls
+   between mods refuses where the dependent calls (P0980), which is where stage 20
+   lifts it.
+2. **What the host keeps may cross from anyone; what only the checker keeps may not.**
+   An amount and the host's unique value are handles into the run's ledger, which
+   refuses an unbalanced commit and an unknown handle, so another language can't break
+   their rule. A unique struct's rule is kept only by the Patina checker in the bodies
+   that hold it, so it stays P0235.
+3. **A foreign unit may offer a trait, and declares every function the trait promises.**
+   A default is Patina code, which another toolchain's mod can't run, so a unit that
+   relies on one is refused (P0237) rather than answering calls it can't serve. A
+   struct's offer stays refused: a trait value's functions are served through Patina's
+   trait-value table.
+4. **The shape text is one rule in the core,** and each host picks its hash: Manifold
+   hashes the text alone, and a data-only host hashes `<key>#<text>`. The no-values
+   event is `event x;` everywhere, so both hosts hash the same text. It was `event x();`
+   on the generic host only.
+5. **A waiting Rust function is told by its type, `Answer<R>`,** not by an attribute
+   argument: what the function returns is what it does. `Answer<R>` spells as `R`,
+   because a signature doesn't say whether a function waits; the `@waits` mark does.
+   `finish_returned` and `finish_failed` are typed; `finish_waiting` stays for raw bytes.
+6. **An event is a struct whose fields are its values,** as a call's arguments are a
+   struct's fields. The raise name is the component's key name, then the event's
+   (`purse.slowed`), the name a Patina mod raises its unit's events by. The raise is
+   always public: a `#[pub_event]` is a `pub event`.
+7. **Data keys aren't in the interface section.** A dependent's checker reads a
+   dependency's data keys from its own folder, whoever built it, so a second copy in the
+   section could only disagree. They are in the release record, where grading reads
+   them.
+8. **Host value types come from the profile's roles,** through Patina's Manifold prelude
+   (`patina_manifold::bindings::prelude`). Its `Fail` cases are the engine's fail codes
+   (`manifold_ai::api::trace::FailCode::ALL`), as `contract-describe` lists them.
+   patina-sema, patina-manifold and patina-wire become cargo-mod dependencies, in the
+   build-only binary too: `cargo mod build` writes bindings.
+9. **A capitalised bare name in a Rust spelling is a host type** (`Vec3`). The writer
+   doesn't check it; the Patina side does, against its prelude.
+10. **`cargo mod publish` grades only what it builds.** A component another toolchain
+    built (`--component`, as `patina publish` packs) was graded by that toolchain.
+    `.patina/interface.pta` under `tools/test-mods/` is gitignored, because test mods are
+    published by tests and never released.
+11. **The call ABI lives in the engine** (`docs/architecture/call-abi.md`), beside the
+    WIT it describes. The core's Signatures page links it.
+12. **The engine's pins stay at core `8657d60b` and Manifold `3dbc95f`.** Manifold
+    `3dbc95f` pins `8657d60b`, and pinning the engine's patina crates to another core
+    would put two patina-sema copies in one build. Nothing in the engine's tests depends
+    on the core's stage 23. The engine moves with the next Manifold pin.
+
+**Deferred, each with its plan** (the mod-interfaces proposal's Deferred section):
+
+- **Conserved amounts and traits written from Rust.** The core reads both from any
+  producer.
+  - *Amounts:* an `Amount<K>` type over a held handle, whose spelling is `amount <kind
+    key>`.
+  - *Traits:* records of a trait's functions, so the writer can say `pub trait` and
+    `: Trait`.
+- **A Rust mod hearing another mod's events through its bindings:** a handler scope and a
+  typed decoder for each `pub event`.
+- **`manifold.debug` line tables for a Rust trap:** the typed-calls spec's plan (DWARF
+  `.debug_line` via `gimli`, line tables for the mod crate only), not built.
+- **`patina-wire` from crates.io:** the owner's.
+- **The Patina fixtures.** `contract-fixtures/build-patina.sh` pins Manifold `904a57d`,
+  which reads `call-provider`'s new `@waits` as P0236. The checked-in fixtures don't call
+  `slow_add` and are unaffected. A rebuild needs a Manifold built on this core.
+- **The event end to end on the engine.** `mod_calls_e2e`'s world installs no script
+  port, so `slow_add`'s raise is refused there and logged, and the call goes on. A Patina
+  handler hearing a Rust mod's event on the engine needs a rebuilt Patina fixture (above)
+  and the port in the test's world. The checker's side is proved in Manifold's
+  `crossmod.rs`.
+
+**Commits.**
+
+- Core:
+  - `f2d8bb53` "Another toolchain's interface: waits, conserved amounts and unit offers
+    read as Patina's";
+  - "Stage 23 log, status and the mod-interfaces proposal" (this entry, the proofs
+    table regenerated after the rebase).
+- Engine:
+  - `5641d256d5` (pins at core `8657d60b` and Manifold `3dbc95f`);
+  - `10a5124188` "Rust mods: functions that wait, events, the host's value types and
+    release grading".
+- Manifold: one commit, which pins this stage's head and adds the cross-mod test and
+  the regenerated errors README.
+
+**Verified.**
+
+- **Core:**
+  - while iterating: patina-toy's `interfaces` (18), `cli`, `reference`, `decisions`,
+    `mods` and `conformance`, and the crates' own tests;
+  - at the end, `cargo test --workspace` (on `8c0dc501`): 570 passed, 0 failed,
+    across 111 test binaries;
+  - clippy `-D warnings`, `cargo fmt`, `split_tests.py --check` and `git diff --check`:
+    clean.
+- **Engine** (targeted only):
+  - `cargo test -p manifold-server-state --test suite -- mod_calls`: 17 passed, 1
+    ignored (the cost measurement). Both e2e files, with `call-provider` and
+    `call-patina` rebuilt;
+  - cargo-mod `--lib`: 95 passed, among them `host_types`, `release` and the writer's
+    `@waits` and event tests;
+  - cargo-mod `--bins`: 28 passed;
+  - clippy `-D warnings --all-targets` on cargo-mod (also `--no-default-features`), the
+    substrate, the macros, mod-core, `call-provider` and `call-patina`: clean;
+  - `check-standalone-locks.sh`, `docs-site/build.py --lint`, `audit-docs.py --check`,
+    `check-guest-crates.py` and `git diff --check`: clean.
+- **Manifold** (linked to this core): db-tests `reference` (regenerated) and `crossmod`
+  (38), patina-manifold's `sema_grade` (17), and the `patina` driver's `crossmod_driver`
+  (4) and `publish_driver` (12).
+  - `patina interface check` reads `call-provider`'s generated interface (`@waits`, the
+    event) clean.
+- **The oracle** (Manifold linked to this stage on `8c0dc501`,
+  `PATINA_MANIFOLD_ENGINE` at `exp/agnostic-interop`): no difference in 261 cases
+  against `baseline-7f714520.json`. The engine input moved to `10a5124188`, so its
+  records aren't compared.
+- Nothing is pushed.

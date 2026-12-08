@@ -138,6 +138,11 @@ declarations is small and mechanical, and the core ships a checker for it (below
 The checker refuses the rest at the producer's interface with a clear code. Later versions widen
 this list, each with its spec row.
 
+*Stage 23 widened it:* functions that wait, conserved amounts, the host's unique values
+and units that offer traits are read from any producer, as from Patina. Only a unique
+*struct* (P0235), a struct that offers a trait (P0237) and code (P0239) stay refused. See
+the Stage 23 entry below, and [Interfaces](../reference/interfaces.md#what-another-toolchain-may-write).
+
 ### 5. Shared types: Patina contract mods, with generated Rust bindings
 
 A type shared by several mods lives in a `kind = "contract"` mod written in Patina (X2). It is
@@ -256,17 +261,53 @@ header's version 1 branch): a version 1 section is P0239. Dependencies a build h
 source of are built from it, and patina-manifold's tests build the base packs' surfaces
 from their scripts rather than read their committed release interfaces.
 
+### Stage 23: the interop leftovers (core, engine `exp/agnostic-interop`, 2026-12-08)
+
+Built:
+
+- **Another toolchain's interface (core).** These are read as Patina's:
+  - functions marked `@waits` (P0236 is retired). A host whose calls between mods can't
+    pause refuses the dependent's call (P0980), whoever built the callee;
+  - conserved kinds and amounts, and the host's unique values. The host's ledger keeps
+    them, so a handle crosses;
+  - units that offer a trait. They are checked as a Patina offer is (P0425 to P0428), and
+    must declare every function the trait promises, a default's too (P0237).
+
+  Still refused: a unique struct (P0235), a struct that offers a trait (P0237) and code
+  (P0239).
+- **Trait shapes (core).** The shape text is published (`patina_wire::signature::
+  TraitShape`, [Signatures](../reference/signatures.md#trait-shapes)), and the generic
+  host's find id uses it. An event without values is spelled `event x;` on every host.
+- **Engine.**
+  - A `#[pub_fn]` returning `Answer<R>` waits (`@waits`), and its task finishes it typed.
+  - `#[pub_event]` declares a component's event, which goes into the interface.
+  - `cargo mod bindings` writes the host's value types as Rust (`src/bindings/host.rs`),
+    from Manifold's prelude by role.
+  - `cargo mod publish` grades a Rust release (its interface section and public data
+    keys) against `.patina/interface.pta`.
+  - The engine's `docs/architecture/call-abi.md` is the ABI as built.
+
+Data keys don't go in the interface section: a dependent's checker reads them from the
+dependency's own folder, whoever built it. They are in the release record, where grading
+reads them.
+
 ### Deferred
 
-- Functions that wait, conserved amounts, unique values and offered traits in another
-  toolchain's interface (design 4's "not yet" column).
-- A host's value types (Manifold's point, block position) as Rust types in bindings; a free
-  function callable from Patina (an interface declares functions of units only); events
-  and data keys in a Rust mod's interface.
-- `cargo mod publish` grading a Rust release, `manifold.debug` line tables for a Rust mod
-  (planned in the engine's typed-calls spec), and `patina-wire` from crates.io.
-- patina-manifold's `docs/call-abi.md` (the id scheme and `FunctionAccess` as a written
-  spec): the scheme is implemented on both sides and pinned by the engine's end-to-end
-  tests, but not yet written up.
-- No version field on the wire: version 1 is all any compiler writes, and a later version
-  must say how a reader tells them apart.
+- **Conserved amounts and traits in a Rust surface** (the core reads both; the Rust SDK
+  can't write them yet).
+  - *Amounts:* an `Amount<K>` type over a held handle, whose spelling is `amount <kind
+    key>`, so the kind's key must be at the type.
+  - *Traits:* a trait declaration or offer needs records the SDK doesn't keep
+    (`declare_traits!` keeps a key and a shape id). The writer would say `pub trait` and
+    `: Trait` from records that list each function's shape.
+- **A Rust mod hearing another mod's events through its bindings:** a handler scope and a
+  typed decoder for each `pub event`.
+- **A free function callable from Patina:** an interface declares functions of units
+  only.
+- **`manifold.debug` line tables for a Rust mod:** planned in the engine's typed-calls
+  spec, from DWARF via `gimli`.
+- **`patina-wire` from crates.io:** the owner's to publish.
+- **The engine on the stage 23 core:** its pins stay at `8657d60b`. The core's changes
+  reach it at the next pin; the engine's own tests don't depend on them.
+- **No version field on the wire:** version 1 is all any compiler writes, and a later
+  version must say how a reader tells them apart.

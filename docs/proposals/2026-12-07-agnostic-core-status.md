@@ -1,4 +1,4 @@
-# Agnostic core: the final state (2026-12-08, after stages 18, 19, 19b and 21)
+# Agnostic core: the final state (2026-12-08, after stages 18, 19, 19b, 21 and 23)
 
 The status page of the [agnostic-core proposal](2026-12-06-agnostic-core.md), whose stage
 log has the detail: every commit, test count and design call. This page says what is
@@ -60,6 +60,15 @@ What the stages built, in order:
   unit's persisted vars are a saved part the shape ledger versions, so the reload checks
   run and `upgrade(old)` runs on a release (`release N` in a conformance plan). The toy
   declares all of it, the same on its three runners.
+- **Stage 23: the interop leftovers.** Another toolchain's interface may declare what the
+  host keeps: functions that wait, conserved amounts, the host's unique values, and units
+  that offer a trait (checked as a Patina offer is). Only what the Patina checker alone
+  keeps is still refused: a unique struct, a struct's trait offer, and code. The trait
+  shape is published (`TraitShape`). On the engine, a Rust mod's functions can wait
+  (`Answer<R>`) and its components declare events (`#[pub_event]`); `cargo mod bindings`
+  writes the host's value types as Rust from the profile's roles; `cargo mod publish`
+  grades a Rust release; and the engine's `docs/architecture/call-abi.md` writes up the
+  ABI as built.
 
 How a host plugs in:
 
@@ -118,22 +127,26 @@ How a host plugs in:
   brain file's `params`, `senses` and `memories`) want a stage of their own; the asset
   kinds `player_component` and `memory` want an asset-kind role table; the reload
   shape's `EntityRef` and `AssetRef` change with that format's next version.
-- **Interop:** functions that wait, conserved and unique values and offered traits in
-  another toolchain's interface; host value types as Rust types; events and data keys in
-  a Rust mod's interface; grading a Rust release; line tables for a Rust trap;
-  `patina-wire` on crates.io; Manifold's `docs/call-abi.md`. Each is in the
-  [mod-interfaces proposal](2026-12-07-mod-interfaces.md#deferred).
+- **Interop** (stage 23 built the rest), each with its plan in the
+  [mod-interfaces proposal](2026-12-07-mod-interfaces.md#deferred):
+  - conserved amounts and traits written from Rust: the core reads both from any
+    producer, but the Rust SDK has no `Amount<K>` type and keeps no trait records;
+  - a Rust mod hearing another mod's events through its bindings;
+  - line tables for a Rust trap: planned in the engine's typed-calls spec;
+  - `patina-wire` on crates.io: the owner's to publish.
 - **The Bevy plugin doesn't watch its script files:** a game compiles and calls
   `PatinaControl::swap`. *Plan:* a file watcher behind a feature, for the community to
   add to the starter.
 - **`e2e/manifold`** last ran at stage 16 (545 passed, the 2 known `magpie` flakes);
   stage 17 changed no format the engine reads, so it didn't run again. The release gates
   and browser tests weren't run in this migration.
-- **Pins:** all pushed on 2026-12-07. Manifold (`1a6990c`) and patina-bevy (`d5bf1b4`)
-  pin this core at `ca72801c`. The engine's `exp/agnostic-interop` (`b79e3e0fa8`) pins the
-  same core and Manifold `1a6990ce`, and `cargo metadata --locked` resolves them from the
-  remotes. Manifold's `e2e/manifold/Cargo.lock` was edited by hand (rev lines only) and
-  is resolved only when the e2e suite next runs against an engine checkout.
+- **Pins** (stage 23, nothing pushed). Manifold pins this core at stage 23's head, which
+  its new cross-mod test needs, so push the core first. The engine's
+  `exp/agnostic-interop` (`10a5124188`) still pins core `8657d60b` and Manifold `3dbc95f`
+  (pushed), and moves with the next Manifold pin. patina-bevy is at `1ff70cc` (stage 19's
+  core): stage 23 changes nothing it uses, since it runs one mod at a time. Manifold's `e2e/manifold/Cargo.lock`
+  was edited by hand (rev lines only) and is resolved only when the e2e suite next runs
+  against an engine checkout.
 
 ## Decisions taken under the owner's delegation
 
@@ -162,4 +175,6 @@ Each is recorded with its reason in the proposal's stage log:
 - A code belongs to one catalogue, and a decision to one `decisions.md`: the language's in
   the core, a host's in its own, which links the core's.
 - An interface is Patina declaration text (the `.d.ts` model), the same for every
-  producer; what only a Patina run can keep is refused from another.
+  producer. What the host keeps (a wait, an amount, its own unique value) any producer
+  may declare; what only the Patina checker keeps (a unique struct, a struct's trait
+  offer) is refused from another.

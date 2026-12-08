@@ -135,19 +135,21 @@ pub actor Belt {
 ",
     );
     assert!(
-        found
-            .iter()
-            .any(|d| d.starts_with("P0235") && d.contains("`Belt.cut` take or give a unique struct")),
+        found.iter().any(
+            |d| d.starts_with("P0235") && d.contains("`Belt.cut` take or give a unique struct")
+        ),
         "{found:?}"
     );
 }
 
 #[test]
 fn another_toolchains_function_may_wait() {
-    let found = foreign("pub actor Belt {
+    let found = foreign(
+        "pub actor Belt {
     @waits pub fn settle()
 }
-");
+",
+    );
     assert!(found.is_empty(), "{found:?}");
 }
 
@@ -156,7 +158,9 @@ fn another_toolchains_function_may_wait() {
 fn dependent(body: &str, script: &str) -> Vec<String> {
     let data = format!("{FOREIGN}{body}");
     let mut db = Db::new(backend());
-    db.set_interfaces(vec![Interface::read_section("belts", data.as_bytes()).unwrap()]);
+    db.set_interfaces(vec![
+        Interface::read_section("belts", data.as_bytes()).unwrap(),
+    ]);
     db.set_file("scripts/door.pta", script.to_string());
     let built = db.check("door", &ShapeLedger::default());
     built
@@ -249,7 +253,8 @@ pub trait Fast {
         "actor Door {
     var n = 0
 }
-".into(),
+"
+        .into(),
     );
     let built = db.check("door", &ShapeLedger::default());
     let found: Vec<String> = built
