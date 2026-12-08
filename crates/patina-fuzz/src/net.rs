@@ -141,7 +141,11 @@ impl W<'_> {
                 St::Bump(e) => self.line(d, &format!("n = (n + {}) % 997", x(e))),
                 St::Log => self.line(d, &format!("log.line(\"p{k} {i}: {{n}}\")")),
                 St::Call { kind, at, f, arg } => {
-                    let or = if self.p.parts[*kind].fns[*f].fails { " ?? -1" } else { "" };
+                    let or = if self.p.parts[*kind].fns[*f].fails {
+                        " ?? -1"
+                    } else {
+                        ""
+                    };
                     self.line(
                         d,
                         &format!(
@@ -181,7 +185,10 @@ impl W<'_> {
             ),
         );
         for (i, w) in part.waiters.iter().enumerate() {
-            self.line(1, &format!("\nfn w{i}(p: int) {{\n    wait 0.{}s", w.tenths));
+            self.line(
+                1,
+                &format!("\nfn w{i}(p: int) {{\n    wait 0.{}s", w.tenths),
+            );
             self.body(&w.body, 2);
             self.id += 1;
             let j = self.id;
@@ -331,8 +338,8 @@ pub fn program(r: &mut Rng) -> Program {
         nodes: places,
     };
     let mut parts = Vec::new();
-    for k in 0..count {
-        let funs = (fns[k].iter())
+    for (k, kinds) in fns.iter().enumerate() {
+        let funs = (kinds.iter())
             .map(|&fails| {
                 let n = 1 + r.below(4);
                 Fun {
@@ -352,7 +359,15 @@ pub fn program(r: &mut Rng) -> Program {
                 };
                 Waiter {
                     tenths: 1 + r.below(9) as u32,
-                    body: body(r, Room { calls_from: 0, ..room(k) }, true, n),
+                    body: body(
+                        r,
+                        Room {
+                            calls_from: 0,
+                            ..room(k)
+                        },
+                        true,
+                        n,
+                    ),
                     then,
                 }
             })
@@ -366,7 +381,15 @@ pub fn program(r: &mut Rng) -> Program {
         let start = body(r, handler, false, n);
         let beat = r.chance(2, 3).then(|| {
             let n = 1 + r.below(3);
-            body(r, Room { beat: true, ..handler }, false, n)
+            body(
+                r,
+                Room {
+                    beat: true,
+                    ..handler
+                },
+                false,
+                n,
+            )
         });
         parts.push(Part {
             fns: funs,
@@ -479,10 +502,9 @@ pub fn transcripts(src: &str) -> Result<String, String> {
     )
     .map_err(broken)?;
     let two = (run::drive(&mut tier, &schedule, &plan, &built.units).map_err(broken)?).render();
-    let mut tier = ComponentTier::new(&built.linked.component, build::MOD_ID, table, named)
-        .map_err(broken)?;
-    let three =
-        (run::drive(&mut tier, &schedule, &plan, &built.units).map_err(broken)?).render();
+    let mut tier =
+        ComponentTier::new(&built.linked.component, build::MOD_ID, table, named).map_err(broken)?;
+    let three = (run::drive(&mut tier, &schedule, &plan, &built.units).map_err(broken)?).render();
     if one != two || one != three {
         return Err(format!(
             "runners: they disagree\n--- interpreter\n{one}--- wasmi\n{two}--- wasmtime\n{three}"

@@ -90,6 +90,9 @@ pub enum NotLoaded {
     Refused(String),
 }
 
+/// A runner, by its name.
+pub type Named<'m> = (&'static str, Box<dyn Tier + 'm>);
+
 impl Mods {
     /// Each mod of `specs` built in order against the interfaces of those it uses,
     /// checked and lowered for the interpreter, and the loaded ones registered with
@@ -165,7 +168,7 @@ impl Mods {
     }
 
     /// The three runners, each fresh, by name: the interpreter, wasmi and wasmtime.
-    pub fn tiers(&self) -> Result<Vec<(&'static str, Box<dyn Tier + '_>)>, String> {
+    pub fn tiers(&self) -> Result<Vec<Named<'_>>, String> {
         let interp = InterpMods::new(&self.code, self.router.clone(), BTreeMap::new());
         let wasm = Wasm::together(&self.cores, self.router.clone(), BTreeMap::new())?;
         let component =

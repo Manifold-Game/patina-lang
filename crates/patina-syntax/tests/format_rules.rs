@@ -544,19 +544,23 @@ fn c11_a_comment_s_words_are_kept() {
 /// the two would read as one longer asset (found porting a real mod).
 #[test]
 fn r6_a_member_of_an_asset_keeps_its_space() {
-    same("component A {
+    same(
+        "component A {
     fn y() -> Asset {
         return @test:horde_walker .name
     }
 }
-");
+",
+    );
     fmt(
         &in_handler("let n = @base:key   .name"),
         &in_handler("let n = @base:key .name"),
     );
     // A chain broken before the dot stays so.
-    same(&in_handler("let n = @base:key
-    .name"));
+    same(&in_handler(
+        "let n = @base:key
+    .name",
+    ));
     same(&in_handler("let n = (@base:key).name"));
     same(&in_handler("let n = @base:key.name"));
 }
