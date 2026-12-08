@@ -104,10 +104,11 @@ How a host plugs in:
 - **`e2e/manifold`** last ran at stage 16 (545 passed, the 2 known `magpie` flakes);
   stage 17 changed no format the engine reads, so it didn't run again. The release gates
   and browser tests weren't run in this migration.
-- **The pins are local.** The engine's `exp/agnostic-interop` pins this core's last
-  commit and Manifold's, and Manifold and patina-bevy pin the core's, in commits nobody
-  has pushed: push the core, then Manifold and patina-bevy, then the engine, or cargo
-  can't fetch what they pin.
+- **Pins:** all pushed on 2026-12-07. Manifold (`1a6990c`) and patina-bevy (`d5bf1b4`)
+  pin this core at `ca72801c`. The engine's `exp/agnostic-interop` (`b79e3e0fa8`) pins the
+  same core and Manifold `1a6990ce`, and `cargo metadata --locked` resolves them from the
+  remotes. Manifold's `e2e/manifold/Cargo.lock` was edited by hand (rev lines only) and
+  is resolved only when the e2e suite next runs against an engine checkout.
 
 ## Decisions taken under the owner's delegation
 
