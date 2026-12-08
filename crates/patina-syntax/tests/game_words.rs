@@ -53,8 +53,9 @@
 //!
 //! Manifold's profile words (its surface profile, `prelude/surface.json` in the Manifold
 //! host's repository), frozen here as the guard's data: its kinds,
-//! modifiers, sides, receivers and host forms ([`WORDS`]). Left out, each for a
-//! reason:
+//! modifiers, sides, receivers and host forms ([`WORDS`]), and since stage 25 its
+//! creatures' brains (`brain`, a brain file's `senses` and `memories`, and
+//! `recall`, `remember` and `forget`). Left out, each for a reason:
 //!
 //! - `entity` and `holder`: the core's own neutral nouns for a carrier and a unit
 //!   (`patina_sema::surface::NOUNS`), and `Holder` is the core's;
@@ -155,6 +156,15 @@ const WORDS: &[&str] = &[
     "request",
     "loot",
     "analytics",
+    // Creatures and their brains (stage 25): a brain, its files' `senses` and
+    // `memories`, and the calls a script reads and writes a memory with.
+    "creature",
+    "brain",
+    "sense",
+    "memories",
+    "recall",
+    "remember",
+    "forget",
 ];
 
 /// What a literal that is one of Manifold's host targets counts under.
@@ -241,6 +251,11 @@ const CORE_SENSES: &[Sense] = &[
         idents: &["spawn", "spawn_scoped"],
         why: "Rust's own: `std::thread::Builder::spawn` and `spawn_scoped`, the \
               threads the language server and the command line run on",
+    },
+    Sense {
+        crates: &["patina-ir"],
+        idents: &["forget"],
+        why: "the optimiser's: what it knows of the locals a loop writes, forgotten",
     },
     Sense {
         crates: &["patina-lsp"],
