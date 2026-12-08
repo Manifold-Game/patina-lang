@@ -59,12 +59,15 @@ P0851), a type called by name (`Batch.mint`, P0467), and a member it hasn't buil
 - **Random numbers:** no `guest.random` (P0982).
 - **A ledger:** no `guest.ledger`, so its `credit` amounts and the unique values a var
   would keep are refused where they are written (P0983, P0985).
-- **A store, snapshots and releases:** a host of instances keeps each copy's bytes
-  itself, so it names no `guest.persist` or `guest.snapshot`, and runs no `upgrade`.
+- **A store and snapshots:** a host of instances keeps each copy's bytes itself, so it
+  names no `guest.persist` or `guest.snapshot`. It releases over those bytes instead
+  (`guest.instances.upgrade`, below).
 
 ## The guest
 
-`run(entry, handle)` runs a body about a node. `guest.tasks` resumes each node's paused
+`run(entry, handle)` runs a body about a node. `upgrade(handle)` upgrades the copies an
+older release kept on a node: the host calls it for each node when it releases a new
+build, so a part may write `upgrade(old)`. `guest.tasks` resumes each node's paused
 calls (`resume(handle, now)`) and carries answers between runs (`signals`);
 `guest.mods` routes calls and events between mods; `guest.transactions` makes every run
 a transaction; `guest.fault` (`log.fault`) hears where a run faulted, as a site of the
@@ -72,8 +75,17 @@ module's site table, and why. [Writing a host](../../docs/hosts.md) says what ea
 
 ## The runner
 
-`patina_net::run` runs a mod on the net host, on many nodes, in two tiers: the
-interpreter, a world for each node, and the core module on wasmi, a pool of instances
-over the host's copies, one for each depth of calls in progress. The conformance test
+`patina_net::run` runs a program on the net host, on many nodes, in two tiers: the
+interpreter, a world for each mod on each node, and the core modules on wasmi, a pool
+of instances of each mod over the host's copies, one for each depth of calls in
+progress. A program is one mod, its later versions after `// next version` lines, or
+several mods, each after a `// mod <id> uses …` line as the toy's are; a part and a
+body of several mods are named by their mod (`bells::Bell`). Its `// run:` line makes
+the nodes and says what happens: `beats`, `reload`, `release` (the next version taken
+up, each node's copies upgraded, or the release refused when an upgrade faults), `gone`
+and the `call` run last. Each beat runs every part's `on beat`, then its timers due (`on
+every 0.3s`: every whole count of beats nearest the interval the core worked out, at
+ten beats a second), then the paused calls due, mod by mod. The conformance test
 (`crates/patina-net/tests/conformance.rs`) runs each program of `conformance/net/` on
-both and on the component itself (wasmtime), and holds the three to one transcript.
+both and on the components themselves (wasmtime), and holds the three to one
+transcript.
