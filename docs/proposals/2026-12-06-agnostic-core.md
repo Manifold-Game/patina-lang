@@ -5736,3 +5736,160 @@ and several mods and timers on the net runner.
   `engine-interop` `10a5124188`, so the records compare on outputs only). No output
   changed, so no new baseline. Manifold constructs none of the changed types and
   implements neither runner trait, so its own tests didn't run.
+
+### Stage 25: brains leave the core, the last role tables, and the editor's marks (2026-12-08)
+
+Worktree `E:/manifold-worktrees/patina-s25`, branch `exp/agnostic-s25` from `249a8dc3`,
+rebased onto the fuzzing extension (`7dcfa00e`) and then stage 24 (`5620266d`);
+Manifold in `E:/manifold-worktrees/patina-manifold-laneb`, branch `exp/agnostic-s25` from
+`40dcb55`.
+
+**1. Manifold's brains leave the core.** `patina_sema::brains` is gone: the brain file's
+types (`BrainDef`, `TreeDef`, `MemoryKindDef`, `MemoryType`, slots, targets, the merged
+brain and the archetype patches), the assets' `brains`, `trees` and `memory_kinds`, a
+unit's `brains`, `hooks` and `brain_events`, the memory typing of `recall`, `remember` and
+`forget`, and P0487 to P0489 all moved to `patina-manifold` (`src/brains.rs`,
+`src/dialect/memories.rs`, `dialect/codes.in`, `docs/reference/errors/p04.md`, with an
+example each). What the core gained instead is generic:
+
+- A host's data files' contents live in `Assets::data` (Manifold's `Brains`), merged with
+  a dependency's; a unit's host facts in its `ext` (`KindData`; Manifold's `BrainUse`,
+  hashed into the unit's shape). Manifold reaches both through extension traits
+  (`BrainAssets for Assets`, `BrainUnit for UnitSig`), as it already did for blocks.
+- `KindData::names_fn(func)` (and `UnitExt::names_fn`): the host's data names this
+  function, so a build never leaves it out (`instances::may_be_left_out`), which was
+  `brain hooks` by name.
+- `Dialect::data_refs(&Assets) -> Vec<DataRef>`: the places a host's data files name
+  the mod's code, which the language server's rename follows (was its own brain-slot
+  walk). The rename's message says "data files".
+- `HostDescription::exports`: a host's own `host.json` tables the core doesn't read,
+  whole, by name (Manifold's `brain_hooks` lives there now; `BrainHooks` and
+  `code_names` moved to Manifold).
+- `LinkInput::assets` replaces `memory_types`: the backend reads what it needs of the
+  assets itself.
+- The memory members are typed in Manifold's `call_member`, the hook that already types a
+  host member by what its arguments name.
+
+The game-word guard counted the brain words first (`00e75612`: `creature`, `brain`,
+`sense`, `memories`, `recall`, `remember`, `forget`; 122 uses, `forget` in the IR
+optimiser kept as the core's own sense), then the move took it back to 3.
+
+**2. Asset kinds as roles.** The profile's new `asset_roles` table names which asset
+kind plays `narrowed_carries` (the units a narrowed handle carries: Manifold's
+`player_component`), read by `Assets::narrowed_carry(kind, unit)`. The core names no asset
+kind now; `memory` went with the brains.
+
+**3. The reload shape's kinds.** The engine doesn't read the reload shape section
+(`PATINA_SAVE_SHAPE`; no reader in `engine-interop`), so no format change was needed:
+the profile's new `saved_kinds` table names the words for `handle` and `asset` (Manifold:
+`EntityRef`, `AssetRef`), and `reload::conversion` takes them (`HostKinds`). A host
+that names none converts no kept handle or asset. Also fixed: `words::merge` merged
+`event_roles` but never kept the result.
+
+**4. The editor's items** (Manifold's not-built list):
+
+- *Spent values* (entry 1047): the unique-value pass also says where each value is
+  spent (`unique::spent`: the place written where it is handed over, and any written
+  after). *A host's marks* (entry 415): a new hook, `Dialect::value_marks(&MarksIn)`;
+  Manifold's marks a request's values from a player's screen where the handler names
+  them and at each read until a comparison checks them (`screen_values::marks`).
+  `Analysis::value_marks(file)` merges both, asked only when an editor colours a file.
+  The language server sends each as a `variable` token with the `spent` or `unchecked`
+  modifier.
+- *The stub quick fix* (P0425, entry 2459): `trait_stub::edit` writes the trait's
+  function, its signature as the trait declares it and an empty body, as the offerer's
+  last member; `check_traits` and `check_mod` take the mod's files to place it.
+- *A fourth core item:* none. The list's other editor entry (359, completing a screen's
+  binding paths) answers from Manifold's screen check, so it is Manifold's.
+
+**5. F2, a place built in code.** `Vec3(x: 1.5m, y: 0m, z: -2m)` builds the type the
+profile gives the `place` role, by its name, one distance per axis (a bare `0` is any
+quantity's), as the `cell` role's type is built from ints. Proved by the toy's
+`conformance/core/places.pta` and Manifold's
+`place_settings.rs::code_builds_a_place_from_three_distances` (the port's ring, run).
+
+**6. `Coins.zero` in code** (the audit's D34, and the fuzzer's): read anywhere but a
+var's starting value, a conserved type's `zero` was P0203, "there is nothing called
+`Coins` here". It is now P0701, the code the reference names, saying it is only a var's
+starting value and that `c.split(0)` gives an empty amount from one the code holds; any
+other member of the type is P0206. The toy's mistake `zero_in_code` and a second P0701
+example in the catalogue show it.
+
+**Calls made overnight:**
+
+1. **Brains move through the core's generic stores**, not a brain hook: asset data, a
+   unit's `ext`, `exports`, with Manifold's extension traits over them. Any host's
+   data-driven AI would use the same three.
+2. **New hooks only where the question is host-neutral:** `data_refs` (what a rename
+   follows), `value_marks` (what an editor marks), `names_fn` (what a build keeps). Each
+   is asked by a core feature that has no Manifold in it.
+3. **`exports` keeps a host's own tables whole** rather than a typed field per host
+   need: the core never reads them.
+4. **The asset role is named for the rule, `narrowed_carries`**, not for Manifold's
+   players.
+5. **`saved_kinds` is a role table, not a format change**, since no engine reads the
+   reload shape; its words stay the host's.
+6. **The place constructor is the `place` role's**, not `types.type_calls` (which calls
+   a type's functions) nor Manifold's prelude (which has no constructors): a host with a
+   place role gets it, with distance axes, the same as a setting's default.
+7. **The modifiers are named for what the checker knows** (`spent`, `unchecked`), not
+   `screenValue`: a host-neutral legend. Only token modifiers: the `Unnecessary` hint
+   fallback is deferred (it would work the marks out on every check).
+8. **The stub's body is empty, not failing:** the language has no "not written yet"
+   statement, and a body that faults at run time would hide the gap until play; an empty
+   body gives a check error at the one place left to fill (or none, for a function that
+   gives nothing back).
+9. **The marks are worked out on request** from the kept analysis, not cached with the
+   check: the build pays nothing for them.
+10. **`words::merge`'s dropped `event_roles` fixed** in passing.
+11. **`Coins.zero` stays a starting value, with the code the reference names**, rather
+    than becoming a value anywhere: an empty amount made from nothing would need every
+    backend's ledger to take a mint of nothing (Manifold's engine's included), a change
+    across repositories for what `split(0)` already gives.
+12. **No new oracle baseline:** the capture differs from `baseline-7f714520.json` in no
+    case; Manifold's moved brain messages kept their words.
+
+**Deferred:**
+
+- The `Unnecessary`-tag fallback for editors without custom modifiers (above).
+- Manifold's decisions 415, 1047 and 2459 stay `not-built` in its proofs until an editor
+  (the Studio's) colours the modifiers; its not-built page says what is built.
+- Manifold's `tools/split_tests.py --check` stops on an untracked `enki/` checkout in
+  that worktree (`enki/enki/src/server/mod.rs`), not on anything tracked.
+
+**Commits** (core, on `exp/agnostic-s25`, rebased onto `exp/agnostic-core` 5620266d,
+stage 24's head, not pushed): `b55e3e6a` syntax: the game-word guard counts Manifold's
+brain words; `c0445c60` sema, host, db, lsp: brains leave the core, asset kinds and saved
+kinds become profile roles; `89b03dbb` sema: a host's place type is built from
+distances; `d141bdca` lsp: spent and unchecked values marked for the editor, and P0425's
+fix; `a71149b0` format; `c5b070e5` decisions: the reload decision's proof; `399ebe6e`
+docs: hosts.md and the status page; `cea4799c` sema: `Coins.zero` in code is P0701; and
+this log.
+
+**Verification:**
+
+- `cargo test --workspace --no-fail-fast` once, after the rebase onto stage 24: 120 test
+  binaries, 598 passed, 0 failed, 1 ignored (stage 24's doc example). Earlier runs on
+  `249a8dc3` and `7dcfa00e` found one failure, the reload decision's proof naming the
+  renamed test, fixed (`c5b070e5`). While iterating: the toy's conformance, reference,
+  decisions and editor tests; patina-lsp and patina-db.
+- clippy `-D warnings` (`--all-targets`) on patina-sema, -db, -lsp, -host, -toy,
+  -backend, -interp, -syntax and -depth; `cargo fmt --all`; `split_tests --check`;
+  `git diff --check`: clean.
+- The game-word guard: 122 before (the brain words counted, `b55e3e6a`), 3 after.
+- Codes with no example: 14 of 270 (17 of 273 before; P0487 to P0489 moved to Manifold
+  with an example each).
+- The oracle, once on the final core: Manifold's release CLI (`40dcb55` with this stage's
+  Manifold changes) built on this core through `tools/link-core.sh`, against
+  `baseline-7f714520.json`: no difference in 261 cases (the engine input is
+  `engine-interop` `10a5124188`, so the records compare on outputs only). Also no
+  difference before each rebase. No new baseline.
+- Manifold, on the linked core: `cargo test --no-fail-fast -p patina-manifold -p
+  patina-manifold-db-tests`, 232 test binaries, 1,757 passed, 0 failed (the reference
+  index was regenerated for P0701's new source file; it was the one failure of the
+  first run); `patina`'s `lsp_tokens`, 3 passed; clippy `-D warnings` on patina-manifold,
+  -db-tests, patina, patina-corpus and -ir-tests; `cargo check --workspace
+  --all-targets`. Its full workspace and e2e/manifold didn't run (no format the engine
+  reads changed).
+- Manifold commits on its `exp/agnostic-s25`, pinned by hand (rev lines only) to this
+  log's commit, which is not pushed.

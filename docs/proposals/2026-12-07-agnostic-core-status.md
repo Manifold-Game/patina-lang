@@ -17,7 +17,7 @@ guard (122 uses in the core) and took them all out.
 
 | | Where | Proof |
 |---|---|---|
-| Core language | `patina-lang`, branch `exp/agnostic-core` | `cargo test --workspace`: 573 tests, the reference and catalogue test and the toy's conformance among them |
+| Core language | `patina-lang`, branch `exp/agnostic-core` | `cargo test --workspace`: 598 tests (stage 25), the reference and catalogue test and the toy's conformance among them |
 | Net host | `hosts/net`, `crates/patina-net` | the error catalogue's examples that need a host of instances, a local side, replication, rollback, records, input or a host that lacks the toy's print, random numbers and ledger, built by the reference test |
 | Toy host | `hosts/toy` (`patina` binary) | the programs and deliberate mistakes in `conformance/core`, run on the interpreter, on wasmi and as a wasmtime component, with identical results |
 | Bevy host | `Manifold-Game/patina-bevy`, branch `exp/agnostic-core`, pins the core by rev (Bevy 0.20.1 on Rust 1.97) | 24 tests (3 ignored): scripts as components, several on an entity, another entity's scripts, `Transform` fields, time, input, spawning, waits, a stopped runaway loop, signals, swapped code |
