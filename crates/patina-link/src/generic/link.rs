@@ -15,7 +15,7 @@ use super::events::Events;
 use super::keep::{self, Keeping, Tasks};
 use super::paused::{self, Paused};
 use super::releases::{self, Releases};
-use super::{DEBUG_SECTION, GenericBackend, calls, find, guest, remote, undo};
+use super::{DEBUG_SECTION, GenericBackend, calls, find, guest, ledger, remote, undo};
 use crate::{abi, frames, rewrite, scan, start};
 
 /// The compiler, as the module's name section and its debug section name it.
@@ -49,7 +49,7 @@ pub(super) fn link(be: &GenericBackend, input: &LinkInput<'_>) -> Result<Linked,
     m.files = input.files.clone();
     let units = input.units;
     guest::check_persisted(units, be.guest.persist.as_ref())?;
-    crate::state::check(units)?;
+    crate::state::check(units, be.ledger.is_some())?;
     let releases = Releases::of(input, be.guest.persist.as_ref());
     let keeping = Keeping::of(be, &mut m, &releases);
     let layouts: Vec<FrameLayout> = units.iter().map(frame::layout).collect();
@@ -206,6 +206,12 @@ pub(super) fn link(be: &GenericBackend, input: &LinkInput<'_>) -> Result<Linked,
     m.functions.extend(glue);
     m.imports.extend(imports);
 
+    // Each op on a conserved value a call of the ledger's, and each nested run a
+    // transaction of it.
+    if let Some(lg) = &be.ledger {
+        ledger::lower(&mut m, lg);
+        m.imports.extend(lg.imports());
+    }
     let cancel = be
         .tasks
         .as_ref()
@@ -365,7 +371,10 @@ fn host_inst(
             ));
         }
         Inst::Conserved { .. } => {
-            return Err("the generic backend keeps no conserved values".into());
+            return Err(
+                "the generic backend keeps conserved values only in a host's ledger (`guest.ledger`)"
+                    .into(),
+            );
         }
         other => out.push(other),
     }
@@ -478,6 +487,10 @@ impl Around<'_> {
     /// `body` sets) is true: else what it raised isn't heard, its persisted vars
     /// aren't saved and its units' state isn't kept, so the run changed nothing. A
     /// served call that failed is undone so.
+    ///
+    /// On a host with a ledger the run is its transaction ([`ledger`]): begun first,
+    /// and ended after the handlers of what it raised, before anything is kept, so a
+    /// run the ledger refuses (it still holds a value) traps and keeps nothing.
     fn around_kept_if(
         &self,
         b: &mut FnBuilder,
@@ -490,6 +503,10 @@ impl Around<'_> {
         self.events.clear(b);
         if self.paused.is_some() {
             b.call_fn(paused::CLEAR, vec![], &[]);
+        }
+        let ledger = self.be.ledger.as_ref();
+        if let Some(lg) = ledger {
+            lg.begin(b);
         }
         let ctx = b.call_fn(FRAMES, vec![], &[ValTy::I32])[0];
         if let Some(g) = self.run_ctx {
@@ -509,6 +526,9 @@ impl Around<'_> {
         let carried = started.carried();
         let keep = |b: &mut FnBuilder, m: &mut Module| {
             self.events.hear_all(b, l(ctx), handle, carried.as_ref());
+            if let Some(lg) = ledger {
+                lg.end(b, i32c(1));
+            }
             let persist = self.be.guest.persist.as_ref();
             guest::save_persisted(b, m, ctx, self.units, self.layouts, persist);
             releases::save_versions(b, m, self.units, self.releases, persist);
@@ -517,9 +537,10 @@ impl Around<'_> {
             }
             self.keeping.end(b, m, &scope, &started);
         };
-        match kept {
-            None => keep(b, m),
-            Some(k) => b.if_(l(k), |b| keep(b, m)),
+        match (kept, ledger) {
+            (None, _) => keep(b, m),
+            (Some(k), None) => b.if_(l(k), |b| keep(b, m)),
+            (Some(k), Some(lg)) => b.if_else(l(k), |b| keep(b, m), |b| lg.undo(b)),
         }
         b.call_fn(runtime::RESET, vec![], &[]);
     }

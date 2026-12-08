@@ -112,6 +112,7 @@ fn the_backend_says_what_it_cant_carry() {
         Lack::Finding,
         Lack::FindingNear,
         Lack::KeptVars,
+        Lack::KeptUnique,
         Lack::Upgrades,
     ] {
         assert!(limits.lacks(lack), "{lack:?}");
@@ -135,7 +136,7 @@ thing Purse {
 ";
     assert_eq!(
         errors(HOST_JSON, script),
-        ["2:6 P0983 `Gems` is a conserved type, and this host keeps none"],
+        ["2:6 P0983 `Gems` is a conserved type, and this host keeps no ledger to keep one in"],
     );
 }
 
@@ -184,5 +185,96 @@ thing Counter {
     assert_eq!(
         errors(&with_saved, script),
         ["3:14 P0987 `Counter.count` is marked `kept`, and this host has no store to keep it in"],
+    );
+}
+
+/// The ledger interface a host names in `guest.ledger`, with `take` of the shape
+/// `take` gives.
+fn ledger_wit(take: &str) -> String {
+    WIT.replace(
+        "world guest {",
+        &format!(
+            "interface ledger {{
+    begin: func();
+    end: func(keep: bool) -> bool;
+    mint: func(kind: string, count: s64, reason: string) -> u32;
+    take: func(handle: u64, cell: string, count: s64) -> {take};
+    put: func(handle: u64, cell: string, held: u32);
+    value: func(handle: u64, cell: string) -> s64;
+    split: func(held: u32, count: s64) -> option<u32>;
+    merge: func(into: u32, other: u32);
+    burn: func(held: u32, reason: string);
+    held-value: func(held: u32) -> s64;
+}}
+
+world guest {{
+    import ledger;"
+        ),
+    )
+}
+
+/// The test host, keeping a ledger of the WIT `wit`.
+fn with_ledger(wit: &str) -> Result<GenericBackend, String> {
+    let host_json = HOST_JSON.replace(
+        r#""print": "Console.print""#,
+        r#""print": "Console.print",
+    "ledger": "test:limits/ledger""#,
+    );
+    let wit = WitSources {
+        packages: vec![(
+            "limits".into(),
+            vec![("limits/limits.wit".into(), wit.into())],
+        )],
+    };
+    let bundle = HostBundle::from_texts(&host_json, None, None, wit).expect("the bundle");
+    let prelude = PreludeSource {
+        name: "limits.pta".into(),
+        text: PRELUDE.into(),
+    };
+    GenericBackend::new("limits", bundle, prelude)
+}
+
+#[test]
+fn a_ledger_keeps_amounts_and_unique_values() {
+    let be = with_ledger(&ledger_wit("option<u32>")).expect("the host loads");
+    assert!(!be.limits().lacks(Lack::Conserved));
+    assert!(!be.limits().lacks(Lack::KeptUnique));
+    assert!(
+        be.limits().lacks(Lack::KeptVars),
+        "a trait value still isn't kept"
+    );
+    let script = "
+coin Gems
+
+thing Purse {
+    var gems: Gems = Gems.zero
+    var boxes: [int: Gems] = [:]
+
+    fn fill() {
+        gems.merge(Gems.mint(3, reason: \"found\"))
+    }
+}
+";
+    let mut db = patina_db::Db::new(Arc::new(be));
+    db.set_file("scripts/main.pta", script.into());
+    let build = db.build("main", &ShapeLedger::default());
+    let errors: Vec<_> = build.diagnostics.iter().filter(|d| d.is_error()).collect();
+    assert!(errors.is_empty(), "{errors:?}");
+    let linked = build.linked.expect("a script that checks links");
+    let imports = String::from_utf8_lossy(&linked.core).into_owned();
+    assert!(
+        imports.contains("test:limits/ledger@0.1.0"),
+        "the module imports the ledger"
+    );
+}
+
+#[test]
+fn a_ledger_of_the_wrong_shape_is_refused_when_the_host_loads() {
+    let Err(why) = with_ledger(&ledger_wit("s64")) else {
+        panic!("a ledger whose `take` gives no option loads");
+    };
+    assert!(
+        why.contains("`guest.ledger.take`") && why.contains("option<u32>"),
+        "{why}"
     );
 }

@@ -45,27 +45,33 @@ pub const FIND: &str = "patina.state.find";
 /// A record's bytes before its own: its key and its length.
 pub const RECORD_HEAD: i32 = 12;
 
-/// Whether a var of type `ty` can be kept as bytes, or why not.
+/// Whether a var of type `ty` can be kept as bytes, or why not, on a host that
+/// keeps a ledger or not (`ledger`): with one, an amount is in its cell and only its
+/// place is in the bytes, and a unique struct's plain fields are kept as a struct's.
 ///
 /// The rule is the checker's ([`patina_sema::limits::kept_between_runs`]), which
 /// refuses such a var where it is declared on a host whose backend keeps state so.
-pub fn keepable(ty: Ty) -> Result<(), String> {
-    if patina_sema::limits::kept_between_runs(ty) {
+pub fn keepable(ty: Ty, ledger: bool) -> Result<(), String> {
+    if patina_sema::limits::kept_between_runs(ty, ledger) {
         Ok(())
     } else {
         Err(format!(
-            "a var of type `{ty}` can't be kept between runs by this backend: it keeps \
-             numbers, quantities, bools, strings, enums, structs, entities, optionals, \
-             lists and maps of these, and host handles and vectors"
+            "a var of type `{ty}` can't be kept between runs by this backend: it keeps              numbers, quantities, bools, strings, enums, structs, entities, optionals,              lists and maps of these, and host handles and vectors{}",
+            if ledger {
+                ", and amounts and unique values as a var's own value or a map's value"
+            } else {
+                ""
+            }
         ))
     }
 }
 
-/// That every var of `units` can be kept, or the first that can't, named.
-pub fn check(units: &[UnitSig]) -> Result<(), String> {
+/// That every var of `units` can be kept, on a host that keeps a ledger or not, or
+/// the first that can't, named.
+pub fn check(units: &[UnitSig], ledger: bool) -> Result<(), String> {
     for u in units {
         for v in &u.vars {
-            keepable(v.ty).map_err(|e| format!("`{}.{}`: {e}", u.name, v.name))?;
+            keepable(v.ty, ledger).map_err(|e| format!("`{}.{}`: {e}", u.name, v.name))?;
         }
     }
     Ok(())

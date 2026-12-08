@@ -158,6 +158,14 @@ pub struct Guest {
     /// How the host finds carriers (`host.json`'s `guest.find`): every carrier of a
     /// unit, and those near a place. `None` for a host that finds none.
     pub find: Option<GuestFind>,
+    /// The host's ledger (`host.json`'s `guest.ledger`, an interface as
+    /// `package/interface`, `toy:host/ledger`): where conserved amounts and the
+    /// unique values a var keeps are kept, by cell, and how a run changes them as a
+    /// transaction. Its functions, by name: `begin`, `end`, `mint`, `take`, `put`,
+    /// `value`, `split`, `merge`, `burn` and `held-value`, each of the shape
+    /// `patina_link::generic::ledger` checks. `None` for a host that keeps none, whose
+    /// mods can't declare an amount or keep a unique value in a var.
+    pub ledger: Option<String>,
 }
 
 /// How a host built by the generic backend finds carriers (`host.json`'s
@@ -567,6 +575,10 @@ impl HostDescription {
                     .and_then(|v| v.as_str())
                     .map(str::to_string),
                 find: guest.get("find").map(guest_find),
+                ledger: guest
+                    .get("ledger")
+                    .and_then(|v| v.as_str())
+                    .map(str::to_string),
             });
         }
         if let Some(features) = j["features"].as_object() {

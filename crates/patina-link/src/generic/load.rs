@@ -31,6 +31,8 @@ pub(super) struct Loaded {
     pub random: Option<patina_wasm::abi::CoreSig>,
     /// How the host finds carriers (`guest.find`).
     pub find: super::find::FindCalls,
+    /// The host's ledger (`guest.ledger`).
+    pub ledger: Option<super::ledger::LedgerCalls>,
 }
 
 pub(super) fn load(bundle: &HostBundle, source: &PreludeSource) -> Result<Loaded, String> {
@@ -143,6 +145,11 @@ pub(super) fn load(bundle: &HostBundle, source: &PreludeSource) -> Result<Loaded
         None => super::find::FindCalls::default(),
         Some(f) => super::find::find_calls(&resolve, f, &d.contract_version)?,
     };
+    let ledger = guest
+        .ledger
+        .as_deref()
+        .map(|i| super::ledger::ledger_calls(&resolve, i, &d.contract_version))
+        .transpose()?;
     prelude.limits = super::limits(&super::Declared {
         calls: &calls,
         instances: instances.is_some(),
@@ -150,6 +157,7 @@ pub(super) fn load(bundle: &HostBundle, source: &PreludeSource) -> Result<Loaded
         mods: &mods,
         random: random.is_some(),
         find: &find,
+        ledger: ledger.is_some(),
     });
     Ok(Loaded {
         prelude,
@@ -165,6 +173,7 @@ pub(super) fn load(bundle: &HostBundle, source: &PreludeSource) -> Result<Loaded
         mods,
         random,
         find,
+        ledger,
     })
 }
 

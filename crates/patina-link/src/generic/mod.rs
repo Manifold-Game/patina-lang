@@ -61,12 +61,17 @@
 //! - on a host that names `guest.mods`, mods work together ([`calls`]): a call into a
 //!   dependency's function goes through the host to the mod that serves it, a call
 //!   through a trait reaches whichever mod's unit offers it, `world.all(Opens)` and
-//!   `other.Opens?` find offers through the host, and `if mod` asks it.
+//!   `other.Opens?` find offers through the host, and `if mod` asks it;
+//! - on a host that names `guest.ledger`, conserved amounts are kept in the host's
+//!   ledger, by cell, and every run is a transaction of it, a call that can fail one
+//!   inside it ([`ledger`]); a var keeps an amount, and a unique struct's plain
+//!   fields.
 //!
-//! What it doesn't do yet: a wait for another carrier's event, conserved values,
-//! vars beyond plain values, finding what offers a trait by distance, upgrades on a
-//! host of instances or without `guest.persist`, and, on a host whose `guest` names
-//! no `mods`, calls into another mod ([`calls`]). It says so in the prelude it
+//! What it doesn't do yet: a wait for another carrier's event, vars beyond plain
+//! values (and, without `guest.ledger`, amounts and unique values), finding what
+//! offers a trait by distance, upgrades on a host of instances or without
+//! `guest.persist`, and, on a host whose `guest` names no `mods`, calls into another
+//! mod ([`calls`]). It says so in the prelude it
 //! gives the checker ([`limits`]), which refuses each where it is written; the
 //! link's own refusals stay, for a script that reached it anyway (a compiler bug).
 
@@ -75,6 +80,7 @@ mod events;
 pub mod find;
 pub mod guest;
 mod keep;
+pub mod ledger;
 mod link;
 mod load;
 mod members;
@@ -186,6 +192,8 @@ pub struct GenericBackend {
     random: Option<patina_wasm::abi::CoreSig>,
     /// How the host finds carriers (`guest.find`).
     find: find::FindCalls,
+    /// The host's ledger, which keeps conserved amounts (`guest.ledger`).
+    ledger: Option<ledger::LedgerCalls>,
 }
 
 impl GenericBackend {
@@ -216,6 +224,7 @@ impl GenericBackend {
             mods: loaded.mods,
             random: loaded.random,
             find: loaded.find,
+            ledger: loaded.ledger,
         })
     }
 
@@ -257,12 +266,15 @@ pub(super) struct Declared<'a> {
     pub random: bool,
     /// How it finds carriers (`guest.find`).
     pub find: &'a find::FindCalls,
+    /// It keeps a ledger (`guest.ledger`).
+    pub ledger: bool,
 }
 
 /// What the generic backend can't carry for a host that declares `d`. Always: waits
 /// on another carrier's events ([`paused`] wakes a wait on the run's own carrier's
-/// events and on the events the host fires), conserved amounts, vars beyond plain
-/// values, finding what offers a trait by distance, and hearing another mod's event.
+/// events and on the events the host fires), vars beyond plain values, finding what
+/// offers a trait by distance, and hearing another mod's event. Conserved amounts and
+/// vars that keep a unique value without `guest.ledger`.
 /// On a host that keeps no instances, reaching a unit on another carrier (it keeps
 /// one copy of each unit); on one that does, or keeps no persisted vars, upgrades. Finding every carrier of a unit without
 /// `guest.find.all`, and by distance without `guest.find.near`; `random` without
@@ -276,7 +288,6 @@ pub(super) fn limits(d: &Declared<'_>) -> Limits {
     let mut lacks: BTreeSet<Lack> = [
         Lack::CarrierEventWaits,
         Lack::CarrierCallWaits,
-        Lack::Conserved,
         Lack::KeptVars,
         // `guest.mods.things` lists offers, not places.
         Lack::TraitsNear,
@@ -293,6 +304,8 @@ pub(super) fn limits(d: &Declared<'_>) -> Limits {
         (d.find.all.is_none(), Lack::Finding),
         (d.find.near.is_none(), Lack::FindingNear),
         (!d.random, Lack::Random),
+        (!d.ledger, Lack::Conserved),
+        (!d.ledger, Lack::KeptUnique),
         (!d.tasks, Lack::Pausing),
         (!d.tasks, Lack::EventWaits),
         (d.calls.print.is_none(), Lack::Printing),

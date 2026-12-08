@@ -1,9 +1,9 @@
 //! What a host's backend can't carry of the language, refused where it is written.
 //!
 //! The language is every host's, but a backend may not carry all of it. The generic
-//! backend that data-only hosts link with keeps no conserved amounts, draws no random
-//! numbers and wakes no wait on an event, and a host whose `host.json` names no
-//! `guest.tasks` resumes no paused call. A backend says what it can't carry in
+//! backend that data-only hosts link with keeps no conserved amounts without a ledger
+//! (`guest.ledger`), draws no random numbers without a draw (`guest.random`), and
+//! resumes no paused call without `guest.tasks`. A backend says what it can't carry in
 //! [`Limits`], which it puts in the prelude it gives the checker
 //! ([`crate::HostPrelude::limits`]). The checker then refuses each use where it is
 //! written, with a code of its own (P0980 to P0989), so a script its host wouldn't link
@@ -23,12 +23,12 @@
 //! | P0980 | code that pauses (`wait`, `wait first`, a call of a function that waits) | the `wait` |
 //! | P0981 | a wait on an event, or on another carrier's event | the event |
 //! | P0982 | `random(…)`, once nothing else is wrong with the call | the call |
-//! | P0983 | a conserved amount type | its declaration |
+//! | P0983 | a conserved amount type, on a host that keeps no ledger | its declaration |
 //! | P0984 | a call into another mod | the function's name |
 //! | P0984 | a unit on another carrier: a call or var of it, or asking whether a carrier has it (`?`, `with`) | the call's name, or what asks |
 //! | P0984 | `if mod`, on a host that doesn't say which mods are loaded | the mod's name |
 //! | P0984 | a handler of another mod's event, on a host that tells a mod only its own | the event |
-//! | P0985 | a var whose value the backend can't keep between runs (a unique value) | the var |
+//! | P0985 | a var whose value the backend can't keep between runs (a unique value, without a ledger) | the var |
 //! | P0986 | an `upgrade(old)`, once nothing else is wrong with it | the `upgrade` |
 //! | P0987 | a persisted var of a type the host doesn't keep | the var |
 //! | P0988 | `print(…)` on a host with nowhere to print | the call |
@@ -67,7 +67,8 @@ pub enum Lack {
     CarrierCallWaits,
     /// `random(in:)` and `random(from:)` (P0982). The host draws no numbers.
     Random,
-    /// A conserved amount type (P0983). The host keeps no amounts.
+    /// A conserved amount type (P0983). The host keeps no ledger to keep amounts in
+    /// (the generic backend's `guest.ledger`).
     Conserved,
     /// A call into another mod's code (P0984). The host links one mod's component
     /// alone.
@@ -91,9 +92,14 @@ pub enum Lack {
     TraitsNear,
     /// A var whose value the backend keeps between runs only if it is plain (P0985):
     /// numbers, quantities, bools, strings, enums, structs, entities, optionals, lists
-    /// and maps of these, host handles and the host's points and number layouts. A unique
-    /// value is not, alone or held in a list, a map, a struct or an optional.
+    /// and maps of these, host handles and the host's points and number layouts, and,
+    /// on a host that keeps a ledger, the unique values [`kept_between_runs`] names.
     KeptVars,
+    /// A var that keeps a unique value between runs (P0985): an amount or a unique
+    /// struct, alone or in a list, a map, a struct or an optional. The host keeps no
+    /// ledger (the generic backend's `guest.ledger`), which is where an amount's
+    /// count is kept, outside the module's bytes.
+    KeptUnique,
     /// `upgrade(old)` (P0986). The host saves no older copy for one to read.
     Upgrades,
     /// `print(…)` (P0988). The host names nowhere a printed line goes.
@@ -168,8 +174,35 @@ pub fn holds_unique(ty: Ty) -> bool {
 /// plain values ([`Lack::KeptVars`]): the generic backend's state codec, whose
 /// `patina_link::state::keepable` is this rule. A host's flat layout of whole numbers
 /// and floats is kept at the top of a var, slot by slot; points and handles anywhere.
-pub fn kept_between_runs(ty: Ty) -> bool {
-    kept_flat(ty) || kept_anywhere(ty)
+///
+/// On a host that keeps a ledger (`ledger`; [`Lack::KeptUnique`] lifted), unique
+/// values are kept too, where the lowering gives their amounts a cell: an amount as
+/// a var's own value (its cell is the var's, `Bank.vault`), and a map's values,
+/// whose amounts are each in the entry's cell (`Bank.boxes/7`). A unique struct's
+/// plain fields are kept as a struct's are, wherever a struct is: only the checker
+/// conserves a unique struct of plain values, so it needs no cell. An amount
+/// anywhere else (in a list, an optional, a struct the var holds itself) has no
+/// cell, and isn't kept.
+pub fn kept_between_runs(ty: Ty, ledger: bool) -> bool {
+    if kept_flat(ty) {
+        return true;
+    }
+    match ty {
+        _ if !ledger => kept_anywhere(ty),
+        Ty::Conserved(_) => true,
+        Ty::Map(kv) => kept_where(kv.0, true) && kept_in_row(kv.1),
+        t => kept_where(t, true),
+    }
+}
+
+/// Whether a map's value of type `ty` is kept on a host with a ledger: an amount in
+/// it is in the entry's cell, and the rest is kept as [`kept_where`] keeps it.
+fn kept_in_row(ty: Ty) -> bool {
+    match ty {
+        Ty::Conserved(_) => true,
+        Ty::Struct(s) => s.fields.iter().all(|(_, t)| kept_in_row(*t)),
+        t => kept_where(t, true),
+    }
 }
 
 /// A host's flat layout that isn't unique and whose slots are 64-bit numbers.
@@ -184,6 +217,13 @@ fn kept_flat(ty: Ty) -> bool {
 /// Whether a value of type `ty` is kept wherever it stands: in a list, a map, a
 /// struct's field or an optional too (the generic backend's cell codecs).
 pub fn kept_anywhere(ty: Ty) -> bool {
+    kept_where(ty, false)
+}
+
+/// [`kept_anywhere`], a unique struct of plain values kept too when `sole`: its
+/// fields are bytes like any struct's, and the checker keeps it from being copied.
+fn kept_where(ty: Ty, sole: bool) -> bool {
+    let kept = |t: Ty| kept_where(t, sole);
     match ty {
         Ty::Int
         | Ty::Float
@@ -205,14 +245,14 @@ pub fn kept_anywhere(ty: Ty) -> bool {
         // earlier run is now (`patina.var.entity.found`).
         t if t.is_carrier() => true,
         Ty::Host(h) => h.repr == Repr::Handle || ty.is_float_vector(),
-        Ty::Struct(s) => !s.unique && s.fields.iter().all(|(_, t)| kept_anywhere(*t)),
+        Ty::Struct(s) => (sole || !s.unique) && s.fields.iter().all(|(_, t)| kept(*t)),
         Ty::Payload(p) => p
             .cases
             .iter()
-            .all(|(_, fields)| fields.iter().all(|(_, t)| kept_anywhere(*t))),
-        Ty::Opt(t) => kept_anywhere(*t),
-        Ty::List(t) => kept_anywhere(*t),
-        Ty::Map(kv) => kept_anywhere(kv.0) && kept_anywhere(kv.1),
+            .all(|(_, fields)| fields.iter().all(|(_, t)| kept(*t))),
+        Ty::Opt(t) => kept(*t),
+        Ty::List(t) => kept(*t),
+        Ty::Map(kv) => kept(kv.0) && kept(kv.1),
         _ => false,
     }
 }
@@ -282,7 +322,9 @@ pub fn refusal(lack: Lack, at: TextRange, what: &str) -> Option<Diagnostic> {
             format!("this host saves no older copy of `{what}`, so its `upgrade` would never run"),
         )
         .help("leave the upgrade out: a var starts at its starting value"),
-        Lack::Conserved | Lack::KeptVars | Lack::CarrierCallWaits => return None,
+        Lack::Conserved | Lack::KeptVars | Lack::KeptUnique | Lack::CarrierCallWaits => {
+            return None;
+        }
     })
 }
 
@@ -450,7 +492,9 @@ pub fn check_mod(
                 Diagnostic::error(
                     "P0983",
                     *at,
-                    format!("`{name}` is a conserved type, and this host keeps none"),
+                    format!(
+                        "`{name}` is a conserved type, and this host keeps no ledger to keep one in"
+                    ),
                 )
                 .help("count it in an `int` var, which is copied and added like any number"),
             ));
@@ -483,8 +527,23 @@ fn var_refusal(
     if v.ty.is_error() {
         return None;
     }
-    if limits.lacks(Lack::KeptVars) && !kept_between_runs(v.ty) {
-        let d = if holds_unique(v.ty) {
+    let ledger = !limits.lacks(Lack::KeptUnique);
+    let kept = match limits.lacks(Lack::KeptVars) {
+        true => kept_between_runs(v.ty, ledger),
+        false => ledger || !holds_unique(v.ty),
+    };
+    if !kept {
+        let d = if holds_unique(v.ty) && ledger {
+            Diagnostic::error(
+                "P0985",
+                v.name_range,
+                format!(
+                    "`{}` would keep a unique value as `{}`, and this host's ledger keeps one only as a var's own value or a map's value",
+                    v.name, v.ty
+                ),
+            )
+            .help("keep it in a var of its own type, or in a map by a key (`[int: Coins]`)")
+        } else if holds_unique(v.ty) {
             Diagnostic::error(
                 "P0985",
                 v.name_range,

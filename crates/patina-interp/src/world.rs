@@ -58,6 +58,12 @@ pub struct Task {
 /// arguments and the memory; `None` leaves the default (zeros).
 pub type HostHook = Box<dyn FnMut(&str, &[Val], &mut Memory) -> Option<Vec<Val>>>;
 
+/// Answers an op on a conserved value in place of the world's own cells
+/// ([`Stub::ledger`]): the op, its values (as [`patina_ir::Inst::Conserved`] lists
+/// them) and the memory its text is in; what it gives, or its trap.
+pub type LedgerHook =
+    Box<dyn FnMut(&patina_ir::ConservedOp, &[Val], &Memory) -> Result<Vec<Val>, Trap>>;
+
 /// Whether the entity with a handle carries a unit of the mod, by its name.
 pub type HasHook = Box<dyn FnMut(&str, i64) -> bool>;
 
@@ -163,6 +169,10 @@ pub struct Stub<'h> {
     pub again: Option<Box<dyn FnMut(i64) -> Option<i64>>>,
     pub hook: Option<HostHook>,
     pub conserved: ConservedCells,
+    /// Answers the ops on conserved values instead of [`Stub::conserved`]: how a
+    /// host built on this world keeps them in its own ledger, with its own undo (the
+    /// nested runs' marks reach it through [`Stub::hook`]). None by default.
+    pub ledger: Option<LedgerHook>,
     /// The unit a run's code is about: its values and draws [B2, T4].
     pub cell: Cell,
     /// Answers the host's own ops ([`patina_ir::host_ops`]) beside `random(in:)`,
@@ -511,6 +521,11 @@ impl Host for Stub<'_> {
                 self.event(format!("emit:{unit}.{event}"), args);
                 Ok(vec![])
             }
+            Inst::Conserved { op, .. } if self.ledger.is_some() => {
+                self.event(format!("conserved:{op:?}"), args);
+                let answer = self.ledger.as_mut().expect("the arm's guard");
+                answer(op, args, mem)
+            }
             Inst::Conserved { op, .. } => self.conserved(mem, op, args),
             Inst::HostOp { op, .. } => self.host_op(op, args, results),
             // A nested run's marks: a scripted host that keeps state of its own
@@ -718,6 +733,7 @@ impl<'m> World<'m> {
             players: Box::new(|_| None),
             again: None,
             hook: None,
+            ledger: None,
             conserved: ConservedCells::default(),
             cell: Cell::default(),
             ops: None,
