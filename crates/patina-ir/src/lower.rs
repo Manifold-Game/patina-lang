@@ -8817,7 +8817,11 @@ pub mod task_rt {
     /// `() -> (site, locals_ptr)`: the frame being resumed, and move to the next.
     pub const NEXT_FRAME: &str = "patina.task.next_frame";
     /// `(function, site, layout, ptr, len)`: push this call's frame (innermost first).
+    /// A push past [`MAX_FRAMES`] fails the run: calls that wait nest 32 deep at most.
     pub const PUSH_FRAME: &str = "patina.task.push_frame";
+    /// The most frames a paused call's stack holds: the call that would make one
+    /// more fails the run at that call.
+    pub const MAX_FRAMES: i32 = 32;
     /// `() -> i32`: the task is being cancelled.
     pub const CANCELLING: &str = "patina.task.cancelling";
     pub const SET_CANCELLING: &str = "patina.task.set_cancelling";

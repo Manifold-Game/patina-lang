@@ -95,7 +95,9 @@ fn transcript(src: &str) -> Result<String, String> {
 
     let (mut cores, mut components) = (Vec::new(), Vec::new());
     for (text, version) in texts.iter().zip(&versions) {
-        let built = patina_toy::build::build("core", &[("scripts/main.pta".into(), text.clone())])
+        // At the front end's path, so a file's top-level unit has one name in both.
+        let file = patina_interp::front::FILE;
+        let built = patina_toy::build::build("core", &[(file.into(), text.clone())])
             .map_err(|d| format!("the build: {}", render(text, &d)))?;
         assert_eq!(
             Schedule::of(&built.units)?,

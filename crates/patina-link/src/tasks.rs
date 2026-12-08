@@ -41,8 +41,8 @@ pub const WATCHES_AT: i32 = 56;
 pub const MAX_WATCHES: i32 = 16;
 /// How many bytes a frame takes: function, site, layout, locals pointer, length.
 pub const FRAME: i32 = 24;
-/// The most frames a paused call's stack holds.
-pub const MAX_FRAMES: i32 = 32;
+/// The most frames a paused call's stack holds ([`task_rt::MAX_FRAMES`]).
+pub const MAX_FRAMES: i32 = task_rt::MAX_FRAMES;
 
 /// How the task runtime is made for a mod.
 #[derive(Clone, Copy, Debug)]
