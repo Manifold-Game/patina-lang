@@ -11102,9 +11102,15 @@ impl Cx<'_> {
         // A function of it that waits: a call that pauses on the other carrier.
         let waits = call.is_some() && unit.func(&n.text).is_some_and(|(_, f)| f.waits);
         let x = self.remote_call_checked(receiver, ci, n, call, range, how);
-        let lack = match module {
-            Some(_) => crate::limits::Lack::ModCalls,
-            None => crate::limits::Lack::OtherCarriers,
+        let (lack, wait_lack) = match module {
+            Some(_) => (
+                crate::limits::Lack::ModCalls,
+                crate::limits::Lack::ModCallWaits,
+            ),
+            None => (
+                crate::limits::Lack::OtherCarriers,
+                crate::limits::Lack::CarrierCallWaits,
+            ),
         };
         let clean =
             !x.ty.is_error() && self.diags.iter().filter(|d| d.is_error()).count() == errors;
@@ -11113,14 +11119,7 @@ impl Cx<'_> {
             self.report(diag(|| {
                 crate::limits::remote_refusal(n.range, &n.text, module.as_deref(), carrier)
             }));
-        } else if clean
-            && waits
-            && self
-                .cx
-                .prelude
-                .limits
-                .lacks(crate::limits::Lack::CarrierCallWaits)
-        {
+        } else if clean && waits && self.cx.prelude.limits.lacks(wait_lack) {
             let carrier = self.cx.prelude.words().noun("carrier");
             self.report(diag(|| {
                 crate::limits::remote_wait_refusal(n.range, &n.text, module.as_deref(), carrier)

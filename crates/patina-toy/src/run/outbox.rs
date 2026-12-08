@@ -1,8 +1,9 @@
 //! What a run sends past its own mod, kept until the outermost run ends.
 //!
 //! A mod's code never reaches another mod's inside the run that sends to it: an
-//! event other mods hear (`mods.raise`) waits in the toy's [`Outbox`] until the run
-//! that raised it, and every call it made, has returned. Then the toy hands each on
+//! event other mods hear (`mods.raise`), and the answer to another mod's paused
+//! call (`tasks.send`), wait in the toy's [`Outbox`] until the run that sent them,
+//! and every call it made, has returned. Then the toy hands each on
 //! in the order it was sent, each delivery a run of its own; what those runs send
 //! joins the back of the queue. A run that faults keeps nothing, so what it sent is
 //! dropped with it. Every runner hands things on this way, so the three agree.
@@ -23,6 +24,14 @@ pub enum Sent {
         /// The handle it is about: the toy's one spot, 0.
         handle: u64,
         /// Its values' wire bytes.
+        payload: Vec<u8>,
+    },
+    /// An answer to a paused call (`tasks.send`): the key it is sent on, which the
+    /// mod whose call waits listens for, and the result's wire bytes.
+    Answer {
+        /// The key: the top bit set.
+        key: u64,
+        /// The result's wire bytes.
         payload: Vec<u8>,
     },
 }

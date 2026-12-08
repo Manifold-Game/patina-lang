@@ -39,12 +39,14 @@ mod abi;
 mod glue;
 mod load;
 mod router;
+mod waiting;
 
 pub use abi::{CallAbi, OwnOffers};
 pub(super) use glue::glue_fns;
 pub use load::ModCalls;
 pub(super) use load::mod_calls;
 pub use router::Router;
+pub use waiting::{ANSWER_KEY, CURRENT_TASK, SIGNAL, waiting_fns};
 
 use patina_sema::{HostPrelude, Ty, UnitSig};
 use patina_wire::signature::{Signature, TraitShape, fnv1a};
@@ -349,9 +351,11 @@ impl CallTable {
 
 /// Whether `f` of unit `u` is one another mod may call by name: a `pub fn` of a
 /// `pub` unit that isn't `internal`, or the getter of a `pub var` or `pub let`;
-/// that doesn't wait (a call between mods runs inside the caller's run) and isn't a
-/// handler's; whose values cross ([`HostPrelude::not_callable`]).
-pub fn served(prelude: &HostPrelude, u: &UnitSig, f: &patina_sema::FnSig) -> bool {
+/// that isn't a handler's; whose values cross ([`HostPrelude::not_callable`]). One
+/// that waits only when the host carries answers between runs (`answers`), and
+/// then as [`patina_sema::waiting::served`] says: it answers from a task
+/// ([`waiting`]).
+pub fn served(prelude: &HostPrelude, u: &UnitSig, f: &patina_sema::FnSig, answers: bool) -> bool {
     use patina_sema::Got;
     if !u.public || !u.is_attached() || u.foreign.is_some() {
         return false;
@@ -363,7 +367,7 @@ pub fn served(prelude: &HostPrelude, u: &UnitSig, f: &patina_sema::FnSig) -> boo
         Some(_) => false,
     };
     named
-        && !f.waits
+        && (!f.waits || (answers && patina_sema::waiting::served(u, f)))
         && f.of_handler.is_none()
         && f.timer.is_none()
         && prelude.not_callable(f).is_none()

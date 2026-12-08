@@ -2,12 +2,14 @@
 //! mod on the toy, can't show: a dependent built against a dependency's `pub`
 //! surface, and a mod of several files, as the toy's build makes them.
 
+mod support {
+    pub mod toy;
+}
+
 use std::sync::Arc;
 
 use patina_backend::{HostBackend, ShapeLedger};
 use patina_db::Db;
-use patina_host::{HostBundle, WitSources};
-use patina_link::generic::GenericBackend;
 use patina_sema::interface::Interface;
 use patina_toy::ToyHost;
 
@@ -34,30 +36,13 @@ fn bank() -> Interface {
     db.interface("bank")
 }
 
-/// The toy's `guest.mods` lines that carry events between mods.
-const EVENT_LINES: &str = ",\n      \"raise\": \"toy:host/mods#raise\",\n      \"hear\": \"hear\"";
-
 /// The toy, or the toy less the members it carries events between mods with
 /// (`guest.mods.raise` and `hear`) when not `events`.
 fn toy(events: bool) -> Arc<dyn HostBackend> {
-    if events {
-        return ToyHost.backend();
+    match events {
+        true => ToyHost.backend(),
+        false => support::toy::toy_without(support::toy::EVENT_LINES),
     }
-    let json = patina_toy::HOST_JSON.replace(EVENT_LINES, "");
-    assert_ne!(
-        json,
-        patina_toy::HOST_JSON,
-        "the toy names `raise` and `hear`"
-    );
-    let wit = WitSources {
-        packages: vec![(
-            "toy".into(),
-            vec![("toy/toy.wit".into(), patina_toy::WIT.into())],
-        )],
-    };
-    let bundle = HostBundle::from_texts(&json, None, None, wit).expect("the bundle");
-    let backend = GenericBackend::new("toy", bundle, ToyHost.prelude_source()).expect("it loads");
-    Arc::new(backend)
 }
 
 /// The errors of a mod `teller` that hears `handler` of its `Bank`, on the toy
@@ -106,6 +91,62 @@ fn another_mod_finds_a_pub_event_and_not_a_private_one() {
     assert!(
         limited.len() == 1 && limited[0].starts_with("P0984 `Bank.stored` is another mod's event"),
         "a host that carries no events between mods refuses it: {limited:?}"
+    );
+}
+
+/// A call of another mod's function that waits pauses the caller until the
+/// callee's own task gives the result: the toy carries that answer between runs
+/// (`guest.tasks.signals`), so the call builds there; a host that doesn't refuses
+/// it at the call (P0980).
+#[test]
+fn another_mods_waiting_function_is_called_where_answers_are_carried() {
+    // The dependency is built on the toy; its interface is the same on any host.
+    let belts = || {
+        let mut db = Db::new(ToyHost.backend() as Arc<dyn HostBackend>);
+        db.set_file(
+            "scripts/belts.pta",
+            "pub actor Belt {
+    pub fn settle() -> int {
+        wait 0.1s
+        return 1
+    }
+}
+"
+            .to_string(),
+        );
+        let built = db.build("belts", &ShapeLedger::default());
+        assert!(!built.has_errors(), "{:?}", built.diagnostics);
+        db.interface("belts")
+    };
+    let door = |host: Arc<dyn HostBackend>| -> Vec<String> {
+        let mut db = Db::new(host);
+        db.set_interfaces(vec![belts()]);
+        db.set_file(
+            "scripts/door.pta",
+            "actor Door {
+    needs belt: Belt
+
+    fn shut() {
+        let n = belt.settle()
+        print(\"{n}\")
+    }
+}
+"
+            .to_string(),
+        );
+        db.build("door", &ShapeLedger::default())
+            .diagnostics
+            .iter()
+            .filter(|d| d.is_error())
+            .map(|d| format!("{} {}", d.code, d.message))
+            .collect()
+    };
+    let carried = door(ToyHost.backend());
+    assert!(carried.is_empty(), "{carried:?}");
+    let limited = door(support::toy::toy_without(support::toy::SIGNAL_LINES));
+    assert!(
+        limited.len() == 1 && limited[0].starts_with("P0980 `settle` is `belts`'s and waits"),
+        "{limited:?}"
     );
 }
 

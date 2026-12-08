@@ -32,6 +32,8 @@ const FIRE: &str = "patina.generic.fire";
 const SERVE_EXPORT: &str = "patina.generic.serve.export";
 /// The hear export's function (`guest.mods.hear`).
 const HEAR_EXPORT: &str = "patina.generic.hear.export";
+/// The deliver export's function (`guest.tasks.signals.deliver`).
+const DELIVER_EXPORT: &str = "patina.generic.deliver.export";
 
 /// The snapshot's load export when the mod waits: the state put back, then the
 /// host told when the loaded paused calls are next due.
@@ -90,6 +92,8 @@ pub(super) fn link(be: &GenericBackend, input: &LinkInput<'_>) -> Result<Linked,
     m.functions.extend(events.emit_fns());
     m.functions.extend(events.nested_fns());
     m.functions.extend(events.decoders());
+    // Code that waits for another mod's call waits for its answer's key.
+    let answers = scan::module_calls(&m, task_rt::ON_SIGNAL);
     let paused = Paused::of(
         &mut m,
         be.tasks.as_ref(),
@@ -97,7 +101,8 @@ pub(super) fn link(be: &GenericBackend, input: &LinkInput<'_>) -> Result<Linked,
         units,
         &layouts,
         &lowered,
-        events.waited_len(),
+        events.waited_len(answers),
+        answers,
     )?;
     m.functions
         .extend(keeping.functions(units, &layouts, input.prelude));
@@ -105,7 +110,7 @@ pub(super) fn link(be: &GenericBackend, input: &LinkInput<'_>) -> Result<Linked,
     if let Some(p) = &paused {
         let fs = p.functions(&mut m);
         m.functions.extend(fs);
-        m.imports.push(p.import());
+        m.imports.extend(p.imports());
     }
     let made = frames_fn(&mut m, units, &layouts)?;
     m.functions.push(made);
@@ -115,6 +120,7 @@ pub(super) fn link(be: &GenericBackend, input: &LinkInput<'_>) -> Result<Linked,
     // calls: before the entries of other carriers' units, which a call through a
     // trait onto the mod's own unit calls on a host of instances.
     let run_ctx = (be.mods.call.is_some() && !keeping.by_handle()).then(|| m.global(0));
+    let signals = be.tasks.as_ref().and_then(|t| t.signals.as_ref());
     let abi = calls::CallAbi {
         mod_id: input.mod_id,
         prelude: input.prelude,
@@ -125,6 +131,7 @@ pub(super) fn link(be: &GenericBackend, input: &LinkInput<'_>) -> Result<Linked,
             None => calls::OwnOffers::Remote,
         },
         by_handle: keeping.by_handle(),
+        answers: signals.is_some(),
     };
     let mut table = match be.mods.call {
         Some(_) => {
@@ -137,6 +144,19 @@ pub(super) fn link(be: &GenericBackend, input: &LinkInput<'_>) -> Result<Linked,
     };
     if be.mods.raise.is_some() {
         (table.raises, table.hears) = events::event_table_lines(input.prelude, units, &between);
+    }
+    // The end of each task that answers another mod's call, and its answer sent.
+    let waiting = calls::waiting_fns(
+        &m,
+        input.mod_id,
+        units,
+        signals.is_some(),
+        keeping.by_handle(),
+    );
+    m.functions.extend(waiting);
+    if let (Some(s), true) = (signals, scan::module_calls(&m, calls::SIGNAL)) {
+        m.functions.push(paused::signal_fn(s));
+        m.imports.push(s.send.import());
     }
     // What code that reaches another carrier's units calls.
     let reach = remote::Reach {
@@ -179,6 +199,14 @@ pub(super) fn link(be: &GenericBackend, input: &LinkInput<'_>) -> Result<Linked,
         m.exports.push(patina_ir::Export {
             name: hear.clone(),
             func: HEAR_EXPORT.into(),
+        });
+    }
+    if let Some(s) = signals {
+        let f = deliver_fn(&mut m, &run);
+        m.functions.push(f);
+        m.exports.push(patina_ir::Export {
+            name: s.deliver.clone(),
+            func: DELIVER_EXPORT.into(),
         });
     }
     if let Some(t) = &be.tasks {
@@ -675,6 +703,34 @@ fn hear_fn(m: &mut Module, run: &Around<'_>) -> Function {
     run.around(&mut b, m, &handle, |b, _, _| {
         run.events.hear(b, event, payload);
     });
+    b.ret(vec![]);
+    b.finish()
+}
+
+/// The deliver export's function (`guest.tasks.signals.deliver`): `deliver([handle:
+/// u64,] key: u64, payload: list<u8>)`, an answer another run sent on a key this
+/// handle's paused calls listen for, as the canonical ABI passes it. Between a run's
+/// start and end it wakes each task that waits for the key
+/// ([`paused::deliver_answer`]): due at the next resume. A mod whose code waits for
+/// no answer listens for none, so its deliver does nothing.
+fn deliver_fn(m: &mut Module, run: &Around<'_>) -> Function {
+    let by_handle = run.keeping.by_handle();
+    let mut params = vec![ValTy::I64, ValTy::I32, ValTy::I32];
+    if by_handle {
+        params.insert(0, ValTy::I64);
+    }
+    let mut b = FnBuilder::new(DELIVER_EXPORT, params, vec![]);
+    let at = usize::from(by_handle);
+    let (key, bytes, len) = (b.param(at), b.param(at + 1), b.param(at + 2));
+    let handle = match by_handle {
+        true => l(b.param(0)),
+        false => i64c(0),
+    };
+    if run.paused.is_some_and(Paused::listens) {
+        run.around(&mut b, m, &handle, |b, _, _| {
+            paused::deliver_answer(b, key, bytes, len);
+        });
+    }
     b.ret(vec![]);
     b.finish()
 }

@@ -25,6 +25,13 @@ interface tasks {
     /// The earliest tick a paused call waits for: -1 when none waits, 0 for the
     /// next resume (a call just started or cancelled, or a `wait until`).
     wake: func(at: s64);
+    /// An answer to a paused call in another mod, sent on `key`: the result of a
+    /// function that waits, which another mod called. The toy hands it, after the
+    /// run that sent it ends, to the `deliver` export of each mod listening for it.
+    send: func(key: u64, payload: list<u8>);
+    /// Every key the mod's paused calls wait for an answer on: told at the end of a
+    /// run when the list changed, and after a load.
+    listen: func(keys: list<u64>);
 }
 
 /// The host's seeded draw: what `random(…)` takes its numbers from. The module
@@ -127,6 +134,9 @@ world toy-guest {
     /// Another mod's event, as `mods.raise` told it: its handlers here hear it, in
     /// a run of their own.
     export hear: func(event: u64, handle: u64, payload: list<u8>);
+    /// An answer sent on `key`, which the mod listens for: the paused call that
+    /// waits for it is woken, and resumes at the next `resume`.
+    export deliver: func(key: u64, payload: list<u8>);
     /// Run the paused calls due at tick `now`.
     export resume: func(now: s64);
     /// The toy's event `event` happened, its values as `payload`'s bytes: its

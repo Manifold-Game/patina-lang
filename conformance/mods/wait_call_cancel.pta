@@ -1,0 +1,44 @@
+// A caller's paused call cancelled while another mod's function it waits on is
+// still waiting: the caller's task ends there (its `defer` runs), and the callee's
+// task goes on in the callee's runs to its end. Its answer then finds no one
+// waiting for it, and the toy drops it.
+// run: ticks 6, call door::Door.report
+// mod belts
+pub actor Belt {
+    pub var moved = 0
+
+    pub fn haul(load: int) -> int {
+        wait 0.3s
+        moved += load
+        print("belt hauled {load} at {clock.now()}")
+        return moved
+    }
+}
+// mod door uses belts
+actor Door {
+    needs belt: Belt
+    var got = 0
+    var asking = 0
+
+    fn fetch(load: int) {
+        defer {
+            print("door stops asking at {clock.now()}")
+        }
+        got = belt.haul(load)
+        print("door got {got}")
+    }
+
+    on start {
+        let t = start fetch(3)
+        asking = 1
+        start later(t)
+    }
+
+    fn later(t: Task) {
+        wait 0.1s
+        t.cancel()
+        print("door cancels at {clock.now()}")
+    }
+
+    fn report() -> int => got + asking
+}

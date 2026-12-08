@@ -23,7 +23,13 @@
     "entry": "run",
     "print": "Console.print",
     "persist": { "load": "Store.get", "save": "Store.set" },
-    "tasks": { "resume": "resume", "wake": "toy:host/tasks#wake", "rate": 10, "cancel": "Task.cancel" },
+    "tasks": {
+      "resume": "resume",
+      "wake": "toy:host/tasks#wake",
+      "rate": 10,
+      "cancel": "Task.cancel",
+      "signals": { "send": "toy:host/tasks#send", "listen": "toy:host/tasks#listen", "deliver": "deliver" }
+    },
     "snapshot": { "save": "save-state", "load": "load-state" },
     "fire": "fire",
     "random": "toy:host/random#draw",

@@ -154,6 +154,7 @@ pub(super) fn load(bundle: &HostBundle, source: &PreludeSource) -> Result<Loaded
         calls: &calls,
         instances: instances.is_some(),
         tasks: tasks.is_some(),
+        signals: tasks.as_ref().is_some_and(|t| t.signals.is_some()),
         mods: &mods,
         random: random.is_some(),
         find: &find,

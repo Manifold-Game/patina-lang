@@ -65,6 +65,11 @@ pub enum Lack {
     /// host runs such a call inside the caller's run, on the other carrier's copy,
     /// and has nowhere to keep it paused ([`remote_wait_refusal`]).
     CarrierCallWaits,
+    /// A call into another mod of a function that waits (P0980): the callee's
+    /// paused call answers later, in a run of its own, and the host carries no
+    /// answer from that run to the caller's paused call (the generic backend's
+    /// `guest.tasks.signals`; [`remote_wait_refusal`]).
+    ModCallWaits,
     /// `random(in:)` and `random(from:)` (P0982). The host draws no numbers.
     Random,
     /// A conserved amount type (P0983). The host keeps no ledger to keep amounts in
@@ -322,7 +327,11 @@ pub fn refusal(lack: Lack, at: TextRange, what: &str) -> Option<Diagnostic> {
             format!("this host saves no older copy of `{what}`, so its `upgrade` would never run"),
         )
         .help("leave the upgrade out: a var starts at its starting value"),
-        Lack::Conserved | Lack::KeptVars | Lack::KeptUnique | Lack::CarrierCallWaits => {
+        Lack::Conserved
+        | Lack::KeptVars
+        | Lack::KeptUnique
+        | Lack::CarrierCallWaits
+        | Lack::ModCallWaits => {
             return None;
         }
     })
@@ -355,7 +364,8 @@ pub fn remote_refusal(
 }
 
 /// P0980 at `at`: a call of `name`, a function that waits, into another mod
-/// (`module`) or onto another carrier's unit ([`Lack::CarrierCallWaits`]).
+/// (`module`, [`Lack::ModCallWaits`]) or onto another carrier's unit
+/// ([`Lack::CarrierCallWaits`]).
 /// `carrier` is the host's noun for one.
 pub fn remote_wait_refusal(
     at: TextRange,
@@ -363,17 +373,23 @@ pub fn remote_wait_refusal(
     module: Option<&str>,
     carrier: &str,
 ) -> Diagnostic {
-    let message = match module {
-        Some(m) => format!(
-            "`{name}` is `{m}`'s and waits, and this host runs a call into another mod inside this run: it can't keep that call paused"
+    let (message, help) = match module {
+        Some(m) => (
+            format!(
+                "`{name}` is `{m}`'s and waits, and this host carries no answer from another mod's run back to a paused call: it can't keep this call paused"
+            ),
+            format!(
+                "have `{m}` give back at once, and wait in this mod's own code: `wait until` a `pub var` of it changes"
+            ),
         ),
-        None => format!(
-            "`{name}` waits, and this host runs a call onto another {carrier}'s unit inside this run: it can't keep that call paused"
+        None => (
+            format!(
+                "`{name}` waits, and this host runs a call onto another {carrier}'s unit inside this run: it can't keep that call paused"
+            ),
+            "let that unit wait in its own code: set a `pub var` of it that its own code waits for with `wait until`".to_string(),
         ),
     };
-    Diagnostic::error("P0980", at, message).help(
-        "let that unit wait in its own code: set a `pub var` of it that its own code waits for with `wait until`",
-    )
+    Diagnostic::error("P0980", at, message).help(help)
 }
 
 /// What a body reaches past its own carrier that `prelude`'s limits refuse, built in

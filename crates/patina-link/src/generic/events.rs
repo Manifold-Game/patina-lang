@@ -83,9 +83,10 @@ fn fire_name(event: &str) -> String {
 }
 
 /// The key paused calls wait for an event by: its name's FNV-1a, as lowering
-/// keys it.
+/// keys it, less its top bit, as the task runtime keeps it ([`super::paused`]:
+/// a key with the top bit is an answer's).
 fn key(name: &str) -> i64 {
-    patina_host::fnv1a(name.as_bytes(), patina_host::FNV_OFFSET) as i64
+    patina_host::fnv1a(name.as_bytes(), patina_host::FNV_OFFSET) as i64 & i64::MAX
 }
 
 /// The mod's events, and where their queue is.
@@ -284,11 +285,12 @@ impl Events {
         self.raised.values().chain(self.fired.values())
     }
 
-    /// The queue's length (in bytes), when the mod's code waits for an event: a
-    /// paused call keeps it, and hears only the events queued after
-    /// ([`super::paused`]).
-    pub(super) fn waited_len(&self) -> Option<GlobalId> {
-        self.all().any(|r| r.waited.is_some()).then_some(self.len)
+    /// The queue's length (in bytes), when the mod's code waits for an event, or
+    /// for an answer another run sends (`answers`): a paused call keeps it, and
+    /// hears only the events queued after ([`super::paused`]), and its record keeps
+    /// the keys it waits for either way.
+    pub(super) fn waited_len(&self, answers: bool) -> Option<GlobalId> {
+        (answers || self.all().any(|r| r.waited.is_some())).then_some(self.len)
     }
 
     /// A nested run's begin or end, rewritten into what marks the queue: a call of

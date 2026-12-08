@@ -64,9 +64,13 @@ pub fn compile_reading(
     let Some(mut c) = checked.compiled else {
         return Err(Refused::Mistakes(checked.diagnostics));
     };
-    // What a call through a trait value asks of a backend, and what a wait for an
-    // event reads its values with, made as the generic backend makes them.
+    // What a call through a trait value asks of a backend, what a wait for an
+    // event reads its values with, and the end of a task that would answer another
+    // mod's call (one mod alone: nothing to send), made as the generic backend
+    // makes them.
     patina_link::generic::trait_fns(&mut c.module, &c.prelude).map_err(Refused::Broken)?;
+    let waiting = patina_link::generic::calls::waiting_fns(&c.module, "", &c.units, false, false);
+    c.module.functions.extend(waiting);
     let decoders = patina_link::generic::event_decoders(&c.module, &c.units, &c.prelude);
     c.module.functions.extend(decoders);
     Ok(c)
@@ -87,6 +91,9 @@ struct Host {
     ledger: Ledger,
     /// What the runs sent past their mods, until the outermost run ends.
     outbox: super::outbox::Outbox,
+    /// The task a world's pass is resuming, 0 outside one: what
+    /// [`patina_link::generic::calls::CURRENT_TASK`] answers.
+    current: i64,
 }
 
 /// A body a name runs, and what it gives back.
@@ -541,7 +548,9 @@ impl<'c> Interp<'c> {
             };
             let outer = task.stack.first().map(|f| f.function);
             self.world.m.fuel = 10_000_000;
+            self.host.borrow_mut().current = id;
             let r = self.world.resume(id).map_err(|t| stop(t, "a resumed call"));
+            self.host.borrow_mut().current = 0;
             self.settle();
             if let (Resumed::Finished | Resumed::Cancelled, Some((unit, var))) =
                 (r?, outer.and_then(|f| self.timers.get(&f)))

@@ -31,8 +31,12 @@
 //! | 40 | it is still kept (0 once it ended) |
 //! | 44 | it is due in this pass |
 //! | 48 | what it waits for of events, and the event that woke it ([`waits`]) |
+//!
+//! A task may wait for an answer another run sends, as it waits for an event
+//! ([`signals`]): a call of another mod's function that waits.
 
 mod section;
+mod signals;
 mod waits;
 
 use patina_host::BindingId;
@@ -49,6 +53,7 @@ use patina_wasm::abi::CoreSig;
 use crate::tasks::{FRAME, MAX_FRAMES, STATE_SIZE};
 
 pub(super) use section::{DECODE, ENCODE};
+pub(super) use signals::{deliver as deliver_answer, signal_fn};
 pub(super) use waits::DELIVER;
 
 /// How a host resumes paused calls, as it loaded (`guest.tasks`).
@@ -159,6 +164,19 @@ pub(super) struct Paused<'a> {
     /// The event queue's length, in a mod whose code waits for an event
     /// ([`waits`]): `None` in one that waits for none, whose tasks hear nothing.
     events: Option<GlobalId>,
+    /// How the host carries answers, in a mod whose code waits for one
+    /// ([`signals`]).
+    answers: Option<&'a SignalCalls>,
+    /// The table index of the task being resumed, plus one; 0 outside one
+    /// ([`crate::generic::calls::CURRENT_TASK`]).
+    current: GlobalId,
+}
+
+/// What a run's start knew, for its end to tell the host what changed: the
+/// earliest wake, and the keys of the answers the handle's tasks wait for.
+pub(super) struct Before {
+    at: Local,
+    listening: Option<(Local, Local)>,
 }
 
 /// The high half of the ids of unit `name`'s tasks: its name hashed (FNV-1a, 31
@@ -171,7 +189,8 @@ pub fn prefix(name: &str) -> i64 {
 impl<'a> Paused<'a> {
     /// The paused calls of a mod whose bodies are `bodies`: `None` when none of its
     /// code waits. A mod whose code waits on a host that resumes nothing is refused.
-    /// `events` is the event queue's length when its code waits for an event.
+    /// `events` is the event queue's length when its code waits for an event or
+    /// for an answer; `answers`, whether it waits for an answer.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn of(
         m: &mut Module,
@@ -181,6 +200,7 @@ impl<'a> Paused<'a> {
         layouts: &[FrameLayout],
         bodies: &[&patina_ir::lower::Lowered],
         events: Option<GlobalId>,
+        answers: bool,
     ) -> Result<Option<Paused<'a>>, String> {
         let waiting: Vec<_> = bodies.iter().filter(|b| !b.sites_wait.is_empty()).collect();
         let Some(first) = waiting.first() else {
@@ -222,6 +242,17 @@ impl<'a> Paused<'a> {
                 }
             }
         }
+        let answers = match (answers, calls.signals.as_ref()) {
+            (false, _) => None,
+            (true, Some(s)) => Some(s),
+            (true, None) => {
+                return Err(
+                    "the mod's code waits for another mod's call, and this host carries no answer \
+                     between runs: its `host.json` names no `guest.tasks.signals`"
+                        .into(),
+                );
+            }
+        };
         let prefixes = m.data(
             units
                 .iter()
@@ -243,6 +274,8 @@ impl<'a> Paused<'a> {
             dropped: m.global(0),
             state: m.global(0),
             events,
+            answers,
+            current: m.global(0),
         }))
     }
 
@@ -264,6 +297,12 @@ impl<'a> Paused<'a> {
             out.extend(waits::runtime(m, self.state));
             out.push(waits::deliver(self));
         }
+        if let Some(signals) = self.answers {
+            out.extend(signals::runtime(m, self.state));
+            out.push(self.listening_fn());
+            out.push(self.listen_fn(signals));
+        }
+        out.push(self.current_fn());
         out.extend([
             self.clear(),
             self.push(),
@@ -282,9 +321,18 @@ impl<'a> Paused<'a> {
         out
     }
 
-    /// The host's import this module calls: its `wake`.
-    pub(super) fn import(&self) -> patina_ir::Import {
-        self.calls.wake.import()
+    /// Whether the mod's code waits for an answer another run sends: the host is
+    /// told the keys it listens for, and hands it answers ([`signals`]).
+    pub(super) fn listens(&self) -> bool {
+        self.answers.is_some()
+    }
+
+    /// The host's imports this module calls: its `wake`, and its `listen` in a mod
+    /// that waits for answers.
+    pub(super) fn imports(&self) -> Vec<patina_ir::Import> {
+        let mut out = vec![self.calls.wake.import()];
+        out.extend(self.answers.map(|s| s.listen.import()));
+        out
     }
 
     /// At a run's end: the host told the handle's earliest wake, when it is no
@@ -293,22 +341,31 @@ impl<'a> Paused<'a> {
     /// earliest, or -2 (never a wake, so the end tells the host whatever it is)
     /// when the host must hear it (`always`, after a load) or reading the state
     /// dropped a paused call the host was told of.
-    pub(super) fn before(&self, b: &mut FnBuilder, always: bool) -> Local {
+    /// In a mod that waits for answers, the keys it listens for likewise.
+    pub(super) fn before(&self, b: &mut FnBuilder, always: bool) -> Before {
         let at = match always {
             true => b.set(ValTy::I64, Expr::Op(i64c(-2))),
             false => b.call_fn(EARLIEST, vec![], &[ValTy::I64])[0],
         };
         let dropped = b.bin32(BinOp::Ne, Operand::Global(self.dropped), i32c(0));
         b.if_(l(dropped), |b| b.assign(at, Expr::Op(i64c(-2))));
-        at
+        let listening = self.answers.map(|_| {
+            let force = b.bin64(BinOp::Eq, l(at), i64c(-2));
+            self.listening_before(b, force)
+        });
+        Before { at, listening }
     }
 
-    pub(super) fn tell(&self, b: &mut FnBuilder, before: Local, handle: &Operand) {
+    /// At a run's end: the host told what changed since `before`.
+    pub(super) fn tell(&self, b: &mut FnBuilder, before: Before, handle: &Operand) {
         let after = b.call_fn(EARLIEST, vec![], &[ValTy::I64])[0];
-        let changed = b.bin64(BinOp::Ne, l(before), l(after));
+        let changed = b.bin64(BinOp::Ne, l(before.at), l(after));
         b.if_(l(changed), |b| {
             b.call_fn(WAKE, vec![handle.clone(), l(after)], &[]);
         });
+        if let Some(listening) = before.listening {
+            self.tell_listening(b, listening, handle);
+        }
     }
 
     /// The address of record `i` (an `i32`).
@@ -606,7 +663,10 @@ impl<'a> Paused<'a> {
             waits::begin(b, rec, s);
         }
         b.emit(Inst::SetGlobal(self.state, l(s)));
+        let one_more = b.bin32(BinOp::Add, l(i), i32c(1));
+        b.emit(Inst::SetGlobal(self.current, l(one_more)));
         let status = b.call_fn(CALL, vec![l(outer), l(ctx), l(handle)], &[ValTy::I32])[0];
+        b.emit(Inst::SetGlobal(self.current, i32c(0)));
         // A `start` in the call may have moved the table.
         let rec = self.rec(b, l(i));
         let paused = b.bin32(BinOp::Eq, l(status), i32c(1));

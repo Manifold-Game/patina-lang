@@ -91,6 +91,8 @@ pub fn compile_mod(analysis: &Analysis) -> Result<ModCode, Refused> {
         foreign,
         own: OwnOffers::Remote,
         by_handle: false,
+        // The toy carries answers between runs (`guest.tasks.signals`).
+        answers: true,
     };
     let mut table = abi.table(&c.module);
     // The toy carries events between mods (`guest.mods.raise`).
@@ -103,6 +105,8 @@ pub fn compile_mod(analysis: &Analysis) -> Result<ModCode, Refused> {
         patina_link::generic::event_table_lines(&c.prelude, units, &between);
     let fs = abi.functions(&c.module, false).map_err(Refused::Broken)?;
     c.module.functions.extend(fs);
+    let waiting = calls::waiting_fns(&c.module, &analysis.mod_id, units, true, false);
+    c.module.functions.extend(waiting);
     c.units.truncate(own);
     c.layouts.truncate(own);
     let decoders = patina_link::generic::event_decoders(&c.module, &c.units, &c.prelude);
@@ -234,6 +238,22 @@ impl<'c> InterpMods<'c> {
                         self.one_run(to, |w| w.hear_foreign(event, handle, &payload))?;
                     }
                 }
+                // To the world whose paused call waits for it, as `tasks.listen`
+                // tells the built tiers.
+                Some(Sent::Answer { key, payload }) => {
+                    for to in 0..self.mods.worlds.len() {
+                        let waits = self.mods.worlds[to]
+                            .borrow()
+                            .world
+                            .waits_for_answer(key as i64);
+                        if waits {
+                            self.one_run(to, |w| {
+                                w.world.deliver_answer(key as i64, &payload);
+                                Ok(())
+                            })?;
+                        }
+                    }
+                }
             }
         }
     }
@@ -271,6 +291,19 @@ impl Mods<'_> {
     ) -> Option<Result<Vec<Val>, Trap>> {
         Some(match name {
             calls::CALL => self.call(args, mem, heap),
+            calls::CURRENT_TASK => Ok(vec![Val::I64(self.host.borrow().current)]),
+            // An answer, sent after the run as `tasks.send` sends it.
+            calls::SIGNAL => mem
+                .read(args[1].i32() as u32, args[2].i32() as u32)
+                .map(|bytes| {
+                    let payload = bytes.to_vec();
+                    let key = args[0].i64() as u64;
+                    self.host
+                        .borrow_mut()
+                        .outbox
+                        .send(Sent::Answer { key, payload });
+                    vec![]
+                }),
             calls::THINGS => {
                 // One entity here carries every mod's units.
                 let offers = self.router.borrow().offers(args[0].i64() as u64);

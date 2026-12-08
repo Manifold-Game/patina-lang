@@ -95,12 +95,18 @@ pub struct CallAbi<'a> {
     /// The host keeps instances: a call through a trait onto the mod's own unit may
     /// land on the run's own handle, whose frames go to the host around it.
     pub by_handle: bool,
+    /// The host carries answers to paused calls between runs
+    /// (`guest.tasks.signals`): a function that waits is served to other mods, and
+    /// called in theirs ([`super::waiting`]).
+    pub answers: bool,
 }
 
 /// One function the mod serves: its ids, and its unit function.
 struct Serving {
     entry: Served,
     qualified: String,
+    /// It waits: it answers from a task of its own ([`super::waiting`]).
+    waits: bool,
     ret: Ty,
     fails: Option<Ty>,
     params: Vec<Ty>,
@@ -116,6 +122,12 @@ impl CallAbi<'_> {
         let mut out = Vec::new();
         for q in foreign_called(m, REMOTE) {
             out.push(self.foreign_entry(&q)?);
+        }
+        for q in foreign_called(m, super::waiting::REMOTE_WAIT) {
+            out.push(self.remote_wait_entry(&q)?);
+        }
+        for q in foreign_called(m, super::waiting::REMOTE_ANSWER) {
+            out.push(self.remote_answer_entry(&q)?);
         }
         for q in foreign_called(m, GUARD) {
             // The callee can't call back into this mod ([`super::Router::enter`]):
@@ -155,14 +167,17 @@ impl CallAbi<'_> {
             serves: self.serving(m).into_iter().map(|s| s.entry).collect(),
             ..CallTable::default()
         };
-        for q in foreign_called(m, REMOTE) {
+        let waited = foreign_called(m, super::waiting::REMOTE_WAIT);
+        for (q, waits) in (foreign_called(m, REMOTE).into_iter().map(|q| (q, false)))
+            .chain(waited.into_iter().map(|q| (q, true)))
+        {
             if let Some((c, f)) = self.foreign_fn(&q) {
                 let params: Vec<Ty> = f.params.iter().map(|p| p.ty).collect();
                 t.calls.push(Called {
                     module: c.foreign.clone().unwrap_or_default(),
                     unit: super::fnv(unit_of(&q)),
                     function: super::fnv(&q),
-                    signature: self.sig(fn_name(&q), &params, f.ret, f.fails),
+                    signature: self.sig(fn_name(&q), &params, f.ret, f.fails, waits),
                     name: q.clone(),
                 });
             }
@@ -187,12 +202,17 @@ impl CallAbi<'_> {
         self.prelude.is_foreign(name) || self.prelude.publics.contains(name)
     }
 
-    fn sig(&self, name: &str, params: &[Ty], ret: Ty, fails: Option<Ty>) -> u64 {
-        super::signature(self.prelude, name, params, ret, fails).hash()
+    /// The hash a call of a function of these types is kept by; one that `waits`
+    /// is marked ([`super::call_signature`]).
+    fn sig(&self, name: &str, params: &[Ty], ret: Ty, fails: Option<Ty>, waits: bool) -> u64 {
+        super::call_signature(
+            &super::signature(self.prelude, name, params, ret, fails),
+            waits,
+        )
     }
 
     /// The dependency's unit and function `q` (`belts::Belt.fast`) names.
-    fn foreign_fn(&self, q: &str) -> Option<(&UnitSig, &patina_sema::FnSig)> {
+    pub(super) fn foreign_fn(&self, q: &str) -> Option<(&UnitSig, &patina_sema::FnSig)> {
         self.foreign
             .iter()
             .find_map(|c| c.fns.iter().find(|f| f.qualified == q).map(|f| (c, f)))
@@ -430,8 +450,16 @@ impl CallAbi<'_> {
         let mut out = Vec::new();
         for u in self.units {
             let unit = super::unit_id(self.mod_id, &u.name);
-            for f in u.fns.iter().filter(|f| super::served(self.prelude, u, f)) {
-                if m.function(&f.qualified).is_none() {
+            let served = u
+                .fns
+                .iter()
+                .filter(|f| super::served(self.prelude, u, f, self.answers));
+            for f in served {
+                let body = match f.waits {
+                    true => patina_sema::waiting::begin_name(&f.qualified),
+                    false => f.qualified.clone(),
+                };
+                if m.function(&body).is_none() {
                     continue;
                 }
                 let params: Vec<Ty> = f.params.iter().map(|p| p.ty).collect();
@@ -439,10 +467,11 @@ impl CallAbi<'_> {
                     entry: Served {
                         unit,
                         function: super::function_id(self.mod_id, &f.qualified),
-                        signature: self.sig(&f.name, &params, f.ret, f.fails),
+                        signature: self.sig(&f.name, &params, f.ret, f.fails, f.waits),
                         name: format!("{}::{}", self.mod_id, f.qualified),
                     },
                     qualified: f.qualified.clone(),
+                    waits: f.waits,
                     ret: f.ret,
                     fails: f.fails,
                     params,
@@ -462,10 +491,11 @@ impl CallAbi<'_> {
                         entry: Served {
                             unit,
                             function: super::method_id(&key, &tf.name),
-                            signature: self.sig(&tf.name, &params, tf.ret, tf.fails),
+                            signature: self.sig(&tf.name, &params, tf.ret, tf.fails, false),
                             name: format!("{}::{} offers {key}::{}", self.mod_id, u.name, tf.name),
                         },
                         qualified: f.qualified.clone(),
+                        waits: false,
                         ret: tf.ret,
                         fails: tf.fails,
                         params,
@@ -496,7 +526,7 @@ impl CallAbi<'_> {
                 .function(&s.qualified)
                 .map(|f| f.results.clone())
                 .unwrap_or_default();
-            if results != flat_result(s.ret, s.fails) {
+            if !s.waits && results != flat_result(s.ret, s.fails) {
                 return Err(format!(
                     "`{}` gives back other values than it says",
                     s.qualified
@@ -513,8 +543,13 @@ impl CallAbi<'_> {
                     wire::decode(b, *ty, &outs, &mut 0, p);
                     call_args.extend(outs.into_iter().map(l));
                 }
-                let r = b.call_fn(&s.qualified, call_args, &results);
-                let (ok, bytes, len) = answer(b, s.ret, s.fails, &r);
+                let (ok, bytes, len) = match s.waits {
+                    true => self.serve_waiting(b, s.entry.unit, &s.qualified, handle, call_args),
+                    false => {
+                        let r = b.call_fn(&s.qualified, call_args, &results);
+                        answer(b, s.ret, s.fails, &r)
+                    }
+                };
                 b.ret(vec![l(ok), l(bytes), l(len)]);
             });
         }
@@ -534,7 +569,7 @@ fn foreign_called(m: &Module, prefix: &str) -> BTreeSet<String> {
 }
 
 /// `belts::Belt` of `belts::Belt.fast`.
-fn unit_of(q: &str) -> &str {
+pub(super) fn unit_of(q: &str) -> &str {
     q.rsplit_once('.').map_or(q, |(u, _)| u)
 }
 
@@ -544,7 +579,7 @@ fn fn_name(q: &str) -> &str {
 }
 
 /// The values `args` (of `tys`, flat) as bytes: where they are, and how many.
-fn encode(b: &mut FnBuilder, tys: &[Ty], args: &[Local]) -> (Local, Local) {
+pub(super) fn encode(b: &mut FnBuilder, tys: &[Ty], args: &[Local]) -> (Local, Local) {
     let mut texts = Vec::new();
     let mut fixed = 0;
     let mut k = 0;
@@ -693,7 +728,7 @@ fn answer(b: &mut FnBuilder, ret: Ty, fails: Option<Ty>, r: &[Local]) -> (Local,
 }
 
 /// [`encode`], nothing for a value of no type (`()`).
-fn bytes_of(b: &mut FnBuilder, tys: &[Ty], vals: &[Local]) -> (Local, Local) {
+pub(super) fn bytes_of(b: &mut FnBuilder, tys: &[Ty], vals: &[Local]) -> (Local, Local) {
     if tys.iter().all(|t| *t == Ty::Unit) {
         let p = b.set(ValTy::I32, Expr::Op(i32c(8)));
         let n = b.set(ValTy::I32, Expr::Op(i32c(0)));

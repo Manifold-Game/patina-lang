@@ -368,6 +368,11 @@ impl Host for Stub<'_> {
                 vals(vec![])
             }
             task_rt::TAKE_EVENT => vals(self.take_event(args[0].i64())),
+            task_rt::ON_SIGNAL => {
+                self.on_signal(args[0].i64())?;
+                vals(vec![])
+            }
+            task_rt::TAKE_SIGNAL => vals(self.take_signal(args[0].i64())),
             task_rt::EVENTS_CLEAR => {
                 self.waiting.clear();
                 vals(vec![])

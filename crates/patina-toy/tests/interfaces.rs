@@ -2,6 +2,12 @@
 //! toolchain may write, and how `patina interface check` reads each
 //! (`docs/reference/interfaces.md`).
 
+mod support {
+    // Each test target uses only some of the shared support.
+    #[allow(dead_code)]
+    pub mod toy;
+}
+
 use std::sync::Arc;
 
 use patina_backend::{HostBackend, ShapeLedger};
@@ -156,8 +162,13 @@ fn another_toolchains_function_may_wait() {
 /// The errors a mod `door` gets that uses `belts` through the interface `body` under
 /// the foreign header.
 fn dependent(body: &str, script: &str) -> Vec<String> {
+    dependent_on(backend(), body, script)
+}
+
+/// [`dependent`], on the host `host` makes.
+fn dependent_on(host: Arc<dyn HostBackend>, body: &str, script: &str) -> Vec<String> {
     let data = format!("{FOREIGN}{body}");
-    let mut db = Db::new(backend());
+    let mut db = Db::new(host);
     db.set_interfaces(vec![
         Interface::read_section("belts", data.as_bytes()).unwrap(),
     ]);
@@ -173,9 +184,10 @@ fn dependent(body: &str, script: &str) -> Vec<String> {
 
 #[test]
 fn a_call_of_another_toolchains_waiting_function_is_the_hosts_to_allow() {
-    // The toy's calls between mods can't pause (stage 18): its refusal is the one a
-    // Patina mod's waiting function meets, at the dependent's call.
-    let found = dependent(
+    // The toy carries answers to paused calls between runs (stage 20), so the call
+    // checks; a host that doesn't refuses it as it refuses a Patina mod's waiting
+    // function, at the dependent's call.
+    let (belts, door) = (
         "pub actor Belt {
     @waits pub fn settle()
 }
@@ -189,6 +201,10 @@ fn a_call_of_another_toolchains_waiting_function_is_the_hosts_to_allow() {
 }
 ",
     );
+    let found = dependent(belts, door);
+    assert!(found.is_empty(), "{found:?}");
+    let limited = support::toy::toy_without(support::toy::SIGNAL_LINES);
+    let found = dependent_on(limited, belts, door);
     assert!(
         found.len() == 1 && found[0].starts_with("P0980"),
         "{found:?}"

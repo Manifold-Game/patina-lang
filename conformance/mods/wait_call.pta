@@ -1,0 +1,37 @@
+// A function that waits, called from another mod: the caller's paused call waits
+// while a task of the callee's own does the waiting, in the callee's runs. When the
+// function returns, its result reaches the caller after that run, and the caller's
+// paused call resumes with it. Each call is a task of its own, and both sides
+// keep theirs across a reload.
+// run: ticks 6, reload 2, call door::Door.report
+// mod belts
+pub actor Belt {
+    pub var moved = 0
+
+    pub fn haul(load: int) -> int {
+        print("belt hauls {load} at {clock.now()}")
+        wait 0.2s
+        moved += load
+        print("belt hauled {load} at {clock.now()}")
+        return moved
+    }
+}
+// mod door uses belts
+actor Door {
+    needs belt: Belt
+    var got = 0
+
+    fn fetch(load: int) {
+        print("door asks for {load} at {clock.now()}")
+        let total = belt.haul(load)
+        got += total
+        print("door got {total} at {clock.now()}")
+    }
+
+    on start {
+        start fetch(3)
+        start fetch(4)
+    }
+
+    fn report() -> int => got
+}

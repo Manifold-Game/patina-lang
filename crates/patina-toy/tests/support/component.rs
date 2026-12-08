@@ -4,8 +4,9 @@
 //!
 //! Several mods run in one store, one instance each: `mods.call` is routed by the
 //! [`Router`] to the instance that serves it, whose `serve` export runs inside.
-//! What a run raises for other mods (`mods.raise`) waits in the toy's [`Outbox`]
-//! until the outermost run ends, then goes to each hearer's `hear` export.
+//! What a run raises for other mods (`mods.raise`), and the answers it sends to
+//! paused calls (`tasks.send`), wait in the toy's [`Outbox`] until the outermost run
+//! ends, then go to each hearer's `hear` export, and each listener's `deliver`.
 
 use std::collections::BTreeMap;
 
@@ -28,6 +29,7 @@ struct Exports {
     resume: TypedFunc<(i64,), ()>,
     fire: TypedFunc<(String, Vec<u8>), ()>,
     hear: TypedFunc<(u64, u64, Vec<u8>), ()>,
+    deliver: TypedFunc<(u64, Vec<u8>), ()>,
     serve: Option<Serve>,
     save_state: TypedFunc<(), (Vec<u8>,)>,
     load_state: TypedFunc<(Vec<u8>,), ()>,
@@ -48,6 +50,8 @@ pub struct Host {
     prefixes: Vec<String>,
     /// What the runs sent past their mods, until the outermost run ends.
     outbox: Outbox,
+    /// The keys each mod's paused calls wait for an answer on (`tasks.listen`).
+    listening: Vec<Vec<u64>>,
 }
 
 /// The components, instantiated.
@@ -93,6 +97,7 @@ impl ComponentTier {
             ledger: Ledger::default(),
             prefixes: mods.iter().map(|(id, _)| id.clone()).collect(),
             outbox: Outbox::default(),
+            listening: vec![Vec::new(); mods.len()],
         };
         Ok(ComponentTier {
             store: Self::instantiate(&engine, &components, host)?,
@@ -132,6 +137,7 @@ impl ComponentTier {
                 resume: instance.get_typed_func(&mut st, "resume").map_err(err)?,
                 fire: instance.get_typed_func(&mut st, "fire").map_err(err)?,
                 hear: instance.get_typed_func(&mut st, "hear").map_err(err)?,
+                deliver: instance.get_typed_func(&mut st, "deliver").map_err(err)?,
                 serve,
                 save_state: instance
                     .get_typed_func(&mut st, "save-state")
@@ -166,6 +172,7 @@ impl ComponentTier {
             ledger: old.ledger.clone(),
             prefixes: old.prefixes.clone(),
             outbox: Outbox::default(),
+            listening: vec![Vec::new(); components.len()],
         };
         self.store = Self::instantiate(&self.engine, &components, host)?;
         self.components = components;
@@ -273,6 +280,24 @@ impl ComponentTier {
                 },
             )
             .map_err(err)?;
+        tasks
+            .func_wrap(
+                "send",
+                |mut s: StoreContextMut<'_, Host>, (key, payload): (u64, Vec<u8>)| {
+                    s.data_mut().outbox.send(Sent::Answer { key, payload });
+                    Ok(())
+                },
+            )
+            .map_err(err)?;
+        tasks
+            .func_wrap(
+                "listen",
+                move |mut s: StoreContextMut<'_, Host>, (keys,): (Vec<u64>,)| {
+                    s.data_mut().listening[i] = keys;
+                    Ok(())
+                },
+            )
+            .map_err(err)?;
         let mut random = linker.instance("toy:host/random@0.1.0").map_err(err)?;
         random
             .func_wrap(
@@ -375,6 +400,14 @@ impl ComponentTier {
                         if to != from {
                             let args = (event, handle, payload.clone());
                             self.one_run(to, |st, e| e.hear.call(st, args))?;
+                        }
+                    }
+                }
+                Sent::Answer { key, payload } => {
+                    for to in 0..self.components.len() {
+                        if self.store.data().listening[to].contains(&key) {
+                            let args = (key, payload.clone());
+                            self.one_run(to, |st, e| e.deliver.call(st, args))?;
                         }
                     }
                 }

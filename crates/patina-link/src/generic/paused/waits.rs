@@ -17,6 +17,8 @@
 //! Every wait of this kind is on the run's own carrier: a wait on another carrier's
 //! event is refused where it is written
 //! ([`patina_sema::limits::Lack::CarrierEventWaits`]), so a key alone says which.
+//! An event's key is kept less its top bit: a key with it is an answer's, which a
+//! paused call waits for the same way ([`super::signals`]).
 //!
 //! A task record's fields for it (after the fields [`super`] lists):
 //!
@@ -82,7 +84,41 @@ pub(super) fn runtime(m: &mut Module, state: GlobalId) -> Vec<Function> {
     // on_event(entity, key): one more key, or the run fails. The entity is always
     // the run's own carrier.
     let mut b = FnBuilder::new(task_rt::ON_EVENT, vec![ValTy::I64, ValTy::I64], vec![]);
+    let given = b.param(1);
+    let key = event_key(&mut b, given);
+    push_key(&mut b, state, why, key);
+    b.ret(vec![]);
+    let on = b.finish();
+
+    // take_event(key, id) -> (taken, ptr, len): the id is the run's own carrier's,
+    // or 0 for any.
+    let mut b = FnBuilder::new(
+        task_rt::TAKE_EVENT,
+        vec![ValTy::I64, ValTy::I64],
+        vec![ValTy::I32, ValTy::I32, ValTy::I32],
+    );
+    let given = b.param(0);
+    let key = event_key(&mut b, given);
+    take(&mut b, state, key);
+    let take = b.finish();
+
+    // events_clear(): a race resolved.
+    let mut b = FnBuilder::new(task_rt::EVENTS_CLEAR, vec![], vec![]);
     let s = st(&mut b, state);
+    b.store(MemTy::I32, l(s), S_EVENTS, i32c(0));
+    b.ret(vec![]);
+    vec![on, take, b.finish()]
+}
+
+/// An event's key as the runtime keeps it: less its top bit.
+fn event_key(b: &mut FnBuilder, key: Local) -> Local {
+    b.bin64(BinOp::And, l(key), i64c(i64::MAX))
+}
+
+/// What the pause waits for, one key more (`key`, as it is kept); a pause that
+/// would wait for more than it can fails the run, saying `why`.
+pub(super) fn push_key(b: &mut FnBuilder, state: GlobalId, why: patina_ir::DataId, key: Local) {
+    let s = st(b, state);
     let n = b.load(MemTy::I32, l(s), S_EVENTS);
     let over = b.bin32(BinOp::GeS, l(n), i32c(MOST));
     b.if_(l(over), |b| {
@@ -95,22 +131,17 @@ pub(super) fn runtime(m: &mut Module, state: GlobalId) -> Vec<Function> {
     let off = b.bin32(BinOp::Mul, l(n), i32c(8));
     let off = b.bin32(BinOp::Add, l(off), i32c(S_KEYS));
     let e = b.bin32(BinOp::Add, l(s), l(off));
-    b.store(MemTy::I64, l(e), 0, l(b.param(1)));
+    b.store(MemTy::I64, l(e), 0, l(key));
     let n1 = b.bin32(BinOp::Add, l(n), i32c(1));
     b.store(MemTy::I32, l(s), S_EVENTS, l(n1));
-    b.ret(vec![]);
-    let on = b.finish();
+}
 
-    // take_event(key, id) -> (taken, ptr, len): the id is the run's own carrier's,
-    // or 0 for any.
-    let mut b = FnBuilder::new(
-        task_rt::TAKE_EVENT,
-        vec![ValTy::I64, ValTy::I64],
-        vec![ValTy::I32, ValTy::I32, ValTy::I32],
-    );
-    let s = st(&mut b, state);
+/// Whether this resume came of what `want` keys (as it is kept), taken so nothing
+/// else reads it: `(taken, ptr, len)` given back.
+pub(super) fn take(b: &mut FnBuilder, state: GlobalId, want: Local) {
+    let s = st(b, state);
     let key = b.load(MemTy::I64, l(s), S_WOKE_KEY);
-    let same = b.bin64(BinOp::Eq, l(key), l(b.param(0)));
+    let same = b.bin64(BinOp::Eq, l(key), l(want));
     let some = b.bin64(BinOp::Ne, l(key), i64c(0));
     let taken = b.bin32(BinOp::And, l(same), l(some));
     b.if_(l(taken), |b| {
@@ -120,14 +151,6 @@ pub(super) fn runtime(m: &mut Module, state: GlobalId) -> Vec<Function> {
         b.ret(vec![i32c(1), l(p), l(n)]);
     });
     b.ret(vec![i32c(0), i32c(0), i32c(0)]);
-    let take = b.finish();
-
-    // events_clear(): a race resolved.
-    let mut b = FnBuilder::new(task_rt::EVENTS_CLEAR, vec![], vec![]);
-    let s = st(&mut b, state);
-    b.store(MemTy::I32, l(s), S_EVENTS, i32c(0));
-    b.ret(vec![]);
-    vec![on, take, b.finish()]
 }
 
 /// [`DELIVER`]: each kept task that waits for `key`, paused at or before byte `at`

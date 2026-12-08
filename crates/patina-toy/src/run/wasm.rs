@@ -16,8 +16,10 @@
 //! `mods.call` is routed by the [`Router`] to the instance that serves it, whose
 //! `serve` runs inside the call; `mods.loaded` and `mods.things` are the router's
 //! answers. A call back into a mod that is running traps, and so does the caller.
-//! What a run sends past its mod (`mods.raise`) waits in the [`Outbox`] until the
-//! outermost run ends, then goes to each mod that hears it, through its `hear`.
+//! What a run sends past its mod waits in the [`Outbox`] until the outermost run
+//! ends: an event (`mods.raise`) then goes to each mod that hears it, through its
+//! `hear`; an answer to a paused call (`tasks.send`) to each mod that listens for
+//! its key (`tasks.listen`), through its `deliver`.
 //!
 //! The module begins and ends each run's transaction of the toy's ledger itself
 //! (`ledger.begin`, `ledger.end`); a run that traps leaves it open, and this tier
@@ -46,6 +48,8 @@ struct Exports {
     fire: TypedFunc<(i32, i32, i32, i32), ()>,
     /// `hear(event, handle, payload, len)`: another mod's event.
     hear: TypedFunc<(i64, i64, i32, i32), ()>,
+    /// `deliver(key, payload, len)`: an answer the mod listens for.
+    deliver: TypedFunc<(i64, i32, i32), ()>,
     serve: Option<Serve>,
     save_state: TypedFunc<(), i32>,
     load_state: TypedFunc<(i32, i32), ()>,
@@ -69,6 +73,8 @@ struct Host {
     prefixes: Vec<String>,
     /// What the runs sent past their mods, until the outermost run ends.
     outbox: Outbox,
+    /// The keys each mod's paused calls wait for an answer on (`tasks.listen`).
+    listening: Vec<Vec<u64>>,
 }
 
 /// The core modules, instantiated.
@@ -371,6 +377,33 @@ fn linker(engine: &Engine, i: usize) -> Result<Linker<Host>, String> {
         .map_err(wrap)?;
     linker
         .func_wrap(
+            TASKS,
+            "send",
+            |mut c: Caller<'_, Host>, key: i64, p: i32, n: i32| {
+                let payload = bytes(&c, p, n)?;
+                let key = key as u64;
+                c.data_mut().outbox.send(Sent::Answer { key, payload });
+                Ok(())
+            },
+        )
+        .map_err(wrap)?;
+    linker
+        .func_wrap(
+            TASKS,
+            "listen",
+            move |mut c: Caller<'_, Host>, p: i32, n: i32| {
+                let keys = bytes(&c, p, n * 8)?;
+                let keys = keys
+                    .chunks_exact(8)
+                    .map(|k| u64::from_le_bytes(k.try_into().expect("eight bytes")))
+                    .collect();
+                c.data_mut().listening[i] = keys;
+                Ok(())
+            },
+        )
+        .map_err(wrap)?;
+    linker
+        .func_wrap(
             RANDOM,
             "draw",
             |mut c: Caller<'_, Host>, site: i64, _subject: i64, low: i64, high: i64| {
@@ -478,6 +511,7 @@ fn instantiate(engine: &Engine, cores: &[Vec<u8>], host: Host) -> Result<Store<H
             resume: export("resume")?.typed(&st).map_err(typed)?,
             fire: export("fire")?.typed(&st).map_err(typed)?,
             hear: export("hear")?.typed(&st).map_err(typed)?,
+            deliver: export("deliver")?.typed(&st).map_err(typed)?,
             serve,
             save_state: export("save-state")?.typed(&st).map_err(typed)?,
             load_state: export("load-state")?.typed(&st).map_err(typed)?,
@@ -515,6 +549,7 @@ impl Wasm {
             ledger: Ledger::default(),
             prefixes: mods.iter().map(|(id, _)| id.clone()).collect(),
             outbox: Outbox::default(),
+            listening: vec![Vec::new(); mods.len()],
         };
         Ok(Wasm {
             store: instantiate(&engine, &cores, host)?,
@@ -568,7 +603,7 @@ impl Wasm {
 
     /// Everything the runs sent, handed on in order, each delivery a run of its
     /// own whose sends join the queue: an event to the `hear` of every mod that
-    /// hears it.
+    /// hears it, an answer to the `deliver` of every mod that listens for its key.
     fn hand_on(&mut self) -> Result<(), Stop> {
         while let Some(sent) = self.store.data_mut().outbox.next() {
             match sent {
@@ -586,6 +621,15 @@ impl Wasm {
                         self.one_run(m, |st, e| {
                             e.hear.call(st, (event as i64, handle as i64, p, n))
                         })?;
+                    }
+                }
+                Sent::Answer { key, payload } => {
+                    for m in 0..self.cores.len() {
+                        if !self.store.data().listening[m].contains(&key) {
+                            continue;
+                        }
+                        let (p, n) = self.put(m, &payload).map_err(Stop::Broken)?;
+                        self.one_run(m, |st, e| e.deliver.call(st, (key as i64, p, n)))?;
                     }
                 }
             }
@@ -649,6 +693,7 @@ impl Wasm {
             ledger: old.ledger.clone(),
             prefixes: old.prefixes.clone(),
             outbox: Outbox::default(),
+            listening: vec![Vec::new(); cores.len()],
         };
         self.store = instantiate(&self.engine, &cores, host)?;
         self.cores = cores;

@@ -260,6 +260,8 @@ pub(super) struct Declared<'a> {
     pub instances: bool,
     /// It resumes paused calls (`guest.tasks`).
     pub tasks: bool,
+    /// It carries answers to paused calls between runs (`guest.tasks.signals`).
+    pub signals: bool,
     /// How mods reach each other (`guest.mods`).
     pub mods: &'a calls::ModCalls,
     /// It draws numbers (`guest.random`).
@@ -282,8 +284,9 @@ pub(super) struct Declared<'a> {
 /// one with no `guest.print`. A persisted var is kept only of the type
 /// `guest.persist` loads, and none without it. Calls into another mod without
 /// `guest.mods.call`, `if mod` without `guest.mods.loaded`, finding what offers a
-/// trait without `guest.mods.things`, and hearing another mod's event without
-/// `guest.mods.raise`. The checker refuses each where it is written,
+/// trait without `guest.mods.things`, hearing another mod's event without
+/// `guest.mods.raise`, and calling another mod's function that waits without
+/// `guest.tasks.signals`. The checker refuses each where it is written,
 /// so none reaches [`link`] as its refusal.
 pub(super) fn limits(d: &Declared<'_>) -> Limits {
     let mut lacks: BTreeSet<Lack> = [
@@ -308,6 +311,8 @@ pub(super) fn limits(d: &Declared<'_>) -> Limits {
         (!d.ledger, Lack::KeptUnique),
         (!d.tasks, Lack::Pausing),
         (!d.tasks, Lack::EventWaits),
+        // A paused call into another mod is answered from the callee's own run.
+        (!d.signals, Lack::ModCallWaits),
         (d.calls.print.is_none(), Lack::Printing),
         // An older copy is what the store kept of a unit's persisted vars, which
         // a module of singletons loads ([`releases`]).
