@@ -31,9 +31,13 @@
 //!   ([`trait_fns`]);
 //! - on a host that keeps instances, code reaches another carrier's units: asks
 //!   whether it carries one (`other.Health?`), reads and writes its `pub var`s and
-//!   calls its `pub fn`s, each a run of its own inside the caller's, and finds every
-//!   carrier of a unit (`world.all(Health)`) through `guest.instances.all`
-//!   ([`remote`]);
+//!   calls its `pub fn`s, each a run of its own inside the caller's ([`remote`]);
+//! - on a host that names `guest.find`, code finds every carrier of a unit
+//!   (`world.all(Health)`, `world.count`) and those near a place (`world.all(Health,
+//!   within:, of:)`, `nearby`) ([`find`]);
+//! - `random(…)` draws from the host's seeded draw, on a host that names
+//!   `guest.random`: the backend passes the call's site and the run's subject, and
+//!   the host answers a number in the range;
 //! - code that waits (`wait`, `wait first`, `start`) is kept paused in the unit's
 //!   state and resumed by the host's `resume`, on a host that names
 //!   `guest.tasks` ([`paused`]);
@@ -55,18 +59,20 @@
 //!   through a trait reaches whichever mod's unit offers it, `world.all(Opens)` and
 //!   `other.Opens?` find offers through the host, and `if mod` asks it.
 //!
-//! What it doesn't do yet: a wait for another carrier's event, `random`, conserved
-//! values, vars beyond plain values, upgrades, and, on a host whose `guest` names no
-//! `mods`, calls into another mod ([`calls`]). It says so in the prelude it
+//! What it doesn't do yet: a wait for another carrier's event, conserved values,
+//! vars beyond plain values, upgrades, finding what offers a trait by distance, and,
+//! on a host whose `guest` names no `mods`, calls into another mod ([`calls`]). It says so in the prelude it
 //! gives the checker ([`limits`]), which refuses each where it is written; the
 //! link's own refusals stay, for a script that reached it anyway (a compiler bug).
 
 pub mod calls;
 mod events;
+pub mod find;
 pub mod guest;
 mod keep;
 mod link;
 mod load;
+mod members;
 pub mod paused;
 mod payload;
 mod remote;
@@ -93,6 +99,10 @@ use crate::abi::CallPlan;
 
 /// The custom section a generic host's runtime reads a module's debug records from.
 pub const DEBUG_SECTION: &str = "patina.debug";
+
+/// The shape `guest.random` names: `func(site: u64, subject: u64, low: s64, high:
+/// s64) -> s64`.
+const RANDOM_SHAPE: &str = "func(u64, u64, s64, s64) -> s64";
 
 /// What a generic link gives its host beside the component (`Linked::host`): the
 /// mod's units, whose handlers say what a host's runner runs, and when (each unit's
@@ -162,6 +172,10 @@ pub struct GenericBackend {
     fire: Option<String>,
     /// How mods reach each other through the host (`guest.mods`).
     mods: calls::ModCalls,
+    /// The host's seeded draw `random(…)` calls (`guest.random`).
+    random: Option<patina_wasm::abi::CoreSig>,
+    /// How the host finds carriers (`guest.find`).
+    find: find::FindCalls,
 }
 
 impl GenericBackend {
@@ -190,6 +204,8 @@ impl GenericBackend {
             snapshot: loaded.snapshot,
             fire: loaded.fire,
             mods: loaded.mods,
+            random: loaded.random,
+            find: loaded.find,
         })
     }
 
@@ -217,63 +233,63 @@ impl GenericBackend {
     }
 }
 
-/// What the generic backend can't carry for a host whose `guest` section routes
-/// `calls`, which keeps `instances` when it names `guest.instances`, and which
-/// resumes paused calls when `tasks`. Always: waits on another carrier's events
-/// ([`paused`] wakes a wait on the run's own carrier's events and on the events the
-/// host fires), random numbers,
-/// conserved amounts, calls into another mod, finding by distance, vars beyond plain
-/// values and upgrades. On a host that keeps no instances, reaching a unit on another
-/// carrier (it keeps one copy of each unit), and on one whose instances name no
-/// `all`, finding every carrier of a unit. Code that pauses on a host with no
-/// `guest.tasks`, and `print` on one with no `guest.print`. A persisted var is kept
-/// only of the type `guest.persist` loads, and none without it. Calls into another
-/// mod without `guest.mods.call`, `if mod` without `guest.mods.loaded`, finding
-/// what offers a trait without `guest.mods.things`, and hearing another mod's event
-/// on any host. The checker refuses each where
-/// it is written, so none reaches [`link`] as its refusal.
-pub(super) fn limits(
-    calls: &guest::GuestCalls,
-    instances: Option<&InstanceCalls>,
-    tasks: bool,
-    mods: &calls::ModCalls,
-) -> Limits {
+/// What a host's `guest` section declares, as the generic backend's limits read it.
+pub(super) struct Declared<'a> {
+    /// The members `print` and persisted vars go through.
+    pub calls: &'a guest::GuestCalls,
+    /// It keeps instances (`guest.instances`).
+    pub instances: bool,
+    /// It resumes paused calls (`guest.tasks`).
+    pub tasks: bool,
+    /// How mods reach each other (`guest.mods`).
+    pub mods: &'a calls::ModCalls,
+    /// It draws numbers (`guest.random`).
+    pub random: bool,
+    /// How it finds carriers (`guest.find`).
+    pub find: &'a find::FindCalls,
+}
+
+/// What the generic backend can't carry for a host that declares `d`. Always: waits
+/// on another carrier's events ([`paused`] wakes a wait on the run's own carrier's
+/// events and on the events the host fires), conserved amounts, vars beyond plain
+/// values, upgrades, finding what offers a trait by distance, and hearing another
+/// mod's event. On a host that keeps no instances, reaching a unit on another
+/// carrier (it keeps one copy of each unit). Finding every carrier of a unit without
+/// `guest.find.all`, and by distance without `guest.find.near`; `random` without
+/// `guest.random`. Code that pauses on a host with no `guest.tasks`, and `print` on
+/// one with no `guest.print`. A persisted var is kept only of the type
+/// `guest.persist` loads, and none without it. Calls into another mod without
+/// `guest.mods.call`, `if mod` without `guest.mods.loaded`, and finding what offers a
+/// trait without `guest.mods.things`. The checker refuses each where it is written,
+/// so none reaches [`link`] as its refusal.
+pub(super) fn limits(d: &Declared<'_>) -> Limits {
     let mut lacks: BTreeSet<Lack> = [
         Lack::CarrierEventWaits,
         Lack::CarrierCallWaits,
-        Lack::Random,
         Lack::Conserved,
-        Lack::FindingNear,
         Lack::KeptVars,
         Lack::Upgrades,
+        // `guest.mods.things` lists offers, not places.
+        Lack::TraitsNear,
         // The call ABI carries calls between mods, not events: a mod hears only
         // what its own units raise.
         Lack::ModEvents,
     ]
     .into();
-    if mods.call.is_none() {
-        lacks.insert(Lack::ModCalls);
-    }
-    if mods.loaded.is_none() {
-        lacks.insert(Lack::ModsLoaded);
-    }
-    if mods.things.is_none() {
-        lacks.insert(Lack::FindingByTrait);
-    }
-    match instances {
-        None => lacks.extend([Lack::OtherCarriers, Lack::Finding]),
-        Some(i) if i.all.is_none() => {
-            lacks.insert(Lack::Finding);
-        }
-        Some(_) => {}
-    }
-    if !tasks {
-        lacks.extend([Lack::Pausing, Lack::EventWaits]);
-    }
-    if calls.print.is_none() {
-        lacks.insert(Lack::Printing);
-    }
-    let persisted = match &calls.persist {
+    let lacking = [
+        (d.mods.call.is_none(), Lack::ModCalls),
+        (d.mods.loaded.is_none(), Lack::ModsLoaded),
+        (d.mods.things.is_none(), Lack::FindingByTrait),
+        (!d.instances, Lack::OtherCarriers),
+        (d.find.all.is_none(), Lack::Finding),
+        (d.find.near.is_none(), Lack::FindingNear),
+        (!d.random, Lack::Random),
+        (!d.tasks, Lack::Pausing),
+        (!d.tasks, Lack::EventWaits),
+        (d.calls.print.is_none(), Lack::Printing),
+    ];
+    lacks.extend(lacking.into_iter().filter(|(l, _)| *l).map(|(_, x)| x));
+    let persisted = match &d.calls.persist {
         None => Persisted::Nothing,
         Some(p) => Persisted::Only(p.ty),
     };

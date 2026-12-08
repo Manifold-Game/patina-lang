@@ -1,0 +1,26 @@
+// Drawing numbers: `random(…)` takes them from the toy's seeded draw
+// (`guest.random`), so a run draws the same numbers each time it runs, on every
+// runner. A draw stays inside its range, ends included; `random(from:)` draws an
+// item of a list.
+// run: call Dice.go
+
+actor Dice {
+    fn go() -> int {
+        var total = 0
+        for i in 0..6 {
+            let roll = random(in: 1..6)
+            total += roll
+            print("roll {roll}")
+        }
+        let one = random(in: 7..7)
+        let coins = ["heads", "tails"]
+        let coin = random(from: coins)
+        let f = random(in: 0.0..1.0)
+        var inside = "no"
+        if f >= 0.0 && f <= 1.0 {
+            inside = "yes"
+        }
+        print("one {one}, coin {coin}, a float inside its range: {inside}")
+        return total
+    }
+}

@@ -8,6 +8,7 @@
 use std::collections::BTreeMap;
 
 use patina_link::generic::calls::Router;
+use patina_toy::run::stage::{self, Dice};
 use patina_toy::run::{Stop, Tier};
 use wasmtime::component::{Component, Linker, TypedFunc};
 use wasmtime::{Config, Engine, Store, StoreContextMut};
@@ -35,6 +36,8 @@ pub struct Host {
     wakes: Vec<i64>,
     router: Router,
     mods: Vec<Exports>,
+    /// The toy's seeded draw (`random.draw`).
+    dice: Dice,
 }
 
 /// The components, instantiated.
@@ -76,6 +79,7 @@ impl ComponentTier {
             wakes: vec![-1; mods.len()],
             router,
             mods: Vec::new(),
+            dice: Dice::default(),
         };
         Ok(ComponentTier {
             store: Self::instantiate(&engine, &components, host)?,
@@ -144,6 +148,7 @@ impl ComponentTier {
             wakes: vec![-1; components.len()],
             router: old.router.clone(),
             mods: Vec::new(),
+            dice: old.dice.clone(),
         };
         self.store = Self::instantiate(&self.engine, &components, host)?;
         self.components = components;
@@ -196,6 +201,30 @@ impl ComponentTier {
                 },
             )
             .map_err(err)?;
+        let mut random = linker.instance("toy:host/random@0.1.0").map_err(err)?;
+        random
+            .func_wrap(
+                "draw",
+                |mut s: StoreContextMut<'_, Host>,
+                 (site, _subject, low, high): (u64, u64, i64, i64)| {
+                    Ok((s.data_mut().dice.draw(site, low, high),))
+                },
+            )
+            .map_err(err)?;
+        let mut find = linker.instance("toy:host/find@0.1.0").map_err(err)?;
+        find.func_wrap(
+            "all",
+            |_: StoreContextMut<'_, Host>, (_unit,): (String,)| Ok((stage::all(),)),
+        )
+        .map_err(err)?;
+        find.func_wrap(
+            "near",
+            |_: StoreContextMut<'_, Host>,
+             (_unit, x, y, z, within): (String, f64, f64, f64, f64)| {
+                Ok((stage::near([x, y, z], within),))
+            },
+        )
+        .map_err(err)?;
         let mut mods = linker.instance("toy:host/mods@0.1.0").map_err(err)?;
         mods.func_wrap(
             "call",

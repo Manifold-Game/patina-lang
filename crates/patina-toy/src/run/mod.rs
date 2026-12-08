@@ -35,6 +35,7 @@
 //! another interval.
 
 pub mod interp;
+pub mod stage;
 pub mod values;
 pub mod wasm;
 

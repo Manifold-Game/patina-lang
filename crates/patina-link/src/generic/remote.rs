@@ -16,7 +16,6 @@
 //! | `patina.remote.<Unit.fn>(handle, id, params…) -> results` | a run of its own inside the caller's: the handle's units loaded into fresh frames, the function run on them, what changed given back |
 //! | `patina.guard.remote.<Unit.fn>(own, target) -> bool` | whether the caller's frames go to the host around the call ([`crate::guards`]) |
 //! | `patina.frames.flush` / `.reload` | the caller's frames given to the host, and read again ([`super::keep::flush_fns`]) |
-//! | `patina.query.unit.<Unit>(…) -> list` | `world.all(Unit)`: every handle the host's `guest.instances.all` names |
 //! | `patina.bulk.<Unit.var#get>(rows, n) -> values` | a list operation's read of one `pub var` on each entity, through the getter's entry |
 //!
 //! **A target that has gone.** Code proves a carrier has the unit before it reaches
@@ -43,8 +42,8 @@
 //! **What the checker refuses first.** The backend's limits
 //! ([`patina_sema::limits`], from [`super::limits`]) tell the checker what of this a
 //! host can't carry, so a script is told at the line it wrote: on a host that keeps
-//! no instances, reaching another carrier's unit at all (P0984); on one whose
-//! instances name no `all`, `world.all` (P0989); finding by distance, on any (P0989).
+//! no instances, reaching another carrier's unit at all (P0984). Finding carriers
+//! (`world.all(Unit)`) is [`super::find`]'s, on any host that names `guest.find`.
 //! The refusals here stay as a second line, for a case the checker missed (P0990).
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -64,14 +63,9 @@ use crate::{guards, scan};
 const REMOTE: &str = "patina.remote.";
 const GUARD: &str = "patina.guard.remote.";
 const HAS: &str = "patina.has.";
-const QUERY: &str = "patina.query.unit.";
 const BULK: &str = "patina.bulk.";
 /// The core task runtime's entries: code that calls one waits.
 const TASK_RT: &str = "patina.task.";
-
-/// `patina.generic.all(unit, unit_len) -> (rows, n)`: every handle that carries the
-/// unit, as the host's `guest.instances.all` names them, in a list of entities.
-const ALL: &str = "patina.generic.all";
 
 /// What the entries are made from: where state is kept, the mod's units and their
 /// frames, its paused calls, and the function that makes a run's frames.
@@ -84,23 +78,19 @@ pub(super) struct Reach<'a> {
     pub frames: &'a str,
 }
 
-/// The entries `m`'s code calls of other handles' units, made; and the imports they
-/// call. Nothing when its code reaches no other handle. Refused, with the reason,
-/// on a host of singletons (it has no other handles), for a function that waits, starts a task or raises an event, and for `world.all`
-/// with `within:`.
-pub(super) fn functions(
-    m: &mut Module,
-    r: &Reach<'_>,
-) -> Result<(Vec<Function>, Vec<patina_ir::Import>), String> {
+/// The entries `m`'s code calls of other handles' units, made. Nothing when its code reaches no other handle. Refused, with the reason,
+/// on a host of singletons (it has no other handles), and for a function that waits,
+/// starts a task or raises an event.
+pub(super) fn functions(m: &mut Module, r: &Reach<'_>) -> Result<Vec<Function>, String> {
     let called = Called::of(m);
     if called.is_empty() {
-        return Ok((Vec::new(), Vec::new()));
+        return Ok(Vec::new());
     }
-    let Some((calls, record)) = r.keeping.by_host() else {
+    let Some((_, record)) = r.keeping.by_host() else {
         // A call into another mod is guarded as any remote call is; on a host of
         // singletons its guard always says no, and the frames stay where they are.
         if called.only_frames() {
-            return Ok((frames_kept_fns(), Vec::new()));
+            return Ok(frames_kept_fns());
         }
         return Err(
             "the mod's code reaches a unit on another carrier, and this host \
@@ -111,7 +101,6 @@ pub(super) fn functions(
     };
     let graph = Graph::of(m);
     let mut out = Vec::new();
-    let mut imports = Vec::new();
     // A bulk read goes through its getter's entry.
     let mut remote = called.remote.clone();
     remote.extend(called.bulk.iter().cloned());
@@ -132,32 +121,11 @@ pub(super) fn functions(
     for name in &called.has {
         out.push(has_fn(m, name));
     }
-    if !called.query.is_empty() {
-        let Some(all) = &calls.all else {
-            return Err(format!(
-                "the mod's code finds every carrier of `{}` (`world.all`), and this host \
-                 names no `guest.instances.all` that lists them",
-                called.query[0]
-            ));
-        };
-        if graph.region {
-            return Err(
-                "`world.all(…, within:, of:)` finds by distance, and a generic \
-                 host knows no carrier's place: find them all and measure each"
-                    .into(),
-            );
-        }
-        out.push(all_glue(all));
-        imports.push(all.import());
-        for name in &called.query {
-            out.push(query_fn(m, name));
-        }
-    }
     for q in &called.bulk {
         let (_, f) = callee(m, r.units, q)?;
         out.push(bulk_fn(q, &f));
     }
-    Ok((out, imports))
+    Ok(out)
 }
 
 /// The entries a module's code calls, by what each is about.
@@ -169,8 +137,6 @@ struct Called {
     guard: BTreeSet<String>,
     /// `patina.has.<Unit>`: each unit's name.
     has: BTreeSet<String>,
-    /// `patina.query.unit.<Unit>`: each unit's name.
-    query: Vec<String>,
     /// `patina.bulk.<getter>`: each getter.
     bulk: BTreeSet<String>,
     /// Whether it flushes or reloads the run's frames.
@@ -190,7 +156,6 @@ impl Called {
             remote: set(REMOTE),
             guard: set(GUARD),
             has: set(HAS),
-            query: scan::called_with_prefix(m, QUERY),
             bulk: set(BULK),
             frames: scan::module_calls(m, patina_ir::FLUSH_FRAMES)
                 || scan::module_calls(m, patina_ir::RELOAD_FRAMES),
@@ -204,7 +169,6 @@ impl Called {
             && self.remote.is_empty()
             && self.guard.is_empty()
             && self.has.is_empty()
-            && self.query.is_empty()
             && self.bulk.is_empty()
     }
 
@@ -212,7 +176,6 @@ impl Called {
         self.remote.is_empty()
             && self.guard.is_empty()
             && self.has.is_empty()
-            && self.query.is_empty()
             && self.bulk.is_empty()
             && !self.frames
     }
@@ -237,32 +200,23 @@ fn callee(m: &Module, units: &[UnitSig], q: &str) -> Result<(usize, Function), S
     ))
 }
 
-/// Who calls whom among the module's functions, which raise an event, and whether a
-/// `world.all` asks for a region.
+/// Who calls whom among the module's functions, and which raise an event.
 struct Graph {
     calls: BTreeMap<String, BTreeSet<String>>,
     emits: BTreeSet<String>,
-    /// A `world.all` with `within:` and `of:`, whose first value lowering passes
-    /// as 1.
-    region: bool,
 }
 
 impl Graph {
     fn of(m: &Module) -> Graph {
         let mut calls = BTreeMap::new();
         let mut emits = BTreeSet::new();
-        let mut region = false;
         for f in &m.functions {
             let mut to = BTreeSet::new();
             scan::each_inst(&f.body, &mut |i| match i {
                 Inst::Call {
                     callee: Callee::Func(name),
-                    args,
                     ..
                 } => {
-                    if name.starts_with(QUERY) && args.first() != Some(&Operand::I32(0)) {
-                        region = true;
-                    }
                     to.insert(name.clone());
                 }
                 Inst::Emit { .. } => {
@@ -272,11 +226,7 @@ impl Graph {
             });
             calls.insert(f.name.clone(), to);
         }
-        Graph {
-            calls,
-            emits,
-            region,
-        }
+        Graph { calls, emits }
     }
 
     /// Every function `from`'s code may call, `from` too.
@@ -414,53 +364,6 @@ fn has_fn(m: &mut Module, unit: &str) -> Function {
     let handle = l(b.param(0));
     let r = b.call_fn(keep::LOAD, vec![name, len, handle], &[ValTy::I32; 3]);
     b.ret(vec![l(r[0])]);
-    b.finish()
-}
-
-/// [`ALL`]: the host's `all(unit: string) -> list<u64>`, its handles made a list of
-/// entities, [`patina_ir::ENTITY_BYTES`] a row: the handle, the handle again as its
-/// lasting id (a generic host's handle is both), and nothing.
-fn all_glue(all: &patina_wasm::abi::CoreSig) -> Function {
-    let mut b = FnBuilder::new(ALL, vec![ValTy::I32, ValTy::I32], vec![ValTy::I32; 2]);
-    let (unit, unit_len) = (b.param(0), b.param(1));
-    let area = b.call_fn(runtime::ALLOC, vec![i32c(8), i32c(4)], &[ValTy::I32])[0];
-    b.call(
-        Callee::Import {
-            module: all.module.clone(),
-            name: all.name.clone(),
-        },
-        vec![l(unit), l(unit_len), l(area)],
-        &[],
-    );
-    let handles = b.load(MemTy::I32, l(area), 0);
-    let n = b.load(MemTy::I32, l(area), 4);
-    let row = patina_ir::ENTITY_BYTES as i32;
-    let size = b.bin32(BinOp::Mul, l(n), i32c(row));
-    let size = b.bin32(BinOp::Add, l(size), i32c(8));
-    let rows = b.call_fn(runtime::ALLOC, vec![l(size), i32c(8)], &[ValTy::I32])[0];
-    each(&mut b, n, |b, i| {
-        let from = b.bin32(BinOp::Mul, l(i), i32c(8));
-        let from = b.bin32(BinOp::Add, l(handles), l(from));
-        let h = b.load(MemTy::I64, l(from), 0);
-        let to = b.bin32(BinOp::Mul, l(i), i32c(row));
-        let to = b.bin32(BinOp::Add, l(rows), l(to));
-        b.store(MemTy::I64, l(to), 0, l(h));
-        b.store(MemTy::I64, l(to), 8, l(h));
-        b.store(MemTy::I64, l(to), 16, i64c(0));
-    });
-    b.ret(vec![l(rows), l(n)]);
-    b.finish()
-}
-
-/// `patina.query.unit.<Unit>(region, within, x, y, z) -> (rows, n)`: every
-/// carrier of the unit, as the host lists them ([`ALL`]). A region is refused at
-/// link, so its values are never read.
-fn query_fn(m: &mut Module, unit: &str) -> Function {
-    let params = vec![ValTy::I32, ValTy::F64, ValTy::F64, ValTy::F64, ValTy::F64];
-    let mut b = FnBuilder::new(format!("{QUERY}{unit}"), params, vec![ValTy::I32; 2]);
-    let (name, len) = data(m, unit);
-    let r = b.call_fn(ALL, vec![name, len], &[ValTy::I32; 2]);
-    b.ret(vec![l(r[0]), l(r[1])]);
     b.finish()
 }
 

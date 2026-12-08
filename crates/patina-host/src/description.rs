@@ -148,6 +148,38 @@ pub struct Guest {
     /// calls between them, whether one is loaded, and who offers a trait. `None`
     /// for a host that runs each mod alone.
     pub mods: Option<GuestMods>,
+    /// The host's seeded draw `random(…)` takes its numbers from (`host.json`'s
+    /// `guest.random`, as `interface#function`): `func(site: u64, subject: u64, low:
+    /// s64, high: s64) -> s64`, a whole number from `low` to `high`, both in, for the
+    /// call's site (a hash of its place in the mod's code) and the run's subject (its
+    /// handle). `None` for a host that draws no numbers, whose mods can't call
+    /// `random`.
+    pub random: Option<String>,
+    /// How the host finds carriers (`host.json`'s `guest.find`): every carrier of a
+    /// unit, and those near a place. `None` for a host that finds none.
+    pub find: Option<GuestFind>,
+}
+
+/// How a host built by the generic backend finds carriers (`host.json`'s
+/// `guest.find`), each member as `interface#function` (the contract's version added
+/// as a member's is):
+///
+/// - `all`, `func(unit: string) -> list<u64>`: every handle that carries the unit,
+///   in the order the host lists them, which `world.all(Unit)` and `world.count`
+///   find;
+/// - `near`, `func(unit: string, x: f64, y: f64, z: f64, within: f64) -> list<u64>`:
+///   every handle that carries the unit within `within` of the place `(x, y, z)`,
+///   nearest first, which `world.all(Unit, within:, of:)` and `nearby` find (the
+///   place being the host's `Vec3`, three floats).
+///
+/// A host of singletons names them too: its units' one copy is on the carriers it
+/// lists.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct GuestFind {
+    /// The host's function that lists every carrier of a unit.
+    pub all: Option<String>,
+    /// The host's function that lists the carriers of a unit near a place.
+    pub near: Option<String>,
 }
 
 /// How a host built by the generic backend lets mods work together (`host.json`'s
@@ -227,9 +259,9 @@ pub struct GuestSnapshot {
 ///   for the handle; an empty list for a unit just attached (it starts at its
 ///   starting values), `none` for a unit the handle doesn't carry;
 /// - `save: func(unit: string, handle: u64, state: list<u8>)`: the unit's state
-///   after a run that changed it;
-/// - `all: func(unit: string) -> list<u64>`, optional: every handle that carries the
-///   unit, in the order the host lists them, which `world.all(Unit)` finds.
+///   after a run that changed it.
+///
+/// Finding every carrier of a unit is `guest.find`'s ([`GuestFind`]).
 ///
 /// A script reaches another handle's units through these too: `load` answers
 /// whether a handle carries a unit and gives its state, and `save` takes what a
@@ -243,10 +275,6 @@ pub struct GuestInstances {
     pub load: String,
     /// The WIT function that keeps a unit's state for a handle.
     pub save: String,
-    /// The WIT function that lists every handle carrying a unit, `func(unit: string)
-    /// -> list<u64>`, when the host names one: what `world.all(Unit)` finds. A mod
-    /// that finds carriers on a host without it is refused at link.
-    pub all: Option<String>,
 }
 
 /// How a host built by the generic backend keeps a persisted var (`host.json`'s
@@ -315,7 +343,15 @@ fn guest_tasks(t: &Json) -> Result<GuestTasks, String> {
     })
 }
 
-/// `guest.snapshot`.
+/// `guest.find`: each member a name, or left out.
+fn guest_find(v: &Json) -> GuestFind {
+    let member = |name: &str| v.get(name).and_then(|x| x.as_str()).map(str::to_string);
+    GuestFind {
+        all: member("all"),
+        near: member("near"),
+    }
+}
+
 /// `guest.mods`: each member a name, `call` and `serve` together, `things` with them.
 fn guest_mods(v: &Json) -> Result<GuestMods, String> {
     let member = |name: &str| v.get(name).and_then(|x| x.as_str()).map(str::to_string);
@@ -326,16 +362,17 @@ fn guest_mods(v: &Json) -> Result<GuestMods, String> {
         things: member("things"),
     };
     if mods.call.is_some() != mods.serve.is_some() {
-        return Err("host.json: `guest.mods` names `call` and `serve` together: a call                     into another mod comes out of one and into the other"
+        return Err("host.json: `guest.mods` names `call` and `serve` together: a call into another mod comes out of one and into the other"
             .into());
     }
     if mods.things.is_some() && mods.call.is_none() {
-        return Err("host.json: `guest.mods.things` needs `call` and `serve`: a thing                     found is called through the host"
+        return Err("host.json: `guest.mods.things` needs `call` and `serve`: a thing found is called through the host"
             .into());
     }
     Ok(mods)
 }
 
+/// `guest.snapshot`.
 fn guest_snapshot(s: &Json) -> Result<GuestSnapshot, String> {
     Ok(GuestSnapshot {
         save: guest_name(s, "snapshot", "save")?,
@@ -500,10 +537,12 @@ impl HostDescription {
                                 format!("host.json: `guest.instances` names no `{name}`")
                             })
                     };
+                    if p.get("all").is_some() {
+                        return Err("host.json: `guest.instances` names no `all`: every carrier of a unit is `guest.find.all`'s".into());
+                    }
                     Some(GuestInstances {
                         load: part("load")?,
                         save: part("save")?,
-                        all: p.get("all").and_then(|v| v.as_str()).map(str::to_string),
                     })
                 }
             };
@@ -523,6 +562,11 @@ impl HostDescription {
                     .and_then(|v| v.as_str())
                     .map(str::to_string),
                 mods: guest.get("mods").map(guest_mods).transpose()?,
+                random: guest
+                    .get("random")
+                    .and_then(|v| v.as_str())
+                    .map(str::to_string),
+                find: guest.get("find").map(guest_find),
             });
         }
         if let Some(features) = j["features"].as_object() {

@@ -19,8 +19,18 @@ host let clock: Clock = "toy:clock"
 // The tick the host is on: 0 before the first, then 1, 2, …
 host fn Clock.now() -> int = "Clock.now"
 
-// The world the mods run in: `world.all(Trait)` finds what offers a trait, among
-// every loaded mod's actors (`host.json`'s `guest.mods.things`).
+// A place, its axes as distances: `.east * 3m + .up * 4m` where a `Vec3` is
+// wanted. `.east` is +X, `.up` +Y and `.south` +Z, one metre long.
+host type Vec3: vec3
+host let Vec3.east: Vec3 = "toy:vec.east"
+host let Vec3.up: Vec3 = "toy:vec.up"
+host let Vec3.south: Vec3 = "toy:vec.south"
+
+// The world the mods run in. Every actor stands on the toy's one `Spot` (handle 0,
+// at the origin): `world.all(Counter)` finds the spots a unit's actors stand on
+// (`host.json`'s `guest.find.all`), `world.all(Counter, within: 5m, of: place)`
+// those near a place (`guest.find.near`), and `world.all(Trait)` what offers a
+// trait, among every loaded mod's actors (`guest.mods.things`).
 host type World: unit
 host let world: World = "toy:world"
 

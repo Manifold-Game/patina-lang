@@ -166,7 +166,9 @@ scripts that need it, and the link says why.
 | `entry` | `"run"` | the export that runs a body: `func(entry: string) -> s64`, or with `handle: u64` on a host of instances |
 | `print` | a member key | where the core's `print(…)` goes: a member that takes one `string` |
 | `persist` | `{ "load": key, "save": key }` | the members that load and save a var a `persist` modifier marks, keyed `<unit>.<var>`; the load gives an option of the var's type |
-| `instances` | `{ "load": fn, "save": fn, "all"?: fn }` | one copy of each unit per handle, and which handles carry a unit ([Instances](#instances)) |
+| `instances` | `{ "load": fn, "save": fn }` | one copy of each unit per handle ([Instances](#instances)) |
+| `find` | `{ "all"?: fn, "near"?: fn }` | which handles carry a unit, and which of them are near a place ([Finding carriers](#finding-carriers)) |
+| `random` | fn | the host's seeded draw `random(…)` takes its numbers from ([Random numbers](#random-numbers)) |
 | `tasks` | `{ "resume", "wake", "rate", "cancel" }` | how paused calls are resumed ([Paused calls](#paused-calls)) |
 | `snapshot` | `{ "save": export, "load": export }` | the exports a host of singletons saves and loads a mod's whole state through |
 | `fire` | an export | the export the host fires its own events through ([Events the host fires](#events-the-host-fires)) |
@@ -342,17 +344,48 @@ code](#swapping-a-running-mods-code)). A host can't keep both `instances` and
 A host of instances also carries code that reaches past its own carrier: `other.Health?`
 and `with Health` ask `load` whether a carrier has the unit, and a call of its `pub fn`,
 or a read or write of its `pub var`, runs inside the caller's run on that carrier's
-copy, loaded and saved around it. `world.all(Health)` needs one more function, which
-lists every handle that carries the unit:
-
-```wit
-all: func(unit: string) -> list<u64>;
-```
+copy, loaded and saved around it. `world.all(Health)` is [`guest.find`'s](#finding-carriers).
 
 A var keeps an entity between runs as its handle, on any host: a generic host's handle
 is its lasting id. On a host of singletons, reaching another carrier's unit is refused
-where it is written (P0984), and so is `world.all` on a host whose instances name no
-`all` (P0989).
+where it is written (P0984).
+
+## Finding carriers
+
+`guest.find` names the host's functions that find the carriers of a unit, each
+optional:
+
+```wit
+all: func(unit: string) -> list<u64>;
+near: func(unit: string, x: f64, y: f64, z: f64, within: f64) -> list<u64>;
+```
+
+`all` lists every handle that carries the unit, in the host's order: what
+`world.all(Health)` and `world.count(Health)` find. `near` lists those within `within`
+metres of the place `(x, y, z)`, nearest first: what `world.all(Health, within: 6m, of:
+place)` and `nearby` find, the place being the prelude's `Vec3` (three floats). The
+module makes each handle an entity of the list, its handle as its lasting id. A host
+of singletons names them too: its units' one copy stands on the carriers it lists (the
+toy has one spot, handle 0, at the origin). Code that finds a way the host doesn't is
+refused where it finds (P0989); so is finding what offers a trait by distance
+(`world.all(Opens, within:, of:)`), on every data-only host, since `guest.mods.things`
+lists offers, not places.
+
+## Random numbers
+
+`guest.random` names the host's seeded draw:
+
+```wit
+draw: func(site: u64, subject: u64, low: s64, high: s64) -> s64;
+```
+
+It answers a whole number from `low` to `high`, both in. `site` is a hash of the call's
+place in the mod's code, so two calls draw apart; `subject` is the run's handle. The
+host knows which mod draws, and mixes that in if it wants each mod's numbers apart. A
+host that replays or predicts runs draws from a seed, so a run draws the same numbers
+each time; the toy keeps a count of its draws and mixes it with its seed and the site.
+`random(in: 1..6)`, `random(in: 0.0..1.0)` and `random(from: list)` all draw through it.
+Without `guest.random`, a call of `random` is refused at the call (P0982).
 
 ## Paused calls
 
@@ -604,11 +637,12 @@ script that checks links:
 - reach another mod's code without `guest.mods.call`, ask `if mod` of an optional
   dependency without `guest.mods.loaded`, or, without `guest.instances`, reach another
   carrier's unit (P0984);
-- find every carrier of a unit without `instances.all`, find what offers a trait
-  without `guest.mods.things`, or find by distance (P0989);
+- find every carrier of a unit without `guest.find.all`, or by distance without
+  `guest.find.near`, find what offers a trait without `guest.mods.things`, or find what
+  offers one by distance (P0989);
 - hear another mod's event (P0984), or call a function of another mod that waits
   (P0980);
-- draw random numbers (P0982), or keep conserved amounts (P0983);
+- draw random numbers without `guest.random` (P0982), or keep conserved amounts (P0983);
 - keep a unique value in a var between runs (P0985);
 - run an `upgrade` (P0986: saved vars are carried by name and widening alone, never
   through an upgrade);

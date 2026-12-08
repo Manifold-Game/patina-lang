@@ -51,6 +51,8 @@ struct Host {
     wakes: Vec<i64>,
     router: Router,
     mods: Vec<Exports>,
+    /// The toy's seeded draw (`random.draw`).
+    dice: super::stage::Dice,
 }
 
 /// The core modules, instantiated.
@@ -71,6 +73,8 @@ const CONSOLE: &str = "toy:host/console@0.1.0";
 const STORE: &str = "toy:host/store@0.1.0";
 const CLOCK: &str = "toy:host/clock@0.1.0";
 const TASKS: &str = "toy:host/tasks@0.1.0";
+const RANDOM: &str = "toy:host/random@0.1.0";
+const FIND: &str = "toy:host/find@0.1.0";
 const MODS: &str = "toy:host/mods@0.1.0";
 
 fn memory(caller: &Caller<'_, Host>) -> Result<Memory, wasmi::Error> {
@@ -184,6 +188,19 @@ fn things(
         .map_err(|e| refused(format!("`things`' return area: {e}")))
 }
 
+/// `handles` in the calling module's memory as a `list<u64>`, its place and length
+/// written to the return area at `ret`.
+fn give_handles(c: &mut Caller<'_, Host>, handles: &[u64], ret: i32) -> Result<(), wasmi::Error> {
+    let bytes: Vec<u8> = handles.iter().flat_map(|h| h.to_le_bytes()).collect();
+    let p = give(c, &bytes, 8)?;
+    let mut area = [0u8; 8];
+    area[..4].copy_from_slice(&p.to_le_bytes());
+    area[4..].copy_from_slice(&(handles.len() as u32).to_le_bytes());
+    memory(c)?
+        .write(&mut *c, ret as u32 as usize, &area)
+        .map_err(|e| refused(format!("a list's return area: {e}")))
+}
+
 /// The toy's imports for mod `i`.
 fn linker(engine: &Engine, i: usize) -> Result<Linker<Host>, String> {
     let mut linker = <Linker<Host>>::new(engine);
@@ -235,6 +252,40 @@ fn linker(engine: &Engine, i: usize) -> Result<Linker<Host>, String> {
         .func_wrap(TASKS, "wake", move |mut c: Caller<'_, Host>, at: i64| {
             c.data_mut().wakes[i] = at;
         })
+        .map_err(wrap)?;
+    linker
+        .func_wrap(
+            RANDOM,
+            "draw",
+            |mut c: Caller<'_, Host>, site: i64, _subject: i64, low: i64, high: i64| {
+                c.data_mut().dice.draw(site as u64, low, high)
+            },
+        )
+        .map_err(wrap)?;
+    linker
+        .func_wrap(
+            FIND,
+            "all",
+            |mut c: Caller<'_, Host>, _p: i32, _n: i32, ret: i32| {
+                give_handles(&mut c, &super::stage::all(), ret)
+            },
+        )
+        .map_err(wrap)?;
+    linker
+        .func_wrap(
+            FIND,
+            "near",
+            |mut c: Caller<'_, Host>,
+             _p: i32,
+             _n: i32,
+             x: f64,
+             y: f64,
+             z: f64,
+             within: f64,
+             ret: i32| {
+                give_handles(&mut c, &super::stage::near([x, y, z], within), ret)
+            },
+        )
         .map_err(wrap)?;
     linker
         .func_wrap(
@@ -327,6 +378,7 @@ impl Wasm {
             wakes: vec![-1; mods.len()],
             router,
             mods: Vec::new(),
+            dice: super::stage::Dice::default(),
         };
         Ok(Wasm {
             store: instantiate(&engine, &cores, host)?,
@@ -410,6 +462,7 @@ impl Wasm {
             wakes: vec![-1; cores.len()],
             router: old.router.clone(),
             mods: Vec::new(),
+            dice: old.dice.clone(),
         };
         self.store = instantiate(&self.engine, &cores, host)?;
         self.cores = cores;

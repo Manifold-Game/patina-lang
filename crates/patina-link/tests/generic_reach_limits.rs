@@ -1,7 +1,7 @@
 //! What reaching past a script's own carrier needs of a generic host, refused by the
 //! checker where the script writes it when the host doesn't declare it: another
 //! carrier's unit needs `guest.instances` (P0984), and finding every carrier of a
-//! unit needs its `all` (P0989). None reaches the link (P0990). Each test builds a
+//! unit needs `guest.find.all` (P0989), which a host of singletons may name too. None reaches the link (P0990). Each test builds a
 //! script with the database over a host written here, and reads the build's errors.
 
 use std::sync::Arc;
@@ -44,9 +44,9 @@ const INSTANCES_JSON: &str = r#"{
     "entry": "run",
     "instances": {
       "load": "test:reach/instances#load",
-      "save": "test:reach/instances#save",
-      "all": "test:reach/instances#all"
-    }
+      "save": "test:reach/instances#save"
+    },
+    "find": { "all": "test:reach/instances#all" }
   },
   "surface": {
     "version": 1,
@@ -78,29 +78,50 @@ host let world: World = "test:world"
 host fn World.entity(handle: int) -> Entity = "World.entity"
 "#;
 
-/// The host's instances, with no `all`.
+/// The host's `guest.find` line.
+const FIND: &str = r#",
+    "find": { "all": "test:reach/instances#all" }"#;
+
+/// The host's instances, finding no carriers.
 fn without_all() -> String {
-    let json = INSTANCES_JSON.replace(
-        r#",
-      "all": "test:reach/instances#all""#,
-        "",
-    );
+    let json = INSTANCES_JSON.replace(FIND, "");
     assert!(!json.contains("instances#all"));
     json
 }
 
-/// The host keeping one copy of each unit.
+/// The host keeping one copy of each unit, finding no carriers.
 fn singletons() -> String {
-    let start = INSTANCES_JSON
+    let json = without_all();
+    let start = json
         .find(
             r#",
     "instances""#,
         )
         .expect("the instances");
-    let end = INSTANCES_JSON[start..].find('}').expect("their end") + start + 1;
-    let json = format!("{}{}", &INSTANCES_JSON[..start], &INSTANCES_JSON[end..]);
+    let end = json[start..].find('}').expect("their end") + start + 1;
+    let json = format!("{}{}", &json[..start], &json[end..]);
     assert!(!json.contains("instances"));
     json
+}
+
+/// The host keeping one copy of each unit, and listing the carriers each is on.
+fn singletons_finding() -> (String, String) {
+    let json = singletons().replace(
+        r#""entry": "run""#,
+        r#""entry": "run",
+    "find": { "all": "test:reach/find#all" }"#,
+    );
+    assert!(json.contains("find#all"));
+    let wit = SINGLETONS_WIT.replace(
+        "world guest {",
+        "interface find {
+    all: func(unit: string) -> list<u64>;
+}
+
+world guest {
+    import find;",
+    );
+    (json, wit)
 }
 
 fn backend(host_json: &str, wit: &str) -> GenericBackend {
@@ -159,9 +180,32 @@ fn the_limits_follow_what_the_host_declares() {
     assert!(!some.lacks(Lack::OtherCarriers) && some.lacks(Lack::Finding));
     let none = backend(&singletons(), SINGLETONS_WIT).limits().clone();
     assert!(none.lacks(Lack::OtherCarriers) && none.lacks(Lack::Finding));
-    for limits in [all, some, none] {
+    let (json, wit) = singletons_finding();
+    let finds = backend(&json, &wit).limits().clone();
+    assert!(finds.lacks(Lack::OtherCarriers) && !finds.lacks(Lack::Finding));
+    for limits in [all, some, none, finds] {
         assert!(limits.lacks(Lack::ModCalls) && limits.lacks(Lack::FindingNear));
     }
+}
+
+#[test]
+fn a_host_of_singletons_that_lists_carriers_finds_every_carrier() {
+    let script = format!(
+        "{HEALTH}
+thing Counter {{
+    fn count() -> int {{
+        return world.all(Health).count
+    }}
+}}
+"
+    );
+    let (json, wit) = singletons_finding();
+    assert_eq!(errors(&json, &wit, &script), Vec::<String>::new());
+    let refused = errors(&singletons(), SINGLETONS_WIT, &script);
+    assert!(
+        refused.len() == 1 && refused[0].starts_with("12:26 P0989 "),
+        "{refused:#?}"
+    );
 }
 
 #[test]

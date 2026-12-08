@@ -32,8 +32,8 @@
 //! | P0986 | an `upgrade(old)`, once nothing else is wrong with it | the `upgrade` |
 //! | P0987 | a persisted var of a type the host doesn't keep | the var |
 //! | P0988 | `print(…)` on a host with nowhere to print | the call |
-//! | P0989 | finding every carrier of a unit (`world.all`, `world.count`, `nearby`), or finding by distance | the find |
-//! | P0989 | finding what offers a trait (`world.all(Opens)`, `other.Opens?`), on a host that lists no offers | the find |
+//! | P0989 | finding every carrier of a unit (`world.all`, `world.count`), or finding by distance (`within:`, `nearby`) | the find |
+//! | P0989 | finding what offers a trait (`world.all(Opens)`, `other.Opens?`), on a host that lists no offers, or by distance | the find |
 
 use std::collections::BTreeSet;
 
@@ -43,7 +43,7 @@ use crate::diag::Diagnostic;
 use crate::items::UnitSig;
 use crate::prelude::HostPrelude;
 use crate::surface::a;
-use crate::thir::{ExprKind, Node, Stmt, walk};
+use crate::thir::{ExprKind, Node, QueryOf, Stmt, walk};
 use crate::ty::{Repr, Ty};
 
 /// A part of the language a host's backend can't carry. Each is refused at its
@@ -78,13 +78,17 @@ pub enum Lack {
     /// own carrier. A host that keeps a copy for each carrier (the generic backend's
     /// `guest.instances`) carries it.
     OtherCarriers,
-    /// Finding every carrier of a unit (P0989): `world.all(Unit)`, `world.count`,
-    /// `nearby`. The host names no list of the carriers (the generic backend's
-    /// `guest.instances.all`).
+    /// Finding every carrier of a unit (P0989): `world.all(Unit)`, `world.count`.
+    /// The host names no list of the carriers (the generic backend's
+    /// `guest.find.all`).
     Finding,
-    /// Finding by distance (P0989): `world.all(…, within:, of:)`, `nearby`. The host
-    /// knows no carrier's place.
+    /// Finding a unit's carriers by distance (P0989): `world.all(Unit, within:,
+    /// of:)`, `nearby`. The host knows no carrier's place (the generic backend's
+    /// `guest.find.near`).
     FindingNear,
+    /// Finding what offers a trait by distance (P0989): `world.all(Opens, within:,
+    /// of:)`, `nearby(Opens, …)`. The host lists offers, not where they are.
+    TraitsNear,
     /// A var whose value the backend keeps between runs only if it is plain (P0985):
     /// numbers, quantities, bools, strings, enums, structs, entities, optionals, lists
     /// and maps of these, host handles and the host's points and number layouts. A unique
@@ -235,7 +239,11 @@ pub fn refusal(lack: Lack, at: TextRange, what: &str) -> Option<Diagnostic> {
             "this host draws no random numbers, so `random` can't be called here",
         )
         .help("compute the value from what the script keeps, or ask the host for one through a function it offers"),
-        Lack::ModCalls | Lack::OtherCarriers | Lack::Finding | Lack::FindingNear => return None,
+        Lack::ModCalls
+        | Lack::OtherCarriers
+        | Lack::Finding
+        | Lack::FindingNear
+        | Lack::TraitsNear => return None,
         Lack::ModsLoaded => Diagnostic::error(
             "P0984",
             at,
@@ -322,18 +330,19 @@ pub fn remote_wait_refusal(
 /// more places than the checker types it: asking whether a carrier carries units
 /// (`with Health`, in a match arm, an `if let` or a loop's filter;
 /// [`Lack::OtherCarriers`], P0984), and finding by distance ([`Lack::FindingNear`],
-/// P0989). The checker refuses the rest where it types them: a call onto another
+/// [`Lack::TraitsNear`], P0989). The checker refuses the rest where it types them: a call onto another
 /// carrier's unit ([`remote_refusal`]), `other.Health?` ([`carried_refusal`]) and
 /// finding every carrier of a unit ([`finding_refusal`]). It asks this of a body with
 /// no other error, so a limit never hides a script's own mistake.
 pub fn reaches(prelude: &HostPrelude, stmts: &[Stmt]) -> Vec<Diagnostic> {
     let limits = &prelude.limits;
-    let (others, near) = (
+    let (others, near, traits_near) = (
         limits.lacks(Lack::OtherCarriers),
         limits.lacks(Lack::FindingNear),
+        limits.lacks(Lack::TraitsNear),
     );
     let mut out = Vec::new();
-    if !(others || near) {
+    if !(others || near || traits_near) {
         return out;
     }
     let words = prelude.words();
@@ -346,7 +355,8 @@ pub fn reaches(prelude: &HostPrelude, stmts: &[Stmt]) -> Vec<Diagnostic> {
                 out.push(carried_refusal(e.range, &names, carrier, holder));
             }
             ExprKind::Query {
-                region: Some(_), ..
+                of: QueryOf::Unit(_),
+                region: Some(_),
             } if near => {
                 out.push(
                     Diagnostic::error(
@@ -357,6 +367,21 @@ pub fn reaches(prelude: &HostPrelude, stmts: &[Stmt]) -> Vec<Diagnostic> {
                         ),
                     )
                     .help("find them all, and measure how far each one is"),
+                );
+            }
+            ExprKind::Query {
+                of: QueryOf::Trait(_),
+                region: Some(_),
+            } if traits_near => {
+                out.push(
+                    Diagnostic::error(
+                        "P0989",
+                        e.range,
+                        "this host lists what offers a trait, not where it is, so it can't find one by distance",
+                    )
+                    .help(format!(
+                        "find the {carrier}s of a unit near the place, and ask each one for the trait"
+                    )),
                 );
             }
             _ => {}

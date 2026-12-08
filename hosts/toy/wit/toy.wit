@@ -27,6 +27,27 @@ interface tasks {
     wake: func(at: s64);
 }
 
+/// The host's seeded draw: what `random(…)` takes its numbers from. The module
+/// calls it; scripts never do.
+interface random {
+    /// A whole number from `low` to `high`, both in, for the call's `site` (a hash
+    /// of its place in the mod's code) and the run's `subject` (its handle). The toy
+    /// draws from its seed and how many draws it has given, so a run draws the same
+    /// numbers each time it runs.
+    draw: func(site: u64, subject: u64, low: s64, high: s64) -> s64;
+}
+
+/// Finding the spots actors stand on. The module calls these; scripts never do.
+/// The toy has one spot, handle 0, at the origin: every actor stands on it.
+interface find {
+    /// Every spot an actor of the unit `unit` stands on: what `world.all(Counter)`
+    /// finds.
+    all: func(unit: string) -> list<u64>;
+    /// The spots an actor of `unit` stands on within `within` metres of `(x, y,
+    /// z)`, nearest first: what `world.all(Counter, within:, of:)` finds.
+    near: func(unit: string, x: f64, y: f64, z: f64, within: f64) -> list<u64>;
+}
+
 /// Mods running together. The module calls these; scripts never do. Every value
 /// crosses as patina-wire 1 bytes; the host reads none of them.
 interface mods {
@@ -54,6 +75,8 @@ world toy-guest {
     import store;
     import clock;
     import tasks;
+    import random;
+    import find;
     import mods;
     export run: func(entry: string) -> s64;
     /// Another mod's call of this one's function, as `mods.call` routes it: a run

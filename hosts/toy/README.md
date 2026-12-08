@@ -77,7 +77,8 @@ whether a call reads or writes:
 - `print`: the member the language's own `print(…)` goes through;
 - `persist`: the members that load and save a var the host keeps (below);
 - `tasks` and `snapshot`: how the host resumes paused calls and saves a mod's
-  state (sections 7 and 8).
+  state (sections 7 and 8);
+- `random` and `find`: the host's seeded draw and how it finds carriers (section 11).
 
 ## 4. Choose the words scripts write: `surface`
 
@@ -325,6 +326,26 @@ interpreter, wasmi and wasmtime alike (`crates/patina-toy/tests/mods.rs`); each 
 <id> [uses <dep>, <optional dep>?] [unloaded]` line starts a mod's script. Hosts that want this follow
 [Calls on a data-only host](../../docs/hosts.md#calls-on-a-data-only-host).
 
+## 11. Numbers and places: `random` and `find`
+
+```json
+"random": "toy:host/random#draw",
+"find": { "all": "toy:host/find#all", "near": "toy:host/find#near" }
+```
+
+- `random(in: 1..6)`, `random(in: 0.0..1.0)` and `random(from: list)` take their
+  numbers from `random.draw(site, subject, low, high)`. The toy draws from its seed,
+  the call's site and how many draws it has given, so a run draws the same numbers on
+  every runner and every time (`conformance/core/random.pta`).
+- Every actor stands on the toy's one `Spot` (handle 0), at the origin.
+  `world.all(Counter)` asks `find.all`, and `world.all(Counter, within: 5m, of: .east *
+  3m)` asks `find.near` with the place's three axes and the distance
+  (`conformance/core/find.pta`). The prelude's `Vec3` is the place: `.east`, `.up` and
+  `.south`, one metre long, scaled and added.
+
+Section 6's host of instances names `find` the same way, its `all` listing every entity
+that carries the unit.
+
 ## What the generic backend runs, and what it doesn't yet
 
 It runs every core rule: fails and their undoing (a failed call leaves no trace),
@@ -333,13 +354,14 @@ values, events (heard after the run that raised them, in the order raised), `on 
 `on tick` and `on every <n>t` timers (the runner calls them by name), and paused calls:
 `wait` for a time, a condition or an event, `wait first`, `start` and cancel, and the
 events the host fires. It carries a mod's state into a new build of it, its code
-swapped while it runs.
+swapped while it runs. It draws numbers and finds carriers through the host.
 
 It can't carry, and the checker refuses where each is written (the backend's limits,
 `GenericBackend::limits`):
 
 - a wait for an event of a unit on another carrier (P0981);
-- `random` (P0982) and conserved amounts (P0983), which need a host's own backend;
+- conserved amounts (P0983), which need a host's own backend;
+- finding what offers a trait by distance (P0989);
 - hearing another mod's event (P0984), or calling a function of another mod that
   waits (P0980);
 - a var that would keep a unique value (P0985), and an `upgrade` (P0986).

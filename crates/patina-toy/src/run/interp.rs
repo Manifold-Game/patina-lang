@@ -62,6 +62,8 @@ struct Host {
     /// The tasks `Task.cancel` was given since a world last took them, each with
     /// the index of the mod whose world it is ([`mods`]).
     cancels: Vec<(usize, i64)>,
+    /// The toy's seeded draw: what `random(…)` gives.
+    dice: super::stage::Dice,
 }
 
 /// A body a name runs, and what it gives back.
@@ -99,6 +101,39 @@ pub struct Interp<'c> {
     units: &'c [UnitSig],
     /// The mod's index among the mods running together ([`mods`]); 0 alone.
     index: usize,
+}
+
+/// What the generic backend's link would give the module for finding carriers
+/// ([`patina_link::generic::find`]): `patina.query.unit.<Unit>(region, within, x, y,
+/// z)`, answered from the toy's spot ([`super::stage`]) as a list of entities, each
+/// row its handle, its lasting id and no player. None for any other call.
+pub(crate) fn find(
+    name: &str,
+    args: &[Val],
+    mem: &mut Memory,
+    heap: &mut u32,
+) -> Option<Result<Vec<Val>, Trap>> {
+    name.strip_prefix("patina.query.unit.")?;
+    let handles = match args[0].i32() {
+        0 => super::stage::all(),
+        _ => super::stage::near([args[2].f64(), args[3].f64(), args[4].f64()], args[1].f64()),
+    };
+    let row = patina_ir::ENTITY_BYTES;
+    let rows = patina_interp::world::alloc(heap, mem, row * handles.len() as u32 + 8, 8);
+    for (i, h) in handles.iter().enumerate() {
+        let at = rows + row * i as u32;
+        let mut bytes = Vec::new();
+        bytes.extend(h.to_le_bytes());
+        bytes.extend(h.to_le_bytes());
+        bytes.extend(0u64.to_le_bytes());
+        if let Err(t) = mem.write(at, &bytes) {
+            return Some(Err(t));
+        }
+    }
+    Some(Ok(vec![
+        Val::I32(rows as i32),
+        Val::I32(handles.len() as i32),
+    ]))
 }
 
 /// Why body `body` stopped, from the world's trap.
@@ -187,6 +222,19 @@ impl<'c> Interp<'c> {
         world.m.host.on_print = Some(Box::new(move |_, line| {
             h.borrow_mut().lines.push(line.to_string());
         }));
+        // `random(…)`: the toy's draw, as `guest.random` answers the built tiers.
+        let h = host.clone();
+        world.m.host.ops = Some(Box::new(move |op, args, _, _| {
+            (op.name == patina_ir::host_ops::RANDOM).then(|| {
+                let site = op.int(0).unwrap_or_default();
+                vec![Val::I64(h.borrow_mut().dice.draw(
+                    site,
+                    args[0].i64(),
+                    args[1].i64(),
+                ))]
+            })
+        }));
+        world.m.host.calls = Some(Box::new(find));
 
         let mut entries = BTreeMap::new();
         let mut heard: BTreeMap<String, Vec<(String, usize)>> = BTreeMap::new();

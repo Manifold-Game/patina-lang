@@ -1,0 +1,15 @@
+// The toy lists what offers a trait (`guest.mods.things`), not where it is, so
+// finding what offers one by distance is refused where the code finds.
+
+trait Named {
+    fn name() -> string
+}
+
+actor Lamp: Named {
+    fn name() -> string => "lamp"
+
+    on start {
+        let near = world.all(Named, within: 5m, of: .east * 1m)
+        print("{near.count}")
+    }
+}

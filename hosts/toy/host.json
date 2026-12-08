@@ -26,6 +26,11 @@
     "tasks": { "resume": "resume", "wake": "toy:host/tasks#wake", "rate": 10, "cancel": "Task.cancel" },
     "snapshot": { "save": "save-state", "load": "load-state" },
     "fire": "fire",
+    "random": "toy:host/random#draw",
+    "find": {
+      "all": "toy:host/find#all",
+      "near": "toy:host/find#near"
+    },
     "mods": {
       "call": "toy:host/mods#call",
       "serve": "serve",
@@ -61,6 +66,12 @@
         ]
       }
     },
+    "types": {
+      "reprs": {
+        "vec3": { "name": "Vec3", "flat": ["f64", "f64", "f64"], "vector": true, "plain": true }
+      },
+      "handles": { "Spot": "carrier" }
+    },
     "reserved": ["actor", "saved"],
     "words": {
       "holder": "actor",
@@ -73,7 +84,10 @@
         "toy:console": { "inline": "nothing" },
         "toy:store": { "inline": "nothing" },
         "toy:clock": { "inline": "nothing" },
-        "toy:world": { "inline": "nothing" }
+        "toy:world": { "inline": "nothing" },
+        "toy:vec.east": { "inline": { "direction": [1, 0, 0] } },
+        "toy:vec.up": { "inline": { "direction": [0, 1, 0] } },
+        "toy:vec.south": { "inline": { "direction": [0, 0, 1] } }
       }
     }
   }

@@ -46,9 +46,9 @@ const HOST_JSON: &str = r#"{
     "entry": "run",
     "instances": {
       "load": "test:far/instances#load",
-      "save": "test:far/instances#save",
-      "all": "test:far/instances#all"
-    }
+      "save": "test:far/instances#save"
+    },
+    "find": { "all": "test:far/instances#all" }
   },
   "surface": {
     "version": 1,

@@ -14,7 +14,7 @@ use patina_sema::{Ty, UnitSig};
 use super::events::Events;
 use super::keep::{self, Keeping, Tasks};
 use super::paused::{self, Paused};
-use super::{DEBUG_SECTION, GenericBackend, calls, guest, remote, undo};
+use super::{DEBUG_SECTION, GenericBackend, calls, find, guest, remote, undo};
 use crate::{abi, frames, rewrite, scan, start};
 
 /// The compiler, as the module's name section and its debug section name it.
@@ -132,8 +132,12 @@ pub(super) fn link(be: &GenericBackend, input: &LinkInput<'_>) -> Result<Linked,
         paused: paused.as_ref(),
         frames: FRAMES,
     };
-    let (reached, imports) = remote::functions(&mut m, &reach)?;
+    let reached = remote::functions(&mut m, &reach)?;
     m.functions.extend(reached);
+    // What code finds of carriers.
+    let found = find::found(&m);
+    let (finds, imports) = find::functions(&mut m, &found, &be.find)?;
+    m.functions.extend(finds);
     m.imports.extend(imports);
     let run = Around {
         be,
@@ -202,16 +206,19 @@ pub(super) fn link(be: &GenericBackend, input: &LinkInput<'_>) -> Result<Linked,
         .as_ref()
         .and_then(|t| t.cancel)
         .map(|c| (c, paused.is_some()));
-    let mut used = BTreeSet::new();
+    let mut used = Used::default();
     for i in 0..m.functions.len() {
         let body = std::mem::take(&mut m.functions[i].body);
         m.functions[i].body = rewrite::rewrite(body, |inst, out| {
             host_inst(be, &events, cancel, inst, out, &mut used)
         })?;
     }
-    for id in &used {
+    for id in &used.bindings {
         let glue = abi::glue(&mut m, &be.plans[id]);
         m.functions.push(glue);
+    }
+    if let (true, Some(draw)) = (used.random, &be.random) {
+        m.imports.push(draw.import());
     }
     m.exports.push(patina_ir::Export {
         name: be.entry.clone(),
@@ -264,15 +271,24 @@ pub(super) fn link(be: &GenericBackend, input: &LinkInput<'_>) -> Result<Linked,
     })
 }
 
+/// What the rewrite of host instructions used: the host functions whose glue the
+/// module calls, and whether it draws.
+#[derive(Default)]
+struct Used {
+    bindings: BTreeSet<BindingId>,
+    random: bool,
+}
+
 /// A host instruction that holds no others, rewritten onto `out`: a host call into
-/// a call of its glue, a fault into a trap (the debug section has its reason).
+/// a call of its glue, a draw into a call of the host's `guest.random`, a fault into
+/// a trap (the debug section has its reason).
 fn host_inst(
     be: &GenericBackend,
     events: &Events,
     cancel: Option<(BindingId, bool)>,
     i: Inst,
     out: &mut Vec<Inst>,
-    used: &mut BTreeSet<BindingId>,
+    used: &mut Used,
 ) -> Result<(), String> {
     match i {
         // `task.cancel()`: the backend's own. A mod with no code that waits has
@@ -299,7 +315,7 @@ fn host_inst(
                     .map_or_else(|| format!("binding {}", binding.0), |m| m.name.clone());
                 format!("`{name}` has no host function the generic backend calls")
             })?;
-            used.insert(binding);
+            used.bindings.insert(binding);
             out.push(Inst::Call {
                 callee: Callee::Func(plan.glue.clone()),
                 args,
@@ -313,6 +329,29 @@ fn host_inst(
         } => out.push(events.emit(&unit, &event, args)),
         // A nested run: what it raised is dropped when it fails.
         i @ (Inst::RunBegin | Inst::RunEnd { .. }) => events.nested(i, out),
+        // `random(in:)`: the host's draw, given the call's site, the run's subject
+        // and the range ([`patina_ir::host_ops::RANDOM`]'s values are the range's
+        // ends, then the subject).
+        Inst::HostOp { op, args, results }
+            if op.name == patina_ir::host_ops::RANDOM && be.random.is_some() =>
+        {
+            let draw = be.random.as_ref().expect("checked by the arm's guard");
+            let site = op.int(0).unwrap_or_default() as i64;
+            used.random = true;
+            out.push(Inst::Call {
+                callee: Callee::Import {
+                    module: draw.module.clone(),
+                    name: draw.name.clone(),
+                },
+                args: vec![
+                    Operand::I64(site),
+                    args[2].clone(),
+                    args[0].clone(),
+                    args[1].clone(),
+                ],
+                results,
+            });
+        }
         Inst::HostOp { op, .. } => {
             return Err(format!(
                 "the generic backend has no host op `{}`: the host would answer it",

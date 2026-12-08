@@ -152,7 +152,8 @@ impl<'c> InterpMods<'c> {
 
 impl Mods<'_> {
     /// A call the mod's code makes of what its own backend's link would give it:
-    /// [`calls::CALL`], [`calls::THINGS`], [`patina_ir::MOD_LOADED`].
+    /// [`calls::CALL`], [`calls::THINGS`], [`patina_ir::MOD_LOADED`], and finding
+    /// carriers ([`super::find`]).
     fn answer(
         &self,
         name: &str,
@@ -180,7 +181,7 @@ impl Mods<'_> {
             }
             patina_ir::MOD_LOADED => text(mem, args[0], args[1])
                 .map(|m| vec![Val::I32(i32::from(self.router.borrow().loaded(&m)))]),
-            _ => return None,
+            _ => return super::find(name, args, mem, heap),
         })
     }
 

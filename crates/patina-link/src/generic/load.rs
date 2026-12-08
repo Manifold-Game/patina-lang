@@ -27,6 +27,10 @@ pub(super) struct Loaded {
     pub fire: Option<String>,
     /// How mods reach each other through the host (`guest.mods`).
     pub mods: super::calls::ModCalls,
+    /// The host's seeded draw (`guest.random`).
+    pub random: Option<patina_wasm::abi::CoreSig>,
+    /// How the host finds carriers (`guest.find`).
+    pub find: super::find::FindCalls,
 }
 
 pub(super) fn load(bundle: &HostBundle, source: &PreludeSource) -> Result<Loaded, String> {
@@ -122,7 +126,31 @@ pub(super) fn load(bundle: &HostBundle, source: &PreludeSource) -> Result<Loaded
         None => super::calls::ModCalls::default(),
         Some(g) => super::calls::mod_calls(&resolve, world, g, &d.contract_version)?,
     };
-    prelude.limits = super::limits(&calls, instances.as_ref(), tasks.is_some(), &mods);
+    let random = guest
+        .random
+        .as_deref()
+        .map(|r| {
+            super::members::import(
+                &resolve,
+                "random",
+                r,
+                super::RANDOM_SHAPE,
+                &d.contract_version,
+            )
+        })
+        .transpose()?;
+    let find = match &guest.find {
+        None => super::find::FindCalls::default(),
+        Some(f) => super::find::find_calls(&resolve, f, &d.contract_version)?,
+    };
+    prelude.limits = super::limits(&super::Declared {
+        calls: &calls,
+        instances: instances.is_some(),
+        tasks: tasks.is_some(),
+        mods: &mods,
+        random: random.is_some(),
+        find: &find,
+    });
     Ok(Loaded {
         prelude,
         resolve,
@@ -135,6 +163,8 @@ pub(super) fn load(bundle: &HostBundle, source: &PreludeSource) -> Result<Loaded
         snapshot,
         fire,
         mods,
+        random,
+        find,
     })
 }
 
@@ -218,30 +248,10 @@ fn instance_calls(
             i.save
         ));
     }
-    let all = match &i.all {
-        None => None,
-        Some(all) => {
-            let (iface, func) = function_of(all, version)?;
-            let f = patina_wasm::abi::function(resolve, &iface, &func)?;
-            let handles = f.result.as_ref().is_some_and(|t| {
-                matches!(abi::shape::def(resolve, t), Some(TypeDefKind::List(e))
-                    if unalias(resolve, e) == Type::U64)
-            });
-            let named = f.params.len() == 1 && unalias(resolve, &f.params[0].ty) == Type::String;
-            if !(named && handles) {
-                return Err(format!(
-                    "host.json: `guest.instances.all` names `{all}`, which must be \
-                     `func(unit: string) -> list<u64>`"
-                ));
-            }
-            Some(patina_wasm::abi::import_sig(resolve, &iface, &func)?)
-        }
-    };
     Ok(super::keep::InstanceCalls {
         load: patina_wasm::abi::import_sig(resolve, &load_iface, &load_fn)?,
         save: patina_wasm::abi::import_sig(resolve, &save_iface, &save_fn)?,
         payload,
-        all,
     })
 }
 
