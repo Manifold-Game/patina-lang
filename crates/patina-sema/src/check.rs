@@ -13913,7 +13913,8 @@ impl Cx<'_> {
         );
         let mut checked = self.args("mint", &params, args, range);
         self.counting = before;
-        self.mint_reason(args);
+        // An amount's mint takes any `string` reason [B7, corrected to the compiler,
+        // 2026-11-20]; a host's unique layout's mint takes fixed text (P0467).
         if checked.len() < 2 {
             return error_expr(range);
         }
@@ -14030,8 +14031,9 @@ impl Cx<'_> {
 
     /// Whether `v` is fixed text: a string literal with nothing worked into it, or
     /// a setting.
-    /// P0467 at a mint's reason that isn't fixed text: a mint of a conserved kind
-    /// (`Coins.mint`) or of a host's unique layout alike.
+    /// P0467 at a mint's reason that isn't fixed text: the mint of a host's unique
+    /// layout, or of a type the profile calls by name. An amount's own mint is not
+    /// checked.
     fn mint_reason(&mut self, args: &[ast::Arg<'_>]) {
         for a in args {
             if a.label().is_some_and(|l| l.text == "reason")

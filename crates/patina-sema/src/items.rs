@@ -9427,8 +9427,7 @@ fn call_sender(prelude: &HostPrelude, name: &str, at: TextRange) -> Diagnostic {
         "P0513",
         at,
         format!(
-            "a request's first value is who sent it, {}: `on request {name}({param}: {who}, …)`",
-            a_type(prelude, prelude.narrowed())
+            "a request's first value is the {who} who sent it: `on request {name}({param}: {who}, …)`"
         ),
     )
 }

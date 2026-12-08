@@ -366,11 +366,12 @@ toy host's `decisions` test checks every one.
 - A value given away in only one branch counts as "might be gone" afterwards. <!-- proof: error P0722 -->
 - A conserved amount is unique, keeps its total through `split` and `merge`, and only
   appears through `mint` and disappears through `burn`, each with a reason, and is never
-  `destroy`ed (P0727). A mint's reason is fixed text, so a source is named the same each
-  time (P0467). Amounts compare with plain numbers (`vault == 10`) but never do
-  arithmetic, and are whole numbers. Conserved values are the core's, not a host
-  operation; a host declares which kinds it keeps [A9, O7; the core's since 2026-12-06].
-  <!-- proof: error P0983; conformance conformance/core/stocks.pta; error P0467; error P0727 -->
+  `destroy`ed (P0727). An amount's `mint` takes any `string` reason; the mint of a host's
+  unique layout takes fixed text (P0467) [B7, corrected to the compiler, 2026-11-20].
+  Amounts compare with plain numbers (`vault == 10`) but never do arithmetic, and are
+  whole numbers. Conserved values are the core's, not a host operation; a host declares
+  which kinds it keeps [A9, O7; the core's since 2026-12-06].
+  <!-- proof: error P0983; conformance conformance/core/stocks.pta; error P0727 -->
 - `split` of a value the run holds can't fail: asking for more than it holds fails the
   run at the line, with both numbers. `split` of a `var` keeps `fails` [decided by the
   owner, 2026-11-15]. <!-- proof: test crates/patina-ir/tests/proofs_kept.rs::a_runs_split_of_more_than_it_holds_fails_the_run_with_both_numbers; conformance conformance/core/split_too_much.pta; error P0703 -->
