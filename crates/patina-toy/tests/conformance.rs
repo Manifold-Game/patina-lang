@@ -20,10 +20,11 @@ mod support {
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use patina_backend::ShapeLedger;
 use patina_link::carry::{UnitShape, WaitShape};
 use patina_link::generic::GenericLinked;
 use patina_toy::run::interp::Refused;
-use patina_toy::run::{self, Plan, Schedule, Version};
+use patina_toy::run::{self, Next, Plan, Schedule, Version};
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../conformance/core")
@@ -71,12 +72,42 @@ fn transcript(src: &str) -> Result<String, String> {
                 .collect::<Vec<_>>(),
         )
     };
+    // Each version is built against the shape ledger of the versions released
+    // before it: a release records its build's parts, a swap records nothing.
+    let mut ledger = ShapeLedger::default();
+    let mut builds = Vec::new();
+    for (k, text) in texts.iter().enumerate() {
+        // At the front end's path, so a file's top-level unit has one name in both.
+        let file = patina_interp::front::FILE;
+        let built = patina_toy::build::build_against(
+            "core",
+            &[(file.into(), text.clone())],
+            &ledger,
+        )
+        .map_err(|d| format!("the build: {}", render(text, &d)))?;
+        if plan
+            .nexts
+            .get(k)
+            .is_some_and(|(_, how)| *how == Next::Release)
+        {
+            ledger = built.ledger.clone();
+        }
+        builds.push(built);
+    }
     let mut compiled = Vec::new();
-    for text in &texts {
-        compiled.push(run::interp::compile(text).map_err(|r| match r {
-            Refused::Mistakes(d) => format!("the front end: {}", render(text, &d)),
-            Refused::Broken(e) => format!("the interpreter tier: {e}"),
-        })?);
+    for (text, built) in texts.iter().zip(&builds) {
+        // What each unit's upgrade reads, as the build found it in the ledger.
+        let reads: BTreeMap<_, _> = built
+            .units
+            .iter()
+            .filter_map(|u| Some((u.name.clone(), u.upgrade.as_ref()?.old_fields.clone())))
+            .collect();
+        compiled.push(
+            run::interp::compile_reading(text, reads).map_err(|r| match r {
+                Refused::Mistakes(d) => format!("the front end: {}", render(text, &d)),
+                Refused::Broken(e) => format!("the interpreter tier: {e}"),
+            })?,
+        );
     }
     let mut versions = Vec::new();
     for c in &compiled {
@@ -90,15 +121,9 @@ fn transcript(src: &str) -> Result<String, String> {
             waits: WaitShape::of(c.bodies.iter().map(|b| &b.lowered)),
         });
     }
-    let mut interp = run::interp::Interp::versions(&compiled, BTreeMap::new());
-    let one = run::drive_versions(&mut interp, &versions, &plan)?;
-
+    let mut kept_at = Vec::new();
     let (mut cores, mut components) = (Vec::new(), Vec::new());
-    for (text, version) in texts.iter().zip(&versions) {
-        // At the front end's path, so a file's top-level unit has one name in both.
-        let file = patina_interp::front::FILE;
-        let built = patina_toy::build::build("core", &[(file.into(), text.clone())])
-            .map_err(|d| format!("the build: {}", render(text, &d)))?;
+    for (built, version) in builds.iter().zip(&versions) {
         assert_eq!(
             Schedule::of(&built.units)?,
             version.schedule,
@@ -113,9 +138,13 @@ fn transcript(src: &str) -> Result<String, String> {
             linked.waits, version.waits,
             "the build and the front end see the same waits"
         );
-        cores.push(built.linked.core);
-        components.push(built.linked.component);
+        kept_at.push(linked.versions.clone());
+        cores.push(built.linked.core.clone());
+        components.push(built.linked.component.clone());
     }
+    let mut interp = run::interp::Interp::released(&compiled, kept_at, BTreeMap::new())?;
+    let one = run::drive_versions(&mut interp, &versions, &plan)?;
+
     let mut wasm = run::wasm::Wasm::versions(&cores, BTreeMap::new())?;
     let two = run::drive_versions(&mut wasm, &versions, &plan)?;
     let mut component = support::component::ComponentTier::versions(&components, BTreeMap::new())?;

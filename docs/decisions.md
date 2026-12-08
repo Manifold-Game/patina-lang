@@ -625,7 +625,9 @@ toy host's `decisions` test checks every one.
   this unit's vars and can't reach the world, call, emit, wait, start or fail. Nothing is
   ever required: a var that can't be converted and has no upgrade falls back to its
   starting value, with a warning before publishing [O5; decided under the owner's
-  delegation, 2026-11-11]. <!-- proof: error P0986; error P0966 -->
+  delegation, 2026-11-11]. A data-only host runs it when its store keeps a unit's
+  persisted vars and an older release they were kept at [stage 19, decided under the
+  owner's delegation, 2026-12-08]. <!-- proof: error P0986; error P0966; conformance conformance/core/release_upgrade.pta -->
 - A setting has a `was`, as a var does: its old names, newest first. An old name is free
   (no member has it now, P0961) and given once across the unit's vars and settings
   (P0962) [decided by the owner, 2026-12-05]. <!-- proof: error P0961; error P0962 -->

@@ -41,15 +41,18 @@ fn the_counter_saves_its_count_between_runs() {
     assert_eq!(
         first,
         "starting at 0\ntick 1: count 1\ntick 2: count 2\nevery other tick\n\
-         tick 3: count 3\n= 3\nstore Counter.count = 3\n"
+         tick 3: count 3\n= 3\nstore Counter--version = 1\nstore Counter.count = 3\n"
     );
     let (_, second, _) = toy(&["run", d, "Counter.total", "--ticks", "1"]);
     assert_eq!(
         second,
-        "starting at 3\ntick 1: count 4\n= 4\nstore Counter.count = 4\n"
+        "starting at 3\ntick 1: count 4\n= 4\nstore Counter--version = 1\nstore Counter.count = 4\n"
     );
     let (_, fresh, _) = toy(&["run", d, "--fresh", "--ticks", "0"]);
-    assert_eq!(fresh, "starting at 0\nstore Counter.count = 0\n");
+    assert_eq!(
+        fresh,
+        "starting at 0\nstore Counter--version = 1\nstore Counter.count = 0\n"
+    );
 }
 
 #[test]

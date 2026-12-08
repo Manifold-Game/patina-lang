@@ -133,9 +133,9 @@ impl ComponentTier {
 
     /// Every mod's state saved, `components` instantiated afresh, and the states
     /// loaded there.
-    fn take_over(&mut self, components: Vec<Component>) -> Result<(), String> {
+    fn take_over(&mut self, components: Vec<Component>, carry: bool) -> Result<(), String> {
         let mut states = Vec::new();
-        for m in 0..self.components.len() {
+        for m in (0..self.components.len()).filter(|_| carry) {
             let e = self.store.data().mods[m];
             let (state,) = e.save_state.call(&mut self.store, ()).map_err(err)?;
             states.push(state);
@@ -337,7 +337,7 @@ impl Tier for ComponentTier {
     }
 
     fn reload(&mut self) -> Result<(), String> {
-        self.take_over(self.components.clone())
+        self.take_over(self.components.clone(), true)
     }
 
     fn swap(&mut self) -> Result<(), String> {
@@ -345,7 +345,15 @@ impl Tier for ComponentTier {
             return Err("a swap with no next version".into());
         }
         let next = self.next.remove(0);
-        self.take_over(vec![next])
+        self.take_over(vec![next], true)
+    }
+
+    fn release(&mut self) -> Result<(), String> {
+        if self.next.is_empty() || self.components.len() != 1 {
+            return Err("a release with no next version".into());
+        }
+        let next = self.next.remove(0);
+        self.take_over(vec![next], false)
     }
 
     fn take_lines(&mut self) -> Vec<String> {

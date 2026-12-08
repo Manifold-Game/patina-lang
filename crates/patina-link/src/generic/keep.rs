@@ -33,6 +33,7 @@ use patina_sema::{HostPrelude, UnitSig};
 use patina_wasm::abi::CoreSig;
 
 use super::paused::{self, Paused};
+use super::releases::{self, Releases};
 use super::{GenericBackend, guest};
 use crate::{carry, state};
 
@@ -67,7 +68,7 @@ pub struct InstanceCalls {
 pub(super) enum Keeping<'a> {
     /// In a kept region of its own memory; the persisted vars, the first run's,
     /// from the host's `guest.persist`.
-    InModule(Kept, Option<&'a guest::Persist>),
+    InModule(Kept, Option<&'a guest::Persist>, &'a Releases),
     /// In the host, by unit and handle; the run in progress written down in its
     /// [`Record`].
     ByHost(&'a InstanceCalls, Record),
@@ -171,7 +172,11 @@ impl Started {
 impl<'a> Keeping<'a> {
     /// How `be` keeps state: in the host when it keeps instances, else in a kept
     /// region of `m`'s memory (whose globals this makes).
-    pub(super) fn of(be: &'a GenericBackend, m: &mut Module) -> Keeping<'a> {
+    pub(super) fn of(
+        be: &'a GenericBackend,
+        m: &mut Module,
+        releases: &'a Releases,
+    ) -> Keeping<'a> {
         match &be.instances {
             Some(calls) => Keeping::ByHost(calls, Record { at: m.global(0) }),
             None => Keeping::InModule(
@@ -181,6 +186,7 @@ impl<'a> Keeping<'a> {
                     hi: m.global(0),
                 },
                 be.guest.persist.as_ref(),
+                releases,
             ),
         }
     }
@@ -188,7 +194,7 @@ impl<'a> Keeping<'a> {
     /// The kept region, for a module of singletons.
     pub(super) fn kept(&self) -> Option<Kept> {
         match self {
-            Keeping::InModule(k, _) => Some(*k),
+            Keeping::InModule(k, ..) => Some(*k),
             Keeping::ByHost(..) => None,
         }
     }
@@ -215,7 +221,7 @@ impl<'a> Keeping<'a> {
         prelude: &HostPrelude,
     ) -> Vec<Function> {
         let mut out = match self {
-            Keeping::InModule(k, _) => {
+            Keeping::InModule(k, ..) => {
                 let mut fs: Vec<Function> = runtime::functions()
                     .into_iter()
                     .filter(|f| {
@@ -261,7 +267,7 @@ impl<'a> Keeping<'a> {
         } = *s;
         let frame = |b: &mut FnBuilder, ci: usize| b.load(MemTy::I32, l(ctx), (ci * 4) as u32);
         match self {
-            Keeping::InModule(k, persist) => {
+            Keeping::InModule(k, persist, releases) => {
                 let kept = b.bin32(BinOp::Ne, Operand::Global(k.lo), i32c(0));
                 b.if_else(
                     l(kept),
@@ -281,12 +287,14 @@ impl<'a> Keeping<'a> {
                             });
                         }
                     },
-                    // The first run: the persisted vars, from the host.
+                    // The first run: the persisted vars, from the host, upgraded
+                    // where an older release kept them.
                     |b| {
                         for (ci, (c, layout)) in units.iter().zip(layouts).enumerate() {
                             let f = frame(b, ci);
                             guest::load_persisted(b, m, f, c, layout, *persist);
                         }
+                        releases::upgrade(b, m, ctx, units, releases, *persist);
                     },
                 );
                 Started::default()
@@ -326,7 +334,7 @@ impl<'a> Keeping<'a> {
         } = *s;
         let frame = |b: &mut FnBuilder, ci: usize| b.load(MemTy::I32, l(ctx), (ci * 4) as u32);
         match self {
-            Keeping::InModule(k, _) => {
+            Keeping::InModule(k, ..) => {
                 // Every unit's bytes, then one blob of them, each a record: its
                 // unit's key and its length first.
                 let mut parts = Vec::new();

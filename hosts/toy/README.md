@@ -116,6 +116,13 @@ run. The key is `<unit>.<var>`. The load member must give an option of the var's
 and the save member take it; a var of another type marked `saved` is refused where it is
 declared (P0987).
 
+Beside each unit's saved vars the store keeps the release they were kept at
+(`Counter--version`). A unit that writes `upgrade(old)` runs it on the mod's first run
+when the store's release is older than the build's, reading `old.count` from the store
+([Releases and upgrades](../../docs/hosts.md#releases-and-upgrades)). A conformance
+case releases with `release 4` in its `// run:` line: the next version starts from the
+store, as a game started again would (`conformance/core/release_upgrade.pta`).
+
 ## 6. One copy per entity: `instances`
 
 The toy has one stage, so each actor has one copy. An engine with entities wants a
@@ -366,7 +373,7 @@ It can't carry, and the checker refuses where each is written (the backend's lim
 - finding what offers a trait by distance (P0989);
 - hearing another mod's event (P0984), or calling a function of another mod that
   waits (P0980);
-- a var that would keep a unique value (P0985), and an `upgrade` (P0986).
+- a var that would keep a unique value (P0985).
 
 ## Try it
 

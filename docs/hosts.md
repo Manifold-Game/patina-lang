@@ -165,7 +165,7 @@ scripts that need it, and the link says why.
 | `world` | `"pkg:name/world"` | the WIT world the component is built for |
 | `entry` | `"run"` | the export that runs a body: `func(entry: string) -> s64`, or with `handle: u64` on a host of instances |
 | `print` | a member key | where the core's `print(…)` goes: a member that takes one `string` |
-| `persist` | `{ "load": key, "save": key }` | the members that load and save a var a `persist` modifier marks, keyed `<unit>.<var>`; the load gives an option of the var's type |
+| `persist` | `{ "load": key, "save": key }` | the members that load and save a var a `persist` modifier marks, keyed `<unit>.<var>`, and each unit's release beside them, keyed `<unit>--version` ([Releases and upgrades](#releases-and-upgrades)); the load gives an option of the var's type |
 | `instances` | `{ "load": fn, "save": fn }` | one copy of each unit per handle ([Instances](#instances)) |
 | `find` | `{ "all"?: fn, "near"?: fn }` | which handles carry a unit, and which of them are near a place ([Finding carriers](#finding-carriers)) |
 | `random` | fn | the host's seeded draw `random(…)` takes its numbers from ([Random numbers](#random-numbers)) |
@@ -527,6 +527,29 @@ starts again, once.
 The toy swaps code in its conformance programs (`swap 4` in a plan; the program's next
 version after a line `// next version`), and the Bevy host with `PatinaControl::swap`.
 
+### Releases and upgrades
+
+A swap carries a running mod. A release is a new build of the mod that a game keeps
+playing from what the host's store saved, the next time it starts: the vars a `persist`
+modifier marks. The generic backend makes each unit's persisted vars one saved part,
+which the shape ledger versions like any other: a release whose build changes them
+gives the part its next version, and the checker compares the two (P0964, P0970 to
+P0974). After each run the host's store keeps, beside the vars, the version they were
+kept at, under `<unit>--version` (`Counter--version`, a key no var has).
+
+A unit that writes `upgrade(old)` reads a copy an older release kept: on a module's
+first run, after the persisted vars are loaded by name, the upgrade runs once when the
+store keeps an older version than the build's. `old.best` is what the store keeps under
+`Counter.best`; an old field of a type the store doesn't keep reads as none. A store
+that keeps no version has no older copy, so a new game doesn't run it. The checker
+refuses an `upgrade` (P0986) on a host without `guest.persist`, on a host of
+`instances` (an engine keeps those copies whole, in its own bytes), and in a unit that
+marks no persisted var.
+
+The toy's conformance programs release with `release 4` in a plan: the host keeps its
+store, starts the next version from it, and runs its starts
+(`conformance/core/release_upgrade.pta`).
+
 ## Mods that call each other across languages
 
 A mod calls another mod's `pub` functions as it calls its own, checked at build time,
@@ -653,8 +676,9 @@ script that checks links:
   (P0980);
 - draw random numbers without `guest.random` (P0982), or keep conserved amounts (P0983);
 - keep a unique value in a var between runs (P0985);
-- run an `upgrade` (P0986: saved vars are carried by name and widening alone, never
-  through an upgrade);
+- run an `upgrade` without `guest.persist`, on a host of `instances`, or in a unit
+  that marks no persisted var (P0986: a running mod's vars are carried by name and
+  widening alone, never through an upgrade);
 - pause code without `guest.tasks`, or in a call onto another carrier's unit (P0980),
   print without `guest.print` (P0988), or
   persist a var of a type `guest.persist` doesn't keep (P0987).

@@ -124,6 +124,14 @@ pub enum Persisted {
     Only(Ty),
 }
 
+/// Whether nothing of unit `unit` outlives a release on a host whose limits are
+/// `limits`: the host keeps only the vars a persist modifier marks
+/// ([`Persisted::Only`], or none at all), and the unit marks none. Its `upgrade`
+/// would never run (P0986).
+pub fn keeps_nothing(limits: &Limits, unit: &crate::UnitSig) -> bool {
+    !matches!(limits.persisted, Persisted::Any) && !unit.vars.iter().any(|v| v.persist)
+}
+
 /// What a host's backend can't carry of the language, as its prelude tells the
 /// checker. Empty, the default, for a backend that carries all of it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

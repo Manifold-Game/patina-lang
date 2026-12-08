@@ -6,9 +6,11 @@
 //! The host's checker rules come with it ([`Front::new`]'s dialect): its rules over
 //! the mod's signatures and the bodies they make. What it leaves out is the rest of
 //! what only a database and a backend run: the host's rules over every body (the
-//! predicted pass, which reads the host's description of each binding), persist
-//! versions and `upgrade` bodies.
+//! predicted pass, which reads the host's description of each binding) and persist
+//! versions: an `upgrade` reads the old fields a build gives it
+//! ([`Front::with_upgrade_reads`]).
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use patina_ir::frame::{self, FrameLayout};
@@ -38,6 +40,9 @@ pub struct Front {
     /// What the host's backend can't carry, which the checker refuses where it is
     /// written ([`patina_sema::limits`]).
     limits: Limits,
+    /// What each unit's `upgrade(old)` may read, by unit: the old fields a build
+    /// found in its shape ledger ([`Front::with_upgrade_reads`]).
+    upgrade_reads: BTreeMap<String, Vec<(String, Ty)>>,
 }
 
 impl std::fmt::Debug for Front {
@@ -71,7 +76,17 @@ impl Front {
             dialect,
             assets: Assets::default(),
             limits: Limits::default(),
+            upgrade_reads: BTreeMap::new(),
         }
+    }
+
+    /// This front end, giving each unit's `upgrade(old)` the old fields `reads`
+    /// names for it: what a build of the same script found in its shape ledger
+    /// (`patina_sema::UpgradeSig::old_fields`). The front end reads no ledger of its
+    /// own, so without them every `old.…` is a var no release saved.
+    pub fn with_upgrade_reads(mut self, reads: BTreeMap<String, Vec<(String, Ty)>>) -> Self {
+        self.upgrade_reads = reads;
+        self
     }
 
     /// This front end, refusing what the host's backend can't carry as its build
@@ -133,6 +148,7 @@ impl Front {
             &*self.dialect,
             src,
             assets,
+            &self.upgrade_reads,
         )
     }
 }
@@ -284,6 +300,7 @@ fn typed(
     dialect: &dyn Dialect,
     src: &str,
     assets: &Assets,
+    upgrade_reads: &BTreeMap<String, Vec<(String, Ty)>>,
 ) -> Typed {
     let (mut prelude, prelude_diags) = patina_sema::prelude::read(prelude_text, surface);
     prelude.limits = limits.clone();
@@ -339,6 +356,11 @@ fn typed(
     );
     patina_sema::items::mark_waits(&mut units);
     patina_sema::items::waiting_timers(&mut units);
+    for c in &mut units {
+        if let (Some(u), Some(reads)) = (&mut c.upgrade, upgrade_reads.get(&c.name)) {
+            u.old_fields = reads.clone();
+        }
+    }
 
     let mut bodies: Vec<(usize, TypedBody, bool)> = Vec::new();
     let sf = ast::SourceFile::cast(&parse.tree).expect("a source file");
@@ -400,13 +422,14 @@ fn typed(
             diagnostics.extend(checked.diagnostics);
             bodies.push((ci, checked.body, resumable));
         }
-        // The unit's `upgrade`, checked as the build checks it: the interpreter keeps
-        // no older copy, so it never runs one, and only what its check says is kept.
+        // The unit's `upgrade`, checked and lowered as the build does: a runner
+        // that keeps older copies calls it (`<Unit>.upgrade`).
         if let Some(u) = &comp.upgrade
             && let Some(ast::Member::Upgrade(us)) = members.get(u.member_index).copied()
         {
             let checked = check_body(cx, ci, BodySyntax::Upgrade(us));
             diagnostics.extend(checked.diagnostics);
+            bodies.push((ci, checked.body, false));
         }
     }
     // The bodies the host's rules make of the checked ones (Manifold's: what the

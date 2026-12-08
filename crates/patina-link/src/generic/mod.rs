@@ -51,17 +51,22 @@
 //!   `at_most:`, or as an arm of `wait first`: the run that hears it wakes the call,
 //!   which takes it at the next resume ([`paused`]);
 //! - state saved by another build of the mod is carried into this one: each var by
-//!   its name or an old name, kept, widened or started again ([`crate::carry`]), and
-//!   each paused call where this build has its wait; [`GenericLinked::carried_from`]
-//!   says what became of them, for a host that swaps a running mod's code;
+//!   its name or an old name, kept, widened or started again, a struct field by
+//!   field and an enum by its case's name ([`crate::carry`]), and each paused call
+//!   where this build has its wait; [`GenericLinked::carried_from`] says what became
+//!   of them, for a host that swaps a running mod's code;
+//! - on a host of singletons that keeps persisted vars (`guest.persist`), they are a
+//!   saved part the shape ledger versions, and a unit's `upgrade(old)` runs when the
+//!   store kept them at an older release's version ([`releases`]);
 //! - on a host that names `guest.mods`, mods work together ([`calls`]): a call into a
 //!   dependency's function goes through the host to the mod that serves it, a call
 //!   through a trait reaches whichever mod's unit offers it, `world.all(Opens)` and
 //!   `other.Opens?` find offers through the host, and `if mod` asks it.
 //!
 //! What it doesn't do yet: a wait for another carrier's event, conserved values,
-//! vars beyond plain values, upgrades, finding what offers a trait by distance, and,
-//! on a host whose `guest` names no `mods`, calls into another mod ([`calls`]). It says so in the prelude it
+//! vars beyond plain values, finding what offers a trait by distance, upgrades on a
+//! host of instances or without `guest.persist`, and, on a host whose `guest` names
+//! no `mods`, calls into another mod ([`calls`]). It says so in the prelude it
 //! gives the checker ([`limits`]), which refuses each where it is written; the
 //! link's own refusals stay, for a script that reached it anyway (a compiler bug).
 
@@ -75,6 +80,7 @@ mod load;
 mod members;
 pub mod paused;
 mod payload;
+pub mod releases;
 mod remote;
 mod tasks_load;
 mod traits;
@@ -89,10 +95,10 @@ pub use traits::trait_fns;
 use std::any::Any;
 use std::collections::{BTreeMap, BTreeSet};
 
-use patina_backend::{HostBackend, LinkInput, Linked, PreludeSource};
+use patina_backend::{HostBackend, LinkInput, Linked, PartKinds, PreludeSource, SavedPart};
 use patina_host::{BindingId, HostBundle};
-use patina_sema::HostPrelude;
 use patina_sema::limits::{Lack, Limits, Persisted};
+use patina_sema::{HostPrelude, UnitSig};
 use wit_parser::{Resolve, WorldId};
 
 use crate::abi::CallPlan;
@@ -121,6 +127,10 @@ pub struct GenericLinked {
     /// registers it by to route calls between mods ([`calls::Router`]). Empty on a
     /// host whose `guest` names no `mods.call`.
     pub calls: calls::CallTable,
+    /// The version each unit's persisted vars are kept at, by unit (0 for a unit
+    /// that keeps none): what a host that loads them itself compares a kept copy's
+    /// version with, to run the unit's upgrade ([`releases`]).
+    pub versions: Vec<u16>,
 }
 
 impl GenericLinked {
@@ -252,9 +262,9 @@ pub(super) struct Declared<'a> {
 /// What the generic backend can't carry for a host that declares `d`. Always: waits
 /// on another carrier's events ([`paused`] wakes a wait on the run's own carrier's
 /// events and on the events the host fires), conserved amounts, vars beyond plain
-/// values, upgrades, finding what offers a trait by distance, and hearing another
-/// mod's event. On a host that keeps no instances, reaching a unit on another
-/// carrier (it keeps one copy of each unit). Finding every carrier of a unit without
+/// values, finding what offers a trait by distance, and hearing another mod's event.
+/// On a host that keeps no instances, reaching a unit on another carrier (it keeps
+/// one copy of each unit); on one that does, or keeps no persisted vars, upgrades. Finding every carrier of a unit without
 /// `guest.find.all`, and by distance without `guest.find.near`; `random` without
 /// `guest.random`. Code that pauses on a host with no `guest.tasks`, and `print` on
 /// one with no `guest.print`. A persisted var is kept only of the type
@@ -268,7 +278,6 @@ pub(super) fn limits(d: &Declared<'_>) -> Limits {
         Lack::CarrierCallWaits,
         Lack::Conserved,
         Lack::KeptVars,
-        Lack::Upgrades,
         // `guest.mods.things` lists offers, not places.
         Lack::TraitsNear,
         // The call ABI carries calls between mods, not events: a mod hears only
@@ -287,6 +296,9 @@ pub(super) fn limits(d: &Declared<'_>) -> Limits {
         (!d.tasks, Lack::Pausing),
         (!d.tasks, Lack::EventWaits),
         (d.calls.print.is_none(), Lack::Printing),
+        // An older copy is what the store kept of a unit's persisted vars, which
+        // a module of singletons loads ([`releases`]).
+        (d.calls.persist.is_none() || d.instances, Lack::Upgrades),
     ];
     lacks.extend(lacking.into_iter().filter(|(l, _)| *l).map(|(_, x)| x));
     let persisted = match &d.calls.persist {
@@ -319,6 +331,22 @@ impl HostBackend for GenericBackend {
 
     fn as_any(&self) -> &dyn Any {
         self
+    }
+
+    fn saved_parts(&self, holder: &UnitSig) -> Vec<SavedPart> {
+        releases::saved_part(holder, self.guest.persist.as_ref())
+            .into_iter()
+            .collect()
+    }
+
+    fn part_kinds(&self, holder: &UnitSig, part: &SavedPart, _: &HostPrelude) -> PartKinds {
+        PartKinds {
+            kinds: part
+                .members
+                .iter()
+                .map(|&i| releases::kind(part.member(holder, i).1))
+                .collect(),
+        }
     }
 
     fn link(&self, input: &LinkInput<'_>) -> Result<Linked, String> {

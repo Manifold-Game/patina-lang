@@ -41,7 +41,20 @@ pub enum Refused {
 
 /// Check and lower one script for this tier.
 pub fn compile(src: &str) -> Result<Compiled, Refused> {
-    let checked = ToyHost.front().check_with(src, &Assets::default());
+    compile_reading(src, BTreeMap::new())
+}
+
+/// [`compile`], each unit's `upgrade(old)` reading the old fields `reads` gives it:
+/// what a build against the mod's shape ledger found ([`ToyHost::front`] reads no
+/// ledger).
+pub fn compile_reading(
+    src: &str,
+    reads: BTreeMap<String, Vec<(String, Ty)>>,
+) -> Result<Compiled, Refused> {
+    let checked = ToyHost
+        .front()
+        .with_upgrade_reads(reads)
+        .check_with(src, &Assets::default());
     let Some(mut c) = checked.compiled else {
         return Err(Refused::Mistakes(checked.diagnostics));
     };
@@ -97,10 +110,27 @@ pub struct Interp<'c> {
     timers: BTreeMap<u32, (String, String)>,
     /// The program's later versions, in order: what each swap takes up.
     next: Vec<&'c Compiled>,
+    /// The version each unit's persisted vars are kept at, by unit, as the build
+    /// links it (`GenericLinked::versions`); then the later versions'.
+    kept_at: Vec<u16>,
+    next_kept: Vec<Vec<u16>>,
     /// The script's units.
     units: &'c [UnitSig],
     /// The mod's index among the mods running together ([`mods`]); 0 alone.
     index: usize,
+}
+
+/// The prefix of an upgrade's old field's function, `patina.upgrade.old.<Unit>.<name>`
+/// ([`patina_ir::lower::upgrade_old`]): the rest is the field's key in the store.
+const UPGRADE_OLD: &str = "patina.upgrade.old.";
+
+/// The version a build against no shape ledger keeps each unit's persisted vars at:
+/// the first, for a unit that persists any; 0 for one that persists none.
+fn first_kept(c: &Compiled) -> Vec<u16> {
+    c.units
+        .iter()
+        .map(|u| u16::from(u.vars.iter().any(|v| v.persist)))
+        .collect()
 }
 
 /// What the generic backend's link would give the module for finding carriers
@@ -173,11 +203,55 @@ impl<'c> Interp<'c> {
     }
 
     /// The first of `versions` (a program's versions, compiled), with the store as
-    /// `store` holds it; each swap takes up the next.
+    /// `store` holds it; each swap takes up the next. Each version's persisted vars
+    /// are kept at the first version, as a build against no shape ledger keeps them.
     pub fn versions(versions: &'c [Compiled], store: BTreeMap<String, i64>) -> Interp<'c> {
-        let mut me = Interp::new(&versions[0], store);
+        let kept = versions.iter().map(first_kept).collect();
+        let mut me = Interp::fresh(&versions[0], store);
+        me.load_saved();
         me.next = versions[1..].iter().collect();
+        me.next_kept = kept;
+        me.next_kept.remove(0);
         me
+    }
+
+    /// [`Interp::versions`], each version's persisted vars kept at the versions
+    /// `kept_at` gives it, by unit (its build's `GenericLinked::versions`): a unit
+    /// whose store kept an older version runs its upgrade when it starts.
+    pub fn released(
+        versions: &'c [Compiled],
+        mut kept_at: Vec<Vec<u16>>,
+        store: BTreeMap<String, i64>,
+    ) -> Result<Interp<'c>, String> {
+        let mut me = Interp::fresh(&versions[0], store);
+        if !kept_at.is_empty() {
+            me.kept_at = kept_at.remove(0);
+        }
+        me.next_kept = kept_at;
+        me.load_saved();
+        me.upgrade()?;
+        me.next = versions[1..].iter().collect();
+        Ok(me)
+    }
+
+    /// Each unit whose store kept its persisted vars at a version older than this
+    /// build's runs its `upgrade(old)`, once, after they are loaded.
+    fn upgrade(&mut self) -> Result<(), String> {
+        for (ci, u) in self.units.iter().enumerate() {
+            let now = self.kept_at.get(ci).copied().unwrap_or(0);
+            if u.upgrade.is_none() || now == 0 {
+                continue;
+            }
+            let key = patina_link::generic::releases::version_key(u);
+            let kept = self.host.borrow().store.get(&key).copied();
+            if kept.is_some_and(|v| v < i64::from(now)) {
+                let body = format!("{}.upgrade", u.name);
+                self.world
+                    .call(&body, &[])
+                    .map_err(|t| format!("`{body}`: {t:?}"))?;
+            }
+        }
+        Ok(())
     }
 
     /// The script `c`, every var at its starting value.
@@ -234,7 +308,18 @@ impl<'c> Interp<'c> {
                 ))]
             })
         }));
-        world.m.host.calls = Some(Box::new(find));
+        // An upgrade's `old.…`: what the store kept under the var's key, as the
+        // generic backend's `patina.upgrade.old.<Unit>.<name>` reads it.
+        let h = host.clone();
+        world.m.host.calls = Some(Box::new(move |name, args, mem, heap| {
+            match name.strip_prefix(UPGRADE_OLD) {
+                Some(key) => Some(Ok(match h.borrow().store.get(key) {
+                    Some(v) => vec![Val::I32(1), Val::I64(*v)],
+                    None => vec![Val::I32(0), Val::I64(0)],
+                })),
+                None => find(name, args, mem, heap),
+            }
+        }));
 
         let mut entries = BTreeMap::new();
         let mut heard: BTreeMap<String, Vec<(String, usize)>> = BTreeMap::new();
@@ -321,6 +406,8 @@ impl<'c> Interp<'c> {
             seen: 0,
             timers,
             next: Vec::new(),
+            kept_at: first_kept(c),
+            next_kept: Vec::new(),
             units,
             index,
         }
@@ -390,6 +477,13 @@ impl<'c> Interp<'c> {
         for (unit, var, key) in &self.saved {
             let v = self.world.int(unit, var);
             self.host.borrow_mut().store.insert(key.clone(), v);
+        }
+        // Beside them, the version they are kept at.
+        for (ci, u) in self.units.iter().enumerate() {
+            if let Some(&v) = self.kept_at.get(ci).filter(|v| **v > 0) {
+                let key = patina_link::generic::releases::version_key(u);
+                self.host.borrow_mut().store.insert(key, i64::from(v));
+            }
         }
         Ok(())
     }
@@ -520,11 +614,41 @@ impl Tier for Interp<'_> {
             to.store = std::mem::take(&mut from.store);
             to.lines = std::mem::take(&mut from.lines);
             to.now = from.now;
+            to.dice = from.dice.clone();
         }
         fresh.world.m.host.now = self.world.m.host.now;
         swap::carry_vars((self.units, &self.world), (fresh.units, &mut fresh.world))?;
         fresh.world.take_tasks(&mut self.world);
         fresh.next = std::mem::take(&mut self.next);
+        fresh.next_kept = std::mem::take(&mut self.next_kept);
+        if !fresh.next_kept.is_empty() {
+            fresh.kept_at = fresh.next_kept.remove(0);
+        }
+        *self = fresh;
+        Ok(())
+    }
+
+    fn release(&mut self) -> Result<(), String> {
+        if self.next.is_empty() {
+            return Err("a release with no next version".into());
+        }
+        let c = self.next.remove(0);
+        let mut fresh = Interp::fresh(c, BTreeMap::new());
+        {
+            let (mut to, mut from) = (fresh.host.borrow_mut(), self.host.borrow_mut());
+            to.store = std::mem::take(&mut from.store);
+            to.lines = std::mem::take(&mut from.lines);
+            to.now = from.now;
+            to.dice = from.dice.clone();
+        }
+        fresh.world.m.host.now = self.world.m.host.now;
+        fresh.next = std::mem::take(&mut self.next);
+        fresh.next_kept = std::mem::take(&mut self.next_kept);
+        if !fresh.next_kept.is_empty() {
+            fresh.kept_at = fresh.next_kept.remove(0);
+        }
+        fresh.load_saved();
+        fresh.upgrade()?;
         *self = fresh;
         Ok(())
     }

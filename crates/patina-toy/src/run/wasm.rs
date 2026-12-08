@@ -450,10 +450,13 @@ impl Wasm {
 
     /// Every mod's state saved, `cores` instantiated afresh in a new store, and the
     /// states loaded there.
-    fn take_over(&mut self, cores: Vec<Vec<u8>>) -> Result<(), String> {
-        let states = (0..self.cores.len())
-            .map(|m| self.save(m))
-            .collect::<Result<Vec<_>, _>>()?;
+    fn take_over(&mut self, cores: Vec<Vec<u8>>, carry: bool) -> Result<(), String> {
+        let states = match carry {
+            true => (0..self.cores.len())
+                .map(|m| self.save(m))
+                .collect::<Result<Vec<_>, _>>()?,
+            false => Vec::new(),
+        };
         let old = self.store.data();
         let host = Host {
             lines: Vec::new(),
@@ -540,7 +543,7 @@ impl Tier for Wasm {
     }
 
     fn reload(&mut self) -> Result<(), String> {
-        self.take_over(self.cores.clone())
+        self.take_over(self.cores.clone(), true)
     }
 
     fn swap(&mut self) -> Result<(), String> {
@@ -548,7 +551,15 @@ impl Tier for Wasm {
             return Err("a swap with no next version".into());
         }
         let core = self.next.remove(0);
-        self.take_over(vec![core])
+        self.take_over(vec![core], true)
+    }
+
+    fn release(&mut self) -> Result<(), String> {
+        if self.next.is_empty() || self.cores.len() != 1 {
+            return Err("a release with no next version".into());
+        }
+        let core = self.next.remove(0);
+        self.take_over(vec![core], false)
     }
 
     fn take_lines(&mut self) -> Vec<String> {

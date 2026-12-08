@@ -337,6 +337,10 @@ impl Tier for InterpMods<'_> {
         Err("mods running together aren't swapped".into())
     }
 
+    fn release(&mut self) -> Result<(), String> {
+        Err("mods running together aren't released".into())
+    }
+
     fn take_lines(&mut self) -> Vec<String> {
         std::mem::take(&mut self.mods.host.borrow_mut().lines)
     }

@@ -14,6 +14,7 @@ use patina_sema::{Ty, UnitSig};
 use super::events::Events;
 use super::keep::{self, Keeping, Tasks};
 use super::paused::{self, Paused};
+use super::releases::{self, Releases};
 use super::{DEBUG_SECTION, GenericBackend, calls, find, guest, remote, undo};
 use crate::{abi, frames, rewrite, scan, start};
 
@@ -49,7 +50,8 @@ pub(super) fn link(be: &GenericBackend, input: &LinkInput<'_>) -> Result<Linked,
     let units = input.units;
     guest::check_persisted(units, be.guest.persist.as_ref())?;
     crate::state::check(units)?;
-    let keeping = Keeping::of(be, &mut m);
+    let releases = Releases::of(input, be.guest.persist.as_ref());
+    let keeping = Keeping::of(be, &mut m, &releases);
     let layouts: Vec<FrameLayout> = units.iter().map(frame::layout).collect();
     let lowered: Vec<&Lowered> = input.bodies.iter().map(|(_, _, lw)| *lw).collect();
     let mut entries = Vec::new();
@@ -75,6 +77,8 @@ pub(super) fn link(be: &GenericBackend, input: &LinkInput<'_>) -> Result<Linked,
     // bodies'.
     let prints = guest::print_fns(&m, be.guest.print);
     m.functions.extend(prints);
+    let upgrades = releases::functions(&mut m, units, be.guest.persist.as_ref());
+    m.functions.extend(upgrades);
     let events = Events::of(&mut m, units, &input.bodies, input.prelude);
     m.functions.extend(events.emit_fns());
     m.functions.extend(events.nested_fns());
@@ -147,6 +151,7 @@ pub(super) fn link(be: &GenericBackend, input: &LinkInput<'_>) -> Result<Linked,
         layouts: &layouts,
         paused: paused.as_ref(),
         run_ctx,
+        releases: &releases,
     };
     let run_export = run_fn(&mut m, &run, &entries);
     m.functions.push(run_export);
@@ -267,6 +272,7 @@ pub(super) fn link(be: &GenericBackend, input: &LinkInput<'_>) -> Result<Linked,
                 .collect(),
             waits: crate::carry::WaitShape::of(lowered.iter().copied()),
             calls: table,
+            versions: releases.versions().to_vec(),
         }),
     })
 }
@@ -435,6 +441,8 @@ struct Around<'a> {
     /// Where a host of singletons keeps the run's frame table, for a call through a
     /// trait onto the mod's own unit ([`calls::OwnOffers::Direct`]).
     run_ctx: Option<patina_ir::GlobalId>,
+    /// The version each unit's persisted vars are kept at.
+    releases: &'a Releases,
 }
 
 impl Around<'_> {
@@ -503,6 +511,7 @@ impl Around<'_> {
             self.events.hear_all(b, l(ctx), handle, carried.as_ref());
             let persist = self.be.guest.persist.as_ref();
             guest::save_persisted(b, m, ctx, self.units, self.layouts, persist);
+            releases::save_versions(b, m, self.units, self.releases, persist);
             if let (Some(p), Some(before)) = (self.paused, before) {
                 p.tell(b, before, handle);
             }

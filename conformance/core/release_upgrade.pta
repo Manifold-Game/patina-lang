@@ -1,0 +1,36 @@
+// A new release reads what the host's store kept of the last one. A `saved` var
+// keeps its value by name; a release that changes a unit's saved vars gives them
+// the next version, and `upgrade(old)` runs once, when the release starts, for a
+// copy an older release kept, reading its vars by the names they had then.
+// run: ticks 3, release 1, call Tally.report
+
+actor Tally {
+    saved var visits = 0
+    saved var coins = 0
+
+    on tick {
+        visits += 1
+        coins += 5
+    }
+}
+// next version
+actor Tally {
+    saved var visits = 0
+    saved var gold = 0
+
+    upgrade(old) {
+        gold = (old.coins ?? 0) * 2
+    }
+
+    on start {
+        print("visits {visits}, gold {gold}")
+    }
+
+    on tick {
+        visits += 1
+    }
+
+    fn report() -> int {
+        return gold
+    }
+}

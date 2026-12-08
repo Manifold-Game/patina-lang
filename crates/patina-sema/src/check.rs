@@ -390,11 +390,17 @@ pub fn check_body(cx: CheckCx<'_>, unit: usize, body: BodySyntax<'_>) -> Checked
     if c.kind == BodyKind::Upgrade {
         upgrade_rules(&stmts, comp, &mut c.diags);
         // A host that saves no older copy refuses an upgrade that is otherwise
-        // right: the unit's one, whose body says nothing else wrong.
+        // right: the unit's one, whose body says nothing else wrong. So does one
+        // that keeps only the vars a persist modifier marks, for a unit that marks
+        // none: nothing of it outlives a release.
         if let Some(up) = comp.upgrade.as_ref().filter(|u| !u.again)
             && !c.diags.iter().any(Diagnostic::is_error)
+            && !c.lacks(crate::limits::Lack::Upgrades, up.keyword_range, &comp.name)
+            && crate::limits::keeps_nothing(&c.cx.prelude.limits, comp)
+            && let Some(d) =
+                crate::limits::refusal(crate::limits::Lack::Upgrades, up.keyword_range, &comp.name)
         {
-            c.lacks(crate::limits::Lack::Upgrades, up.keyword_range, &comp.name);
+            c.report(Box::new(d));
         }
     }
     // Unique values [A6], on a body with no other error (a host's flow rule's

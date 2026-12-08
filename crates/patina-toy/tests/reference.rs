@@ -17,6 +17,12 @@
 //!   no key for, a `patina` fence says itself: `missing=` names dependencies that ship
 //!   no interface at all, `optional=` the dependencies marked optional, and
 //!   `contract=yes` makes the mod a contract mod.
+//! - **A save after another**: `after=<group>` builds that earlier group first and
+//!   then this one in the same session, as an editor saves one script over another,
+//!   so the reload check compares the two (P0970 to P0974). `released=<group>` builds
+//!   this one against the shape ledger a publish of that group records, as the next
+//!   release of the mod: its saved parts take their next versions, and an
+//!   `upgrade(old)` reads what that release saved.
 //! - **Every core error code is in the catalogue.** The codes the core's sources
 //!   raise and the codes `docs/reference/errors/` explains are the same set, and the
 //!   catalogue's index (`docs/reference/errors/README.md`) is generated from both:
@@ -109,6 +115,10 @@ struct Example {
     optional: BTreeSet<String>,
     /// Whether the mod is a contract mod (`contract=yes`).
     contract: bool,
+    /// The group this one is saved after, in the same session (`after=`).
+    after: Option<String>,
+    /// The group whose release this one is built against (`released=`).
+    released: Option<String>,
 }
 
 /// The examples of a page, in order of first line: each lone ```` ```patina ````
@@ -172,6 +182,8 @@ fn examples(page: &str) -> Result<Vec<Example>, String> {
                 "missing" => g.missing.extend(list()),
                 "optional" => g.optional.extend(list()),
                 "contract" if v == "yes" => g.contract = true,
+                "after" => g.after = Some(v.clone()),
+                "released" => g.released = Some(v.clone()),
                 _ => return Err(format!("line {}: unknown attribute `{k}`", f.line)),
             }
         }
@@ -311,7 +323,36 @@ fn every_example_in_the_reference_compiles() {
                     )),
                 }
             }
-            let built = db_of(ex, deps.clone()).build(&ex.id, &ShapeLedger::default());
+            let earlier = |name: &Option<String>| {
+                let name = name.as_ref()?;
+                examples
+                    .iter()
+                    .find(|e| e.name == *name && e.line < ex.line)
+            };
+            let built = match (earlier(&ex.after), earlier(&ex.released)) {
+                (Some(before), _) => {
+                    let mut db = db_of(before, deps.clone());
+                    db.build(&before.id, &ShapeLedger::default());
+                    for (path, text) in &ex.files {
+                        db.set_file(path, text.clone());
+                    }
+                    db.build(&ex.id, &ShapeLedger::default())
+                }
+                (None, Some(release)) => {
+                    let published = db_of(release, deps.clone())
+                        .build(&release.id, &ShapeLedger::default())
+                        .ledger;
+                    db_of(ex, deps.clone()).build(&ex.id, &published)
+                }
+                (None, None) if ex.after.is_some() || ex.released.is_some() => {
+                    failures.push(format!(
+                        "{rel}:{}: `after=` or `released=` names no group above it",
+                        ex.line
+                    ));
+                    continue;
+                }
+                (None, None) => db_of(ex, deps.clone()).build(&ex.id, &ShapeLedger::default()),
+            };
             if let Some(why) = judge(ex, &built) {
                 failures.push(format!("{rel}:{} ({}): {why}", ex.line, ex.name));
             }

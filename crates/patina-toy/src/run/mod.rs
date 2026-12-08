@@ -56,9 +56,9 @@ pub struct Plan {
     pub reloads: Vec<u32>,
     /// The host's events fired, each after its tick's bodies ([`Tier::fire`]).
     pub fires: Vec<Fire>,
-    /// The ticks after whose work the mod's code is swapped for its next version's
-    /// ([`Tier::swap`]).
-    pub swaps: Vec<u32>,
+    /// The ticks after whose work the mod takes up its next version, and how: its
+    /// code swapped in ([`Tier::swap`]), or the version released ([`Tier::release`]).
+    pub nexts: Vec<(u32, Next)>,
     /// Mods of several ([`crate::mods`]) loaded as if their manifest didn't declare
     /// a dependency their build used: each mod, and the dependency.
     pub undeclared: Vec<(String, String)>,
@@ -67,7 +67,19 @@ pub struct Plan {
     pub away: Vec<(u32, u32)>,
 }
 
-/// The line that starts a program's next version: what a plan's `swap` swaps in.
+/// How a plan takes up a program's next version.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Next {
+    /// Its code swapped in while the mod runs, the running state carried
+    /// (`swap 4`).
+    Swap,
+    /// Released: a fresh instance of it, which reads what the host's store keeps,
+    /// and runs its `on start` (`release 4`).
+    Release,
+}
+
+/// The line that starts a program's next version: what a plan's `swap` or
+/// `release` takes up.
 pub const NEXT_VERSION: &str = "// next version";
 
 /// A program's versions: its text cut at each line that says [`NEXT_VERSION`]. A
@@ -178,11 +190,16 @@ impl Plan {
                         values: words.map(str::to_string).collect(),
                     });
                 }
-                Some(("swap", n)) => plan.swaps.push(
+                Some((how @ ("swap" | "release"), n)) => plan.nexts.push((
                     n.trim()
                         .parse()
-                        .map_err(|_| format!("`// run:` swap `{n}` is no tick"))?,
-                ),
+                        .map_err(|_| format!("`// run:` {how} `{n}` is no tick"))?,
+                    if how == "swap" {
+                        Next::Swap
+                    } else {
+                        Next::Release
+                    },
+                )),
                 Some(("undeclare", rest)) => {
                     let (m, dep) = rest.trim().split_once(' ').ok_or_else(|| {
                         format!("`// run:` undeclare `{rest}` names no mod and dependency")
@@ -347,6 +364,12 @@ pub trait Tier {
     /// state, make an instance of the next build and load the state there, whose
     /// decoders carry it ([`patina_link::carry`]).
     fn swap(&mut self) -> Result<(), String>;
+    /// Release the next version: a fresh instance of its build, as a host starts a
+    /// new release of the mod. Only what the host's store keeps goes over (the
+    /// persisted vars and the version they were kept at), and the new build upgrades
+    /// what an older release kept ([`patina_link::generic::releases`]); the running
+    /// state and the paused calls don't.
+    fn release(&mut self) -> Result<(), String>;
     /// The lines printed since the last call, in order.
     fn take_lines(&mut self) -> Vec<String>;
     /// The store as it is now.
@@ -369,10 +392,10 @@ pub fn drive_versions(
     versions: &[Version],
     plan: &Plan,
 ) -> Result<Transcript, String> {
-    let (Some(first), Some(last)) = (versions.first(), versions.get(plan.swaps.len())) else {
+    let (Some(first), Some(last)) = (versions.first(), versions.get(plan.nexts.len())) else {
         return Err(format!(
-            "the plan swaps {} times and the program has {} versions",
-            plan.swaps.len(),
+            "the plan takes up {} versions after the first and the program has {}",
+            plan.nexts.len(),
             versions.len()
         ));
     };
@@ -418,8 +441,21 @@ pub fn drive_versions(
         if plan.reloads.contains(&tick) {
             tier.reload()?;
         }
-        for _ in plan.swaps.iter().filter(|s| **s == tick) {
+        for (_, how) in plan.nexts.iter().filter(|(at, _)| *at == tick) {
             let (old, new) = (&versions[at], &versions[at + 1]);
+            at += 1;
+            schedule = &new.schedule;
+            if *how == Next::Release {
+                t.lines.push("~ released".into());
+                tier.release()?;
+                for entry in &schedule.starts {
+                    if step(tier, &mut t, entry)?.is_none() {
+                        t.store = tier.store();
+                        return Ok(t);
+                    }
+                }
+                continue;
+            }
             let notes = patina_link::carry::carry(&old.shapes, &new.shapes)
                 .into_iter()
                 .chain(patina_link::carry::paused_dropped(&old.waits, &new.waits));
@@ -427,8 +463,6 @@ pub fn drive_versions(
                 t.lines.push(format!("~ {}", note.message()));
             }
             tier.swap()?;
-            at += 1;
-            schedule = &new.schedule;
         }
         if tick == plan.ticks {
             break;
