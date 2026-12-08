@@ -79,12 +79,9 @@ fn transcript(src: &str) -> Result<String, String> {
     for (k, text) in texts.iter().enumerate() {
         // At the front end's path, so a file's top-level unit has one name in both.
         let file = patina_interp::front::FILE;
-        let built = patina_toy::build::build_against(
-            "core",
-            &[(file.into(), text.clone())],
-            &ledger,
-        )
-        .map_err(|d| format!("the build: {}", render(text, &d)))?;
+        let built =
+            patina_toy::build::build_against("core", &[(file.into(), text.clone())], &ledger)
+                .map_err(|d| format!("the build: {}", render(text, &d)))?;
         if plan
             .nexts
             .get(k)

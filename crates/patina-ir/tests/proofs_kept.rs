@@ -15,9 +15,9 @@ use patina_interp::{Trap, Val};
 use patina_sema::dialect::DataOnlyDialect;
 use patina_sema::surface::SurfaceProfile;
 
-/// The toy's prelude and profile, with a kind of conserved amount (`points Gems`) and
-/// a carrier handle (`Thing`), and without the generic backend's limits: the rules
-/// here are the core's, for a host that keeps amounts and handles.
+/// The toy's prelude and profile (its `Vec3` too), with a kind of conserved amount
+/// (`points Gems`) and a carrier handle (`Thing`), and without the generic backend's
+/// limits: the rules here are the core's, for a host that keeps amounts and handles.
 fn front() -> Front {
     let surface = SurfaceProfile::parse(
         r#"{
@@ -28,14 +28,23 @@ fn front() -> Front {
           },
           "sides": { "stage": { "role": "authority" } },
           "handler_forms": { "tick": { "class": "every_tick" } },
-          "types": { "handles": { "Thing": "carrier" } },
+          "types": {
+            "reprs": {
+              "vec3": { "name": "Vec3", "flat": ["f64", "f64", "f64"], "vector": true, "plain": true }
+            },
+            "handles": { "Thing": "carrier" },
+            "roles": { "place": "Vec3" }
+          },
           "reserved": ["actor", "points"],
           "words": { "holder": "actor", "holders": "actors", "host": "toy", "host's": "toy's" },
           "lowering": {
             "members": {
               "toy:console": { "inline": "nothing" },
               "toy:store": { "inline": "nothing" },
-              "toy:clock": { "inline": "nothing" }
+              "toy:clock": { "inline": "nothing" },
+              "toy:vec.east": { "inline": { "direction": [1, 0, 0] } },
+              "toy:vec.up": { "inline": { "direction": [0, 1, 0] } },
+              "toy:vec.south": { "inline": { "direction": [0, 0, 1] } }
             }
           }
         }"#,

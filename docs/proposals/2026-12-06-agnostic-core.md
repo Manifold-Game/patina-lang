@@ -4283,3 +4283,157 @@ that used those names without declaring them needs the same two lines. The
   - Clippy `-D warnings`, fmt, `split_tests.py --check crates` and `git diff --check`:
     clean.
   - Manifold and Bevy are pinned to this branch's head, as their own commits say.
+
+### Stage 19: the data-only host's lacks lifted by what it declares (2026-12-08)
+
+Five things a data-only host couldn't do. Each is now carried when `host.json`'s `guest`
+section declares the members it needs, and refused with its old code when it doesn't. Four
+are built. Conserved amounts and kept unique values (item 2) are left with a plan, below:
+they are a host ledger with its own undo, larger than the other four together.
+
+**What was built.**
+
+- **Random numbers** (P0982). `guest.random` names the host's seeded draw,
+  `draw(site, subject, low, high) -> s64`, and `random(…)` lowers to it. The toy declares
+  a seeded SplitMix draw. Without the member the checker still refuses `random`.
+- **Finding carriers** (P0989). `guest.find.all` lists every carrier of a unit, and
+  `guest.find.near` lists those within a distance of a place, nearest first. `all` moved
+  out of `guest.instances`, which now only loads and saves. A host of singletons that
+  declares `find` reaches carriers too. The toy has one `Spot` at the origin, and after
+  Lane B's roles its `Vec3` plays the `place` role that `within:` and `of:` read.
+  Finding what offers a trait by distance stays refused (new `Lack::TraitsNear`, P0989).
+- **Structs and enums across a swap.** Saved state is now `patina-state 3`.
+  - A struct, or an optional one, is written as records of its fields: name key,
+    length, saved type key, value.
+  - An enum is written as the key of its case's name, then that case's values as
+    records.
+  - A struct or enum is saved as its kind and name (`struct Post`), so another build
+    reads it by its parts' names. Each field is kept, widened or started again as a var
+    is. An enum keeps its case by name, wherever it stands, and a case the enum lost
+    starts again, with a new `Carried::CaseDropped` note. Notes name a field by its path
+    (`Den.at.x`).
+  - Lists and maps keep the shared cell codecs, compared whole, so Manifold's codecs are
+    unchanged.
+  - The interpreter's swap follows the same rule.
+- **Releases and upgrades** (P0986, P0964, P0970 to P0974).
+  - A unit's persisted vars are one saved part, `generic::releases::saved_part`, which
+    the shape ledger versions. The reload checks compare its kinds in the core's words
+    (`I64`, `F64`).
+  - After each run the store keeps the part's version beside the vars, under
+    `<unit>--version`.
+  - On a module's first run, a store version older than the build's runs the unit's
+    `upgrade(old)`. Its old fields come from the store (`patina.upgrade.old.*`).
+  - `Front::with_upgrade_reads` gives the interpreter the same old fields, and the front
+    end now lowers upgrade bodies.
+  - The toy's conformance plans gain `release N`: keep the store, start the next version
+    from it, and run its starts (`Tier::release`, `Next::Release`). The reference fences
+    gain `after=` and `released=`, so P0964, P0970, P0972 and P0974 have toy examples.
+- **Conformance** (the same on the interpreter, wasmi and wasmtime): `random`, `find`,
+  `traits_near` (a mistake), `swap_parts` and `release_upgrade`. `random_undrawn` is
+  gone. `saved` and `fault` now show the version key.
+- **Docs.** [Writing a host](../hosts.md) (the guest table, "Finding carriers", "Random
+  numbers", the swap rule, "Releases and upgrades", what a data-only host can't do), the
+  toy's README, the P0982, P0986, P0989 and P0964 to P0974 catalogue entries,
+  `reference/items.md`, and `decisions.md` (the saved-state and upgrade entries, with
+  their conformance proofs).
+
+**Calls made overnight.**
+
+1. **`find` is its own object** (`guest.find.all`, `guest.find.near`). `instances.all`
+   moved there with no alias, because finding isn't keeping copies: a host of
+   singletons finds too.
+2. **Finding by trait by distance stays refused** (`Lack::TraitsNear`). `guest.mods.things`
+   lists what offers a trait, not where it is. Lifting it needs a `things_near` member,
+   and no host asks for one yet.
+3. **`random` passes the site unmixed.** The host knows which mod draws, so it mixes its
+   own seed. The toy's draw ignores the subject, since it has one carrier.
+4. **A struct is carried field by field, and an enum by its case's name, in one record
+   format.** A plain case writes no values, so a case that gains values is the same
+   type, and its values start again. A saved type key is the kind and the name: a struct
+   renamed is a new type unless it says `was`.
+5. **Lists and maps stay whole.** Their items are in the cell codecs Manifold's engine
+   shares. Carrying their items by name would change Manifold's bytes, so it waits for a
+   format change on both sides.
+6. **The state magic is bumped** (`patina-state 3`), with no reader for 2. Old state
+   reads as none, and every var starts again, once (no compatibility before launch).
+7. **One saved part per unit**, its `local_id` the unit's snake name and its members the
+   persisted vars. Its kinds use the core's words, so the db's `reload::check` compares
+   them as it does Manifold's.
+8. **The version is kept in the host's own store**, under `<unit>--version`, a key no var
+   can have. This needs no new member and no new WIT. A store that keeps no version is a
+   new game, not an old copy, so its upgrade doesn't run.
+9. **Upgrades run only on singleton hosts with `persist`.** A host of instances keeps each
+   copy's bytes itself, with no per-release store, so `Lack::Upgrades` stays for it.
+   A unit that marks no persisted var also gets P0986
+   (`patina_sema::limits::keeps_nothing`). That rule applies only when the host's
+   `Persisted` setting isn't `Any`, so Manifold's checks are unchanged.
+10. **An old field of a type the store doesn't keep reads as none.** The toy's store
+    keeps ints, so P0971 and P0973 keep "no toy example".
+11. **A swap carries by name, never through an upgrade.** Only what the store keeps
+    crosses a release. A swap is the same build line, running.
+12. **`release` is a plan step** beside `swap`, and the conformance harness builds each
+    version against the ledger of the versions released before it. A swap records
+    nothing in the ledger.
+
+**Deferred, with a plan: conserved amounts and kept unique values (P0983, P0985).**
+
+Both are values the host keeps by id, outside the module's bytes: Manifold's engine
+keeps an amount's count, and a unique value, by the holder's lasting id. The IR already
+has the operations (`Inst::Conserved`: `Mint`, `Take`, `Put`, `ValueOf`, `Split`,
+`Merge`, `Burn`, `HeldValue` and the `*At` forms), and the interpreter keeps them in
+`ConservedCells`. A generic backend needs these:
+
+1. **`guest.ledger` in `host.json`, with a WIT interface `ledger`:**
+   `mint(kind, count) -> held`, `take(cell) -> held`, `put(cell, held)`,
+   `value(cell) -> s64`, `split(held, count) -> result<held>`, `merge(held, held) -> held`,
+   `burn(held)` and `held-value(held) -> s64`. A cell is a string key, `<Unit>.<var>`, or
+   `<Unit>.<var>/<key>` for the `*At` forms. A held value is a handle that lives for one
+   run.
+2. **Runs as transactions.** `ledger.begin()` at the start of a run, and at its end
+   `ledger.end(keep: bool) -> bool`. It answers false when the run still holds a value
+   (unbalanced), and the backend then fails the run. A failed run, or a `fails` call,
+   restores the cells. This is the same "kept only when returned" rule the generic backend
+   already follows for vars (`around_kept_if`), so `fails` nests as a save point
+   (`ledger.mark() -> u32`, `ledger.undo(mark)`).
+3. **Unique values** are kept the same way: a `sole` value in a var is a ledger cell with
+   count one and its plain fields in the module's bytes. Lift P0985 for
+   unique-holding vars when `guest.ledger` is declared, and keep it for other types the
+   backend can't keep.
+4. **Limits.** `Lack::Conserved` and the unique half of `Lack::KeptVars` lift when
+   `guest.ledger` is declared. Without it, P0983 and P0985 stay.
+5. **The toy.** A `BTreeMap<String, i64>` ledger, with a held list per run, on all three
+   tiers. Conformance: mint and put; a split that fails; a `fails` call that undoes a
+   take; an unbalanced run refused; a kept `sole` value across runs and a swap.
+6. **Size.** About the size of stage 18's call ABI: a WIT interface, a lowering for each
+   op, undo nesting with `fails`, and three runners. That is why it was left for its own
+   stage rather than half built here.
+
+**Verified.**
+
+- **Rebased onto Lane B's integration** (`8657d60b`). One conflict, in the toy's
+  conformance harness: it keeps stage 19's build against the release ledger and Lane
+  B's `front::FILE` path. Two things needed the roles:
+  - the toy's `Vec3` now plays the `place` role, which `within:` and `of:` read;
+  - `patina-ir`'s `proofs_kept` copies the toy's profile, so its copy now names the
+    toy's `Vec3` and direction members. The toy's `Spot` was left out there, because the
+    test's `Thing` is its one carrier.
+- **Core `cargo test --workspace`:** 562 passed, 0 failed, across 111 test binaries
+  (560 after Lane B's integration).
+  - The first run stopped on `proofs_kept`, the profile copy above. After the fix it
+    ran in full, with `--no-fail-fast`.
+  - The toy's conformance, reference, decisions, `mods` and CLI targets ran first, while
+    iterating.
+- **The oracle**, once at the end. Manifold's CLI was built on the linked core and
+  compared against `baseline-7f714520.json`: no difference in 261 cases. The engine
+  input is `engine-interop` at `5641d256d5`, whose change on the baseline's input is the
+  pins, so the record names a different engine and nothing else.
+- **Clippy `-D warnings --all-targets`** on patina-toy, patina-link, patina-interp,
+  patina-host, patina-sema and patina-ir's tests; `cargo fmt`, `split_tests.py --check`
+  and `git diff --check`: clean.
+- **Bevy.** Its `host.json` moves `instances.all` to `guest.find.all`. On the linked
+  core, Rust 1.97.1: 24 tests passed (3 ignored), and clippy was clean. Its pin moves to
+  this stage's head.
+- **Manifold** uses none of what changed: no `host.json` `guest` section, no
+  `patina_link::state`, `carry` or `generic`, and no `Lack` match. It isn't re-pinned.
+  The oracle covers its compiles.
+- Nothing is pushed.

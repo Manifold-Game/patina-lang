@@ -1,4 +1,4 @@
-# Agnostic core: the final state (2026-12-08, after stages 18 and 21)
+# Agnostic core: the final state (2026-12-08, after stages 18, 19 and 21)
 
 The status page of the [agnostic-core proposal](2026-12-06-agnostic-core.md), whose stage
 log has the detail: every commit, test count and design call. This page says what is
@@ -54,6 +54,12 @@ What the stages built, in order:
   `local_gives`, `acts_at_place`, then the role tables `globals`, `types.roles` and
   `event_roles`, with `types.type_calls`, `part_waits` and the lowering's `bare`. 18 of
   the 19 untested core decisions gained a proof.
+- **Stage 19: a data-only host's lacks, lifted by what it declares.** `guest.random`
+  draws numbers; `guest.find` (`all`, `near`) finds carriers, by distance too; saved state
+  (`patina-state 3`) carries a struct field by field and an enum by its case's name; a
+  unit's persisted vars are a saved part the shape ledger versions, so the reload checks
+  run and `upgrade(old)` runs on a release (`release N` in a conformance plan). The toy
+  declares all of it, the same on its three runners.
 
 How a host plugs in:
 
@@ -64,7 +70,8 @@ How a host plugs in:
   canonical-ABI calls from WIT, an instance per handle, bounded memory, paused calls
   resumed by the host, events the host fires, and state carried by name into a new
   build, so a host swaps a running mod's code, and, with `guest.mods`, calls between
-  mods, traits across them and `if mod`.
+  mods, traits across them and `if mod`; with `guest.random`, `guest.find` and
+  `guest.persist`, random numbers, finding carriers, and upgrades across releases.
 
 [Writing a host](../hosts.md) is the guide, with the toy's and Bevy's READMEs.
 
@@ -80,18 +87,19 @@ How a host plugs in:
   - *waits on another carrier's events, and waiting calls onto another carrier* (P0980,
     P0981): route a fired event to the handles whose paused calls wait for it, and run a
     call onto another carrier as a paused call of the callee's instance;
-  - *`random`* (P0982): a `guest.random` member naming the host's seeded draw;
-  - *conserved amounts, and unique values kept in vars* (P0983, P0985): a host ledger
-    declared in `guest`, which the backend's mint, burn and hand-over call;
+  - *conserved amounts, and unique values kept in vars* (P0983, P0985): a
+    `guest.ledger` whose runs are transactions, planned in the stage 19 log entry
+    (a WIT `ledger` interface over the IR's `Conserved` ops, undo nested with `fails`,
+    a sole value a ledger cell of count one);
   - *another mod's events* (P0984; before stage 18 a handler of one built and was never
     called): a `guest.mods` member through which the host routes a raised event to each
     loaded mod that hears it, as `fire` does for the host's own;
-  - *`upgrade`* (P0986) *and the reload warnings* (P0970 to P0974): the generic backend
-    declares saved parts for its persisted vars, so the shape ledger versions them;
-  - *finding by distance, or every carrier without `instances.all`* (P0989): a host
-    member for each, declared in `guest`;
-  - *carrying a changed struct field by field, or an enum by its case names*: the carry
-    reads the new build's decoders by field and case name;
+  - *`upgrade` on a host of instances* (P0986): the host would keep each copy's
+    release beside its bytes, and run the upgrade where it loads an older one;
+  - *finding what offers a trait by distance* (P0989): a `guest.mods` member that lists
+    offers near a place;
+  - *carrying what a list or a map holds by its parts' names*: their items are in the
+    cell codecs Manifold's engine shares, so it waits for a format change on both sides;
   - *starting or emitting inside a call onto another carrier* (P0990 at link): a mod-wide
     pass over the typed bodies;
   - *a function that waits, called from another mod* (P0980): a paused call that spans
