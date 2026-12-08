@@ -22,6 +22,8 @@
 //!   and fail and undo across mods, run the same on the toy's three runners and as a
 //!   model in Rust says; generated moves of a conserved amount keep the ledger's total
 //!   at what was minted less what was burned, on every runner, after every run.
+//!   Generated programs on the net host's nodes (`tests/net_nodes.rs`), calling and
+//!   waiting across nodes, run the same on its three runners.
 //!
 //! Everything is seeded: a case is its seed and its number, the same on every
 //! machine. The default run is bounded to fit about a minute; `PATINA_FUZZ_CASES`
@@ -47,6 +49,7 @@
 //! - [`ledger`]: programs that move a conserved amount.
 //! - [`iface`]: the interface corpus and its mutations.
 //! - [`profile`]: host profiles, changed.
+//! - [`net`]: programs on the net host's many nodes, on its three runners.
 
 pub mod campaign;
 /// The toy host's third runner: a mod's components on wasmtime. The toy's own tests'
@@ -62,6 +65,12 @@ pub mod ledger;
 pub mod lsp;
 pub mod multi;
 pub mod mutate;
+pub mod net;
+/// The net host's third runner: its component on wasmtime, over many nodes. The net
+/// host's own tests' support file, shared as the toy's is.
+#[allow(dead_code)]
+#[path = "../../patina-net/tests/support/component.rs"]
+pub mod net_component;
 pub mod profile;
 pub mod programs;
 pub mod rng;

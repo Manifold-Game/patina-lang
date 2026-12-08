@@ -91,6 +91,8 @@ pub enum St {
     Fail(Cond),
     /// `emit ev<k>(p: a)`
     Emit(X),
+    /// `emit quiet<k>(p: a)`: an event of the actor's own that nothing hears.
+    Quiet(X),
     /// `if mod m<j> { … }`
     IfMod(usize, Vec<St>),
     /// `for t in world.all(Tr) { let r<id> = t.poke(arg)  n = (n + r<id>) % 997 }`
@@ -218,6 +220,9 @@ fn stmt(out: &mut String, k: usize, s: &St, d: usize) {
         St::Emit(a) => {
             let _ = writeln!(out, "{pad}emit ev{k}(p: {})", x(a));
         }
+        St::Quiet(a) => {
+            let _ = writeln!(out, "{pad}emit quiet{k}(p: {})", x(a));
+        }
         St::IfMod(j, body) => {
             let _ = writeln!(out, "{pad}if mod m{j} {{");
             block(out, k, body, d + 1);
@@ -273,6 +278,7 @@ impl Program {
             if m.event {
                 let _ = writeln!(out, "    pub event ev{k}(p: int)");
             }
+            let _ = writeln!(out, "    event quiet{k}(p: int)");
             for (i, f) in m.fns.iter().enumerate() {
                 let fails = if f.fails {
                     format!(" fails Short{k}")
@@ -454,8 +460,12 @@ impl Gen<'_> {
                 St::If(c, a, b)
             }
             10 | 15 if fails => St::Fail(self.cond(body)),
-            11 | 14 if self.me().event && matches!(body, Body::Fn { .. } | Body::Top) => {
-                St::Emit(self.x(1, body))
+            11 | 14 if matches!(body, Body::Fn { .. } | Body::Top) => {
+                if self.me().event && self.rng.chance(2, 3) {
+                    St::Emit(self.x(1, body))
+                } else {
+                    St::Quiet(self.x(1, body))
+                }
             }
             12 if !matches!(body, Body::Poke | Body::IfMod) => {
                 let opt: Vec<usize> = self.me().optional().collect();

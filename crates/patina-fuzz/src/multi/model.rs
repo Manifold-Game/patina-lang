@@ -123,6 +123,8 @@ impl Model<'_> {
                 let v = self.x(r, a);
                 r.queue.push(v);
             }
+            // Nothing hears it.
+            St::Quiet(_) => {}
             St::IfMod(j, body) => {
                 if self.loaded(*j) {
                     self.block(r, body)?;
