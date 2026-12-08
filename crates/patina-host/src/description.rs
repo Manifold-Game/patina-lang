@@ -6,7 +6,8 @@
 
 use std::collections::BTreeMap;
 
-use serde_json::Value as Json;
+/// A JSON value: how a host's own tables are written ([`HostDescription::exports`]).
+pub use serde_json::Value as Json;
 
 use crate::surface::SurfaceProfile;
 

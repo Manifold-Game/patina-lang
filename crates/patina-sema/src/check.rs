@@ -1061,8 +1061,9 @@ enum Callee<'a> {
     /// `Pull(…)`: a struct.
     /// The struct as written, and its type.
     Struct(&'a SyntaxToken, Ty),
-    /// `BlockPos(x: 4, y: 64, z: -2)`: a block's place from its numbers [B6; areas].
-    Place(&'a SyntaxToken),
+    /// `BlockPos(x: 4, y: 64, z: -2)` or `Vec3(x: 1.5m, y: 0m, z: -2m)`: the host's cell
+    /// or place from its numbers, by the role its type plays [B6; areas; stage 25].
+    Place(&'a SyntaxToken, TypeRole),
     /// `.keep(…)`: a case of the enum the context wants.
     DotCase(&'a SyntaxToken),
     /// A bare name in a struct's or an extended type's function.
@@ -12307,7 +12308,7 @@ impl Cx<'_> {
             Callee::OptMethod(base, name) => self.opt_call(base, name, args, range, how),
             Callee::ToInt(t) => self.to_int(t, args, range),
             Callee::Struct(t, ty) => self.struct_call(t, ty, args, range),
-            Callee::Place(t) => self.place_call(t, args, range),
+            Callee::Place(t, role) => self.place_call(t, role, args, range),
             Callee::DotCase(n) => self.dot_case_call(n, args, expected, range),
             Callee::HolderOwn(t) => self.holder_own_call(t, args, range, how),
             Callee::TopFn(ci, t) => {
@@ -12410,15 +12411,15 @@ impl Cx<'_> {
             {
                 Callee::Struct(t, sig.ty)
             }
-            // `BlockPos(x: 4, y: 64, z: -2)`: the host's cell ([`TypeRole::Cell`])
-            // [B6; areas].
+            // `BlockPos(x: 4, y: 64, z: -2)` and `Vec3(x: 1.5m, y: 0m, z: -2m)`: the
+            // host's cell or place ([`TypeRole::Cell`], [`TypeRole::Place`]) [B6;
+            // areas; stage 25].
             AK::Name(t)
                 if self.lookup(&t.text).is_none()
                     && self.unit.func(&t.text).is_none()
-                    && self.cx.prelude.role_name(TypeRole::Cell) == Some(t.text.as_str())
-                    && self.cx.prelude.ty(&t.text) == self.cx.prelude.role_ty(TypeRole::Cell) =>
+                    && let Some(role) = self.axes_role(&t.text) =>
             {
-                Callee::Place(t)
+                Callee::Place(t, role)
             }
             // `.keep(velocity)`: a case with values, of the enum the context wants.
             AK::DotCase(Some(n)) => Callee::DotCase(n),
@@ -12726,22 +12727,44 @@ impl Cx<'_> {
         self.struct_lit(sig, t, args, range)
     }
 
+    /// The role of the host's type named `name` when it is one code builds from its
+    /// three axes: the cell ([`TypeRole::Cell`]) or the place ([`TypeRole::Place`]).
+    fn axes_role(&self, name: &str) -> Option<TypeRole> {
+        [TypeRole::Cell, TypeRole::Place].into_iter().find(|&role| {
+            self.cx.prelude.role_name(role) == Some(name)
+                && self.cx.prelude.ty(name) == self.cx.prelude.role_ty(role)
+        })
+    }
+
     /// `BlockPos(x: 4, y: 64, z: -2)`: the host's cell ([`TypeRole::Cell`]) from
-    /// three whole numbers, each labelled as a struct's fields are (a value named as
-    /// its axis is written once, `BlockPos(x, y, z: 0)`), in any code [B6; areas].
-    fn place_call(&mut self, t: &SyntaxToken, args: &[ast::Arg<'_>], range: TextRange) -> Expr {
+    /// three whole numbers, or `Vec3(x: 1.5m, y: 0m, z: -2m)`: its place
+    /// ([`TypeRole::Place`]) from three distances, each labelled as a struct's fields
+    /// are (a value named as its axis is written once, `BlockPos(x, y, z: 0)`), in any
+    /// code [B6; areas; stage 25].
+    fn place_call(
+        &mut self,
+        t: &SyntaxToken,
+        role: TypeRole,
+        args: &[ast::Arg<'_>],
+        range: TextRange,
+    ) -> Expr {
         let (Some(pos), Some(cell)) = (
-            self.cx.prelude.role_ty(TypeRole::Cell),
-            self.cx.prelude.role_name(TypeRole::Cell),
+            self.cx.prelude.role_ty(role),
+            self.cx.prelude.role_name(role),
         ) else {
             return error_expr(range);
+        };
+        // A place's axes are distances, as a place setting's default writes them.
+        let axis = match role {
+            TypeRole::Place => Ty::Distance,
+            _ => Ty::Int,
         };
         let cell = cell.to_string();
         let axes = crate::ty::StructTy {
             name: cell.clone(),
             fields: ["x", "y", "z"]
                 .into_iter()
-                .map(|n| (n.to_string(), Ty::Int))
+                .map(|n| (n.to_string(), axis))
                 .collect(),
             unique: false,
             host: false,

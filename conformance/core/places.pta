@@ -1,0 +1,19 @@
+// A place built in code: the host's place type (`host.json`'s `types.roles.place`,
+// the toy's `Vec3`) is written from its three axes, each a distance labelled as a
+// struct's field is, as a place setting's default is; a value named as its axis is
+// written once. Here a place five metres from the origin, and one built from a
+// local, are found against the toy's one spot.
+// run: call Mapper.go
+
+actor Mapper {
+    fn go() -> int {
+        let x = 3m
+        let near = Vec3(x, y: 4m, z: 0m)
+        let far = Vec3(x: 0m, y: 0m, z: -6m)
+        let around_near = world.all(Mapper, within: 5m, of: near)
+        let around_far = world.all(Mapper, within: 5m, of: far)
+        let moved = world.all(Mapper, within: 5m, of: far + .south * 2m)
+        print("near {around_near.count}, far {around_far.count}, moved {moved.count}")
+        return around_near.count + around_far.count + moved.count
+    }
+}
