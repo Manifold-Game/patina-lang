@@ -378,7 +378,7 @@ impl ComponentTier {
                     .map_err(wasmtime::Error::msg)?;
                 s.data_mut()
                     .router
-                    .enter(target)
+                    .enter(target, handle)
                     .map_err(wasmtime::Error::msg)?;
                 let e = s.data().mods[target];
                 let serve = e
@@ -477,7 +477,7 @@ impl ComponentTier {
         let e = self.store.data().mods[m];
         let router = &mut self.store.data_mut().router;
         router.clear();
-        router.enter(m).map_err(Stop::Broken)?;
+        router.enter(m, 0).map_err(Stop::Broken)?;
         let r = f(&mut self.store, e);
         self.store.data_mut().router.clear();
         if r.is_err() {

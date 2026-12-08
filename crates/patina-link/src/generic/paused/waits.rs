@@ -14,11 +14,19 @@
 //! ([`task_rt::EVENT_TAKE`]). A task wakes for one event a resume: a second one it
 //! waits for, raised before it ran, is not seen.
 //!
-//! Every wait of this kind is on the run's own carrier: a wait on another carrier's
-//! event is refused where it is written
-//! ([`patina_sema::limits::Lack::CarrierEventWaits`]), so a key alone says which.
 //! An event's key is kept less its top bit: a key with it is an answer's, which a
 //! paused call waits for the same way ([`super::signals`]).
+//!
+//! **Another carrier's event** (`wait d.Door.opened`, `d` another node), on a host
+//! that keeps instances and carries answers between runs (`guest.tasks.signals`):
+//! the pause waits for a signal instead, on [`patina_ir::carrier_event_key`] of the
+//! carrier's handle and the event's key, which the host is told it listens for as it
+//! is told an answer's. The run on that carrier whose unit raises the event sends its
+//! values on that key ([`super::super::events`]), for each event the mod's code waits
+//! for on another carrier (the link reads which from the code: a wait about an entity
+//! that isn't the run's own). On any other host such a wait is refused where it is
+//! written ([`patina_sema::limits::Lack::CarrierEventWaits`]), and a key alone says
+//! which event.
 //!
 //! A task record's fields for it (after the fields [`super`] lists):
 //!
@@ -78,27 +86,28 @@ fn st(b: &mut FnBuilder, g: GlobalId) -> Local {
 }
 
 /// The task runtime's entries for event waits: `on_event`, `take_event` and
-/// `events_clear` ([`task_rt`]), over the state block at `state`.
-pub(super) fn runtime(m: &mut Module, state: GlobalId) -> Vec<Function> {
+/// `events_clear` ([`task_rt`]), over the state block at `state`. `carriers` are the
+/// events the mod's code waits for on another carrier (the module docs): none on a
+/// host that wakes no such wait.
+pub(super) fn runtime(m: &mut Module, state: GlobalId, carriers: &[i64]) -> Vec<Function> {
     let why = m.data(TOO_MANY.to_vec());
-    // on_event(entity, key): one more key, or the run fails. The entity is always
-    // the run's own carrier.
+    // on_event(entity, key): one more key, or the run fails.
     let mut b = FnBuilder::new(task_rt::ON_EVENT, vec![ValTy::I64, ValTy::I64], vec![]);
-    let given = b.param(1);
-    let key = event_key(&mut b, given);
+    let (entity, given) = (b.param(0), b.param(1));
+    let key = carrier_or_own(&mut b, carriers, entity, given);
     push_key(&mut b, state, why, key);
     b.ret(vec![]);
     let on = b.finish();
 
-    // take_event(key, id) -> (taken, ptr, len): the id is the run's own carrier's,
-    // or 0 for any.
+    // take_event(key, id) -> (taken, ptr, len): about the entity of that id, or 0
+    // for the run's own carrier and the host's events.
     let mut b = FnBuilder::new(
         task_rt::TAKE_EVENT,
         vec![ValTy::I64, ValTy::I64],
         vec![ValTy::I32, ValTy::I32, ValTy::I32],
     );
-    let given = b.param(0);
-    let key = event_key(&mut b, given);
+    let (given, entity) = (b.param(0), b.param(1));
+    let key = carrier_or_own(&mut b, carriers, entity, given);
     take(&mut b, state, key);
     let take = b.finish();
 
@@ -113,6 +122,58 @@ pub(super) fn runtime(m: &mut Module, state: GlobalId) -> Vec<Function> {
 /// An event's key as the runtime keeps it: less its top bit.
 fn event_key(b: &mut FnBuilder, key: Local) -> Local {
     b.bin64(BinOp::And, l(key), i64c(i64::MAX))
+}
+
+/// The key a pause waits on for event `given` about `entity`: the carrier's signal
+/// ([`CARRIER_KEY`]) when the entity is another carrier and the event is one of
+/// `carriers`, else the event's own key.
+fn carrier_or_own(b: &mut FnBuilder, carriers: &[i64], entity: Local, given: Local) -> Local {
+    let key = event_key(b, given);
+    if carriers.is_empty() {
+        return key;
+    }
+    let here = b.call_fn(patina_ir::RUN_HANDLE, vec![], &[ValTy::I64])[0];
+    let elsewhere = b.bin64(BinOp::Ne, l(entity), l(here));
+    let some = b.bin64(BinOp::Ne, l(entity), i64c(0));
+    let other = b.bin32(BinOp::And, l(elsewhere), l(some));
+    let listed = b.set(ValTy::I32, Expr::Op(i32c(0)));
+    for k in carriers {
+        let is = b.bin64(BinOp::Eq, l(given), i64c(*k));
+        b.assign(listed, Expr::Bin(BinOp::Or, ValTy::I32, l(listed), l(is)));
+    }
+    let both = b.bin32(BinOp::And, l(other), l(listed));
+    b.if_(l(both), |b| {
+        let k = b.call_fn(CARRIER_KEY, vec![l(entity), l(given)], &[ValTy::I64])[0];
+        b.assign(key, Expr::Op(l(k)));
+    });
+    key
+}
+
+/// `patina.generic.carrier_event_key(handle i64, key i64) -> i64`: the key a wait on
+/// a carrier's event listens on ([`patina_ir::carrier_event_key`], the same mixing).
+pub(in crate::generic) const CARRIER_KEY: &str = "patina.generic.carrier_event_key";
+
+/// [`CARRIER_KEY`].
+pub(in crate::generic) fn carrier_key_fn() -> Function {
+    let mut b = FnBuilder::new(CARRIER_KEY, vec![ValTy::I64; 2], vec![ValTy::I64]);
+    let k = b.bin64(BinOp::And, l(b.param(1)), i64c(i64::MAX));
+    for part in [l(b.param(0)), i64c(patina_ir::CARRIER_EVENT_DOMAIN)] {
+        let x = b.bin64(BinOp::Xor, l(k), part);
+        let y = b.bin64(BinOp::Mul, l(x), i64c(patina_ir::FNV_PRIME));
+        b.assign(k, Expr::Op(l(y)));
+    }
+    let key = b.bin64(BinOp::Or, l(k), i64c(i64::MIN));
+    b.ret(vec![l(key)]);
+    b.finish()
+}
+
+/// [`task_rt::GONE_ON`] on a host that wakes waits on other carriers' events: a
+/// generic host's handle is its lasting id and it keeps no list of carriers gone, so
+/// the pause waits for the event alone.
+pub(in crate::generic) fn gone_on_fn() -> Function {
+    let mut b = FnBuilder::new(task_rt::GONE_ON, vec![ValTy::I64], vec![]);
+    b.ret(vec![]);
+    b.finish()
 }
 
 /// What the pause waits for, one key more (`key`, as it is kept); a pause that

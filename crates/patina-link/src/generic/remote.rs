@@ -32,12 +32,20 @@
 //! lasting id. One kept after its carrier went comes back as itself, and the host's
 //! answers for it say it has gone (`load` gives none, so `target.Health?` is none).
 //!
-//! **What a call onto a unit may not do.** Its code runs on another handle inside
-//! the caller's run, so it may not wait or start a task (the paused calls it would
-//! make would be the caller's), and may not `emit` (what it raised would be heard on
-//! the caller's handle). Either is refused at link, naming the function. Another
-//! mod's unit is reached through the host instead ([`super::calls`]), on a host that
-//! names `guest.mods`.
+//! **What a call onto a unit may not do here.** Its code runs on another handle
+//! inside the caller's run, so it may not wait or start a task (the paused calls it
+//! would make would be the caller's), and may not `emit` (what it raised would be
+//! heard on the caller's handle). The checker refuses a call whose code may
+//! ([`patina_sema::limits::Lack::CarrierCallEffects`]), and the link again, naming the
+//! function.
+//!
+//! **Through the host.** On a host that also routes calls (`guest.mods.call`), a
+//! call onto another carrier's unit is a run of its own on that carrier, made by the
+//! host ([`super::calls`]'s `carriers`), so it may wait, start a task and `emit` as
+//! any run does. This module then makes only what reads another carrier's state
+//! directly: `patina.has.<Unit>` and the bulk reads, each through the call's entry;
+//! the caller's frames never go to the host around a call, since none comes back to
+//! a run in progress.
 //!
 //! **What the checker refuses first.** The backend's limits
 //! ([`patina_sema::limits`], from [`super::limits`]) tell the checker what of this a
@@ -76,6 +84,9 @@ pub(super) struct Reach<'a> {
     pub paused: Option<&'a Paused<'a>>,
     /// The function that makes a run's frame table, fresh.
     pub frames: &'a str,
+    /// Calls onto another carrier go through the host, whose call ABI makes their
+    /// entries (the module docs).
+    pub through_host: bool,
 }
 
 /// The entries `m`'s code calls of other handles' units, made. Nothing when its code reaches no other handle. Refused, with the reason,
@@ -99,24 +110,30 @@ pub(super) fn functions(m: &mut Module, r: &Reach<'_>) -> Result<Vec<Function>, 
                 .into(),
         );
     };
-    let graph = Graph::of(m);
     let mut out = Vec::new();
-    // A bulk read goes through its getter's entry.
-    let mut remote = called.remote.clone();
-    remote.extend(called.bulk.iter().cloned());
-    for q in &remote {
-        let (ci, f) = callee(m, r.units, q)?;
-        graph.refuse_what_cant_run_inside(q)?;
-        out.push(remote_entry(m, r, record, ci, q, &f));
-    }
-    for q in &called.guard {
-        out.push(guards::remote_guard_fn(
-            &format!("{GUARD}{q}"),
-            !graph.reaches_out(q),
-        ));
-    }
-    if called.frames {
-        out.extend(keep::flush_fns(m, record, r.units, r.paused));
+    if r.through_host {
+        if called.frames {
+            out.extend(frames_kept_fns());
+        }
+    } else {
+        let graph = Graph::of(m);
+        // A bulk read goes through its getter's entry.
+        let mut remote = called.remote.clone();
+        remote.extend(called.bulk.iter().cloned());
+        for q in &remote {
+            let (ci, f) = callee(m, r.units, q)?;
+            graph.refuse_what_cant_run_inside(q)?;
+            out.push(remote_entry(m, r, record, ci, q, &f));
+        }
+        for q in &called.guard {
+            out.push(guards::remote_guard_fn(
+                &format!("{GUARD}{q}"),
+                !graph.reaches_out(q),
+            ));
+        }
+        if called.frames {
+            out.extend(keep::flush_fns(m, record, r.units, r.paused));
+        }
     }
     for name in &called.has {
         out.push(has_fn(m, name));
@@ -321,7 +338,9 @@ fn remote_entry(
 }
 
 /// [`patina_ir::FLUSH_FRAMES`] and [`patina_ir::RELOAD_FRAMES`] on a host of
-/// singletons: the run's frames are the module's own, so neither has anything to do.
+/// singletons, whose run's frames are the module's own, and on one that runs a call
+/// onto another carrier through the host, which never comes back to them: neither
+/// has anything to do.
 fn frames_kept_fns() -> Vec<Function> {
     [patina_ir::FLUSH_FRAMES, patina_ir::RELOAD_FRAMES]
         .into_iter()

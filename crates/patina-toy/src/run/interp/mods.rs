@@ -1,4 +1,6 @@
-//! Several mods on the interpreter, each its own world, sharing one toy host.
+//! Several mods on the interpreter, each its own world, sharing one toy host; or one
+//! mod on many carriers, a world for each ([`InterpMods::on_carriers`]), as a host
+//! that keeps a copy of each unit for each handle runs it.
 //!
 //! Each mod is checked by the database against the interfaces of the mods it uses
 //! ([`crate::mods::analyse_all`]) and lowered here; the call ABI's code is the
@@ -17,7 +19,7 @@
 //! code knows them under).
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::{Rc, Weak};
 
 use patina_backend::BodyRef;
@@ -29,7 +31,7 @@ use patina_link::generic::calls::{self, CallAbi, CallTable, OwnOffers, Router};
 use patina_sema::Ty;
 
 use super::super::outbox::Sent;
-use super::{Host, Interp, Refused, Stop, Tier};
+use super::{Host, Interp, Profile, Refused, Stop, Tier};
 
 /// One mod of several, lowered for this tier: its code, the call table its code
 /// makes, and the events that cross between it and other mods.
@@ -56,6 +58,14 @@ pub struct Crossing {
 
 /// One mod of several, lowered for this tier.
 pub fn compile_mod(analysis: &Analysis) -> Result<ModCode, Refused> {
+    compile_mod_for(analysis, false)
+}
+
+/// [`compile_mod`], for a host that keeps a copy of each unit for each handle
+/// (`instances`) and routes calls, carries answers and events between runs as the
+/// toy does: a call onto another carrier's unit then goes through the host
+/// ([`InterpMods::on_carriers`]).
+pub fn compile_mod_for(analysis: &Analysis, instances: bool) -> Result<ModCode, Refused> {
     let own = analysis
         .units
         .iter()
@@ -96,9 +106,10 @@ pub fn compile_mod(analysis: &Analysis) -> Result<ModCode, Refused> {
         units,
         foreign,
         own: OwnOffers::Remote,
-        by_handle: false,
-        // The toy carries answers between runs (`guest.tasks.signals`).
+        by_handle: instances,
+        // The host carries answers between runs (`guest.tasks.signals`).
         answers: true,
+        carriers: instances,
     };
     let mut table = abi.table(&c.module);
     // The toy carries events between mods (`guest.mods.raise`).
@@ -111,7 +122,7 @@ pub fn compile_mod(analysis: &Analysis) -> Result<ModCode, Refused> {
         patina_link::generic::event_table_lines(&c.prelude, units, &between);
     let fs = abi.functions(&c.module, false).map_err(Refused::Broken)?;
     c.module.functions.extend(fs);
-    let waiting = calls::waiting_fns(&c.module, &analysis.mod_id, units, true, false);
+    let waiting = calls::waiting_fns(&c.module, &analysis.mod_id, units, true, instances);
     c.module.functions.extend(waiting);
     c.units.truncate(own);
     c.layouts.truncate(own);
@@ -158,12 +169,21 @@ fn crossing(analysis: &Analysis, c: &Compiled, table: &CallTable) -> Crossing {
     out
 }
 
+/// Answers a call nothing else does: finding carriers (`patina.query.unit.<Unit>`),
+/// as the host the worlds stand for lists them.
+pub type FindHook =
+    Box<dyn Fn(&str, &[Val], &mut Memory, &mut u32) -> Option<Result<Vec<Val>, Trap>>>;
+
 /// The worlds of mods running together, and the router between them.
 struct Mods<'c> {
     worlds: Vec<RefCell<Interp<'c>>>,
+    /// Each world's mod (its index among `ids`) and the carrier its runs are
+    /// about: none for a mod's one world on a host of singletons.
+    places: Vec<(usize, Option<u64>)>,
     ids: Vec<String>,
     router: RefCell<Router>,
     host: Rc<RefCell<Host>>,
+    find: FindHook,
 }
 
 /// Mods running together on the interpreter: a [`Tier`] whose bodies are named by
@@ -200,28 +220,101 @@ impl<'c> InterpMods<'c> {
                 .iter()
                 .enumerate()
                 .map(|(i, code)| {
-                    let mut w = Interp::on(&code.compiled, host.clone(), i, &code.id);
+                    let mut w =
+                        Interp::on(&code.compiled, host.clone(), i, &code.id, &Profile::toy());
                     w.crossing = code.crossing.clone();
-                    let me = me.clone();
-                    w.world.m.host.calls = Some(Box::new(move |name, args, mem, heap| {
-                        let mods = me.upgrade()?;
-                        mods.answer(name, args, mem, heap)
-                    }));
+                    answer_through(&mut w, me);
                     w.load_saved();
                     RefCell::new(w)
                 })
                 .collect();
             Mods {
                 worlds,
+                places: (0..compiled.len()).map(|i| (i, None)).collect(),
                 ids: compiled.iter().map(|code| code.id.clone()).collect(),
                 router: RefCell::new(router),
                 host: host.clone(),
+                find: Box::new(super::find),
             }
         });
         InterpMods { mods }
     }
 
-    /// Mod `m`'s `f`, as a run of the mod's, then what the runs sent handed on, in
+    /// Mod `code` on carriers of its own, one world for each of `nodes` (its handle,
+    /// which is also its lasting id, and the units it carries), sharing one host
+    /// whose members `profile` says and whose carriers `find` lists. A call onto
+    /// another carrier's unit goes through the host to that carrier's world
+    /// ([`patina_link::generic::calls`]'s carriers), and a call back into a world
+    /// whose run is in progress is refused, as a host of instances refuses it.
+    pub fn on_carriers(
+        code: &'c ModCode,
+        nodes: &[(u64, BTreeSet<usize>)],
+        profile: &Profile,
+        find: FindHook,
+    ) -> Result<InterpMods<'c>, String> {
+        let mut router = Router::by_handle();
+        router.register(&code.id, &BTreeMap::new(), code.table.clone())?;
+        let host = Rc::new(RefCell::new(Host::default()));
+        let units = &code.compiled.units;
+        let carries: Rc<BTreeMap<u64, BTreeSet<String>>> = Rc::new(
+            (nodes.iter())
+                .map(|(h, cs)| (*h, cs.iter().map(|ci| units[*ci].name.clone()).collect()))
+                .collect(),
+        );
+        let mods = Rc::new_cyclic(|me: &Weak<Mods<'c>>| {
+            let worlds = (nodes.iter().enumerate())
+                .map(|(i, (handle, carried))| {
+                    let mut w = Interp::on(&code.compiled, host.clone(), i, &code.id, profile);
+                    w.crossing = code.crossing.clone();
+                    w.carried = Some(carried.clone());
+                    answer_through(&mut w, me);
+                    let stub = &mut w.world.m.host;
+                    stub.carrier = Some(*handle as i64);
+                    let carries = carries.clone();
+                    stub.has = Box::new(move |unit, h| {
+                        carries.get(&(h as u64)).is_some_and(|us| us.contains(unit))
+                    });
+                    // A generic host's handle is its lasting id.
+                    stub.again = Some(Box::new(Some));
+                    RefCell::new(w)
+                })
+                .collect();
+            Mods {
+                worlds,
+                places: nodes.iter().map(|(h, _)| (0, Some(*h))).collect(),
+                ids: vec![code.id.clone()],
+                router: RefCell::new(router),
+                host,
+                find,
+            }
+        });
+        Ok(InterpMods { mods })
+    }
+
+    /// The world of the carrier with handle `handle`, on carriers of one mod.
+    pub fn world_on(&self, handle: u64) -> Option<usize> {
+        self.mods
+            .places
+            .iter()
+            .position(|(_, h)| *h == Some(handle))
+    }
+
+    /// Run the body named `entry` in world `w`, as [`Tier::run`] runs one.
+    pub fn run_in(&mut self, w: usize, entry: &str) -> Result<i64, Stop> {
+        self.in_run(w, |me| me.run(entry))
+    }
+
+    /// Resume world `w`'s paused calls due at `now`, as [`Tier::resume`] does.
+    pub fn resume_in(&mut self, w: usize, now: i64) -> Result<(), Stop> {
+        self.in_run(w, |me| me.resume(now))
+    }
+
+    /// The tick world `w`'s paused calls are next due, as [`Tier::wake`] says.
+    pub fn wake_in(&self, w: usize) -> i64 {
+        self.mods.worlds[w].borrow().wake()
+    }
+
+    /// World `m`'s `f`, as a run of its mod's, then what the runs sent handed on, in
     /// order, each delivery a run of its own.
     fn in_run<T>(
         &mut self,
@@ -240,8 +333,11 @@ impl<'c> InterpMods<'c> {
                     payload,
                 }) => {
                     let hearers = self.mods.router.borrow().hearers(event);
+                    let from = self.mods.places[from].0;
                     for to in hearers.into_iter().filter(|to| *to != from) {
-                        self.one_run(to, |w| w.hear_foreign(event, handle, &payload))?;
+                        for w in self.mods.worlds_of(to, handle) {
+                            self.one_run(w, |me| me.hear_foreign(event, handle, &payload))?;
+                        }
                     }
                 }
                 // To the world whose paused call waits for it, as `tasks.listen`
@@ -264,7 +360,7 @@ impl<'c> InterpMods<'c> {
         }
     }
 
-    /// Mod `m`'s `f`, as a run of the mod's: the router told it runs. What a run
+    /// World `m`'s `f`, as a run of its mod's: the router told it runs. What a run
     /// that faults sent is dropped.
     fn one_run<T>(
         &mut self,
@@ -273,7 +369,8 @@ impl<'c> InterpMods<'c> {
     ) -> Result<T, Stop> {
         let mut router = self.mods.router.borrow_mut();
         router.clear();
-        router.enter(m).map_err(Stop::Broken)?;
+        let (of, on) = self.mods.places[m];
+        router.enter(of, on.unwrap_or(0)).map_err(Stop::Broken)?;
         drop(router);
         let r = f(&mut self.mods.worlds[m].borrow_mut());
         self.mods.put_back();
@@ -285,7 +382,26 @@ impl<'c> InterpMods<'c> {
     }
 }
 
+/// World `w`'s calls of what its backend's link would give it answered by the mods'
+/// runner, `me`.
+fn answer_through<'c>(w: &mut Interp<'c>, me: &Weak<Mods<'c>>) {
+    let me = me.clone();
+    w.world.m.host.calls = Some(Box::new(move |name, args, mem, heap| {
+        let mods = me.upgrade()?;
+        mods.answer(name, args, mem, heap)
+    }));
+}
+
 impl Mods<'_> {
+    /// The worlds of mod `m` a run about `handle` reaches: its one world on a host of
+    /// singletons, else the world of that carrier.
+    fn worlds_of(&self, m: usize, handle: u64) -> Vec<usize> {
+        (self.places.iter().enumerate())
+            .filter(|(_, (of, on))| *of == m && on.is_none_or(|h| h == handle))
+            .map(|(w, _)| w)
+            .collect()
+    }
+
     /// Each world an undone transaction entered put back, in the order the
     /// transactions were undone (an outer one's older copy last).
     fn put_back(&self) {
@@ -338,7 +454,7 @@ impl Mods<'_> {
             }
             patina_ir::MOD_LOADED => text(mem, args[0], args[1])
                 .map(|m| vec![Val::I32(i32::from(self.router.borrow().loaded(&m)))]),
-            _ => return super::find(name, args, mem, heap),
+            _ => return (self.find)(name, args, mem, heap),
         })
     }
 
@@ -350,18 +466,28 @@ impl Mods<'_> {
         let bytes = mem
             .read(args[3].i32() as u32, args[4].i32() as u32)?
             .to_vec();
-        let target = self
+        let of = self
             .router
             .borrow()
             .route(unit as u64, function as u64)
             .map_err(fault)?;
-        self.router.borrow_mut().enter(target).map_err(fault)?;
-        let mut world = self.worlds[target].try_borrow_mut().map_err(|_| {
-            fault(format!(
-                "a call into `{}`, which is running",
-                self.ids[target]
-            ))
-        })?;
+        let target = self
+            .worlds_of(of, handle as u64)
+            .into_iter()
+            .next()
+            .ok_or_else(|| {
+                fault(format!(
+                    "a call onto handle {handle}, which `{}` isn't on",
+                    self.ids[of]
+                ))
+            })?;
+        self.router
+            .borrow_mut()
+            .enter(of, handle as u64)
+            .map_err(fault)?;
+        let mut world = self.worlds[target]
+            .try_borrow_mut()
+            .map_err(|_| fault(format!("a call into `{}`, which is running", self.ids[of])))?;
         // Part of the caller's transaction: the world kept as it was first.
         if self.host.borrow().entered.entering(target) {
             let saved = world.save();
@@ -447,11 +573,8 @@ impl Tier for InterpMods<'_> {
     fn run(&mut self, entry: &str) -> Result<i64, Stop> {
         let (m, name) = crate::mods::split_entry(entry)
             .ok_or_else(|| Stop::Broken(format!("`{entry}` names no mod")))?;
-        let i = self
-            .mods
-            .ids
-            .iter()
-            .position(|id| id == m)
+        let i = (self.mods.ids.iter().position(|id| id == m))
+            .and_then(|m| self.mods.places.iter().position(|(of, _)| *of == m))
             .ok_or_else(|| Stop::Broken(format!("no mod `{m}` is loaded")))?;
         let name = name.to_string();
         self.in_run(i, |w| w.run(&name))

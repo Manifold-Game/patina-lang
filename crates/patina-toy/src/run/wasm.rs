@@ -163,7 +163,10 @@ fn call(
         .router
         .route(unit as u64, function as u64)
         .map_err(refused)?;
-    c.data_mut().router.enter(target).map_err(refused)?;
+    c.data_mut()
+        .router
+        .enter(target, handle as u64)
+        .map_err(refused)?;
     states::keep_entered(&mut *c, target).map_err(refused)?;
     let t = c.data().mods[target].clone();
     let serve = t
@@ -625,7 +628,7 @@ impl Wasm {
         let e = self.store.data().mods[m].clone();
         let router = &mut self.store.data_mut().router;
         router.clear();
-        router.enter(m).map_err(Stop::Broken)?;
+        router.enter(m, 0).map_err(Stop::Broken)?;
         let r = f(&mut self.store, &e);
         self.store.data_mut().router.clear();
         if r.is_err() {

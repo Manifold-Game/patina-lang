@@ -139,7 +139,13 @@ impl CallAbi<'_> {
     /// The key of the answer of task `task` of unit `unit`, about `handle` on a host
     /// that keeps instances (any handle's tasks are resumed on it), 0 on one of
     /// singletons, whose resume knows no other.
-    fn answer_key(&self, b: &mut FnBuilder, unit: u64, task: Local, handle: Local) -> Local {
+    pub(super) fn answer_key(
+        &self,
+        b: &mut FnBuilder,
+        unit: u64,
+        task: Local,
+        handle: Local,
+    ) -> Local {
         let handle = match self.by_handle {
             true => l(handle),
             false => i64c(0),

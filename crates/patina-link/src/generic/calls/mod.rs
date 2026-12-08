@@ -41,6 +41,7 @@
 //! run that started it all ends there, as a fault does.
 
 mod abi;
+mod carriers;
 mod glue;
 mod load;
 mod router;
@@ -226,16 +227,21 @@ pub struct Hears {
 ///
 /// ```text
 /// serve <unit> <function> <signature> <name>
+/// own <unit> <function> <signature> <name>
 /// call <mod> <unit> <function> <signature> <name>
 /// offer <unit> <find> <trait key>
 /// raise <event> <signature> <name>
 /// hear <mod> <event> <signature> <name>
 /// ```
 ///
-/// each id sixteen hex digits.
+/// each id sixteen hex digits. An `own` line is a function of the mod's own that
+/// its code calls onto another carrier's unit, through the host, on a host that keeps
+/// instances ([`CallAbi::carrier_fns`]): served only to the mod itself
+/// ([`Router::route`]).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CallTable {
     pub serves: Vec<Served>,
+    pub owns: Vec<Served>,
     pub calls: Vec<Called>,
     pub offers: Vec<Offer>,
     pub raises: Vec<Raises>,
@@ -249,6 +255,12 @@ impl CallTable {
         for s in &self.serves {
             out.push_str(&format!(
                 "serve {:016x} {:016x} {:016x} {}\n",
+                s.unit, s.function, s.signature, s.name
+            ));
+        }
+        for s in &self.owns {
+            out.push_str(&format!(
+                "own {:016x} {:016x} {:016x} {}\n",
                 s.unit, s.function, s.signature, s.name
             ));
         }
@@ -279,7 +291,7 @@ impl CallTable {
         out
     }
 
-    /// A table from its text; a line that isn't one of the five is refused.
+    /// A table from its text; a line that isn't one of the six is refused.
     pub fn read(text: &str) -> Result<CallTable, String> {
         let mut t = CallTable::default();
         for line in text.lines().filter(|l| !l.trim().is_empty()) {
@@ -291,14 +303,18 @@ impl CallTable {
             let mut words = line.splitn(2, ' ');
             let (kind, rest) = (words.next(), words.next().unwrap_or(""));
             match kind {
-                Some("serve") => {
+                Some(kind @ ("serve" | "own")) => {
                     let w: Vec<&str> = rest.splitn(4, ' ').collect();
-                    t.serves.push(Served {
+                    let served = Served {
                         unit: id(w.first().copied())?,
                         function: id(w.get(1).copied())?,
                         signature: id(w.get(2).copied())?,
                         name: w.get(3).ok_or_else(bad)?.to_string(),
-                    });
+                    };
+                    match kind {
+                        "serve" => t.serves.push(served),
+                        _ => t.owns.push(served),
+                    }
                 }
                 Some("call") => {
                     let w: Vec<&str> = rest.splitn(5, ' ').collect();

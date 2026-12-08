@@ -283,13 +283,16 @@ pub(super) struct Declared<'a> {
     pub ledger: bool,
 }
 
-/// What the generic backend can't carry for a host that declares `d`. Always: waits
-/// on another carrier's events ([`paused`] wakes a wait on the run's own carrier's
-/// events and on the events the host fires), vars beyond plain values, and finding
-/// what offers a trait by distance. Conserved amounts and
-/// vars that keep a unique value without `guest.ledger`.
+/// What the generic backend can't carry for a host that declares `d`. Always: vars
+/// beyond plain values, and finding what offers a trait by distance. Conserved
+/// amounts and vars that keep a unique value without `guest.ledger`.
 /// On a host that keeps no instances, reaching a unit on another carrier (it keeps
-/// one copy of each unit); on one that does, or keeps no persisted vars, upgrades. Finding every carrier of a unit without
+/// one copy of each unit); on one that does, or keeps no persisted vars, upgrades.
+/// Across carriers, on a host that keeps instances: a call of a function that
+/// waits, or whose code starts a task or raises an event, unless it routes calls
+/// (`guest.mods.call`, a call then a run of its own on that carrier) and, for one
+/// that waits, carries answers (`guest.tasks.signals`); and a wait on another
+/// carrier's event, unless it carries answers (the event's run signals it). Finding every carrier of a unit without
 /// `guest.find.all`, and by distance without `guest.find.near`; `random` without
 /// `guest.random`. Code that pauses on a host with no `guest.tasks`, and `print` on
 /// one with no `guest.print`. A persisted var is kept only of the type
@@ -301,8 +304,6 @@ pub(super) struct Declared<'a> {
 /// so none reaches [`link`] as its refusal.
 pub(super) fn limits(d: &Declared<'_>) -> Limits {
     let mut lacks: BTreeSet<Lack> = [
-        Lack::CarrierEventWaits,
-        Lack::CarrierCallWaits,
         Lack::KeptVars,
         // `guest.mods.things` lists offers, not places.
         Lack::TraitsNear,
@@ -324,6 +325,18 @@ pub(super) fn limits(d: &Declared<'_>) -> Limits {
         (!d.tasks, Lack::EventWaits),
         // A paused call into another mod is answered from the callee's own run.
         (!d.signals, Lack::ModCallWaits),
+        // A call onto another carrier is a run of its own only through the host,
+        // and a paused one is answered from that run; a wait on another carrier's
+        // event is woken by that carrier's run.
+        (
+            !d.instances || d.mods.call.is_none(),
+            Lack::CarrierCallEffects,
+        ),
+        (
+            !d.instances || d.mods.call.is_none() || !d.signals,
+            Lack::CarrierCallWaits,
+        ),
+        (!d.instances || !d.signals, Lack::CarrierEventWaits),
         (d.calls.print.is_none(), Lack::Printing),
         // An older copy is what the store kept of a unit's persisted vars, which
         // a module of singletons loads ([`releases`]).

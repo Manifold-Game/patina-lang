@@ -90,13 +90,21 @@ pub(super) fn link(be: &GenericBackend, input: &LinkInput<'_>) -> Result<Linked,
         foreign: input.foreign,
         carried: be.mods.raise.is_some(),
     };
-    let events = Events::of(&mut m, units, &input.bodies, input.prelude, &between);
+    let mut events = Events::of(&mut m, units, &input.bodies, input.prelude, &between);
     m.functions.extend(events.emit_fns());
     m.functions.extend(events.nested_fns());
     m.functions.extend(events.decoders());
-    // Code that waits for another mod's call waits for its answer's key.
-    let answers = scan::module_calls(&m, task_rt::ON_SIGNAL);
-    let paused = Paused::of(
+    let signals = be.tasks.as_ref().and_then(|t| t.signals.as_ref());
+    // A wait on another carrier's event waits for a signal, on a host that keeps
+    // instances and carries answers ([`paused`]'s `waits`).
+    let carrier_keys = match (keeping.by_handle(), signals) {
+        (true, Some(_)) => events.carrier_waits(&m),
+        _ => Vec::new(),
+    };
+    // Code that waits for another mod's call waits for its answer's key, and one
+    // that waits on another carrier's event for that carrier's signal.
+    let answers = scan::module_calls(&m, task_rt::ON_SIGNAL) || !carrier_keys.is_empty();
+    let mut paused = Paused::of(
         &mut m,
         be.tasks.as_ref(),
         keeping.by_handle(),
@@ -106,6 +114,9 @@ pub(super) fn link(be: &GenericBackend, input: &LinkInput<'_>) -> Result<Linked,
         events.waited_len(answers),
         answers,
     )?;
+    if let Some(p) = paused.as_mut() {
+        p.carrier_keys.clone_from(&carrier_keys);
+    }
     m.functions
         .extend(keeping.functions(units, &layouts, input.prelude));
     m.imports.extend(keeping.imports());
@@ -120,20 +131,25 @@ pub(super) fn link(be: &GenericBackend, input: &LinkInput<'_>) -> Result<Linked,
     m.functions.extend(undo::frame_saves(&layouts));
     // What code calls of other mods and of traits, and what serves other mods'
     // calls: before the entries of other carriers' units, which a call through a
-    // trait onto the mod's own unit calls on a host of instances.
-    let run_ctx = (be.mods.call.is_some() && !keeping.by_handle()).then(|| m.global(0));
-    let signals = be.tasks.as_ref().and_then(|t| t.signals.as_ref());
+    // trait onto the mod's own unit calls on a host of instances. On one that also
+    // routes calls, a call onto another carrier goes through the host too.
+    let carriers = be.mods.call.is_some() && keeping.by_handle();
+    let place = RunPlace {
+        ctx: be.mods.call.is_some().then(|| m.global(0)),
+        handle: (carriers || !carrier_keys.is_empty()).then(|| [m.global(0), m.global(0)]),
+    };
     let abi = calls::CallAbi {
         mod_id: input.mod_id,
         prelude: input.prelude,
         units,
         foreign: input.foreign,
-        own: match run_ctx {
-            Some(g) => calls::OwnOffers::Direct(g),
-            None => calls::OwnOffers::Remote,
+        own: match (place.ctx, keeping.by_handle()) {
+            (Some(g), false) => calls::OwnOffers::Direct(g),
+            _ => calls::OwnOffers::Remote,
         },
         by_handle: keeping.by_handle(),
         answers: signals.is_some(),
+        carriers,
     };
     let mut table = match be.mods.call {
         Some(_) => {
@@ -156,7 +172,10 @@ pub(super) fn link(be: &GenericBackend, input: &LinkInput<'_>) -> Result<Linked,
         keeping.by_handle(),
     );
     m.functions.extend(waiting);
-    if let (Some(s), true) = (signals, scan::module_calls(&m, calls::SIGNAL)) {
+    // Sent by the end of a task that answers, and by a run whose unit raises an
+    // event waited for on another carrier.
+    let sends = scan::module_calls(&m, calls::SIGNAL) || !carrier_keys.is_empty();
+    if let (Some(s), true) = (signals, sends) {
         m.functions.push(paused::signal_fn(s));
         m.imports.push(s.send.import());
     }
@@ -167,6 +186,7 @@ pub(super) fn link(be: &GenericBackend, input: &LinkInput<'_>) -> Result<Linked,
         layouts: &layouts,
         paused: paused.as_ref(),
         frames: FRAMES,
+        through_host: carriers,
     };
     let reached = remote::functions(&mut m, &reach)?;
     m.functions.extend(reached);
@@ -182,7 +202,7 @@ pub(super) fn link(be: &GenericBackend, input: &LinkInput<'_>) -> Result<Linked,
         units,
         layouts: &layouts,
         paused: paused.as_ref(),
-        run_ctx,
+        place,
         releases: &releases,
     };
     let run_export = run_fn(&mut m, &run, &entries);
@@ -250,6 +270,8 @@ pub(super) fn link(be: &GenericBackend, input: &LinkInput<'_>) -> Result<Linked,
     // A var that holds an entity keeps the host's handle as it is.
     let kept = remote::kept_carrier_fns(&m);
     m.functions.extend(kept);
+    let placed = place.functions(&m, !carrier_keys.is_empty());
+    m.functions.extend(placed);
     let (glue, imports) = calls::glue_fns(&m, &be.mods);
     m.functions.extend(glue);
     m.imports.extend(imports);
@@ -496,6 +518,65 @@ fn frames_fn(
     Ok(b.finish())
 }
 
+/// Where the run in progress is kept, in globals a run's start sets: its frame
+/// table, on a host that routes calls (for a call through a trait onto the mod's own
+/// unit, [`calls::OwnOffers::Direct`], and a call onto its own carrier); and its
+/// handle, in two halves, on a host of instances whose calls onto another carrier go
+/// through the host or whose waits on another carrier's event are signals. Each is
+/// read through a function ([`patina_ir::RUN_CTX`], [`patina_ir::RUN_HANDLE`]). A
+/// call the host serves runs on another instance, so a run's globals are its own.
+#[derive(Clone, Copy)]
+struct RunPlace {
+    ctx: Option<patina_ir::GlobalId>,
+    handle: Option<[patina_ir::GlobalId; 2]>,
+}
+
+impl RunPlace {
+    /// At a run's start: its frame table `ctx` and `handle` kept.
+    fn set(&self, b: &mut FnBuilder, ctx: Local, handle: &Operand) {
+        if let Some(g) = self.ctx {
+            b.emit(Inst::SetGlobal(g, l(ctx)));
+        }
+        if let Some([lo, hi]) = self.handle {
+            let h = b.set(ValTy::I64, patina_ir::Expr::Op(handle.clone()));
+            let low = b.un(patina_ir::UnOp::Wrap, ValTy::I64, l(h));
+            let high = b.bin64(patina_ir::BinOp::ShrU, l(h), i64c(32));
+            let high = b.un(patina_ir::UnOp::Wrap, ValTy::I64, l(high));
+            b.emit(Inst::SetGlobal(lo, l(low)));
+            b.emit(Inst::SetGlobal(hi, l(high)));
+        }
+    }
+
+    /// [`patina_ir::RUN_CTX`] and [`patina_ir::RUN_HANDLE`], each when `m`'s code
+    /// calls it; and the carrier key and the gone-carrier check a wait on another
+    /// carrier's event calls (`carrier_events`, [`paused`]'s `waits`).
+    fn functions(&self, m: &Module, carrier_events: bool) -> Vec<Function> {
+        let mut out = Vec::new();
+        if let (Some(g), true) = (self.ctx, scan::module_calls(m, patina_ir::RUN_CTX)) {
+            let mut b = FnBuilder::new(patina_ir::RUN_CTX, vec![], vec![ValTy::I32]);
+            b.ret(vec![Operand::Global(g)]);
+            out.push(b.finish());
+        }
+        if let (Some([lo, hi]), true) = (self.handle, scan::module_calls(m, patina_ir::RUN_HANDLE))
+        {
+            let mut b = FnBuilder::new(patina_ir::RUN_HANDLE, vec![], vec![ValTy::I64]);
+            let low = b.un(patina_ir::UnOp::ExtendU, ValTy::I32, Operand::Global(lo));
+            let high = b.un(patina_ir::UnOp::ExtendU, ValTy::I32, Operand::Global(hi));
+            let high = b.bin64(patina_ir::BinOp::Shl, l(high), i64c(32));
+            let h = b.bin64(patina_ir::BinOp::Or, l(high), l(low));
+            b.ret(vec![l(h)]);
+            out.push(b.finish());
+        }
+        if carrier_events {
+            out.push(paused::carrier_key_fn());
+            if scan::module_calls(m, task_rt::GONE_ON) {
+                out.push(paused::gone_on_fn());
+            }
+        }
+        out
+    }
+}
+
 /// What a run and a resume share: the backend, where state is kept, the event
 /// queue, the units and their frames' layouts, and the mod's paused calls.
 struct Around<'a> {
@@ -505,9 +586,8 @@ struct Around<'a> {
     units: &'a [UnitSig],
     layouts: &'a [FrameLayout],
     paused: Option<&'a Paused<'a>>,
-    /// Where a host of singletons keeps the run's frame table, for a call through a
-    /// trait onto the mod's own unit ([`calls::OwnOffers::Direct`]).
-    run_ctx: Option<patina_ir::GlobalId>,
+    /// Where the run in progress is kept, for a call onto the mod's own unit.
+    place: RunPlace,
     /// The version each unit's persisted vars are kept at.
     releases: &'a Releases,
 }
@@ -567,9 +647,7 @@ impl Around<'_> {
             tx.begin(b);
         }
         let ctx = b.call_fn(FRAMES, vec![], &[ValTy::I32])[0];
-        if let Some(g) = self.run_ctx {
-            b.emit(Inst::SetGlobal(g, l(ctx)));
-        }
+        self.place.set(b, ctx, handle);
         let scope = keep::Scope {
             ctx,
             handle,

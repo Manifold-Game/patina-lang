@@ -106,6 +106,10 @@ pub(super) struct Events {
     room: GlobalId,
     /// The host carries events between mods: what other mods may hear is told.
     raise: bool,
+    /// The events the mod's code waits for on another carrier, by the key a pause
+    /// is given ([`Events::carrier_waits`]): each one a run raises is also sent on
+    /// its carrier's key, for the pauses on other carriers that listen for it.
+    carrier_keys: BTreeSet<i64>,
 }
 
 /// `patina.generic.raise(event i64, handle i64, bytes i32, len i32)`: an event other
@@ -122,6 +126,11 @@ pub struct EventsBetween<'a> {
     /// The host names `guest.mods.raise` and `hear`.
     pub carried: bool,
 }
+
+/// A body's own id: the third of its handler prefix's values
+/// ([`patina_ir::lower::HANDLER_PREFIX`]), which a wait on its own carrier's event
+/// names.
+const SELF_ID: Local = Local(2);
 
 /// A nested run's begin: keeps the queue's length.
 const RUN_BEGIN: &str = "patina.generic.run_begin";
@@ -271,7 +280,38 @@ impl Events {
             depth: m.global(0),
             room: m.global(0),
             raise: between.carried,
+            carrier_keys: BTreeSet::new(),
         }
+    }
+
+    /// The events of the mod's own units that its code (in `m`) waits for about an
+    /// entity that may be another carrier ([`task_rt::ON_EVENT`] given an entity
+    /// that isn't the body's own id), each by the key a pause is given: what a host
+    /// that keeps instances and carries answers wakes with a signal
+    /// ([`super::paused`]'s `waits`). Kept, so each raise of one sends that signal.
+    pub(super) fn carrier_waits(&mut self, m: &Module) -> Vec<i64> {
+        let own: BTreeSet<i64> = (self.raised.values())
+            .filter_map(|r| r.waited.as_ref().map(|(_, k)| *k))
+            .collect();
+        let mut found = BTreeSet::new();
+        for f in &m.functions {
+            crate::scan::each_inst(&f.body, &mut |i| {
+                if let Inst::Call {
+                    callee: Callee::Func(name),
+                    args,
+                    ..
+                } = i
+                    && name == task_rt::ON_EVENT
+                    && let [entity, Operand::I64(k)] = args.as_slice()
+                    && *entity != Operand::Local(SELF_ID)
+                    && own.contains(&(k & i64::MAX))
+                {
+                    found.insert(*k);
+                }
+            });
+        }
+        self.carrier_keys = found.clone();
+        found.into_iter().collect()
     }
 
     /// Whether anything raises or hears an event: when nothing does, a nested
@@ -472,6 +512,18 @@ impl Events {
                             vec![i64c(*key), l(i), l(bytes), l(len)],
                             &[],
                         );
+                    }
+                    let across = r
+                        .waited
+                        .as_ref()
+                        .filter(|(_, k)| self.carrier_keys.iter().any(|c| c & i64::MAX == *k));
+                    if let (Some((_, key)), Some((bytes, len))) = (across, bytes) {
+                        let to = b.call_fn(
+                            super::paused::CARRIER_KEY,
+                            vec![handle.clone(), i64c(*key)],
+                            &[ValTy::I64],
+                        )[0];
+                        b.call_fn(super::calls::SIGNAL, vec![l(to), l(bytes), l(len)], &[]);
                     }
                     if let (Some(id), Some((bytes, len))) = (told, bytes) {
                         b.call_fn(

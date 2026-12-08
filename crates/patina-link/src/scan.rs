@@ -54,6 +54,26 @@ pub fn calls(body: &[Inst], name: &str) -> bool {
     found
 }
 
+/// How many values the module's code gives function `name` where it calls it: none
+/// when nothing calls it.
+pub fn call_arity(m: &Module, name: &str) -> Option<usize> {
+    let mut arity = None;
+    for f in &m.functions {
+        each_inst(&f.body, &mut |i| {
+            if let Inst::Call {
+                callee: Callee::Func(n),
+                args,
+                ..
+            } = i
+                && n == name
+            {
+                arity = Some(args.len());
+            }
+        });
+    }
+    arity
+}
+
 /// Every function whose name starts with `prefix` that a body calls.
 pub fn calls_with_prefix(
     body: &[Inst],

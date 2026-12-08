@@ -353,6 +353,20 @@ and `with Health` ask `load` whether a carrier has the unit, and a call of its `
 or a read or write of its `pub var`, runs inside the caller's run on that carrier's
 copy, loaded and saved around it. `world.all(Health)` is [`guest.find`'s](#finding-carriers).
 
+A host of instances that also routes calls ([`guest.mods.call` and
+`serve`](#mods-that-call-each-other-across-languages)) runs such a call through itself
+instead: the module calls `call` with its own unit's and function's ids and the target's
+handle, and the host routes it back to the same mod (the call table's `own` lines) and
+calls `serve` about that handle, a run of its own whose copies are loaded and saved as
+any run's. So the function may start a task and `emit`, each on its own carrier, and
+one that waits answers the caller's paused call from a task on that carrier
+(`guest.tasks.signals`, [Waiting calls between mods](#waiting-calls-between-mods)). A
+call on the run's own handle runs in the run itself. The host refuses a call back into
+a run in progress, about the same handle or one further out (it traps the caller), so
+it keeps one module instance for each depth of calls in progress, or runs the call in
+an instance whose state it has saved: the net runner keeps a pool of instances, one for
+each depth (`crates/patina-net/src/run`).
+
 A var keeps an entity between runs as its handle, on any host: a generic host's handle
 is its lasting id. On a host of singletons, reaching another carrier's unit is refused
 where it is written (P0984).
@@ -511,8 +525,11 @@ and the host resumes it each tick: it polls.
 
 On a host with no `guest.tasks`, code that waits is refused where it waits (P0980), and a
 wait on an event at the event (P0981). A wait for an event of a unit on another carrier
-(`wait foe.Health.died`) is refused on every data-only host (P0981): the module keeps
-no list of who waits on another carrier.
+(`wait foe.Health.died`) waits for an answer instead: on a host of instances that
+carries answers between runs (`signals`), the carrier's run that raises an event some
+code waits for on another carrier sends it (`send`) on a key made of that carrier's
+handle and the event, and the waiting call listens for that key. On a host without
+both, that wait is refused at the event (P0981).
 
 ## Events the host fires
 
@@ -807,8 +824,8 @@ is the full case: a dialect of its game rules and a backend of its own.
 Each of these the checker refuses where a script writes it, with its own code, so a
 script that checks links:
 
-- wait on an event of another carrier's unit, or on any event without `guest.tasks`
-  (P0981);
+- wait on any event without `guest.tasks`, or on an event of another carrier's unit
+  without `guest.instances` and `guest.tasks.signals` (P0981);
 - reach another mod's code without `guest.mods.call`, ask `if mod` of an optional
   dependency without `guest.mods.loaded`, or, without `guest.instances`, reach another
   carrier's unit (P0984);
@@ -824,8 +841,9 @@ script that checks links:
 - run an `upgrade` without `guest.persist`, on a host of `instances`, or in a unit
   that marks no persisted var (P0986: a running mod's vars are carried by name and
   widening alone, never through an upgrade);
-- pause code without `guest.tasks`, or in a call onto another carrier's unit (P0980),
-  print without `guest.print` (P0988), or
+- pause code without `guest.tasks`, or call a function that waits onto another
+  carrier's unit, or one that starts a task or emits, without `guest.mods.call` and
+  `guest.tasks.signals` (P0980, P0984), print without `guest.print` (P0988), or
   persist a var of a type `guest.persist` doesn't keep (P0987).
 
 The generic backend fills these in the prelude it gives the checker

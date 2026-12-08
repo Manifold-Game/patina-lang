@@ -99,6 +99,9 @@ pub struct CallAbi<'a> {
     /// (`guest.tasks.signals`): a function that waits is served to other mods, and
     /// called in theirs ([`super::waiting`]).
     pub answers: bool,
+    /// A call onto another carrier's unit of the mod's own goes through the host:
+    /// on a host that keeps instances and routes calls ([`super::carriers`]).
+    pub carriers: bool,
 }
 
 /// One function the mod serves: its ids, and its unit function.
@@ -156,7 +159,9 @@ impl CallAbi<'_> {
                 out.push(self.thing_on_entry(t, shape));
             }
         }
-        out.push(self.serve(m)?);
+        let own = self.own_calls(m)?;
+        out.extend(self.carrier_fns(m, &own)?);
+        out.push(self.serve(m, &own)?);
         Ok(out)
     }
 
@@ -165,6 +170,8 @@ impl CallAbi<'_> {
     pub fn table(&self, m: &Module) -> CallTable {
         let mut t = CallTable {
             serves: self.serving(m).into_iter().map(|s| s.entry).collect(),
+            // A call the module can't make is refused by [`CallAbi::functions`].
+            owns: self.own_lines(&self.own_calls(m).unwrap_or_default()),
             ..CallTable::default()
         };
         let waited = foreign_called(m, super::waiting::REMOTE_WAIT);
@@ -204,7 +211,14 @@ impl CallAbi<'_> {
 
     /// The hash a call of a function of these types is kept by; one that `waits`
     /// is marked ([`super::call_signature`]).
-    fn sig(&self, name: &str, params: &[Ty], ret: Ty, fails: Option<Ty>, waits: bool) -> u64 {
+    pub(super) fn sig(
+        &self,
+        name: &str,
+        params: &[Ty],
+        ret: Ty,
+        fails: Option<Ty>,
+        waits: bool,
+    ) -> u64 {
         super::call_signature(
             &super::signature(self.prelude, name, params, ret, fails),
             waits,
@@ -248,7 +262,7 @@ impl CallAbi<'_> {
 
     /// The mod's own units that offer trait `t`'s function `method`: each unit's id
     /// and its function's qualified name.
-    fn own_offers(&self, t: u16, method: &str) -> Vec<(u64, String)> {
+    pub(super) fn own_offers(&self, t: u16, method: &str) -> Vec<(u64, String)> {
         self.units
             .iter()
             .filter(|u| u.offers.iter().any(|(x, _)| *x == t))
@@ -321,9 +335,10 @@ impl CallAbi<'_> {
     /// `patina.guard.trait.<Trait.fn>(own, handle, offer) -> bool`: whether the
     /// run's frames go to the host around the call. Another mod's code can't come back
     /// to this mod's; the mod's own function, on a host that keeps instances, runs on
-    /// the host's copy of the thing's handle. Lowering passes a wide thing's lasting
-    /// form where a narrow one's offer stands, so with wide things every call that may
-    /// reach an own unit sends the frames.
+    /// the host's copy of the thing's handle, unless that call goes through the host
+    /// ([`CallAbi::carriers`]), which never comes back to a run in progress. Lowering
+    /// passes a wide thing's lasting form where a narrow one's offer stands, so with
+    /// wide things every call that may reach an own unit sends the frames.
     fn trait_guard(&self, t: u16, name: &str, shape: Shape) -> Function {
         let own: Vec<u64> = self
             .units
@@ -337,10 +352,11 @@ impl CallAbi<'_> {
             vec![ValTy::I32],
         );
         let offer = b.param(2);
-        if self.by_handle && shape.wide && !own.is_empty() {
+        let sends = self.by_handle && !self.carriers;
+        if sends && shape.wide && !own.is_empty() {
             b.ret(vec![i32c(1)]);
         }
-        for id in own.into_iter().filter(|_| self.by_handle) {
+        for id in own.into_iter().filter(|_| sends) {
             let is = b.bin64(BinOp::Eq, l(offer), i64c(id as i64));
             b.if_(l(is), |b| b.ret(vec![i32c(1)]));
         }
@@ -506,10 +522,11 @@ impl CallAbi<'_> {
         out
     }
 
-    /// [`SERVE`]: the function another mod called, by its unit's and its own id, its
+    /// [`SERVE`]: the function another mod called, or the mod's own code onto this
+    /// carrier (`own`, [`super::carriers`]), by its unit's and its own id, its
     /// arguments decoded from the call's bytes, called on the run's frames `ctx`, and
     /// its answer encoded.
-    fn serve(&self, m: &Module) -> Result<Function, String> {
+    fn serve(&self, m: &Module, own: &[super::carriers::OwnCall]) -> Result<Function, String> {
         let params = vec![
             ValTy::I32,
             ValTy::I64,
@@ -521,7 +538,16 @@ impl CallAbi<'_> {
         let mut b = FnBuilder::new(SERVE, params, vec![ValTy::I32; 3]);
         let (ctx, unit, function, handle, args) =
             (b.param(0), b.param(1), b.param(2), b.param(3), b.param(4));
-        for s in self.serving(m) {
+        let lines = self.own_lines(own);
+        let owned = own.iter().zip(lines).map(|(c, entry)| Serving {
+            entry,
+            qualified: c.waits.clone().unwrap_or_else(|| c.called.clone()),
+            waits: c.waits.is_some(),
+            ret: c.ret,
+            fails: c.fails,
+            params: c.params.clone(),
+        });
+        for s in self.serving(m).into_iter().chain(owned) {
             let results = m
                 .function(&s.qualified)
                 .map(|f| f.results.clone())
@@ -603,7 +629,7 @@ pub(super) fn encode(b: &mut FnBuilder, tys: &[Ty], args: &[Local]) -> (Local, L
 /// A call through the host ([`CALL`]) of function `ids.1` of unit `ids.0`, about
 /// `handle`, with `args`; its answer decoded into the call's flat result.
 #[allow(clippy::too_many_arguments)]
-fn call_through(
+pub(super) fn call_through(
     b: &mut FnBuilder,
     ids: (u64, u64),
     handle: Operand,

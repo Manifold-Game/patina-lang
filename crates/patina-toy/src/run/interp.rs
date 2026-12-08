@@ -79,6 +79,49 @@ pub fn compile_reading(
     Ok(c)
 }
 
+/// What one of a host's members does on this tier, which answers it in Rust as the
+/// host answers the built modules' imports.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Member {
+    /// Writes its text as a line of the transcript (`console.print`, `log.line`).
+    Line,
+    /// Reads the store: an `int` kept under its text, if any.
+    StoreGet,
+    /// Keeps an `int` in the store under its text.
+    StoreSet,
+    /// The tick the host is on.
+    Now,
+    /// Cancels the task it is given.
+    Cancel,
+}
+
+/// The host this tier answers for: what each of its members does, by the name the
+/// prelude's binding of it is called by (`Console.print`), and how many ticks make
+/// a second (`guest.tasks.rate`).
+#[derive(Clone, Debug)]
+pub struct Profile {
+    pub members: BTreeMap<String, Member>,
+    pub rate: i64,
+}
+
+impl Profile {
+    /// The toy's: `Console.print`, `Store.get`, `Store.set`, `Clock.now` and
+    /// `Task.cancel`, at the toy's rate.
+    pub fn toy() -> Profile {
+        let members = [
+            ("Console.print", Member::Line),
+            ("Store.get", Member::StoreGet),
+            ("Store.set", Member::StoreSet),
+            ("Clock.now", Member::Now),
+            ("Task.cancel", Member::Cancel),
+        ];
+        Profile {
+            members: members.map(|(n, m)| (n.to_string(), m)).into(),
+            rate: i64::from(ToyHost.rate()),
+        }
+    }
+}
+
 /// What the toy's members read and write.
 #[derive(Default)]
 struct Host {
@@ -123,8 +166,11 @@ pub struct Interp<'c> {
     entries: BTreeMap<String, Runs>,
     /// The handlers of each event, by the name a wait knows it by (a raise's
     /// `core:door.opened`, a fired event's `host:knock`), in the mod's order, each
-    /// with how many of the event's values it takes.
-    heard: BTreeMap<String, Vec<(String, usize)>>,
+    /// with how many of the event's values it takes and its unit.
+    heard: BTreeMap<String, Vec<(String, usize, usize)>>,
+    /// The units this world's carrier carries, on a host of many carriers: only
+    /// their handlers hear. None for every unit.
+    carried: Option<BTreeSet<usize>>,
     /// Each event's values, by that name.
     values: BTreeMap<String, Vec<Ty>>,
     /// The events the mod's code waits for, by that name.
@@ -344,15 +390,23 @@ impl<'c> Interp<'c> {
             store,
             ..Host::default()
         }));
-        Interp::on(c, host, 0, "")
+        Interp::on(c, host, 0, "", &Profile::toy())
     }
 
     /// The script `c`, every var at its starting value, its members answered from
-    /// `host`, which mods running together share; `index` is the mod's among them,
-    /// and `prefix` what its cells are named by in the ledger ([`Ledger::cell`]).
-    fn on(c: &'c Compiled, host: Rc<RefCell<Host>>, index: usize, prefix: &str) -> Interp<'c> {
+    /// `host` as `profile` says, which mods running together share; `index` is the
+    /// world's among them, and `prefix` what its cells are named by in the ledger
+    /// ([`Ledger::cell`]).
+    fn on(
+        c: &'c Compiled,
+        host: Rc<RefCell<Host>>,
+        index: usize,
+        prefix: &str,
+        profile: &Profile,
+    ) -> Interp<'c> {
         let mut world = World::new(c);
-        world.m.host.rate = i64::from(ToyHost.rate());
+        world.m.host.rate = profile.rate;
+        let members = profile.members.clone();
         let h = host.clone();
         world.m.host.hook = Some(Box::new(move |name, args, mem| {
             // A call that can fail is a transaction inside the run's.
@@ -368,25 +422,24 @@ impl<'c> Interp<'c> {
                 _ => {}
             }
             let mut h = h.borrow_mut();
-            match name {
-                "Console.print" => {
+            match members.get(name)? {
+                Member::Line => {
                     h.lines.push(text(mem, args[0], args[1]));
                     Some(vec![])
                 }
-                "Store.get" => Some(match h.store.get(&text(mem, args[0], args[1])) {
+                Member::StoreGet => Some(match h.store.get(&text(mem, args[0], args[1])) {
                     Some(v) => vec![Val::I32(1), Val::I64(*v)],
                     None => vec![Val::I32(0), Val::I64(0)],
                 }),
-                "Store.set" => {
+                Member::StoreSet => {
                     h.store.insert(text(mem, args[0], args[1]), args[2].i64());
                     Some(vec![])
                 }
-                "Clock.now" => Some(vec![Val::I64(h.now)]),
-                "Task.cancel" => {
+                Member::Now => Some(vec![Val::I64(h.now)]),
+                Member::Cancel => {
                     h.cancels.push((index, args[0].i64()));
                     Some(vec![])
                 }
-                _ => None,
             }
         }));
         let (h, prefix) = (host.clone(), prefix.to_string());
@@ -424,7 +477,7 @@ impl<'c> Interp<'c> {
         }));
 
         let mut entries = BTreeMap::new();
-        let mut heard: BTreeMap<String, Vec<(String, usize)>> = BTreeMap::new();
+        let mut heard: BTreeMap<String, Vec<(String, usize, usize)>> = BTreeMap::new();
         let mut values = BTreeMap::new();
         let prelude = &c.prelude;
         for name in prelude.surface.events.keys() {
@@ -486,7 +539,7 @@ impl<'c> Interp<'c> {
                 heard
                     .entry(event)
                     .or_default()
-                    .push((b.qualified.clone(), takes));
+                    .push((b.qualified.clone(), takes, ci));
             }
             for v in u.vars.iter().filter(|v| v.persist) {
                 let key = patina_link::generic::guest::key(u, &v.name);
@@ -502,6 +555,7 @@ impl<'c> Interp<'c> {
             host,
             entries,
             heard,
+            carried: None,
             values,
             waited,
             saved,
@@ -676,8 +730,11 @@ impl<'c> Interp<'c> {
             let Some((event, args, at)) = queue.pop_front() else {
                 return Ok(());
             };
-            for (body, takes) in self.heard.get(&event).cloned().unwrap_or_default() {
-                self.call(&body, &args[..takes])?;
+            let hearers = self.heard.get(&event).cloned().unwrap_or_default();
+            for (body, takes, ci) in hearers {
+                if self.carried.as_ref().is_none_or(|c| c.contains(&ci)) {
+                    self.call(&body, &args[..takes])?;
+                }
             }
             let told = self.crossing.told.get(&event).copied();
             if self.waited.contains(&event) || told.is_some() {
@@ -687,6 +744,14 @@ impl<'c> Interp<'c> {
                 if self.waited.contains(&event) {
                     let key = patina_host::fnv1a(event.as_bytes(), patina_host::FNV_OFFSET) as i64;
                     self.world.deliver(key, at, &bytes);
+                    // Sent for the waits on other carriers, as the generic backend's
+                    // run sends it ([`patina_ir::carrier_event_key`]).
+                    if let Some(h) = self.world.m.host.carrier {
+                        let key = patina_ir::carrier_event_key(h, key) as u64;
+                        let payload = bytes.clone();
+                        let sent = super::outbox::Sent::Answer { key, payload };
+                        self.host.borrow_mut().outbox.send(sent);
+                    }
                 }
                 // Told to the host for other mods, as `mods.raise` tells it.
                 if let Some(id) = told {

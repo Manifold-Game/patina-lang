@@ -54,7 +54,7 @@ use crate::tasks::{FRAME, MAX_FRAMES, STATE_SIZE};
 
 pub(super) use section::{DECODE, ENCODE};
 pub(super) use signals::{deliver as deliver_answer, signal_fn};
-pub(super) use waits::DELIVER;
+pub(super) use waits::{CARRIER_KEY, DELIVER, carrier_key_fn, gone_on_fn};
 
 /// How a host resumes paused calls, as it loaded (`guest.tasks`).
 #[derive(Clone, Debug)]
@@ -170,6 +170,9 @@ pub(super) struct Paused<'a> {
     /// The table index of the task being resumed, plus one; 0 outside one
     /// ([`crate::generic::calls::CURRENT_TASK`]).
     current: GlobalId,
+    /// The events the mod's code waits for on another carrier, by key ([`waits`]):
+    /// none unless the host keeps instances and carries answers.
+    pub(in crate::generic) carrier_keys: Vec<i64>,
 }
 
 /// What a run's start knew, for its end to tell the host what changed: the
@@ -276,6 +279,7 @@ impl<'a> Paused<'a> {
             events,
             answers,
             current: m.global(0),
+            carrier_keys: Vec::new(),
         }))
     }
 
@@ -294,7 +298,7 @@ impl<'a> Paused<'a> {
         );
         out.extend(crate::tasks::race_runtime(self.state));
         if self.events.is_some() {
-            out.extend(waits::runtime(m, self.state));
+            out.extend(waits::runtime(m, self.state, &self.carrier_keys));
             out.push(waits::deliver(self));
         }
         if let Some(signals) = self.answers {

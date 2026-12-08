@@ -189,6 +189,27 @@ pub struct Stub<'h> {
     /// gives a module what its own backend's link would (a call into another mod,
     /// through the host). None by default.
     pub calls: Option<CallHook<'h>>,
+    /// The handle of the one carrier this world's runs are about, which is also its
+    /// lasting id: what a host of many carriers sets, one world for each, as a
+    /// generic host's handle is its lasting id. None for [`HANDLE`] and [`ENTITY_ID`].
+    /// With it, a wait on another carrier's event waits for that carrier's signal
+    /// ([`patina_ir::carrier_event_key`]), as the generic backend's does.
+    pub carrier: Option<i64>,
+}
+
+impl Stub<'_> {
+    /// The handle and the lasting id every run is about.
+    pub fn me(&self) -> (i64, i64) {
+        self.carrier.map_or((HANDLE, ENTITY_ID), |h| (h, h))
+    }
+
+    /// The key a pause waits on for event `key` about the entity of lasting id `on`:
+    /// that carrier's signal, when this world is one carrier of many and `on` is
+    /// another; else none, and the event's own.
+    fn carrier_key(&self, on: i64, key: i64) -> Option<i64> {
+        let h = self.carrier?;
+        (on != 0 && on != h).then(|| patina_ir::carrier_event_key(on, key))
+    }
 }
 
 /// A host's op a test answers ([`Stub::ops`]): the op, its values, the types of
@@ -345,9 +366,10 @@ impl Host for Stub<'_> {
             // is of something gone.
             task_rt::AGAIN => {
                 let id = args[0].i64();
+                let (me, my_id) = self.me();
                 let handle = match id {
                     0 => 0,
-                    ENTITY_ID => HANDLE,
+                    id if id == my_id => me,
                     other => match self.again.as_mut().and_then(|f| f(other)) {
                         Some(h) => h,
                         None => task_rt::GONE,
@@ -365,10 +387,21 @@ impl Host for Stub<'_> {
                 }
             }
             task_rt::ON_EVENT => {
-                self.on_event(args[1].i64())?;
+                match self.carrier_key(args[0].i64(), args[1].i64()) {
+                    Some(k) => self.on_signal(k)?,
+                    None => self.on_event(args[1].i64())?,
+                }
                 vals(vec![])
             }
-            task_rt::TAKE_EVENT => vals(self.take_event(args[0].i64())),
+            task_rt::TAKE_EVENT => vals(match self.carrier_key(args[1].i64(), args[0].i64()) {
+                Some(k) => self.take_signal(k),
+                None => self.take_event(args[0].i64()),
+            }),
+            // The run in progress, on the one carrier this world is about.
+            patina_ir::RUN_HANDLE => vals(vec![Val::I64(self.me().0)]),
+            patina_ir::RUN_CTX => vals(vec![Val::I32(self.ctx as i32)]),
+            // A carrier's handle is its lasting id; one gone isn't listed here.
+            task_rt::GONE_ON if self.carrier.is_some() => vals(vec![]),
             task_rt::ON_SIGNAL => {
                 self.on_signal(args[0].i64())?;
                 vals(vec![])
@@ -747,6 +780,7 @@ impl<'m> World<'m> {
             printed: Vec::new(),
             on_print: None,
             calls: None,
+            carrier: None,
         };
         let mut m = Machine::new(&c.module, stub);
         m.host.heap = m.heap_base();
@@ -967,8 +1001,8 @@ impl<'m> World<'m> {
         let body = self.mod_.body(qualified);
         let mut a = vec![
             Val::I32(self.m.host.ctx as i32),
-            Val::I64(HANDLE),
-            Val::I64(ENTITY_ID),
+            Val::I64(self.m.host.me().0),
+            Val::I64(self.m.host.me().1),
         ];
         a.extend_from_slice(args);
         if body.resumable {
@@ -1038,8 +1072,8 @@ impl<'m> World<'m> {
         h.wake = (-1, 0);
         let mut args = vec![
             Val::I32(h.ctx as i32),
-            Val::I64(HANDLE),
-            Val::I64(ENTITY_ID),
+            Val::I64(h.me().0),
+            Val::I64(h.me().1),
         ];
         args.extend(
             f.params[3..f.params.len() - 1]
@@ -1355,8 +1389,8 @@ impl World<'_> {
         h.wake = (-1, 0);
         let mut args = vec![
             Val::I32(h.ctx as i32),
-            Val::I64(HANDLE),
-            Val::I64(ENTITY_ID),
+            Val::I64(h.me().0),
+            Val::I64(h.me().1),
         ];
         args.extend(
             f.params[3..f.params.len() - 1]

@@ -21,9 +21,19 @@ pub fn remote_guard_fn(name: &str, stays: bool) -> Function {
 
 /// A remote entry's guard that never asks for the caller's frames: a dependency's
 /// function, when nothing of the caller's mod can be reached back (it offers no
-/// trait, the one way another mod's code comes back to its units, X3).
+/// trait, the one way another mod's code comes back to its units, X3), or a call
+/// the host refuses to come back from.
 pub fn remote_guard_never_fn(name: &str) -> Function {
     let mut b = FnBuilder::new(name, vec![ValTy::I64, ValTy::I64], vec![ValTy::I32]);
+    b.ret(vec![i32c(0)]);
+    b.finish()
+}
+
+/// [`remote_guard_never_fn`] for a callee whose guard is also given the caller's
+/// frame table first (`patina_ir::Names::framed_guards`).
+pub fn remote_guard_never_framed_fn(name: &str) -> Function {
+    let params = vec![ValTy::I32, ValTy::I64, ValTy::I64];
+    let mut b = FnBuilder::new(name, params, vec![ValTy::I32]);
     b.ret(vec![i32c(0)]);
     b.finish()
 }

@@ -6,14 +6,14 @@ use std::collections::BTreeMap;
 use super::CallTable;
 
 /// What a host keeps to route calls between the mods it runs: each mod's
-/// [`CallTable`], in the order they were loaded, and the mods running now, outermost
-/// first. A host:
+/// [`CallTable`], in the order they were loaded, and the runs in progress, outermost
+/// first, each a mod and the handle it is about. A host:
 ///
 /// 1. registers each mod, dependencies first, with its table and the dependencies
 ///    its manifest declares ([`Router::register`]), which refuses a mod that can't
 ///    run with the others;
-/// 2. around each run it starts, [`Router::enter`]s the mod and [`Router::leave`]s
-///    it after;
+/// 2. around each run it starts, [`Router::enter`]s the mod and the handle and
+///    [`Router::leave`]s after;
 /// 3. answers the module's `guest.mods.call` by [`Router::route`] then
 ///    [`Router::enter`] (which refuses re-entry) and the target's `serve`, then
 ///    [`Router::leave`]; `guest.mods.loaded` by [`Router::loaded`]; and
@@ -21,16 +21,33 @@ use super::CallTable;
 /// 4. keeps what a run tells through `guest.mods.raise` until the run that started
 ///    it all returns, then hands each event to the `hear` export of every mod
 ///    [`Router::hearers`] names, each a run of its own, in turn.
+///
+/// **Handles.** A host of singletons runs one copy of each mod, so a mod is running
+/// or not, whatever handle a call names ([`Router::new`]). A host that keeps a copy
+/// of each unit for each handle (`guest.instances`) runs a mod on many handles at
+/// once: a call onto another carrier's unit of the mod that is running is a run of
+/// its own on that handle, and only a call back into a mod and handle already
+/// running is refused ([`Router::by_handle`]).
 #[derive(Clone, Debug, Default)]
 pub struct Router {
     mods: Vec<(String, CallTable)>,
-    running: Vec<usize>,
+    running: Vec<(usize, u64)>,
+    by_handle: bool,
 }
 
 impl Router {
-    /// A router with no mod.
+    /// A router with no mod, for a host of singletons: a mod runs about one handle.
     pub fn new() -> Router {
         Router::default()
+    }
+
+    /// A router with no mod, for a host that keeps a copy of each unit for each
+    /// handle: a mod runs about many, and is running on each it was entered on.
+    pub fn by_handle() -> Router {
+        Router {
+            by_handle: true,
+            ..Router::default()
+        }
     }
 
     /// Load mod `id` with the table `table` its build gave, `deps` the mods its
@@ -154,16 +171,20 @@ impl Router {
         self.index(id).is_some()
     }
 
-    /// The mod that serves function `function` of unit `unit`.
+    /// The mod that serves function `function` of unit `unit`: one that serves it
+    /// to other mods, or the innermost running mod, when it is one of that mod's
+    /// own that its code calls onto another carrier (an `own` line).
     pub fn route(&self, unit: u64, function: u64) -> Result<usize, String> {
-        self.mods
-            .iter()
-            .position(|(_, t)| {
-                t.serves
-                    .iter()
-                    .any(|s| s.unit == unit && s.function == function)
-            })
-            .ok_or_else(|| format!("no mod serves function {function:016x} of unit {unit:016x}"))
+        let is = |s: &super::Served| s.unit == unit && s.function == function;
+        if let Some(m) = self.mods.iter().position(|(_, t)| t.serves.iter().any(is)) {
+            return Ok(m);
+        }
+        match self.running.last() {
+            Some(&(m, _)) if self.mods[m].1.owns.iter().any(is) => Ok(m),
+            _ => Err(format!(
+                "no mod serves function {function:016x} of unit {unit:016x}"
+            )),
+        }
     }
 
     /// Every unit that offers the trait `find` names, with its mod, in the order
@@ -181,17 +202,30 @@ impl Router {
         out
     }
 
-    /// Mod `m` starts a run: refused when it is running already (a call back into a
-    /// mod further out, which the generic backend doesn't run).
-    pub fn enter(&mut self, m: usize) -> Result<(), String> {
-        if self.running.contains(&m) {
+    /// Mod `m` starts a run about `handle`: refused when it is running already (a
+    /// call back into a run further out, which the generic backend doesn't make).
+    /// On a host of singletons the handle is no matter: the mod's one copy is
+    /// running or not.
+    pub fn enter(&mut self, m: usize, handle: u64) -> Result<(), String> {
+        let handle = if self.by_handle { handle } else { 0 };
+        if self.running.contains(&(m, handle)) {
+            let on = match self.by_handle {
+                true => format!(" on handle {handle}"),
+                false => String::new(),
+            };
             return Err(format!(
-                "a call into `{}`, which is running already: a mod can't be called back into",
+                "a call into `{}`{on}, which is running already: a run can't be called back into",
                 self.mods[m].0
             ));
         }
-        self.running.push(m);
+        self.running.push((m, handle));
         Ok(())
+    }
+
+    /// How many runs are in progress: the depth a call the host answers now runs at,
+    /// which picks the instance of a pool it runs on.
+    pub fn depth(&self) -> usize {
+        self.running.len()
     }
 
     /// The innermost run ends.
