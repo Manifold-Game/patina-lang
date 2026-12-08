@@ -5970,15 +5970,9 @@ them.
 
 **Deferred:**
 
-- The net fuzz campaign stays one mod: several mods need the generator to name parts
-  across mods (`m1.P1`, `Node with m1.P1`) and to keep waits on another mod's event
-  within what the checker allows; the runner and tiers already take a program of
-  several, so it is the generator's change alone.
-- A copy that was never saved before a release (a node whose parts never ran) is
-  upgraded by the interpreter, whose world holds it, and not by the built tiers, which
-  hold no bytes for it; the conformance programs run a start on every node. A host
-  that attaches a part with an empty list starts it fresh, which is right for a new
-  copy; making the interpreter tier match is a runner detail, left.
+- The net fuzz campaign stays one mod (done in the addendum below).
+- A copy that was never saved before a release was upgraded by the interpreter and
+  not by the built tiers (fixed in the addendum below).
 
 **Commits** (core, on `exp/agnostic-core`, rebased onto `e9f3d6cc`, not pushed):
 `50be7cbf` net: upgrades on a host of instances, several mods and timers on the net
@@ -5999,3 +5993,29 @@ runner; and this log with the docs.
   optional `guest.instances.upgrade` that Manifold's description doesn't name, and
   Manifold builds no `GuestInstances` itself. The baseline stays
   `baseline-7f714520.json`.
+
+**Addendum (the same night).** Two follow-ups to the deferred list:
+
+1. **A copy never kept is no older copy, on every tier.** decisions.md says an upgrade
+   runs "once per kept copy from an older release", and a store that keeps no version
+   "has no older copy", so the built tiers were right: a node whose part never ran has
+   no bytes at the host, and a release starts it fresh. The interpreter now keeps what
+   the host would: a world's copies are kept once a run about its carrier is kept (a
+   run, a resume, a delivery, an event heard, a release's upgrade run), or a call served
+   there returns inside a run that is kept (`Mods::kept`, `touched`); a release
+   upgrades only kept worlds, keeps the others at the new version, and a refused one
+   puts the set back. `conformance/net/release_unsaved.pta` proves it: node 2's part
+   never ran and isn't upgraded; node 3's was kept by a call served there and is.
+2. **The net fuzz campaign writes several mods** (`Program::mods`, about a third of the
+   programs of several parts): part `k` is mod `m<k>`, using the mods of the parts
+   after it and naming them by their mod. Its handlers and waiters then call only its
+   own part and those after it, and wait only for its own part's events (waiting for
+   another mod's part's event is P0820, not built). The shrinker tries the program as
+   one mod. `docs/fuzzing.md` says so.
+
+**Verification:** `cargo test -p patina-toy -p patina-net -p patina-fuzz`, 78 passed
+(the net conformance now 14 programs on three tiers; the net fuzz campaign's 120
+programs and the generator's 20 cases, several mods among them); then `cargo test
+--workspace --no-fail-fast` once, 598 passed, 0 failed, 1 ignored. clippy `-D warnings`
+on patina-toy, -net and -fuzz, `cargo fmt --all`, `split_tests --check` and `git diff
+--check`: clean. No oracle run (the toy, net and fuzz crates only).

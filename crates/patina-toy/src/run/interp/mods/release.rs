@@ -61,6 +61,7 @@ impl<'c> InterpMods<'c> {
             .filter(|w| mods.places[*w].0 == m)
             .collect();
         let old_router = mods.router.replace(r.router);
+        let was_kept = mods.kept.borrow().clone();
         let mut old = BTreeMap::new();
         for &w in &mine {
             let handle = mods.places[w].1.unwrap_or_default();
@@ -85,7 +86,7 @@ impl<'c> InterpMods<'c> {
             );
             drop(was);
             if let Err(e) = carried {
-                self.put_back_release(old, old_router);
+                self.put_back_release(old, old_router, was_kept);
                 return Err((handle, Stop::Broken(e)));
             }
             old.insert(w, mods.worlds[w].replace(fresh));
@@ -93,7 +94,7 @@ impl<'c> InterpMods<'c> {
         for &w in &mine {
             let handle = mods.places[w].1.unwrap_or_default();
             if let Err(stop) = self.upgrade_copies(w, &old[&w], (r.was, r.now)) {
-                self.put_back_release(old, old_router);
+                self.put_back_release(old, old_router, was_kept);
                 return Err((handle, stop));
             }
         }
@@ -104,9 +105,16 @@ impl<'c> InterpMods<'c> {
         Ok(())
     }
 
-    /// The worlds `old` put back, and the router that routed them.
-    fn put_back_release(&mut self, old: BTreeMap<usize, Interp<'c>>, router: Router) {
+    /// The worlds `old` put back, the router that routed them, and the copies the
+    /// host kept then.
+    fn put_back_release(
+        &mut self,
+        old: BTreeMap<usize, Interp<'c>>,
+        router: Router,
+        kept: BTreeSet<usize>,
+    ) {
         self.mods.router.replace(router);
+        self.mods.kept.replace(kept);
         for (w, was) in old {
             self.mods.worlds[w].replace(was);
         }
@@ -114,13 +122,19 @@ impl<'c> InterpMods<'c> {
 
     /// World `w`'s copies that an older version kept (`was`, by unit, against the
     /// world's `now`), each upgraded in a run of its own; `old` is the world as the
-    /// older version held it.
+    /// older version held it. A world whose copies the host never kept has no older
+    /// copy: its upgrades don't run, and the release keeps its copies at the new
+    /// version, as a built module's `upgrade` saves what it loaded.
     fn upgrade_copies(
         &mut self,
         w: usize,
         old: &Interp<'c>,
         (was, now): (&[u16], &[u16]),
     ) -> Result<(), Stop> {
+        if !self.mods.kept.borrow().contains(&w) {
+            self.mods.kept.borrow_mut().insert(w);
+            return Ok(());
+        }
         let (units, carried) = {
             let world = self.mods.worlds[w].borrow();
             (world.units, world.carried.clone().unwrap_or_default())

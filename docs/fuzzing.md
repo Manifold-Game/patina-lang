@@ -67,7 +67,9 @@ runner on stable Rust, on every platform: no `cargo fuzz`, no nightly.
   nodes (failing and undone, or coming back to a node whose run is in progress,
   which the host refuses), start calls that wait and then call a waiting function on
   another node or wait for another node's event, raise events from `on beat`, and are
-  reloaded between beats. Its three runners must give one transcript.
+  reloaded between beats. About a third of the programs of several parts write each
+  part as a mod of its own, using the mods of the parts after it, so calls cross mods
+  as well as nodes. Its three runners must give one transcript.
 - **The maths** (`tests/maths.rs`). Each maths function, compiled from Patina, gives
   `libm`'s exact bits in the interpreter and as wasm on random inputs of every kind
   (huge, tiny, subnormal, next to multiples of π/2, infinite, NaN), and

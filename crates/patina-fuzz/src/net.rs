@@ -13,6 +13,12 @@
 //! the same on every runner. The plan beats the clock a few times and may reload the
 //! mod between beats.
 //!
+//! A program of several parts may be written as several mods instead
+//! ([`Program::mods`]): part `k` in mod `m<k>`, which uses the mods of the parts after
+//! it, so it names them by their mod (`world.all(m2.P2)`); its handlers and waiters
+//! then call only its own part and those after it, and wait only for its own part's
+//! events (another mod's part's isn't built, P0820).
+//!
 //! [`transcripts`] runs a program on the interpreter, wasmi and wasmtime, as the net
 //! conformance does, and requires one transcript.
 
@@ -100,6 +106,9 @@ pub struct Part {
 #[derive(Clone, Debug)]
 pub struct Program {
     pub parts: Vec<Part>,
+    /// Whether each part is a mod of its own (`m<k>`), using the mods of the parts
+    /// after it; else the parts are one mod.
+    pub mods: bool,
     pub nodes: Vec<Vec<usize>>,
     pub beats: u32,
     pub reload: Option<u32>,
@@ -126,6 +135,15 @@ struct W<'p> {
 }
 
 impl W<'_> {
+    /// Part `kind` as part `self.k`'s code names it: by its mod, when it is another
+    /// mod's.
+    fn named(&self, kind: usize) -> String {
+        match self.p.mods && kind != self.k {
+            true => format!("m{kind}.P{kind}"),
+            false => format!("P{kind}"),
+        }
+    }
+
     fn line(&mut self, d: usize, text: &str) {
         for l in text.lines() {
             let _ = writeln!(self.out, "{}{l}", "    ".repeat(d));
@@ -145,10 +163,11 @@ impl W<'_> {
                     } else {
                         ""
                     };
+                    let named = self.named(*kind);
                     self.line(
                         d,
                         &format!(
-                            "let all{i} = world.all(P{kind})\nif let b{i}: Node with P{kind} = all{i}[{at}] {{\n    let r{i} = b{i}.P{kind}.f{f}({}){or}\n    n = (n + r{i}) % 997\n    log.line(\"p{k} {i} got {{r{i}}}\")\n}}",
+                            "let all{i} = world.all({named})\nif let b{i}: Node with {named} = all{i}[{at}] {{\n    let r{i} = b{i}.P{kind}.f{f}({}){or}\n    n = (n + r{i}) % 997\n    log.line(\"p{k} {i} got {{r{i}}}\")\n}}",
                             x(arg)
                         ),
                     );
@@ -167,8 +186,9 @@ impl W<'_> {
 
     fn part(&mut self, part: &Part) {
         let k = self.k;
-        self.line(0, &format!("part P{k} {{"));
-        self.line(1, &format!("var n = {k}\nevent ev(v: int)"));
+        let pub_ = if self.p.mods { "pub " } else { "" };
+        self.line(0, &format!("{pub_}part P{k} {{"));
+        self.line(1, &format!("var n = {k}\n{pub_}event ev(v: int)"));
         for (i, f) in part.fns.iter().enumerate() {
             let fails = if f.fails { " fails Short" } else { "" };
             self.line(1, &format!("\npub fn f{i}(p: int) -> int{fails} {{"));
@@ -199,10 +219,11 @@ impl W<'_> {
                     continue;
                 }
             };
+            let named = self.named(kind);
             self.line(
                 2,
                 &format!(
-                    "let all{j} = world.all(P{kind})\nif let b{j}: Node with P{kind} = all{j}[{at}] {{\n    let r{j} = {call}\n    n = (n + r{j}) % 997\n    log.line(\"p{k} w{i} got {{r{j}}} at {{clock.now()}}\")\n}}"
+                    "let all{j} = world.all({named})\nif let b{j}: Node with {named} = all{j}[{at}] {{\n    let r{j} = {call}\n    n = (n + r{j}) % 997\n    log.line(\"p{k} w{i} got {{r{j}}} at {{clock.now()}}\")\n}}"
                 ),
             );
             self.line(1, "}");
@@ -225,7 +246,7 @@ impl Program {
     pub fn plan(&self) -> String {
         let mut words: Vec<String> = (self.nodes.iter().enumerate())
             .map(|(h, parts)| {
-                let names: Vec<String> = parts.iter().map(|k| format!("P{k}")).collect();
+                let names: Vec<String> = parts.iter().map(|k| self.part_name(*k)).collect();
                 format!("node {} {}", h + 1, names.join(" "))
             })
             .collect();
@@ -233,21 +254,50 @@ impl Program {
         if let Some(r) = self.reload {
             words.push(format!("reload {r}"));
         }
-        words.push(format!("call 1 P{}.report", self.nodes[0][0]));
+        words.push(format!(
+            "call 1 {}.report",
+            self.part_name(self.nodes[0][0])
+        ));
         format!("// run: {}", words.join(", "))
+    }
+
+    /// Part `k` as the plan names it: by its mod, in a program of several.
+    fn part_name(&self, k: usize) -> String {
+        match self.mods {
+            true => format!("m{k}::P{k}"),
+            false => format!("P{k}"),
+        }
     }
 
     /// The program's script.
     pub fn source(&self) -> String {
+        let short = "pub enum Short { short }\n\n";
         let mut w = W {
             p: self,
             k: 0,
             id: 0,
-            out: format!("{}\npub enum Short {{ short }}\n\n", self.plan()),
+            out: format!("{}\n", self.plan()),
         };
-        for (k, part) in self.parts.iter().enumerate() {
+        if !self.mods {
+            w.out.push_str(short);
+        }
+        // Several mods: each after the mods it uses, the last part's first.
+        let order: Vec<usize> = match self.mods {
+            true => (0..self.parts.len()).rev().collect(),
+            false => (0..self.parts.len()).collect(),
+        };
+        for k in order {
+            if self.mods {
+                let uses: Vec<String> =
+                    (k + 1..self.parts.len()).map(|j| format!("m{j}")).collect();
+                let uses = match uses.is_empty() {
+                    true => String::new(),
+                    false => format!(" uses {}", uses.join(", ")),
+                };
+                w.out.push_str(&format!("// mod m{k}{uses}\n{short}"));
+            }
             w.k = k;
-            w.part(part);
+            w.part(&self.parts[k]);
         }
         w.out
     }
@@ -316,6 +366,8 @@ fn body(r: &mut Rng, room: Room, param: bool, n: u64) -> Vec<St> {
 /// A program of one to three parts on two to four nodes.
 pub fn program(r: &mut Rng) -> Program {
     let count = 1 + r.index(3);
+    // Several mods call and wait only forward, as their dependencies run.
+    let mods = count > 1 && r.chance(1, 3);
     let nodes: Vec<Vec<usize>> = (0..2 + r.index(3))
         .map(|_| {
             let a = r.index(count);
@@ -351,9 +403,12 @@ pub fn program(r: &mut Rng) -> Program {
         let waiters: Vec<Waiter> = (0..r.below(3))
             .map(|_| {
                 let n = r.below(3);
+                let from = if mods { k } else { 0 };
+                let kind = from + r.index(count - from);
                 let then = match r.below(3) {
-                    0 => Then::Slow(r.index(count), r.index(places)),
-                    1 => Then::Event(r.index(count), r.index(places)),
+                    0 => Then::Slow(kind, r.index(places)),
+                    // Waiting for another mod's part's event isn't built (P0820).
+                    1 => Then::Event(if mods { k } else { kind }, r.index(places)),
                     _ => Then::Done,
                 };
                 Waiter {
@@ -361,7 +416,7 @@ pub fn program(r: &mut Rng) -> Program {
                     body: body(
                         r,
                         Room {
-                            calls_from: 0,
+                            calls_from: if mods { k } else { 0 },
                             ..room(k)
                         },
                         true,
@@ -372,7 +427,7 @@ pub fn program(r: &mut Rng) -> Program {
             })
             .collect();
         let handler = Room {
-            calls_from: 0,
+            calls_from: if mods { k } else { 0 },
             waiters: waiters.len(),
             ..room(k)
         };
@@ -401,6 +456,7 @@ pub fn program(r: &mut Rng) -> Program {
     let beats = r.below(8) as u32;
     Program {
         parts,
+        mods,
         nodes,
         beats,
         reload: (beats > 0 && r.chance(1, 2)).then(|| r.below(u64::from(beats)) as u32),
@@ -449,6 +505,12 @@ impl Program {
         if self.reload.is_some() {
             out.push(Program {
                 reload: None,
+                ..self.clone()
+            });
+        }
+        if self.mods {
+            out.push(Program {
+                mods: false,
                 ..self.clone()
             });
         }

@@ -199,6 +199,12 @@ struct Mods<'c> {
     /// Each carrier's handle, with the names of the units it carries, of every mod:
     /// none on a host of singletons.
     carries: Rc<BTreeMap<u64, BTreeSet<String>>>,
+    /// The worlds whose copies the host keeps, on carriers: each a run about its
+    /// carrier kept, as a built module's run saves its copies at its end. A copy
+    /// never kept is no older release's, so a release doesn't upgrade it.
+    kept: RefCell<BTreeSet<usize>>,
+    /// The worlds a run in progress served calls in that returned: kept with it.
+    touched: RefCell<BTreeSet<usize>>,
 }
 
 /// Mods running together on the interpreter: a [`Tier`] whose bodies are named by
@@ -251,6 +257,8 @@ impl<'c> InterpMods<'c> {
                 host: host.clone(),
                 find: Box::new(super::find),
                 reads: RefCell::default(),
+                kept: RefCell::default(),
+                touched: RefCell::default(),
                 carries: Rc::default(),
             }
         });
@@ -305,6 +313,8 @@ impl<'c> InterpMods<'c> {
                 host: host.clone(),
                 find,
                 reads: RefCell::default(),
+                kept: RefCell::default(),
+                touched: RefCell::default(),
                 carries,
             }
         });
@@ -434,8 +444,13 @@ impl<'c> InterpMods<'c> {
         let r = f(&mut self.mods.worlds[m].borrow_mut());
         self.mods.put_back();
         self.mods.router.borrow_mut().clear();
+        let touched = std::mem::take(&mut *self.mods.touched.borrow_mut());
         if r.is_err() {
             self.mods.host.borrow_mut().outbox.drop_all();
+        } else {
+            let mut kept = self.mods.kept.borrow_mut();
+            kept.insert(m);
+            kept.extend(touched);
         }
         r
     }
@@ -609,6 +624,9 @@ impl Mods<'_> {
         drop(world);
         self.router.borrow_mut().leave();
         let (ok, out) = answer?;
+        if ok {
+            self.touched.borrow_mut().insert(target);
+        }
         let p = alloc(heap, mem, (out.len() as u32).max(1), 8);
         mem.write(p, &out)?;
         Ok(vec![
