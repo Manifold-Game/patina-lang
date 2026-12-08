@@ -155,6 +155,12 @@ pub struct Guest {
     /// handle). `None` for a host that draws no numbers, whose mods can't call
     /// `random`.
     pub random: Option<String>,
+    /// Where a run that faults says why before it traps (`host.json`'s
+    /// `guest.fault`, as `interface#function`): `func(why: string)`, given the fault's
+    /// file and line and its reason, with the values it names (`scripts/bank.pta:9:
+    /// split of 10 from a value that holds 5`). `None` for a host that hears only the
+    /// trap.
+    pub fault: Option<String>,
     /// How the host finds carriers (`host.json`'s `guest.find`): every carrier of a
     /// unit, and those near a place. `None` for a host that finds none.
     pub find: Option<GuestFind>,
@@ -636,6 +642,10 @@ impl HostDescription {
                 mods: guest.get("mods").map(guest_mods).transpose()?,
                 random: guest
                     .get("random")
+                    .and_then(|v| v.as_str())
+                    .map(str::to_string),
+                fault: guest
+                    .get("fault")
                     .and_then(|v| v.as_str())
                     .map(str::to_string),
                 find: guest.get("find").map(guest_find),

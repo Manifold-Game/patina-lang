@@ -1,5 +1,5 @@
 tick 1
 undone: tick 2
-! fault in Doomed.tick
+! fault in Doomed.tick: scripts/t.pta:12: `+` overflowed: the result doesn't fit in an int
 store Doomed--version = 1
 store Doomed.ticks = 1

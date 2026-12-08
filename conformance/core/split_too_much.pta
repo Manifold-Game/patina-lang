@@ -1,0 +1,24 @@
+// Unique values (decided by the owner, 2026-11-15): a split of a value the run holds
+// can't fail, so asking for more than it holds fails the run at its line, with both
+// numbers; the run is undone, and what it printed shows marked undone.
+// run: ticks 1, call Bank.report
+
+stock Coins
+
+actor Bank {
+    var vault: Coins = Coins.zero
+    var tries = 0
+
+    on tick {
+        tries += 1
+        let c = Coins.mint(5, reason: "a gift")
+        print("holding {c.value}")
+        let more = c.split(9)
+        c.burn("the rest")
+        more.burn("the part")
+    }
+
+    fn report() -> int {
+        return tries
+    }
+}

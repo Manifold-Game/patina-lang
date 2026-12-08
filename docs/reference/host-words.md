@@ -23,8 +23,10 @@ its host's profile.
 | a type the host builds in | `Name` | | `Entity`, `Player` | `Entity` |
 
 A word the profile doesn't declare is an error where it is written, and so is a declared
-word in a place its profile doesn't allow. A host's words are its keywords: no name in
-its scripts may be one (P0101).
+word in a place its profile doesn't allow. A host's word is known by where it stands, so
+elsewhere it is a name, unless the profile lists it as `reserved`: no name in its
+scripts may be a reserved word (P0101). A host that gains a word breaks no script that
+named something so.
 
 ```patina fails=P0101
 widget Gadget {

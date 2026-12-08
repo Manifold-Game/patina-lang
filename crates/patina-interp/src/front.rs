@@ -509,6 +509,13 @@ fn lower_all(
         .any(|(_, b, _)| patina_sema::thir::waits_for_event(&b.stmts));
     let layouts: Vec<FrameLayout> = units.iter().map(frame::layout).collect();
     let mut module = Module::new();
+    // The one file, so a fault's site names it as a build's does (`scripts/t.pta:9`);
+    // the interpreter writes no debug section, so its hash is never read.
+    module.files.push(patina_ir::SourceFile {
+        path: FILE.into(),
+        sha256: [0; 32],
+        library: false,
+    });
     module.functions.extend(
         runtime::functions()
             .into_iter()

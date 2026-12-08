@@ -1,0 +1,2 @@
+undone: holding 5
+! fault in Bank.tick: scripts/t.pta:16: `c` holds 5 coins and can't give 9.

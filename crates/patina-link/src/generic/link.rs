@@ -269,13 +269,16 @@ pub(super) fn link(be: &GenericBackend, input: &LinkInput<'_>) -> Result<Linked,
         .as_ref()
         .and_then(|t| t.cancel)
         .map(|c| (c, paused.is_some()));
+    let faults = super::faults::Faults::of(&mut m, be.fault.as_ref());
     let mut used = Used::default();
     for i in 0..m.functions.len() {
         let body = std::mem::take(&mut m.functions[i].body);
         m.functions[i].body = rewrite::rewrite(body, |inst, out| {
-            host_inst(be, &events, cancel, inst, out, &mut used)
+            host_inst(be, &events, &faults, cancel, inst, out, &mut used)
         })?;
     }
+    m.functions.extend(faults.functions());
+    m.imports.extend(faults.import());
     for id in &used.bindings {
         let glue = abi::glue(&mut m, &be.plans[id]);
         m.functions.push(glue);
@@ -345,10 +348,11 @@ struct Used {
 
 /// A host instruction that holds no others, rewritten onto `out`: a host call into
 /// a call of its glue, a draw into a call of the host's `guest.random`, a fault into
-/// a trap (the debug section has its reason).
+/// a trap, said first through the host's `guest.fault` when it names one.
 fn host_inst(
     be: &GenericBackend,
     events: &Events,
+    faults: &super::faults::Faults,
     cancel: Option<(BindingId, bool)>,
     i: Inst,
     out: &mut Vec<Inst>,
@@ -386,7 +390,9 @@ fn host_inst(
                 results,
             });
         }
-        Inst::Fault { .. } => out.push(Inst::Trap),
+        Inst::Fault {
+            site, reason, text, ..
+        } => faults.rewrite(site, &reason, text, out),
         // Heard after the run, by the handlers that hear it.
         Inst::Emit {
             unit, event, args, ..

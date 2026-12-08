@@ -83,6 +83,9 @@ pub fn compile_reading(
 #[derive(Default)]
 struct Host {
     lines: Vec<String>,
+    /// Why the last run faulted, and where (`scripts/main.pta:9: …`), as the built
+    /// tiers' modules say it through `guest.fault`.
+    fault: Option<String>,
     store: BTreeMap<String, i64>,
     now: i64,
     /// The tasks `Task.cancel` was given since a world last took them, each with
@@ -513,10 +516,31 @@ impl<'c> Interp<'c> {
         }
     }
 
+    /// Why body `body` stopped, from the world's trap; a fault the code foresaw is
+    /// kept, said as the built tiers' modules say it: its file and line, then why.
+    fn stopped(&self, t: Trap, body: &str) -> Stop {
+        // A fault of the runtime's own has no site (line 0): the built tiers' task
+        // runtime fails it without a word (`patina.host.fail_here`), and so does this.
+        if let Trap::Fault { reason, file, line } = &t
+            && *line > 0
+        {
+            let path = self.world.m.module.files.get(*file as usize);
+            let why = match path {
+                Some(f) => format!("{}:{line}: {reason}", f.path),
+                None => reason.clone(),
+            };
+            self.host.borrow_mut().fault = Some(why);
+        }
+        stop(t, body)
+    }
+
     /// Call body `body` with the values `args`, as the world runs a body.
     fn call(&mut self, body: &str, args: &[Val]) -> Result<Vec<Val>, Stop> {
         self.world.m.fuel = 10_000_000;
-        let out = self.world.call(body, args).map_err(|t| stop(t, body));
+        let out = self
+            .world
+            .call(body, args)
+            .map_err(|t| self.stopped(t, body));
         self.settle();
         out
     }
@@ -561,7 +585,10 @@ impl<'c> Interp<'c> {
             let outer = task.stack.first().map(|f| f.function);
             self.world.m.fuel = 10_000_000;
             self.host.borrow_mut().current = id;
-            let r = self.world.resume(id).map_err(|t| stop(t, "a resumed call"));
+            let r = self
+                .world
+                .resume(id)
+                .map_err(|t| self.stopped(t, "a resumed call"));
             self.host.borrow_mut().current = 0;
             self.settle();
             if let (Resumed::Finished | Resumed::Cancelled, Some((unit, var))) =
@@ -802,6 +829,10 @@ impl Tier for Interp<'_> {
 
     fn take_lines(&mut self) -> Vec<String> {
         std::mem::take(&mut self.host.borrow_mut().lines)
+    }
+
+    fn take_fault(&mut self) -> Option<String> {
+        self.host.borrow_mut().fault.take()
     }
 
     fn store(&self) -> BTreeMap<String, i64> {

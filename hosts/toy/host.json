@@ -22,6 +22,7 @@
     "world": "toy:host/toy-guest",
     "entry": "run",
     "print": "Console.print",
+    "fault": "toy:host/console#fault",
     "persist": { "load": "Store.get", "save": "Store.set" },
     "tasks": {
       "resume": "resume",

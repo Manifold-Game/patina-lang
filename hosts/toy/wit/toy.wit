@@ -4,6 +4,10 @@ package toy:host@0.1.0;
 interface console {
     /// Show one line.
     print: func(msg: string);
+    /// Why a run is about to trap, and where: a fault the code foresaw (an int that
+    /// overflows, a split of more than a value holds), as its file and line, then its
+    /// reason. The module calls it; scripts never do.
+    fault: func(why: string);
 }
 
 /// Whole numbers the host keeps by key, outside any one run of a mod.

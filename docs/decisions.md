@@ -257,7 +257,9 @@ toy host's `decisions` test checks every one.
   `defer`s run [accepted 2026-11-10]. <!-- proof: conformance conformance/core/fail_undoes.pta -->
 - A function that can fail can't `wait`, so its half-done state is never seen. <!-- proof: error P0807 -->
 - A fault while running, such as a value that must be there and isn't, fails the run
-  and is reported with its line. <!-- proof: conformance conformance/core/fault.pta -->
+  and is reported with its file, its line and its reason. A data-only host hears it
+  through `guest.fault` before the run traps [the host member decided under the owner's
+  delegation, 2026-12-08]. <!-- proof: conformance conformance/core/fault.pta; conformance conformance/mods/fault_after_call.pta -->
 
 ## Waits and tasks
 
@@ -371,7 +373,7 @@ toy host's `decisions` test checks every one.
   <!-- proof: error P0983; conformance conformance/core/stocks.pta; error P0467; error P0727 -->
 - `split` of a value the run holds can't fail: asking for more than it holds fails the
   run at the line, with both numbers. `split` of a `var` keeps `fails` [decided by the
-  owner, 2026-11-15]. <!-- proof: test crates/patina-ir/tests/proofs_kept.rs::a_runs_split_of_more_than_it_holds_fails_the_run_with_both_numbers; error P0703 -->
+  owner, 2026-11-15]. <!-- proof: test crates/patina-ir/tests/proofs_kept.rs::a_runs_split_of_more_than_it_holds_fails_the_run_with_both_numbers; conformance conformance/core/split_too_much.pta; error P0703 -->
 - None of an amount is a value of its own: a split of 0 gives it at once, and a merge or
   burn of it does nothing [decided under the owner's delegation, 2026-11-15]. <!-- proof: test crates/patina-ir/tests/proofs_kept.rs::an_amount_of_nothing_splits_merges_and_burns_to_no_change -->
 - A function's parameter of a unique type takes what it is given, always: the body must
@@ -623,7 +625,13 @@ toy host's `decisions` test checks every one.
   `static`, `yield`), can't be claimed by a host. The core takes a new keyword only in a
   new edition. Two profile declarations of one word that differ are a load error naming
   both; identical ones merge [decided under the owner's delegation, 2026-12-06]. <!-- proof: test crates/patina-host/tests/src/words_test.rs::a_profile_may_declare_no_core_word; test crates/patina-host/tests/src/words_test.rs::different_declarations_name_both_sources; test crates/patina-host/tests/src/words_test.rs::identical_declarations_merge; test crates/patina-syntax/tests/src/words_test.rs::the_keywords_are_the_parsers_reserved_words -->
-- A host's words are its keywords: no name in its scripts may be one (P0101). <!-- proof: conformance conformance/core/mistakes/reserved_name.pta -->
+- A host reserves only the words its profile lists as `reserved` (the toy's `actor` and
+  `saved`): no name in its scripts may be one (P0101). Its other words are known by
+  their shape, as the parser knows every host word, so a name may be spelled as one
+  (`let tick = 1` on the toy). A host that gains a word then breaks no script that
+  named something so, as a host's type names don't [decided under the owner's
+  delegation, 2026-12-08: the shape rule of 2026-12-06 stands over the older "a host's
+  words are its keywords"]. <!-- proof: conformance conformance/core/mistakes/reserved_name.pta; conformance conformance/core/host_words_as_names.pta -->
 - A message names the host's things in the host's words: its nouns fill the core's
   messages, and a host that declares none reads the core's neutral ones [stage 12,
   2026-12-07]. <!-- proof: test crates/patina-sema/tests/src/surface_test.rs::a_noun_is_the_hosts_word_else_the_cores_neutral_one -->

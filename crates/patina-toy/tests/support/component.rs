@@ -42,6 +42,8 @@ struct Exports {
 /// What the toy's imports read and write.
 pub struct Host {
     lines: Vec<String>,
+    /// What a component said through `console.fault` before it trapped.
+    fault: Option<String>,
     store: BTreeMap<String, i64>,
     now: i64,
     wakes: Vec<i64>,
@@ -109,6 +111,7 @@ impl ComponentTier {
             .collect::<Result<Vec<_>, _>>()?;
         let host = Host {
             lines: Vec::new(),
+            fault: None,
             store,
             now: 0,
             wakes: vec![-1; mods.len()],
@@ -185,6 +188,7 @@ impl ComponentTier {
         let old = self.store.data();
         let host = Host {
             lines: Vec::new(),
+            fault: None,
             store: old.store.clone(),
             now: old.now,
             wakes: vec![-1; components.len()],
@@ -278,6 +282,15 @@ impl ComponentTier {
                 "print",
                 |mut s: StoreContextMut<'_, Host>, (msg,): (String,)| {
                     s.data_mut().lines.push(msg);
+                    Ok(())
+                },
+            )
+            .map_err(err)?;
+        console
+            .func_wrap(
+                "fault",
+                |mut s: StoreContextMut<'_, Host>, (why,): (String,)| {
+                    s.data_mut().fault = Some(why);
                     Ok(())
                 },
             )
@@ -556,6 +569,10 @@ impl Tier for ComponentTier {
 
     fn take_lines(&mut self) -> Vec<String> {
         std::mem::take(&mut self.store.data_mut().lines)
+    }
+
+    fn take_fault(&mut self) -> Option<String> {
+        self.store.data_mut().fault.take()
     }
 
     fn store(&self) -> BTreeMap<String, i64> {

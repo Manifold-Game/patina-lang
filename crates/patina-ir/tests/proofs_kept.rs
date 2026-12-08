@@ -193,7 +193,7 @@ fn a_runs_split_of_more_than_it_holds_fails_the_run_with_both_numbers() {
     let c = compiled(AMOUNTS);
     let mut w = World::new(&c);
     match w.call("Purse.short", &[]) {
-        Err(Trap::Fault { reason, line }) => {
+        Err(Trap::Fault { reason, line, .. }) => {
             assert_eq!(
                 reason, "`found` holds 5 gems and can't give 9.",
                 "both numbers"

@@ -29,6 +29,8 @@ pub(super) struct Loaded {
     pub mods: super::calls::ModCalls,
     /// The host's seeded draw (`guest.random`).
     pub random: Option<patina_wasm::abi::CoreSig>,
+    /// Where a run that faults says why (`guest.fault`).
+    pub fault: Option<patina_wasm::abi::CoreSig>,
     /// How the host finds carriers (`guest.find`).
     pub find: super::find::FindCalls,
     /// The host's transactions (`guest.transactions`).
@@ -143,6 +145,19 @@ pub(super) fn load(bundle: &HostBundle, source: &PreludeSource) -> Result<Loaded
             )
         })
         .transpose()?;
+    let fault = guest
+        .fault
+        .as_deref()
+        .map(|f| {
+            super::members::import(
+                &resolve,
+                "fault",
+                f,
+                super::FAULT_SHAPE,
+                &d.contract_version,
+            )
+        })
+        .transpose()?;
     let find = match &guest.find {
         None => super::find::FindCalls::default(),
         Some(f) => super::find::find_calls(&resolve, f, &d.contract_version)?,
@@ -183,6 +198,7 @@ pub(super) fn load(bundle: &HostBundle, source: &PreludeSource) -> Result<Loaded
         fire,
         mods,
         random,
+        fault,
         find,
         transactions,
         ledger,

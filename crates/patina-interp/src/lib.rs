@@ -82,9 +82,14 @@ impl Val {
 /// Why a run ended without returning.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Trap {
-    /// A fault the code foresaw (`Inst::Fault`): its reason, and the line its site
-    /// names.
-    Fault { reason: String, line: u32 },
+    /// A fault the code foresaw (`Inst::Fault`): its reason, and the file (an index
+    /// of the module's `files`) and line its site names; line 0 for a fault of the
+    /// runtime's own with no site (calls that wait nested too deep).
+    Fault {
+        reason: String,
+        file: u32,
+        line: u32,
+    },
     /// `Inst::Trap`: code the compiler says is never reached.
     Unreachable { line: u32 },
     /// One of wasm's own traps.
@@ -501,11 +506,11 @@ impl<'m, H: Host> Machine<'m, H> {
                     reason, site, text, ..
                 } => {
                     // The fault's own place, as the engine reports it.
-                    let line = self
+                    let (file, line) = self
                         .module
                         .sites
                         .get(*site as usize)
-                        .map_or(self.line, |s| s.pos.line);
+                        .map_or((0, self.line), |s| (s.pos.file, s.pos.line));
                     // A reason the run worked out, with its values in it.
                     let reason = match text {
                         Some([p, n]) => {
@@ -514,7 +519,7 @@ impl<'m, H: Host> Machine<'m, H> {
                         }
                         None => reason.clone(),
                     };
-                    return Err(Trap::Fault { reason, line });
+                    return Err(Trap::Fault { reason, file, line });
                 }
                 Inst::HostCall { args, results, .. }
                 | Inst::Conserved { args, results, .. }

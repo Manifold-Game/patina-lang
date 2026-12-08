@@ -70,9 +70,10 @@ These are **future words**, which the core may take later: `const`, `dyn`, `impl
 and the core takes a new keyword only in a new edition, so old code keeps compiling.
 
 A host adds words of its own: the kinds of declaration (`actor`), modifiers (`saved`),
-handler forms (`tick`). They are keywords of that host: a script on the toy can't name a
-local `actor` or `saved`, and a script on another host can. See
-[A host's words](host-words.md).
+handler forms (`tick`). Each is known by where it stands, so it is a name anywhere else
+(`let tick = 1`), unless the host reserves it: the toy reserves `actor` and `saved`, so a
+script on the toy can't name a local `actor` or `saved` (P0101), and a script on another
+host can. See [A host's words](host-words.md).
 
 The built-in types (`int`, `float`, `bool`, `string`, `text`, `time`, `angle`,
 `distance`, `speed`, `acceleration`, `spin`, `rate`, `Task`) can't be taken as a type's

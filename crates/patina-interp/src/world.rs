@@ -310,6 +310,7 @@ impl Host for Stub<'_> {
                             "calls that wait are nested too deep (at most {})",
                             task_rt::MAX_FRAMES
                         ),
+                        file: 0,
                         line: 0,
                     });
                 }

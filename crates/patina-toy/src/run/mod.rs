@@ -385,6 +385,10 @@ pub trait Tier {
     fn release(&mut self) -> Result<(), String>;
     /// The lines printed since the last call, in order.
     fn take_lines(&mut self) -> Vec<String>;
+    /// Why the last run faulted, and where (`scripts/main.pta:9: …`), as the module
+    /// said it through `guest.fault` before it trapped; `None` when it said nothing
+    /// (one of wasm's own traps).
+    fn take_fault(&mut self) -> Option<String>;
     /// The store as it is now.
     fn store(&self) -> BTreeMap<String, i64>;
     /// The ledger's cells as they are now ([`ledger::Ledger::cells`]).
@@ -526,7 +530,7 @@ fn resume(tier: &mut dyn Tier, t: &mut Transcript, tick: i64) -> Result<bool, St
     match r {
         Ok(()) => Ok(true),
         Err(Stop::Fault) => {
-            t.fault = Some(format!("a call resumed at tick {tick}"));
+            t.fault = Some(faulted(format!("a call resumed at tick {tick}"), tier));
             Ok(false)
         }
         Err(Stop::Broken(e)) => Err(e),
@@ -541,10 +545,22 @@ fn fire(tier: &mut dyn Tier, t: &mut Transcript, f: &Fire) -> Result<bool, Strin
     match r {
         Ok(()) => Ok(true),
         Err(Stop::Fault) => {
-            t.fault = Some(format!("`{}` fired at tick {}", f.event, f.tick));
+            t.fault = Some(faulted(
+                format!("`{}` fired at tick {}", f.event, f.tick),
+                tier,
+            ));
             Ok(false)
         }
         Err(Stop::Broken(e)) => Err(e),
+    }
+}
+
+/// What faulted, then where and why when the module said (`Bank.tick:
+/// scripts/main.pta:9: split of 10 from a value that holds 5`).
+fn faulted(what: String, tier: &mut dyn Tier) -> String {
+    match tier.take_fault() {
+        Some(why) => format!("{what}: {why}"),
+        None => what,
     }
 }
 
@@ -556,7 +572,7 @@ fn step(tier: &mut dyn Tier, t: &mut Transcript, entry: &str) -> Result<Option<i
     match r {
         Ok(v) => Ok(Some(v)),
         Err(Stop::Fault) => {
-            t.fault = Some(entry.to_string());
+            t.fault = Some(faulted(entry.to_string(), tier));
             Ok(None)
         }
         Err(Stop::Broken(e)) => Err(e),

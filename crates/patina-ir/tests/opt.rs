@@ -404,7 +404,7 @@ fn end(r: Result<Vec<Val>, Trap>) -> End {
                 })
                 .collect(),
         ),
-        Err(Trap::Fault { reason, line }) => End::Fault(reason, line),
+        Err(Trap::Fault { reason, line, .. }) => End::Fault(reason, line),
         Err(other) => End::Other(format!("{other:?}")),
     }
 }

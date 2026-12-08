@@ -173,6 +173,7 @@ scripts that need it, and the link says why.
 | `instances` | `{ "load": fn, "save": fn }` | one copy of each unit per handle ([Instances](#instances)) |
 | `find` | `{ "all"?: fn, "near"?: fn }` | which handles carry a unit, and which of them are near a place ([Finding carriers](#finding-carriers)) |
 | `random` | fn | the host's seeded draw `random(…)` takes its numbers from ([Random numbers](#random-numbers)) |
+| `fault` | fn | `func(why: string)`: what a run that faults says before it traps, its file and line (`scripts/bank.pta:9: `), then its reason with the values it names; a host that names none hears only the trap |
 | `transactions` | `"pkg:name/interface"` | the interface each run begins and ends as a transaction through, so a run that fails is undone ([Runs as transactions](#runs-as-transactions)); a host with a ledger, or that carries calls between mods, names it |
 | `ledger` | `"pkg:name/interface"` | the interface that keeps conserved amounts and the unique values vars keep, changed as part of each run's transaction ([Conserved amounts: the ledger](#conserved-amounts-the-ledger)) |
 | `tasks` | `{ "resume", "wake", "rate", "cancel", "signals"? }` | how paused calls are resumed ([Paused calls](#paused-calls)), and how an answer reaches a paused call of another mod's function ([Waiting calls between mods](#waiting-calls-between-mods)) |
@@ -558,7 +559,11 @@ that bounded:
   A module's memory stops growing once warmed up: `crates/patina-toy/tests/memory.rs`
   and `crates/patina-link/tests/generic_instances.rs` each run a handler 100,000 times
   and check it.
-- **Faults.** A run that faults saves nothing, so its vars stay as they were. Under
+- **Faults.** A fault the code foresaw (an int that overflows, a split of more than a
+  value holds) is said through `guest.fault` just before the trap: its file and line,
+  then its reason with the values it names. A fault of the task runtime's own (calls
+  that wait nested too deep) traps without a word for now. A run that faults saves
+  nothing, so its vars stay as they were. Under
   wasmtime a trap leaves the instance unusable: make a fresh one before the next run. No
   state is lost, because the state is the host's or the snapshot's.
 - **Runaway code.** A handler that never ends is the host's to stop. Under wasmtime, give

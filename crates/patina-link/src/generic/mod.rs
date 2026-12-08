@@ -77,6 +77,7 @@
 
 pub mod calls;
 mod events;
+mod faults;
 pub mod find;
 pub mod guest;
 mod keep;
@@ -116,6 +117,9 @@ pub const DEBUG_SECTION: &str = "patina.debug";
 /// The shape `guest.random` names: `func(site: u64, subject: u64, low: s64, high:
 /// s64) -> s64`.
 const RANDOM_SHAPE: &str = "func(u64, u64, s64, s64) -> s64";
+
+/// The shape `guest.fault` names: `func(why: string)`.
+const FAULT_SHAPE: &str = "func(string)";
 
 /// What a generic link gives its host beside the component (`Linked::host`): the
 /// mod's units, whose handlers say what a host's runner runs, and when (each unit's
@@ -191,6 +195,8 @@ pub struct GenericBackend {
     mods: calls::ModCalls,
     /// The host's seeded draw `random(…)` calls (`guest.random`).
     random: Option<patina_wasm::abi::CoreSig>,
+    /// Where a run that faults says why before it traps (`guest.fault`).
+    fault: Option<patina_wasm::abi::CoreSig>,
     /// How the host finds carriers (`guest.find`).
     find: find::FindCalls,
     /// The host's transactions: every run is one (`guest.transactions`).
@@ -226,6 +232,7 @@ impl GenericBackend {
             fire: loaded.fire,
             mods: loaded.mods,
             random: loaded.random,
+            fault: loaded.fault,
             find: loaded.find,
             transactions: loaded.transactions,
             ledger: loaded.ledger,

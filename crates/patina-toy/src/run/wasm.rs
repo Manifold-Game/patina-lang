@@ -64,6 +64,8 @@ struct Exports {
 /// What the toy's imports read and write.
 struct Host {
     lines: Vec<String>,
+    /// What a module said through `console.fault` before it trapped.
+    fault: Option<String>,
     store: BTreeMap<String, i64>,
     now: i64,
     /// What each mod last gave `tasks.wake`.
@@ -359,6 +361,17 @@ fn linker(engine: &Engine, i: usize) -> Result<Linker<Host>, String> {
         .map_err(wrap)?;
     linker
         .func_wrap(
+            CONSOLE,
+            "fault",
+            |mut c: Caller<'_, Host>, p: i32, n: i32| {
+                let why = text(&c, p, n)?;
+                c.data_mut().fault = Some(why);
+                Ok(())
+            },
+        )
+        .map_err(wrap)?;
+    linker
+        .func_wrap(
             STORE,
             "get",
             |mut c: Caller<'_, Host>, p: i32, n: i32, ret: i32| {
@@ -559,6 +572,7 @@ impl Wasm {
         let cores: Vec<Vec<u8>> = mods.iter().map(|(_, c)| c.clone()).collect();
         let host = Host {
             lines: Vec::new(),
+            fault: None,
             store,
             now: 0,
             wakes: vec![-1; mods.len()],
@@ -677,6 +691,7 @@ impl Wasm {
         let old = self.store.data();
         let host = Host {
             lines: Vec::new(),
+            fault: None,
             store: old.store.clone(),
             now: old.now,
             wakes: vec![-1; cores.len()],
@@ -782,6 +797,10 @@ impl Tier for Wasm {
 
     fn take_lines(&mut self) -> Vec<String> {
         std::mem::take(&mut self.store.data_mut().lines)
+    }
+
+    fn take_fault(&mut self) -> Option<String> {
+        self.store.data_mut().fault.take()
     }
 
     fn store(&self) -> BTreeMap<String, i64> {

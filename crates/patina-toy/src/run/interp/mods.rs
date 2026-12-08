@@ -84,6 +84,10 @@ pub fn compile_mod(analysis: &Analysis) -> Result<ModCode, Refused> {
     let Some(mut c) = checked.compiled else {
         return Err(Refused::Mistakes(checked.diagnostics));
     };
+    // The file at the path the mod's build gives it, so a fault names it the same.
+    if let (Some(f), Some((path, ..))) = (c.module.files.first_mut(), analysis.files.first()) {
+        f.path.clone_from(path);
+    }
     patina_link::generic::trait_fns(&mut c.module, &c.prelude).map_err(Refused::Broken)?;
     let (units, foreign) = c.units.split_at(own);
     let abi = CallAbi {
@@ -492,6 +496,10 @@ impl Tier for InterpMods<'_> {
 
     fn take_lines(&mut self) -> Vec<String> {
         std::mem::take(&mut self.mods.host.borrow_mut().lines)
+    }
+
+    fn take_fault(&mut self) -> Option<String> {
+        self.mods.host.borrow_mut().fault.take()
     }
 
     fn store(&self) -> BTreeMap<String, i64> {

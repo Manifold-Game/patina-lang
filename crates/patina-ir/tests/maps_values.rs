@@ -255,12 +255,12 @@ fn what_map_values_refuse() {
         // A map written out with entries is built (lang-core-4); one of floats isn't.
         (
             "let m = [1.5: 2]",
-            "a map's keys are ints, strings, players, entities, enum cases, teams or item ids",
+            "a map's keys are ints, strings, enum cases or `Spot`s",
         ),
         ("let m = [:]", "`[:]` is an empty map"),
         (
             "var m: [float: int] = [:]",
-            "a map's keys are ints, strings, players, entities, enum cases, teams or item ids",
+            "a map's keys are ints, strings, enum cases or `Spot`s",
         ),
         (
             "var m: [int: string] = [:]\n        m[1, or: \"a\"] += \"b\"",
