@@ -1,5 +1,5 @@
 bank adds 5: 5
-bank adds 5: 10
+undone: bank adds 5: 10
 ! fault in shop::Shop.tick
 store Bank--version = 1
 store Bank.total = 5
