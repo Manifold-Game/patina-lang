@@ -467,9 +467,11 @@ thing Ringer {
     }
 }
 "#;
+    // This host runs a call onto another carrier inside the caller's run, so the
+    // checker refuses it (P0984): the event would be the caller's carrier's.
     let why = refusal(script);
     assert!(
-        why.contains("`Bell.ring`") && why.contains("raises an event"),
+        why.contains("P0984") && why.contains("`ring` emits `rang`"),
         "{why}"
     );
 }

@@ -180,7 +180,7 @@ impl Router {
             return Ok(m);
         }
         match self.running.last() {
-            Some(&(m, _)) if self.mods[m].1.owns.iter().any(is) => Ok(m),
+            Some(&(m, _)) if self.mods.get(m).is_some_and(|(_, t)| t.owns.iter().any(is)) => Ok(m),
             _ => Err(format!(
                 "no mod serves function {function:016x} of unit {unit:016x}"
             )),
