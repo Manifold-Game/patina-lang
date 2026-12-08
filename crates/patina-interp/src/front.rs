@@ -272,6 +272,11 @@ pub struct Typed {
 
 /// The front end's stages over the host prelude `prelude_text`: the parser, the
 /// items and the checker.
+/// The path a lone script is checked at, as a file of its mod: a build that wants its
+/// units named as the front end names them (a file's top-level code is the unit
+/// `top of scripts/t.pta`) builds the script at this path.
+pub const FILE: &str = "scripts/t.pta";
+
 fn typed(
     prelude_text: &str,
     surface: &SurfaceProfile,
@@ -280,7 +285,6 @@ fn typed(
     src: &str,
     assets: &Assets,
 ) -> Typed {
-    const FILE: &str = "scripts/t.pta";
     let (mut prelude, prelude_diags) = patina_sema::prelude::read(prelude_text, surface);
     prelude.limits = limits.clone();
     assert!(

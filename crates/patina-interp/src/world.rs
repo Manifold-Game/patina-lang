@@ -271,6 +271,17 @@ impl Host for Stub {
                 vals(vec![Val::I32(f.site as i32), Val::I32(p as i32)])
             }
             task_rt::PUSH_FRAME => {
+                // The call that would make one frame past the most fails the run, as
+                // the backend's task runtime fails it.
+                if self.frames_out.len() >= task_rt::MAX_FRAMES as usize {
+                    return Err(Trap::Fault {
+                        reason: format!(
+                            "calls that wait are nested too deep (at most {})",
+                            task_rt::MAX_FRAMES
+                        ),
+                        line: 0,
+                    });
+                }
                 let bytes = mem
                     .read(args[3].i32() as u32, args[4].i32() as u32)?
                     .to_vec();
