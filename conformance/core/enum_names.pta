@@ -1,0 +1,17 @@
+// An enum value's `.name` is its case as people read it: `red` is "Red", `in_out`
+// is "In out".
+// run: call Names.go
+
+enum Ease { linear, in_out, out_back_twice }
+
+enum Colour { red, deep_sea_blue }
+
+actor Names {
+    fn go() -> int {
+        let e: Ease = .in_out
+        print("{Ease.linear.name}|{e.name}|{Ease.out_back_twice.name}")
+        let c: Colour = .deep_sea_blue
+        print("{Colour.red.name}|{c.name}")
+        return 0
+    }
+}

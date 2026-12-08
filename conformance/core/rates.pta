@@ -1,0 +1,19 @@
+// A number over a time is a rate, a number over a rate is a time, and a rate times
+// a time is a number. Rates take any time unit.
+// run: call Rates.go
+
+actor Rates {
+    fn go() -> int {
+        let per_second = 2/s
+        let per_minute = 30/min
+        let per_hour = 5/h
+        let walk = 5m/min
+        print("{round(per_second * 10s)} {round(per_minute * 2min)} {round(per_hour * 3h)}")
+        print("{round(per_minute * 1s * 100.0)} hundredths in a second")
+        let to_twelve = 12 / per_minute
+        print("twelve takes {round(to_twelve / 1s)} s")
+        let walked = walk * 1h
+        print("walked {round(walked / 1m)} m")
+        return round(per_second * 1min)
+    }
+}

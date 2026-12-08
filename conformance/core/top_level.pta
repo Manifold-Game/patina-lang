@@ -1,0 +1,22 @@
+// A file may declare `fn` and `let` at its top, beside its items; any of the mod's
+// code calls such a function and reads such a constant by its bare name.
+// run: call Scorer.go
+
+let bonus = 5
+
+fn doubled(n: int) -> int {
+    return n * 2 + bonus - bonus
+}
+
+actor Scorer {
+    fn go() -> int {
+        print("doubled 4 is {doubled(4)}, bonus {bonus}")
+        return doubled(10) + bonus
+    }
+}
+
+actor Other {
+    fn also() -> int {
+        return doubled(bonus)
+    }
+}
