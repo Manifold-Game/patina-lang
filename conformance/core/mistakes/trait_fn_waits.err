@@ -1,0 +1,1 @@
+10:9 P0818 `work` is one of `Busy`'s functions, and a trait's function can't `wait`.

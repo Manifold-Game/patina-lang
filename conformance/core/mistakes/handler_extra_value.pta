@@ -1,0 +1,7 @@
+// Events: a handler names no more values than its event gives (P0502).
+
+actor Bell {
+    event rung(times: int)
+
+    on rung(times: int, loud: bool) {}
+}

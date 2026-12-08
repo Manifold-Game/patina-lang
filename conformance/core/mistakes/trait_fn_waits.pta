@@ -1,0 +1,12 @@
+// Traits: a trait's function can't wait (P0818), in the trait or where a unit offers
+// it.
+
+trait Busy {
+    fn work()
+}
+
+actor Mill: Busy {
+    fn work() {
+        wait 1s
+    }
+}

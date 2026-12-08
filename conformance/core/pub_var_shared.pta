@@ -1,0 +1,26 @@
+// Units (C3): `pub var` opts out of the owner's rule: any unit of its mod changes it,
+// through `needs`. The getter and the setter are functions the core makes, run the
+// same on every tier.
+
+actor Hinge {
+    pub var open = false
+    pub var turns = 0
+
+    pub fn toggle() {
+        open = !open
+    }
+}
+
+actor Door {
+    needs hinge: Hinge
+
+    on start {
+        hinge.toggle()
+        hinge.toggle()
+        hinge.toggle()
+        hinge.turns = 5
+        hinge.turns += 1
+        let open = if hinge.open { "open" } else { "shut" }
+        print("{open}, turned {hinge.turns}")
+    }
+}

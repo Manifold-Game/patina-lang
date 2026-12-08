@@ -27,7 +27,7 @@ pub mod run;
 
 use std::sync::Arc;
 
-use patina_backend::PreludeSource;
+use patina_backend::{HostBackend, PreludeSource};
 use patina_host::{HostBundle, WitSources};
 use patina_interp::front::Front;
 use patina_link::generic::GenericBackend;
@@ -85,14 +85,16 @@ impl ToyHost {
     }
 
     /// The front end over the toy prelude, with no rules of the host's own and the
-    /// generic backend's limits: what the interpreter tier compiles a script with,
+    /// generic backend's limits and the members it says read: what the interpreter tier compiles a script with,
     /// refusing what the build refuses.
     pub fn front(self) -> Front {
+        let backend = self.backend();
         Front::new(
             PRELUDE,
             self.bundle().description.surface,
             Arc::new(DataOnlyDialect),
         )
-        .with_limits(self.backend().limits().clone())
+        .with_limits(backend.limits().clone())
+        .with_reads(&backend.prelude())
     }
 }

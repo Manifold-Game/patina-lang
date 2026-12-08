@@ -13,6 +13,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use patina_host::BindingId;
 use patina_ir::frame::{self, FrameLayout};
 use patina_ir::lower::{Lowered, lower_body};
 use patina_ir::{Module, runtime};
@@ -43,6 +44,9 @@ pub struct Front {
     /// What each unit's `upgrade(old)` may read, by unit: the old fields a build
     /// found in its shape ledger ([`Front::with_upgrade_reads`]).
     upgrade_reads: BTreeMap<String, Vec<(String, Ty)>>,
+    /// Which of the host's bindings code that computes only may call, as the
+    /// host's backend says ([`Front::with_reads`]).
+    reads: Vec<(BindingId, bool)>,
 }
 
 impl std::fmt::Debug for Front {
@@ -77,7 +81,17 @@ impl Front {
             assets: Assets::default(),
             limits: Limits::default(),
             upgrade_reads: BTreeMap::new(),
+            reads: Vec::new(),
         }
+    }
+
+    /// This front end, letting code that computes only call what the host's
+    /// backend says reads (`prelude`, the backend's own, read from the same text):
+    /// without it every host member counts as a change, as no backend has said
+    /// otherwise, where the build lets a struct's function ask the host's `store`.
+    pub fn with_reads(mut self, prelude: &HostPrelude) -> Self {
+        self.reads = prelude.all_members().map(|m| (m.id, m.reads)).collect();
+        self
     }
 
     /// This front end, giving each unit's `upgrade(old)` the old fields `reads`
@@ -149,6 +163,7 @@ impl Front {
             src,
             assets,
             &self.upgrade_reads,
+            &self.reads,
         )
     }
 }
@@ -301,9 +316,13 @@ fn typed(
     src: &str,
     assets: &Assets,
     upgrade_reads: &BTreeMap<String, Vec<(String, Ty)>>,
+    reads: &[(BindingId, bool)],
 ) -> Typed {
     let (mut prelude, prelude_diags) = patina_sema::prelude::read(prelude_text, surface);
     prelude.limits = limits.clone();
+    for (id, r) in reads {
+        prelude.set_reads(*id, *r);
+    }
     assert!(
         prelude_diags.iter().all(|d| !d.is_error()),
         "the prelude: {prelude_diags:?}"
@@ -314,6 +333,8 @@ fn typed(
         .iter()
         .map(|e| Diagnostic::error(e.code, e.range, e.message.clone()))
         .collect();
+    // A mark is an interface's: the checker works out what one says (P0234).
+    diagnostics.extend(patina_sema::interface::marks::in_scripts(&parse.tree));
     let conserved = patina_sema::items::conserved_of(&parse.tree, prelude.words());
     prelude.conserved_names = conserved.clone();
     for (_, d) in patina_sema::prelude::declare_types(&mut prelude, &[(FILE, &parse.tree)]) {
@@ -337,13 +358,31 @@ fn typed(
         .iter()
         .map(|a| (a.name.clone(), a.name_range, FILE.to_string()))
         .collect();
+    // Each unit's key, as a build keys it in the mod's namespace (here the one a
+    // lone script's mod has, `game`): what `self` passed where a trait the unit
+    // offers is wanted names [the owner's decision, 2026-12-05].
+    for u in &items.units {
+        let key = format!("game:{}", patina_sema::items::snake(&u.name));
+        prelude.unit_keys.insert(u.name.clone(), key);
+    }
     let mut units: Vec<UnitSig> = items.units.clone();
+    // The mod-wide passes, in the database's order (`Db::build`).
+    for (_, d) in patina_sema::items::glue_targets(&prelude, &mut units) {
+        diagnostics.push(d);
+    }
     for (_, d) in patina_sema::items::unit_params(&prelude, &mut units) {
         diagnostics.push(d);
     }
     // What each unit leaves to its traits' defaults is its own function, with
     // the trait's code [X3].
     patina_sema::items::offered_defaults(&prelude, &mut units);
+    for (_, d) in patina_sema::items::scope_events(&prelude, &mut units) {
+        diagnostics.push(d);
+    }
+    // What another entity's code reads of a unit's vars is a function of that unit
+    // [C3]; a call made on what a run has just spawned is one of its own [T1].
+    patina_sema::items::remote_reads(&[&parse.tree], prelude.words(), &mut units);
+    patina_sema::items::held_calls(&[(FILE, &parse.tree)], &prelude, &mut units);
     for (_, d) in patina_sema::items::check_mod(&prelude, &units, &conserved_ranges, dialect) {
         diagnostics.push(d);
     }
@@ -356,6 +395,13 @@ fn typed(
     );
     patina_sema::items::mark_waits(&mut units);
     patina_sema::items::waiting_timers(&mut units);
+    patina_sema::items::placed_things(&prelude, &mut units);
+    for (_, d) in patina_sema::items::event_values(&prelude, &mut units) {
+        diagnostics.push(d);
+    }
+    for (_, d) in patina_sema::items::trait_waits(&prelude, &units) {
+        diagnostics.push(d);
+    }
     for c in &mut units {
         if let (Some(u), Some(reads)) = (&mut c.upgrade, upgrade_reads.get(&c.name)) {
             u.old_fields = reads.clone();
@@ -402,6 +448,18 @@ fn typed(
             }
         }
         for (fi, f) in comp.fns.iter().enumerate() {
+            // A held call's function, and what reads or changes a `pub var` for
+            // another unit: bodies the core makes, as the build does [C3].
+            if let Some(call) = &f.held {
+                if let Some(body) = patina_sema::made::held(ci, comp, fi, call, &units, &prelude) {
+                    bodies.push((ci, body, false));
+                }
+                continue;
+            }
+            if let Some(got) = f.getter {
+                bodies.push((ci, patina_sema::made::getter(ci, comp, fi, got), false));
+                continue;
+            }
             if let Some(d) = &f.default_of {
                 // The trait's own function: the script declares the trait.
                 let fs = sf
@@ -447,6 +505,31 @@ fn typed(
     };
     for (ci, _, body) in made {
         bodies.push((ci, body, false));
+    }
+    // A struct's functions compute only, and so does what a trait's function that
+    // doesn't act promises [H3; rung 13], as the database checks them.
+    {
+        let purity_in: Vec<patina_sema::purity::BodyIn<'_>> = bodies
+            .iter()
+            .filter_map(|(ci, body, _)| match body_ref(&units[*ci], body) {
+                patina_sema::BodyRef::Fn(fi) => Some(patina_sema::purity::BodyIn {
+                    unit: *ci,
+                    func: fi,
+                    body,
+                    file: FILE,
+                }),
+                _ => None,
+            })
+            .collect();
+        let remote = patina_sema::purity::Remote {
+            deps: &[],
+            in_read: false,
+        };
+        let purity = patina_sema::purity::Purity::of(&units, &prelude, &purity_in, remote);
+        let texts = BTreeMap::from([(FILE.to_string(), src.to_string())]);
+        diagnostics.extend(patina_sema::purity::check_structs(
+            &purity, &units, &prelude, &texts,
+        ));
     }
     Typed {
         src: src.to_string(),

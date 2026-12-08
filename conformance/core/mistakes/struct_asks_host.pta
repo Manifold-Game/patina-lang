@@ -1,0 +1,12 @@
+// Structs (H3): a struct's functions compute only. Asking the host's `store` reads,
+// but `set` on it is a change, P0491 at the call that changes, on the interpreter as
+// in the build.
+
+struct Tally {
+    n: int
+
+    fn keep() -> int {
+        store.set("n", value: n)
+        return n
+    }
+}

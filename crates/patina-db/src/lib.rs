@@ -124,114 +124,6 @@ fn saved_cases(kind: &str) -> Option<Vec<String>> {
     Some(inner.split('|').map(str::to_string).collect())
 }
 
-/// The body of a held call's function ([`patina_sema::FnSig::held`]): the call, on
-/// the entity it is given, with the values it is given.
-fn held(
-    ci: usize,
-    comp: &UnitSig,
-    fi: usize,
-    call: &patina_sema::Held,
-    units: &[UnitSig],
-    prelude: &patina_sema::HostPrelude,
-) -> Option<TypedBody> {
-    use patina_sema::thir::{BodyKind, Expr, ExprKind, Local, LocalId, Stmt};
-    use patina_sema::{Held, Ty};
-    let f = &comp.fns[fi];
-    let range = patina_syntax::TextRange::empty(f.name_range.start);
-    let locals: Vec<Local> = f
-        .params
-        .iter()
-        .map(|p| Local {
-            name: p.name.clone(),
-            ty: p.ty,
-            mutable: false,
-            range,
-        })
-        .collect();
-    let params: Vec<LocalId> = (0..locals.len() as u32).map(LocalId).collect();
-    let local = |i: usize| Expr {
-        kind: ExprKind::Local(LocalId(i as u32)),
-        ty: f.params[i].ty,
-        range,
-    };
-    let args: Vec<Expr> = (1..f.params.len()).map(local).collect();
-    let made = match call {
-        Held::Unit { unit, func } => {
-            let (target, c) = units
-                .iter()
-                .enumerate()
-                .find(|(_, c)| c.is_attached() && c.name == *unit)?;
-            let (func, sig) = c.func(func)?;
-            Expr {
-                kind: ExprKind::RemoteCall {
-                    entity: Box::new(local(0)),
-                    unit: target as u16,
-                    func,
-                    qualified: sig.qualified.clone(),
-                    args,
-                    fails: None,
-                    waits: None,
-                },
-                ty: Ty::Unit,
-                range,
-            }
-        }
-        Held::Host { part, func } => {
-            let mut on = local(0);
-            if let Some(part) = part {
-                let m = prelude.member(prelude.carrier(), part)?;
-                on = Expr {
-                    kind: ExprKind::HostCall {
-                        binding: m.id,
-                        receiver: Box::new(on),
-                        args: Vec::new(),
-                        missing: None,
-                    },
-                    ty: m.result,
-                    range,
-                };
-            }
-            let m = prelude.member(on.ty, func)?;
-            // The last parameters it does not hold default to `none`.
-            let mut args = args;
-            for p in m.params.iter().skip(args.len()) {
-                args.push(Expr {
-                    kind: ExprKind::None,
-                    ty: p.ty,
-                    range,
-                });
-            }
-            Expr {
-                kind: ExprKind::HostCall {
-                    binding: m.id,
-                    receiver: Box::new(on),
-                    args,
-                    missing: m
-                        .target
-                        .is_none()
-                        .then(|| format!("this host has no `{func}`")),
-                },
-                ty: Ty::Unit,
-                range,
-            }
-        }
-    };
-    Some(TypedBody {
-        qualified: f.qualified.clone(),
-        unit: comp.name.clone(),
-        unit_index: ci as u16,
-        kind: BodyKind::Fn,
-        event: String::new(),
-        locals,
-        params,
-        ret: Ty::Unit,
-        fails: None,
-        stmts: vec![Stmt::Expr(made)],
-        range,
-        header: range,
-    })
-}
-
 /// What each dependency's surface declares `pub`, by mod: what an `import` may name
 /// [D6, X1].
 fn surface_names(
@@ -260,81 +152,6 @@ fn surface_names(
         }
     }
     out
-}
-
-/// The body of the function that reads a var for another entity's code
-/// ([`patina_sema::FnSig::getter`]): it gives the var back.
-fn getter(ci: usize, comp: &UnitSig, fi: usize, got: patina_sema::Got) -> TypedBody {
-    use patina_sema::thir::{BodyKind, ConservedUse, Expr, ExprKind, Local, LocalId, Place, Stmt};
-    let f = &comp.fns[fi];
-    let range = patina_syntax::TextRange::empty(f.name_range.start);
-    // The function that changes a `pub var` for another unit of its mod: the
-    // var, changed by its one value as an assignment in its own code would [C3].
-    if let patina_sema::Got::Set(var, op) = got {
-        let ty = f.params.first().map_or(patina_sema::Ty::Error, |p| p.ty);
-        return TypedBody {
-            qualified: f.qualified.clone(),
-            unit: comp.name.clone(),
-            unit_index: ci as u16,
-            kind: BodyKind::Fn,
-            event: String::new(),
-            locals: vec![Local {
-                name: "value".into(),
-                ty,
-                mutable: false,
-                range,
-            }],
-            params: vec![LocalId(0)],
-            ret: patina_sema::Ty::Unit,
-            fails: None,
-            stmts: vec![Stmt::Assign {
-                place: Place::Var(var),
-                op,
-                value: Expr {
-                    kind: ExprKind::Local(LocalId(0)),
-                    ty,
-                    range,
-                },
-                range,
-            }],
-            range,
-            header: range,
-        };
-    }
-    let kind = match got {
-        // An amount is read as how much its cell holds [O7].
-        patina_sema::Got::Var(i) if matches!(comp.vars[i].ty, patina_sema::Ty::Conserved(_)) => {
-            ExprKind::ConservedVar {
-                op: ConservedUse::Value,
-                var: i,
-                name: comp.vars[i].name.clone(),
-                args: Vec::new(),
-            }
-        }
-        patina_sema::Got::Var(i) | patina_sema::Got::Set(i, _) => ExprKind::Var(i),
-        patina_sema::Got::Setting(i) => ExprKind::Setting(i),
-    };
-    TypedBody {
-        qualified: f.qualified.clone(),
-        unit: comp.name.clone(),
-        unit_index: ci as u16,
-        kind: BodyKind::Fn,
-        event: String::new(),
-        locals: Vec::new(),
-        params: Vec::new(),
-        ret: f.ret,
-        fails: None,
-        stmts: vec![Stmt::Return {
-            value: Some(Expr {
-                kind,
-                ty: f.ret,
-                range,
-            }),
-            range,
-        }],
-        range,
-        header: range,
-    }
 }
 
 /// The body of a handler whose code waits: it starts the function its code became,
@@ -1870,7 +1687,7 @@ impl Db {
             }
             for (fi, f) in comp.fns.iter().enumerate() {
                 if let Some(call) = &f.held {
-                    if let Some(body) = held(ci, comp, fi, call, &units, &prelude) {
+                    if let Some(body) = patina_sema::made::held(ci, comp, fi, call, &units, &prelude) {
                         bodies.push((ci, BodyRef::Fn(fi), body, comp.file.clone()));
                     }
                     continue;
@@ -1879,7 +1696,7 @@ impl Db {
                     bodies.push((
                         ci,
                         BodyRef::Fn(fi),
-                        getter(ci, comp, fi, got),
+                        patina_sema::made::getter(ci, comp, fi, got),
                         comp.file.clone(),
                     ));
                     continue;

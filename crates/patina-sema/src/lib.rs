@@ -19,6 +19,7 @@ pub mod interval;
 pub mod items;
 pub mod kinds;
 pub mod limits;
+pub mod made;
 pub mod prelude;
 pub mod purity;
 pub mod remote_starts;
