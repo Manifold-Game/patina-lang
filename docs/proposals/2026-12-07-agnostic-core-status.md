@@ -84,6 +84,15 @@ What the stages built, in order:
   a fence on the host it names, with the data files and assets a mod folder would hold.
   57 of the 72 codes with no example gained one (47 on the net host, 10 on the toy,
   whose lines were stale); 15 are left, each with its reason.
+- **Stage 22b: calls and waits across carriers.** On a host of instances that routes
+  calls (`guest.mods.call`), a call onto another carrier's unit goes through the host,
+  which serves it in a run of its own about that handle: the function may wait, start
+  a task and `emit` there, each on its own carrier. With `guest.tasks.signals`, a
+  waiting call onto another carrier answers the caller from a task on it, and a wait
+  for another carrier's event is woken by the run that raises it. The net host's
+  runner (`crates/patina-net/src/run`) runs a mod on many nodes on the interpreter and
+  wasmi (a pool of instances, one for each depth of calls), and `conformance/net/`
+  holds each of these the same on those and on wasmtime.
 
 How a host plugs in:
 
@@ -94,8 +103,10 @@ How a host plugs in:
   canonical-ABI calls from WIT, an instance per handle, bounded memory, paused calls
   resumed by the host, events the host fires, and state carried by name into a new
   build, so a host swaps a running mod's code, and, with `guest.mods`, calls between
-  mods, traits across them and `if mod`, with `raise` and `hear` each other's events;
-  with `guest.tasks.signals`, waiting calls between mods; with `guest.random`,
+  mods, traits across them and `if mod`, with `raise` and `hear` each other's events,
+  and on a host of instances calls onto another carrier as runs of their own; with
+  `guest.tasks.signals`, waiting calls between mods and across carriers, and waits on
+  another carrier's events; with `guest.random`,
   `guest.find` and `guest.persist`, random numbers, finding carriers, and upgrades
   across releases; with `guest.transactions`, each run a transaction, a call into
   another mod part of the caller's; with `guest.ledger` (stage 19b), conserved amounts
@@ -105,8 +116,8 @@ How a host plugs in:
 
 ## Deferred, each with its plan
 
-- **Codes with no example.** 15 of the 273 (72 before stage 22, 86 before stage 17),
-  each with a line saying why, and none for want of a test host:
+- **Codes with no example.** 17 of the 273 (72 before stage 22, 86 before stage 17),
+  each with a line saying why:
   - the compiler's invariants (P0990, P0991) and the prelude's own errors (P0801 to
     P0803, P0823), which no mod writes;
   - text that can't hold it (P0100, a byte that isn't UTF-8) or that no one writes
@@ -114,19 +125,11 @@ How a host plugs in:
   - Manifold's own: its brains (P0487 to P0489), still in the core until their stage,
     and a rule only its dialect raises (P0514);
   - limits the generic backend's formats never reach: one saved part per unit (P0971),
-    65,535 releases (P0973), amounts in ledger cells rather than saved parts (P0975).
+    65,535 releases (P0973), amounts in ledger cells rather than saved parts (P0975);
+  - waits across carriers on a host of instances that carries no answers (P0980,
+    P0981): since stage 22b the net host carries them, and no test host keeps
+    instances without `guest.tasks.signals`.
 - **What a data-only host can't do yet** (the checker refuses each where it is written):
-  - *waits on another carrier's events, and waiting calls onto another carrier* (P0980,
-    P0981), and *starting or emitting inside a call onto another carrier* (P0990 at
-    link): stage 20's machinery carries all three, once a call onto another carrier
-    goes through the host as a call between mods does (`call` and `serve` with the
-    handle, the router keeping running-ness by mod and handle): the callee is then a run
-    of its own on its handle, with its own tasks and event queue, inside the caller's
-    transaction; a waiting call onto it answers with a key, as between mods; and a wait
-    on its event listens for a key of the handle and the event, which the host hands on
-    when the event is raised. Stage 22 built the host of instances to show them on (the
-    net host) but not its runner: the link's half and the runner's, file by file, are in
-    stage 22's log;
   - *moving a ledger's cells when a swap renames or drops the var that keeps an
     amount* (stage 19b): the cell stays under the old name, kept, not lost; a swap
     would hand the ledger the old and new names, as it carries the vars by name;

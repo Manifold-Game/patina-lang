@@ -254,7 +254,7 @@ toy host's `decisions` test checks every one.
   call are one nested run, undone together, however the failure is handled [decided by
   the owner, 2026-11-16; amends A2]. A run stopped by fuel metering is undone back to its
   last `wait`, and a paused call whose stretch fails is cancelled at that wait, so its
-  `defer`s run [accepted 2026-11-10]. <!-- proof: conformance conformance/core/fail_undoes.pta -->
+  `defer`s run [accepted 2026-11-10]. <!-- proof: conformance conformance/core/fail_undoes.pta; conformance conformance/net/carrier_fails.pta -->
 - A function that can fail can't `wait`, so its half-done state is never seen. <!-- proof: error P0807 -->
 - A fault while running, such as a value that must be there and isn't, fails the run
   and is reported with its file, its line and its reason. A data-only host hears it
@@ -291,7 +291,7 @@ toy host's `decisions` test checks every one.
 - `wait e` waits for an event and gives back its values: one as itself, several as
   named fields. If the thing being waited on goes away, the wait ends with `none`; a
   wait on an event that can't fail to come (the unit's own) is not optional. An event
-  raised before the wait began is not seen. <!-- proof: conformance conformance/core/wait_event.pta; conformance conformance/core/wait_fired.pta; test crates/patina-link/tests/generic_tasks.rs::a_wait_for_an_event_wakes_when_it_is_raised_across_saves -->
+  raised before the wait began is not seen. <!-- proof: conformance conformance/core/wait_event.pta; conformance conformance/core/wait_fired.pta; conformance conformance/net/carrier_event.pta; test crates/patina-link/tests/generic_tasks.rs::a_wait_for_an_event_wakes_when_it_is_raised_across_saves -->
 - `at_most: 2min` sets a time limit: `wait until` then gives `true` if the condition came
   true, and an event wait gives `none` if time ran out. `at_most:` works on `wait until`
   and an event wait only; a time, a call or a `wait first` races a time arm instead
