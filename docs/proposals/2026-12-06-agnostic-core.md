@@ -5297,3 +5297,203 @@ and rules; the errors README regenerated). The pin is not bumped. Nothing is pus
   nothing else. No case's output changed (no oracle case raises a message this pass
   reworded, prints a level, faults, or puts a quantity in a string), so no new baseline.
   Manifold was unlinked and its `Cargo.lock` put back.
+
+
+### Stage 22b: calls and waits across carriers, and the net host's runner (2026-12-08)
+
+Stage 22's deferred Goal 2, on the net host: the link's half and the runner's half of
+the plan in stage 22's log, built on `41af42c2` and rebased onto `0c0a8663` (the audit
+fixes; no conflicts), then three of the audit's leftovers (below).
+
+**The link's half** (`crates/patina-link/src/generic`):
+
+- **A call onto another carrier goes through the host** where the host keeps instances
+  and names `mods.call` (`calls/carriers.rs`, new). `CallAbi::own_calls` finds the
+  mod's own functions its code calls onto another carrier (`patina.remote.<q>`, the
+  bulk reads, and the mod's own trait offers of a trait it calls through); each gets a
+  `patina.remote.<q>` entry that calls `q` directly when the target is the run's own
+  handle, and otherwise calls the host (`CALL`) with the mod's own unit and function
+  ids and the target's handle. The call table's new `own` lines tell the router to
+  route those back to the same mod, and `serve` dispatches them as it dispatches
+  another mod's calls. `remote.rs` then makes only `has`, the bulk reads and the frame
+  no-ops (`Reach::through_host`): no in-module entry, so neither `start` nor `emit`
+  reaches `refuse_what_cant_run_inside` (the P0990 at link, lifted).
+- **The router keeps running-ness by mod and handle** (`Router::by_handle`,
+  `enter(m, handle)`, `depth()`), and refuses a call back into a run in progress on
+  the same handle or one further out; a router of singletons keys by mod alone.
+- **A waiting call onto another carrier** is lowered as `patina.remote.<F~begin>`,
+  whose entry answers `answer_key(unit, task, handle)` either way, and
+  `patina.remote_answer.<F>` reads the result (`own_answer_entry`), as between mods.
+- **A wait on another carrier's event** (`paused/waits.rs`): `ON_EVENT` and
+  `TAKE_EVENT` on an entity other than the run's own listen on
+  `carrier_event_key(handle, event)` (`patina_ir`, the top bit set); the link knows
+  statically which unit events some code waits for on another carrier
+  (`Events::carrier_waits`), and `hear_all` sends each of those, when raised, on the
+  raising handle's key with its bytes (`SIGNAL`).
+- **The run's place**: `RUN_HANDLE` and `RUN_CTX` (`patina_ir`) read two globals set
+  where a kept run begins (`RunPlace` in `link.rs`).
+- **Limits** (`generic::limits`): `CarrierCallWaits` is lacked unless the host declares
+  instances, `mods.call` and `tasks.signals`; `CarrierEventWaits` unless instances and
+  `tasks.signals`; the new `CarrierCallEffects` unless instances and `mods.call`.
+- **The checker** (`patina-sema`): `Lack::CarrierCallEffects` and
+  `purity::check_carrier_calls`, run by the database, refuse a call onto another
+  carrier whose code (or what it calls) starts a task or emits, on a host that runs it
+  inside the caller's run (P0984, naming what starts or emits and where). Purity's acts
+  gained `Act::Emit`.
+
+**The runner's half:**
+
+- `crates/patina-net/src/run`: a `Plan` (`// run: node 1 Ringer, node 2 Bell Lamp,
+  beats 8, reload 3, call 1 Ringer.report`), a `Schedule` (`on start`, `on beat`),
+  the `NodeTier` trait and `drive`, which reuses the toy's `Transcript` and `Stop`;
+  `build` (the database over `NetHost`, the build and the kept analysis).
+- The interpreter tier (`run/interp.rs`) is the toy's `InterpMods` on carriers: one
+  world for each node (`InterpMods::on_carriers`), the net's members as a `Profile`, a
+  find hook from the plan's nodes. The toy's interpreter gained the `Profile`/`Member`
+  table, per-world carriers (`Stub::carrier`, `Interp::carried`), and answers
+  `RUN_HANDLE`, `RUN_CTX` and another carrier's event waits.
+- The wasmi tier (`run/wasm.rs`, `run/wasm/imports.rs`): a pool of `POOL` (8)
+  instances, one for each depth of calls in progress; the host keeps each (part, node)
+  copy's bytes, each node's wake and listened keys, the outbox, and for each open
+  transaction what it may change.
+- The wasmtime tier (`tests/support/component.rs`), the same over the component.
+- `conformance/net/` (five programs, one transcript on all three tiers):
+  `carrier_wait` (a waiting call onto another node, two in flight, a reload between),
+  `carrier_event` (a wait on another node's event, alone and as an arm of `wait first`,
+  the same event of a third node's copy not waking it, a reload), `carrier_effects`
+  (start and emit inside a call onto another node, and onto the run's own node),
+  `carrier_fails` (a failed call onto another node undone alone; a caller that fails
+  after one undoes it too), `carrier_reenter` (a chain of calls through three nodes
+  that comes back to the first traps; a call on the run's own node runs inside it).
+- The net host: `find.all` (`world.all(Part)`), and its `group` role names a `Crew`
+  host type of its own.
+
+**Docs:** P0980's and P0981's entries say what a host of instances carries, their net
+examples now build, and each has a "No toy example" line; P0984's entry gained the
+carrier-effects case; P0990's needed no change (the checker refuses first, the link's
+refusal stays a second line). `hosts.md` (a host of instances that routes calls, a
+wait on another carrier's event, the can't-do list), the net README (no "waits across
+nodes", the runner), the status page (stage 22b, the deferred list, 17 codes with no
+example). Two decisions gained net proofs; `decision-proofs.md` regenerated
+(unchanged: its counts are by entry).
+
+**The audit's leftovers** (`E:/manifold-worktrees/patina-audit-2026-12-08/REPORT.md`):
+
+- **D1, a failed function's started task still ran.** A task started inside a call that
+  can fail now joins that call's transaction. `generic/marks.rs` (new) is a stack of
+  marks over a growing list's length, one per open nested run; the event queue uses it
+  as before, and the task table (`paused`) now keeps one too: a failed nested run cuts
+  the table back and takes back each dropped task's unit count of starts.
+  `host_inst` hands `RunBegin`/`RunEnd` to both. The interpreter's `Stub` drops the
+  tasks a failed nested run spawned. Probe: `conformance/core/fail_drops_task` (a task
+  started before the failing call and one after it run; the one inside doesn't).
+- **D4, `self` passed where a trait is wanted faulted.** The checker gives such a thing
+  the offer `fnv1a(<unit key>)`; the call ABI listed and served the unit by
+  `fnv1a("<mod>::<Unit>")`. The ABI's offer is now `calls::offer_id`, the key's hash, for
+  the table's `offer` lines, `own_offers` (so `trait_entry`'s compare), `trait_guard`
+  and the trait functions' serving lines; calls by name keep `unit_id`. A lone script's
+  interpreter tier now makes the call ABI's trait entries too (it had no stub). Probe:
+  `conformance/core/self_as_trait`.
+- **D35, a runtime fault named nothing.** `patina.host.fail_here` is made by
+  `generic/faults.rs` whenever the code calls it, and says its reason through
+  `guest.fault` before the trap; the interpreter tier says a line-0 fault's reason.
+  `deep_waits.out` now ends `: calls that wait are nested too deep (at most 32)`.
+- Also: `Router::route` indexed an unregistered running mod (a panic on the toy CLI's
+  lone mod); `generic_remote`'s carrier-effects test reads the checker's P0984.
+- Docs: `hosts.md` (the offer id; a runtime fault says its reason), `decisions.md`
+  (the two probes as proofs).
+
+**Calls made overnight:**
+
+1. **The router's key.** By (mod, handle) only on a router of instances
+   (`Router::by_handle`); a router of singletons normalizes the handle to 0, so the
+   toy's mods keep their mod-level re-entry rule unchanged.
+2. **`own` lines, not `serve-own`.** The table writes the mod's own carrier-called
+   functions as `own` lines; the router routes one only while its mod is the innermost
+   running, so no other mod can reach a function the mod didn't make `pub` to it.
+3. **A call on the run's own handle is direct.** The entry compares the target with
+   `RUN_HANDLE()` and calls the function on the run's frames: through the host it would
+   be a call back into a running (mod, handle), which the router refuses.
+4. **`RunPlace` globals** for the run's handle and frames, set where every kept run
+   begins, instead of passing them down: the remote entry is called from any depth of
+   the run's code.
+5. **The carrier-event set is static.** Only unit events that some `ON_EVENT` on an
+   entity other than the run's own waits for (a constant key) are sent; the
+   interpreter sends every waited event, which the hosts drop unheard, so no transcript
+   differs.
+6. **`GONE_ON` is a no-op on generic hosts.** They have no notice of a carrier going
+   away; a wait on a gone carrier's event waits on (deferred, below).
+7. **`Crew` is a `placed` host type**, as Manifold's `Team`; nothing else needed it.
+8. **`find.all` on the net host**, which every program needs to name another node.
+9. **Start and emit refused at P0984**, beside the other carrier reaches, with the
+   link's refusal kept for a host of instances with no `mods.call`; no new code.
+10. **The runners share the toy's**: the net crate depends on `patina-toy` (its outbox,
+    transcript, `Stop` and `InterpMods`), the toy's interpreter generalized by a
+    `Profile` and `on_carriers` rather than copied. The toy dev-depends on `patina-net`
+    for the reference test, a dev cycle Cargo allows; a shared runner crate can follow
+    if a third host needs one.
+11. **The lacks also require instances**, so a host of singletons stays refused at
+    P0984 first, consistently.
+12. **The built tiers keep a whole snapshot per transaction** (copies, wakes, listened
+    keys, outbox length), not the toy's per-mod `Entered`: the copies are the host's,
+    so a snapshot is all of it, and a test host needs nothing cheaper.
+13. **A fixed pool of 8 instances**; deeper nesting traps with its reason.
+14. **P0980 and P0981 show no refusal on a test host** ("No toy example."), instead of
+    a fixture host lacking only `tasks.signals`: a third host for one member is weight
+    with no other use. Codes with no example: 15 → 17.
+15. **The plan's words**: `node <handle> <Part>…` instead of `nodes N` and `add`, `beats`
+    for the net's beat, and no `fire` (the net fires no host events the programs need).
+16. **A never-guard follows the call's arity**: a callee in `framed_guards` is called
+    with the frame table first, so its guard is `remote_guard_never_framed_fn` (new;
+    `remote_guard_never_fn`, which Manifold calls, is unchanged). Found by
+    `carrier_reenter`.
+17. **The interpreter's reload is a no-op** (its worlds hold values); the built tiers
+    make fresh instances, the host keeping everything else.
+
+18. **One marks stack for both lists** (`generic::marks`), rather than a second copy
+    in `paused`: the event queue's code moved there unchanged.
+19. **A dropped task's start count is taken back**, so the next `start` gets the id it
+    would have had: undone means no trace, ids included. The interpreter's ids are its
+    own sequence and aren't taken back (no transcript shows them).
+20. **The offer is the unit key's hash**, the checker's value (and Manifold's type id),
+    not the ABI's `<mod>::<Unit>` hash: one value per thing on every host. A unit the
+    front gave no key (none does today) falls back to its `unit_id`, which no thing of
+    it can carry anyway.
+21. **The lone-script interpreter tier uses the call ABI's trait entries** rather than
+    a stub of its own, so the code it runs is what the built tiers run.
+22. **A runtime fault says its reason with no place.** The check runs in the task
+    runtime, which has no site of the call; naming it would need a site-to-line table
+    at run time, not built.
+
+**Deferred:**
+
+- A wait on the event of a carrier that goes away: generic hosts have no notice of it
+  (`GONE_ON`), so the wait doesn't end with `none` there.
+- Several mods on carriers in the net runner (it runs one mod; `mods.raise` is
+  dropped), and timers (`on every`) there.
+- Bevy declares instances without `tasks.signals` or `mods`, so its limits are as
+  before; it gains these when it declares them.
+
+**Commits** (on `exp/agnostic-core`, not pushed): `97a24b7f` ir, sema: names for a run's
+place and another carrier's events, and the carrier-effects check; `04053896` link:
+calls onto another carrier through the host, and waits on another carrier's events;
+`48358a81` net: the runner on many nodes, on three tiers, and conformance/net;
+`afd47740` docs: the status page's deferred list, and the decisions the net programs
+prove; `e3630f16` link: an own-line route asks only a registered mod; the
+carrier-effects test reads P0984; `d9206867` generic: audit D1, D4, D35; `6c2c749c`
+interp: the failed run's start marks are named in the core's own words; and this log.
+
+**Verification:**
+
+- `cargo test --workspace --no-fail-fast`: 115 test binaries, 575 passed, 0 failed, 0
+  ignored. (A first run stopped at `game_words`: the interpreter's new field said
+  `spawn`, one of Manifold's words; renamed.)
+- The toy's conformance (every core and mods program, three tiers), the net's
+  conformance (five programs, three tiers), `decisions`, `reference`: pass.
+- clippy `-D warnings` on patina-ir, -sema, -db, -interp, -link, -toy and -net
+  (`--tests`); `cargo fmt --all`; `split_tests --check`; `git diff --check`: clean.
+- The oracle, Manifold's release CLI (d6f9743) built on this core through
+  `tools/link-core.sh` (unlinked after, `Cargo.lock` restored): no difference in 261
+  cases against `baseline-7f714520.json` (its engine input is `engine-interop`
+  10a5124188, so the records compare on outputs only), and none against the capture
+  made before the rebase and the audit's leftovers.
