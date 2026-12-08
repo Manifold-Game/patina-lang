@@ -182,7 +182,7 @@ pub fn schedule(mods: &[(&str, Schedule)]) -> Schedule {
 pub fn written_as_mods(text: &str) -> bool {
     text.lines()
         .map(str::trim)
-        .find(|l| !l.is_empty() && !(l.starts_with("//") && !l.starts_with(MOD_LINE)))
+        .find(|l| l.starts_with(MOD_LINE) || (!l.is_empty() && !l.starts_with("//")))
         .is_some_and(|l| l.starts_with(MOD_LINE))
 }
 

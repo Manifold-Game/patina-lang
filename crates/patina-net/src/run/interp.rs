@@ -34,10 +34,14 @@ pub fn compile(analysis: &patina_db::Analysis) -> Result<ModCode, String> {
     })
 }
 
+/// Each node's handle and the parts it carries, by name, in the order made: shared
+/// with the find hook, which a node taken away leaves.
+pub type Nodes = Rc<RefCell<Vec<(u64, BTreeSet<String>)>>>;
+
 /// `world.all(Unit)` answered from `nodes`: every node that carries the unit, in
 /// the order they were made, a row of [`patina_ir::ENTITY_BYTES`] each (its handle,
 /// its lasting id, which is its handle, and no generation).
-pub fn find(nodes: Rc<RefCell<Vec<(u64, BTreeSet<String>)>>>) -> FindHook {
+pub fn find(nodes: Nodes) -> FindHook {
     Box::new(
         move |name: &str, _args: &[Val], mem: &mut Memory, heap: &mut u32| {
             let unit = name.strip_prefix("patina.query.unit.")?;
@@ -68,7 +72,7 @@ pub fn find(nodes: Rc<RefCell<Vec<(u64, BTreeSet<String>)>>>) -> FindHook {
 pub struct NetInterp<'c> {
     mods: InterpMods<'c>,
     /// Each node's handle and the parts it carries, by name: what finding answers.
-    named: Rc<RefCell<Vec<(u64, BTreeSet<String>)>>>,
+    named: Nodes,
 }
 
 impl<'c> NetInterp<'c> {
