@@ -285,7 +285,7 @@ fn inline(target: &str, v: &Json) -> Result<Inline, String> {
         Ok(Inline::Axis(axis as usize))
     } else if let Some(step) = three("step") {
         Ok(Inline::Step(step))
-    } else if let Some(d) = three("direction").filter(|d| d.iter().all(|x| x.abs() <= 1)) {
+    } else if let Some(d) = three("direction").filter(|d| d.iter().all(|x| (-1..=1).contains(x))) {
         Ok(Inline::Direction(d.map(|x| x as i8)))
     } else {
         Err(bad())

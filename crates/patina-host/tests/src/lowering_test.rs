@@ -66,6 +66,8 @@ fn an_inline_member_names_a_computation_the_core_knows() {
         r#"{ "members": { "t": { "inline": { "axis": 3 } } } }"#,
         r#"{ "members": { "t": { "inline": { "step": [1, 2] } } } }"#,
         r#"{ "members": { "t": { "inline": { "direction": [0, 2, 0] } } } }"#,
+        // The least i64 has no absolute value: refused, not a panic (found by the fuzzer).
+        r#"{ "members": { "t": { "inline": { "direction": [0, 0, -9223372036854775808] } } } }"#,
         r#"{ "members": { "t": { "anchors": ["first"] } } }"#,
     ] {
         assert!(read(bad).is_err(), "{bad}");
