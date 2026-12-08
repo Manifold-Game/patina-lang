@@ -2712,7 +2712,12 @@ impl Parser {
                     );
                     let at = TextRange::new(op.range.start, t.range.end);
                     self.error_coded_at(NOT_PATINA, at, message);
-                    return false;
+                    // The second sign is taken, in an error node, so the line has
+                    // one mistake.
+                    self.start(K::Error);
+                    self.bump();
+                    self.finish();
+                    return true;
                 }
                 let found = self.found();
                 self.error_here(format!("expected an expression, found {found}"));
