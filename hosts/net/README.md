@@ -22,7 +22,12 @@ The crate [`patina-net`](../../crates/patina-net) gives its bundle, backend and 
 
 A script's units are **parts** on **nodes**: a copy of each part on each node that
 carries it (`guest.instances`), so code reaches another node's parts
-(`if let d: Node with Door = n { d.Door.open() }`) and adds one (`n.add(Lamp)`).
+(`if let d: Node with Door = n { d.Door.open() }`) and adds one (`n.add(Lamp)`), and
+finds every node that carries one (`world.all(Door)`, `guest.find.all`). A call onto
+another node's part is routed through the host (`guest.mods.call`), a run of its own on
+that node: it may wait, start a task and `emit` there, and a paused call may wait for
+another node's event (`wait d.Door.opened`), carried between the runs as an answer
+(`guest.tasks.signals`).
 
 | Word | Class | What it shows |
 |---|---|---|
@@ -41,7 +46,8 @@ carries it (`guest.instances`), so code reaches another node's parts
 | `crew_kind` | group kind | a var shared with a crew (P0219) |
 
 Its prelude adds a member the host only sets (`node.glow`, P0226, P0227), an editor's
-placed `Anchor` (P0413), a trait the host takes as 16 bytes at most (`Tween`, P0427,
+placed `Anchor` (P0413), a `Crew` a setting holds by its lasting id (the
+`group` role), a trait the host takes as 16 bytes at most (`Tween`, P0427,
 P0851), a type called by name (`Batch.mint`, P0467), and a member it hasn't built
 (`log.keep()`, the warning P0905).
 
@@ -53,10 +59,6 @@ P0851), a type called by name (`Batch.mint`, P0467), and a member it hasn't buil
   would keep are refused where they are written (P0983, P0985).
 - **A store, snapshots and releases:** a host of instances keeps each copy's bytes
   itself, so it names no `guest.persist` or `guest.snapshot`, and runs no `upgrade`.
-- **Waits across nodes:** a call onto another node's part runs inside the caller's run,
-  so a function that waits there, and a wait on another node's event, are refused
-  (P0980, P0981). The plan to carry both, by routing such a call through `mods.call`
-  and `serve` with the node's handle, is in the agnostic-core proposal's stage 22 log.
 
 ## The guest
 
@@ -64,3 +66,11 @@ P0851), a type called by name (`Batch.mint`, P0467), and a member it hasn't buil
 calls (`resume(handle, now)`) and carries answers between runs (`signals`);
 `guest.mods` routes calls and events between mods; `guest.transactions` makes every run
 a transaction. [Writing a host](../../docs/hosts.md) says what each member does.
+
+## The runner
+
+`patina_net::run` runs a mod on the net host, on many nodes, in two tiers: the
+interpreter, a world for each node, and the core module on wasmi, a pool of instances
+over the host's copies, one for each depth of calls in progress. The conformance test
+(`crates/patina-net/tests/conformance.rs`) runs each program of `conformance/net/` on
+both and on the component itself (wasmtime), and holds the three to one transcript.

@@ -710,10 +710,15 @@ name = "patina-net"
 version = "0.0.0"
 dependencies = [
  "patina-backend",
+ "patina-db",
  "patina-host",
  "patina-interp",
+ "patina-ir",
  "patina-link",
  "patina-sema",
+ "patina-toy",
+ "wasmi",
+ "wasmtime",
 ]
 
 [[package]]

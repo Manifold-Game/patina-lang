@@ -32,6 +32,7 @@
       "rate": 10,
       "signals": { "send": "net:host/tasks#send", "listen": "net:host/tasks#listen", "deliver": "deliver" }
     },
+    "find": { "all": "net:host/find#all" },
     "mods": {
       "call": "net:host/mods#call",
       "serve": "serve",

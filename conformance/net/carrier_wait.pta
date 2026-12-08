@@ -1,0 +1,38 @@
+// A function that waits, called on another node's part: the caller's paused call
+// waits while a task on that node does the waiting, in that node's runs. When the
+// function returns, its result reaches the caller after that run, and the caller's
+// paused call resumes with it. Two calls are in flight at once, and both nodes keep
+// their tasks across a reload.
+// run: node 1 Ringer, node 2 Bell, beats 8, reload 3, call 1 Ringer.report
+part Bell {
+    var tolled = 0
+
+    pub fn toll(n: int) -> int {
+        log.line("bell tolls {n} at {clock.now()}")
+        wait 0.3s
+        tolled += n
+        log.line("bell tolled {n} at {clock.now()}")
+        return tolled
+    }
+}
+
+part Ringer {
+    var heard = 0
+
+    fn ring(n: int) {
+        let bells = world.all(Bell)
+        if let bell: Node with Bell = bells[0] {
+            log.line("ringer asks {n} at {clock.now()}")
+            let total = bell.Bell.toll(n)
+            heard += total
+            log.line("ringer heard {total} at {clock.now()}")
+        }
+    }
+
+    on start {
+        start ring(3)
+        start ring(4)
+    }
+
+    fn report() -> int => heard
+}

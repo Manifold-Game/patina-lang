@@ -1,0 +1,51 @@
+// A paused call waits for an event of a part on another node, and takes its values:
+// the node that raises it sends it to the host, which wakes the call on its own
+// node. Only that node's event wakes it, not the same event of another node's copy
+// of the part, and an arm of `wait first` may be one. The wait outlasts a reload.
+// run: node 1 Guard, node 2 Door, node 3 Door, beats 16, reload 4, call 1 Guard.report
+part Door {
+    var shift = 0
+    event opened(by: int)
+
+    pub fn delay(by: int) {
+        shift = by
+    }
+
+    on beat {
+        let now = clock.now()
+        if now == 3 + shift || now == 8 + shift {
+            emit opened(by: now)
+        }
+    }
+}
+
+part Guard {
+    var seen = 0
+
+    fn watch() {
+        let doors = world.all(Door)
+        if let d: Node with Door = doors[1] {
+            d.Door.delay(2)
+            log.line("guard waits at {clock.now()}")
+            let by = wait d.Door.opened ?? -1
+            seen += by
+            log.line("guard saw {by} at {clock.now()}")
+            let quick = wait first {
+                d.Door.opened => 1
+                0.3s => 2
+            }
+            log.line("guard: quick race won by {quick} at {clock.now()}")
+            let slow = wait first {
+                d.Door.opened => 1
+                1s => 2
+            }
+            log.line("guard: slow race won by {slow} at {clock.now()}")
+        }
+    }
+
+    on start {
+        start watch()
+    }
+
+    fn report() -> int => seen
+}

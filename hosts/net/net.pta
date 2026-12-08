@@ -40,6 +40,10 @@ host type Image: asset(image)
 // with a crew (`shared(Watch) var`) names a part whose key is one.
 host type CrewKind: asset(crew_kind)
 
+// One crew of peers. A setting holds one by its lasting id, as it holds an anchor,
+// but no editor places a crew (`host.json`'s `types.roles.group`).
+host type Crew: placed
+
 // A spot an editor marks in the world: a setting holds one the editor gives.
 host type Anchor: placed
 

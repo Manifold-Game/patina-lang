@@ -1,0 +1,54 @@
+// A call on another node's part that fails answers with its error's value, and only
+// that call is undone: the part's copy on that node is as it was before it, the
+// caller's own work stays. When the caller fails after such a call, the call is
+// undone with the caller's own work.
+// run: node 1 Shop, node 2 Bank, beats 1, call 1 Shop.report
+pub enum Short { broke }
+
+part Bank {
+    pub var cash = 5
+
+    pub fn take(n: int) -> int fails Short {
+        cash -= n
+        log.line("bank takes {n}")
+        if cash < 0 {
+            fail .broke
+        }
+        return cash
+    }
+}
+
+part Shop {
+    var bought = 0
+
+    fn both() -> int fails Short {
+        let banks = world.all(Bank)
+        if let b: Node with Bank = banks[0] {
+            bought += 1
+            let left = b.Bank.take(1) ?? -1
+            log.line("the bank has {b.Bank.cash} inside")
+            fail .broke
+        }
+        return 0
+    }
+
+    on start {
+        let banks = world.all(Bank)
+        if let b: Node with Bank = banks[0] {
+            let a = b.Bank.take(3) ?? -1
+            bought += 1
+            let c = b.Bank.take(4) ?? -1
+            log.line("{a} {c}, the bank has {b.Bank.cash}")
+            let d = both() ?? -1
+            log.line("{d}, the bank has {b.Bank.cash} after the failed call")
+        }
+    }
+
+    fn report() -> int {
+        let banks = world.all(Bank)
+        if let b: Node with Bank = banks[0] {
+            return b.Bank.cash * 10 + bought
+        }
+        return -1
+    }
+}

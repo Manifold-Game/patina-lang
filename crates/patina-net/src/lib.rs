@@ -22,6 +22,8 @@
 //!
 //! [`patina_toy`'s `ToyHost`]: https://github.com/Manifold-Game/patina-lang/tree/HEAD/crates/patina-toy
 
+pub mod run;
+
 use std::sync::Arc;
 
 use patina_backend::PreludeSource;
@@ -52,6 +54,13 @@ impl NetHost {
             packages: vec![("net".into(), vec![("net/net.wit".into(), WIT.into())])],
         };
         HostBundle::from_texts(HOST_JSON, None, None, wit).expect("the net host's bundle")
+    }
+
+    /// How many beats make a second (`guest.tasks.rate`): what a `wait 1s` waits,
+    /// in beats.
+    pub fn rate(self) -> i64 {
+        let tasks = self.bundle().description.guest.and_then(|g| g.tasks);
+        i64::from(tasks.expect("the net host resumes paused calls").rate)
     }
 
     /// The prelude, as the compiler and the language server name it.

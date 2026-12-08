@@ -47,6 +47,13 @@ interface tasks {
     listen: func(handle: u64, keys: list<u64>);
 }
 
+/// Finding nodes. The module calls this; scripts never do.
+interface find {
+    /// Every node that carries the part `unit`, in the order they were made: what
+    /// `world.all(Door)` finds.
+    all: func(unit: string) -> list<u64>;
+}
+
 /// Mods running together, and parts on other nodes. The module calls these;
 /// scripts never do. Every value crosses as patina-wire 1 bytes.
 interface mods {
@@ -77,6 +84,7 @@ world net-guest {
     import batch;
     import instances;
     import tasks;
+    import find;
     import mods;
     import transactions;
     export run: func(entry: string, handle: u64) -> s64;
