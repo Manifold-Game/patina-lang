@@ -471,6 +471,48 @@ format (a build before stage 14) reads as none: every var starts again, once.
 The toy swaps code in its conformance programs (`swap 4` in a plan; the program's next
 version after a line `// next version`), and the Bevy host with `PatinaControl::swap`.
 
+## Mods that call each other across languages
+
+A mod calls another mod's `pub` functions as it calls its own, checked at build time,
+whichever language each is written in. Four things make that work, and the first three
+are the core's, the same on every host:
+
+- **The interface.** Each mod ships its public surface as Patina declarations: its `pub`
+  types and the signatures of its `pub` functions, with marks that say what the code
+  promises (`@computes_only`, `@waits`). A Patina build writes it into the component's
+  `patina:interface` custom section; a mod with no code, such as a contract mod of shared
+  types, ships it as `interface.pta` beside its manifest. A dependent's build reads it, so
+  a call into another mod is checked like any call, and a new release is graded against
+  the last one. [Interfaces](reference/interfaces.md) is the format.
+- **The value encoding.** Arguments, results and failures cross as bytes in
+  [`patina-wire 1`](reference/value-encoding.md). The `patina-wire` crate encodes and
+  decodes it in Rust, with `#[derive(Wire)]` for structs and enums; a host's own value
+  types are encoded as its profile's `wire` lists say.
+- **The signature hash.** Caller and callee agree on a function's shape by a hash of its
+  spelled signature ([Signatures](reference/signatures.md)); `#[derive(Spell)]` spells a
+  Rust type the way Patina's compiler does, so both sides compute the same hash.
+- **The call itself is the host's.** How a function is named across mods, how a call
+  finds its callee and what it may touch is the host's call ABI, built by its backend. A
+  data-only host doesn't link calls into another mod yet (P0984); Manifold's backend
+  does.
+
+A toolchain for another language joins in two directions:
+
+1. **It writes an interface** for the mods it builds: version 2 text whose header names
+   it as the producer (`producer=cargo-mod/0.3.1`), declaring only what a Patina run
+   doesn't have to keep (no conserved or unique values, no functions that wait, no
+   offered traits: P0235 to P0237). `patina interface check <file>` runs on it the checks
+   a dependent's build runs, for the toolchain's own tests.
+2. **It reads an interface** to call a Patina mod: it generates its language's types and
+   call stubs from the declarations, encoding with `patina-wire` and hashing the
+   signatures as the spec says.
+
+Manifold's engine is the worked case: its `cargo mod` writes a Rust mod's interface from
+`#[pub_fn]` functions and generates Rust bindings from a Patina mod's, so a Rust mod and
+a Patina mod call each other with no glue
+([Mixing Rust and Patina mods](https://github.com/Manifold-Game/manifold/blob/exp/agnostic-interop/docs/architecture/rust-and-patina.md);
+the design is [the mod-interfaces proposal](proposals/2026-12-07-mod-interfaces.md)).
+
 ## Beyond data: `Dialect` and `HostBackend`
 
 A host whose rules are tables needs neither trait. When it does:
