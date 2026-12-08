@@ -61,6 +61,11 @@ interface mods {
     /// What offers the trait `find` names (its key and shape, hashed), on `on` or on
     /// every handle: each one's handle and offering unit.
     things: func(find: u64, on: option<u64>) -> list<tuple<u64, u64>>;
+    /// An event other mods may hear (a `pub` event of a `pub` actor), raised about
+    /// `handle`: its id (`<mod>::<Actor>.<event>`, hashed) and its values' bytes.
+    /// The toy hands it, after the run that raised it ends, to the `hear` export of
+    /// each loaded mod whose call table says it hears it.
+    raise: func(event: u64, handle: u64, payload: list<u8>);
 }
 
 /// The toy's ledger: where a mod's stocks (its conserved amounts: `stock Coins`)
@@ -119,6 +124,9 @@ world toy-guest {
     /// Another mod's call of this one's function, as `mods.call` routes it: a run
     /// of its own, kept when it returns and undone when it fails.
     export serve: func(unit: u64, function: u64, handle: u64, args: list<u8>) -> result<list<u8>, list<u8>>;
+    /// Another mod's event, as `mods.raise` told it: its handlers here hear it, in
+    /// a run of their own.
+    export hear: func(event: u64, handle: u64, payload: list<u8>);
     /// Run the paused calls due at tick `now`.
     export resume: func(now: s64);
     /// The toy's event `event` happened, its values as `payload`'s bytes: its

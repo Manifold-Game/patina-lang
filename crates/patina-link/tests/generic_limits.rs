@@ -108,6 +108,7 @@ fn the_backend_says_what_it_cant_carry() {
         Lack::Random,
         Lack::Conserved,
         Lack::ModCalls,
+        Lack::ModEvents,
         Lack::OtherCarriers,
         Lack::Finding,
         Lack::FindingNear,

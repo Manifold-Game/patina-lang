@@ -1,0 +1,12 @@
+belt heard itself carry 1
+lamp lights for 1
+door heard the start carry 1; the belt has moved 0
+door saw the lamp light 1
+door starts
+belt carries 3
+belt heard itself carry 3
+door started
+lamp lights for 3
+door heard a call carry 3; the belt has moved 3
+door saw the lamp light 3
+= 4

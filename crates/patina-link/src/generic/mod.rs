@@ -92,7 +92,7 @@ mod tasks_load;
 mod traits;
 mod undo;
 
-pub use events::event_decoders;
+pub use events::{EventsBetween, event_decoders, event_table_lines};
 pub use keep::InstanceCalls;
 pub use paused::TaskCalls;
 pub use payload::Payload;
@@ -272,8 +272,8 @@ pub(super) struct Declared<'a> {
 
 /// What the generic backend can't carry for a host that declares `d`. Always: waits
 /// on another carrier's events ([`paused`] wakes a wait on the run's own carrier's
-/// events and on the events the host fires), vars beyond plain values, finding what
-/// offers a trait by distance, and hearing another mod's event. Conserved amounts and
+/// events and on the events the host fires), vars beyond plain values, and finding
+/// what offers a trait by distance. Conserved amounts and
 /// vars that keep a unique value without `guest.ledger`.
 /// On a host that keeps no instances, reaching a unit on another carrier (it keeps
 /// one copy of each unit); on one that does, or keeps no persisted vars, upgrades. Finding every carrier of a unit without
@@ -281,8 +281,9 @@ pub(super) struct Declared<'a> {
 /// `guest.random`. Code that pauses on a host with no `guest.tasks`, and `print` on
 /// one with no `guest.print`. A persisted var is kept only of the type
 /// `guest.persist` loads, and none without it. Calls into another mod without
-/// `guest.mods.call`, `if mod` without `guest.mods.loaded`, and finding what offers a
-/// trait without `guest.mods.things`. The checker refuses each where it is written,
+/// `guest.mods.call`, `if mod` without `guest.mods.loaded`, finding what offers a
+/// trait without `guest.mods.things`, and hearing another mod's event without
+/// `guest.mods.raise`. The checker refuses each where it is written,
 /// so none reaches [`link`] as its refusal.
 pub(super) fn limits(d: &Declared<'_>) -> Limits {
     let mut lacks: BTreeSet<Lack> = [

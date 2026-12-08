@@ -85,6 +85,8 @@ struct Host {
     dice: super::stage::Dice,
     /// The toy's ledger: where stocks are kept.
     ledger: Ledger,
+    /// What the runs sent past their mods, until the outermost run ends.
+    outbox: super::outbox::Outbox,
 }
 
 /// A body a name runs, and what it gives back.
@@ -126,6 +128,8 @@ pub struct Interp<'c> {
     units: &'c [UnitSig],
     /// The mod's index among the mods running together ([`mods`]); 0 alone.
     index: usize,
+    /// The events that cross between it and other mods: none alone.
+    crossing: mods::Crossing,
 }
 
 /// The prefix of an upgrade's old field's function, `patina.upgrade.old.<Unit>.<name>`
@@ -486,6 +490,7 @@ impl<'c> Interp<'c> {
             next_kept: Vec::new(),
             units,
             index,
+            crossing: mods::Crossing::default(),
         }
     }
 
@@ -626,14 +631,44 @@ impl<'c> Interp<'c> {
             for (body, takes) in self.heard.get(&event).cloned().unwrap_or_default() {
                 self.call(&body, &args[..takes])?;
             }
-            if self.waited.contains(&event) {
+            let told = self.crossing.told.get(&event).copied();
+            if self.waited.contains(&event) || told.is_some() {
                 let tys = self.values.get(&event).cloned().unwrap_or_default();
                 let bytes =
                     super::values::encode(&tys, &args, &self.world.m.mem).map_err(Stop::Broken)?;
-                let key = patina_host::fnv1a(event.as_bytes(), patina_host::FNV_OFFSET) as i64;
-                self.world.deliver(key, at, &bytes);
+                if self.waited.contains(&event) {
+                    let key = patina_host::fnv1a(event.as_bytes(), patina_host::FNV_OFFSET) as i64;
+                    self.world.deliver(key, at, &bytes);
+                }
+                // Told to the host for other mods, as `mods.raise` tells it.
+                if let Some(id) = told {
+                    self.host
+                        .borrow_mut()
+                        .outbox
+                        .send(super::outbox::Sent::Raised {
+                            from: self.index,
+                            event: id,
+                            handle: 0,
+                            payload: bytes,
+                        });
+                }
             }
         }
+    }
+
+    /// Another mod's event of id `event`, its values `payload`'s wire bytes, as the
+    /// built modules' `hear` takes it (about the toy's one spot, `_handle` 0): its
+    /// handlers here hear it, in a run of its own. An event the mod doesn't hear
+    /// does nothing.
+    fn hear_foreign(&mut self, event: u64, _handle: u64, payload: &[u8]) -> Result<(), Stop> {
+        let Some((name, tys)) = self.crossing.heard.get(&event).cloned() else {
+            return Ok(());
+        };
+        self.transaction(|me| {
+            let vals = super::values::decode(&tys, payload, &mut me.world).map_err(Stop::Broken)?;
+            let at = me.world.log_len();
+            me.hear_from(VecDeque::from([(name, vals, at)]))
+        })
     }
 
     /// The host's event `event`, fired with the values `payload` holds: its

@@ -110,7 +110,12 @@ impl Router {
             let Some(from) = self.index(&hear.module) else {
                 continue;
             };
-            match self.mods[from].1.raises.iter().find(|r| r.event == hear.event) {
+            match self.mods[from]
+                .1
+                .raises
+                .iter()
+                .find(|r| r.event == hear.event)
+            {
                 None => {
                     return Err(format!(
                         "`{id}` hears `{}`, which `{}` doesn't raise",

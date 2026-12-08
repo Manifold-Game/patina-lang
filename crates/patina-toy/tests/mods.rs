@@ -73,15 +73,15 @@ fn transcript(src: &str) -> Result<String, String> {
     }
     let mut compiled = Vec::new();
     for (spec, analysis) in specs.iter().zip(mods::analyse_all(&specs, &render)?) {
-        let (c, table) = compile_mod(&analysis).map_err(|r| match r {
+        let code = compile_mod(&analysis).map_err(|r| match r {
             Refused::Mistakes(d) => format!("the front end: {}", render(&spec.text, &d)),
             Refused::Broken(e) => format!("the interpreter tier: {e}"),
         })?;
-        compiled.push((spec.id.clone(), c, table));
+        compiled.push(code);
     }
-    for ((_, _, mine), built) in compiled.iter().zip(&tables) {
+    for (mine, built) in compiled.iter().zip(&tables) {
         assert_eq!(
-            mine, built,
+            &mine.table, built,
             "the interpreter makes the call table the build makes"
         );
     }
@@ -104,7 +104,7 @@ fn transcript(src: &str) -> Result<String, String> {
 
     let worlds: Vec<_> = (compiled.into_iter().enumerate())
         .filter(|(i, _)| loaded.contains(i))
-        .map(|(_, (id, c, _))| (id, c))
+        .map(|(_, code)| code)
         .collect();
     let mut interp = InterpMods::new(&worlds, router.clone(), BTreeMap::new());
     let one = run::drive(&mut interp, &schedule, &plan)?;

@@ -94,7 +94,8 @@ pub fn event_id(mod_id: &str, unit: &str, event: &str) -> u64 {
 /// the mods that hear it agree on, as a call's signature is.
 pub fn event_signature(prelude: &HostPrelude, name: &str, values: &[Ty]) -> u64 {
     let spelled: Vec<String> = values.iter().map(|t| spelled(prelude, *t)).collect();
-    fnv(&format!("event {name}({})", spelled.join(", ")))
+    let spelled: Vec<&str> = spelled.iter().map(String::as_str).collect();
+    TraitShape::new().event(name, &spelled).hash()
 }
 
 /// The hash a call's [`signature`] is kept by in a [`CallTable`]: a function that

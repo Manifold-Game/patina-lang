@@ -81,7 +81,7 @@ pub(super) fn link(be: &GenericBackend, input: &LinkInput<'_>) -> Result<Linked,
     m.functions.extend(prints);
     let upgrades = releases::functions(&mut m, units, be.guest.persist.as_ref());
     m.functions.extend(upgrades);
-    let between = events::Between {
+    let between = events::EventsBetween {
         mod_id: input.mod_id,
         foreign: input.foreign,
         carried: be.mods.raise.is_some(),
@@ -136,7 +136,7 @@ pub(super) fn link(be: &GenericBackend, input: &LinkInput<'_>) -> Result<Linked,
         None => calls::CallTable::default(),
     };
     if be.mods.raise.is_some() {
-        (table.raises, table.hears) = events.table(input.prelude, units, &between);
+        (table.raises, table.hears) = events::event_table_lines(input.prelude, units, &between);
     }
     // What code that reaches another carrier's units calls.
     let reach = remote::Reach {

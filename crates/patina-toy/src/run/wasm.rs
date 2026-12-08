@@ -16,6 +16,8 @@
 //! `mods.call` is routed by the [`Router`] to the instance that serves it, whose
 //! `serve` runs inside the call; `mods.loaded` and `mods.things` are the router's
 //! answers. A call back into a mod that is running traps, and so does the caller.
+//! What a run sends past its mod (`mods.raise`) waits in the [`Outbox`] until the
+//! outermost run ends, then goes to each mod that hears it, through its `hear`.
 //!
 //! The module begins and ends each run's transaction of the toy's ledger itself
 //! (`ledger.begin`, `ledger.end`); a run that traps leaves it open, and this tier
@@ -27,6 +29,7 @@ use patina_link::generic::calls::Router;
 use wasmi::{Caller, Engine, Extern, Linker, Memory, Module, Store, TypedFunc};
 
 use super::ledger::Ledger;
+use super::outbox::{Outbox, Sent};
 use super::{Stop, Tier};
 
 /// `serve(unit, function, handle, args, len) -> answer`: the core function of a
@@ -41,6 +44,8 @@ struct Exports {
     run: TypedFunc<(i32, i32), i64>,
     resume: TypedFunc<i64, ()>,
     fire: TypedFunc<(i32, i32, i32, i32), ()>,
+    /// `hear(event, handle, payload, len)`: another mod's event.
+    hear: TypedFunc<(i64, i64, i32, i32), ()>,
     serve: Option<Serve>,
     save_state: TypedFunc<(), i32>,
     load_state: TypedFunc<(i32, i32), ()>,
@@ -62,6 +67,8 @@ struct Host {
     /// ([`Ledger::cell`]).
     ledger: Ledger,
     prefixes: Vec<String>,
+    /// What the runs sent past their mods, until the outermost run ends.
+    outbox: Outbox,
 }
 
 /// The core modules, instantiated.
@@ -410,6 +417,22 @@ fn linker(engine: &Engine, i: usize) -> Result<Linker<Host>, String> {
         )
         .map_err(wrap)?;
     linker
+        .func_wrap(
+            MODS,
+            "raise",
+            move |mut c: Caller<'_, Host>, event: i64, handle: i64, p: i32, n: i32| {
+                let payload = bytes(&c, p, n)?;
+                c.data_mut().outbox.send(Sent::Raised {
+                    from: i,
+                    event: event as u64,
+                    handle: handle as u64,
+                    payload,
+                });
+                Ok(())
+            },
+        )
+        .map_err(wrap)?;
+    linker
         .func_wrap(MODS, "loaded", |c: Caller<'_, Host>, p: i32, n: i32| {
             let name = text(&c, p, n)?;
             Ok(i32::from(c.data().router.loaded(&name)))
@@ -454,6 +477,7 @@ fn instantiate(engine: &Engine, cores: &[Vec<u8>], host: Host) -> Result<Store<H
             run: export("run")?.typed(&st).map_err(typed)?,
             resume: export("resume")?.typed(&st).map_err(typed)?,
             fire: export("fire")?.typed(&st).map_err(typed)?,
+            hear: export("hear")?.typed(&st).map_err(typed)?,
             serve,
             save_state: export("save-state")?.typed(&st).map_err(typed)?,
             load_state: export("load-state")?.typed(&st).map_err(typed)?,
@@ -490,6 +514,7 @@ impl Wasm {
             dice: super::stage::Dice::default(),
             ledger: Ledger::default(),
             prefixes: mods.iter().map(|(id, _)| id.clone()).collect(),
+            outbox: Outbox::default(),
         };
         Ok(Wasm {
             store: instantiate(&engine, &cores, host)?,
@@ -509,8 +534,21 @@ impl Wasm {
         Ok(w)
     }
 
-    /// Mod `m`'s export `f`, called as a run of the mod's: the router told it runs.
+    /// Mod `m`'s export `f`, called as a run of the mod's, then what the runs sent
+    /// handed on ([`Wasm::hand_on`]).
     fn in_run<T>(
+        &mut self,
+        m: usize,
+        f: impl FnOnce(&mut Store<Host>, &Exports) -> Result<T, wasmi::Error>,
+    ) -> Result<T, Stop> {
+        let v = self.one_run(m, f)?;
+        self.hand_on()?;
+        Ok(v)
+    }
+
+    /// Mod `m`'s export `f`, called as a run of the mod's: the router told it runs.
+    /// A run that traps keeps nothing: its transaction undone, what it sent dropped.
+    fn one_run<T>(
         &mut self,
         m: usize,
         f: impl FnOnce(&mut Store<Host>, &Exports) -> Result<T, wasmi::Error>,
@@ -523,8 +561,36 @@ impl Wasm {
         self.store.data_mut().router.clear();
         r.map_err(|_| {
             self.store.data_mut().ledger.abort();
+            self.store.data_mut().outbox.drop_all();
             Stop::Fault
         })
+    }
+
+    /// Everything the runs sent, handed on in order, each delivery a run of its
+    /// own whose sends join the queue: an event to the `hear` of every mod that
+    /// hears it.
+    fn hand_on(&mut self) -> Result<(), Stop> {
+        while let Some(sent) = self.store.data_mut().outbox.next() {
+            match sent {
+                Sent::Raised {
+                    from,
+                    event,
+                    handle,
+                    payload,
+                } => {
+                    for m in self.store.data().router.hearers(event) {
+                        if m == from {
+                            continue;
+                        }
+                        let (p, n) = self.put(m, &payload).map_err(Stop::Broken)?;
+                        self.one_run(m, |st, e| {
+                            e.hear.call(st, (event as i64, handle as i64, p, n))
+                        })?;
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 
     /// `bytes` in mod `m`'s memory, as the canonical ABI passes a string or a list:
@@ -582,6 +648,7 @@ impl Wasm {
             dice: old.dice.clone(),
             ledger: old.ledger.clone(),
             prefixes: old.prefixes.clone(),
+            outbox: Outbox::default(),
         };
         self.store = instantiate(&self.engine, &cores, host)?;
         self.cores = cores;

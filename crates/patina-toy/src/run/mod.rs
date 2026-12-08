@@ -40,6 +40,7 @@
 
 pub mod interp;
 pub mod ledger;
+pub mod outbox;
 pub mod stage;
 pub mod values;
 pub mod wasm;

@@ -6,6 +6,8 @@ use std::sync::Arc;
 
 use patina_backend::{HostBackend, ShapeLedger};
 use patina_db::Db;
+use patina_host::{HostBundle, WitSources};
+use patina_link::generic::GenericBackend;
 use patina_sema::interface::Interface;
 use patina_toy::ToyHost;
 
@@ -32,9 +34,36 @@ fn bank() -> Interface {
     db.interface("bank")
 }
 
-/// The errors of a mod `teller` that hears `handler` of its `Bank`.
-fn hearing(handler: &str) -> Vec<String> {
-    let mut db = Db::new(ToyHost.backend() as Arc<dyn HostBackend>);
+/// The toy's `guest.mods` lines that carry events between mods.
+const EVENT_LINES: &str = ",\n      \"raise\": \"toy:host/mods#raise\",\n      \"hear\": \"hear\"";
+
+/// The toy, or the toy less the members it carries events between mods with
+/// (`guest.mods.raise` and `hear`) when not `events`.
+fn toy(events: bool) -> Arc<dyn HostBackend> {
+    if events {
+        return ToyHost.backend();
+    }
+    let json = patina_toy::HOST_JSON.replace(EVENT_LINES, "");
+    assert_ne!(
+        json,
+        patina_toy::HOST_JSON,
+        "the toy names `raise` and `hear`"
+    );
+    let wit = WitSources {
+        packages: vec![(
+            "toy".into(),
+            vec![("toy/toy.wit".into(), patina_toy::WIT.into())],
+        )],
+    };
+    let bundle = HostBundle::from_texts(&json, None, None, wit).expect("the bundle");
+    let backend = GenericBackend::new("toy", bundle, ToyHost.prelude_source()).expect("it loads");
+    Arc::new(backend)
+}
+
+/// The errors of a mod `teller` that hears `handler` of its `Bank`, on the toy
+/// carrying events between mods or not (`events`).
+fn hearing(handler: &str, events: bool) -> Vec<String> {
+    let mut db = Db::new(toy(events));
     db.set_interfaces(vec![bank()]);
     db.set_file(
         "scripts/teller.pta",
@@ -60,20 +89,23 @@ fn hearing(handler: &str) -> Vec<String> {
 
 /// An event a unit emits reaches handlers in its own mod (the bank hears its own
 /// `audited`), and another mod finds it only when it is a `pub event`: across mods
-/// only `pub` things exist (X4). The toy tells a mod only the events its own code
-/// raises, so a handler of the `pub event` is refused as a host's limit (P0984),
-/// while the private one isn't there at all.
+/// only `pub` things exist (X4). The toy carries events between mods, so a handler
+/// of the `pub event` builds, while the private one isn't there at all; a host
+/// that tells a mod only the events its own code raises (no `guest.mods.raise`)
+/// refuses the handler as its limit (P0984).
 #[test]
 fn another_mod_finds_a_pub_event_and_not_a_private_one() {
-    let public = hearing("on vault.stored(coins: int)");
-    assert!(
-        public.len() == 1 && public[0].starts_with("P0984 `Bank.stored` is another mod's event"),
-        "a `pub event` is found, and only the host's limit refuses it: {public:?}"
-    );
-    let private = hearing("on vault.audited()");
+    let public = hearing("on vault.stored(coins: int)", true);
+    assert!(public.is_empty(), "a `pub event` is heard: {public:?}");
+    let private = hearing("on vault.audited()", true);
     assert!(
         private.len() == 1 && !private[0].starts_with("P0984 "),
         "a private event isn't there: {private:?}"
+    );
+    let limited = hearing("on vault.stored(coins: int)", false);
+    assert!(
+        limited.len() == 1 && limited[0].starts_with("P0984 `Bank.stored` is another mod's event"),
+        "a host that carries no events between mods refuses it: {limited:?}"
     );
 }
 

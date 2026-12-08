@@ -8,6 +8,11 @@
 //! its own. When it returned, what it raised is heard and its persisted vars are
 //! saved; when it failed, or trapped, the world is put back as it was before the
 //! call (its memory, its log and the tasks it started).
+//!
+//! An event other mods hear goes through the toy's [`Outbox`](crate::run::outbox::Outbox) as the built modules'
+//! `mods.raise` does: after the outermost run ends, each mod that hears it hears it
+//! in a run of its own ([`Crossing`] names the events by the names each world's
+//! code knows them under).
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -19,11 +24,36 @@ use patina_interp::front::{Compiled, Typed};
 use patina_interp::world::alloc;
 use patina_interp::{Memory, Trap, Val};
 use patina_link::generic::calls::{self, CallAbi, CallTable, OwnOffers, Router};
+use patina_sema::Ty;
 
+use super::super::outbox::Sent;
 use super::{Host, Interp, Refused, Stop, Tier};
 
-/// One mod of several, lowered for this tier, and the call table its code makes.
-pub fn compile_mod(analysis: &Analysis) -> Result<(Compiled, CallTable), Refused> {
+/// One mod of several, lowered for this tier: its code, the call table its code
+/// makes, and the events that cross between it and other mods.
+pub struct ModCode {
+    /// The mod's id: what a body is named by (`door::Door.start`).
+    pub id: String,
+    /// Its code, lowered.
+    pub compiled: Compiled,
+    /// The call table its build makes.
+    pub table: CallTable,
+    /// The events it tells other mods and hears from them.
+    pub crossing: Crossing,
+}
+
+/// The events that cross between one mod and others, by the names its code waits
+/// for and hears them under ([`patina_sema::raise_name`]).
+#[derive(Clone, Debug, Default)]
+pub struct Crossing {
+    /// Each of its own events other mods may hear: its id, by its name.
+    pub told: BTreeMap<String, u64>,
+    /// Each of another mod's events it hears, by id: its name and its values' types.
+    pub heard: BTreeMap<u64, (String, Vec<Ty>)>,
+}
+
+/// One mod of several, lowered for this tier.
+pub fn compile_mod(analysis: &Analysis) -> Result<ModCode, Refused> {
     let own = analysis
         .units
         .iter()
@@ -62,14 +92,60 @@ pub fn compile_mod(analysis: &Analysis) -> Result<(Compiled, CallTable), Refused
         own: OwnOffers::Remote,
         by_handle: false,
     };
-    let table = abi.table(&c.module);
+    let mut table = abi.table(&c.module);
+    // The toy carries events between mods (`guest.mods.raise`).
+    let between = patina_link::generic::EventsBetween {
+        mod_id: &analysis.mod_id,
+        foreign,
+        carried: true,
+    };
+    (table.raises, table.hears) =
+        patina_link::generic::event_table_lines(&c.prelude, units, &between);
     let fs = abi.functions(&c.module, false).map_err(Refused::Broken)?;
     c.module.functions.extend(fs);
     c.units.truncate(own);
     c.layouts.truncate(own);
     let decoders = patina_link::generic::event_decoders(&c.module, &c.units, &c.prelude);
     c.module.functions.extend(decoders);
-    Ok((c, table))
+    let crossing = crossing(analysis, &c, &table);
+    Ok(ModCode {
+        id: analysis.mod_id.clone(),
+        compiled: c,
+        table,
+        crossing,
+    })
+}
+
+/// The events of `table`'s `raise` and `hear` lines, by the names `c`'s code knows
+/// them under; a heard one's values' types read from the dependency's unit.
+fn crossing(analysis: &Analysis, c: &Compiled, table: &CallTable) -> Crossing {
+    let mut out = Crossing::default();
+    let prefix = format!("{}::", analysis.mod_id);
+    for r in &table.raises {
+        let unit_event = r.name.strip_prefix(&prefix).unwrap_or(&r.name);
+        if let Some((unit, event)) = unit_event.rsplit_once('.') {
+            let name = patina_sema::raise_name(&c.prelude, unit, event);
+            out.told.insert(name, r.event);
+        }
+    }
+    for h in &table.hears {
+        let rest = h.name.strip_prefix(&format!("{}::", h.module));
+        let Some((unit, event)) = rest.and_then(|r| r.rsplit_once('.')) else {
+            continue;
+        };
+        let held = (analysis.units.iter())
+            .filter(|u| u.foreign.as_deref() == Some(h.module.as_str()))
+            .find(|u| u.name.rsplit('.').next() == Some(unit));
+        let Some((held, e)) =
+            held.and_then(|u| Some((u, u.events.iter().find(|e| e.name == event)?)))
+        else {
+            continue;
+        };
+        let name = patina_sema::raise_name(&c.prelude, &held.name, event);
+        let values = e.params.iter().map(|(_, t)| *t).collect();
+        out.heard.insert(h.event, (name, values));
+    }
+    out
 }
 
 /// The worlds of mods running together, and the router between them.
@@ -97,11 +173,11 @@ fn text(mem: &Memory, p: Val, n: Val) -> Result<String, Trap> {
 }
 
 impl<'c> InterpMods<'c> {
-    /// `compiled` (each mod with its id, lowered by [`compile_mod`]) in worlds of
-    /// their own sharing one host whose store is `store`, their calls routed by
-    /// `router`, where each is registered in this order.
+    /// `compiled` (each lowered by [`compile_mod`]) in worlds of their own sharing
+    /// one host whose store is `store`, their calls routed by `router`, where each
+    /// is registered in this order.
     pub fn new(
-        compiled: &'c [(String, Compiled)],
+        compiled: &'c [ModCode],
         router: Router,
         store: BTreeMap<String, i64>,
     ) -> InterpMods<'c> {
@@ -113,8 +189,9 @@ impl<'c> InterpMods<'c> {
             let worlds = compiled
                 .iter()
                 .enumerate()
-                .map(|(i, (id, c))| {
-                    let mut w = Interp::on(c, host.clone(), i, id);
+                .map(|(i, code)| {
+                    let mut w = Interp::on(&code.compiled, host.clone(), i, &code.id);
+                    w.crossing = code.crossing.clone();
                     let me = me.clone();
                     w.world.m.host.calls = Some(Box::new(move |name, args, mem, heap| {
                         let mods = me.upgrade()?;
@@ -126,7 +203,7 @@ impl<'c> InterpMods<'c> {
                 .collect();
             Mods {
                 worlds,
-                ids: compiled.iter().map(|(id, _)| id.clone()).collect(),
+                ids: compiled.iter().map(|code| code.id.clone()).collect(),
                 router: RefCell::new(router),
                 host: host.clone(),
             }
@@ -134,8 +211,36 @@ impl<'c> InterpMods<'c> {
         InterpMods { mods }
     }
 
-    /// Mod `m`'s `f`, as a run of the mod's: the router told it runs.
+    /// Mod `m`'s `f`, as a run of the mod's, then what the runs sent handed on, in
+    /// order, each delivery a run of its own.
     fn in_run<T>(
+        &mut self,
+        m: usize,
+        f: impl FnOnce(&mut Interp<'c>) -> Result<T, Stop>,
+    ) -> Result<T, Stop> {
+        let v = self.one_run(m, f)?;
+        loop {
+            let next = self.mods.host.borrow_mut().outbox.next();
+            match next {
+                None => return Ok(v),
+                Some(Sent::Raised {
+                    from,
+                    event,
+                    handle,
+                    payload,
+                }) => {
+                    let hearers = self.mods.router.borrow().hearers(event);
+                    for to in hearers.into_iter().filter(|to| *to != from) {
+                        self.one_run(to, |w| w.hear_foreign(event, handle, &payload))?;
+                    }
+                }
+            }
+        }
+    }
+
+    /// Mod `m`'s `f`, as a run of the mod's: the router told it runs. What a run
+    /// that faults sent is dropped.
+    fn one_run<T>(
         &mut self,
         m: usize,
         f: impl FnOnce(&mut Interp<'c>) -> Result<T, Stop>,
@@ -146,6 +251,9 @@ impl<'c> InterpMods<'c> {
         drop(router);
         let r = f(&mut self.mods.worlds[m].borrow_mut());
         self.mods.router.borrow_mut().clear();
+        if r.is_err() {
+            self.mods.host.borrow_mut().outbox.drop_all();
+        }
         r
     }
 }

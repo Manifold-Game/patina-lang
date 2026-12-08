@@ -35,7 +35,9 @@
       "call": "toy:host/mods#call",
       "serve": "serve",
       "loaded": "toy:host/mods#loaded",
-      "things": "toy:host/mods#things"
+      "things": "toy:host/mods#things",
+      "raise": "toy:host/mods#raise",
+      "hear": "hear"
     },
     "ledger": "toy:host/ledger"
   },

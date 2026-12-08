@@ -113,7 +113,7 @@ pub(super) const RAISE: &str = "patina.generic.raise";
 
 /// What a mod's events are made from beside its own units: the dependencies' units
 /// whose events it may hear, and whether the host carries events between mods.
-pub(super) struct Between<'a> {
+pub struct EventsBetween<'a> {
     /// The mod's id: what its events' ids name it by.
     pub mod_id: &'a str,
     /// The dependencies' units (`LinkInput::foreign`).
@@ -153,7 +153,7 @@ impl Events {
         units: &[UnitSig],
         bodies: &[(usize, BodyRef, &Lowered)],
         prelude: &HostPrelude,
-        between: &Between<'_>,
+        between: &EventsBetween<'_>,
     ) -> Events {
         let waited: BTreeSet<String> = crate::scan::called_with_prefix(m, task_rt::EVENT_TAKE)
             .into_iter()
@@ -164,7 +164,7 @@ impl Events {
         for c in units {
             for e in &c.events {
                 let values: Vec<Ty> = e.params.iter().map(|(_, t)| *t).collect();
-                let told = between.carried && c.public && e.public && c.is_attached();
+                let told = between.carried && told(c, e);
                 raised.insert(
                     (c.name.clone(), e.name.clone()),
                     Raised {
@@ -277,42 +277,6 @@ impl Events {
     /// run's begin and end have nothing to mark.
     fn any(&self) -> bool {
         !self.raised.is_empty()
-    }
-
-    /// The lines of the mod's call table its events make
-    /// ([`super::calls::CallTable`]): each event it tells other mods, and each of
-    /// another mod's it hears, with its values' signature.
-    pub(super) fn table(
-        &self,
-        prelude: &HostPrelude,
-        units: &[UnitSig],
-        between: &Between<'_>,
-    ) -> (Vec<super::calls::Raises>, Vec<super::calls::Hears>) {
-        let (mut raises, mut hears) = (Vec::new(), Vec::new());
-        for ((unit, event), r) in &self.raised {
-            let signature = super::calls::event_signature(prelude, event, &r.values);
-            match r.across {
-                Some(Across::Told(id)) => raises.push(super::calls::Raises {
-                    event: id,
-                    signature,
-                    name: format!("{}::{unit}.{event}", between.mod_id),
-                }),
-                Some(Across::Heard(id)) => {
-                    let module = (units.iter().chain(between.foreign))
-                        .find(|c| c.name == *unit)
-                        .and_then(|c| c.foreign.clone())
-                        .unwrap_or_default();
-                    hears.push(super::calls::Hears {
-                        name: format!("{module}::{}.{event}", own_name(unit)),
-                        module,
-                        event: id,
-                        signature,
-                    });
-                }
-                None => {}
-            }
-        }
-        (raises, hears)
     }
 
     /// Every event the queue may hold: the mod's, then the host's.
@@ -590,11 +554,54 @@ impl Events {
     }
 }
 
+/// The lines of a mod's call table its events make
+/// ([`super::calls::CallTable`]) on a host that carries events between mods: each
+/// of `units`' events it tells other mods, and each of a dependency's it hears, with
+/// its values' signature. A host links nothing else to know them, so a host that
+/// runs a mod's code some other way (an interpreter) makes the same table.
+pub fn event_table_lines(
+    prelude: &HostPrelude,
+    units: &[UnitSig],
+    between: &EventsBetween<'_>,
+) -> (Vec<super::calls::Raises>, Vec<super::calls::Hears>) {
+    let signature = |e: &patina_sema::items::EventDecl| {
+        let values: Vec<Ty> = e.params.iter().map(|(_, t)| *t).collect();
+        super::calls::event_signature(prelude, &e.name, &values)
+    };
+    let mut raises = Vec::new();
+    for c in units {
+        for e in c.events.iter().filter(|e| between.carried && told(c, e)) {
+            raises.push(super::calls::Raises {
+                event: super::calls::event_id(between.mod_id, &c.name, &e.name),
+                signature: signature(e),
+                name: format!("{}::{}.{}", between.mod_id, c.name, e.name),
+            });
+        }
+    }
+    let mut hears = Vec::new();
+    for (c, e) in foreign_heard(units, between) {
+        let module = c.foreign.clone().unwrap_or_default();
+        hears.push(super::calls::Hears {
+            name: format!("{module}::{}.{}", own_name(&c.name), e.name),
+            event: super::calls::event_id(&module, own_name(&c.name), &e.name),
+            module,
+            signature: signature(e),
+        });
+    }
+    (raises, hears)
+}
+
+/// Whether other mods may hear event `e` of unit `c`: a `pub` event of a `pub`
+/// attached unit.
+fn told(c: &UnitSig, e: &patina_sema::items::EventDecl) -> bool {
+    c.public && e.public && c.is_attached()
+}
+
 /// Each event of a dependency's unit (in `units`, those with a mod) that a
 /// handler of the mod's own units hears, when the host carries events between mods.
 fn foreign_heard<'u>(
     units: &'u [UnitSig],
-    between: &Between<'u>,
+    between: &EventsBetween<'u>,
 ) -> Vec<(&'u UnitSig, &'u patina_sema::items::EventDecl)> {
     if !between.carried {
         return Vec::new();

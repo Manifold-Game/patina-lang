@@ -4,11 +4,14 @@
 //!
 //! Several mods run in one store, one instance each: `mods.call` is routed by the
 //! [`Router`] to the instance that serves it, whose `serve` export runs inside.
+//! What a run raises for other mods (`mods.raise`) waits in the toy's [`Outbox`]
+//! until the outermost run ends, then goes to each hearer's `hear` export.
 
 use std::collections::BTreeMap;
 
 use patina_link::generic::calls::Router;
 use patina_toy::run::ledger::Ledger;
+use patina_toy::run::outbox::{Outbox, Sent};
 use patina_toy::run::stage::{self, Dice};
 use patina_toy::run::{Stop, Tier};
 use wasmtime::component::{Component, Linker, TypedFunc};
@@ -24,6 +27,7 @@ struct Exports {
     run: TypedFunc<(String,), (i64,)>,
     resume: TypedFunc<(i64,), ()>,
     fire: TypedFunc<(String, Vec<u8>), ()>,
+    hear: TypedFunc<(u64, u64, Vec<u8>), ()>,
     serve: Option<Serve>,
     save_state: TypedFunc<(), (Vec<u8>,)>,
     load_state: TypedFunc<(Vec<u8>,), ()>,
@@ -42,6 +46,8 @@ pub struct Host {
     /// The toy's ledger, and what each mod's cells are named by in it.
     ledger: Ledger,
     prefixes: Vec<String>,
+    /// What the runs sent past their mods, until the outermost run ends.
+    outbox: Outbox,
 }
 
 /// The components, instantiated.
@@ -86,6 +92,7 @@ impl ComponentTier {
             dice: Dice::default(),
             ledger: Ledger::default(),
             prefixes: mods.iter().map(|(id, _)| id.clone()).collect(),
+            outbox: Outbox::default(),
         };
         Ok(ComponentTier {
             store: Self::instantiate(&engine, &components, host)?,
@@ -124,6 +131,7 @@ impl ComponentTier {
                 run: instance.get_typed_func(&mut st, "run").map_err(err)?,
                 resume: instance.get_typed_func(&mut st, "resume").map_err(err)?,
                 fire: instance.get_typed_func(&mut st, "fire").map_err(err)?,
+                hear: instance.get_typed_func(&mut st, "hear").map_err(err)?,
                 serve,
                 save_state: instance
                     .get_typed_func(&mut st, "save-state")
@@ -157,6 +165,7 @@ impl ComponentTier {
             dice: old.dice.clone(),
             ledger: old.ledger.clone(),
             prefixes: old.prefixes.clone(),
+            outbox: Outbox::default(),
         };
         self.store = Self::instantiate(&self.engine, &components, host)?;
         self.components = components;
@@ -312,6 +321,20 @@ impl ComponentTier {
         )
         .map_err(err)?;
         mods.func_wrap(
+            "raise",
+            move |mut s: StoreContextMut<'_, Host>,
+                  (event, handle, payload): (u64, u64, Vec<u8>)| {
+                s.data_mut().outbox.send(Sent::Raised {
+                    from: i,
+                    event,
+                    handle,
+                    payload,
+                });
+                Ok(())
+            },
+        )
+        .map_err(err)?;
+        mods.func_wrap(
             "loaded",
             |s: StoreContextMut<'_, Host>, (name,): (String,)| Ok((s.data().router.loaded(&name),)),
         )
@@ -332,8 +355,37 @@ impl ComponentTier {
         Ok(linker)
     }
 
-    /// Mod `m`'s export, called as a run of the mod's: the router told it runs.
+    /// Mod `m`'s export, called as a run of the mod's, then what the runs sent
+    /// handed on, in order, each delivery a run of its own.
     fn in_run<T>(
+        &mut self,
+        m: usize,
+        f: impl FnOnce(&mut Store<Host>, Exports) -> wasmtime::Result<T>,
+    ) -> Result<T, Stop> {
+        let v = self.one_run(m, f)?;
+        while let Some(sent) = self.store.data_mut().outbox.next() {
+            match sent {
+                Sent::Raised {
+                    from,
+                    event,
+                    handle,
+                    payload,
+                } => {
+                    for to in self.store.data().router.hearers(event) {
+                        if to != from {
+                            let args = (event, handle, payload.clone());
+                            self.one_run(to, |st, e| e.hear.call(st, args))?;
+                        }
+                    }
+                }
+            }
+        }
+        Ok(v)
+    }
+
+    /// Mod `m`'s export, called as a run of the mod's: the router told it runs. A
+    /// run that traps keeps nothing: its transaction undone, what it sent dropped.
+    fn one_run<T>(
         &mut self,
         m: usize,
         f: impl FnOnce(&mut Store<Host>, Exports) -> wasmtime::Result<T>,
@@ -347,6 +399,7 @@ impl ComponentTier {
         r.map_err(|_| {
             // A run that trapped left its transaction open.
             self.store.data_mut().ledger.abort();
+            self.store.data_mut().outbox.drop_all();
             Stop::Fault
         })
     }
