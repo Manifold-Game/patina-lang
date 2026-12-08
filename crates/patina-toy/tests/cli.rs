@@ -115,3 +115,29 @@ fn interface_check_reads_a_hand_written_interface() {
         "{err}"
     );
 }
+
+#[test]
+fn a_project_of_several_mods_runs_them_together() {
+    let program =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../conformance/mods/find_trait.pta");
+    let dir = std::env::temp_dir().join(format!("patina-toy-mods-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("scripts")).unwrap();
+    std::fs::write(
+        dir.join("patina.toml"),
+        "[package]\nname = \"lamps\"\nhost = \"toy\"\n",
+    )
+    .unwrap();
+    std::fs::copy(&program, dir.join("scripts/mods.pta")).unwrap();
+    let d = dir.to_str().unwrap();
+    let (code, out, err) = toy(&["check", d]);
+    assert_eq!(
+        (code, out.as_str()),
+        (0, "lamps: 3 mods checked\n"),
+        "{err}"
+    );
+    let (code, out, err) = toy(&["run", d, "lamps::Panel.names", "--ticks", "0"]);
+    assert_eq!(code, 0, "{err}");
+    let want = std::fs::read_to_string(program.with_extension("out")).unwrap();
+    assert_eq!(out, want.replace("\r\n", "\n"));
+}

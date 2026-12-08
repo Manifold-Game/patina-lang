@@ -19,8 +19,8 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use patina_link::generic::GenericLinked;
-use patina_link::generic::calls::{CallTable, Router};
-use patina_toy::mods::{self, ModSpec};
+use patina_link::generic::calls::CallTable;
+use patina_toy::mods;
 use patina_toy::run::interp::Refused;
 use patina_toy::run::interp::mods::{InterpMods, compile_mod};
 use patina_toy::run::{self, Plan, Schedule, Transcript};
@@ -32,22 +32,6 @@ fn root() -> PathBuf {
 fn render(text: &str, d: &[patina_sema::Diagnostic]) -> String {
     let errors: Vec<_> = d.iter().filter(|d| d.is_error()).cloned().collect();
     patina_interp::front::render(text, &errors)
-}
-
-/// The router with each loaded mod registered, in order, its dependencies as its
-/// manifest declares them, less the plan's undeclared ones; or why one is refused.
-fn router(specs: &[ModSpec], tables: &[CallTable], plan: &Plan) -> Result<Router, String> {
-    let mut r = Router::new();
-    for (spec, table) in specs.iter().zip(tables).filter(|(s, _)| !s.unloaded) {
-        let mut deps = spec.deps.clone();
-        for (m, dep) in &plan.undeclared {
-            if *m == spec.id {
-                deps.remove(dep);
-            }
-        }
-        r.register(&spec.id, &deps, table.clone())?;
-    }
-    Ok(r)
 }
 
 /// The program `src` on all three runners: their one transcript, or why not.
@@ -85,7 +69,7 @@ fn transcript(src: &str) -> Result<String, String> {
             "the interpreter makes the call table the build makes"
         );
     }
-    let router = match router(&specs, &tables, &plan) {
+    let router = match mods::router(&specs, &tables, &plan.undeclared) {
         Ok(r) => r,
         Err(why) => {
             let t = Transcript {

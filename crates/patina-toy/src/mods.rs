@@ -24,6 +24,8 @@ use std::sync::Arc;
 
 use patina_backend::{HostBackend, ShapeLedger};
 use patina_db::{Analysis, Db};
+use patina_link::generic::GenericLinked;
+use patina_link::generic::calls::{CallTable, Router};
 use patina_sema::Diagnostic;
 use patina_sema::interface::Interface;
 
@@ -172,6 +174,67 @@ pub fn schedule(mods: &[(&str, Schedule)]) -> Schedule {
         s.entries.extend(m.entries.iter().map(named));
     }
     s
+}
+
+/// Whether `text` is written as several mods: a line that starts a mod
+/// ([`MOD_LINE`]) before any code. A project whose one script is so runs its mods
+/// together (`patina run`).
+pub fn written_as_mods(text: &str) -> bool {
+    text.lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty() && !(l.starts_with("//") && !l.starts_with(MOD_LINE)))
+        .is_some_and(|l| l.starts_with(MOD_LINE))
+}
+
+/// The host's router with each loaded mod of `specs` registered, in order, by its
+/// call table (`tables`, in the same order), its dependencies as it declares them,
+/// less the `undeclared` ones (each a mod and a dependency it leaves out of its
+/// manifest); or why the router refuses one.
+pub fn router(
+    specs: &[ModSpec],
+    tables: &[CallTable],
+    undeclared: &[(String, String)],
+) -> Result<Router, String> {
+    let mut r = Router::new();
+    for (spec, table) in specs.iter().zip(tables).filter(|(s, _)| !s.unloaded) {
+        let mut deps = spec.deps.clone();
+        for (m, dep) in undeclared {
+            if *m == spec.id {
+                deps.remove(dep);
+            }
+        }
+        r.register(&spec.id, &deps, table.clone())?;
+    }
+    Ok(r)
+}
+
+/// The program `text`, several mods, built and run together on the toy's built
+/// core modules (wasmi) as `plan` says, from `store`: what `patina run` does with a
+/// project whose script is written as several mods. `render` writes a mod's
+/// mistakes.
+pub fn run_together(
+    text: &str,
+    plan: &crate::run::Plan,
+    store: BTreeMap<String, i64>,
+    render: &dyn Fn(&str, &[Diagnostic]) -> String,
+) -> Result<crate::run::Transcript, String> {
+    let specs = parse(text)?;
+    let built = build_all(&specs, render)?;
+    let tables: Vec<CallTable> = (built.iter())
+        .map(|b| GenericLinked::of(&b.linked).map(|g| g.calls.clone()))
+        .collect::<Option<_>>()
+        .ok_or("a mod built by another backend")?;
+    let router = router(&specs, &tables, &plan.undeclared)?;
+    let loaded: Vec<usize> = (0..specs.len()).filter(|i| !specs[*i].unloaded).collect();
+    let mut schedules = Vec::new();
+    for &i in &loaded {
+        schedules.push((specs[i].id.as_str(), Schedule::of(&built[i].units)?));
+    }
+    let cores: Vec<_> = (loaded.iter())
+        .map(|&i| (specs[i].id.clone(), built[i].linked.core.clone()))
+        .collect();
+    let mut tier = crate::run::wasm::Wasm::together(&cores, router, store)?;
+    crate::run::drive(&mut tier, &schedule(&schedules), plan)
 }
 
 /// `door` and `Door.total` of `door::Door.total`.

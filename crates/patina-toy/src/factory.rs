@@ -136,6 +136,50 @@ impl Project {
         }
     }
 
+    /// `check`, `build` or `run` of a project whose one script is written as
+    /// several mods (`// mod lamps`, the conformance/mods format): each mod built
+    /// against the interfaces of those it uses, each component written to
+    /// `target/<mod>.wasm`, or the mods run together as `plan` says, a body named by
+    /// its mod (`door::Door.total`).
+    fn mods_command(&self, cmd: &str, text: &str, plan: &Plan, fresh: bool) -> Result<i32, String> {
+        let render = |t: &str, d: &[patina_sema::Diagnostic]| {
+            let errors: Vec<_> = d.iter().filter(|d| d.is_error()).cloned().collect();
+            patina_interp::front::render(t, &errors)
+        };
+        match cmd {
+            "check" | "build" => {
+                let specs = crate::mods::parse(text)?;
+                let built = match crate::mods::build_all(&specs, &render) {
+                    Ok(b) => b,
+                    Err(why) => {
+                        eprintln!("{why}");
+                        return Ok(1);
+                    }
+                };
+                if cmd == "build" {
+                    let target = self.dir.join("target");
+                    std::fs::create_dir_all(&target).map_err(|e| e.to_string())?;
+                    for (spec, b) in specs.iter().zip(&built) {
+                        let out = target.join(format!("{}.wasm", spec.id));
+                        std::fs::write(&out, &b.linked.component)
+                            .map_err(|e| format!("{}: {e}", out.display()))?;
+                    }
+                }
+                let n = specs.len();
+                let done = if cmd == "build" { "built" } else { "checked" };
+                println!("{}: {n} mods {done}", self.name);
+                Ok(0)
+            }
+            _ => {
+                let store = if fresh { BTreeMap::new() } else { self.store() };
+                let t = crate::mods::run_together(text, plan, store, &render)?;
+                print!("{}", t.render());
+                self.keep(&t.store)?;
+                Ok(i32::from(t.fault.is_some()))
+            }
+        }
+    }
+
     fn store_path(&self) -> PathBuf {
         self.dir.join("target/store.txt")
     }
@@ -228,6 +272,17 @@ impl ToyHost {
         }
         let dir = dir.ok_or_else(|| format!("`{cmd}` needs a project's folder"))?;
         let project = Project::read(&dir)?;
+        if let [(_, text)] = project.scripts.as_slice()
+            && crate::mods::written_as_mods(text)
+        {
+            let plan = Plan {
+                ticks,
+                call: entry,
+                fires,
+                ..Plan::default()
+            };
+            return project.mods_command(cmd, text, &plan, fresh);
+        }
         let Some(built) = project.build() else {
             return Ok(1);
         };

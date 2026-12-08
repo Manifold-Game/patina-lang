@@ -482,6 +482,11 @@ printed, its answer and the store. A line printed by a run that faulted, and so 
 undone, starts `undone: `. A mistake is shown as an editor shows it:
 `file:line:col CODE message`, then, indented, each place it points at, its help
 (`help: …`) and each fix it offers (`fix: …`).
+A project whose one script is written as several mods (a `// mod lamps` line before
+each, `// mod door uses lamps`, the `conformance/mods/` format) is checked, built (a
+component per mod, `target/<mod>.wasm`) and run as mods together: each built against
+the interfaces of those it uses, a body named by its mod (`patina run <dir>
+lamps::Panel.names`).
 `patina interface check <file>` reads an interface another toolchain wrote as a
 dependent's build would, and lists what it refuses
 ([interfaces](../../docs/reference/interfaces.md)).
