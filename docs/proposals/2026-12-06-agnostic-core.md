@@ -5104,3 +5104,196 @@ across three tiers). A stage of its own.
   Manifold's release build fresh.
 - **Manifold and Bevy** use nothing that changed, so neither is re-pinned or tested.
 - Nothing is pushed.
+
+### Audit fixes (2026-12-08)
+
+The findings of the independent audit of the core at `cf79c52d`
+(`patina-audit-2026-12-08/REPORT.md`, D1 to D36), fixed where the code or the doc was
+wrong, each with a conformance program, a catalogue example or a test. D2 and D3 were
+stage 20's. Built on stage 20 (`e2944cb7`), then rebased onto stage 22 (`41af42c2`);
+the catalogue's conflicts kept both sides (the toy's examples beside the net host's).
+
+**What was fixed.**
+
+- **D5, D6:** a struct with a list field is built in code (only a trait's struct or a
+  `ref` comes from data alone, P0433); a struct's field may be optional wherever the
+  struct is kept. `struct_fields.pta`.
+- **D7, D8:** a swap starts a struct's new field, or a case's new value, at its default,
+  on the generic decoder and the interpreter alike; a case or a struct renamed takes
+  what was saved under its old name. `swap_renames.pta`.
+- **D9, D10:** floats and quantities go in text and strings on every host
+  (`patina.rt.float_text`: six places at most, a point always, powers of ten from
+  10^12; a quantity in its own unit); a bool still doesn't (P0328). `print` takes one
+  string on every host. `text_values.pta`, mistake `bool_in_text`.
+- **D11, D30:** a top-level function stands for a closure and may take `..T`.
+  `top_level.pta`.
+- **D12:** `vault == 10` compares an amount with a number. `stocks.pta`.
+- **D13 (doc):** an amount's `mint` takes any `string` reason, as decided [B7,
+  corrected to the compiler, 2026-11-20]; only the mint of a host's unique layout, or of
+  a type the profile calls by name, takes fixed text (P0467). decisions.md and P0467's
+  page say so; the stale "no toy example" lines were stage 22's. `stocks.pta` mints with
+  a worked-out reason.
+- **D14:** an amount's `destroy()` is P0727.
+- **D15, D29:** P0417 catches a private stock in a `pub fn` and a foreign interface
+  naming any private type (`interfaces.rs`).
+- **D16:** a map that keeps unique or conserved values has `int` keys, now a decided
+  rule (decisions.md, types.md, unique.md, P0920's page and its toy example).
+- **D17:** the interpreter's front end runs the build's mod passes in the build's order,
+  the purity check of structs' functions and the marks check, and is told by the backend
+  which host members read (`Front::with_reads`). The bodies the core makes for a held
+  call and for a `pub var`'s getter and setter moved from patina-db to
+  `patina_sema::made`, which both use, so a `pub var` changed through `needs` runs on the
+  interpreter tier too. Every mistake probe now gives the same first error on the build
+  and the front end, and no probe the build accepts is refused by the front end.
+  Conformance: `pub_var_shared.pta`; mistakes `struct_asks_host`, `mark_in_script`,
+  `handler_extra_value`, `trait_fn_waits`.
+- **D18:** core messages name things in the profile's words (`holder`, `carrier`,
+  `held`, the map keys the host declares) or neutral nouns: P0219, P0317, P0328, P0419,
+  P0443, P0447, P0478, P0511, P0513, P0704, P0716, P0903, P0914, P0933, P0938 and the
+  struct-field map rule. The reference test checks every diagnostic of every catalogue
+  example (498, on the toy and the net host) against a list of Manifold's nouns
+  neither host has a word for (`OTHER_HOSTS_NOUNS`), unless the example's own text uses
+  the word.
+- **D19:** decided below; docs only.
+- **D20:** `on every` intervals are folded by the core (`patina_sema::interval`) into a
+  time or a count of ticks, given to the host on the handler (`HandlerSig::interval`).
+  The toy declares its tick unit `t` and runs a timer every whole count of its ticks
+  nearest the interval: `on every 1s` and `on every 1 / rate` run. `every.pta`.
+- **D21:** a `wait` written as an operand is P0811 where it is written. Mistake
+  `wait_in_expr`.
+- **D22:** the generic backend writes a warning's and an error's level on a host's
+  one-string print (`warning: `, `error: `); the toy marks each line of a run that
+  faulted `undone: `. `hello.pta`, `fault.pta`.
+- **D23, D35 (in part):** a fault the code foresaw is said to the host before the trap:
+  a new optional member, `guest.fault` (`func(why: string)`), is told the fault's file,
+  line and reason, with the values the run worked out (`generic/faults.rs`). The toy
+  names `console.fault` and shows `! fault in <body>: scripts/t.pta:16: …` on wasmi,
+  wasmtime and the interpreter. A split of more than a value holds names both numbers.
+  `split_too_much.pta`.
+- **D24, D25, D26, D34 and the doc half of D28:** items.md (an uncalled generic function
+  builds), expressions.md (`random` works on a host that names its draw), statements.md
+  (a bare value ending a body is P0319), unique.md (`Coins.zero` is a var's starting
+  value; `split(0)` gives an empty one), types.md and lexical.md (a mod's type may take a
+  handle type's name).
+- **D27:** `x.Type` of a mod not depended on is P0608.
+- **D28 (code):** a mod's type may take a handle type's name; `toy.Spot` names the
+  host's. `host_type_name.pta`.
+- **D31:** `x++` says there is no `++` (one error); text that never closes is the one
+  error, at its quote; `internal fn` in a trait is P0429 at the word; an assignment in a
+  closure is said at its `=`; a unique value handed over in a closure is P0725 alone;
+  `random(from:)` takes a unit's var by its name (P0955 said "by its name" to a var).
+  Mistakes `plus_plus`, `closure_assigns`, `trait_fn_internal`, `text_unclosed_in_call`,
+  `unique_in_closure`; `random.pta`.
+- **D32:** P0511, P0819, P0902 and P0903 say the rule, not "in this compiler yet".
+- **D33:** the toy's `patina check` and `run` show each label, help and fix under the
+  diagnostic's line.
+- **D36:** not a disagreement; nothing to do.
+
+**Calls made overnight.**
+
+1. **D9: floats and quantities go in text, bools don't** (the brief's call). A float is
+   written by the core's own `float_text`, the same on every host and runner, so text
+   holding one is deterministic. The same holds for a `string`: Manifold refused a
+   quantity in one (P0328, "made a number first"), and now writes it in its unit; its
+   tests `spin` and `text_per_reader` say so.
+2. **D10: `print` takes a string on every host** (the brief's call); hosts.md, the toy
+   README and P0221 agree.
+3. **D5/D6: optional fields and list fields in structs are allowed** wherever the struct
+   is kept, as decisions.md's Structs entry reads; P0433 is kept only for a trait's
+   struct or a `ref`, which data fills.
+4. **D7/D8: a swap carries defaults and renames** on every decoder, as decisions.md's
+   saves entry promises.
+5. **D28: a handle type's name can be taken by a mod's type**; the host's stays reachable
+   as `toy.Spot`. A host's words are known by shape, as D19 below. Manifold's
+   `enum Entity` now builds (its test `s11` expected P0404).
+6. **D11/D30: a top-level function is a function like a unit's**: it stands for a
+   closure and may take `..T`. The docs said so; the code was behind.
+7. **D13: the docs were wrong.** A first pass checked every mint for fixed text; that
+   refused Manifold's coin mods (`Coins.mint(amount, reason: from)`), and decisions.md's
+   B7 correction of 2026-11-20 had already settled that an amount's reason is any
+   string. The check was taken back and the docs made to agree. **D14: an amount can't
+   be destroyed (P0727)**, as unique.md says; the code gave P0206.
+8. **D27/D15/D29:** an unknown mod's `x.Type` is P0608 (the mod is what is missing);
+   a foreign interface naming a private type is P0417, as a local one is.
+9. **D16: a map of unique or conserved values has `int` keys**, decided under the
+   owner's delegation: each entry is a cell named by its key, and a number names it the
+   same in every save and on every host. The code already refused other keys; the rule
+   was undocumented.
+10. **D20: the core folds an interval, the host rounds it.** A host runs a timer that
+    doesn't wait on its own schedule, so it is told the interval's length, not only its
+    text: a whole count of ticks nearest it, at least one. `t` is the toy's unit of
+    ticks, as host-words.md already said.
+11. **D21: P0811 where the wait is written**, not what the operator later makes of it.
+12. **D22: level words are a prefix on a one-string print**; a run that faults is marked
+    `undone: ` line by line; a handled failure's prints stand as written (decisions.md
+    Debugging), since they are the code's own path.
+13. **D23/D35: a fault's line is one preformatted string through a new optional guest
+    member (`guest.fault`)**, made in the module (a data segment per site, joined with a
+    worked-out reason by `patina.fault_text`), so a host needs no line table. A host
+    without it hears the trap alone, as before.
+14. **D19: the shape rule stands** (checked against git history and decisions.md, the
+    2026-12-06 entry "host words are known by their shape"): a host reserves only the
+    words its profile's `reserved` list names; `tick`, `sole` and `stock` are names on the
+    toy. decisions.md, lexical.md and host-words.md say so; `host_words_as_names.pta`.
+15. **D4: `self` passes where a trait the unit offers is wanted** (the owner's 2026-12-05
+    decision, OwnThing): the front end now agrees with the build.
+16. **D17: the build is right**, and the front end is made to run the build's passes
+    rather than a copy of them; the bodies both make are in one place
+    (`patina_sema::made`).
+17. **D18: a message's noun is the profile's or neutral**; Manifold's text changes where
+    its words differ from the old literals (see the oracle below). Messages reachable
+    only through Manifold-only features (screens, client code, replicate scopes) still
+    name its nouns; the new test covers what the toy and the net host reach.
+18. **D31: `++` and closure assignments are parser errors (P0101) with their own words;
+    `internal` in a trait is P0429 from the parser**, the code the catalogue gives that
+    mistake.
+19. **D31: `random(from:)` takes a var by name** as it takes a local or a setting: the
+    list is read twice (its count and its draw), which a var's read allows.
+
+**Left, with a plan.**
+
+- **D1: a failed function's started task still runs.** The undo of a started task lives
+  in the generic waits code (`generic/paused/`), which this pass stayed out of. Plan: on
+  `RunEnd(0)` (the call undone), cancel the tasks started since the matching `RunBegin`,
+  as the vars and events are put back; the interpreter's world already keeps the list.
+- **D4 at run time:** `self` passed as a trait builds and is checked alike, but the call
+  through it (`patina.trait.Named.name` on the unit) faults on every runner. The call is
+  made in `generic/calls/`, which this pass stayed out of. Plan: lower a unit's `self`
+  as a trait value to the unit's own call (its key and handle), the way a `needs`
+  value's trait call is.
+- **D35's last part:** a fault of the task runtime's own (calls that wait nested too
+  deep) traps through `patina.host.fail_here` in `generic/paused/`, so it names no call.
+  Plan: have `fail_here` call `guest.fault` with the reason it already holds, as
+  `faults.rs` does for a foreseen fault; the interpreter tier keeps quiet to match until
+  then.
+- **D18 beyond the toy's reach:** the messages listed in call 17.
+
+**Commits.** Core (`exp/agnostic-audit-fixes`, on `41af42c2`): 5200b09b, 453c0d66,
+1a32174c, d81afed1, 3ff00507, c5406e65, baedb305, c6aed84f, 01452033, e73fc3a1,
+b3aa3fbd, 2ee8967b, 9240e8a9, ca4b344b, 58c7f0e1, then this log. Manifold
+(`exp/agnostic-audit-fixes`, from `d6f9743`): a78e53e (its tests read the new messages
+and rules; the errors README regenerated). The pin is not bumped. Nothing is pushed.
+
+**Verified.**
+
+- The audit's probes (`h.sh`'s harness, on wasmi, wasmtime and the interpreter): 127
+  programs, 158 mistakes and 29 mod sets. Every changed output is a finding fixed or a
+  decided rule; none differs between the build and the interpreter's front end. What
+  still differs from the report's expectation is listed under "Left" (D1, D4's call,
+  D35's last part); the probe of D2 and D3 is stage 20's.
+- Core: patina-toy's tests while iterating (41 passed after the last change); at the
+  end `cargo test --workspace`: 574 passed, 0 failed, across 114 test results (573 at
+  stage 22). `decision-proofs.md`: 147 proved, 4 no code, 1 untested.
+- Clippy `-D warnings --all-targets` on patina-sema, patina-syntax, patina-interp,
+  patina-db, patina-link, patina-toy, patina-host and patina-backend, `cargo fmt`,
+  `split_tests.py --check` and `git diff --check`: clean. The one new file,
+  `patina-sema/src/made.rs`, is under 1,000 lines.
+- Manifold, with the core linked: `patina-manifold` and `patina-manifold-db-tests`,
+  1,753 passed, 0 failed, against engine `engine-interop` (10 failed before its tests
+  were updated: each a message's words or a rule decided above).
+- **The oracle**, once at the end. Manifold's CLI (`-p patina`, release) built on the
+  linked core, against `baseline-7f714520.json`: no difference in 261 cases. The engine
+  input is `engine-interop` at `10a5124188`, so the record names a different engine and
+  nothing else. No case's output changed (no oracle case raises a message this pass
+  reworded, prints a level, faults, or puts a quantity in a string), so no new baseline.
+  Manifold was unlinked and its `Cargo.lock` put back.
