@@ -1,0 +1,9 @@
+// Text that never closes on its line is one error, at its quote: the call it stands in
+// says nothing more.
+
+actor Sign {
+    on start {
+        print("abc)
+        print("def")
+    }
+}

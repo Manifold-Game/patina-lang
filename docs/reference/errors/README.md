@@ -137,7 +137,7 @@ own failure) says why instead, under **No toy example**.
 | [P0426](p04b.md#p0426-an-offered-function-differs-from-its-traits) | error | An offered function differs from its trait's | `patina-sema/items.rs` |
 | [P0427](p04b.md#p0427-a-struct-offering-a-host-trait-holds-what-the-host-cant-carry) | error | A struct offering a host trait holds what the host can't carry | `patina-sema/items.rs` |
 | [P0428](p04b.md#p0428-an-offered-function-returns-another-type-than-its-traits) | error | An offered function returns another type than its trait's | `patina-sema/items.rs` |
-| [P0429](p04b.md#p0429-a-traits-function-is-marked-internal) | error | A trait's function is marked `internal` | `patina-sema/items.rs` |
+| [P0429](p04b.md#p0429-a-traits-function-is-marked-internal) | error | A trait's function is marked `internal` | `patina-sema/items.rs`, `patina-syntax/grammar.rs` |
 | [P0430](p04b.md#p0430-a-struct-values-argument-doesnt-name-its-field) | error | A struct value's argument doesn't name its field | `patina-sema/check.rs`, `patina-sema/items.rs` |
 | [P0431](p04b.md#p0431-a-struct-value-names-a-field-the-struct-doesnt-have) | error | A struct value names a field the struct doesn't have | `patina-sema/check.rs`, `patina-sema/items.rs` |
 | [P0432](p04b.md#p0432-a-struct-value-gives-one-field-twice) | error | A struct value gives one field twice | `patina-sema/check.rs`, `patina-sema/items.rs` |

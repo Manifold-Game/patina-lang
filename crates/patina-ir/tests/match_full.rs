@@ -268,7 +268,7 @@ actor Bad {
         "P0711 this value is an int, so it can't be a string",
         "P0717 `else` takes whatever the arms above leave, so it has no `where`",
         "P0711 `s` is a Speed, so an arm can't be a literal",
-        "P0903 this compiler matches on an enum, an entity, an int, a bool, a string or a call that can fail, and this is a float",
+        "P0903 `match` takes an enum, an entity, an int, a bool, a string or a call that can fail, and this is a float",
         "P0713 this arm can never run: the `else` above takes everything left",
     ];
     for w in want {

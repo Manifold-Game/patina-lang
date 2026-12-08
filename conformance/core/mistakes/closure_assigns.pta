@@ -1,0 +1,11 @@
+// Closures: a closure is one expression that works out a value; an assignment in one
+// is refused where it stands.
+
+actor Tally {
+    var hits = 0
+
+    on start {
+        let xs = [1, 2, 3]
+        let ys = xs.map(x => hits = x)
+    }
+}

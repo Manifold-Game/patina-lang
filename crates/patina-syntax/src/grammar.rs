@@ -32,6 +32,9 @@ pub const TOO_DEEP: &str = "P0102";
 /// The code of a number glued to a word that is no unit (`30x`, `5%`) [P0902].
 pub const UNKNOWN_UNIT: &str = "P0902";
 
+/// The code of a trait's function written `internal` in the trait (P0429).
+pub const TRAIT_FN_INTERNAL: &str = "P0429";
+
 /// A parsed file: its tree and its syntax errors.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Parse {
@@ -1263,6 +1266,19 @@ impl Parser {
                 // A function or an event may be marked, as a unit's members
                 // are [X6].
                 self.prefixes();
+                // `internal fn` in a trait: a trait's function is as open as the
+                // trait, so the word is refused where it is written, and the
+                // function read on.
+                if self.at("internal") && self.peek_nth(1).is_some_and(|t| t.text == "fn") {
+                    let at = self.peek().map(|t| t.range).unwrap_or_default();
+                    self.error_coded_at(
+                        TRAIT_FN_INTERNAL,
+                        at,
+                        "a trait's function is as open as the trait, so it can't be `internal`"
+                            .to_string(),
+                    );
+                    self.bump();
+                }
                 if self.at("fn") {
                     self.fn_member();
                 } else if self.at("event") {
@@ -2284,6 +2300,20 @@ impl Parser {
         self.bump();
         let ok = self.expr();
         self.finish();
+        // `x => hits = x`: a closure is one expression, which works a value out; an
+        // assignment is a statement, and changes what is outside it.
+        if ok
+            && let Some(t) = self.peek()
+            && matches!(t.text.as_str(), "=" | "+=" | "-=" | "*=" | "/=")
+        {
+            let at = t.range;
+            self.error_coded_at(
+                NOT_PATINA,
+                at,
+                "a closure works out a value and changes nothing: an assignment can't stand in one"
+                    .to_string(),
+            );
+        }
         ok
     }
 
@@ -2666,6 +2696,22 @@ impl Parser {
                     );
                     let at = pct.range;
                     self.error_coded_at(UNKNOWN_UNIT, at, message);
+                    return false;
+                }
+                // `x++`: an operator twice, which reads as `+` with nothing after it.
+                // The language has no `++` or `--`: a var steps with `+= 1`.
+                if let Some((_, op)) = self.last_two()
+                    && let Some(t) = self.tokens.get(self.pos).cloned()
+                    && (op.text == "+" || op.text == "-")
+                    && t.text == op.text
+                    && op.range.end == t.range.start
+                {
+                    let message = format!(
+                        "there is no `{0}{0}` in Patina: write `{0}= 1` to step a var",
+                        op.text
+                    );
+                    let at = TextRange::new(op.range.start, t.range.end);
+                    self.error_coded_at(NOT_PATINA, at, message);
                     return false;
                 }
                 let found = self.found();

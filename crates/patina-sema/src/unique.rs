@@ -78,6 +78,7 @@ pub fn check(cx: CheckCx<'_>, b: &BodyIn<'_>) -> Vec<Diagnostic> {
         took: Vec::new(),
         returning: false,
         closure: 0,
+        closure_took: Vec::new(),
         rolls: Vec::new(),
     };
     // A parameter of a unique type takes what it is given (Q7). A struct's own
@@ -249,6 +250,10 @@ struct Pass<'a> {
     returning: bool,
     /// Inside a closure, which computes only.
     closure: u32,
+    /// What a closure handed over (P0725), and where: counted as handed over once
+    /// the closure is read, so its mistake is the one said, not that the value is
+    /// lost after it.
+    closure_took: Vec<(LocalId, Vec<usize>, TextRange)>,
     /// The loops over a roll's stacks (`for stack in Loot.roll(…)`), or over a list
     /// of unique values a local keeps, open here, by their place among
     /// [`Self::loops`], and what still has stacks to hand on (`the roll`,
@@ -589,6 +594,7 @@ impl Pass<'_> {
                     format!("a closure only computes: `{place}` can't be handed over in it"),
                 ),
             );
+            self.closure_took.push((id, path, at));
             return;
         }
         for k in self.under(id, &path) {
@@ -1913,6 +1919,13 @@ impl Pass<'_> {
                         self.scopes.pop();
                         self.closure -= 1;
                         self.flow = saved;
+                        for (id, path, at) in std::mem::take(&mut self.closure_took) {
+                            for k in self.under(id, &path) {
+                                if let Some(State::Held) = self.get(&k) {
+                                    self.set(k, State::Given(Gift { at, to: None }));
+                                }
+                            }
+                        }
                     }
                     (None, Some(a)) => {
                         let v = self.value(a);

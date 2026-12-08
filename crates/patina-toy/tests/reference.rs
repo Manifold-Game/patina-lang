@@ -310,6 +310,9 @@ fn judge(ex: &Example, b: &Build) -> Option<String> {
             .collect::<Vec<_>>()
             .join("\n")
     };
+    if let Some(why) = b.diagnostics.iter().find_map(|d| other_hosts_noun(ex, d)) {
+        return Some(why);
+    }
     let first_error = b.diagnostics.iter().find(|d| d.is_error());
     match (&ex.fails, first_error) {
         (Some(want), Some(d)) if d.code == want => None,
@@ -335,6 +338,70 @@ fn judge(ex: &Example, b: &Build) -> Option<String> {
                 .then(|| "builds no component".to_string())
         }
     }
+}
+
+/// Nouns of Manifold's games that the toy has no word for: a core message on the
+/// toy names its things in the toy's words or the core's neutral ones (`unit`,
+/// `entity`, `host`), so one of these in what a diagnostic says is a noun the core
+/// wrote in for one host (the independent audit of 2026-12-08, D18). A word the
+/// example's own text uses (a struct it calls `Player`) is its writer's, not the
+/// core's.
+const OTHER_HOSTS_NOUNS: &[&str] = &[
+    "player",
+    "players",
+    "component",
+    "components",
+    "inspector",
+    "inspector's",
+    "item id",
+    "item ids",
+    "brush",
+    "gizmo",
+    "realm",
+    "team",
+    "loot",
+    "client",
+    "server",
+    "predicted",
+    "comes from data",
+];
+
+/// What `d` says in a noun of another host's (see [`OTHER_HOSTS_NOUNS`]), if it does.
+fn other_hosts_noun(ex: &Example, d: &patina_sema::Diagnostic) -> Option<String> {
+    let own: String = ex
+        .files
+        .iter()
+        .map(|(_, t)| t.to_lowercase())
+        .collect::<Vec<_>>()
+        .join("
+");
+    let texts = std::iter::once(d.message.as_str())
+        .chain(d.help.as_deref())
+        .chain(d.labels.iter().map(|(_, l)| l.as_str()))
+        .chain(d.elsewhere.iter().map(|(_, _, l)| l.as_str()))
+        .chain(d.fixes.iter().map(|f| f.title.as_str()));
+    for text in texts {
+        let lower = text.to_lowercase();
+        for word in OTHER_HOSTS_NOUNS {
+            if has_word(&lower, word) && !has_word(&own, word) {
+                return Some(format!(
+                    "{} says `{word}`, which the toy has no word for: {text:?}",
+                    d.code
+                ));
+            }
+        }
+    }
+    None
+}
+
+/// Whether `text` holds `word` as a word of its own: not inside a longer one.
+fn has_word(text: &str, word: &str) -> bool {
+    text.match_indices(word).any(|(i, _)| {
+        let before = text[..i].chars().next_back();
+        let after = text[i + word.len()..].chars().next();
+        let part = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
+        !part(before) && !part(after)
+    })
 }
 
 /// Every page of the reference, by its path under `docs/reference/`.

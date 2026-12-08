@@ -62,18 +62,30 @@ pub fn built(build: patina_db::Build) -> Result<Built, Vec<Diagnostic>> {
     }
 }
 
-/// A diagnostic as a line: `file:line:col CODE message`, with the place counted
-/// from one, as an editor shows it. `text` gives a file's text by its path.
+/// A diagnostic as an editor shows it: `file:line:col CODE message`, with the place
+/// counted from one, then a line for each place it points at (`  file:line:col: what is
+/// there`), its help (`  help: …`) and each fix it offers (`  fix: …`). `text` gives a
+/// file's text by its path.
 pub fn render<'t>(d: &Diagnostic, text: impl Fn(&str) -> Option<&'t str>) -> String {
-    let at = text(&d.file).map(|t| {
-        let at = patina_syntax::LineIndex::new(t).line_col(d.range.start);
-        format!(":{}:{}", at.line, at.col)
-    });
-    format!(
-        "{}{} {} {}",
-        d.file,
-        at.unwrap_or_default(),
-        d.code,
-        d.message
-    )
+    let place = |file: &str, at: patina_syntax::TextRange| {
+        let lc = text(file).map(|t| {
+            let lc = patina_syntax::LineIndex::new(t).line_col(at.start);
+            format!(":{}:{}", lc.line, lc.col)
+        });
+        format!("{file}{}", lc.unwrap_or_default())
+    };
+    let mut out = format!("{} {} {}", place(&d.file, d.range), d.code, d.message);
+    for (at, what) in &d.labels {
+        out.push_str(&format!("\n  {}: {what}", place(&d.file, *at)));
+    }
+    for (file, at, what) in &d.elsewhere {
+        out.push_str(&format!("\n  {}: {what}", place(file, *at)));
+    }
+    if let Some(help) = &d.help {
+        out.push_str(&format!("\n  help: {help}"));
+    }
+    for f in &d.fixes {
+        out.push_str(&format!("\n  fix: {}", f.title));
+    }
+    out
 }

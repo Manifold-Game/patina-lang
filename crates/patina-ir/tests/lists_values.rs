@@ -316,7 +316,7 @@ fn what_list_changes_refuse() {
         ),
         (
             "var xs = [1, 2]\n        xs.insert(3)",
-            "`insert` takes as in `queue.insert(player, at: 0)`",
+            "`insert` takes as in `queue.insert(next, at: 0)`",
         ),
         (
             "var xs = [1, 2]\n        xs.remove(1)",

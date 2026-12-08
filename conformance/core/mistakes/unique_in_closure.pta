@@ -1,0 +1,20 @@
+// Unique values (B4): a closure only computes, so handing a unique value over in one is
+// P0725 at the value, and the value is not also said to vanish.
+
+sole struct Key {
+    code: int
+}
+
+actor Door {
+    fn melt(k: Key) -> int {
+        let c = k.code
+        k.destroy()
+        return c
+    }
+
+    on start {
+        let k = Key(code: 1)
+        let xs = [1, 2]
+        let ys = xs.map(x => melt(k))
+    }
+}

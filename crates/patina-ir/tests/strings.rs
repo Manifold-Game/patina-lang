@@ -728,7 +728,7 @@ fn text_is_not_taken_apart() {
         (code, msg.as_str()),
         (
             "P0224",
-            "`length` is a string's, and this is text: text is for players and isn't taken apart"
+            "`length` is a string's, and this is text: text is shown to people and isn't taken apart"
         )
     );
     assert!(help.starts_with("write it as a string"), "{help}");

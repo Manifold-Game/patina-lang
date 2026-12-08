@@ -558,7 +558,7 @@ fn var_refusal(
                     v.name, v.ty
                 ),
             )
-            .help("keep it in a var of its own type, or in a map by a key (`[int: Coins]`)")
+            .help("keep it in a var of its own type, or in a map by a key (`[int: T]`)")
         } else if holds_unique(v.ty) {
             Diagnostic::error(
                 "P0985",

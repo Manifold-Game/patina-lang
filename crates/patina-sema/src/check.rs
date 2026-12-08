@@ -1011,7 +1011,7 @@ fn arms_end(m: ast::MatchExpr<'_>) -> Option<ArmsEnd> {
     }
 }
 
-/// A closure a `let` keeps (`let weak = foe => foe.Health.current < 10`): its
+/// A closure a `let` keeps (`let weak = foe => foe.health < 10`): its
 /// syntax, the names in scope where it was written, and whether a use has checked
 /// it yet (a mistake inside it is said once, at its first use) [T2].
 #[derive(Clone)]
@@ -1670,7 +1670,7 @@ impl Cx<'_> {
                     at,
                     "a closure is kept in a `let`, with no type written",
                 )
-                .help("`let weak = foe => foe.Health.current < 10`")
+                .help("`let weak = foe => foe.health < 10`")
             }));
         }
         self.local_name(name);
@@ -3093,7 +3093,7 @@ impl Cx<'_> {
                         range,
                         "only a function that says it `fails` can fail",
                     )
-                    .help("add `fails` and the reasons to its signature: `-> Coins fails AmountError`")
+                    .help("add `fails` and the reasons to its signature: `-> int fails Refusal`")
                 }));
                 return None;
             }
@@ -4181,7 +4181,7 @@ impl Cx<'_> {
                         range,
                         "a closure goes where a list function takes one, or in a `let` that keeps it, in this compiler",
                     )
-                    .help("`max_by`, `min_by`, `any`, `filter` and `count` take one: `foes.max_by(foe => foe.Health.current)`")
+                    .help("`max_by`, `min_by`, `any`, `filter` and `count` take one: `foes.max_by(foe => foe.health)`")
                 }));
                 error_expr(range)
             }
@@ -5572,7 +5572,10 @@ impl Cx<'_> {
                         Diagnostic::error(
                             "P0903",
                             x.range,
-                            format!("this compiler matches on an enum, an entity, an int, a bool, a string or a call that can fail, and this is {what}"),
+                            format!(
+                                "`match` takes an enum, {}, an int, a bool, a string or a call that can fail, and this is {what}",
+                                crate::surface::a(self.cx.prelude.words().noun("carrier"))
+                            ),
                         )
                         .help("compare other values with `if`")
                     }));
@@ -6156,7 +6159,7 @@ impl Cx<'_> {
                 Diagnostic::error(
                     "P0716",
                     w.range,
-                    "a call that can fail is matched by its success (`coins: Coins`), its cases and `else`",
+                    "a call that can fail is matched by its success (`n: int`), its cases and `else`",
                 )
                 .help("name the success with its type: `found: Thing =>`")
             }));
@@ -6220,11 +6223,11 @@ impl Cx<'_> {
         let rest = arms.has_else || arms.inner_all;
         if rest || (ty.is_narrowed() && arms.ok_arm) {
             let what = if ty.is_narrowed() {
-                "a player"
+                self.a(ty)
             } else {
-                "an entity"
+                crate::surface::a(self.cx.prelude.words().noun("carrier"))
             };
-            self.never_runs(at, rest, what);
+            self.never_runs(at, rest, &what);
         }
         let unguarded = !guarded && with.is_empty();
         if ty.is_narrowed() && unguarded {
@@ -7484,7 +7487,7 @@ impl Cx<'_> {
                 Diagnostic::error(
                     "P0224",
                     at,
-                    format!("`{name}` is a string's, and this is text: text is for players and isn't taken apart"),
+                    format!("`{name}` is a string's, and this is text: text is shown to people and isn't taken apart"),
                 )
                 .help(format!("write it as a string, `let key: string = \"{{quest}}/{{task}}\"`, and ask that: `key.{name}`"))
             }));
@@ -7633,6 +7636,14 @@ impl Cx<'_> {
         };
         let name = if level == 0 { "print" } else { t.text.as_str() };
         self.lacks(crate::limits::Lack::Printing, t.range, name);
+        // One value the parser couldn't read (text that never closed): its error
+        // is the parser's, said where the text starts.
+        if let [a] = args
+            && a.label().is_none()
+            && a.value().is_none()
+        {
+            return error_expr(range);
+        }
         let Some(v) = value else {
             let msg = format!("`{name}` takes one string to write: `print(\"{{count}} left\")`");
             self.report(diag(|| Diagnostic::error("P0221", range, msg)));
@@ -8087,7 +8098,7 @@ impl Cx<'_> {
                     "it takes the value to look for: `liked.contains(drop.kind)`".to_string()
                 } else {
                     format!(
-                        "it takes a closure: `foes.{}(foe => foe.Health.current)`",
+                        "it takes a closure: `foes.{}(foe => foe.health)`",
                         n.text
                     )
                 };
@@ -8979,7 +8990,7 @@ impl Cx<'_> {
                     n.range,
                     format!("`{name}` takes one closure, which is given each item in turn"),
                 )
-                .help(format!("as in `foes.{name}(foe => foe.Health.current)`"))
+                .help(format!("as in `foes.{name}(foe => foe.health)`"))
             }));
             return error_expr(range);
         };
@@ -9114,7 +9125,7 @@ impl Cx<'_> {
                         n.range,
                         format!("`{name}` takes one closure, which is given each item in turn"),
                     )
-                    .help(format!("as in `foes.{name}(foe => foe.Health.current)`"))
+                    .help(format!("as in `foes.{name}(foe => foe.health)`"))
                 }));
                 error_expr(range)
             }
@@ -10602,7 +10613,7 @@ impl Cx<'_> {
                 Diagnostic::error(
                     "P0433",
                     name.range,
-                    format!("a `{sname}` comes from data in this compiler: code reads one, and can't write one"),
+                    format!("a `{sname}` is filled only by a data file: code reads one, and can't write one"),
                 )
                 .help("it holds a trait's struct or a `ref`, which only a data file fills")
             }));
@@ -12342,7 +12353,7 @@ impl Cx<'_> {
             self.report(diag(|| Diagnostic::error(
                         "P0317",
                         e.range,
-                        "players read this, so it must be text, but this is a string",
+                        "this is shown to people, so it must be text, but this is a string",
                     )
                     .help("a `string` is internal and never translated; write the words as a text literal here")));
         } else {
@@ -13620,7 +13631,7 @@ impl Cx<'_> {
         };
         if !shape_ok {
             let help = if edit == ListEdit::Insert {
-                "as in `queue.insert(player, at: 0)`"
+                "as in `queue.insert(next, at: 0)`"
             } else {
                 "as in `queue.remove(at: 0)`: a list's items go by their place"
             };
@@ -14233,13 +14244,16 @@ impl Cx<'_> {
             }));
             return error_expr(range);
         };
-        if !matches!(list.kind, ExprKind::Local(_) | ExprKind::Setting(_)) {
+        if !matches!(
+            list.kind,
+            ExprKind::Local(_) | ExprKind::Setting(_) | ExprKind::Var(_)
+        ) {
             let at = list.range;
             self.report(diag(|| {
                 Diagnostic::error(
                     "P0955",
                     at,
-                    "`random(from:)` takes a list by its name in this compiler",
+                    "`random(from:)` takes a list by its name: a local, a var or a setting",
                 )
                 .help("name it first: `let trees = …`, then `random(from: trees)`")
             }));
@@ -15008,7 +15022,7 @@ impl Cx<'_> {
             let d = Diagnostic::error(
                 "P0903",
                 at,
-                format!("comparing {what}s isn't supported by this compiler yet"),
+                format!("`==` doesn't compare values of type `{what}`"),
             );
             match why {
                 Some((s, field, f)) => d.help(format!(
@@ -15361,7 +15375,7 @@ impl Cx<'_> {
                             "P0819",
                             at,
                             format!(
-                                "a loop over {what} can't `wait` inside it in this compiler yet: {why}."
+                                "a loop over {what} can't `wait` inside it: {why}."
                             ),
                         )
                         .label(looped, "the loop")
@@ -16197,7 +16211,7 @@ impl Cx<'_> {
                     Diagnostic::error(
                         "P0328",
                         range,
-                        "text is words in each player's own language, so it doesn't go into a `string`",
+                        "text is words in each reader's own language, so it doesn't go into a `string`",
                     )
                     .help("make the whole of it text: `let line: text = \"…\"`")
                 }));
@@ -16255,7 +16269,7 @@ impl Cx<'_> {
                     Diagnostic::error(
                         "P0328",
                         range,
-                        "a struct's name is no words for players: it goes in a `string`, not in text",
+                        "a struct's name is no words to show: it goes in a `string`, not in text",
                     )
                     .help("as in `let kind: string = \"{task.kind}\"`")
                 }));

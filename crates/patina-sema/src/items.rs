@@ -2657,14 +2657,17 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                             let ty = ty.unwrap_or(Ty::Error);
                             // What an event carries is sent as a call's values are.
                             if !cx.prelude.carries(ty) || ty == Ty::Unit {
-                                out.diagnostics.push(Diagnostic::error(
-                                    "P0511",
-                                    p.ty().map_or(pn.range, |t| t.range()),
-                                    format!(
-                                        "an event can't carry {} in this compiler yet",
-                                        a_type(cx.prelude, ty)
-                                    ),
-                                ));
+                                out.diagnostics.push(
+                                    Diagnostic::error(
+                                        "P0511",
+                                        p.ty().map_or(pn.range, |t| t.range()),
+                                        format!(
+                                            "an event can't carry {}",
+                                            a_type(cx.prelude, ty)
+                                        ),
+                                    )
+                                    .help(crate::prelude::event_carries(cx.prelude.words())),
+                                );
                             }
                             // A raise sums one value at most: one carried value
                             // may be an enum with a case that sums [rung 13, E4].
@@ -3185,7 +3188,10 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                         name.text
                     ),
                 )
-                .help("a glue mod offers a trait for a dependency's component: `extend beltworks.Conveyor: Freezable { … }`"),
+                .help(format!(
+                    "a glue mod offers a trait for a dependency's {}: `extend beltworks.Conveyor: Freezable {{ … }}`",
+                    cx.prelude.words().noun("holder")
+                )),
             );
         }
         match holders.iter_mut().find(|(_, h, _, _)| *h == holder) {
@@ -3454,7 +3460,10 @@ fn top_level(
                         name.text
                     ),
                 )
-                .help("leave out `pub` and `internal`; another mod reads a `pub` component's settings"),
+                .help(format!(
+                    "leave out `pub` and `internal`; another mod reads the settings of {}",
+                    crate::surface::a(&format!("`pub` {}", cx.prelude.words().noun("holder")))
+                )),
             );
             continue;
         }
@@ -3493,7 +3502,10 @@ fn top_level(
                         s.name
                     ),
                 )
-                .help("a list, a slider or a placed thing is a component's setting: write the `let` inside it"),
+                .help(format!(
+                    "a list, a range or a placed thing is the setting of {}: write the `let` inside it",
+                    crate::surface::a(cx.prelude.words().noun("holder"))
+                )),
             );
             continue;
         }
@@ -3539,7 +3551,10 @@ fn top_level(
                         fs.name
                     ),
                 )
-                .help("leave out `pub`; another mod calls a `pub` component's functions"),
+                .help(format!(
+                    "leave out `pub`; another mod calls the functions of {}",
+                    crate::surface::a(&format!("`pub` {}", cx.prelude.words().noun("holder")))
+                )),
             );
         }
         // It only computes: the checker refuses a wait in it.
@@ -6845,7 +6860,7 @@ fn default_in_range(
                 at,
                 format!("`{name}` starts at `{init_text}`, outside its range `{range}`"),
             )
-            .help("a setting stays inside its range: the inspector's slider goes from one end to the other"),
+            .help("a setting stays inside its range, from one end to the other: a host's editor offers no value outside it"),
         );
         return;
     }
@@ -7803,7 +7818,7 @@ pub fn literal(
                     "P0902",
                     t.range,
                     format!(
-                        "`{}`: this unit isn't supported by this compiler yet",
+                        "`{}` ends in a unit the language doesn't have",
                         t.text
                     ),
                 ));
@@ -7937,7 +7952,7 @@ pub fn written_type_in(
             Diagnostic::error(
                 "P0933",
                 r.range(),
-                "a range is a setting's type: it gives the inspector a slider",
+                "a range is a setting's type: it bounds the values a host's editor offers",
             )
             .help("here, write the type its values have: `int`, `float`, `distance` or `angle`"),
         );

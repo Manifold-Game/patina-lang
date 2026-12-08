@@ -1297,11 +1297,23 @@ impl HostPrelude {
     }
 }
 
-/// What a `pub` trait's function may take and give, said where P0443 refuses one.
-pub(crate) const TRAIT_CARRIES: &str = "A `pub` trait's functions take and give plain values, places, entities, players, assets, texts, enums, structs of those, lists and maps of them, things, a struct's trait value, and any of them that may be missing; not an amount or an item stack, which is in one place at a time.";
+/// What a `pub` trait's function may take and give, said where P0443 refuses one,
+/// in the host's words for what is held.
+pub(crate) fn trait_carries(words: crate::surface::Words<'_>) -> String {
+    format!(
+        "A `pub` trait's functions take and give plain values, places, handles, assets, texts, enums, structs of those, lists and maps of them, things, a struct's trait value, and any of them that may be missing; not {}, which stay in one place at a time.",
+        words.noun("held")
+    )
+}
 
-/// What an event may carry, said where P0511 refuses a value.
-pub(crate) const EVENT_CARRIES: &str = "An event carries plain values, places, entities, players, assets, enums, structs of those, lists and maps of them, things, a struct's trait value, and any of them that may be missing; not a `text`, an amount or an item stack.";
+/// What an event may carry, said where P0511 refuses a value, in the host's words
+/// for what is held.
+pub(crate) fn event_carries(words: crate::surface::Words<'_>) -> String {
+    format!(
+        "An event carries plain values, places, handles, assets, enums, structs of those, lists and maps of them, things, a struct's trait value, and any of them that may be missing; not a `text`, nor {}, which stay in one place at a time.",
+        words.noun("held")
+    )
+}
 
 /// The type a trait's signature writes (a function's parameter or result, an
 /// event's value), as a unit's function would read it: a list, a map, an
@@ -2462,7 +2474,10 @@ pub fn declare_types_from(
                     Diagnostic::error(
                         "P0201",
                         m.range(),
-                        "a struct's field can be a map whose keys are ints, strings, players, enum cases or teams and whose values hold nothing unique",
+                        format!(
+                            "a struct's field can be a map whose keys are {} and whose values hold nothing unique",
+                            crate::items::map_keys_said(prelude)
+                        ),
                     ),
                 ));
                 break;
@@ -2872,7 +2887,7 @@ pub fn declare_types_from(
                                 ty.syntax().text().trim()
                             ),
                         )
-                        .help(TRAIT_CARRIES),
+                        .help(trait_carries(prelude.words())),
                     ));
                 }
             }
@@ -2895,11 +2910,11 @@ pub fn declare_types_from(
                             "P0511",
                             ty.range(),
                             format!(
-                                "an event can't carry {} in this compiler yet",
+                                "an event can't carry {}",
                                 crate::items::a_type(prelude, found)
                             ),
                         )
-                        .help(EVENT_CARRIES),
+                        .help(event_carries(prelude.words())),
                     ));
                 }
             }
