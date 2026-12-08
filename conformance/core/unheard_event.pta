@@ -1,0 +1,22 @@
+// An event nothing hears, raised in a mod where another event is heard: its record
+// is passed over, and the heard one's handler still runs. (Found by the fuzzer: the
+// compiled queue took the unheard record for the queue written past, and trapped.)
+// run: call Door.report
+
+actor Door {
+    var n = 0
+    event knocked(times: int)
+    event opened(by: int)
+
+    on opened(by: int) {
+        n += by
+        print("door opened by {by}")
+    }
+
+    fn report() -> int {
+        emit knocked(times: 3)
+        emit opened(by: 2)
+        emit knocked(times: 1)
+        return n
+    }
+}

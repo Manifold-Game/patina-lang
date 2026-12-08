@@ -440,7 +440,9 @@ impl Events {
             b.emit(Inst::BrIf(l(done), 1));
             let at = b.bin32(BinOp::Add, Operand::Global(self.queue), l(i));
             let id = b.load(MemTy::I64, l(at), 0);
-            for r in self.all().filter(|r| r.heard()) {
+            // Every event's record, heard or not: one nothing hears is passed over, as
+            // a record the loop knows no event of would be the queue written past.
+            for r in self.all() {
                 let is = b.bin64(BinOp::Eq, l(id), i64c(r.id));
                 b.if_(l(is), |b| {
                     let vals: Vec<Local> = r

@@ -1,0 +1,39 @@
+// An event nothing hears, raised beside one a handler hears and one a call on another
+// node waits for: its record is passed over, the others are heard and delivered.
+// (Found by the fuzzer: the compiled queue took the unheard record for the queue
+// written past, and trapped.)
+// run: node 1 Door, node 2 Guard, beats 2, call 1 Door.report
+part Door {
+    var n = 0
+    event knocked(times: int)
+    event opened(by: int)
+
+    on opened(by: int) {
+        n += by
+        log.line("door opened by {by} at {clock.now()}")
+    }
+
+    on beat {
+        emit knocked(times: 3)
+        emit opened(by: clock.now())
+    }
+
+    fn report() -> int => n
+}
+
+part Guard {
+    var seen = 0
+
+    fn watch() {
+        let doors = world.all(Door)
+        if let d: Node with Door = doors[0] {
+            let by = wait d.Door.opened ?? -1
+            seen += by
+            log.line("guard saw {by} at {clock.now()}")
+        }
+    }
+
+    on start {
+        start watch()
+    }
+}
