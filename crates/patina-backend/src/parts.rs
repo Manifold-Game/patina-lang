@@ -3,7 +3,6 @@
 
 use patina_sema::{Ty, UnitSig};
 
-
 /// One part of a holder's saved state, as the host keeps it: a named unit of
 /// fields saved and versioned together. Manifold keeps a unit's vars in a part
 /// per audience (`counter`, `counter--public`) and its settings in one more

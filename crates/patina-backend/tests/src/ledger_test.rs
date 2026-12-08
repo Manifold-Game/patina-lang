@@ -102,7 +102,10 @@ fn the_next_version_is_one_past_the_highest() {
 #[test]
 fn a_line_that_is_no_row_is_an_error_at_its_line() {
     let at = |text: &str| ShapeLedger::parse(text).unwrap_err().line;
-    assert_eq!(at("counter 1  -\n<<<<<<< HEAD\ncounter--public 1 a:int I64\n"), 2);
+    assert_eq!(
+        at("counter 1  -\n<<<<<<< HEAD\ncounter--public 1 a:int I64\n"),
+        2
+    );
     assert_eq!(at("counter 1  -\n=======\n"), 2);
     assert_eq!(at(">>>>>>> theirs\n"), 1);
     assert_eq!(at("counter one a:int I64\n"), 1);

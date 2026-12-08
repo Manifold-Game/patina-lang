@@ -286,12 +286,7 @@ impl ShapeLedger {
 
 /// Whether `row` is the release of a part with `shape` and `kinds`, a struct a
 /// row names by an old name being the struct `renamed` names it now.
-fn released_as(
-    row: &Row,
-    shape: &str,
-    kinds: &str,
-    renamed: &[(String, Vec<String>)],
-) -> bool {
+fn released_as(row: &Row, shape: &str, kinds: &str, renamed: &[(String, Vec<String>)]) -> bool {
     (row.shape == shape || shape_renamed(&row.shape, renamed) == shape_renamed(shape, renamed))
         && row.kinds == kinds
 }

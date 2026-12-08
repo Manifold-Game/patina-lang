@@ -110,7 +110,6 @@
 //! - `patina-ir.block`: the IR printer's `"block"`, the name of the IR's (and
 //!   wasm's) block instruction.
 
-
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};

@@ -1688,12 +1688,8 @@ impl Db {
                                 drafts.push(part.local_id.clone());
                             }
                             // It is the version the lookup gave.
-                            let _ = ledger.record_as(
-                                &part.local_id,
-                                &shape.join(","),
-                                &kinds,
-                                renamed,
-                            );
+                            let _ =
+                                ledger.record_as(&part.local_id, &shape.join(","), &kinds, renamed);
                             p.version
                         }
                         Err(why) => {
