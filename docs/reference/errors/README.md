@@ -10,10 +10,13 @@ the core's codes: the language's own rules, the same on every host. A host's own
 rules have codes of their own, explained in its documentation (Manifold's are in
 [patina-manifold](https://github.com/Manifold-Game/patina-manifold/blob/HEAD/docs/reference/errors/README.md)).
 
-Each code is explained on its page with an example on the toy host that gives it,
-and the fix. The examples are compiled by the reference's test, so each gives the
-code it is under. A code no toy script can give (it needs a host word the toy
-doesn't declare, or it is the compiler's own failure) says why instead.
+Each code is explained on its page with an example that gives it, and the fix. An
+example is built on the toy host, or on the net host (`hosts/net`), the second
+test host, which declares what the toy doesn't (many nodes, a local side,
+replication, rollback, records, input) and lacks what the toy has. The examples
+are compiled by the reference's test, so each gives the code it is under. A code
+neither host can give (only a host's dialect raises it, or it is the compiler's
+own failure) says why instead, under **No toy example**.
 
 | Page | Codes | What it covers |
 |---|---|---|
