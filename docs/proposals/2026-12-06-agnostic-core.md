@@ -3926,3 +3926,118 @@ pin on this log's commit. The engine: the pins above. Nothing is pushed.
   changed.
 
 **Deferred.** On [the status page](2026-12-07-agnostic-core-status.md), each with its plan.
+
+### Stage 21: Manifold's last rules out of the core, and the core's decisions proved (2026-12-07, Lane B)
+
+Two parts: the rules the status page listed as "Manifold rules still in the core", and
+the 19 core decisions `decision-proofs.md` listed as `untested`.
+
+**Part 1: the rules, as profile data any host may state.** Each of the six was a
+Manifold fact written into the core. None needed a `Dialect` hook: each is a fact about
+a host (a size, a type's name, what a member gives where), so each became data in the
+profile, read by a core rule that names no host, and the codes stay the core's.
+
+| Was in the core | Is | Manifold's profile says |
+|---|---|---|
+| `MOTION_BYTES = 64`, checked when a trait is named `Motion` (P0851) | `types.traits.<Trait>.bytes`: the most bytes a struct offering that host trait may take | `"traits": { "Motion": { "bytes": 64 } }` |
+| `PLAY_CUE` (`Client.play_sound`): gives `Cue` in client code, and P0303's cue help | `lowering.members.<target>.local_gives`: the host type the call gives in a local side's code; P0303's help names the member and type | `"Client.play_sound": { "local_gives": "Cue", … }` |
+| `WORLD_REACHING` (the same target): a bare call where there is no entity | `lowering.members.<target>.acts_at_place` | `… "acts_at_place": true` |
+| `prelude::SCRIPT`, its `world.` prefix and the narrowed handle (`Player`) it is called with | `types.script`: `{ name, global, takes }`; `script_shaped(f, takes)`, `script_targets(prelude, …)`, `ScriptCall { name, arg }` | `"script": { "name": "Script", "global": "world", "takes": "Player" }` |
+| P0407's "an item's id lasts the session", "a cue is the machine's that played it", and the `holder.Tracker.saw(item: item.id)` example | messages by the handle's `lasting`, naming its type | (its `lasting` table, unchanged) |
+| the postcard writer's fault, "the engine can't carry" | "the host can't take as plain values" | |
+| the shape hash's salt `sync` | `replicated` | |
+
+Without a `types.script`, a host has no data script type and `Script` is an ordinary
+name; without a `traits` entry, a host trait has no size limit. `docs/hosts.md`'s type
+and lowering tables list the new keys (and `crossing` and `lasting`, which they missed);
+the P0851 and P0303 catalogue pages say where the data comes from. Core proof:
+`crates/patina-link/tests/generic_host_rules.rs` (P0851 and P0303 on a small generic
+host), and `patina-host`'s unit tests of the new keys.
+
+**Part 2: the decisions.** 18 of the 19 proved; one stays `untested`. Each proof is a toy conformance program or a core
+test, named in the entry's `<!-- proof: … -->` (so `decision-proofs.md` shows them):
+
+- conformance programs: `order` (operands left to right, `x op= e`), `rates` (each time
+  unit, with P0902), `rounding` (halves, near-halves, 2^52 − 0.5, saturation),
+  `case_defaults`, `enum_names`, `map_repeated`, `extend` (a struct and the toy's host
+  type `Clock`), `top_level`, `deep_waits` (32 deep runs, the 33rd frame faults),
+  `cancel_first` (a task cancelled before its first line), and `away` (an owner away
+  and back: one wake, no catch-up, an event while away unseen), on a new toy plan part,
+  `// run: away <from> <to>`;
+- IR tests (`crates/patina-ir/tests/proofs_kept.rs`): the owner away and back, a frame
+  that matches no wait (fails the run, never reruns the first line), a run's `split` of
+  more than it holds (the fault names both numbers, at the line), an amount of 0, and a
+  loop over handles that waits (P0819) beside one over numbers that may;
+- toy tests: `mods_and_files.rs` (a `pub event` heard by another mod and a private one
+  refused, at the checker; top-level `fn` and `let` read from another file) and
+  `kept_state.rs` (over a toy backend whose units' vars are each one saved part: an
+  upgrade that can't read an older list or map, with P0963; an old enum var read as
+  `Weather as saved`; a save that can't be taken live, written with P0971 and P0972).
+
+Left `untested`: "Every host call's answer is read". The generic backend reads no
+refusal with its reason; the profile's `sited` members are honoured by Manifold's
+backend alone, and building one is Lane A's area (`patina-link/src/generic`).
+
+Manifold's own decisions (its `decision-proofs.md`): of 540, none is marked `untested`;
+494 are proved, 39 are not built (all or part) and 7 have no code, so 46 have no test
+that shows them built.
+
+**Calls made overnight.** Each decided here, for the owner's review:
+
+1. **Profile data, not dialect hooks, for all six.** Each was a fact about a host (a
+   size, a type and the global it names, what a member gives on which side), so data a
+   Bevy or headless host can state without code; the rules that read it name no host,
+   and the codes (P0851, P0303, P0407, P0313, P0314, P0611) stay the core's. No code or
+   catalogue page moved to Manifold.
+2. **`Script` became a host-declared data script type** (`types.script`), not just a
+   parameter of the old rule: without it a host has none, and the name is free.
+   Manifold's checks of a script's name and shape (P0624) were already its own.
+3. **Messages changed wording, not Manifold's output.** P0851 says "takes a `Motion` of
+   at most 64"; P0303's help names the member and the type; P0407 names the type and
+   its lasting; P0313/P0314 say "a Player" and "its value". Manifold's tests pinning the
+   old words were updated; no oracle case raises any of them.
+4. **Found, not moved** (not on the list): checker rules still name the host globals
+   `world` and `data` (`check.rs`: `world.add`, the data's `all`, `random`'s seed) and
+   `brains.rs` reads `world.` names. They want the same treatment: a profile role for
+   each global.
+5. **From Part 2** (the proofs): the interpreter didn't enforce the 32-frame limit the
+   wasm tiers did, so the tiers disagreed; both now read `task_rt::MAX_FRAMES` (a bug
+   fix). The host refusal stays `untested`; the plan is a refusal the generic backend
+   reads (a member that `refuses`, answered with a `result`, faulting at the call's line
+   with the reason), then a toy member that refuses. P0963's words for an older list or
+   map ("no earlier version … saved a var `items`") mislead, since one did: it should say
+   the release saved a list or map an upgrade can't read. Amounts are proved on the
+   interpreter's stub, which keeps them (the generic backend still has no conserved
+   kinds, P0983); the upgrade test covers lists and maps, since the toy's prelude has no
+   handle type. A payload enum has no `.name`, and `==` on text is P0903, so
+   `enum_names` uses plain enums.
+6. **The oracle's engine.** The baseline's engine (9cd936e4c6, `exp/agnostic-names`) has
+   no checkout now; the run used `engine-interop` (b79e3e0fa8), which differs from it
+   only in Cargo pins and a spec page, nothing the CLI reads.
+
+**Commits.** Core (`exp/agnostic-laneb`, from 912e209c): 6f6d4432 (the rules
+as profile data), 01983d87 (the interpreter's frame limit), c4b535b9 (the toy's `away`
+plan), fd625845 (the proofs), then this log. Manifold (`exp/agnostic-laneb`, from
+1a6990c): 021c633 (its profile states them; tests and the e2e limit test read the new
+words), then the pin on this log's commit. Nothing is pushed: `Cargo.lock`'s rev lines
+were edited by hand.
+
+**Verified.**
+
+- Core `cargo test --workspace`: 558 passed, 0 failed (543 before), the toy's
+  conformance (now with 11 more programs), the reference and the decisions checker among
+  them. `decision-proofs.md`: 144 proved, 4 no code, 1 untested.
+- Manifold, with the core linked, the crates changed: `patina-manifold` and
+  `patina-manifold-db-tests`, 1,752 passed, 0 failed, against engine `engine-interop`
+  (a first run against `hit-region`, engine `next`, failed in setup: that engine
+  describes no `Entity.interacted`; it was stopped). The full workspace and
+  `e2e/manifold` didn't run: no format the engine reads changed. `e2e/manifold`'s
+  `engine_limits.rs` was edited (the motion limit read from the profile) and wasn't
+  compiled.
+- The oracle, once at the end: against `baseline-7f714520.json`, no difference in 261
+  cases (the engine input differs, as above). No bytes changed, so no new baseline.
+- Clippy `-D warnings --all-targets` on both workspaces, `cargo fmt`, `split_tests.py
+  --check` and `git diff --check`: clean. No new file is over 1,000 lines.
+
+**Deferred.** On [the status page](2026-12-07-agnostic-core-status.md): the refusal's
+proof, and the globals `world` and `data` the checker still names.
