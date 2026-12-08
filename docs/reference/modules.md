@@ -123,10 +123,12 @@ actor Map {
 }
 ```
 
-**On the generic backend** a mod reaches another mod's types, not its code: a call into
-a dependency's unit, or hearing its event, needs the host to link the two components,
-which a data-only host doesn't do yet. Manifold's engine runs calls between mods (each
-under its own mod's permissions); its reference says how.
+**On the generic backend** a mod calls a dependency's units, and through a trait any
+loaded mod's, when its host links calls between mods (`guest.mods`,
+[Calls on a data-only host](../hosts.md#calls-on-a-data-only-host)); the toy does. A
+host that doesn't refuses the call (P0984). Hearing a dependency's event isn't linked
+on a data-only host yet. Manifold's engine runs calls between mods (each under its own
+mod's permissions); its reference says how.
 
 ## Versions
 

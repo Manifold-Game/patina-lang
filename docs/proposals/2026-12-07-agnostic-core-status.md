@@ -1,4 +1,4 @@
-# Agnostic core: the final state (2026-12-07, after stage 17)
+# Agnostic core: the final state (2026-12-08, after stage 18)
 
 The status page of the [agnostic-core proposal](2026-12-06-agnostic-core.md), whose stage
 log has the detail: every commit, test count and design call. This page says what is
@@ -43,6 +43,11 @@ What the stages built, in order:
   examples, the language's decisions moved to the core with their proofs, Manifold's
   prose links the core's rules instead of repeating them, the core's messages say the
   host's words, and the interface version 1 reader is gone.
+- **Stage 18: calls between mods on generic hosts.** `guest.mods` gives a data-only host
+  calls between mods (ids from the interface, patina-wire bytes, a `call` import and a
+  `serve` export routed by id, dependencies checked when mods load), traits offered
+  across mods and finding by trait, and `if mod`. The toy runs several mods at once, the
+  same on the interpreter, wasmi and wasmtime (`conformance/mods/`).
 
 How a host plugs in:
 
@@ -52,7 +57,8 @@ How a host plugs in:
 - **`HostBackend`:** lowering and linking. `GenericBackend` gives any data-only host
   canonical-ABI calls from WIT, an instance per handle, bounded memory, paused calls
   resumed by the host, events the host fires, and state carried by name into a new
-  build, so a host swaps a running mod's code.
+  build, so a host swaps a running mod's code, and, with `guest.mods`, calls between
+  mods, traits across them and `if mod`.
 
 [Writing a host](../hosts.md) is the guide, with the toy's and Bevy's READMEs.
 
@@ -71,20 +77,21 @@ How a host plugs in:
   - *`random`* (P0982): a `guest.random` member naming the host's seeded draw;
   - *conserved amounts, and unique values kept in vars* (P0983, P0985): a host ledger
     declared in `guest`, which the backend's mint, burn and hand-over call;
-  - *calls into another mod* (P0984): a generic call ABI in `GenericBackend` (ids from the
-    interface, a `guest.call` import that routes by id) on the pieces the interop work
-    specified: the interface, the encoding and the signature hash;
+  - *another mod's events* (P0984; before stage 18 a handler of one built and was never
+    called): a `guest.mods` member through which the host routes a raised event to each
+    loaded mod that hears it, as `fire` does for the host's own;
   - *`upgrade`* (P0986) *and the reload warnings* (P0970 to P0974): the generic backend
     declares saved parts for its persisted vars, so the shape ledger versions them;
   - *finding by distance, or every carrier without `instances.all`* (P0989): a host
     member for each, declared in `guest`;
   - *carrying a changed struct field by field, or an enum by its case names*: the carry
     reads the new build's decoders by field and case name;
-  - *`if mod`*, which builds to a call the generic backend doesn't provide (P0990): a
-    `guest.mods` member that says whether a mod is loaded;
-  - *starting or emitting inside a call onto another carrier, and finding things by a
-    trait* (P0990 at link): a mod-wide pass over the typed bodies, and traits on carriers
-    in the profile.
+  - *starting or emitting inside a call onto another carrier* (P0990 at link): a mod-wide
+    pass over the typed bodies;
+  - *a function that waits, called from another mod* (P0980): a paused call that spans
+    mods;
+  - *several mods on Bevy, and in the toy's `patina run`*: Bevy needs mods as assets with
+    manifests, routed by its own `calls::Router`; the toy's CLI a project folder of mods.
 - **Manifold rules still in the core.** The messages say the host's words now, but a few
   rules are Manifold's in substance: the `Motion` trait's byte limit (P0851), a played
   cue's help (P0303), the held item id's example in P0407's help, `Script` taking a

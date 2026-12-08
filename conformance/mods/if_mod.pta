@@ -1,0 +1,25 @@
+// `if mod name` asks the host whether an optional dependency is loaded.
+// run: call app::App.which
+// mod lamps unloaded
+pub actor Lamp {
+    pub fn lit() -> int => 1
+}
+// mod belts
+pub actor Belt {
+    pub fn speed() -> int => 2
+}
+// mod app uses lamps?, belts?
+actor App {
+    fn which() -> int {
+        var n = 0
+        if mod lamps {
+            print("lamps are here")
+            n += 10
+        }
+        if mod belts {
+            print("belts are here")
+            n += 1
+        }
+        return n
+    }
+}

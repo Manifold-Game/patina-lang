@@ -1,0 +1,35 @@
+// A call into another mod that fails answers with its error's value, and only that
+// call is undone: the callee's state is as it was before it, the caller's own work
+// stays.
+// run: call shop::Shop.report
+// mod bank
+pub enum Short { broke }
+
+pub actor Bank {
+    pub var cash = 5
+
+    pub fn take(n: int) -> int fails Short {
+        cash -= n
+        print("bank takes {n}")
+        if cash < 0 {
+            fail .broke
+        }
+        return cash
+    }
+}
+// mod shop uses bank
+actor Shop {
+    needs vault: Bank
+    var bought = 0
+
+    on start {
+        let a = vault.take(3) ?? -1
+        bought += 1
+        let b = vault.take(4) ?? -1
+        print("{a} {b}")
+    }
+
+    fn report() -> int {
+        return vault.cash * 10 + bought
+    }
+}

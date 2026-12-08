@@ -53,6 +53,9 @@ pub struct Plan {
     /// The ticks after whose work the mod's code is swapped for its next version's
     /// ([`Tier::swap`]).
     pub swaps: Vec<u32>,
+    /// Mods of several ([`crate::mods`]) loaded as if their manifest didn't declare
+    /// a dependency their build used: each mod, and the dependency.
+    pub undeclared: Vec<(String, String)>,
 }
 
 /// The line that starts a program's next version: what a plan's `swap` swaps in.
@@ -171,6 +174,13 @@ impl Plan {
                         .parse()
                         .map_err(|_| format!("`// run:` swap `{n}` is no tick"))?,
                 ),
+                Some(("undeclare", rest)) => {
+                    let (m, dep) = rest.trim().split_once(' ').ok_or_else(|| {
+                        format!("`// run:` undeclare `{rest}` names no mod and dependency")
+                    })?;
+                    plan.undeclared
+                        .push((m.to_string(), dep.trim().to_string()));
+                }
                 Some(("reload", n)) => plan.reloads.push(
                     n.trim()
                         .parse()
@@ -195,14 +205,19 @@ pub struct Transcript {
     pub fault: Option<String>,
     /// The store when the run ended.
     pub store: BTreeMap<String, i64>,
+    /// The host refused to load the mods together, and nothing ran: why.
+    pub refused: Option<String>,
 }
 
 impl Transcript {
     /// The transcript as text, as a conformance case's `.out` file writes it: the
     /// lines, then `= <answer>`, `! fault in <body>`, and `store <key> = <value>`
-    /// for each key kept.
+    /// for each key kept; `! refused: <why>` alone when the mods weren't loaded.
     pub fn render(&self) -> String {
         let mut out = String::new();
+        if let Some(why) = &self.refused {
+            let _ = writeln!(out, "! refused: {why}");
+        }
         for l in &self.lines {
             let _ = writeln!(out, "{l}");
         }

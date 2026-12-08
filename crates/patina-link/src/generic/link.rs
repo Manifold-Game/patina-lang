@@ -14,7 +14,7 @@ use patina_sema::{Ty, UnitSig};
 use super::events::Events;
 use super::keep::{self, Keeping, Tasks};
 use super::paused::{self, Paused};
-use super::{DEBUG_SECTION, GenericBackend, guest, remote, undo};
+use super::{DEBUG_SECTION, GenericBackend, calls, guest, remote, undo};
 use crate::{abi, frames, rewrite, scan, start};
 
 /// The compiler, as the module's name section and its debug section name it.
@@ -27,6 +27,8 @@ const RUN: &str = "patina.generic.run";
 const RESUME: &str = "patina.generic.resume";
 /// The fire export's function (`guest.fire`).
 const FIRE: &str = "patina.generic.fire";
+/// The serve export's function (`guest.mods.serve`).
+const SERVE_EXPORT: &str = "patina.generic.serve.export";
 
 /// The snapshot's load export when the mod waits: the state put back, then the
 /// host told when the loaded paused calls are next due.
@@ -98,6 +100,30 @@ pub(super) fn link(be: &GenericBackend, input: &LinkInput<'_>) -> Result<Linked,
     m.functions.push(made);
     m.functions.push(frames::new_fn());
     m.functions.extend(undo::frame_saves(&layouts));
+    // What code calls of other mods and of traits, and what serves other mods'
+    // calls: before the entries of other carriers' units, which a call through a
+    // trait onto the mod's own unit calls on a host of instances.
+    let run_ctx = (be.mods.call.is_some() && !keeping.by_handle()).then(|| m.global(0));
+    let abi = calls::CallAbi {
+        mod_id: input.mod_id,
+        prelude: input.prelude,
+        units,
+        foreign: input.foreign,
+        own: match run_ctx {
+            Some(g) => calls::OwnOffers::Direct(g),
+            None => calls::OwnOffers::Remote,
+        },
+        by_handle: keeping.by_handle(),
+    };
+    let table = match be.mods.call {
+        Some(_) => {
+            let table = abi.table(&m);
+            let fs = abi.functions(&m, input.wide_things)?;
+            m.functions.extend(fs);
+            table
+        }
+        None => calls::CallTable::default(),
+    };
     // What code that reaches another carrier's units calls.
     let reach = remote::Reach {
         keeping: &keeping,
@@ -116,9 +142,18 @@ pub(super) fn link(be: &GenericBackend, input: &LinkInput<'_>) -> Result<Linked,
         units,
         layouts: &layouts,
         paused: paused.as_ref(),
+        run_ctx,
     };
     let run_export = run_fn(&mut m, &run, &entries);
     m.functions.push(run_export);
+    if let Some((_, serve)) = &be.mods.call {
+        let f = serve_fn(&mut m, &run);
+        m.functions.push(f);
+        m.exports.push(patina_ir::Export {
+            name: serve.clone(),
+            func: SERVE_EXPORT.into(),
+        });
+    }
     if let Some(t) = &be.tasks {
         let resume = resume_fn(&mut m, &run);
         m.functions.push(resume);
@@ -158,6 +193,9 @@ pub(super) fn link(be: &GenericBackend, input: &LinkInput<'_>) -> Result<Linked,
     // A var that holds an entity keeps the host's handle as it is.
     let kept = remote::kept_carrier_fns(&m);
     m.functions.extend(kept);
+    let (glue, imports) = calls::glue_fns(&m, &be.mods);
+    m.functions.extend(glue);
+    m.imports.extend(imports);
 
     let cancel = be
         .tasks
@@ -200,6 +238,14 @@ pub(super) fn link(be: &GenericBackend, input: &LinkInput<'_>) -> Result<Linked,
         },
     )?;
     let component = patina_wasm::component::componentize(&core.bytes, &be.resolve, be.world)?;
+    let component = match be.mods.call {
+        Some(_) => patina_wasm::sections::with_custom_section(
+            component,
+            calls::SECTION,
+            table.write().as_bytes(),
+        ),
+        None => component,
+    };
     Ok(Linked {
         component,
         core: core.bytes,
@@ -213,6 +259,7 @@ pub(super) fn link(be: &GenericBackend, input: &LinkInput<'_>) -> Result<Linked,
                 .map(|u| crate::carry::UnitShape::of(u, input.prelude))
                 .collect(),
             waits: crate::carry::WaitShape::of(lowered.iter().copied()),
+            calls: table,
         }),
     })
 }
@@ -346,6 +393,9 @@ struct Around<'a> {
     units: &'a [UnitSig],
     layouts: &'a [FrameLayout],
     paused: Option<&'a Paused<'a>>,
+    /// Where a host of singletons keeps the run's frame table, for a call through a
+    /// trait onto the mod's own unit ([`calls::OwnOffers::Direct`]).
+    run_ctx: Option<patina_ir::GlobalId>,
 }
 
 impl Around<'_> {
@@ -374,11 +424,30 @@ impl Around<'_> {
         always: bool,
         body: impl FnOnce(&mut FnBuilder, &mut Module, Local),
     ) {
+        self.around_kept_if(b, m, handle, always, None, |b, m, ctx| body(b, m, ctx));
+    }
+
+    /// [`Around::around_telling`], what the run did kept only when `kept` (a local
+    /// `body` sets) is true: else what it raised isn't heard, its persisted vars
+    /// aren't saved and its units' state isn't kept, so the run changed nothing. A
+    /// served call that failed is undone so.
+    fn around_kept_if(
+        &self,
+        b: &mut FnBuilder,
+        m: &mut Module,
+        handle: &Operand,
+        always: bool,
+        kept: Option<Local>,
+        body: impl FnOnce(&mut FnBuilder, &mut Module, Local),
+    ) {
         self.events.clear(b);
         if self.paused.is_some() {
             b.call_fn(paused::CLEAR, vec![], &[]);
         }
         let ctx = b.call_fn(FRAMES, vec![], &[ValTy::I32])[0];
+        if let Some(g) = self.run_ctx {
+            b.emit(Inst::SetGlobal(g, l(ctx)));
+        }
         let scope = keep::Scope {
             ctx,
             handle,
@@ -391,13 +460,19 @@ impl Around<'_> {
         let before = self.paused.map(|p| p.before(b, always));
         body(b, m, ctx);
         let carried = started.carried();
-        self.events.hear_all(b, l(ctx), handle, carried.as_ref());
-        let persist = self.be.guest.persist.as_ref();
-        guest::save_persisted(b, m, ctx, self.units, self.layouts, persist);
-        if let (Some(p), Some(before)) = (self.paused, before) {
-            p.tell(b, before, handle);
+        let keep = |b: &mut FnBuilder, m: &mut Module| {
+            self.events.hear_all(b, l(ctx), handle, carried.as_ref());
+            let persist = self.be.guest.persist.as_ref();
+            guest::save_persisted(b, m, ctx, self.units, self.layouts, persist);
+            if let (Some(p), Some(before)) = (self.paused, before) {
+                p.tell(b, before, handle);
+            }
+            self.keeping.end(b, m, &scope, &started);
+        };
+        match kept {
+            None => keep(b, m),
+            Some(k) => b.if_(l(k), |b| keep(b, m)),
         }
-        self.keeping.end(b, m, &scope, &started);
         b.call_fn(runtime::RESET, vec![], &[]);
     }
 }
@@ -493,6 +568,35 @@ fn fire_fn(m: &mut Module, run: &Around<'_>) -> Function {
         run.events.fire(b, m, name, payload);
     });
     b.ret(vec![]);
+    b.finish()
+}
+
+/// The serve export's function (`guest.mods.serve`): `serve(unit: u64, function:
+/// u64, handle: u64, args: list<u8>) -> result<list<u8>, list<u8>>` as the canonical
+/// ABI passes it, its answer in a return area (the case, 0 for `ok`, then the list).
+/// Between a run's start and end the function another mod called runs
+/// ([`calls::SERVE`]); when it failed, the run keeps nothing
+/// ([`Around::around_kept_if`]). The return area and the answer's bytes are made
+/// before the run's end resets the heap, which leaves them as they are.
+fn serve_fn(m: &mut Module, run: &Around<'_>) -> Function {
+    let params = vec![ValTy::I64, ValTy::I64, ValTy::I64, ValTy::I32, ValTy::I32];
+    let mut b = FnBuilder::new(SERVE_EXPORT, params, vec![ValTy::I32]);
+    let (unit, function, handle, args, len) =
+        (b.param(0), b.param(1), b.param(2), b.param(3), b.param(4));
+    let ok = b.local(ValTy::I32);
+    let area = b.local(ValTy::I32);
+    run.around_kept_if(&mut b, m, &l(handle), false, Some(ok), |b, _, ctx| {
+        let a = b.call_fn(runtime::ALLOC, vec![i32c(12), i32c(4)], &[ValTy::I32])[0];
+        b.assign(area, patina_ir::Expr::Op(l(a)));
+        let args = vec![l(ctx), l(unit), l(function), l(handle), l(args), l(len)];
+        let r = b.call_fn(calls::SERVE, args, &[ValTy::I32; 3]);
+        b.assign(ok, patina_ir::Expr::Op(l(r[0])));
+        let case = b.bin32(patina_ir::BinOp::Eq, l(r[0]), i32c(0));
+        b.store(MemTy::U8, l(area), 0, l(case));
+        b.store(MemTy::I32, l(area), 4, l(r[1]));
+        b.store(MemTy::I32, l(area), 8, l(r[2]));
+    });
+    b.ret(vec![l(area)]);
     b.finish()
 }
 

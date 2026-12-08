@@ -1,41 +1,89 @@
-//! The third runner: the built component on wasmtime, its imports answered through
-//! the component model from the toy's WIT. Where the core module on wasmi agrees
-//! with the interpreter and this doesn't, the component's glue is wrong.
+//! The third runner: the built components on wasmtime, their imports answered
+//! through the component model from the toy's WIT. Where the core modules on wasmi
+//! agree with the interpreter and this doesn't, the components' glue is wrong.
+//!
+//! Several mods run in one store, one instance each: `mods.call` is routed by the
+//! [`Router`] to the instance that serves it, whose `serve` export runs inside.
 
 use std::collections::BTreeMap;
 
+use patina_link::generic::calls::Router;
 use patina_toy::run::{Stop, Tier};
 use wasmtime::component::{Component, Linker, TypedFunc};
 use wasmtime::{Config, Engine, Store, StoreContextMut};
+
+type Answer = Result<Vec<u8>, Vec<u8>>;
+/// A mod's `serve` export: another mod's call of its function, answered.
+type Serve = TypedFunc<(u64, u64, u64, Vec<u8>), (Answer,)>;
+
+/// One mod's exports.
+#[derive(Clone, Copy)]
+struct Exports {
+    run: TypedFunc<(String,), (i64,)>,
+    resume: TypedFunc<(i64,), ()>,
+    fire: TypedFunc<(String, Vec<u8>), ()>,
+    serve: Option<Serve>,
+    save_state: TypedFunc<(), (Vec<u8>,)>,
+    load_state: TypedFunc<(Vec<u8>,), ()>,
+}
 
 /// What the toy's imports read and write.
 pub struct Host {
     lines: Vec<String>,
     store: BTreeMap<String, i64>,
     now: i64,
-    wake: i64,
+    wakes: Vec<i64>,
+    router: Router,
+    mods: Vec<Exports>,
 }
 
-/// A component, instantiated.
+/// The components, instantiated.
 pub struct ComponentTier {
     engine: Engine,
-    component: Component,
+    components: Vec<Component>,
+    /// Each mod's id; one mod alone is named by nothing.
+    ids: Vec<String>,
     /// The program's later versions, compiled, in order: what each swap takes up.
     next: Vec<Component>,
     store: Store<Host>,
-    run: TypedFunc<(String,), (i64,)>,
-    resume: TypedFunc<(i64,), ()>,
-    fire: TypedFunc<(String, Vec<u8>), ()>,
-    save_state: TypedFunc<(), (Vec<u8>,)>,
-    load_state: TypedFunc<(Vec<u8>,), ()>,
+}
+
+fn err(e: wasmtime::Error) -> String {
+    format!("{e:?}")
 }
 
 impl ComponentTier {
     pub fn new(component: &[u8], store: BTreeMap<String, i64>) -> Result<Self, String> {
-        let engine = Engine::new(&Config::new()).map_err(|e| e.to_string())?;
-        let component = Component::new(&engine, component).map_err(|e| format!("{e:?}"))?;
-        let linker = Self::linker(&engine)?;
-        Self::instance(engine, component, linker, store)
+        Self::together(&[(String::new(), component.to_vec())], Router::new(), store)
+    }
+
+    /// Several mods' components (each with its id) in one store, their calls routed
+    /// by `router`, where each is registered in this order.
+    pub fn together(
+        mods: &[(String, Vec<u8>)],
+        router: Router,
+        store: BTreeMap<String, i64>,
+    ) -> Result<Self, String> {
+        let engine = Engine::new(&Config::new()).map_err(err)?;
+        let components = mods
+            .iter()
+            .map(|(_, c)| Component::new(&engine, c).map_err(err))
+            .collect::<Result<Vec<_>, _>>()?;
+        let host = Host {
+            lines: Vec::new(),
+            store,
+            now: 0,
+            wakes: vec![-1; mods.len()],
+            router,
+            mods: Vec::new(),
+        };
+        Ok(ComponentTier {
+            store: Self::instantiate(&engine, &components, host)?,
+            engine,
+            components,
+            ids: mods.iter().map(|(id, _)| id.clone()).collect(),
+            next: Vec::new(),
+        })
     }
 
     /// The first of `components` (a program's versions) instantiated with the store
@@ -45,36 +93,71 @@ impl ComponentTier {
         let mut tier = Self::new(first, store)?;
         tier.next = rest
             .iter()
-            .map(|c| Component::new(&tier.engine, c).map_err(|e| format!("{e:?}")))
+            .map(|c| Component::new(&tier.engine, c).map_err(err))
             .collect::<Result<_, _>>()?;
         Ok(tier)
     }
 
-    /// The state saved, `component` instantiated afresh, and the state loaded there.
-    fn take_over(&mut self, component: Component) -> Result<(), String> {
-        let e = |e: wasmtime::Error| format!("{e:?}");
-        let (state,) = self.save_state.call(&mut self.store, ()).map_err(e)?;
-        let mut fresh = Self::instance(
-            self.engine.clone(),
-            component,
-            Self::linker(&self.engine)?,
-            self.store.data().store.clone(),
-        )?;
-        fresh.store.data_mut().now = self.store.data().now;
-        fresh
-            .load_state
-            .call(&mut fresh.store, (state,))
-            .map_err(e)?;
-        fresh.next = std::mem::take(&mut self.next);
-        *self = fresh;
+    /// Each of `components` instantiated in a fresh store holding `host`.
+    fn instantiate(
+        engine: &Engine,
+        components: &[Component],
+        host: Host,
+    ) -> Result<Store<Host>, String> {
+        let mut st = Store::new(engine, host);
+        for (i, component) in components.iter().enumerate() {
+            let instance = Self::linker(engine, i)?
+                .instantiate(&mut st, component)
+                .map_err(err)?;
+            let serve = instance.get_typed_func(&mut st, "serve").ok();
+            let exports = Exports {
+                run: instance.get_typed_func(&mut st, "run").map_err(err)?,
+                resume: instance.get_typed_func(&mut st, "resume").map_err(err)?,
+                fire: instance.get_typed_func(&mut st, "fire").map_err(err)?,
+                serve,
+                save_state: instance
+                    .get_typed_func(&mut st, "save-state")
+                    .map_err(err)?,
+                load_state: instance
+                    .get_typed_func(&mut st, "load-state")
+                    .map_err(err)?,
+            };
+            st.data_mut().mods.push(exports);
+        }
+        Ok(st)
+    }
+
+    /// Every mod's state saved, `components` instantiated afresh, and the states
+    /// loaded there.
+    fn take_over(&mut self, components: Vec<Component>) -> Result<(), String> {
+        let mut states = Vec::new();
+        for m in 0..self.components.len() {
+            let e = self.store.data().mods[m];
+            let (state,) = e.save_state.call(&mut self.store, ()).map_err(err)?;
+            states.push(state);
+        }
+        let old = self.store.data();
+        let host = Host {
+            lines: Vec::new(),
+            store: old.store.clone(),
+            now: old.now,
+            wakes: vec![-1; components.len()],
+            router: old.router.clone(),
+            mods: Vec::new(),
+        };
+        self.store = Self::instantiate(&self.engine, &components, host)?;
+        self.components = components;
+        for (m, state) in states.into_iter().enumerate() {
+            let e = self.store.data().mods[m];
+            e.load_state.call(&mut self.store, (state,)).map_err(err)?;
+        }
         Ok(())
     }
 
-    /// The toy's imports, answered from the store's [`Host`].
-    fn linker(engine: &Engine) -> Result<Linker<Host>, String> {
+    /// The toy's imports for mod `i`, answered from the store's [`Host`].
+    fn linker(engine: &Engine, i: usize) -> Result<Linker<Host>, String> {
         let mut linker = Linker::<Host>::new(engine);
-        let e = |e: wasmtime::Error| format!("{e:?}");
-        let mut console = linker.instance("toy:host/console@0.1.0").map_err(e)?;
+        let mut console = linker.instance("toy:host/console@0.1.0").map_err(err)?;
         console
             .func_wrap(
                 "print",
@@ -83,12 +166,12 @@ impl ComponentTier {
                     Ok(())
                 },
             )
-            .map_err(e)?;
-        let mut kept = linker.instance("toy:host/store@0.1.0").map_err(e)?;
+            .map_err(err)?;
+        let mut kept = linker.instance("toy:host/store@0.1.0").map_err(err)?;
         kept.func_wrap("get", |s: StoreContextMut<'_, Host>, (key,): (String,)| {
             Ok((s.data().store.get(&key).copied(),))
         })
-        .map_err(e)?;
+        .map_err(err)?;
         kept.func_wrap(
             "set",
             |mut s: StoreContextMut<'_, Host>, (key, value): (String, i64)| {
@@ -96,52 +179,93 @@ impl ComponentTier {
                 Ok(())
             },
         )
-        .map_err(e)?;
-        let mut clock = linker.instance("toy:host/clock@0.1.0").map_err(e)?;
+        .map_err(err)?;
+        let mut clock = linker.instance("toy:host/clock@0.1.0").map_err(err)?;
         clock
             .func_wrap("now", |s: StoreContextMut<'_, Host>, (): ()| {
                 Ok((s.data().now,))
             })
-            .map_err(e)?;
-        let mut tasks = linker.instance("toy:host/tasks@0.1.0").map_err(e)?;
+            .map_err(err)?;
+        let mut tasks = linker.instance("toy:host/tasks@0.1.0").map_err(err)?;
         tasks
-            .func_wrap("wake", |mut s: StoreContextMut<'_, Host>, (at,): (i64,)| {
-                s.data_mut().wake = at;
-                Ok(())
-            })
-            .map_err(e)?;
+            .func_wrap(
+                "wake",
+                move |mut s: StoreContextMut<'_, Host>, (at,): (i64,)| {
+                    s.data_mut().wakes[i] = at;
+                    Ok(())
+                },
+            )
+            .map_err(err)?;
+        let mut mods = linker.instance("toy:host/mods@0.1.0").map_err(err)?;
+        mods.func_wrap(
+            "call",
+            |mut s: StoreContextMut<'_, Host>,
+             (unit, function, handle, args): (u64, u64, u64, Vec<u8>)| {
+                let target = s
+                    .data()
+                    .router
+                    .route(unit, function)
+                    .map_err(wasmtime::Error::msg)?;
+                s.data_mut()
+                    .router
+                    .enter(target)
+                    .map_err(wasmtime::Error::msg)?;
+                let serve = s.data().mods[target]
+                    .serve
+                    .ok_or_else(|| wasmtime::Error::msg("the mod serves no calls"))?;
+                let (answer,) = serve.call(&mut s, (unit, function, handle, args))?;
+                s.data_mut().router.leave();
+                Ok((answer,))
+            },
+        )
+        .map_err(err)?;
+        mods.func_wrap(
+            "loaded",
+            |s: StoreContextMut<'_, Host>, (name,): (String,)| Ok((s.data().router.loaded(&name),)),
+        )
+        .map_err(err)?;
+        mods.func_wrap(
+            "things",
+            |s: StoreContextMut<'_, Host>, (find, on): (u64, Option<u64>)| {
+                // The toy's one carrier is handle 0.
+                let offers = match on {
+                    Some(h) if h != 0 => Vec::new(),
+                    _ => s.data().router.offers(find),
+                };
+                let rows: Vec<(u64, u64)> = offers.into_iter().map(|(_, u)| (0, u)).collect();
+                Ok((rows,))
+            },
+        )
+        .map_err(err)?;
         Ok(linker)
     }
 
-    /// `component` instantiated with the store as `store` holds it.
-    fn instance(
-        engine: Engine,
-        component: Component,
-        linker: Linker<Host>,
-        store: BTreeMap<String, i64>,
-    ) -> Result<Self, String> {
-        let e = |e: wasmtime::Error| format!("{e:?}");
-        let mut st = Store::new(
-            &engine,
-            Host {
-                lines: Vec::new(),
-                store,
-                now: 0,
-                wake: -1,
-            },
-        );
-        let instance = linker.instantiate(&mut st, &component).map_err(e)?;
-        Ok(ComponentTier {
-            run: instance.get_typed_func(&mut st, "run").map_err(e)?,
-            resume: instance.get_typed_func(&mut st, "resume").map_err(e)?,
-            fire: instance.get_typed_func(&mut st, "fire").map_err(e)?,
-            save_state: instance.get_typed_func(&mut st, "save-state").map_err(e)?,
-            load_state: instance.get_typed_func(&mut st, "load-state").map_err(e)?,
-            engine,
-            component,
-            next: Vec::new(),
-            store: st,
-        })
+    /// Mod `m`'s export, called as a run of the mod's: the router told it runs.
+    fn in_run<T>(
+        &mut self,
+        m: usize,
+        f: impl FnOnce(&mut Store<Host>, Exports) -> wasmtime::Result<T>,
+    ) -> Result<T, Stop> {
+        let e = self.store.data().mods[m];
+        let router = &mut self.store.data_mut().router;
+        router.clear();
+        router.enter(m).map_err(Stop::Broken)?;
+        let r = f(&mut self.store, e);
+        self.store.data_mut().router.clear();
+        r.map_err(|_| Stop::Fault)
+    }
+
+    /// The mod a body's name is of, and the name within it.
+    fn entry<'e>(&self, entry: &'e str) -> Result<(usize, &'e str), Stop> {
+        if self.ids.len() == 1 && self.ids[0].is_empty() {
+            return Ok((0, entry));
+        }
+        let (m, rest) = patina_toy::mods::split_entry(entry)
+            .ok_or_else(|| Stop::Broken(format!("`{entry}` names no mod")))?;
+        let i = (self.ids.iter())
+            .position(|id| id == m)
+            .ok_or_else(|| Stop::Broken(format!("no mod `{m}` is loaded")))?;
+        Ok((i, rest))
     }
 }
 
@@ -151,38 +275,48 @@ impl Tier for ComponentTier {
     }
 
     fn run(&mut self, entry: &str) -> Result<i64, Stop> {
-        match self.run.call(&mut self.store, (entry.to_string(),)) {
-            Ok((v,)) => Ok(v),
-            Err(_) => Err(Stop::Fault),
-        }
+        let (m, name) = self.entry(entry)?;
+        let name = name.to_string();
+        self.in_run(m, |st, e| e.run.call(st, (name,)).map(|(v,)| v))
     }
 
     fn resume(&mut self, now: i64) -> Result<(), Stop> {
-        self.resume
-            .call(&mut self.store, (now,))
-            .map_err(|_| Stop::Fault)
+        for m in 0..self.components.len() {
+            if (0..=now).contains(&self.store.data().wakes[m]) {
+                self.in_run(m, |st, e| e.resume.call(st, (now,)))?;
+            }
+        }
+        Ok(())
     }
 
     fn fire(&mut self, event: &str, payload: &[u8]) -> Result<(), Stop> {
-        self.fire
-            .call(&mut self.store, (event.to_string(), payload.to_vec()))
-            .map_err(|_| Stop::Fault)
+        for m in 0..self.components.len() {
+            let args = (event.to_string(), payload.to_vec());
+            self.in_run(m, |st, e| e.fire.call(st, args))?;
+        }
+        Ok(())
     }
 
     fn wake(&self) -> i64 {
-        self.store.data().wake
+        let wakes = &self.store.data().wakes;
+        wakes
+            .iter()
+            .copied()
+            .filter(|w| *w >= 0)
+            .min()
+            .unwrap_or(-1)
     }
 
     fn reload(&mut self) -> Result<(), String> {
-        self.take_over(self.component.clone())
+        self.take_over(self.components.clone())
     }
 
     fn swap(&mut self) -> Result<(), String> {
-        if self.next.is_empty() {
+        if self.next.is_empty() || self.components.len() != 1 {
             return Err("a swap with no next version".into());
         }
         let next = self.next.remove(0);
-        self.take_over(next)
+        self.take_over(vec![next])
     }
 
     fn take_lines(&mut self) -> Vec<String> {

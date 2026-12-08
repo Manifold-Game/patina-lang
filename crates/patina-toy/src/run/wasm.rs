@@ -1,46 +1,69 @@
-//! Tier 2: the built component's core module, run on wasmi.
+//! Tier 2: the built components' core modules, run on wasmi.
 //!
-//! What the generic backend linked runs here as the toy host would run it: the
+//! What the generic backend linked runs here as the toy host would run it: each
 //! module imports the toy's WIT functions the canonical ABI's way and exports
 //! `run(entry: string) -> s64`, `resume(now: s64)`, `fire(event: string, payload:
-//! list<u8>)`, `save-state`, `load-state`, `cabi_realloc` and its memory. This tier answers
-//! each import from the WIT's core signature alone (`store.get`'s `option<s64>`
-//! comes back through a return area: a flag byte, then the value at eight), and
-//! calls `run` and `resume`; the module itself loads and saves persisted vars,
-//! hears what a body raised, keeps its paused calls and says when they are due
-//! (`tasks.wake`). A reload is the host's: the state saved, a fresh instance, the
-//! state loaded. A test crate runs the component itself on wasmtime, which checks
-//! the component's glue too.
+//! list<u8>)`, `serve`, `save-state`, `load-state`, `cabi_realloc` and its memory.
+//! This tier answers each import from the WIT's core signature alone
+//! (`store.get`'s `option<s64>` comes back through a return area: a flag byte, then
+//! the value at eight), and calls the exports; the module itself loads and saves
+//! persisted vars, hears what a body raised, keeps its paused calls and says when
+//! they are due (`tasks.wake`). A reload is the host's: each mod's state saved,
+//! fresh instances, the states loaded. A test crate runs the components themselves
+//! on wasmtime, which checks the components' glue too.
+//!
+//! Several mods run in one store, one instance each ([`crate::mods`]): a module's
+//! `mods.call` is routed by the [`Router`] to the instance that serves it, whose
+//! `serve` runs inside the call; `mods.loaded` and `mods.things` are the router's
+//! answers. A call back into a mod that is running traps, and so does the caller.
 
 use std::collections::BTreeMap;
 
+use patina_link::generic::calls::Router;
 use wasmi::{Caller, Engine, Extern, Linker, Memory, Module, Store, TypedFunc};
 
 use super::{Stop, Tier};
+
+/// `serve(unit, function, handle, args, len) -> answer`: the core function of a
+/// mod's `serve` export, giving its return area: the result's case, then its bytes'
+/// place and length.
+type Serve = TypedFunc<(i64, i64, i64, i32, i32), i32>;
+
+/// One mod's exports.
+#[derive(Clone)]
+struct Exports {
+    memory: Memory,
+    run: TypedFunc<(i32, i32), i64>,
+    resume: TypedFunc<i64, ()>,
+    fire: TypedFunc<(i32, i32, i32, i32), ()>,
+    serve: Option<Serve>,
+    save_state: TypedFunc<(), i32>,
+    load_state: TypedFunc<(i32, i32), ()>,
+    realloc: TypedFunc<(i32, i32, i32, i32), i32>,
+}
 
 /// What the toy's imports read and write.
 struct Host {
     lines: Vec<String>,
     store: BTreeMap<String, i64>,
     now: i64,
-    /// What the module last gave `tasks.wake`.
-    wake: i64,
+    /// What each mod last gave `tasks.wake`.
+    wakes: Vec<i64>,
+    router: Router,
+    mods: Vec<Exports>,
 }
 
-/// The core module, instantiated.
+/// The core modules, instantiated.
 pub struct Wasm {
-    /// The module's bytes, for a reload's fresh instance.
-    core: Vec<u8>,
+    engine: Engine,
+    /// Each mod's module's bytes, for a reload's fresh instances.
+    cores: Vec<Vec<u8>>,
+    /// Each mod's id: what a body is named by (`door::Door.start`); one mod alone
+    /// is named by nothing.
+    ids: Vec<String>,
     /// The program's later versions' modules, in order: what each swap takes up.
     next: Vec<Vec<u8>>,
     store: Store<Host>,
-    memory: Memory,
-    run: TypedFunc<(i32, i32), i64>,
-    resume: TypedFunc<i64, ()>,
-    fire: TypedFunc<(i32, i32, i32, i32), ()>,
-    save_state: TypedFunc<(), i32>,
-    load_state: TypedFunc<(i32, i32), ()>,
-    realloc: TypedFunc<(i32, i32, i32, i32), i32>,
 }
 
 /// The interfaces of `toy:host@0.1.0`, as the core module imports them.
@@ -48,6 +71,7 @@ const CONSOLE: &str = "toy:host/console@0.1.0";
 const STORE: &str = "toy:host/store@0.1.0";
 const CLOCK: &str = "toy:host/clock@0.1.0";
 const TASKS: &str = "toy:host/tasks@0.1.0";
+const MODS: &str = "toy:host/mods@0.1.0";
 
 fn memory(caller: &Caller<'_, Host>) -> Result<Memory, wasmi::Error> {
     caller
@@ -56,78 +80,200 @@ fn memory(caller: &Caller<'_, Host>) -> Result<Memory, wasmi::Error> {
         .ok_or_else(|| wasmi::Error::new("the module exports no memory"))
 }
 
-/// The string at `p`, `n` bytes long.
-fn text(caller: &Caller<'_, Host>, p: i32, n: i32) -> Result<String, wasmi::Error> {
-    let mut bytes = vec![0; n as usize];
+/// The `n` bytes at `p` of the caller's memory.
+fn bytes(caller: &Caller<'_, Host>, p: i32, n: i32) -> Result<Vec<u8>, wasmi::Error> {
+    let mut out = vec![0; n as usize];
     memory(caller)?
-        .read(caller, p as u32 as usize, &mut bytes)
-        .map_err(|e| wasmi::Error::new(format!("a string: {e}")))?;
-    Ok(String::from_utf8_lossy(&bytes).into_owned())
+        .read(caller, p as u32 as usize, &mut out)
+        .map_err(|e| wasmi::Error::new(format!("bytes of the module's: {e}")))?;
+    Ok(out)
 }
 
-impl Wasm {
-    /// Instantiate core module `core`, with the store as `store` holds it.
-    pub fn new(core: &[u8], store: BTreeMap<String, i64>) -> Result<Wasm, String> {
-        let engine = Engine::default();
-        let module =
-            Module::new(&engine, core).map_err(|e| format!("wasmi refuses the module: {e}"))?;
-        let mut st = Store::new(
-            &engine,
-            Host {
-                lines: Vec::new(),
-                store,
-                now: 0,
-                wake: -1,
-            },
-        );
-        let mut linker = <Linker<Host>>::new(&engine);
-        let wrap = |e: wasmi::errors::LinkerError| format!("linking: {e}");
-        linker
-            .func_wrap(CONSOLE, "print", |c: Caller<'_, Host>, p: i32, n: i32| {
+/// The string at `p`, `n` bytes long.
+fn text(caller: &Caller<'_, Host>, p: i32, n: i32) -> Result<String, wasmi::Error> {
+    Ok(String::from_utf8_lossy(&bytes(caller, p, n)?).into_owned())
+}
+
+/// `bytes` put in the calling module's memory, through its `cabi_realloc`.
+fn give(c: &mut Caller<'_, Host>, bytes: &[u8], align: i32) -> Result<i32, wasmi::Error> {
+    let realloc = c
+        .get_export("cabi_realloc")
+        .and_then(Extern::into_func)
+        .ok_or_else(|| wasmi::Error::new("the module exports no `cabi_realloc`"))?
+        .typed::<(i32, i32, i32, i32), i32>(&*c)?;
+    let p = realloc.call(&mut *c, (0, 0, align, (bytes.len() as i32).max(1)))?;
+    memory(c)?
+        .write(&mut *c, p as u32 as usize, bytes)
+        .map_err(|e| wasmi::Error::new(format!("bytes into the module's memory: {e}")))?;
+    Ok(p)
+}
+
+/// A refused call: it traps its caller.
+fn refused(why: String) -> wasmi::Error {
+    wasmi::Error::new(why)
+}
+
+/// `mods.call`: routed to the mod that serves it, whose `serve` runs inside.
+fn call(
+    c: &mut Caller<'_, Host>,
+    (unit, function, handle): (i64, i64, i64),
+    (p, n): (i32, i32),
+    ret: i32,
+) -> Result<(), wasmi::Error> {
+    let args = bytes(c, p, n)?;
+    let target = c
+        .data()
+        .router
+        .route(unit as u64, function as u64)
+        .map_err(refused)?;
+    c.data_mut().router.enter(target).map_err(refused)?;
+    let t = c.data().mods[target].clone();
+    let serve = t
+        .serve
+        .ok_or_else(|| refused("the mod serves no calls".into()))?;
+    let at = t.realloc.call(&mut *c, (0, 0, 1, n.max(1)))?;
+    t.memory
+        .write(&mut *c, at as u32 as usize, &args)
+        .map_err(|e| refused(format!("the call's bytes: {e}")))?;
+    let area = serve.call(&mut *c, (unit, function, handle, at, n))?;
+    c.data_mut().router.leave();
+    let mut words = [0u8; 12];
+    t.memory
+        .read(&*c, area as u32 as usize, &mut words)
+        .map_err(|e| refused(format!("`serve`'s return area: {e}")))?;
+    let word =
+        |at: usize| u32::from_le_bytes([words[at], words[at + 1], words[at + 2], words[at + 3]]);
+    let mut answer = vec![0; word(8) as usize];
+    t.memory
+        .read(&*c, word(4) as usize, &mut answer)
+        .map_err(|e| refused(format!("`serve`'s answer: {e}")))?;
+    let q = give(c, &answer, 1)?;
+    let mut area = [0u8; 12];
+    area[0] = words[0];
+    area[4..8].copy_from_slice(&q.to_le_bytes());
+    area[8..12].copy_from_slice(&(answer.len() as u32).to_le_bytes());
+    memory(c)?
+        .write(&mut *c, ret as u32 as usize, &area)
+        .map_err(|e| refused(format!("`call`'s return area: {e}")))
+}
+
+/// `mods.things`: every unit that offers the trait, on the toy's one carrier
+/// (handle 0); none on another handle.
+fn things(
+    c: &mut Caller<'_, Host>,
+    find: i64,
+    one: i32,
+    on: i64,
+    ret: i32,
+) -> Result<(), wasmi::Error> {
+    let offers = match one != 0 && on != 0 {
+        true => Vec::new(),
+        false => c.data().router.offers(find as u64),
+    };
+    let mut rows = Vec::new();
+    for (_, unit) in &offers {
+        rows.extend(0u64.to_le_bytes());
+        rows.extend(unit.to_le_bytes());
+    }
+    let p = give(c, &rows, 8)?;
+    let mut area = [0u8; 8];
+    area[..4].copy_from_slice(&p.to_le_bytes());
+    area[4..].copy_from_slice(&(offers.len() as u32).to_le_bytes());
+    memory(c)?
+        .write(&mut *c, ret as u32 as usize, &area)
+        .map_err(|e| refused(format!("`things`' return area: {e}")))
+}
+
+/// The toy's imports for mod `i`.
+fn linker(engine: &Engine, i: usize) -> Result<Linker<Host>, String> {
+    let mut linker = <Linker<Host>>::new(engine);
+    let wrap = |e: wasmi::errors::LinkerError| format!("linking: {e}");
+    linker
+        .func_wrap(
+            CONSOLE,
+            "print",
+            |mut c: Caller<'_, Host>, p: i32, n: i32| {
                 let line = text(&c, p, n)?;
-                let mut c = c;
                 c.data_mut().lines.push(line);
                 Ok(())
-            })
-            .map_err(wrap)?;
-        linker
-            .func_wrap(
-                STORE,
-                "get",
-                |mut c: Caller<'_, Host>, p: i32, n: i32, ret: i32| {
-                    let key = text(&c, p, n)?;
-                    let v = c.data().store.get(&key).copied();
-                    let mut area = [0u8; 16];
-                    if let Some(v) = v {
-                        area[0] = 1;
-                        area[8..].copy_from_slice(&v.to_le_bytes());
-                    }
-                    memory(&c)?
-                        .write(&mut c, ret as u32 as usize, &area)
-                        .map_err(|e| wasmi::Error::new(format!("a return area: {e}")))
-                },
-            )
-            .map_err(wrap)?;
-        linker
-            .func_wrap(
-                STORE,
-                "set",
-                |mut c: Caller<'_, Host>, p: i32, n: i32, v: i64| {
-                    let key = text(&c, p, n)?;
-                    c.data_mut().store.insert(key, v);
-                    Ok(())
-                },
-            )
-            .map_err(wrap)?;
-        linker
-            .func_wrap(CLOCK, "now", |c: Caller<'_, Host>| c.data().now)
-            .map_err(wrap)?;
-        linker
-            .func_wrap(TASKS, "wake", |mut c: Caller<'_, Host>, at: i64| {
-                c.data_mut().wake = at;
-            })
-            .map_err(wrap)?;
-        let instance = linker
+            },
+        )
+        .map_err(wrap)?;
+    linker
+        .func_wrap(
+            STORE,
+            "get",
+            |mut c: Caller<'_, Host>, p: i32, n: i32, ret: i32| {
+                let key = text(&c, p, n)?;
+                let v = c.data().store.get(&key).copied();
+                let mut area = [0u8; 16];
+                if let Some(v) = v {
+                    area[0] = 1;
+                    area[8..].copy_from_slice(&v.to_le_bytes());
+                }
+                memory(&c)?
+                    .write(&mut c, ret as u32 as usize, &area)
+                    .map_err(|e| wasmi::Error::new(format!("a return area: {e}")))
+            },
+        )
+        .map_err(wrap)?;
+    linker
+        .func_wrap(
+            STORE,
+            "set",
+            |mut c: Caller<'_, Host>, p: i32, n: i32, v: i64| {
+                let key = text(&c, p, n)?;
+                c.data_mut().store.insert(key, v);
+                Ok(())
+            },
+        )
+        .map_err(wrap)?;
+    linker
+        .func_wrap(CLOCK, "now", |c: Caller<'_, Host>| c.data().now)
+        .map_err(wrap)?;
+    linker
+        .func_wrap(TASKS, "wake", move |mut c: Caller<'_, Host>, at: i64| {
+            c.data_mut().wakes[i] = at;
+        })
+        .map_err(wrap)?;
+    linker
+        .func_wrap(
+            MODS,
+            "call",
+            |mut c: Caller<'_, Host>,
+             unit: i64,
+             function: i64,
+             handle: i64,
+             p: i32,
+             n: i32,
+             ret: i32| { call(&mut c, (unit, function, handle), (p, n), ret) },
+        )
+        .map_err(wrap)?;
+    linker
+        .func_wrap(MODS, "loaded", |c: Caller<'_, Host>, p: i32, n: i32| {
+            let name = text(&c, p, n)?;
+            Ok(i32::from(c.data().router.loaded(&name)))
+        })
+        .map_err(wrap)?;
+    linker
+        .func_wrap(
+            MODS,
+            "things",
+            |mut c: Caller<'_, Host>, find: i64, one: i32, on: i64, ret: i32| {
+                things(&mut c, find, one, on, ret)
+            },
+        )
+        .map_err(wrap)?;
+    Ok(linker)
+}
+
+/// Each of `cores` instantiated in a fresh store holding `host`.
+fn instantiate(engine: &Engine, cores: &[Vec<u8>], host: Host) -> Result<Store<Host>, String> {
+    let mut st = Store::new(engine, host);
+    for (i, core) in cores.iter().enumerate() {
+        let module =
+            Module::new(engine, core).map_err(|e| format!("wasmi refuses the module: {e}"))?;
+        let instance = linker(engine, i)?
             .instantiate_and_start(&mut st, &module)
             .map_err(|e| format!("instantiating: {e}"))?;
         let memory = instance
@@ -139,17 +285,55 @@ impl Wasm {
                 .ok_or_else(|| format!("the module exports no `{name}`"))
         };
         let typed = |e: wasmi::Error| format!("an export's type: {e}");
-        Ok(Wasm {
-            core: core.to_vec(),
-            next: Vec::new(),
+        let serve = match instance.get_func(&st, "serve") {
+            Some(f) => Some(f.typed(&st).map_err(typed)?),
+            None => None,
+        };
+        let exports = Exports {
+            memory,
             run: export("run")?.typed(&st).map_err(typed)?,
             resume: export("resume")?.typed(&st).map_err(typed)?,
             fire: export("fire")?.typed(&st).map_err(typed)?,
+            serve,
             save_state: export("save-state")?.typed(&st).map_err(typed)?,
             load_state: export("load-state")?.typed(&st).map_err(typed)?,
             realloc: export("cabi_realloc")?.typed(&st).map_err(typed)?,
-            store: st,
-            memory,
+        };
+        st.data_mut().mods.push(exports);
+    }
+    Ok(st)
+}
+
+impl Wasm {
+    /// Instantiate core module `core`, with the store as `store` holds it.
+    pub fn new(core: &[u8], store: BTreeMap<String, i64>) -> Result<Wasm, String> {
+        Wasm::together(&[(String::new(), core.to_vec())], Router::new(), store)
+    }
+
+    /// Several mods' core modules (each with its id), instantiated in one store
+    /// with the store as `store` holds it, their calls routed by `router`, where
+    /// each is registered in this order.
+    pub fn together(
+        mods: &[(String, Vec<u8>)],
+        router: Router,
+        store: BTreeMap<String, i64>,
+    ) -> Result<Wasm, String> {
+        let engine = Engine::default();
+        let cores: Vec<Vec<u8>> = mods.iter().map(|(_, c)| c.clone()).collect();
+        let host = Host {
+            lines: Vec::new(),
+            store,
+            now: 0,
+            wakes: vec![-1; mods.len()],
+            router,
+            mods: Vec::new(),
+        };
+        Ok(Wasm {
+            store: instantiate(&engine, &cores, host)?,
+            engine,
+            cores,
+            ids: mods.iter().map(|(id, _)| id.clone()).collect(),
+            next: Vec::new(),
         })
     }
 
@@ -162,59 +346,102 @@ impl Wasm {
         Ok(w)
     }
 
-    /// `n` bytes of room in the module's memory, as `cabi_realloc` gives it.
-    fn room(&mut self, n: i32) -> Result<i32, String> {
-        self.realloc
-            .call(&mut self.store, (0, 0, 1, n.max(1)))
-            .map_err(|e| format!("`cabi_realloc`: {e}"))
+    /// Mod `m`'s export `f`, called as a run of the mod's: the router told it runs.
+    fn in_run<T>(
+        &mut self,
+        m: usize,
+        f: impl FnOnce(&mut Store<Host>, &Exports) -> Result<T, wasmi::Error>,
+    ) -> Result<T, Stop> {
+        let e = self.store.data().mods[m].clone();
+        let router = &mut self.store.data_mut().router;
+        router.clear();
+        router.enter(m).map_err(Stop::Broken)?;
+        let r = f(&mut self.store, &e);
+        self.store.data_mut().router.clear();
+        r.map_err(|_| Stop::Fault)
     }
 
-    /// `bytes` in the module's memory, as the canonical ABI passes a string or a
-    /// list: where they are, and how many.
-    fn put(&mut self, bytes: &[u8]) -> Result<(i32, i32), String> {
+    /// `bytes` in mod `m`'s memory, as the canonical ABI passes a string or a list:
+    /// where they are, and how many.
+    fn put(&mut self, m: usize, bytes: &[u8]) -> Result<(i32, i32), String> {
+        let e = self.store.data().mods[m].clone();
         let n = bytes.len() as i32;
-        let p = self.room(n)?;
-        self.memory
+        let p = e
+            .realloc
+            .call(&mut self.store, (0, 0, 1, n.max(1)))
+            .map_err(|e| format!("`cabi_realloc`: {e}"))?;
+        e.memory
             .write(&mut self.store, p as u32 as usize, bytes)
             .map_err(|e| format!("bytes into the module's memory: {e}"))?;
         Ok((p, n))
     }
 
-    /// `save-state`: the bytes its return area points at.
-    fn save(&mut self) -> Result<Vec<u8>, String> {
-        let area = self
+    /// Mod `m`'s `save-state`: the bytes its return area points at.
+    fn save(&mut self, m: usize) -> Result<Vec<u8>, String> {
+        let e = self.store.data().mods[m].clone();
+        let area = e
             .save_state
             .call(&mut self.store, ())
             .map_err(|e| format!("`save-state`: {e}"))?;
         let mut words = [0u8; 8];
-        self.memory
+        e.memory
             .read(&self.store, area as u32 as usize, &mut words)
             .map_err(|e| format!("`save-state`'s return area: {e}"))?;
         let [p, n] = [0, 4]
             .map(|at| u32::from_le_bytes([words[at], words[at + 1], words[at + 2], words[at + 3]]));
         let mut bytes = vec![0; n as usize];
-        self.memory
+        e.memory
             .read(&self.store, p as usize, &mut bytes)
             .map_err(|e| format!("`save-state`'s bytes: {e}"))?;
         Ok(bytes)
     }
 
-    /// `load-state`, given `bytes`.
-    fn load(&mut self, bytes: &[u8]) -> Result<(), String> {
-        let p = self.room(bytes.len() as i32)?;
-        self.memory
-            .write(&mut self.store, p as u32 as usize, bytes)
-            .map_err(|e| format!("the state's bytes: {e}"))?;
-        self.load_state
-            .call(&mut self.store, (p, bytes.len() as i32))
-            .map_err(|e| format!("`load-state`: {e}"))
+    /// Every mod's state saved, `cores` instantiated afresh in a new store, and the
+    /// states loaded there.
+    fn take_over(&mut self, cores: Vec<Vec<u8>>) -> Result<(), String> {
+        let states = (0..self.cores.len())
+            .map(|m| self.save(m))
+            .collect::<Result<Vec<_>, _>>()?;
+        let old = self.store.data();
+        let host = Host {
+            lines: Vec::new(),
+            store: old.store.clone(),
+            now: old.now,
+            wakes: vec![-1; cores.len()],
+            router: old.router.clone(),
+            mods: Vec::new(),
+        };
+        self.store = instantiate(&self.engine, &cores, host)?;
+        self.cores = cores;
+        for (m, state) in states.iter().enumerate() {
+            let (p, n) = self.put(m, state)?;
+            let e = self.store.data().mods[m].clone();
+            e.load_state
+                .call(&mut self.store, (p, n))
+                .map_err(|e| format!("`load-state`: {e}"))?;
+        }
+        Ok(())
     }
-}
 
-impl Wasm {
-    /// How many bytes the module's memory has: what a long run must keep bounded.
+    /// The mod a body's name is of, and the name within it.
+    fn entry<'e>(&self, entry: &'e str) -> Result<(usize, &'e str), Stop> {
+        if self.ids.len() == 1 && self.ids[0].is_empty() {
+            return Ok((0, entry));
+        }
+        let (m, rest) = crate::mods::split_entry(entry)
+            .ok_or_else(|| Stop::Broken(format!("`{entry}` names no mod")))?;
+        let i = self
+            .ids
+            .iter()
+            .position(|id| id == m)
+            .ok_or_else(|| Stop::Broken(format!("no mod `{m}` is loaded")))?;
+        Ok((i, rest))
+    }
+
+    /// How many bytes the first module's memory has: what a long run must keep
+    /// bounded.
     pub fn memory_bytes(&self) -> usize {
-        self.memory.data_size(&self.store)
+        self.store.data().mods[0].memory.data_size(&self.store)
     }
 }
 
@@ -226,56 +453,49 @@ impl Tier for Wasm {
     fn run(&mut self, entry: &str) -> Result<i64, Stop> {
         // The name goes into the module's memory as the canonical ABI passes a
         // string: allocated there, then its bytes and their count.
-        let n = entry.len() as i32;
-        let p = self.room(n).map_err(Stop::Broken)?;
-        self.memory
-            .write(&mut self.store, p as u32 as usize, entry.as_bytes())
-            .map_err(|e| Stop::Broken(format!("the entry's name: {e}")))?;
-        self.run
-            .call(&mut self.store, (p, n))
-            .map_err(|_| Stop::Fault)
+        let (m, name) = self.entry(entry)?;
+        let (p, n) = self.put(m, name.as_bytes()).map_err(Stop::Broken)?;
+        self.in_run(m, |st, e| e.run.call(st, (p, n)))
     }
 
     fn resume(&mut self, now: i64) -> Result<(), Stop> {
-        self.resume
-            .call(&mut self.store, now)
-            .map_err(|_| Stop::Fault)
+        for m in 0..self.cores.len() {
+            if (0..=now).contains(&self.store.data().wakes[m]) {
+                self.in_run(m, |st, e| e.resume.call(st, now))?;
+            }
+        }
+        Ok(())
     }
 
     fn fire(&mut self, event: &str, payload: &[u8]) -> Result<(), Stop> {
-        let (e, en) = self.put(event.as_bytes()).map_err(Stop::Broken)?;
-        let (p, pn) = self.put(payload).map_err(Stop::Broken)?;
-        self.fire
-            .call(&mut self.store, (e, en, p, pn))
-            .map_err(|_| Stop::Fault)
+        for m in 0..self.cores.len() {
+            let (ev, en) = self.put(m, event.as_bytes()).map_err(Stop::Broken)?;
+            let (p, pn) = self.put(m, payload).map_err(Stop::Broken)?;
+            self.in_run(m, |st, e| e.fire.call(st, (ev, en, p, pn)))?;
+        }
+        Ok(())
     }
 
     fn wake(&self) -> i64 {
-        self.store.data().wake
+        let wakes = &self.store.data().wakes;
+        wakes
+            .iter()
+            .copied()
+            .filter(|w| *w >= 0)
+            .min()
+            .unwrap_or(-1)
     }
 
     fn reload(&mut self) -> Result<(), String> {
-        let state = self.save()?;
-        let mut fresh = Wasm::new(&self.core, self.store.data().store.clone())?;
-        fresh.store.data_mut().now = self.store.data().now;
-        fresh.load(&state)?;
-        fresh.next = std::mem::take(&mut self.next);
-        *self = fresh;
-        Ok(())
+        self.take_over(self.cores.clone())
     }
 
     fn swap(&mut self) -> Result<(), String> {
-        if self.next.is_empty() {
+        if self.next.is_empty() || self.cores.len() != 1 {
             return Err("a swap with no next version".into());
         }
-        let state = self.save()?;
         let core = self.next.remove(0);
-        let mut fresh = Wasm::new(&core, self.store.data().store.clone())?;
-        fresh.store.data_mut().now = self.store.data().now;
-        fresh.load(&state)?;
-        fresh.next = std::mem::take(&mut self.next);
-        *self = fresh;
-        Ok(())
+        self.take_over(vec![core])
     }
 
     fn take_lines(&mut self) -> Vec<String> {

@@ -36,16 +36,16 @@
 //! **What a call onto a unit may not do.** Its code runs on another handle inside
 //! the caller's run, so it may not wait or start a task (the paused calls it would
 //! make would be the caller's), and may not `emit` (what it raised would be heard on
-//! the caller's handle). Either is refused at link, naming the function. Calling
-//! another mod's unit is refused too: a generic host links one mod.
+//! the caller's handle). Either is refused at link, naming the function. Another
+//! mod's unit is reached through the host instead ([`super::calls`]), on a host that
+//! names `guest.mods`.
 //!
 //! **What the checker refuses first.** The backend's limits
 //! ([`patina_sema::limits`], from [`super::limits`]) tell the checker what of this a
 //! host can't carry, so a script is told at the line it wrote: on a host that keeps
 //! no instances, reaching another carrier's unit at all (P0984); on one whose
-//! instances name no `all`, `world.all` (P0989); finding by distance, on any (P0989);
-//! another mod's unit, on any (P0984). The refusals here stay as a second line, for a
-//! case the checker missed (P0990).
+//! instances name no `all`, `world.all` (P0989); finding by distance, on any (P0989).
+//! The refusals here stay as a second line, for a case the checker missed (P0990).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -86,8 +86,7 @@ pub(super) struct Reach<'a> {
 
 /// The entries `m`'s code calls of other handles' units, made; and the imports they
 /// call. Nothing when its code reaches no other handle. Refused, with the reason,
-/// on a host of singletons (it has no other handles), for a unit of another mod, for
-/// a function that waits, starts a task or raises an event, and for `world.all`
+/// on a host of singletons (it has no other handles), for a function that waits, starts a task or raises an event, and for `world.all`
 /// with `within:`.
 pub(super) fn functions(
     m: &mut Module,
@@ -98,6 +97,11 @@ pub(super) fn functions(
         return Ok((Vec::new(), Vec::new()));
     }
     let Some((calls, record)) = r.keeping.by_host() else {
+        // A call into another mod is guarded as any remote call is; on a host of
+        // singletons its guard always says no, and the frames stay where they are.
+        if called.only_frames() {
+            return Ok((frames_kept_fns(), Vec::new()));
+        }
         return Err(
             "the mod's code reaches a unit on another carrier, and this host \
              keeps one copy of each unit: it names no `guest.instances` to keep one per \
@@ -175,8 +179,13 @@ struct Called {
 
 impl Called {
     fn of(m: &Module) -> Called {
-        let set =
-            |p: &str| -> BTreeSet<String> { scan::called_with_prefix(m, p).into_iter().collect() };
+        // Another mod's (`belts::Belt.fast`) are the call ABI's ([`super::calls`]).
+        let set = |p: &str| -> BTreeSet<String> {
+            scan::called_with_prefix(m, p)
+                .into_iter()
+                .filter(|q| !q.contains("::"))
+                .collect()
+        };
         Called {
             remote: set(REMOTE),
             guard: set(GUARD),
@@ -186,6 +195,17 @@ impl Called {
             frames: scan::module_calls(m, patina_ir::FLUSH_FRAMES)
                 || scan::module_calls(m, patina_ir::RELOAD_FRAMES),
         }
+    }
+
+    /// Whether the module only flushes and reloads the run's frames around a call:
+    /// a call into another mod's, whose guard says no.
+    fn only_frames(&self) -> bool {
+        self.frames
+            && self.remote.is_empty()
+            && self.guard.is_empty()
+            && self.has.is_empty()
+            && self.query.is_empty()
+            && self.bulk.is_empty()
     }
 
     fn is_empty(&self) -> bool {
@@ -199,13 +219,9 @@ impl Called {
 }
 
 /// The callee of `patina.remote.<q>`: its unit's index, and its lowered function's
-/// signature. A function of another mod's unit (`mod::Unit.fn`) is refused.
+/// signature. Another mod's unit's (`mod::Unit.fn`) are the call ABI's
+/// ([`super::calls`]), never asked here.
 fn callee(m: &Module, units: &[UnitSig], q: &str) -> Result<(usize, Function), String> {
-    if q.contains("::") {
-        return Err(format!(
-            "the mod's code calls `{q}`, another mod's, and a generic host links one mod alone"
-        ));
-    }
     let ci = units
         .iter()
         .position(|u| u.fns.iter().any(|f| f.qualified == q))
@@ -352,6 +368,19 @@ fn remote_entry(
     b.emit(Inst::SetGlobal(record.at, l(callers)));
     b.ret(out.into_iter().map(l).collect());
     b.finish()
+}
+
+/// [`patina_ir::FLUSH_FRAMES`] and [`patina_ir::RELOAD_FRAMES`] on a host of
+/// singletons: the run's frames are the module's own, so neither has anything to do.
+fn frames_kept_fns() -> Vec<Function> {
+    [patina_ir::FLUSH_FRAMES, patina_ir::RELOAD_FRAMES]
+        .into_iter()
+        .map(|name| {
+            let mut b = FnBuilder::new(name, vec![ValTy::I32], vec![]);
+            b.ret(vec![]);
+            b.finish()
+        })
+        .collect()
 }
 
 /// The entries that keep an entity a var holds between runs, when the module's

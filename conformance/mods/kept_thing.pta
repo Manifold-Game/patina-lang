@@ -1,0 +1,27 @@
+// Things kept across a `wait` (a mod whose things are wide: each keeps its lasting
+// form) are called through after it, the mod's own unit and another mod's alike.
+// run: ticks 12
+// mod lamps
+pub trait Named {
+    fn name() -> string
+}
+
+pub actor Panel: Named {
+    fn name() -> string => "panel"
+
+    fn later() {
+        let all = world.all(Named)
+        wait 0.5s
+        for n in all {
+            print("{n.name()} at {clock.now()}")
+        }
+    }
+
+    on start {
+        start later()
+    }
+}
+// mod bulbs uses lamps
+pub actor Bulb: Named {
+    fn name() -> string => "bulb"
+}

@@ -26,12 +26,15 @@ package. The toy's is `toy:host@0.1.0`:
   numbers past the run;
 - `clock.now() -> s64` is the tick the host is on;
 - `tasks.wake(at: s64)` is how the module says when its paused calls are next due
-  (section 7).
+  (section 7);
+- `mods.call`, `mods.loaded` and `mods.things` are how mods running together reach
+  each other (section 10).
 
-Its world, `toy-guest`, imports the four interfaces and exports
+Its world, `toy-guest`, imports the five interfaces and exports
 `run(entry: string) -> s64`: the host calls it with the name of the body to run
 (`Counter.tick`), and gets back that body's `int`, or 0. It also exports `resume`,
-`save-state` and `load-state` (sections 7 and 8).
+`save-state` and `load-state` (sections 7 and 8), `fire` (section 7a) and `serve`
+(section 10).
 
 The generic backend carries strings, numbers, bools, records, options and results across
 the boundary the canonical ABI's way. It also carries three of a profile's own values:
@@ -54,7 +57,8 @@ host fn Clock.now() -> int = "Clock.now"
 ```
 
 A `unit` type has one value, `clock`, so a script writes `clock.now()`. The string after
-`=` is the member's name in `host.json`.
+`=` is the member's name in `host.json`. `world` is a unit type with no functions of its
+own: it is what a script finds through (`world.all(Named)`, section 10).
 
 ## 3. Join the two: `host.json`
 
@@ -284,6 +288,37 @@ generic backend keeps that bounded:
   give each run a fuel budget (`Config::consume_fuel`, `Store::set_fuel`), and treat
   running out of fuel as a fault. Starting an instance spends fuel too.
 
+## 10. Mods working together: `mods`
+
+Several mods run on the toy at once, each its own component, and call each other:
+
+```json
+"mods": {
+  "call": "toy:host/mods#call",
+  "serve": "serve",
+  "loaded": "toy:host/mods#loaded",
+  "things": "toy:host/mods#things"
+}
+```
+
+- A call of a dependency's function (`vault.store(5)`, where `vault: Bank` is `bank`'s)
+  goes to the host's `mods.call` with the unit's and function's ids and the arguments as
+  patina-wire bytes. The host routes it to the mod that serves the unit and calls that
+  mod's `serve` export, which runs the function as a run of its own: kept when it
+  returns, undone when it fails, and the failure is the caller's to handle.
+- `world.all(Named)` asks `mods.things` for every loaded mod's actor that offers the
+  trait, and a call through what it finds (`n.name()`) goes to the offering mod.
+- `if mod belts { … }` asks `mods.loaded("belts")`.
+
+Each component names what it serves, calls and offers in its custom section
+`patina:calls`. The toy's runner registers each mod's table with the dependencies its
+manifest declares (`patina_link::generic::calls::Router`): a mod that calls a mod it
+doesn't declare is refused before anything runs, and so is a call into a mod that is
+already running. The programs in `conformance/mods/` run several mods on the
+interpreter, wasmi and wasmtime alike (`crates/patina-toy/tests/mods.rs`); each `// mod
+<id> [uses <dep>, <optional dep>?] [unloaded]` line starts a mod's script. Hosts that want this follow
+[Calls on a data-only host](../../docs/hosts.md#calls-on-a-data-only-host).
+
 ## What the generic backend runs, and what it doesn't yet
 
 It runs every core rule: fails and their undoing (a failed call leaves no trace),
@@ -299,7 +334,8 @@ It can't carry, and the checker refuses where each is written (the backend's lim
 
 - a wait for an event of a unit on another carrier (P0981);
 - `random` (P0982) and conserved amounts (P0983), which need a host's own backend;
-- a call into another mod's code (P0984);
+- hearing another mod's event (P0984), or calling a function of another mod that
+  waits (P0980);
 - a var that would keep a unique value (P0985), and an `upgrade` (P0986).
 
 ## Try it

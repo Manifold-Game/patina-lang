@@ -15,6 +15,7 @@
 //! makes a world of the next version and carries the running one's vars and paused
 //! calls into it ([`swap`]), by the rule the built tiers' decoders follow.
 
+pub mod mods;
 mod swap;
 
 use std::cell::RefCell;
@@ -58,8 +59,9 @@ struct Host {
     lines: Vec<String>,
     store: BTreeMap<String, i64>,
     now: i64,
-    /// The tasks `Task.cancel` was given since the world last took them.
-    cancels: Vec<i64>,
+    /// The tasks `Task.cancel` was given since a world last took them, each with
+    /// the index of the mod whose world it is ([`mods`]).
+    cancels: Vec<(usize, i64)>,
 }
 
 /// A body a name runs, and what it gives back.
@@ -95,6 +97,8 @@ pub struct Interp<'c> {
     next: Vec<&'c Compiled>,
     /// The script's units.
     units: &'c [UnitSig],
+    /// The mod's index among the mods running together ([`mods`]); 0 alone.
+    index: usize,
 }
 
 /// Why body `body` stopped, from the world's trap.
@@ -119,13 +123,18 @@ impl<'c> Interp<'c> {
     /// from it.
     pub fn new(c: &'c Compiled, store: BTreeMap<String, i64>) -> Interp<'c> {
         let mut me = Interp::fresh(c, store);
-        for (unit, var, key) in me.saved.clone() {
-            let kept = me.host.borrow().store.get(&key).copied();
+        me.load_saved();
+        me
+    }
+
+    /// Its persisted vars read from the store.
+    fn load_saved(&mut self) {
+        for (unit, var, key) in self.saved.clone() {
+            let kept = self.host.borrow().store.get(&key).copied();
             if let Some(v) = kept {
-                me.world.set_var(&unit, &var, &[Val::I64(v)]);
+                self.world.set_var(&unit, &var, &[Val::I64(v)]);
             }
         }
-        me
     }
 
     /// The first of `versions` (a program's versions, compiled), with the store as
@@ -142,6 +151,12 @@ impl<'c> Interp<'c> {
             store,
             ..Host::default()
         }));
+        Interp::on(c, host, 0)
+    }
+
+    /// The script `c`, every var at its starting value, its members answered from
+    /// `host`, which mods running together share; `index` is the mod's among them.
+    fn on(c: &'c Compiled, host: Rc<RefCell<Host>>, index: usize) -> Interp<'c> {
         let mut world = World::new(c);
         world.m.host.rate = i64::from(ToyHost.rate());
         let h = host.clone();
@@ -162,7 +177,7 @@ impl<'c> Interp<'c> {
                 }
                 "Clock.now" => Some(vec![Val::I64(h.now)]),
                 "Task.cancel" => {
-                    h.cancels.push(args[0].i64());
+                    h.cancels.push((index, args[0].i64()));
                     Some(vec![])
                 }
                 _ => None,
@@ -259,6 +274,7 @@ impl<'c> Interp<'c> {
             timers,
             next: Vec::new(),
             units,
+            index,
         }
     }
 
@@ -275,8 +291,15 @@ impl<'c> Interp<'c> {
     fn settle(&mut self) {
         let started: Vec<_> = self.world.m.host.spawned.drain(..).collect();
         self.world.tasks.extend(started);
-        let cancels = std::mem::take(&mut self.host.borrow_mut().cancels);
-        for id in cancels {
+        let mine: Vec<i64> = {
+            let mut h = self.host.borrow_mut();
+            let (mine, others) = std::mem::take(&mut h.cancels)
+                .into_iter()
+                .partition(|(m, _)| *m == self.index);
+            h.cancels = others;
+            mine.into_iter().map(|(_, id)| id).collect()
+        };
+        for id in mine {
             self.world.cancel(id);
         }
     }

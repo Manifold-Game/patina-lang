@@ -4367,6 +4367,18 @@ fn needs_and_events(
                 continue;
             };
             if of.events.iter().any(|e| e.name == *event) {
+                // A host that tells a mod only its own events refuses another's.
+                if of.foreign.is_some()
+                    && prelude.limits.lacks(crate::limits::Lack::ModEvents)
+                    && let Some(d) = crate::limits::refusal(
+                        crate::limits::Lack::ModEvents,
+                        h.event_range,
+                        &format!("{owner}.{event}"),
+                    )
+                {
+                    out.push((c.file.clone(), d));
+                    continue;
+                }
                 if let Some(module) = &of.foreign
                     && let Some(why) = prelude.deprecated.get(&format!("{owner}.{event}"))
                 {

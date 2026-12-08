@@ -16,11 +16,13 @@
 //!   actor's `on start`, then ticks) on one of two tiers, the interpreter
 //!   ([`run::interp`]) or the built component's core module on wasmi
 //!   ([`run::wasm`]), which must agree;
+//! - [`mods`]: several mods in one run, each built against the ones it uses;
 //! - [`factory`]: the host on the command line, `patina check|build|run`
 //!   (`patina_cli::main_with(&[&ToyHost])`).
 
 pub mod build;
 pub mod factory;
+pub mod mods;
 pub mod run;
 
 use std::sync::Arc;

@@ -19,5 +19,10 @@ host let clock: Clock = "toy:clock"
 // The tick the host is on: 0 before the first, then 1, 2, …
 host fn Clock.now() -> int = "Clock.now"
 
+// The world the mods run in: `world.all(Trait)` finds what offers a trait, among
+// every loaded mod's actors (`host.json`'s `guest.mods.things`).
+host type World: unit
+host let world: World = "toy:world"
+
 // Stop a started task: it unwinds at the next resume. The backend answers it.
 host fn Task.cancel() = "Task.cancel"

@@ -26,11 +26,14 @@
 //! | P0983 | a conserved amount type | its declaration |
 //! | P0984 | a call into another mod | the function's name |
 //! | P0984 | a unit on another carrier: a call or var of it, or asking whether a carrier has it (`?`, `with`) | the call's name, or what asks |
+//! | P0984 | `if mod`, on a host that doesn't say which mods are loaded | the mod's name |
+//! | P0984 | a handler of another mod's event, on a host that tells a mod only its own | the event |
 //! | P0985 | a var whose value the backend can't keep between runs (a unique value) | the var |
 //! | P0986 | an `upgrade(old)`, once nothing else is wrong with it | the `upgrade` |
 //! | P0987 | a persisted var of a type the host doesn't keep | the var |
 //! | P0988 | `print(…)` on a host with nowhere to print | the call |
 //! | P0989 | finding every carrier of a unit (`world.all`, `world.count`, `nearby`), or finding by distance | the find |
+//! | P0989 | finding what offers a trait (`world.all(Opens)`, `other.Opens?`), on a host that lists no offers | the find |
 
 use std::collections::BTreeSet;
 
@@ -91,6 +94,15 @@ pub enum Lack {
     Upgrades,
     /// `print(…)` (P0988). The host names nowhere a printed line goes.
     Printing,
+    /// `if mod name { … }` (P0984). The host doesn't say which mods are loaded (the
+    /// generic backend's `guest.mods.loaded`).
+    ModsLoaded,
+    /// Finding what offers a trait (P0989): `world.all(Opens)`, `other.Opens?`. The
+    /// host lists no mod's offers (the generic backend's `guest.mods.things`).
+    FindingByTrait,
+    /// Hearing another mod's event (P0984): `on vault.paid(…)` where `vault` is a
+    /// dependency's unit. The host tells a mod only the events its own units raise.
+    ModEvents,
 }
 
 /// Which persisted vars (a var a persist modifier marks, such as the toy's `saved
@@ -224,6 +236,24 @@ pub fn refusal(lack: Lack, at: TextRange, what: &str) -> Option<Diagnostic> {
         )
         .help("compute the value from what the script keeps, or ask the host for one through a function it offers"),
         Lack::ModCalls | Lack::OtherCarriers | Lack::Finding | Lack::FindingNear => return None,
+        Lack::ModsLoaded => Diagnostic::error(
+            "P0984",
+            at,
+            format!("`if mod {what}` asks whether `{what}` is loaded, and this host doesn't say which mods are"),
+        )
+        .help("depend on the mod without `optional = true`, so it is always there"),
+        Lack::ModEvents => Diagnostic::error(
+            "P0984",
+            at,
+            format!("`{what}` is another mod's event, and this host tells a mod only the events its own code raises"),
+        )
+        .help("call a function of your own mod from the other mod's code, or have its function give back what happened"),
+        Lack::FindingByTrait => Diagnostic::error(
+            "P0989",
+            at,
+            format!("`{what}` finds what offers a trait, and this host lists no mod's offers"),
+        )
+        .help("call the unit you mean by name, or keep the things you need in a var as they are given to you"),
         Lack::Printing => Diagnostic::error(
             "P0988",
             at,
@@ -266,17 +296,26 @@ pub fn remote_refusal(
     Diagnostic::error("P0984", at, message).help(help)
 }
 
-/// P0980 at `at`: a call of `name`, a function that waits, onto another carrier's
-/// unit ([`Lack::CarrierCallWaits`]). `carrier` is the host's noun for one.
-pub fn remote_wait_refusal(at: TextRange, name: &str, carrier: &str) -> Diagnostic {
-    Diagnostic::error(
-        "P0980",
-        at,
-        format!(
+/// P0980 at `at`: a call of `name`, a function that waits, into another mod
+/// (`module`) or onto another carrier's unit ([`Lack::CarrierCallWaits`]).
+/// `carrier` is the host's noun for one.
+pub fn remote_wait_refusal(
+    at: TextRange,
+    name: &str,
+    module: Option<&str>,
+    carrier: &str,
+) -> Diagnostic {
+    let message = match module {
+        Some(m) => format!(
+            "`{name}` is `{m}`'s and waits, and this host runs a call into another mod inside this run: it can't keep that call paused"
+        ),
+        None => format!(
             "`{name}` waits, and this host runs a call onto another {carrier}'s unit inside this run: it can't keep that call paused"
         ),
+    };
+    Diagnostic::error("P0980", at, message).help(
+        "let that unit wait in its own code: set a `pub var` of it that its own code waits for with `wait until`",
     )
-    .help("let that unit wait in its own code: set a `pub var` of it that its own code waits for with `wait until`")
 }
 
 /// What a body reaches past its own carrier that `prelude`'s limits refuse, built in

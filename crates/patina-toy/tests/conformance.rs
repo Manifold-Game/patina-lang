@@ -12,6 +12,8 @@
 //! for review.
 
 mod support {
+    // Each test crate uses some of the runner: one mod, or several.
+    #[allow(dead_code)]
     pub mod component;
 }
 

@@ -27,7 +27,7 @@ pub struct TaskEvents {
 /// The most events one pause waits for, as the generic backend keeps them.
 const MOST: usize = 16;
 
-impl Stub {
+impl Stub<'_> {
     /// `on_event(entity, key)`: the pause also waits for the event of that key.
     pub(crate) fn on_event(&mut self, key: i64) -> Result<(), Trap> {
         if self.waiting.len() >= MOST {

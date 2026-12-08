@@ -1,0 +1,293 @@
+//! Mods working together on a host built by the generic backend (`host.json`'s
+//! `guest.mods`): a call into another mod's function, a call through a trait another
+//! mod's unit offers, finding what offers a trait, and `if mod`.
+//!
+//! **The call ABI.** A call between mods names its target by two ids, each an
+//! FNV-1a hash ([`unit_id`], [`function_id`], [`method_id`]), and carries its
+//! arguments and its answer as patina-wire 1 bytes (`docs/reference/value-encoding.md`),
+//! which the host never reads:
+//!
+//! - the caller's module calls the host's `guest.mods.call(unit, function, handle,
+//!   args) -> result<list<u8>, list<u8>>`;
+//! - the host routes it by `unit` to the mod that serves it ([`Router`]) and calls
+//!   that mod's `guest.mods.serve` export, the same shape;
+//! - the callee runs the function in a run of its own: its frames made, the
+//!   function called, and, when it returned, what it raised heard, its persisted vars
+//!   saved and its state kept; when it failed, nothing of the run is kept, and the
+//!   answer is `err` with the error's value. The caller reads the answer as the call's
+//!   result, or as its failure, which undoes only that call.
+//!
+//! **What each mod says of itself.** A linked mod's [`CallTable`] lists what it
+//! serves (each function with its ids and [signature](patina_wire::signature)), the
+//! calls it makes into other mods, and the traits its units offer. The generic link
+//! writes it in the component's custom section [`SECTION`] and gives it in
+//! [`super::GenericLinked::calls`]. A host registers each mod's table with the mod's
+//! declared dependencies ([`Router::register`]), which refuses a mod that calls a
+//! mod it doesn't declare, a dependency that isn't loaded (unless optional), and a
+//! function whose signature differs from the one it was built against.
+//!
+//! **Re-entry.** A mod already running (the one whose run made the call, or one
+//! further out) can't be called again: the host refuses the call, which traps the
+//! caller ([`Router::enter`]). So a call into another mod never touches the caller's
+//! state, and the caller's frames stay where they are across it.
+//!
+//! **Fuel and traps.** A call is a nested run inside the caller's, on the host's
+//! one store: its fuel is the run's. A callee that traps traps the caller, and the
+//! run that started it all ends there, as a fault does.
+
+mod abi;
+mod glue;
+mod load;
+mod router;
+
+pub use abi::{CallAbi, OwnOffers};
+pub(super) use glue::glue_fns;
+pub use load::ModCalls;
+pub(super) use load::mod_calls;
+pub use router::Router;
+
+use patina_sema::{HostPrelude, Ty, UnitSig};
+use patina_wire::signature::{Signature, fnv1a};
+
+use crate::wire::spell::spell;
+
+/// The custom section of a mod's component that holds its [`CallTable`], as text.
+pub const SECTION: &str = "patina:calls";
+
+/// `patina.generic.call(unit i64, function i64, handle i64, args i32, len i32) -> (ok
+/// i32, bytes i32, len i32)`: a call into another mod, through the host. `ok` is 1
+/// when it returned (its result's bytes), 0 when it failed (its error's).
+pub const CALL: &str = "patina.generic.call";
+/// `patina.generic.things(find i64, on_one i32, on i64) -> (rows i32, n i32)`: what
+/// offers the trait `find` names, on handle `on` when `on_one`, else on every
+/// handle: each row 16 bytes, the handle then the offering unit's id.
+pub const THINGS: &str = "patina.generic.things";
+/// `patina.generic.serve(ctx i32, unit i64, function i64, handle i64, args i32, len
+/// i32) -> (ok i32, bytes i32, len i32)`: the mod's own function another mod called,
+/// run on the frames `ctx` (the serve export's run makes them). A pair of ids the mod
+/// doesn't serve traps.
+pub const SERVE: &str = "patina.generic.serve";
+
+/// A unit's id: the hash of `<mod>::<Unit>`, the mod named by its id.
+pub fn unit_id(mod_id: &str, unit: &str) -> u64 {
+    fnv(&format!("{mod_id}::{unit}"))
+}
+
+/// The FNV-1a hash of `text`: every id of the call ABI.
+fn fnv(text: &str) -> u64 {
+    fnv1a(text.as_bytes())
+}
+
+/// A unit function's id: the hash of `<mod>::<Unit>.<fn>`.
+pub fn function_id(mod_id: &str, qualified: &str) -> u64 {
+    fnv1a(format!("{mod_id}::{qualified}").as_bytes())
+}
+
+/// A trait function's id: the hash of `<trait's mod>::<Trait>::<fn>`, whichever
+/// mod's unit offers it.
+pub fn method_id(trait_key: &str, method: &str) -> u64 {
+    fnv1a(format!("{trait_key}::{method}").as_bytes())
+}
+
+/// A trait's key: `<trait's mod>::<Trait>`.
+pub fn trait_key(prelude: &HostPrelude, t: u16) -> String {
+    let name = &prelude.traits[t as usize].name;
+    format!("{}::{}", prelude.mod_of(name), HostPrelude::bare(name))
+}
+
+/// What a find by trait names: the hash of the trait's key and its shape (each of
+/// its functions' signatures and its events), so a mod built against another shape
+/// of the trait finds nothing.
+pub fn find_id(prelude: &HostPrelude, t: u16) -> u64 {
+    let tr = &prelude.traits[t as usize];
+    let mut shape = trait_key(prelude, t);
+    shape.push('#');
+    for f in &tr.fns {
+        let params: Vec<Ty> = f.params.iter().map(|(_, t)| *t).collect();
+        shape.push_str(&signature(prelude, &f.name, &params, f.ret, f.fails).text());
+        shape.push(';');
+    }
+    for e in &tr.events {
+        let values: Vec<String> = e.params.iter().map(|(_, t)| spelled(prelude, *t)).collect();
+        shape.push_str(&format!("event {}({});", e.name, values.join(",")));
+    }
+    fnv1a(shape.as_bytes())
+}
+
+/// A type's spelling in a signature, as the generic backend spells it: the core's
+/// grammar alone.
+fn spelled(prelude: &HostPrelude, ty: Ty) -> String {
+    spell(ty, prelude, &|_| None)
+}
+
+/// The signature of function `name` of `params` giving `ret` and failing with
+/// `fails`: what caller and callee agree on.
+pub fn signature(
+    prelude: &HostPrelude,
+    name: &str,
+    params: &[Ty],
+    ret: Ty,
+    fails: Option<Ty>,
+) -> Signature {
+    let mut sig = Signature::new(name);
+    for p in params {
+        sig = sig.param(&spelled(prelude, *p));
+    }
+    sig = sig.returns(&spelled(prelude, ret));
+    if let Some(e) = fails {
+        sig = sig.fails(&spelled(prelude, e));
+    }
+    sig
+}
+
+/// One function a mod serves: its unit's and its own id, its signature's hash, and
+/// its name (`belts::Belt.fast`, or `belts::Belt offers beltworks::Fast::fast`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Served {
+    pub unit: u64,
+    pub function: u64,
+    pub signature: u64,
+    pub name: String,
+}
+
+/// One function of another mod a mod calls by name: the mod, the ids, the
+/// signature it was built against, and the name (`belts::Belt.fast`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Called {
+    pub module: String,
+    pub unit: u64,
+    pub function: u64,
+    pub signature: u64,
+    pub name: String,
+}
+
+/// One trait a mod's unit offers: the unit's id, the trait's [`find_id`], and its
+/// key, for messages.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Offer {
+    pub unit: u64,
+    pub find: u64,
+    pub trait_key: String,
+}
+
+/// What a linked mod serves, calls and offers: what a host reads to route calls
+/// between mods ([`Router`]). Written as text, one line each:
+///
+/// ```text
+/// serve <unit> <function> <signature> <name>
+/// call <mod> <unit> <function> <signature> <name>
+/// offer <unit> <find> <trait key>
+/// ```
+///
+/// each id sixteen hex digits.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CallTable {
+    pub serves: Vec<Served>,
+    pub calls: Vec<Called>,
+    pub offers: Vec<Offer>,
+}
+
+impl CallTable {
+    /// The table as text ([`SECTION`]'s).
+    pub fn write(&self) -> String {
+        let mut out = String::new();
+        for s in &self.serves {
+            out.push_str(&format!(
+                "serve {:016x} {:016x} {:016x} {}\n",
+                s.unit, s.function, s.signature, s.name
+            ));
+        }
+        for c in &self.calls {
+            out.push_str(&format!(
+                "call {} {:016x} {:016x} {:016x} {}\n",
+                c.module, c.unit, c.function, c.signature, c.name
+            ));
+        }
+        for o in &self.offers {
+            out.push_str(&format!(
+                "offer {:016x} {:016x} {}\n",
+                o.unit, o.find, o.trait_key
+            ));
+        }
+        out
+    }
+
+    /// A table from its text; a line that isn't one of the three is refused.
+    pub fn read(text: &str) -> Result<CallTable, String> {
+        let mut t = CallTable::default();
+        for line in text.lines().filter(|l| !l.trim().is_empty()) {
+            let bad = || format!("a call table's line `{line}` isn't one");
+            let id = |w: Option<&str>| {
+                w.and_then(|w| u64::from_str_radix(w, 16).ok())
+                    .ok_or_else(bad)
+            };
+            let mut words = line.splitn(2, ' ');
+            let (kind, rest) = (words.next(), words.next().unwrap_or(""));
+            match kind {
+                Some("serve") => {
+                    let w: Vec<&str> = rest.splitn(4, ' ').collect();
+                    t.serves.push(Served {
+                        unit: id(w.first().copied())?,
+                        function: id(w.get(1).copied())?,
+                        signature: id(w.get(2).copied())?,
+                        name: w.get(3).ok_or_else(bad)?.to_string(),
+                    });
+                }
+                Some("call") => {
+                    let w: Vec<&str> = rest.splitn(5, ' ').collect();
+                    t.calls.push(Called {
+                        module: w.first().ok_or_else(bad)?.to_string(),
+                        unit: id(w.get(1).copied())?,
+                        function: id(w.get(2).copied())?,
+                        signature: id(w.get(3).copied())?,
+                        name: w.get(4).ok_or_else(bad)?.to_string(),
+                    });
+                }
+                Some("offer") => {
+                    let w: Vec<&str> = rest.splitn(3, ' ').collect();
+                    t.offers.push(Offer {
+                        unit: id(w.first().copied())?,
+                        find: id(w.get(1).copied())?,
+                        trait_key: w.get(2).ok_or_else(bad)?.to_string(),
+                    });
+                }
+                _ => return Err(bad()),
+            }
+        }
+        Ok(t)
+    }
+
+    /// The table a component carries in [`SECTION`], if it carries one.
+    pub fn from_component(component: &[u8]) -> Result<Option<CallTable>, String> {
+        match patina_wasm::sections::custom_section(component, SECTION) {
+            None => Ok(None),
+            Some(bytes) => {
+                let text = std::str::from_utf8(&bytes)
+                    .map_err(|_| format!("the `{SECTION}` section isn't text"))?;
+                CallTable::read(text).map(Some)
+            }
+        }
+    }
+}
+
+/// Whether `f` of unit `u` is one another mod may call by name: a `pub fn` of a
+/// `pub` unit that isn't `internal`, or the getter of a `pub var` or `pub let`;
+/// that doesn't wait (a call between mods runs inside the caller's run) and isn't a
+/// handler's; whose values cross ([`HostPrelude::not_callable`]).
+pub fn served(prelude: &HostPrelude, u: &UnitSig, f: &patina_sema::FnSig) -> bool {
+    use patina_sema::Got;
+    if !u.public || !u.is_attached() || u.foreign.is_some() {
+        return false;
+    }
+    let named = match f.getter {
+        None => f.public && !f.internal,
+        Some(Got::Var(i)) => u.vars.get(i).is_some_and(|v| v.public),
+        Some(Got::Setting(i)) => u.settings.get(i).is_some_and(|s| s.public),
+        Some(_) => false,
+    };
+    named
+        && !f.waits
+        && f.of_handler.is_none()
+        && f.timer.is_none()
+        && prelude.not_callable(f).is_none()
+}

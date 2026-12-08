@@ -27,18 +27,38 @@ interface tasks {
     wake: func(at: s64);
 }
 
+/// Mods running together. The module calls these; scripts never do. Every value
+/// crosses as patina-wire 1 bytes; the host reads none of them.
+interface mods {
+    /// Call function `function` of unit `unit` (each an id the mods' call tables
+    /// name) about `handle`, its arguments as `args`: the mod that serves the unit
+    /// answers its result's bytes, or `err` with what it failed with. A call the
+    /// host can't route (no such unit, or one whose mod is running already) traps.
+    call: func(unit: u64, function: u64, handle: u64, args: list<u8>) -> result<list<u8>, list<u8>>;
+    /// Whether the mod `name` is loaded: what `if mod name` asks.
+    loaded: func(name: string) -> bool;
+    /// What offers the trait `find` names (its key and shape, hashed), on `on` or on
+    /// every handle: each one's handle and offering unit.
+    things: func(find: u64, on: option<u64>) -> list<tuple<u64, u64>>;
+}
+
 /// What a mod's component is to the toy host: it calls `run` with a body's
 /// qualified name (`Counter.start`, `Counter.tick`, `Counter.total`) and gets back
 /// the body's `int`, or 0. Each tick, after the bodies, it calls `resume` with the
 /// tick when the mod's last `wake` is due. `save-state` and `load-state` carry the
 /// mod's vars and paused calls into a fresh instance. `fire` tells the mod one of the
-/// toy's events happened (`surface.events`: `knock`).
+/// toy's events happened (`surface.events`: `knock`). `serve` answers another mod's
+/// call.
 world toy-guest {
     import console;
     import store;
     import clock;
     import tasks;
+    import mods;
     export run: func(entry: string) -> s64;
+    /// Another mod's call of this one's function, as `mods.call` routes it: a run
+    /// of its own, kept when it returns and undone when it fails.
+    export serve: func(unit: u64, function: u64, handle: u64, args: list<u8>) -> result<list<u8>, list<u8>>;
     /// Run the paused calls due at tick `now`.
     export resume: func(now: s64);
     /// The toy's event `event` happened, its values as `payload`'s bytes: its

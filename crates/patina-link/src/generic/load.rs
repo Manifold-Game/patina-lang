@@ -25,6 +25,8 @@ pub(super) struct Loaded {
     pub snapshot: Option<(String, String)>,
     /// The export the host fires its events through (`guest.fire`).
     pub fire: Option<String>,
+    /// How mods reach each other through the host (`guest.mods`).
+    pub mods: super::calls::ModCalls,
 }
 
 pub(super) fn load(bundle: &HostBundle, source: &PreludeSource) -> Result<Loaded, String> {
@@ -116,7 +118,11 @@ pub(super) fn load(bundle: &HostBundle, source: &PreludeSource) -> Result<Loaded
         }
     };
     let fire = super::tasks_load::check_fire(&resolve, world, guest, &prelude, by_handle)?;
-    prelude.limits = super::limits(&calls, instances.as_ref(), tasks.is_some());
+    let mods = match &guest.mods {
+        None => super::calls::ModCalls::default(),
+        Some(g) => super::calls::mod_calls(&resolve, world, g, &d.contract_version)?,
+    };
+    prelude.limits = super::limits(&calls, instances.as_ref(), tasks.is_some(), &mods);
     Ok(Loaded {
         prelude,
         resolve,
@@ -128,6 +134,7 @@ pub(super) fn load(bundle: &HostBundle, source: &PreludeSource) -> Result<Loaded
         tasks,
         snapshot,
         fire,
+        mods,
     })
 }
 

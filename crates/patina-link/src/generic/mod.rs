@@ -49,13 +49,19 @@
 //! - state saved by another build of the mod is carried into this one: each var by
 //!   its name or an old name, kept, widened or started again ([`crate::carry`]), and
 //!   each paused call where this build has its wait; [`GenericLinked::carried_from`]
-//!   says what became of them, for a host that swaps a running mod's code.
+//!   says what became of them, for a host that swaps a running mod's code;
+//! - on a host that names `guest.mods`, mods work together ([`calls`]): a call into a
+//!   dependency's function goes through the host to the mod that serves it, a call
+//!   through a trait reaches whichever mod's unit offers it, `world.all(Opens)` and
+//!   `other.Opens?` find offers through the host, and `if mod` asks it.
 //!
 //! What it doesn't do yet: a wait for another carrier's event, `random`, conserved
-//! values, calls into another mod, vars beyond plain values, and upgrades. It says so in the prelude it
+//! values, vars beyond plain values, upgrades, and, on a host whose `guest` names no
+//! `mods`, calls into another mod ([`calls`]). It says so in the prelude it
 //! gives the checker ([`limits`]), which refuses each where it is written; the
 //! link's own refusals stay, for a script that reached it anyway (a compiler bug).
 
+pub mod calls;
 mod events;
 pub mod guest;
 mod keep;
@@ -101,6 +107,10 @@ pub struct GenericLinked {
     /// The mod's waits: where a paused call may be stopped, which another build
     /// must have for the call to go on there.
     pub waits: Vec<crate::carry::WaitShape>,
+    /// What the mod serves to other mods, calls of them and offers: what a host
+    /// registers it by to route calls between mods ([`calls::Router`]). Empty on a
+    /// host whose `guest` names no `mods.call`.
+    pub calls: calls::CallTable,
 }
 
 impl GenericLinked {
@@ -150,6 +160,8 @@ pub struct GenericBackend {
     /// The export the host fires the events of its `surface.events` through
     /// (`guest.fire`).
     fire: Option<String>,
+    /// How mods reach each other through the host (`guest.mods`).
+    mods: calls::ModCalls,
 }
 
 impl GenericBackend {
@@ -177,6 +189,7 @@ impl GenericBackend {
             tasks: loaded.tasks,
             snapshot: loaded.snapshot,
             fire: loaded.fire,
+            mods: loaded.mods,
         })
     }
 
@@ -214,24 +227,39 @@ impl GenericBackend {
 /// carrier (it keeps one copy of each unit), and on one whose instances name no
 /// `all`, finding every carrier of a unit. Code that pauses on a host with no
 /// `guest.tasks`, and `print` on one with no `guest.print`. A persisted var is kept
-/// only of the type `guest.persist` loads, and none without it. The checker refuses
-/// each where it is written, so none reaches [`link`] as its refusal.
+/// only of the type `guest.persist` loads, and none without it. Calls into another
+/// mod without `guest.mods.call`, `if mod` without `guest.mods.loaded`, finding
+/// what offers a trait without `guest.mods.things`, and hearing another mod's event
+/// on any host. The checker refuses each where
+/// it is written, so none reaches [`link`] as its refusal.
 pub(super) fn limits(
     calls: &guest::GuestCalls,
     instances: Option<&InstanceCalls>,
     tasks: bool,
+    mods: &calls::ModCalls,
 ) -> Limits {
     let mut lacks: BTreeSet<Lack> = [
         Lack::CarrierEventWaits,
         Lack::CarrierCallWaits,
         Lack::Random,
         Lack::Conserved,
-        Lack::ModCalls,
         Lack::FindingNear,
         Lack::KeptVars,
         Lack::Upgrades,
+        // The call ABI carries calls between mods, not events: a mod hears only
+        // what its own units raise.
+        Lack::ModEvents,
     ]
     .into();
+    if mods.call.is_none() {
+        lacks.insert(Lack::ModCalls);
+    }
+    if mods.loaded.is_none() {
+        lacks.insert(Lack::ModsLoaded);
+    }
+    if mods.things.is_none() {
+        lacks.insert(Lack::FindingByTrait);
+    }
     match instances {
         None => lacks.extend([Lack::OtherCarriers, Lack::Finding]),
         Some(i) if i.all.is_none() => {

@@ -25,7 +25,13 @@
     "persist": { "load": "Store.get", "save": "Store.set" },
     "tasks": { "resume": "resume", "wake": "toy:host/tasks#wake", "rate": 10, "cancel": "Task.cancel" },
     "snapshot": { "save": "save-state", "load": "load-state" },
-    "fire": "fire"
+    "fire": "fire",
+    "mods": {
+      "call": "toy:host/mods#call",
+      "serve": "serve",
+      "loaded": "toy:host/mods#loaded",
+      "things": "toy:host/mods#things"
+    }
   },
   "surface": {
     "version": 1,
@@ -65,7 +71,8 @@
       "members": {
         "toy:console": { "inline": "nothing" },
         "toy:store": { "inline": "nothing" },
-        "toy:clock": { "inline": "nothing" }
+        "toy:clock": { "inline": "nothing" },
+        "toy:world": { "inline": "nothing" }
       }
     }
   }

@@ -3185,7 +3185,10 @@ impl Cx<'_> {
                 ExprKind::Bool(true)
             }
             // An optional one: the engine says whether it loaded [E2].
-            Some(d) => ExprKind::ModLoaded(d),
+            Some(d) => {
+                self.lacks(crate::limits::Lack::ModsLoaded, m.range, &m.text);
+                ExprKind::ModLoaded(d)
+            }
         };
         let then = i
             .then_block()
@@ -4563,6 +4566,8 @@ impl Cx<'_> {
                 if c.is_a_carrier()
                     && (prelude.is_foreign(&name.text) || prelude.publics.contains(&name.text)) =>
             {
+                let asked = format!("{}?", name.text);
+                self.lacks(crate::limits::Lack::FindingByTrait, range, &asked);
                 return Expr {
                     kind: ExprKind::ThingOn(Box::new(on), t),
                     ty: Ty::opt(Ty::Thing(t)),
@@ -7880,6 +7885,11 @@ impl Cx<'_> {
     /// one error is at the mod's name [X1].
     fn query_of(&mut self, first: ast::Expr<'_>) -> Option<QueryOf> {
         let of = self.query_of_written(first)?;
+        // A host that lists no offers refuses finding what offers a trait.
+        if matches!(of, QueryOf::Trait(_)) {
+            let written = format!("world.all({})", node_text(first));
+            self.lacks(crate::limits::Lack::FindingByTrait, first.range(), &written);
+        }
         // A host that lists no carriers refuses finding every carrier of a unit.
         if !matches!(of, QueryOf::Trait(_))
             && self.cx.prelude.limits.lacks(crate::limits::Lack::Finding)
@@ -11086,7 +11096,7 @@ impl Cx<'_> {
         {
             let carrier = self.cx.prelude.words().noun("carrier");
             self.report(diag(|| {
-                crate::limits::remote_wait_refusal(n.range, &n.text, carrier)
+                crate::limits::remote_wait_refusal(n.range, &n.text, module.as_deref(), carrier)
             }));
         }
         x

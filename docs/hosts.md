@@ -170,6 +170,7 @@ scripts that need it, and the link says why.
 | `tasks` | `{ "resume", "wake", "rate", "cancel" }` | how paused calls are resumed ([Paused calls](#paused-calls)) |
 | `snapshot` | `{ "save": export, "load": export }` | the exports a host of singletons saves and loads a mod's whole state through |
 | `fire` | an export | the export the host fires its own events through ([Events the host fires](#events-the-host-fires)) |
+| `mods` | `{ "call", "serve", "loaded"?, "things"? }` | how mods loaded together call each other, find what offers a trait, and ask which mods are loaded ([Calls on a data-only host](#calls-on-a-data-only-host)) |
 
 ## The surface profile
 
@@ -492,9 +493,53 @@ are the core's, the same on every host:
   spelled signature ([Signatures](reference/signatures.md)); `#[derive(Spell)]` spells a
   Rust type the way Patina's compiler does, so both sides compute the same hash.
 - **The call itself is the host's.** How a function is named across mods, how a call
-  finds its callee and what it may touch is the host's call ABI, built by its backend. A
-  data-only host doesn't link calls into another mod yet (P0984); Manifold's backend
-  does.
+  finds its callee and what it may touch is the host's call ABI, built by its backend.
+  The generic backend has one, which a data-only host turns on with `guest.mods`
+  ([Calls on a data-only host](#calls-on-a-data-only-host)); Manifold's backend has its
+  own.
+
+### Calls on a data-only host
+
+A host built by the generic backend links calls between mods when its `host.json`
+declares `guest.mods`. Each field names a member of the host's WIT, as `print` does:
+
+| Field | WIT | Means |
+|---|---|---|
+| `call` | an import, `func(unit: u64, function: u64, handle: u64, args: list<u8>) -> result<list<u8>, list<u8>>` | a call into another mod: the host routes it and answers the callee's result, or `err` with what it failed with |
+| `serve` | an export of the same shape | another mod's call of this one's function, run as a run of its own |
+| `loaded` | an import, `func(name: string) -> bool` | whether a mod is loaded: what `if mod name` asks of an optional dependency |
+| `things` | an import, `func(find: u64, on: option<u64>) -> list<tuple<u64, u64>>` | what offers a trait, on one handle or on all: each one's handle and offering unit |
+
+`call` and `serve` come together; `things` needs them, since a thing found is called
+through `call`. Every value crosses as [`patina-wire 1`](reference/value-encoding.md)
+bytes, which the host never reads. A call names its target by two ids, each an FNV-1a
+hash: the unit's (`<mod>::<Unit>`) and the function's (`<mod>::<Unit>.<fn>`, or
+`<trait's mod>::<Trait>::<fn>` for a call through a trait, whichever mod's unit offers
+it). A find by trait names the trait's key and shape, hashed, so a mod built against
+another shape of the trait finds nothing.
+
+A linked mod says what it serves, calls and offers in its component's custom section
+`patina:calls` (`GenericLinked::calls`, `patina_link::generic::calls::CallTable`). A host
+registers each mod's table with the dependencies its manifest declares
+(`calls::Router::register`), which refuses, before anything runs:
+
+- a call into a mod the manifest doesn't declare;
+- a required dependency that isn't loaded (an optional one is asked with `if mod`);
+- a function the callee doesn't serve, or serves with another signature.
+
+A call runs the callee's function in a run of its own, on the same store: its frames
+made, the function called, and, when it returns, what it raised heard, its persisted
+vars saved and its state kept. When it fails, nothing of that run is kept, and the
+caller gets `err`: the failure undoes that call alone, and the caller handles it as it
+handles any `fails`. Fuel is the run's, so a callee that runs away ends the run that
+started it, and a callee that traps traps its caller. A mod already running can't be
+called again until its run returns (`Router::enter`): the host traps that call, so a
+call never touches its caller's state.
+
+The toy is the worked case: `patina-toy`'s `run::wasm` routes calls between components
+in one wasmi store, and its `tests/mods.rs` runs several mods together on the
+interpreter, wasmi and wasmtime ([the toy's README](../hosts/toy/README.md)). On a
+host of singletons, a mod reaches its own units directly, never through `call`.
 
 A toolchain for another language joins in two directions:
 
@@ -543,9 +588,13 @@ script that checks links:
 
 - wait on an event of another carrier's unit, or on any event without `guest.tasks`
   (P0981);
-- reach another mod's code (P0984), or, without `guest.instances`, another carrier's
-  unit (P0984);
-- find every carrier of a unit without `instances.all`, or find by distance (P0989);
+- reach another mod's code without `guest.mods.call`, ask `if mod` of an optional
+  dependency without `guest.mods.loaded`, or, without `guest.instances`, reach another
+  carrier's unit (P0984);
+- find every carrier of a unit without `instances.all`, find what offers a trait
+  without `guest.mods.things`, or find by distance (P0989);
+- hear another mod's event (P0984), or call a function of another mod that waits
+  (P0980);
 - draw random numbers (P0982), or keep conserved amounts (P0983);
 - keep a unique value in a var between runs (P0985);
 - run an `upgrade` (P0986: saved vars are carried by name and widening alone, never

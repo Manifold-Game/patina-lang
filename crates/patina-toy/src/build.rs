@@ -27,7 +27,12 @@ pub fn build(mod_id: &str, scripts: &[(String, String)]) -> Result<Built, Vec<Di
     for (path, text) in scripts {
         db.set_file(path, text.clone());
     }
-    let build = db.build(mod_id, &ShapeLedger::default());
+    built(db.build(mod_id, &ShapeLedger::default()))
+}
+
+/// A database's build of a toy mod, as a [`Built`]: every diagnostic when one is an
+/// error.
+pub fn built(build: patina_db::Build) -> Result<Built, Vec<Diagnostic>> {
     match build.linked {
         Some(linked) if !build.diagnostics.iter().any(Diagnostic::is_error) => {
             let units = GenericLinked::of(&linked)

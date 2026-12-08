@@ -1,0 +1,31 @@
+// `world.all(Trait)` finds every loaded mod's units that offer the trait, in the
+// order the mods were loaded; a mod that isn't loaded offers nothing.
+// run: call lamps::Panel.names
+// mod lamps
+pub trait Named {
+    fn name() -> string
+}
+
+pub actor Panel: Named {
+    fn name() -> string => "panel"
+
+    fn names() -> int {
+        let all = world.all(Named)
+        for n in all {
+            print(n.name())
+        }
+        return all.count
+    }
+}
+// mod spare uses lamps unloaded
+pub actor Spare: Named {
+    fn name() -> string => "spare"
+}
+// mod bulbs uses lamps
+pub actor Bulb: Named {
+    fn name() -> string => "bulb"
+}
+
+pub actor Fuse: Named {
+    fn name() -> string => "fuse"
+}

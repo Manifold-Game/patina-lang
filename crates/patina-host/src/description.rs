@@ -144,6 +144,40 @@ pub struct Guest {
     /// the event's values as bytes (`patina_link::generic::Payload`). `None` for a
     /// host that fires no events.
     pub fire: Option<String>,
+    /// How mods running together reach each other (`host.json`'s `guest.mods`):
+    /// calls between them, whether one is loaded, and who offers a trait. `None`
+    /// for a host that runs each mod alone.
+    pub mods: Option<GuestMods>,
+}
+
+/// How a host built by the generic backend lets mods work together (`host.json`'s
+/// `guest.mods`), each member as `interface#function` (the contract's version added
+/// as a member's is), or an export's name:
+///
+/// - `call`, the host's function a mod calls another mod's function through:
+///   `func(unit: u64, function: u64, handle: u64, args: list<u8>) -> result<list<u8>,
+///   list<u8>>`, the arguments and the answer in patina-wire 1; `err` is the error
+///   a function that `fails` failed with;
+/// - `serve`, the world's export the host calls a mod's function through, the same
+///   shape: the host routes a `call` by its unit to the mod that serves it;
+/// - `loaded`, the host's `func(name: string) -> bool`, which `if mod name` asks;
+/// - `things`, the host's `func(find: u64, on: option<u64>) -> list<tuple<u64,
+///   u64>>`: the handle and the offering unit of everything that offers the trait
+///   `find` names, on one handle or on all, which `world.all(Opens)` and
+///   `other.Opens?` ask.
+///
+/// `call` and `serve` go together, and `things` needs them: a thing is called
+/// through the host.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct GuestMods {
+    /// The host's function a call into another mod goes through.
+    pub call: Option<String>,
+    /// The world's export a call into this mod comes through.
+    pub serve: Option<String>,
+    /// The host's function that says whether a mod is loaded.
+    pub loaded: Option<String>,
+    /// The host's function that lists what offers a trait.
+    pub things: Option<String>,
 }
 
 /// How a host built by the generic backend resumes paused calls (`host.json`'s
@@ -282,6 +316,26 @@ fn guest_tasks(t: &Json) -> Result<GuestTasks, String> {
 }
 
 /// `guest.snapshot`.
+/// `guest.mods`: each member a name, `call` and `serve` together, `things` with them.
+fn guest_mods(v: &Json) -> Result<GuestMods, String> {
+    let member = |name: &str| v.get(name).and_then(|x| x.as_str()).map(str::to_string);
+    let mods = GuestMods {
+        call: member("call"),
+        serve: member("serve"),
+        loaded: member("loaded"),
+        things: member("things"),
+    };
+    if mods.call.is_some() != mods.serve.is_some() {
+        return Err("host.json: `guest.mods` names `call` and `serve` together: a call                     into another mod comes out of one and into the other"
+            .into());
+    }
+    if mods.things.is_some() && mods.call.is_none() {
+        return Err("host.json: `guest.mods.things` needs `call` and `serve`: a thing                     found is called through the host"
+            .into());
+    }
+    Ok(mods)
+}
+
 fn guest_snapshot(s: &Json) -> Result<GuestSnapshot, String> {
     Ok(GuestSnapshot {
         save: guest_name(s, "snapshot", "save")?,
@@ -468,6 +522,7 @@ impl HostDescription {
                     .get("fire")
                     .and_then(|v| v.as_str())
                     .map(str::to_string),
+                mods: guest.get("mods").map(guest_mods).transpose()?,
             });
         }
         if let Some(features) = j["features"].as_object() {

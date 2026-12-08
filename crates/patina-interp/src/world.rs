@@ -112,8 +112,15 @@ impl ConservedCells {
     }
 }
 
-/// The host of a [`World`].
-pub struct Stub {
+/// A call of a function the module doesn't define and the stub doesn't know
+/// ([`Stub::calls`]): its name, its arguments, the memory and the heap's next free
+/// byte ([`alloc`] takes from it). `None` leaves it to the stub, which refuses it;
+/// else the call's results, or its trap.
+pub type CallHook<'h> =
+    Box<dyn FnMut(&str, &[Val], &mut Memory, &mut u32) -> Option<Result<Vec<Val>, Trap>> + 'h>;
+
+/// The host of a [`World`]. `'h` is what its [`Stub::calls`] hook may borrow.
+pub struct Stub<'h> {
     pub log: Vec<Event>,
     /// The world's tick and its rate.
     pub now: i64,
@@ -168,6 +175,10 @@ pub struct Stub {
     /// built on this world keeps the lines in order with what its own members
     /// write ([`Stub::hook`]). None by default.
     pub on_print: Option<PrintHook>,
+    /// Answers a call of a function no one else does: how a host built on this world
+    /// gives a module what its own backend's link would (a call into another mod,
+    /// through the host). None by default.
+    pub calls: Option<CallHook<'h>>,
 }
 
 /// A host's op a test answers ([`Stub::ops`]): the op, its values, the types of
@@ -178,7 +189,9 @@ pub type OpHook =
 /// Told each line `print` writes, with its level ([`Stub::on_print`]).
 pub type PrintHook = Box<dyn FnMut(u8, &str)>;
 
-fn alloc(heap: &mut u32, mem: &mut Memory, size: u32, align: u32) -> u32 {
+/// `size` bytes of `mem`'s heap, aligned to `align`, `heap` its next free byte: what a
+/// [`CallHook`] puts a value it hands the module in.
+pub fn alloc(heap: &mut u32, mem: &mut Memory, size: u32, align: u32) -> u32 {
     let a = align.max(1);
     let p = (*heap + a - 1) & !(a - 1);
     *heap = p + size;
@@ -186,10 +199,18 @@ fn alloc(heap: &mut u32, mem: &mut Memory, size: u32, align: u32) -> u32 {
     p
 }
 
-impl Stub {
+impl Stub<'_> {
     /// `size` bytes of the heap, aligned to `align`.
     pub(crate) fn alloc(&mut self, mem: &mut Memory, size: u32, align: u32) -> u32 {
         alloc(&mut self.heap, mem, size, align)
+    }
+
+    /// `bytes` put on the heap: where they are. How a host hands the module a
+    /// value's bytes.
+    pub fn alloc_bytes(&mut self, mem: &mut Memory, bytes: &[u8]) -> u32 {
+        let p = alloc(&mut self.heap, mem, (bytes.len() as u32).max(1), 8);
+        mem.write(p, bytes).expect("room the heap just gave");
+        p
     }
 
     fn event(&mut self, name: impl Into<String>, args: &[Val]) {
@@ -211,7 +232,7 @@ fn zeros(results: &[ValTy]) -> Vec<Val> {
     results.iter().map(|t| Val::zero(*t)).collect()
 }
 
-impl Host for Stub {
+impl Host for Stub<'_> {
     fn call(
         &mut self,
         mem: &mut Memory,
@@ -447,7 +468,13 @@ impl Host for Stub {
                 a.extend_from_slice(args);
                 Ok(Reply::Call(n["patina.remote.".len()..].to_string(), a))
             }
-            other => Err(Trap::Host(format!("no stub for `{other}`"))),
+            other => {
+                let heap = &mut self.heap;
+                match self.calls.as_mut().and_then(|f| f(other, args, mem, heap)) {
+                    Some(r) => r.map(Reply::Values),
+                    None => Err(Trap::Host(format!("no stub for `{other}`"))),
+                }
+            }
         }
     }
 
@@ -496,7 +523,7 @@ impl Host for Stub {
     }
 }
 
-impl Stub {
+impl Stub<'_> {
     /// An op of the host's own ([`patina_ir::host_ops`]): the draws of the test's
     /// unit [T4], and what the test's [`Stub::ops`] answers [B2]. Logged as
     /// `op:<name> <fixed values>`.
@@ -630,7 +657,7 @@ pub enum Resumed {
 }
 
 pub struct World<'m> {
-    pub m: Machine<'m, Stub>,
+    pub m: Machine<'m, Stub<'m>>,
     pub mod_: &'m Compiled,
     pub tasks: Vec<Task>,
     /// What the world was told is wrong, as the engine's problems say it.
@@ -682,6 +709,7 @@ impl<'m> World<'m> {
             bindings,
             printed: Vec::new(),
             on_print: None,
+            calls: None,
         };
         let mut m = Machine::new(&c.module, stub);
         m.host.heap = m.heap_base();

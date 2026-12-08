@@ -3926,3 +3926,125 @@ pin on this log's commit. The engine: the pins above. Nothing is pushed.
   changed.
 
 **Deferred.** On [the status page](2026-12-07-agnostic-core-status.md), each with its plan.
+
+### Stage 18: calls between mods on generic hosts (2026-12-08)
+
+A data-only host now runs several mods that call each other. `host.json`'s
+`guest.mods` names four members (`call`, `serve`, `loaded`, `things`), and the generic
+backend builds the call ABI over them ([Calls on a data-only host](../hosts.md#calls-on-a-data-only-host)).
+
+**What was built.**
+
+- **The call ABI** (`patina-link`'s `generic/calls/`). A call names its target by two
+  FNV-1a ids: the unit's (`<mod>::<Unit>`) and the function's (`<mod>::<Unit>.<fn>`, or
+  `<trait's mod>::<Trait>::<fn>` through a trait). Arguments and answers cross as
+  patina-wire 1 bytes. The caller's module calls three low-level functions
+  (`patina.generic.call`, `patina.generic.things`, `patina_ir::MOD_LOADED`); the link
+  answers them through the host's imports (`calls::glue_fns`), and an interpreter answers
+  them itself, so the interpreter, wasmi and wasmtime run the same PIR. The `serve`
+  export runs a called function as a run of its own: what it raised heard, persisted vars
+  saved, the wake told and the state kept only when it returned (`around_kept_if`). A
+  failure keeps nothing and answers `err`, which the caller handles as any `fails`, so
+  it undoes that call alone.
+- **What a mod says of itself.** Each linked mod's `CallTable` (`serve`, `call` and
+  `offer` lines) goes in the component's custom section `patina:calls` and in
+  `GenericLinked::calls`. `calls::Router::register` checks it against the manifest's
+  dependencies before anything runs: a call into an undeclared mod, a required
+  dependency not loaded, a function not served, and a signature mismatch are each
+  refused.
+- **Traits across mods and finding by trait.** `world.all(Trait)` and `thing.Trait?` ask
+  `guest.mods.things` with the find id, the trait's key and shape hashed, so a mod built
+  against another shape of the trait finds nothing. A call through what is found goes to
+  the mod's own unit directly, and to another mod's through `call` with the method id.
+- **`if mod`** asks `guest.mods.loaded`.
+- **Limits.** `GenericBackend::limits` lacks `ModCalls` only without `guest.mods.call`,
+  and has two new lacks: `ModsLoaded` (P0984, `if mod` of an optional dependency without
+  `loaded`) and `FindingByTrait` (P0989, without `things`). A third, `ModEvents` (P0984),
+  is always lacked: a handler of another mod's event. Before this stage the handler
+  built and was never called; now the checker refuses it at the event. The P0990s of
+  stage 17's status page are gone: `if mod` and finding by trait build where the host
+  declares the members, and a mod whose things are wide (one kept across a `wait`) links,
+  with a wide thing's lasting form being its handle.
+- **The toy.** Its WIT gained `interface mods` and the `serve` export, its `host.json`
+  `guest.mods`, and its prelude `world`. `patina-toy` runs several mods in one run on
+  every tier: `mods.rs` parses a program's `// mod <id> [uses …] [unloaded]` lines,
+  `run::wasm` and the wasmtime support each keep one store with an instance a mod, and
+  `run::interp::mods` gives each mod its own interpreter world.
+  `tests/mods.rs` also checks that each component's `patina:calls` section equals the
+  link's table and the interpreter's.
+- **Conformance** (`conformance/mods/`, identical on the interpreter, wasmi and
+  wasmtime): `call`, `fails` (a failed call undoes only itself), `trait_call` (one's own
+  unit and another mod's), `find_trait` (an unloaded mod offers nothing), `if_mod`,
+  `undeclared` (refused before running), `reenter` (a call back into a running mod
+  traps), and `kept_thing` (things kept across a `wait`, called after it).
+- **Docs.** [Writing a host](../hosts.md) (the guest table, "Calls on a data-only host",
+  what a data-only host can't do), the toy's README (section 10), the error catalogue
+  (P0984 and P0989; P0820's fix no longer hears another mod's event),
+  [Modules](../reference/modules.md), and the status page.
+
+**Calls made overnight.**
+
+1. **Re-entry is refused.** A mod already running, the caller or one further out, can't
+   be called until its run returns: the host traps the call (`Router::enter`). So a call
+   never touches its caller's state, and the caller's frames needn't go to the host
+   around it (the foreign-call guard is "never"). Mutual recursion across mods is the
+   price; a host that wants it needs frames sent around each call, as Manifold's are.
+2. **Fuel and traps follow the run.** A call is a nested run on the caller's store, so
+   it spends the run's fuel, and a trap in the callee ends the run that started it. The
+   interpreter gives a nested call its own budget, since its budget is per machine.
+   Containing a trap to one call would need a store per mod, and a failed call is
+   already contained by `fails`.
+3. **One `guest.mods` object** with four members, not four top-level fields: they come
+   together (`call` with `serve`; `things` needs `call`), and the load checks that.
+4. **The find id hashes the trait's shape**, not only its name, so two mods that disagree
+   on a trait's functions never call each other through it.
+5. **A singleton host reaches its own offers directly**, through a ctx global the run
+   sets, never through `call`: on a singleton host the run's own copy is the unit's only
+   one, and a call through the host would be refused as re-entry.
+6. **Wide things are carried, not refused.** A generic handle is its lasting id, so a
+   wide thing's lasting form is its handle (never a cell). The trait guard sends the
+   frames for every call that may reach an own unit when things are wide, since lowering
+   passes a wide thing's lasting form where a narrow one's offer stands.
+7. **Waiting functions don't cross mods** (P0980, now saying "another mod"): a call into
+   another mod runs inside the caller's run, with nowhere to keep it paused.
+8. **Another mod's events are refused** (`Lack::ModEvents`, P0984) rather than built and
+   dropped. Carrying them is deferred.
+9. **The toy gained `world`**, a unit type with no functions, for `world.all(Trait)`.
+10. **The call table is a custom section**, `patina:calls`, so a host can register a
+    component it didn't link (one built elsewhere) from the bytes alone.
+11. **`undeclare <mod> <dep>`** is a plan option, so a conformance program can show the
+    router's refusal without a second manifest format.
+12. **Swapping is refused with several mods** in the toy's runners. A swap of one mod among
+    several needs each mod's next version, which the program format doesn't write yet.
+
+**Deferred.**
+
+- **Bevy.** Its host would route calls between several mods' components and serve them
+  with its own world's fuel; that is a new plugin API (mods as assets with manifests),
+  not a few lines. Its `host.json` declares no `guest.mods`, so its scripts are refused
+  as before.
+- **The toy's `patina run`** runs one mod; several mods run only in the test harness.
+  *Plan:* a project folder of mods, each with its `patina.toml`.
+- **Events between mods** (`Lack::ModEvents`): the host would route a raised event to
+  each loaded mod with a handler for it, through a `guest.mods` member, as `fire` does
+  for the host's own.
+- **Hearing a called mod's events in the caller's order**, and **calls from a function
+  that waits**: both need a paused call to span mods.
+
+**Verified.**
+
+- Core: `cargo test --workspace`, 544 passed (543 before; the toy's `mods` harness is
+  new), after the one failure fixed and rerun alone: the game-word guard counted
+  `CallTable::of_component` as an old name, now `from_component`, the wasm sense the
+  guard allows in `patina-link`. The toy's conformance, `conformance/core` and
+  `conformance/mods`, among them.
+- The oracle: Manifold's CLI built on the linked core, against `baseline-7f714520.json`:
+  no difference in 261 cases. The engine checkout was `exp/agnostic-interop`
+  (b79e3e0fa8), whose only changes on the baseline's 9cd936e4c6 are lock rev lines and
+  a spec, so the record names a different engine input and nothing else.
+- Clippy `-D warnings` on the crates touched (patina-toy, patina-link, patina-interp,
+  patina-host, patina-sema, all targets), `cargo fmt`, `split_tests.py --check` and
+  `git diff --check` clean.
+- Manifold and patina-bevy use none of what changed (no `GenericLinked` or `Guest`
+  literal, no `Lack`, no interpreter `Stub`), so neither is re-pinned; Manifold's CLI
+  built on the linked core for the oracle. Nothing is pushed.
