@@ -19,9 +19,12 @@
 //! op on one (the world's [`patina_interp::world::Stub::ledger`]) by the cell names
 //! the generic backend gives (`Bank.vault`, `Bank.boxes/7`), and makes each run a
 //! transaction of it, and each nested run (a call that can fail) one inside it.
+//! A call into another mod is part of the caller's transaction: the world it
+//! enters is put back when the transaction is undone ([`transaction`]).
 
 pub mod mods;
 mod swap;
+mod transaction;
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -94,6 +97,11 @@ struct Host {
     /// The task a world's pass is resuming, 0 outside one: what
     /// [`patina_link::generic::calls::CURRENT_TASK`] answers.
     current: i64,
+    /// Each world a call entered in an open transaction, as it was.
+    entered: super::entered::Entered<transaction::Saved>,
+    /// The worlds an undone transaction entered, each as it was, until the mods'
+    /// runner puts them back ([`mods`]), before anything reaches them again.
+    undone: Vec<(usize, transaction::Saved)>,
 }
 
 /// A body a name runs, and what it gives back.
@@ -344,6 +352,18 @@ impl<'c> Interp<'c> {
         world.m.host.rate = i64::from(ToyHost.rate());
         let h = host.clone();
         world.m.host.hook = Some(Box::new(move |name, args, mem| {
+            // A call that can fail is a transaction inside the run's.
+            match name {
+                "run_begin" => {
+                    transaction::begin(&h);
+                    return Some(vec![]);
+                }
+                "run_end" => {
+                    transaction::end(&h, args[0].i32() != 0);
+                    return Some(vec![]);
+                }
+                _ => {}
+            }
             let mut h = h.borrow_mut();
             match name {
                 "Console.print" => {
@@ -361,15 +381,6 @@ impl<'c> Interp<'c> {
                 "Clock.now" => Some(vec![Val::I64(h.now)]),
                 "Task.cancel" => {
                     h.cancels.push((index, args[0].i64()));
-                    Some(vec![])
-                }
-                // A call that can fail is a transaction inside the run's.
-                "run_begin" => {
-                    h.ledger.begin();
-                    Some(vec![])
-                }
-                "run_end" => {
-                    h.ledger.end(args[0].i32() != 0);
                     Some(vec![])
                 }
                 _ => None,
@@ -564,10 +575,10 @@ impl<'c> Interp<'c> {
     /// `f` (a run, a resume, the firing of an event) as a transaction of the
     /// toy's ledger, then [`Interp::finish`]: a run that faults is undone.
     fn transaction<T>(&mut self, f: impl FnOnce(&mut Self) -> Result<T, Stop>) -> Result<T, Stop> {
-        self.host.borrow_mut().ledger.begin();
+        transaction::begin(&self.host);
         let r = f(self).and_then(|v| self.finish().map(|()| v));
         if r.is_err() {
-            self.host.borrow_mut().ledger.abort();
+            transaction::abort(&self.host);
         }
         r
     }
@@ -577,7 +588,7 @@ impl<'c> Interp<'c> {
     /// persisted vars saved.
     fn finish(&mut self) -> Result<(), Stop> {
         self.hear()?;
-        if !self.host.borrow_mut().ledger.end(true) {
+        if !transaction::end(&self.host, true) {
             return Err(Stop::Fault);
         }
         for (unit, var, key) in &self.saved {

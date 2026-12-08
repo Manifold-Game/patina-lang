@@ -1,0 +1,46 @@
+// A call into another mod is part of the caller's run: when the caller fails after
+// it, the callee's changes are undone with the caller's own, and so is what the
+// callee raised for other mods; a call the caller keeps keeps the callee's too.
+// The callee's own run ended kept, its stock included.
+// run: call shop::Shop.report
+// mod bank
+pub actor Bank {
+    pub var n = 0
+    pub event bumped(to: int)
+
+    pub fn bump() {
+        n += 1
+        print("bank bumps to {n}")
+        emit bumped(to: n)
+    }
+}
+// mod clerk uses bank
+actor Clerk {
+    needs vault: Bank
+
+    on vault.bumped(to: int) {
+        print("the clerk hears the bank at {to}")
+    }
+}
+// mod shop uses bank
+pub enum Bad { no }
+
+actor Shop {
+    needs vault: Bank
+    var mine = 0
+
+    fn go() -> int fails Bad {
+        mine += 1
+        vault.bump()
+        print("the bank is at {vault.n} inside")
+        fail .no
+    }
+
+    on start {
+        let x = go() ?? 0
+        print("the bank is at {vault.n} after the failed call")
+        vault.bump()
+    }
+
+    fn report() -> int => vault.n * 10 + mine
+}

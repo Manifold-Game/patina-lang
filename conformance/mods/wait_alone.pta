@@ -1,0 +1,29 @@
+// A mod with a `pub fn` that waits builds and runs among other mods when no
+// other mod calls it: its own code starts it as it starts any call that waits.
+// run: ticks 12, call lib::Lib.report
+// mod lib
+pub actor Lib {
+    var done = 0
+
+    pub fn slow() {
+        wait 1s
+        done += 1
+        print("lib done at {clock.now()}")
+    }
+
+    on start {
+        start slow()
+    }
+
+    pub fn count() -> int => done
+
+    fn report() -> int => done
+}
+// mod app uses lib
+actor App {
+    needs slow: Lib
+
+    on start {
+        print("app sees {slow.count()}")
+    }
+}

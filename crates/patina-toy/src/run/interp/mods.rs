@@ -7,7 +7,9 @@
 //! [`Router`] to the world that serves it, whose served function runs as a run of
 //! its own. When it returned, what it raised is heard and its persisted vars are
 //! saved; when it failed, or trapped, the world is put back as it was before the
-//! call (its memory, its log and the tasks it started).
+//! call (its memory, its log and the tasks it started). Either way the call is part
+//! of the caller's transaction: when that is undone, so is the call
+//! ([`super::transaction`]).
 //!
 //! An event other mods hear goes through the toy's [`Outbox`](crate::run::outbox::Outbox) as the built modules'
 //! `mods.raise` does: after the outermost run ends, each mod that hears it hears it
@@ -270,6 +272,7 @@ impl<'c> InterpMods<'c> {
         router.enter(m).map_err(Stop::Broken)?;
         drop(router);
         let r = f(&mut self.mods.worlds[m].borrow_mut());
+        self.mods.put_back();
         self.mods.router.borrow_mut().clear();
         if r.is_err() {
             self.mods.host.borrow_mut().outbox.drop_all();
@@ -279,6 +282,15 @@ impl<'c> InterpMods<'c> {
 }
 
 impl Mods<'_> {
+    /// Each world an undone transaction entered put back, in the order the
+    /// transactions were undone (an outer one's older copy last).
+    fn put_back(&self) {
+        let undone = std::mem::take(&mut self.host.borrow_mut().undone);
+        for (m, saved) in undone {
+            self.worlds[m].borrow_mut().put_back(saved);
+        }
+    }
+
     /// A call the mod's code makes of what its own backend's link would give it:
     /// [`calls::CALL`], [`calls::THINGS`], [`patina_ir::MOD_LOADED`], and finding
     /// carriers ([`super::find`]).
@@ -329,6 +341,7 @@ impl Mods<'_> {
     /// [`calls::CALL`]: routed to the world that serves it, which serves it in a run
     /// of its own; its answer's bytes put in the caller's memory.
     fn call(&self, args: &[Val], mem: &mut Memory, heap: &mut u32) -> Result<Vec<Val>, Trap> {
+        self.put_back();
         let (unit, function, handle) = (args[0].i64(), args[1].i64(), args[2].i64());
         let bytes = mem
             .read(args[3].i32() as u32, args[4].i32() as u32)?
@@ -345,6 +358,12 @@ impl Mods<'_> {
                 self.ids[target]
             ))
         })?;
+        // Part of the caller's transaction: the world kept as it was first.
+        if self.host.borrow().entered.entering(target) {
+            let saved = world.save();
+            let h = &mut *self.host.borrow_mut();
+            h.entered.enter(target, saved, &h.store);
+        }
         let answer = world.serve(unit, function, handle, &bytes);
         drop(world);
         self.router.borrow_mut().leave();
@@ -370,16 +389,9 @@ impl Interp<'_> {
         handle: i64,
         args: &[u8],
     ) -> Result<(bool, Vec<u8>), Trap> {
-        let before = (
-            self.world.m.mem.clone(),
-            self.world.m.globals.clone(),
-            self.world.m.host.heap,
-            self.world.m.host.log.len(),
-            self.seen,
-            self.world.tasks.len(),
-        );
+        let before = self.save();
         // A transaction inside the caller's: undone when the call fails.
-        self.host.borrow_mut().ledger.begin();
+        super::transaction::begin(&self.host);
         let p = self.world.m.host.alloc_bytes(&mut self.world.m.mem, args);
         self.world.m.fuel = 10_000_000;
         let ctx = self.world.m.host.ctx as i32;
@@ -413,15 +425,8 @@ impl Interp<'_> {
                 Ok((true, bytes))
             }
             other => {
-                self.host.borrow_mut().ledger.end(false);
-                let (mem, globals, heap, log, seen, tasks) = before;
-                self.world.m.mem = mem;
-                self.world.m.globals = globals;
-                self.world.m.host.heap = heap;
-                self.world.m.host.log.truncate(log);
-                self.world.m.host.spawned.clear();
-                self.seen = seen;
-                self.world.tasks.truncate(tasks);
+                super::transaction::end(&self.host, false);
+                self.put_back(before);
                 other
             }
         }

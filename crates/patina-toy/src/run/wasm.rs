@@ -23,13 +23,18 @@
 //!
 //! The module begins and ends each run's transaction of the toy's ledger itself
 //! (`ledger.begin`, `ledger.end`); a run that traps leaves it open, and this tier
-//! undoes it ([`Ledger::abort`]).
+//! undoes it ([`Ledger::abort`]). A call into another mod is part of the caller's
+//! transaction: the callee's state is kept before the first call into it
+//! ([`Entered`]), and put back when the transaction is undone.
+
+mod states;
 
 use std::collections::BTreeMap;
 
 use patina_link::generic::calls::Router;
 use wasmi::{Caller, Engine, Extern, Linker, Memory, Module, Store, TypedFunc};
 
+use super::entered::Entered;
 use super::ledger::Ledger;
 use super::outbox::{Outbox, Sent};
 use super::{Stop, Tier};
@@ -75,6 +80,8 @@ struct Host {
     outbox: Outbox,
     /// The keys each mod's paused calls wait for an answer on (`tasks.listen`).
     listening: Vec<Vec<u64>>,
+    /// Each mod a call entered in an open transaction, as it was.
+    entered: Entered<Vec<u8>>,
 }
 
 /// The core modules, instantiated.
@@ -154,6 +161,7 @@ fn call(
         .route(unit as u64, function as u64)
         .map_err(refused)?;
     c.data_mut().router.enter(target).map_err(refused)?;
+    states::keep_entered(&mut *c, target).map_err(refused)?;
     let t = c.data().mods[target].clone();
     let serve = t
         .serve
@@ -250,11 +258,21 @@ fn spent(e: super::ledger::Spent) -> wasmi::Error {
 /// The toy's ledger's imports for mod `i` ([`super::ledger`]).
 fn link_ledger(linker: &mut Linker<Host>, i: usize) -> Result<(), wasmi::errors::LinkerError> {
     linker.func_wrap(LEDGER, "begin", |mut c: Caller<'_, Host>| {
-        c.data_mut().ledger.begin();
+        let h = c.data_mut();
+        h.ledger.begin();
+        h.entered.begin(h.outbox.len());
     })?;
-    linker.func_wrap(LEDGER, "end", |mut c: Caller<'_, Host>, keep: i32| {
-        i32::from(c.data_mut().ledger.end(keep != 0))
-    })?;
+    linker.func_wrap(
+        LEDGER,
+        "end",
+        |mut c: Caller<'_, Host>, keep: i32| -> Result<i32, wasmi::Error> {
+            let kept = c.data_mut().ledger.end(keep != 0);
+            if let Some(undo) = c.data_mut().entered.end(keep != 0 && kept) {
+                states::put_back(&mut c, undo).map_err(refused)?;
+            }
+            Ok(i32::from(kept))
+        },
+    )?;
     linker.func_wrap(
         LEDGER,
         "mint",
@@ -550,6 +568,7 @@ impl Wasm {
             prefixes: mods.iter().map(|(id, _)| id.clone()).collect(),
             outbox: Outbox::default(),
             listening: vec![Vec::new(); mods.len()],
+            entered: Entered::default(),
         };
         Ok(Wasm {
             store: instantiate(&engine, &cores, host)?,
@@ -594,11 +613,14 @@ impl Wasm {
         router.enter(m).map_err(Stop::Broken)?;
         let r = f(&mut self.store, &e);
         self.store.data_mut().router.clear();
-        r.map_err(|_| {
+        if r.is_err() {
             self.store.data_mut().ledger.abort();
+            if let Some(undo) = self.store.data_mut().entered.abort() {
+                states::put_back(&mut self.store, undo).map_err(Stop::Broken)?;
+            }
             self.store.data_mut().outbox.drop_all();
-            Stop::Fault
-        })
+        }
+        r.map_err(|_| Stop::Fault)
     }
 
     /// Everything the runs sent, handed on in order, each delivery a run of its
@@ -637,47 +659,17 @@ impl Wasm {
         Ok(())
     }
 
-    /// `bytes` in mod `m`'s memory, as the canonical ABI passes a string or a list:
-    /// where they are, and how many.
+    /// `bytes` in mod `m`'s memory ([`states::put`]).
     fn put(&mut self, m: usize, bytes: &[u8]) -> Result<(i32, i32), String> {
-        let e = self.store.data().mods[m].clone();
-        let n = bytes.len() as i32;
-        let p = e
-            .realloc
-            .call(&mut self.store, (0, 0, 1, n.max(1)))
-            .map_err(|e| format!("`cabi_realloc`: {e}"))?;
-        e.memory
-            .write(&mut self.store, p as u32 as usize, bytes)
-            .map_err(|e| format!("bytes into the module's memory: {e}"))?;
-        Ok((p, n))
-    }
-
-    /// Mod `m`'s `save-state`: the bytes its return area points at.
-    fn save(&mut self, m: usize) -> Result<Vec<u8>, String> {
-        let e = self.store.data().mods[m].clone();
-        let area = e
-            .save_state
-            .call(&mut self.store, ())
-            .map_err(|e| format!("`save-state`: {e}"))?;
-        let mut words = [0u8; 8];
-        e.memory
-            .read(&self.store, area as u32 as usize, &mut words)
-            .map_err(|e| format!("`save-state`'s return area: {e}"))?;
-        let [p, n] = [0, 4]
-            .map(|at| u32::from_le_bytes([words[at], words[at + 1], words[at + 2], words[at + 3]]));
-        let mut bytes = vec![0; n as usize];
-        e.memory
-            .read(&self.store, p as usize, &mut bytes)
-            .map_err(|e| format!("`save-state`'s bytes: {e}"))?;
-        Ok(bytes)
+        states::put(&mut self.store, m, bytes)
     }
 
     /// Every mod's state saved, `cores` instantiated afresh in a new store, and the
     /// states loaded there.
     fn take_over(&mut self, cores: Vec<Vec<u8>>, carry: bool) -> Result<(), String> {
-        let states = match carry {
+        let saved = match carry {
             true => (0..self.cores.len())
-                .map(|m| self.save(m))
+                .map(|m| states::save(&mut self.store, m))
                 .collect::<Result<Vec<_>, _>>()?,
             false => Vec::new(),
         };
@@ -694,15 +686,12 @@ impl Wasm {
             prefixes: old.prefixes.clone(),
             outbox: Outbox::default(),
             listening: vec![Vec::new(); cores.len()],
+            entered: Entered::default(),
         };
         self.store = instantiate(&self.engine, &cores, host)?;
         self.cores = cores;
-        for (m, state) in states.iter().enumerate() {
-            let (p, n) = self.put(m, state)?;
-            let e = self.store.data().mods[m].clone();
-            e.load_state
-                .call(&mut self.store, (p, n))
-                .map_err(|e| format!("`load-state`: {e}"))?;
+        for (m, state) in saved.iter().enumerate() {
+            states::load(&mut self.store, m, state)?;
         }
         Ok(())
     }

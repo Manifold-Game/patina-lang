@@ -1,0 +1,25 @@
+// A run that faults keeps nothing, the calls it made into other mods included:
+// what the callee saved is put back with the rest.
+// run: ticks 2, call shop::Shop.report
+// mod bank
+pub actor Bank {
+    saved var total = 0
+
+    pub fn add(n: int) -> int {
+        total += n
+        print("bank adds {n}: {total}")
+        return total
+    }
+}
+// mod shop uses bank
+actor Shop {
+    needs vault: Bank
+    var big = 9223372036854775806
+
+    on tick {
+        vault.add(5)
+        big += 1
+    }
+
+    fn report() -> int => vault.add(0)
+}

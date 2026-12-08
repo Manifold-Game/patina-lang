@@ -38,6 +38,7 @@
 //! (`on every 3t`). The toy has no other clock, and its runner refuses a mod with
 //! another interval.
 
+pub mod entered;
 pub mod interp;
 pub mod ledger;
 pub mod outbox;

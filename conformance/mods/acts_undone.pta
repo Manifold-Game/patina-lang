@@ -1,0 +1,37 @@
+// A trait function that `acts`, offered by another mod's unit, runs inside the
+// caller's run: a failure after it undoes it with the caller's own work.
+// run: call app::App.report
+// mod lib
+pub trait Counter {
+    fn bump() acts
+}
+
+pub actor Lib: Counter {
+    pub var n = 0
+
+    fn bump() acts {
+        n += 1
+    }
+}
+// mod app uses lib
+pub enum Bad { no }
+
+actor App {
+    needs counter: Lib
+
+    fn go() -> int fails Bad {
+        for c in world.all(Counter) {
+            c.bump()
+        }
+        fail .no
+    }
+
+    on start {
+        let x = go() ?? 0
+        for c in world.all(Counter) {
+            c.bump()
+        }
+    }
+
+    fn report() -> int => counter.n
+}

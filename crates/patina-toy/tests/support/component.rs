@@ -7,16 +7,20 @@
 //! What a run raises for other mods (`mods.raise`), and the answers it sends to
 //! paused calls (`tasks.send`), wait in the toy's [`Outbox`] until the outermost run
 //! ends, then go to each hearer's `hear` export, and each listener's `deliver`.
+//! A call is part of the caller's transaction: the callee's state is kept
+//! (`save-state`) before the first call into it within the innermost one, and put
+//! back (`load-state`) when that is undone ([`Entered`]).
 
 use std::collections::BTreeMap;
 
 use patina_link::generic::calls::Router;
+use patina_toy::run::entered::{Entered, Undo};
 use patina_toy::run::ledger::Ledger;
 use patina_toy::run::outbox::{Outbox, Sent};
 use patina_toy::run::stage::{self, Dice};
 use patina_toy::run::{Stop, Tier};
 use wasmtime::component::{Component, Linker, TypedFunc};
-use wasmtime::{Config, Engine, Store, StoreContextMut};
+use wasmtime::{AsContextMut, Config, Engine, Store, StoreContextMut};
 
 type Answer = Result<Vec<u8>, Vec<u8>>;
 /// A mod's `serve` export: another mod's call of its function, answered.
@@ -52,6 +56,23 @@ pub struct Host {
     outbox: Outbox,
     /// The keys each mod's paused calls wait for an answer on (`tasks.listen`).
     listening: Vec<Vec<u64>>,
+    /// Each mod a call entered in an open transaction, as it was.
+    entered: Entered<Vec<u8>>,
+}
+
+/// What an undone transaction changed put back: the outbox cut back, the store,
+/// then each mod it entered, by its `load-state`.
+fn put_back(mut s: StoreContextMut<'_, Host>, undo: Undo<Vec<u8>>) -> wasmtime::Result<()> {
+    let h = s.data_mut();
+    h.outbox.truncate(undo.sent);
+    if let Some(store) = undo.store {
+        h.store = store;
+    }
+    for (m, state) in undo.mods {
+        let e = s.data().mods[m];
+        e.load_state.call(&mut s, (state,))?;
+    }
+    Ok(())
 }
 
 /// The components, instantiated.
@@ -98,6 +119,7 @@ impl ComponentTier {
             prefixes: mods.iter().map(|(id, _)| id.clone()).collect(),
             outbox: Outbox::default(),
             listening: vec![Vec::new(); mods.len()],
+            entered: Entered::default(),
         };
         Ok(ComponentTier {
             store: Self::instantiate(&engine, &components, host)?,
@@ -173,6 +195,7 @@ impl ComponentTier {
             prefixes: old.prefixes.clone(),
             outbox: Outbox::default(),
             listening: vec![Vec::new(); components.len()],
+            entered: Entered::default(),
         };
         self.store = Self::instantiate(&self.engine, &components, host)?;
         self.components = components;
@@ -189,11 +212,17 @@ impl ComponentTier {
         let spent = |e: patina_toy::run::ledger::Spent| wasmtime::Error::msg(e.to_string());
         let mut l = linker.instance("toy:host/ledger@0.1.0")?;
         l.func_wrap("begin", |mut s: Cx<'_>, (): ()| {
-            s.data_mut().ledger.begin();
+            let h = s.data_mut();
+            h.ledger.begin();
+            h.entered.begin(h.outbox.len());
             Ok(())
         })?;
         l.func_wrap("end", |mut s: Cx<'_>, (keep,): (bool,)| {
-            Ok((s.data_mut().ledger.end(keep),))
+            let kept = s.data_mut().ledger.end(keep);
+            if let Some(undo) = s.data_mut().entered.end(keep && kept) {
+                put_back(s.as_context_mut(), undo)?;
+            }
+            Ok((kept,))
         })?;
         l.func_wrap(
             "mint",
@@ -336,9 +365,16 @@ impl ComponentTier {
                     .router
                     .enter(target)
                     .map_err(wasmtime::Error::msg)?;
-                let serve = s.data().mods[target]
+                let e = s.data().mods[target];
+                let serve = e
                     .serve
                     .ok_or_else(|| wasmtime::Error::msg("the mod serves no calls"))?;
+                // Part of the caller's transaction: the callee kept as it was first.
+                if s.data().entered.entering(target) {
+                    let (state,) = e.save_state.call(&mut s, ())?;
+                    let h = s.data_mut();
+                    h.entered.enter(target, state, &h.store);
+                }
                 let (answer,) = serve.call(&mut s, (unit, function, handle, args))?;
                 s.data_mut().router.leave();
                 Ok((answer,))
@@ -429,12 +465,19 @@ impl ComponentTier {
         router.enter(m).map_err(Stop::Broken)?;
         let r = f(&mut self.store, e);
         self.store.data_mut().router.clear();
-        r.map_err(|_| {
-            // A run that trapped left its transaction open.
+        if r.is_err() {
+            // A run that trapped left its transactions open.
             self.store.data_mut().ledger.abort();
+            // An instance a trap went through can't be entered again (the component
+            // model's rule), and a plan ends at a fault, showing the store after it:
+            // the store is put back, the mods' states are left.
+            if let Some(mut undo) = self.store.data_mut().entered.abort() {
+                undo.mods.clear();
+                put_back(self.store.as_context_mut(), undo).map_err(|e| Stop::Broken(err(e)))?;
+            }
             self.store.data_mut().outbox.drop_all();
-            Stop::Fault
-        })
+        }
+        r.map_err(|_| Stop::Fault)
     }
 
     /// The mod a body's name is of, and the name within it.

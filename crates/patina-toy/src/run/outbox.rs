@@ -53,6 +53,22 @@ impl Outbox {
         self.sent.pop_front()
     }
 
+    /// How much is waiting to be handed on.
+    pub fn len(&self) -> usize {
+        self.sent.len()
+    }
+
+    /// Whether nothing is waiting.
+    pub fn is_empty(&self) -> bool {
+        self.sent.is_empty()
+    }
+
+    /// What was sent after the queue held `len` dropped: the transaction that sent
+    /// it was undone.
+    pub fn truncate(&mut self, len: usize) {
+        self.sent.truncate(len);
+    }
+
     /// Everything sent dropped: the run that sent it faulted.
     pub fn drop_all(&mut self) {
         self.sent.clear();
