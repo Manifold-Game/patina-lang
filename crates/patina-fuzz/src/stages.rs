@@ -81,6 +81,13 @@ pub fn backend() -> (Arc<dyn HostBackend>, Assets) {
     (ToyHost.backend(), Assets::default())
 }
 
+/// The net host's backend (`hosts/net`), the second test host: what the never-crash
+/// tests also build against, so the words and the lacks the toy doesn't have are
+/// fuzzed too.
+pub fn net_backend() -> (Arc<dyn HostBackend>, Assets) {
+    (patina_net::NetHost.backend(), Assets::default())
+}
+
 /// The mod id the fuzzed mods have.
 pub const MOD: &str = "game";
 

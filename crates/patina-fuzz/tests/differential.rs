@@ -1,15 +1,18 @@
-//! Generated programs give the same answers four ways and as the oracle says
+//! Generated programs give the same answers five ways and as the oracle says
 //! (`docs/fuzzing.md`): the PIR interpreter on the optimised PIR and on the PIR with
-//! the optimiser off, and the wasm the backend makes from each, run in `wasmi`. The
-//! answers are compared bit for bit (a NaN with any NaN); a failed run must fail on
-//! every path, with the same words on each compiled one.
+//! the optimiser off, the wasm the backend makes from each, run in `wasmi`, and the
+//! component the toy host's generic backend builds, run on wasmtime as the toy runs
+//! it, its answers read back from the state it keeps. The answers are compared bit
+//! for bit (a NaN with any NaN); a failed run must fail on every path, with the same
+//! words on each compiled one.
 
 use std::time::Duration;
 
 use patina_fuzz::programs::{self, Outcome, Program, S, Ty};
 use patina_fuzz::rng::Rng;
 use patina_fuzz::runner::{Failure, Worker};
-use patina_fuzz::{base_seed, cases, exec, long_run};
+use patina_fuzz::state::Plain;
+use patina_fuzz::{base_seed, cases, exec, long_run, toy};
 
 /// Whether two answers agree: the same bits, or two NaNs.
 fn same(ty: Ty, a: u64, b: u64) -> bool {
@@ -63,6 +66,21 @@ fn differ(
     }
 }
 
+/// How each answer is kept in a generic module's state.
+fn plains(p: &Program) -> Vec<(String, Plain)> {
+    p.outs
+        .iter()
+        .map(|o| {
+            let plain = match o.ty {
+                Ty::Int => Plain::Int,
+                Ty::Bool => Plain::Bool,
+                _ => Plain::Float,
+            };
+            (o.name.clone(), plain)
+        })
+        .collect()
+}
+
 /// Compile and run `p` every way; what disagrees, if anything.
 fn check(p: &Program) -> Result<(), String> {
     let src = p.source();
@@ -88,6 +106,10 @@ fn check(p: &Program) -> Result<(), String> {
         ),
         ("wasm", exec::wasm(&opt, &names)?),
         ("wasm, unoptimised", exec::wasm(&plain, &names)?),
+        (
+            "the toy's component on wasmtime",
+            toy::component_answers(&src, &plains(p))?,
+        ),
     ];
     if let Some(d) = differ(p, "the oracle", &expected, runs[0].0, &runs[0].1, false) {
         return Err(format!("oracle: {d}"));
@@ -282,4 +304,47 @@ fn the_generator_writes_programs_that_check() {
             patina_interp::front::render(&src, &checked.diagnostics)
         );
     }
+}
+
+/// The fifth path reads what the component keeps: an int, a float and a bool, each
+/// to its bits, and a fault's words with its place taken off.
+#[test]
+fn the_component_path_reads_its_answers_back() {
+    let src = "actor L {
+    var a: int = 0
+    var f: float = 0.0
+    var b: bool = false
+
+    pub fn go() {
+        a = -5
+        f = 0.1
+        b = true
+    }
+}
+";
+    let outs = [
+        ("a".to_string(), Plain::Int),
+        ("f".to_string(), Plain::Float),
+        ("b".to_string(), Plain::Bool),
+    ];
+    let got = toy::component_answers(src, &outs).expect("it runs");
+    let want = vec![
+        ("a".to_string(), -5i64 as u64),
+        ("f".to_string(), 0.1f64.to_bits()),
+        ("b".to_string(), 1),
+    ];
+    assert_eq!(got, Outcome::Done(want));
+    let src = "actor L {
+    var a: int = 9223372036854775807
+
+    pub fn go() {
+        a += 1
+    }
+}
+";
+    let got = toy::component_answers(src, &outs[..1]).expect("it runs");
+    assert!(
+        matches!(&got, Outcome::Fault(w) if w.starts_with("`+` overflowed")),
+        "{got:?}"
+    );
 }

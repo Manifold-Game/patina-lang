@@ -95,3 +95,84 @@ pub fn fuzz(
     }
     panic!("{report}");
 }
+
+/// A campaign over generated programs: `default` cases (or `PATINA_FUZZ_CASES`), each
+/// program made by `make` from its case's generator and run by `check` on a
+/// [`Worker`] with `deadline`. A failure is shrunk while it still fails the same
+/// way, each candidate one of `smaller`'s, and reported with the program as `show`
+/// writes it. A test of generated programs is this and its generator, its check and
+/// its shrinking.
+pub fn programs<P: Clone + Send + 'static>(
+    name: &str,
+    default: u64,
+    deadline: Duration,
+    make: impl Fn(&mut Rng) -> P,
+    check: fn(&P) -> Result<(), String>,
+    smaller: impl Fn(&P) -> Vec<P>,
+    show: impl Fn(&P) -> String,
+) {
+    let mut w = Worker::new(name, deadline);
+    let seed = base_seed() ^ fnv(name);
+    let n = cases(default);
+    let started = std::time::Instant::now();
+    let mut found: Vec<(String, u64, String)> = Vec::new();
+    let fails_as = |q: &P, w: &mut Worker| {
+        let q = q.clone();
+        w.run_quiet(move || check(&q))
+    };
+    for i in 0..n {
+        let p = make(&mut Rng::case(seed, i));
+        let Some(f) = ({
+            let q = p.clone();
+            w.run(&show(&p), move || check(&q))
+        }) else {
+            if long_run() && i % 200 == 199 {
+                eprintln!(
+                    "{name}: {} programs, {} failures, {:.0?}",
+                    i + 1,
+                    found.len(),
+                    started.elapsed()
+                );
+            }
+            continue;
+        };
+        let sig = f.signature();
+        if found.iter().any(|(s, ..)| *s == sig) {
+            continue;
+        }
+        eprintln!("{name}: case {i}: {f}; shrinking");
+        // A hang costs its deadline a try.
+        let budget = if f == Failure::Hang { 6 } else { 400 };
+        let mut best = (p, f);
+        let mut tries = 0;
+        'shrink: while tries < budget {
+            for cand in smaller(&best.0) {
+                tries += 1;
+                if let Some(g) = fails_as(&cand, &mut w).filter(|g| g.signature() == sig) {
+                    best = (cand, g);
+                    continue 'shrink;
+                }
+                if tries >= budget {
+                    break;
+                }
+            }
+            break;
+        }
+        found.push((sig, i, format!("{}\n{}", best.1, show(&best.0))));
+        if found.len() >= 8 {
+            break;
+        }
+    }
+    eprintln!(
+        "{name}: {n} programs from seed {:#x} in {:.1?}",
+        base_seed(),
+        started.elapsed()
+    );
+    if !found.is_empty() {
+        let mut report = format!("{name}: {} distinct failures\n", found.len());
+        for (_, i, text) in &found {
+            report += &format!("\n--- case {i}: {text}\n");
+        }
+        panic!("{report}");
+    }
+}

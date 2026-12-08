@@ -64,6 +64,13 @@ impl Corpus {
                 });
             }
         }
+        Corpus::of(entries, least, root)
+    }
+
+    /// A corpus of `entries`, at least `least` of them (a corpus that is missing is no
+    /// corpus; `root` names where they were looked for), and the words they are
+    /// written with.
+    pub fn of(entries: Vec<Entry>, least: usize, root: &Path) -> Corpus {
         assert!(
             entries.len() >= least,
             "the corpus is missing: {} files found under {}",
@@ -107,14 +114,58 @@ fn walk(dir: &Path, ext: &str, out: &mut Vec<std::path::PathBuf>) {
     }
 }
 
+/// The second test host's corpus, read once: its prelude (`hosts/net`) and every
+/// example of the error catalogue and the reference that builds on it (a block whose
+/// fence names `host=net`).
+pub fn net() -> &'static Corpus {
+    static NET: OnceLock<Corpus> = OnceLock::new();
+    NET.get_or_init(|| {
+        let root = crate::root();
+        let mut entries = Vec::new();
+        let prelude = std::fs::read_to_string(root.join("hosts/net/net.pta"))
+            .expect("the net host's prelude");
+        entries.push(Entry {
+            name: "hosts/net/net.pta".into(),
+            text: prelude,
+        });
+        let mut mds = Vec::new();
+        walk(&root.join("docs"), "md", &mut mds);
+        for p in mds {
+            let Ok(md) = std::fs::read_to_string(&p) else {
+                continue;
+            };
+            let on_net = |fence: &str| fence.starts_with("```patina") && fence.contains("host=net");
+            for (i, text) in blocks(&md, on_net).into_iter().enumerate() {
+                entries.push(Entry {
+                    name: format!("{}#net{i}", p.display()),
+                    text,
+                });
+            }
+        }
+        Corpus::of(entries, 30, &root)
+    })
+}
+
 /// The ```` ```patina ```` blocks of a Markdown page.
 pub fn code_blocks(md: &str) -> Vec<String> {
+    blocks(md, |fence| fence.starts_with("```patina"))
+}
+
+/// The blocks of a Markdown page whose fence line starts with `fence`
+/// (```` ```text ````).
+pub fn fenced(md: &str, fence: &str) -> Vec<String> {
+    blocks(md, |f| f.starts_with(fence))
+}
+
+/// The blocks of a Markdown page whose fence line (```` ```patina host=net ````)
+/// `keep` keeps.
+pub fn blocks(md: &str, keep: impl Fn(&str) -> bool) -> Vec<String> {
     let mut out = Vec::new();
     let mut cur: Option<String> = None;
     for line in md.lines() {
         let t = line.trim_start();
         match &mut cur {
-            None if t.starts_with("```patina") => cur = Some(String::new()),
+            None if t.starts_with("```") && keep(t) => cur = Some(String::new()),
             Some(block) if t.starts_with("```") => {
                 out.push(std::mem::take(block));
                 cur = None;

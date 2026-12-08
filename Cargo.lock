@@ -636,13 +636,18 @@ dependencies = [
  "patina-host",
  "patina-interp",
  "patina-ir",
+ "patina-link",
  "patina-lsp",
+ "patina-net",
  "patina-sema",
  "patina-syntax",
  "patina-toy",
  "patina-wasm",
+ "patina-wire",
+ "patina-wire-derive",
  "serde_json",
  "wasmi",
+ "wasmtime",
 ]
 
 [[package]]

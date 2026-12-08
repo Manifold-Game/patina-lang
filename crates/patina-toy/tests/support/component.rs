@@ -210,6 +210,14 @@ impl ComponentTier {
         Ok(())
     }
 
+    /// Mod `m`'s state, as its `save-state` gives it: what a reload carries over, and
+    /// what a test reads a unit's vars back from (the fuzzer's fifth path).
+    pub fn save_state(&mut self, m: usize) -> Result<Vec<u8>, String> {
+        let e = self.store.data().mods[m];
+        let (state,) = e.save_state.call(&mut self.store, ()).map_err(err)?;
+        Ok(state)
+    }
+
     /// The toy's transactions' and ledger's imports for mod `i`, answered from the
     /// store's [`Host`].
     fn link_ledger(linker: &mut Linker<Host>, i: usize) -> wasmtime::Result<()> {
