@@ -63,6 +63,42 @@ interface mods {
     things: func(find: u64, on: option<u64>) -> list<tuple<u64, u64>>;
 }
 
+/// The toy's ledger: where a mod's stocks (its conserved amounts: `stock Coins`)
+/// are kept, outside any one run. The module calls these; scripts never do.
+///
+/// A **cell** is where a var keeps a stock: its actor's name and the var's
+/// (`Bank.vault`), or a map entry's (`Bank.boxes/7`), about the run's `handle` (the
+/// toy's one spot, 0). Each mod's cells are its own. A **held** value is a stock a
+/// run holds out of any cell, a handle from 1 that lives for one run; it crosses
+/// into another mod's call as it is. Every run is a transaction: `begin` at its
+/// start, `end` at its end; a call that can fail is one inside it, so a call that
+/// fails undoes only its own part.
+interface ledger {
+    /// A run, or a call within one that can fail, starts.
+    begin: func();
+    /// The transaction begun last ends: kept when `keep`, else undone. The
+    /// outermost answers false when the run still holds a value, which it would
+    /// lose: the toy undoes the whole run, and the run fails.
+    end: func(keep: bool) -> bool;
+    /// `count` of the stock `kind` made, for `reason` (`Coins.mint(5, reason:
+    /// "start")`): the value held.
+    mint: func(kind: string, count: s64, reason: string) -> u32;
+    /// `count` taken out of `cell`, held now; none when it holds less.
+    take: func(handle: u64, cell: string, count: s64) -> option<u32>;
+    /// `held` put into `cell`, joining what it holds.
+    put: func(handle: u64, cell: string, held: u32);
+    /// How much `cell` holds: 0 for a cell that holds nothing.
+    value: func(handle: u64, cell: string) -> s64;
+    /// `count` split off `held`, held on its own; none when it holds less.
+    split: func(held: u32, count: s64) -> option<u32>;
+    /// `other` joins `into`.
+    merge: func(into: u32, other: u32);
+    /// `held` ended, for `reason`.
+    burn: func(held: u32, reason: string);
+    /// How much `held` is.
+    held-value: func(held: u32) -> s64;
+}
+
 /// What a mod's component is to the toy host: it calls `run` with a body's
 /// qualified name (`Counter.start`, `Counter.tick`, `Counter.total`) and gets back
 /// the body's `int`, or 0. Each tick, after the bodies, it calls `resume` with the
@@ -78,6 +114,7 @@ world toy-guest {
     import random;
     import find;
     import mods;
+    import ledger;
     export run: func(entry: string) -> s64;
     /// Another mod's call of this one's function, as `mods.call` routes it: a run
     /// of its own, kept when it returns and undone when it fails.

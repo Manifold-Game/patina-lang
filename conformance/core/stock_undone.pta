@@ -1,0 +1,44 @@
+// A run is a transaction of the ledger: a function that fails undoes what it did to
+// stocks, as it undoes what it did to vars, even when its failure is handled. A
+// split of a var that holds less fails `.not_enough`, and changes nothing. A map
+// keeps a stock in each entry's cell (`Bank.boxes/4`), and taking an entry out
+// takes its stock out of the cell.
+// run: call Bank.report
+
+stock Coins
+
+enum Refused { too_big }
+
+actor Bank {
+    var vault: Coins = Coins.zero
+    var boxes: [int: Coins] = [:]
+
+    fn fill(id: int, n: int) fails Refused {
+        let coins = vault.split(n) ?? fail .too_big
+        boxes[id] = coins
+        if n > 3 {
+            fail .too_big
+        }
+    }
+
+    on start {
+        vault.merge(Coins.mint(10, reason: "opening"))
+        fill(id: 1, n: 2) ?? print("1 refused")
+        fill(id: 2, n: 5) ?? print("2 refused")
+        fill(id: 3, n: 20) ?? print("3 refused")
+        fill(id: 4, n: 1) ?? print("4 refused")
+        if let more: Coins = vault.split(50) {
+            vault.merge(more)
+        } else {
+            print("a split of 50 is refused")
+        }
+    }
+
+    fn report() -> int {
+        let box = boxes.remove(1) ?? return -1
+        let n = box.value
+        vault.merge(box)
+        print("box 1 held {n}, the vault {vault.value}, {boxes.count} boxes left")
+        return vault.value
+    }
+}

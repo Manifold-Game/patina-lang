@@ -1,0 +1,30 @@
+// A stock (the toy's conserved amount, `stock Coins`) is kept in the host's ledger:
+// it is made only by `mint` and ended only by `burn`, and `split` and `merge` move it
+// between the vars that keep it and the values a run holds. Every cell the ledger
+// keeps is shown at the end.
+// run: ticks 2, call Bank.report
+
+stock Coins
+
+actor Bank {
+    var vault: Coins = Coins.zero
+    var spent = 0
+
+    on start {
+        vault.merge(Coins.mint(10, reason: "opening"))
+        print("opened with {vault.value}")
+    }
+
+    on tick {
+        let fee = vault.split(3) ?? return
+        let tip = fee.split(1)
+        spent += tip.value
+        tip.burn("tip")
+        vault.merge(fee)
+        print("after the tick: {vault.value}")
+    }
+
+    fn report() -> int {
+        return vault.value * 10 + spent
+    }
+}

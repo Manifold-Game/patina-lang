@@ -1,0 +1,20 @@
+// A run that ends still holding a stock would lose it: the ledger refuses the run,
+// which faults and keeps nothing. Here the entry gives the stock back to the host,
+// which keeps no held value, so the vault is as it was.
+// run: call Bank.grab
+
+stock Coins
+
+actor Bank {
+    var vault: Coins = Coins.zero
+
+    on start {
+        vault.merge(Coins.mint(10, reason: "opening"))
+    }
+
+    fn grab() -> Coins {
+        let c = vault.split(4) ?? return Coins.mint(0, reason: "none")
+        print("grabbed {c.value}")
+        return c
+    }
+}

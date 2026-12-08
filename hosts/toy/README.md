@@ -79,6 +79,7 @@ whether a call reads or writes:
 - `tasks` and `snapshot`: how the host resumes paused calls and saves a mod's
   state (sections 7 and 8);
 - `random` and `find`: the host's seeded draw and how it finds carriers (section 11).
+- `ledger`: where stocks, the toy's conserved amounts, are kept (section 12).
 
 ## 4. Choose the words scripts write: `surface`
 
@@ -91,6 +92,9 @@ The parser knows no item words. Each one is the profile's:
 - **`modifiers`**: each is a word for one of the core's mechanisms, by its `class`.
   `saved` is `persist`: a var the host keeps between runs. `sole` is `affine`: a struct
   that can't be copied, only handed over or destroyed.
+- **`stock`** is a kind of class `conserved`: `stock Coins` declares an amount
+  (section 12), and the role `conserved_error` names `StockError`, what a var's
+  `split` fails with.
 - **`sides`**: where code runs. The toy has one, `stage`.
 - **`reserved`**: words no script may use as a name.
 - **`words`**: how messages name the host's things ("this actor", "the toy's").
@@ -355,6 +359,32 @@ interpreter, wasmi and wasmtime alike (`crates/patina-toy/tests/mods.rs`); each 
 Section 6's host of instances names `find` the same way, its `all` listing every entity
 that carries the unit.
 
+## 12. Stocks: `ledger`
+
+```json
+"ledger": "toy:host/ledger"
+```
+
+A stock (`stock Coins`) is made only by `Coins.mint(n, reason:)` and ended only by
+`burn`; `split` and `merge` move it. The generic backend turns each of these into a
+call of the WIT's `ledger` interface, and the toy answers them from
+`src/run/ledger.rs`, so the three runners keep stocks alike:
+
+- each var or map entry that keeps a stock is a cell (`Bank.vault`,
+  `Bank.boxes/4`), and among several mods the toy names it by the mod
+  (`bank::Bank.vault`);
+- each run is a transaction, and each call that can fail one inside it: a failed call
+  puts back what it took, and a failed call into another mod undoes only its own part
+  (`conformance/mods/stocks.pta`);
+- a run that would end still holding a stock is undone, and fails
+  (`conformance/core/stock_lost.pta`); a run that traps is undone too;
+- a `sole` struct is kept in a map's entry, its stocks in cells
+  (`conformance/core/sole_kept.pta`).
+
+A transcript ends with every cell the ledger holds, one `ledger <cell> = <n>` line
+each, after the store's lines (`conformance/core/stocks.pta`,
+`conformance/core/stock_undone.pta`).
+
 ## What the generic backend runs, and what it doesn't yet
 
 It runs every core rule: fails and their undoing (a failed call leaves no trace),
@@ -363,17 +393,17 @@ values, events (heard after the run that raised them, in the order raised), `on 
 `on tick` and `on every <n>t` timers (the runner calls them by name), and paused calls:
 `wait` for a time, a condition or an event, `wait first`, `start` and cancel, and the
 events the host fires. It carries a mod's state into a new build of it, its code
-swapped while it runs. It draws numbers and finds carriers through the host.
+swapped while it runs. It draws numbers, finds carriers and keeps stocks through the
+host.
 
 It can't carry, and the checker refuses where each is written (the backend's limits,
 `GenericBackend::limits`):
 
 - a wait for an event of a unit on another carrier (P0981);
-- conserved amounts (P0983), which need a host's own backend;
 - finding what offers a trait by distance (P0989);
 - hearing another mod's event (P0984), or calling a function of another mod that
   waits (P0980);
-- a var that would keep a unique value (P0985).
+- a var that would keep a trait value (P0985).
 
 ## Try it
 

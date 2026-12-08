@@ -14,6 +14,11 @@
 //! and the other tiers show that their saved bytes carry the same run. A swap
 //! makes a world of the next version and carries the running one's vars and paused
 //! calls into it ([`swap`]), by the rule the built tiers' decoders follow.
+//!
+//! A stock is kept in the toy's ledger ([`super::ledger`]): this tier answers each
+//! op on one (the world's [`patina_interp::world::Stub::ledger`]) by the cell names
+//! the generic backend gives (`Bank.vault`, `Bank.boxes/7`), and makes each run a
+//! transaction of it, and each nested run (a call that can fail) one inside it.
 
 pub mod mods;
 mod swap;
@@ -27,6 +32,7 @@ use patina_interp::world::{Resumed, World};
 use patina_interp::{Memory, Trap, Val};
 use patina_sema::{Assets, Diagnostic, Ty, UnitSig};
 
+use super::ledger::Ledger;
 use super::{Stop, Tier};
 use crate::ToyHost;
 
@@ -77,6 +83,8 @@ struct Host {
     cancels: Vec<(usize, i64)>,
     /// The toy's seeded draw: what `random(…)` gives.
     dice: super::stage::Dice,
+    /// The toy's ledger: where stocks are kept.
+    ledger: Ledger,
 }
 
 /// A body a name runs, and what it gives back.
@@ -164,6 +172,60 @@ pub(crate) fn find(
         Val::I32(rows as i32),
         Val::I32(handles.len() as i32),
     ]))
+}
+
+/// An op on a stock, answered from the toy's ledger as the toy answers the built
+/// modules' `ledger` calls: each cell named as the generic backend names it, after
+/// the mod's prefix ([`Ledger::cell`]). Its values are as
+/// [`patina_ir::Inst::Conserved`] lists them; a held value that is spent faults.
+fn ledger_op(
+    ledger: &mut Ledger,
+    prefix: &str,
+    op: &patina_ir::ConservedOp,
+    args: &[Val],
+    mem: &Memory,
+) -> Result<Vec<Val>, Trap> {
+    use patina_ir::ConservedOp as Op;
+    let spent = |e: super::ledger::Spent| Trap::Wasm(e.to_string());
+    let var = |unit: &str, var: &str| Ledger::cell(prefix, &format!("{unit}.{var}"));
+    let at = |unit: &str| Ledger::cell(prefix, &format!("{unit}.{}", text(mem, args[1], args[2])));
+    let taken = |h: Option<u32>| match h {
+        Some(h) => vec![Val::I32(-1), Val::I32(h as i32)],
+        None => vec![Val::I32(0), Val::I32(0)],
+    };
+    Ok(match op {
+        Op::Mint { .. } => vec![Val::I32(ledger.mint(args[0].i64()) as i32)],
+        Op::Take { unit, var: v } => taken(ledger.take(&var(unit, v), args[1].i64())),
+        Op::TakeAt { unit } => taken(ledger.take(&at(unit), args[3].i64())),
+        Op::Put { unit, var: v } => {
+            ledger
+                .put(&var(unit, v), args[1].i32() as u32)
+                .map_err(spent)?;
+            vec![]
+        }
+        Op::PutAt { unit } => {
+            ledger.put(&at(unit), args[3].i32() as u32).map_err(spent)?;
+            vec![]
+        }
+        Op::ValueOf { unit, var: v } => vec![Val::I64(ledger.value(&var(unit, v)))],
+        Op::ValueOfAt { unit } => vec![Val::I64(ledger.value(&at(unit)))],
+        Op::Split => taken(
+            ledger
+                .split(args[0].i32() as u32, args[1].i64())
+                .map_err(spent)?,
+        ),
+        Op::Merge => {
+            (ledger.merge(args[0].i32() as u32, args[1].i32() as u32)).map_err(spent)?;
+            vec![]
+        }
+        Op::Burn => {
+            ledger.burn(args[0].i32() as u32).map_err(spent)?;
+            vec![]
+        }
+        Op::HeldValue => vec![Val::I64(
+            ledger.held_value(args[0].i32() as u32).map_err(spent)?,
+        )],
+    })
 }
 
 /// Why body `body` stopped, from the world's trap.
@@ -260,12 +322,13 @@ impl<'c> Interp<'c> {
             store,
             ..Host::default()
         }));
-        Interp::on(c, host, 0)
+        Interp::on(c, host, 0, "")
     }
 
     /// The script `c`, every var at its starting value, its members answered from
-    /// `host`, which mods running together share; `index` is the mod's among them.
-    fn on(c: &'c Compiled, host: Rc<RefCell<Host>>, index: usize) -> Interp<'c> {
+    /// `host`, which mods running together share; `index` is the mod's among them,
+    /// and `prefix` what its cells are named by in the ledger ([`Ledger::cell`]).
+    fn on(c: &'c Compiled, host: Rc<RefCell<Host>>, index: usize, prefix: &str) -> Interp<'c> {
         let mut world = World::new(c);
         world.m.host.rate = i64::from(ToyHost.rate());
         let h = host.clone();
@@ -289,8 +352,21 @@ impl<'c> Interp<'c> {
                     h.cancels.push((index, args[0].i64()));
                     Some(vec![])
                 }
+                // A call that can fail is a transaction inside the run's.
+                "run_begin" => {
+                    h.ledger.begin();
+                    Some(vec![])
+                }
+                "run_end" => {
+                    h.ledger.end(args[0].i32() != 0);
+                    Some(vec![])
+                }
                 _ => None,
             }
+        }));
+        let (h, prefix) = (host.clone(), prefix.to_string());
+        world.m.host.ledger = Some(Box::new(move |op, args, mem| {
+            ledger_op(&mut h.borrow_mut().ledger, &prefix, op, args, mem)
         }));
         let h = host.clone();
         world.m.host.on_print = Some(Box::new(move |_, line| {
@@ -471,9 +547,25 @@ impl<'c> Interp<'c> {
         Ok(())
     }
 
-    /// After a run or a resume: what it raised heard, and the persisted vars saved.
+    /// `f` (a run, a resume, the firing of an event) as a transaction of the
+    /// toy's ledger, then [`Interp::finish`]: a run that faults is undone.
+    fn transaction<T>(&mut self, f: impl FnOnce(&mut Self) -> Result<T, Stop>) -> Result<T, Stop> {
+        self.host.borrow_mut().ledger.begin();
+        let r = f(self).and_then(|v| self.finish().map(|()| v));
+        if r.is_err() {
+            self.host.borrow_mut().ledger.abort();
+        }
+        r
+    }
+
+    /// After a run or a resume: what it raised heard, its transaction of the ledger
+    /// ended (a run that would lose a stock faults, and keeps nothing), and the
+    /// persisted vars saved.
     fn finish(&mut self) -> Result<(), Stop> {
         self.hear()?;
+        if !self.host.borrow_mut().ledger.end(true) {
+            return Err(Stop::Fault);
+        }
         for (unit, var, key) in &self.saved {
             let v = self.world.int(unit, var);
             self.host.borrow_mut().store.insert(key.clone(), v);
@@ -568,19 +660,16 @@ impl Tier for Interp<'_> {
             return Err(Stop::Broken(format!("the mod has no body `{entry}`")));
         };
         let (body, gives_int) = (runs.body.clone(), runs.gives_int);
-        let out = self.call(&body, &[])?;
-        self.finish()?;
+        let out = self.transaction(|me| me.call(&body, &[]))?;
         Ok(if gives_int { out[0].i64() } else { 0 })
     }
 
     fn resume(&mut self, now: i64) -> Result<(), Stop> {
-        self.pass(now)?;
-        self.finish()
+        self.transaction(|me| me.pass(now))
     }
 
     fn fire(&mut self, event: &str, payload: &[u8]) -> Result<(), Stop> {
-        self.fire_event(event, payload)?;
-        self.finish()
+        self.transaction(|me| me.fire_event(event, payload))
     }
 
     fn wake(&self) -> i64 {
@@ -615,6 +704,7 @@ impl Tier for Interp<'_> {
             to.lines = std::mem::take(&mut from.lines);
             to.now = from.now;
             to.dice = from.dice.clone();
+            to.ledger = from.ledger.clone();
         }
         fresh.world.m.host.now = self.world.m.host.now;
         swap::carry_vars((self.units, &self.world), (fresh.units, &mut fresh.world))?;
@@ -640,6 +730,7 @@ impl Tier for Interp<'_> {
             to.lines = std::mem::take(&mut from.lines);
             to.now = from.now;
             to.dice = from.dice.clone();
+            to.ledger = from.ledger.clone();
         }
         fresh.world.m.host.now = self.world.m.host.now;
         fresh.next = std::mem::take(&mut self.next);
@@ -659,5 +750,9 @@ impl Tier for Interp<'_> {
 
     fn store(&self) -> BTreeMap<String, i64> {
         self.host.borrow().store.clone()
+    }
+
+    fn ledger(&self) -> BTreeMap<String, i64> {
+        self.host.borrow().ledger.cells()
     }
 }

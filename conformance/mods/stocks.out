@@ -1,0 +1,9 @@
+the bank pays 2
+a withdrawal of 50 is refused
+the bank pays 3
+the bank pays 4
+4 refused
+the till 4, the bank 6
+= 406
+ledger bank::Bank.vault = 6
+ledger shop::Shop.till = 4

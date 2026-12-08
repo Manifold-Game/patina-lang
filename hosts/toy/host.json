@@ -36,7 +36,8 @@
       "serve": "serve",
       "loaded": "toy:host/mods#loaded",
       "things": "toy:host/mods#things"
-    }
+    },
+    "ledger": "toy:host/ledger"
   },
   "surface": {
     "version": 1,
@@ -46,7 +47,8 @@
         "class": "attached",
         "shape": "body",
         "hears": { "forms": ["tick"] }
-      }
+      },
+      "stock": { "class": "conserved", "shape": "bare" }
     },
     "modifiers": {
       "saved": { "class": "persist", "on": ["var"] },
@@ -71,7 +73,7 @@
         "vec3": { "name": "Vec3", "flat": ["f64", "f64", "f64"], "vector": true, "plain": true }
       },
       "handles": { "Spot": "carrier" },
-      "roles": { "place": "Vec3" }
+      "roles": { "place": "Vec3", "conserved_error": "StockError" }
     },
     "reserved": ["actor", "saved"],
     "words": {

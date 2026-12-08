@@ -8,6 +8,7 @@
 use std::collections::BTreeMap;
 
 use patina_link::generic::calls::Router;
+use patina_toy::run::ledger::Ledger;
 use patina_toy::run::stage::{self, Dice};
 use patina_toy::run::{Stop, Tier};
 use wasmtime::component::{Component, Linker, TypedFunc};
@@ -38,6 +39,9 @@ pub struct Host {
     mods: Vec<Exports>,
     /// The toy's seeded draw (`random.draw`).
     dice: Dice,
+    /// The toy's ledger, and what each mod's cells are named by in it.
+    ledger: Ledger,
+    prefixes: Vec<String>,
 }
 
 /// The components, instantiated.
@@ -80,6 +84,8 @@ impl ComponentTier {
             router,
             mods: Vec::new(),
             dice: Dice::default(),
+            ledger: Ledger::default(),
+            prefixes: mods.iter().map(|(id, _)| id.clone()).collect(),
         };
         Ok(ComponentTier {
             store: Self::instantiate(&engine, &components, host)?,
@@ -149,6 +155,8 @@ impl ComponentTier {
             router: old.router.clone(),
             mods: Vec::new(),
             dice: old.dice.clone(),
+            ledger: old.ledger.clone(),
+            prefixes: old.prefixes.clone(),
         };
         self.store = Self::instantiate(&self.engine, &components, host)?;
         self.components = components;
@@ -159,9 +167,64 @@ impl ComponentTier {
         Ok(())
     }
 
+    /// The toy's ledger's imports for mod `i`, answered from the store's [`Host`].
+    fn link_ledger(linker: &mut Linker<Host>, i: usize) -> wasmtime::Result<()> {
+        type Cx<'a> = StoreContextMut<'a, Host>;
+        let spent = |e: patina_toy::run::ledger::Spent| wasmtime::Error::msg(e.to_string());
+        let mut l = linker.instance("toy:host/ledger@0.1.0")?;
+        l.func_wrap("begin", |mut s: Cx<'_>, (): ()| {
+            s.data_mut().ledger.begin();
+            Ok(())
+        })?;
+        l.func_wrap("end", |mut s: Cx<'_>, (keep,): (bool,)| {
+            Ok((s.data_mut().ledger.end(keep),))
+        })?;
+        l.func_wrap(
+            "mint",
+            |mut s: Cx<'_>, (_kind, count, _reason): (String, i64, String)| {
+                Ok((s.data_mut().ledger.mint(count),))
+            },
+        )?;
+        let cell = move |s: &Cx<'_>, cell: &str| Ledger::cell(&s.data().prefixes[i], cell);
+        l.func_wrap(
+            "take",
+            move |mut s: Cx<'_>, (_handle, c, count): (u64, String, i64)| {
+                let key = cell(&s, &c);
+                Ok((s.data_mut().ledger.take(&key, count),))
+            },
+        )?;
+        l.func_wrap(
+            "put",
+            move |mut s: Cx<'_>, (_handle, c, held): (u64, String, u32)| {
+                let key = cell(&s, &c);
+                s.data_mut().ledger.put(&key, held).map_err(spent)
+            },
+        )?;
+        l.func_wrap("value", move |s: Cx<'_>, (_handle, c): (u64, String)| {
+            Ok((s.data().ledger.value(&cell(&s, &c)),))
+        })?;
+        l.func_wrap("split", move |mut s: Cx<'_>, (held, count): (u32, i64)| {
+            Ok((s.data_mut().ledger.split(held, count).map_err(spent)?,))
+        })?;
+        l.func_wrap("merge", move |mut s: Cx<'_>, (into, other): (u32, u32)| {
+            s.data_mut().ledger.merge(into, other).map_err(spent)
+        })?;
+        l.func_wrap(
+            "burn",
+            move |mut s: Cx<'_>, (held, _reason): (u32, String)| {
+                s.data_mut().ledger.burn(held).map_err(spent)
+            },
+        )?;
+        l.func_wrap("held-value", move |s: Cx<'_>, (held,): (u32,)| {
+            Ok((s.data().ledger.held_value(held).map_err(spent)?,))
+        })?;
+        Ok(())
+    }
+
     /// The toy's imports for mod `i`, answered from the store's [`Host`].
     fn linker(engine: &Engine, i: usize) -> Result<Linker<Host>, String> {
         let mut linker = Linker::<Host>::new(engine);
+        Self::link_ledger(&mut linker, i).map_err(err)?;
         let mut console = linker.instance("toy:host/console@0.1.0").map_err(err)?;
         console
             .func_wrap(
@@ -281,7 +344,11 @@ impl ComponentTier {
         router.enter(m).map_err(Stop::Broken)?;
         let r = f(&mut self.store, e);
         self.store.data_mut().router.clear();
-        r.map_err(|_| Stop::Fault)
+        r.map_err(|_| {
+            // A run that trapped left its transaction open.
+            self.store.data_mut().ledger.abort();
+            Stop::Fault
+        })
     }
 
     /// The mod a body's name is of, and the name within it.
@@ -362,5 +429,9 @@ impl Tier for ComponentTier {
 
     fn store(&self) -> BTreeMap<String, i64> {
         self.store.data().store.clone()
+    }
+
+    fn ledger(&self) -> BTreeMap<String, i64> {
+        self.store.data().ledger.cells()
     }
 }

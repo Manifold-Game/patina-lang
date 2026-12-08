@@ -1,9 +1,9 @@
 //! A swap on the interpreter tier: a world of the next version takes over from the
 //! running one, as the built tiers' decoders carry their saved state. Each var is
 //! carried by the rule they follow ([`patina_link::carry`]), its text copied into
-//! the new world's memory, a struct field by field and an enum by its case's name;
-//! the paused calls go over where the new build has their
-//! wait sites ([`World::take_tasks`], M4).
+//! the new world's memory, a struct field by field and an enum by its case's name,
+//! a map of numbers its rows copied whole; the paused calls go over where the new
+//! build has their wait sites ([`World::take_tasks`], M4).
 
 use patina_interp::Val;
 use patina_interp::world::World;
@@ -27,6 +27,9 @@ fn plain(ty: Ty) -> bool {
         | Ty::Bool
         | Ty::Enum(_)
         | Ty::Task => true,
+        // A stock is in its cell of the ledger, which a swap leaves as it is: the
+        // var, or a map's row, holds no more than its place.
+        Ty::Conserved(_) => true,
         Ty::Opt(t) => plain(*t),
         Ty::Struct(s) => s.fields.iter().all(|(_, t)| plain(*t)),
         Ty::Payload(p) => p
@@ -63,10 +66,41 @@ fn copy(ty: Ty, vals: &[Val], old: &World<'_>, new: &mut World<'_>) -> Result<Ve
             }
             Ok(out)
         }
+        Ty::Map(kv) if plain(kv.0) && plain(kv.1) => {
+            map_rows(patina_ir::lower::map_stride(kv.0, kv.1), vals, old, new)
+        }
         other => Err(format!(
             "the interpreter tier carries no var of type `{other}` across a swap"
         )),
     }
+}
+
+/// A map whose rows are numbers alone, `vals` its rows and their count in `old`,
+/// copied into `new`'s memory after a fresh header ([`patina_ir::maps::HEADER`]):
+/// room for these rows, read by no loop, never decoded and with no index.
+fn map_rows(
+    stride: u32,
+    vals: &[Val],
+    old: &World<'_>,
+    new: &mut World<'_>,
+) -> Result<Vec<Val>, String> {
+    use patina_ir::maps::{CAP_AT, HEADER};
+    let (rows, n) = (vals[0].i32() as u32, vals[1].i32() as u32);
+    if rows == 0 {
+        return Ok(vals.to_vec());
+    }
+    let used = old
+        .m
+        .mem
+        .read(rows, stride * n)
+        .map_err(|e| format!("a map's rows: {e:?}"))?;
+    let mut bytes = vec![0u8; HEADER as usize];
+    bytes[CAP_AT as usize..CAP_AT as usize + 4].copy_from_slice(&n.to_le_bytes());
+    bytes.extend_from_slice(used);
+    let at = new
+        .put(&bytes)
+        .map_err(|e| format!("a map's rows: {e:?}"))?;
+    Ok(vec![Val::I32((at + HEADER as u32) as i32), vals[1]])
 }
 
 /// A struct's fields, or an enum case's values: each name and type.

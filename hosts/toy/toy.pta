@@ -34,5 +34,10 @@ host let Vec3.south: Vec3 = "toy:vec.south"
 host type World: unit
 host let world: World = "toy:world"
 
+// Why a `var`'s stock can't be split (`try purse.split(5)`): it holds less. The toy
+// keeps a stock in its ledger (`host.json`'s `guest.ledger`), whose runs never
+// overlap, so a cell is never busy and this is the one case.
+enum StockError { not_enough }
+
 // Stop a started task: it unwinds at the next resume. The backend answers it.
 host fn Task.cancel() = "Task.cancel"

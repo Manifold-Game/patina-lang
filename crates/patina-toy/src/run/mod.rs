@@ -25,6 +25,10 @@
 //! order); a `saved` var is read from the store
 //! when the mod starts and written back after every body.
 //!
+//! A stock (the toy's conserved amount, `stock Coins`) is kept in the toy's ledger
+//! ([`ledger`]): every body's run is a transaction of it, and a run that faults
+//! keeps nothing of it.
+//!
 //! The run is the same on either tier, [`interp`] (the PIR interpreter over the
 //! front end's output) and [`wasm`] (the built component's core module on wasmi),
 //! and each gives a [`Transcript`]: the lines printed, the answer and the store.
@@ -35,6 +39,7 @@
 //! another interval.
 
 pub mod interp;
+pub mod ledger;
 pub mod stage;
 pub mod values;
 pub mod wasm;
@@ -246,14 +251,17 @@ pub struct Transcript {
     pub fault: Option<String>,
     /// The store when the run ended.
     pub store: BTreeMap<String, i64>,
+    /// The ledger's cells when the run ended: each that holds a stock.
+    pub ledger: BTreeMap<String, i64>,
     /// The host refused to load the mods together, and nothing ran: why.
     pub refused: Option<String>,
 }
 
 impl Transcript {
     /// The transcript as text, as a conformance case's `.out` file writes it: the
-    /// lines, then `= <answer>`, `! fault in <body>`, and `store <key> = <value>`
-    /// for each key kept; `! refused: <why>` alone when the mods weren't loaded.
+    /// lines, then `= <answer>`, `! fault in <body>`, `store <key> = <value>` for
+    /// each key kept and `ledger <cell> = <count>` for each cell that holds a stock;
+    /// `! refused: <why>` alone when the mods weren't loaded.
     pub fn render(&self) -> String {
         let mut out = String::new();
         if let Some(why) = &self.refused {
@@ -270,6 +278,9 @@ impl Transcript {
         }
         for (k, v) in &self.store {
             let _ = writeln!(out, "store {k} = {v}");
+        }
+        for (k, v) in &self.ledger {
+            let _ = writeln!(out, "ledger {k} = {v}");
         }
         out
     }
@@ -374,6 +385,17 @@ pub trait Tier {
     fn take_lines(&mut self) -> Vec<String>;
     /// The store as it is now.
     fn store(&self) -> BTreeMap<String, i64>;
+    /// The ledger's cells as they are now ([`ledger::Ledger::cells`]).
+    fn ledger(&self) -> BTreeMap<String, i64>;
+}
+
+impl Transcript {
+    /// The run ended: the store and the ledger as `tier` keeps them now.
+    fn close(mut self, tier: &dyn Tier) -> Transcript {
+        self.store = tier.store();
+        self.ledger = tier.ledger();
+        self
+    }
 }
 
 /// Drive `tier` through `plan`, running each body when `schedule` says.
@@ -424,19 +446,16 @@ pub fn drive_versions(
         }
         for entry in due {
             if step(tier, &mut t, entry)?.is_none() {
-                t.store = tier.store();
-                return Ok(t);
+                return Ok(t.close(tier));
             }
         }
         for f in plan.fires.iter().filter(|f| f.tick == tick && !away) {
             if !fire(tier, &mut t, f)? {
-                t.store = tier.store();
-                return Ok(t);
+                return Ok(t.close(tier));
             }
         }
         if !away && !resume(tier, &mut t, i64::from(tick))? {
-            t.store = tier.store();
-            return Ok(t);
+            return Ok(t.close(tier));
         }
         if plan.reloads.contains(&tick) {
             tier.reload()?;
@@ -450,8 +469,7 @@ pub fn drive_versions(
                 tier.release()?;
                 for entry in &schedule.starts {
                     if step(tier, &mut t, entry)?.is_none() {
-                        t.store = tier.store();
-                        return Ok(t);
+                        return Ok(t.close(tier));
                     }
                 }
                 continue;
@@ -481,8 +499,7 @@ pub fn drive_versions(
     if let Some(call) = &plan.call {
         t.answer = step(tier, &mut t, call)?;
     }
-    t.store = tier.store();
-    Ok(t)
+    Ok(t.close(tier))
 }
 
 /// Resume the paused calls due at `tick`, if the mod's wake has come, keeping what

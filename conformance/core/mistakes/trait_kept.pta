@@ -1,0 +1,11 @@
+// A var is kept between runs as bytes. The generic backend keeps plain values, and,
+// with the toy's ledger, stocks and `sole` values; a trait value is a way to call
+// something, which no bytes keep, so a var that would keep one is refused at the var.
+
+trait Named {
+    fn name() -> string
+}
+
+actor Vault {
+    var names: [Named] = []
+}

@@ -16,12 +16,17 @@
 //! `mods.call` is routed by the [`Router`] to the instance that serves it, whose
 //! `serve` runs inside the call; `mods.loaded` and `mods.things` are the router's
 //! answers. A call back into a mod that is running traps, and so does the caller.
+//!
+//! The module begins and ends each run's transaction of the toy's ledger itself
+//! (`ledger.begin`, `ledger.end`); a run that traps leaves it open, and this tier
+//! undoes it ([`Ledger::abort`]).
 
 use std::collections::BTreeMap;
 
 use patina_link::generic::calls::Router;
 use wasmi::{Caller, Engine, Extern, Linker, Memory, Module, Store, TypedFunc};
 
+use super::ledger::Ledger;
 use super::{Stop, Tier};
 
 /// `serve(unit, function, handle, args, len) -> answer`: the core function of a
@@ -53,6 +58,10 @@ struct Host {
     mods: Vec<Exports>,
     /// The toy's seeded draw (`random.draw`).
     dice: super::stage::Dice,
+    /// The toy's ledger, and what each mod's cells are named by in it
+    /// ([`Ledger::cell`]).
+    ledger: Ledger,
+    prefixes: Vec<String>,
 }
 
 /// The core modules, instantiated.
@@ -76,6 +85,7 @@ const TASKS: &str = "toy:host/tasks@0.1.0";
 const RANDOM: &str = "toy:host/random@0.1.0";
 const FIND: &str = "toy:host/find@0.1.0";
 const MODS: &str = "toy:host/mods@0.1.0";
+const LEDGER: &str = "toy:host/ledger@0.1.0";
 
 fn memory(caller: &Caller<'_, Host>) -> Result<Memory, wasmi::Error> {
     caller
@@ -201,10 +211,109 @@ fn give_handles(c: &mut Caller<'_, Host>, handles: &[u64], ret: i32) -> Result<(
         .map_err(|e| refused(format!("a list's return area: {e}")))
 }
 
+/// `option<u32>` in the return area at `ret`: its case's byte, then the value at
+/// four.
+fn give_option(c: &mut Caller<'_, Host>, v: Option<u32>, ret: i32) -> Result<(), wasmi::Error> {
+    let mut area = [0u8; 8];
+    if let Some(v) = v {
+        area[0] = 1;
+        area[4..].copy_from_slice(&v.to_le_bytes());
+    }
+    memory(c)?
+        .write(&mut *c, ret as u32 as usize, &area)
+        .map_err(|e| refused(format!("an option's return area: {e}")))
+}
+
+/// Mod `i`'s cell `cell`, as the toy's ledger names it.
+fn cell(c: &Caller<'_, Host>, i: usize, p: i32, n: i32) -> Result<String, wasmi::Error> {
+    Ok(Ledger::cell(&c.data().prefixes[i], &text(c, p, n)?))
+}
+
+/// A spent held value traps the run.
+fn spent(e: super::ledger::Spent) -> wasmi::Error {
+    refused(e.to_string())
+}
+
+/// The toy's ledger's imports for mod `i` ([`super::ledger`]).
+fn link_ledger(linker: &mut Linker<Host>, i: usize) -> Result<(), wasmi::errors::LinkerError> {
+    linker.func_wrap(LEDGER, "begin", |mut c: Caller<'_, Host>| {
+        c.data_mut().ledger.begin();
+    })?;
+    linker.func_wrap(LEDGER, "end", |mut c: Caller<'_, Host>, keep: i32| {
+        i32::from(c.data_mut().ledger.end(keep != 0))
+    })?;
+    linker.func_wrap(
+        LEDGER,
+        "mint",
+        |mut c: Caller<'_, Host>, _kind: i32, _kn: i32, count: i64, _reason: i32, _rn: i32| {
+            c.data_mut().ledger.mint(count) as i32
+        },
+    )?;
+    linker.func_wrap(
+        LEDGER,
+        "take",
+        move |mut c: Caller<'_, Host>, _handle: i64, p: i32, n: i32, count: i64, ret: i32| {
+            let key = cell(&c, i, p, n)?;
+            let held = c.data_mut().ledger.take(&key, count);
+            give_option(&mut c, held, ret)
+        },
+    )?;
+    linker.func_wrap(
+        LEDGER,
+        "put",
+        move |mut c: Caller<'_, Host>, _handle: i64, p: i32, n: i32, held: i32| {
+            let key = cell(&c, i, p, n)?;
+            c.data_mut().ledger.put(&key, held as u32).map_err(spent)
+        },
+    )?;
+    linker.func_wrap(
+        LEDGER,
+        "value",
+        move |c: Caller<'_, Host>, _handle: i64, p: i32, n: i32| {
+            let key = cell(&c, i, p, n)?;
+            Ok(c.data().ledger.value(&key))
+        },
+    )?;
+    linker.func_wrap(
+        LEDGER,
+        "split",
+        |mut c: Caller<'_, Host>, held: i32, count: i64, ret: i32| {
+            let part = c
+                .data_mut()
+                .ledger
+                .split(held as u32, count)
+                .map_err(spent)?;
+            give_option(&mut c, part, ret)
+        },
+    )?;
+    linker.func_wrap(
+        LEDGER,
+        "merge",
+        |mut c: Caller<'_, Host>, into: i32, other: i32| {
+            c.data_mut()
+                .ledger
+                .merge(into as u32, other as u32)
+                .map_err(spent)
+        },
+    )?;
+    linker.func_wrap(
+        LEDGER,
+        "burn",
+        |mut c: Caller<'_, Host>, held: i32, _reason: i32, _n: i32| {
+            c.data_mut().ledger.burn(held as u32).map_err(spent)
+        },
+    )?;
+    linker.func_wrap(LEDGER, "held-value", |c: Caller<'_, Host>, held: i32| {
+        c.data().ledger.held_value(held as u32).map_err(spent)
+    })?;
+    Ok(())
+}
+
 /// The toy's imports for mod `i`.
 fn linker(engine: &Engine, i: usize) -> Result<Linker<Host>, String> {
     let mut linker = <Linker<Host>>::new(engine);
     let wrap = |e: wasmi::errors::LinkerError| format!("linking: {e}");
+    link_ledger(&mut linker, i).map_err(wrap)?;
     linker
         .func_wrap(
             CONSOLE,
@@ -379,6 +488,8 @@ impl Wasm {
             router,
             mods: Vec::new(),
             dice: super::stage::Dice::default(),
+            ledger: Ledger::default(),
+            prefixes: mods.iter().map(|(id, _)| id.clone()).collect(),
         };
         Ok(Wasm {
             store: instantiate(&engine, &cores, host)?,
@@ -410,7 +521,10 @@ impl Wasm {
         router.enter(m).map_err(Stop::Broken)?;
         let r = f(&mut self.store, &e);
         self.store.data_mut().router.clear();
-        r.map_err(|_| Stop::Fault)
+        r.map_err(|_| {
+            self.store.data_mut().ledger.abort();
+            Stop::Fault
+        })
     }
 
     /// `bytes` in mod `m`'s memory, as the canonical ABI passes a string or a list:
@@ -466,6 +580,8 @@ impl Wasm {
             router: old.router.clone(),
             mods: Vec::new(),
             dice: old.dice.clone(),
+            ledger: old.ledger.clone(),
+            prefixes: old.prefixes.clone(),
         };
         self.store = instantiate(&self.engine, &cores, host)?;
         self.cores = cores;
@@ -568,5 +684,9 @@ impl Tier for Wasm {
 
     fn store(&self) -> BTreeMap<String, i64> {
         self.store.data().store.clone()
+    }
+
+    fn ledger(&self) -> BTreeMap<String, i64> {
+        self.store.data().ledger.cells()
     }
 }

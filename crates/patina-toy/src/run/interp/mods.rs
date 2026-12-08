@@ -113,8 +113,8 @@ impl<'c> InterpMods<'c> {
             let worlds = compiled
                 .iter()
                 .enumerate()
-                .map(|(i, (_, c))| {
-                    let mut w = Interp::on(c, host.clone(), i);
+                .map(|(i, (id, c))| {
+                    let mut w = Interp::on(c, host.clone(), i, id);
                     let me = me.clone();
                     w.world.m.host.calls = Some(Box::new(move |name, args, mem, heap| {
                         let mods = me.upgrade()?;
@@ -237,6 +237,8 @@ impl Interp<'_> {
             self.seen,
             self.world.tasks.len(),
         );
+        // A transaction inside the caller's: undone when the call fails.
+        self.host.borrow_mut().ledger.begin();
         let p = self.world.m.host.alloc_bytes(&mut self.world.m.mem, args);
         self.world.m.fuel = 10_000_000;
         let ctx = self.world.m.host.ctx as i32;
@@ -270,6 +272,7 @@ impl Interp<'_> {
                 Ok((true, bytes))
             }
             other => {
+                self.host.borrow_mut().ledger.end(false);
                 let (mem, globals, heap, log, seen, tasks) = before;
                 self.world.m.mem = mem;
                 self.world.m.globals = globals;
@@ -347,5 +350,9 @@ impl Tier for InterpMods<'_> {
 
     fn store(&self) -> BTreeMap<String, i64> {
         self.mods.host.borrow().store.clone()
+    }
+
+    fn ledger(&self) -> BTreeMap<String, i64> {
+        self.mods.host.borrow().ledger.cells()
     }
 }
