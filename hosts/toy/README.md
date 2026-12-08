@@ -188,6 +188,12 @@ The toy runner resumes after each tick's bodies. On a host of instances, both fu
 take the handle first (`wake(handle: u64, at: s64)`, `resume(handle: u64, now: s64)`), and
 the paused calls are saved in the bytes `instances.save` is given.
 
+While what a mod's units are on is away (out of the world for a while), the host
+resumes none of its calls, runs none of its timers and fires it no events; going away
+cancels nothing. Back, it resumes as usual: a call whose time came while it was away
+wakes once, and its next wait counts from then. A conformance case takes the toy's
+actors away with `// run: …, away 3 12` (ticks 3 to 12; `conformance/core/away.pta`).
+
 A call may wait for an event: its own actor's (`wait opened`), one of an actor it needs
 (`wait door.opened`), or one the toy fires (`wait knock`, section 7a). The run that
 hears the event wakes it, after the event's handlers, and it goes on at the next
