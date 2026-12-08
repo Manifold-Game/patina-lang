@@ -1,5 +1,6 @@
 //! Conserved amounts on a generic host (`guest.ledger`): the host's ledger keeps
-//! them, by cell, and every run is a transaction of it.
+//! them, by cell, and every run changes it as part of its transaction
+//! ([`super::transactions`]).
 //!
 //! The lowering leaves each op on a conserved value as an [`Inst::Conserved`]
 //! (`Mint`, `Take`, `Put`, `ValueOf`, `Split`, `Merge`, `Burn`, `HeldValue` and the
@@ -15,14 +16,11 @@
 //! - a **held** value is an amount a run holds, out of any cell: a handle the host
 //!   gives (from 1), which lives for one run, and crosses into another mod's call as
 //!   it is (the call ABI writes it as a number);
-//! - a **run is a transaction**: [`Around`](super::link) calls `begin` at its start
-//!   and `end(keep)` at its end, after the handlers of what it raised. A call that can
-//!   fail (a nested run, [`Inst::RunBegin`] and [`Inst::RunEnd`]) is a transaction
-//!   inside it, and so is a call another mod serves: one that fails undoes only its
-//!   own part. The outermost `end` answers false when the run still holds a value
-//!   (it would be lost): the host undoes the whole run, and the module traps, so the
-//!   run keeps nothing. A run that traps leaves its transaction open: the host
-//!   undoes it.
+//! - a **run is a transaction** (`guest.transactions`, which a host with a ledger
+//!   names): the ledger's cells and held values are put back when it is undone, and
+//!   the outermost `end` answers false when the run still holds a value (it would be
+//!   lost): the host undoes the whole run, and the module traps, so the run keeps
+//!   nothing.
 //!
 //! The ledger keeps what the language conserves. An amount is made only by `mint`
 //! and ended only by `burn`; `split`, `merge`, `take` and `put` move it. A unique
@@ -45,12 +43,7 @@ use wit_parser::Resolve;
 
 /// The ledger's functions, by name, and the shape each must have: what the host's
 /// WIT interface declares.
-const SHAPES: [(&str, &str); 10] = [
-    // A run, or a call within one that can fail, starts.
-    ("begin", "func()"),
-    // The transaction started last ends, kept or undone: false when the outermost
-    // ends still holding a value.
-    ("end", "func(bool) -> bool"),
+const SHAPES: [(&str, &str); 8] = [
     // `count` of the kind made, for the reason given: the value held.
     ("mint", "func(string, s64, string) -> u32"),
     // `count` taken out of a cell, held now; none when it holds less.
@@ -87,9 +80,6 @@ const VALUE_AT: &str = "patina.ledger.value_at";
 /// entry's cell, its unit's prefix (`Bank.`) before the path the run made
 /// (`boxes/7`).
 const CELL: &str = "patina.ledger.cell";
-/// `patina.ledger.nested_end(ok)`: a nested run's end, kept when `ok` is nonzero. A
-/// nested end always answers true: only the outermost checks the run's balance.
-const NESTED_END: &str = "patina.ledger.nested_end";
 
 /// The host's ledger (`guest.ledger`), as the module imports its functions, checked
 /// when the host loads.
@@ -129,34 +119,14 @@ impl LedgerCalls {
     }
 
     /// Every import of the ledger's: a module on a host with a ledger imports them
-    /// all, since every run of it is a transaction.
+    /// all.
     pub(super) fn imports(&self) -> Vec<Import> {
         SHAPES.iter().map(|(n, _)| self.sig(n).import()).collect()
     }
-
-    /// At a run's start: its transaction begins.
-    pub(super) fn begin(&self, b: &mut FnBuilder) {
-        b.call(self.callee("begin"), vec![], &[]);
-    }
-
-    /// At a run's end: its transaction ends, kept when `keep` is nonzero. When it is
-    /// kept and the run still holds a value, the host has undone it, and the run
-    /// traps here, before anything of it is kept.
-    pub(super) fn end(&self, b: &mut FnBuilder, keep: Operand) {
-        let ok = b.call(self.callee("end"), vec![keep], &[ValTy::I32])[0];
-        let lost = b.un(patina_ir::UnOp::Eqz, ValTy::I32, l(ok));
-        b.if_(l(lost), |b| b.emit(Inst::Trap));
-    }
-
-    /// At the end of a run that keeps nothing (a served call that failed): its
-    /// transaction undone.
-    pub(super) fn undo(&self, b: &mut FnBuilder) {
-        b.call(self.callee("end"), vec![i32c(0)], &[ValTy::I32]);
-    }
 }
 
-/// Each [`Inst::Conserved`] of `m`'s functions made a call of the ledger's, and each
-/// nested run a transaction inside the run's; then the functions those calls need.
+/// Each [`Inst::Conserved`] of `m`'s functions made a call of the ledger's; then
+/// the functions those calls need.
 /// Called before the host instructions are rewritten.
 pub(super) fn lower(m: &mut Module, calls: &LedgerCalls) {
     let mut fs = std::mem::take(&mut m.functions);
@@ -188,14 +158,10 @@ pub(super) fn lower(m: &mut Module, calls: &LedgerCalls) {
             m.functions.push(at_fn(f, calls));
         }
     }
-    if used.contains(NESTED_END) {
-        m.functions.push(nested_end_fn(calls));
-    }
 }
 
-/// One instruction, rewritten onto `out`: an op on a conserved value into its call,
-/// a nested run's start and end with its transaction's. `used` gathers the
-/// functions of this module's the calls name.
+/// One instruction, rewritten onto `out`: an op on a conserved value into its call.
+/// `used` gathers the functions of this module's the calls name.
 fn op(
     m: &mut Module,
     calls: &LedgerCalls,
@@ -208,24 +174,6 @@ fn op(
         Callee::Func(name.into())
     };
     let (callee, args, results) = match i {
-        Inst::RunBegin => {
-            out.push(Inst::Call {
-                callee: calls.callee("begin"),
-                args: vec![],
-                results: vec![],
-            });
-            out.push(Inst::RunBegin);
-            return;
-        }
-        Inst::RunEnd { ok } => {
-            out.push(Inst::Call {
-                callee: own(NESTED_END),
-                args: vec![ok.clone()],
-                results: vec![],
-            });
-            out.push(Inst::RunEnd { ok });
-            return;
-        }
         Inst::Conserved { op, args, results } => {
             // A var's cell, by its unit's name and its own (`Bank.vault`); a unit's
             // prefix (`Bank.`), which a map entry's cell starts with. Each is text
@@ -354,16 +302,5 @@ fn at_fn(name: &str, calls: &LedgerCalls) -> Function {
     args.extend((5..params).map(|i| l(b.param(i))));
     let r = b.call(then, args, &results);
     b.ret(r.into_iter().map(l).collect());
-    b.finish()
-}
-
-/// [`NESTED_END`]: the ledger's `end`, its answer dropped.
-fn nested_end_fn(calls: &LedgerCalls) -> Function {
-    let mut b = FnBuilder::new(NESTED_END, vec![ValTy::I32], vec![]);
-    let ok = b.param(0);
-    let keep = b.un(patina_ir::UnOp::Eqz, ValTy::I32, l(ok));
-    let keep = b.un(patina_ir::UnOp::Eqz, ValTy::I32, l(keep));
-    b.call(calls.callee("end"), vec![l(keep)], &[ValTy::I32]);
-    b.ret(vec![]);
     b.finish()
 }

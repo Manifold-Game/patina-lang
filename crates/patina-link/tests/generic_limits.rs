@@ -191,14 +191,17 @@ thing Counter {
 }
 
 /// The ledger interface a host names in `guest.ledger`, with `take` of the shape
-/// `take` gives.
+/// `take` gives, and the transactions it is changed in (`guest.transactions`).
 fn ledger_wit(take: &str) -> String {
     WIT.replace(
         "world guest {",
         &format!(
-            "interface ledger {{
+            "interface transactions {{
     begin: func();
     end: func(keep: bool) -> bool;
+}}
+
+interface ledger {{
     mint: func(kind: string, count: s64, reason: string) -> u32;
     take: func(handle: u64, cell: string, count: s64) -> {take};
     put: func(handle: u64, cell: string, held: u32);
@@ -210,6 +213,7 @@ fn ledger_wit(take: &str) -> String {
 }}
 
 world guest {{
+    import transactions;
     import ledger;"
         ),
     )
@@ -217,10 +221,19 @@ world guest {{
 
 /// The test host, keeping a ledger of the WIT `wit`.
 fn with_ledger(wit: &str) -> Result<GenericBackend, String> {
+    with_guest(
+        wit,
+        r#",
+    "transactions": "test:limits/transactions",
+    "ledger": "test:limits/ledger""#,
+    )
+}
+
+/// The test host of the WIT `wit`, `lines` added to its `guest` section.
+fn with_guest(wit: &str, lines: &str) -> Result<GenericBackend, String> {
     let host_json = HOST_JSON.replace(
         r#""print": "Console.print""#,
-        r#""print": "Console.print",
-    "ledger": "test:limits/ledger""#,
+        &format!(r#""print": "Console.print"{lines}"#),
     );
     let wit = WitSources {
         packages: vec![(
@@ -279,4 +292,16 @@ fn a_ledger_of_the_wrong_shape_is_refused_when_the_host_loads() {
         why.contains("`guest.ledger.take`") && why.contains("option<u32>"),
         "{why}"
     );
+}
+
+#[test]
+fn a_ledger_needs_transactions() {
+    let Err(why) = with_guest(
+        &ledger_wit("option<u32>"),
+        r#",
+    "ledger": "test:limits/ledger""#,
+    ) else {
+        panic!("a ledger with no transactions loads");
+    };
+    assert!(why.contains("`guest.transactions`"), "{why}");
 }

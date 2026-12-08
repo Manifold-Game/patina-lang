@@ -206,24 +206,26 @@ impl ComponentTier {
         Ok(())
     }
 
-    /// The toy's ledger's imports for mod `i`, answered from the store's [`Host`].
+    /// The toy's transactions' and ledger's imports for mod `i`, answered from the
+    /// store's [`Host`].
     fn link_ledger(linker: &mut Linker<Host>, i: usize) -> wasmtime::Result<()> {
         type Cx<'a> = StoreContextMut<'a, Host>;
         let spent = |e: patina_toy::run::ledger::Spent| wasmtime::Error::msg(e.to_string());
-        let mut l = linker.instance("toy:host/ledger@0.1.0")?;
-        l.func_wrap("begin", |mut s: Cx<'_>, (): ()| {
+        let mut t = linker.instance("toy:host/transactions@0.1.0")?;
+        t.func_wrap("begin", |mut s: Cx<'_>, (): ()| {
             let h = s.data_mut();
             h.ledger.begin();
             h.entered.begin(h.outbox.len());
             Ok(())
         })?;
-        l.func_wrap("end", |mut s: Cx<'_>, (keep,): (bool,)| {
+        t.func_wrap("end", |mut s: Cx<'_>, (keep,): (bool,)| {
             let kept = s.data_mut().ledger.end(keep);
             if let Some(undo) = s.data_mut().entered.end(keep && kept) {
                 put_back(s.as_context_mut(), undo)?;
             }
             Ok((kept,))
         })?;
+        let mut l = linker.instance("toy:host/ledger@0.1.0")?;
         l.func_wrap(
             "mint",
             |mut s: Cx<'_>, (_kind, count, _reason): (String, i64, String)| {

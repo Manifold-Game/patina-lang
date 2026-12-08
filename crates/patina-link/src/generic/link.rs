@@ -15,7 +15,9 @@ use super::events::{self, Events};
 use super::keep::{self, Keeping, Tasks};
 use super::paused::{self, Paused};
 use super::releases::{self, Releases};
-use super::{DEBUG_SECTION, GenericBackend, calls, find, guest, ledger, remote, undo};
+use super::{
+    DEBUG_SECTION, GenericBackend, calls, find, guest, ledger, remote, transactions, undo,
+};
 use crate::{abi, frames, rewrite, scan, start};
 
 /// The compiler, as the module's name section and its debug section name it.
@@ -253,10 +255,14 @@ pub(super) fn link(be: &GenericBackend, input: &LinkInput<'_>) -> Result<Linked,
     m.imports.extend(imports);
 
     // Each op on a conserved value a call of the ledger's, and each nested run a
-    // transaction of it.
+    // transaction inside the run's.
     if let Some(lg) = &be.ledger {
         ledger::lower(&mut m, lg);
         m.imports.extend(lg.imports());
+    }
+    if let Some(tx) = &be.transactions {
+        transactions::lower(&mut m, tx);
+        m.imports.extend(tx.imports());
     }
     let cancel = be
         .tasks
@@ -534,9 +540,9 @@ impl Around<'_> {
     /// aren't saved and its units' state isn't kept, so the run changed nothing. A
     /// served call that failed is undone so.
     ///
-    /// On a host with a ledger the run is its transaction ([`ledger`]): begun first,
+    /// On a host of transactions the run is one ([`transactions`]): begun first,
     /// and ended after the handlers of what it raised, before anything is kept, so a
-    /// run the ledger refuses (it still holds a value) traps and keeps nothing.
+    /// run the host refuses (its ledger still holds a value) traps and keeps nothing.
     fn around_kept_if(
         &self,
         b: &mut FnBuilder,
@@ -550,9 +556,9 @@ impl Around<'_> {
         if self.paused.is_some() {
             b.call_fn(paused::CLEAR, vec![], &[]);
         }
-        let ledger = self.be.ledger.as_ref();
-        if let Some(lg) = ledger {
-            lg.begin(b);
+        let tx = self.be.transactions.as_ref();
+        if let Some(tx) = tx {
+            tx.begin(b);
         }
         let ctx = b.call_fn(FRAMES, vec![], &[ValTy::I32])[0];
         if let Some(g) = self.run_ctx {
@@ -572,8 +578,8 @@ impl Around<'_> {
         let carried = started.carried();
         let keep = |b: &mut FnBuilder, m: &mut Module| {
             self.events.hear_all(b, l(ctx), handle, carried.as_ref());
-            if let Some(lg) = ledger {
-                lg.end(b, i32c(1));
+            if let Some(tx) = tx {
+                tx.end(b, i32c(1));
             }
             let persist = self.be.guest.persist.as_ref();
             guest::save_persisted(b, m, ctx, self.units, self.layouts, persist);
@@ -583,10 +589,10 @@ impl Around<'_> {
             }
             self.keeping.end(b, m, &scope, &started);
         };
-        match (kept, ledger) {
+        match (kept, tx) {
             (None, _) => keep(b, m),
             (Some(k), None) => b.if_(l(k), |b| keep(b, m)),
-            (Some(k), Some(lg)) => b.if_else(l(k), |b| keep(b, m), |b| lg.undo(b)),
+            (Some(k), Some(tx)) => b.if_else(l(k), |b| keep(b, m), |b| tx.undo(b)),
         }
         b.call_fn(runtime::RESET, vec![], &[]);
     }

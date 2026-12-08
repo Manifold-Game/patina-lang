@@ -90,6 +90,7 @@ pub mod releases;
 mod remote;
 mod tasks_load;
 mod traits;
+pub mod transactions;
 mod undo;
 
 pub use events::{EventsBetween, event_decoders, event_table_lines};
@@ -192,6 +193,8 @@ pub struct GenericBackend {
     random: Option<patina_wasm::abi::CoreSig>,
     /// How the host finds carriers (`guest.find`).
     find: find::FindCalls,
+    /// The host's transactions: every run is one (`guest.transactions`).
+    transactions: Option<transactions::TransactionCalls>,
     /// The host's ledger, which keeps conserved amounts (`guest.ledger`).
     ledger: Option<ledger::LedgerCalls>,
 }
@@ -224,6 +227,7 @@ impl GenericBackend {
             mods: loaded.mods,
             random: loaded.random,
             find: loaded.find,
+            transactions: loaded.transactions,
             ledger: loaded.ledger,
         })
     }

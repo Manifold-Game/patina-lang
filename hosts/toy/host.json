@@ -45,6 +45,7 @@
       "raise": "toy:host/mods#raise",
       "hear": "hear"
     },
+    "transactions": "toy:host/transactions",
     "ledger": "toy:host/ledger"
   },
   "surface": {

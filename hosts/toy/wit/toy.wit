@@ -75,23 +75,30 @@ interface mods {
     raise: func(event: u64, handle: u64, payload: list<u8>);
 }
 
+/// Every run is a transaction: `begin` at its start, `end` at its end; a call that
+/// can fail is one inside it, so a call that fails undoes only its own part. What
+/// one undone puts back: the ledger's cells and held values, and each mod a call
+/// entered within it (its state, its saved vars, and what it sent other mods). The
+/// module calls these; scripts never do.
+interface transactions {
+    /// A run, or a call within one that can fail, starts.
+    begin: func();
+    /// The transaction begun last ends: kept when `keep`, else undone. The
+    /// outermost answers false when the run still holds a stock, which it would
+    /// lose: the toy undoes the whole run, and the run fails.
+    end: func(keep: bool) -> bool;
+}
+
 /// The toy's ledger: where a mod's stocks (its conserved amounts: `stock Coins`)
-/// are kept, outside any one run. The module calls these; scripts never do.
+/// are kept, outside any one run, changed by a run as part of its transaction. The
+/// module calls these; scripts never do.
 ///
 /// A **cell** is where a var keeps a stock: its actor's name and the var's
 /// (`Bank.vault`), or a map entry's (`Bank.boxes/7`), about the run's `handle` (the
 /// toy's one spot, 0). Each mod's cells are its own. A **held** value is a stock a
 /// run holds out of any cell, a handle from 1 that lives for one run; it crosses
-/// into another mod's call as it is. Every run is a transaction: `begin` at its
-/// start, `end` at its end; a call that can fail is one inside it, so a call that
-/// fails undoes only its own part.
+/// into another mod's call as it is.
 interface ledger {
-    /// A run, or a call within one that can fail, starts.
-    begin: func();
-    /// The transaction begun last ends: kept when `keep`, else undone. The
-    /// outermost answers false when the run still holds a value, which it would
-    /// lose: the toy undoes the whole run, and the run fails.
-    end: func(keep: bool) -> bool;
     /// `count` of the stock `kind` made, for `reason` (`Coins.mint(5, reason:
     /// "start")`): the value held.
     mint: func(kind: string, count: s64, reason: string) -> u32;
@@ -126,6 +133,7 @@ world toy-guest {
     import random;
     import find;
     import mods;
+    import transactions;
     import ledger;
     export run: func(entry: string) -> s64;
     /// Another mod's call of this one's function, as `mods.call` routes it: a run

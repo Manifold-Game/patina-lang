@@ -158,13 +158,23 @@ pub struct Guest {
     /// How the host finds carriers (`host.json`'s `guest.find`): every carrier of a
     /// unit, and those near a place. `None` for a host that finds none.
     pub find: Option<GuestFind>,
+    /// The host's transactions (`host.json`'s `guest.transactions`, an interface
+    /// as `package/interface`, `toy:host/transactions`): every run is one, and so is
+    /// a call within it that can fail, and what a transaction undone changed the host
+    /// puts back. Its functions: `begin`, `func()`, and `end`, `func(keep: bool) ->
+    /// bool`, false when the host refused to keep the outermost (its ledger's run
+    /// still holds a value), as `patina_link::generic::transactions` checks. A host
+    /// with a ledger, or that carries calls between mods, names it; `None` for one
+    /// whose runs change nothing past the mod's own state.
+    pub transactions: Option<String>,
     /// The host's ledger (`host.json`'s `guest.ledger`, an interface as
     /// `package/interface`, `toy:host/ledger`): where conserved amounts and the
-    /// unique values a var keeps are kept, by cell, and how a run changes them as a
-    /// transaction. Its functions, by name: `begin`, `end`, `mint`, `take`, `put`,
-    /// `value`, `split`, `merge`, `burn` and `held-value`, each of the shape
-    /// `patina_link::generic::ledger` checks. `None` for a host that keeps none, whose
-    /// mods can't declare an amount or keep a unique value in a var.
+    /// unique values a var keeps are kept, by cell, changed by a run as part of its
+    /// transaction (`guest.transactions`, which a host with a ledger names). Its
+    /// functions, by name: `mint`, `take`, `put`, `value`, `split`, `merge`, `burn`
+    /// and `held-value`, each of the shape `patina_link::generic::ledger` checks.
+    /// `None` for a host that keeps none, whose mods can't declare an amount or keep
+    /// a unique value in a var.
     pub ledger: Option<String>,
 }
 
@@ -629,6 +639,10 @@ impl HostDescription {
                     .and_then(|v| v.as_str())
                     .map(str::to_string),
                 find: guest.get("find").map(guest_find),
+                transactions: guest
+                    .get("transactions")
+                    .and_then(|v| v.as_str())
+                    .map(str::to_string),
                 ledger: guest
                     .get("ledger")
                     .and_then(|v| v.as_str())

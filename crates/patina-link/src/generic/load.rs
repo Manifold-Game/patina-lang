@@ -31,6 +31,8 @@ pub(super) struct Loaded {
     pub random: Option<patina_wasm::abi::CoreSig>,
     /// How the host finds carriers (`guest.find`).
     pub find: super::find::FindCalls,
+    /// The host's transactions (`guest.transactions`).
+    pub transactions: Option<super::transactions::TransactionCalls>,
     /// The host's ledger (`guest.ledger`).
     pub ledger: Option<super::ledger::LedgerCalls>,
 }
@@ -150,6 +152,14 @@ pub(super) fn load(bundle: &HostBundle, source: &PreludeSource) -> Result<Loaded
         .as_deref()
         .map(|i| super::ledger::ledger_calls(&resolve, i, &d.contract_version))
         .transpose()?;
+    let transactions = guest
+        .transactions
+        .as_deref()
+        .map(|i| super::transactions::transaction_calls(&resolve, i, &d.contract_version))
+        .transpose()?;
+    if transactions.is_none() {
+        need_transactions(ledger.is_some(), mods.call.is_some())?;
+    }
     prelude.limits = super::limits(&super::Declared {
         calls: &calls,
         instances: instances.is_some(),
@@ -174,8 +184,26 @@ pub(super) fn load(bundle: &HostBundle, source: &PreludeSource) -> Result<Loaded
         mods,
         random,
         find,
+        transactions,
         ledger,
     })
+}
+
+/// That a host which names no `guest.transactions` needs none: one with a ledger
+/// (`ledger`) or that carries calls between mods (`calls`) does, since a run that
+/// fails must undo its changes to the ledger, and to every mod it called into.
+fn need_transactions(ledger: bool, calls: bool) -> Result<(), String> {
+    let why = match (ledger, calls) {
+        (true, _) => "`guest.ledger`: every run changes the ledger as a transaction",
+        (_, true) => {
+            "`guest.mods.call`: a call into another mod is part of the caller's \
+             transaction, undone when the caller fails"
+        }
+        _ => return Ok(()),
+    };
+    Err(format!(
+        "host.json: a host that names {why}, so it names `guest.transactions` too"
+    ))
 }
 
 /// A member's `function` (`toy:host/store#get`) as its interface, with the host's

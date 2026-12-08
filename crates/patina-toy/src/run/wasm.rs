@@ -21,8 +21,8 @@
 //! `hear`; an answer to a paused call (`tasks.send`) to each mod that listens for
 //! its key (`tasks.listen`), through its `deliver`.
 //!
-//! The module begins and ends each run's transaction of the toy's ledger itself
-//! (`ledger.begin`, `ledger.end`); a run that traps leaves it open, and this tier
+//! The module begins and ends each run's transaction itself
+//! (`transactions.begin`, `transactions.end`); a run that traps leaves it open, and this tier
 //! undoes it ([`Ledger::abort`]). A call into another mod is part of the caller's
 //! transaction: the callee's state is kept before the first call into it
 //! ([`Entered`]), and put back when the transaction is undone.
@@ -106,6 +106,7 @@ const RANDOM: &str = "toy:host/random@0.1.0";
 const FIND: &str = "toy:host/find@0.1.0";
 const MODS: &str = "toy:host/mods@0.1.0";
 const LEDGER: &str = "toy:host/ledger@0.1.0";
+const TRANSACTIONS: &str = "toy:host/transactions@0.1.0";
 
 fn memory(caller: &Caller<'_, Host>) -> Result<Memory, wasmi::Error> {
     caller
@@ -255,15 +256,15 @@ fn spent(e: super::ledger::Spent) -> wasmi::Error {
     refused(e.to_string())
 }
 
-/// The toy's ledger's imports for mod `i` ([`super::ledger`]).
+/// The toy's transactions' and ledger's imports for mod `i` ([`super::ledger`]).
 fn link_ledger(linker: &mut Linker<Host>, i: usize) -> Result<(), wasmi::errors::LinkerError> {
-    linker.func_wrap(LEDGER, "begin", |mut c: Caller<'_, Host>| {
+    linker.func_wrap(TRANSACTIONS, "begin", |mut c: Caller<'_, Host>| {
         let h = c.data_mut();
         h.ledger.begin();
         h.entered.begin(h.outbox.len());
     })?;
     linker.func_wrap(
-        LEDGER,
+        TRANSACTIONS,
         "end",
         |mut c: Caller<'_, Host>, keep: i32| -> Result<i32, wasmi::Error> {
             let kept = c.data_mut().ledger.end(keep != 0);
