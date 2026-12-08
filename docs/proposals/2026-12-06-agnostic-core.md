@@ -3664,3 +3664,152 @@ commit. patina-bevy: the pin on this log's commit. Nothing is pushed, so each
   never a target name; a handle type's lifetime is profile data (`lasting`).
 - Producers are named in diagnostics but graded alike; what only Patina can promise
   (conserved values, waits, traits, code) is refused from any other producer.
+
+
+### Stage 16: the old names (2026-12-07)
+
+The rename sweep: every core name that called the core's script unit by Manifold's old
+name, `component`, says `unit` (or what was meant), and, by the owner's decision of
+2026-12-07 that backward compatibility no longer keeps a word, the saved and built
+formats say the core's words too, and the readers kept only for older formats are gone.
+
+**The vocabulary.** Decided once, before the sweep:
+
+| Was | Is | Why |
+|---|---|---|
+| `component`, `components` (the core's script unit, in every identifier) | `unit`, `units` | the core's noun since stage 2 (`UnitSig`) |
+| `Ty::Component`, `MemberOf::Component` | `Ty::Needed`, `MemberOf::Needed` | a unit a script needs on its carrier, by type |
+| `QueryOf::Component`, `Held::Component`, lsp `What`/`Found::Component` | `…::Unit` | |
+| `component_named` | `attached_named` | `unit_named` is the dialect's hook |
+| ir `has_component` | `has_unit_entry` | `Ty::has_unit` is a measurement unit's |
+| `ComponentOn`, `AddComponent`, `EntityComponent`, `WorldComponent` | `UnitOn`, `AddUnit`, `EntityUnit`, `WorldUnit` | |
+| frame layout `amount X`, `component X` | `conserved X`, `unit X` | the core's class names |
+| reload shape `amounts`, `component`, `timer`, part sent to `server` | `conserved`, `unit`, `load_form`, `authority` (format 3) | the core's words for each |
+| host.json member `predicted`, table `assets_predicted` | `rollback`, `assets_rollback` | the modifier's class (`rollback`) |
+| host.json feature `reload_adds_components` | `reload_adds_units` | |
+| built names `patina.query.component.`, `patina.item_trait.`, `patina.task.spawn`, `patina.client.owners.`/`remote.`, remote part `sync` | `patina.query.unit.`, `patina.own_handle_trait.`, `patina.task.start`, `patina.local.owners.`/`remote.`, `replicated` | the core's names for each |
+| split count word `items` | the layout's `counts` word (`Ty::count_word`; `pieces` when absent; Manifold's `Stack` says `items`) | the host names what its unique values count |
+| `block_here`, the wire's `block` | `statements_here`, `on_cell` | |
+
+A wasm **component** keeps the word: `Linked::component`, `ReloadShape::{from,into}_component`,
+the link's componentized bytes, the toy's `built.linked.component`. The guard lists
+them as the core's sense of `component` in backend, link, db and toy.
+
+**The guard.** `old:component` went from 1,233 to 0 (sema 768, lsp 169, ir 85, db 162,
+interp 35, link 5, toy 5, backend 4), and the game words from 24 to 3:
+
+| Crate | Before | After | What stays |
+|---|---|---|---|
+| patina-ir | 11 | 1 | the printer's `block` instruction (a wasm block) |
+| patina-db | 5 | 0 | |
+| patina-link | 3 | 0 | |
+| patina-lsp | 3 | 2 | the language server's `items` field (the LSP's own word) |
+| patina-sema | 1 | 0 | |
+| patina-host | 1 | 0 | |
+| Total | 24 | 3 | |
+
+The guard's test learns the difference between the two senses of `component`: a name
+that means the wasm component is the core's sense in wasm, backend, link, db and toy
+(`what_counts_as_a_word` proves it both ways), and the same word anywhere else is
+`old:component`.
+
+**What the owner's decision removed.** Each reader kept only for an older format:
+
+- the shape ledger's kindless rows (`KindlessRow`, `PartKinds::kindless`,
+  `ShapeLedger::version_with`, `record_with`, `adopt_kinds`, the db's `adopted_kinds`,
+  and Manifold's `package::kindless` and its `declared_otherwise_before`): a row is
+  `part version shape kinds`, and a row of three columns is refused at its line;
+- reload-shape formats 1 and 2 (format 3 only);
+- host.json's `kinds` alias for `types`, its `predicted` and `assets_predicted`, and
+  the feature `reload_adds_components`.
+
+**Kept, and why.**
+
+- **The interface v1 reader** (`marks::upgrade_v1`, the header's v1 branch). The base
+  library's built components (`base-combined-r2`) carry `patina-interface 1` sections
+  and their released `.patina/interface.pta` comment marks, and Manifold's tests build
+  against them. The base checkout is not this stage's to rebuild; the reader goes when
+  base is rebuilt with v2.
+- **The shape ledger's fallback** (`from_ledger`, the reload shape read from a
+  release's ledger rows when a component has no section): a real path, not an old
+  format.
+- **Manifold's saved-value upgrade** (`upgrade::niche_carries`, R9-4): what a release
+  saved is still read by the next release; that is the language's promise, not a
+  compatibility path for an old compiler.
+- **Messages that say a Manifold word** (`sync`, "stays on the server", about thirty in
+  the db's reload diagnostics, sema's item and check messages and the language
+  server's hovers): they want the profile's nouns filling them, a change of what each
+  message says rather than a rename; the guard does not count prose.
+
+**The engine** (`E:/manifold-worktrees/engine-names`, branch `exp/agnostic-names`, on
+`exp/agnostic-interop` fb9adadac0): `contract-describe` writes `host.json`'s types under
+`types` and its WIT closure under `wit_types`, a member's `rollback`, the
+`assets_rollback` table and `reload_adds_units`, and the engine's tests that read them
+read the new keys (185480f77f). The interface text and marks `cargo mod` writes are
+unchanged (v2 is the core's), so its writer needed nothing; the two Patina contract
+fixtures (`patina-depot`, `patina-call-user`) were rebuilt with this stage's CLI, as
+their reload-shape section changed (in the fixture commit).
+
+**The oracle.** With the CLI rebuilt on the linked core, against the new engine,
+196 of 261 cases differ from `baseline-ad91db50.json`, each a `*.component.wasm`
+alone (diagnostics, notes and every other file identical), and six cases' inputs
+differ: the test mods whose ledgers gained their kinds column (coin, counter, door,
+frost, grapple, koth). Every differing component was classified against the one the
+binary before the stage's format renames writes (Manifold 4d5e2f3 on core 8f269b3e,
+whose record differs from the stage 15 baseline in those six inputs only), both printed
+as text (`wasm-tools print`) with the new names and the reload shape's words mapped
+back: all 196 are identical, so the code built is unchanged. 163 differ in the reload
+shape's words alone, 19 also in `patina.task.start`, 8 in `patina.query.unit.`, and 6
+in both. The engine's WIT is byte-identical to the stage 15 baseline engine's. The new
+baseline is Manifold's `tools/oracle/baseline-7f714520.json`, captured once more on the
+final state (the engine with its rebuilt fixtures); the older ones are kept.
+Byte pins moved with the reload shape's words: Manifold's `creatures_unchanged` (the
+nova unchanged; the belt 4 bytes smaller, the towers 17), `freeze_backend`, `grapple`
+and `rung10_bytes`, each with the sizes before.
+
+**Commits.** Core (`exp/agnostic-core`): 44fe6282 (the identifier sweep), 8f269b3e
+(comments), 69e91bb3 (every ledger row has its kinds), a81f38b9 (the formats and names
+it writes), 7f714520 (rustfmt), then this log. Manifold (`exp/agnostic-core`): 4d5e2f3
+(calls into the core take its unit names), ee06470 (the core's words in what it builds
+and reads), f70a1c0 (every ledger row has its kinds), then the byte pins with the pin
+on this log's commit, and the new baseline. Engine (`exp/agnostic-names`): 185480f77f
+(host.json's words) and the rebuilt fixtures. patina-bevy: the pin on this log's
+commit; it needed no source change (its `host.json` already says `types`). Nothing is
+pushed, so each `Cargo.lock`'s rev lines were edited by hand.
+
+**Verified.**
+
+- Core `cargo test --workspace`: 537 passed, 0 failed (the kindless ledger test went,
+  a test of a part with no fields came). Toy conformance passes on all three tiers.
+- Manifold `cargo test --workspace` with the core linked: 2,113 passed, 0 failed (five
+  tests of kindless rows removed).
+- The engine: `affected-tests` on the branch before its rebase onto fb9adadac0,
+  11,018 passed, 0 failed, 75 skipped; after it, `contract-describe --check` clean; the server's `mod_calls` tests, 17 passed and 1 ignored, among them
+  `mod_calls_patina_e2e.rs`'s two (a Patina mod calling Rust functions through their
+  interface, and a Rust mod calling Patina's through generated bindings), run with the
+  real toolchain's `cargo` first on `PATH` (cargo-hold's shim hangs a nested build).
+- `e2e/manifold` against the engine branch: 168 binaries, 531 passed, 16 failed, 42
+  ignored in the one full run; each failure classified and its target rerun alone:
+  - `counter` (1): the test reads the reload shape's text and still looked for
+    `component counter`; it says `unit counter` now (this stage's rename). Passed.
+  - `brushes` (8) and `proofs_r7_d_editor` (4): setup. The test builds the engine's
+    `cargo-mod` with `--locked`, from the suite's folder, so Manifold's
+    `.cargo/config.toml` (the core linked) patched the engine's build too, and the
+    engine depends on the core since interop stage C (`patina-wire`, `patina-sema`).
+    Run from a folder outside the checkout, the engine builds on its own lock: 9 of
+    9 and 4 of 4 passed.
+  - `coin` (1): `a_dropped_permission_applies_live` saw the staged save still staged
+    after its step, a file-watch timing; it passed alone.
+  - `magpie` (2): the known flakes (the rig's `until` at 1,200 ticks, no script
+    problem); run alone, two of the same set failed again (`stopped_at_its_wait` and
+  `a_scripted_brain_replays_the_same`), as in the e2e run before.
+  So 545 pass and the two `magpie` flakes stay, against 544 and three before. To
+  build, the suite needed four lines of test code moved to the core's names since
+  stage 13 (`Db::view`, was `screen`; `Analysis::units`; `Member::rollback`) and the
+  counter's line above.
+- patina-bevy with the core linked: `cargo test` on Rust 1.97, 24 passed, 0 failed;
+  clippy `-D warnings` with and without `window` clean.
+- Clippy `-D warnings` on the core and Manifold workspaces, `cargo fmt`,
+  `split_tests.py --check`, `git diff --check`: all clean (`e2e/manifold`'s own
+  `cargo fmt --check` reports older drift in files this stage did not touch). No new file is over 1,000
+  lines.
