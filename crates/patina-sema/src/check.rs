@@ -7891,7 +7891,11 @@ impl Cx<'_> {
         let of = self.query_of_written(first)?;
         // A host that lists no offers refuses finding what offers a trait.
         if matches!(of, QueryOf::Trait(_)) {
-            let written = format!("world.all({})", node_text(first));
+            // Written as the host's world finds it (`world.all(Opens)`).
+            let written = match self.cx.prelude.surface.global_for(GlobalRole::World) {
+                Some(w) => format!("{w}.all({})", node_text(first)),
+                None => format!("all({})", node_text(first)),
+            };
             self.lacks(crate::limits::Lack::FindingByTrait, first.range(), &written);
         }
         // A host that lists no carriers refuses finding every carrier of a unit.

@@ -35,6 +35,7 @@
   },
   "surface": {
     "version": 1,
+    "globals": { "world": "world" },
     "kinds": {
       "actor": {
         "class": "attached",

@@ -4194,8 +4194,9 @@ host's profile says which of its prelude's names plays it
 - **Carriers by role**: the interpreter names a global by its own name, not
   `world.<name>`. `made_carriers` finds the carrier by its handle role, not `"Entity"`.
 
-Manifold's `surface.json` declares all of these. The toy declares none: its globals
-(`console`, `store`, `clock`) play no role, so its scripts never meet the rules.
+Manifold's `surface.json` declares all of these. The toy declares only `world`, the global
+stage 18 gave it for `world.all(Trait)` (added when this stage was rebased onto stage 18).
+Its other globals (`console`, `store`, `clock`) play no role.
 
 **P0963.** When an earlier release saved the var with a type an upgrade can't read (a
 list, a map, an optional or a handle), the message now says so: "an earlier version of
@@ -4259,3 +4260,26 @@ that used those names without declaring them needs the same two lines. The
   there is no new baseline.
 - Clippy `-D warnings --all-targets` (core workspace; Manifold's changed crates),
   `cargo fmt` on both, `split_tests.py --check crates` and `git diff --check`: clean.
+
+**Integrated onto stage 18** (branch `exp/agnostic-integrated`, rebased from
+`exp/agnostic-laneb` onto 38ea299a; `exp/agnostic-laneb` is left as it was).
+
+- **Conflicts.** Each was resolved by keeping both designs. The toy's `Plan` keeps
+  stage 18's `undeclared` and part 1's `away`. The stage log keeps 18, then 21, then 21
+  part 2. The status page keeps stage 18's list of deferred items and stage 21's
+  decisions and host names.
+- **What stage 18 needed from the roles.**
+  - The toy's new `world` global now plays the `world` role (`"globals"` in
+    `hosts/toy/host.json`).
+  - P0989's message names the host's world, not a hard-coded `world.`.
+  - Part 1's proof of X4 had a pub event heard across mods. Stage 18 refuses that on
+    the toy as a host limit (P0984), so the proof now reads "another mod *finds* a pub
+    event, and not a private one". The pub event is refused only by P0984, and the
+    private one is not there at all. `decisions.md` links the new name.
+- **Verified.**
+  - The toy's `conformance` and `mods` targets passed before the full run.
+  - Core `cargo test --workspace` ran once: 559 passed and 1 failed (the X4 proof
+    above). That test and the decisions checker then passed, giving 560.
+  - Clippy `-D warnings`, fmt, `split_tests.py --check crates` and `git diff --check`:
+    clean.
+  - Manifold and Bevy are pinned to this branch's head, as their own commits say.

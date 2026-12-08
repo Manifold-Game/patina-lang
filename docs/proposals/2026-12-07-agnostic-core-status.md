@@ -1,4 +1,4 @@
-# Agnostic core: the final state (2026-12-08, after stage 18)
+# Agnostic core: the final state (2026-12-08, after stages 18 and 21)
 
 The status page of the [agnostic-core proposal](2026-12-06-agnostic-core.md), whose stage
 log has the detail: every commit, test count and design call. This page says what is
@@ -48,6 +48,12 @@ What the stages built, in order:
   `serve` export routed by id, dependencies checked when mods load), traits offered
   across mods and finding by trait, and `if mod`. The toy runs several mods at once, the
   same on the interpreter, wasmi and wasmtime (`conformance/mods/`).
+- **Stage 21: Manifold's last rules, and the core's decisions proved.** The rules the
+  core held for Manifold (a trait's byte limit, data scripts, local-only members) and
+  its globals, types and events became profile data: `types.traits`, `types.script`,
+  `local_gives`, `acts_at_place`, then the role tables `globals`, `types.roles` and
+  `event_roles`, with `types.type_calls`, `part_waits` and the lowering's `bare`. 18 of
+  the 19 untested core decisions gained a proof.
 
 How a host plugs in:
 

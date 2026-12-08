@@ -99,7 +99,7 @@ toy host's `decisions` test checks every one.
   other [decided under the owner's delegation, 2026-11-11]. <!-- proof: conformance conformance/core/wait_event.pta -->
 - An event a unit emits reaches handlers in its own mod, and handlers in other mods only
   when it is a `pub event`, since across mods only `pub` things exist (X4) [decided under
-  the owner's delegation, 2026-11-10]. <!-- proof: test crates/patina-toy/tests/mods_and_files.rs::another_mod_hears_a_pub_event_and_not_a_private_one; conformance conformance/core/events.pta -->
+  the owner's delegation, 2026-11-10]. <!-- proof: test crates/patina-toy/tests/mods_and_files.rs::another_mod_finds_a_pub_event_and_not_a_private_one; conformance conformance/core/events.pta -->
 - Event parameters are matched by position. The name is the handler's; an optional type
   filters, and the most specific handler runs, none if nothing fits. A value of the
   mod's own events narrows as a host event's does [built 2026-12-05]. <!-- proof: error P0503 -->

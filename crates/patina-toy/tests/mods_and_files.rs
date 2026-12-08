@@ -59,17 +59,22 @@ fn hearing(handler: &str) -> Vec<String> {
 }
 
 /// An event a unit emits reaches handlers in its own mod (the bank hears its own
-/// `audited`), and handlers in other mods only when it is a `pub event`: across mods
-/// only `pub` things exist (X4).
+/// `audited`), and another mod finds it only when it is a `pub event`: across mods
+/// only `pub` things exist (X4). The toy tells a mod only the events its own code
+/// raises, so a handler of the `pub event` is refused as a host's limit (P0984),
+/// while the private one isn't there at all.
 #[test]
-fn another_mod_hears_a_pub_event_and_not_a_private_one() {
-    assert_eq!(
-        hearing("on vault.stored(coins: int)"),
-        Vec::<String>::new(),
-        "a `pub event` is heard"
+fn another_mod_finds_a_pub_event_and_not_a_private_one() {
+    let public = hearing("on vault.stored(coins: int)");
+    assert!(
+        public.len() == 1 && public[0].starts_with("P0984 `Bank.stored` is another mod's event"),
+        "a `pub event` is found, and only the host's limit refuses it: {public:?}"
     );
     let private = hearing("on vault.audited()");
-    assert_eq!(private.len(), 1, "{private:?}");
+    assert!(
+        private.len() == 1 && !private[0].starts_with("P0984 "),
+        "a private event isn't there: {private:?}"
+    );
 }
 
 /// A file may declare `fn` and `let` at its top, beside its items; any of the mod's

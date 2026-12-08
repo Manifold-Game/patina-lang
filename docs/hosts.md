@@ -197,7 +197,7 @@ generate it without a Patina parser.
 | `host_forms` | members whose calls the host's dialect checks itself, by target or a prefix ending `*` | | `guest:spawn`, … |
 | `lowering` | what the compiled code does for a member beyond a call ([lowering](#lowering)) | `inline: "nothing"` for its units | many |
 | `marks` | comments the dialect writes after a `pub fn` on the published surface, each `{ on: "fn", breaking }` | | `predicted` |
-| `globals` | which of the prelude's globals (`host let`) plays each role the core's rules name: `world` (`all(T)`, `count(T)`, a data script's and a brain's units, the `bare` functions) and `data` (`all(Kind)`, `revision(Kind)`); a role no global plays is a rule the host's scripts never meet | | `world`, `data` |
+| `globals` | which of the prelude's globals (`host let`) plays each role the core's rules name: `world` (`all(T)`, `count(T)`, a data script's and a brain's units, the `bare` functions) and `data` (`all(Kind)`, `revision(Kind)`); a role no global plays is a rule the host's scripts never meet | `world` | `world`, `data` |
 | `event_roles` | which of the prelude's events plays each role the core's rules name: `settings_changed` (heard when a unit's own setting is tuned; a unit with none never hears it, P0501) | | `settings_changed` |
 | `part_waits` | a host part's event code may wait for (`let a = wait mover.arrived`), with the host event that wakes the wait; every other part event is heard by a handler (P0820) | | `PathFollower.arrived` |
 
