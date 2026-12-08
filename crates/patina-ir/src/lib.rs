@@ -664,6 +664,15 @@ pub const ASSET_ID_MARK: i32 = i32::MIN;
 /// `patina.print.<level>(text, len, site)`: a line in the script log, at level 0
 /// (info), 1 (warn) or 2 (error), with the print's site.
 pub const PRINT: &str = "patina.print.";
+/// What a line printed at each level starts with where a host's print takes one
+/// string (a data-only host's `guest.print`): nothing at level 0, then `warning: `
+/// and `error: `, so the level shows on every host.
+pub const PRINT_LEVEL_WORDS: [&str; 3] = ["", "warning: ", "error: "];
+/// The words [`PRINT_LEVEL_WORDS`] gives a line printed at `level` (the error's for
+/// any level above it).
+pub fn print_level_words(level: usize) -> &'static str {
+    PRINT_LEVEL_WORDS[level.min(PRINT_LEVEL_WORDS.len() - 1)]
+}
 /// `patina.print_text.<level>(message, len, site)`: [`PRINT`] of text for each
 /// reader, the host's message (its key and arguments, in the host's wire form). The
 /// host backend writes it to the log as its key and arguments where the host takes

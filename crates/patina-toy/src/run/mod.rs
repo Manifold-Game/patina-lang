@@ -398,6 +398,17 @@ impl Transcript {
         self.ledger = tier.ledger();
         self
     }
+
+    /// Keep the lines a run printed. A run that faulted is undone, and its lines still
+    /// show, each marked `undone: ` [Debugging].
+    fn keep_lines<T>(&mut self, lines: Vec<String>, run: &Result<T, Stop>) {
+        let undone = matches!(run, Err(Stop::Fault));
+        self.lines.extend(
+            lines
+                .into_iter()
+                .map(|l| if undone { format!("undone: {l}") } else { l }),
+        );
+    }
 }
 
 /// Drive `tier` through `plan`, running each body when `schedule` says.
@@ -511,7 +522,7 @@ fn resume(tier: &mut dyn Tier, t: &mut Transcript, tick: i64) -> Result<bool, St
         return Ok(true);
     }
     let r = tier.resume(tick);
-    t.lines.extend(tier.take_lines());
+    t.keep_lines(tier.take_lines(), &r);
     match r {
         Ok(()) => Ok(true),
         Err(Stop::Fault) => {
@@ -526,7 +537,7 @@ fn resume(tier: &mut dyn Tier, t: &mut Transcript, tick: i64) -> Result<bool, St
 /// faulted (the transcript says so).
 fn fire(tier: &mut dyn Tier, t: &mut Transcript, f: &Fire) -> Result<bool, String> {
     let r = tier.fire(&f.event, &f.payload()?);
-    t.lines.extend(tier.take_lines());
+    t.keep_lines(tier.take_lines(), &r);
     match r {
         Ok(()) => Ok(true),
         Err(Stop::Fault) => {
@@ -541,7 +552,7 @@ fn fire(tier: &mut dyn Tier, t: &mut Transcript, f: &Fire) -> Result<bool, Strin
 /// (the transcript says where).
 fn step(tier: &mut dyn Tier, t: &mut Transcript, entry: &str) -> Result<Option<i64>, String> {
     let r = tier.run(entry);
-    t.lines.extend(tier.take_lines());
+    t.keep_lines(tier.take_lines(), &r);
     match r {
         Ok(v) => Ok(Some(v)),
         Err(Stop::Fault) => {

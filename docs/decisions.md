@@ -680,5 +680,9 @@ toy host's `decisions` test checks every one.
 ## Debugging
 
 - `print(…)` writes a line to the host's log, with its file and line; `print.warn(…)`
-  and `print.error(…)` write at those levels. Lines from an undone run still show,
-  marked undone. A host with nowhere to print refuses `print` (P0988). <!-- proof: conformance conformance/core/hello.pta; test crates/patina-ir/tests/print.rs::print_writes_a_line_at_its_level -->
+  and `print.error(…)` write at those levels; where a host's print takes one string,
+  a warning's line starts `warning: ` and an error's `error: `. Lines from a run that
+  faults, and is undone, still show, marked `undone: `. A failure that is handled is
+  the code's own path, so what its call printed stands as written, though its changes
+  are undone [marks and handled failures decided under the owner's delegation,
+  2026-12-08]. A host with nowhere to print refuses `print` (P0988). <!-- proof: conformance conformance/core/hello.pta; conformance conformance/core/fault.pta; test crates/patina-ir/tests/print.rs::print_writes_a_line_at_its_level -->

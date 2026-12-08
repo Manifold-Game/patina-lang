@@ -464,7 +464,8 @@ host = "toy"
 and its scripts under `scripts/`. `patina check <dir>` checks it, `build` builds the
 component, and `run <dir> <entry> [--ticks N]` runs every actor's `on start`, N ticks
 (resuming paused calls as they come due), then the entry, and prints what the run
-printed, its answer and the store.
+printed, its answer and the store. A line printed by a run that faulted, and so was
+undone, starts `undone: `.
 `patina interface check <file>` reads an interface another toolchain wrote as a
 dependent's build would, and lists what it refuses
 ([interfaces](../../docs/reference/interfaces.md)).

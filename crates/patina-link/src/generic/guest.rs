@@ -9,7 +9,7 @@ use patina_host::description::Guest;
 use patina_ir::build::{FnBuilder, i32c, l};
 use patina_ir::frame::{FrameLayout, Stored, stored};
 use patina_ir::lower::flat;
-use patina_ir::{Callee, Function, Inst, Local, MemTy, Module, Operand, ValTy};
+use patina_ir::{BinOp, Callee, Function, Inst, Local, MemTy, Module, Operand, ValTy, runtime};
 use patina_sema::{HostPrelude, Ty, UnitSig};
 
 use crate::abi::CallPlan;
@@ -104,9 +104,11 @@ fn member(
 }
 
 /// A `patina.print.<level>(text, len, site)` for each level the module's code
-/// prints at: the line, through the host's print member. A host that names none
-/// leaves them out, and a mod that prints doesn't link (it says so).
-pub(super) fn print_fns(m: &Module, print: Option<BindingId>) -> Vec<Function> {
+/// prints at: the line, through the host's print member, which takes one string; a
+/// warning or an error starts with its level's words
+/// ([`patina_ir::PRINT_LEVEL_WORDS`]). A host that names none leaves them out, and a
+/// mod that prints doesn't link (it says so).
+pub(super) fn print_fns(m: &mut Module, print: Option<BindingId>) -> Vec<Function> {
     let Some(binding) = print else {
         return Vec::new();
     };
@@ -127,8 +129,30 @@ pub(super) fn print_fns(m: &Module, print: Option<BindingId>) -> Vec<Function> {
         .into_iter()
         .map(|level| {
             let name = format!("{}{level}", patina_ir::PRINT);
+            let words = patina_ir::print_level_words(level.parse().unwrap_or(0)).as_bytes();
+            let words = (!words.is_empty()).then(|| (m.data(words), words.len() as i32));
             let mut b = FnBuilder::new(name, vec![ValTy::I32; 3], vec![]);
-            let args = vec![l(b.param(0)), l(b.param(1))];
+            let (text, len) = (b.param(0), b.param(1));
+            let args = match words {
+                None => vec![l(text), l(len)],
+                // The level's words, then the line, in a string of their own.
+                Some((data, n)) => {
+                    let total = b.bin32(BinOp::Add, l(len), i32c(n));
+                    let at = b.call_fn(runtime::ALLOC, vec![l(total), i32c(1)], &[ValTy::I32])[0];
+                    b.emit(Inst::Copy {
+                        dst: l(at),
+                        src: Operand::Data(data),
+                        len: i32c(n),
+                    });
+                    let rest = b.bin32(BinOp::Add, l(at), i32c(n));
+                    b.emit(Inst::Copy {
+                        dst: l(rest),
+                        src: l(text),
+                        len: l(len),
+                    });
+                    vec![l(at), l(total)]
+                }
+            };
             b.emit(Inst::HostCall {
                 binding,
                 args,

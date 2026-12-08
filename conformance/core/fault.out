@@ -1,5 +1,5 @@
 tick 1
-tick 2
+undone: tick 2
 ! fault in Doomed.tick
 store Doomed--version = 1
 store Doomed.ticks = 1

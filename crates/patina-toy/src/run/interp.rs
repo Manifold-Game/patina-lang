@@ -391,8 +391,9 @@ impl<'c> Interp<'c> {
             ledger_op(&mut h.borrow_mut().ledger, &prefix, op, args, mem)
         }));
         let h = host.clone();
-        world.m.host.on_print = Some(Box::new(move |_, line| {
-            h.borrow_mut().lines.push(line.to_string());
+        world.m.host.on_print = Some(Box::new(move |level, line| {
+            let words = patina_ir::print_level_words(usize::from(level));
+            h.borrow_mut().lines.push(format!("{words}{line}"));
         }));
         // `random(…)`: the toy's draw, as `guest.random` answers the built tiers.
         let h = host.clone();

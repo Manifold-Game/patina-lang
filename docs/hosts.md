@@ -168,7 +168,7 @@ scripts that need it, and the link says why.
 |---|---|---|
 | `world` | `"pkg:name/world"` | the WIT world the component is built for |
 | `entry` | `"run"` | the export that runs a body: `func(entry: string) -> s64`, or with `handle: u64` on a host of instances |
-| `print` | a member key | where the core's `print(…)` goes: a member that takes one `string` |
+| `print` | a member key | where the core's `print(…)` goes: a member that takes one `string`; a warning's line starts `warning: ` and an error's `error: ` |
 | `persist` | `{ "load": key, "save": key }` | the members that load and save a var a `persist` modifier marks, keyed `<unit>.<var>`, and each unit's release beside them, keyed `<unit>--version` ([Releases and upgrades](#releases-and-upgrades)); the load gives an option of the var's type |
 | `instances` | `{ "load": fn, "save": fn }` | one copy of each unit per handle ([Instances](#instances)) |
 | `find` | `{ "all"?: fn, "near"?: fn }` | which handles carry a unit, and which of them are near a place ([Finding carriers](#finding-carriers)) |

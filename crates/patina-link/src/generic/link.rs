@@ -81,7 +81,7 @@ pub(super) fn link(be: &GenericBackend, input: &LinkInput<'_>) -> Result<Linked,
     // What the host's `guest` section routes through its members, and the event
     // queue, are made before the rewrite: their host calls are rewritten with the
     // bodies'.
-    let prints = guest::print_fns(&m, be.guest.print);
+    let prints = guest::print_fns(&mut m, be.guest.print);
     m.functions.extend(prints);
     let upgrades = releases::functions(&mut m, units, be.guest.persist.as_ref());
     m.functions.extend(upgrades);

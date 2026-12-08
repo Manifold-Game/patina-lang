@@ -11275,36 +11275,34 @@ impl Cx<'_> {
             return error_expr(range);
         }
         let conserved_err = self.cx.prelude.role_ty(TypeRole::ConservedError);
-        let (op, params, ty, fails): (ConservedUse, Vec<(String, Ty)>, Ty, Option<Ty>) = match (
-            n.text.as_str(),
-            call.is_some(),
-        ) {
-            ("merge", true) => (
-                ConservedUse::Merge,
-                vec![("other".into(), receiver.ty)],
-                Ty::Unit,
-                None,
-            ),
-            ("split", true) => (
-                ConservedUse::Split,
-                vec![("count".into(), Ty::Int)],
-                receiver.ty,
-                conserved_err,
-            ),
-            ("burn", true) => (
-                ConservedUse::Burn,
-                vec![("reason".into(), Ty::Str)],
-                Ty::Unit,
-                None,
-            ),
-            ("value", false) if am.is_some() => (ConservedUse::Value, vec![], Ty::Int, None),
-            // A counted value leaves by a burn with its reason, or handed on;
-            // never destroyed [O7; unique.md].
-            ("destroy", true) => {
-                let what = self.a(receiver.ty);
-                let host = self.noun("host");
-                self.report(diag(|| {
-                    Diagnostic::error(
+        let (op, params, ty, fails): (ConservedUse, Vec<(String, Ty)>, Ty, Option<Ty>) =
+            match (n.text.as_str(), call.is_some()) {
+                ("merge", true) => (
+                    ConservedUse::Merge,
+                    vec![("other".into(), receiver.ty)],
+                    Ty::Unit,
+                    None,
+                ),
+                ("split", true) => (
+                    ConservedUse::Split,
+                    vec![("count".into(), Ty::Int)],
+                    receiver.ty,
+                    conserved_err,
+                ),
+                ("burn", true) => (
+                    ConservedUse::Burn,
+                    vec![("reason".into(), Ty::Str)],
+                    Ty::Unit,
+                    None,
+                ),
+                ("value", false) if am.is_some() => (ConservedUse::Value, vec![], Ty::Int, None),
+                // A counted value leaves by a burn with its reason, or handed on;
+                // never destroyed [O7; unique.md].
+                ("destroy", true) => {
+                    let what = self.a(receiver.ty);
+                    let host = self.noun("host");
+                    self.report(diag(|| {
+                        Diagnostic::error(
                         "P0727",
                         n.range,
                         format!(
@@ -11312,21 +11310,21 @@ impl Cx<'_> {
                         ),
                     )
                     .help("burn it with a reason, `burn(reason: \"…\")`, or hand it on")
-                }));
-                return error_expr(range);
-            }
-            _ => {
-                let name = match am {
-                    Some(am) => self.cx.conserved[am as usize].clone(),
-                    None => self.a(receiver.ty),
-                };
-                self.report(diag(|| {
-                    Diagnostic::error("P0206", n.range, format!("{name} has no `{}`", n.text))
-                        .help("an amount can `merge`, `split`, `burn` and read its `value`")
-                }));
-                return error_expr(range);
-            }
-        };
+                    }));
+                    return error_expr(range);
+                }
+                _ => {
+                    let name = match am {
+                        Some(am) => self.cx.conserved[am as usize].clone(),
+                        None => self.a(receiver.ty),
+                    };
+                    self.report(diag(|| {
+                        Diagnostic::error("P0206", n.range, format!("{name} has no `{}`", n.text))
+                            .help("an amount can `merge`, `split`, `burn` and read its `value`")
+                    }));
+                    return error_expr(range);
+                }
+            };
         // `burn`'s reason is labelled: its first argument is the reason.
         let params: Vec<(String, Ty)> = params;
         let args = match call {
