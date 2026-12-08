@@ -16,7 +16,9 @@
 //!   "clock": "Clock",
 //!   "units": { "t": "ticks" },
 //!   "crossing": ["Badge"],
-//!   "lasting": { "Badge": "saved" }
+//!   "lasting": { "Badge": "saved" },
+//!   "traits": { "Gait": { "bytes": 32 } },
+//!   "script": { "name": "Rule", "global": "stage", "takes": "Pilot" }
 //! }
 //! ```
 //!
@@ -73,6 +75,42 @@ pub struct TypeSurface {
     /// (`"lasting": { "ItemId": "session", "WorldSpace": "saved" }`): what a unit's
     /// var may keep of it ([`Lasting`]). A handle it doesn't name is one machine's.
     pub lasting: BTreeMap<String, Lasting>,
+    /// What the host says of the prelude's traits, by name (`"traits": { "Motion":
+    /// { "bytes": 64 } }`; [`TraitDecl`]). A trait it doesn't name has no limit.
+    pub traits: BTreeMap<String, TraitDecl>,
+    /// The type a mod's data files name one of its functions by, when the host has
+    /// one ([`ScriptDecl`]; Manifold's `Script`). None: no data names a function.
+    pub script: Option<ScriptDecl>,
+}
+
+/// What a host says of one of its prelude's traits.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct TraitDecl {
+    /// The most bytes a struct offering the trait may take, when the host takes one
+    /// as bytes of a fixed size (`"bytes": 64`; Manifold starts a `Motion` with at
+    /// most 64). Its fields are counted at their largest, so a struct that could
+    /// take more is refused (P0851) even when its values are small.
+    pub bytes: Option<u32>,
+}
+
+/// The type a mod's data files name one of its functions by (`"script": { "name":
+/// "Script", "global": "world", "takes": "Player" }`): a field of this type in a
+/// data kind's struct is written `Script("world.Homes.has_bed")`, the function
+/// `has_bed` of the unit `Homes` on the carrier of the host's global `world`, and
+/// code calls the field with one value of the type `takes` for a `bool`
+/// (`condition(player)`). A name the mod's units don't answer to is the host's
+/// to call, in the mod whose data wrote it.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct ScriptDecl {
+    /// The type's name, as data and code write it (`Script`). A mod's own type of
+    /// the name hides it.
+    pub name: String,
+    /// The host's global whose carrier holds the units a name finds (`world`): a
+    /// name is written `<global>.<Unit>.<function>`.
+    pub global: String,
+    /// The type of the one value a call is given (`Player`): a handle the profile
+    /// declares, or a type of the prelude.
+    pub takes: String,
 }
 
 /// How long a `handle` type's value means the same thing: what a unit's var may keep
@@ -270,6 +308,31 @@ impl TypeSurface {
                 }
             };
             out.lasting.insert(name.clone(), lasting);
+        }
+        for (name, v) in object(t, "traits")? {
+            let bytes = match v.get("bytes") {
+                None | Some(Json::Null) => None,
+                Some(b) => Some(b.as_u64().and_then(|b| u32::try_from(b).ok()).ok_or_else(
+                    || format!("surface: `types`: trait `{name}`'s `bytes` is a count, not {b}"),
+                )?),
+            };
+            out.traits.insert(name.clone(), TraitDecl { bytes });
+        }
+        match t.get("script") {
+            None | Some(Json::Null) => {}
+            Some(v) => {
+                let field = |key: &str| {
+                    v.get(key)
+                        .and_then(Json::as_str)
+                        .map(str::to_string)
+                        .ok_or_else(|| format!("surface: `types`: `script` names its `{key}`"))
+                };
+                out.script = Some(ScriptDecl {
+                    name: field("name")?,
+                    global: field("global")?,
+                    takes: field("takes")?,
+                });
+            }
         }
         out.validate()?;
         Ok(out)

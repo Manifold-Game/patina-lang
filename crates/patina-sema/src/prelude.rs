@@ -129,10 +129,6 @@ pub struct HostEventSig {
     pub doc: String,
 }
 
-/// The type of a struct's field a data file fills with `Script("world.Homes.has_bed")`:
-/// a world unit's function that computes only, held as its name [Q1].
-pub const SCRIPT: &str = "Script";
-
 /// A host's surface, read from its prelude.
 /// A struct: the prelude's or the mod's [A4].
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -156,8 +152,9 @@ pub struct StructSig {
     /// For each field that is a `ref` (or a list of them), the record type it names:
     /// in a run the field is the record's id, a `string` [Q6].
     pub refs: Vec<Option<String>>,
-    /// Each field that is a `Script` (or a list of them): a world unit's
-    /// function that computes only, which data names `Script("world.Homes.has_bed")`;
+    /// Each field that is the host's data script type (or a list of them,
+    /// [`HostPrelude::script`]): a unit's function that computes only, which data
+    /// names `Script("world.Homes.has_bed")`;
     /// in a run the field is the name, a `string` [Q1].
     pub scripts: Vec<bool>,
     /// Each field marked `any` (`any requires_any: [ref Quest]`): a list of `ref`s of
@@ -495,6 +492,28 @@ impl HostPrelude {
     /// `Player`); an error type for a host that declares none.
     pub fn narrowed(&self) -> Ty {
         self.role(|r| matches!(r, Repr::Narrowed(_)))
+    }
+
+    /// The host's data script type, when it has one (its profile's `types.script`,
+    /// [`patina_host::types::ScriptDecl`]; Manifold's `Script`): a struct's field of
+    /// it names one of the mod's functions in data, which code calls with one value
+    /// of [`HostPrelude::script_takes`] for a `bool`.
+    pub fn script(&self) -> Option<&patina_host::types::ScriptDecl> {
+        self.surface.types.script.as_ref()
+    }
+
+    /// Whether `name` is the host's data script type ([`HostPrelude::script`]).
+    pub fn is_script_type(&self, name: &str) -> bool {
+        self.script().is_some_and(|d| d.name == name)
+    }
+
+    /// The type of the one value a data script is called with (the profile's
+    /// `takes`; Manifold's `Player`); an error type for a host with no data script
+    /// type, or one whose `takes` names no type of its prelude.
+    pub fn script_takes(&self) -> Ty {
+        self.script()
+            .and_then(|d| self.host_ty(&d.takes))
+            .unwrap_or(Ty::Error)
     }
 
     /// The type of the host's clock literal (`20:00`; Manifold's `TimeOfDay`), if
@@ -2031,17 +2050,19 @@ pub fn declare_types_from(
             }
         }
     }
-    // `Script` is a world unit's function in data, unless the mod names a type
-    // so [Q1].
-    let script_builtin = !files.iter().any(|(_, tree)| {
-        ast::SourceFile::cast(tree).is_some_and(|sf| {
-            sf.structs()
-                .filter_map(|s| s.name())
-                .chain(sf.enums().filter_map(|e| e.name()))
-                .chain(host.items(sf, KindClass::Attached).filter_map(|c| c.name()))
-                .any(|n| n.text == SCRIPT)
-        })
-    });
+    // The host's data script type (`Script`) is a function the data names, unless
+    // the mod names a type so [Q1].
+    let script_name = prelude.script().map(|d| d.name.clone());
+    let script_builtin = script_name.is_some()
+        && !files.iter().any(|(_, tree)| {
+            ast::SourceFile::cast(tree).is_some_and(|sf| {
+                sf.structs()
+                    .filter_map(|s| s.name())
+                    .chain(sf.enums().filter_map(|e| e.name()))
+                    .chain(host.items(sf, KindClass::Attached).filter_map(|c| c.name()))
+                    .any(|n| Some(&n.text) == script_name.as_ref())
+            })
+        });
     for (file, tree) in files {
         let Some(sf) = ast::SourceFile::cast(tree) else {
             continue;
@@ -2111,9 +2132,10 @@ pub fn declare_types_from(
             }
             return Some((wrap(ty), r, sc));
         }
-        // A world unit's function data names, `Script("world.Homes.has_bed")`:
-        // its name in a run [Q1]. A type of the mod's named `Script` is that type.
-        if script && n.text == SCRIPT && p.ty(SCRIPT).is_none() {
+        // A function data names, `Script("world.Homes.has_bed")` (the host's data
+        // script type, [`HostPrelude::script`]): its name in a run [Q1]. A type of the
+        // mod's of the name is that type.
+        if script && p.is_script_type(&n.text) && p.ty(&n.text).is_none() {
             return Some((wrap(Ty::Str), None, true));
         }
         // `engine.Aim`: the engine's type the mod's own of the name hides [the
@@ -2971,7 +2993,7 @@ fn alias_broken(
     names.into_iter().any(|n| {
         if p.ty(p.type_name_in(file, &n.text)).is_some()
             || p.conserved_names.contains(&n.text)
-            || n.text == SCRIPT
+            || p.is_script_type(&n.text)
         {
             return false;
         }

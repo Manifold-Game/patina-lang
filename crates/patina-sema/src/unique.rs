@@ -2100,7 +2100,7 @@ impl Pass<'_> {
                 }
                 Val::Plain
             }
-            ExprKind::VecWith(_, a, b) | ExprKind::ScriptCall { name: a, player: b } => {
+            ExprKind::VecWith(_, a, b) | ExprKind::ScriptCall { name: a, arg: b } => {
                 for x in [a, b] {
                     let v = self.value(x);
                     self.read(&v, Some(e));

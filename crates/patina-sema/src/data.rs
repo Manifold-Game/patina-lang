@@ -931,6 +931,13 @@ impl<'a> Cx<'a> {
 }
 
 impl Cx<'_> {
+    /// A data script's name as data writes one, for a message:
+    /// `world.Homes.has_bed` on a host whose global is `world`.
+    fn script_example(&self) -> String {
+        let global = self.prelude.script().map_or("", |d| d.global.as_str());
+        format!("{global}.Homes.has_bed")
+    }
+
     fn err(
         &mut self,
         code: &'static str,
@@ -1617,8 +1624,9 @@ impl Cx<'_> {
         }
     }
 
-    /// A field of type `Script`: `Script("world.Homes.has_bed")`, a world unit's
-    /// function, whose name is checked once the units are known [Q1].
+    /// A field of the host's data script type ([`HostPrelude::script`]):
+    /// `Script("world.Homes.has_bed")`, a unit's function on the carrier of the
+    /// host's global, whose name is checked once the units are known [Q1].
     fn script(&mut self, v: &Node, ty: Ty, field: &str, held_by: Option<&(String, String)>) {
         match (ty, &v.value) {
             (Ty::Opt(_), Value::Ident(n)) if n == "None" => {}
@@ -1637,7 +1645,7 @@ impl Cx<'_> {
                 self.err("P0611", v.range, format!("`{field}` is a list, `[…]`"));
             }
             (_, Value::Call { name, items })
-                if name.0 == crate::prelude::SCRIPT && items.len() == 1 =>
+                if self.prelude.is_script_type(&name.0) && items.len() == 1 =>
             {
                 match &items[0].value {
                     Value::Str(s) => {
@@ -1645,22 +1653,27 @@ impl Cx<'_> {
                             .push((s.clone(), items[0].inner(), held_by.cloned()))
                     }
                     _ => {
-                        self.err(
-                            "P0611",
-                            items[0].range,
-                            "`Script(…)` names a function in a string: `Script(\"world.Homes.has_bed\")`",
+                        let msg = format!(
+                            "`{0}(…)` names a function in a string: `{0}(\"{1}\")`",
+                            name.0,
+                            self.script_example()
                         );
+                        self.err("P0611", items[0].range, msg);
                     }
                 }
             }
             _ => {
-                self.err(
-                    "P0611",
-                    v.range,
-                    format!(
-                        "`{field}` is a world component's function, written `Script(\"world.<Component>.<function>\")`"
-                    ),
+                let (ty, global) = self
+                    .prelude
+                    .script()
+                    .map(|d| (d.name.clone(), d.global.clone()))
+                    .unwrap_or_default();
+                let holder = self.prelude.words().noun("holder");
+                let msg = format!(
+                    "`{field}` is a {global} {holder}'s function, written `{ty}(\"{global}.<{}>.<function>\")`",
+                    crate::items::capitalize(holder)
                 );
+                self.err("P0611", v.range, msg);
             }
         }
     }
@@ -1699,26 +1712,34 @@ pub fn own_script_fn(f: &crate::items::FnSig) -> bool {
     f.getter.is_none() && f.held.is_none() && f.default_of.is_none() && f.of_handler.is_none()
 }
 
-/// Whether `f` is what code calls a `Script` as: given a `Player`, it gives a `bool`
-/// [Q1; the owner's decision, 2026-12-04].
-pub fn script_shaped(f: &crate::items::FnSig) -> bool {
-    f.ret == Ty::Bool && matches!(f.params.as_slice(), [p] if p.ty.is_narrowed())
+/// Whether `f` is what code calls a data script as: given one value of the type
+/// the host's data script takes (`takes`, [`HostPrelude::script_takes`]; Manifold's
+/// `Player`), it gives a `bool` [Q1; the owner's decision, 2026-12-04].
+pub fn script_shaped(f: &crate::items::FnSig, takes: Ty) -> bool {
+    f.ret == Ty::Bool && !takes.is_error() && matches!(f.params.as_slice(), [p] if p.ty == takes)
 }
 
-/// The functions a `Script` value can be in a run of this build: each name the mod's
-/// data writes (`world.Homes.has_bed`) that is one of its own units' functions
-/// given a `Player` and giving a `bool`, as `(name, component, function)` by index,
+/// The functions a data script value can be in a run of this build: each name the
+/// mod's data writes (`world.Homes.has_bed`, under the host's global) that is one of
+/// its own units' functions shaped as a script ([`script_shaped`]), as `(name, unit,
+/// function)` by index,
 /// in name order, once each. What code calls a `Script` with is one of these, or a
 /// function another mod's data names, which the engine calls in that mod
 /// (`calls.call-script`) [Q1; the owner's decisions, 2026-12-04 and 2026-12-05].
 pub fn script_targets(
+    prelude: &HostPrelude,
     names: &[String],
     units: &[crate::items::UnitSig],
 ) -> Vec<(String, usize, usize)> {
     let mut out: Vec<(String, usize, usize)> = Vec::new();
+    let Some(decl) = prelude.script() else {
+        return out;
+    };
+    let takes = prelude.script_takes();
     for written in names {
         let Some((comp, name)) = written
-            .strip_prefix("world.")
+            .strip_prefix(decl.global.as_str())
+            .and_then(|r| r.strip_prefix('.'))
             .and_then(|r| r.split_once('.'))
         else {
             continue;
@@ -1732,7 +1753,7 @@ pub fn script_targets(
         let Some(fi) = units[ci]
             .fns
             .iter()
-            .position(|f| own_script_fn(f) && f.name == name && script_shaped(f))
+            .position(|f| own_script_fn(f) && f.name == name && script_shaped(f, takes))
         else {
             continue;
         };
@@ -1744,24 +1765,26 @@ pub fn script_targets(
     out
 }
 
-/// What calling a `Script` value is in a run (`condition(player)`): the value's name,
-/// held in local `name`, against each of `targets` ([`script_targets`]) in turn; the
-/// one it is, called on the world's carrier with the player in local `player`, as
+/// What calling a data script value is in a run (`condition(player)`): the value's
+/// name, held in local `name`, against each of `targets` ([`script_targets`]) in
+/// turn; the one it is, called on the carrier of the host's global
+/// ([`patina_host::types::ScriptDecl::global`]) with the value in local `arg`, as
 /// `world.Homes.has_bed(player)` would be. A name none of them is goes to the host
 /// ([`crate::thir::ExprKind::ScriptCall`]): a name another mod's data wrote, keyed by
-/// that mod (`<mod>::world.Farm.ripe`), is that mod's function, which the engine
-/// calls in it; any other gives `false`. None on a host whose world has no carrier
-/// [Q1; the owner's decisions, 2026-12-04 and 2026-12-05].
+/// that mod (`<mod>::world.Farm.ripe`), is that mod's function, which the host calls
+/// in it; any other gives `false`. None on a host with no data script type, or whose
+/// global has no carrier [Q1; the owner's decisions, 2026-12-04 and 2026-12-05].
 pub fn script_call(
     prelude: &HostPrelude,
     units: &[crate::items::UnitSig],
     targets: &[(String, usize, usize)],
     name: crate::thir::LocalId,
-    player: crate::thir::LocalId,
+    arg: crate::thir::LocalId,
     at: TextRange,
 ) -> Option<crate::thir::Expr> {
     use crate::thir::{BinOp, Expr, ExprKind};
-    let world = prelude.global("world")?;
+    let world = prelude.global(&prelude.script()?.global)?;
+    let takes = prelude.script_takes();
     let carrier = prelude.member(world.result, "carrier")?;
     let expr = |kind, ty| Expr {
         kind,
@@ -1771,7 +1794,7 @@ pub fn script_call(
     let mut out = expr(
         ExprKind::ScriptCall {
             name: Box::new(expr(ExprKind::Local(name), Ty::Str)),
-            player: Box::new(expr(ExprKind::Local(player), prelude.narrowed())),
+            arg: Box::new(expr(ExprKind::Local(arg), takes)),
         },
         Ty::Bool,
     );
@@ -1801,7 +1824,7 @@ pub fn script_call(
                 unit: *ci as u16,
                 func: *fi,
                 qualified: f.qualified.clone(),
-                args: vec![expr(ExprKind::Local(player), prelude.narrowed())],
+                args: vec![expr(ExprKind::Local(arg), takes)],
                 fails: f.fails,
                 waits: None,
             },

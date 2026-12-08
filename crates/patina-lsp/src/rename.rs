@@ -883,8 +883,8 @@ fn archetype_field(a: &Analysis, rel: &str, offset: u32) -> Option<(TextRange, W
     })
 }
 
-/// A `Script("world.<Component>.<function>")` a data file writes that names one of
-/// the mod's units [Q1]: its file, the unit, and where the unit's
+/// A data script (`Script("world.<Component>.<function>")`, the host's data script
+/// type under its global) a data file writes that names one of the mod's units [Q1]: its file, the unit, and where the unit's
 /// name and the function's are in the file, with the function's name. A name
 /// written with escapes isn't its text: left alone.
 struct DataScript<'a> {
@@ -896,13 +896,18 @@ struct DataScript<'a> {
 
 fn data_script_names(a: &Analysis) -> Vec<DataScript<'_>> {
     let mut out = Vec::new();
+    // The host's global a name is written under (`world.`).
+    let Some(global) = a.prelude.script().map(|d| d.global.as_str()) else {
+        return out;
+    };
     for u in &a.scripts {
         if u.range.end - u.range.start != u.name.len() as u32 {
             continue;
         }
         let Some((comp, f)) = u
             .name
-            .strip_prefix("world.")
+            .strip_prefix(global)
+            .and_then(|rest| rest.strip_prefix('.'))
             .and_then(|rest| rest.split_once('.'))
         else {
             continue;
@@ -914,7 +919,7 @@ fn data_script_names(a: &Analysis) -> Vec<DataScript<'_>> {
         else {
             continue;
         };
-        let at = u.range.start + "world.".len() as u32;
+        let at = u.range.start + global.len() as u32 + 1;
         let unit = TextRange::new(at, at + comp.len() as u32);
         let fat = unit.end + 1;
         out.push(DataScript {
