@@ -210,6 +210,10 @@ fn spaced(f: &Flat, a: &Tok, b: &Tok) -> bool {
             // A parameter that takes any number of values: `values: ..int` [C12].
             ".." if pb == K::Param => return true,
             "," | ";" | ")" | "]" | ":" | "?" | ".." => return false,
+            // An asset's path takes a `.` with a name after it, so a member's dot
+            // after an asset keeps the space it was written with:
+            // `@base:key .name` touching would read as the asset `@base:key.name`.
+            "." if a.kind == K::Asset => return true,
             // A member's dot; a case's dot (`.waiting`) and a merge rule's
             // (`merge .mean`, items-1) are spaced like any value.
             "." | "?." if !matches!(pb, K::DotCase | K::Pattern | K::VarClause) => {

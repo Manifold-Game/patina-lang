@@ -208,3 +208,13 @@ fn a_string_is_indexed_by_character_on_every_path() {
         ],
     );
 }
+
+/// The formatter glued an asset and a member's dot after it into one longer asset
+/// (`@e:b .t` to `@e:b.t`), and its meaning check refused the file (found porting a
+/// real mod; the fuzzer's minimised case).
+#[test]
+fn a_member_of_an_asset_formats() {
+    for text in patina_fuzz::corpus::seeds().filter(|e| e.name.starts_with("seed:asset-member")) {
+        patina_fuzz::stages::format(&text.text).unwrap();
+    }
+}

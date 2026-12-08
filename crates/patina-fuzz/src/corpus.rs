@@ -96,7 +96,36 @@ impl Corpus {
 /// example.
 pub fn core() -> &'static Corpus {
     static CORE: OnceLock<Corpus> = OnceLock::new();
-    CORE.get_or_init(|| Corpus::read(&crate::root(), &["conformance/core", "hosts/toy"], &[], 30))
+    CORE.get_or_init(|| {
+        let root = crate::root();
+        let mut entries = Corpus::read(&root, &["conformance/core", "hosts/toy"], &[], 30).entries;
+        entries.extend(seeds());
+        Corpus::of(entries, 30, &root)
+    })
+}
+
+/// Shapes the real corpus doesn't have that a failure was found in, kept so the
+/// mutations start from them too: each a minimised case, or the code it was found in.
+const SEEDS: &[(&str, &str)] = &[
+    // A member of an asset, which the formatter once glued into a longer asset.
+    (
+        "asset-member",
+        "component A {
+    fn y() -> Asset {
+        return @test:horde_walker .name
+    }
+}
+",
+    ),
+    ("asset-member-minimised", "t a{fn y()->d{e{@e:b .t}}on r{}}"),
+];
+
+/// The [`SEEDS`], as corpus entries.
+pub fn seeds() -> impl Iterator<Item = Entry> {
+    SEEDS.iter().map(|(name, text)| Entry {
+        name: format!("seed:{name}"),
+        text: text.to_string(),
+    })
 }
 
 fn walk(dir: &Path, ext: &str, out: &mut Vec<std::path::PathBuf>) {
@@ -142,6 +171,7 @@ pub fn net() -> &'static Corpus {
                 });
             }
         }
+        entries.extend(seeds());
         Corpus::of(entries, 30, &root)
     })
 }

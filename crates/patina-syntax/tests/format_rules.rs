@@ -540,6 +540,27 @@ fn c11_a_comment_s_words_are_kept() {
 
 // ---- R6: spacing within a line -----------------------------------------------------------
 
+/// An asset's path takes `.name`, so a member of an asset keeps its space: touching,
+/// the two would read as one longer asset (found porting a real mod).
+#[test]
+fn r6_a_member_of_an_asset_keeps_its_space() {
+    same("component A {
+    fn y() -> Asset {
+        return @test:horde_walker .name
+    }
+}
+");
+    fmt(
+        &in_handler("let n = @base:key   .name"),
+        &in_handler("let n = @base:key .name"),
+    );
+    // A chain broken before the dot stays so.
+    same(&in_handler("let n = @base:key
+    .name"));
+    same(&in_handler("let n = (@base:key).name"));
+    same(&in_handler("let n = @base:key.name"));
+}
+
 #[test]
 fn r6_spacing() {
     fmt(
