@@ -5893,3 +5893,109 @@ this log.
   reads changed).
 - Manifold commits on its `exp/agnostic-s25`, pinned by hand (rev lines only) to this
   log's commit, which is not pushed.
+
+### Stage 24b: releases on a host of instances, and the net runner's mods and timers (2026-12-08)
+
+The last two generic-host items stage 24 left, on `5620266d`, rebased onto `e9f3d6cc`
+(stage 25; no conflicts). Both built; the status page's deferred list no longer names
+them.
+
+**Built:**
+
+1. **`upgrade` on a host of instances** (P0986 lifted where the host releases). A host
+   of instances names the export it calls when it releases,
+   `guest.instances.upgrade` (`func(handle: u64)`, checked at load); the net host
+   names `upgrade`. On such a host (`Releasing::Copies`) each unit's saved part is all
+   its vars, versioned in the shape ledger as any part is, and every encode of a copy
+   ends with a typed record of the version it was kept at (`state::VERSION_RECORD`,
+   `--version`; decoders carrying vars by name skip it). The `upgrade` export loads a
+   carrier's copies and, for each whose record is older than the build's, runs the
+   unit's `upgrade(old)` there, `old.x` read from the copy's own record of `x` (numbers,
+   bools and text, `releases::old_readable`; another type, or a type the release
+   changed, reads as none), then saves it at the new version. The interpreter tier does
+   the same over its worlds (`InterpMods::release`, a new module of `patina-toy`).
+2. **Several mods, versions and timers on the net runner.** A net program is one mod
+   with later versions (`// next version`, each built against the ledger the one before
+   recorded) or several mods (`// mod <id> uses …`, through the toy's
+   `mods::build_all_on`/`analyse_all_on`, now taking a backend); `run::build::Program`
+   holds them with the router of each version. A part of several mods is named by its
+   mod (`bells::Bell`), a body too (`lamps::Lamp.report`). Each beat runs every `on
+   beat`, then the timers due (`ticks_at(10)`, as the toy works them out), then each
+   mod's paused calls due on each node. The plan gains `release N`. wasmi and wasmtime
+   keep a pool for each mod; what a module asks of the host is the innermost run's mod
+   (`Router::innermost`), so copies, wakes, keys and site tables are by mod; `mods.raise`
+   reaches the other mods' `hear` about the same node.
+3. **Conformance on three tiers:** `conformance/net/release_upgrade.pta` (a field
+   renamed through `upgrade(old)`), `release_refused.pta` (an upgrade that faults on one
+   node refuses the release; the next release takes up the version after),
+   `release_waiting.pta` (a paused call outlives a release), `mods_events.pta` (calls and
+   events between two mods' parts on the nodes), `timers.pta` and `mods_timers.pta` (two
+   mods' timers and paused calls, across a reload). The fuzzer's net campaign builds
+   through `Program` (`crates/patina-fuzz/src/net.rs`) and still `#[path]`-includes the
+   wasmtime tier.
+4. **Docs:** `hosts.md` (Releases and upgrades, the guest table, the lacks), the net
+   README, P0986's page, the status page, and a new decision (Saved state across
+   versions) proved by the three release programs; `decision-proofs.md` regenerated
+   (149 of 153 proved).
+
+**Calls made overnight:**
+
+1. **The release is eager and the host's, through an export, not a flag on the entry.**
+   The plan had the entry told `release: bool` and the first load upgrade the copy. An
+   export the host calls per carrier when it takes up a build keeps every run's entry
+   unchanged, lets a swap never upgrade (nothing calls it), and lets a host do it lazily
+   instead (call it before a carrier's first run): it is idempotent, since an upgraded
+   copy is saved at the new version.
+2. **The version record is in the copy's bytes**, a record like a var's under a name no
+   var can have, so no host keeps anything new and an old reader skips it.
+3. **An upgrade that traps refuses the release**, all or nothing: every copy put back
+   (one transaction level over the whole release), the version running runs on, and the
+   refused version is skipped, as the toy's declined swap is. The transcript says
+   `~ the release is refused: node N's upgrade faulted: <where and why>`; lines an
+   undone upgrade logged show marked `undone: `. On wasmtime the tier makes fresh
+   instances after a refusal (a trap leaves the store's instances unenterable).
+4. **Releases and upgrades only where the host declares them.** A host of instances
+   without `guest.instances.upgrade` keeps P0986 and no saved parts; with it, every var
+   is persisted (`Persisted::Any`), so `keeps_nothing` never refuses there.
+5. **A net program of several mods releases none** (an error at build): the plan's
+   `release` takes up the first mod's next version only, which is what the conformance
+   needs; several mods' releases wait for a host that ships them.
+6. **Parts are carried by (mod, name)**, not index, so a release that reorders or adds
+   parts keeps the plan's nodes; finding and `with` read the names across all mods.
+7. **A host import means the innermost run's mod** (`Router::innermost`) rather than a
+   linker for each mod: one linker serves every pool, and a `serve` into another mod
+   saves that mod's copies.
+8. **An interpreter raise names the world's carrier** (`Sent::Raised.handle`), so a
+   hearer runs about the node the event was raised about, as on the built tiers.
+
+**Deferred:**
+
+- The net fuzz campaign stays one mod: several mods need the generator to name parts
+  across mods (`m1.P1`, `Node with m1.P1`) and to keep waits on another mod's event
+  within what the checker allows; the runner and tiers already take a program of
+  several, so it is the generator's change alone.
+- A copy that was never saved before a release (a node whose parts never ran) is
+  upgraded by the interpreter, whose world holds it, and not by the built tiers, which
+  hold no bytes for it; the conformance programs run a start on every node. A host
+  that attaches a part with an empty list starts it fresh, which is right for a new
+  copy; making the interpreter tier match is a runner detail, left.
+
+**Commits** (core, on `exp/agnostic-core`, rebased onto `e9f3d6cc`, not pushed):
+`50be7cbf` net: upgrades on a host of instances, several mods and timers on the net
+runner; and this log with the docs.
+
+**Verification:**
+
+- `cargo test --workspace --no-fail-fast` once, after the rebase onto `e9f3d6cc`: 598
+  passed, 0 failed, 1 ignored (stage 24's doc example). While iterating: patina-net's
+  conformance (13 programs on three tiers) and loads, and the tests of patina-link,
+  -toy (its conformance, reference, decisions and kept-state tests among them) and
+  -host.
+- clippy `-D warnings` (`--all-targets`) on patina-host, -link, -toy, -net and -fuzz;
+  `cargo fmt --all`; `split_tests --check`; `git diff --check`: clean.
+- **No oracle run:** nothing Manifold compiles changed what it emits. The changes are
+  in the generic backend (`patina_link::generic`, and `state`'s encoder, which only the
+  generic backend calls), the toy, the net host and the fuzzer; `patina-host` gained an
+  optional `guest.instances.upgrade` that Manifold's description doesn't name, and
+  Manifold builds no `GuestInstances` itself. The baseline stays
+  `baseline-7f714520.json`.

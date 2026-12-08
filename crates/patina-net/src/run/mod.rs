@@ -240,7 +240,7 @@ impl Schedule {
     /// What runs at beat `beat` (after 0): every part's `on beat`, then the timers
     /// due.
     fn at_beat(&self, beat: u32) -> Vec<Body> {
-        let due = self.timers.iter().filter(|(_, n)| beat % n == 0);
+        let due = self.timers.iter().filter(|(_, n)| beat.is_multiple_of(*n));
         self.beats
             .iter()
             .cloned()

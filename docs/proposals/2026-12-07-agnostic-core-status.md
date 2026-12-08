@@ -111,6 +111,14 @@ What the stages built, in order:
   (`asset_roles`, `saved_kinds`). Code builds the host's place type from three distances
   (`Vec3(x: 1.5m, y: 0m, z: -2m)`). The language server marks spent values and a host's
   unchecked ones as token modifiers, and P0425's quick fix writes the missing function.
+- **Stage 24b: releases on a host of instances, and the net runner's mods and timers.**
+  A host of instances that names `guest.instances.upgrade` releases new builds over the
+  copies it keeps: each copy's bytes carry a record of the version they were kept at,
+  and the host calls the module's `upgrade(handle)` for each carrier, which runs each
+  older copy's `upgrade(old)` (P0986 lifted there). A release whose upgrade faults is
+  refused, every copy put back, and a paused call outlives a release. The net runner
+  runs one mod's versions or several mods
+  at once, and timers at the core's interval, the same on all three tiers.
 
 How a host plugs in:
 
@@ -125,8 +133,8 @@ How a host plugs in:
   and on a host of instances calls onto another carrier as runs of their own; with
   `guest.tasks.signals`, waiting calls between mods and across carriers, and waits on
   another carrier's events; with `guest.random`,
-  `guest.find` and `guest.persist`, random numbers, finding carriers, and upgrades
-  across releases; with `guest.transactions`, each run a transaction, a call into
+  `guest.find` and `guest.persist` (or `guest.instances.upgrade`), random numbers,
+  finding carriers, and upgrades across releases; with `guest.transactions`, each run a transaction, a call into
   another mod part of the caller's; with `guest.ledger` (stage 19b), conserved amounts
   and the unique values vars keep.
 
@@ -147,28 +155,10 @@ How a host plugs in:
     P0981): since stage 22b the net host carries them, and no test host keeps
     instances without `guest.tasks.signals`.
 - **What a data-only host can't do yet** (the checker refuses each where it is written):
-  - *`upgrade` on a host of instances* (P0986). *Plan* (stage 24 left it, the largest
-    item): the saved part of a unit on a host of instances is all its vars; the state
-    bytes gain a record of the release the copy was kept at (a key no var has,
-    `--version`, beside the vars: no host change), the decoder reads it, and where it
-    is older than the build's the copy's first load runs the `upgrade(old)`, `old.x`
-    read from the loaded bytes' record of `x` (`patina.state.find` and the record's
-    type key) instead of the store. A swap must not run it (a running mod is carried
-    by name alone), so a swap re-keys the record to the new build's version before it
-    loads, which the host does by loading through a `release: bool` the entry is told.
-    Lift `Lack::Upgrades` for `instances`, then the net runner's plan gains `release`
-    (a new build, every copy's bytes kept), proved on its three tiers;
   - *carrying what a list or a map holds by its parts' names*: their items are in the
     cell codecs Manifold's engine shares, so it waits for a format change on both sides;
   - *several mods on Bevy*: Bevy needs mods as assets with manifests, routed by its own
     `calls::Router`;
-  - *several mods, and timers, on the net runner*. *Plan:* the net `Plan` takes the
-    conformance/mods `// mod` lines as the toy's does (`patina_toy::mods::parse` and
-    `build_all`, the router `by_handle` with each mod registered); `NetWasm` keeps a
-    pool for each mod, as the toy's `Wasm::together` keeps one instance for each, with
-    the router choosing the pool; `Schedule` names bodies by mod and takes `on every`
-    timers as the toy's does (`tick % every == 0` on the beat). The interpreter tier is
-    `InterpMods::on_carriers` given several `ModCode`s, one world for each (mod, node).
 - **Decisions not yet proved.** None: stage 24 proved the last (a host call's
   refusal, read with the host's reason); `decision-proofs.md` says 0 untested.
 - **Host names the core still holds:** none. Stage 21, part 2 moved the globals, types
@@ -198,7 +188,8 @@ How a host plugs in:
 - **`e2e/manifold`** last ran at stage 16 (545 passed, the 2 known `magpie` flakes);
   stage 17 changed no format the engine reads, so it didn't run again. The release gates
   and browser tests weren't run in this migration.
-- **Pins.** Core `249a8dc3` and later (stage 24 on `7dcfa00e`, nothing pushed);
+- **Pins.** Core `249a8dc3` and later (stage 24 on `7dcfa00e`; stage 24b on `e9f3d6cc`,
+  stage 25's head, not pushed);
   Manifold `40dcb55` pins core `0c0a8663`; Bevy `1ff70cc`; engine `10a5124188`.
 
 ## Decisions taken under the owner's delegation

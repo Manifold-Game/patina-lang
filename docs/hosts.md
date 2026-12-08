@@ -195,7 +195,7 @@ scripts that need it, and the link says why.
 | `entry` | `"run"` | the export that runs a body: `func(entry: string) -> s64`, or with `handle: u64` on a host of instances |
 | `print` | a member key | where the core's `print(…)` goes: a member that takes one `string`; a warning's line starts `warning: ` and an error's `error: ` |
 | `persist` | `{ "load": key, "save": key }` | the members that load and save a var a `persist` modifier marks, keyed `<unit>.<var>`, and each unit's release beside them, keyed `<unit>--version` ([Releases and upgrades](#releases-and-upgrades)); the load gives an option of the var's type |
-| `instances` | `{ "load": fn, "save": fn }` | one copy of each unit per handle ([Instances](#instances)) |
+| `instances` | `{ "load": fn, "save": fn, "gone"?: bool, "upgrade"?: export }` | one copy of each unit per handle ([Instances](#instances)); `upgrade`, the export a release calls for each carrier ([Releases and upgrades](#releases-and-upgrades)) |
 | `find` | `{ "all"?: fn, "near"?: fn }` | which handles carry a unit, and which of them are near a place ([Finding carriers](#finding-carriers)) |
 | `random` | fn | the host's seeded draw `random(…)` takes its numbers from ([Random numbers](#random-numbers)) |
 | `fault` | fn | `func(site: option<u32>, why: string)`: what a run that faults says before it traps, the site it faulted at (a number the module's site table turns into its file and line) and its reason with the values it names ([Memory, faults and runaway code](#memory-faults-and-runaway-code)); a host that names none hears only the trap |
@@ -707,14 +707,31 @@ A unit that writes `upgrade(old)` reads a copy an older release kept: on a modul
 first run, after the persisted vars are loaded by name, the upgrade runs once when the
 store keeps an older version than the build's. `old.best` is what the store keeps under
 `Counter.best`; an old field of a type the store doesn't keep reads as none. A store
-that keeps no version has no older copy, so a new game doesn't run it. The checker
-refuses an `upgrade` (P0986) on a host without `guest.persist`, on a host of
-`instances` (an engine keeps those copies whole, in its own bytes), and in a unit that
-marks no persisted var.
+that keeps no version has no older copy, so a new game doesn't run it.
+
+A host of **instances** keeps every var of a copy in the copy's bytes, so a release
+there carries them all: the saved part of each unit is all its vars. It names the
+export it calls when it releases, `"instances": { …, "upgrade": "upgrade" }`, a
+`func(handle: u64)` in its world. Every encode of a copy then writes, after the vars, a
+record of the version it was kept at (`--version`, a name no var has; a decoder
+carrying vars by name skips it). When the host takes up a new build over the copies it
+keeps, it calls `upgrade(handle)` for each carrier, a run of its own each: every copy
+on that carrier whose record is older than the build's runs its unit's `upgrade(old)`,
+`old.x` read from the copy's own record of `x` (a number, a bool or text; another type
+reads as none), and is saved at the new version, so a second call leaves it. A swap
+never calls it: a running mod is carried by name alone. When an upgrade traps, the host
+refuses the release: it puts every copy back and runs on at the version it had (the
+net runner does, and takes up the version after at its next release).
+
+The checker refuses an `upgrade` (P0986) on a host without `guest.persist` or
+`guest.instances.upgrade`, and, on a host whose store keeps only marked vars, in a unit
+that marks none.
 
 The toy's conformance programs release with `release 4` in a plan: the host keeps its
 store, starts the next version from it, and runs its starts
-(`conformance/core/release_upgrade.pta`).
+(`conformance/core/release_upgrade.pta`). The net runner's do too, over the copies on
+its nodes (`conformance/net/release_upgrade.pta`, and
+`conformance/net/release_refused.pta` for a refused one).
 
 ## Mods that call each other across languages
 
@@ -913,9 +930,9 @@ script that checks links:
   `guest.ledger` (P0983);
 - keep a unique value in a var between runs without `guest.ledger`, or a trait value
   in one at all (P0985);
-- run an `upgrade` without `guest.persist`, on a host of `instances`, or in a unit
-  that marks no persisted var (P0986: a running mod's vars are carried by name and
-  widening alone, never through an upgrade);
+- run an `upgrade` without `guest.persist` or `guest.instances.upgrade`, or, on a host
+  whose store keeps only marked vars, in a unit that marks none (P0986: a running
+  mod's vars are carried by name and widening alone, never through an upgrade);
 - pause code without `guest.tasks`, or call a function that waits onto another
   carrier's unit, or one that starts a task or emits, without `guest.mods.call` and
   `guest.tasks.signals` (P0980, P0984), print without `guest.print` (P0988), or

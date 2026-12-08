@@ -668,6 +668,13 @@ toy host's `decisions` test checks every one.
   delegation, 2026-11-11]. A data-only host runs it when its store keeps a unit's
   persisted vars and an older release they were kept at [stage 19, decided under the
   owner's delegation, 2026-12-08]. <!-- proof: error P0986; error P0966; conformance conformance/core/release_upgrade.pta -->
+- A host of instances releases over the copies it keeps when it names the export it
+  calls (`guest.instances.upgrade`): every var of a copy crosses, the copy's bytes say
+  the version they were kept at, and the host calls the module's `upgrade(handle)` for
+  each carrier when it releases, which runs the upgrade of each copy an older release
+  kept; a swap never runs it. An upgrade that traps refuses the release: every copy is
+  put back and the version running runs on, and a paused call outlives a release
+  [stage 24b, decided under the owner's delegation, 2026-12-08]. <!-- proof: conformance conformance/net/release_upgrade.pta; conformance conformance/net/release_refused.pta; conformance conformance/net/release_waiting.pta -->
 - A setting has a `was`, as a var does: its old names, newest first. An old name is free
   (no member has it now, P0961) and given once across the unit's vars and settings
   (P0962) [decided by the owner, 2026-12-05]. <!-- proof: error P0961; error P0962 -->
