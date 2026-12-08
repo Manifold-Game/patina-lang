@@ -659,7 +659,7 @@ toy host's `decisions` test checks every one.
   enum by its case's name, a case's values as fields; a case the enum lost starts again
   [stage 19, decided under the owner's delegation, 2026-12-08]. A field or a case's
   value the saved one lacks starts at its default, its starting value [the audit's
-  fixes, 2026-12-08]. <!-- proof: conformance conformance/core/swap_vars.pta; conformance conformance/core/swap_parts.pta; conformance conformance/core/swap_renames.pta; test crates/patina-db/tests/src/reload_test.rs::kinds_convert_as_the_engine_converts_them; error P0966 -->
+  fixes, 2026-12-08]. <!-- proof: conformance conformance/core/swap_vars.pta; conformance conformance/core/swap_parts.pta; conformance conformance/core/swap_renames.pta; test crates/patina-db/tests/src/reload_test.rs::kinds_convert_as_the_host_converts_them; test crates/patina-db/tests/src/reload_test.rs::a_hosts_saved_kinds_convert_by_their_roles; error P0966 -->
 - Anything else is handled in `upgrade(old) { … }`, which runs once per kept copy from
   an older release, reads old fields as maybe-nothing (`if let` or `??`), only assigns
   this unit's vars and can't reach the world, call, emit, wait, start or fail. Nothing is
