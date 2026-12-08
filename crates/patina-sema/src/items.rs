@@ -2307,7 +2307,7 @@ fn rest_refused(dots: &SyntaxToken) -> Diagnostic {
     Diagnostic::error(
         "P0319",
         dots.range,
-        "only a function of one of the mod's own types takes any number of values",
+        "only a function of the mod's own takes any number of values",
     )
     .help("a handler, an event, a request, an enum's case or a trait's function takes each value by name")
 }

@@ -1,7 +1,8 @@
 // A stock (the toy's conserved amount, `stock Coins`) is kept in the host's ledger:
 // it is made only by `mint` and ended only by `burn`, and `split` and `merge` move it
-// between the vars that keep it and the values a run holds. Every cell the ledger
-// keeps is shown at the end.
+// between the vars that keep it and the values a run holds. An amount compares with a
+// plain number, and `split(0)` gives an empty one. Every cell the ledger keeps is shown
+// at the end.
 // run: ticks 2, call Bank.report
 
 stock Coins
@@ -13,6 +14,12 @@ actor Bank {
     on start {
         vault.merge(Coins.mint(10, reason: "opening"))
         print("opened with {vault.value}")
+        if vault == 10 && vault > 9 && vault != 3 {
+            print("ten, as minted")
+        }
+        let empty = vault.split(0) ?? return
+        print("an empty split holds {empty.value}")
+        vault.merge(empty)
     }
 
     on tick {

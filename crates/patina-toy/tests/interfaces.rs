@@ -114,6 +114,36 @@ fn another_toolchain_may_not_declare_a_unique_struct() {
 }
 
 #[test]
+fn another_toolchains_pub_fn_may_not_name_a_private_type() {
+    // What is public is public all the way down, whoever wrote the interface [X4].
+    let found = foreign(
+        "struct Secret {
+    v: int
+}
+
+pub actor Belt {
+    pub fn give() -> Secret
+}
+",
+    );
+    assert!(
+        found.iter().any(|d| d.starts_with("P0417") && d.contains("`Secret`")),
+        "{found:?}"
+    );
+    let found = foreign(
+        "pub struct Secret {
+    v: int
+}
+
+pub actor Belt {
+    pub fn give() -> Secret
+}
+",
+    );
+    assert!(found.is_empty(), "a `pub` struct crosses: {found:?}");
+}
+
+#[test]
 fn another_toolchain_may_not_take_or_give_a_unique_struct() {
     let found = foreign(
         "pub struct Ticket {

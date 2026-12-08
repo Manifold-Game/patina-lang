@@ -150,7 +150,7 @@ began; over a map it may not (P0819, [Waits and tasks](waits-and-tasks.md)).
 
 `return` leaves the function, with a value when it gives one (`return total`). A body in
 `{ }` gives its result only with `return`: ending it with a bare value is an error, with a
-quick fix (P0308). Early exit is `if … { return }`; there is no `guard`.
+quick fix that adds the `return` (P0319). Early exit is `if … { return }`; there is no `guard`.
 
 ## `fail`
 

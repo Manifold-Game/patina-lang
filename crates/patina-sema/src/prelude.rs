@@ -2693,6 +2693,19 @@ pub fn declare_types_from(
                 .collect::<Vec<_>>()
         })
         .collect();
+    // The mod's own conserved kinds that aren't `pub` (`stock Coins`): a `pub`
+    // signature can't name one either [X4].
+    let private_kinds: Vec<String> = files
+        .iter()
+        .filter(|(file, _)| !file.is_empty() && origin_of(file).is_none())
+        .filter_map(|(_, tree)| ast::SourceFile::cast(tree))
+        .flat_map(|sf| {
+            host.items(sf, KindClass::Conserved)
+                .filter(|c| !c.is_pub())
+                .filter_map(|c| c.name().map(|n| n.text.clone()))
+                .collect::<Vec<_>>()
+        })
+        .collect();
     // What is `pub` is `pub` all the way down [X4], and a `pub` trait's functions
     // take and give only what this compiler can hand to another mod.
     for (file, tree) in files {
@@ -2705,7 +2718,10 @@ pub fn declare_types_from(
         let mut private_named =
             |owner: &str, what: &str, names: Vec<&patina_syntax::SyntaxToken>| {
                 for n in names {
-                    if own_names.contains(&n.text) && !prelude.publics.contains(&n.text) {
+                    let private = (own_names.contains(&n.text)
+                        && !prelude.publics.contains(&n.text))
+                        || private_kinds.contains(&n.text);
+                    if private {
                         diags.push((
                         file.to_string(),
                         Diagnostic::error(
@@ -2931,6 +2947,24 @@ fn private_on_surfaces<'a>(
         let Some(sf) = ast::SourceFile::cast(tree) else {
             continue;
         };
+        // The types the dependency declares and doesn't make `pub`: a surface
+        // another toolchain wrote may name one (P0417), where a Patina mod's own
+        // build would have refused it.
+        let private: Vec<String> = sf
+            .structs()
+            .filter(|x| !x.is_pub())
+            .filter_map(|x| x.name())
+            .chain(sf.enums().filter(|x| !x.is_pub()).filter_map(|x| x.name()))
+            .chain(sf.traits().filter(|x| !x.is_pub()).filter_map(|x| x.name()))
+            .chain(
+                prelude
+                    .words()
+                    .items(sf, KindClass::Conserved)
+                    .filter(|x| !x.is_pub())
+                    .filter_map(|x| x.name()),
+            )
+            .map(|n| n.text.clone())
+            .collect();
         for c in prelude
             .words()
             .items(sf, KindClass::Attached)
@@ -2952,7 +2986,10 @@ fn private_on_surfaces<'a>(
                 };
                 let member = member.map(|n| n.text.as_str()).unwrap_or_default();
                 for t in types.into_iter().flatten() {
-                    if !signature_type(prelude, file, Some(t)).is_error() {
+                    let names_private = names_of([Some(t)])
+                        .iter()
+                        .any(|n| private.contains(&n.text));
+                    if !names_private && !signature_type(prelude, file, Some(t)).is_error() {
                         continue;
                     }
                     let written = t.syntax().text().trim().to_string();

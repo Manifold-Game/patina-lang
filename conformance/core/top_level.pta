@@ -1,5 +1,6 @@
 // A file may declare `fn` and `let` at its top, beside its items; any of the mod's
-// code calls such a function and reads such a constant by its bare name.
+// code calls such a function and reads such a constant by its bare name. Such a
+// function may take any number of values (`..int`) and stand for a closure.
 // run: call Scorer.go
 
 let bonus = 5
@@ -8,9 +9,21 @@ fn doubled(n: int) -> int {
     return n * 2 + bonus - bonus
 }
 
+fn total(values: ..int) -> int {
+    var sum = 0
+    for v in values {
+        sum += v
+    }
+    return sum
+}
+
+fn big(n: int) -> bool => n > 10
+
 actor Scorer {
     fn go() -> int {
         print("doubled 4 is {doubled(4)}, bonus {bonus}")
+        let xs = [1, 20, 2, 30]
+        print("total {total(1, 2, 3)}, {xs.filter(big).count} big")
         return doubled(10) + bonus
     }
 }

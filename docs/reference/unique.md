@@ -87,7 +87,7 @@ a kind of class `conserved` (Manifold's `amount Coins`), and each amount then ha
 | `c.split(n)` | takes `n` out of `c`, giving a new amount |
 | `c.merge(other)` | hands `other` over into `c` |
 | `c.value` | how much it holds, a whole number |
-| `Coins.zero` | an empty amount, where a var holding one starts (P0701) |
+| `Coins.zero` | an empty amount, written only as the starting value of a var that holds one (P0701); in code, `c.split(0)` gives an empty one |
 
 Amounts are whole numbers (P0330), compare with plain numbers, and never do arithmetic:
 `split` and `merge` move value, and the total is the same before and after. An amount is

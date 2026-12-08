@@ -61,7 +61,7 @@ own failure) says why instead, under **No toy example**.
 | [P0218](p02a.md#p0218-min-or-max-is-given-fewer-than-two-numbers) | error | `min` or `max` is given fewer than two numbers | `patina-sema/check.rs` |
 | [P0219](p02a.md#p0219-a-unit-is-named-as-a-teams-kind-the-data-doesnt-declare) | error | A unit is named as a team's kind the data doesn't declare | `patina-sema/items.rs` |
 | [P0220](p02b.md#p0220-add-is-given-something-it-cant-add) | error | `add` is given something it can't add | `patina-sema/check.rs` |
-| [P0221](p02b.md#p0221-print-is-given-something-other-than-one-text) | error | `print` is given something other than one text | `patina-sema/check.rs` |
+| [P0221](p02b.md#p0221-print-is-given-something-other-than-one-string) | error | `print` is given something other than one string | `patina-sema/check.rs` |
 | [P0222](p02b.md#p0222-a-strings-function-is-called-without-what-it-takes) | error | A string's function is called without what it takes | `patina-sema/check.rs` |
 | [P0223](p02b.md#p0223-local-code-or-a-hosts-per-handle-kind-needs-a-dependencys-unit) | error | Local code or a host's per-handle kind needs a dependency's unit | `patina-sema/items.rs` |
 | [P0224](p02b.md#p0224-a-function-is-named-without-a-call-or-a-string-is-used-wrongly) | error | A function is named without a call, or a string is used wrongly | `patina-sema/check.rs` |

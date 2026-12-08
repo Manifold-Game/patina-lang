@@ -358,10 +358,12 @@ toy host's `decisions` test checks every one.
   a read-only look; `remove` takes it out so it can be handed over. <!-- proof: error P0720 -->
 - A value given away in only one branch counts as "might be gone" afterwards. <!-- proof: error P0722 -->
 - A conserved amount is unique, keeps its total through `split` and `merge`, and only
-  appears through `mint` and disappears through `burn`, each with a reason. Amounts
-  compare with plain numbers but never do arithmetic, and are whole numbers. Conserved
-  values are the core's, not a host operation; a host declares which kinds it keeps [A9,
-  O7; the core's since 2026-12-06]. <!-- proof: error P0983 -->
+  appears through `mint` and disappears through `burn`, each with a reason, and is never
+  `destroy`ed (P0727). A mint's reason is fixed text, so a source is named the same each
+  time (P0467). Amounts compare with plain numbers (`vault == 10`) but never do
+  arithmetic, and are whole numbers. Conserved values are the core's, not a host
+  operation; a host declares which kinds it keeps [A9, O7; the core's since 2026-12-06].
+  <!-- proof: error P0983; conformance conformance/core/stocks.pta; error P0467; error P0727 -->
 - `split` of a value the run holds can't fail: asking for more than it holds fails the
   run at the line, with both numbers. `split` of a `var` keeps `fails` [decided by the
   owner, 2026-11-15]. <!-- proof: test crates/patina-ir/tests/proofs_kept.rs::a_runs_split_of_more_than_it_holds_fails_the_run_with_both_numbers; error P0703 -->
@@ -393,7 +395,7 @@ toy host's `decisions` test checks every one.
   `map`; on a tie `max_by` and `min_by` keep the earlier item. There is no built-in
   `sum`. A closure may be kept in a `let`, and a function that takes one value may stand
   for one; a closure can't be passed, returned or kept in a `var` [decided under the
-  owner's delegation, 2026-11-14; decided by the owner, 2026-11-20]. <!-- proof: test crates/patina-ir/tests/lists_values.rs::sort_by_is_stable_and_matches_rust; test crates/patina-ir/tests/ranges.rs::a_kept_closure_and_a_named_function_fit_where_a_closure_does; error P0914 -->
+  owner's delegation, 2026-11-14; decided by the owner, 2026-11-20]. <!-- proof: test crates/patina-ir/tests/lists_values.rs::sort_by_is_stable_and_matches_rust; test crates/patina-ir/tests/ranges.rs::a_kept_closure_and_a_named_function_fit_where_a_closure_does; error P0914; conformance conformance/core/top_level.pta -->
 - Closures compute a value and nothing else. They can't `wait` or assign to variables
   outside themselves (they may call functions). There is no `each`: to do something to
   every item, use `for`. <!-- proof: conformance conformance/core/mistakes/closure_wrong_type.pta; error P0822 -->
@@ -405,9 +407,11 @@ toy host's `decisions` test checks every one.
   character at index `i` from 0 [decided by the owner, 2026-11-20 and 2026-12-05]. <!-- proof: test crates/patina-ir/tests/strings.rs::every_operation_agrees_with_rusts_strings; test crates/patina-ir/tests/strings.rs::any_bytes_are_read_inside_and_never_trap; test crates/patina-ir/tests/strings.rs::a_string_is_asked_in_its_own_words; test crates/patina-ir/tests/strings.rs::each_operation_on_cases_picked_by_hand; test crates/patina-fuzz/tests/regressions.rs::a_string_is_indexed_by_character_on_every_path; error P0918 -->
 - A list is written out anywhere and is kept: in a `var`, across a `wait`, and handed to
   a task, and in a struct's field built in code. A kept list holds at most 65,536 items. A `..T` parameter (`fn min(values:
-  ..int)`) is a list of its arguments, taken by a unit's and a struct's functions only
-  [decided under the owner's delegation, 2026-11-14 and 2026-11-16; decided by the
-  owner, 2026-11-20]. <!-- proof: test crates/patina-ir/tests/variadics.rs::values_given_bare_are_the_list_inside; error P0319; conformance conformance/core/struct_fields.pta -->
+  ..int)`) is a list of its arguments, taken by the mod's own functions only: a top-level one, a
+  unit's and a struct's; a handler, an event, a request, an enum's case and a trait's
+  function take each value by name [decided under the owner's delegation, 2026-11-14 and
+  2026-11-16; decided by the owner, 2026-11-20; top-level functions under the owner's
+  delegation, 2026-12-08]. <!-- proof: test crates/patina-ir/tests/variadics.rs::values_given_bare_are_the_list_inside; error P0319; conformance conformance/core/struct_fields.pta; conformance conformance/core/top_level.pta -->
 - `xs[i]` counts from 0 and gives a `T?`, `none` outside the list. `xs[i] = v` and
   `insert(v, at: i)` fail the run at the line when the place is outside the list;
   `remove(at: i)` gives the item, or `none`. A list changes by `add`, `insert`,

@@ -4660,21 +4660,12 @@ impl Cx<'_> {
         }
         let before = self.diags.len();
         let receiver = self.receiver(b);
-        // `pumps.Element.frost` where `pumps` is nothing: a type of a mod this one
-        // doesn't depend on (P0608, independent audit, 2026-12-05, finding 20).
         if let AK::Field {
             base: Some(bb),
             name: Some(tn),
         } = b.kind()
-            && tn.text.starts_with(|c: char| c.is_ascii_uppercase())
-            && let AK::Name(q) = bb.kind()
-            && self.cx.prelude.mods_written(&q.text).is_empty()
         {
-            for d in &mut self.diags[before..] {
-                if d.code == "P0203" && d.range == q.range {
-                    *d = crate::items::no_dependency(self.cx.prelude, q);
-                }
-            }
+            self.unknown_mod(bb, tn, before);
         }
         let said = self.diags.len();
         let out = self.chained(b, receiver, n, None, range, How::default());
@@ -8949,8 +8940,8 @@ impl Cx<'_> {
             };
         }
         let args = call.unwrap_or(&[]);
-        // A closure kept in a `let`, or a function of the unit, named where
-        // the closure goes [T2; lang-core-1].
+        // A closure kept in a `let`, or a function of the unit or of the top of a
+        // file, named where the closure goes [T2; lang-core-1; D4].
         if let [one] = args
             && one.label().is_none()
             && let Some(v) = one.value()
@@ -8960,7 +8951,7 @@ impl Cx<'_> {
                 Some(id) if self.kept.iter().any(|(k, _)| *k == id) => {
                     return self.list_fn_kept(list, kind, n, id, range);
                 }
-                None if self.unit.func(&t.text).is_some() => {
+                None if self.unit.func(&t.text).is_some() || self.top_fn(&t.text).is_some() => {
                     return self.list_fn_named(list, kind, n, t, range);
                 }
                 _ => {}
@@ -9129,9 +9120,9 @@ impl Cx<'_> {
         out
     }
 
-    /// A function of the unit given to a list function by its name
-    /// (`foes.filter(is_weak)`): the closure that calls it with each item, its
-    /// parameter's name the function's own [T2; lang-core-1].
+    /// A function of the unit, or of the top of a file, given to a list function by
+    /// its name (`foes.filter(is_weak)`): the closure that calls it with each item,
+    /// its parameter's name the function's own [T2; lang-core-1; D4].
     #[inline(never)]
     fn list_fn_named(
         &mut self,
@@ -9141,9 +9132,14 @@ impl Cx<'_> {
         t: &SyntaxToken,
         range: TextRange,
     ) -> Expr {
+        // The unit's own is closer than the top of the files' [D4].
         let params: Vec<String> = self
             .unit
             .func(&t.text)
+            .or_else(|| {
+                self.top_fn(&t.text)
+                    .and_then(|ci| self.cx.units[ci].func(&t.text))
+            })
             .map(|(_, f)| f.params.iter().map(|p| p.name.clone()).collect())
             .unwrap_or_default();
         let [pname] = params.as_slice() else {
@@ -11294,10 +11290,26 @@ impl Cx<'_> {
                     None,
                 ),
                 ("value", false) if am.is_some() => (ConservedUse::Value, vec![], Ty::Int, None),
+                // A counted value leaves by a burn with its reason, or handed on;
+                // never destroyed [O7; unique.md].
+                ("destroy", true) => {
+                    let what = self.a(receiver.ty);
+                    let host = self.noun("host");
+                    self.report(diag(|| {
+                        Diagnostic::error(
+                            "P0727",
+                            n.range,
+                            format!("this is {what}, which the {host} keeps count of: it can't be destroyed"),
+                        )
+                        .help("burn it with a reason, `burn(reason: \"…\")`, or hand it on")
+                    }));
+                    return error_expr(range);
+                }
                 _ => {
-                    let name = am.map_or("an ItemStack".to_string(), |am| {
-                        self.cx.conserved[am as usize].clone()
-                    });
+                    let name = match am {
+                        Some(am) => self.cx.conserved[am as usize].clone(),
+                        None => self.a(receiver.ty),
+                    };
                     self.report(diag(|| {
                         Diagnostic::error("P0206", n.range, format!("{name} has no `{}`", n.text))
                             .help("an amount can `merge`, `split`, `burn` and read its `value`")
@@ -12331,6 +12343,23 @@ impl Cx<'_> {
         out.push(e);
     }
 
+    /// `pumps.Element` where `pumps` is nothing (`base.member`, read as a value in
+    /// `pumps.Element.frost` or `pumps.Pos(x: 1)`): a type of a mod this one doesn't
+    /// depend on, so `base`'s P0203 since `before` becomes P0608 at the mod's name (independent
+    /// audits, 2026-12-05 finding 20 and 2026-12-08 D27).
+    fn unknown_mod(&mut self, base: ast::Expr<'_>, member: &SyntaxToken, before: usize) {
+        if member.text.starts_with(|c: char| c.is_ascii_uppercase())
+            && let AK::Name(q) = base.kind()
+            && self.cx.prelude.mods_written(&q.text).is_empty()
+        {
+            for d in &mut self.diags[before..] {
+                if d.code == "P0203" && d.range == q.range {
+                    *d = crate::items::no_dependency(self.cx.prelude, q);
+                }
+            }
+        }
+    }
+
     /// `callee(args)`. What is called is worked out in a function of its own; only
     /// the kinds of call are told apart here (call K).
     fn call(
@@ -12359,7 +12388,9 @@ impl Cx<'_> {
                 if self.member_through_self(base, name) {
                     return error_expr(range);
                 }
+                let before = self.diags.len();
                 let receiver = self.receiver(base);
+                self.unknown_mod(base, name, before);
                 self.chained(base, receiver, name, Some(args), range, how)
             }
             Callee::OptMethod(base, name) => self.opt_call(base, name, args, range, how),
@@ -13866,6 +13897,7 @@ impl Cx<'_> {
         );
         let mut checked = self.args("mint", &params, args, range);
         self.counting = before;
+        self.mint_reason(args);
         if checked.len() < 2 {
             return error_expr(range);
         }
@@ -13903,22 +13935,7 @@ impl Cx<'_> {
             return error_expr(range);
         };
         if m.text == "mint" {
-            for a in args {
-                if a.label().is_some_and(|l| l.text == "reason")
-                    && let Some(v) = a.value()
-                    && !self.fixed_text(v)
-                {
-                    let at = v.range();
-                    self.report(diag(|| {
-                        Diagnostic::error(
-                            "P0467",
-                            at,
-                            "a mint's reason is fixed text: a literal or a setting",
-                        )
-                        .help("the economy report names each source by its reason: write it out, as `reason: \"nightbloom picked\"`")
-                    }));
-                }
-            }
+            self.mint_reason(args);
         }
         let receiver = Box::new(Expr {
             kind: ExprKind::Error,
@@ -13997,6 +14014,27 @@ impl Cx<'_> {
 
     /// Whether `v` is fixed text: a string literal with nothing worked into it, or
     /// a setting.
+    /// P0467 at a mint's reason that isn't fixed text: a mint of a conserved kind
+    /// (`Coins.mint`) or of a host's unique layout alike.
+    fn mint_reason(&mut self, args: &[ast::Arg<'_>]) {
+        for a in args {
+            if a.label().is_some_and(|l| l.text == "reason")
+                && let Some(v) = a.value()
+                && !self.fixed_text(v)
+            {
+                let at = v.range();
+                self.report(diag(|| {
+                    Diagnostic::error(
+                        "P0467",
+                        at,
+                        "a mint's reason is fixed text: a literal or a setting",
+                    )
+                    .help("each source is named by its reason: write it out, as `reason: \"found in the well\"`")
+                }));
+            }
+        }
+    }
+
     fn fixed_text(&self, v: ast::Expr<'_>) -> bool {
         match v.kind() {
             AK::Literal(t) => t.kind == SyntaxKind::Str && !t.text.contains('{'),
@@ -14961,6 +14999,14 @@ impl Cx<'_> {
         op_range: TextRange,
         range: TextRange,
     ) -> Expr {
+        // An amount compares with a plain number, by how much it holds, as the
+        // ordering does [O7].
+        if matches!(a.ty, Ty::Conserved(_)) && b.ty == Ty::Int {
+            a = Box::new(self.conserved_value(*a));
+        }
+        if matches!(b.ty, Ty::Conserved(_)) && a.ty == Ty::Int {
+            b = Box::new(self.conserved_value(*b));
+        }
         let ok = a.ty.fits(b.ty) || b.ty.fits(a.ty) || {
             self.coerce_zero(&mut b, a.ty) || self.coerce_zero(&mut a, b.ty)
         };
