@@ -340,10 +340,10 @@ fn judge(ex: &Example, b: &Build) -> Option<String> {
     }
 }
 
-/// Nouns of Manifold's games that the toy has no word for: a core message on the
-/// toy names its things in the toy's words or the core's neutral ones (`unit`,
-/// `entity`, `host`), so one of these in what a diagnostic says is a noun the core
-/// wrote in for one host (the independent audit of 2026-12-08, D18). A word the
+/// Nouns of Manifold's games that the toy and the net host have no word for: a core
+/// message on either names its things in that host's words or the core's neutral ones
+/// (`unit`, `entity`, `host`), so one of these in what a diagnostic says is a noun the
+/// core wrote in for one host (the independent audit of 2026-12-08, D18). A word the
 /// example's own text uses (a struct it calls `Player`) is its writer's, not the
 /// core's.
 const OTHER_HOSTS_NOUNS: &[&str] = &[
@@ -385,7 +385,7 @@ fn other_hosts_noun(ex: &Example, d: &patina_sema::Diagnostic) -> Option<String>
         for word in OTHER_HOSTS_NOUNS {
             if has_word(&lower, word) && !has_word(&own, word) {
                 return Some(format!(
-                    "{} says `{word}`, which the toy has no word for: {text:?}",
+                    "{} says `{word}`, which the host it is built on has no word for: {text:?}",
                     d.code
                 ));
             }

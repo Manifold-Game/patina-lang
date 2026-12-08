@@ -4363,12 +4363,14 @@ fn needs_and_events(
                         "P0478",
                         h.event_range,
                         format!(
-                            "a block hears only the events it raises on its own cells, not `{}`",
+                            "{} hears only the events it raises on its own cells, not `{}`",
+                            crate::surface::a(c.noun(prelude)),
                             h.event
                         ),
                     )
                     .help(format!(
-                        "hear it in a component, or raise an event of `{}`'s own on the cell",
+                        "hear it in {}, or raise an event of `{}`'s own on the cell",
+                        crate::surface::a(prelude.words().noun("holder")),
                         c.name
                     )),
                 ));
@@ -7099,7 +7101,8 @@ pub(crate) fn no_group_kind(
         ),
     )
     .help(format!(
-        "a {word}'s kind is its component, keyed like it: declare `data/{files}/{file}.ron` with `id: \"{key}\"`"
+        "a {word}'s kind is its {}, keyed like it: declare `data/{files}/{file}.ron` with `id: \"{key}\"`",
+        prelude.words().noun("holder")
     ))
 }
 
@@ -9309,7 +9312,7 @@ fn call_sig(
             (0, None) => cx.prelude.narrowed(),
             (0, Some(t)) if t.is_narrowed() => t,
             (0, Some(_)) => {
-                diags.push(call_sender(&name.text, at));
+                diags.push(call_sender(cx.prelude, &name.text, at));
                 Ty::Error
             }
             (_, Some(t)) if call_plain(t) || call_place(t) => t,
@@ -9401,7 +9404,7 @@ fn call_sig(
         });
     }
     if params.is_empty() {
-        diags.push(call_sender(&name.text, range));
+        diags.push(call_sender(cx.prelude, &name.text, range));
     }
     Some(HandlerSig {
         event: event.clone(),
@@ -9421,13 +9424,17 @@ fn call_sig(
     })
 }
 
-/// A request's first parameter is not who sent it.
-fn call_sender(name: &str, at: TextRange) -> Diagnostic {
+/// A request's first parameter is not who sent it: a value of the host's narrowed
+/// handle type, named by the host's prelude.
+fn call_sender(prelude: &HostPrelude, name: &str, at: TextRange) -> Diagnostic {
+    let who = type_name(prelude, prelude.narrowed());
+    let param = snake(&who);
     Diagnostic::error(
         "P0513",
         at,
         format!(
-            "a request's first value is the player who sent it: `on request {name}(player: Player, …)`"
+            "a request's first value is who sent it, {}: `on request {name}({param}: {who}, …)`",
+            a_type(prelude, prelude.narrowed())
         ),
     )
 }
