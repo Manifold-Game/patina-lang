@@ -148,7 +148,7 @@ pub struct Stub<'h> {
     /// How many of [`Stub::spawned`] there were at each open nested run's begin: a
     /// task started inside a call that can fail joins its transaction, and is
     /// dropped when it fails (`docs/decisions.md`, Failure).
-    spawn_marks: Vec<usize>,
+    start_marks: Vec<usize>,
     /// The keys of the events the pause being built waits for.
     pub(crate) waiting: Vec<i64>,
     /// The event the task being resumed was woken by: its key, and where its bytes
@@ -574,7 +574,7 @@ impl Host for Stub<'_> {
             // A nested run's marks: a scripted host that keeps state of its own
             // hears them too, so a failed run undoes what it did there [A2].
             Inst::RunBegin => {
-                self.spawn_marks.push(self.spawned.len());
+                self.start_marks.push(self.spawned.len());
                 self.event("run_begin", args);
                 if let Some(h) = self.hook.as_mut() {
                     h("run_begin", args, mem);
@@ -582,7 +582,7 @@ impl Host for Stub<'_> {
                 Ok(vec![])
             }
             Inst::RunEnd { .. } => {
-                let mark = self.spawn_marks.pop().unwrap_or(0);
+                let mark = self.start_marks.pop().unwrap_or(0);
                 if args.first().is_some_and(|ok| ok.i32() == 0) {
                     self.spawned.truncate(mark);
                 }
@@ -765,7 +765,7 @@ impl<'m> World<'m> {
             cancelling: false,
             wake: (-1, 0),
             spawned: Vec::new(),
-            spawn_marks: Vec::new(),
+            start_marks: Vec::new(),
             waiting: Vec::new(),
             woke: None,
             next_task: 0,
