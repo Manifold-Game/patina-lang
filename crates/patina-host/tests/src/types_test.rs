@@ -153,34 +153,36 @@ fn a_type_section_reads_its_trait_limits_and_its_data_script_type() {
           "handles": { "Actor": "carrier", "Pilot": "narrowed" },
           "narrow": "toy.find_pilot",
           "traits": { "Gait": { "bytes": 32 }, "Mark": {} },
-          "script": { "name": "Rule", "global": "stage", "takes": "Pilot" }
+          "script": { "name": "Rule", "takes": "Pilot" },
+          "roles": { "place": "Spot", "cell": "Tile" },
+          "type_calls": ["Deck"]
         }"#,
     )
     .expect("a type section");
     assert_eq!(t.traits["Gait"].bytes, Some(32));
     assert_eq!(t.traits["Mark"].bytes, None);
-    let s = t.script.expect("a data script type");
-    assert_eq!(
-        (s.name.as_str(), s.global.as_str(), s.takes.as_str()),
-        ("Rule", "stage", "Pilot")
-    );
+    let s = t.script.as_ref().expect("a data script type");
+    assert_eq!((s.name.as_str(), s.takes.as_str()), ("Rule", "Pilot"));
+    assert_eq!(t.type_for(crate::roles::TypeRole::Place), Some("Spot"));
+    assert_eq!(t.type_for(crate::roles::TypeRole::Cell), Some("Tile"));
+    assert_eq!(t.type_for(crate::roles::TypeRole::Area), None);
+    assert!(t.type_calls.contains("Deck") && t.type_calls.len() == 1);
     // A host that declares none has neither.
     let none = read("{}").expect("an empty section");
-    assert!(none.traits.is_empty() && none.script.is_none());
+    assert!(none.traits.is_empty() && none.script.is_none() && none.roles.is_empty());
 }
 
 #[test]
-fn a_trait_limit_is_a_count_and_a_data_script_type_names_all_three() {
+fn a_trait_limit_is_a_count_a_data_script_type_names_both_and_a_role_is_known() {
     for (text, says) in [
         (r#"{ "traits": { "Gait": { "bytes": -1 } } }"#, "is a count"),
         (
             r#"{ "traits": { "Gait": { "bytes": "64" } } }"#,
             "is a count",
         ),
-        (
-            r#"{ "script": { "name": "Rule", "takes": "Pilot" } }"#,
-            "names its `global`",
-        ),
+        (r#"{ "script": { "name": "Rule" } }"#, "names its `takes`"),
+        (r#"{ "roles": { "spot": "Spot" } }"#, "has no role `spot`"),
+        (r#"{ "roles": { "place": 3 } }"#, "is not a name"),
     ] {
         let err = read(text).expect_err(text);
         assert!(err.contains(says), "{text}: {err}");

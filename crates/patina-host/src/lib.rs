@@ -14,6 +14,7 @@ pub mod description;
 pub mod events;
 pub mod groups;
 pub mod lowering;
+pub mod roles;
 pub mod schema;
 pub mod surface;
 pub mod types;

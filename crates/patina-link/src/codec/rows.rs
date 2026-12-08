@@ -672,7 +672,7 @@ fn strings_in(ty: Ty) -> Vec<usize> {
 /// Where a stack is among a value's flat values, when the value holds one.
 fn stack_kind(ty: Ty) -> Option<usize> {
     match ty {
-        Ty::Host(h) if h.repr.is_layout("stack") => Some(0),
+        t @ Ty::Host(_) if t.is_counted_kind() => Some(0),
         Ty::Struct(s) => {
             let mut at = 0;
             for (_, t) in &s.fields {

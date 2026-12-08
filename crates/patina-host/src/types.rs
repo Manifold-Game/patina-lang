@@ -18,7 +18,8 @@
 //!   "crossing": ["Badge"],
 //!   "lasting": { "Badge": "saved" },
 //!   "traits": { "Gait": { "bytes": 32 } },
-//!   "script": { "name": "Rule", "global": "stage", "takes": "Pilot" }
+//!   "script": { "name": "Rule", "takes": "Pilot" },
+//!   "roles": { "place": "Spot" }
 //! }
 //! ```
 //!
@@ -71,6 +72,10 @@ pub struct TypeSurface {
     /// `wire` instead ([`FlatDecl::wire`]). A name no `handle` type of the prelude has
     /// names nothing (a prelude a host trims for a test may leave the type out).
     pub crossing: BTreeSet<String>,
+    /// The prelude's types whose functions code calls on the type itself, by its
+    /// name (`"type_calls": ["Loot"]`: `Loot.roll(…)`), beside a unique layout's
+    /// (`ItemStack.mint(…)`).
+    pub type_calls: BTreeSet<String>,
     /// How long a `handle` type's value lasts, where the host says
     /// (`"lasting": { "ItemId": "session", "WorldSpace": "saved" }`): what a unit's
     /// var may keep of it ([`Lasting`]). A handle it doesn't name is one machine's.
@@ -81,6 +86,10 @@ pub struct TypeSurface {
     /// The type a mod's data files name one of its functions by, when the host has
     /// one ([`ScriptDecl`]; Manifold's `Script`). None: no data names a function.
     pub script: Option<ScriptDecl>,
+    /// The roles the prelude's types play, each role's key with the type's name
+    /// (`"roles": { "place": "Vec3", "cell": "BlockPos" }`;
+    /// [`crate::roles::TypeRole`]).
+    pub roles: BTreeMap<String, String>,
 }
 
 /// What a host says of one of its prelude's traits.
@@ -94,9 +103,10 @@ pub struct TraitDecl {
 }
 
 /// The type a mod's data files name one of its functions by (`"script": { "name":
-/// "Script", "global": "world", "takes": "Player" }`): a field of this type in a
-/// data kind's struct is written `Script("world.Homes.has_bed")`, the function
-/// `has_bed` of the unit `Homes` on the carrier of the host's global `world`, and
+/// "Script", "takes": "Player" }`): a field of this type in a data kind's struct is
+/// written `Script("world.Homes.has_bed")`, the function `has_bed` of the unit
+/// `Homes` on the carrier of the host's world (the global whose role is
+/// [`crate::roles::GlobalRole::World`]), and
 /// code calls the field with one value of the type `takes` for a `bool`
 /// (`condition(player)`). A name the mod's units don't answer to is the host's
 /// to call, in the mod whose data wrote it.
@@ -105,9 +115,6 @@ pub struct ScriptDecl {
     /// The type's name, as data and code write it (`Script`). A mod's own type of
     /// the name hides it.
     pub name: String,
-    /// The host's global whose carrier holds the units a name finds (`world`): a
-    /// name is written `<global>.<Unit>.<function>`.
-    pub global: String,
     /// The type of the one value a call is given (`Player`): a handle the profile
     /// declares, or a type of the prelude.
     pub takes: String,
@@ -244,6 +251,11 @@ impl TypeSurface {
         self.handle(name).is_some() || self.clock.as_deref() == Some(name)
     }
 
+    /// The name of the prelude's type that plays `role`, if one does.
+    pub fn type_for(&self, role: crate::roles::TypeRole) -> Option<&str> {
+        self.roles.get(role.key()).map(String::as_str)
+    }
+
     /// Whether `unit` is a host unit counting ticks.
     pub fn is_ticks(&self, unit: &str) -> bool {
         self.units.get(unit) == Some(&UnitDecl::Ticks)
@@ -284,18 +296,8 @@ impl TypeSurface {
             };
             out.units.insert(word, unit);
         }
-        match t.get("crossing") {
-            None | Some(Json::Null) => {}
-            Some(Json::Array(names)) => {
-                for n in names {
-                    let n = n.as_str().ok_or_else(|| {
-                        format!("surface: `types`: `crossing` is a list of type names, not {n}")
-                    })?;
-                    out.crossing.insert(n.to_string());
-                }
-            }
-            Some(_) => return Err("surface: `types`: `crossing` is a list of type names".into()),
-        }
+        out.crossing = type_names(t, "crossing")?;
+        out.type_calls = type_names(t, "type_calls")?;
         for (name, v) in object(t, "lasting")? {
             let lasting = match v.as_str() {
                 Some("machine") => Lasting::Machine,
@@ -329,11 +331,11 @@ impl TypeSurface {
                 };
                 out.script = Some(ScriptDecl {
                     name: field("name")?,
-                    global: field("global")?,
                     takes: field("takes")?,
                 });
             }
         }
+        out.roles = crate::roles::read(t.get("roles"), &crate::roles::type_keys(), "types.roles")?;
         out.validate()?;
         Ok(out)
     }
@@ -523,3 +525,21 @@ fn object(t: &Json, key: &str) -> Result<Vec<(String, Json)>, String> {
 #[cfg(test)]
 #[path = "../tests/src/types_test.rs"]
 mod tests;
+
+/// A list of type names in the type section (`"crossing": ["ItemId"]`).
+fn type_names(t: &Json, key: &str) -> Result<BTreeSet<String>, String> {
+    let mut out = BTreeSet::new();
+    match t.get(key) {
+        None | Some(Json::Null) => {}
+        Some(Json::Array(names)) => {
+            for n in names {
+                let n = n.as_str().ok_or_else(|| {
+                    format!("surface: `types`: `{key}` is a list of type names, not {n}")
+                })?;
+                out.insert(n.to_string());
+            }
+        }
+        Some(_) => return Err(format!("surface: `types`: `{key}` is a list of type names")),
+    }
+    Ok(out)
+}

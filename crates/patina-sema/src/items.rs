@@ -367,6 +367,10 @@ pub struct UpgradeSig {
     /// with the type it had in the newest earlier version that saved it. The build
     /// fills it from its shape ledger; empty until then.
     pub old_fields: Vec<(String, Ty)>,
+    /// The vars an older copy has that an upgrade can't read, each with the type
+    /// the newest earlier version that saved it wrote in the ledger (`[int]`): a
+    /// list, a map, an optional, a handle. Filled with [`UpgradeSig::old_fields`].
+    pub old_unread: Vec<(String, String)>,
     /// The old fields its body reads (`old.phase`), each once. The build fills it
     /// once the body is checked; empty until then [versioning-2].
     pub reads: Vec<String>,
@@ -1074,7 +1078,7 @@ pub fn held_calls(files: &[(&str, &SyntaxNode)], prelude: &HostPrelude, units: &
             {
                 continue;
             }
-            for (body, holders) in made_carriers(c, &prelude.carrier_makers()) {
+            for (body, holders) in made_carriers(prelude, c, &prelude.carrier_makers()) {
                 let on = |e: ast::Expr<'_>| matches!(e.kind(), ExprKind::Name(x) if holders.contains(&x.text.as_str()));
                 for node in body.descendants() {
                     let Some(st) = ast::ExprStmt::cast(node) else {
@@ -1254,12 +1258,20 @@ pub fn held_calls(files: &[(&str, &SyntaxNode)], prelude: &HostPrelude, units: &
 /// (`made = foe`). A predicted handler's names count too: it can spawn only in
 /// `server { }`, and the checker holds nothing outside it.
 fn made_carriers<'a>(
+    prelude: &HostPrelude,
     c: ast::KindItem<'a>,
     makers: &[(&str, &str)],
 ) -> Vec<(&'a SyntaxNode, Vec<&'a str>)> {
-    // An entity's type as written: `Entity` or `Entity with …`, not optional.
+    // A carrier's type as written: the host's carrier handle (`Entity`, or an alias
+    // of it) or `Entity with …`, not optional.
     let entity = |t: Option<ast::TypeRef<'_>>| {
-        t.is_some_and(|t| !t.optional() && t.name().is_some_and(|n| n.text == "Entity"))
+        t.is_some_and(|t| {
+            !t.optional()
+                && t.name().is_some_and(|n| {
+                    prelude.surface.types.handle(&n.text).map(|(_, r)| r)
+                        == Some(patina_host::types::HandleRole::Carrier)
+                })
+        })
     };
     // The unit's `Entity` vars.
     let vars: Vec<&str> = c
@@ -2020,7 +2032,7 @@ pub fn placed_things(prelude: &HostPrelude, units: &mut [UnitSig]) {
         .filter(|c| c.is_attached())
         .map(|c| c.name.clone())
         .collect();
-    let marker = prelude.host_ty("Marker");
+    let marker = prelude.role_ty(patina_host::roles::TypeRole::Marker);
     for c in units {
         for s in &mut c.settings {
             s.carries = s.named.as_ref().is_some_and(|n| names.contains(&n.0));
@@ -2942,6 +2954,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                         keyword_range,
                         member_index,
                         old_fields: Vec::new(),
+                        old_unread: Vec::new(),
                         reads: Vec::new(),
                         again: false,
                     });
@@ -6482,7 +6495,12 @@ fn setting_sig_in(
             // such a unit is checked with the whole mod in view. One that may
             // be `none` is refused as a host's placed thing is (`let hill: Zone?`,
             // base-logic's `Zone` since ladder-on-base 2).
-            None if s.init().is_none() && cx.prelude.host_ty("Marker").is_some() => {
+            None if s.init().is_none()
+                && cx
+                    .prelude
+                    .role_ty(patina_host::roles::TypeRole::Marker)
+                    .is_some() =>
+            {
                 if t.optional() {
                     diags.push(
                         Diagnostic::error(
@@ -6497,7 +6515,7 @@ fn setting_sig_in(
                     );
                 }
                 named = Some((tn.text.clone(), tn.range));
-                cx.prelude.host_ty("Marker")
+                cx.prelude.role_ty(patina_host::roles::TypeRole::Marker)
             }
             None => {
                 diags.push(Diagnostic::error(
@@ -6545,8 +6563,7 @@ fn setting_sig_in(
             public: s.is_pub(),
             // A team's lasting id is kept as a placed thing's is, but no editor
             // places a team.
-            placed: !matches!(ty, Ty::Host(h)
-                if cx.prelude.types.get(h.id as usize).is_some_and(|t| t.name == "Team")),
+            placed: cx.prelude.role_ty(patina_host::roles::TypeRole::Group) != Some(ty),
             was: s.was().iter().map(|t| t.text.clone()).collect(),
         });
     }
@@ -8541,20 +8558,21 @@ fn handler_sig(
         },
         _ => (words, event_name),
     };
-    // `on settings_changed` [dec:71-76] is heard for the unit's own settings:
-    // one with none hears nothing.
+    // The host's event for a tuned setting (Manifold's `on settings_changed`)
+    // [dec:71-76] is heard for the unit's own settings: one with none hears nothing.
     if let [_] = words.as_slice()
-        && event_name == "settings_changed"
+        && let Some(changed) = prelude
+            .surface
+            .event_for(patina_host::roles::EventRole::SettingsChanged)
+        && event_name == changed
         && sig.settings.is_empty()
-        && prelude.event("settings_changed").is_some()
+        && prelude.event(changed).is_some()
     {
         diags.push(
             Diagnostic::error(
                 "P0501",
                 range,
-                format!(
-                    "`{unit}` has no settings, so `settings_changed` never comes"
-                ),
+                format!("`{unit}` has no settings, so `{changed}` never comes"),
             )
             .help(format!(
                 "{} hears it when one of its own `let` settings is tuned, reset, given a new default or cleared",

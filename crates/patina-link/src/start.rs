@@ -129,7 +129,7 @@ pub fn cells(
         }
         // A place setting, `Vec3(x:, y:, z:)`: its three axes in metres, in the
         // entity's frame [A2; the owner's decision, 2026-12-05].
-        (Ty::Host(h), Const::Struct(axes)) if h.repr.is_layout("point") && axes.len() == 3 => {
+        (t @ Ty::Host(_), Const::Struct(axes)) if t.is_float_vector() && axes.len() == 3 => {
             let mut v = Vec::new();
             for c in axes {
                 v.extend(cells(Ty::Distance, c, text)?);
@@ -355,7 +355,7 @@ fn encode_cells(ty: Ty, cells: &[Cell], k: &mut usize, out: &mut Vec<u8>) -> Res
                 encode_cells(*t, cells, k, out)?;
             }
         }
-        Ty::Host(h) if h.repr.is_layout("point") => {
+        t @ Ty::Host(_) if t.is_float_vector() => {
             for _ in 0..3 {
                 let Some(Cell::F64(bits)) = cells.get(*k) else {
                     return Err(short());

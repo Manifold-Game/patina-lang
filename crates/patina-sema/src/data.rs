@@ -934,7 +934,11 @@ impl Cx<'_> {
     /// A data script's name as data writes one, for a message:
     /// `world.Homes.has_bed` on a host whose global is `world`.
     fn script_example(&self) -> String {
-        let global = self.prelude.script().map_or("", |d| d.global.as_str());
+        let global = self
+            .prelude
+            .surface
+            .global_for(patina_host::roles::GlobalRole::World)
+            .unwrap_or("");
         format!("{global}.Homes.has_bed")
     }
 
@@ -1626,7 +1630,7 @@ impl Cx<'_> {
 
     /// A field of the host's data script type ([`HostPrelude::script`]):
     /// `Script("world.Homes.has_bed")`, a unit's function on the carrier of the
-    /// host's global, whose name is checked once the units are known [Q1].
+    /// host's world, whose name is checked once the units are known [Q1].
     fn script(&mut self, v: &Node, ty: Ty, field: &str, held_by: Option<&(String, String)>) {
         match (ty, &v.value) {
             (Ty::Opt(_), Value::Ident(n)) if n == "None" => {}
@@ -1666,7 +1670,13 @@ impl Cx<'_> {
                 let (ty, global) = self
                     .prelude
                     .script()
-                    .map(|d| (d.name.clone(), d.global.clone()))
+                    .map(|d| {
+                        let world = self
+                            .prelude
+                            .surface
+                            .global_for(patina_host::roles::GlobalRole::World);
+                        (d.name.clone(), world.unwrap_or("").to_string())
+                    })
                     .unwrap_or_default();
                 let holder = self.prelude.words().noun("holder");
                 let msg = format!(
@@ -1720,7 +1730,7 @@ pub fn script_shaped(f: &crate::items::FnSig, takes: Ty) -> bool {
 }
 
 /// The functions a data script value can be in a run of this build: each name the
-/// mod's data writes (`world.Homes.has_bed`, under the host's global) that is one of
+/// mod's data writes (`world.Homes.has_bed`, under the host's world) that is one of
 /// its own units' functions shaped as a script ([`script_shaped`]), as `(name, unit,
 /// function)` by index,
 /// in name order, once each. What code calls a `Script` with is one of these, or a
@@ -1732,13 +1742,18 @@ pub fn script_targets(
     units: &[crate::items::UnitSig],
 ) -> Vec<(String, usize, usize)> {
     let mut out: Vec<(String, usize, usize)> = Vec::new();
-    let Some(decl) = prelude.script() else {
+    let (Some(_), Some(world)) = (
+        prelude.script(),
+        prelude
+            .surface
+            .global_for(patina_host::roles::GlobalRole::World),
+    ) else {
         return out;
     };
     let takes = prelude.script_takes();
     for written in names {
         let Some((comp, name)) = written
-            .strip_prefix(decl.global.as_str())
+            .strip_prefix(world)
             .and_then(|r| r.strip_prefix('.'))
             .and_then(|r| r.split_once('.'))
         else {
@@ -1768,7 +1783,7 @@ pub fn script_targets(
 /// What calling a data script value is in a run (`condition(player)`): the value's
 /// name, held in local `name`, against each of `targets` ([`script_targets`]) in
 /// turn; the one it is, called on the carrier of the host's global
-/// ([`patina_host::types::ScriptDecl::global`]) with the value in local `arg`, as
+/// (its world, [`patina_host::roles::GlobalRole::World`]) with the value in local `arg`, as
 /// `world.Homes.has_bed(player)` would be. A name none of them is goes to the host
 /// ([`crate::thir::ExprKind::ScriptCall`]): a name another mod's data wrote, keyed by
 /// that mod (`<mod>::world.Farm.ripe`), is that mod's function, which the host calls
@@ -1783,7 +1798,8 @@ pub fn script_call(
     at: TextRange,
 ) -> Option<crate::thir::Expr> {
     use crate::thir::{BinOp, Expr, ExprKind};
-    let world = prelude.global(&prelude.script()?.global)?;
+    prelude.script()?;
+    let world = prelude.global_for(patina_host::roles::GlobalRole::World)?;
     let takes = prelude.script_takes();
     let carrier = prelude.member(world.result, "carrier")?;
     let expr = |kind, ty| Expr {

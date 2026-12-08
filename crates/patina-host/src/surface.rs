@@ -115,6 +115,17 @@ pub struct SurfaceProfile {
     /// attached units declares and raises on the scope's carrier. The checker finds
     /// which unit's it is once every unit is known.
     pub scopes: Vec<String>,
+    /// The roles the prelude's globals play, each role's key with the global's name
+    /// (`"globals": { "world": "world", "data": "data" }`; [`crate::roles::GlobalRole`]).
+    pub globals: BTreeMap<String, String>,
+    /// A host part's event code may wait for, with the host event that wakes the
+    /// wait (`"part_waits": { "PathFollower.arrived": "Entity.path_done" }`). Every
+    /// other event of a part is heard by a handler, not waited for (P0820).
+    pub part_waits: BTreeMap<String, String>,
+    /// Which of the prelude's events plays each role the core's rules name, by the
+    /// role's key (`"event_roles": { "settings_changed": "settings_changed" }`;
+    /// [`crate::roles::EventRole`]).
+    pub event_roles: BTreeMap<String, String>,
 }
 
 /// One surface mark: a comment (`// <word>`) the host's dialect puts after an
@@ -701,6 +712,13 @@ impl SurfaceProfile {
         p.written_as = string_map(root, "written_as", "surface")?;
         p.groups = crate::groups::from_json(j.get("groups"))?;
         p.scopes = strings(root, "scopes", "surface")?;
+        p.globals = crate::roles::read(j.get("globals"), &crate::roles::global_keys(), "globals")?;
+        p.part_waits = string_map(root, "part_waits", "surface")?;
+        p.event_roles = crate::roles::read(
+            j.get("event_roles"),
+            &crate::roles::event_keys(),
+            "event_roles",
+        )?;
         if let Some(l) = j.get("lowering").filter(|l| !l.is_null()) {
             p.lowering = LoweringSurface::from_json(l)?;
         }
@@ -790,6 +808,16 @@ impl SurfaceProfile {
             }
         }
         Ok(())
+    }
+
+    /// The name of the prelude's global that plays `role`, if one does.
+    pub fn global_for(&self, role: crate::roles::GlobalRole) -> Option<&str> {
+        self.globals.get(role.key()).map(String::as_str)
+    }
+
+    /// The name of the prelude's event that plays `role`, if one does.
+    pub fn event_for(&self, role: crate::roles::EventRole) -> Option<&str> {
+        self.event_roles.get(role.key()).map(String::as_str)
     }
 
     /// The kind `word` declares, if the host has it.

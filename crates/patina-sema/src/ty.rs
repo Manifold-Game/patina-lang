@@ -680,6 +680,15 @@ impl Ty {
         self.vector_of(patina_host::types::Slot::I64)
     }
 
+    /// A unique host value written as a handle, its kind's name and a count
+    /// (`"wire": ["handle", "text", "int"]`; Manifold's item stack): a row or a
+    /// setting holds it as its kind and count, never the handle.
+    pub fn is_counted_kind(self) -> bool {
+        use patina_host::types::WirePart as W;
+        matches!(self, Ty::Host(h) if h.repr.layout().is_some_and(|l| l.unique
+            && l.wire.as_deref() == Some(&[W::Handle, W::Text, W::Int][..])))
+    }
+
     fn vector_of(self, slot: patina_host::types::Slot) -> bool {
         matches!(self, Ty::Host(h)
             if h.repr.layout().is_some_and(|l| l.vector && l.slots.first() == Some(&slot)))
@@ -816,19 +825,6 @@ impl Ty {
                 | Ty::Rate
                 | Ty::Squared(_)
         )
-    }
-
-    /// Whether this is the prelude's `Area` (`enum Area { box(from, to),
-    /// sphere(centre, radius), column(base, radius, height) }`): an enum named so
-    /// whose every case's values are block places or whole numbers. A struct of the
-    /// same shape is the same type, so the shape says it [B6; areas; TIER-2 A6].
-    pub fn is_area(self) -> bool {
-        matches!(self, Ty::Payload(p) if p.name == "Area"
-        && p.cases.iter().all(|(_, fs)| {
-            fs.iter().all(|(_, t)| {
-                matches!(t, Ty::Int) || t.is_whole_vector()
-            })
-        }))
     }
 
     /// Whether `none` of `T?` is a value `T` never takes (a task id of 0, an enum

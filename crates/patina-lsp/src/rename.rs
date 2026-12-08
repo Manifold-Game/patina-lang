@@ -625,12 +625,15 @@ struct SlotName<'s> {
     member: (&'s str, usize),
 }
 
-fn slot_name(name: &str) -> Option<SlotName<'_>> {
+fn slot_name<'s>(a: &Analysis, name: &'s str) -> Option<SlotName<'s>> {
     if name.contains(':') {
         return None;
     }
-    let (rest, at) = match name.strip_prefix("world.") {
-        Some(rest) => (rest, "world.".len()),
+    // A world unit's function (`world.Seasons.grazing_factor`), under the host's
+    // world ([`patina_sema::GlobalRole::World`]).
+    let world = a.prelude.surface.global_for(patina_sema::GlobalRole::World);
+    let (rest, at) = match world.and_then(|w| Some((w, name.strip_prefix(w)?.strip_prefix('.')?))) {
+        Some((w, rest)) => (rest, w.len() + 1),
         None => (name, 0),
     };
     Some(match rest.split_once('.') {
@@ -695,7 +698,7 @@ fn brain_slot(a: &Analysis, rel: &str, offset: u32) -> Option<(TextRange, What)>
     let (_, slot) = slots(a)
         .into_iter()
         .find(|(file, s)| *file == rel && holds(s.range, offset))?;
-    let n = slot_name(&slot.name)?;
+    let n = slot_name(a, &slot.name)?;
     let (ci, member) = slot_target(a, &n)?;
     let start = slot.range.start;
     if let Some((comp, at)) = n.unit {
@@ -729,7 +732,7 @@ fn brains(a: &Analysis, what: What, old: &str, new: &str, out: &mut Renamed) {
         i != ci && c.foreign.is_none() && c.is_attached() && member_of(c, new).is_some()
     });
     for (file, slot) in slots(a) {
-        let Some(n) = slot_name(&slot.name) else {
+        let Some(n) = slot_name(a, &slot.name) else {
             continue;
         };
         if slot_target(a, &n).map(|(c, _)| c) != Some(ci) {
@@ -896,8 +899,12 @@ struct DataScript<'a> {
 
 fn data_script_names(a: &Analysis) -> Vec<DataScript<'_>> {
     let mut out = Vec::new();
-    // The host's global a name is written under (`world.`).
-    let Some(global) = a.prelude.script().map(|d| d.global.as_str()) else {
+    // The host's world a name is written under (`world.`).
+    let Some(global) = a
+        .prelude
+        .script()
+        .and(a.prelude.surface.global_for(patina_sema::GlobalRole::World))
+    else {
         return out;
     };
     for u in &a.scripts {

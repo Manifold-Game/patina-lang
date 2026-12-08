@@ -256,3 +256,25 @@ fn a_profile_declares_its_surface_marks() {
             .contains("`on` is `var`")
     );
 }
+
+#[test]
+fn a_profile_names_the_globals_and_events_that_play_its_roles_and_the_part_events_waited() {
+    let p = SurfaceProfile::parse(
+        r#"{ "version": 1,
+             "globals": { "world": "stage", "data": "records" },
+             "event_roles": { "settings_changed": "retuned" },
+             "part_waits": { "Mover.arrived": "Actor.moved" } }"#,
+    )
+    .expect("a profile");
+    use crate::roles::{EventRole, GlobalRole};
+    assert_eq!(p.global_for(GlobalRole::World), Some("stage"));
+    assert_eq!(p.global_for(GlobalRole::Data), Some("records"));
+    assert_eq!(p.event_for(EventRole::SettingsChanged), Some("retuned"));
+    assert_eq!(p.part_waits["Mover.arrived"], "Actor.moved");
+    let none = SurfaceProfile::parse(r#"{ "version": 1 }"#).expect("an empty profile");
+    assert_eq!(none.global_for(GlobalRole::World), None);
+    assert_eq!(none.event_for(EventRole::SettingsChanged), None);
+    let err = SurfaceProfile::parse(r#"{ "version": 1, "globals": { "sky": "sky" } }"#)
+        .expect_err("no role `sky`");
+    assert!(err.contains("has no role `sky`"), "{err}");
+}

@@ -96,11 +96,13 @@ How a host plugs in:
   of 19): a host call's refusal read with the host's reason. *Plan:* a refusal the
   generic backend reads (a member that `refuses`, answered with a `result`, which faults
   at the call's line with the reason), then a toy member that refuses proves it.
-- **Host globals the checker names.** Stage 21 moved the six Manifold rules the core
-  held into profile data (`types.traits`, `types.script`, `local_gives`,
-  `acts_at_place`). Still named in the core: the globals `world` and `data` in three
-  checker rules (`world.add`, the data's `all`, `random`'s seed) and `brains.rs`'s
-  `world.` names. *Plan:* a profile role for each global, as `types.script.global`.
+- **Host names the core still holds.** Stage 21, part 2 moved the globals, types and
+  events into the profile's role tables (`globals`, `types.roles`, `event_roles`,
+  `types.type_calls`, `part_waits`, lowering `bare`). Left, each with its plan:
+  Manifold's brains (`Brain`, `Tag`, `recall`/`remember`/`forget`, the memory kinds, a
+  brain file's `params`, `senses` and `memories`) want a stage of their own; the asset
+  kinds `player_component` and `memory` want an asset-kind role table; the reload
+  shape's `EntityRef` and `AssetRef` change with that format's next version.
 - **Interop:** functions that wait, conserved and unique values and offered traits in
   another toolchain's interface; host value types as Rust types; events and data keys in
   a Rust mod's interface; grading a Rust release; line tables for a Rust trap;

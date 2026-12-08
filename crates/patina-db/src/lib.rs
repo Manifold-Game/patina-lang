@@ -93,6 +93,10 @@ impl<V> Cache<V> {
     }
 }
 
+/// A unit's older vars: those an upgrade reads, with their types, and those it can't,
+/// with the types their release saved them as.
+type OldVars = (Vec<(String, patina_sema::Ty)>, Vec<(String, String)>);
+
 /// A type as the shape ledger spells it (`int`, `time`), for what an upgrade can
 /// read: the plain types a saved copy carries.
 fn ledger_type(name: &str) -> Option<patina_sema::Ty> {
@@ -1637,7 +1641,9 @@ impl Db {
         let mut drafts: Vec<String> = Vec::new();
         // Each part's declared kinds, a field each, by local id.
         let mut part_kinds: BTreeMap<String, Vec<String>> = BTreeMap::new();
-        let mut olds: Vec<Vec<(String, patina_sema::Ty)>> = Vec::new();
+        // Each unit's older vars an upgrade reads, and those it can't (a list, a
+        // map, an optional, a handle: by the type the release saved them with).
+        let mut olds: Vec<OldVars> = Vec::new();
         // The enums an upgrade reads as a release saved them, where their cases have
         // changed since: each a type of its own, after the prelude's [O5; versioning-2].
         let mut saved_enums: Vec<(String, Vec<String>)> = Vec::new();
@@ -1651,6 +1657,7 @@ impl Db {
             };
             for c in &units {
                 let mut fields: Vec<(String, patina_sema::Ty)> = Vec::new();
+                let mut unread: Vec<(String, String)> = Vec::new();
                 // The parts of its state the host saves: a holder's, an item's too
                 // (Manifold's), so a changed var set between releases is a draft
                 // [items-1, I-E8].
@@ -1714,7 +1721,9 @@ impl Db {
                             let Some((n, t)) = field.split_once(':') else {
                                 continue;
                             };
-                            if fields.iter().any(|(f, _)| f == n) {
+                            if fields.iter().any(|(f, _)| f == n)
+                                || unread.iter().any(|(f, _)| f == n)
+                            {
                                 continue;
                             }
                             if let Some(t) = ledger_type(t) {
@@ -1743,12 +1752,15 @@ impl Db {
                                     _ => patina_sema::Ty::Enum(e as u16),
                                 };
                                 fields.push((n.to_string(), ty));
+                            } else {
+                                unread.push((n.to_string(), t.to_string()));
                             }
                         }
                     }
                 }
                 fields.sort_by(|a, b| a.0.cmp(&b.0));
-                olds.push(fields);
+                unread.sort();
+                olds.push((fields, unread));
             }
         }
         for (name, cases) in saved_enums {
@@ -1758,9 +1770,10 @@ impl Db {
                 public: false,
             });
         }
-        for (c, fields) in units.iter_mut().zip(olds) {
+        for (c, (fields, unread)) in units.iter_mut().zip(olds) {
             if let Some(u) = &mut c.upgrade {
                 u.old_fields = fields;
+                u.old_unread = unread;
             }
         }
         // Everything a body's check reads besides its own text: what the mod

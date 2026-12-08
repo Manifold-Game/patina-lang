@@ -133,6 +133,10 @@ pub fn merge<'s>(
     let mut written = Table::new("member's written name");
     let mut groups = Table::new("group kind");
     let mut traits = Table::new("host trait");
+    let mut type_roles = Table::new("type role");
+    let mut global_roles = Table::new("global role");
+    let mut part_waits = Table::new("part wait");
+    let mut event_roles = Table::new("event role");
     let mut script: Option<(crate::types::ScriptDecl, &str)> = None;
     let mut tool: Option<(ToolTypes, &str)> = None;
     let mut clock: Option<(String, &str)> = None;
@@ -141,6 +145,7 @@ pub fn merge<'s>(
     let mut host_forms: Vec<String> = Vec::new();
     let mut scopes: Vec<String> = Vec::new();
     let mut crossing = std::collections::BTreeSet::new();
+    let mut type_calls = std::collections::BTreeSet::new();
     let mut lasting = BTreeMap::new();
     for (source, p) in sources {
         // Taken apart whole, so a table added to the profile stops this compiling
@@ -164,6 +169,9 @@ pub fn merge<'s>(
             written_as: wa,
             groups: gr,
             scopes: sc,
+            globals: gl,
+            part_waits: pw,
+            event_roles: er,
         } = p;
         let TypeSurface {
             reprs: rp,
@@ -173,9 +181,11 @@ pub fn merge<'s>(
             narrow: nw,
             units: un,
             crossing: cr,
+            type_calls: tc,
             lasting: ls,
             traits: tr,
             script: st,
+            roles: ro,
         } = types;
         kinds.add(source, k)?;
         modifiers.add(source, m)?;
@@ -195,6 +205,10 @@ pub fn merge<'s>(
         written.add(source, wa)?;
         groups.add(source, gr)?;
         traits.add(source, tr)?;
+        type_roles.add(source, ro)?;
+        global_roles.add(source, gl)?;
+        part_waits.add(source, pw)?;
+        event_roles.add(source, er)?;
         let LoweringSurface {
             members: lm,
             tool: lt,
@@ -256,6 +270,7 @@ pub fn merge<'s>(
             }
         }
         crossing.extend(cr.iter().cloned());
+        type_calls.extend(tc.iter().cloned());
         lasting.extend(ls.iter().map(|(k, v)| (k.clone(), *v)));
         for target in hf2 {
             if !host_forms.contains(target) {
@@ -289,8 +304,12 @@ pub fn merge<'s>(
     out.types.clock = clock.map(|(c, _)| c);
     out.types.narrow = narrow.map(|(n, _)| n);
     out.types.crossing = crossing;
+    out.types.type_calls = type_calls;
     out.types.lasting = lasting;
     out.types.traits = traits.done();
+    out.types.roles = type_roles.done();
+    out.globals = global_roles.done();
+    out.part_waits = part_waits.done();
     out.types.script = script.map(|(s, _)| s);
     out.lowering.members = lowered.done();
     out.lowering.tool = tool.map(|(t, _)| t).unwrap_or_default();

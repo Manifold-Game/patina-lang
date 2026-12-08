@@ -192,7 +192,7 @@ pub fn kept_anywhere(ty: Ty) -> bool {
         // An entity, kept as its handle; the backend says what a handle kept from an
         // earlier run is now (`patina.var.entity.found`).
         t if t.is_carrier() => true,
-        Ty::Host(h) => h.repr == Repr::Handle || h.repr.is_layout("point"),
+        Ty::Host(h) => h.repr == Repr::Handle || ty.is_float_vector(),
         Ty::Struct(s) => !s.unique && s.fields.iter().all(|(_, t)| kept_anywhere(*t)),
         Ty::Payload(p) => p
             .cases

@@ -86,6 +86,9 @@ pub struct Names {
     pub tool_random: Option<String>,
     /// The host's types, by id.
     pub host_types: Vec<String>,
+    /// The host's enum of areas (the profile's `types.roles.area`; Manifold's
+    /// `Area`): two are the same when they hold the same cells.
+    pub area: Option<Ty>,
     /// The mod's units (and other holders of functions), by index.
     pub units: Vec<String>,
     /// The mod's amount types, by index.
@@ -274,6 +277,7 @@ impl Names {
             tool_named: lowering.tool.named.clone(),
             tool_random: lowering.tool.random.clone(),
             host_types: prelude.types.iter().map(|t| t.name.clone()).collect(),
+            area: prelude.role_ty(patina_host::roles::TypeRole::Area),
             units: units.iter().map(|c| c.name.clone()).collect(),
             conserved: conserved.to_vec(),
             traits: prelude.traits.iter().map(|t| t.name.clone()).collect(),
@@ -8166,7 +8170,7 @@ impl Lw<'_> {
         // nests no further and has frames of its own (call K).
         let av = self.expr(a);
         let bv = self.expr(b);
-        if matches!(op, TB::Eq | TB::Ne) && (is_blockpos(a.ty) || a.ty.is_area()) {
+        if matches!(op, TB::Eq | TB::Ne) && (is_blockpos(a.ty) || self.is_area(a.ty)) {
             return self.binary_cells(op, a.ty, av, bv);
         }
         if is_blockpos(a.ty) || is_blockpos(b.ty) {
@@ -8237,6 +8241,11 @@ impl Lw<'_> {
     /// holding the same cells. A box holds each axis from the smaller of its corners'
     /// to the larger, whichever was written first, so two boxes are the same when
     /// each axis has the same two ends [B6; areas].
+    /// Whether `ty` is the host's enum of areas ([`Names::area`]).
+    fn is_area(&self, ty: Ty) -> bool {
+        self.names.area == Some(ty)
+    }
+
     fn binary_cells(&mut self, op: TB, ty: Ty, av: Vec<Operand>, bv: Vec<Operand>) -> Vec<Operand> {
         let eq = |me: &mut Self, x: &Operand, y: &Operand| {
             me.set(
@@ -8247,7 +8256,7 @@ impl Lw<'_> {
         let and = |me: &mut Self, x: Operand, y: Operand| {
             me.set(ValTy::I32, Expr::Bin(BinOp::And, ValTy::I32, x, y))
         };
-        let mut same = if ty.is_area() {
+        let mut same = if self.is_area(ty) {
             // The case, then that shape's values: a box's corners (`from`'s axes,
             // then `to`'s, either way round), a sphere's centre and radius, a
             // column's base, radius and height, each size as the shape takes it.
@@ -8513,7 +8522,7 @@ impl Lw<'_> {
         }
         // Two block places or two areas, as `==` has them (a list's `contains`
         // too) [B6; areas].
-        if matches!(op, TB::Eq | TB::Ne) && (is_blockpos(aty) || aty.is_area()) {
+        if matches!(op, TB::Eq | TB::Ne) && (is_blockpos(aty) || self.is_area(aty)) {
             return self.binary_cells(op, aty, av, bv);
         }
         // `min`, `max`: one of the two, whichever the comparison picks; the first

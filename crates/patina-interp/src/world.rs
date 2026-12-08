@@ -681,8 +681,12 @@ impl<'m> World<'m> {
     pub fn new(c: &'m Compiled) -> World<'m> {
         let mut bindings = HashMap::new();
         for m in c.prelude.all_members() {
-            let receiver = c.prelude_type_name(m.receiver);
-            bindings.insert(m.id, format!("{receiver}.{}", m.name));
+            // A global (`host let`) by its own name; a member after its receiver's.
+            let name = match m.receiver {
+                Ty::Unit => m.name.clone(),
+                r => format!("{}.{}", c.prelude_type_name(r), m.name),
+            };
+            bindings.insert(m.id, name);
         }
         let stub = Stub {
             log: Vec::new(),
@@ -1133,7 +1137,6 @@ impl Compiled {
     fn prelude_type_name(&self, ty: Ty) -> String {
         match ty {
             Ty::Host(h) => self.prelude.type_name(h.id),
-            Ty::Unit => "world".into(),
             other => other.to_string(),
         }
     }

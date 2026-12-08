@@ -24,7 +24,7 @@ pub fn decode_cells_as(
                 decode_cells_as(b, *t, p, f, offset, k, traits);
             }
         }
-        Ty::Host(h) if h.repr.is_layout("point") => {
+        t @ Ty::Host(_) if t.is_float_vector() => {
             for _ in 0..3 {
                 let v = b.load(MemTy::F64, l(p), 0);
                 advance(b, p, i32c(8));
@@ -32,8 +32,8 @@ pub fn decode_cells_as(
                 *k += 1;
             }
         }
-        // A block's place: three whole numbers, as ints are [B6; areas].
-        Ty::Host(h) if h.repr.is_layout("blockpos") => {
+        // A cell's place: three whole numbers, as ints are [B6; areas].
+        t @ Ty::Host(_) if t.is_whole_vector() => {
             for _ in 0..3 {
                 decode_cells_as(b, Ty::Int, p, f, offset, k, traits);
             }
@@ -238,7 +238,7 @@ pub fn decode_cells_as(
         }
         // A stack in a row is what it shows, `{ kind, count }`: the stack itself is
         // in the entry's cell, so the row holds no held value [A5, A6].
-        Ty::Host(h) if h.repr.is_layout("stack") => {
+        t @ Ty::Host(_) if t.is_counted_kind() => {
             b.store(MemTy::I32, l(f), at(*k), i32c(0));
             let n = read_varint32(b, p);
             b.store(MemTy::I32, l(f), at(*k + 1), l(p));
@@ -373,7 +373,7 @@ pub fn encode_cells(b: &mut FnBuilder, ty: Ty, p: Local, f: Local, offset: u32, 
                 encode_cells(b, *t, p, f, offset, k);
             }
         }
-        Ty::Host(h) if h.repr.is_layout("point") => {
+        t @ Ty::Host(_) if t.is_float_vector() => {
             for _ in 0..3 {
                 let v = b.load(MemTy::F64, l(f), at(*k));
                 b.store(MemTy::F64, l(p), 0, l(v));
@@ -381,8 +381,8 @@ pub fn encode_cells(b: &mut FnBuilder, ty: Ty, p: Local, f: Local, offset: u32, 
                 *k += 1;
             }
         }
-        // A block's place: three whole numbers, as ints are [B6; areas].
-        Ty::Host(h) if h.repr.is_layout("blockpos") => {
+        // A cell's place: three whole numbers, as ints are [B6; areas].
+        t @ Ty::Host(_) if t.is_whole_vector() => {
             for _ in 0..3 {
                 encode_cells(b, Ty::Int, p, f, offset, k);
             }
@@ -541,7 +541,7 @@ pub fn encode_cells(b: &mut FnBuilder, ty: Ty, p: Local, f: Local, offset: u32, 
             }
             *k += 5;
         }
-        Ty::Host(h) if h.repr.is_layout("stack") => {
+        t @ Ty::Host(_) if t.is_counted_kind() => {
             let ptr = b.load(MemTy::I32, l(f), at(*k + 1));
             let n = b.load(MemTy::I32, l(f), at(*k + 2));
             let n64 = b.un(UnOp::ExtendU, ValTy::I32, l(n));

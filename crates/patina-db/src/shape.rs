@@ -283,11 +283,12 @@ fn upgrade(u: &UpgradeSig, s: &mut Sides) {
         keyword_range,
         member_index,
         old_fields,
+        old_unread,
         // What the body reads: its own text, which keys it.
         reads: _,
         again,
     } = u;
-    s.what(&(old, member_index, old_fields, again));
+    s.what(&(old, member_index, old_fields, old_unread, again));
     s.place(&(old_range, keyword_range));
 }
 

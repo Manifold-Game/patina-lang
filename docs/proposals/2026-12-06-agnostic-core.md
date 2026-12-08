@@ -4163,3 +4163,99 @@ were edited by hand.
 
 **Deferred.** On [the status page](2026-12-07-agnostic-core-status.md): the refusal's
 proof, and the globals `world` and `data` the checker still names.
+
+### Stage 21, part 2: the host's globals, types and events as profile roles (2026-12-08, Lane B)
+
+**What moved.** The core named some of Manifold's globals, types and events by name.
+Each now comes from a role table in the profile. The core knows the role, and the
+host's profile says which of its prelude's names plays it
+(`patina-host/src/roles.rs`):
+
+- **`globals`** (`world`, `data`): `all(T)` and `count(T)`, the `bare` functions, a
+  data script's units, and the LSP's brain-slot and data-script renames read the
+  `world` global. `all(Kind)` and `revision(Kind)` read the `data` global.
+  `types.script` loses its `global`, since its world is the `world` role.
+- **`types.roles`** (`place`, `cell`, `cell_offset`, `conserved_error`, `group`,
+  `marker`, `area`): these replace `Vec3`, `BlockPos`, `BlockOffset`, `AmountError`,
+  `Team`, `Marker` and `Area` in the checker, `unique.rs` and the IR's area matches
+  (`Ty::is_area` is gone). The cell constructor is the `cell` type's own name.
+- **`event_roles`** (`settings_changed`): P0501's "never comes" for a unit with no
+  settings.
+- **`types.type_calls`**: types whose functions code calls on the type itself
+  (Manifold's `Loot.roll(…)`).
+- **`part_waits`**: the part events code may wait for, each with the host event that
+  wakes it. This replaces `PathFollower.arrived` and `Entity.path_done`.
+- **Lowering `bare`**: a `world` function called by its bare name. This replaces the
+  hard-coded `now` and `random_offset`.
+- **Layout words to layout shapes**: the cell codecs, settings and `kept_anywhere`
+  matched the repr words `point`, `blockpos` and `stack`. They now match a float
+  vector, a whole vector and a unique layout written `handle, text, int`
+  (`Ty::is_counted_kind`).
+- **Carriers by role**: the interpreter names a global by its own name, not
+  `world.<name>`. `made_carriers` finds the carrier by its handle role, not `"Entity"`.
+
+Manifold's `surface.json` declares all of these. The toy declares none: its globals
+(`console`, `store`, `clock`) play no role, so its scripts never meet the rules.
+
+**P0963.** When an earlier release saved the var with a type an upgrade can't read (a
+list, a map, an optional or a handle), the message now says so: "an earlier version of
+`Keeper` saved its var `items` as `[int]`, which an upgrade can't read". The db keeps
+those vars in `UpgradeSig::old_unread`. A var no release saved keeps its old words.
+`kept_state.rs` pins both. Manifold's `lang_core_1.rs` pin for an optional var now
+reads the new words.
+
+**Left in the core, each with its reason:**
+
+- `entity`: the core's own carrier noun and carriage (`Repr::Entity`, `.entity`,
+  `entity.model.part`). It isn't a game word (the game-word guard agrees).
+- Manifold's brains (`Brain`, `Tag`, `recall`/`remember`/`forget`, the memory kinds, a
+  brain file's `params`, `senses` and `memories`, the `memory` asset kind): a whole
+  subsystem, so it wants its own stage, not a role table.
+- The asset kind `player_component` (`items.rs`): the asset catalog's vocabulary. It
+  wants an asset-kind role table, together with `memory`.
+- The reload shape's `EntityRef` and `AssetRef` (`patina-db/src/reload.rs`): the reload
+  format's own words, to change with that format's next version.
+- The host description's `guest.world` (the WIT world): Lane A's section.
+- The protocol fields `block` (the IR printer), and `items` and `data` (LSP JSON): wire
+  names, not host words.
+- Manifold's dialect still writes `world.` in `brains.rs` and `scripts.rs`. That is the
+  host's own code, which may name its own global.
+
+**Calls made overnight.**
+
+1. **One role table per class, not one entry per rule.** Each rule reads a role (the
+   `world` global, the `cell` type), so a second host fills a role once and every
+   rule that reads it follows. A role with no name is a rule the host's scripts never
+   meet. That matches how Stage 21's profile data behaves when absent.
+2. **`types.script.global` removed** (it was added in part 1). The data script's world
+   is the `world` global role. Two places naming one global could disagree.
+3. **Layout words became layout shapes, not a fourth role table.** A codec cares how a
+   value is laid out, not what the host calls it. A float vector is read as three
+   floats on any host.
+4. **`now` and `random_offset` became a lowering flag (`bare`), not a role.** Any
+   `world` function may be bare, and the profile already keys member facts by target.
+5. **P0963 keeps one code.** A var that was saved but can't be read gets different
+   words, not a new code: the fix is the same (don't read it in `upgrade`).
+6. **`settings_changed` and `Loot` moved too.** Part 1 had listed them as left. Each
+   fit an existing pattern in a few lines (an event role, a type list).
+
+**Test hosts.** Four generic-backend tests had relied on the hard-coded names: two
+declare `host let world`, and two name their vector `Vec3`. Their profiles now declare
+`"globals": { "world": "world" }` and `"roles": { "place": "Vec3" }`. A second host
+that used those names without declaring them needs the same two lines. The
+`patina-bevy` profile wasn't checked here.
+
+**Verified.**
+
+- Core `cargo test --workspace`, once: 548 passed and 11 failed. The 11 were the four
+  test hosts above. After their profiles were fixed, those four targets passed (21
+  tests), giving 559. The toy's conformance, the decisions checker and the game-word
+  guard passed in that run.
+- Manifold, with the core linked: `patina-manifold` and `patina-manifold-db-tests`,
+  1,752 passed and 0 failed, against engine `engine-interop`. The first run, before
+  `type_calls` and `event_roles`, failed only on the P0963 pin for an optional var.
+- The oracle, once at the end: against `baseline-7f714520.json`, no difference in 261
+  cases. As in part 1, the engine input differs (`b79e3e0fa8`). No bytes changed, so
+  there is no new baseline.
+- Clippy `-D warnings --all-targets` (core workspace; Manifold's changed crates),
+  `cargo fmt` on both, `split_tests.py --check crates` and `git diff --check`: clean.

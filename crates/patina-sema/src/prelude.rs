@@ -494,6 +494,24 @@ impl HostPrelude {
         self.role(|r| matches!(r, Repr::Narrowed(_)))
     }
 
+    /// The prelude's global that plays `role` (the profile's `globals`,
+    /// [`patina_host::roles::GlobalRole`]; Manifold's `world` and `data`), if one does.
+    pub fn global_for(&self, role: patina_host::roles::GlobalRole) -> Option<&HostMember> {
+        self.global(self.surface.global_for(role)?)
+    }
+
+    /// The host's type that plays `role` (the profile's `types.roles`,
+    /// [`patina_host::roles::TypeRole`]; Manifold's `Vec3`, `BlockPos`, …), if one
+    /// does: the host's own, whatever a mod's type of the name hides.
+    pub fn role_ty(&self, role: patina_host::roles::TypeRole) -> Option<Ty> {
+        self.host_ty(self.surface.types.type_for(role)?)
+    }
+
+    /// The name of the host's type that plays `role`, if one does.
+    pub fn role_name(&self, role: patina_host::roles::TypeRole) -> Option<&str> {
+        self.surface.types.type_for(role)
+    }
+
     /// The host's data script type, when it has one (its profile's `types.script`,
     /// [`patina_host::types::ScriptDecl`]; Manifold's `Script`): a struct's field of
     /// it names one of the mod's functions in data, which code calls with one value

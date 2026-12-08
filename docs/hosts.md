@@ -197,6 +197,9 @@ generate it without a Patina parser.
 | `host_forms` | members whose calls the host's dialect checks itself, by target or a prefix ending `*` | | `guest:spawn`, … |
 | `lowering` | what the compiled code does for a member beyond a call ([lowering](#lowering)) | `inline: "nothing"` for its units | many |
 | `marks` | comments the dialect writes after a `pub fn` on the published surface, each `{ on: "fn", breaking }` | | `predicted` |
+| `globals` | which of the prelude's globals (`host let`) plays each role the core's rules name: `world` (`all(T)`, `count(T)`, a data script's and a brain's units, the `bare` functions) and `data` (`all(Kind)`, `revision(Kind)`); a role no global plays is a rule the host's scripts never meet | | `world`, `data` |
+| `event_roles` | which of the prelude's events plays each role the core's rules name: `settings_changed` (heard when a unit's own setting is tuned; a unit with none never hears it, P0501) | | `settings_changed` |
+| `part_waits` | a host part's event code may wait for (`let a = wait mover.arrived`), with the host event that wakes the wait; every other part event is heard by a handler (P0820) | | `PathFollower.arrived` |
 
 ### Kinds
 
@@ -255,7 +258,9 @@ around the block when the host decides at run time whether it runs.
 | `crossing` | type names | the prelude's `handle` types whose value means the same in every mod's run, so a call between mods carries it |
 | `lasting` | `{ Name: "machine" \| "session" \| "saved" }` | how long a `handle` type's value lasts, so what a var may keep of it (one machine's when absent) |
 | `traits` | `{ Trait: { "bytes": n } }` | the most bytes a struct offering one of the prelude's traits may take, when the host takes it as bytes of a fixed size (P0851) |
-| `script` | `{ "name", "global", "takes" }` | the type data files name a function by (`Script("world.Homes.has_bed")`): a unit's function on the carrier of the host's `global`, which code calls with one value of `takes` for a `bool` |
+| `script` | `{ "name", "takes" }` | the type data files name a function by (`Script("world.Homes.has_bed")`): a unit's function on the carrier of the host's `world` global, which code calls with one value of `takes` for a `bool` |
+| `type_calls` | type names | the prelude's types whose functions code calls on the type itself (`Loot.roll(…)`), beside a `unique` layout's |
+| `roles` | `{ role: Name }` | which of the prelude's types plays each role the core's rules name: `place` (three floats: a carrier's position, a direction), `cell` (three whole numbers, written `Cell(x:, y:, z:)`), `cell_offset` (a cell plus or minus one is a cell), `conserved_error` (what a `var` split fails with), `group` (a group kind's entry, which no editor places), `marker` (a thing an editor places), `area` (the enum the `area_*` lowerings work on; a match on it needs `else`) |
 
 ### Lowering
 
@@ -271,6 +276,7 @@ what the code does beyond a call:
 | `job`, `receiver`, `done`, `event` | a job code waits for: the function that starts it, whether the receiver is passed, the reader of its end, and the event that wakes it |
 | `setting_arg` | the label of an argument that names a setting, passed as its index |
 | `steady`, `makes_carrier`, `label`, `part` | what the checker reads it as: steady for a run, a maker of carriers, words drawn in the world, a part of a model |
+| `bare` | a `fn` member of the `world` global that code calls by its bare name (`now()`) |
 | `acts_at_place` | it acts at a place it is given, on no carrier: a bare call where there is no carrier is a call on the run's own |
 | `local_gives` | a host type: in a local side's code the call gives a value of it (the handle of what it did on that machine); a `let` that keeps it elsewhere says so (P0303) |
 

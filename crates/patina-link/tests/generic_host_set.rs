@@ -55,7 +55,8 @@ const HOST_JSON: &str = r#"{
     "sides": { "host": { "role": "authority" } },
     "types": {
       "reprs": { "vec3": { "name": "Vec3", "flat": ["f64", "f64", "f64"], "vector": true, "plain": true } },
-      "handles": { "Entity": "carrier" }
+      "handles": { "Entity": "carrier" },
+      "roles": { "place": "Vec3" }
     },
     "words": { "carrier": "entity" },
     "lowering": { "members": { "test:east": { "inline": { "direction": [1, 0, 0] } } } }

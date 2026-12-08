@@ -138,17 +138,29 @@ fn an_upgrade_cant_read_an_older_list_or_map_and_says_so() {
         Vec::<String>::new(),
         "a plain var it reads"
     );
-    for (read, var) in [
-        ("total = (old.items ?? []).count", "`items`"),
-        ("total = (old.ages ?? [:]).count", "`ages`"),
+    for (read, words) in [
+        (
+            "total = (old.items ?? []).count",
+            "saved its var `items` as `[int]`, which an upgrade can't read",
+        ),
+        (
+            "total = (old.ages ?? [:]).count",
+            "saved its var `ages` as `[string: int]`, which an upgrade can't read",
+        ),
     ] {
         let refused = reads(read);
         assert_eq!(refused.len(), 1, "{refused:?}");
         assert!(
-            refused[0].starts_with("P0963 ") && refused[0].contains(var),
-            "an error naming the var: {refused:?}"
+            refused[0].starts_with("P0963 ") && refused[0].contains(words),
+            "an error saying the release saved the var, as a type an upgrade can't read: {refused:?}"
         );
     }
+    let never = reads("total = old.weight ?? 0");
+    assert!(
+        never.len() == 1
+            && never[0].contains("no earlier version of `Keeper` saved a var `weight`"),
+        "a var no release saved: {never:?}"
+    );
 }
 
 /// An old enum var in `upgrade(old)` reads as the case its release saved: today's

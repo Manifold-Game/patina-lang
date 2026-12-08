@@ -118,6 +118,10 @@ pub struct MemberLowering {
     /// Anywhere else it gives what the member declares. A `let` that keeps the call
     /// where it gives nothing says so.
     pub local_gives: Option<String>,
+    /// Code calls it by its bare name, on the host's world (`"bare": true`;
+    /// Manifold's `now()` and `random_offset(within: 2)`, members of `world`): the
+    /// global whose role is [`crate::roles::GlobalRole::World`].
+    pub bare: bool,
 }
 
 /// What the compiled code works out itself for an inline member
@@ -241,6 +245,7 @@ fn member(target: &str, v: &Json) -> Result<MemberLowering, String> {
         part: flag("part"),
         acts_at_place: flag("acts_at_place"),
         local_gives: text("local_gives"),
+        bare: flag("bare"),
     })
     .and_then(|m| {
         if m.job.is_some() != (m.job_done.is_some() && m.job_event.is_some()) {

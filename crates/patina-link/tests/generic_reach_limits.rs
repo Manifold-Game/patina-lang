@@ -53,6 +53,7 @@ const INSTANCES_JSON: &str = r#"{
     "kinds": { "thing": { "class": "attached", "shape": "body", "receivers": { "entity": "carrier" } } },
     "sides": { "host": { "role": "authority" } },
     "types": { "handles": { "Entity": "carrier" } },
+    "globals": { "world": "world" },
     "lowering": { "members": { "test:world": { "inline": "nothing" } } }
   }
 }"#;

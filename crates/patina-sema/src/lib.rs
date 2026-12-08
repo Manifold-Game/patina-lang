@@ -39,6 +39,7 @@ pub use items::{
     timer_body_name, timer_task_var,
 };
 pub use kinds::{KindId, UnitExt};
+pub use patina_host::roles::{GlobalRole, TypeRole};
 pub use prelude::HostPrelude;
 pub use thir::TypedBody;
 pub use ty::{HostTy, Names, Repr, Ty};

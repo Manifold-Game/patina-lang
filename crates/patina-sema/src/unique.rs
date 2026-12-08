@@ -1011,7 +1011,10 @@ impl Pass<'_> {
             ExprKind::ConservedVar {
                 op: ConservedUse::Split,
                 ..
-            } => self.cx.prelude.host_ty("AmountError"),
+            } => self
+                .cx
+                .prelude
+                .role_ty(patina_host::roles::TypeRole::ConservedError),
             _ => None,
         }?;
         match fails {

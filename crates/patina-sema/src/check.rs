@@ -30,6 +30,7 @@ use crate::thir::{
     RoundMode, Stmt, StrOp, Trigger, TypedBody, UnOp, VecOp, VecWith, Wait, WaitKind,
 };
 use crate::ty::{Names, Ty};
+use patina_host::roles::{GlobalRole, TypeRole};
 use patina_host::surface::Receiver;
 
 pub struct Checked {
@@ -5382,7 +5383,7 @@ impl Cx<'_> {
             ExprKind::ConservedVar {
                 op: ConservedUse::Split,
                 ..
-            } => self.cx.prelude.host_ty("AmountError"),
+            } => self.cx.prelude.role_ty(TypeRole::ConservedError),
             // A host job waited for fails as its call does.
             ExprKind::Wait(w) => match &w.kind {
                 WaitKind::Job(call) => self.fails_of(call),
@@ -6477,7 +6478,7 @@ impl Cx<'_> {
         // An area may gain shapes later, as cases of its own [world-fill]: the
         // engine's, not a mod's own enum of the name.
         let area = matches!(over, Over::Values(p)
-            if self.cx.prelude.host_ty("Area") == Some(Ty::Payload(p)));
+            if self.cx.prelude.role_ty(TypeRole::Area) == Some(Ty::Payload(p)));
         let theirs = match over {
             Over::Enum => Some(self.cx.prelude.enum_name(en)),
             Over::Values(p) => Some(p.name.clone()),
@@ -7287,7 +7288,7 @@ impl Cx<'_> {
             call,
             range,
         );
-        let vec3 = self.cx.prelude.host_ty("Vec3");
+        let vec3 = self.cx.prelude.role_ty(TypeRole::Place);
         if call.is_some() || vec3 != Some(on_entity.ty) {
             return on_entity;
         }
@@ -7823,7 +7824,11 @@ impl Cx<'_> {
                 None
             }
         };
-        let place = self.cx.prelude.host_ty("Vec3").unwrap_or(Ty::Error);
+        let place = self
+            .cx
+            .prelude
+            .role_ty(TypeRole::Place)
+            .unwrap_or(Ty::Error);
         let (mut within, mut of) = (None, None);
         for arg in args.iter().skip(1) {
             let Some(value) = arg.value() else { continue };
@@ -9372,24 +9377,24 @@ impl Cx<'_> {
         {
             return MemberOf::AddUnit;
         }
-        // `world.all(…)`.
+        // `world.all(…)`: the host's world ([`GlobalRole::World`]).
         if called
             && n.text == "all"
             && self
                 .cx
                 .prelude
-                .global("world")
+                .global_for(GlobalRole::World)
                 .is_some_and(|w| w.result == receiver.ty)
         {
             return MemberOf::Query;
         }
-        // `data.revision(Chapter)` [rung 13].
+        // `data.revision(Chapter)`: the host's data ([`GlobalRole::Data`]) [rung 13].
         if called
             && n.text == "revision"
             && self
                 .cx
                 .prelude
-                .global("data")
+                .global_for(GlobalRole::Data)
                 .is_some_and(|w| w.result == receiver.ty)
         {
             return MemberOf::DataRevision;
@@ -9400,7 +9405,7 @@ impl Cx<'_> {
             && self
                 .cx
                 .prelude
-                .global("data")
+                .global_for(GlobalRole::Data)
                 .is_some_and(|w| w.result == receiver.ty)
         {
             return MemberOf::DataAll;
@@ -9411,7 +9416,7 @@ impl Cx<'_> {
             && self
                 .cx
                 .prelude
-                .global("world")
+                .global_for(GlobalRole::World)
                 .is_some_and(|w| w.result == receiver.ty)
         {
             return MemberOf::WorldCount;
@@ -9774,7 +9779,7 @@ impl Cx<'_> {
         // list [H6; creatures-1].
         let value = match &kind.value {
             M::Entity => Some(self.carrier()),
-            M::Position => self.cx.prelude.ty("Vec3"),
+            M::Position => self.cx.prelude.role_ty(TypeRole::Place),
             M::Flag => Some(Ty::Bool),
             M::Int => Some(Ty::Int),
             M::Number => Some(Ty::Float),
@@ -10140,7 +10145,7 @@ impl Cx<'_> {
     /// `condition(player)`: a struct's field of the host's data script type
     /// ([`HostPrelude::script`]), which data names (`Script("world.Homes.has_bed")`),
     /// called with one value of the type it takes for a `bool`: the unit's function
-    /// the value names, on the carrier of the host's global [Q1; the owner's
+    /// the value names, on the carrier of the host's world [Q1; the owner's
     /// decision, 2026-12-04]. Which functions it can be is what the mod's data names
     /// ([`crate::data::script_targets`]).
     #[inline(never)]
@@ -11262,7 +11267,7 @@ impl Cx<'_> {
             }));
             return error_expr(range);
         }
-        let conserved_err = self.cx.prelude.host_ty("AmountError");
+        let conserved_err = self.cx.prelude.role_ty(TypeRole::ConservedError);
         let (op, params, ty, fails): (ConservedUse, Vec<(String, Ty)>, Ty, Option<Ty>) =
             match (n.text.as_str(), call.is_some()) {
                 ("merge", true) => (
@@ -12408,8 +12413,10 @@ impl Cx<'_> {
                 name: Some(m),
             } if matches!(base.kind(), AK::Name(t) if self.lookup(&t.text).is_none()
                 && (self.cx.prelude.ty(&t.text).is_some_and(Ty::is_unique_host)
-                    // `Loot.roll(…)` [B7; blocks-1b].
-                    || (t.text == "Loot" && self.cx.prelude.ty("Loot").is_some()))) =>
+                    // A type the host's code calls on by its name (Manifold's
+                    // `Loot.roll(…)`) [B7; blocks-1b].
+                    || (self.cx.prelude.surface.types.type_calls.contains(&t.text)
+                        && self.cx.prelude.ty(&t.text).is_some()))) =>
             {
                 Callee::TypeFn(base, m)
             }
@@ -12456,12 +12463,13 @@ impl Cx<'_> {
             {
                 Callee::Struct(t, sig.ty)
             }
-            // `BlockPos(x: 4, y: 64, z: -2)` [B6; areas].
+            // `BlockPos(x: 4, y: 64, z: -2)`: the host's cell ([`TypeRole::Cell`])
+            // [B6; areas].
             AK::Name(t)
                 if self.lookup(&t.text).is_none()
                     && self.unit.func(&t.text).is_none()
-                    && t.text == "BlockPos"
-                    && self.cx.prelude.ty(&t.text) == self.cx.prelude.host_ty("BlockPos") =>
+                    && self.cx.prelude.role_name(TypeRole::Cell) == Some(t.text.as_str())
+                    && self.cx.prelude.ty(&t.text) == self.cx.prelude.role_ty(TypeRole::Cell) =>
             {
                 Callee::Place(t)
             }
@@ -12553,15 +12561,13 @@ impl Cx<'_> {
         if t.text == "random" {
             return Some(self.random_call(t, args, range));
         }
-        // `now()`: the real-world time, the world's own [A8]. `random_offset(within:
-        // 2)`: a step to a block near, the world's too [B6].
-        if matches!(t.text.as_str(), "now" | "random_offset")
-            && let Some(w) = self.cx.prelude.global("world").cloned()
-            && self
-                .cx
-                .prelude
-                .member(w.result, &t.text)
-                .is_some_and(|m| m.kind == MemberKind::Fn)
+        // A function of the world's the lowering marks `bare`, called by its bare
+        // name: Manifold's `now()`, the real-world time [A8], and `random_offset(
+        // within: 2)`, a step to a block near [B6].
+        if let Some(w) = self.cx.prelude.global_for(GlobalRole::World).cloned()
+            && self.cx.prelude.member(w.result, &t.text).is_some_and(|m| {
+                m.kind == MemberKind::Fn && self.cx.prelude.lowering_of(m).is_some_and(|l| l.bare)
+            })
         {
             let missing = self.missing(&w, t.range);
             let receiver = Box::new(Expr {
@@ -12773,15 +12779,19 @@ impl Cx<'_> {
         self.struct_lit(sig, t, args, range)
     }
 
-    /// `BlockPos(x: 4, y: 64, z: -2)`: a block's place from three whole numbers,
-    /// each labelled as a struct's fields are (a value named as its axis is written
-    /// once, `BlockPos(x, y, z: 0)`), in any code [B6; areas].
+    /// `BlockPos(x: 4, y: 64, z: -2)`: the host's cell ([`TypeRole::Cell`]) from
+    /// three whole numbers, each labelled as a struct's fields are (a value named as
+    /// its axis is written once, `BlockPos(x, y, z: 0)`), in any code [B6; areas].
     fn place_call(&mut self, t: &SyntaxToken, args: &[ast::Arg<'_>], range: TextRange) -> Expr {
-        let Some(pos) = self.cx.prelude.host_ty("BlockPos") else {
+        let (Some(pos), Some(cell)) = (
+            self.cx.prelude.role_ty(TypeRole::Cell),
+            self.cx.prelude.role_name(TypeRole::Cell),
+        ) else {
             return error_expr(range);
         };
+        let cell = cell.to_string();
         let axes = crate::ty::StructTy {
-            name: "BlockPos".into(),
+            name: cell.clone(),
             fields: ["x", "y", "z"]
                 .into_iter()
                 .map(|n| (n.to_string(), Ty::Int))
@@ -12790,7 +12800,7 @@ impl Cx<'_> {
             host: false,
         };
         let sig = crate::prelude::StructSig {
-            name: "BlockPos".into(),
+            name: cell,
             ty: Ty::strukt(axes),
             defaults: vec![None; 3],
             broken: vec![false; 3],
@@ -14116,7 +14126,7 @@ impl Cx<'_> {
         let member = self
             .cx
             .prelude
-            .ty("Vec3")
+            .role_ty(TypeRole::Place)
             .and_then(|v| self.cx.prelude.member(v, &n.text).cloned());
         let Some(m) = member else {
             return error_expr(range);
@@ -14221,13 +14231,27 @@ impl Cx<'_> {
     fn old_field(&mut self, n: &SyntaxToken, range: TextRange) -> Expr {
         let ok = std::mem::replace(&mut self.old_ok, false);
         let old = self.old.clone().unwrap_or_default();
-        let fields = self
+        let (fields, unread) = self
             .unit
             .upgrade
             .as_ref()
-            .map(|u| u.old_fields.clone())
+            .map(|u| (u.old_fields.clone(), u.old_unread.clone()))
             .unwrap_or_default();
         let Some((_, ty)) = fields.iter().find(|(f, _)| *f == n.text) else {
+            if let Some((_, saved)) = unread.iter().find(|(f, _)| *f == n.text) {
+                self.diags.push(
+                    Diagnostic::error(
+                        "P0963",
+                        n.range,
+                        format!(
+                            "an earlier version of `{}` saved its var `{}` as `{saved}`, which an upgrade can't read",
+                            self.unit.name, n.text
+                        ),
+                    )
+                    .help("an upgrade reads an older copy's plain and enum vars only: not a list, a map, an optional or a handle"),
+                );
+                return error_expr(range);
+            }
             let mut d = Diagnostic::error(
                 "P0963",
                 n.range,
@@ -14855,7 +14879,7 @@ impl Cx<'_> {
             // Two block places, axis by axis, and two areas, the same when they hold
             // the same cells [B6; areas].
             || t.is_whole_vector()
-            || t.is_area()
+            || Some(t) == self.cx.prelude.role_ty(TypeRole::Area)
             // Two lists, item by item at each place, and two structs, field by field,
             // when their items' or fields' types compare [T3, dec:1001].
             || match t {
@@ -15011,8 +15035,8 @@ impl Cx<'_> {
             if a.ty.is_error() || b.ty.is_error() {
                 return error_expr(range);
             }
-            let pos = self.cx.prelude.host_ty("BlockPos");
-            let off = self.cx.prelude.host_ty("BlockOffset");
+            let pos = self.cx.prelude.role_ty(TypeRole::Cell);
+            let off = self.cx.prelude.role_ty(TypeRole::CellOffset);
             let (at, bt) = (Some(a.ty), Some(b.ty));
             let ty = match op {
                 BinOp::Add if at == pos && bt == off => pos,
@@ -15689,26 +15713,39 @@ impl Cx<'_> {
                     return Some(Err(()));
                 }
                 match need {
-                    // A host part's event (`mover.arrived`): only `arrived` is
-                    // waited on in this compiler.
+                    // A host part's event (`mover.arrived`): only the events the
+                    // profile's `part_waits` lists are waited on, each woken by the
+                    // host event it names.
                     Some(need) if crate::items::host_part(self.cx.prelude, &need.unit) => {
                         let full = format!("{}.{}", need.unit, n.text);
                         self.cx.prelude.event(&full)?;
-                        if full != "PathFollower.arrived" {
+                        let waits = &self.cx.prelude.surface.part_waits;
+                        let Some(wakes) = waits.get(&full).cloned() else {
+                            let listed: Vec<String> =
+                                waits.keys().map(|k| format!("`{k}`")).collect();
+                            let only = match listed.as_slice() {
+                                [] => "none of the host's events is waited on".to_string(),
+                                _ => format!(
+                                    "of the host's events, only {} is waited on",
+                                    listed.join(", ")
+                                ),
+                            };
                             self.report(diag(|| {
                                 Diagnostic::error(
                                     "P0820",
                                     range,
-                                    format!("waiting for `{full}` isn't built in this compiler: of the host's events, only `PathFollower.arrived` is waited on"),
+                                    format!(
+                                        "waiting for `{full}` isn't built in this compiler: {only}"
+                                    ),
                                 )
                                 .help("hear it with a handler instead: `on …`")
                             }));
                             return Some(Err(()));
-                        }
+                        };
                         Some((
                             EventWait {
                                 on: None,
-                                name: "Entity.path_done".into(),
+                                name: wakes,
                                 decoder: full,
                                 values: Vec::new(),
                                 limit: None,
