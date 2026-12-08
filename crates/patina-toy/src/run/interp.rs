@@ -793,15 +793,17 @@ impl<'c> Interp<'c> {
                         self.host.borrow_mut().outbox.send(sent);
                     }
                 }
-                // Told to the host for other mods, as `mods.raise` tells it.
+                // Told to the host for other mods, as `mods.raise` tells it: about the
+                // world's carrier, on a host of many (the toy's one spot is 0).
                 if let Some(id) = told {
+                    let handle = self.world.m.host.carrier.map_or(0, |h| h as u64);
                     self.host
                         .borrow_mut()
                         .outbox
                         .send(super::outbox::Sent::Raised {
                             from: self.index,
                             event: id,
-                            handle: 0,
+                            handle,
                             payload: bytes,
                         });
                 }

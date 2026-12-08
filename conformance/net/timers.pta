@@ -1,0 +1,25 @@
+// A timer runs every whole count of beats nearest the interval the core worked out
+// at the net host's ten beats a second, after the beat's `on beat`, on each node
+// that carries its part.
+// run: node 1 Pulse, node 2 Pulse, beats 6, call 2 Pulse.report
+part Pulse {
+    var beats = 0
+    var fast = 0
+    var slow = 0
+
+    on beat {
+        beats += 1
+    }
+
+    on every 0.2s {
+        fast += 1
+        log.line("fast at {clock.now()}, after {beats} beats")
+    }
+
+    on every 0.5s {
+        slow += 1
+        log.line("slow at {clock.now()}")
+    }
+
+    fn report() -> int => fast * 10 + slow
+}

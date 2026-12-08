@@ -347,6 +347,13 @@ pub struct GuestSnapshot {
 /// sends an answer with no values on the carrier's gone key
 /// (`patina_ir::carrier_gone_key(handle)`, through `guest.tasks.signals`), and a
 /// call waiting on that carrier's event ends with `none`.
+///
+/// `upgrade` names the guest export a host that releases new builds of a mod calls
+/// for each carrier, `func(handle: u64)`: a run that upgrades every copy on the
+/// handle that an older release kept (each copy's bytes say the release, so the
+/// export knows), running its unit's `upgrade(old)`. A host names it when it
+/// releases: the checker then lets a unit write `upgrade(old)` (P0986 otherwise).
+/// It is never called across a swap, which carries a running mod by name alone.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct GuestInstances {
     /// The WIT function that gives a unit's state for a handle.
@@ -356,6 +363,9 @@ pub struct GuestInstances {
     /// Whether the host sends a carrier's gone notice to the calls waiting on it
     /// (`guest.instances.gone`).
     pub gone: bool,
+    /// The guest export that upgrades a carrier's copies an older release kept
+    /// (`guest.instances.upgrade`), when the host releases new builds.
+    pub upgrade: Option<String>,
 }
 
 /// How a host built by the generic backend keeps a persisted var (`host.json`'s
@@ -594,6 +604,10 @@ impl HostDescription {
                         load: part("load")?,
                         save: part("save")?,
                         gone: p.get("gone").and_then(|v| v.as_bool()).unwrap_or(false),
+                        upgrade: p
+                            .get("upgrade")
+                            .and_then(|v| v.as_str())
+                            .map(str::to_string),
                     })
                 }
             };

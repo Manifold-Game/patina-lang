@@ -65,6 +65,9 @@ pub struct InstanceCalls {
     /// Whether the host sends a carrier's gone notice (`guest.instances.gone`,
     /// [`patina_ir::carrier_gone_key`]).
     pub gone: bool,
+    /// The export the host calls to upgrade a carrier's copies an older release
+    /// kept (`guest.instances.upgrade`), when it releases new builds.
+    pub upgrade: Option<String>,
 }
 
 /// Where a module keeps its units' state between runs.
@@ -73,8 +76,9 @@ pub(super) enum Keeping<'a> {
     /// from the host's `guest.persist`.
     InModule(Kept, Option<&'a guest::Persist>, &'a Releases),
     /// In the host, by unit and handle; the run in progress written down in its
-    /// [`Record`].
-    ByHost(&'a InstanceCalls, Record),
+    /// [`Record`]. Each copy's bytes record the version they were kept at, when the
+    /// host releases builds over them ([`Releases::record`]).
+    ByHost(&'a InstanceCalls, Record, &'a Releases),
 }
 
 /// The run record of a host that keeps instances: where the run in progress keeps
@@ -142,6 +146,45 @@ impl Record {
     }
 }
 
+/// The state unit `ci`'s copy held when the run in progress loaded it (the run
+/// record at `record`'s address): its vars' bytes and their length, past the length
+/// that puts the mod's paused calls after them when its code waits (`waits`,
+/// [`decode_unit`]'s layout). `(0, 0)` when the handle doesn't carry the unit, or the
+/// bytes say more than they hold.
+pub(super) fn loaded_state(
+    b: &mut FnBuilder,
+    record: GlobalId,
+    ci: usize,
+    waits: bool,
+) -> [Local; 2] {
+    let rec = b.set(ValTy::I32, patina_ir::Expr::Op(Operand::Global(record)));
+    let [some, bytes, len] = Record::read(b, rec, ci);
+    let p = b.set(ValTy::I32, patina_ir::Expr::Op(i32c(0)));
+    let n = b.set(ValTy::I32, patina_ir::Expr::Op(i32c(0)));
+    b.if_(l(some), |b| {
+        if !waits {
+            b.assign(p, patina_ir::Expr::Op(l(bytes)));
+            b.assign(n, patina_ir::Expr::Op(l(len)));
+            return;
+        }
+        let room = b.bin32(BinOp::GeS, l(len), i32c(4));
+        b.if_(l(room), |b| {
+            let vn = b.load(MemTy::I32, l(bytes), 0);
+            let rest = b.bin32(BinOp::Sub, l(len), i32c(4));
+            let neg = b.bin32(BinOp::LtS, l(vn), i32c(0));
+            let over = b.bin32(BinOp::GtS, l(vn), l(rest));
+            let wrong = b.bin32(BinOp::Or, l(neg), l(over));
+            let fits = b.un(patina_ir::UnOp::Eqz, ValTy::I32, l(wrong));
+            b.if_(l(fits), |b| {
+                let vars = b.bin32(BinOp::Add, l(bytes), i32c(4));
+                b.assign(p, patina_ir::Expr::Op(l(vars)));
+                b.assign(n, patina_ir::Expr::Op(l(vn)));
+            });
+        });
+    });
+    [p, n]
+}
+
 /// Whose paused calls a unit's state carries in a run, in a mod whose code waits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Tasks {
@@ -181,7 +224,7 @@ impl<'a> Keeping<'a> {
         releases: &'a Releases,
     ) -> Keeping<'a> {
         match &be.instances {
-            Some(calls) => Keeping::ByHost(calls, Record { at: m.global(0) }),
+            Some(calls) => Keeping::ByHost(calls, Record { at: m.global(0) }, releases),
             None => Keeping::InModule(
                 Kept {
                     limit: m.global(0),
@@ -210,7 +253,7 @@ impl<'a> Keeping<'a> {
     /// The host's calls and the run record, for a host that keeps instances.
     pub(super) fn by_host(&self) -> Option<(&'a InstanceCalls, Record)> {
         match self {
-            Keeping::ByHost(calls, record) => Some((calls, *record)),
+            Keeping::ByHost(calls, record, _) => Some((calls, *record)),
             Keeping::InModule(..) => None,
         }
     }
@@ -235,14 +278,25 @@ impl<'a> Keeping<'a> {
                 fs.extend(runtime::kept_functions(*k));
                 fs
             }
-            Keeping::ByHost(calls, _) => {
+            Keeping::ByHost(calls, ..) => {
                 let mut fs = runtime::functions();
                 fs.extend(host_glue(calls));
                 fs
             }
         };
+        let releases = match self {
+            Keeping::ByHost(_, _, r) => Some(*r),
+            Keeping::InModule(..) => None,
+        };
         for (ci, (c, layout)) in units.iter().zip(layouts).enumerate() {
-            out.push(state::encoder(&encode_name(ci), c, layout, prelude));
+            let version = releases.and_then(|r| r.record(ci));
+            out.push(state::encoder(
+                &encode_name(ci),
+                c,
+                layout,
+                prelude,
+                version,
+            ));
             out.push(state::decoder(&decode_name(ci), c, layout, prelude));
         }
         out.extend(state::runtime_fns());
@@ -253,7 +307,7 @@ impl<'a> Keeping<'a> {
     pub(super) fn imports(&self) -> Vec<patina_ir::Import> {
         match self {
             Keeping::InModule(..) => Vec::new(),
-            Keeping::ByHost(calls, _) => vec![calls.load.import(), calls.save.import()],
+            Keeping::ByHost(calls, ..) => vec![calls.load.import(), calls.save.import()],
         }
     }
 
@@ -302,7 +356,7 @@ impl<'a> Keeping<'a> {
                 );
                 Started::default()
             }
-            Keeping::ByHost(_, record) => {
+            Keeping::ByHost(_, record, _) => {
                 let mut started = Started::default();
                 let rec = Record::open(b, units.len(), handle, tasks, record.at);
                 for (ci, c) in units.iter().enumerate().filter(|(_, c)| c.is_attached()) {

@@ -33,6 +33,10 @@ use patina_sema::Ty;
 use super::super::outbox::Sent;
 use super::{Host, Interp, Profile, Refused, Stop, Tier};
 
+mod release;
+
+pub use release::Release;
+
 /// One mod of several, lowered for this tier: its code, the call table its code
 /// makes, and the events that cross between it and other mods.
 pub struct ModCode {
@@ -189,6 +193,12 @@ struct Mods<'c> {
     router: RefCell<Router>,
     host: Rc<RefCell<Host>>,
     find: FindHook,
+    /// What an upgrade running on a released version reads of the older copy
+    /// ([`release`]), by `<Unit>.<name>`.
+    reads: RefCell<BTreeMap<String, release::Old>>,
+    /// Each carrier's handle, with the names of the units it carries, of every mod:
+    /// none on a host of singletons.
+    carries: Rc<BTreeMap<u64, BTreeSet<String>>>,
 }
 
 /// Mods running together on the interpreter: a [`Tier`] whose bodies are named by
@@ -240,57 +250,62 @@ impl<'c> InterpMods<'c> {
                 router: RefCell::new(router),
                 host: host.clone(),
                 find: Box::new(super::find),
+                reads: RefCell::default(),
+                carries: Rc::default(),
             }
         });
         InterpMods { mods }
     }
 
-    /// Mod `code` on carriers of its own, one world for each of `nodes` (its handle,
-    /// which is also its lasting id, and the units it carries), sharing one host
-    /// whose members `profile` says and whose carriers `find` lists. A call onto
+    /// Mods `codes` on carriers, one world for each mod on each of `nodes` (its
+    /// handle, which is also its lasting id, and the units it carries, each a mod's
+    /// index among `codes` and the unit's among that mod's), mod by mod, each mod's
+    /// in the nodes' order, sharing one host whose members `profile` says and whose
+    /// carriers `find` lists. `router` routes their calls, each mod registered in
+    /// `codes`' order on a router of instances ([`Router::by_handle`]). A call onto
     /// another carrier's unit goes through the host to that carrier's world
     /// ([`patina_link::generic::calls`]'s carriers), and a call back into a world
     /// whose run is in progress is refused, as a host of instances refuses it.
     pub fn on_carriers(
-        code: &'c ModCode,
-        nodes: &[(u64, BTreeSet<usize>)],
+        codes: &[&'c ModCode],
+        router: Router,
+        nodes: &[(u64, BTreeSet<(usize, usize)>)],
         profile: &Profile,
         find: FindHook,
     ) -> Result<InterpMods<'c>, String> {
-        let mut router = Router::by_handle();
-        router.register(&code.id, &BTreeMap::new(), code.table.clone())?;
         let host = Rc::new(RefCell::new(Host::default()));
-        let units = &code.compiled.units;
-        let carries: Rc<BTreeMap<u64, BTreeSet<String>>> = Rc::new(
-            (nodes.iter())
-                .map(|(h, cs)| (*h, cs.iter().map(|ci| units[*ci].name.clone()).collect()))
-                .collect(),
-        );
+        let places: Vec<(usize, Option<u64>)> = (0..codes.len())
+            .flat_map(|m| nodes.iter().map(move |(h, _)| (m, Some(*h))))
+            .collect();
+        let carries: Rc<BTreeMap<u64, BTreeSet<String>>> = Rc::new(carried_names(codes, nodes));
         let mods = Rc::new_cyclic(|me: &Weak<Mods<'c>>| {
-            let worlds = (nodes.iter().enumerate())
-                .map(|(i, (handle, carried))| {
-                    let mut w = Interp::on(&code.compiled, host.clone(), i, &code.id, profile);
-                    w.crossing = code.crossing.clone();
-                    w.carried = Some(carried.clone());
-                    answer_through(&mut w, me);
-                    let stub = &mut w.world.m.host;
-                    stub.carrier = Some(*handle as i64);
-                    let carries = carries.clone();
-                    stub.has = Box::new(move |unit, h| {
-                        carries.get(&(h as u64)).is_some_and(|us| us.contains(unit))
-                    });
-                    // A generic host's handle is its lasting id.
-                    stub.again = Some(Box::new(Some));
-                    RefCell::new(w)
+            let worlds = (places.iter().enumerate())
+                .map(|(i, (m, handle))| {
+                    let code = codes[*m];
+                    let handle = handle.unwrap_or_default();
+                    let mine: BTreeSet<usize> = (nodes.iter())
+                        .filter(|(h, _)| *h == handle)
+                        .flat_map(|(_, cs)| cs.iter().filter(|(of, _)| of == m).map(|(_, ci)| *ci))
+                        .collect();
+                    RefCell::new(carrier_world(
+                        code,
+                        (i, handle, mine),
+                        &host,
+                        profile,
+                        me,
+                        &carries,
+                    ))
                 })
                 .collect();
             Mods {
                 worlds,
-                places: nodes.iter().map(|(h, _)| (0, Some(*h))).collect(),
-                ids: vec![code.id.clone()],
+                places,
+                ids: codes.iter().map(|code| code.id.clone()).collect(),
                 router: RefCell::new(router),
-                host,
+                host: host.clone(),
                 find,
+                reads: RefCell::default(),
+                carries,
             }
         });
         Ok(InterpMods { mods })
@@ -317,12 +332,23 @@ impl<'c> InterpMods<'c> {
         self.in_run_after(Ok(()))
     }
 
-    /// The world of the carrier with handle `handle`, on carriers of one mod.
-    pub fn world_on(&self, handle: u64) -> Option<usize> {
+    /// The world of mod `m` (its index among the mods) on the carrier with handle
+    /// `handle`, on carriers.
+    pub fn world_on(&self, m: usize, handle: u64) -> Option<usize> {
         self.mods
             .places
             .iter()
-            .position(|(_, h)| *h == Some(handle))
+            .position(|place| *place == (m, Some(handle)))
+    }
+
+    /// The index of the mod `id` among the mods running together.
+    pub fn mod_index(&self, id: &str) -> Option<usize> {
+        self.mods.ids.iter().position(|m| m == id)
+    }
+
+    /// How many mods run together.
+    pub fn mods(&self) -> usize {
+        self.mods.ids.len()
     }
 
     /// Run the body named `entry` in world `w`, as [`Tier::run`] runs one.
@@ -415,6 +441,49 @@ impl<'c> InterpMods<'c> {
     }
 }
 
+/// Each node's handle, with the names of the units it carries, of every mod: what a
+/// world's carrier check (`Node with Bell`) reads, whichever mod's code asks.
+fn carried_names(
+    codes: &[&ModCode],
+    nodes: &[(u64, BTreeSet<(usize, usize)>)],
+) -> BTreeMap<u64, BTreeSet<String>> {
+    (nodes.iter())
+        .map(|(h, cs)| {
+            let names = cs
+                .iter()
+                .map(|(m, ci)| codes[*m].compiled.units[*ci].name.clone())
+                .collect();
+            (*h, names)
+        })
+        .collect()
+}
+
+/// The world of mod `code` on a carrier: its index among the worlds, the carrier's
+/// handle and the units of the mod it carries (`place`), its members answered from
+/// `host` as `profile` says, its calls through the mods' runner `me`, and the
+/// carriers' units `carries` what its carrier checks read.
+fn carrier_world<'c>(
+    code: &'c ModCode,
+    (i, handle, mine): (usize, u64, BTreeSet<usize>),
+    host: &Rc<RefCell<Host>>,
+    profile: &Profile,
+    me: &Weak<Mods<'c>>,
+    carries: &Rc<BTreeMap<u64, BTreeSet<String>>>,
+) -> Interp<'c> {
+    let mut w = Interp::on(&code.compiled, host.clone(), i, &code.id, profile);
+    w.crossing = code.crossing.clone();
+    w.carried = Some(mine);
+    answer_through(&mut w, me);
+    let stub = &mut w.world.m.host;
+    stub.carrier = Some(handle as i64);
+    let carries = carries.clone();
+    stub.has =
+        Box::new(move |unit, h| carries.get(&(h as u64)).is_some_and(|us| us.contains(unit)));
+    // A generic host's handle is its lasting id.
+    stub.again = Some(Box::new(Some));
+    w
+}
+
 /// World `w`'s calls of what its backend's link would give it answered by the mods'
 /// runner, `me`.
 fn answer_through<'c>(w: &mut Interp<'c>, me: &Weak<Mods<'c>>) {
@@ -454,6 +523,9 @@ impl Mods<'_> {
         mem: &mut Memory,
         heap: &mut u32,
     ) -> Option<Result<Vec<Val>, Trap>> {
+        if let Some(old) = self.old_field(name, mem, heap) {
+            return Some(old);
+        }
         Some(match name {
             calls::CALL => self.call(args, mem, heap),
             calls::CURRENT_TASK => Ok(vec![Val::I64(self.host.borrow().current)]),

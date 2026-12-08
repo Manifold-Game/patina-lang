@@ -1,0 +1,11 @@
+beat 1: coins 6
+beat 1: coins 6
+~ the release is refused: node 1's upgrade faulted: scripts/main.pta:6: `div` by zero
+beat 2: coins 11
+beat 2: coins 11
+beat 3: coins 16
+beat 3: coins 16
+~ released
+beat 4: gold 161
+beat 4: gold 161
+= 161

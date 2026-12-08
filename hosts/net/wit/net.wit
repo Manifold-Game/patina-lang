@@ -101,4 +101,8 @@ world net-guest {
     export deliver: func(handle: u64, key: u64, payload: list<u8>);
     /// Run the paused calls on `handle` due at beat `now`.
     export resume: func(handle: u64, now: s64);
+    /// Upgrade the copies on `handle` that an older release of the mod kept, each
+    /// part's `upgrade(old)` run on it: the host calls it for each node when it
+    /// releases a new build, and may call it again (a copy already upgraded is left).
+    export upgrade: func(handle: u64);
 }

@@ -45,6 +45,15 @@ pub const FIND: &str = "patina.state.find";
 /// A record's bytes before its own: its key and its length.
 pub const RECORD_HEAD: i32 = 12;
 
+/// The name of the record a copy's bytes keep the version they were kept at under,
+/// on a host that releases builds over the copies it keeps
+/// ([`crate::generic::releases::Releasing::Copies`]): a name no var can have. Its
+/// bytes are the key of [`VERSION_TYPE`], then the version as an `i64`.
+pub const VERSION_RECORD: &str = "--version";
+
+/// The saved type of the version record ([`VERSION_RECORD`]).
+pub const VERSION_TYPE: &str = "version";
+
 /// Whether a var of type `ty` can be kept as bytes, or why not, on a host that
 /// keeps a ledger or not (`ledger`): with one, an amount is in its cell and only its
 /// place is in the bytes, and a unique struct's plain fields are kept as a struct's.
@@ -112,19 +121,22 @@ fn form(ty: Ty) -> Form {
 }
 
 /// `name(frame) -> (bytes, len)`: the state of `unit`, whose frame is laid out as
-/// `layout`, in the call's heap; its types read in `prelude`.
+/// `layout`, in the call's heap; its types read in `prelude`. With a `version`, the
+/// bytes end with the record of the version they are kept at ([`VERSION_RECORD`]).
 pub fn encoder(
     name: &str,
     unit: &UnitSig,
     layout: &FrameLayout,
     prelude: &HostPrelude,
+    version: Option<u16>,
 ) -> Function {
     let mut b = FnBuilder::new(name, vec![ValTy::I32], vec![ValTy::I32, ValTy::I32]);
     let f = b.param(0);
     // The most the vars take: ten bytes an int, eight a float, five an enum case,
     // one a bool, five and the bytes a string; a list's and a map's rows; and each
     // record's head and type.
-    let size = b.set(ValTy::I32, patina_ir::Expr::Op(i32c(8)));
+    let base = 8 + version.map_or(0, |_| RECORD_HEAD + 16);
+    let size = b.set(ValTy::I32, patina_ir::Expr::Op(i32c(base)));
     for (i, v) in unit.vars.iter().enumerate() {
         let offset = layout.var(i).offset;
         let add = match form(v.ty) {
@@ -173,6 +185,19 @@ pub fn encoder(
         let from = b.bin32(BinOp::Add, l(head), i32c(RECORD_HEAD));
         let len = b.bin32(BinOp::Sub, l(p), l(from));
         b.store(MemTy::I32, l(head), 8, l(len));
+    }
+    if let Some(v) = version {
+        b.store(MemTy::I64, l(p), 0, i64c(carry::key(VERSION_RECORD) as i64));
+        b.store(MemTy::I32, l(p), 8, i32c(16));
+        let body = RECORD_HEAD as u32;
+        b.store(
+            MemTy::I64,
+            l(p),
+            body,
+            i64c(carry::key(VERSION_TYPE) as i64),
+        );
+        b.store(MemTy::I64, l(p), body + 8, i64c(i64::from(v)));
+        advance(&mut b, p, i32c(RECORD_HEAD + 16));
     }
     let len = b.bin32(BinOp::Sub, l(p), l(buf));
     b.ret(vec![l(buf), l(len)]);
@@ -371,6 +396,72 @@ fn read_f64(b: &mut FnBuilder, p: Local, f: Local, at: u32) {
     let v = b.load(MemTy::F64, l(p), 0);
     advance(b, p, i32c(8));
     b.store(MemTy::F64, l(f), at, l(v));
+}
+
+/// The record of `key` in a unit's state, `n` bytes at `p`: where its bytes are and
+/// their length, or `(0, 0)` when none has it, or the bytes are of no state this
+/// format writes.
+pub fn find_record(b: &mut FnBuilder, p: Local, n: Local, key: u64) -> [Local; 2] {
+    let at = b.set(ValTy::I32, patina_ir::Expr::Op(i32c(0)));
+    let len = b.set(ValTy::I32, patina_ir::Expr::Op(i32c(0)));
+    let room = b.bin32(BinOp::GeU, l(n), i32c(8));
+    b.if_(l(room), |b| {
+        let magic = b.load(MemTy::I64, l(p), 0);
+        let ours = b.bin64(BinOp::Eq, l(magic), i64c(MAGIC as i64));
+        b.if_(l(ours), |b| {
+            let start = b.bin32(BinOp::Add, l(p), i32c(8));
+            let end = b.bin32(BinOp::Add, l(p), l(n));
+            let r = b.call_fn(
+                FIND,
+                vec![l(start), l(end), i64c(key as i64)],
+                &[ValTy::I32; 2],
+            );
+            b.assign(at, patina_ir::Expr::Op(l(r[0])));
+            b.assign(len, patina_ir::Expr::Op(l(r[1])));
+        });
+    });
+    [at, len]
+}
+
+/// The version a unit's state, `n` bytes at `p`, records it was kept at
+/// ([`VERSION_RECORD`]): 0 when it records none.
+pub fn recorded_version(b: &mut FnBuilder, p: Local, n: Local) -> Local {
+    let v = b.set(ValTy::I64, patina_ir::Expr::Op(i64c(0)));
+    let r = find_record(b, p, n, carry::key(VERSION_RECORD));
+    let whole = b.bin32(BinOp::GeU, l(r[1]), i32c(16));
+    let found = b.bin32(BinOp::Ne, l(r[0]), i32c(0));
+    let found = b.bin32(BinOp::And, l(found), l(whole));
+    b.if_(l(found), |b| {
+        let ty = b.load(MemTy::I64, l(r[0]), 0);
+        let is = b.bin64(BinOp::Eq, l(ty), i64c(carry::key(VERSION_TYPE) as i64));
+        b.if_(l(is), |b| {
+            let kept = b.load(MemTy::I64, l(r[0]), 8);
+            b.assign(v, patina_ir::Expr::Op(l(kept)));
+        });
+    });
+    v
+}
+
+/// A plain value of type `ty` (a number, a bool or text, as
+/// [`crate::generic::releases::old_readable`] says) read at `q`, as a record keeps it:
+/// its flat values. Text is left where it is.
+pub fn read_plain(b: &mut FnBuilder, ty: Ty, q: Local) -> Vec<Local> {
+    match stored(ty) {
+        Stored::I64 => {
+            let u = read_varint(b, q);
+            let half = b.bin64(BinOp::ShrU, l(u), i64c(1));
+            let low = b.bin64(BinOp::And, l(u), i64c(1));
+            let neg = b.bin64(BinOp::Sub, i64c(0), l(low));
+            vec![b.bin64(BinOp::Xor, l(half), l(neg))]
+        }
+        Stored::F64 => vec![b.load(MemTy::F64, l(q), 0)],
+        Stored::I32 => vec![read_varint32(b, q)],
+        _ => {
+            let n = read_varint32(b, q);
+            let at = b.set(ValTy::I32, patina_ir::Expr::Op(l(q)));
+            vec![at, n]
+        }
+    }
 }
 
 /// [`FIND`].

@@ -36,6 +36,8 @@ const SERVE_EXPORT: &str = "patina.generic.serve.export";
 const HEAR_EXPORT: &str = "patina.generic.hear.export";
 /// The deliver export's function (`guest.tasks.signals.deliver`).
 const DELIVER_EXPORT: &str = "patina.generic.deliver.export";
+/// The upgrade export's function (`guest.instances.upgrade`).
+const UPGRADE_EXPORT: &str = "patina.generic.upgrade.export";
 
 /// The snapshot's load export when the mod waits: the state put back, then the
 /// host told when the loaded paused calls are next due.
@@ -56,7 +58,7 @@ pub(super) fn link(be: &GenericBackend, input: &LinkInput<'_>) -> Result<Linked,
     let units = input.units;
     guest::check_persisted(units, be.guest.persist.as_ref())?;
     crate::state::check(units, be.ledger.is_some())?;
-    let releases = Releases::of(input, be.guest.persist.as_ref());
+    let releases = Releases::of(input, be.releasing());
     let keeping = Keeping::of(be, &mut m, &releases);
     let layouts: Vec<FrameLayout> = units.iter().map(frame::layout).collect();
     let lowered: Vec<&Lowered> = input.bodies.iter().map(|(_, _, lw)| *lw).collect();
@@ -83,8 +85,6 @@ pub(super) fn link(be: &GenericBackend, input: &LinkInput<'_>) -> Result<Linked,
     // bodies'.
     let prints = guest::print_fns(&mut m, be.guest.print);
     m.functions.extend(prints);
-    let upgrades = releases::functions(&mut m, units, be.guest.persist.as_ref());
-    m.functions.extend(upgrades);
     let between = events::EventsBetween {
         mod_id: input.mod_id,
         foreign: input.foreign,
@@ -120,6 +120,14 @@ pub(super) fn link(be: &GenericBackend, input: &LinkInput<'_>) -> Result<Linked,
         p.carrier_keys.clone_from(&carrier_keys);
         p.gone = gone;
     }
+    // What an upgrade reads of an older copy: from the host's store, or from the
+    // copy the run loaded, whose layout depends on whether the mod's code waits.
+    let copy_at = keeping.by_host().map(|(_, record)| releases::CopyAt {
+        record: record.at,
+        waits: paused.is_some(),
+    });
+    let upgrades = releases::functions(&mut m, units, be.releasing(), copy_at, input.prelude);
+    m.functions.extend(upgrades);
     m.functions
         .extend(keeping.functions(units, &layouts, input.prelude));
     m.imports.extend(keeping.imports());
@@ -233,6 +241,17 @@ pub(super) fn link(be: &GenericBackend, input: &LinkInput<'_>) -> Result<Linked,
         m.exports.push(patina_ir::Export {
             name: s.deliver.clone(),
             func: DELIVER_EXPORT.into(),
+        });
+    }
+    if let (Some(export), Some(at)) = (
+        be.instances.as_ref().and_then(|i| i.upgrade.as_ref()),
+        copy_at,
+    ) {
+        let f = upgrade_fn(&mut m, &run, at);
+        m.functions.push(f);
+        m.exports.push(patina_ir::Export {
+            name: export.clone(),
+            func: UPGRADE_EXPORT.into(),
         });
     }
     if let Some(t) = &be.tasks {
@@ -753,6 +772,22 @@ fn resume_fn(m: &mut Module, run: &Around<'_>) -> Function {
             b.call_fn(paused::PASS, vec![l(ctx), handle.clone(), l(now)], &[]);
         });
     }
+    b.ret(vec![]);
+    b.finish()
+}
+
+/// The upgrade export's function (`guest.instances.upgrade`): `upgrade(handle:
+/// u64)`, which a host that releases a new build calls for each carrier. Between a
+/// run's start and end ([`Around::around`]) each copy on the handle that an older
+/// version kept runs its unit's `upgrade(old)` ([`releases::upgrade_copies`]); the
+/// run's end keeps every copy, its bytes recording this build's version. An upgrade
+/// that faults traps, and the host undoes the run.
+fn upgrade_fn(m: &mut Module, run: &Around<'_>, at: releases::CopyAt) -> Function {
+    let mut b = FnBuilder::new(UPGRADE_EXPORT, vec![ValTy::I64], vec![]);
+    let handle = l(b.param(0));
+    run.around(&mut b, m, &handle, |b, _, ctx| {
+        releases::upgrade_copies(b, (ctx, &handle), run.units, run.releases, at);
+    });
     b.ret(vec![]);
     b.finish()
 }

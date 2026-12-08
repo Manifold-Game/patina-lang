@@ -1,0 +1,7 @@
+bell rings 1 at 0
+lamp got 1 from its own node's bell
+bell rings 2 at 0
+lamp got 2 from node 2's bell
+lamp hears 1 at 0
+lamp hears 10 at 2
+= 11

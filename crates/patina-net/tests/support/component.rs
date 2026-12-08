@@ -1,16 +1,18 @@
-//! The third runner: the built component on wasmtime, its imports answered through
-//! the component model from the net host's WIT. Where the core module on wasmi
-//! agrees with the interpreter and this doesn't, the component's glue is wrong.
+//! The third runner: the built components on wasmtime, their imports answered
+//! through the component model from the net host's WIT. Where the core modules on
+//! wasmi agree with the interpreter and this doesn't, the component's glue is wrong.
 //!
 //! As on wasmi ([`patina_net::run::wasm`]), the host keeps each part's copy on each
-//! node as bytes, and the instances are a pool, one for each depth of calls in
+//! node as bytes, what a component asks of the host is the mod's whose run is
+//! innermost, and each mod's instances are a pool, one for each depth of calls in
 //! progress: a component instance is never entered again while it runs.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use patina_link::generic::calls::{CallTable, Router};
+use patina_link::generic::calls::Router;
 use patina_link::generic::sites::SiteTable;
-use patina_net::run::{NodeTier, Stop};
+use patina_net::run::build::Program;
+use patina_net::run::{NodeTier, Stop, entry_of};
 use patina_toy::run::outbox::{Outbox, Sent};
 use wasmtime::component::{Component, Linker, TypedFunc};
 use wasmtime::{Config, Engine, Store, StoreContextMut};
@@ -22,6 +24,8 @@ type Answer = Result<Vec<u8>, Vec<u8>>;
 type Cx<'a> = StoreContextMut<'a, Host>;
 /// `deliver(handle, key, payload)`: an answer a paused call listens for.
 type Deliver = TypedFunc<(u64, u64, Vec<u8>), ()>;
+/// `hear(event, handle, payload)`: another mod's event.
+type Hear = TypedFunc<(u64, u64, Vec<u8>), ()>;
 /// `serve(unit, function, handle, args)`: a call routed to the mod, answered.
 type Serve = TypedFunc<(u64, u64, u64, Vec<u8>), (Answer,)>;
 
@@ -31,33 +35,38 @@ struct Exports {
     run: TypedFunc<(String, u64), (i64,)>,
     resume: TypedFunc<(u64, i64), ()>,
     deliver: Option<Deliver>,
+    hear: Option<Hear>,
+    upgrade: Option<TypedFunc<(u64,), ()>>,
     serve: Option<Serve>,
 }
+
+/// A part's copy on a node: the part's mod (its index), its name, the node's handle.
+type CopyKey = (usize, String, u64);
 
 /// What a transaction may change, as it was at its begin.
 #[derive(Clone)]
 struct Level {
-    copies: BTreeMap<(String, u64), Vec<u8>>,
-    wakes: BTreeMap<u64, i64>,
-    listening: BTreeMap<u64, Vec<u64>>,
+    copies: BTreeMap<CopyKey, Vec<u8>>,
+    wakes: BTreeMap<(usize, u64), i64>,
+    listening: BTreeMap<(usize, u64), Vec<u64>>,
     sent: usize,
 }
 
 /// What the net host's imports read and write.
 pub struct Host {
     lines: Vec<String>,
-    /// What the component said through `log.fault` before it trapped: its site's
+    /// What a component said through `log.fault` before it trapped: its site's
     /// place, then its reason.
     fault: Option<String>,
-    /// The component's site table, which a fault's site is read in.
-    sites: SiteTable,
+    /// Each mod's site table, which a fault's site is read in.
+    sites: Vec<SiteTable>,
     now: i64,
     nodes: Vec<(u64, BTreeSet<String>)>,
-    copies: BTreeMap<(String, u64), Vec<u8>>,
-    wakes: BTreeMap<u64, i64>,
-    listening: BTreeMap<u64, Vec<u64>>,
+    copies: BTreeMap<CopyKey, Vec<u8>>,
+    wakes: BTreeMap<(usize, u64), i64>,
+    listening: BTreeMap<(usize, u64), Vec<u64>>,
     router: Router,
-    pool: Vec<Exports>,
+    pools: Vec<Vec<Exports>>,
     outbox: Outbox,
     levels: Vec<Level>,
 }
@@ -78,106 +87,126 @@ impl Host {
         self.listening = level.listening;
         self.outbox.truncate(level.sent);
     }
+
+    /// The mod whose run is innermost.
+    fn calling(&self) -> usize {
+        self.router.innermost().map_or(0, |(m, _)| m)
+    }
 }
 
 fn err(e: wasmtime::Error) -> String {
     format!("{e:?}")
 }
 
-/// The component on wasmtime, a pool of instances over the host's copies.
+/// The components on wasmtime, a pool of instances of each over the host's copies.
 pub struct ComponentTier {
     engine: Engine,
-    component: Component,
+    linker: Linker<Host>,
+    ids: Vec<String>,
+    components: Vec<Component>,
     store: Store<Host>,
+    /// The first mod's later builds, each with the router its table gives.
+    releases: VecDeque<(Vec<u8>, Router)>,
 }
 
 impl ComponentTier {
-    /// Component `component` of mod `mod_id`, whose call table is `table`, on
-    /// `nodes`.
-    pub fn new(
-        component: &[u8],
-        mod_id: &str,
-        table: CallTable,
-        nodes: Vec<(u64, BTreeSet<String>)>,
-    ) -> Result<Self, String> {
+    /// `program`'s mods at their first builds, on the program's nodes.
+    pub fn new(program: &Program) -> Result<Self, String> {
         let engine = Engine::new(&Config::new()).map_err(err)?;
-        let sites = SiteTable::of(component);
-        let component = Component::new(&engine, component).map_err(err)?;
-        let mut router = Router::by_handle();
-        router.register(mod_id, &BTreeMap::new(), table)?;
+        let linker = linker(&engine).map_err(err)?;
+        let firsts: Vec<&[u8]> = (program.mods.iter())
+            .map(|m| m.versions[0].linked.component.as_slice())
+            .collect();
+        let components = (firsts.iter())
+            .map(|c| Component::new(&engine, c).map_err(err))
+            .collect::<Result<Vec<_>, _>>()?;
+        let nodes = (program.nodes()?.into_iter())
+            .map(|(h, cs)| (h, cs.into_iter().map(|(_, name)| name).collect()))
+            .collect();
         let host = Host {
             lines: Vec::new(),
             fault: None,
-            sites,
+            sites: firsts.iter().map(|c| SiteTable::of(c)).collect(),
             now: 0,
             nodes,
             copies: BTreeMap::new(),
             wakes: BTreeMap::new(),
             listening: BTreeMap::new(),
-            router,
-            pool: Vec::new(),
+            router: program.router(0)?,
+            pools: Vec::new(),
             outbox: Outbox::default(),
             levels: Vec::new(),
         };
-        let store = Self::instantiate(&engine, &component, host)?;
+        let mut store = Store::new(&engine, host);
+        for c in &components {
+            let pool = pool(&linker, c, &mut store)?;
+            store.data_mut().pools.push(pool);
+        }
+        let first = &program.mods[0];
+        let releases = (1..first.versions.len())
+            .map(|v| {
+                Ok((
+                    first.versions[v].linked.component.clone(),
+                    program.router(v)?,
+                ))
+            })
+            .collect::<Result<_, String>>()?;
         Ok(ComponentTier {
             engine,
-            component,
+            linker,
+            ids: program.mods.iter().map(|m| m.id.clone()).collect(),
+            components,
             store,
+            releases,
         })
     }
 
-    /// The pool's instances, in a fresh store holding `host`.
-    fn instantiate(
-        engine: &Engine,
-        component: &Component,
-        host: Host,
-    ) -> Result<Store<Host>, String> {
-        let mut st = Store::new(engine, host);
-        let linker = linker(engine).map_err(err)?;
-        for _ in 0..POOL {
-            let instance = linker.instantiate(&mut st, component).map_err(err)?;
-            let exports = Exports {
-                run: instance.get_typed_func(&mut st, "run").map_err(err)?,
-                resume: instance.get_typed_func(&mut st, "resume").map_err(err)?,
-                deliver: instance.get_typed_func(&mut st, "deliver").ok(),
-                serve: instance.get_typed_func(&mut st, "serve").ok(),
-            };
-            st.data_mut().pool.push(exports);
-        }
-        Ok(st)
-    }
-
-    /// A run about node `node` on the pool's first instance, then what it sent
-    /// handed on, each delivery a run of its own.
+    /// A run of mod `m` about node `node` on its pool's first instance, then what
+    /// it sent handed on, each delivery a run of its own.
     fn in_run<T>(
         &mut self,
-        node: u64,
+        at: (usize, u64),
         f: impl FnOnce(&mut Store<Host>, Exports) -> wasmtime::Result<T>,
     ) -> Result<T, Stop> {
-        let v = self.one_run(node, f)?;
+        let v = self.one_run(at, f)?;
         self.hand_on()?;
         Ok(v)
     }
 
-    /// What the runs sent past their nodes handed on, in order.
+    /// What the runs sent past their nodes and mods handed on, in order.
     fn hand_on(&mut self) -> Result<(), Stop> {
         while let Some(sent) = self.store.data_mut().outbox.take_next() {
-            let Sent::Answer { key, payload } = sent else {
-                continue;
-            };
-            let to: Vec<u64> = (self.store.data().listening.iter())
-                .filter(|(_, keys)| keys.contains(&key))
-                .map(|(h, _)| *h)
-                .collect();
-            for h in to {
-                let payload = payload.clone();
-                self.one_run(h, |st, e| {
-                    let deliver = e
-                        .deliver
-                        .ok_or_else(|| wasmtime::Error::msg("no `deliver`"))?;
-                    deliver.call(st, (h, key, payload))
-                })?;
+            match sent {
+                Sent::Raised {
+                    from,
+                    event,
+                    handle,
+                    payload,
+                } => {
+                    let to = self.store.data().router.hearers(event);
+                    for m in to.into_iter().filter(|m| *m != from) {
+                        let payload = payload.clone();
+                        self.one_run((m, handle), |st, e| {
+                            let hear = e.hear.ok_or_else(|| wasmtime::Error::msg("no `hear`"))?;
+                            hear.call(st, (event, handle, payload))
+                        })?;
+                    }
+                }
+                Sent::Answer { key, payload } => {
+                    let to: Vec<(usize, u64)> = (self.store.data().listening.iter())
+                        .filter(|(_, keys)| keys.contains(&key))
+                        .map(|(at, _)| *at)
+                        .collect();
+                    for (m, h) in to {
+                        let payload = payload.clone();
+                        self.one_run((m, h), |st, e| {
+                            let deliver = e
+                                .deliver
+                                .ok_or_else(|| wasmtime::Error::msg("no `deliver`"))?;
+                            deliver.call(st, (h, key, payload))
+                        })?;
+                    }
+                }
             }
         }
         Ok(())
@@ -185,15 +214,15 @@ impl ComponentTier {
 
     fn one_run<T>(
         &mut self,
-        node: u64,
+        (m, node): (usize, u64),
         f: impl FnOnce(&mut Store<Host>, Exports) -> wasmtime::Result<T>,
     ) -> Result<T, Stop> {
         let h = self.store.data_mut();
         h.router.clear();
-        h.router.enter(0, node).map_err(Stop::Broken)?;
+        h.router.enter(m, node).map_err(Stop::Broken)?;
         let before = h.level();
         h.levels.clear();
-        let e = h.pool[0];
+        let e = h.pools[m][0];
         let r = f(&mut self.store, e);
         let h = self.store.data_mut();
         h.router.clear();
@@ -205,6 +234,51 @@ impl ComponentTier {
         }
         r.map_err(|_| Stop::Fault)
     }
+
+    /// The first mod's next build taken up, then every node's copies upgraded: the
+    /// node whose upgrade trapped, if one did.
+    fn take_up(&mut self, bytes: &[u8], router: Router) -> Result<(), (u64, Stop)> {
+        let broken = |e: String| (0, Stop::Broken(e));
+        let component = Component::new(&self.engine, bytes).map_err(|e| broken(err(e)))?;
+        let pool = pool(&self.linker, &component, &mut self.store).map_err(broken)?;
+        let h = self.store.data_mut();
+        h.pools[0] = pool;
+        h.sites[0] = SiteTable::of(bytes);
+        h.router = router;
+        self.components[0] = component;
+        let nodes: Vec<u64> = self.store.data().nodes.iter().map(|(n, _)| *n).collect();
+        for node in nodes {
+            self.one_run((0, node), |st, e| {
+                let upgrade = e
+                    .upgrade
+                    .ok_or_else(|| wasmtime::Error::msg("no `upgrade`"))?;
+                upgrade.call(st, (node,))
+            })
+            .map_err(|stop| (node, stop))?;
+        }
+        Ok(())
+    }
+}
+
+/// A pool of `component`'s instances in `st`.
+fn pool(
+    linker: &Linker<Host>,
+    component: &Component,
+    st: &mut Store<Host>,
+) -> Result<Vec<Exports>, String> {
+    let mut pool = Vec::new();
+    for _ in 0..POOL {
+        let instance = linker.instantiate(&mut *st, component).map_err(err)?;
+        pool.push(Exports {
+            run: instance.get_typed_func(&mut *st, "run").map_err(err)?,
+            resume: instance.get_typed_func(&mut *st, "resume").map_err(err)?,
+            deliver: instance.get_typed_func(&mut *st, "deliver").ok(),
+            hear: instance.get_typed_func(&mut *st, "hear").ok(),
+            upgrade: instance.get_typed_func(&mut *st, "upgrade").ok(),
+            serve: instance.get_typed_func(&mut *st, "serve").ok(),
+        });
+    }
+    Ok(pool)
 }
 
 impl NodeTier for ComponentTier {
@@ -213,16 +287,30 @@ impl NodeTier for ComponentTier {
     }
 
     fn run(&mut self, node: u64, entry: &str) -> Result<i64, Stop> {
-        let entry = entry.to_string();
-        self.in_run(node, |st, e| e.run.call(st, (entry, node)).map(|(v,)| v))
+        let ids: Vec<&str> = self.ids.iter().map(String::as_str).collect();
+        let (m, body) = entry_of(&ids, entry).map_err(Stop::Broken)?;
+        let body = body.to_string();
+        self.in_run((m, node), |st, e| {
+            e.run.call(st, (body, node)).map(|(v,)| v)
+        })
     }
 
     fn resume(&mut self, node: u64, now: i64) -> Result<(), Stop> {
-        self.in_run(node, |st, e| e.resume.call(st, (node, now)))
+        for m in 0..self.ids.len() {
+            let wake = self.store.data().wakes.get(&(m, node)).copied();
+            if (0..=now).contains(&wake.unwrap_or(-1)) {
+                self.in_run((m, node), |st, e| e.resume.call(st, (node, now)))?;
+            }
+        }
+        Ok(())
     }
 
     fn wake(&self, node: u64) -> i64 {
-        self.store.data().wakes.get(&node).copied().unwrap_or(-1)
+        (self.store.data().wakes.iter())
+            .filter(|((_, n), at)| *n == node && **at >= 0)
+            .map(|(_, at)| *at)
+            .min()
+            .unwrap_or(-1)
     }
 
     fn reload(&mut self) -> Result<(), String> {
@@ -237,20 +325,52 @@ impl NodeTier for ComponentTier {
             wakes: old.wakes.clone(),
             listening: old.listening.clone(),
             router: old.router.clone(),
-            pool: Vec::new(),
+            pools: Vec::new(),
             outbox: Outbox::default(),
             levels: Vec::new(),
         };
-        self.store = Self::instantiate(&self.engine, &self.component, host)?;
+        self.store = Store::new(&self.engine, host);
+        for c in &self.components {
+            let pool = pool(&self.linker, c, &mut self.store)?;
+            self.store.data_mut().pools.push(pool);
+        }
         Ok(())
+    }
+
+    fn release(&mut self) -> Result<(), (u64, Stop)> {
+        let Some((bytes, router)) = self.releases.pop_front() else {
+            return Err((0, Stop::Broken("a release with no next version".into())));
+        };
+        let h = self.store.data();
+        let kept = (
+            h.level(),
+            h.pools[0].clone(),
+            h.sites[0].clone(),
+            h.router.clone(),
+        );
+        let component = self.components[0].clone();
+        let r = self.take_up(&bytes, router);
+        if r.is_err() {
+            let (level, pool, sites, router) = kept;
+            let h = self.store.data_mut();
+            h.put_back(level);
+            (h.pools[0], h.sites[0], h.router) = (pool, sites, router);
+            self.components[0] = component;
+            // A trap leaves the store's instances unenterable (the component model's
+            // rule): the host makes fresh ones over the copies put back.
+            let fault = self.store.data_mut().fault.take();
+            self.reload().map_err(|e| (0, Stop::Broken(e)))?;
+            self.store.data_mut().fault = fault;
+        }
+        r
     }
 
     fn gone(&mut self, node: u64) -> Result<(), Stop> {
         let h = self.store.data_mut();
         h.nodes.retain(|(n, _)| *n != node);
-        h.copies.retain(|(_, n), _| *n != node);
-        h.wakes.remove(&node);
-        h.listening.remove(&node);
+        h.copies.retain(|(_, _, n), _| *n != node);
+        h.wakes.retain(|(_, n), _| *n != node);
+        h.listening.retain(|(_, n), _| *n != node);
         let key = patina_ir::carrier_gone_key(node as i64) as u64;
         h.outbox.send(Sent::Answer {
             key,
@@ -268,7 +388,8 @@ impl NodeTier for ComponentTier {
     }
 }
 
-/// `mods.call`: routed back to the mod, served in the pool's instance for its depth.
+/// `mods.call`: routed to the mod that serves it, served in its pool's instance for
+/// the call's depth.
 fn call(
     mut s: Cx<'_>,
     (unit, function, handle, args): (u64, u64, u64, Vec<u8>),
@@ -282,9 +403,8 @@ fn call(
         .enter(target, handle)
         .map_err(wasmtime::Error::msg)?;
     let depth = h.router.depth();
-    let e = *h
-        .pool
-        .get(depth - 1)
+    let e = *(h.pools.get(target))
+        .and_then(|pool| pool.get(depth - 1))
         .ok_or_else(|| wasmtime::Error::msg(format!("calls nest deeper than {POOL}")))?;
     let serve = e
         .serve
@@ -308,7 +428,11 @@ fn linker(engine: &Engine) -> wasmtime::Result<Linker<Host>> {
         "fault",
         |mut s: Cx<'_>, (site, why): (Option<u32>, String)| {
             let h = s.data_mut();
-            h.fault = Some(h.sites.say(site, &why));
+            let said = h
+                .sites
+                .get(h.calling())
+                .map_or(why.clone(), |s| s.say(site, &why));
+            h.fault = Some(said);
             Ok(())
         },
     )?;
@@ -327,19 +451,22 @@ fn linker(engine: &Engine) -> wasmtime::Result<Linker<Host>> {
     instances.func_wrap("load", |s: Cx<'_>, (unit, handle): (String, u64)| {
         let h = s.data();
         let carries = (h.nodes.iter()).any(|(n, us)| *n == handle && us.contains(&unit));
-        let copy = h.copies.get(&(unit, handle)).cloned().unwrap_or_default();
+        let key = (h.calling(), unit, handle);
+        let copy = h.copies.get(&key).cloned().unwrap_or_default();
         Ok((carries.then_some(copy),))
     })?;
     instances.func_wrap(
         "save",
         |mut s: Cx<'_>, (unit, handle, state): (String, u64, Vec<u8>)| {
-            s.data_mut().copies.insert((unit, handle), state);
+            let h = s.data_mut();
+            h.copies.insert((h.calling(), unit, handle), state);
             Ok(())
         },
     )?;
     let mut tasks = linker.instance("net:host/tasks@0.1.0")?;
     tasks.func_wrap("wake", |mut s: Cx<'_>, (handle, at): (u64, i64)| {
-        s.data_mut().wakes.insert(handle, at);
+        let h = s.data_mut();
+        h.wakes.insert((h.calling(), handle), at);
         Ok(())
     })?;
     tasks.func_wrap("send", |mut s: Cx<'_>, (key, payload): (u64, Vec<u8>)| {
@@ -349,7 +476,8 @@ fn linker(engine: &Engine) -> wasmtime::Result<Linker<Host>> {
     tasks.func_wrap(
         "listen",
         |mut s: Cx<'_>, (handle, keys): (u64, Vec<u64>)| {
-            s.data_mut().listening.insert(handle, keys);
+            let h = s.data_mut();
+            h.listening.insert((h.calling(), handle), keys);
             Ok(())
         },
     )?;
@@ -369,7 +497,17 @@ fn linker(engine: &Engine) -> wasmtime::Result<Linker<Host>> {
     })?;
     mods.func_wrap(
         "raise",
-        |_: Cx<'_>, (_event, _handle, _payload): (u64, u64, Vec<u8>)| Ok(()),
+        |mut s: Cx<'_>, (event, handle, payload): (u64, u64, Vec<u8>)| {
+            let h = s.data_mut();
+            let from = h.calling();
+            h.outbox.send(Sent::Raised {
+                from,
+                event,
+                handle,
+                payload,
+            });
+            Ok(())
+        },
     )?;
     let mut t = linker.instance("net:host/transactions@0.1.0")?;
     t.func_wrap("begin", |mut s: Cx<'_>, (): ()| {

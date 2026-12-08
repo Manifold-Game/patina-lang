@@ -91,10 +91,14 @@ pub fn parse(src: &str) -> Result<Vec<ModSpec>, String> {
     Ok(out)
 }
 
-/// A database over the toy host for mod `spec`, its dependencies' interfaces from
-/// `built` (each mod built before it, by id).
-fn db_for(spec: &ModSpec, interfaces: &BTreeMap<String, Interface>) -> Result<Db, String> {
-    let mut db = Db::new(ToyHost.backend() as Arc<dyn HostBackend>);
+/// A database over host `backend` for mod `spec`, its dependencies' interfaces from
+/// `interfaces` (each mod built before it, by id).
+fn db_for(
+    backend: &Arc<dyn HostBackend>,
+    spec: &ModSpec,
+    interfaces: &BTreeMap<String, Interface>,
+) -> Result<Db, String> {
+    let mut db = Db::new(backend.clone());
     let mut deps = Vec::new();
     for dep in spec.deps.keys() {
         let i = interfaces
@@ -120,10 +124,25 @@ pub fn build_all(
     specs: &[ModSpec],
     render: &dyn Fn(&str, &[Diagnostic]) -> String,
 ) -> Result<Vec<Built>, String> {
+    build_all_on(&toy(), specs, render)
+}
+
+/// The toy's backend, as the mods' databases take it.
+fn toy() -> Arc<dyn HostBackend> {
+    ToyHost.backend() as Arc<dyn HostBackend>
+}
+
+/// [`build_all`], on the host `backend` gives: what another test host's runner
+/// (the net host's) builds a program of several mods with.
+pub fn build_all_on(
+    backend: &Arc<dyn HostBackend>,
+    specs: &[ModSpec],
+    render: &dyn Fn(&str, &[Diagnostic]) -> String,
+) -> Result<Vec<Built>, String> {
     let mut interfaces = BTreeMap::new();
     let mut out = Vec::new();
     for spec in specs {
-        let mut db = db_for(spec, &interfaces)?;
+        let mut db = db_for(backend, spec, &interfaces)?;
         let build = db.build(&spec.id, &ShapeLedger::default());
         let built = crate::build::built(build)
             .map_err(|d| format!("`{}`: {}", spec.id, render(&spec.text, &d)))?;
@@ -139,10 +158,19 @@ pub fn analyse_all(
     specs: &[ModSpec],
     render: &dyn Fn(&str, &[Diagnostic]) -> String,
 ) -> Result<Vec<Arc<Analysis>>, String> {
+    analyse_all_on(&toy(), specs, render)
+}
+
+/// [`analyse_all`], on the host `backend` gives.
+pub fn analyse_all_on(
+    backend: &Arc<dyn HostBackend>,
+    specs: &[ModSpec],
+    render: &dyn Fn(&str, &[Diagnostic]) -> String,
+) -> Result<Vec<Arc<Analysis>>, String> {
     let mut interfaces = BTreeMap::new();
     let mut out = Vec::new();
     for spec in specs {
-        let mut db = db_for(spec, &interfaces)?;
+        let mut db = db_for(backend, spec, &interfaces)?;
         db.set_keep_analysis(true);
         let checked = db.check(&spec.id, &ShapeLedger::default());
         if checked.diagnostics.iter().any(Diagnostic::is_error) {

@@ -208,6 +208,17 @@ pub struct GenericBackend {
 }
 
 impl GenericBackend {
+    /// How the host keeps what crosses a release of a mod: in each copy's bytes on a
+    /// host of instances that releases builds over them (`guest.instances.upgrade`),
+    /// in its store on one that keeps persisted vars (`guest.persist`).
+    pub(super) fn releasing(&self) -> releases::Releasing<'_> {
+        match (&self.instances, &self.guest.persist) {
+            (Some(i), _) if i.upgrade.is_some() => releases::Releasing::Copies,
+            (None, Some(p)) => releases::Releasing::Store(p),
+            _ => releases::Releasing::Nothing,
+        }
+    }
+
     /// The backend of host `id` (`toy`), from its bundle and its prelude's source.
     /// Fails with the reason when the prelude doesn't check, the bundle names no
     /// guest world or entry, or a host function's WIT is one the generic lowering
@@ -271,6 +282,8 @@ pub(super) struct Declared<'a> {
     pub calls: &'a guest::GuestCalls,
     /// It keeps instances (`guest.instances`).
     pub instances: bool,
+    /// It releases builds over the instances it keeps (`guest.instances.upgrade`).
+    pub releases: bool,
     /// It resumes paused calls (`guest.tasks`).
     pub tasks: bool,
     /// It carries answers to paused calls between runs (`guest.tasks.signals`).
@@ -289,7 +302,9 @@ pub(super) struct Declared<'a> {
 /// beyond plain values, and finding what offers a trait by distance. Conserved
 /// amounts and vars that keep a unique value without `guest.ledger`.
 /// On a host that keeps no instances, reaching a unit on another carrier (it keeps
-/// one copy of each unit); on one that does, or keeps no persisted vars, upgrades.
+/// one copy of each unit). Upgrades on a host that keeps no persisted vars, or keeps
+/// instances it releases no builds over (no `guest.instances.upgrade`); one that
+/// does keeps every var ([`Persisted::Any`]).
 /// Across carriers, on a host that keeps instances: a call of a function that
 /// waits, or whose code starts a task or raises an event, unless it routes calls
 /// (`guest.mods.call`, a call then a run of its own on that carrier) and, for one
@@ -338,13 +353,22 @@ pub(super) fn limits(d: &Declared<'_>) -> Limits {
         (!d.instances || !d.signals, Lack::CarrierEventWaits),
         (d.calls.print.is_none(), Lack::Printing),
         // An older copy is what the store kept of a unit's persisted vars, which
-        // a module of singletons loads ([`releases`]).
-        (d.calls.persist.is_none() || d.instances, Lack::Upgrades),
+        // a module of singletons loads, or a copy a host of instances keeps and
+        // releases builds over ([`releases`]).
+        (
+            if d.instances {
+                !d.releases
+            } else {
+                d.calls.persist.is_none()
+            },
+            Lack::Upgrades,
+        ),
     ];
     lacks.extend(lacking.into_iter().filter(|(l, _)| *l).map(|(_, x)| x));
-    let persisted = match &d.calls.persist {
-        None => Persisted::Nothing,
-        Some(p) => Persisted::Only(p.ty),
+    let persisted = match (&d.calls.persist, d.releases) {
+        (_, true) => Persisted::Any,
+        (None, false) => Persisted::Nothing,
+        (Some(p), false) => Persisted::Only(p.ty),
     };
     Limits { lacks, persisted }
 }
@@ -375,17 +399,24 @@ impl HostBackend for GenericBackend {
     }
 
     fn saved_parts(&self, holder: &UnitSig) -> Vec<SavedPart> {
-        releases::saved_part(holder, self.guest.persist.as_ref())
+        releases::saved_part(holder, self.releasing())
             .into_iter()
             .collect()
     }
 
-    fn part_kinds(&self, holder: &UnitSig, part: &SavedPart, _: &HostPrelude) -> PartKinds {
+    fn part_kinds(&self, holder: &UnitSig, part: &SavedPart, prelude: &HostPrelude) -> PartKinds {
+        let copies = matches!(self.releasing(), releases::Releasing::Copies);
         PartKinds {
             kinds: part
                 .members
                 .iter()
-                .map(|&i| releases::kind(part.member(holder, i).1))
+                .map(|&i| {
+                    let ty = part.member(holder, i).1;
+                    match copies {
+                        true => releases::copy_kind(ty, prelude),
+                        false => releases::kind(ty),
+                    }
+                })
                 .collect(),
         }
     }

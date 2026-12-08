@@ -105,13 +105,14 @@ fn give_list(c: &mut Caller<'_, Host>, items: &[u64], ret: i32) -> Result<(), wa
     write_area(c, ret, &area)
 }
 
-/// The pool's instances, made in `store` (each [`POOL`] of them).
-pub(super) fn fill_pool(
+/// A pool of `module`'s instances, made in `store` ([`POOL`] of them).
+pub(super) fn pool(
     engine: &Engine,
     module: &Module,
     store: &mut Store<Host>,
-) -> Result<(), String> {
+) -> Result<Vec<Exports>, String> {
     let linker = linker(engine).map_err(|e| format!("linking: {e}"))?;
+    let mut pool = Vec::new();
     for _ in 0..POOL {
         let instance = linker
             .instantiate_and_start(&mut *store, module)
@@ -133,19 +134,27 @@ pub(super) fn fill_pool(
                 Some(f) => Some(f.typed(st).map_err(typed)?),
                 None => None,
             },
+            hear: match instance.get_func(st, "hear") {
+                Some(f) => Some(f.typed(st).map_err(typed)?),
+                None => None,
+            },
+            upgrade: match instance.get_func(st, "upgrade") {
+                Some(f) => Some(f.typed(st).map_err(typed)?),
+                None => None,
+            },
             serve: match instance.get_func(st, "serve") {
                 Some(f) => Some(f.typed(st).map_err(typed)?),
                 None => None,
             },
             realloc: export("cabi_realloc")?.typed(st).map_err(typed)?,
         };
-        store.data_mut().pool.push(exports);
+        pool.push(exports);
     }
-    Ok(())
+    Ok(pool)
 }
 
-/// `mods.call`: routed back to the mod, whose `serve` runs inside the call in the
-/// pool's instance for its depth.
+/// `mods.call`: routed to the mod that serves it, whose `serve` runs inside the
+/// call in its pool's instance for the call's depth.
 fn call(
     c: &mut Caller<'_, Host>,
     (unit, function, handle): (i64, i64, i64),
@@ -159,9 +168,8 @@ fn call(
         .map_err(refused)?;
     h.router.enter(target, handle as u64).map_err(refused)?;
     let depth = h.router.depth();
-    let t = h
-        .pool
-        .get(depth - 1)
+    let t = (h.pools.get(target))
+        .and_then(|pool| pool.get(depth - 1))
         .cloned()
         .ok_or_else(|| refused(format!("calls onto other nodes nest deeper than {POOL}")))?;
     let serve = t.serve.ok_or_else(|| refused("the mod serves no calls"))?;
@@ -194,7 +202,12 @@ fn linker(engine: &Engine) -> Result<Linker<Host>, wasmi::errors::LinkerError> {
         |mut c: Caller<'_, Host>, known: i32, site: i32, p: i32, n: i32| {
             let why = text(&c, p, n)?;
             let h = c.data_mut();
-            h.fault = Some(h.sites.say((known != 0).then_some(site as u32), &why));
+            let site = (known != 0).then_some(site as u32);
+            let said = h
+                .sites
+                .get(h.calling())
+                .map_or(why.clone(), |s| s.say(site, &why));
+            h.fault = Some(said);
             Ok(())
         },
     )?;
@@ -214,7 +227,7 @@ fn linker(engine: &Engine) -> Result<Linker<Host>, wasmi::errors::LinkerError> {
             let carries = (h.nodes.iter()).any(|(n, us)| *n == handle as u64 && us.contains(&unit));
             let copy = h
                 .copies
-                .get(&(unit, handle as u64))
+                .get(&(h.calling(), unit, handle as u64))
                 .cloned()
                 .unwrap_or_default();
             match carries {
@@ -228,7 +241,8 @@ fn linker(engine: &Engine) -> Result<Linker<Host>, wasmi::errors::LinkerError> {
         "save",
         |mut c: Caller<'_, Host>, p: i32, n: i32, handle: i64, sp: i32, sn: i32| {
             let (unit, state) = (text(&c, p, n)?, bytes(&c, sp, sn)?);
-            c.data_mut().copies.insert((unit, handle as u64), state);
+            let h = c.data_mut();
+            h.copies.insert((h.calling(), unit, handle as u64), state);
             Ok(())
         },
     )?;
@@ -236,7 +250,8 @@ fn linker(engine: &Engine) -> Result<Linker<Host>, wasmi::errors::LinkerError> {
         TASKS,
         "wake",
         |mut c: Caller<'_, Host>, handle: i64, at: i64| {
-            c.data_mut().wakes.insert(handle as u64, at);
+            let h = c.data_mut();
+            h.wakes.insert((h.calling(), handle as u64), at);
         },
     )?;
     l.func_wrap(
@@ -257,7 +272,8 @@ fn linker(engine: &Engine) -> Result<Linker<Host>, wasmi::errors::LinkerError> {
             let keys = (keys.chunks_exact(8))
                 .map(|k| u64::from_le_bytes(k.try_into().expect("eight bytes")))
                 .collect();
-            c.data_mut().listening.insert(handle as u64, keys);
+            let h = c.data_mut();
+            h.listening.insert((h.calling(), handle as u64), keys);
             Ok(())
         },
     )?;
@@ -294,8 +310,16 @@ fn linker(engine: &Engine) -> Result<Linker<Host>, wasmi::errors::LinkerError> {
     l.func_wrap(
         MODS,
         "raise",
-        |_: Caller<'_, Host>, _event: i64, _handle: i64, _p: i32, _n: i32| {
-            // The net runs one mod: no other hears its events.
+        |mut c: Caller<'_, Host>, event: i64, handle: i64, p: i32, n: i32| {
+            let payload = bytes(&c, p, n)?;
+            let h = c.data_mut();
+            h.outbox.send(Sent::Raised {
+                from: h.calling(),
+                event: event as u64,
+                handle: handle as u64,
+                payload,
+            });
+            Ok(())
         },
     )?;
     l.func_wrap(TRANSACTIONS, "begin", |mut c: Caller<'_, Host>| {

@@ -71,6 +71,9 @@ pub(super) fn load(bundle: &HostBundle, source: &PreludeSource) -> Result<Loaded
                 return Err("host.json: `guest.instances.gone` sends its notice as an answer, so the host names `guest.tasks.signals`"
                     .into());
             }
+            if let Some(up) = &i.upgrade {
+                check_upgrade(&resolve, world, up)?;
+            }
             Some(instance_calls(&resolve, &layouts, i, &d.contract_version)?)
         }
     };
@@ -190,6 +193,7 @@ pub(super) fn load(bundle: &HostBundle, source: &PreludeSource) -> Result<Loaded
     prelude.limits = super::limits(&super::Declared {
         calls: &calls,
         instances: instances.is_some(),
+        releases: instances.as_ref().is_some_and(|i| i.upgrade.is_some()),
         tasks: tasks.is_some(),
         signals: tasks.as_ref().is_some_and(|t| t.signals.is_some()),
         mods: &mods,
@@ -319,7 +323,22 @@ fn instance_calls(
         save: patina_wasm::abi::import_sig(resolve, &save_iface, &save_fn)?,
         payload,
         gone: i.gone,
+        upgrade: i.upgrade.clone(),
     })
+}
+
+/// That the world exports `upgrade` (`guest.instances.upgrade`) as
+/// `func(handle: u64)`: the carrier whose copies an older release kept in, nothing
+/// out.
+fn check_upgrade(resolve: &Resolve, world: WorldId, upgrade: &str) -> Result<(), String> {
+    let f = super::tasks_load::export(resolve, world, upgrade)?;
+    let takes_handle = f.params.len() == 1 && unalias(resolve, &f.params[0].ty) == Type::U64;
+    match takes_handle && f.result.is_none() {
+        true => Ok(()),
+        false => Err(format!(
+            "host.json: `guest.instances.upgrade` names `{upgrade}`, which must be              `func(handle: u64)`: the carrier whose copies an older release kept"
+        )),
+    }
 }
 
 /// That the world exports `entry` as `func(entry: string) -> s64`, or, on a host

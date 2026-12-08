@@ -16,11 +16,10 @@
 //! [`transcripts`] runs a program on the interpreter, wasmi and wasmtime, as the net
 //! conformance does, and requires one transcript.
 
-use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
-use patina_link::generic::GenericLinked;
-use patina_net::run::{self, Plan, Schedule, build, interp, wasm};
+use patina_net::run::build::Program as Built;
+use patina_net::run::{Plan, interp, wasm};
 
 use crate::net_component::ComponentTier;
 use crate::rng::Rng;
@@ -476,35 +475,23 @@ impl Program {
 /// can't run with `broken:`, and runners that disagree with `runners:`.
 pub fn transcripts(src: &str) -> Result<String, String> {
     let render = |t: &str, d: &[patina_sema::Diagnostic]| crate::toy::render(t, d);
-    let plan = Plan::of_script(src).map_err(|e| format!("broken: {e}"))?;
-    let built = build::build(src, &render).map_err(|e| format!("build: {e}"))?;
     let broken = |e: String| format!("broken: {e}");
-    let schedule = Schedule::of(&built.units).map_err(broken)?;
-    let nodes = plan.carried(&built.units).map_err(broken)?;
-    let code = interp::compile(&built.analysis).map_err(broken)?;
-    let mut tier = interp::NetInterp::new(&code, &nodes).map_err(broken)?;
-    let one = (run::drive(&mut tier, &schedule, &plan, &built.units).map_err(broken)?).render();
-    let table = GenericLinked::of(&built.linked)
-        .ok_or("broken: the build is no generic link")?
-        .calls
-        .clone();
-    if code.table != table {
-        return Err("runners: the interpreter's call table is not the build's".into());
+    Plan::of_script(src).map_err(broken)?;
+    let program = Built::of(src, &render).map_err(|e| format!("build: {e}"))?;
+    let codes = interp::compile_program(&program).map_err(broken)?;
+    for (m, versions) in program.mods.iter().zip(&codes) {
+        for (built, code) in m.versions.iter().zip(versions) {
+            if code.table != built.table().map_err(broken)? {
+                return Err("runners: the interpreter's call table is not the build's".into());
+            }
+        }
     }
-    let named: Vec<(u64, BTreeSet<String>)> = (plan.nodes.iter())
-        .map(|(h, us)| (*h, us.iter().cloned().collect()))
-        .collect();
-    let mut tier = wasm::NetWasm::new(
-        &built.linked.core,
-        build::MOD_ID,
-        table.clone(),
-        named.clone(),
-    )
-    .map_err(broken)?;
-    let two = (run::drive(&mut tier, &schedule, &plan, &built.units).map_err(broken)?).render();
-    let mut tier =
-        ComponentTier::new(&built.linked.component, build::MOD_ID, table, named).map_err(broken)?;
-    let three = (run::drive(&mut tier, &schedule, &plan, &built.units).map_err(broken)?).render();
+    let mut tier = interp::NetInterp::new(&program, &codes).map_err(broken)?;
+    let one = program.drive(&mut tier).map_err(broken)?.render();
+    let mut tier = wasm::NetWasm::new(&program).map_err(broken)?;
+    let two = program.drive(&mut tier).map_err(broken)?.render();
+    let mut tier = ComponentTier::new(&program).map_err(broken)?;
+    let three = program.drive(&mut tier).map_err(broken)?.render();
     if one != two || one != three {
         return Err(format!(
             "runners: they disagree\n--- interpreter\n{one}--- wasmi\n{two}--- wasmtime\n{three}"
