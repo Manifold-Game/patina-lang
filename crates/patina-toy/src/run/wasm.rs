@@ -411,6 +411,28 @@ fn linker(engine: &Engine, i: usize) -> Result<Linker<Host>, String> {
         )
         .map_err(wrap)?;
     linker
+        .func_wrap(
+            STORE,
+            "spend",
+            |mut c: Caller<'_, Host>, p: i32, n: i32, count: i64, ret: i32| {
+                let key = text(&c, p, n)?;
+                let mut area = [0u8; 16];
+                match super::stage::spend(&mut c.data_mut().store, &key, count) {
+                    Ok(left) => area[8..].copy_from_slice(&left.to_le_bytes()),
+                    Err(why) => {
+                        let at = give(&mut c, why.as_bytes(), 1)?;
+                        area[0] = 1;
+                        area[8..12].copy_from_slice(&at.to_le_bytes());
+                        area[12..].copy_from_slice(&(why.len() as i32).to_le_bytes());
+                    }
+                }
+                memory(&c)?
+                    .write(&mut c, ret as u32 as usize, &area)
+                    .map_err(|e| wasmi::Error::new(format!("a return area: {e}")))
+            },
+        )
+        .map_err(wrap)?;
+    linker
         .func_wrap(CLOCK, "now", |c: Caller<'_, Host>| c.data().now)
         .map_err(wrap)?;
     linker

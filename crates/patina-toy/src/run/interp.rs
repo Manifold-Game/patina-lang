@@ -104,6 +104,9 @@ pub enum Member {
     StoreGet,
     /// Keeps an `int` in the store under its text.
     StoreSet,
+    /// Takes an `int` from what the store keeps under its text, giving what is
+    /// left; refused when it keeps less ([`super::stage::spend`]).
+    StoreSpend,
     /// The tick the host is on.
     Now,
     /// Cancels the task it is given.
@@ -120,13 +123,14 @@ pub struct Profile {
 }
 
 impl Profile {
-    /// The toy's: `Console.print`, `Store.get`, `Store.set`, `Clock.now` and
-    /// `Task.cancel`, at the toy's rate.
+    /// The toy's: `Console.print`, `Store.get`, `Store.set`, `Store.spend`,
+    /// `Clock.now` and `Task.cancel`, at the toy's rate.
     pub fn toy() -> Profile {
         let members = [
             ("Console.print", Member::Line),
             ("Store.get", Member::StoreGet),
             ("Store.set", Member::StoreSet),
+            ("Store.spend", Member::StoreSpend),
             ("Clock.now", Member::Now),
             ("Task.cancel", Member::Cancel),
         ];
@@ -450,12 +454,29 @@ impl<'c> Interp<'c> {
                     h.store.insert(text(mem, args[0], args[1]), args[2].i64());
                     Some(vec![])
                 }
+                // Refused already, by the refusals hook, when it keeps less.
+                Member::StoreSpend => {
+                    let key = text(mem, args[0], args[1]);
+                    let left = super::stage::spend(&mut h.store, &key, args[2].i64());
+                    Some(vec![Val::I64(left.unwrap_or_default())])
+                }
                 Member::Now => Some(vec![Val::I64(h.now)]),
                 Member::Cancel => {
                     h.cancels.push((index, args[0].i64()));
                     Some(vec![])
                 }
             }
+        }));
+        // `Store.spend`, refused when the store keeps less: the run faults at the
+        // call, as the built tiers' glue reads the toy's refusal.
+        let (h, members) = (host.clone(), profile.members.clone());
+        world.m.host.refusals = Some(Box::new(move |name, args, mem| {
+            let Some(Member::StoreSpend) = members.get(name) else {
+                return None;
+            };
+            let key = text(mem, args[0], args[1]);
+            let mut kept = h.borrow().store.clone();
+            super::stage::spend(&mut kept, &key, args[2].i64()).err()
         }));
         let (h, prefix) = (host.clone(), prefix.to_string());
         world.m.host.ledger = Some(Box::new(move |op, args, mem| {

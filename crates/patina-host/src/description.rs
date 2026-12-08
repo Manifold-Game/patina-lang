@@ -54,6 +54,11 @@ pub struct Member {
     /// (`host.json`'s `rollback`: Manifold's `route`, `read` or `server`, which its
     /// dialect reads); empty from a host that doesn't say.
     pub rollback: String,
+    /// The host may refuse the call (`"refuses": true`): its function answers a
+    /// WIT `result` whose error is the host's reason, a `string`, and a refusal
+    /// ends the run at the call's line, saying what was refused and why. A member
+    /// the host never refuses answers its value alone.
+    pub refuses: bool,
 }
 
 /// An event a built-in type raises.
@@ -512,6 +517,7 @@ impl HostDescription {
                             effect: Effect::parse(m["effect"].as_str().unwrap_or("")),
                             sides: m["sides"].as_str().unwrap_or("").to_string(),
                             rollback: m["rollback"].as_str().unwrap_or("").to_string(),
+                            refuses: m["refuses"].as_bool().unwrap_or(false),
                             call_modes: m["call_modes"]
                                 .as_array()
                                 .map(|a| {

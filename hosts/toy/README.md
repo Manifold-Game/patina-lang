@@ -26,7 +26,10 @@ package. The toy's is `toy:host@0.1.0`:
   where and why, just before it traps: the site is a number the module's site table
   (its debug section) turns into a file and line;
 - `store.get(key: string) -> option<s64>` and `store.set(key: string, value: s64)` keep
-  numbers past the run;
+  numbers past the run; `store.spend(key: string, count: s64) -> result<s64, string>`
+  takes from one, and the toy refuses it, with its reason, when the key keeps less
+  (`host.json` says the member `refuses`): the run ends at the call's line
+  (`conformance/core/refused.pta`);
 - `clock.now() -> s64` is the tick the host is on;
 - `tasks.wake(at: s64)` is how the module says when its paused calls are next due
   (section 7);

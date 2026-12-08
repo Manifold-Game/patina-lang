@@ -18,6 +18,10 @@ interface store {
     get: func(key: string) -> option<s64>;
     /// Keep `value` under `key`.
     set: func(key: string, value: s64);
+    /// Take `count` from the number kept under `key`, giving what is left: the
+    /// toy refuses, with its reason, when the key keeps less (`host.json` says the
+    /// member `refuses`).
+    spend: func(key: string, count: s64) -> result<s64, string>;
 }
 
 /// The host's clock.

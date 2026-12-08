@@ -331,6 +331,13 @@ impl ComponentTier {
             },
         )
         .map_err(err)?;
+        kept.func_wrap(
+            "spend",
+            |mut s: StoreContextMut<'_, Host>, (key, count): (String, i64)| {
+                Ok((stage::spend(&mut s.data_mut().store, &key, count),))
+            },
+        )
+        .map_err(err)?;
         let mut clock = linker.instance("toy:host/clock@0.1.0").map_err(err)?;
         clock
             .func_wrap("now", |s: StoreContextMut<'_, Host>, (): ()| {

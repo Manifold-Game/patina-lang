@@ -92,7 +92,7 @@ pub(super) fn load(bundle: &HostBundle, source: &PreludeSource) -> Result<Loaded
             .ok_or_else(|| format!("`{target}` names no member of a host type"))?;
         let m = d.member(kind, name)?;
         let (iface, func) = function_of(&m.function, &d.contract_version)?;
-        let plan = abi::plan(&resolve, &layouts, &prelude, member, &iface, &func)
+        let plan = abi::plan(&resolve, &layouts, &prelude, member, (&iface, &func), m.refuses)
             .map_err(|e| format!("`{target}` (`{}`): {e}", m.function))?;
         plans.insert(member.id, plan);
         reads.push((member.id, m.call_modes.iter().any(|c| c == "read")));

@@ -106,7 +106,32 @@ shows. See [A host's words](reference/host-words.md#the-prelude).
 
 - **`types`**: each prelude type's members, each with the WIT function behind it
   (`package/interface#function`), the sides that may call it, and its call modes
-  (`read` for code that only reads, `write` for code that changes things).
+  (`read` for code that only reads, `write` for code that changes things). A member
+  the host may refuse says `"refuses": true` ([A call the host
+  refuses](#a-call-the-host-refuses)).
+
+#### A call the host refuses
+
+Every host call's answer is read. A member that can't always do what it is asked
+says so, and its WIT function answers a `result` whose error is the host's reason:
+
+```json
+"spend": { "function": "toy:host/store#spend", "sides": "stage", "call_modes": ["write"], "refuses": true }
+```
+
+```wit
+spend: func(key: string, count: s64) -> result<s64, string>;
+```
+
+The prelude declares what it gives when the host lets it (`host fn Store.spend(key:
+string, count: int) -> int`), so a script calls it as any member. When the host
+answers `err`, the run fails at the call's line, saying what was refused and the
+host's words, through `guest.fault`: `scripts/t.pta:16: `Store.spend` was refused:
+`coins` keeps 1, less than 3`. What the run changed isn't kept, and nothing after the
+call runs (`conformance/core/refused.pta`). A member that refuses can't also fail with
+an enum: a script handles a failure, and a refusal is the host's. A host that names no
+`refuses` answers every call with its value alone, and a WIT `result` there is an
+error when the host loads, unless the member `fails`.
 - **`guest`**: how the host runs a script ([below](#the-guest-section)).
 - **`surface`**: the words scripts write ([below](#the-surface-profile)).
 

@@ -13,6 +13,9 @@ host let store: Store = "toy:store"
 host fn Store.get(key: string) -> int? = "Store.get"
 // Keep `value` under `key`.
 host fn Store.set(key: string, value: int) = "Store.set"
+// Take `count` from the number kept under `key`, giving what is left. The toy
+// refuses when the key keeps less: the run ends at the call, with the toy's reason.
+host fn Store.spend(key: string, count: int) -> int = "Store.spend"
 
 host type Clock: unit
 host let clock: Clock = "toy:clock"

@@ -302,9 +302,14 @@ fn mark_statements(m: &mut Module, at: GlobalId) {
 }
 
 /// Each export's function begins with the site register cleared: a run, a resume
-/// or a served call starts at no statement.
+/// or a served call starts at no statement. The allocator the host calls inside a
+/// call it answers (`cabi_realloc`, to hand back a string) is no run, so it leaves
+/// the register as the statement making that call set it.
 fn clear_at_exports(m: &mut Module, at: GlobalId) {
-    let exported: BTreeSet<String> = m.exports.iter().map(|e| e.func.clone()).collect();
+    let exported: BTreeSet<String> = (m.exports.iter())
+        .map(|e| e.func.clone())
+        .filter(|f| f != runtime::REALLOC)
+        .collect();
     for f in m.functions.iter_mut().filter(|f| exported.contains(&f.name)) {
         f.body.insert(0, Inst::SetGlobal(at, i32c(NO_SITE)));
     }

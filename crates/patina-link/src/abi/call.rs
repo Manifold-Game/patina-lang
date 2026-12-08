@@ -38,6 +38,12 @@ pub struct CallPlan {
     pub result: Option<Shape>,
     /// A failing member's error; none for one that can't fail.
     pub fails: Option<Fails>,
+    /// Where a refusing member's reason is in the result's memory, after its
+    /// case (`"refuses": true`: a WIT `result<T, string>`); none for a member the
+    /// host never refuses.
+    pub refused_at: Option<u32>,
+    /// What a refusal says was refused: the member, by its name.
+    pub member: String,
     /// The size and alignment of the result's memory, when the result comes back
     /// through memory.
     pub ret_area: Option<(u32, u32)>,
@@ -54,14 +60,15 @@ pub fn glue_name(target: &str) -> String {
 
 /// The plan for prelude member `member`, which the host calls `func` of interface
 /// `iface` (`toy:host/store@0.1.0`, `get`): the shapes its values cross in, or why
-/// the generic backend can't call it.
+/// the generic backend can't call it. A member the host may refuse (`refuses`)
+/// answers a `result` whose error is the host's reason.
 pub fn plan(
     resolve: &Resolve,
     layouts: &Layouts,
     prelude: &HostPrelude,
     member: &HostMember,
-    iface: &str,
-    func: &str,
+    (iface, func): (&str, &str),
+    refuses: bool,
 ) -> Result<CallPlan, String> {
     let target = member.target.as_deref().unwrap_or(&member.name);
     let wf = patina_wasm::abi::function(resolve, iface, func)?;
@@ -98,7 +105,11 @@ pub fn plan(
                 .map_err(|e| format!("parameter `{}`: {e}", p.name))
         })
         .collect::<Result<Vec<_>, _>>()?;
-    let (ok, fails) = match (member.fails, wf.result) {
+    let (answer, refused_at) = match refuses {
+        true => refusal(resolve, layouts, target, (iface, func), member.fails, wf.result)?,
+        false => (wf.result, None),
+    };
+    let (ok, fails) = match (member.fails, answer) {
         (Some(err_ty), Some(ty)) => {
             let Some(TypeDefKind::Result(r)) = def(resolve, &ty) else {
                 return Err(format!(
@@ -155,10 +166,43 @@ pub fn plan(
         params,
         result,
         fails,
+        refused_at,
+        member: target.to_string(),
         ret_area,
         patina_params,
         patina_results,
     })
+}
+
+/// A refusing member's WIT answer, `result<T, string>`: its `T` (what the member
+/// gives, the plan's to match) and where the reason is in its memory.
+fn refusal(
+    resolve: &Resolve,
+    layouts: &Layouts,
+    target: &str,
+    (iface, func): (&str, &str),
+    fails: Option<Ty>,
+    answer: Option<Type>,
+) -> Result<(Option<Type>, Option<u32>), String> {
+    if fails.is_some() {
+        return Err(format!(
+            "`{target}` fails and refuses: a member the host may refuse can't fail too"
+        ));
+    }
+    let r = match answer.as_ref().and_then(|t| def(resolve, t)) {
+        Some(TypeDefKind::Result(r)) if r.err.is_some_and(|e| is_string(resolve, &e)) => r,
+        _ => {
+            return Err(format!(
+                "`{target}` refuses, so `{iface}#{func}` must answer a `result` whose error                  is a `string`, the host's reason"
+            ));
+        }
+    };
+    let at = layouts.payload_offset(wit_parser::Int::U8, [r.ok.as_ref(), r.err.as_ref()]);
+    Ok((r.ok, Some(at)))
+}
+
+fn is_string(resolve: &Resolve, ty: &Type) -> bool {
+    matches!(super::shape::unalias(resolve, ty), Type::String)
 }
 
 /// The glue function of `plan`: it takes the member's values as a body passes
@@ -207,8 +251,17 @@ pub fn glue(m: &mut Module, plan: &CallPlan) -> Function {
     let out = match (area, &plan.fails) {
         (Some(a), Some(f)) => answer_of_result(&mut b, m, plan, f, a),
         (Some(a), None) => {
-            let shape = plan.result.as_ref().expect("a return area holds a result");
-            load(&mut b, m, shape, &l(a), 0)
+            let at = match plan.refused_at {
+                Some(at) => {
+                    fail_if_refused(&mut b, m, &plan.member, a, at);
+                    at
+                }
+                None => 0,
+            };
+            match &plan.result {
+                Some(shape) => load(&mut b, m, shape, &l(a), at),
+                None => Vec::new(),
+            }
         }
         (None, Some(_)) => unreachable!("a result with an error comes back through memory"),
         (None, None) => match &plan.result {
@@ -221,6 +274,38 @@ pub fn glue(m: &mut Module, plan: &CallPlan) -> Function {
     };
     b.ret(out);
     b.finish()
+}
+
+/// A refusing member's answer, `result<T, string>` in memory at `area`: when it is
+/// the error, the run fails at the call's statement, saying what was refused and
+/// the host's reason (at `at`) ([`crate::entries::FAIL_JOINED`]).
+fn fail_if_refused(
+    b: &mut FnBuilder,
+    m: &mut Module,
+    member: &str,
+    area: patina_ir::Local,
+    at: u32,
+) {
+    use patina_ir::MemTy;
+    let words = patina_ir::refused_words(member);
+    let what = m.data(words.as_bytes());
+    let refused = b.load(MemTy::U8, l(area), 0);
+    b.if_(l(refused), |b| {
+        let why = b.load(MemTy::I32, l(area), at);
+        let len = b.load(MemTy::I32, l(area), at + 4);
+        b.call_fn(
+            crate::entries::FAIL_JOINED,
+            vec![
+                Operand::Data(what),
+                i32c(words.len() as i32),
+                l(why),
+                l(len),
+                i32c(0),
+                i32c(0),
+            ],
+            &[],
+        );
+    });
 }
 
 /// A `result<T, E>` in memory at `area` as a failing member's values: its status

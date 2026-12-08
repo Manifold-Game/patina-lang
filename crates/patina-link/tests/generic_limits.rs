@@ -305,3 +305,43 @@ fn a_ledger_needs_transactions() {
     };
     assert!(why.contains("`guest.transactions`"), "{why}");
 }
+
+/// The test host with a member `Console.take` the host may refuse, its function
+/// answering `answer`.
+fn with_refusing(answer: &str) -> Result<GenericBackend, String> {
+    let host_json = HOST_JSON.replace(
+        r#""call_modes": ["write"] }"#,
+        r#""call_modes": ["write"] },
+      "take": { "function": "test:limits/console#take", "sides": "host", "call_modes": ["write"], "refuses": true }"#,
+    );
+    let wit = WIT.replace(
+        "print: func(msg: string);",
+        &format!("print: func(msg: string);\n    take: func(count: s64) -> {answer};"),
+    );
+    let wit = WitSources {
+        packages: vec![("limits".into(), vec![("limits/limits.wit".into(), wit)])],
+    };
+    let bundle = HostBundle::from_texts(&host_json, None, None, wit).expect("the bundle");
+    let prelude = PreludeSource {
+        name: "limits.pta".into(),
+        text: format!("{PRELUDE}host fn Console.take(count: int) -> int = \"Console.take\"\n"),
+    };
+    GenericBackend::new("limits", bundle, prelude)
+}
+
+#[test]
+fn a_refusing_member_answers_a_result_with_a_reason() {
+    let be = with_refusing("result<s64, string>").expect("the host loads");
+    let refused = &be.plans().values().find(|p| p.member == "Console.take");
+    let plan = refused.expect("the member's plan");
+    assert_eq!(plan.refused_at, Some(8), "the reason follows the case, at 8");
+    for wrong in ["s64", "result<s64, u32>"] {
+        let Err(why) = with_refusing(wrong) else {
+            panic!("a refusing member answering `{wrong}` loads");
+        };
+        assert!(
+            why.contains("`Console.take` refuses") && why.contains("`string`"),
+            "{why}"
+        );
+    }
+}

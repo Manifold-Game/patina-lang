@@ -1,7 +1,8 @@
 //! What the toy host is besides its members' plain answers: its seeded draw, which
-//! `random(…)` takes its numbers from (`guest.random`), and its one spot, which
-//! every actor stands on (`guest.find`). Each runner answers the host's imports
-//! from these, so the three draw and find alike.
+//! `random(…)` takes its numbers from (`guest.random`), its one spot, which every
+//! actor stands on (`guest.find`), and the member it may refuse (`Store.spend`).
+//! Each runner answers the host's imports from these, so the three draw, find and
+//! refuse alike.
 
 /// The toy's seed: every run of the toy draws from it.
 const SEED: u64 = 0x5e_ed0f_7a7a;
@@ -50,4 +51,20 @@ pub fn all() -> Vec<u64> {
 pub fn near(place: [f64; 3], within: f64) -> Vec<u64> {
     let d = place.iter().map(|a| a * a).sum::<f64>().sqrt();
     if d <= within { vec![SPOT] } else { Vec::new() }
+}
+
+/// `store.spend(key, count)`: `count` taken from the number kept under `key`,
+/// giving what is left; refused, with the toy's reason, when it keeps less (a key
+/// kept nowhere keeps 0). The toy's member that `refuses` (`host.json`).
+pub fn spend(
+    store: &mut std::collections::BTreeMap<String, i64>,
+    key: &str,
+    count: i64,
+) -> Result<i64, String> {
+    let have = store.get(key).copied().unwrap_or(0);
+    if have < count {
+        return Err(format!("`{key}` keeps {have}, less than {count}"));
+    }
+    store.insert(key.to_string(), have - count);
+    Ok(have - count)
 }

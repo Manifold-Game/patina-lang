@@ -245,7 +245,8 @@ toy host's `decisions` test checks every one.
 - Every host call's answer is read: a refusal fails the run at the line, with what was
   refused and the host's reason. A host may declare an answer that is no refusal, and
   then the call returns normally [decided under the owner's delegation, 2026-11-10 and
-  2026-11-13]. <!-- proof: untested a refusal on a generic host, whose backend reads no refusal with its reason yet (the profile's `sited` members are Manifold's backend's alone) -->
+  2026-11-13]. A host's member that may refuse says so (`"refuses": true`), its function
+  answering a `result` whose error is the host's reason [stage 24, 2026-12-08]. <!-- proof: conformance conformance/core/refused.pta; test crates/patina-link/tests/generic_limits.rs::a_refusing_member_answers_a_result_with_a_reason -->
 - Write failing functions check-first. It is reliable, because nothing runs between a
   check and the action [A2]. <!-- proof: no-code a way of writing code -->
 - Undoing is the safety net. A function that fails leaves no trace: its changes, and those

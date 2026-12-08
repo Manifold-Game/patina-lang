@@ -1,0 +1,6 @@
+left 4
+left 1
+! fault in Purse.tick: scripts/t.pta:16: `Store.spend` was refused: `coins` keeps 1, less than 3
+store Purse--version = 1
+store Purse.spent = 2
+store coins = 1

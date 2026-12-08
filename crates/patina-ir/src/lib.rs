@@ -699,6 +699,14 @@ pub const PRINT_LEVEL_WORDS: [&str; 3] = ["", "warning: ", "error: "];
 pub fn print_level_words(level: usize) -> &'static str {
     PRINT_LEVEL_WORDS[level.min(PRINT_LEVEL_WORDS.len() - 1)]
 }
+
+/// How a run that a host refused begins its reason, before the host's own words:
+/// what was refused, by the member's name (`` `Store.spend` was refused: ``). A
+/// backend that reads a refusal and an interpreter that answers one say the same.
+pub fn refused_words(member: &str) -> String {
+    format!("`{member}` was refused: ")
+}
+
 /// `patina.print_text.<level>(message, len, site)`: [`PRINT`] of text for each
 /// reader, the host's message (its key and arguments, in the host's wire form). The
 /// host backend writes it to the log as its key and arguments where the host takes

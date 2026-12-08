@@ -9,7 +9,8 @@
     "Store": {
       "members": {
         "get": { "function": "toy:host/store#get", "sides": "stage", "call_modes": ["read", "write"] },
-        "set": { "function": "toy:host/store#set", "sides": "stage", "call_modes": ["write"] }
+        "set": { "function": "toy:host/store#set", "sides": "stage", "call_modes": ["write"] },
+        "spend": { "function": "toy:host/store#spend", "sides": "stage", "call_modes": ["write"], "refuses": true }
       }
     },
     "Clock": {

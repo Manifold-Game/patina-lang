@@ -58,6 +58,11 @@ pub struct Task {
 /// arguments and the memory; `None` leaves the default (zeros).
 pub type HostHook = Box<dyn FnMut(&str, &[Val], &mut Memory) -> Option<Vec<Val>>>;
 
+/// Says whether the host refuses a call of one of its members ([`Stub::refusals`]):
+/// the member's name and values, then the host's reason when it refuses, none when
+/// it lets the call go to [`Stub::hook`].
+pub type RefusalHook = Box<dyn FnMut(&str, &[Val], &mut Memory) -> Option<String>>;
+
 /// Answers an op on a conserved value in place of the world's own cells
 /// ([`Stub::ledger`]): the op, its values (as [`patina_ir::Inst::Conserved`] lists
 /// them) and the memory its text is in; what it gives, or its trap.
@@ -172,6 +177,11 @@ pub struct Stub<'h> {
     /// (and no hook) is an entity that is gone.
     pub again: Option<Box<dyn FnMut(i64) -> Option<i64>>>,
     pub hook: Option<HostHook>,
+    /// Asked before [`Stub::hook`]: a host that may refuse a call of a member
+    /// (`"refuses": true`) says so here, and the run faults at the call's line with
+    /// what was refused and the host's reason, as the generic backend's glue reads a
+    /// refusal. None by default: no call is refused.
+    pub refusals: Option<RefusalHook>,
     pub conserved: ConservedCells,
     /// Answers the ops on conserved values instead of [`Stub::conserved`]: how a
     /// host built on this world keeps them in its own ledger, with its own undo (the
@@ -557,6 +567,14 @@ impl Host for Stub<'_> {
                     .cloned()
                     .unwrap_or_else(|| format!("{binding:?}"));
                 self.event(format!("host:{name}"), args);
+                if let Some(why) = self.refusals.as_mut().and_then(|r| r(&name, args, mem)) {
+                    // At the statement in progress: the machine places it.
+                    return Err(Trap::Fault {
+                        reason: format!("{}{why}", patina_ir::refused_words(&name)),
+                        file: 0,
+                        line: 0,
+                    });
+                }
                 let scripted = self.hook.as_mut().and_then(|h| h(&name, args, mem));
                 Ok(scripted.unwrap_or_else(|| zeros(results)))
             }
@@ -782,6 +800,7 @@ impl<'m> World<'m> {
             players: Box::new(|_| None),
             again: None,
             hook: None,
+            refusals: None,
             ledger: None,
             conserved: ConservedCells::default(),
             cell: Cell::default(),
