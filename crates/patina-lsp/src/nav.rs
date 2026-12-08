@@ -534,7 +534,7 @@ fn expr_sig(
             match c.settings.get(*setting) {
                 Some(s) => (
                     Some(format!("{}.{}", c.name, setting_sig(s, &cx))),
-                    setting_doc(c, s),
+                    setting_doc(c, s, &a.prelude.surface),
                 ),
                 None => (None, None),
             }
@@ -549,7 +549,10 @@ fn expr_sig(
             _ => (None, None),
         },
         ExprKind::Setting(i) => match comp.settings.get(*i) {
-            Some(s) => (Some(setting_sig(s, &cx)), setting_doc(comp, s)),
+            Some(s) => (
+                Some(setting_sig(s, &cx)),
+                setting_doc(comp, s, &a.prelude.surface),
+            ),
             None => (None, None),
         },
         ExprKind::Need(i) => match comp.needs.get(*i as usize) {
@@ -957,12 +960,20 @@ pub fn setting_sig(s: &patina_sema::items::SettingSig, cx: &dyn Names) -> String
 }
 
 /// A setting's doc: its tooltip (the comment at the end of its line), then the
-/// control it gives: a slider with its ends and notches for a range, and in a brush
-/// an option in the editor's Tool Options, an angle in degrees there [E6; rung 16].
-pub fn setting_doc(c: &UnitSig, s: &patina_sema::items::SettingSig) -> Option<String> {
+/// control it gives: a slider with its ends and notches for a range, and in a unit
+/// of a tool kind (Manifold's `brush`, the word `surface` declares it with) an option
+/// in the editor's Tool Options, an angle in degrees there [E6; rung 16].
+pub fn setting_doc(
+    c: &UnitSig,
+    s: &patina_sema::items::SettingSig,
+    surface: &SurfaceProfile,
+) -> Option<String> {
     let mut doc = s.tooltip.clone().unwrap_or_default();
     let mut said = if c.is(KindClass::Tool) {
-        "An option, in the editor's Tool Options".to_string()
+        format!(
+            "An option of the {}, in the editor's Tool Options",
+            kind_word(surface, &c.holder)
+        )
     } else if let (true, Some((of, _))) = (c.is(KindClass::AttachmentFor), &c.for_type) {
         // It reads the settings of the unit it is for; the inspector edits them.
         format!("A setting of `{of}`, in the inspector")
@@ -1320,7 +1331,7 @@ fn name_sig(a: &Analysis, rel: &str, tok: &SyntaxToken) -> Option<(String, Optio
             ));
         }
         if let Some(s) = c.settings.iter().find(|s| s.name_range == tok.range) {
-            return Some((setting_sig(s, &cx), setting_doc(c, s)));
+            return Some((setting_sig(s, &cx), setting_doc(c, s, &a.prelude.surface)));
         }
         if let Some(f) = c
             .fns

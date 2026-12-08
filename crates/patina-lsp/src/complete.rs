@@ -461,7 +461,7 @@ fn unit_members(a: &Analysis, c: &UnitSig, out: &mut Vec<Item>) {
     {
         out.push(
             Item::new(s.name.clone(), kind::CONSTANT, nav::setting_sig(s, &cx))
-                .doc(nav::setting_doc(c, s)),
+                .doc(nav::setting_doc(c, s, &a.prelude.surface)),
         );
     }
     fns_of(a, c, out);
