@@ -9,9 +9,18 @@
 //! told. A var the saved state doesn't have starts at its starting value; a saved
 //! var no var of the new build names is dropped.
 //!
-//! Types are compared deeply ([`deep`]): a struct by its fields' names and types, an
-//! enum by its cases, in order. A struct given a field, or an enum a case, is
-//! another type, and its var starts again.
+//! A var that holds a struct is carried **field by field**, each field by its name
+//! as a var is (kept, widened or started again; a new field starts at its starting
+//! value, a field gone is dropped), and a struct a field holds the same way. A var
+//! or a field that holds an enum is carried **by its case's name**: a saved case
+//! the new build's enum still has is kept, with its fields carried by name when it
+//! carries values, and a case it lost starts again. A struct or an enum is the
+//! same type in two builds when it has the same name ([`saved_type`]), whether or
+//! not its cases carry values.
+//!
+//! What a list, a map or an optional holds is compared deeply ([`deep`]): a struct
+//! by its fields' names and types, an enum by its cases, in order. A list of a
+//! struct given a field is another type, and its var starts again.
 //!
 //! A paused call goes on in the new build when the new build has the wait it is
 //! stopped at, and every wait of the calls it is inside: the same function, the
@@ -28,16 +37,29 @@ pub struct UnitShape {
     pub vars: Vec<VarShape>,
 }
 
-/// A var as another build reads it.
+/// A var, or a struct's field, as another build reads it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VarShape {
     pub name: String,
-    /// Its old names, newest first.
+    /// Its old names, newest first (none for a field).
     pub was: Vec<String>,
-    /// Its type, deeply ([`deep`]).
+    /// The type it is saved as ([`saved_type`]).
     pub ty: String,
     /// The saved types it takes, its own first, and how ([`sources`]).
     pub takes: Vec<(String, Carry)>,
+    /// What it holds that is carried by name: a struct's fields or an enum's cases.
+    pub inside: Inside,
+}
+
+/// The parts of a value that another build carries by name ([`VarShape::inside`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Inside {
+    /// None: the value is carried whole.
+    Whole,
+    /// A struct's fields, in order.
+    Fields(Vec<VarShape>),
+    /// An enum's cases, in order, each with the fields it carries.
+    Cases(Vec<(String, Vec<VarShape>)>),
 }
 
 /// How a saved value becomes a var's.
@@ -78,6 +100,12 @@ pub enum Carried {
     Added { unit: String, var: String },
     /// Saved, and no var of the new build names it: its value is gone.
     Dropped { unit: String, var: String },
+    /// An enum the new build gave no case `case`: a value saved as it starts again.
+    CaseDropped {
+        unit: String,
+        var: String,
+        case: String,
+    },
     /// A unit the saved state has and the new build doesn't: its values are gone.
     UnitDropped { unit: String },
     /// A function whose waits the new build changed: a call paused in it is dropped.
@@ -134,6 +162,7 @@ impl Carried {
             self,
             Carried::Reset { .. }
                 | Carried::Dropped { .. }
+                | Carried::CaseDropped { .. }
                 | Carried::UnitDropped { .. }
                 | Carried::PausedDropped { .. }
         )
@@ -174,6 +203,9 @@ impl Carried {
             }
             Carried::Dropped { unit, var } => {
                 format!("`{unit}.{var}` is gone: its value is dropped")
+            }
+            Carried::CaseDropped { unit, var, case } => {
+                format!("`{unit}.{var}` can't be `{case}` now: a saved `{case}` starts again")
             }
             Carried::UnitDropped { unit } => format!("`{unit}` is gone: its values are dropped"),
             Carried::PausedDropped { function } => {
@@ -221,17 +253,64 @@ pub fn deep(ty: Ty, prelude: &HostPrelude) -> String {
     }
 }
 
-/// The saved types a var of type `ty` takes, and how: its own as it is; an `int`
-/// into a `float`; a `T` into a `T?`.
+/// The type a value of `ty` is saved as, which another build compares: a struct's
+/// or an enum's kind and name (`struct Post`, `enum Mood`, an optional one's with
+/// `?`), its parts carried by name ([`crate::state::keyed`]), so an enum whose
+/// cases come to carry values is the same type; anything else written deeply
+/// ([`deep`]).
+pub fn saved_type(ty: Ty, prelude: &HostPrelude) -> String {
+    match ty {
+        Ty::Struct(s) => format!("struct {}", s.name),
+        Ty::Payload(p) => format!("enum {}", p.name),
+        Ty::Enum(i) => match prelude.enums.get(usize::from(i)) {
+            Some(e) => format!("enum {}", e.name),
+            None => ty.to_string(),
+        },
+        Ty::Opt(t) if crate::state::keyed::keyed(*t) => format!("{}?", saved_type(*t, prelude)),
+        other => deep(other, prelude),
+    }
+}
+
+/// The saved types ([`saved_type`]) a var of type `ty` takes, and how: its own as
+/// it is (a struct's or an enum's parts by name); an `int` into a `float`; a `T`
+/// into a `T?`.
 pub fn sources(ty: Ty, prelude: &HostPrelude) -> Vec<(String, Carry)> {
-    let mut out = vec![(deep(ty, prelude), Carry::Same)];
+    let mut out = vec![(saved_type(ty, prelude), Carry::Same)];
     if ty == Ty::Float {
         out.push((Ty::Int.to_string(), Carry::IntToFloat));
     }
     if let Ty::Opt(t) = ty {
-        out.push((deep(*t, prelude), Carry::Optional));
+        out.push((saved_type(*t, prelude), Carry::Optional));
     }
     out
+}
+
+/// What of a value of `ty` is carried by name: a struct's fields, an enum's cases
+/// (an optional one's too, for the `T` it was saved as).
+fn inside(ty: Ty, prelude: &HostPrelude) -> Inside {
+    let fields = |fs: &[(String, Ty)]| -> Vec<VarShape> {
+        fs.iter()
+            .map(|(n, t)| VarShape::of(n, &[], *t, prelude))
+            .collect()
+    };
+    match ty {
+        Ty::Struct(s) => Inside::Fields(fields(&s.fields)),
+        Ty::Payload(p) => Inside::Cases(
+            p.cases
+                .iter()
+                .map(|(c, fs)| (c.clone(), fields(fs)))
+                .collect(),
+        ),
+        Ty::Enum(i) => Inside::Cases(
+            prelude
+                .enums
+                .get(usize::from(i))
+                .map(|e| e.cases.iter().map(|c| (c.clone(), Vec::new())).collect())
+                .unwrap_or_default(),
+        ),
+        Ty::Opt(t) => inside(*t, prelude),
+        _ => Inside::Whole,
+    }
 }
 
 /// The key a name or a deep type is written under in saved state: its FNV-1a hash.
@@ -247,18 +326,33 @@ impl UnitShape {
             vars: unit
                 .vars
                 .iter()
-                .map(|v| VarShape {
-                    name: v.name.clone(),
-                    was: v.was.clone(),
-                    ty: deep(v.ty, prelude),
-                    takes: sources(v.ty, prelude),
-                })
+                .map(|v| VarShape::of(&v.name, &v.was, v.ty, prelude))
                 .collect(),
         }
     }
 }
 
 impl VarShape {
+    /// A var (or a field) `name`, once `was`, of type `ty`, its types read in
+    /// `prelude`.
+    pub fn of(name: &str, was: &[String], ty: Ty, prelude: &HostPrelude) -> VarShape {
+        VarShape {
+            name: name.to_string(),
+            was: was.to_vec(),
+            ty: saved_type(ty, prelude),
+            takes: sources(ty, prelude),
+            inside: inside(ty, prelude),
+        }
+    }
+
+    /// How it takes a value saved as `saved`'s, if it does.
+    pub fn how(&self, saved: &VarShape) -> Option<Carry> {
+        self.takes
+            .iter()
+            .find(|(t, _)| *t == saved.ty)
+            .map(|(_, c)| *c)
+    }
+
     /// The saved var it reads in `old` (by its name, else its old names, newest
     /// first), and the name it was saved under.
     pub fn saved_in<'o>(&self, old: &'o UnitShape) -> Option<&'o VarShape> {
@@ -281,33 +375,8 @@ pub fn carry(old: &[UnitShape], new: &[UnitShape]) -> Vec<Carried> {
                 out.push(Carried::Added { unit, var });
                 continue;
             };
-            let from = saved.ty.clone();
             let renamed = (saved.name != v.name).then(|| saved.name.clone());
-            match v
-                .takes
-                .iter()
-                .find(|(t, _)| *t == saved.ty)
-                .map(|(_, c)| *c)
-            {
-                Some(Carry::Same) if renamed.is_none() => {}
-                Some(Carry::Same) => out.push(Carried::Kept {
-                    unit,
-                    var,
-                    from: renamed,
-                }),
-                Some(_) => out.push(Carried::Widened {
-                    unit,
-                    var,
-                    from,
-                    to: v.ty.clone(),
-                }),
-                None => out.push(Carried::Reset {
-                    unit,
-                    var,
-                    from,
-                    to: v.ty.clone(),
-                }),
-            }
+            one(&unit, var, (saved, v), renamed, &mut out);
         }
         if let Some(o) = was {
             for gone in o
@@ -330,4 +399,84 @@ pub fn carry(old: &[UnitShape], new: &[UnitShape]) -> Vec<Carried> {
         }
     }
     out
+}
+
+/// What becomes of one var or field (`var`, a path such as `pos.z` for a field)
+/// saved as `saved` and read as `v`, `renamed` when it was saved under an old name.
+fn one(
+    unit: &str,
+    var: String,
+    (saved, v): (&VarShape, &VarShape),
+    renamed: Option<String>,
+    out: &mut Vec<Carried>,
+) {
+    let unit = unit.to_string();
+    match v.how(saved) {
+        Some(Carry::Same) => {
+            if renamed.is_some() {
+                out.push(Carried::Kept {
+                    unit: unit.clone(),
+                    var: var.clone(),
+                    from: renamed,
+                });
+            }
+            parts(&unit, &var, (&saved.inside, &v.inside), out);
+        }
+        Some(_) => {
+            out.push(Carried::Widened {
+                unit: unit.clone(),
+                var: var.clone(),
+                from: saved.ty.clone(),
+                to: v.ty.clone(),
+            });
+            parts(&unit, &var, (&saved.inside, &v.inside), out);
+        }
+        None => out.push(Carried::Reset {
+            unit,
+            var,
+            from: saved.ty.clone(),
+            to: v.ty.clone(),
+        }),
+    }
+}
+
+/// What becomes of the parts a value carries by name: a struct's fields, an enum's
+/// cases and their fields.
+fn parts(unit: &str, var: &str, (old, new): (&Inside, &Inside), out: &mut Vec<Carried>) {
+    match (old, new) {
+        (Inside::Fields(o), Inside::Fields(n)) => fields(unit, var, (o, n), out),
+        (Inside::Cases(o), Inside::Cases(n)) => {
+            for (case, saved) in o {
+                match n.iter().find(|(c, _)| c == case) {
+                    Some((_, now)) => fields(unit, &format!("{var}.{case}"), (saved, now), out),
+                    None => out.push(Carried::CaseDropped {
+                        unit: unit.to_string(),
+                        var: var.to_string(),
+                        case: case.clone(),
+                    }),
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// What becomes of each field of `old` in `new`, by name.
+fn fields(unit: &str, var: &str, (old, new): (&[VarShape], &[VarShape]), out: &mut Vec<Carried>) {
+    for v in new {
+        let path = format!("{var}.{}", v.name);
+        match old.iter().find(|o| o.name == v.name) {
+            Some(saved) => one(unit, path, (saved, v), None, out),
+            None => out.push(Carried::Added {
+                unit: unit.to_string(),
+                var: path,
+            }),
+        }
+    }
+    for gone in old.iter().filter(|o| !new.iter().any(|v| v.name == o.name)) {
+        out.push(Carried::Dropped {
+            unit: unit.to_string(),
+            var: format!("{var}.{}", gone.name),
+        });
+    }
 }

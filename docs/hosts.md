@@ -497,23 +497,32 @@ needed: the new build's decoders carry what they are given.
 - **Vars** go across by name: each var reads the bytes saved under its name, else under
   one of its old names (`var left = 0 was stock`). A value of the same type is kept, an
   `int` read into a `float` and a `T` into a `T?` are widened, and a value of any other
-  type starts the var again at its starting value; types are compared deeply, so a struct
-  given a field, or an enum a case, starts again too. A new var starts at its starting
+  type starts the var again at its starting value. A new var starts at its starting
   value; a saved var the new build doesn't name is dropped. A unit the new build doesn't
   have is dropped; a unit it adds starts fresh, and its `on start` isn't run.
+- **Structs and enums** go across by their parts' names. A struct (or an optional one)
+  is carried field by field, each field as a var is: kept, widened or started again; a
+  new field starts at its starting value, a field gone is dropped, and a struct a field
+  holds goes the same way. An enum keeps its case when the new build's enum has a case
+  of that name, wherever it stands, and the case's values go across as fields; a case
+  the enum lost starts again. A struct or an enum is the same type in two builds when it
+  has the same name. One that a list or a map holds is compared whole: given a field or
+  a case, its var starts again.
 - **Paused calls** go on in the new code from the wait they are stopped at, when the new
   build has that wait: the same function, the same place in it, the same locals, for
   every frame of the call. Else the call is dropped, so a call never resumes into code
   that moved (M4).
 - **What became of them**, for the host to show: `GenericLinked::carried_from(&old)`
-  compares the two builds and gives a note for each var that was widened, renamed, started
-  again, added or dropped, and for each function whose paused calls are dropped
+  compares the two builds and gives a note for each var or field (`Den.at.x`) that was
+  widened, renamed, started again, added or dropped, for each case an enum lost, and for
+  each function whose paused calls are dropped
   (`patina_link::carry::Carried`, its `message()` the text, `loses()` whether a saved
   value was lost). The notes come from the builds alone, so a host can show them before
   it swaps.
 
-The same rule reads a saved game into a newer build of its mod. State saved before this
-format (a build before stage 14) reads as none: every var starts again, once.
+The same rule reads a saved game into a newer build of its mod. State saved in an
+earlier format (`patina-state 2`, a build before stage 19) reads as none: every var
+starts again, once.
 
 The toy swaps code in its conformance programs (`swap 4` in a plan; the program's next
 version after a line `// next version`), and the Bevy host with `PatinaControl::swap`.
@@ -652,6 +661,6 @@ script that checks links:
 
 The generic backend fills these in the prelude it gives the checker
 (`GenericBackend::limits`, `patina_sema::limits`); a front end that checks for it takes
-the same (`Front::with_limits`). Beyond them, a data-only host carries a var across
-versions only by the widenings above: a struct is carried whole or not at all, never
-field by field, and an enum's value never by its case's name.
+the same (`Front::with_limits`). Beyond them, a data-only host carries a struct or an
+enum that a list or a map holds whole or not at all; a var's and a field's go across
+by their parts' names.

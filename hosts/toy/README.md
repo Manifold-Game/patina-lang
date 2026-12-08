@@ -270,12 +270,14 @@ build doesn't have is dropped, so a call never resumes into code that moved. A
 The same two exports swap a running mod's code for a new build of it: save the state
 from the old instance, make an instance of the new build, and load the state there.
 The new build's decoders carry each var by its name (or a `was` name), kept, widened
-(`int` to `float`, `T` to `T?`) or started again, and each paused call where the new
-build has its wait; `GenericLinked::carried_from` gives the notes to show
+(`int` to `float`, `T` to `T?`) or started again, a struct field by field and an enum
+by its case's name, and each paused call where the new build has its wait;
+`GenericLinked::carried_from` gives the notes to show
 ([Writing a host](../../docs/hosts.md#swapping-a-running-mods-code)). A conformance
 case writes its next version after a line `// next version`, and `swap 4` in its
-`// run:` line swaps it in after tick 4: `conformance/core/swap_vars.pta` and
-`swap_paused.pta`, whose transcripts show each note as a line `~ …`.
+`// run:` line swaps it in after tick 4: `conformance/core/swap_vars.pta`,
+`swap_parts.pta` and `swap_paused.pta`, whose transcripts show each note as a line
+`~ …`.
 
 ## 9. Running for a long time
 

@@ -1,8 +1,10 @@
 //! What reaching past a script's own carrier needs of a generic host, refused by the
 //! checker where the script writes it when the host doesn't declare it: another
-//! carrier's unit needs `guest.instances` (P0984), and finding every carrier of a
-//! unit needs `guest.find.all` (P0989), which a host of singletons may name too. None reaches the link (P0990). Each test builds a
-//! script with the database over a host written here, and reads the build's errors.
+//! carrier's unit needs `guest.instances` (P0984), finding every carrier of a unit
+//! needs `guest.find.all` (P0989), which a host of singletons may name too, and a
+//! draw needs `guest.random` (P0982). None reaches the link (P0990). Each test
+//! builds a script with the database over a host written here, and reads the
+//! build's errors.
 
 use std::sync::Arc;
 
@@ -372,4 +374,33 @@ thing Medic {
           inside this run: it can't keep that call paused"
         ],
     );
+}
+
+#[test]
+fn a_draw_is_refused_where_it_is_written_unless_the_host_names_its_draw() {
+    let script = "
+thing Dice {
+    fn roll() -> int {
+        return random(in: 1..6)
+    }
+}
+";
+    let refused = errors(&singletons(), SINGLETONS_WIT, script);
+    assert_eq!(refused.len(), 1, "{refused:#?}");
+    assert!(refused[0].starts_with("4:16 P0982 "), "{refused:#?}");
+    let json = singletons().replace(
+        r#""entry": "run""#,
+        r#""entry": "run",
+    "random": "test:reach/random#draw""#,
+    );
+    let wit = SINGLETONS_WIT.replace(
+        "world guest {",
+        "interface random {
+    draw: func(site: u64, subject: u64, low: s64, high: s64) -> s64;
+}
+
+world guest {
+    import random;",
+    );
+    assert_eq!(errors(&json, &wit, script), Vec::<String>::new());
 }

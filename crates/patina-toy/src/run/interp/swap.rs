@@ -1,13 +1,15 @@
 //! A swap on the interpreter tier: a world of the next version takes over from the
 //! running one, as the built tiers' decoders carry their saved state. Each var is
 //! carried by the rule they follow ([`patina_link::carry`]), its text copied into
-//! the new world's memory; the paused calls go over where the new build has their
+//! the new world's memory, a struct field by field and an enum by its case's name;
+//! the paused calls go over where the new build has their
 //! wait sites ([`World::take_tasks`], M4).
 
 use patina_interp::Val;
 use patina_interp::world::World;
-use patina_link::carry::{Carry, UnitShape};
-use patina_sema::{Ty, UnitSig};
+use patina_link::carry::{self, Carry, UnitShape};
+use patina_link::state::keyed::keyed;
+use patina_sema::{HostPrelude, Ty, UnitSig};
 
 /// Whether a value of `ty` is numbers alone, which its flat values copy whole.
 fn plain(ty: Ty) -> bool {
@@ -67,6 +69,176 @@ fn copy(ty: Ty, vals: &[Val], old: &World<'_>, new: &mut World<'_>) -> Result<Ve
     }
 }
 
+/// A struct's fields, or an enum case's values: each name and type.
+type Fields = [(String, Ty)];
+
+/// A case an enum's flat values hold: its name, the values it carries and their
+/// flat values.
+type SavedCase<'v> = (String, Vec<(String, Ty)>, &'v [Val]);
+
+/// The two builds' preludes: the old one reads a saved type, the new one a var's.
+type Preludes<'p> = (&'p HostPrelude, &'p HostPrelude);
+
+/// A value of `old` type, flat as `vals`, carried as `how` says into `new` type, its
+/// parts by name ([`patina_link::carry`]): `start` is the new var's starting flat
+/// values, which a part with nothing to carry keeps.
+fn carried(
+    (old_ty, new_ty): (Ty, Ty),
+    how: Carry,
+    (vals, start): (&[Val], &[Val]),
+    preludes: Preludes<'_>,
+    (old, new): (&World<'_>, &mut World<'_>),
+) -> Result<Vec<Val>, String> {
+    match (how, new_ty) {
+        (Carry::Same, t) if keyed(t) => by_name((old_ty, t), (vals, start), preludes, (old, new)),
+        (Carry::Same, _) => copy(old_ty, vals, old, new),
+        (Carry::IntToFloat, _) => Ok(vec![Val::F64(vals[0].i64() as f64)]),
+        (Carry::Optional, Ty::Opt(inner)) => {
+            let niche = inner.has_niche();
+            let inner_start = if niche { start } else { &start[1..] };
+            let v = carried(
+                (old_ty, *inner),
+                Carry::Same,
+                (vals, inner_start),
+                preludes,
+                (old, new),
+            )?;
+            Ok(if niche {
+                v
+            } else {
+                std::iter::once(Val::I32(1)).chain(v).collect()
+            })
+        }
+        (Carry::Optional, other) => Err(format!("`{other}` is no optional")),
+    }
+}
+
+/// A struct or an enum of `old` type into one of `new` type: a struct field by
+/// field, an enum by its case's name, as the built tiers' decoders read them.
+fn by_name(
+    (old_ty, new_ty): (Ty, Ty),
+    (vals, start): (&[Val], &[Val]),
+    preludes: Preludes<'_>,
+    worlds: (&World<'_>, &mut World<'_>),
+) -> Result<Vec<Val>, String> {
+    match (old_ty, new_ty) {
+        (Ty::Struct(o), Ty::Struct(n)) => {
+            fields((&o.fields, &n.fields), (vals, start), preludes, worlds)
+        }
+        (o @ (Ty::Enum(_) | Ty::Payload(_)), n @ (Ty::Enum(_) | Ty::Payload(_))) => {
+            let Some((case, saved, from)) = saved_case(o, vals, preludes.0) else {
+                return Ok(start.to_vec());
+            };
+            let now = enum_cases(n, preludes.1);
+            let Some(ci) = now.iter().position(|(c, _)| *c == case) else {
+                return Ok(start.to_vec());
+            };
+            let mut out = start.to_vec();
+            out[0] = Val::I32(ci as i32);
+            let to = 1 + now[..ci].iter().map(|(_, fs)| width(fs)).sum::<usize>();
+            let fs = &now[ci].1;
+            let got = fields(
+                (&saved, fs),
+                (from, &start[to..to + width(fs)]),
+                preludes,
+                worlds,
+            )?;
+            out.splice(to..to + width(fs), got);
+            Ok(out)
+        }
+        // Saved as `none`: `none`; else the value, into a `T` that is there.
+        (Ty::Opt(o), Ty::Opt(n)) if n.has_niche() => match vals[0].i32() {
+            -1 => Ok(vec![Val::I32(-1)]),
+            _ => by_name((*o, *n), (vals, start), preludes, worlds),
+        },
+        (Ty::Opt(o), Ty::Opt(n)) => {
+            let mut out = vec![vals[0]];
+            match vals[0].i32() {
+                0 => out.extend_from_slice(&start[1..]),
+                _ => out.extend(by_name(
+                    (*o, *n),
+                    (&vals[1..], &start[1..]),
+                    preludes,
+                    worlds,
+                )?),
+            }
+            Ok(out)
+        }
+        (o, n) => Err(format!("`{o}` and `{n}` are not carried by name")),
+    }
+}
+
+/// A struct's (or a case's) fields `old`, flat as `vals`, into the fields `new`,
+/// each by its name: a field with nothing to carry keeps its starting values.
+fn fields(
+    (old, new): (&Fields, &Fields),
+    (vals, start): (&[Val], &[Val]),
+    preludes: Preludes<'_>,
+    (ow, nw): (&World<'_>, &mut World<'_>),
+) -> Result<Vec<Val>, String> {
+    let mut out = Vec::new();
+    let mut at = 0;
+    for (name, t) in new {
+        let n = width(&[(name.clone(), *t)]);
+        let here = &start[at..at + n];
+        at += n;
+        let saved = old.iter().enumerate().find(|(_, (o, _))| o == name);
+        let Some((j, (_, ot))) = saved else {
+            out.extend_from_slice(here);
+            continue;
+        };
+        let from = width(&old[..j]);
+        let was = &vals[from..from + width(&old[j..=j])];
+        let text = carry::saved_type(*ot, preludes.0);
+        match carry::sources(*t, preludes.1)
+            .into_iter()
+            .find(|(s, _)| *s == text)
+        {
+            Some((_, how)) => out.extend(carried(
+                (*ot, *t),
+                how,
+                (was, here),
+                preludes,
+                (ow, &mut *nw),
+            )?),
+            None => out.extend_from_slice(here),
+        }
+    }
+    Ok(out)
+}
+
+/// The flat values the fields take.
+fn width(fields: &Fields) -> usize {
+    fields
+        .iter()
+        .map(|(_, t)| patina_ir::lower::flat(*t).len())
+        .sum()
+}
+
+/// An enum's cases, each with the values it carries (none for a plain enum's).
+fn enum_cases(ty: Ty, prelude: &HostPrelude) -> Vec<(String, Vec<(String, Ty)>)> {
+    match ty {
+        Ty::Payload(p) => p.cases.clone(),
+        Ty::Enum(i) => prelude
+            .enums
+            .get(usize::from(i))
+            .map(|e| e.cases.iter().map(|c| (c.clone(), Vec::new())).collect())
+            .unwrap_or_default(),
+        _ => Vec::new(),
+    }
+}
+
+/// The case an enum's flat values `vals` hold: its name, the values it carries and
+/// their flat values.
+fn saved_case<'v>(ty: Ty, vals: &'v [Val], prelude: &HostPrelude) -> Option<SavedCase<'v>> {
+    let cases = enum_cases(ty, prelude);
+    let ci = usize::try_from(vals[0].i32()).ok()?;
+    let (case, fs) = cases.get(ci)?.clone();
+    let from = 1 + cases[..ci].iter().map(|(_, fs)| width(fs)).sum::<usize>();
+    let w = width(&fs);
+    Some((case, fs, vals.get(from..from + w).unwrap_or(&[])))
+}
+
 /// Each var of the new world's units (`new`: the units, the world) given what the
 /// old one's hold, as the built tiers' decoders carry it; a var with nothing to
 /// carry keeps its starting value.
@@ -87,24 +259,21 @@ pub(super) fn carry_vars(
             let Some(saved) = shape.saved_in(&was) else {
                 continue;
             };
-            let Some((_, how)) = shape.takes.iter().find(|(t, _)| *t == saved.ty) else {
+            let Some(how) = shape.how(saved) else {
                 continue;
             };
             let Some(old_ty) = ou.vars.iter().find(|o| o.name == saved.name).map(|o| o.ty) else {
                 continue;
             };
             let vals = old.var(&ou.name, &saved.name);
-            let vals = match how {
-                Carry::Same => copy(old_ty, &vals, old, new)?,
-                Carry::IntToFloat => vec![Val::F64(vals[0].i64() as f64)],
-                Carry::Optional => {
-                    let inner = copy(old_ty, &vals, old, new)?;
-                    match v.ty {
-                        Ty::Opt(t) if t.has_niche() => inner,
-                        _ => std::iter::once(Val::I32(1)).chain(inner).collect(),
-                    }
-                }
-            };
+            let start = new.var(&u.name, &v.name);
+            let vals = carried(
+                (old_ty, v.ty),
+                how,
+                (&vals, &start),
+                (&oc.prelude, &nc.prelude),
+                (old, new),
+            )?;
             new.set_var(&u.name, &v.name, &vals);
         }
     }

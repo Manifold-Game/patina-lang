@@ -87,7 +87,9 @@ machines. Each modifier is a word for one of the core's mechanisms
 that keeps them across versions. A new version reads each var's kept value by its name,
 else its old names, newest first; a value of the same type is kept, an `int` read into
 a `float` and a `T` into a `T?` are widened, and any other type starts the var again
-at its starting value. A var no name of the new version reads is dropped.
+at its starting value. A var no name of the new version reads is dropped. A host may
+carry more: the generic backend carries a struct field by field and an enum by its
+case's name ([Writing a host](../hosts.md#swapping-a-running-mods-code)).
 
 ### Needs
 

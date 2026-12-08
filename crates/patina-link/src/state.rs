@@ -11,12 +11,15 @@
 //!
 //! The format is eight bytes that name it ([`MAGIC`]), then a **record** for each
 //! var: the key of its name (`u64`, [`carry::key`]), the length of the rest (`u32`),
-//! the key of its type written deeply (`u64`, [`carry::deep`]), and its value, the
-//! postcard of the cell codecs ([`crate::codec`]). Another build of the unit reads
-//! each of its vars from the record of its name, or of an old name (`was`), and
-//! keeps, widens or starts it again as [`crate::carry`] says; bytes of another
-//! format read as none, and every var starts again. Settings aren't kept: code can't
-//! change them, so a fresh frame has them.
+//! the key of its saved type (`u64`, [`carry::saved_type`]), and its value, the
+//! postcard of the cell codecs ([`crate::codec`]), or, for a struct or an enum, its
+//! parts by name ([`keyed`]). Another build of the unit reads each of its vars from
+//! the record of its name, or of an old name (`was`), and keeps, widens or starts it
+//! again as [`crate::carry`] says, a struct field by field and an enum by its case's
+//! name; bytes of another format read as none, and every var starts again. Settings
+//! aren't kept: code can't change them, so a fresh frame has them.
+
+pub mod keyed;
 
 use patina_ir::build::{FnBuilder, i32c, i64c, l};
 use patina_ir::frame::{FrameLayout, SLOT, Stored, stored};
@@ -30,8 +33,8 @@ use crate::codec::{
 };
 
 /// The eight bytes a unit's state starts with: this format's name
-/// (`patina-state 2`, FNV-1a).
-pub const MAGIC: u64 = 0xc7d5_c391_4e17_0a5a;
+/// (`patina-state 3`, FNV-1a).
+pub const MAGIC: u64 = 0xc7d5_c491_4e17_0c0d;
 
 /// `patina.state.find(at, end, key) -> (bytes, len)`: the record of `key` among the
 /// records from `at` to `end` (each a `u64` key, a `u32` length and that many
@@ -133,7 +136,8 @@ pub fn encoder(
             }
             Form::Plain(_) => i32c(10),
         };
-        let add = b.bin32(BinOp::Add, add, i32c(RECORD_HEAD + 8));
+        let head = RECORD_HEAD + 8 + keyed::overhead(v.ty);
+        let add = b.bin32(BinOp::Add, add, i32c(head));
         b.assign(
             size,
             patina_ir::Expr::Bin(BinOp::Add, ValTy::I32, l(size), l(add)),
@@ -146,7 +150,7 @@ pub fn encoder(
     for (i, v) in unit.vars.iter().enumerate() {
         b.store(MemTy::I64, l(p), 0, i64c(carry::key(&v.name) as i64));
         let head = b.set(ValTy::I32, patina_ir::Expr::Op(l(p)));
-        let ty = carry::deep(v.ty, prelude);
+        let ty = carry::saved_type(v.ty, prelude);
         b.store(
             MemTy::I64,
             l(p),
@@ -154,7 +158,11 @@ pub fn encoder(
             i64c(carry::key(&ty) as i64),
         );
         advance(&mut b, p, i32c(RECORD_HEAD + 8));
-        encode_var(&mut b, v.ty, p, f, layout.var(i).offset);
+        if keyed::keyed(v.ty) {
+            keyed::encode(&mut b, v.ty, prelude, (p, f), layout.var(i).offset, &mut 0);
+        } else {
+            encode_var(&mut b, v.ty, p, f, layout.var(i).offset);
+        }
         // The record's length: from after its head to here.
         let from = b.bin32(BinOp::Add, l(head), i32c(RECORD_HEAD));
         let len = b.bin32(BinOp::Sub, l(p), l(from));
@@ -274,7 +282,9 @@ pub fn decoder(
             let rest = b.bin32(BinOp::Sub, l(len), i32c(8));
             for (ty, how) in carry::sources(v.ty, prelude) {
                 let is = b.bin64(BinOp::Eq, l(saved), i64c(carry::key(&ty) as i64));
-                b.if_(l(is), |b| carry_var(b, v.ty, how, [q, rest], f, offset));
+                b.if_(l(is), |b| {
+                    carry_var(b, (v.ty, how), prelude, [q, rest], f, offset)
+                });
             }
         });
     }
@@ -283,34 +293,29 @@ pub fn decoder(
 }
 
 /// A saved value at `q` (`rest` bytes) into the var of type `ty` at `offset` of frame
-/// `f`, carried as `how` says.
-fn carry_var(b: &mut FnBuilder, ty: Ty, how: Carry, [q, rest]: [Local; 2], f: Local, offset: u32) {
-    let p = b.set(ValTy::I32, patina_ir::Expr::Op(l(q)));
-    match how {
-        Carry::Same => decode_var(b, ty, p, f, offset),
-        Carry::IntToFloat => {
-            let u = read_varint(b, p);
-            let half = b.bin64(BinOp::ShrU, l(u), i64c(1));
-            let low = b.bin64(BinOp::And, l(u), i64c(1));
-            let neg = b.bin64(BinOp::Sub, i64c(0), l(low));
-            let v = b.bin64(BinOp::Xor, l(half), l(neg));
-            let x = b.un(UnOp::I64ToF64, ValTy::I64, l(v));
-            b.store(MemTy::F64, l(f), offset, l(x));
+/// `f`, carried as `how` says. A struct or an enum, and a var of one made optional,
+/// is laid out as cells from the var's slot, and carried by its parts' names
+/// ([`keyed::carry_cells`]).
+fn carry_var(
+    b: &mut FnBuilder,
+    (ty, how): (Ty, Carry),
+    prelude: &HostPrelude,
+    [q, rest]: [Local; 2],
+    f: Local,
+    offset: u32,
+) {
+    match (how, ty) {
+        (Carry::Same, t) if !keyed::keyed(t) => {
+            let p = b.set(ValTy::I32, patina_ir::Expr::Op(l(q)));
+            decode_var(b, t, p, f, offset);
         }
         // A `T?` is a byte that says it holds one, then the `T`.
-        Carry::Optional => {
-            let n = b.bin32(BinOp::Add, l(rest), i32c(1));
-            let buf = b.call_fn(runtime::ALLOC, vec![l(n), i32c(8)], &[ValTy::I32])[0];
-            b.store(MemTy::U8, l(buf), 0, i32c(1));
-            let body = b.bin32(BinOp::Add, l(buf), i32c(1));
-            b.emit(Inst::Copy {
-                dst: l(body),
-                src: l(q),
-                len: l(rest),
-            });
-            b.assign(p, patina_ir::Expr::Op(l(buf)));
+        (Carry::Optional, Ty::Opt(inner)) if !keyed::keyed(*inner) => {
+            let buf = keyed::optional_bytes(b, q, rest);
+            let p = b.set(ValTy::I32, patina_ir::Expr::Op(l(buf)));
             decode_var(b, ty, p, f, offset);
         }
+        _ => keyed::carry_cells(b, ty, how, prelude, [q, rest], f, (offset, 0)),
     }
 }
 

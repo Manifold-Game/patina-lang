@@ -617,7 +617,9 @@ toy host's `decisions` test checks every one.
 - A unit's vars are kept by name. When a release changes a unit, added vars start at their
   starting value, removed vars are dropped, and safe widening (`int` to `float`, `T` to
   `T?`) converts automatically [O5]. A rename is written `var load = 0.0 was
-  items_on_belt`. <!-- proof: conformance conformance/core/swap_vars.pta; test crates/patina-db/tests/src/reload_test.rs::kinds_convert_as_the_engine_converts_them; error P0966 -->
+  items_on_belt`. A struct is carried field by field, each field as a var is, and an
+  enum by its case's name, a case's values as fields; a case the enum lost starts again
+  [stage 19, decided under the owner's delegation, 2026-12-08]. <!-- proof: conformance conformance/core/swap_vars.pta; conformance conformance/core/swap_parts.pta; test crates/patina-db/tests/src/reload_test.rs::kinds_convert_as_the_engine_converts_them; error P0966 -->
 - Anything else is handled in `upgrade(old) { … }`, which runs once per kept copy from
   an older release, reads old fields as maybe-nothing (`if let` or `??`), only assigns
   this unit's vars and can't reach the world, call, emit, wait, start or fail. Nothing is

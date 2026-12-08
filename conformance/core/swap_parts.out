@@ -1,0 +1,16 @@
+moved in
+~ `Den.at.x` was `int` and is `float`: its value is kept
+~ `Den.at.z` is new: it starts at its starting value
+~ `Den.at.home.doors` is new: it starts at its starting value
+~ `Den.at.y` is gone: its value is dropped
+~ `Den.mood` can't be `busy` now: a saved `busy` starts again
+~ `Den.lost` can't be `busy` now: a saved `busy` starts again
+~ `Den.job.carry.mood` can't be `busy` now: a saved `busy` starts again
+~ `Den.job.carry.load` was `int` and is `float`: its value is kept
+~ `Den.job.carry.far` is new: it starts at its starting value
+z 0, 3 rooms and 0 doors
+x kept as a float
+still tired
+lost its case
+carrying, far 0
+= 1
