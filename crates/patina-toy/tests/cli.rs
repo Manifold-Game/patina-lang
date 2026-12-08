@@ -96,10 +96,10 @@ fn interface_check_reads_a_hand_written_interface() {
         out.ends_with("the interface of `belts` reads clean\n"),
         "{out}"
     );
-    let bad = dir.join("waits.pta");
+    let bad = dir.join("sole.pta");
     std::fs::write(
         &bad,
-        "patina-interface 2 producer=cargo-mod/0.3.1 edition=2026 ns=belts\npub actor Belt {\n    @waits pub fn settle()\n}\n",
+        "patina-interface 2 producer=cargo-mod/0.3.1 edition=2026 ns=belts\npub sole struct Key {\n    id: int\n}\n",
     )
     .unwrap();
     let (code, _, err) = toy(&[
@@ -111,7 +111,7 @@ fn interface_check_reads_a_hand_written_interface() {
     ]);
     assert_eq!(code, 1);
     assert!(
-        err.contains("waits.pta:3:") && err.contains("P0236"),
+        err.contains("sole.pta:2:") && err.contains("P0235"),
         "{err}"
     );
 }

@@ -1519,6 +1519,7 @@ impl Db {
                     host,
                     &prelude,
                     &found_refs,
+                    &items.units,
                 ));
             }
             units.extend(found);

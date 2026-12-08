@@ -72,7 +72,7 @@ brackets.
 | Mark | On | Says |
 |---|---|---|
 | `@computes_only` | a function | it changes nothing, nor does anything it calls: code that may only compute can call it |
-| `@waits` | a function | it waits, so a call of it waits with it; a caller that can't wait is refused |
+| `@waits` | a function | it waits, so a call of it waits with it; a caller that can't wait is refused, and so is a call from another mod on a host whose calls between mods can't pause (P0980) |
 | `@key(ns:name)` | a per-handle unit | the type key a dependent asks a found unit by |
 | `@reads(…)`, `@changes(…)` | a function, in a released interface | what it reads and changes; for readers, never checked against |
 
@@ -96,15 +96,24 @@ leaves them out:
 ## What another toolchain may write
 
 An interface whose producer isn't `patina` declares what its mod offers across the
-[value encoding](value-encoding.md); some of what a Patina mod's interface says can only
-be kept by a Patina run, so a foreign surface may not say it yet:
+[value encoding](value-encoding.md), and says it as a Patina mod's interface does. A
+dependent reads every producer's interface alike: what follows is the whole of the
+difference.
 
-| Not yet | Why | Code |
+| Declaration | From another toolchain | Why |
 |---|---|---|
-| a conserved kind, a unique struct, a function that takes or gives a conserved or unique value | their guarantees need a Patina run's ledger | P0235 |
-| a function marked `@waits` | another language's side can't pause a call yet | P0236 |
-| a unit or a struct that offers a trait | a trait's shape has no published hash yet | P0237 |
-| code: a function's body, a handler | an interface declares; the code runs on its own side | P0239 |
+| a conserved kind, and a function that takes or gives a conserved amount | read as from Patina | the host keeps an amount: it crosses as the handle the run holds it by, and the host's ledger keeps its count ([host-run handles](value-encoding.md#host-run-handles)) |
+| a host's unique value (Manifold's item stack) | read as from Patina | the host keeps it, as it does an amount |
+| a function marked `@waits` | read as from Patina | a call of it waits, as a call of a Patina mod's does. A host whose calls between mods can't pause refuses the call where the dependent makes it (P0980), whoever built the callee |
+| a unit that offers a trait | checked as a Patina offer is (P0425 to P0428), and it declares every function the trait promises, a default's too (P0237) | a call through the trait goes to the offering mod, and a default is Patina code |
+| a `pub event` of a unit | read as from Patina | its values are written as a call's arguments are |
+| a unique struct, or a function that takes or gives one | refused (P0235) | its rule (never copied, never lost) is kept by the Patina checker in the bodies that hold it, which the other side doesn't run |
+| a struct that offers a trait | refused (P0237) | a trait value's functions are served through Patina's trait-value table |
+| code: a function's body, a handler | refused (P0239) | an interface declares; the code runs on its own side |
+
+A trait's shape, what an offerer and a caller agree on, is hashed by the rule in
+[Signatures](signatures.md#trait-shapes), so another toolchain computes the one a Patina
+mod does.
 
 Each refusal is told at the declaration, in the dependency's interface file, and names its
 producer. A dependent's own uses of what is refused fail as uses of what isn't there.

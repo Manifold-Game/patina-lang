@@ -115,3 +115,66 @@ impl Signature {
         fnv1a(self.text().as_bytes())
     }
 }
+
+/// A trait's shape (`docs/reference/signatures.md`, "Trait shapes"): every function
+/// the trait promises, its signature's text and `;`, in declaration order, then
+/// every event it promises, `event name;` or, carrying values, `event
+/// name(t1,t2);`, each value's type spelled. An offerer and a caller of the trait
+/// agree on it, so a mod built against another shape of the trait is never called
+/// with bytes it would read wrongly. A host names the trait by its shape's hash,
+/// alone or after the trait's key, as its call ABI says.
+///
+/// ```
+/// use patina_wire::signature::{Signature, TraitShape};
+///
+/// let countable = TraitShape::new()
+///     .function(&Signature::new("count").returns_of::<i64>())
+///     .event("counted", &["int"]);
+/// assert_eq!(countable.text(), "fn count()->int;event counted(int);");
+/// ```
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TraitShape {
+    text: String,
+}
+
+impl TraitShape {
+    /// A trait that promises nothing yet.
+    pub fn new() -> TraitShape {
+        TraitShape::default()
+    }
+
+    /// Its next function. Give every function before the first event.
+    pub fn function(mut self, signature: &Signature) -> TraitShape {
+        self.text.push_str(&signature.text());
+        self.text.push(';');
+        self
+    }
+
+    /// Its next event, carrying values of the types spelled `values`, in order.
+    pub fn event(mut self, name: &str, values: &[&str]) -> TraitShape {
+        match values.is_empty() {
+            true => self.text.push_str(&format!("event {name};")),
+            false => self
+                .text
+                .push_str(&format!("event {name}({});", values.join(","))),
+        }
+        self
+    }
+
+    /// The text that is hashed.
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    /// The shape's hash: [`fnv1a`] of [`TraitShape::text`]'s UTF-8 bytes.
+    pub fn hash(&self) -> u64 {
+        fnv1a(self.text.as_bytes())
+    }
+
+    /// The hash of `<key>#` and the text: a shape named with its trait's key
+    /// (`<trait's mod>::<Trait>`), as a host that finds things by trait names it.
+    pub fn keyed_hash(&self, key: &str) -> u64 {
+        let named = fnv1a_from(key.as_bytes(), FNV_OFFSET);
+        fnv1a_from(self.text.as_bytes(), fnv1a_from(b"#", named))
+    }
+}

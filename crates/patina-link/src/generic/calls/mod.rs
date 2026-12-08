@@ -47,7 +47,7 @@ pub(super) use load::mod_calls;
 pub use router::Router;
 
 use patina_sema::{HostPrelude, Ty, UnitSig};
-use patina_wire::signature::{Signature, fnv1a};
+use patina_wire::signature::{Signature, TraitShape, fnv1a};
 
 use crate::wire::spell::spell;
 
@@ -97,21 +97,20 @@ pub fn trait_key(prelude: &HostPrelude, t: u16) -> String {
 
 /// What a find by trait names: the hash of the trait's key and its shape (each of
 /// its functions' signatures and its events), so a mod built against another shape
-/// of the trait finds nothing.
+/// of the trait finds nothing (`docs/reference/signatures.md`, "Trait shapes").
 pub fn find_id(prelude: &HostPrelude, t: u16) -> u64 {
     let tr = &prelude.traits[t as usize];
-    let mut shape = trait_key(prelude, t);
-    shape.push('#');
+    let mut shape = TraitShape::new();
     for f in &tr.fns {
         let params: Vec<Ty> = f.params.iter().map(|(_, t)| *t).collect();
-        shape.push_str(&signature(prelude, &f.name, &params, f.ret, f.fails).text());
-        shape.push(';');
+        shape = shape.function(&signature(prelude, &f.name, &params, f.ret, f.fails));
     }
     for e in &tr.events {
         let values: Vec<String> = e.params.iter().map(|(_, t)| spelled(prelude, *t)).collect();
-        shape.push_str(&format!("event {}({});", e.name, values.join(",")));
+        let values: Vec<&str> = values.iter().map(String::as_str).collect();
+        shape = shape.event(&e.name, &values);
     }
-    fnv1a(shape.as_bytes())
+    shape.keyed_hash(&trait_key(prelude, t))
 }
 
 /// A type's spelling in a signature, as the generic backend spells it: the core's

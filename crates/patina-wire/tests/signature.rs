@@ -1,7 +1,7 @@
 //! Pinned signature hashes (`docs/reference/signatures.md`): the same text hashes to
 //! the same number on every producer, and a change to the grammar breaks every call.
 
-use patina_wire::signature::{FNV_OFFSET, FNV_PRIME, Signature, fnv1a, fnv1a_from};
+use patina_wire::signature::{FNV_OFFSET, FNV_PRIME, Signature, TraitShape, fnv1a, fnv1a_from};
 use patina_wire_derive::{Spell, Wire};
 
 #[derive(Wire, Spell)]
@@ -75,4 +75,25 @@ fn examples() {
         assert_eq!(sig.text(), text);
         assert_eq!(sig.hash(), hash, "{text}");
     }
+}
+
+#[test]
+fn trait_shapes() {
+    // Manifold's `call-shared::Countable`, as its offers declare it.
+    let count = TraitShape::new().function(&Signature::new("count").returns_of::<i64>());
+    assert_eq!(count.text(), "fn count()->int;");
+    assert_eq!(count.hash(), 0x7626_ebc5_c496_74c4);
+    let counted = count.clone().event("counted", &["int"]);
+    assert_eq!(counted.text(), "fn count()->int;event counted(int);");
+    assert_eq!(counted.hash(), 0x313e_1fd0_f46c_d623);
+    // Keyed, as a data-only host's find by trait names it.
+    let changed = count.event("changed", &[]);
+    assert_eq!(
+        changed.keyed_hash("call-shared::Countable"),
+        fnv1a(b"call-shared::Countable#fn count()->int;event changed;")
+    );
+    assert_eq!(
+        changed.keyed_hash("call-shared::Countable"),
+        0xba3f_c913_3203_1775
+    );
 }

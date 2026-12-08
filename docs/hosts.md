@@ -671,10 +671,13 @@ host of singletons, a mod reaches its own units directly, never through `call`.
 A toolchain for another language joins in two directions:
 
 1. **It writes an interface** for the mods it builds: version 2 text whose header names
-   it as the producer (`producer=cargo-mod/0.3.1`), declaring only what a Patina run
-   doesn't have to keep (no conserved or unique values, no functions that wait, no
-   offered traits: P0235 to P0237). `patina interface check <file>` runs on it the checks
-   a dependent's build runs, for the toolchain's own tests.
+   it as the producer (`producer=cargo-mod/0.3.1`). It says what a Patina mod's says,
+   but for what only the Patina checker keeps: no unique struct (P0235), no struct
+   offering a trait and no function left to a trait's default (P0237). Conserved
+   amounts and the host's unique values cross as handles the host keeps, and a function
+   may wait where the host's calls between mods can pause.
+   `patina interface check <file>` runs on it the checks a dependent's build runs, for
+   the toolchain's own tests.
 2. **It reads an interface** to call a Patina mod: it generates its language's types and
    call stubs from the declarations, encoding with `patina-wire` and hashing the
    signatures as the spec says.

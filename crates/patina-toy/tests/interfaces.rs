@@ -108,15 +108,175 @@ fn another_toolchain_may_not_declare_a_unique_struct() {
 }
 
 #[test]
-fn another_toolchain_may_not_declare_a_function_that_waits() {
-    let found = foreign("pub actor Belt {\n    @waits pub fn settle()\n}\n");
-    assert!(has(&found, "P0236"), "{found:?}");
+fn another_toolchain_may_not_take_or_give_a_unique_struct() {
+    let found = foreign(
+        "pub struct Ticket {
+    id: int
+}
+
+pub actor Belt {
+    pub fn issue() -> [Ticket]
+}
+",
+    );
+    assert!(found.is_empty(), "a plain struct crosses: {found:?}");
+    let found = foreign(
+        "pub sole struct Key {
+    id: int
+}
+
+pub struct Ring {
+    keys: [Key]
+}
+
+pub actor Belt {
+    pub fn cut() -> Ring?
+}
+",
+    );
+    assert!(
+        found
+            .iter()
+            .any(|d| d.starts_with("P0235") && d.contains("`Belt.cut` take or give a unique struct")),
+        "{found:?}"
+    );
 }
 
 #[test]
-fn another_toolchain_may_not_offer_a_trait() {
+fn another_toolchains_function_may_wait() {
+    let found = foreign("pub actor Belt {
+    @waits pub fn settle()
+}
+");
+    assert!(found.is_empty(), "{found:?}");
+}
+
+/// The errors a mod `door` gets that uses `belts` through the interface `body` under
+/// the foreign header.
+fn dependent(body: &str, script: &str) -> Vec<String> {
+    let data = format!("{FOREIGN}{body}");
+    let mut db = Db::new(backend());
+    db.set_interfaces(vec![Interface::read_section("belts", data.as_bytes()).unwrap()]);
+    db.set_file("scripts/door.pta", script.to_string());
+    let built = db.check("door", &ShapeLedger::default());
+    built
+        .diagnostics
+        .iter()
+        .filter(|d| d.is_error())
+        .map(|d| format!("{} {}", d.code, d.message))
+        .collect()
+}
+
+#[test]
+fn a_call_of_another_toolchains_waiting_function_is_the_hosts_to_allow() {
+    // The toy's calls between mods can't pause (stage 18): its refusal is the one a
+    // Patina mod's waiting function meets, at the dependent's call.
+    let found = dependent(
+        "pub actor Belt {
+    @waits pub fn settle()
+}
+",
+        "actor Door {
+    needs belt: Belt
+
+    fn shut() {
+        belt.settle()
+    }
+}
+",
+    );
+    assert!(
+        found.len() == 1 && found[0].starts_with("P0980"),
+        "{found:?}"
+    );
+}
+
+#[test]
+fn another_toolchains_unit_may_offer_a_trait_it_keeps_whole() {
+    let fast = "pub trait Fast {
+    fn fast() -> int
+    fn label() -> string
+}
+
+";
+    let whole = format!(
+        "{fast}pub actor Belt: Fast {{
+    pub fn fast() -> int
+    pub fn label() -> string
+}}
+"
+    );
+    assert!(foreign(&whole).is_empty(), "{:?}", foreign(&whole));
+    // Its functions are checked as a Patina mod's offer is.
+    let wrong = format!(
+        "{fast}pub actor Belt: Fast {{
+    pub fn fast(by: int) -> int
+    pub fn label() -> string
+}}
+"
+    );
+    let found = foreign(&wrong);
+    assert!(found.iter().any(|d| d.starts_with("P0426")), "{found:?}");
+}
+
+#[test]
+fn another_toolchains_unit_declares_what_a_trait_leaves_to_its_default() {
+    // The trait is a Patina contract's, whose default is Patina code; the unit that
+    // offers it is built in another language, which runs no Patina code.
+    let shapes = Interface::read_section(
+        "shapes",
+        b"patina-interface 2 producer=patina/0.1.0 edition=2026 ns=shapes
+pub trait Fast {
+    fn fast() -> int
+    fn label() -> string => \"fast\"
+}
+",
+    )
+    .unwrap();
+    let belts = format!(
+        "{FOREIGN}pub actor Belt: Fast {{
+    pub fn fast() -> int
+}}
+"
+    );
+    let mut db = Db::new(backend());
+    db.set_interfaces(vec![
+        shapes,
+        Interface::read_section("belts", belts.as_bytes()).unwrap(),
+    ]);
+    db.set_file(
+        "scripts/door.pta",
+        "actor Door {
+    var n = 0
+}
+".into(),
+    );
+    let built = db.check("door", &ShapeLedger::default());
+    let found: Vec<String> = built
+        .diagnostics
+        .iter()
+        .filter(|d| d.is_error())
+        .map(|d| format!("{} {}", d.code, d.message))
+        .collect();
+    assert!(
+        found
+            .iter()
+            .any(|d| d.starts_with("P0237") && d.contains("without its `label`")),
+        "{found:?}"
+    );
+}
+
+#[test]
+fn another_toolchains_struct_may_not_offer_a_trait() {
     let found = foreign(
-        "pub trait Fast {\n    fn fast() -> int\n}\n\npub actor Belt: Fast {\n    pub fn fast() -> int\n}\n",
+        "pub trait Fast {
+    fn fast() -> int
+}
+
+pub struct Speed: Fast {
+    value: int
+}
+",
     );
     assert!(has(&found, "P0237"), "{found:?}");
 }

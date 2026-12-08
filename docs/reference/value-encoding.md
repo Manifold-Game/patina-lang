@@ -111,9 +111,13 @@ the run holds them by, a varint, and the callee holds the value from then on:
 | a conserved amount | the handle, a varint: handle 3 = `03` |
 | a unique value of the host's (Manifold's item stack) | the handle, then the rest of the parts its `wire` declares ([Host value types](#host-value-types)) |
 
-**A host-run handle: not for non-Patina producers in version 1.** A Rust mod may not
-take or give one in its `pub` surface; a later version that lets it will say how the
-handle is kept.
+**Any producer may take or give one.** The host keeps what a handle stands for: its
+ledger counts an amount and holds a unique value of its own, and it refuses a handle the
+run doesn't hold, so a mod built in another language holds the handle and works the
+value through the host's own operations (merge, split, burn, put) as a Patina mod's
+code does. A unique *struct* is another matter: it is plain bytes, and its rule is kept
+by the Patina checker alone, so another toolchain's interface may not declare one
+([Interfaces](interfaces.md#what-another-toolchain-may-write), P0235).
 
 What a host's handle types are written as is the host's, from the roles the core gives
 them:
@@ -127,8 +131,9 @@ them:
 | a thing (a trait's carrier, Manifold's entity or block cell) | the host's reference to it (Manifold: an enum, `00` an entity's handle, offer and lasting id; `01` a block cell's handle, offer, world and zigzagged `x`, `y`, `z`) |
 | a trait value | its struct's name as a `string`, then its bytes as **bytes** |
 
-Trait values and things are offered through a Patina trait, which version 1 keeps from
-non-Patina producers too.
+A thing is a reference, which any producer reads and writes. A trait value's
+functions are served by its struct's own mod through Patina's trait-value table, so a
+struct another toolchain declares doesn't offer a trait (P0237).
 
 ## Host value types
 

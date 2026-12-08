@@ -71,9 +71,8 @@ doesn't declare, or it is the compiler's own failure) says why instead.
 | [P0232](p02b.md#p0232-a-name-is-a-mods) | error | A name is a mod's | `patina-sema/items.rs` |
 | [P0233](p02b.md#p0233-a-dependency-ships-no-interface-to-read) | error | A dependency ships no interface to read | `patina-sema/check.rs`, `patina-sema/prelude.rs` |
 | [P0234](p02b.md#p0234-a-mark-is-written-in-a-script) | error | A mark is written in a script | `patina-sema/marks.rs` |
-| [P0235](p02b.md#p0235-another-toolchains-interface-declares-a-conserved-or-unique-value) | error | Another toolchain's interface declares a conserved or unique value | `patina-sema/foreign.rs` |
-| [P0236](p02b.md#p0236-another-toolchains-interface-has-a-function-wait) | error | Another toolchain's interface has a function wait | `patina-sema/foreign.rs` |
-| [P0237](p02b.md#p0237-another-toolchains-interface-offers-a-trait) | error | Another toolchain's interface offers a trait | `patina-sema/foreign.rs` |
+| [P0235](p02b.md#p0235-another-toolchains-interface-declares-a-unique-struct) | error | Another toolchain's interface declares a unique struct | `patina-sema/foreign.rs` |
+| [P0237](p02b.md#p0237-another-toolchains-interface-offers-a-trait-it-cant-keep) | error | Another toolchain's interface offers a trait it can't keep | `patina-sema/foreign.rs` |
 | [P0238](p02b.md#p0238-an-interface-writes-a-mark-no-one-declares) | error | An interface writes a mark no one declares | `patina-sema/foreign.rs` |
 | [P0239](p02b.md#p0239-an-interface-cant-be-read-or-holds-code) | error | An interface can't be read, or holds code | `patina-db/interface_check.rs`, `patina-sema/foreign.rs` |
 | [P0301](p03a.md#p0301-the-value-is-not-the-type-wanted) | error | The value is not the type wanted | `patina-sema/check.rs`, `patina-sema/items.rs`, `patina-sema/prelude.rs` |

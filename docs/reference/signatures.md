@@ -72,13 +72,45 @@ types are the host's to spell, by its own rules; Manifold's, for example:
 | a thing of trait `T` | `thing <mod>::<T>`, the trait's key |
 | a value of trait `T` | `trait <mod>::<T>` |
 
-A host documents its rules with its call ABI (Manifold's is to be
-`docs/call-abi.md` in patina-manifold). The function ids a call names, `<mod>::<Component>.<fn>` hashed the
-same way, are Manifold's call ABI too, not the core's.
+A host documents its rules with its call ABI (Manifold's is the engine's
+[call ABI](https://github.com/Manifold-Game/manifold/blob/exp/agnostic-interop/docs/architecture/call-abi.md)).
+The function ids a call names, `<mod>::<Component>.<fn>` hashed the same way, are a
+host's call ABI too, not the core's.
+
+## Trait shapes
+
+A call through a trait (`thing.Countable.count()`) reaches whichever mod's unit offers
+the trait, so the offerer and the caller must agree on the trait's whole **shape**, not
+one function's signature: a mod built against another shape of the trait is never found
+or called. The shape is a text, hashed as a signature is:
+
+```text
+shape  = { signature ";" } { event ";" }
+event  = "event " name [ "(" type { "," type } ")" ]
+```
+
+- **Each function** the trait promises, in declaration order: its signature's text as
+  above, then `;`. A function with a default is in the shape like any other.
+- **Each event** it promises, in declaration order, after the functions: `event` and its
+  name, then the types of the values it carries in brackets, each spelled as above;
+  one that carries none has no brackets.
+- **No names** but the functions' and the events': a parameter's or a value's name is a
+  label, not part of the bytes.
+
+A host names a trait by its shape as its call ABI says: Manifold hashes the shape alone
+and compares it beside the trait's key; a data-only host's find by trait hashes
+`<trait's mod>::<Trait>#` and the shape together. The `patina-wire` crate builds both
+(`patina_wire::signature::TraitShape`).
+
+| Trait | Shape | Hash |
+|---|---|---|
+| `trait Countable { fn count() -> int }` | `fn count()->int;` | `0x7626ebc5c49674c4` |
+| the same, with `event counted(by: int)` | `fn count()->int;event counted(int);` | `0x313e1fd0f46cd623` |
 
 ## Examples
 
-Each is pinned by `crates/patina-wire/tests/signature.rs`.
+Each is pinned by `crates/patina-wire/tests/signature.rs`, as the trait shapes above
+are.
 
 | Function | Text | Signature |
 |---|---|---|
