@@ -814,12 +814,26 @@ impl Tier for Wasm {
         self.take_over(self.cores.clone(), true)
     }
 
-    fn swap(&mut self) -> Result<(), String> {
+    fn swap(&mut self, moves: &[patina_link::carry::CellMove]) -> Result<(), String> {
         if self.next.is_empty() || self.cores.len() != 1 {
             return Err("a swap with no next version".into());
         }
+        let h = self.store.data_mut();
+        let prefix = h.prefixes.first().cloned().unwrap_or_default();
+        for m in moves {
+            let cell = |c: &str| Ledger::cell(&prefix, c);
+            h.ledger.rename(&cell(&m.from), &cell(&m.to));
+        }
         let core = self.next.remove(0);
         self.take_over(vec![core], true)
+    }
+
+    fn decline(&mut self) -> Result<(), String> {
+        if self.next.is_empty() {
+            return Err("a swap with no next version".into());
+        }
+        self.next.remove(0);
+        Ok(())
     }
 
     fn release(&mut self) -> Result<(), String> {

@@ -106,7 +106,14 @@ pub fn plan(
         })
         .collect::<Result<Vec<_>, _>>()?;
     let (answer, refused_at) = match refuses {
-        true => refusal(resolve, layouts, target, (iface, func), member.fails, wf.result)?,
+        true => refusal(
+            resolve,
+            layouts,
+            target,
+            (iface, func),
+            member.fails,
+            wf.result,
+        )?,
         false => (wf.result, None),
     };
     let (ok, fails) = match (member.fails, answer) {

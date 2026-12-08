@@ -146,7 +146,12 @@ impl ComponentTier {
         let mut tier = Self::new(first, store)?;
         tier.next = rest
             .iter()
-            .map(|c| Ok((Component::new(&tier.engine, c).map_err(err)?, SiteTable::of(c))))
+            .map(|c| {
+                Ok((
+                    Component::new(&tier.engine, c).map_err(err)?,
+                    SiteTable::of(c),
+                ))
+            })
             .collect::<Result<_, String>>()?;
         Ok(tier)
     }
@@ -582,12 +587,26 @@ impl Tier for ComponentTier {
         self.take_over(self.components.clone(), sites, true)
     }
 
-    fn swap(&mut self) -> Result<(), String> {
+    fn swap(&mut self, moves: &[patina_link::carry::CellMove]) -> Result<(), String> {
         if self.next.is_empty() || self.components.len() != 1 {
             return Err("a swap with no next version".into());
         }
+        let h = self.store.data_mut();
+        let prefix = h.prefixes.first().cloned().unwrap_or_default();
+        for m in moves {
+            let cell = |c: &str| Ledger::cell(&prefix, c);
+            h.ledger.rename(&cell(&m.from), &cell(&m.to));
+        }
         let (next, sites) = self.next.remove(0);
         self.take_over(vec![next], vec![sites], true)
+    }
+
+    fn decline(&mut self) -> Result<(), String> {
+        if self.next.is_empty() {
+            return Err("a swap with no next version".into());
+        }
+        self.next.remove(0);
+        Ok(())
     }
 
     fn release(&mut self) -> Result<(), String> {

@@ -310,7 +310,11 @@ fn clear_at_exports(m: &mut Module, at: GlobalId) {
         .map(|e| e.func.clone())
         .filter(|f| f != runtime::REALLOC)
         .collect();
-    for f in m.functions.iter_mut().filter(|f| exported.contains(&f.name)) {
+    for f in m
+        .functions
+        .iter_mut()
+        .filter(|f| exported.contains(&f.name))
+    {
         f.body.insert(0, Inst::SetGlobal(at, i32c(NO_SITE)));
     }
 }

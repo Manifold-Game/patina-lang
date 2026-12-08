@@ -334,7 +334,11 @@ fn a_refusing_member_answers_a_result_with_a_reason() {
     let be = with_refusing("result<s64, string>").expect("the host loads");
     let refused = &be.plans().values().find(|p| p.member == "Console.take");
     let plan = refused.expect("the member's plan");
-    assert_eq!(plan.refused_at, Some(8), "the reason follows the case, at 8");
+    assert_eq!(
+        plan.refused_at,
+        Some(8),
+        "the reason follows the case, at 8"
+    );
     for wrong in ["s64", "result<s64, u32>"] {
         let Err(why) = with_refusing(wrong) else {
             panic!("a refusing member answering `{wrong}` loads");

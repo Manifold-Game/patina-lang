@@ -27,6 +27,13 @@
 //! A paused call goes on in the new build when the new build has the wait it is
 //! stopped at, and every wait of the calls it is inside: the same function, the
 //! same place in it, the same locals (M4). Else it is dropped ([`paused_dropped`]).
+//!
+//! A var that **keeps conserved amounts** (a stock, a unique value, a map or struct
+//! of them) keeps them in the host's ledger, not in the saved state: its cells are
+//! named by the unit and the var (`Bank.vault`, `Bank.sales/7`). A swap that renames
+//! it with `was` moves its cells to the new name; one that drops it, its unit, or
+//! changes it so it starts again would leave the amounts where no var names them,
+//! and the host refuses it ([`cell_moves`]; the compiler's P0975 says it first).
 
 use patina_sema::{HostPrelude, Ty, UnitSig};
 
@@ -51,6 +58,8 @@ pub struct VarShape {
     pub takes: Vec<(String, Carry)>,
     /// What it holds that is carried by name: a struct's fields or an enum's cases.
     pub inside: Inside,
+    /// Whether it keeps conserved amounts in the host's ledger ([`keeps`]).
+    pub keeps: bool,
 }
 
 /// The parts of a value that another build carries by name ([`VarShape::inside`]).
@@ -437,6 +446,7 @@ impl VarShape {
             ty: saved_type(ty, prelude),
             takes: sources(ty, prelude),
             inside: inside(ty, prelude),
+            keeps: keeps(ty),
         }
     }
 
@@ -594,5 +604,70 @@ fn fields(unit: &str, var: &str, (old, new): (&[VarShape], &[VarShape]), out: &m
             unit: unit.to_string(),
             var: format!("{var}.{}", gone.name),
         });
+    }
+}
+
+/// Whether a var of type `ty` keeps conserved amounts in the host's ledger: a
+/// conserved or unique value, or a map, struct, optional or list that holds one.
+pub fn keeps(ty: Ty) -> bool {
+    match ty {
+        Ty::Map(kv) => keeps(kv.1),
+        t => t.is_unique(),
+    }
+}
+
+/// A var's ledger cells renamed by a swap ([`cell_moves`]): the cell `from` and every
+/// cell under it (`from/<key>…`) are named `to` (`to/<key>…`) from now on. Both are
+/// the module's own names (`Bank.purse`); a host that runs several mods puts its
+/// own prefix before each.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CellMove {
+    pub from: String,
+    pub to: String,
+}
+
+/// What a swap from `old` to `new` does to the vars that keep conserved amounts:
+/// the cells it moves, a var renamed with `was` by each; or, when it would lose
+/// amounts, why the host refuses it. A keeping var dropped, its unit dropped, or
+/// changed so it starts again leaves its cells where no var names them (P0975).
+pub fn cell_moves(old: &[UnitShape], new: &[UnitShape]) -> Result<Vec<CellMove>, Vec<String>> {
+    let (mut moves, mut lost) = (Vec::new(), Vec::new());
+    for o in old {
+        let kept: Vec<&VarShape> = o.vars.iter().filter(|v| v.keeps).collect();
+        if kept.is_empty() {
+            continue;
+        }
+        let Some(u) = new.iter().find(|u| u.name == o.name) else {
+            let names: Vec<String> = kept.iter().map(|v| format!("`{}`", v.name)).collect();
+            lost.push(format!(
+                "`{}` keeps conserved amounts in {}, and this build drops the unit: they can't leave the mod's hands (P0975)",
+                o.name,
+                names.join(", ")
+            ));
+            continue;
+        };
+        for saved in kept {
+            let cell = format!("{}.{}", o.name, saved.name);
+            let reader = u.vars.iter().find(|v| v.saved_in(o) == Some(saved));
+            match reader {
+                None => lost.push(format!(
+                    "`{cell}` keeps conserved amounts, and this build drops it: they can't leave the mod's hands (P0975)"
+                )),
+                Some(v) if v.how(saved).is_none() || !v.keeps => lost.push(format!(
+                    "`{cell}` keeps conserved amounts, and this build makes it `{}`, which starts again: they can't leave the mod's hands (P0975)",
+                    v.ty
+                )),
+                Some(v) if v.name != saved.name => moves.push(CellMove {
+                    from: cell,
+                    to: format!("{}.{}", u.name, v.name),
+                }),
+                Some(_) => {}
+            }
+        }
+    }
+    if lost.is_empty() {
+        Ok(moves)
+    } else {
+        Err(lost)
     }
 }

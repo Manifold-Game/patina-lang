@@ -876,9 +876,12 @@ impl Tier for Interp<'_> {
         Ok(())
     }
 
-    fn swap(&mut self) -> Result<(), String> {
+    fn swap(&mut self, moves: &[patina_link::carry::CellMove]) -> Result<(), String> {
         if self.next.is_empty() {
             return Err("a swap with no next version".into());
+        }
+        for m in moves {
+            self.host.borrow_mut().ledger.rename(&m.from, &m.to);
         }
         let c = self.next.remove(0);
         let mut fresh = Interp::fresh(c, BTreeMap::new());
@@ -899,6 +902,17 @@ impl Tier for Interp<'_> {
             fresh.kept_at = fresh.next_kept.remove(0);
         }
         *self = fresh;
+        Ok(())
+    }
+
+    fn decline(&mut self) -> Result<(), String> {
+        if self.next.is_empty() {
+            return Err("a swap with no next version".into());
+        }
+        self.next.remove(0);
+        if !self.next_kept.is_empty() {
+            self.next_kept.remove(0);
+        }
         Ok(())
     }
 

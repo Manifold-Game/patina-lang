@@ -146,6 +146,21 @@ impl Ledger {
             .ok_or(Spent(held))
     }
 
+    /// The cell `from` and every cell under it (`from/<key>…`) named `to` from now on:
+    /// what a swap that renames the var keeping them does ([`patina_link::carry::cell_moves`]).
+    pub fn rename(&mut self, from: &str, to: &str) {
+        let under = format!("{from}/");
+        let moved: Vec<String> = (self.cells.keys())
+            .filter(|c| *c == from || c.starts_with(&under))
+            .cloned()
+            .collect();
+        for cell in moved {
+            if let Some(v) = self.cells.remove(&cell) {
+                self.cells.insert(format!("{to}{}", &cell[from.len()..]), v);
+            }
+        }
+    }
+
     /// Every cell that holds something, by its name: what a transcript shows.
     pub fn cells(&self) -> BTreeMap<String, i64> {
         self.cells.clone()

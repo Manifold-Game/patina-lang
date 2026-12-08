@@ -658,6 +658,15 @@ needed: the new build's decoders carry what they are given.
   build has that wait: the same function, the same place in it, the same locals, for
   every frame of the call. Else the call is dropped, so a call never resumes into code
   that moved (M4).
+- **Conserved amounts** stay in the host's ledger, in cells named by the unit and the
+  var (`Bank.vault`, `Bank.jars/7`), so a swap that renames a var keeping them must
+  move its cells: `patina_link::carry::cell_moves(old, new)` compares the two builds
+  and gives each move (`Bank.vault` to `Bank.purse`: a cell and every cell under it),
+  which the host applies to its ledger as it swaps. A build that drops such a var or
+  its unit, or changes it so it starts again, would leave the amounts in cells no var
+  names: `cell_moves` says why, and the host refuses the swap and runs the old code on
+  (the compiler says the same at the var first, as P0975). The toy shows both
+  (`swap_stock_renamed.pta`, `swap_stock_dropped.pta`).
 - **What became of them**, for the host to show: `GenericLinked::carried_from(&old)`
   compares the two builds and gives a note for each var or field (`Den.at.x`) that was
   widened, renamed, started again, added or dropped, for each case an enum lost, and for

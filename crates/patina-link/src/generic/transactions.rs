@@ -102,7 +102,10 @@ impl TransactionCalls {
         b.if_(l(lost), |b| {
             b.call_fn(
                 super::faults::FAIL_RUN,
-                vec![patina_ir::Operand::Data(why), i32c(HELD_AT_END.len() as i32)],
+                vec![
+                    patina_ir::Operand::Data(why),
+                    i32c(HELD_AT_END.len() as i32),
+                ],
                 &[],
             );
         });

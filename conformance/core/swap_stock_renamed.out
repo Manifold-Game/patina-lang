@@ -1,0 +1,8 @@
+~ `Bank.purse` kept the value of `vault`
+~ `Bank.pots` kept the value of `jars`
+~ `Bank.vault`'s cells are `Bank.purse`'s now
+~ `Bank.jars`'s cells are `Bank.pots`'s now
+purse 7
+= 7
+ledger Bank.pots/7 = 4
+ledger Bank.purse = 7

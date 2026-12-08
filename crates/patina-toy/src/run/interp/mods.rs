@@ -609,7 +609,11 @@ impl Tier for InterpMods<'_> {
         Ok(())
     }
 
-    fn swap(&mut self) -> Result<(), String> {
+    fn swap(&mut self, _: &[patina_link::carry::CellMove]) -> Result<(), String> {
+        Err("mods running together aren't swapped".into())
+    }
+
+    fn decline(&mut self) -> Result<(), String> {
         Err("mods running together aren't swapped".into())
     }
 

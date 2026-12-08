@@ -338,7 +338,9 @@ impl<'m, H: Host> Machine<'m, H> {
     /// at the statement in progress, as the generic backend's site register puts it.
     fn placed(&self, t: Trap) -> Trap {
         match t {
-            Trap::Fault { reason, line: 0, .. } if self.line > 0 => Trap::Fault {
+            Trap::Fault {
+                reason, line: 0, ..
+            } if self.line > 0 => Trap::Fault {
                 reason,
                 file: self.file,
                 line: self.line,

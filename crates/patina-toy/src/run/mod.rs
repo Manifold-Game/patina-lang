@@ -375,8 +375,12 @@ pub trait Tier {
     /// Swap the mod's code for its next version's, its state carried over: what a
     /// host does when a script is saved while the mod runs. The built tiers save the
     /// state, make an instance of the next build and load the state there, whose
-    /// decoders carry it ([`patina_link::carry`]).
-    fn swap(&mut self) -> Result<(), String>;
+    /// decoders carry it ([`patina_link::carry`]), and the ledger's cells of each
+    /// var the new version renamed move with it (`moves`, the module's own names).
+    fn swap(&mut self, moves: &[patina_link::carry::CellMove]) -> Result<(), String>;
+    /// Set the next version aside, unrun: the host refused to swap it in (it would
+    /// lose conserved amounts), and the mod runs on as it was.
+    fn decline(&mut self) -> Result<(), String>;
     /// Release the next version: a fresh instance of its build, as a host starts a
     /// new release of the mod. Only what the host's store keeps goes over (the
     /// persisted vars and the version they were kept at), and the new build upgrades
@@ -438,7 +442,9 @@ pub fn drive_versions(
             versions.len()
         ));
     };
-    let mut at = 0;
+    // The version the plan takes up next is `at + 1`; the one that runs, `running`
+    // (a swap the host refuses leaves the one before).
+    let (mut at, mut running) = (0, 0);
     let mut schedule = &first.schedule;
     if let Some(call) = &plan.call
         && !last.schedule.entries.contains(call)
@@ -478,10 +484,11 @@ pub fn drive_versions(
             tier.reload()?;
         }
         for (_, how) in plan.nexts.iter().filter(|(at, _)| *at == tick) {
-            let (old, new) = (&versions[at], &versions[at + 1]);
+            let (old, new) = (&versions[running], &versions[at + 1]);
             at += 1;
-            schedule = &new.schedule;
             if *how == Next::Release {
+                running = at;
+                schedule = &new.schedule;
                 t.lines.push("~ released".into());
                 tier.release()?;
                 for entry in &schedule.starts {
@@ -494,10 +501,25 @@ pub fn drive_versions(
             let notes = patina_link::carry::carry(&old.shapes, &new.shapes)
                 .into_iter()
                 .chain(patina_link::carry::paused_dropped(&old.waits, &new.waits));
+            let moves = match patina_link::carry::cell_moves(&old.shapes, &new.shapes) {
+                Ok(moves) => moves,
+                Err(why) => {
+                    t.lines
+                        .extend(why.iter().map(|w| format!("~ the swap is refused: {w}")));
+                    tier.decline()?;
+                    continue;
+                }
+            };
+            running = at;
+            schedule = &new.schedule;
             for note in notes {
                 t.lines.push(format!("~ {}", note.message()));
             }
-            tier.swap()?;
+            for m in &moves {
+                t.lines
+                    .push(format!("~ `{}`'s cells are `{}`'s now", m.from, m.to));
+            }
+            tier.swap(&moves)?;
         }
         if tick == plan.ticks {
             break;
