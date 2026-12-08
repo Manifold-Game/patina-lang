@@ -4437,3 +4437,144 @@ has the operations (`Inst::Conserved`: `Mint`, `Take`, `Put`, `ValueOf`, `Split`
   `patina_link::state`, `carry` or `generic`, and no `Lack` match. It isn't re-pinned.
   The oracle covers its compiles.
 - Nothing is pushed.
+
+### Stage 19b: conserved amounts and kept unique values on generic hosts (2026-12-08)
+
+Stage 19's deferred item, built to its plan with the differences listed under the calls.
+A data-only host that names a ledger in `host.json` (`guest.ledger`) keeps conserved
+amounts, and the unique values its vars keep, and the checker no longer refuses them
+there (P0983, P0985). A host that names none refuses them as before.
+
+**What was built.**
+
+- **The ledger interface** (`patina_link::generic::ledger`). `guest.ledger` names a WIT
+  interface (`"toy:host/ledger"`) whose ten functions have fixed names and shapes,
+  checked when the host loads like any member: `begin`, `end(keep) -> bool`,
+  `mint(kind, count, reason) -> held`, `take(handle, cell, count) -> option<held>`,
+  `put(handle, cell, held)`, `value(handle, cell) -> s64`,
+  `split(held, count) -> option<held>`, `merge(into, other)`, `burn(held, reason)` and
+  `held-value(held) -> s64`. A host whose interface has the wrong shape is refused when
+  it loads.
+- **The lowering.** Each `Inst::Conserved` op becomes a call of the interface. A cell is
+  named `<Unit>.<var>`, or `<Unit>.<var>/<key>` (`…/<key>/<field>` for an amount inside
+  a struct a map keeps) for the `…At` forms; the name goes in as a data segment, and
+  the `…At` forms build it in small glue functions (`patina.ledger.*`). `take` and
+  `split` read their `option` from the return area, and a none is the op's failure, as
+  it is for the interpreter's `ConservedCells`.
+- **Runs as transactions.** `around_kept_if` begins one before the run's code, and ends
+  it after the handlers of what the run raised and before its vars are kept; a run that
+  isn't kept ends it undone. Each `Inst::RunBegin`/`RunEnd` (a call that can fail) is a
+  transaction inside it, ended with whether it failed, so a failed call between mods
+  undoes only its own part. The outermost end answers false when the run still holds a
+  value: the host has undone the run, and the module traps. A run that traps is the
+  host's to undo.
+- **The limits.** `Lack::Conserved` (P0983) and the new `Lack::KeptUnique` (P0985's
+  unique half) are filled by `!guest.ledger`. With a ledger, `kept_between_runs` keeps an
+  amount as a var's own value or a map's value, and a unique struct in a map's entry;
+  without one it keeps what it kept before. A trait value is never kept (P0985 on every
+  data-only host). `patina_link::state::check` agrees with the checker.
+- **The interpreter tier** gains `Stub::ledger`, a hook that answers `Inst::Conserved` in
+  place of its own `ConservedCells`, so a host's interpreter keeps amounts in its ledger.
+- **The toy.** `stock` is its conserved kind (`stock Coins`), `StockError` plays
+  `conserved_error`, and `src/run/ledger.rs` is its ledger: cells by name, held values by
+  handle, and a copy at each `begin` that an undo puts back. All three runners
+  (interpreter, wasmi, wasmtime) answer from it; among several mods a cell is named by
+  its mod (`bank::Bank.vault`). A transcript ends with a `ledger <cell> = <n>` line for
+  every cell that holds something. The interpreter tier's swap now carries a map of plain
+  keys and values (`swap::map_rows`), which `sole_kept.pta` needed.
+- **Conformance** (the same on the three runners): `core/stocks.pta` (mint, split,
+  merge, burn), `core/stock_undone.pta` (a failed call puts back its take, a split of
+  more than a var holds fails, map entries as cells), `core/stock_lost.pta` (a run that
+  ends holding a stock is undone and faults), `core/sole_kept.pta` (a `[int: Key]` and a
+  map of structs holding stocks, kept across runs and a swap), and `mods/stocks.pta`
+  (a bank and a shop hand stocks across a call; a failed purchase is undone in both
+  mods, the bank's part with it). `core/mistakes/sole_kept` became the program above,
+  and `core/mistakes/trait_kept` is P0985's example now.
+- **Docs.** `hosts.md` (the guest table's `ledger` row, a new "Conserved amounts: the
+  ledger" section, the can't-do list), the catalogue's P0983, P0975 and P0985,
+  `reference/unique.md` (a toy stock example), the toy's README (section 12), the status
+  page, and a `decisions.md` entry with its proofs (`decision-proofs.md` regenerated:
+  150 entries, 145 proved).
+
+**Commits.**
+
+- `bac40961` generic: a host's ledger keeps conserved amounts and kept unique values
+- `149cc877` toy: a ledger for stocks, the same on its three runners
+- `b5cd7e46` docs: the ledger in hosts.md, the catalogue, unique.md and the toy's README
+- this log entry
+
+**Verified.**
+
+- **Core `cargo test --workspace`**, once at the end: 564 passed, 0 failed, across 111
+  test binaries (562 after stage 19). Before it, while iterating: the toy's conformance
+  (2 targets), `mods`, `decisions`, `reference` and the rest of its targets, and
+  `patina-link`'s `generic_limits` (6, two new: a ledger lifts both lacks, and a ledger
+  of the wrong shape is refused when the host loads).
+- **The oracle**, once at the end. Manifold's CLI was built on the linked core
+  (`tools/link-core.sh`, then `--off` with its `Cargo.lock` put back) and compared
+  against `baseline-7f714520.json`: no difference in 261 cases. The engine input is
+  `engine-interop` at `10a5124188`, so the record names a different engine, and nothing
+  else differs: Manifold's hosts link with their own backend and name no ledger.
+- **Clippy `-D warnings --all-targets`** on patina-link, patina-sema, patina-host,
+  patina-interp and patina-toy; `cargo fmt --all`, `split_tests.py --check` and
+  `git diff --check`: clean.
+- **Manifold** uses none of what changed (no `guest` section, no `patina_link::state`,
+  no `Lack` match, no `Stub` or `Guest` literal), and **Bevy**'s `host.json` names no
+  ledger, so it keeps P0983 and P0985 as before: neither ran its tests or moved its pin.
+- Nothing is pushed.
+
+**Calls made overnight.**
+
+1. **The interface's shape.** Ten functions with fixed names, so a host writes one WIT
+   interface and names it once, rather than mapping ten members. `take` and `split`
+   answer `option<u32>`: a none is the op's own failure (`StockError.not_enough` on the
+   toy). The IR's `busy` failure is never answered by the generic backend: a host that
+   can be busy answers none and the script reads it as not enough. `merge(into, other)`
+   answers nothing, unlike the plan's `-> held`: `into` stays the handle.
+2. **`mint` and `burn` pass the kind and the reason**, for a host that audits them. The
+   toy ignores both, and its transcripts don't show them.
+3. **Nested transactions, not marks.** The plan's `mark() -> u32` and `undo(mark)` became
+   `begin` and `end(keep)` nested: a call that can fail begins one and ends it with
+   whether it failed. It is one pair of functions for both levels, and a host keeps a
+   stack.
+4. **Every run on a host with a ledger is a transaction**, and every call that can fail
+   one inside it, even in a mod with no stock ops: a mod between two others may fail a
+   call that took from a third, and only a transaction at its own call undoes that part.
+5. **The run ends after the handlers of what it raised and before anything is kept.** A
+   handler's moves are part of the run; ending before the vars are kept means a run that
+   would lose a value keeps nothing. The module traps on a false end; the host has
+   already undone the run, and treats the trap as it treats any.
+6. **Cells are named by the module**, `<Unit>.<var>[/<key>[/<field>]]`, plus the run's
+   handle (0 on singletons). The host keeps each mod's cells apart; the toy writes
+   `mod::cell` among several mods.
+7. **A sole struct of plain fields gets no count-one cell.** The brief said "a
+   sole/unique value is a ledger cell of count 1". The lowering's `unique_parts` already
+   gives such a struct no unique part: the checker alone keeps it whole (P0721, P0722,
+   P0706), its fields are bytes the module keeps, and only the amounts inside it are
+   cells. A count-one cell would change the shared lowering and Manifold's compiled
+   bytes for no rule it doesn't already hold. P0985's unique half is still lifted only
+   with a ledger (`Lack::KeptUnique`): what the checker conserves within a run, the
+   ledger's transaction keeps across one (a failed run puts back the amounts in it).
+8. **An amount is kept only as a var's own value or a map's value.** `Coins?`, `[Coins]`
+   and nested maps are refused earlier by the checker (P0407) on every host, so the
+   ledger needs no cell for them.
+9. **The toy undoes with copies**, the plainest undo for a small ledger; `hosts.md` says a
+   host with a large one keeps a journal.
+10. **The interpreter hooks the world** (`Stub::ledger`) rather than running the
+    backend's glue, so it stays an independent tier that the other two are checked
+    against.
+11. **`stock` isn't reserved.** Reserving it would make it a word no script may name
+    (P0101), which broke two programs that name a var `stock`; a kind's word needs no
+    reservation to be read.
+
+**Deferred.**
+
+- **Moving cells when a swap renames or drops a var that keeps an amount.** The cell stays
+  under the old name: kept, not lost. The core's save check refuses dropping one
+  (P0975), but the toy's conformance swaps carry by name and run no save check. A swap
+  would hand the ledger the old and new names, as it carries the vars.
+- **Unique host types with counts** (a unique value the host makes, not a struct): no
+  data-only host declares one yet.
+- **P0985's unique half has no toy example**, since the toy keeps a ledger; P0983 has
+  none for the same reason. The second test host the status page plans (a profile with
+  no ledger) would give both.
