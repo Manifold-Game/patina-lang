@@ -1,4 +1,4 @@
-# Agnostic core: the final state (2026-12-08, after stages 18 to 23)
+# Agnostic core: the final state (2026-12-08, after stages 18 to 25)
 
 The status page of the [agnostic-core proposal](2026-12-06-agnostic-core.md), whose stage
 log has the detail: every commit, test count and design call. This page says what is
@@ -12,7 +12,8 @@ second test host, the net host, on which the error catalogue's examples build. T
 names no host: `cargo tree -i patina-manifold` is empty, and the game-word guard
 (`crates/patina-syntax/tests/game_words.allow`) counts 3 Manifold words left in the core,
 from 923, each the core's own sense of the word (the IR printer's wasm `block`, the
-language server's `items` field twice).
+language server's `items` field twice). Stage 25 added Manifold's brain words to the
+guard (122 uses in the core) and took them all out.
 
 | | Where | Proof |
 |---|---|---|
@@ -102,6 +103,14 @@ What the stages built, in order:
   carrier that goes away ends with `none` (`guest.instances.gone`); finding what
   offers a trait near a place (`guest.mods.near`); and the toy's `patina run` takes a
   project of several mods.
+- **Stage 25: brains leave the core, and the editor's marks.** Manifold's creatures'
+  brains (`Brain`, `Tag`, `recall`/`remember`/`forget`, the memory kinds, a brain file's
+  `params`, `senses` and `memories`, and P0487 to P0489) are Manifold's: kept in its
+  asset data and its units' `ext`, typed by its dialect's `call_member`, followed by a
+  rename through the new `data_refs` hook. The last host names went into role tables
+  (`asset_roles`, `saved_kinds`). Code builds the host's place type from three distances
+  (`Vec3(x: 1.5m, y: 0m, z: -2m)`). The language server marks spent values and a host's
+  unchecked ones as token modifiers, and P0425's quick fix writes the missing function.
 
 How a host plugs in:
 
@@ -125,14 +134,13 @@ How a host plugs in:
 
 ## Deferred, each with its plan
 
-- **Codes with no example.** 17 of the 273 (72 before stage 22, 86 before stage 17),
-  each with a line saying why:
+- **Codes with no example.** 14 of the 270 (17 of 273 before stage 25, 72 before stage
+  22, 86 before stage 17), each with a line saying why:
   - the compiler's invariants (P0990, P0991) and the prelude's own errors (P0801 to
     P0803, P0823), which no mod writes;
   - text that can't hold it (P0100, a byte that isn't UTF-8) or that no one writes
     (P0102, 257 levels deep);
-  - Manifold's own: its brains (P0487 to P0489), still in the core until their stage,
-    and a rule only its dialect raises (P0514);
+  - Manifold's own: a rule only its dialect raises (P0514);
   - limits the generic backend's formats never reach: one saved part per unit (P0971),
     65,535 releases (P0973), amounts in ledger cells rather than saved parts (P0975);
   - waits across carriers on a host of instances that carries no answers (P0980,
@@ -163,13 +171,14 @@ How a host plugs in:
     `InterpMods::on_carriers` given several `ModCode`s, one world for each (mod, node).
 - **Decisions not yet proved.** None: stage 24 proved the last (a host call's
   refusal, read with the host's reason); `decision-proofs.md` says 0 untested.
-- **Host names the core still holds.** Stage 21, part 2 moved the globals, types and
-  events into the profile's role tables (`globals`, `types.roles`, `event_roles`,
-  `types.type_calls`, `part_waits`, lowering `bare`). Left, each with its plan:
-  Manifold's brains (`Brain`, `Tag`, `recall`/`remember`/`forget`, the memory kinds, a
-  brain file's `params`, `senses` and `memories`) want a stage of their own; the asset
-  kinds `player_component` and `memory` want an asset-kind role table; the reload
-  shape's `EntityRef` and `AssetRef` change with that format's next version.
+- **Host names the core still holds:** none. Stage 21, part 2 moved the globals, types
+  and events into the profile's role tables (`globals`, `types.roles`, `event_roles`,
+  `types.type_calls`, `part_waits`, lowering `bare`), and stage 25 Manifold's brains (to
+  Manifold), its asset kinds (`asset_roles`) and the reload shape's kinds (`saved_kinds`).
+- **The editor's other views.** The language server's marks are token modifiers only:
+  the `Unnecessary` tag on a hint, which greys in an editor without custom modifiers,
+  would work the marks out on every check rather than when a file is coloured. *Plan:*
+  send it from the colouring request's results, if an editor without modifiers needs it.
 - **Interop** (stage 23 built the rest), each with its plan in the
   [mod-interfaces proposal](2026-12-07-mod-interfaces.md#deferred):
   - conserved amounts and traits written from Rust: the core reads both from any
@@ -217,6 +226,9 @@ Each is recorded with its reason in the proposal's stage log:
 - The core's examples build on real hosts, never a mutated one: a second test host
   (the net host, stage 22) declares what the toy doesn't and lacks what it has, in
   neutral words, so each refusal and each host feature has a host that shows it.
+- A host keeps its own data in the core's generic stores (asset data, a unit's `ext`,
+  `exports`) and its rules in its dialect; the core gains a hook only where a host-neutral
+  question is asked (stage 25: `data_refs`, `value_marks`, `names_fn`).
 - A message names a host's things through the profile's `words` roles, with the core's
   neutral noun where a host gives none.
 - A code belongs to one catalogue, and a decision to one `decisions.md`: the language's in

@@ -231,8 +231,10 @@ generate it without a Patina parser.
 | `host_forms` | members whose calls the host's dialect checks itself, by target or a prefix ending `*` | | `guest:spawn`, … |
 | `lowering` | what the compiled code does for a member beyond a call ([lowering](#lowering)) | `inline: "nothing"` for its units | many |
 | `marks` | comments the dialect writes after a `pub fn` on the published surface, each `{ on: "fn", breaking }` | | `predicted` |
-| `globals` | which of the prelude's globals (`host let`) plays each role the core's rules name: `world` (`all(T)`, `count(T)`, a data script's and a brain's units, the `bare` functions) and `data` (`all(Kind)`, `revision(Kind)`); a role no global plays is a rule the host's scripts never meet | `world` | `world`, `data` |
+| `globals` | which of the prelude's globals (`host let`) plays each role the core's rules name: `world` (`all(T)`, `count(T)`, a data script's units, the `bare` functions) and `data` (`all(Kind)`, `revision(Kind)`); a role no global plays is a rule the host's scripts never meet | `world` | `world`, `data` |
 | `event_roles` | which of the prelude's events plays each role the core's rules name: `settings_changed` (heard when a unit's own setting is tuned; a unit with none never hears it, P0501) | | `settings_changed` |
+| `asset_roles` | which of the host's asset kinds plays each role the core's rules name: `narrowed_carries` (the kind whose assets list the units a narrowed handle carries, so `player.Purse` reads without a narrowing match) | | `player_component` |
+| `saved_kinds` | which word of the reload shape (`PATINA_SAVE_SHAPE`) a host's saved kinds are written with: `handle` (a lasting handle the host keeps by its id) and `asset` (an asset kept by its key); a reload converts a kept value to one of them only when the host names it | | `EntityRef`, `AssetRef` |
 | `part_waits` | a host part's event code may wait for (`let a = wait mover.arrived`), with the host event that wakes the wait; every other part event is heard by a handler (P0820) | | `PathFollower.arrived` |
 
 ### Kinds
@@ -294,7 +296,7 @@ around the block when the host decides at run time whether it runs.
 | `traits` | `{ Trait: { "bytes": n } }` | the most bytes a struct offering one of the prelude's traits may take, when the host takes it as bytes of a fixed size (P0851) |
 | `script` | `{ "name", "takes" }` | the type data files name a function by (`Script("world.Homes.has_bed")`): a unit's function on the carrier of the host's `world` global, which code calls with one value of `takes` for a `bool` |
 | `type_calls` | type names | the prelude's types whose functions code calls on the type itself (`Loot.roll(…)`), beside a `unique` layout's |
-| `roles` | `{ role: Name }` | which of the prelude's types plays each role the core's rules name: `place` (three floats: a carrier's position, a direction), `cell` (three whole numbers, written `Cell(x:, y:, z:)`), `cell_offset` (a cell plus or minus one is a cell), `conserved_error` (what a `var` split fails with), `group` (a group kind's entry, which no editor places), `marker` (a thing an editor places), `area` (the enum the `area_*` lowerings work on; a match on it needs `else`) |
+| `roles` | `{ role: Name }` | which of the prelude's types plays each role the core's rules name: `place` (three floats: a carrier's position, a direction), `cell` (three whole numbers, written `Cell(x:, y:, z:)`), `place` also built by its name from three distances (`Vec3(x: 1.5m, y: 0m, z: -2m)`), `cell_offset` (a cell plus or minus one is a cell), `conserved_error` (what a `var` split fails with), `group` (a group kind's entry, which no editor places), `marker` (a thing an editor places), `area` (the enum the `area_*` lowerings work on; a match on it needs `else`) |
 
 ### Lowering
 
@@ -869,10 +871,20 @@ A host whose rules are tables needs neither trait. When it does:
   `resolve` for a member or a word call the tables don't answer; `place` for an
   assignment to a host property; `wait_for` for a wait on a host job; `host_call` before
   and after a host call's arguments; `effect` for each effect a body makes; `mod_bodies`
-  for whole-mod analyses over a summary the core computes. Plug-ins see narrow facades
-  (`ItemApi`, `BodyApi`), never the checker. A host declares the error codes its dialect
-  raises (`HostProfile.codes`); a code the core owns can't be one.
-  `DataOnlyDialect` is the default: every hook is "nothing".
+  for whole-mod analyses over a summary the core computes; `data_refs` for the places
+  the mod's data files name its code, which an editor's rename follows; `value_marks`
+  for the values its rules mark for an editor (`unchecked`, beside the core's own
+  `spent`). Plug-ins see narrow facades (`ItemApi`, `BodyApi`), never the checker. A host
+  declares the error codes its dialect raises (`HostProfile.codes`); a code the core owns
+  can't be one. `DataOnlyDialect` is the default: every hook is "nothing".
+- **Where a host keeps its own data.** What its data files hold goes in the assets
+  (`Assets::data`/`data_mut`, one value per type, merged when a dependency's assets
+  join the mod's); what it learns of one unit goes in the unit's `ext` (`KindData`,
+  hashed into the unit's shape, and `names_fn` when the host's data names one of the
+  unit's functions, so it is never left out of a build). A host's own tables in its
+  `host.json` that the core doesn't read come through whole as `exports`, keyed by name.
+  Manifold keeps its creatures' brains this way: their files, their memory kinds and
+  the hooks each brain calls are all its own.
 - **`HostBackend`** (`patina_backend`) is what the database builds through: the
   `bundle`, the `prelude`, the `dialect`, the `debug_section` name (`patina.debug` by
   default), `fill_names` for what lowering spells the host's things with, `saved_parts`
