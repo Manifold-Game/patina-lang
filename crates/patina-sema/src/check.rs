@@ -1320,7 +1320,7 @@ impl<'a> Cx<'a> {
 
     /// The host's word for its replicate modifier in a message (`sync` on
     /// Manifold), else `replicated`.
-    fn sync_word(&self) -> &'a str {
+    fn replicate_word(&self) -> &'a str {
         let prelude: &'a HostPrelude = self.cx.prelude;
         prelude
             .words()
@@ -11488,14 +11488,14 @@ impl Cx<'_> {
             let c = comp.name.clone();
             let holders = self.noun("holders");
             let local_code = self.noun("local code");
-            let sync = self.sync_word();
+            let replicate = self.replicate_word();
             self.report(diag(|| {
                 Diagnostic::error(
                     "P0909",
                     n.range,
                     format!("{local_code} reading another mod's `{c}` isn't built in this compiler yet"),
                 )
-                .help(format!("read your own mod's {holders}, or ask the other mod for a `{sync}` copy on one of yours"))
+                .help(format!("read your own mod's {holders}, or ask the other mod for a `{replicate}` copy on one of yours"))
             }));
             return error_expr(range);
         }
@@ -11503,7 +11503,7 @@ impl Cx<'_> {
             if v.audience == crate::items::Audience::Authority {
                 let c = comp.name.clone();
                 let (authority, local_code) = (self.noun("authority"), self.noun("local code"));
-                let (carrier, sync) = (self.noun("carrier"), self.sync_word());
+                let (carrier, replicate) = (self.noun("carrier"), self.replicate_word());
                 self.report(diag(|| {
                     Diagnostic::error(
                         "P0856",
@@ -11511,7 +11511,7 @@ impl Cx<'_> {
                         format!("`{}` is {authority}'s: {local_code} can't read it", n.text),
                     )
                     .help(format!(
-                        "{local_code} reads what every machine that sees the {carrier} has: make it `{sync} var {}` in `{c}`",
+                        "{local_code} reads what every machine that sees the {carrier} has: make it `{replicate} var {}` in `{c}`",
                         n.text
                     ))
                 }));
@@ -11522,17 +11522,17 @@ impl Cx<'_> {
             (i, s.ty, true)
         } else {
             let c = comp.name.clone();
-            let (local_code, carrier, sync) = (
+            let (local_code, carrier, replicate) = (
                 self.noun("local code"),
                 self.noun("carrier"),
-                self.sync_word(),
+                self.replicate_word(),
             );
             self.report(diag(|| {
                 Diagnostic::error(
                     "P0854",
                     n.range,
                     format!(
-                        "{local_code} reads `{c}`'s `{sync}` vars and settings on another {carrier}, and calls none of its functions"
+                        "{local_code} reads `{c}`'s `{replicate}` vars and settings on another {carrier}, and calls none of its functions"
                     ),
                 )
             }));
@@ -11587,7 +11587,7 @@ impl Cx<'_> {
                             self.cx.prelude.surface.group_word()
                         )
                     };
-                    let (local_code, sync) = (self.noun("local code"), self.sync_word());
+                    let (local_code, replicate) = (self.noun("local code"), self.replicate_word());
                     self.report(diag(|| {
                         Diagnostic::error(
                             "P0856",
@@ -11595,14 +11595,14 @@ impl Cx<'_> {
                             format!("`{}` is shown to {who}: {local_code} can't read it", n.text),
                         )
                         .help(format!(
-                            "{local_code} reads a `{sync} var` or a `{sync}(owner) var`; a screen shows `{}` to {who}",
+                            "{local_code} reads a `{replicate} var` or a `{replicate}(owner) var`; a screen shows `{}` to {who}",
                             n.text
                         ))
                     }));
                 }
                 crate::items::Audience::Authority => {
                     let (authority, local_code) = (self.noun("authority"), self.noun("local code"));
-                    let (carrier, sync) = (self.noun("carrier"), self.sync_word());
+                    let (carrier, replicate) = (self.noun("carrier"), self.replicate_word());
                     self.report(diag(|| {
                         Diagnostic::error(
                             "P0856",
@@ -11610,7 +11610,7 @@ impl Cx<'_> {
                             format!("`{}` is {authority}'s: {local_code} can't read it", n.text),
                         )
                         .help(format!(
-                            "{local_code} reads what every machine that sees the {carrier} has: make it `{sync} var {}` in `{}`",
+                            "{local_code} reads what every machine that sees the {carrier} has: make it `{replicate} var {}` in `{}`",
                             n.text, comp.name
                         ))
                     }));

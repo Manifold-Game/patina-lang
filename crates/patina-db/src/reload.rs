@@ -1124,7 +1124,7 @@ pub fn check(
         );
     }
     if let (Some(a), Some(b)) = (&before.conserved, &after.conserved) {
-        let amount = words
+        let conserved_word = words
             .first_of(KindClass::Conserved)
             .and_then(|k| k.word(&prelude.surface))
             .unwrap_or("conserved");
@@ -1134,7 +1134,7 @@ pub fn check(
                     restart(
                         *range,
                         format!(
-                            "`{name}` is a new {amount} type, whose kind the {host} reads at a start"
+                            "`{name}` is a new {conserved_word} type, whose kind the {host} reads at a start"
                         ),
                     )
                     .in_file(file),

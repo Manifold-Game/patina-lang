@@ -1799,7 +1799,7 @@ pub fn event_values(prelude: &HostPrelude, units: &mut [UnitSig]) -> Vec<(String
     let traits: Vec<&str> = prelude.traits.iter().map(|t| t.name.as_str()).collect();
     // The host's words for what the messages below name.
     let words = prelude.words();
-    let sync = words.modifier_word(ModifierClass::Replicate, "replicated");
+    let replicate = words.modifier_word(ModifierClass::Replicate, "replicated");
     // Each event: whose it is, its name, and the values it carries.
     type Declared = (String, String, Vec<(String, Ty)>, bool);
     let declared: Vec<Declared> = units
@@ -1836,13 +1836,13 @@ pub fn event_values(prelude: &HostPrelude, units: &mut [UnitSig]) -> Vec<(String
                         "P0853",
                         h.event_range,
                         format!(
-                            "`{owner}.{event}` stays on {}: {} hears an event marked `{sync}`",
+                            "`{owner}.{event}` stays on {}: {} hears an event marked `{replicate}`",
                             words.noun("authority"),
                             words.noun("local code")
                         ),
                     )
                     .help(format!(
-                        "declare it `{sync} event {event}` in `{owner}` for {} to hear it",
+                        "declare it `{replicate} event {event}` in `{owner}` for {} to hear it",
                         words.noun("local machines")
                     )),
                 ));
@@ -1861,7 +1861,7 @@ pub fn event_values(prelude: &HostPrelude, units: &mut [UnitSig]) -> Vec<(String
                         "P0853",
                         h.event_range,
                         format!(
-                            "`{}` stays on {}: {} hears an event marked `{sync}`",
+                            "`{}` stays on {}: {} hears an event marked `{replicate}`",
                             h.event,
                             words.noun("authority"),
                             words.noun("local code")
@@ -1928,7 +1928,7 @@ pub fn event_values(prelude: &HostPrelude, units: &mut [UnitSig]) -> Vec<(String
                 if p.ty != Ty::None && p.ty != *ty && !p.ty.is_error() && !ty.is_error() {
                     let narrowing = p.ty.is_narrowed() && ty.is_carrier();
                     let help = narrowing.then(|| format!(
-                        "{} takes a `{sync}` event's values as the event gives them: write `Entity`, and match the value for a player",
+                        "{} takes a `{replicate}` event's values as the event gives them: write `Entity`, and match the value for a player",
                         words.noun("local code")
                     ));
                     let d = crate::diag::common::value_is_not(
@@ -2669,7 +2669,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                             }
                             params.push((pn.text.clone(), ty));
                         }
-                        let sync = cx
+                        let replicate = cx
                             .words()
                             .modifier_word(ModifierClass::Replicate, "replicated");
                         let synced = cx.words().replicate(e.modifiers()).map(|s| match s.audience.as_deref() {
@@ -2680,9 +2680,9 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                                     Diagnostic::error(
                                         "P0406",
                                         s.range,
-                                        format!("`{sync}({other})` isn't supported for an event by this compiler yet"),
+                                        format!("`{replicate}({other})` isn't supported for an event by this compiler yet"),
                                     )
-                                    .help(format!("use `{sync}` (everyone who can see it) or `{sync}(owner)`")),
+                                    .help(format!("use `{replicate}` (everyone who can see it) or `{replicate}(owner)`")),
                                 );
                                 Audience::Public
                             }
@@ -2715,12 +2715,12 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                                             "P0406",
                                             nm.range,
                                             format!(
-                                                "a `{sync}` event carries values {} can read: `{pn}` is {}",
+                                                "a `{replicate}` event carries values {} can read: `{pn}` is {}",
                                                 cx.words().noun("local machines"),
                                                 a_type(cx.prelude, *ty)
                                             ),
                                         )
-                                        .help(format!("carry numbers, text, enum cases or places; keep the rest in a `{sync} var`")),
+                                        .help(format!("carry numbers, text, enum cases or places; keep the rest in a `{replicate} var`")),
                                     );
                                 }
                             }
@@ -5053,7 +5053,7 @@ fn var_sig_in(
         .words()
         .modifier(v.modifiers(), ModifierClass::Persist)
         .is_some();
-    let sync = cx
+    let replicate = cx
         .words()
         .modifier_word(ModifierClass::Replicate, "replicated");
     let audience = match cx.words().replicate(v.modifiers()) {
@@ -5078,11 +5078,11 @@ fn var_sig_in(
                             "P0406",
                             s.range,
                             format!(
-                                "`{sync}({kind})` shows a value to players who share a {word} of a kind, and `{kind}` is a {word}'s kind only where the data declares the {word} kind `{key}`"
+                                "`{replicate}({kind})` shows a value to players who share a {word} of a kind, and `{kind}` is a {word}'s kind only where the data declares the {word} kind `{key}`"
                             ),
                         )
                         .help(format!(
-                            "declare `data/{files}/{file}.ron` with `id: \"{key}\"`, or use `{sync}`, `{sync}(owner)` or `{sync}(viewers)`"
+                            "declare `data/{files}/{file}.ron` with `id: \"{key}\"`, or use `{replicate}`, `{replicate}(owner)` or `{replicate}(viewers)`"
                         )),
                     );
                 }
@@ -5094,9 +5094,9 @@ fn var_sig_in(
                     Diagnostic::error(
                         "P0406",
                         s.range,
-                        format!("`{sync}({other})` names no audience: no {word} kind is called `{other}`"),
+                        format!("`{replicate}({other})` names no audience: no {word} kind is called `{other}`"),
                     )
-                    .help(format!("use `{sync}` (everyone who can see it), `{sync}(owner)`, `{sync}(viewers)` (players with a screen open on it) or `{sync}(Party)`, a {word} kind")),
+                    .help(format!("use `{replicate}` (everyone who can see it), `{replicate}(owner)`, `{replicate}(viewers)` (players with a screen open on it) or `{replicate}(Party)`, a {word} kind")),
                 );
                 Audience::Public
             }
