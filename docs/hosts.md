@@ -363,7 +363,8 @@ near: func(unit: string, x: f64, y: f64, z: f64, within: f64) -> list<u64>;
 `all` lists every handle that carries the unit, in the host's order: what
 `world.all(Health)` and `world.count(Health)` find. `near` lists those within `within`
 metres of the place `(x, y, z)`, nearest first: what `world.all(Health, within: 6m, of:
-place)` and `nearby` find, the place being the prelude's `Vec3` (three floats). The
+place)` and `nearby` find, the place being the type whose role is `place` (three
+floats; the toy's `"roles": { "place": "Vec3" }`). The
 module makes each handle an entity of the list, its handle as its lasting id. A host
 of singletons names them too: its units' one copy stands on the carriers it lists (the
 toy has one spot, handle 0, at the origin). Code that finds a way the host doesn't is

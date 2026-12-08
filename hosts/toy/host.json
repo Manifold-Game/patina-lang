@@ -70,7 +70,8 @@
       "reprs": {
         "vec3": { "name": "Vec3", "flat": ["f64", "f64", "f64"], "vector": true, "plain": true }
       },
-      "handles": { "Spot": "carrier" }
+      "handles": { "Spot": "carrier" },
+      "roles": { "place": "Vec3" }
     },
     "reserved": ["actor", "saved"],
     "words": {
