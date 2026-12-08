@@ -127,7 +127,9 @@ pub actor Belt {
 ",
     );
     assert!(
-        found.iter().any(|d| d.starts_with("P0417") && d.contains("`Secret`")),
+        found
+            .iter()
+            .any(|d| d.starts_with("P0417") && d.contains("`Secret`")),
         "{found:?}"
     );
     let found = foreign(

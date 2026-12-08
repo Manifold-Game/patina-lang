@@ -666,7 +666,11 @@ impl StrOp {
             StrOp::Split => "split",
             StrOp::Lowercased => "lowercased",
             StrOp::Uppercased => "uppercased",
-            StrOp::MomentText | StrOp::ClockText | StrOp::FloatText | StrOp::TextKey | StrOp::At => "",
+            StrOp::MomentText
+            | StrOp::ClockText
+            | StrOp::FloatText
+            | StrOp::TextKey
+            | StrOp::At => "",
         }
     }
 

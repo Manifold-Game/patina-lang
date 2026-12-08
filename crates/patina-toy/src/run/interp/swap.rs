@@ -178,9 +178,8 @@ fn by_name(
             // By its name, else the case renamed from it (`rain was drizzle`).
             let enum_name = enum_name(n, preludes.1);
             let Some(ci) = now.iter().position(|(c, _)| *c == case).or_else(|| {
-                now.iter().position(|(c, _)| {
-                    carry::case_was(preludes.1, &enum_name, c).contains(&case)
-                })
+                now.iter()
+                    .position(|(c, _)| carry::case_was(preludes.1, &enum_name, c).contains(&case))
             }) else {
                 return Ok(start.to_vec());
             };

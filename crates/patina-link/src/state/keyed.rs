@@ -65,7 +65,10 @@ fn is_case(
     let is = b.bin64(BinOp::Eq, l(name), i64c(carry::key(case) as i64));
     for old in carry::case_was(prelude, enum_name, case) {
         let was = b.bin64(BinOp::Eq, l(name), i64c(carry::key(&old) as i64));
-        b.assign(is, patina_ir::Expr::Bin(BinOp::Or, ValTy::I32, l(is), l(was)));
+        b.assign(
+            is,
+            patina_ir::Expr::Bin(BinOp::Or, ValTy::I32, l(is), l(was)),
+        );
     }
     is
 }
@@ -319,7 +322,9 @@ fn decode_fields(
         // state across versions; the audit's fixes, 2026-12-08].
         if let Some(Some(c)) = defaults.get(i) {
             let fresh = b.un(UnOp::Eqz, ValTy::I32, l(carried));
-            b.if_(l(fresh), |b| default_cells(b, *t, c, f, offset + SLOT * cell));
+            b.if_(l(fresh), |b| {
+                default_cells(b, *t, c, f, offset + SLOT * cell)
+            });
         }
     }
     b.assign(p, patina_ir::Expr::Op(l(end)));

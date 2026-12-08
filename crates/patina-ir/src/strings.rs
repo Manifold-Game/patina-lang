@@ -290,8 +290,16 @@ fn float_text() -> Function {
     let part = b.bin64(BinOp::RemS, l(scaled), i64c(1_000_000));
     // Six digits after the point, zeros first: the digits of 10^6 + part, past the 1.
     let padded = b.bin64(BinOp::Add, l(part), i64c(1_000_000));
-    let wr = b.call_fn(runtime::INT_TO_STR, vec![l(whole)], &[ValTy::I32, ValTy::I32]);
-    let pr = b.call_fn(runtime::INT_TO_STR, vec![l(padded)], &[ValTy::I32, ValTy::I32]);
+    let wr = b.call_fn(
+        runtime::INT_TO_STR,
+        vec![l(whole)],
+        &[ValTy::I32, ValTy::I32],
+    );
+    let pr = b.call_fn(
+        runtime::INT_TO_STR,
+        vec![l(padded)],
+        &[ValTy::I32, ValTy::I32],
+    );
     let er = b.call_fn(runtime::INT_TO_STR, vec![l(e)], &[ValTy::I32, ValTy::I32]);
     let digits = b.bin32(BinOp::Add, l(pr[0]), i32c(1));
     // The zeros at the end left off, one digit kept.
