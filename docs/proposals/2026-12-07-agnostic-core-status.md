@@ -15,7 +15,7 @@ language server's `items` field twice).
 
 | | Where | Proof |
 |---|---|---|
-| Core language | `patina-lang`, branch `exp/agnostic-core` | `cargo test --workspace`: 558 tests, the reference and catalogue test and the toy's conformance among them |
+| Core language | `patina-lang`, branch `exp/agnostic-core` | `cargo test --workspace`: 572 tests, the reference and catalogue test and the toy's conformance among them |
 | Toy host | `hosts/toy` (`patina` binary) | the programs and deliberate mistakes in `conformance/core`, run on the interpreter, on wasmi and as a wasmtime component, with identical results |
 | Bevy host | `Manifold-Game/patina-bevy`, branch `exp/agnostic-core`, pins the core by rev (Bevy 0.20.1 on Rust 1.97) | 24 tests (3 ignored): scripts as components, several on an entity, another entity's scripts, `Transform` fields, time, input, spawning, waits, a stopped runaway loop, signals, swapped code |
 | Manifold host | `Manifold-Game/patina-manifold`, branch `exp/agnostic-core`, pins the core by rev | its workspace's 2,113 tests; the compatibility oracle, no difference in 261 cases against the stage 16 baseline |

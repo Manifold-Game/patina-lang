@@ -4781,3 +4781,164 @@ with a written plan. Three repositories: the core (`exp/agnostic-s23`, rebased o
   against `baseline-7f714520.json`. The engine input moved to `10a5124188`, so its
   records aren't compared.
 - Nothing is pushed.
+
+### Stage 20: what mods share on a data-only host (2026-12-08)
+
+The lacks a data-only host had between mods, lifted where the host declares what they
+need, with the audit's D2 and D3 folded in (`patina-audit-2026-12-08/REPORT.md`). Built
+on stage 23 (`cf79c52d`), onto which the work was rebased before the final test run.
+
+**What was built.**
+
+- **Another mod's events (P0984 lifted).** `guest.mods` gains `raise`, an import, and
+  `hear`, an export, both `func(event: u64, handle: u64, payload: list<u8>)`.
+  - A `pub` event of a `pub` attached unit is told: its id is the FNV-1a hash of
+    `<mod>::<Unit>.<event>`, its values patina-wire 1 bytes.
+  - Each mod's call table lists the events it tells and those it hears, each with the
+    hash of `TraitShape`'s event text, so the router refuses a hearer built against
+    another shape and knows who hears what (`Router::hearers`).
+  - The raising mod's own handlers hear the event inside its run. The host hands it on
+    after the outermost run, in the order raised, to every other mod that hears it,
+    each a run of its own.
+  - The interpreter tier, the build and the toy share one reading of what crosses
+    (`event_table_lines`). `conformance/mods/events.pta`.
+- **A dependency's function that waits (P0980 across mods lifted).** `guest.tasks`
+  gains `signals`: `send(key, payload)` and `listen([handle,] keys)`, imports, and
+  `deliver([handle,] key, payload)`, an export. `Lack::ModCallWaits` is lifted by it,
+  and fits stage 23's refusal: the dependent's call is refused where it is made, with
+  P0980, on a host without signals.
+  - The call goes through `call` and `serve`, its signature marked as waiting. The
+    callee starts the function's task (`F~begin`) and answers at once with the key its
+    result will come on: `answer_key(unit, task, handle)`, FNV-style, the top bit set
+    (the handle is 0 on a host of singletons).
+  - The caller's paused call waits on the key (`ON_SIGNAL`, `TAKE_SIGNAL`, which share
+    the event waits' list). The module tells `listen` the keys its tasks wait for at a
+    run's end when they changed, and after every load.
+  - The task's last step (`patina.waits.finish.<F>`) works the key out again from the
+    task it is in (`CURRENT_TASK`, the record the pass resumes) and sends the result.
+    The host hands it, after that run, to `deliver`, which wakes the paused call as an
+    event would.
+  - `conformance/mods/wait_call.pta` (two calls in flight, a reload between) and
+    `wait_call_cancel.pta`.
+- **D3: a mod with a waiting `pub fn` builds among several mods.**
+  `patina.waits.finish.<F>` is always provided, and does nothing where no one waits on
+  the answer. `conformance/mods/wait_alone.pta` is the audit's `l10b`; `wait_call.pta`
+  is its `l10`, which now runs (and is refused with P0980 on a toy without signals:
+  `mods_and_files.rs`, `interfaces.rs`).
+- **D2: a call into another mod is part of the caller's run.** `decisions.md`
+  (Failure) says a function that fails leaves no trace of everything it called;
+  stage 18 had made a call "a run of its own: kept when it returns". Now:
+  - every run is a transaction the host sees, and so is each call that can fail and
+    each served call;
+  - before the first call into a mod within a transaction, the host keeps the mod's
+    state, the store and the outbox's length; when the transaction is undone, it puts
+    them back. A kept transaction gives what it kept to the one around it, which keeps
+    its own older copy. A run that faults undoes them all;
+  - the toy does this on its three runners (`src/run/entered.rs`): `save-state` and
+    `load-state` on the built tiers, a copy of the world on the interpreter;
+  - `conformance/mods/fails_after_call.pta` is the audit's `l17b` (now `= 10` from a
+    kept call after the undone one; the undone call's event is never heard),
+    `acts_undone.pta` its `l17` (`= 1`), and `fault_after_call.pta` a run that faults
+    after a call (the callee's saved var is put back).
+- **`guest.transactions`.** The ledger's `begin` and `end` became their own
+  declaration: an interface of `begin: func()` and `end: func(keep: bool) -> bool`.
+  The ledger keeps its eight ops on amounts. A host that names `guest.ledger` or
+  `guest.mods.call` must name it, or it doesn't load. The toy's WIT gains
+  `interface transactions`.
+- **Docs.** `hosts.md` gains "Runs as transactions", "Events between mods" and "Waiting
+  calls between mods", the guest table their fields, and the can't-do list its new
+  conditions. The toy README's section 10, which said a call was "kept when it
+  returns", now says a call is part of the caller's run, and covers events, answers
+  and transactions. P0980's catalogue entry tells the cross-mod case; P0984's already
+  linked "Events between mods". The status page lists the stage.
+
+**Calls made overnight.**
+
+1. **Events between mods are handed on after the outermost run**, in the order raised,
+   each delivery a run of its own; what those raise joins the back of the queue. A
+   hearer can then call back into the mod that raised the event, which is no longer
+   running, and no run is ever re-entered.
+2. **Answers between runs are a `guest.tasks` member (`signals`), not a `guest.mods`
+   one.** Sending on a key and listening for it is how any paused call could wait on
+   another run, not only another mod's: the deferred waits on another carrier reuse it.
+3. **An answer's key has the top bit set, and an event's wait key never does.** One wait
+   list holds both, and `listen` tells only the answer keys.
+4. **The callee keeps no table of the calls it owes.** The key is recomputed from the
+   unit, the task and the handle when the task finishes, so a save holds nothing new and
+   a reload keeps both sides' paused calls as they are.
+5. **A cancelled caller leaves the callee's task running.** A function that waits can't
+   fail, and a cancel across mods would be a new channel. Its answer finds no one
+   listening, and the host drops it.
+6. **The host undoes a callee, not the guest** (D2). Only the host reaches every mod, so
+   the caller's module can't undo the callee's state. The transaction the ledger
+   already had was the place: the host keeps a copy of each mod at the first call into
+   it within a transaction, as the toy's ledger keeps a copy of its cells. This
+   replaces stage 18's "a run of its own: kept when it returns", as decisions.md asks.
+7. **Transactions are their own declaration, required by a ledger and by calls.** Begin
+   and end are about runs, not amounts, and a host with calls between mods needs them
+   with no stocks at all. A host without them can't undo a callee, so naming
+   `mods.call` without `transactions` is a load error, not a lack the checker refuses.
+   No old `ledger.begin` is kept: nothing outside the toy declared a ledger.
+8. **What an undone transaction sent is cut from the outbox**, back to its length at the
+   transaction's begin. Nothing is handed on during a run, so that length stays valid.
+9. **The interpreter puts an undone world back when its runner next reaches it.** The
+   world's host hook can't reach the other worlds, so the store and the outbox are put
+   back at once, and the world just before the runner next routes a call or starts a
+   run. Nothing else reaches a world in between.
+10. **On wasmtime, a run that faults puts back the store but not the mods' states.** A
+    component instance a trap went through can't be entered again, and a plan ends at a
+    fault, showing the store after it. A real host makes a new instance from what it
+    kept.
+
+**Deferred, with a plan.**
+
+- **Waits on another carrier's events and waiting calls onto another carrier (P0980,
+  P0981), and starting or emitting inside a call onto another carrier (P0990 at
+  link).** All three fall out of this stage's machinery once a call onto another
+  carrier goes through the host as a call between mods does:
+  - `call` and `serve` with the target handle, the router keeping running-ness by mod
+    and handle rather than mod alone;
+  - the callee is then a run of its own on its handle, with its own tasks and event
+    queue, inside the caller's transaction, so `start` and `emit` there are ordinary;
+  - a waiting call onto it answers with a key, as between mods;
+  - a wait on its event listens for a key made of the handle and the event, which the
+    host hands on when the event is raised (the event's `raise` then names the handle).
+
+  The toy keeps one copy of each actor, so it has no other carrier to show them on; the
+  proof wants the test host of instances (`hosts/toy/README.md` section 6) running mods
+  together, and Bevy. That is a stage of its own.
+- **Transactions on Bevy and Manifold.** Neither declares a ledger or calls between
+  mods on the generic backend, so neither changes. Bevy names `guest.transactions` when
+  it runs several mods together; Manifold's backend has its own call ABI.
+
+**Commits** (on `exp/agnostic-core`, on `cf79c52d`):
+
+- `509a20b8` "link: events between mods (raise and hear) and the signals a host
+  declares";
+- `1d87c8f7` "toy: mods hear each other's events, the same on its three runners";
+- `cb7ec623` "link, toy: another mod's function that waits, called where the host
+  carries answers";
+- `7b446bf2` "toy: a call into another mod is part of the caller's transaction";
+- `fdb0d18f` "host, link: runs as transactions are their own guest declaration";
+- `aad1851e` "docs: events, waiting calls and transactions between mods on a data-only
+  host";
+- "Stage 20 log" (this entry).
+
+**Verified.**
+
+- **Core:**
+  - while iterating: patina-toy's tests (`mods`, `mods_and_files`, `interfaces`,
+    `conformance`, `reference`, `cli`), patina-link's and patina-host's;
+  - at the end, `cargo test --workspace` (on `cf79c52d`): 572 passed, 0 failed, across
+    111 test binaries (570 at stage 23);
+  - clippy `-D warnings --all-targets` on patina-host, patina-link, patina-sema,
+    patina-interp and patina-toy, `cargo fmt`, `split_tests.py --check` and
+    `git diff --check`: clean.
+- **The oracle**, once at the end. Manifold's CLI was built on the linked core and
+  compared against `baseline-7f714520.json`: no difference in 261 cases. The engine
+  input is `engine-interop` at `10a5124188`, so the record names a different engine and
+  nothing else.
+- **Manifold and Bevy** use nothing that changed (no `Guest` literal, no `Lack` match,
+  no `generic::events` or `calls` item), so neither is re-pinned or tested. Manifold's
+  checkout was fast-forwarded to `d6f9743` for the oracle build.
+- Nothing is pushed.
