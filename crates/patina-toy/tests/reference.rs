@@ -373,8 +373,10 @@ fn other_hosts_noun(ex: &Example, d: &patina_sema::Diagnostic) -> Option<String>
         .iter()
         .map(|(_, t)| t.to_lowercase())
         .collect::<Vec<_>>()
-        .join("
-");
+        .join(
+            "
+",
+        );
     let texts = std::iter::once(d.message.as_str())
         .chain(d.help.as_deref())
         .chain(d.labels.iter().map(|(_, l)| l.as_str()))

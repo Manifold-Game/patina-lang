@@ -8097,10 +8097,7 @@ impl Cx<'_> {
                 let help = if kind == ListFn::Contains {
                     "it takes the value to look for: `liked.contains(drop.kind)`".to_string()
                 } else {
-                    format!(
-                        "it takes a closure: `foes.{}(foe => foe.health)`",
-                        n.text
-                    )
+                    format!("it takes a closure: `foes.{}(foe => foe.health)`", n.text)
                 };
                 self.report(diag(|| {
                     Diagnostic::error(

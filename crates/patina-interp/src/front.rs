@@ -155,16 +155,16 @@ impl Front {
     /// A script through the front end's stages only: the parser, the items and the
     /// checker; not yet lowered.
     pub fn typed(&self, src: &str, assets: &Assets) -> Typed {
-        typed(
-            &self.prelude,
-            &self.surface,
-            &self.limits,
-            &*self.dialect,
-            src,
-            assets,
-            &self.upgrade_reads,
-            &self.reads,
-        )
+        let (mut prelude, prelude_diags) = patina_sema::prelude::read(&self.prelude, &self.surface);
+        assert!(
+            prelude_diags.iter().all(|d| !d.is_error()),
+            "the prelude: {prelude_diags:?}"
+        );
+        prelude.limits = self.limits.clone();
+        for (id, r) in &self.reads {
+            prelude.set_reads(*id, *r);
+        }
+        typed(prelude, &*self.dialect, src, assets, &self.upgrade_reads)
     }
 }
 
@@ -308,25 +308,15 @@ pub struct Typed {
 /// `top of scripts/t.pta`) builds the script at this path.
 pub const FILE: &str = "scripts/t.pta";
 
+/// A script through the front end's stages, against `prelude`: the host's prelude
+/// as [`Front::typed`] reads it, with its limits and what reads.
 fn typed(
-    prelude_text: &str,
-    surface: &SurfaceProfile,
-    limits: &Limits,
+    mut prelude: HostPrelude,
     dialect: &dyn Dialect,
     src: &str,
     assets: &Assets,
     upgrade_reads: &BTreeMap<String, Vec<(String, Ty)>>,
-    reads: &[(BindingId, bool)],
 ) -> Typed {
-    let (mut prelude, prelude_diags) = patina_sema::prelude::read(prelude_text, surface);
-    prelude.limits = limits.clone();
-    for (id, r) in reads {
-        prelude.set_reads(*id, *r);
-    }
-    assert!(
-        prelude_diags.iter().all(|d| !d.is_error()),
-        "the prelude: {prelude_diags:?}"
-    );
     let parse = parse_file(src);
     let mut diagnostics: Vec<Diagnostic> = parse
         .errors

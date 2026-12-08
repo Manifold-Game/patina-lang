@@ -2661,10 +2661,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                                     Diagnostic::error(
                                         "P0511",
                                         p.ty().map_or(pn.range, |t| t.range()),
-                                        format!(
-                                            "an event can't carry {}",
-                                            a_type(cx.prelude, ty)
-                                        ),
+                                        format!("an event can't carry {}", a_type(cx.prelude, ty)),
                                     )
                                     .help(crate::prelude::event_carries(cx.prelude.words())),
                                 );
@@ -7820,10 +7817,7 @@ pub fn literal(
                 diags.push(Diagnostic::error(
                     "P0902",
                     t.range,
-                    format!(
-                        "`{}` ends in a unit the language doesn't have",
-                        t.text
-                    ),
+                    format!("`{}` ends in a unit the language doesn't have", t.text),
                 ));
                 None
             }

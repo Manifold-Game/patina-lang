@@ -1687,7 +1687,9 @@ impl Db {
             }
             for (fi, f) in comp.fns.iter().enumerate() {
                 if let Some(call) = &f.held {
-                    if let Some(body) = patina_sema::made::held(ci, comp, fi, call, &units, &prelude) {
+                    if let Some(body) =
+                        patina_sema::made::held(ci, comp, fi, call, &units, &prelude)
+                    {
                         bodies.push((ci, BodyRef::Fn(fi), body, comp.file.clone()));
                     }
                     continue;
