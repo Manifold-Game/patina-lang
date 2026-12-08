@@ -5497,3 +5497,138 @@ interp: the failed run's start marks are named in the core's own words; and this
   cases against `baseline-7f714520.json` (its engine input is `engine-interop`
   10a5124188, so the records compare on outputs only), and none against the capture
   made before the rebase and the audit's leftovers.
+
+### Fuzzing extension (2026-12-08)
+
+Item 4 of the verification plan, widened (`crates/patina-fuzz`, `docs/fuzzing.md`), on
+`exp/agnostic-fuzz`, built on `0c0a8663` and rebased onto `249a8dc3` (stage 22b; no
+conflicts).
+
+**What the campaigns cover now:**
+
+- **A fifth differential path** (`tests/differential.rs`): the component the toy's
+  generic backend builds from the generated program, run on wasmtime as the toy runs
+  it. Its answers are read back from the state it keeps (`src/state.rs` reads a var's
+  bytes out of `save-state`), so a float is compared to the bit; a fault's words are
+  compared with the other compiled paths' after its place.
+- **Several mods** (`tests/several_mods.rs`, `src/multi.rs`): projects of two to four
+  mods with calls into dependencies (failing, handled, undone across mods), a trait
+  declared by the first mod and offered by others' actors (`world.all(Tr)`), `if mod`
+  on optional dependencies loaded or not, events heard by their own actor and by other
+  mods, private events nothing hears, and ticks. The toy's interpreter, wasmi and
+  wasmtime give one transcript with every mod's state, equal to a model in Rust
+  (`src/multi/model.rs`).
+- **The ledger** (`tests/ledger.rs`, `src/ledger.rs`): mints, merges, splits, burns,
+  hand-overs to and from other mods, a dependency's call that mints and may fail, a
+  mod's own moves that fail half way, a split past what a held value holds (a fault),
+  a run that ends holding coins (refused). After every run on all three runners no
+  cell is negative and the cells' total is what was minted less what was burned; a
+  faulted run changes no cell.
+- **Many nodes** (`tests/net_nodes.rs`, `src/net.rs`, after the core moved to 22b):
+  parts on two to four net nodes calling across nodes, waiting calls onto another
+  node, waits on another node's event, `on beat` events, reloads between beats; the
+  net's three runners give one transcript.
+- **Never crash, wider** (`tests/never_crash.rs`): whole builds and language-server
+  sessions on the net host's bundle (its prelude and the catalogue's `host=net`
+  examples); interface text (the toy's programs of several mods and the format's
+  examples, header and body mutated) through `check_interface` on both hosts and a
+  dependent's reader and build; `host.json` with `surface`/`guest` nodes changed
+  (about one in five loads; those build a script of the host's corpus).
+- **`patina-wire`** (`tests/wire.rs`): its reader's primitives and the decoders of the
+  encoding's Rust rows and of the derive shapes its tests define, on any bytes: no
+  panic, no hang, and what reads writes back the same; values read back bit for bit.
+
+**Bugs found and fixed:**
+
+1. **An event nothing hears trapped the compiled code** when another event of the mod
+   is heard (a handler, a wait, another mod): `Events::hear_all`'s loop matched only
+   heard events' records, so an unheard one's fell through to the "queue written past"
+   trap; the interpreter passed it over. Now every event's record is known and an
+   unheard one is skipped (`generic/events.rs`). Found by the many-node campaign; it
+   reproduces on the toy with one actor that hears `a` and raises `b` and `a`. Probes:
+   `conformance/core/unheard_event`, `conformance/net/unheard_event`.
+2. **The formatter glued an asset and a member's dot** (`@test:horde_walker .name` to
+   `@test:horde_walker.name`, refused by its meaning check), found by the real-mod
+   port and passed on by the integrator. R6 keeps the space (`format/print.rs`); the
+   reproducer is a formatter rule test, and it and the minimised case are corpus seeds
+   (`corpus::SEEDS`) and a fuzz regression test. No other literal glues: a number ends
+   at a `.` with no digit after it, and a clock needs `:` and digits touching, which
+   the formatter never writes.
+3. **A host profile's `inline` direction of the least `i64` panicked** the bundle's
+   reader: `x.abs() <= 1` overflows on `-9223372036854775808`. Now `(-1..=1).contains`
+   (`patina-host/src/lowering.rs`), and the lowering test refuses that profile. Found by
+   the long run's profile campaign (seed 1, case 315).
+
+**Findings left as they are** (`docs/fuzzing.md`, "Findings"):
+
+1. **A list of zero-size items reads its whole length**: `from_bytes::<Vec<()>>` of
+   `ff ff ff ff ff ff ff ff ff 01` loops 2^64 − 1 times. The specification lets an item
+   take no bytes, so the length can't be bounded by what is left; no Patina type has
+   such a list. Left for the owner (a cap, or a rule that a list's item takes a byte).
+2. **`Coins.zero` outside a var's start says P0203** ("there is nothing called `Coins`
+   here") where `docs/reference/unique.md` names P0701: `return Coins.zero`, or `let c =
+   Coins.zero`, in a mod that declares `pub stock Coins`. A diagnostic's wording and
+   code, not a wrong build.
+
+**Calls made overnight:**
+
+1. **The runners are shared, not copied.** The toy's and the net's component runners
+   are their tests' support files, included by `#[path]` (`component`,
+   `net_component`); the toy's gained a `save_state` accessor.
+2. **The fifth path reads kept state**, not printed lines: print rounds a float to six
+   places. The fault's place (`file.pta:line:`) is dropped before the compare.
+3. **`patina-wire-derive` is a direct dependency** of the fuzz crate rather than
+   `patina-wire`'s `derive` feature, which rebuilt half the workspace.
+4. **The several-mods generator keeps to what the toy runs**: only handlers ask
+   `world.all(Tr)`; a trait's `poke` calls nothing and reads no dependency; hearers
+   raise nothing and call nothing that may; unloaded mods are only optional
+   dependencies. A call back into a running mod traps by design, so it isn't
+   generated, and an own event's handler asks no `world.all(Tr)`: the long run (seed 1,
+   case 340) found that such a handler, run at the end of a function another mod
+   called, pokes the caller while its run is in progress (a trap on every runner, which
+   the model doesn't model). After a fault the check reads no mod's state: a
+   component a trap went through can't be entered again, and a plan ends at a fault.
+5. **The model's event order** is the backend's: a run's own handlers at its end, then
+   what it told, first in first out, to the other loaded mods in load order, each a run
+   of its own; a failed call puts back every mod's state and cuts the told list.
+6. **Conservation is counted by vars** (`minted`, `burned`) undone with the ledger,
+   so the law is checked after every run and on faults, not just at the end.
+7. **`grab` returns `Coins.mint(0, …)`** on its empty branch, not `Coins.zero` (finding
+   2 above).
+8. **The many-node campaign compares runners only**, with no model: the transcript of
+   cross-node waits and reloads is the net runner's own, and three runners that share
+   no lowering are the check. A function of part `k` calls only later parts, so chains
+   end; a call back into a running node is still generated now and then (a fault, the
+   same everywhere).
+9. **A hang shrinks six tries**, not four hundred: each try costs its deadline. The
+   wire campaign found the zero-size list hang that way, and leaves `Vec<()>` and
+   `Vec<Empty>` out of its laws with a comment.
+10. **Seeds join the corpus** (`corpus::SEEDS`) for shapes the real files lack.
+
+**Commits** (on `exp/agnostic-fuzz`, not pushed): `5c084f28` patina-fuzz: the component
+on wasmtime, several mods, the ledger, interfaces, profiles and patina-wire; `496969ae`
+generic: an event nothing hears is passed over in the queue; `18ba10d0` patina-fuzz:
+programs on the net host's many nodes, unheard events in several mods; `bb162526` fmt:
+a member's dot after an asset keeps its space; `9656907e` host: an inline direction
+of the least i64 is refused, not a panic; `0e22ee4f` patina-fuzz: an own event's
+handler pokes no one, no state read after a fault, bigger net and profile runs; and
+this log.
+
+**Verification:**
+
+- The default run (`cargo test -p patina-fuzz`, seed `0x5eed0f7a71a`): 29 tests pass;
+  the longest are the net's 120 programs (58 s), the differential's 250 (44 s), the
+  several mods' 100 (43 s), the ledger's 80 (31 s) and never-crash (32 s, its nine
+  campaigns in parallel).
+- The long run (`PATINA_FUZZ_SEED=1`, 924 s in all): the differential's 1200 programs,
+  the several mods' 400, the ledger's 400, the net's 400, the wire's 150 000 and
+  never-crash at 3000 cases each. Two failures: the profile panic (fixed, bug 3) and
+  the several-mods poke of a running caller (the generator's, call 4). Both campaigns
+  rerun clean on the same seed (400 programs; 3000 profiles).
+- The toy's and the net's conformance (with `unheard_event`), the formatter's rules,
+  the host's lowering test, the fuzz regressions: pass.
+- `cargo test --workspace --no-fail-fast`: 119 test binaries, 590 passed, 0 failed, 0
+  ignored.
+- clippy `-D warnings` on patina-fuzz, -toy, -host, -link and -syntax
+  (`--all-targets`); `cargo fmt --all`; `split_tests --check`; `git diff --check`:
+  clean.
