@@ -24,6 +24,8 @@ patina-syntax = { path = "../patina-syntax" }
 wasmi.workspace = true
 
 [dev-dependencies]
+# What the language server shows of a toy mod: marked values, quick fixes.
+patina-lsp = { path = "../patina-lsp" }
 # The second test host: the reference test builds the examples that name it.
 patina-net = { path = "../patina-net" }
 # The component itself, run as a host runs it: the canonical ABI's glue and the

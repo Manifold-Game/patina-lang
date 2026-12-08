@@ -522,6 +522,41 @@ pub struct DataRef {
     pub range: TextRange,
 }
 
+/// What an editor marks a value with, where the checker knows something of it that
+/// its text doesn't show: each a semantic-token modifier of the language server's
+/// legend (`spent`, `unchecked`), which an editor greys or tints by.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum ValueMark {
+    /// A unique value written where it is handed over, or after: it is no longer
+    /// there (the core's own, from its unique-value pass [A6]).
+    Spent,
+    /// A value from outside the server's trust, not yet compared with anything (a
+    /// host's: Manifold's values from a player's screen, P0519 [A7]).
+    Unchecked,
+}
+
+/// One marked value of the mod's code ([`super::Dialect::value_marks`]).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct MarkedValue {
+    /// The file it is written in, as the mod names it.
+    pub file: String,
+    /// Where it is written: the name, or the place (`sold.item`).
+    pub range: TextRange,
+    /// What it is marked with.
+    pub mark: ValueMark,
+}
+
+/// What [`super::Dialect::value_marks`] reads: the checked mod.
+#[derive(Clone, Copy)]
+pub struct MarksIn<'a> {
+    /// The host's types, functions and words.
+    pub prelude: &'a HostPrelude,
+    /// The mod's units, then its dependencies' (each with `foreign` set).
+    pub units: &'a [UnitSig],
+    /// Every checked body of the mod.
+    pub bodies: &'a [BodyIn<'a>],
+}
+
 /// One place a handler's code makes an effect the host compares between machines
 /// (Manifold's predicted handlers), for the debug section.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]

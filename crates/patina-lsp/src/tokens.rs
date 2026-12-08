@@ -15,12 +15,19 @@
 //!   a check of the mod, only the words the host's surface profile declares are
 //!   coloured, so a word it doesn't know reads as the mistake it is.
 //!
+//! - **Marked values** (a unique value where it is handed over and after, a value
+//!   from outside the server's trust not yet compared with anything): `variable`,
+//!   with the `spent` or `unchecked` modifier, which an editor greys or tints by
+//!   ([`patina_db::Analysis::value_marks`]: the core's unique-value pass, and the
+//!   host's rules through its dialect). Only with a check of this very text.
+//!
 //! Labels, `.case`s and the host's words are read from the tree alone, so they are
 //! coloured in a file that doesn't check. A case named in full needs to know which names are enums: the
 //! file's own, and with a check of the mod the prelude's and its dependencies', and
 //! the typed bodies' cases.
 
 use patina_db::Analysis;
+use patina_sema::dialect::ValueMark;
 use patina_sema::thir::{ExprKind as TK, Node};
 use patina_syntax::ast::{self, ExprKind as AK};
 use patina_syntax::{SyntaxKind as K, TextRange};
@@ -29,14 +36,17 @@ use serde_json::{Value, json};
 use crate::text::{Encoding, Lines};
 
 /// The token types, by index: the legend `initialize` gives.
-pub const TYPES: [&str; 3] = ["label", "enumMember", "keyword"];
+pub const TYPES: [&str; 4] = ["label", "enumMember", "keyword", "variable"];
 /// The token modifiers, by bit.
-pub const MODIFIERS: [&str; 1] = ["declaration"];
+pub const MODIFIERS: [&str; 3] = ["declaration", "spent", "unchecked"];
 
 const LABEL: u32 = 0;
 const ENUM_MEMBER: u32 = 1;
 const KEYWORD: u32 = 2;
+const VARIABLE: u32 = 3;
 const DECLARATION: u32 = 1;
+const SPENT: u32 = 1 << 1;
+const UNCHECKED: u32 = 1 << 2;
 
 /// The legend, as `initialize`'s `semanticTokensProvider` says it.
 pub fn legend() -> Value {
@@ -157,6 +167,23 @@ pub fn tokens(text: &str, checked: Option<(&Analysis, &str)>) -> Vec<Token> {
                 true
             });
         }
+        // A value the check marks: one token for each place, with every mark it has.
+        let mut marked: Vec<Token> = Vec::new();
+        for m in a.value_marks(rel) {
+            let bit = match m.mark {
+                ValueMark::Spent => SPENT,
+                ValueMark::Unchecked => UNCHECKED,
+            };
+            match marked.iter_mut().find(|t| t.range == m.range) {
+                Some(t) => t.modifiers |= bit,
+                None => marked.push(Token {
+                    range: m.range,
+                    ty: VARIABLE,
+                    modifiers: bit,
+                }),
+            }
+        }
+        out.extend(marked.into_iter().filter(|t| !t.range.is_empty()));
     }
     out.sort_by_key(|t| (t.range.start, t.range.end));
     out.dedup_by_key(|t| t.range.start);

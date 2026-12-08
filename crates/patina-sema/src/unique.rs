@@ -62,8 +62,28 @@ pub struct BodyIn<'a> {
 
 /// What the body does with its unique values that it may not, in source order.
 pub fn check(cx: CheckCx<'_>, b: &BodyIn<'_>) -> Vec<Diagnostic> {
+    walked(cx, b).map_or_else(Vec::new, |mut p| {
+        p.diags.sort_by_key(|d| d.range.start);
+        p.diags
+    })
+}
+
+/// Where the body's unique values are spent, in source order: each place written
+/// where its value is handed over (`stack` in `nest.put(stack)`, `let a = b`'s
+/// `b`), and each place written after that (P0721, P0722). An editor greys them
+/// out (the language server's `spent` modifier), so what is no longer there reads
+/// as gone.
+pub fn spent(cx: CheckCx<'_>, b: &BodyIn<'_>) -> Vec<TextRange> {
+    let mut out = walked(cx, b).map_or_else(Vec::new, |p| p.spent);
+    out.sort_by_key(|r| (r.start, r.end));
+    out.dedup();
+    out
+}
+
+/// The pass, walked over the body; `None` for a body that holds nothing unique.
+fn walked<'a>(cx: CheckCx<'a>, b: &'a BodyIn<'a>) -> Option<Pass<'a>> {
     if b.kind == BodyKind::Upgrade || !holds_any(b) {
-        return Vec::new();
+        return None;
     }
     let mut p = Pass {
         cx,
@@ -80,6 +100,7 @@ pub fn check(cx: CheckCx<'_>, b: &BodyIn<'_>) -> Vec<Diagnostic> {
         closure: 0,
         closure_took: Vec::new(),
         rolls: Vec::new(),
+        spent: Vec::new(),
     };
     // A parameter of a unique type takes what it is given (Q7). A struct's own
     // function reads its parameters, `self` among them: it changes nothing, so it
@@ -109,8 +130,7 @@ pub fn check(cx: CheckCx<'_>, b: &BodyIn<'_>) -> Vec<Diagnostic> {
     }
     let end = b.stmts.last().map_or(b.range, Stmt::range);
     p.close_scope_in(b.stmts, end);
-    p.diags.sort_by_key(|d| d.range.start);
-    p.diags
+    Some(p)
 }
 
 /// Whether anything in the body is unique: a body with nothing unique has nothing
@@ -260,6 +280,8 @@ struct Pass<'a> {
     /// `` `drops` ``): each stack is handed on in its turn, so none may stop early
     /// or wait [B7; blocks-1b].
     rolls: Vec<(usize, String)>,
+    /// Each place written where its value is handed over, or after ([`spent`]).
+    spent: Vec<TextRange>,
 }
 
 fn merge(a: Option<Flow>, b: Option<Flow>) -> Option<Flow> {
@@ -321,6 +343,14 @@ fn last_name(range: TextRange, name: &str) -> TextRange {
 }
 
 impl Pass<'_> {
+    /// `r` is written where its value is spent, or after ([`spent`]): kept on the
+    /// walk that is said, not on a loop's turns that only find its state.
+    fn spend(&mut self, r: TextRange) {
+        if self.quiet == 0 {
+            self.spent.push(r);
+        }
+    }
+
     fn say(&mut self, kind: u8, key: TextRange, d: Diagnostic) {
         if self.quiet > 0 || !self.told.insert((kind, key)) {
             return;
@@ -508,6 +538,7 @@ impl Pass<'_> {
             };
             self.set(k.clone(), State::Given(gift));
         }
+        self.spend(range);
         State::Held
     }
 
@@ -602,6 +633,7 @@ impl Pass<'_> {
                 Some(State::Held) => {
                     self.took.push((k.clone(), State::Held));
                     self.set(k, State::Given(Gift { at, to: to.clone() }));
+                    self.spend(range);
                 }
                 Some(State::Given(g)) => self.gone(id, &path, range, &g, None),
                 Some(State::Maybe(g)) => {
@@ -683,6 +715,7 @@ impl Pass<'_> {
         g: &Gift,
         outer: Option<&Expr>,
     ) {
+        self.spend(range);
         // In a loop, given on an earlier turn.
         if self.in_loop_since(id, g.at) {
             return self.every_turn(id, path, range);
@@ -729,6 +762,7 @@ impl Pass<'_> {
 
     /// A place given on one branch, used after.
     fn maybe(&mut self, id: LocalId, path: &[usize], range: TextRange, g: &Gift) {
+        self.spend(range);
         if self.in_loop_since(id, g.at) {
             return self.every_turn(id, path, range);
         }

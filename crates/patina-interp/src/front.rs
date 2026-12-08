@@ -373,7 +373,10 @@ fn typed(
     // [C3]; a call made on what a run has just spawned is one of its own [T1].
     patina_sema::items::remote_reads(&[&parse.tree], prelude.words(), &mut units);
     patina_sema::items::held_calls(&[(FILE, &parse.tree)], &prelude, &mut units);
-    for (_, d) in patina_sema::items::check_mod(&prelude, &units, &conserved_ranges, dialect) {
+    let files = [(FILE, src, &parse.tree)];
+    for (_, d) in
+        patina_sema::items::check_mod(&prelude, &units, &conserved_ranges, dialect, &files)
+    {
         diagnostics.push(d);
     }
     // The host's rules over the mod's signatures (Manifold's: the brain files the

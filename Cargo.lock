@@ -749,6 +749,7 @@ dependencies = [
  "patina-interp",
  "patina-ir",
  "patina-link",
+ "patina-lsp",
  "patina-net",
  "patina-sema",
  "patina-syntax",

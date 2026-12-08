@@ -164,7 +164,7 @@ fn offers_of_units(
         .filter(|u| u.runs() && !u.offers.is_empty())
         .cloned()
         .collect();
-    let mut out: Vec<Diagnostic> = crate::items::check_traits(prelude, &offering)
+    let mut out: Vec<Diagnostic> = crate::items::check_traits(prelude, &offering, &[])
         .into_iter()
         .map(|(_, d)| d)
         .collect();

@@ -39,7 +39,9 @@ use patina_backend::{
 };
 use patina_ir::lower::{Lowered, lower_body};
 use patina_ir::{SourceFile, frame};
-use patina_sema::dialect::{MadeIn, ModBodies, ModOutputs, ModSigs, Summaries};
+use patina_sema::dialect::{
+    MadeIn, MarkedValue, MarksIn, ModBodies, ModOutputs, ModSigs, Summaries, ValueMark,
+};
 use patina_sema::interface::marks as interface_marks;
 use patina_sema::surface::{KindClass, Words};
 use patina_sema::{
@@ -478,6 +480,63 @@ impl Analysis {
             conserved: &self.conserved,
             dialect: self.backend.dialect(),
         })
+    }
+
+    /// The marked values of the file `path` ([`ValueMark`]), in source order: where
+    /// its unique values are spent (the core's), and what the host's rules mark
+    /// ([`patina_sema::dialect::Dialect::value_marks`]). A value with two marks is
+    /// listed once for each. An editor shows them as semantic-token modifiers.
+    pub fn value_marks(&self, path: &str) -> Vec<MarkedValue> {
+        let cx = CheckCx {
+            units: &self.units,
+            prelude: &self.prelude,
+            assets: &self.assets,
+            conserved: &self.conserved,
+            dialect: self.backend.dialect(),
+        };
+        let mut out: Vec<MarkedValue> = Vec::new();
+        for (ci, _, body, file) in self.bodies.iter().filter(|b| b.3 == path) {
+            let Some(unit) = self.units.get(*ci) else {
+                continue;
+            };
+            let spent = patina_sema::unique::spent(
+                cx,
+                &patina_sema::unique::BodyIn {
+                    unit,
+                    kind: body.kind,
+                    qualified: &body.qualified,
+                    locals: &body.locals,
+                    params: &body.params,
+                    stmts: &body.stmts,
+                    range: body.range,
+                    code: None,
+                },
+            );
+            out.extend(spent.into_iter().map(|range| MarkedValue {
+                file: file.clone(),
+                range,
+                mark: ValueMark::Spent,
+            }));
+        }
+        let bodies: Vec<patina_sema::dialect::BodyIn<'_>> = self
+            .bodies
+            .iter()
+            .map(|(ci, which, body, file)| patina_sema::dialect::BodyIn {
+                unit: *ci,
+                which: *which,
+                body,
+                file,
+            })
+            .collect();
+        let host = self.backend.dialect().value_marks(&MarksIn {
+            prelude: &self.prelude,
+            units: &self.units,
+            bodies: &bodies,
+        });
+        out.extend(host.into_iter().filter(|m| m.file == path));
+        out.sort_by_key(|m| (m.range.start, m.range.end, m.mark));
+        out.dedup();
+        out
     }
 
     /// The text of the file `path` as this check read it.
@@ -1414,6 +1473,10 @@ impl Db {
             &units,
             &conserved_ranges,
             self.backend.dialect(),
+            &parsed[..own_files]
+                .iter()
+                .map(|(path, text, parse)| (path.as_str(), text.as_str(), &parse.tree))
+                .collect::<Vec<_>>(),
         ) {
             diagnostics.push(d.in_file(&file));
         }

@@ -3708,8 +3708,9 @@ pub fn check_mod(
     units: &[UnitSig],
     conserved: &[(String, TextRange, String)],
     dialect: &dyn crate::dialect::Dialect,
+    files: &[crate::trait_stub::SourceFile<'_>],
 ) -> Vec<(String, Diagnostic)> {
-    let mut out = check_traits(prelude, units);
+    let mut out = check_traits(prelude, units, files);
     // A unit's name is not a type's: `x.Name` would be two things. One of
     // the engine's types or plain enums may share it, as a mod's own type may
     // [X1]: in the mod's code the name is the unit.
@@ -4421,8 +4422,14 @@ pub fn scope_events(prelude: &HostPrelude, units: &mut [UnitSig]) -> Vec<(String
 }
 
 /// Each struct and unit of the mod offers its traits: every function a trait
-/// promises, with exactly its types, unless the trait gives a default [X3].
-pub fn check_traits(prelude: &HostPrelude, units: &[UnitSig]) -> Vec<(String, Diagnostic)> {
+/// promises, with exactly its types, unless the trait gives a default [X3]. A
+/// missing function's error (P0425) comes with the fix that writes it, where `files`
+/// has the offerer's file ([`crate::trait_stub`]).
+pub fn check_traits(
+    prelude: &HostPrelude,
+    units: &[UnitSig],
+    files: &[crate::trait_stub::SourceFile<'_>],
+) -> Vec<(String, Diagnostic)> {
     let mut out = Vec::new();
     // Who offers what: each struct (its functions take `self` first) and each
     // unit that names a trait.
@@ -4505,15 +4512,19 @@ pub fn check_traits(prelude: &HostPrelude, units: &[UnitSig]) -> Vec<(String, Di
                 let want = crate::diag::as_code(&want);
                 match found {
                     None if tf.has_default => {}
-                    None => out.push((
-                        s.file.to_string(),
-                        Diagnostic::error(
+                    None => {
+                        let d = Diagnostic::error(
                             "P0425",
                             s.at,
                             format!("`{}` offers `{}`, so it needs `{}`", s.name, tname, tf.name),
                         )
-                        .help(format!("add `{want} {{ … }}` to `{}`", s.name)),
-                    )),
+                        .help(format!("add `{want} {{ … }}` to `{}`", s.name));
+                        let d = match crate::trait_stub::edit(files, s.file, s.at, &want) {
+                            Some((at, text)) => d.fix(format!("Add `{}`", tf.name), at, text),
+                            None => d,
+                        };
+                        out.push((s.file.to_string(), d));
+                    }
                     // A trait's function is as open as the trait: any mod that
                     // names the trait reaches it through the offer, so it can't be
                     // limited to its own mod. The engine refuses another mod's

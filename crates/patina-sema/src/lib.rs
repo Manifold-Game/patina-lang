@@ -27,6 +27,7 @@ pub mod summary;
 pub mod surface;
 pub mod thir;
 pub mod ty;
+pub mod trait_stub;
 pub mod unique;
 pub mod waiting;
 

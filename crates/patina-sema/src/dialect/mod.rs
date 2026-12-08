@@ -29,6 +29,7 @@
 //! | [`Dialect::mod_bodies`] | once over every checked body | [`ModBodies`], [`Summaries`] |
 //! | [`Dialect::offers`] | an editor lists what code may write | [`UnitSig`](crate::UnitSig), [`Offer`] |
 //! | [`Dialect::data_refs`] | an editor renames a unit or a member | [`Assets`](crate::items::Assets), [`DataRef`] |
+//! | [`Dialect::value_marks`] | an editor colours a file of a checked mod | [`MarksIn`], [`MarkedValue`] |
 //!
 //! Every hook has a default that does nothing, so a host implements only the ones
 //! its rules need. Hooks are called at the leaves of the checker, never inside its
@@ -99,8 +100,8 @@ pub use body::{BodyApi, CallHow, HostCall, HostCallStep, HostForm, HostFormCall,
 
 pub use api::{
     BodyHead, BodyIn, BodyStart, DataRef, EffectAtom, EffectSite, HandlerEffects, HandlerForm, HandlerHead,
-    ItemApi, ItemStep, MadeIn, ModBodies, ModOutputs, ModSigs, Offer, PlaceAnswer, Query,
-    Summaries, Verdict, WaitStage,
+    ItemApi, ItemStep, MadeIn, MarkedValue, MarksIn, ModBodies, ModOutputs, ModSigs, Offer,
+    PlaceAnswer, Query, Summaries, ValueMark, Verdict, WaitStage,
 };
 pub use codes::{CORE_CODES, CodeInfo, check_codes};
 
@@ -321,6 +322,16 @@ pub trait Dialect: Send + Sync {
     /// names none.
     fn data_refs(&self, assets: &crate::items::Assets) -> Vec<DataRef> {
         let _ = assets;
+        Vec::new()
+    }
+
+    /// The values of the mod's code the host's own rules mark ([`ValueMark`]), which
+    /// an editor shows beside the core's (`spent`): Manifold marks each use of a
+    /// request's value from a player's screen until it is compared with something
+    /// [A7]. Asked when an editor colours a file, never by the build. The default
+    /// marks none.
+    fn value_marks(&self, m: &MarksIn<'_>) -> Vec<MarkedValue> {
+        let _ = m;
         Vec::new()
     }
 

@@ -696,7 +696,7 @@ pub fn check_handler(
     // handler, so that checking each handler says them once.
     if i == 0 {
         let mut own: Vec<Diagnostic> =
-            crate::items::check_mod(prelude, units, &[], crate::dialect::data_only())
+            crate::items::check_mod(prelude, units, &[], crate::dialect::data_only(), &[])
                 .into_iter()
                 .map(|(_, d)| d)
                 .collect();
