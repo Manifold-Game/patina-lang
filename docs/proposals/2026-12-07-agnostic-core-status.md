@@ -15,7 +15,7 @@ language server's `items` field twice).
 
 | | Where | Proof |
 |---|---|---|
-| Core language | `patina-lang`, branch `exp/agnostic-core` | `cargo test --workspace`: 543 tests, the reference and catalogue test and the toy's conformance among them |
+| Core language | `patina-lang`, branch `exp/agnostic-core` | `cargo test --workspace`: 558 tests, the reference and catalogue test and the toy's conformance among them |
 | Toy host | `hosts/toy` (`patina` binary) | the programs and deliberate mistakes in `conformance/core`, run on the interpreter, on wasmi and as a wasmtime component, with identical results |
 | Bevy host | `Manifold-Game/patina-bevy`, branch `exp/agnostic-core`, pins the core by rev (Bevy 0.20.1 on Rust 1.97) | 24 tests (3 ignored): scripts as components, several on an entity, another entity's scripts, `Transform` fields, time, input, spawning, waits, a stopped runaway loop, signals, swapped code |
 | Manifold host | `Manifold-Game/patina-manifold`, branch `exp/agnostic-core`, pins the core by rev | its workspace's 2,113 tests; the compatibility oracle, no difference in 261 cases against the stage 16 baseline |
@@ -92,14 +92,15 @@ How a host plugs in:
     mods;
   - *several mods on Bevy, and in the toy's `patina run`*: Bevy needs mods as assets with
     manifests, routed by its own `calls::Router`; the toy's CLI a project folder of mods.
-- **Manifold rules still in the core.** The messages say the host's words now, but a few
-  rules are Manifold's in substance: the `Motion` trait's byte limit (P0851), a played
-  cue's help (P0303), the held item id's example in P0407's help, `Script` taking a
-  player, a run-time fault's "engine" in the postcard writer, and the shape
-  fingerprint's `sync`. *Plan:* move each to Manifold's dialect with its code, in a pass
-  that changes Manifold's recorded output under the oracle.
-- **Decisions not yet proved.** 19 of the core's 149 say `untested`. *Plan:* a test each, as
-  [decision-proofs.md](../decision-proofs.md) lists them.
+- **Decisions not yet proved.** 1 of the core's 149 says `untested` (stage 21 proved 18
+  of 19): a host call's refusal read with the host's reason. *Plan:* a refusal the
+  generic backend reads (a member that `refuses`, answered with a `result`, which faults
+  at the call's line with the reason), then a toy member that refuses proves it.
+- **Host globals the checker names.** Stage 21 moved the six Manifold rules the core
+  held into profile data (`types.traits`, `types.script`, `local_gives`,
+  `acts_at_place`). Still named in the core: the globals `world` and `data` in three
+  checker rules (`world.add`, the data's `all`, `random`'s seed) and `brains.rs`'s
+  `world.` names. *Plan:* a profile role for each global, as `types.script.global`.
 - **Interop:** functions that wait, conserved and unique values and offered traits in
   another toolchain's interface; host value types as Rust types; events and data keys in
   a Rust mod's interface; grading a Rust release; line tables for a Rust trap;
