@@ -15,7 +15,12 @@
 //! the mod runs: the program's next version ([`versions`]) takes over the running
 //! state, its vars carried by name ([`patina_link::carry`]: the transcript says
 //! what became of each that changed, `~ …`) and its paused calls where the new
-//! build has their wait sites (M4). Last, the plan's entry runs,
+//! build has their wait sites (M4). A plan may take the mod's carrier away for a
+//! stretch of ticks (`away 3 12`: ticks 3 to 12), as a host does when what a mod's
+//! units are on leaves the world for a while: nothing of the mod runs then, its
+//! timers, its paused calls and the events fired at it included, and going away
+//! cancels nothing; back, a paused call whose time has come wakes once. Last, the
+//! plan's entry runs,
 //! and its `int` is the run's answer. What a body `emit`s is heard after it by every handler of the event
 //! ([`patina_link::generic`] says the order); a `saved` var is read from the store
 //! when the mod starts and written back after every body.
@@ -53,6 +58,9 @@ pub struct Plan {
     /// The ticks after whose work the mod's code is swapped for its next version's
     /// ([`Tier::swap`]).
     pub swaps: Vec<u32>,
+    /// Stretches of ticks, first and last, when the mod's carrier is away: nothing
+    /// of the mod runs at them, and an event fired at one isn't heard.
+    pub away: Vec<(u32, u32)>,
 }
 
 /// The line that starts a program's next version: what a plan's `swap` swaps in.
@@ -134,9 +142,9 @@ impl Fire {
 
 impl Plan {
     /// The plan a script's header writes: a comment line `// run: ticks 3, reload
-    /// 2, fire 1 knock 2 ada, swap 2, call Counter.total` (any part may be left out,
-    /// and `reload`, `fire` and `swap` given more than once). No such line runs only
-    /// the starts.
+    /// 2, fire 1 knock 2 ada, swap 2, away 4 6, call Counter.total` (any part may be
+    /// left out, and `reload`, `fire`, `swap` and `away` given more than once). No
+    /// such line runs only the starts.
     pub fn of_script(text: &str) -> Result<Plan, String> {
         let mut plan = Plan::default();
         let Some(line) = text.lines().find_map(|l| l.trim().strip_prefix("// run:")) else {
@@ -171,6 +179,21 @@ impl Plan {
                         .parse()
                         .map_err(|_| format!("`// run:` swap `{n}` is no tick"))?,
                 ),
+                Some(("away", rest)) => {
+                    let ticks: Vec<u32> = rest
+                        .split_whitespace()
+                        .map(|t| t.parse())
+                        .collect::<Result<_, _>>()
+                        .map_err(|_| format!("`// run:` away `{rest}` is no ticks"))?;
+                    match ticks.as_slice() {
+                        [from, to] if from <= to && *from > 0 => plan.away.push((*from, *to)),
+                        _ => {
+                            return Err(format!(
+                                "`// run:` away `{rest}` names its first tick (after 0) and its last"
+                            ));
+                        }
+                    }
+                }
                 Some(("reload", n)) => plan.reloads.push(
                     n.trim()
                         .parse()
@@ -351,19 +374,28 @@ pub fn drive_versions(
     let mut due: Vec<&str> = schedule.starts.iter().map(String::as_str).collect();
     let mut tick = 0;
     loop {
+        // Away, nothing of the mod runs: its bodies, the events fired at it, its
+        // paused calls.
+        let away = plan
+            .away
+            .iter()
+            .any(|(from, to)| (*from..=*to).contains(&tick));
+        if away {
+            due = Vec::new();
+        }
         for entry in due {
             if step(tier, &mut t, entry)?.is_none() {
                 t.store = tier.store();
                 return Ok(t);
             }
         }
-        for f in plan.fires.iter().filter(|f| f.tick == tick) {
+        for f in plan.fires.iter().filter(|f| f.tick == tick && !away) {
             if !fire(tier, &mut t, f)? {
                 t.store = tier.store();
                 return Ok(t);
             }
         }
-        if !resume(tier, &mut t, i64::from(tick))? {
+        if !away && !resume(tier, &mut t, i64::from(tick))? {
             t.store = tier.store();
             return Ok(t);
         }
