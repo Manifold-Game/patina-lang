@@ -27,6 +27,32 @@
 //! server"`) is no literal that *is* the word, and doesn't count: a message's
 //! words are its rule's, and move with it.
 //!
+//! # Prose
+//!
+//! A message of a rule the core keeps is said on every host, so its prose names
+//! none of Manifold's game: a P0212 that told a generic host's writer their value
+//! "might be a dropped item or an arrow" was such a leak (stage 38). The nouns of
+//! Manifold's world that no core message needs ([`PROSE`]: players, arrows, coins
+//! and the rest) count wherever a string literal says them, in any case, a plural
+//! as its word, under `prose:<word>`; a format string's `{placeholder}` is code,
+//! not prose. A message says the host's things through its profile instead
+//! (`Words::noun`, `Words::phrase`), and its examples in the host's own types.
+//!
+//! The prose entries the list holds were found when the rule came (stage 38), and
+//! each waits for a role or a move of its own:
+//!
+//! - `patina-sema.prose:player` and `:screen`: a replicated var's and event's
+//!   audiences (`sync(viewers)`, `sync(Party)`, "the players with a screen open on
+//!   it"), and P0716's arms of an entity match (`Player`, `Entity`), which want the
+//!   profile's audience words and its narrowed handle's name; `:team`, `add`'s
+//!   example (`team.add(QuestProgress)`), a group kind's.
+//! - `patina-lsp`: hovers and completions that explain Manifold's own rules
+//!   (P0727's coins and stacks, editor code "never in a player's game", a renamed
+//!   unit's saved creatures).
+//! - `patina-interp.prose:brain`: the message of a creature's wait that a swap
+//!   ends, a brain's.
+//! - `patina-db.prose:screen`: the `screen_subject` data kind's key, Manifold's.
+//!
 //! # The core's own senses
 //!
 //! Four of Manifold's words are also the core's, in senses of its own: `block` (a
@@ -165,6 +191,24 @@ const WORDS: &[&str] = &[
     "recall",
     "remember",
     "forget",
+];
+
+/// The nouns of Manifold's game that no message of the core needs (module docs,
+/// "Prose"): counted in a string literal's prose under `prose:<word>`.
+const PROSE: &[&str] = &[
+    "player",
+    "arrow",
+    "coin",
+    "creature",
+    "screen",
+    "team",
+    "realm",
+    "brain",
+    "loot",
+    "inventory",
+    "mail",
+    "gizmo",
+    "brush",
 ];
 
 /// What a literal that is one of Manifold's host targets counts under.
@@ -457,6 +501,24 @@ fn what_counts_as_a_word() {
     // An old name counts apart.
     assert_eq!(found("cx.components"), ["old:component"]);
     assert_eq!(found("struct BlockComponent;"), ["block", "old:component"]);
+    // A message's prose names none of Manifold's game: in any case, a plural as
+    // its word; a placeholder is code.
+    assert_eq!(
+        found(r#"let m = format!("`{name}` might be a dropped item or an arrow");"#),
+        ["prose:arrow"]
+    );
+    assert_eq!(
+        found(r#"let m = "for Players carrying coins";"#),
+        ["prose:player", "prose:coin"]
+    );
+    assert_eq!(
+        found(r#"let m = format!("{player} and {{teams}}");"#),
+        ["prose:team"]
+    );
+    assert_eq!(
+        found(r#"let m = "an entity without one";"#),
+        Vec::<String>::new()
+    );
 }
 
 /// Each sense says why, names only core crates, and lists an identifier once.
@@ -566,12 +628,49 @@ fn raw_start(b: &[u8], i: usize) -> bool {
     opens && alone
 }
 
-/// A string literal's content: the word it is, or a host target.
+/// A string literal's content: the word it is, or a host target, else the nouns
+/// of Manifold's game its prose says ([`prose`]).
 fn literal(s: &str, out: &mut Vec<String>) {
     if s.starts_with(TARGET) {
         out.push(TARGET.to_string());
     } else if let Some(w) = word(s) {
         out.push(w.to_string());
+    } else {
+        prose(s, out);
+    }
+}
+
+/// The words of [`PROSE`] a literal's text says, as `prose:<word>`: its words
+/// split at anything not a letter, in any case, a plural as its word. A format
+/// string's `{placeholder}` is skipped; `{{` is a brace of the text.
+fn prose(s: &str, out: &mut Vec<String>) {
+    let mut text = String::with_capacity(s.len());
+    let mut chars = s.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '{' if chars.peek() == Some(&'{') => {
+                chars.next();
+                text.push(' ');
+            }
+            '{' => {
+                for c in chars.by_ref() {
+                    if c == '}' {
+                        break;
+                    }
+                }
+                text.push(' ');
+            }
+            c => text.push(c),
+        }
+    }
+    for w in text.split(|c: char| !c.is_ascii_alphabetic()) {
+        let w = w.to_ascii_lowercase();
+        let said = PROSE
+            .iter()
+            .find(|p| w == **p || w.strip_suffix('s') == Some(**p));
+        if let Some(p) = said {
+            out.push(format!("prose:{p}"));
+        }
     }
 }
 
@@ -641,8 +740,11 @@ fn write_list(counts: &Counts) -> String {
     for (k, n) in counts {
         let krate = k.split('.').next().unwrap_or("");
         if krate != last {
-            let (game, old) = total(counts, krate);
-            let _ = writeln!(out, "\n# {krate}: {game} game words, {old} old names");
+            let (game, old, prose) = total(counts, krate);
+            let _ = writeln!(
+                out,
+                "\n# {krate}: {game} game words, {old} old names, {prose} in prose"
+            );
             last = krate;
         }
         let _ = writeln!(out, "{k} = {n}");
@@ -650,12 +752,14 @@ fn write_list(counts: &Counts) -> String {
     out
 }
 
-/// A crate's counts, every word together: its game words, then its old names.
-fn total(counts: &Counts, krate: &str) -> (usize, usize) {
-    let mut out = (0, 0);
+/// A crate's counts, every word together: its game words, its old names, then the
+/// nouns of Manifold's game its messages say.
+fn total(counts: &Counts, krate: &str) -> (usize, usize, usize) {
+    let mut out = (0, 0, 0);
     for (k, n) in counts {
         match k.split_once('.') {
             Some((c, w)) if c == krate && w.starts_with("old:") => out.1 += n,
+            Some((c, w)) if c == krate && w.starts_with("prose:") => out.2 += n,
             Some((c, _)) if c == krate => out.0 += n,
             _ => {}
         }

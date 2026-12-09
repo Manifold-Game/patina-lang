@@ -2,8 +2,22 @@
 # that only shrinks. Written by `PATINA_REGEN_GAME_WORDS=1 cargo test -p
 # patina-syntax --test game_words`; see that test for what counts.
 
-# patina-ir: 1 game words, 0 old names
+# patina-db: 0 game words, 0 old names, 1 in prose
+patina-db.prose:screen = 1
+
+# patina-interp: 0 game words, 0 old names, 1 in prose
+patina-interp.prose:brain = 1
+
+# patina-ir: 1 game words, 0 old names, 0 in prose
 patina-ir.block = 1
 
-# patina-lsp: 2 game words, 0 old names
+# patina-lsp: 2 game words, 0 old names, 6 in prose
 patina-lsp.item = 2
+patina-lsp.prose:coin = 2
+patina-lsp.prose:creature = 1
+patina-lsp.prose:player = 3
+
+# patina-sema: 0 game words, 0 old names, 11 in prose
+patina-sema.prose:player = 7
+patina-sema.prose:screen = 3
+patina-sema.prose:team = 1
