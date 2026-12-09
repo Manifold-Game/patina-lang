@@ -21,6 +21,10 @@
 //!   of the trait's functions is a call through the trait on the receiver, so an
 //!   offerer's own function is the one that runs. The backend serves each to the
 //!   host as the trait's default for that function.
+//! - **The trait's mod, on a host that carries a struct's value to another mod**,
+//!   has a *values holder* beside it ([`VALUES_SUFFIX`]): the same defaults, their
+//!   receiver the offering value (`self`, the trait's value), for a struct that
+//!   leaves one out.
 
 use crate::items::{FnSig, Holder, UnitSig};
 use crate::prelude::HostPrelude;
@@ -32,6 +36,10 @@ use patina_syntax::TextRange;
 /// write.
 pub const HOLDER_SUFFIX: &str = "#defaults";
 
+/// What a values holder's name ends with: `Shape#values`, the defaults whose
+/// receiver is a struct's value offering the trait.
+pub const VALUES_SUFFIX: &str = "#values";
+
 /// What a defaults holder's function's name ends with: `twice#default`, so a bare
 /// `twice()` in a default reaches the trait's function on the receiver, never the
 /// default itself.
@@ -42,10 +50,20 @@ pub fn holder_name(trait_name: &str) -> String {
     format!("{trait_name}{HOLDER_SUFFIX}")
 }
 
-/// The trait whose defaults `u` holds, when it is a defaults holder ([`holders`]).
+/// The trait whose defaults `u` holds for a thing, when it is a defaults holder
+/// ([`holders`]).
 pub fn holder_trait(u: &UnitSig) -> Option<u16> {
     match u.holder {
         Holder::Extend(Ty::Thing(t)) if u.name.ends_with(HOLDER_SUFFIX) => Some(t),
+        _ => None,
+    }
+}
+
+/// The trait whose defaults `u` holds for a struct's value, when it is a values
+/// holder ([`holders`]).
+pub fn value_holder_trait(u: &UnitSig) -> Option<u16> {
+    match u.holder {
+        Holder::Extend(Ty::Trait(t)) if u.name.ends_with(VALUES_SUFFIX) => Some(t),
         _ => None,
     }
 }
@@ -61,58 +79,68 @@ fn serves_defaults(prelude: &HostPrelude, tr: &crate::prelude::TraitSig) -> bool
 
 /// The mod's defaults holders: one for each of its `pub` traits with a default, its
 /// receiver a thing that offers the trait, holding a function for each default
-/// ([`FN_SUFFIX`]), checked and built as the mod's own code is.
+/// ([`FN_SUFFIX`]), checked and built as the mod's own code is; and, where the host
+/// carries a struct's value to another mod, a values holder beside each, its
+/// receiver the trait's value.
 pub fn holders(prelude: &HostPrelude) -> Vec<UnitSig> {
+    let values = !prelude.limits.lacks(crate::limits::Lack::StructDefaults);
     let mut out = Vec::new();
     for (t, tr) in prelude.traits.iter().enumerate() {
         if !serves_defaults(prelude, tr) {
             continue;
         }
-        let me = Ty::Thing(t as u16);
-        let name = holder_name(&tr.name);
-        let fns: Vec<FnSig> = tr
-            .fns
-            .iter()
-            .filter(|f| f.has_default)
-            .map(|tf| {
-                let qualified = format!("{name}.{}", tf.name);
-                let mut f = crate::items::trait_fn_sig(
-                    tr,
-                    tf,
-                    tr.name_range,
-                    qualified,
-                    Some(("self".to_string(), me)),
-                );
-                f.name = format!("{}{FN_SUFFIX}", tf.name);
-                f
-            })
-            .collect();
-        out.push(UnitSig {
-            name,
-            name_range: tr.name_range,
-            file: tr.file.clone(),
-            vars: Vec::new(),
-            settings: Vec::new(),
-            needs: Vec::new(),
-            events: Vec::new(),
-            fns,
-            handlers: Vec::new(),
-            upgrade: None,
-            holder: Holder::Extend(me),
-            local_side: None,
-            side: crate::surface::SideRole::Authority,
-            offers: Vec::new(),
-            unknown_offers: false,
-            ext: Default::default(),
-            public: false,
-            foreign: None,
-            internal_fns: Vec::new(),
-            for_type: None,
-            glue_for: None,
-            consts: Vec::new(),
-        });
+        out.push(holder(tr, Ty::Thing(t as u16), holder_name(&tr.name)));
+        if values {
+            let name = format!("{}{VALUES_SUFFIX}", tr.name);
+            out.push(holder(tr, Ty::Trait(t as u16), name));
+        }
     }
     out
+}
+
+/// Trait `tr`'s defaults holder `name`, its receiver of type `me`.
+fn holder(tr: &crate::prelude::TraitSig, me: Ty, name: String) -> UnitSig {
+    let fns: Vec<FnSig> = tr
+        .fns
+        .iter()
+        .filter(|f| f.has_default)
+        .map(|tf| {
+            let qualified = format!("{name}.{}", tf.name);
+            let mut f = crate::items::trait_fn_sig(
+                tr,
+                tf,
+                tr.name_range,
+                qualified,
+                Some(("self".to_string(), me)),
+            );
+            f.name = format!("{}{FN_SUFFIX}", tf.name);
+            f
+        })
+        .collect();
+    UnitSig {
+        name,
+        name_range: tr.name_range,
+        file: tr.file.clone(),
+        vars: Vec::new(),
+        settings: Vec::new(),
+        needs: Vec::new(),
+        events: Vec::new(),
+        fns,
+        handlers: Vec::new(),
+        upgrade: None,
+        holder: Holder::Extend(me),
+        local_side: None,
+        side: crate::surface::SideRole::Authority,
+        offers: Vec::new(),
+        unknown_offers: false,
+        ext: Default::default(),
+        public: false,
+        foreign: None,
+        internal_fns: Vec::new(),
+        for_type: None,
+        glue_for: None,
+        consts: Vec::new(),
+    }
 }
 
 /// The body of forward `fi` of unit `ci` ([`crate::items::DefaultOf::in_its_mod`]):

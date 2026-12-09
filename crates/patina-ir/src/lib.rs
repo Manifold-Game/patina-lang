@@ -672,6 +672,14 @@ pub const DATA_OFFER: &str = "patina.data.offer.";
 /// trait-remainders]. A bare name the mod doesn't know fails the run in words. The
 /// backend makes one for each such call.
 pub const DATA_CALL_STRUCT: &str = "patina.data.call_struct.";
+/// `patina.trait.key.<trait>(name, len, bytes, n) -> (name, len, bytes, n)`: a trait
+/// value as it crosses to another mod, on a host that keys them
+/// (`patina_link::wire::with_keyed_traits`): a struct the mod names bare, keyed
+/// `<namespace>::<Name>` by the mod that declares it, its fields after their length,
+/// as base-lib-4 E19 keys a data value; a keyed one as it is [stage 39]. So any mod
+/// receiving it calls through it, its own struct's or another's. The backend makes
+/// it.
+pub const TRAIT_KEY: &str = "patina.trait.key.";
 /// `patina.data.call_script(name, len, entity, id, arg…) -> bool`: a data script
 /// value none of the mod's own functions answers to, with the run's entity (whose
 /// world the script reads) [Q1; the owner's decision, 2026-12-05]. A

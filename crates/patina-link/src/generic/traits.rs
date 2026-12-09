@@ -47,7 +47,7 @@ pub fn trait_fns(m: &mut Module, prelude: &HostPrelude) -> Result<(), String> {
             let f = if let Some(t) = n.strip_prefix(patina_ir::DATA_OFFER) {
                 let t = trait_index(&n, t)?;
                 let offers = patina_ir::lower::trait_offers(prelude, t);
-                codec::data_offer_fn(t, &offers, m)
+                codec::data_offer_fn(t, &offers, &[], m)
             } else if let Some(t) = n.strip_prefix(codec::DATA_BYTES) {
                 let t = trait_index(&n, t)?;
                 codec::data_bytes_fn(t, &patina_ir::lower::trait_offers(prelude, t))

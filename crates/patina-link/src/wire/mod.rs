@@ -102,12 +102,13 @@ pub fn room(ty: Ty, vals: &[Local], k: &mut usize, texts: &mut Vec<Local>) -> i3
             8 * VARINT
         }
         // A trait value held as bytes: its struct's name, then its bytes, each a
-        // length and bytes. [`sized`] gives a decoded one's [lists-seams S3].
+        // length and bytes. [`sized`] gives a decoded one's [lists-seams S3]. Keyed
+        // as it crosses, it may grow by its key's namespace and a length.
         Ty::Trait(_) => {
             texts.push(vals[*k + 1]);
             texts.push(vals[*k + 3]);
             *k += 4;
-            2 * VARINT32
+            2 * VARINT32 + key_room()
         }
         Ty::Struct(s) => s.fields.iter().map(|(_, t)| room(*t, vals, k, texts)).sum(),
         Ty::Payload(p) => {
@@ -203,6 +204,7 @@ pub fn encode(b: &mut FnBuilder, ty: Ty, vals: &[Local], k: &mut usize, p: Local
         Ty::Trait(t) => {
             let (name, nlen) = (vals[*k], vals[*k + 1]);
             let (bytes, n) = trait_bytes(b, t, vals[*k + 2], vals[*k + 3]);
+            let [name, nlen, bytes, n] = keyed_trait(b, t, [name, nlen, bytes, n]);
             for (at, len) in [(name, nlen), (bytes, n)] {
                 put_text(b, p, at, len);
             }
@@ -439,6 +441,40 @@ pub fn decode(b: &mut FnBuilder, ty: Ty, outs: &[Local], k: &mut usize, p: Local
     }
 }
 
+thread_local! {
+    static KEYED: std::cell::Cell<Option<i32>> = const { std::cell::Cell::new(None) };
+}
+
+/// `f`, with the trait values the mod being built writes to another mod keyed
+/// ([`patina_ir::TRAIT_KEY`]) when `longest` is some: the most bytes a key's
+/// namespace and its `::` add to a name [stage 39].
+pub fn with_keyed_traits<R>(longest: Option<usize>, f: impl FnOnce() -> R) -> R {
+    let before = KEYED.with(|k| k.replace(longest.map(|n| n as i32)));
+    let out = f();
+    KEYED.with(|k| k.set(before));
+    out
+}
+
+/// The most bytes keying a trait value adds: its name's namespace, and its bytes'
+/// length.
+fn key_room() -> i32 {
+    KEYED.with(|k| k.get()).map_or(0, |n| n + VARINT32)
+}
+
+/// A trait value's name and bytes as they cross to another mod: keyed, on a host
+/// that keys them ([`with_keyed_traits`]), else as they are.
+fn keyed_trait(b: &mut FnBuilder, t: u16, v: [Local; 4]) -> [Local; 4] {
+    if KEYED.with(|k| k.get()).is_none() {
+        return v;
+    }
+    let r = b.call_fn(
+        &format!("{}{t}", patina_ir::TRAIT_KEY),
+        v.iter().map(|x| l(*x)).collect(),
+        &[ValTy::I32; 4],
+    );
+    [r[0], r[1], r[2], r[3]]
+}
+
 /// A trait value's bytes and their length: as they are when it holds bytes, or made
 /// from its struct's cells when a kept data row decoded it (its length cell
 /// `-(offer + 1)`, its bytes cell the cells; [`crate::codec::DATA_BYTES`])
@@ -610,7 +646,7 @@ pub fn sized(
             extra.push(vals[*k + 1]);
             extra.push(n);
             *k += 4;
-            10
+            10 + key_room()
         }
         // An optional holding rows: its byte, then its value's bytes when it is
         // there, its rows counted only then (X4 batch).

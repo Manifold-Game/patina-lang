@@ -87,19 +87,35 @@ pub enum TraitValues {
 
 /// [`patina_ir::DATA_OFFER`] for trait `t`: `offers` are the mod's structs offering
 /// it, in [`patina_ir::lower::trait_offers`]' order. The value's name compared with
-/// each; the one it names decoded into cells of its own.
-pub fn data_offer_fn(t: u16, offers: &[(String, Ty)], m: &mut patina_ir::Module) -> Function {
+/// each; the one it names decoded into cells of its own. `keys`, when the host keys
+/// trait values ([`patina_ir::TRAIT_KEY`]), are the same structs' keys: a value that
+/// crossed from another mod names its struct so, its fields after their length.
+pub fn data_offer_fn(
+    t: u16,
+    offers: &[(String, Ty)],
+    keys: &[String],
+    m: &mut patina_ir::Module,
+) -> Function {
     let mut b = FnBuilder::new(
         format!("{}{t}", patina_ir::DATA_OFFER),
         vec![ValTy::I32; 4],
         vec![ValTy::I32, ValTy::I32],
     );
     let (name, len, bytes, n) = (b.param(0), b.param(1), b.param(2), b.param(3));
-    for (i, (sname, sty)) in offers.iter().enumerate() {
-        let d = m.data(sname.as_bytes().to_vec());
+    let names = offers.iter().map(|o| (&o.0, false));
+    let keyed = keys.iter().map(|k| (k, true));
+    let n_offers = offers.len().max(1);
+    for (i, (written, with_length)) in names.chain(keyed).enumerate() {
+        let (sname, sty) = &offers[i % n_offers];
+        let d = m.data(written.as_bytes().to_vec());
         let eq = b.call_fn(
             runtime::STR_EQ,
-            vec![l(name), l(len), Operand::Data(d), i32c(sname.len() as i32)],
+            vec![
+                l(name),
+                l(len),
+                Operand::Data(d),
+                i32c(written.len() as i32),
+            ],
             &[ValTy::I32],
         )[0];
         b.if_(l(eq), |b| {
@@ -109,15 +125,70 @@ pub fn data_offer_fn(t: u16, offers: &[(String, Ty)], m: &mut patina_ir::Module)
                 vec![i32c(8 * width as i32), i32c(8)],
                 &[ValTy::I32],
             )[0];
+            let (at, size) = (b.local(ValTy::I32), b.local(ValTy::I32));
+            b.assign(at, patina_ir::Expr::Op(l(bytes)));
+            b.assign(size, patina_ir::Expr::Op(l(n)));
+            if with_length {
+                let fields = super::read_varint32(b, at);
+                b.assign(size, patina_ir::Expr::Op(l(fields)));
+            }
             b.call_fn(
                 &format!("{}{sname}", patina_ir::DATA_DECODE),
-                vec![l(bytes), l(n), l(cells)],
+                vec![l(at), l(size), l(cells)],
                 &[],
             );
-            b.ret(vec![i32c(i as i32), l(cells)]);
+            b.ret(vec![i32c((i % n_offers) as i32), l(cells)]);
         });
     }
     b.ret(vec![i32c(-1), i32c(0)]);
+    b.finish()
+}
+
+/// [`patina_ir::TRAIT_KEY`] for trait `t`: `known` are the structs offering it the
+/// mod names, each by the name a value of it carries and its key
+/// (`<namespace>::<Name>`). A value naming one is keyed, its fields given their
+/// length; any other is as it is (keyed already) [stage 39].
+pub fn trait_key_fn(t: u16, known: &[(String, String)], m: &mut patina_ir::Module) -> Function {
+    let mut b = FnBuilder::new(
+        format!("{}{t}", patina_ir::TRAIT_KEY),
+        vec![ValTy::I32; 4],
+        vec![ValTy::I32; 4],
+    );
+    let (name, len, bytes, n) = (b.param(0), b.param(1), b.param(2), b.param(3));
+    for (written, key) in known {
+        let d = m.data(written.as_bytes().to_vec());
+        let k = m.data(key.as_bytes().to_vec());
+        let eq = b.call_fn(
+            runtime::STR_EQ,
+            vec![
+                l(name),
+                l(len),
+                Operand::Data(d),
+                i32c(written.len() as i32),
+            ],
+            &[ValTy::I32],
+        )[0];
+        b.if_(l(eq), |b| {
+            let room = b.bin32(BinOp::Add, l(n), i32c(patina_wire::CASE_MAX_LEN as i32));
+            let buf = b.call_fn(runtime::ALLOC, vec![l(room), i32c(8)], &[ValTy::I32])[0];
+            let wide = b.un(patina_ir::UnOp::ExtendU, ValTy::I32, l(n));
+            let p = b.call_fn(super::VARINT_WRITE, vec![l(buf), l(wide)], &[ValTy::I32])[0];
+            b.emit(Inst::Copy {
+                dst: l(p),
+                src: l(bytes),
+                len: l(n),
+            });
+            let end = b.bin32(BinOp::Add, l(p), l(n));
+            let size = b.bin32(BinOp::Sub, l(end), l(buf));
+            b.ret(vec![
+                Operand::Data(k),
+                i32c(key.len() as i32),
+                l(buf),
+                l(size),
+            ]);
+        });
+    }
+    b.ret(vec![l(name), l(len), l(bytes), l(n)]);
     b.finish()
 }
 
