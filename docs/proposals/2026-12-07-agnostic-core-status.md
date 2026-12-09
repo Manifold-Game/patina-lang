@@ -194,9 +194,11 @@ How a host plugs in:
 - **`e2e/manifold`** last ran at stage 16 (545 passed, the 2 known `magpie` flakes);
   stage 17 changed no format the engine reads, so it didn't run again. The release gates
   and browser tests weren't run in this migration.
-- **Pins.** Core `249a8dc3` and later (stage 24 on `7dcfa00e`; stage 24b on `e9f3d6cc`,
-  stage 25's head, not pushed);
-  Manifold `40dcb55` pins core `0c0a8663`; Bevy `1ff70cc`; engine `10a5124188`.
+- **Pins.** Core `20d74f44` (stage 32's code, pushed on `exp/agnostic-core`; its
+  stage log follows, unpushed). Manifold `3819d6a` (on `exp/agnostic-reach`, not pushed)
+  pins core `20d74f44`. Bevy `68ed7bc` pins core `a366c3a2`. The engine `615ddea48a`
+  (`exp/agnostic-interop`) pins core `a366c3a2` and Manifold `335d02c8`, one copy of
+  each core crate; it moves to `20d74f44` with a pushed Manifold commit that pins it.
 
 ## Decisions taken under the owner's delegation
 

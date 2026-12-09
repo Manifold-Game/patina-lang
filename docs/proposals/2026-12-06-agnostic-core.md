@@ -6019,3 +6019,116 @@ programs and the generator's 20 cases, several mods among them); then `cargo tes
 --workspace --no-fail-fast` once, 598 passed, 0 failed, 1 ignored. clippy `-D warnings`
 on patina-toy, -net and -fuzz, `cargo fmt --all`, `split_tests --check` and `git diff
 --check`: clean. No oracle run (the toy, net and fuzz crates only).
+
+### Stage 32: lists and maps by their parts' names, and the fuzzers' findings (2026-12-08)
+
+The last step before playtesting. Three pieces: every `patina-wire` read bounded, the
+`Coins.zero` finding checked, and a data-only host's saved state carrying what lists and
+maps hold by their parts' names.
+
+**What was built.**
+
+1. **Every read of `patina-wire 1` is bounded.** `Reader::length` (a text's bytes, a
+   list's items, a map's entries) refuses a length longer than the bytes left after it
+   (`Error::End`), and `Vec<T>` reserves the length it read, now bounded by the input.
+   The specification (`patina-wire`'s table, `docs/reference/value-encoding.md`) says a
+   list's item takes a byte or more; a map's key always does. Patina refuses where such
+   a list would cross to another mod: `Ty::takes_no_bytes` (unit, a struct of no fields,
+   or of fields that take none), and `crosses_as`/`travels_as` refuse a list of one
+   (P0215, with an example in `errors/p02a.md`). `tests/wire.rs` reads `Vec<()>` and
+   `Vec<Empty>` with the other laws again, and
+   `a_list_of_nothing_reads_no_further_than_its_bytes` keeps the reproducer.
+2. **`Coins.zero` in code is P0701 already.** D34 (`cea4799c`) landed six minutes after
+   the fuzzing doc recorded the finding. The fuzzer's exact form (`return Coins.zero` in
+   a function of a mod with `pub stock Coins`) is now the toy mistake `zero_returned`.
+   The ledger generator stays on `Coins.mint(0, reason: "none")`, because `Coins.zero` in
+   code is the error the reference names.
+3. **Lists and maps carried by their parts' names.** `patina-state 4`: a list's items
+   and a map's keys and values go across a swap or a saved game's load by the names of
+   their structs' fields and their enums' cases, as a var's do.
+   - *Format* (`patina_link::state::keyed`, `keyed/rows.rs`): a var or a part whose type
+     holds a struct or an enum anywhere (`keyed`) is a count (a varint) and each item's
+     parts by name: a struct's fields as records, an enum as its case's name. The plain
+     ones (`[int]`, `[string: int]`) keep the shared cell codecs. Record heads lost their
+     reserved overhead: every keyed value is sized exactly before it is written.
+   - *Reading* (`decode_rows`): each item is decoded into fresh rows. An item has no
+     starting value of its own, so a part with nothing to carry and no default around
+     it (a case its enum lost, a new field with no default, a retype with no default)
+     loses the item, which drops out of its list or map, as an entity that is gone does.
+     A map's entry whose enum key a kept entry already holds (two cases renamed into
+     one) drops out too, the first kept; a map with no entry kept is no rows.
+   - *Notes* (`patina_link::carry`): items and entries get paths (`Den.posts[].seen`,
+     `Den.counts[key]`), and `Carried::DropsOut` says when a part makes items drop out
+     (`loses()` is true).
+   - *Interpreter tier* (`patina-toy`'s `run/interp/swap.rs`, new `swap/rows.rs`):
+     values are copied deeply between worlds (text, lists' and maps' rows), and lists and
+     maps of structs and enums are carried item by item, the same as the built tiers.
+   - *Proofs:* `conformance/core/swap_lists.pta` (three tiers: a struct list given a
+     field with a default and a field widened, enum lists and maps with cases moved,
+     renamed into one, and lost, a list in an optional struct, a new field with no
+     default dropping every item, a plain list kept) and `conformance/net/release_lists.pta`
+     (a release on the net host carries a list and an enum-keyed map on every node).
+
+**Calls made.**
+
+- *The wire rule: a length is at most the bytes left.* The simplest rule that bounds every
+  read: it needs no type information, adds no error variant, and changes no byte Patina
+  writes, so the format stays `patina-wire 1`. Its price is that a list of items that
+  take no bytes can't be read, so the specification says a list's item takes a byte or
+  more, and the checker refuses such a list where it crosses between mods. Rejected: a
+  cap on a length (arbitrary, and still a long loop), and counting zero-byte items as
+  bytes (a reader would need the item's type to know).
+- *`Coins.zero`: no checker change.* It was already fixed by D34; the finding is kept as
+  a second mistake, and the generator keeps `mint(0, …)`.
+- *Lists and maps change the generic saved state only.* The cell codecs Manifold's
+  engine shares (its parts and postcard schemas) are untouched: Manifold carries part
+  records by its own schemas, so the engine and the core still speak one format and no
+  protocol bump is needed. The generic state's magic is now `patina-state 4`; state of 3
+  reads as none, once (no reader for the old format).
+- *An item that can't be carried drops out*, rather than the whole var starting again
+  (the old rule) or the item being kept half-made. A list or map is a collection of
+  things, as a world's entities are; losing one keeps the rest, which is what a player
+  expects of an inventory after a case was removed.
+- *A field's default is the starting value inside an item.* A new field with a default
+  is filled; with none, its items drop out, and the note says so before the swap.
+- *Duplicated enum keys keep the first.* Two cases renamed into one would give a map two
+  entries with one key; the first in the saved order stays, so the result doesn't depend
+  on a hash.
+- *The engine's pins stay.* The engine pins the core and Manifold together (one copy of
+  each core crate); moving its core pin needs a pushed Manifold commit, which is the
+  integrator's.
+- *`Carried::DropsOut`, not `ItemsDrop`.* The core's game-words guard counts `item` in a
+  new identifier as Manifold's word; the note is named for what becomes of the item.
+
+**Commits.** Core: `fd8d46b1` (wire bounds, P0215 for lists of empty structs, the
+`zero_returned` mistake, fuzzing findings), `cfd58ddd` (lists and maps by their parts'
+names, `patina-state 4`), `20d74f44` (the note's name), and this log. Manifold `3819d6a`
+pins the core at `20d74f44` (`Cargo.toml`, `e2e/manifold/Cargo.toml`,
+`bench/rust-guest/Cargo.toml` and the workspace lock: its diff is the patina-lang
+source revisions alone, confirmed with `--locked`). No engine commit: nothing the
+engine reads changed, so no protocol bump.
+
+**Verification.**
+
+- Core, while iterating: `cargo test` of patina-toy and -link (the toy's conformance on
+  three tiers, its reference and decisions tests among them), then of patina-sema, -fuzz
+  (the default bounded run), -wire and -net, 87 passed in the second group; patina-net's
+  conformance with `release_lists`; patina-syntax's `game_words` after the rename.
+- Core, once at the end: `cargo test --workspace --no-fail-fast`, 598 passed, 1 failed
+  (`game_words`: the `ItemsDrop` name, fixed in `20d74f44` and rerun: 3 passed), 1
+  ignored. clippy `-D warnings` (`--all-targets`) on patina-wire, -sema, -link, -toy,
+  -net and -fuzz; `cargo fmt --all`; `split_tests --check`; `git diff --check`: clean.
+- Manifold: `cargo test --locked -p patina-manifold -p patina-manifold-db-tests`, 1801
+  passed, 0 failed. `e2e/manifold`'s `horde_port`, 10 of 10 (its lock, uncommitted as
+  before, resolves the engine's core at `a366c3a2` beside Manifold's `20d74f44`: two
+  copies until the engine's pins move).
+- **Oracle:** `s32` (this stage's compiler, `target/oracle/patina-s32.exe`, on engine
+  `615ddea48a`) against `s31`: no difference in 262 cases. No Manifold program crosses a
+  list of an empty struct, and Manifold builds no generic saved state.
+
+**Deferred.**
+
+- *The engine's pins* (core `a366c3a2`, Manifold `335d02c8`): they move together once a
+  Manifold commit that pins `20d74f44` is pushed; moving the core alone would build two
+  copies of each core crate in the engine.
+- *Bevy's pin* (`a366c3a2`): another agent works in that checkout.
