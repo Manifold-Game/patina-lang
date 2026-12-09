@@ -1267,14 +1267,14 @@ impl Db {
             }
             parsed.push((path.clone(), text, parse));
         }
+        // A default runs in its trait's mod: the mod's own `pub` traits' defaults,
+        // each a function of the trait's defaults holder, one of the mod's own units
+        // of the game [stage 39].
+        units.extend(patina_sema::defaults::holders(&prelude));
         // Editor code (brushes, gizmos) after every unit of the game [E1]: the
         // game's units keep the places they have in a mod without it, so its
         // frame table, and every byte of the game's code, is the same.
         units.append(&mut editor);
-        // A default runs in its trait's mod: the mod's own `pub` traits' defaults,
-        // each a function of the trait's defaults holder, one of the mod's own units
-        // [stage 39].
-        units.extend(patina_sema::defaults::holders(&prelude));
         // A dependency's `pub` units, as its surface declares them: their
         // `pub` functions, which the mod's code calls on another entity through the
         // host [X4; rung 13]. After the mod's own, each flagged as its mod's and
