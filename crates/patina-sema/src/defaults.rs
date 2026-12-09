@@ -50,6 +50,11 @@ pub fn holder_name(trait_name: &str) -> String {
     format!("{trait_name}{HOLDER_SUFFIX}")
 }
 
+/// Whether `u` is a defaults holder or a values holder ([`holders`]).
+pub fn is_holder(u: &UnitSig) -> bool {
+    holder_trait(u).is_some() || value_holder_trait(u).is_some()
+}
+
 /// The trait whose defaults `u` holds for a thing, when it is a defaults holder
 /// ([`holders`]).
 pub fn holder_trait(u: &UnitSig) -> Option<u16> {

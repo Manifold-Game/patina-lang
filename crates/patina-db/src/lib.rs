@@ -1687,6 +1687,8 @@ impl Db {
         let mut bodies: Vec<(usize, BodyRef, TypedBody, String)> = Vec::new();
         // What the database's own check found (`set_verify`).
         let mut stale: Vec<Diagnostic> = Vec::new();
+        // What the defaults holders' code says, said unless the trait's default says it.
+        let mut held: Vec<Diagnostic> = Vec::new();
         for (ci, comp) in units.iter().enumerate() {
             // A dependency's: its code is its own mod's.
             if comp.foreign.is_some() {
@@ -1914,7 +1916,7 @@ impl Db {
                         c
                     }
                 };
-                diagnostics.extend(cached.diagnostics.iter().cloned().map(|(d, moves)| {
+                let said = cached.diagnostics.iter().cloned().map(|(d, moves)| {
                     let d = match moves {
                         true => d
                             .shifted(i64::from(start))
@@ -1922,7 +1924,14 @@ impl Db {
                         false => d,
                     };
                     d.in_file(file)
-                }));
+                });
+                // A defaults holder's code is its trait's: what is wrong with it is
+                // said where the trait's default is checked, so the holder's own
+                // words wait to be weighed against those [stage 39].
+                match patina_sema::defaults::is_holder(&units[ci]) {
+                    true => held.extend(said),
+                    false => diagnostics.extend(said),
+                }
                 bodies.push((
                     ci,
                     which,
@@ -1932,6 +1941,24 @@ impl Db {
             }
         }
         diagnostics.append(&mut stale);
+        diagnostics.extend(unsaid(held, &diagnostics));
+        // A unit's forward is the mod's own code's way to its trait's default: one
+        // nothing of the mod calls, nor another mod by name, costs a call through the
+        // trait for nothing, so it isn't built [stage 39]. A struct's stays: the mod's
+        // data offer answers a call on its value with it.
+        let called: std::collections::BTreeSet<(usize, usize)> = bodies
+            .iter()
+            .flat_map(|(_, _, body, _)| patina_sema::waits::calls_in(body))
+            .collect();
+        bodies.retain(|(ci, which, ..)| match which {
+            BodyRef::Fn(fi) => {
+                let f = &units[*ci].fns[*fi];
+                let forward = f.default_of.as_ref().is_some_and(|d| d.in_its_mod)
+                    && matches!(units[*ci].holder, patina_sema::items::Holder::Kind(_));
+                !forward || f.public || called.contains(&(*ci, *fi))
+            }
+            _ => true,
+        });
         // A trait's defaults that nothing of the mod offers yet: checked as an
         // offering unit's are, and never built [X3].
         for holder in patina_sema::items::unoffered_trait_holders(&prelude, &units) {
@@ -2705,4 +2732,25 @@ fn broken_by_syntax(text: &str, errors: &[patina_syntax::TreeSyntaxError], d: &D
     errors
         .iter()
         .any(|e| d.range.start <= e.range.start && e.range.start as usize <= next)
+}
+
+/// The diagnostics of a defaults holder's code (`held`) that nothing in `said`
+/// already says: one over the same text as an error said of the trait's default (its
+/// P0435) is the same mistake, and so is one a second holder of the same trait says
+/// again (a thing's and a value's) [stage 39].
+fn unsaid(held: Vec<Diagnostic>, said: &[Diagnostic]) -> Vec<Diagnostic> {
+    let overlaps = |a: &Diagnostic, b: &Diagnostic| {
+        a.file == b.file
+            && a.range.start < b.range.end.max(b.range.start + 1)
+            && b.range.start < a.range.end.max(a.range.start + 1)
+    };
+    let mut out: Vec<Diagnostic> = Vec::new();
+    for d in held {
+        let known = said.iter().any(|x| x.is_error() && overlaps(x, &d))
+            || out.iter().any(|x| x.code == d.code && overlaps(x, &d));
+        if !known {
+            out.push(d);
+        }
+    }
+    out
 }

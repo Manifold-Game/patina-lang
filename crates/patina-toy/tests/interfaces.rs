@@ -113,6 +113,28 @@ pub trait Shape {
 }
 
 #[test]
+fn a_defaults_mistake_is_said_once() {
+    // A default's code is its trait's, checked there and again as the trait's mod's
+    // holders for a thing and for a value [stage 39]: a name it can't use is the one
+    // P0435 at the name, not a P0203 from each holder beside it.
+    let shapes = "pub trait Shape {
+    fn area() -> int
+    fn twice() -> int => size * 2
+}
+";
+    let mut db = Db::new(backend());
+    db.set_file("scripts/shapes.pta", shapes.to_string());
+    let built = db.check("shapes", &ShapeLedger::default());
+    let said: Vec<&str> = built
+        .diagnostics
+        .iter()
+        .filter(|d| d.is_error())
+        .map(|d| d.code)
+        .collect();
+    assert_eq!(said, ["P0435"], "{:#?}", built.diagnostics);
+}
+
+#[test]
 fn a_unique_struct_stays_unique_on_the_surface() {
     // A dependent hands it over and never copies it, so its surface says what it is
     // [A6; stage 39]: the modifier is kept with its fields.
