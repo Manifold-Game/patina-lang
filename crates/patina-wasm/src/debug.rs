@@ -23,6 +23,10 @@
 //! (`patina_ir::Module::host_records`); [`parse`] hands them back unread. Manifold's
 //! kind 7 says where a predicted handler's code makes an effect the engine compares
 //! (its backend's `effect_records`).
+//!
+//! [`Writer`] writes the records one at a time, for a toolchain that has no Patina
+//! module: a Rust mod's build writes the section from its compiler's line program,
+//! so a host reads a Rust mod's trap the way it reads a Patina run's.
 
 use std::collections::BTreeMap;
 
@@ -62,41 +66,66 @@ fn record(kind: u8, payload: Vec<u8>, out: &mut Vec<u8>) {
     out.extend(payload);
 }
 
-/// The section's contents for `module`, whose functions landed at `index` and whose
-/// line rows are `lines` (by function index).
-pub fn section(
-    module: &Module,
-    index: &BTreeMap<String, u32>,
-    lines: &[(u32, Vec<LineRow>)],
-    producer: &str,
-) -> Vec<u8> {
-    let mut out = Vec::new();
-    let mut p = Vec::new();
-    uleb(1, &mut p);
-    string(producer, &mut p);
-    record(1, p, &mut out);
-    for (id, f) in module.files.iter().enumerate() {
+/// The section's records, written one at a time in the format above: how a
+/// toolchain with no Patina module writes the same section (a Rust mod's build,
+/// from the line program its compiler emits), and how [`section`] writes a Patina
+/// module's.
+///
+/// ```
+/// use patina_ir::SrcPos;
+/// use patina_wasm::debug::{LineRow, Writer, parse};
+///
+/// let mut w = Writer::new("cargo-mod/0.3.1");
+/// w.file(0, "src/lib.rs", &[0; 32], false);
+/// w.function(7, "purse::add", 0, 40);
+/// let at = |line| SrcPos { file: 0, line, col: 5 };
+/// w.lines(7, &[LineRow { offset: 2, pos: at(41) }, LineRow { offset: 9, pos: at(42) }]);
+/// let parsed = parse(&w.finish()).unwrap();
+/// assert_eq!(parsed.line_at(7, 12), Some(42));
+/// ```
+pub struct Writer {
+    out: Vec<u8>,
+}
+
+impl Writer {
+    /// A section whose header names `producer` (`patina/0.4.0`, `cargo-mod/0.3.1`).
+    pub fn new(producer: &str) -> Writer {
         let mut p = Vec::new();
-        uleb(id as u64, &mut p);
-        string(&f.path, &mut p);
-        p.extend_from_slice(&f.sha256);
-        p.push(u8::from(f.library));
-        record(2, p, &mut out);
+        uleb(1, &mut p);
+        string(producer, &mut p);
+        let mut out = Vec::new();
+        record(1, p, &mut out);
+        Writer { out }
     }
-    for f in &module.functions {
-        let (Some(decl), Some(idx)) = (f.decl, index.get(&f.name)) else {
-            continue;
-        };
+
+    /// A source file, by the id rows name it with: its path relative to the mod's
+    /// root, its SHA-256 (zeros when unknown), and whether it is a library's (a
+    /// dependency's or the language runtime's) rather than the mod's own.
+    pub fn file(&mut self, id: u32, path: &str, sha256: &[u8; 32], library: bool) {
         let mut p = Vec::new();
-        uleb(u64::from(*idx), &mut p);
-        string(&f.name, &mut p);
-        uleb(u64::from(decl.file), &mut p);
-        uleb(u64::from(decl.line), &mut p);
-        record(3, p, &mut out);
+        uleb(u64::from(id), &mut p);
+        string(path, &mut p);
+        p.extend_from_slice(sha256);
+        p.push(u8::from(library));
+        record(2, p, &mut self.out);
     }
-    for (func, rows) in lines {
+
+    /// Function `func` (its index in the core module, imports counted) is `name`,
+    /// declared at `line` of file `file`.
+    pub fn function(&mut self, func: u32, name: &str, file: u32, line: u32) {
         let mut p = Vec::new();
-        uleb(u64::from(*func), &mut p);
+        uleb(u64::from(func), &mut p);
+        string(name, &mut p);
+        uleb(u64::from(file), &mut p);
+        uleb(u64::from(line), &mut p);
+        record(3, p, &mut self.out);
+    }
+
+    /// Function `func`'s line rows, in increasing offset: each body offset (from the
+    /// body's locals declaration) where a statement starts.
+    pub fn lines(&mut self, func: u32, rows: &[LineRow]) {
+        let mut p = Vec::new();
+        uleb(u64::from(func), &mut p);
         uleb(rows.len() as u64, &mut p);
         let mut last = 0;
         for r in rows {
@@ -106,32 +135,75 @@ pub fn section(
             uleb(u64::from(r.pos.line), &mut p);
             uleb(u64::from(r.pos.col), &mut p);
         }
-        record(4, p, &mut out);
+        record(4, p, &mut self.out);
     }
-    for (id, s) in module.sites.iter().enumerate() {
+
+    /// Fault site `id` is at `pos`.
+    pub fn site(&mut self, id: u32, pos: SrcPos) {
         let mut p = Vec::new();
-        uleb(id as u64, &mut p);
-        uleb(u64::from(s.pos.file), &mut p);
-        uleb(u64::from(s.pos.line), &mut p);
-        uleb(u64::from(s.pos.col), &mut p);
-        record(5, p, &mut out);
+        uleb(u64::from(id), &mut p);
+        uleb(u64::from(pos.file), &mut p);
+        uleb(u64::from(pos.line), &mut p);
+        uleb(u64::from(pos.col), &mut p);
+        record(5, p, &mut self.out);
     }
-    for (id, l) in module.labels.iter().enumerate() {
+
+    /// Cost label `id` is `name`, opened at `pos` (its column unsaid).
+    pub fn label(&mut self, id: u32, name: &str, pos: SrcPos) {
         let mut p = Vec::new();
-        uleb(id as u64, &mut p);
-        string(&l.name, &mut p);
-        uleb(u64::from(l.pos.file), &mut p);
-        uleb(u64::from(l.pos.line), &mut p);
-        record(6, p, &mut out);
+        uleb(u64::from(id), &mut p);
+        string(name, &mut p);
+        uleb(u64::from(pos.file), &mut p);
+        uleb(u64::from(pos.line), &mut p);
+        record(6, p, &mut self.out);
     }
-    for r in &module.host_records {
+
+    /// A record of the host's own (kind 7 or above), as its runtime reads it.
+    pub fn host(&mut self, own: &patina_ir::HostRecord) {
         debug_assert!(
-            r.kind >= patina_ir::HostRecord::FIRST_KIND,
+            own.kind >= patina_ir::HostRecord::FIRST_KIND,
             "a host's record takes a kind of its own"
         );
-        record(r.kind, r.payload.clone(), &mut out);
+        record(own.kind, own.payload.clone(), &mut self.out);
     }
-    out
+
+    /// The section's bytes.
+    pub fn finish(self) -> Vec<u8> {
+        self.out
+    }
+}
+
+/// The section's contents for `module`, whose functions landed at `index` and whose
+/// line rows are `lines` (by function index).
+pub fn section(
+    module: &Module,
+    index: &BTreeMap<String, u32>,
+    lines: &[(u32, Vec<LineRow>)],
+    producer: &str,
+) -> Vec<u8> {
+    let mut w = Writer::new(producer);
+    for (id, f) in module.files.iter().enumerate() {
+        w.file(id as u32, &f.path, &f.sha256, f.library);
+    }
+    for f in &module.functions {
+        let (Some(decl), Some(idx)) = (f.decl, index.get(&f.name)) else {
+            continue;
+        };
+        w.function(*idx, &f.name, decl.file, decl.line);
+    }
+    for (func, rows) in lines {
+        w.lines(*func, rows);
+    }
+    for (id, s) in module.sites.iter().enumerate() {
+        w.site(id as u32, s.pos);
+    }
+    for (id, l) in module.labels.iter().enumerate() {
+        w.label(id as u32, &l.name, l.pos);
+    }
+    for r in &module.host_records {
+        w.host(r);
+    }
+    w.finish()
 }
 
 /// A function's lines: `(func, [(offset, file, line, col)])`.
