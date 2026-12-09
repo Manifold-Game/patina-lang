@@ -1995,14 +1995,24 @@ pub fn raise_name_in(
     format!("{}:{}.{event}", prelude.key_ns(module), snake(unit))
 }
 
+/// A unit's identity between mods and on a generic host's wire: `<mod>::<Unit>`
+/// (`bells::Bell`), the mod that declares it named by its id and the unit by its
+/// own name in that mod (`Bell` of a held `bells.Bell`). It is one spelling,
+/// however code wrote the name: the call ABI's unit id is its hash, an event
+/// between mods is named after it ([`mod_event_name`]), and a generic host finds
+/// and keeps a unit by it.
+pub fn unit_identity(module: &str, unit: &str) -> String {
+    let unit = unit.rsplit('.').next().unwrap_or(unit);
+    format!("{module}::{unit}")
+}
+
 /// The name another mod's event crosses between mods under, as its id and as the
 /// key a wait for it listens on: `<mod>::<Unit>.<event>` (`belts::Belt.carried`),
-/// the unit by its own name in its own mod (`Belt` of a held `belts.Belt`). The
-/// raising mod and every mod that hears or waits for the event name it alike, from
-/// the dependency's interface alone.
+/// the unit by its identity ([`unit_identity`]). The raising mod and every mod that
+/// hears or waits for the event name it alike, from the dependency's interface
+/// alone.
 pub fn mod_event_name(module: &str, unit: &str, event: &str) -> String {
-    let unit = unit.rsplit('.').next().unwrap_or(unit);
-    format!("{module}::{unit}.{event}")
+    format!("{}.{event}", unit_identity(module, unit))
 }
 
 /// The name a host event of the profile's `surface.events` is waited for under:
@@ -5619,7 +5629,7 @@ fn var_init(
                     e.range(),
                     format!("`{var}` starts empty, so say what it holds"),
                 )
-                .help("give it a type: `var queue: [Player] = []`"),
+                .help("give it a type: `var names: [string] = []`"),
             );
             return None;
         };

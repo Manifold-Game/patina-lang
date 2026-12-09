@@ -72,6 +72,12 @@ them: a mod it doesn't list is unknown (P0608).
 - A name two dependencies share is in scope from neither, and using it bare is an error
   where it is used (P0609). Say which by its mod: `beltworks.Speed.fast`,
   `beltworks.Pos(x: 1)`.
+- A dependency's unit is named by its mod the same way wherever code names a unit, and
+  reached on a carrier by that name: `needs belt: beltworks.Conveyor`,
+  `world.all(beltworks.Conveyor)`, `if let e: Entity with beltworks.Conveyor = x { …
+  e.beltworks.Conveyor.speed … }`. The bare name stays the mod's own: after `with
+  beltworks.Conveyor`, `e.Conveyor` is the mod's own `Conveyor`, which `e` isn't known
+  to carry (P0212 says which one the `with` names).
 - Code writes a mod's id with `_` for each `-` in it: `base-logic` is `base_logic`, since
   `-` is subtraction in code. A mod's name, its own or a dependency's, is reserved: no
   local, var, function or event takes it (P0232).

@@ -211,6 +211,22 @@ impl<'p> Words<'p> {
         self.0.word(role, neutral)
     }
 
+    /// A phrase a message says in the host's words beyond a noun ([`PHRASES`]): the
+    /// profile's phrase for `role`, else the core's neutral one, made of the host's
+    /// own nouns: "a node without one" on a host whose carrier is a `node`.
+    pub fn phrase(self, role: &str) -> String {
+        match self.0.word(role, "") {
+            "" => {}
+            own => return own.to_string(),
+        }
+        let carrier = a(self.noun("carrier"));
+        match role {
+            "carrier without" => format!("{carrier} without one"),
+            "carriers with" => format!("{carrier} that has one"),
+            _ => self.noun(role).to_string(),
+        }
+    }
+
     /// The surface marks the host writes after a `pub fn`'s line, each with whether
     /// losing it breaks a dependent ([`patina_host::surface::MarkDecl`]).
     pub fn fn_marks(self) -> impl Iterator<Item = (&'p str, bool)> {
@@ -314,6 +330,17 @@ pub const NOUNS: &[(&str, &str)] = &[
     ("held help", "hand them on, or burn them on purpose"),
     ("destroy help", "burn what it holds, or hand it on"),
 ];
+
+/// The phrases a core message completes with the host's own nouns where the host's
+/// profile doesn't give them ([`Words::phrase`]): each role's neutral phrase is
+/// made of the host's `carrier` noun, shown here for a host whose carrier is an
+/// `entity`. A host whose things are more particular says them whole.
+///
+/// | Role | Completes | Neutral | Manifold's |
+/// |---|---|---|---|
+/// | `carrier without` | "`x` might be …, which can't take a purse" (P0212, an `if let`'s name) | an entity without one | a dropped item or an arrow |
+/// | `carriers with` | "Add `with Purse` so this only runs for …" (P0212's help, a parameter) | an entity that has one | players carrying one |
+pub const PHRASES: &[&str] = &["carrier without", "carriers with"];
 
 /// `noun` with its article, as a message says it: "a unit", "an entity". A
 /// noun that starts with `u` takes "a" ("a unit"): a host whose noun is said

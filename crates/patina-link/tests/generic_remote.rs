@@ -302,9 +302,14 @@ impl Instance {
         }
     }
 
+    /// `unit` of the mod `things` attached to `handle`: kept under its identity
+    /// (`things::Health`), as the module names it to `load`, `save` and `all`.
     fn attach(&mut self, unit: &str, handle: u64) {
         let states = &mut self.store.data_mut().states;
-        states.insert((unit.into(), handle), Vec::new());
+        states.insert(
+            (patina_sema::unit_identity("things", unit), handle),
+            Vec::new(),
+        );
     }
 
     fn despawn(&mut self, handle: u64) {
@@ -316,7 +321,7 @@ impl Instance {
         self.store
             .data()
             .states
-            .contains_key(&(unit.into(), handle))
+            .contains_key(&(patina_sema::unit_identity("things", unit), handle))
     }
 
     fn run(&mut self, entry: &str, handle: u64) -> i64 {

@@ -6328,3 +6328,140 @@ ignored (stage 35's 608, this stage's naming test, and one more counted since); 
 `-D warnings` (`--all-targets`) on patina-sema, -link and -toy; `cargo fmt --all`;
 `split_tests --check`; `git diff --check`: clean. Manifold's side (its pin, its tests,
 the oracle) is in its `docs/proposals/2026-12-08-mod-event-waits.md`.
+
+### Stage 38: the core's names for units, and the host's words in P0212 (2026-12-08)
+
+Two findings from writing mods on the generic hosts. The owner asked for every
+language loose end to be closed before playtesting. Worked on `exp/core-names` (from
+`2e2848c6`), beside stage 36.
+
+**Finding 1: P0212 spoke Manifold.** `if let c: Entity with chimes.Bell = e` followed by
+`c.Bell` gave P0212 with "a dropped item or an arrow" and "players carrying one", on
+every host.
+
+- The two phrases are now profile roles, `carrier without` and `carriers with`
+  (`Words::phrase`, `surface::PHRASES`). Their neutral defaults are built from the
+  host's carrier noun: "an entity without one", "an entity that has one" (the net host
+  says "a node …"). The narrowing help names the host's carrier type
+  (`if let x: Spot with Bell = …`).
+- `c.Bell` after `with chimes.Bell` means the mod's own `Bell`, so the old message was
+  also wrong about the cause. P0212 now says `c` has `chimes.Bell`, which is not
+  `Bell`, and to write `c.chimes.Bell`.
+- The qualified checked form already worked for access (`c.chimes.Bell.ring()`); it is
+  the same path as `x.chimes.Bell?`. The reference (`modules.md`) now says how to write
+  it.
+- The game-words guard now reads prose: a string literal's words are counted against
+  `PROSE` (player, arrow, coin, creature, screen, team, realm, brain, loot, inventory,
+  mail, gizmo, brush), plurals too, `{placeholders}` skipped, as `prose:<word>` in the
+  allowlist. 19 remain, each named in the test's docs with its reason (examples in
+  the LSP's completions and the checker's help that a later pass can rename).
+  P0412, P0906 and P0920's examples were renamed here.
+- Found while writing the toy example: a narrowing's `with` on a host of singletons
+  reached the link and failed as a compiler bug (P0990). It asks what `x.Bell?` asks,
+  so it is now refused where `x.Bell?` is (P0984), for an `if let`, a loop's filter and
+  a match arm.
+
+**Finding 2: a unit's name on the wire was spelled as written.** The module named a
+unit to `guest.find.all`/`near`, `guest.instances.load`/`save` and the carrier check
+(`patina.has.<held>` through `load`) by its held name: `Bell`, or `bells.Bell` when the
+mod or another dependency also has a `Bell`.
+
+- **What the net host did before** (`conformance/net/mods_same_name`, three nodes:
+  `bells::Bell`, `chimes::Bell`, and one with both and the user's own `Bell`): it kept
+  each node's parts by bare name, dropping the mod. `world.all(Bell)` (the user's own)
+  found all 3 nodes, other mods' `Bell`s included; `world.all(bells.Bell)` and
+  `world.all(chimes.Bell)` found none; and `with chimes.Bell` was answered by whichever
+  mod's `Bell` the node carried. The program printed `own 3, bells 0, chimes 0` and
+  rang 900. It now prints `own 1, bells 2, chimes 2` and rings 342, on all three tiers.
+- **The fix:** every name the module hands its host of a unit is its identity,
+  `<mod>::<Unit>` (`patina_sema::unit_identity`; `UnitNames` in the generic link maps
+  each held name to it). The IR's entry names (`patina.query.unit.<held>`,
+  `patina.has.<held>`) stay held names; only the data passed to the host changes.
+- The toy's mods runner and the net host's runners (interpreter, wasm, and the test
+  component runner) key parts by identity (`Program::node_identities`). The link's
+  wasm test hosts do too.
+
+**Calls made:**
+
+1. **The phrases are profile roles with neutral defaults**, not more nouns. A noun
+   can't carry "a dropped item or an arrow"; a phrase role lets Manifold keep its
+   wording and every other host get the carrier's.
+2. **The guard counts prose by an exact list that only shrinks**, like game words. A
+   word list over literals is crude, but it fails on the leak this stage found, and the
+   allowlist names each remaining case.
+3. **A dependency's unit is reached by the name the `with` wrote.** `c.Bell` stays the
+   mod's own; the message points at `c.chimes.Bell`. Resolving `c.Bell` to the only
+   `Bell` the `with` names would make the bare name mean different units in different
+   places.
+4. **One canonical identity, `<mod>::<Unit>`, on every generic wire.** It is the
+   string the call ABI's `unit_id` already hashes and that `mod_event_name` builds
+   on, so a unit has one name across calls, events, finds and copies. A string, not
+   its hash: the WIT shapes stay `string`, a host can read it, and Bevy and the net
+   host already said `mod::Unit`. The host splits at `::`; it never matches a bare
+   name, so an unrelated mod's `Bell` is never taken for the dependency's.
+5. **Asking after another mod's unit uses that mod's identity.** A host keeps each
+   copy under its declaring mod, so `with chimes.Bell` asks after `chimes::Bell`.
+
+**Manifold** (patina-manifold, read only here):
+
+- Finding 2 doesn't reach it. Its backend maps `patina.query.unit.<held>` and
+  `patina.has.<held>` to `component_type(namespace, snake(local name))` with the
+  declaring mod's key namespace (`xcalls.rs` `foreign_has_fn`, `calling.rs`
+  `query_component_fn`, `decls.rs` `snake`), which is already canonical, and it doesn't
+  use `guest.find` or `guest.instances`.
+- Finding 1 changes its messages unless its profile says them. When it pins this core,
+  `crates/patina-manifold/prelude/surface.json`'s `words` needs
+  `"carrier without": "a dropped item or an arrow"` and
+  `"carriers with": "players carrying one"`. `db-tests/tests/coin.rs:220` expects the
+  second.
+
+**Bevy:** `HostState::owner_of` (`src/runtime/state.rs`) answered a dotted `mod.Name`,
+else the own script, else the first dependency offering the name. With this core it
+gets `mod::Unit`, so it becomes an exact lookup: split at `::`; the mod's own script
+when the mod is the calling mod and has it; the dependency of that name in `uses` when
+it offers it; nothing otherwise.
+Made in `patina-bevy` on `exp/agnostic-final` (`bcc669f`, plus `d636fc2` for the
+README's links; not pushed), pinned to `80f1d1eb`. `save` resolves the name the same
+way and keeps only the calling mod's own scripts. Its README's "Calls made" line says
+so.
+
+**Tests added:**
+
+- `conformance/net/mods_same_name`: three mods' `Bell`s on three nodes, found, checked
+  and called by each spelling; three tiers.
+- `conformance/mods/same_name`: the toy's own, `bells.Bell` and `chimes.Bell` as needs
+  and searches.
+- `patina-toy/tests/messages.rs`: P0212 in neutral words, and the sibling message
+  against `b.belts.Belt` (no error).
+- `patina-toy/tests/handle_waits.rs`: the narrowing refused (P0984) beside the handle
+  form.
+- `game_words`: what counts as prose.
+
+**Commits** (core, on `exp/core-names`, pushed for Bevy's pin): `5b2bad50` sema: P0212
+in the host's words, and which `with` a same-named unit means; `80f1d1eb` link: name a
+unit to its host by its identity; and this log (not pushed).
+
+**Verification:**
+
+- `cargo test --workspace --no-fail-fast` once, at the end: 611 passed, 0 failed, 1
+  ignored, including patina-fuzz's default bounded run.
+- While iterating: patina-link, -toy, -sema and -syntax whole; patina-net whole.
+- clippy `-D warnings` (`--all-targets`) on patina-sema, -link, -toy, -net, -syntax;
+  `cargo fmt --all`; `split_tests --check`; `git diff --check`: all clean.
+- Bevy on `80f1d1eb`: 68 passed, 0 failed, 4 ignored; clippy `-D warnings`
+  (`--all-targets`) and `cargo fmt --check` clean.
+
+**Core files touched** (for the merge with stage 36):
+
+- `patina-sema`: `check.rs` (P0212's messages, the sibling check, `local_part`,
+  `ask_carried` at the three narrowings, P0906/P0920 examples), `surface.rs`
+  (`Words::phrase`, `PHRASES`), `items.rs` (`unit_identity`, P0412's example),
+  `lib.rs`.
+- `patina-syntax/tests`: `game_words.rs`, `game_words.allow`.
+- `patina-link/src/generic`: `identity.rs` (new), `mod.rs`, `calls/mod.rs`, `find.rs`,
+  `keep.rs`, `remote.rs`, `link.rs`; its tests `generic_instances.rs`,
+  `generic_instance_tasks.rs`, `generic_remote.rs`.
+- `patina-toy`: `src/run/interp/mods.rs`; tests `messages.rs`, `handle_waits.rs`.
+- `patina-net`: `src/run/build.rs`, `interp.rs`, `wasm.rs`; `tests/support/component.rs`.
+- Docs: `hosts.md`, `reference/modules.md`, the toy's and the net host's READMEs and
+  WIT comments.

@@ -2554,6 +2554,8 @@ impl Cx<'_> {
         let mut out = Vec::new();
         for (w, at) in with {
             if self.attached_named(&w).is_some() || crate::items::host_part(self.cx.prelude, &w) {
+                // Asked of each item as `x.Bell?` asks it: refused where that is.
+                self.ask_carried(at, &w);
                 out.push(w);
             } else if self.cx.prelude.with_from_alias(t, &w) {
                 // Said at the alias.
@@ -3426,13 +3428,16 @@ impl Cx<'_> {
             }
             for (w, at) in self.cx.prelude.with_of(t) {
                 match self.attached_named(&w) {
+                    // Asked of the value as `x.Bell?` asks it: refused where that is.
                     Some(_) => {
+                        self.ask_carried(at, &w);
                         with_names.push(self.held(&w));
                         with.push(self.held(&w));
                     }
                     // A part of the engine's an entity may have (`Brain`): tested as
                     // a unit is, and reached as one [F12].
                     None if crate::items::host_part(self.cx.prelude, &w) => {
+                        self.ask_carried(at, &w);
                         with_names.push(w.clone());
                         with.push(w);
                     }
@@ -5248,7 +5253,7 @@ impl Cx<'_> {
                     range,
                     "an empty list says what it holds where it is kept",
                 )
-                .help("write the type: `var queue: [Player] = []`")
+                .help("write the type: `var names: [string] = []`")
             }));
             return error_expr(range);
         }
@@ -6227,6 +6232,12 @@ impl Cx<'_> {
             }
         };
         let known = self.known_units(with, at);
+        // Each asked of the value as `x.Bell?` asks it: refused where that is.
+        if known {
+            for w in with {
+                self.ask_carried(at, w);
+            }
+        }
         // An arm that is any entity at all takes whatever is left, as `else` does.
         let all = ty.is_carrier() && with.is_empty();
         let rest = arms.has_else || arms.inner_all;
@@ -10902,9 +10913,10 @@ impl Cx<'_> {
         {
             return;
         }
+        let carrier = self.carrier().name(&self.cx);
         self.report(diag(|| {
             Diagnostic::error("P0212", at, words).help(format!(
-                "Narrow it first: `if let x: Entity with {unit} = … {{ … }}`, and use `x`."
+                "Narrow it first: `if let x: {carrier} with {unit} = … {{ … }}`, and use `x`."
             ))
         }));
     }
@@ -10927,7 +10939,7 @@ impl Cx<'_> {
         while let Some((_, of)) = self.copies.iter().find(|(copy, _)| *copy == id) {
             id = *of;
         }
-        let Some((_, _, at)) = self.withs.iter().find(|(x, _, _)| *x == id).cloned() else {
+        let Some((_, with, at)) = self.withs.iter().find(|(x, _, _)| *x == id).cloned() else {
             return false;
         };
         let local = &self.locals[id.0 as usize];
@@ -10943,23 +10955,47 @@ impl Cx<'_> {
             Some((range, text)) => d.label(*range, text.clone()),
             None => d,
         };
-        if self.let_bound.contains(&id) {
-            let ty = local.ty;
-            let typed = ty.is_narrowed();
-            let words = noun_words(unit);
-            let written = if typed {
-                format!(" with {unit}")
-            } else {
-                format!(": {} with {unit}", ty.name(&self.cx))
-            };
+        // The `with` names another unit of the same name (`with chimes.Bell`, and
+        // `x.Bell` is the mod's own): the code means the one the `with` names, by
+        // the name it names it.
+        if let Some(had) = with
+            .iter()
+            .find(|w| *w != unit && local_part(w) == local_part(unit))
+        {
+            let had = had.replace('-', "_");
+            let holders = self.noun("holders");
             self.report(diag(|| {
                 labelled(
                     Diagnostic::error(
                         "P0212",
                         decl,
                         format!(
-                            "`{name}` might be a dropped item or an arrow, which can't take {words}."
+                            "`{name}` has `{had}`, which is not `{unit}`: two {holders} share the name"
                         ),
+                    )
+                    .help(format!(
+                        "Write `{name}.{had}` for the one the `with` names, as the `with` names it."
+                    )),
+                )
+            }));
+            return true;
+        }
+        if self.let_bound.contains(&id) {
+            let ty = local.ty;
+            let typed = ty.is_narrowed();
+            let words = noun_words(local_part(unit));
+            let written = if typed {
+                format!(" with {unit}")
+            } else {
+                format!(": {} with {unit}", ty.name(&self.cx))
+            };
+            let without = self.cx.prelude.words().phrase("carrier without");
+            self.report(diag(|| {
+                labelled(
+                    Diagnostic::error(
+                        "P0212",
+                        decl,
+                        format!("`{name}` might be {without}, which can't take {words}."),
                     )
                     .help(format!(
                         "Add `{}` so this only runs for things that have {unit}.",
@@ -10974,11 +11010,12 @@ impl Cx<'_> {
             }));
             return true;
         }
+        let with_one = self.cx.prelude.words().phrase("carriers with");
         self.report(diag(|| {
             labelled(
                 Diagnostic::error("P0212", decl, format!("`{name}` might not have a {unit}."))
                     .help(format!(
-                        "Add `with {unit}` so this only runs for players carrying one."
+                        "Add `with {unit}` so this only runs for {with_one}."
                     ))
                     .fix(
                         format!("Add with {unit}"),
@@ -13203,7 +13240,7 @@ impl Cx<'_> {
                 Diagnostic::error(
                     "P0920",
                     at,
-                    "a map takes its key alone, or its key and a default: `scores[team, or: 0]`",
+                    "a map takes its key alone, or its key and a default: `scores[name, or: 0]`",
                 )
             }));
             self.args_alone(Some(args));
@@ -13650,7 +13687,7 @@ impl Cx<'_> {
                     at,
                     format!("`{word}` through a key needs a default for a missing key"),
                 )
-                .help("give one: `scores[team, or: 0] += 1`")
+                .help("give one: `scores[name, or: 0] += 1`")
             }));
             return None;
         };
@@ -16710,6 +16747,12 @@ fn body_of(e: Expr, want: Ty) -> Expr {
 }
 
 /// A unit's name as words: `CoinPurse` is "coin purse", `Effects` "effects".
+/// A unit's name in its own mod: `Bell` of `chimes.Bell`, as the mod holds a
+/// dependency's unit whose name another has [X1].
+fn local_part(unit: &str) -> &str {
+    unit.rsplit('.').next().unwrap_or(unit)
+}
+
 fn noun_words(unit: &str) -> String {
     let mut out = String::new();
     for (i, c) in unit.chars().enumerate() {

@@ -80,6 +80,7 @@ mod events;
 mod faults;
 pub mod find;
 pub mod guest;
+mod identity;
 mod keep;
 pub mod ledger;
 mod link;
@@ -97,6 +98,7 @@ pub mod transactions;
 mod undo;
 
 pub use events::{EventsBetween, event_decoders, event_table_lines};
+pub use identity::UnitNames;
 pub use keep::InstanceCalls;
 pub use paused::TaskCalls;
 pub use payload::Payload;

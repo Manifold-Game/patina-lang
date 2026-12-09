@@ -23,7 +23,10 @@ The crate [`patina-net`](../../crates/patina-net) gives its bundle, backend and 
 A script's units are **parts** on **nodes**: a copy of each part on each node that
 carries it (`guest.instances`), so code reaches another node's parts
 (`if let d: Node with Door = n { d.Door.open() }`) and adds one (`n.add(Lamp)`), and
-finds every node that carries one (`world.all(Door)`, `guest.find.all`). A call onto
+finds every node that carries one (`world.all(Door)`, `guest.find.all`). The host knows
+each part by its identity, `<mod>::<Part>` (`bells::Bell`), which is how the module
+names one to `find.all` and `instances.load` whichever way the code wrote it, so two
+mods' `Bell`s are never mixed up (`conformance/net/mods_same_name`). A call onto
 another node's part is routed through the host (`guest.mods.call`), a run of its own on
 that node: it may wait, start a task and `emit` there, and a paused call may wait for
 another node's event (`wait d.Door.opened`), carried between the runs as an answer

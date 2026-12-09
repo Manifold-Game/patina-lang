@@ -173,7 +173,7 @@ impl Instance {
 
     fn attach(&mut self, handle: u64) {
         let states = &mut self.store.data_mut().states;
-        states.insert(("Beater".into(), handle), Vec::new());
+        states.insert(("beater::Beater".into(), handle), Vec::new());
     }
 
     fn run(&mut self, entry: &str, handle: u64) -> i64 {

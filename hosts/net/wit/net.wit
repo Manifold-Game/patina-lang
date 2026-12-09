@@ -33,7 +33,8 @@ interface batch {
 /// scripts never do.
 interface instances {
     /// The bytes of `unit`'s copy on `handle`: none when the node carries no such
-    /// part, an empty list when it was just added.
+    /// part, an empty list when it was just added. `unit` is the part's identity,
+    /// `<mod>::<Part>` (`bells::Bell`), here and in `save` and `find.all`.
     load: func(unit: string, handle: u64) -> option<list<u8>>;
     /// Keep `state` as `unit`'s copy on `handle`.
     save: func(unit: string, handle: u64, state: list<u8>);
@@ -53,8 +54,8 @@ interface tasks {
 
 /// Finding nodes. The module calls this; scripts never do.
 interface find {
-    /// Every node that carries the part `unit`, in the order they were made: what
-    /// `world.all(Door)` finds.
+    /// Every node that carries the part `unit` (its identity, `<mod>::<Part>`), in
+    /// the order they were made: what `world.all(Door)` finds.
     all: func(unit: string) -> list<u64>;
 }
 

@@ -34,7 +34,7 @@ use patina_wasm::abi::CoreSig;
 
 use super::paused::{self, Paused};
 use super::releases::{self, Releases};
-use super::{GenericBackend, guest};
+use super::{GenericBackend, UnitNames, guest};
 use crate::{carry, state};
 
 /// `patina.generic.state_load(unit, unit_len, handle) -> (some, bytes, len)`.
@@ -77,8 +77,9 @@ pub(super) enum Keeping<'a> {
     InModule(Kept, Option<&'a guest::Persist>, &'a Releases),
     /// In the host, by unit and handle; the run in progress written down in its
     /// [`Record`]. Each copy's bytes record the version they were kept at, when the
-    /// host releases builds over them ([`Releases::record`]).
-    ByHost(&'a InstanceCalls, Record, &'a Releases),
+    /// host releases builds over them ([`Releases::record`]). The host is handed
+    /// each unit by its identity (`names`).
+    ByHost(&'a InstanceCalls, Record, &'a Releases, &'a UnitNames),
 }
 
 /// The run record of a host that keeps instances: where the run in progress keeps
@@ -216,15 +217,17 @@ impl Started {
 }
 
 impl<'a> Keeping<'a> {
-    /// How `be` keeps state: in the host when it keeps instances, else in a kept
-    /// region of `m`'s memory (whose globals this makes).
+    /// How `be` keeps state: in the host when it keeps instances, each unit named
+    /// to it by its identity in `names`, else in a kept region of `m`'s memory
+    /// (whose globals this makes).
     pub(super) fn of(
         be: &'a GenericBackend,
         m: &mut Module,
         releases: &'a Releases,
+        names: &'a UnitNames,
     ) -> Keeping<'a> {
         match &be.instances {
-            Some(calls) => Keeping::ByHost(calls, Record { at: m.global(0) }, releases),
+            Some(calls) => Keeping::ByHost(calls, Record { at: m.global(0) }, releases, names),
             None => Keeping::InModule(
                 Kept {
                     limit: m.global(0),
@@ -253,7 +256,7 @@ impl<'a> Keeping<'a> {
     /// The host's calls and the run record, for a host that keeps instances.
     pub(super) fn by_host(&self) -> Option<(&'a InstanceCalls, Record)> {
         match self {
-            Keeping::ByHost(calls, record, _) => Some((calls, *record)),
+            Keeping::ByHost(calls, record, ..) => Some((calls, *record)),
             Keeping::InModule(..) => None,
         }
     }
@@ -285,7 +288,7 @@ impl<'a> Keeping<'a> {
             }
         };
         let releases = match self {
-            Keeping::ByHost(_, _, r) => Some(*r),
+            Keeping::ByHost(_, _, r, _) => Some(*r),
             Keeping::InModule(..) => None,
         };
         for (ci, (c, layout)) in units.iter().zip(layouts).enumerate() {
@@ -356,11 +359,11 @@ impl<'a> Keeping<'a> {
                 );
                 Started::default()
             }
-            Keeping::ByHost(_, record, _) => {
+            Keeping::ByHost(_, record, _, names) => {
                 let mut started = Started::default();
                 let rec = Record::open(b, units.len(), handle, tasks, record.at);
                 for (ci, c) in units.iter().enumerate().filter(|(_, c)| c.is_attached()) {
-                    let (name, len) = name_of(m, c);
+                    let (name, len) = name_of(m, names, c);
                     let r = b.call_fn(LOAD, vec![name, len, handle.clone()], &[ValTy::I32; 3]);
                     let f = frame(b, ci);
                     let has = b.bin32(BinOp::Ne, l(r[2]), i32c(0));
@@ -428,7 +431,7 @@ impl<'a> Keeping<'a> {
                 b.emit(Inst::SetGlobal(k.lo, l(blob)));
                 b.emit(Inst::SetGlobal(k.hi, l(q)));
             }
-            Keeping::ByHost(..) => {
+            Keeping::ByHost(.., names) => {
                 let Some(rec) = started.record else { return };
                 for &ci in started.carried.keys() {
                     let c = &units[ci];
@@ -442,7 +445,7 @@ impl<'a> Keeping<'a> {
                         paused,
                         tasks,
                     };
-                    save_changed(b, &saving, ci, c, f, name_of(m, c));
+                    save_changed(b, &saving, ci, c, f, name_of(m, names, c));
                 }
             }
         }
@@ -502,7 +505,7 @@ fn save_changed(
 ///   saved at the run's end.
 pub(super) fn flush_fns(
     m: &mut Module,
-    record: Record,
+    (record, names): (Record, &UnitNames),
     units: &[UnitSig],
     paused: Option<&Paused<'_>>,
 ) -> [Function; 2] {
@@ -528,7 +531,7 @@ pub(super) fn flush_fns(
             continue;
         }
         let f = frame(&mut b, ctx, ci);
-        let name = name_of(m, c);
+        let name = name_of(m, names, c);
         if paused.is_none() {
             save_changed(&mut b, &saving(Tasks::Own), ci, c, f, name);
             continue;
@@ -554,7 +557,7 @@ pub(super) fn flush_fns(
         if c.vars.is_empty() {
             continue;
         }
-        let (name, len) = name_of(m, c);
+        let (name, len) = name_of(m, names, c);
         let r = b.call_fn(LOAD, vec![name, len, handle.clone()], &[ValTy::I32; 3]);
         let has = b.bin32(BinOp::Ne, l(r[2]), i32c(0));
         let some_bytes = b.bin32(BinOp::And, l(r[0]), l(has));
@@ -757,10 +760,10 @@ fn kept_tasks(b: &mut FnBuilder, was: Local, was_len: Local) -> [Local; 2] {
     [at, n]
 }
 
-/// A unit's name, as data of the module.
-fn name_of(m: &mut Module, c: &UnitSig) -> (Operand, Operand) {
-    let d = m.data(c.name.clone().into_bytes());
-    (Operand::Data(d), i32c(c.name.len() as i32))
+/// One of the mod's own units, as the host knows it: its identity (`names`), as
+/// data of the module.
+fn name_of(m: &mut Module, names: &UnitNames, c: &UnitSig) -> (Operand, Operand) {
+    super::identity::data(m, &names.own(c))
 }
 
 /// [`LOAD`] and [`SAVE`]: the host's imports called the canonical ABI's way.
