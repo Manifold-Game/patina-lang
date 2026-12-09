@@ -21,7 +21,7 @@
 //! | Code | Refused | Where |
 //! |---|---|---|
 //! | P0980 | code that pauses (`wait`, `wait first`, a call of a function that waits) | the `wait` |
-//! | P0981 | a wait on an event, or on another carrier's event | the event |
+//! | P0981 | a wait on an event, on another carrier's event, or on another mod's | the event |
 //! | P0982 | `random(…)`, once nothing else is wrong with the call | the call |
 //! | P0983 | a conserved amount type, on a host that keeps no ledger | its declaration |
 //! | P0984 | a call into another mod | the function's name |
@@ -77,6 +77,14 @@ pub enum Lack {
     /// calls (the generic backend's `guest.mods.call`) runs it as a run of its own on
     /// that carrier.
     CarrierCallEffects,
+    /// A wait for another mod's event (`wait belt.carried`, `wait d.Door.opened` of
+    /// a dependency's unit), alone or as an arm of `wait first` (P0981), on a
+    /// backend that builds one ([`Limits::mod_event_waits`]): the host carries no
+    /// event from the raising mod's run to the waiting call. One that carries events
+    /// between mods and answers between runs (the generic backend's
+    /// `guest.mods.raise` and `guest.tasks.signals`) does: the raising run sends
+    /// the event on, and the waiting call listens for it.
+    ModEventWaits,
     /// A call into another mod of a function that waits (P0980): the callee's
     /// paused call answers later, in a run of its own, and the host carries no
     /// answer from that run to the caller's paused call (the generic backend's
@@ -163,6 +171,14 @@ pub struct Limits {
     pub lacks: BTreeSet<Lack>,
     /// Which persisted vars it keeps.
     pub persisted: Persisted,
+    /// Whether the backend builds a wait for another mod's event (`wait
+    /// belt.carried`, `wait d.Door.opened` of a dependency's unit). It must carry
+    /// the event from the raising mod's run to the waiting call, so a backend
+    /// builds one only by saying so: false, the default, refuses every such wait as
+    /// not built (P0820), Manifold's backend among them. The generic backend says
+    /// it does; where its host can't carry the event, the wait is
+    /// [`Lack::ModEventWaits`].
+    pub mod_event_waits: bool,
 }
 
 impl Limits {
@@ -315,6 +331,12 @@ pub fn refusal(lack: Lack, at: TextRange, what: &str) -> Option<Diagnostic> {
             format!("`if mod {what}` asks whether `{what}` is loaded, and this host doesn't say which mods are"),
         )
         .help("depend on the mod without `optional = true`, so it is always there"),
+        Lack::ModEventWaits => Diagnostic::error(
+            "P0981",
+            at,
+            format!("`{what}` is another mod's event, and this host carries no event from another mod's run to a paused call"),
+        )
+        .help("hear the event in a handler that sets a var, and `wait until` the var"),
         Lack::ModEvents => Diagnostic::error(
             "P0984",
             at,

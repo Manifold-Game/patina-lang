@@ -85,25 +85,29 @@ pub(super) fn link(be: &GenericBackend, input: &LinkInput<'_>) -> Result<Linked,
     // bodies'.
     let prints = guest::print_fns(&mut m, be.guest.print);
     m.functions.extend(prints);
+    let signals = be.tasks.as_ref().and_then(|t| t.signals.as_ref());
     let between = events::EventsBetween {
         mod_id: input.mod_id,
         foreign: input.foreign,
         carried: be.mods.raise.is_some(),
+        signals: signals.is_some(),
     };
     let mut events = Events::of(&mut m, units, &input.bodies, input.prelude, &between);
     m.functions.extend(events.emit_fns());
     m.functions.extend(events.nested_fns());
     m.functions.extend(events.decoders());
-    let signals = be.tasks.as_ref().and_then(|t| t.signals.as_ref());
     // A wait on another carrier's event waits for a signal, on a host that keeps
     // instances and carries answers ([`paused`]'s `waits`).
     let carrier_keys = match (keeping.by_handle(), signals) {
         (true, Some(_)) => events.carrier_waits(&m),
         _ => Vec::new(),
     };
+    // A wait for a dependency's event waits for the signal its raising run sends.
+    let mod_keys = events.mod_wait_keys();
     // Code that waits for another mod's call waits for its answer's key, and one
-    // that waits on another carrier's event for that carrier's signal.
-    let answers = scan::module_calls(&m, task_rt::ON_SIGNAL) || !carrier_keys.is_empty();
+    // that waits on another carrier's event, or another mod's, for its signal.
+    let signalled = !carrier_keys.is_empty() || !mod_keys.is_empty();
+    let answers = scan::module_calls(&m, task_rt::ON_SIGNAL) || signalled;
     let mut paused = Paused::of(
         &mut m,
         be.tasks.as_ref(),
@@ -115,11 +119,16 @@ pub(super) fn link(be: &GenericBackend, input: &LinkInput<'_>) -> Result<Linked,
         answers,
     )?;
     // A host that sends gone notices ends a wait on a carrier that goes away.
-    let gone = !carrier_keys.is_empty() && be.instances.as_ref().is_some_and(|i| i.gone);
+    let gone = signalled && be.instances.as_ref().is_some_and(|i| i.gone);
     if let Some(p) = paused.as_mut() {
         p.carrier_keys.clone_from(&carrier_keys);
+        p.mod_keys.clone_from(&mod_keys);
         p.gone = gone;
     }
+    // A run sends on a carrier's key what some pause waits for there: its own
+    // units' events waited for on another carrier, and every event it tells other
+    // mods, which theirs may wait for.
+    let sends_events = signalled || events.tells_waiters();
     // What an upgrade reads of an older copy: from the host's store, or from the
     // copy the run loaded, whose layout depends on whether the mod's code waits.
     let copy_at = keeping.by_host().map(|(_, record)| releases::CopyAt {
@@ -147,7 +156,8 @@ pub(super) fn link(be: &GenericBackend, input: &LinkInput<'_>) -> Result<Linked,
     let carriers = be.mods.call.is_some() && keeping.by_handle();
     let place = RunPlace {
         ctx: be.mods.call.is_some().then(|| m.global(0)),
-        handle: (carriers || !carrier_keys.is_empty()).then(|| [m.global(0), m.global(0)]),
+        handle: (carriers || (signalled && keeping.by_handle()))
+            .then(|| [m.global(0), m.global(0)]),
     };
     let abi = calls::CallAbi {
         mod_id: input.mod_id,
@@ -186,7 +196,7 @@ pub(super) fn link(be: &GenericBackend, input: &LinkInput<'_>) -> Result<Linked,
     m.functions.extend(waiting);
     // Sent by the end of a task that answers, and by a run whose unit raises an
     // event waited for on another carrier.
-    let sends = scan::module_calls(&m, calls::SIGNAL) || !carrier_keys.is_empty();
+    let sends = scan::module_calls(&m, calls::SIGNAL) || sends_events;
     if let (Some(s), true) = (signals, sends) {
         m.functions.push(paused::signal_fn(s));
         m.imports.push(s.send.import());
@@ -293,7 +303,7 @@ pub(super) fn link(be: &GenericBackend, input: &LinkInput<'_>) -> Result<Linked,
     // A var that holds an entity keeps the host's handle as it is.
     let kept = remote::kept_carrier_fns(&m);
     m.functions.extend(kept);
-    let placed = place.functions(&m, !carrier_keys.is_empty(), gone);
+    let placed = place.functions(&m, sends_events, gone);
     m.functions.extend(placed);
     let (glue, imports) = calls::glue_fns(&m, &be.mods);
     m.functions.extend(glue);

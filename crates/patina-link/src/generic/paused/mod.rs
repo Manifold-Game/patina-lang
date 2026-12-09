@@ -182,6 +182,9 @@ pub(super) struct Paused<'a> {
     /// The events the mod's code waits for on another carrier, by key ([`waits`]):
     /// none unless the host keeps instances and carries answers.
     pub(in crate::generic) carrier_keys: Vec<i64>,
+    /// The dependencies' events the mod's code waits for, by key ([`waits`]): none
+    /// unless the host carries events between mods and answers.
+    pub(in crate::generic) mod_keys: Vec<i64>,
     /// Whether the host sends a carrier's gone notice to the calls waiting on its
     /// events (`guest.instances.gone`): a resume that notice made finds the
     /// carrier gone ([`again`]).
@@ -294,6 +297,7 @@ impl<'a> Paused<'a> {
             answers,
             current: m.global(0),
             carrier_keys: Vec::new(),
+            mod_keys: Vec::new(),
             gone: false,
         }))
     }
@@ -313,7 +317,12 @@ impl<'a> Paused<'a> {
         );
         out.extend(crate::tasks::race_runtime(self.state));
         if self.events.is_some() {
-            out.extend(waits::runtime(m, self.state, &self.carrier_keys));
+            let keys = waits::Across {
+                carriers: &self.carrier_keys,
+                mods: &self.mod_keys,
+                by_handle: self.by_handle,
+            };
+            out.extend(waits::runtime(m, self.state, &keys));
             out.push(waits::deliver(self));
         }
         if let Some(signals) = self.answers {

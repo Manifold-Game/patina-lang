@@ -110,6 +110,7 @@ fn the_backend_says_what_it_cant_carry() {
         Lack::Conserved,
         Lack::ModCalls,
         Lack::ModEvents,
+        Lack::ModEventWaits,
         Lack::OtherCarriers,
         Lack::Finding,
         Lack::FindingNear,
@@ -122,6 +123,10 @@ fn the_backend_says_what_it_cant_carry() {
     assert!(
         !limits.lacks(Lack::Printing),
         "the host names `guest.print`"
+    );
+    assert!(
+        limits.mod_event_waits,
+        "the backend builds a wait for another mod's event, where its host carries it"
     );
     assert_eq!(limits.persisted, Persisted::Nothing);
     assert_ne!(limits.persisted, Persisted::Only(Ty::Int));

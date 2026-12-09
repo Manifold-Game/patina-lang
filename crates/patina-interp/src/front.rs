@@ -386,12 +386,25 @@ fn typed(
         &mut ModSigs::new(&prelude, assets, &mut units, &[], &mut memory),
         &mut diagnostics,
     );
-    patina_sema::items::mark_waits(&mut units);
-    patina_sema::items::waiting_timers(&mut units);
     patina_sema::items::placed_things(&prelude, &mut units);
     for (_, d) in patina_sema::items::event_values(&prelude, &mut units) {
         diagnostics.push(d);
     }
+    // Which functions wait, through a handle too, as the database works it out
+    // ([`patina_sema::waits::settle`]).
+    patina_sema::waits::settle(&mut units, |units, ci, fi| {
+        let file = |_: &str| ast::SourceFile::cast(&parse.tree);
+        let syntax = patina_sema::runs::fn_syntax(&units[ci], fi, prelude.words(), file)?;
+        let cx = CheckCx {
+            units,
+            prelude: &prelude,
+            assets,
+            conserved: &conserved,
+            dialect,
+        };
+        Some(check_body(cx, ci, syntax).body)
+    });
+    patina_sema::items::waiting_timers(&mut units);
     for (_, d) in patina_sema::items::trait_waits(&prelude, &units) {
         diagnostics.push(d);
     }

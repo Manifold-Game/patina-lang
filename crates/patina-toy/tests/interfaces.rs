@@ -244,6 +244,48 @@ fn a_call_of_another_toolchains_waiting_function_is_the_hosts_to_allow() {
 }
 
 #[test]
+fn a_wait_for_another_mods_event_is_the_hosts_to_allow() {
+    // The toy carries events between mods and answers between runs, so a wait for a
+    // dependency's event checks, alone and as an arm of `wait first`; a host without
+    // either refuses it at the event (P0981).
+    let (belts, door) = (
+        "pub actor Belt {
+    pub event carried(load: int)
+}
+",
+        "actor Door {
+    needs belt: Belt
+    var seen = 0
+
+    fn watch() {
+        seen += wait belt.carried
+        let how = wait first {
+            belt.carried => 1
+            2s => 2
+        }
+    }
+}
+",
+    );
+    let found = dependent(belts, door);
+    assert!(found.is_empty(), "{found:?}");
+    for lines in [support::toy::SIGNAL_LINES, support::toy::EVENT_LINES] {
+        let found = dependent_on(support::toy::toy_without(lines), belts, door);
+        assert!(
+            found.len() == 2 && found.iter().all(|f| f.starts_with("P0981")),
+            "{found:?}"
+        );
+    }
+    // A backend that doesn't say it builds the wait (Manifold's) refuses it as not
+    // built, whatever its host carries.
+    let found = dependent_on(support::toy::toy_without_mod_event_waits(), belts, door);
+    assert!(
+        found.len() == 2 && found.iter().all(|f| f.starts_with("P0820")),
+        "{found:?}"
+    );
+}
+
+#[test]
 fn another_toolchains_unit_may_offer_a_trait_it_keeps_whole() {
     let fast = "pub trait Fast {
     fn fast() -> int

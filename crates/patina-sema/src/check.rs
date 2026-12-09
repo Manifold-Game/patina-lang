@@ -15833,8 +15833,15 @@ impl Cx<'_> {
             _ => None,
         };
         let (w, gives, owner) = found?;
-        // Another mod's event is raised under its own key, which a wait doesn't
-        // name yet; a block's code has no entity to wait on (PROVISIONAL).
+        // Another mod's event: waited for by the name it crosses between mods
+        // under, where the backend builds such a wait ([`Cx::mod_event_wait`]).
+        if let Some(c) = owner
+            && let Some(module) = &c.foreign
+            && self.cx.prelude.limits.mod_event_waits
+        {
+            return Some(self.mod_event_wait(w, gives, module, &c.name, e));
+        }
+        // Elsewhere it isn't built; a block's code has no entity to wait on.
         if let Some(c) = owner
             && c.foreign.is_some()
         {
@@ -15844,7 +15851,7 @@ impl Cx<'_> {
                 Diagnostic::error(
                     "P0820",
                     range,
-                    format!("waiting for an event of `{name}`, another mod's {holder}, isn't built in this compiler"),
+                    format!("waiting for an event of `{name}`, another mod's {holder}, isn't built for this host"),
                 )
                 .help("hear it with a handler instead: `on …`")
             }));
@@ -15862,6 +15869,30 @@ impl Cx<'_> {
             return Some(Err(()));
         }
         Some(Ok((w, gives)))
+    }
+
+    /// A wait for event `w` of `unit`, another mod's (`module`'s) unit: named as the
+    /// event crosses between mods ([`crate::items::mod_event_name`]), which the
+    /// raising mod's run sends it on and the dependent's wait listens for; refused
+    /// where the host carries no event between mods to a paused call
+    /// ([`crate::limits::Lack::ModEventWaits`]).
+    fn mod_event_wait(
+        &mut self,
+        mut w: EventWait,
+        gives: Ty,
+        module: &str,
+        unit: &str,
+        e: ast::Expr<'_>,
+    ) -> Result<(EventWait, Ty), ()> {
+        // A raise's name ends in its event's (`game:belt.carried`).
+        let event = w.name.rsplit('.').next().unwrap_or_default().to_string();
+        let name = crate::items::mod_event_name(module, unit, &event);
+        w.decoder.clone_from(&name);
+        w.name = name;
+        match self.lacks(crate::limits::Lack::ModEventWaits, e.range(), &e.0.text()) {
+            true => Err(()),
+            false => Ok((w, gives)),
+        }
     }
 
     /// `wait e`, asked of the host's dialect before the core reads `e` as an event

@@ -1497,9 +1497,6 @@ impl Db {
         );
         // Bodies: checked per handler and function, reused when neither the body nor
         // the mod's signatures changed.
-        // Which functions wait: theirs and their callers' [M3].
-        patina_sema::items::mark_waits(&mut units);
-        patina_sema::items::waiting_timers(&mut units);
         // Which settings point at a placed thing carrying one of the mod's
         // units [M1].
         patina_sema::items::placed_things(&prelude, &mut units);
@@ -1507,6 +1504,26 @@ impl Db {
         for (file, d) in patina_sema::items::event_values(&prelude, &mut units) {
             diagnostics.push(d.in_file(&file));
         }
+        // Which functions wait: theirs and their callers' [M3], through a handle
+        // too, which the signatures alone can't say: a function that calls one is
+        // checked here to learn whose function it calls ([`patina_sema::waits`]).
+        // Its check is checked again below with every function's waits known.
+        patina_sema::waits::settle(&mut units, |units, ci, fi| {
+            let file = |path: &str| {
+                let (_, _, parse) = parsed.iter().find(|(p, ..)| p == path)?;
+                ast::SourceFile::cast(&parse.tree)
+            };
+            let syntax = patina_sema::runs::fn_syntax(&units[ci], fi, prelude.words(), file)?;
+            let cx = CheckCx {
+                units,
+                prelude: &prelude,
+                assets: &self.assets,
+                conserved: &conserved,
+                dialect: self.backend.dialect(),
+            };
+            Some(check_body(cx, ci, syntax).body)
+        });
+        patina_sema::items::waiting_timers(&mut units);
         // A trait's function can't [X3].
         for (file, d) in patina_sema::items::trait_waits(&prelude, &units) {
             diagnostics.push(d.in_file(&file));

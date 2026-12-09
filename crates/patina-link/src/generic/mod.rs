@@ -316,8 +316,10 @@ pub(super) struct Declared<'a> {
 /// `guest.persist` loads, and none without it. Calls into another mod without
 /// `guest.mods.call`, `if mod` without `guest.mods.loaded`, finding what offers a
 /// trait without `guest.mods.things`, hearing another mod's event without
-/// `guest.mods.raise`, and calling another mod's function that waits without
-/// `guest.tasks.signals`. The checker refuses each where it is written,
+/// `guest.mods.raise`, and calling another mod's function that waits, or waiting
+/// for another mod's event, without `guest.tasks.signals` (the latter also without
+/// `guest.mods.raise`). It builds waits for another mod's event
+/// ([`Limits::mod_event_waits`]). The checker refuses each where it is written,
 /// so none reaches [`link`] as its refusal.
 pub(super) fn limits(d: &Declared<'_>) -> Limits {
     let mut lacks: BTreeSet<Lack> = [Lack::KeptVars].into();
@@ -351,6 +353,9 @@ pub(super) fn limits(d: &Declared<'_>) -> Limits {
             Lack::CarrierCallWaits,
         ),
         (!d.instances || !d.signals, Lack::CarrierEventWaits),
+        // A wait for another mod's event is woken by what the raising mod's run
+        // sends on (`events`): the host carries events between mods, and answers.
+        (d.mods.raise.is_none() || !d.signals, Lack::ModEventWaits),
         (d.calls.print.is_none(), Lack::Printing),
         // An older copy is what the store kept of a unit's persisted vars, which
         // a module of singletons loads, or a copy a host of instances keeps and
@@ -370,7 +375,11 @@ pub(super) fn limits(d: &Declared<'_>) -> Limits {
         (None, false) => Persisted::Nothing,
         (Some(p), false) => Persisted::Only(p.ty),
     };
-    Limits { lacks, persisted }
+    Limits {
+        lacks,
+        persisted,
+        mod_event_waits: true,
+    }
 }
 
 impl HostBackend for GenericBackend {

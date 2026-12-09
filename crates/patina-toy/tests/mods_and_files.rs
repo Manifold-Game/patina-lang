@@ -3,6 +3,8 @@
 //! surface, and a mod of several files, as the toy's build makes them.
 
 mod support {
+    // Each test target uses only some of the shared support.
+    #[allow(dead_code)]
     pub mod toy;
 }
 

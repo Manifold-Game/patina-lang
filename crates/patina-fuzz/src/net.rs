@@ -16,8 +16,7 @@
 //! A program of several parts may be written as several mods instead
 //! ([`Program::mods`]): part `k` in mod `m<k>`, which uses the mods of the parts after
 //! it, so it names them by their mod (`world.all(m2.P2)`); its handlers and waiters
-//! then call only its own part and those after it, and wait only for its own part's
-//! events (another mod's part's isn't built, P0820).
+//! then call, and wait for the events of, only its own part and those after it.
 //!
 //! [`transcripts`] runs a program on the interpreter, wasmi and wasmtime, as the net
 //! conformance does, and requires one transcript.
@@ -407,8 +406,8 @@ pub fn program(r: &mut Rng) -> Program {
                 let kind = from + r.index(count - from);
                 let then = match r.below(3) {
                     0 => Then::Slow(kind, r.index(places)),
-                    // Waiting for another mod's part's event isn't built (P0820).
-                    1 => Then::Event(if mods { k } else { kind }, r.index(places)),
+                    // Of its own mod's part or a dependency's, as `kind` is.
+                    1 => Then::Event(kind, r.index(places)),
                     _ => Then::Done,
                 };
                 Waiter {

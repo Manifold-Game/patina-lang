@@ -838,6 +838,21 @@ other mod that hears it, each a run of its own; what those runs raise joins the 
 the queue. What an undone transaction raised is dropped with it. Without `raise` and
 `hear`, a handler of another mod's event is refused at the event (P0984).
 
+A mod may also **wait** for a dependency's event (`wait vault.paid`, or `wait
+d.Vault.paid` on an entity value) when the host carries answers between runs too
+(`guest.tasks.signals`, [Waiting calls between mods](#waiting-calls-between-mods)).
+The raising mod can't know which of the mods built against it wait, so its run sends
+each event it tells other mods twice: to `raise`, and with the same bytes to `send`,
+on the key `patina_ir::carrier_event_key(handle, id)` (the carrier the event is about,
+0 on a host of singletons, and the event's id). A waiting call listens for that key,
+on its own carrier for a need's event and on the entity's for one on an entity value;
+the host hands the answer to each handle that listens, as any answer, and drops it
+when none does. So nothing new is declared: a host with `raise`, `hear` and `signals`
+wakes the wait, and one without them refuses it at the event (P0981). The wait hears
+what is sent after it began: an event raised by a call it made just before, in its own
+run, comes after that run, so it wakes the wait. A wait on an entity value's event
+also listens for the carrier's gone notice ([Paused calls](#paused-calls)).
+
 ### Waiting calls between mods
 
 A mod may call a dependency's function that waits (`let total = belt.haul(3)`, where
@@ -925,8 +940,9 @@ is the full case: a dialect of its game rules and a backend of its own.
 Each of these the checker refuses where a script writes it, with its own code, so a
 script that checks links:
 
-- wait on any event without `guest.tasks`, or on an event of another carrier's unit
-  without `guest.instances` and `guest.tasks.signals` (P0981);
+- wait on any event without `guest.tasks`, on an event of another carrier's unit
+  without `guest.instances` and `guest.tasks.signals`, or on another mod's event
+  without `guest.mods.raise` and `guest.tasks.signals` (P0981);
 - reach another mod's code without `guest.mods.call`, ask `if mod` of an optional
   dependency without `guest.mods.loaded`, or, without `guest.instances`, reach another
   carrier's unit (P0984);

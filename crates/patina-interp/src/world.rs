@@ -214,6 +214,12 @@ pub struct Stub<'h> {
     /// ([`patina_ir::carrier_gone_key`]), and the resume it makes finds that carrier
     /// gone, as the generic backend's does. False by default.
     pub gone: bool,
+    /// The keys of the dependencies' events this world's code waits for: a wait for
+    /// one waits for the signal the raising mod's run sends on the carrier it is
+    /// about ([`patina_ir::carrier_event_key`]: the entity named, else this world's
+    /// carrier, 0 on a host of singletons), as the generic backend's does. Empty
+    /// by default.
+    pub mod_waits: std::collections::BTreeSet<i64>,
 }
 
 impl Stub<'_> {
@@ -225,7 +231,18 @@ impl Stub<'_> {
     /// The key a pause waits on for event `key` about the entity of lasting id `on`:
     /// that carrier's signal, when this world is one carrier of many and `on` is
     /// another; else none, and the event's own.
+    /// A wait for a dependency's event ([`Stub::mod_waits`]) always waits for a
+    /// signal, on the carrier it is about.
     fn carrier_key(&self, on: i64, key: i64) -> Option<i64> {
+        if self.mod_waits.contains(&(key & i64::MAX)) {
+            let own = self.carrier.unwrap_or(0);
+            let about = if on == 0 || self.carrier.is_none() {
+                own
+            } else {
+                on
+            };
+            return Some(patina_ir::carrier_event_key(about, key));
+        }
         let h = self.carrier?;
         (on != 0 && on != h).then(|| patina_ir::carrier_event_key(on, key))
     }
@@ -825,6 +842,7 @@ impl<'m> World<'m> {
             calls: None,
             carrier: None,
             gone: false,
+            mod_waits: Default::default(),
         };
         let mut m = Machine::new(&c.module, stub);
         m.host.heap = m.heap_base();

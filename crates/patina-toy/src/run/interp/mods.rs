@@ -58,6 +58,9 @@ pub struct Crossing {
     pub told: BTreeMap<String, u64>,
     /// Each of another mod's events it hears, by id: its name and its values' types.
     pub heard: BTreeMap<u64, (String, Vec<Ty>)>,
+    /// The keys of another mod's events its code waits for
+    /// ([`patina_interp::world::Stub::mod_waits`]).
+    pub waits: BTreeSet<i64>,
 }
 
 /// One mod of several, lowered for this tier.
@@ -121,11 +124,12 @@ pub fn compile_mod_for(analysis: &Analysis, instances: bool) -> Result<ModCode, 
             .lacks(patina_sema::limits::Lack::TraitsNear),
     };
     let mut table = abi.table(&c.module);
-    // The toy carries events between mods (`guest.mods.raise`).
+    // The toy carries events between mods (`guest.mods.raise`), and answers.
     let between = patina_link::generic::EventsBetween {
         mod_id: &analysis.mod_id,
         foreign,
         carried: true,
+        signals: true,
     };
     (table.raises, table.hears) =
         patina_link::generic::event_table_lines(&c.prelude, units, &between);
@@ -133,11 +137,12 @@ pub fn compile_mod_for(analysis: &Analysis, instances: bool) -> Result<ModCode, 
     c.module.functions.extend(fs);
     let waiting = calls::waiting_fns(&c.module, &analysis.mod_id, units, true, instances);
     c.module.functions.extend(waiting);
+    let decoders = patina_link::generic::event_decoders(&c.module, units, foreign, &c.prelude);
+    c.module.functions.extend(decoders);
+    let mut crossing = crossing(analysis, &c, &table);
+    crossing.waits = mod_waits(&c.module, foreign);
     c.units.truncate(own);
     c.layouts.truncate(own);
-    let decoders = patina_link::generic::event_decoders(&c.module, &c.units, &c.prelude);
-    c.module.functions.extend(decoders);
-    let crossing = crossing(analysis, &c, &table);
     Ok(ModCode {
         id: analysis.mod_id.clone(),
         compiled: c,
@@ -174,6 +179,25 @@ fn crossing(analysis: &Analysis, c: &Compiled, table: &CallTable) -> Crossing {
         let name = patina_sema::raise_name(&c.prelude, &held.name, event);
         let values = e.params.iter().map(|(_, t)| *t).collect();
         out.heard.insert(h.event, (name, values));
+    }
+    out
+}
+
+/// The keys of the dependencies' (`foreign`) events the code of `m` waits for: the
+/// hash of each one's name ([`patina_sema::mod_event_name`]) its waits read it by.
+fn mod_waits(m: &patina_ir::Module, foreign: &[patina_sema::UnitSig]) -> BTreeSet<i64> {
+    let waited = patina_link::scan::called_with_prefix(m, patina_ir::lower::task_rt::EVENT_TAKE);
+    let mut out = BTreeSet::new();
+    for c in foreign {
+        let Some(module) = c.foreign.as_deref() else {
+            continue;
+        };
+        for e in &c.events {
+            let name = patina_sema::mod_event_name(module, &c.name, &e.name);
+            if waited.contains(&name) {
+                out.insert(patina_host::fnv1a(name.as_bytes(), patina_host::FNV_OFFSET) as i64);
+            }
+        }
     }
     out
 }
@@ -243,7 +267,7 @@ impl<'c> InterpMods<'c> {
                 .map(|(i, code)| {
                     let mut w =
                         Interp::on(&code.compiled, host.clone(), i, &code.id, &Profile::toy());
-                    w.crossing = code.crossing.clone();
+                    w.cross(&code.crossing);
                     answer_through(&mut w, me);
                     w.load_saved();
                     RefCell::new(w)
@@ -486,7 +510,7 @@ fn carrier_world<'c>(
     carries: &Rc<BTreeMap<u64, BTreeSet<String>>>,
 ) -> Interp<'c> {
     let mut w = Interp::on(&code.compiled, host.clone(), i, &code.id, profile);
-    w.crossing = code.crossing.clone();
+    w.cross(&code.crossing);
     w.carried = Some(mine);
     answer_through(&mut w, me);
     let stub = &mut w.world.m.host;

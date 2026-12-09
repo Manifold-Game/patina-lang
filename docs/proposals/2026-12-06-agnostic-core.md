@@ -6132,3 +6132,164 @@ engine reads changed, so no protocol bump.
   Manifold commit that pins `20d74f44` is pushed; moving the core alone would build two
   copies of each core crate in the engine.
 - *Bevy's pin* (`a366c3a2`): another agent works in that checkout.
+
+### Stage 35: waits through a handle, and waits for another mod's event (2026-12-08)
+
+Two gaps in the core's handling of waits, found while building mods on the Bevy host
+(stage 33). The owner asked for every language loose end to be closed before
+playtesting. Worked on `exp/bevy-mods` (from `a366c3a2`), beside stage 32, which
+changes the wire reader and the cell codecs elsewhere.
+
+**Gap 1: a call that waits through a handle.** Whether a function waits is part of its
+signature, settled before any body is checked, from the calls each body makes as
+written. A call through a value (`if let b = e.Bell? { b.toll(3) }`, or a var that
+keeps a handle) names no unit, so it was never counted. A `start` of its caller gave
+P0813, a direct call trapped, and the checked form (`bell.Bell.toll(3)`) worked.
+
+- The wait analysis moves out of `items.rs` into its own module, `patina_sema::waits`.
+  A written call is `CallTo::Own`, `Named` (a need, or a unit by its name), or
+  `Through` (a call on a value: only the body's check knows whose function it is).
+- `waits::settle` works out a first answer from the written calls. A function that
+  doesn't wait by them, but calls through a value some attached unit's function of
+  that name that may wait, is **open**. Only the open functions are checked early;
+  their typed calls (`Call`, `RemoteCall`) replace the guess, and the answer is worked
+  out again. A function's calls never depend on which functions wait, so one round
+  settles all, and a mod with no open function checks nothing early.
+- The database (`patina-db`) and the interpreter's front end both call it after
+  placed things and event values are known (both moved before it), with
+  `runs::fn_syntax` finding a function's body.
+- The handle form and the checked form are now allowed and refused in the same
+  places, with the same codes: `start` takes the function, a handler that makes the
+  call runs as a task, and a function that can fail and a `defer` refuse either.
+
+**Gap 2: a wait for another mod's event** (`wait belt.carried` of a need from a mod it
+uses, `wait d.Door.opened` of that mod's unit on an entity value) was P0820, not
+built. It now builds on the generic path, so the toy, the net host and Bevy run it.
+
+- **No new host capability.** A host that carries events between mods
+  (`guest.mods.raise`, `hear`) and answers between runs (`guest.tasks.signals`) has
+  everything the wait needs. Without both, the wait is `Lack::ModEventWaits`
+  (P0981), refused at the event.
+- **The checker.** `Limits::mod_event_waits` says a backend builds the wait. It is
+  false by default, so Manifold's backend keeps P0820 (the owner's O4 decision of
+  2026-12-04; patina-manifold's `p0820_a_wait_for_a_dependencys_event` stands), and
+  the generic backend sets it. The wait is named as the event crosses between mods,
+  `patina_sema::mod_event_name`: `<mod>::<Unit>.<event>`, whose FNV-1a hash is the
+  event's id, from the dependency's interface alone.
+- **The raising side.** The raising mod can't know which mods built against it wait
+  for which of its events. So each event it tells other mods is also sent, with the
+  same bytes, on `carrier_event_key(handle, id)`: the carrier it is about (0 on a
+  host of singletons) and the event's id. The host hands it to each handle that
+  listens, and drops it when none does.
+- **The waiting side.** The pause listens on that key (`paused::waits`,
+  `signal_or_own`): about the entity named, else its own carrier. A wait on an entity
+  value also listens for that carrier's gone notice. Decoders are made for the
+  dependencies' events the code waits for (`event_decoders` now takes them).
+- **The interpreter tier** mirrors both sides: patina-interp's `Stub::mod_waits`, and
+  the toy's mods runner, which sends the answer beside the raise.
+- **Timing.** The event reaches the waiting call after the raising run ends, so the
+  wait hears what is sent after it began. That includes an event raised by a call the
+  waiting code made just before the wait, in its own run: it comes after that run.
+  `waits-and-tasks.md` says so.
+
+**Calls made:**
+
+1. **Check only the open functions early**, not every body twice. The written calls
+   settle most functions; only a function whose answer a call through a value could
+   change is checked, and its result is not kept, since the early check's signatures
+   may still change. The open set is a sure answer against a guess, so a mod
+   without such calls pays nothing.
+2. **The calls a check found replace the guess for that function only.** Other
+   functions keep their named edges, which are exact.
+3. **Send on the raising side, rather than enter waiters from `hear`.** A waiter-side
+   design would need the host to enter every mod that waits about the handle. Bevy's
+   `hear` enters only mods with a handler there, and the brief forbade changing
+   Bevy's source. Sending on the raising side reuses the answer path every host
+   already has. The cost is one `send` for each event told to other mods, made only
+   on a host with signals, and dropped when nobody listens.
+4. **Manifold keeps P0820, by a flag that defaults to false.** A backend says it
+   builds the wait; the checker never assumes it. P0820's entry now lists every case
+   it refuses (another mod's event where the backend doesn't build the wait, a placed
+   thing's event, an unlisted host part's event, a block's code). No toy example: the
+   toy and the net host build the first and have none of the rest.
+5. **The event's name across mods is its id's spelling**, so the raiser's id and the
+   waiter's key agree with no table between them.
+6. **The net fuzz campaign waits for its dependencies' events too** (`Then::Event` of
+   any part the mod may reach), where it waited only for its own.
+
+**Tests added:**
+
+- `patina-sema` unit tests for the written calls (`waits_test`).
+- `patina-net/tests/handle_waits.rs`: five programs, the handle form against the
+  checked form, with the database and the front end agreeing.
+- `patina-toy/tests/handle_waits.rs`: the toy refuses both forms (P0984) and no
+  P0813.
+- `conformance/net/carrier_wait_handle`: started, a handler's task, a kept var; three
+  tiers.
+- `conformance/mods/wait_event`: toy, three tiers.
+- `conformance/net/mods_wait_event`: a need, an entity value, `wait first`, a node
+  gone; three tiers.
+- `patina-toy/tests/interfaces.rs`: P0981 without signals or raise, P0820 on a backend
+  that doesn't build the wait.
+- `generic_limits`: the lack and the flag.
+
+**Commits** (core, on `exp/bevy-mods`, not pushed): `2732763f` sema: a call that waits
+through a handle makes its caller wait; `a1da4103` link: a wait for another mod's
+event, on the generic path; and this log.
+
+**Verification:**
+
+- `cargo test --workspace --no-fail-fast` once, at the end: 608 passed, 0 failed, 1
+  ignored. That includes patina-fuzz's default bounded run (`differential`,
+  `net_nodes`, `never_crash`), the net conformance on three tiers, the toy's mods
+  conformance, the reference and its error catalogue.
+- While iterating: the tests named above, `patina-toy`'s `mods`, `interfaces` and
+  `reference`, and `patina-net`'s conformance.
+- clippy `-D warnings` (`--all-targets`) on patina-sema, -link, -interp, -toy, -net,
+  -db and -fuzz; `cargo fmt --all`; `split_tests --check`; `git diff --check`: all
+  clean.
+- Bevy, on this core: 57 passed (55 before, plus the two above); clippy `-D warnings`
+  (`--all-targets`) and `cargo fmt --check` clean.
+
+**Bevy** (`exp/agnostic-final`, `af6825d`, not pushed; built against this core through
+an uncommitted `tools/link-core.sh`, removed after, `Cargo.lock` put back):
+
+- `tests/other_entities.rs` has a function whose one call that waits goes through a
+  handle, started, and a kept var's handle.
+- `tests/mods_events.rs` has a script waiting for another mod's event it needs, alone
+  and as an arm of `wait first`.
+- The README drops both from "What isn't supported yet". It names the gap that
+  remains on Bevy: its `all` and carrier check answer from the calling mod's scripts,
+  so another mod's script on another entity can't be found, called or waited on
+  there. The net host shows that form working.
+
+**Core files touched** (for the merge with stage 32):
+
+- `patina-sema`: `waits.rs` (new), `items.rs` (the analysis moved out; `FnSig.calls`
+  is `Vec<CallTo>`; `mod_event_name`), `lib.rs`, `runs.rs` (`fn_syntax`),
+  `waiting.rs`, `limits.rs`, and `check.rs` (only `event_ref`'s foreign-event branch,
+  and the new `mod_event_wait`).
+- `patina-db/src/lib.rs` (the settle step); `patina-interp`: `front.rs`, `world.rs`.
+- `patina-link/src/generic`: `events.rs`, `link.rs`, `mod.rs` (`limits`),
+  `paused/mod.rs`, `paused/waits.rs`.
+- `patina-toy/src/run/interp.rs`, `interp/mods.rs`; `patina-fuzz/src/net.rs`.
+- None of the wire spec, the reader, the checker's `Coins.zero` code, or the cell
+  codecs.
+
+**Manifold, when it pins this core:**
+
+- `crates/patina-manifold/tests/sema_review_items.rs:518` calls
+  `patina_sema::items::mark_waits(&mut units)`. That is now
+  `patina_sema::waits::mark_waits(&mut units, &Default::default())`.
+- Two doc links (`dialect/client.rs:788`, `dialect/predict/mod.rs:8`) name the old
+  path.
+- `Lack` gained a variant and `Limits` a field; Manifold matches neither and builds
+  its limits by `Default`.
+
+**Deferred:**
+
+- **The oracle wasn't run.** Manifold's limits keep P0820, and the settle step changes
+  only which functions wait when one calls a waiting function through a handle, which
+  before trapped or gave P0813. Run it with the Manifold pin above.
+- **Bevy can't reach another mod's script on another entity** (above). That is a Bevy
+  host change, outside this stage.

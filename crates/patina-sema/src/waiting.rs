@@ -106,7 +106,7 @@ pub fn add(
             wrapper.ret = Ty::Unit;
             wrapper.waits = true;
             wrapper.waits_itself = false;
-            wrapper.calls = vec![(None, f.name.clone())];
+            wrapper.calls = vec![crate::waits::CallTo::Own(f.name.clone())];
             wrapper.member_index = usize::MAX;
             wrapper.of_handler = None;
             wrapper.wait_at = None;
