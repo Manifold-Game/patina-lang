@@ -148,6 +148,9 @@ What the stages built, in order:
   struct's mod, and a function it leaves to the trait's default runs in the trait's
   mod with the value as its receiver. The toy declares it (`conformance/mods/
   struct_values.pta`); a host without it still refuses the struct (P0984).
+  A quantity and `text` reach Rust too: the engine's SDK has a type for each quantity
+  kind (`quantity::Time` …, its float in the base unit) and for text
+  (`words::Text`, the engine's message), and `cargo mod` bindings spell them.
 
 How a host plugs in:
 
@@ -200,11 +203,7 @@ How a host plugs in:
   [mod-interfaces proposal](2026-12-07-mod-interfaces.md#deferred):
   - a free function callable from Patina: out by the owner's decision (stage 39's
     brief); an interface declares functions of units, and of structs through traits;
-  - `patina-wire` on crates.io: the owner's to publish;
-  - a quantity (`time`, `distance`) or `text` in a Rust binding: the SDK has no Rust
-    types for them, and choosing them (newtypes or a units crate, and how they convert)
-    is an SDK design of its own. *Plan:* the SDK's unit types first, then the bindings
-    spell them.
+  - `patina-wire` on crates.io: the owner's to publish.
 - **The Bevy plugin doesn't watch its script files:** a game compiles and calls
   `PatinaControl::swap`. *Plan:* a file watcher behind a feature, for the community to
   add to the starter.

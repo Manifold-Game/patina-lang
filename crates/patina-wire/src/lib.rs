@@ -14,9 +14,11 @@
 //! | Patina | Rust | Bytes |
 //! |---|---|---|
 //! | `int` | `i64` (also `i8`–`i32`, `u8`–`u32`) | zigzag varint |
-//! | `float`, a quantity | `f64` | eight bytes, little-endian |
+//! | `float` | `f64` | eight bytes, little-endian |
+//! | a quantity (`time`, `distance` …) | a host SDK's type of the kind (Manifold's `quantity::Time` …) | its float in the kind's base unit |
 //! | `bool` | `bool` | one byte |
-//! | `string`, `text` | `String` | length, then UTF-8 bytes |
+//! | `string` | `String` | length, then UTF-8 bytes |
+//! | `text` | a host SDK's text type (Manifold's `words::Text`) | length, then the text: the host's message where it translates text for each reader, its words' UTF-8 elsewhere |
 //! | `nothing` | `()` | no bytes |
 //! | a struct | `#[derive(Wire)] struct` | its fields in order |
 //! | an enum | `#[derive(Wire)] enum` | its case's position, then that case's values |

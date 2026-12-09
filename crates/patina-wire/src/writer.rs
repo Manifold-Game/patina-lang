@@ -73,7 +73,8 @@ impl Writer {
         self.bytes.push(u8::from(there));
     }
 
-    /// A `string` or `text`: its length in bytes, then its UTF-8 bytes.
+    /// A `string`, or a `text` kept as words: its length in bytes, then its UTF-8
+    /// bytes.
     pub fn text(&mut self, v: &str) {
         self.length(v.len());
         self.bytes.extend_from_slice(v.as_bytes());

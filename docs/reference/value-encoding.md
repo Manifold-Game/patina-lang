@@ -56,7 +56,7 @@ knows the type from the signature.
 | a quantity: `time`, `angle`, `distance`, `speed`, `acceleration`, `spin`, `rate` | float, in the kind's base unit ([Lexical structure](lexical.md#quantities): seconds, radians, metres …) | `2.5s` = `00 00 00 00 00 00 04 40` |
 | `bool` | byte: `01` true, `00` false | `true` = `01` |
 | `string` | bytes: its length in bytes, then its UTF-8 | `"ada"` = `03 61 64 61`; `""` = `00`; `"é"` = `02 c3 a9` |
-| `text` | as a `string`: its message's text | |
+| `text` | its length in bytes, then the text: on a host that translates text for each reader, the host's message in its own wire form (Manifold: a postcard `LocalizedText`, a catalog key and its named arguments); elsewhere its words' UTF-8, as a `string` | the toy's `"hi"` = `02 68 69` |
 | `nothing` | no bytes | a function that gives nothing answers no bytes at all |
 | a struct | each field in declaration order, nothing else | `struct Order { item: string, count: int }`, `Order { item: "rope", count: 2 }` = `04 72 6f 70 65 04` |
 | an enum none of whose cases carries values | the case's position among the enum's cases, from 0, as a varint | `enum Weather { sun, rain }`: `.sun` = `00`, `.rain` = `01` |

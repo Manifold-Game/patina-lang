@@ -21,6 +21,9 @@ pub enum Error {
     DuplicateKey,
     /// Bytes left after the value: this many.
     Trailing(usize),
+    /// Bytes a host's own value type doesn't read: a `text` that isn't the host's
+    /// message, on a host that translates text for each reader.
+    HostValue,
 }
 
 impl fmt::Display for Error {
@@ -33,6 +36,7 @@ impl fmt::Display for Error {
             Error::Utf8 => f.write_str("text that is not UTF-8"),
             Error::DuplicateKey => f.write_str("a map names one key twice"),
             Error::Trailing(n) => write!(f, "{n} bytes are left after the value"),
+            Error::HostValue => f.write_str("the bytes are no value of the host's type"),
         }
     }
 }

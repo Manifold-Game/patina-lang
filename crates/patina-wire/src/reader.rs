@@ -123,7 +123,8 @@ impl<'a> Reader<'a> {
         self.bool()
     }
 
-    /// A `string` or `text`: its length, then that many UTF-8 bytes.
+    /// A `string`, or a `text` kept as words: its length, then that many UTF-8
+    /// bytes.
     pub fn text(&mut self) -> Result<&'a str, Error> {
         let n = self.length()?;
         let bytes = self.raw(n)?;
