@@ -6814,3 +6814,100 @@ moves nothing. The 153:
   script problem (horde's one log line is a tick over budget in the console at boot);
   `patina check` of Circuit TD (`circuit-screen-open`, `agnostic`) builds clean (148
   KiB).
+
+### Stage 40: base_traits, struct values on the generic backend, quantities and text in Rust (2026-12-09)
+
+Three items stage 39 left open, approved by the owner on 2026-12-09. Worked in the core
+(`exp/agnostic-core`), Manifold (`exp/agnostic-reach`), the engine
+(`exp/agnostic-interop`) and the base library (`exp/agnostic-base`).
+
+**1. e2e `base_traits` passes.** The cause was a stale build: base-logic's committed
+component predated the engine's mod-reach payloads (`entity-op`), and nothing about the
+source was wrong. Rebuilding the base packs that hold code (base-items, -logic, -player,
+-quests, -teams, -vitals) against engine-interop with the current compiler fixed it.
+The rebuild is repeatable: `e2e/manifold/rebuild-base.sh [pack]` runs an ignored test,
+`base_release::build_the_base_packs_that_hold_code_for_the_linked_engine`, which builds
+each code pack to ship (`Session::ship`) without releasing it and checks that the base's
+shape ledger is unchanged. The release tool refuses here, rightly: base-items' interface
+grew a data key without a version bump.
+
+**2. A struct's value crosses mods on the generic backend** (`fbaea80b`). A data-only
+host that names `guest.mods.call-struct` (`func(key: string, function: u64, args:
+list<u8>) -> result<list<u8>, list<u8>>`, needing `call` and `serve`) carries a trait
+value keyed `<mod>::<Struct>`. A call through the trait on another mod's struct
+(`patina.data.call_struct.<t>.<m>`) keys the value (`TRAIT_KEY`), and sends the key, the
+trait function's id, the value's fields (length first) and the call's arguments to
+`call-struct`. The router's `route_struct` sends it to the struct's mod's `serve` (unit
+`fnv("<key>#struct")`, a new `struct` line in `patina:calls`), or, for a function the
+struct leaves to the trait's default, to the trait's mod's value default (unit
+`fnv("<find>#value-default")`) with the value as its receiver. When the caller is the
+trait's mod the host answers `NOT_SERVED` and the caller runs its own values-holder
+default. P0984 (`StructDefaults`) now applies only to a host without `call-struct`. The
+toy declares it; `conformance/mods/struct_values.pta` runs three mods on the
+interpreter, wasmi and wasmtime. The net host still refuses
+(`patina-net/tests/loads.rs`).
+
+**3. Quantities and `text` in Rust bindings** (core `ab1583d9`; engine). The engine's
+SDK has `quantity::{Time, Angle, Distance, Speed, Acceleration, Spin, Rate}`: each holds
+a float in its kind's base unit, crosses as that float and is spelled by its kind. Its
+named conversions (`from_millis`, `.degrees()` …) compute as the compiler computes the
+unit's literal, so the bytes agree. `words::Text` is Patina's `text` on Manifold: the
+engine's message (`LocalizedText`), crossing as its length and then the postcard
+`text-bytes`. It is made with `Text::plain` or `Text::message`; its words are read only
+from plain text. `cargo mod` bindings spell all eight instead of leaving the function
+out. The interop proof's fourth test passes a quantity and a `text` both ways.
+`patina-wire` gains `Error::HostValue`, and the value-encoding row says what `text` is.
+
+**Calls made:**
+
+- Struct units' offered traits are read from the struct's declaration
+  (`StructSig::traits`); a struct's unit lists none in `offers`.
+- `call-struct` is served through the existing `serve` export: no second export, and
+  the router only picks the target.
+- On Manifold, Patina's `text` is not UTF-8 words: it is the engine's message, so
+  `Text` wraps `LocalizedText`, not `String`. The core's docs were wrong for a host
+  that translates text, and they are corrected. Bytes that aren't a message are
+  `HostValue`, a new error rather than a borrowed `Utf8`.
+- The SDK modules are `quantity` and `words`, because `text` is the engine's
+  text-shaping module. A quantity adds, subtracts and scales within its kind, and
+  `Div<Self>` gives a bare `f64`. There is no arithmetic across kinds and no `From`.
+- The interop's text checks go through Rust, since Patina can't compare text or put it
+  into a string (P0328, P0903).
+- The quantity macro avoids the words `base:` and `$base:`, which the layer guard
+  reads as base keys.
+- **Found, not fixed:** a trait is a value only where a struct the mod can see offers
+  it. A `pub trait` whose mod has no struct offering it is a thing there, so a
+  dependent's struct passed to it faults at run time instead of being refused. This is
+  recorded on the status page with a plan.
+
+**Commits:**
+
+- Core (`exp/agnostic-core`, pushed): `fbaea80b`, `ab1583d9`; and this log.
+- Manifold (`exp/agnostic-reach`, pushed): `fab4c5e` rebuild-base.sh, `bdd2e06` the pin,
+  `b6bb381` the e2e and bench locks.
+- Engine (`exp/agnostic-interop`, pushed): `28be1d22b7` the SDK and bindings, `7cbc9311a2`
+  the pins, fixtures and interop proof, `68af672fde` the guard's words and mod_calls'
+  count.
+- Base (`exp/agnostic-base`, pushed): `5df2684` the code packs rebuilt.
+
+**Verification:**
+
+- Core workspace: 619 passed, 0 failed, 1 ignored (conformance included). clippy
+  `-D warnings` on patina-link, -toy, -net, -host, -sema and -wire (`--all-targets`).
+  `cargo fmt --check`, `split_tests --check` and `git diff --check` are clean.
+- Manifold workspace (`--locked`): 2165 passed, 0 failed, 4 ignored. e2e with `--locked`:
+  defaults 1, `horde_port` 10, crossmod 24, `base_traits` 2. clippy on `patina`.
+- Engine:
+  - the SDK, macros, mod-core, mod-types, cargo-mod, wasm-host-core, wasm-host and
+    contract-describe: 1103 passed, 0 failed, 66 ignored;
+  - interop 4 of 4;
+  - server-state `mod_calls` 17 (1 ignored);
+  - test-support (layer guards, source size) 88;
+  - clippy native and wasm32 on the SDK and both test mods, and native on cargo-mod,
+    mod-test and server-state;
+  - `fmt-standalone`, `check-standalone-locks` (7 current), the docs-site lint (148
+    pages) and `./dev sdk-canary`: all passed.
+- The games: `manifold-dedicated` and `manifold-launcher` at `local-release`, and
+  `patina` in Manifold. `play-patina.ps1 circuit -Check` and `horde -Check` each
+  listened and ran 30 s with no script problem; horde logged one tick over budget in
+  the console.

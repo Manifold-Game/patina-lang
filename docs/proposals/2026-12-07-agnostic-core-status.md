@@ -199,7 +199,17 @@ How a host plugs in:
   the `Unnecessary` tag on a hint, which greys in an editor without custom modifiers,
   would work the marks out on every check rather than when a file is coloured. *Plan:*
   send it from the colouring request's results, if an editor without modifiers needs it.
-- **Interop** (stages 23, 34 and 39 built the rest), each with its reason in the
+- **A trait that is a value only in a dependent** (found at stage 40). Whether a trait
+  is a value or a thing is read from the structs a mod can see
+  (`HostPrelude::is_value_trait`): a mod declaring `pub trait Shape` and no struct
+  offering it takes `fn measure(s: Shape)` as a thing, while a dependent that declares
+  `struct Tile: Shape` sees a value, and its `ruler.measure(Tile(…))` faults when it runs
+  instead of being refused. Its declaring mod's own struct (or a `pub data` kind's
+  record holding the trait) makes it a value everywhere, as
+  `conformance/mods/struct_values.pta` does. *Plan:* the interface says which a `pub`
+  trait is, and the checker refuses a struct offering a dependency's thing-trait where
+  it is declared.
+- **Interop** (stages 23, 34, 39 and 40 built the rest), each with its reason in the
   [mod-interfaces proposal](2026-12-07-mod-interfaces.md#deferred):
   - a free function callable from Patina: out by the owner's decision (stage 39's
     brief); an interface declares functions of units, and of structs through traits;
@@ -208,13 +218,15 @@ How a host plugs in:
   `PatinaControl::swap`. *Plan:* a file watcher behind a feature, for the community to
   add to the starter.
 - **`e2e/manifold`** last ran at stage 16 (545 passed, the 2 known `magpie` flakes);
-  stage 17 changed no format the engine reads, so it didn't run again; stages 34 to 39
-  ran the suites they touch (stage 39: defaults, `horde_port` and crossmod). The release
+  stage 17 changed no format the engine reads, so it didn't run again; stages 34 to 40
+  ran the suites they touch (stage 40: defaults, `horde_port`, crossmod and
+  `base_traits`, the last after the base's code packs were rebuilt with
+  `e2e/manifold/rebuild-base.sh`). The release
   gates and browser tests weren't run in this migration.
-- **Pins** (stage 39). The core's stage 39 commits are pushed on `exp/agnostic-core`;
-  Manifold (`exp/agnostic-reach`, pushed) pins them; the engine (`exp/agnostic-interop`,
-  not pushed) pins the core and Manifold, one copy of each core crate. The stage 39 log
-  has the revisions. Bevy is as stage 38 left it (pinned to `80f1d1eb`): it reads no
+- **Pins** (stage 40). The core's commits are pushed on `exp/agnostic-core`; Manifold
+  (`exp/agnostic-reach`) pins `ab1583d9`; the engine (`exp/agnostic-interop`) pins the
+  core and Manifold, one copy of each core crate; the base's code packs
+  (`exp/agnostic-base`) are built for that engine. The stage 40 log has the revisions. Bevy is as stage 38 left it (pinned to `80f1d1eb`): it reads no
   interface and runs one mod.
 
 ## Decisions taken under the owner's delegation
