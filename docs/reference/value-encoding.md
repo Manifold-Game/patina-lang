@@ -137,7 +137,7 @@ them:
 | `placed` (a placed thing, a team), and a `handle` type the profile names in `"crossing"` (Manifold's `ItemId`) | its value as a varint; niche `00` |
 | `asset` | its key, as a `string` |
 | a thing (a trait's carrier, Manifold's entity or block cell) | the host's reference to it (Manifold: an enum, `00` an entity's handle, offer and lasting id; `01` a block cell's handle, offer, world and zigzagged `x`, `y`, `z`) |
-| a trait value | its struct's name as a `string`, then its bytes as **bytes**; crossing to another mod on a host that keys them (Manifold), the name is keyed by the struct's mod, `<namespace>::<Name>`, and the bytes are the fields after their length |
+| a trait value | its struct's name as a `string`, then its bytes as **bytes**; crossing to another mod on a host that keys them (Manifold, and a generic host with `guest.mods.call-struct`), the name is keyed by the struct's mod, `<namespace>::<Name>`, and the bytes are the fields after their length |
 
 A thing is a reference, which any producer reads and writes. A trait value's
 functions run in its struct's own mod, whoever holds it: a call through the trait on one

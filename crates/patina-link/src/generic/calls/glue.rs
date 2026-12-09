@@ -1,12 +1,13 @@
 //! The low-level functions the call ABI's code calls ([`super::CALL`],
-//! [`super::THINGS`], [`patina_ir::MOD_LOADED`]), over the host's `guest.mods`
+//! [`super::CALL_STRUCT`], [`super::THINGS`], [`patina_ir::MOD_LOADED`]), over the
+//! host's `guest.mods`
 //! imports, the canonical ABI's way.
 
 use patina_ir::build::{FnBuilder, i32c, l};
 use patina_ir::{BinOp, Callee, Function, Import, MemTy, Module, ValTy, runtime};
 use patina_wasm::abi::CoreSig;
 
-use super::{CALL, ModCalls, THINGS, THINGS_NEAR};
+use super::{CALL, CALL_STRUCT, ModCalls, THINGS, THINGS_NEAR};
 use crate::scan;
 
 /// The low-level functions `m`'s code calls, over `calls`' imports, and the imports.
@@ -20,6 +21,12 @@ pub(in crate::generic) fn glue_fns(m: &Module, calls: &ModCalls) -> (Vec<Functio
     {
         out.push(call_glue(call));
         imports.push(call.import());
+    }
+    if let Some(call_struct) = &calls.call_struct
+        && scan::module_calls(m, CALL_STRUCT)
+    {
+        out.push(call_struct_glue(call_struct));
+        imports.push(call_struct.import());
     }
     if let Some(things) = &calls.things
         && scan::module_calls(m, THINGS)
@@ -71,6 +78,23 @@ fn import(sig: &CoreSig) -> Callee {
 fn call_glue(sig: &CoreSig) -> Function {
     let params = vec![ValTy::I64, ValTy::I64, ValTy::I64, ValTy::I32, ValTy::I32];
     let mut b = FnBuilder::new(CALL, params, vec![ValTy::I32; 3]);
+    let area = b.call_fn(runtime::ALLOC, vec![i32c(12), i32c(4)], &[ValTy::I32])[0];
+    let mut args: Vec<_> = (0..5).map(|i| l(b.param(i))).collect();
+    args.push(l(area));
+    b.call(import(sig), args, &[]);
+    let case = b.load(MemTy::U8, l(area), 0);
+    let ok = b.bin32(BinOp::Eq, l(case), i32c(0));
+    let bytes = b.load(MemTy::I32, l(area), 4);
+    let len = b.load(MemTy::I32, l(area), 8);
+    b.ret(vec![l(ok), l(bytes), l(len)]);
+    b.finish()
+}
+
+/// [`CALL_STRUCT`]: `call-struct(key: string, function, args) -> result<list<u8>,
+/// list<u8>>`, its return area the case (0 for `ok`) and the list.
+fn call_struct_glue(sig: &CoreSig) -> Function {
+    let params = vec![ValTy::I32, ValTy::I32, ValTy::I64, ValTy::I32, ValTy::I32];
+    let mut b = FnBuilder::new(CALL_STRUCT, params, vec![ValTy::I32; 3]);
     let area = b.call_fn(runtime::ALLOC, vec![i32c(12), i32c(4)], &[ValTy::I32])[0];
     let mut args: Vec<_> = (0..5).map(|i| l(b.param(i))).collect();
     args.push(l(area));

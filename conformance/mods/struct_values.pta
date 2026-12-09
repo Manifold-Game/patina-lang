@@ -1,0 +1,57 @@
+// A struct crosses to another mod as a trait value, keyed by the mod that declares
+// it (`shop::Tile`): a call through the trait on it runs in the struct's mod, through
+// the host's `call-struct`. A function the struct leaves to the trait's default runs
+// in the trait's mod, the value its receiver, and the default's bare `area()` goes
+// back to the struct's mod; the trait's mod, when it is the one calling, runs that
+// default itself. A struct of the trait's own mod (`Dot`) crosses the same way.
+// run: call gauge::Gauge.check
+// mod shapes
+pub trait Shape {
+    fn area() -> int
+    fn twice() -> int => area() * 2
+}
+
+pub struct Dot: Shape {
+    fn area() -> int => 1
+}
+
+pub actor Ruler {
+    pub fn measure(s: Shape) -> int {
+        let a = s.area()
+        let t = s.twice()
+        print("measured {a} and {t}")
+        return a + t
+    }
+}
+// mod shop uses shapes
+pub struct Tile: Shape {
+    side: int
+
+    fn area() -> int => side * side
+}
+
+pub struct Slab: Shape {
+    w: int
+
+    fn area() -> int => w
+    fn twice() -> int => 100
+}
+// mod gauge uses shapes, shop
+actor Gauge {
+    needs ruler: Ruler
+
+    fn check() -> int {
+        var sum = ruler.measure(Tile(side: 3))
+        sum += ruler.measure(Slab(w: 4))
+        sum += twice_of(Tile(side: 2))
+        sum += twice_of(Slab(w: 5))
+        sum += twice_of(Dot())
+        return sum
+    }
+
+    fn twice_of(s: Shape) -> int {
+        let t = s.twice()
+        print("twice {t}")
+        return t
+    }
+}

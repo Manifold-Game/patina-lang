@@ -256,6 +256,14 @@ pub struct GuestMods {
     pub raise: Option<String>,
     /// The world's export another mod's event comes into this mod through.
     pub hear: Option<String>,
+    /// The host's function a call through a trait value whose struct is another
+    /// mod's goes through: `func(key: string, function: u64, args: list<u8>) ->
+    /// result<list<u8>, list<u8>>`, the struct keyed by its mod
+    /// (`<namespace>::<Name>`), the trait's function by its id, and the struct's
+    /// fields (their length first) then the call's arguments as patina-wire bytes.
+    /// The host serves it through `serve`, so it needs `call` and `serve`. `None` for
+    /// a host that carries no struct's value to another mod.
+    pub call_struct: Option<String>,
 }
 
 /// How a host built by the generic backend resumes paused calls (`host.json`'s
@@ -449,6 +457,7 @@ fn guest_mods(v: &Json) -> Result<GuestMods, String> {
         near: member("near"),
         raise: member("raise"),
         hear: member("hear"),
+        call_struct: member("call-struct"),
     };
     if mods.raise.is_some() != mods.hear.is_some() {
         return Err("host.json: `guest.mods` names `raise` and `hear` together: an event one mod raises comes out of one and into the others"
@@ -456,6 +465,10 @@ fn guest_mods(v: &Json) -> Result<GuestMods, String> {
     }
     if mods.call.is_some() != mods.serve.is_some() {
         return Err("host.json: `guest.mods` names `call` and `serve` together: a call into another mod comes out of one and into the other"
+            .into());
+    }
+    if mods.call_struct.is_some() && mods.call.is_none() {
+        return Err("host.json: `guest.mods.call-struct` needs `call` and `serve`: a struct's function is served as a call into its mod is"
             .into());
     }
     if mods.things.is_some() && mods.call.is_none() {

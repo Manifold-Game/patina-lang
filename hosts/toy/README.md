@@ -33,7 +33,7 @@ package. The toy's is `toy:host@0.1.0`:
 - `clock.now() -> s64` is the tick the host is on;
 - `tasks.wake(at: s64)` is how the module says when its paused calls are next due
   (section 7);
-- `mods.call`, `mods.loaded`, `mods.things` and `mods.things-near` are how mods running together reach
+- `mods.call`, `mods.call-struct`, `mods.loaded`, `mods.things` and `mods.things-near` are how mods running together reach
   each other (section 10).
 
 Its world, `toy-guest`, imports the five interfaces and exports
@@ -351,6 +351,7 @@ Several mods run on the toy at once, each its own component, and call each other
 "mods": {
   "call": "toy:host/mods#call",
   "serve": "serve",
+  "call-struct": "toy:host/mods#call-struct",
   "loaded": "toy:host/mods#loaded",
   "things": "toy:host/mods#things",
   "near": "toy:host/mods#things-near",
@@ -386,6 +387,12 @@ Several mods run on the toy at once, each its own component, and call each other
   place, which is all of them or none, on the toy's one spot
   (`conformance/mods/find_trait_near.pta`).
 - `if mod belts { … }` asks `mods.loaded("belts")`.
+- A struct crosses to another mod as a trait value, keyed by the mod that declares it
+  (`shop::Tile`). A call through the trait on another mod's struct goes to
+  `mods.call-struct` with the key, the function's id, and the value's fields with the
+  call's arguments; the toy routes it to the struct's mod, or, for a function the
+  struct leaves to the trait's default, to the trait's mod with the value as the
+  default's receiver (`conformance/mods/struct_values.pta`).
 
 Each component names what it serves, calls and offers in its custom section
 `patina:calls`. The toy's runner registers each mod's table with the dependencies its

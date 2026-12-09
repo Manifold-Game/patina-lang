@@ -20,6 +20,9 @@ pub struct ModCalls {
     /// `raise`'s import, and the name of the world's `hear` export: events between
     /// mods ([`super::super::events`]).
     pub raise: Option<(CoreSig, String)>,
+    /// `call-struct`'s import: a call through a trait value whose struct is another
+    /// mod's ([`super::CALL_STRUCT`]), served through `serve`.
+    pub call_struct: Option<CoreSig>,
 }
 
 /// The shape `call` and `serve` have.
@@ -27,6 +30,7 @@ const CALL_SHAPE: &str = "func(u64, u64, u64, list<u8>) -> result<list<u8>, list
 const LOADED_SHAPE: &str = "func(string) -> bool";
 const THINGS_SHAPE: &str = "func(u64, option<u64>) -> list<tuple<u64, u64>>";
 const NEAR_SHAPE: &str = "func(u64, f64, f64, f64, f64) -> list<tuple<u64, u64>>";
+const CALL_STRUCT_SHAPE: &str = "func(string, u64, list<u8>) -> result<list<u8>, list<u8>>";
 /// The shape `raise` and `hear` have.
 const RAISE_SHAPE: &str = "func(u64, u64, list<u8>)";
 
@@ -58,7 +62,13 @@ pub(in crate::generic) fn mod_calls(
         }
         _ => None,
     };
+    // A struct's function is served as any call into its mod is: through `serve`.
+    let call_struct = match call {
+        Some(_) => import("call-struct", &mods.call_struct, CALL_STRUCT_SHAPE)?,
+        None => None,
+    };
     Ok(ModCalls {
+        call_struct,
         call,
         loaded: import("loaded", &mods.loaded, LOADED_SHAPE)?,
         things: import("things", &mods.things, THINGS_SHAPE)?,

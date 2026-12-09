@@ -29,7 +29,7 @@
 //! | P0984 | a call onto another carrier's unit whose code starts a task or emits, on a host that runs it inside the caller's run | the call's name |
 //! | P0984 | `if mod`, on a host that doesn't say which mods are loaded | the mod's name |
 //! | P0984 | a handler of another mod's event, on a host that tells a mod only its own | the event |
-//! | P0984 | a struct that leaves a dependency's trait's function to its default, on a host that carries no struct to another mod | the struct's name |
+//! | P0984 | a struct that leaves a dependency's trait's function to its default, on a host that carries no struct to another mod (the generic backend's without `guest.mods.call-struct`) | the struct's name |
 //! | P0985 | a var whose value the backend can't keep between runs (a unique value, without a ledger) | the var |
 //! | P0986 | an `upgrade(old)`, once nothing else is wrong with it | the `upgrade` |
 //! | P0987 | a persisted var of a type the host doesn't keep | the var |
@@ -142,7 +142,8 @@ pub enum Lack {
     /// A struct of the mod's that offers a dependency's trait and leaves one of its
     /// functions to the trait's default (P0984): the default runs in the trait's mod
     /// ([`crate::defaults`]), and the host carries no struct's value to another mod
-    /// as the receiver (the generic backend's).
+    /// as the receiver (the generic backend's, on a host without
+    /// `guest.mods.call-struct`).
     StructDefaults,
 }
 

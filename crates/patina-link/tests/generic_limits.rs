@@ -117,6 +117,7 @@ fn the_backend_says_what_it_cant_carry() {
         Lack::KeptVars,
         Lack::KeptUnique,
         Lack::Upgrades,
+        Lack::StructDefaults,
     ] {
         assert!(limits.lacks(lack), "{lack:?}");
     }

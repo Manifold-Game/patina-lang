@@ -175,11 +175,12 @@ pub(super) fn link(be: &GenericBackend, input: &LinkInput<'_>) -> Result<Linked,
         answers: signals.is_some(),
         carriers,
         near: be.mods.near.is_some(),
+        structs: be.mods.call_struct.is_some(),
     };
     let mut table = match be.mods.call {
         Some(_) => {
             let table = abi.table(&m);
-            let fs = abi.functions(&m, input.wide_things)?;
+            let fs = abi.functions(&mut m, input.wide_things)?;
             m.functions.extend(fs);
             table
         }

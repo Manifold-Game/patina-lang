@@ -88,9 +88,16 @@ pub fn compile_reading(
             .prelude
             .limits
             .lacks(patina_sema::limits::Lack::TraitsNear),
+        // One mod: no struct of another's reaches it.
+        structs: false,
     };
-    let fs = abi.functions(&c.module, false).map_err(Refused::Broken)?;
+    let fs = abi
+        .functions(&mut c.module, false)
+        .map_err(Refused::Broken)?;
     c.module.functions.extend(fs);
+    // What the call ABI's code asks of a call through a trait value: its structs'
+    // decoders, and the key a value crosses with.
+    patina_link::generic::trait_fns(&mut c.module, &c.prelude).map_err(Refused::Broken)?;
     let waiting = patina_link::generic::calls::waiting_fns(&c.module, "", &c.units, false, false);
     c.module.functions.extend(waiting);
     let decoders = patina_link::generic::event_decoders(&c.module, &c.units, &[], &c.prelude);

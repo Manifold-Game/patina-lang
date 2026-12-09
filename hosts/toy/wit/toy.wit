@@ -74,6 +74,14 @@ interface mods {
     /// answers its result's bytes, or `err` with what it failed with. A call the
     /// host can't route (no such unit, or one whose mod is running already) traps.
     call: func(unit: u64, function: u64, handle: u64, args: list<u8>) -> result<list<u8>, list<u8>>;
+    /// Call function `function` (a trait's function, by its id) on a value of the
+    /// struct `key` names (`<mod>::<Struct>`, keyed by the mod that declares it), its
+    /// arguments as `args`: the struct's fields, their length first, then the call's.
+    /// The mod that declares the struct serves it through `serve`; when the struct
+    /// leaves the function to its trait's default, the trait's mod serves the default
+    /// with the value as its receiver (or, when that mod is the one calling, the host
+    /// answers `err` of no bytes and it runs its default itself). Traps as `call`.
+    call-struct: func(key: string, function: u64, args: list<u8>) -> result<list<u8>, list<u8>>;
     /// Whether the mod `name` is loaded: what `if mod name` asks.
     loaded: func(name: string) -> bool;
     /// What offers the trait `find` names (its key and shape, hashed), on `on` or on

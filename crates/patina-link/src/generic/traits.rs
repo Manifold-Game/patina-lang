@@ -6,8 +6,13 @@
 //! ([`patina_ir::DATA_OFFER`], [`patina_ir::DATA_DECODE`]), and a trait value's
 //! names and bytes are the codec's ([`patina_ir::TRAIT_NAMES`],
 //! [`crate::codec::DATA_BYTES`]). None of it asks the host anything, so every host
-//! has it; what a host's own data adds (another mod's structs, kept kinds) is its
-//! backend's.
+//! has it; what a host's own data adds (kept kinds) is its backend's.
+//!
+//! A trait value that crossed to another mod and back names its struct by its key
+//! (`<namespace>::<Name>`, its fields after their length), which the mod's own
+//! structs are found by too; and on a host that carries struct values between mods
+//! (`guest.mods.call-struct`), a value is keyed as it crosses
+//! ([`patina_ir::TRAIT_KEY`]; [`crate::wire::with_keyed_traits`]).
 
 use std::collections::BTreeSet;
 
@@ -34,6 +39,7 @@ pub fn trait_fns(m: &mut Module, prelude: &HostPrelude) -> Result<(), String> {
                     && (n.starts_with(patina_ir::DATA_OFFER)
                         || n.starts_with(patina_ir::DATA_DECODE)
                         || n.starts_with(patina_ir::TRAIT_NAMES)
+                        || n.starts_with(patina_ir::TRAIT_KEY)
                         || n.starts_with(codec::DATA_BYTES))
                 {
                     wanted.insert(n.clone());
@@ -47,7 +53,15 @@ pub fn trait_fns(m: &mut Module, prelude: &HostPrelude) -> Result<(), String> {
             let f = if let Some(t) = n.strip_prefix(patina_ir::DATA_OFFER) {
                 let t = trait_index(&n, t)?;
                 let offers = patina_ir::lower::trait_offers(prelude, t);
-                codec::data_offer_fn(t, &offers, &[], m)
+                // Its own structs' keys too: a value of one that crossed to another
+                // mod and back names it so.
+                let keys: Vec<String> = (offers.iter())
+                    .map(|(name, _)| super::calls::struct_key(prelude, name))
+                    .collect();
+                codec::data_offer_fn(t, &offers, &keys, m)
+            } else if let Some(t) = n.strip_prefix(patina_ir::TRAIT_KEY) {
+                let t = trait_index(&n, t)?;
+                codec::trait_key_fn(t, &known_structs(prelude, t), m)
             } else if let Some(t) = n.strip_prefix(codec::DATA_BYTES) {
                 let t = trait_index(&n, t)?;
                 codec::data_bytes_fn(t, &patina_ir::lower::trait_offers(prelude, t))
@@ -65,6 +79,25 @@ pub fn trait_fns(m: &mut Module, prelude: &HostPrelude) -> Result<(), String> {
             m.functions.push(f);
         }
     }
+}
+
+/// Every struct offering trait `t` the mod names, its own and its dependencies':
+/// its name as the mod holds it, and its key ([`super::calls::struct_key`]).
+fn known_structs(prelude: &HostPrelude, t: u16) -> Vec<(String, String)> {
+    (prelude.structs.iter())
+        .filter(|s| s.traits.contains(&t))
+        .map(|s| (s.name.clone(), super::calls::struct_key(prelude, &s.name)))
+        .collect()
+}
+
+/// The most bytes a struct's key is, among those the mod names: the room a trait
+/// value keyed as it crosses to another mod needs ([`crate::wire::with_keyed_traits`]).
+/// None when the mod names no struct offering a trait.
+pub fn longest_key(prelude: &HostPrelude) -> Option<usize> {
+    (prelude.structs.iter())
+        .filter(|s| !s.traits.is_empty())
+        .map(|s| super::calls::struct_key(prelude, &s.name).len())
+        .max()
 }
 
 /// The trait a function's name ends with.

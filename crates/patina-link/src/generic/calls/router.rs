@@ -14,7 +14,8 @@ use super::CallTable;
 ///    run with the others;
 /// 2. around each run it starts, [`Router::enter`]s the mod and the handle and
 ///    [`Router::leave`]s after;
-/// 3. answers the module's `guest.mods.call` by [`Router::route`] then
+/// 3. answers the module's `guest.mods.call` by [`Router::route`] (its
+///    `guest.mods.call-struct` by [`Router::route_struct`]) then
 ///    [`Router::enter`] (which refuses re-entry) and the target's `serve`, then
 ///    [`Router::leave`]; `guest.mods.loaded` by [`Router::loaded`]; and
 ///    `guest.mods.things` by [`Router::offers`];
@@ -183,6 +184,7 @@ impl Router {
             unit,
             function,
             receiver: Vec::new(),
+            skip: 0,
             not_served: false,
         };
         if let Some(m) = self.mods.iter().position(|(_, t)| t.serves.iter().any(is)) {
@@ -222,6 +224,69 @@ impl Router {
             unit: find,
             function,
             receiver: thing.into_bytes(),
+            skip: 0,
+            not_served: self.running.last().is_some_and(|&(m, _)| m == module),
+        })
+    }
+
+    /// Where a call through a trait value goes, of function `function` (a trait's
+    /// [`super::method_id`]) on the struct `key` names (`<namespace>::<Name>`), `args`
+    /// the call's bytes: the struct's fields, their length first, then the call's
+    /// arguments (`guest.mods.call-struct`). The mod that serves the struct's
+    /// function; or, for one the struct leaves out, the trait's mod's default for a
+    /// value (a `default` line by [`super::value_default_id`]), the value, keyed, its
+    /// receiver in place of the fields ([`Routed`]).
+    pub fn route_struct(&self, key: &str, function: u64, args: &[u8]) -> Result<Routed, String> {
+        let unit = super::struct_offer_id(key);
+        let is = |s: &super::Served| s.unit == unit && s.function == function;
+        if let Some(module) = self.mods.iter().position(|(_, t)| t.serves.iter().any(is)) {
+            return Ok(Routed {
+                module,
+                unit,
+                function,
+                receiver: Vec::new(),
+                skip: 0,
+                not_served: false,
+            });
+        }
+        // The traits the struct offers, and the mod that serves one's default of the
+        // function for a value.
+        let defaults: Vec<u64> = (self.mods.iter())
+            .flat_map(|(_, t)| t.structs.iter())
+            .filter(|o| o.unit == unit)
+            .map(|o| super::value_default_id(o.find))
+            .collect();
+        let default = self.mods.iter().enumerate().find_map(|(m, (_, t))| {
+            t.defaults
+                .iter()
+                .find(|d| d.function == function && defaults.contains(&d.unit))
+                .map(|d| (m, d.unit))
+        });
+        let Some((module, values)) = default else {
+            return Err(format!(
+                "no mod serves function {function:016x} of struct `{key}`"
+            ));
+        };
+        // The receiver: the trait value, its key then its bytes (the fields after
+        // their length), in place of the fields.
+        let mut fields = patina_wire::Reader::new(args);
+        let n = fields
+            .length()
+            .map_err(|e| format!("a call on struct `{key}` whose fields don't read: {e}"))?;
+        let skip = fields.position() + n;
+        let held = args
+            .get(..skip)
+            .ok_or_else(|| format!("a call on struct `{key}` whose fields don't read"))?;
+        let mut value = patina_wire::Writer::new();
+        value.text(key);
+        value.length(held.len());
+        value.raw(held);
+        Ok(Routed {
+            module,
+            unit: values,
+            function,
+            receiver: value.into_bytes(),
+            skip,
             not_served: self.running.last().is_some_and(|&(m, _)| m == module),
         })
     }
@@ -301,8 +366,11 @@ pub struct Routed {
     /// The function `serve` is called with.
     pub function: u64,
     /// Bytes the call's arguments follow: a trait default's receiver, the offering
-    /// thing; empty for any other call.
+    /// thing or value; empty for any other call.
     pub receiver: Vec<u8>,
+    /// How many of the call's bytes the receiver stands in for: a struct's fields,
+    /// when a value default is its receiver ([`Router::route_struct`]); else 0.
+    pub skip: usize,
     /// The call is of a default of the innermost running mod, which can't be called
     /// back into: the host answers [`super::NOT_SERVED`] (a failure of no bytes),
     /// enters nothing, and the caller runs its default itself.
@@ -310,10 +378,11 @@ pub struct Routed {
 }
 
 impl Routed {
-    /// The bytes `serve` is given: the receiver's, then the call's `args`.
+    /// The bytes `serve` is given: the receiver's, then the call's `args` past what
+    /// the receiver stands in for.
     pub fn args(&self, args: &[u8]) -> Vec<u8> {
         let mut out = self.receiver.clone();
-        out.extend_from_slice(args);
+        out.extend_from_slice(args.get(self.skip..).unwrap_or_default());
         out
     }
 }

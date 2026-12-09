@@ -794,9 +794,10 @@ declares `guest.mods`. Each field names a member of the host's WIT, as `print` d
 | `loaded` | an import, `func(name: string) -> bool` | whether a mod is loaded: what `if mod name` asks of an optional dependency |
 | `things` | an import, `func(find: u64, on: option<u64>) -> list<tuple<u64, u64>>` | what offers a trait, on one handle or on all: each one's handle and offering unit |
 | `near` | an import, `func(find: u64, x: f64, y: f64, z: f64, within: f64) -> list<tuple<u64, u64>>` | what offers a trait within `within` metres of the place, nearest first, its rows as `things`' (the place is the prelude's `place` role); what `world.all(Opens, within:, of:)` finds |
+| `call-struct` | an import, `func(key: string, function: u64, args: list<u8>) -> result<list<u8>, list<u8>>` | a call through a trait value whose struct is another mod's: the host routes it by the struct's key to the mod that declares it, or to the trait's default for a value |
 
-`call` and `serve` come together; `things` needs them, since a thing found is called
-through `call`. Every value crosses as [`patina-wire 1`](reference/value-encoding.md)
+`call` and `serve` come together; `things` and `call-struct` need them, since a thing
+found is called through `call` and a struct's value is served through `serve`. Every value crosses as [`patina-wire 1`](reference/value-encoding.md)
 bytes, which the host never reads. A call names its target by two ids, each an FNV-1a
 hash: the unit's (`<mod>::<Unit>`) and the function's (`<mod>::<Unit>.<fn>`). A call
 through a trait names instead the offering unit's offer, the hash of its key
@@ -825,6 +826,21 @@ the callee's changes too. Fuel is the run's, so a callee that runs away ends the
 that started it, and a callee that traps traps its caller. A mod already running can't
 be called again until its run returns (`Router::enter`): the host traps that call, so a
 call never touches its caller's state.
+
+A struct crosses to another mod as a trait value: a call's argument of a trait type,
+or its answer, holds the struct's key (`<mod>::<Struct>`, the mod that declares it)
+and its fields, their length first, as [`patina-wire 1`](reference/value-encoding.md)
+says. A call through the trait on a value of another mod's struct goes to the host's
+`call-struct`, the struct's key, the trait function's id and, as `args`, the value's
+fields with their length, then the call's own arguments. The mod that declares the
+struct serves the function its struct writes (its table's `serve` line, unit
+`fnv("<key>#struct")`, which the table's `struct` line names with its trait). A
+function the struct leaves to the trait's default runs in the trait's mod, the value
+its receiver (a `default` line, unit `fnv("<find>#value-default")`), and when the
+trait's mod is the one calling, the host answers `err` of no bytes and it runs its
+default itself, as it does for a thing. Without `call-struct`, a struct that leaves a
+dependency's trait's function to its default is refused where it is declared (P0984),
+and a call through a trait value on another mod's struct fails the run.
 
 The toy is the worked case: `patina-toy`'s `run::wasm` routes calls between components
 in one wasmi store, and its `tests/mods.rs` runs several mods together on the
@@ -964,6 +980,8 @@ script that checks links:
 - find every carrier of a unit without `guest.find.all`, or by distance without
   `guest.find.near`, find what offers a trait without `guest.mods.things`, or by
   distance without `guest.mods.near` (P0989);
+- leave a dependency's trait's function to its default in a struct without
+  `guest.mods.call-struct` (P0984);
 - hear another mod's event without `guest.mods.raise` and `hear` (P0984), or call a
   function of another mod that waits without `guest.tasks.signals` (P0980);
 - draw random numbers without `guest.random` (P0982), or keep conserved amounts without

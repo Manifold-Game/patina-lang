@@ -142,6 +142,12 @@ What the stages built, in order:
   on it runs in that mod. Unique structs and the host's item stacks cross with their
   ownership, and a refused or trapped call loses and duplicates none of them. Another
   toolchain's interface may now declare all of it; only code is refused.
+- **Stage 40: struct values on the generic backend.** A data-only host that names
+  `guest.mods.call-struct` carries a struct's value to another mod, keyed by its mod
+  as on Manifold: a call through the trait on another mod's struct runs in the
+  struct's mod, and a function it leaves to the trait's default runs in the trait's
+  mod with the value as its receiver. The toy declares it (`conformance/mods/
+  struct_values.pta`); a host without it still refuses the struct (P0984).
 
 How a host plugs in:
 
@@ -179,12 +185,7 @@ How a host plugs in:
     instances without `guest.tasks.signals`.
 - **What a data-only host can't do yet** (the checker refuses each where it is written):
   - *several mods on Bevy*: Bevy needs mods as assets with manifests, routed by its own
-    `calls::Router`;
-  - *a struct's value across mods on the generic backend* (P0984): a struct that leaves
-    a dependency's trait's default to it needs its value carried to the trait's mod,
-    which the generic backend's `guest.mods` doesn't do.
-    *Plan:* `guest.mods.call-struct`, as Manifold's `calls.call-struct`, with the keyed
-    trait value stage 39 writes; the toy declares it and `conformance/mods/` proves it;
+    `calls::Router`.
 - **Decisions not yet proved.** None: stage 24 proved the last (a host call's
   refusal, read with the host's reason); `decision-proofs.md` says 0 untested.
 - **Host names the core still holds:** none. Stage 21, part 2 moved the globals, types

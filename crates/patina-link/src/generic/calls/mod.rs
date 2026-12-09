@@ -39,6 +39,19 @@
 //! when the default's mod is the one calling, answers [`NOT_SERVED`] and the caller
 //! runs its default itself.
 //!
+//! **Struct values** (`guest.mods.call-struct`). A struct crosses to another mod as
+//! a trait value keyed by the mod that declares it (`<namespace>::<Name>`, its fields
+//! after their length; [`crate::wire::with_keyed_traits`]). A call through the trait
+//! on one whose struct the calling mod doesn't have goes through the host's
+//! `call-struct(key, function, args)`, its arguments the struct's fields (their length
+//! first) and then the call's. The struct's mod serves each function its struct
+//! offers through `serve`, by the struct's [`struct_offer_id`] and the function's
+//! [`method_id`] (a `serve` line, and a `struct` line naming the trait the struct
+//! offers). A function the struct leaves out runs the trait's mod's default for a
+//! value (a `default` line by the trait's [`value_default_id`]), the value, keyed,
+//! as its receiver ([`Router::route_struct`]); when that mod is the one calling, the
+//! host answers [`NOT_SERVED`] and it runs the default itself.
+//!
 //! **Re-entry.** A mod already running (the one whose run made the call, or one
 //! further out) can't be called again: the host refuses the call, which traps the
 //! caller ([`Router::enter`]). So a call into another mod never touches the caller's
@@ -74,6 +87,11 @@ pub const SECTION: &str = "patina:calls";
 /// i32, bytes i32, len i32)`: a call into another mod, through the host. `ok` is 1
 /// when it returned (its result's bytes), 0 when it failed (its error's).
 pub const CALL: &str = "patina.generic.call";
+/// `patina.generic.call_struct(key i32, key_len i32, function i64, args i32, len i32)
+/// -> (ok i32, bytes i32, len i32)`: a call through a trait value whose struct is
+/// another mod's, through the host's `guest.mods.call-struct`, the struct keyed by
+/// its mod. `ok` as [`CALL`]'s.
+pub const CALL_STRUCT: &str = "patina.generic.call_struct";
 /// `patina.generic.things(find i64, on_one i32, on i64) -> (rows i32, n i32)`: what
 /// offers the trait `find` names, on handle `on` when `on_one`, else on every
 /// handle: each row 16 bytes, the handle then the offering unit's id.
@@ -116,6 +134,29 @@ pub fn offer_id(prelude: &HostPrelude, mod_id: &str, unit: &str) -> u64 {
 /// The FNV-1a hash of `text`: every id of the call ABI.
 fn fnv(text: &str) -> u64 {
     fnv1a(text.as_bytes())
+}
+
+/// A struct's key: `<namespace>::<Name>`, keyed by the mod that declares it, as a
+/// trait value of it crosses to another mod ([`crate::wire::with_keyed_traits`]).
+pub fn struct_key(prelude: &HostPrelude, name: &str) -> String {
+    format!(
+        "{}::{}",
+        prelude.key_ns(prelude.mod_of(name)),
+        HostPrelude::bare(name)
+    )
+}
+
+/// The unit a struct's functions are served under: the hash of `<key>#struct`
+/// ([`struct_key`]), whose mod serves each function the struct offers.
+pub fn struct_offer_id(key: &str) -> u64 {
+    fnv(&format!("{key}#struct"))
+}
+
+/// The unit a trait's defaults for a struct's value are served under: the hash of
+/// the trait's [`find_id`] and `#value-default`, so a mod built against another shape
+/// of the trait serves none of them to it.
+pub fn value_default_id(find: u64) -> u64 {
+    fnv(&format!("{find:016x}#value-default"))
 }
 
 /// A unit function's id: the hash of `<mod>::<Unit>.<fn>`.
@@ -226,7 +267,8 @@ pub struct Called {
 }
 
 /// One trait a mod's unit offers: the unit's id, the trait's [`find_id`], and its
-/// key, for messages.
+/// key, for messages. In a `struct` line, one a struct offers: the struct's
+/// [`struct_offer_id`], the trait's [`find_id`], and the struct's [`struct_key`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Offer {
     pub unit: u64,
@@ -263,6 +305,7 @@ pub struct Hears {
 /// default <find> <method> <signature> <name>
 /// call <mod> <unit> <function> <signature> <name>
 /// offer <unit> <find> <trait key>
+/// struct <unit> <find> <struct key>
 /// raise <event> <signature> <name>
 /// hear <mod> <event> <signature> <name>
 /// ```
@@ -272,7 +315,12 @@ pub struct Hears {
 /// instances ([`CallAbi::carrier_fns`]): served only to the mod itself
 /// ([`Router::route`]). A `default` line is a trait's default the mod serves for an
 /// offerer that leaves the function out: its unit the trait's [`find_id`], its
-/// function the [`method_id`], and its first parameter the receiver.
+/// function the [`method_id`], and its first parameter the receiver; one for a
+/// struct's value has the trait's [`value_default_id`] for its unit. A `struct` line
+/// is a struct of the mod's that offers a trait other mods name, by its
+/// [`struct_offer_id`], the trait's [`find_id`] and the struct's [`struct_key`]: what
+/// a call of a function it leaves out is routed by ([`Router::route_struct`]). A
+/// struct is no thing: finding by trait lists none.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CallTable {
     pub serves: Vec<Served>,
@@ -280,6 +328,9 @@ pub struct CallTable {
     pub defaults: Vec<Served>,
     pub calls: Vec<Called>,
     pub offers: Vec<Offer>,
+    /// The mod's structs that offer a trait other mods name: each one's
+    /// [`struct_offer_id`], the trait's [`find_id`], and its [`struct_key`].
+    pub structs: Vec<Offer>,
     pub raises: Vec<Raises>,
     pub hears: Vec<Hears>,
 }
@@ -318,6 +369,13 @@ impl CallTable {
                 o.unit, o.find, o.trait_key
             ));
         }
+        for o in &self.structs {
+            out.push_str(&format!(
+                "struct {:016x} {:016x} {}
+",
+                o.unit, o.find, o.trait_key
+            ));
+        }
         for r in &self.raises {
             out.push_str(&format!(
                 "raise {:016x} {:016x} {}\n",
@@ -333,7 +391,7 @@ impl CallTable {
         out
     }
 
-    /// A table from its text; a line that isn't one of the seven is refused.
+    /// A table from its text; a line that isn't one of the eight is refused.
     pub fn read(text: &str) -> Result<CallTable, String> {
         let mut t = CallTable::default();
         for line in text.lines().filter(|l| !l.trim().is_empty()) {
@@ -369,13 +427,17 @@ impl CallTable {
                         name: w.get(4).ok_or_else(bad)?.to_string(),
                     });
                 }
-                Some("offer") => {
+                Some(kind @ ("offer" | "struct")) => {
                     let w: Vec<&str> = rest.splitn(3, ' ').collect();
-                    t.offers.push(Offer {
+                    let offer = Offer {
                         unit: id(w.first().copied())?,
                         find: id(w.get(1).copied())?,
                         trait_key: w.get(2).ok_or_else(bad)?.to_string(),
-                    });
+                    };
+                    match kind {
+                        "offer" => t.offers.push(offer),
+                        _ => t.structs.push(offer),
+                    }
                 }
                 Some("raise") => {
                     let w: Vec<&str> = rest.splitn(3, ' ').collect();

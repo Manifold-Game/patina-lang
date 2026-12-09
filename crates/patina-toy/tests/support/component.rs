@@ -13,7 +13,7 @@
 
 use std::collections::BTreeMap;
 
-use patina_link::generic::calls::Router;
+use patina_link::generic::calls::{Routed, Router};
 use patina_link::generic::sites::SiteTable;
 use patina_toy::run::entered::{Entered, Undo};
 use patina_toy::run::ledger::Ledger;
@@ -411,29 +411,21 @@ impl ComponentTier {
                     .router
                     .route(unit, function, handle)
                     .map_err(wasmtime::Error::msg)?;
-                // A default of the caller's own: it runs it itself.
-                if routed.not_served {
-                    return Ok((Err(Vec::new()),));
-                }
-                let args = routed.args(&args);
-                let (unit, function, target) = (routed.unit, routed.function, routed.module);
-                s.data_mut()
+                serve_routed(&mut s, &routed, handle, &args)
+            },
+        )
+        .map_err(err)?;
+        // A call through a trait value whose struct is another mod's: routed by
+        // the struct's key, served about no carrier.
+        mods.func_wrap(
+            "call-struct",
+            |mut s: StoreContextMut<'_, Host>, (key, function, args): (String, u64, Vec<u8>)| {
+                let routed = s
+                    .data()
                     .router
-                    .enter(target, handle)
+                    .route_struct(&key, function, &args)
                     .map_err(wasmtime::Error::msg)?;
-                let e = s.data().mods[target];
-                let serve = e
-                    .serve
-                    .ok_or_else(|| wasmtime::Error::msg("the mod serves no calls"))?;
-                // Part of the caller's transaction: the callee kept as it was first.
-                if s.data().entered.entering(target) {
-                    let (state,) = e.save_state.call(&mut s, ())?;
-                    let h = s.data_mut();
-                    h.entered.enter(target, state, &h.store);
-                }
-                let (answer,) = serve.call(&mut s, (unit, function, handle, args))?;
-                s.data_mut().router.leave();
-                Ok((answer,))
+                serve_routed(&mut s, &routed, 0, &args)
             },
         )
         .map_err(err)?;
@@ -651,4 +643,37 @@ impl Tier for ComponentTier {
     fn ledger(&self) -> BTreeMap<String, i64> {
         self.store.data().ledger.cells()
     }
+}
+
+/// A routed call served by its mod's `serve` about `handle`, `args` the call's
+/// bytes: part of the caller's transaction.
+fn serve_routed(
+    s: &mut StoreContextMut<'_, Host>,
+    routed: &Routed,
+    handle: u64,
+    args: &[u8],
+) -> wasmtime::Result<(Answer,)> {
+    // A default of the caller's own: it runs it itself.
+    if routed.not_served {
+        return Ok((Err(Vec::new()),));
+    }
+    let args = routed.args(args);
+    let (unit, function, target) = (routed.unit, routed.function, routed.module);
+    s.data_mut()
+        .router
+        .enter(target, handle)
+        .map_err(wasmtime::Error::msg)?;
+    let e = s.data().mods[target];
+    let serve = e
+        .serve
+        .ok_or_else(|| wasmtime::Error::msg("the mod serves no calls"))?;
+    // Part of the caller's transaction: the callee kept as it was first.
+    if s.data().entered.entering(target) {
+        let (state,) = e.save_state.call(&mut *s, ())?;
+        let h = s.data_mut();
+        h.entered.enter(target, state, &h.store);
+    }
+    let (answer,) = serve.call(&mut *s, (unit, function, handle, args))?;
+    s.data_mut().router.leave();
+    Ok((answer,))
 }

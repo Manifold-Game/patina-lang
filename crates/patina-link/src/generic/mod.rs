@@ -28,7 +28,9 @@
 //! - a call that can fail, and fails, is undone: the frames it changed are put
 //!   back and what it raised is dropped ([`undo`]);
 //! - a call through a trait value works out its struct among the mod's own
-//!   ([`trait_fns`]);
+//!   ([`trait_fns`]), and, on a host that names `guest.mods.call-struct`, reaches
+//!   another mod's struct through the host, the value keyed by the struct's mod
+//!   ([`calls`]);
 //! - on a host that keeps instances, code reaches another carrier's units: asks
 //!   whether it carries one (`other.Health?`), reads and writes its `pub var`s and
 //!   calls its `pub fn`s, each a run of its own inside the caller's ([`remote`]);
@@ -102,7 +104,7 @@ pub use identity::UnitNames;
 pub use keep::InstanceCalls;
 pub use paused::TaskCalls;
 pub use payload::Payload;
-pub use traits::trait_fns;
+pub use traits::{longest_key, trait_fns};
 
 use std::any::Any;
 use std::collections::{BTreeMap, BTreeSet};
@@ -320,14 +322,18 @@ pub(super) struct Declared<'a> {
 /// trait without `guest.mods.things`, hearing another mod's event without
 /// `guest.mods.raise`, and calling another mod's function that waits, or waiting
 /// for another mod's event, without `guest.tasks.signals` (the latter also without
-/// `guest.mods.raise`). It builds waits for another mod's event, carrying the
+/// `guest.mods.raise`). A struct that leaves a dependency's trait's function to its
+/// default without `guest.mods.call-struct`, which carries a struct's value to
+/// another mod. It builds waits for another mod's event, carrying the
 /// event itself ([`ModEventWaits::Sent`]). The checker refuses each where it is written,
 /// so none reaches [`link`] as its refusal.
 pub(super) fn limits(d: &Declared<'_>) -> Limits {
-    // A struct's value never crosses to another mod: a call through a trait value
-    // reaches the mod's own structs alone.
-    let mut lacks: BTreeSet<Lack> = [Lack::KeptVars, Lack::StructDefaults].into();
+    let mut lacks: BTreeSet<Lack> = [Lack::KeptVars].into();
     let lacking = [
+        // A struct's value reaches another mod's code only through the host
+        // (`guest.mods.call-struct`): without it, a call through a trait value
+        // reaches the mod's own structs alone.
+        (d.mods.call_struct.is_none(), Lack::StructDefaults),
         (d.mods.call.is_none(), Lack::ModCalls),
         (d.mods.loaded.is_none(), Lack::ModsLoaded),
         (d.mods.things.is_none(), Lack::FindingByTrait),
@@ -435,6 +441,11 @@ impl HostBackend for GenericBackend {
     }
 
     fn link(&self, input: &LinkInput<'_>) -> Result<Linked, String> {
-        link::link(self, input)
+        // A trait value crosses keyed by its struct's mod, on a host that carries a
+        // struct's value to another mod ([`calls`]): any mod calls through it.
+        let keyed = (self.mods.call_struct)
+            .as_ref()
+            .map(|_| traits::longest_key(input.prelude).unwrap_or(0));
+        crate::wire::with_keyed_traits(keyed, || link::link(self, input))
     }
 }

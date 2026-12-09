@@ -11,9 +11,10 @@ use patina_ir::lower::{flat, flat_result};
 use patina_ir::{
     BinOp, Expr, Function, GlobalId, Inst, Local, MemTy, Module, Operand, ValTy, runtime,
 };
+use patina_sema::items::Holder;
 use patina_sema::{HostPrelude, Ty, UnitSig};
 
-use super::{CALL, CallTable, Called, Offer, SERVE, Served, THINGS};
+use super::{CALL, CALL_STRUCT, CallTable, Called, Offer, SERVE, Served, THINGS};
 use crate::{guards, scan, wire};
 
 const REMOTE: &str = "patina.remote.";
@@ -106,6 +107,11 @@ pub struct CallAbi<'a> {
     /// query by distance asks it ([`super::THINGS_NEAR`]). Else the checker refuses
     /// one (P0989).
     pub near: bool,
+    /// The host carries a struct's value to another mod (`guest.mods.call-struct`):
+    /// a call through a trait value whose struct is another mod's goes through it
+    /// ([`super::CALL_STRUCT`]), and the mod serves its own structs' functions and
+    /// its traits' defaults for a value. Else such a call fails the run.
+    pub structs: bool,
 }
 
 /// One function the mod serves: its ids, and its unit function.
@@ -119,8 +125,12 @@ struct Serving {
     params: Vec<Ty>,
     /// A trait's default, served by the trait's mod for an offerer that leaves it
     /// out ([`patina_sema::defaults`]): a `default` line of the table, its unit the
-    /// trait's [`super::find_id`] and its first parameter the receiver.
+    /// trait's [`super::find_id`] (or, for a value, its
+    /// [`super::value_default_id`]) and its first parameter the receiver.
     default: bool,
+    /// A struct's function, served by the struct's mod: the struct's type, whose
+    /// fields, their length first, come before the call's arguments.
+    fields: Option<Ty>,
 }
 
 impl CallAbi<'_> {
@@ -128,7 +138,17 @@ impl CallAbi<'_> {
     /// made, for things as wide as `wide_things` says. Refused: a call of a
     /// dependency's function that isn't a unit's on the carrier (a free `extend`
     /// function).
-    pub fn functions(&self, m: &Module, wide_things: bool) -> Result<Vec<Function>, String> {
+    pub fn functions(&self, m: &mut Module, wide_things: bool) -> Result<Vec<Function>, String> {
+        let mut out = Vec::new();
+        for (t, method) in struct_calls(m) {
+            out.push(self.data_call_struct(m, t, method)?);
+        }
+        out.extend(self.calls_and_serve(m, wide_things)?);
+        Ok(out)
+    }
+
+    /// [`Self::functions`] but for the calls through trait values.
+    fn calls_and_serve(&self, m: &Module, wide_things: bool) -> Result<Vec<Function>, String> {
         let shape = Shape { wide: wide_things };
         let mut out = Vec::new();
         for q in foreign_called(m, REMOTE) {
@@ -201,17 +221,42 @@ impl CallAbi<'_> {
             }
         }
         for u in self.units {
-            for &(tr, _) in &u.offers {
-                if self.crosses(tr) {
-                    t.offers.push(Offer {
+            for tr in self.offered(u) {
+                let find = super::find_id(self.prelude, tr);
+                match u.holder {
+                    // A struct is no thing: its value reaches another mod's code, and
+                    // a call through it comes back here ([`super::Router::route_struct`]).
+                    Holder::Struct(_) if self.structs => {
+                        let key = super::struct_key(self.prelude, &u.name);
+                        t.structs.push(Offer {
+                            unit: super::struct_offer_id(&key),
+                            find,
+                            trait_key: key,
+                        });
+                    }
+                    Holder::Struct(_) => {}
+                    _ => t.offers.push(Offer {
                         unit: super::offer_id(self.prelude, self.mod_id, &u.name),
-                        find: super::find_id(self.prelude, tr),
+                        find,
                         trait_key: super::trait_key(self.prelude, tr),
-                    });
+                    }),
                 }
             }
         }
         t
+    }
+
+    /// The traits unit `u` offers that other mods name: a struct's, as its
+    /// declaration says them; a thing's, as its unit does.
+    fn offered(&self, u: &UnitSig) -> Vec<u16> {
+        let all: Vec<u16> = match u.holder {
+            Holder::Struct(ty) => (self.prelude.structs.iter())
+                .find(|s| s.ty == ty && !self.prelude.is_foreign(&s.name))
+                .map(|s| s.traits.clone())
+                .unwrap_or_default(),
+            _ => u.offers.iter().map(|(t, _)| *t).collect(),
+        };
+        all.into_iter().filter(|t| self.crosses(*t)).collect()
     }
 
     /// Whether trait `t` is one other mods name: `pub`, or a dependency's.
@@ -382,6 +427,141 @@ impl CallAbi<'_> {
             fallback,
         );
         b.ret(outs.into_iter().map(l).collect());
+        Ok(b.finish())
+    }
+
+    /// The mod's own default of trait `t`'s function `method` for a struct's value,
+    /// when the mod declares the trait and serves its defaults for values: its values
+    /// holder's function.
+    fn own_value_default(&self, t: u16, method: &str) -> Option<&patina_sema::FnSig> {
+        let holder = (self.units.iter())
+            .find(|u| patina_sema::defaults::value_holder_trait(u) == Some(t))?;
+        (holder.fns.iter()).find(|f| f.default_of.as_ref().is_some_and(|d| d.function == method))
+    }
+
+    /// [`patina_ir::DATA_CALL_STRUCT`] for function `method` (by its place) of trait
+    /// `t`: `(name, len, bytes, n, args…) -> results`, a call through a trait value
+    /// whose struct isn't the mod's own. The value keyed by its struct's mod
+    /// ([`patina_ir::TRAIT_KEY`]: a dependency's struct the mod holds by its name),
+    /// then, through the host's `call-struct` ([`CALL_STRUCT`]), the struct's fields
+    /// (their length first) and the call's arguments to the struct's mod; its answer
+    /// read as any call between mods' is. When the host answers that the struct
+    /// leaves the function to its trait's default and the default is this mod's
+    /// ([`super::NOT_SERVED`]), the mod runs it itself, the value its receiver. A
+    /// name no mod keys (a struct of the mod's own it doesn't know), and any such call
+    /// on a host that carries no struct's value to another mod, fails the run.
+    fn data_call_struct(&self, m: &mut Module, t: u16, method: usize) -> Result<Function, String> {
+        let tr = &self.prelude.traits[t as usize];
+        let tf = tr
+            .fns
+            .get(method)
+            .ok_or_else(|| format!("trait `{}` has no function {method}", tr.name))?;
+        let tys: Vec<Ty> = tf.params.iter().map(|(_, t)| *t).collect();
+        let mut params = vec![ValTy::I32; 4];
+        for t in &tys {
+            params.extend(flat(*t));
+        }
+        let results = flat_result(tf.ret, tf.fails);
+        let mut b = FnBuilder::new(
+            format!("{}{t}.{method}", patina_ir::DATA_CALL_STRUCT),
+            params.clone(),
+            results.clone(),
+        );
+        let args: Vec<Local> = (4..params.len()).map(|i| b.param(i)).collect();
+        let outs: Vec<Local> = results.iter().map(|t| b.local(*t)).collect();
+        let fail = |b: &mut FnBuilder, m: &mut Module, why: String| {
+            let len = why.len() as i32;
+            let d = m.data(why.into_bytes());
+            b.call_fn(
+                crate::entries::FAIL_HERE,
+                vec![Operand::Data(d), i32c(len)],
+                &[],
+            );
+            b.ret(outs.iter().map(|o| l(*o)).collect());
+        };
+        if !self.structs {
+            let why = format!(
+                "this `{}` is another mod's struct, and this host carries no struct's value to another mod",
+                tr.name
+            );
+            fail(&mut b, m, why);
+            return Ok(b.finish());
+        }
+        let v = b.call_fn(
+            &format!("{}{t}", patina_ir::TRAIT_KEY),
+            (0..4).map(|i| l(b.param(i))).collect(),
+            &[ValTy::I32; 4],
+        );
+        let (name, nlen, value) = (v[0], v[1], v[2]);
+        let keyed = crate::codec::keyed(&mut b, name, nlen);
+        let bare = b.un(patina_ir::UnOp::Eqz, ValTy::I32, l(keyed));
+        let why = format!("this `{}` is a struct the mod doesn't know", tr.name);
+        let len = why.len() as i32;
+        let d = m.data(why.into_bytes());
+        b.if_(l(bare), |b| {
+            b.call_fn(
+                crate::entries::FAIL_HERE,
+                vec![Operand::Data(d), i32c(len)],
+                &[],
+            );
+            b.ret(outs.iter().map(|o| l(*o)).collect());
+        });
+        // The struct's fields, their length first, then the call's arguments.
+        let p = b.set(ValTy::I32, Expr::Op(l(value)));
+        let fields = crate::codec::read_varint32(&mut b, p);
+        let head = b.bin32(BinOp::Sub, l(p), l(value));
+        let held = b.bin32(BinOp::Add, l(head), l(fields));
+        let (abuf, alen) = encode(&mut b, &tys, &args);
+        let size = b.bin32(BinOp::Add, l(held), l(alen));
+        let buf = b.call_fn(runtime::ALLOC, vec![l(size), i32c(8)], &[ValTy::I32])[0];
+        b.emit(Inst::Copy {
+            dst: l(buf),
+            src: l(value),
+            len: l(held),
+        });
+        let at = b.bin32(BinOp::Add, l(buf), l(held));
+        b.emit(Inst::Copy {
+            dst: l(at),
+            src: l(abuf),
+            len: l(alen),
+        });
+        let key = super::trait_key(self.prelude, t);
+        let id = super::method_id(&key, &tf.name);
+        let r = b.call_fn(
+            CALL_STRUCT,
+            vec![l(name), l(nlen), i64c(id as i64), l(buf), l(size)],
+            &[ValTy::I32; 3],
+        );
+        let default = self
+            .own_value_default(t, &tf.name)
+            .map(|f| f.qualified.clone());
+        let Some(q) = default else {
+            decode_answer(&mut b, tf.ret, tf.fails, r[0], r[1], &outs);
+            b.ret(outs.iter().map(|o| l(*o)).collect());
+            return Ok(b.finish());
+        };
+        // [`super::NOT_SERVED`]: the default is this mod's own, which is running.
+        let failed = b.bin32(BinOp::Eq, l(r[0]), i32c(0));
+        let empty = b.bin32(BinOp::Eq, l(r[2]), i32c(0));
+        let mine = b.bin32(BinOp::And, l(failed), l(empty));
+        let ctx = match self.own {
+            OwnOffers::Direct(ctx) => Operand::Global(ctx),
+            OwnOffers::Remote => i32c(0),
+        };
+        let mut call_args = vec![ctx, i64c(0), i64c(0)];
+        call_args.extend(v.iter().map(|x| l(*x)));
+        call_args.extend(args.iter().map(|a| l(*a)));
+        b.if_else(
+            l(mine),
+            |b| {
+                let got = b.call_fn(&q, call_args, &results);
+                for (o, g) in outs.iter().zip(got) {
+                    b.assign(*o, Expr::Op(l(g)));
+                }
+            },
+            |b| decode_answer(b, tf.ret, tf.fails, r[0], r[1], &outs),
+        );
+        b.ret(outs.iter().map(|o| l(*o)).collect());
         Ok(b.finish())
     }
 
@@ -556,11 +736,20 @@ impl CallAbi<'_> {
                     fails: f.fails,
                     params,
                     default: false,
+                    fields: None,
                 });
             }
-            for &(t, _) in u.offers.iter().filter(|(t, _)| self.crosses(*t)) {
+            let fields = match u.holder {
+                Holder::Struct(_) if !self.structs => continue,
+                Holder::Struct(ty) => Some(ty),
+                _ => None,
+            };
+            for t in self.offered(u) {
                 let key = super::trait_key(self.prelude, t);
-                let unit = self.offer_of(u);
+                let unit = match fields {
+                    Some(_) => super::struct_offer_id(&super::struct_key(self.prelude, &u.name)),
+                    None => self.offer_of(u),
+                };
                 for tf in &self.prelude.traits[t as usize].fns {
                     let Some((_, f)) = u.func(&tf.name) else {
                         continue;
@@ -582,6 +771,7 @@ impl CallAbi<'_> {
                         fails: tf.fails,
                         params,
                         default: false,
+                        fields,
                     });
                 }
             }
@@ -594,8 +784,20 @@ impl CallAbi<'_> {
     /// trait's default of the function, to the host, which calls it for an offerer
     /// that leaves the function out, the offering thing first ([`patina_sema::defaults`]).
     fn defaults_served(&self, m: &Module, u: &UnitSig) -> Vec<Serving> {
-        let Some(t) = patina_sema::defaults::holder_trait(u) else {
-            return Vec::new();
+        // A thing's defaults by the trait's find; a value's, where the host carries
+        // one, by its value default id, the trait's value its receiver.
+        let (t, me) = match (
+            patina_sema::defaults::holder_trait(u),
+            patina_sema::defaults::value_holder_trait(u),
+        ) {
+            (Some(t), _) => (t, Ty::Thing(t)),
+            (None, Some(t)) if self.structs => (t, Ty::Trait(t)),
+            _ => return Vec::new(),
+        };
+        let find = super::find_id(self.prelude, t);
+        let (unit, of) = match me {
+            Ty::Thing(_) => (find, "default"),
+            _ => (super::value_default_id(find), "value default"),
         };
         let key = super::trait_key(self.prelude, t);
         let tr = &self.prelude.traits[t as usize];
@@ -608,14 +810,14 @@ impl CallAbi<'_> {
             if m.function(&f.qualified).is_none() {
                 continue;
             }
-            let mut params = vec![Ty::Thing(t)];
+            let mut params = vec![me];
             params.extend(tf.params.iter().map(|(_, t)| *t));
             out.push(Serving {
                 entry: Served {
-                    unit: super::find_id(self.prelude, t),
+                    unit,
                     function: super::method_id(&key, &tf.name),
                     signature: self.sig(&tf.name, &params, tf.ret, tf.fails, false),
-                    name: format!("{}::{key} default {}", self.mod_id, tf.name),
+                    name: format!("{}::{key} {of} {}", self.mod_id, tf.name),
                 },
                 qualified: f.qualified.clone(),
                 waits: false,
@@ -623,6 +825,7 @@ impl CallAbi<'_> {
                 fails: tf.fails,
                 params,
                 default: true,
+                fields: None,
             });
         }
         out
@@ -653,6 +856,7 @@ impl CallAbi<'_> {
             fails: c.fails,
             params: c.params.clone(),
             default: false,
+            fields: None,
         });
         for s in self.serving(m).into_iter().chain(owned) {
             let results = m
@@ -671,6 +875,11 @@ impl CallAbi<'_> {
             b.if_(l(both), |b| {
                 let p = b.set(ValTy::I32, Expr::Op(l(args)));
                 let mut call_args = vec![l(ctx), l(handle), l(handle)];
+                // A struct's function: the struct, its fields after their length, is
+                // its `self`, decoded as a trait value of it is.
+                if let Some(ty) = s.fields {
+                    call_args.extend(struct_fields(b, ty, p).into_iter().map(l));
+                }
                 for ty in &s.params {
                     let outs: Vec<Local> = flat(*ty).into_iter().map(|t| b.local(t)).collect();
                     wire::decode(b, *ty, &outs, &mut 0, p);
@@ -692,11 +901,55 @@ impl CallAbi<'_> {
     }
 }
 
+/// The struct of type `ty` whose fields are at `p`, their length first, as its flat
+/// values, decoded as a trait value of it is ([`patina_ir::DATA_DECODE`]); `p` moved
+/// past them.
+fn struct_fields(b: &mut FnBuilder, ty: Ty, p: Local) -> Vec<Local> {
+    let Ty::Struct(st) = ty else {
+        return Vec::new();
+    };
+    let n = crate::codec::read_varint32(b, p);
+    let tys = flat(ty);
+    let cells = b.call_fn(
+        runtime::ALLOC,
+        vec![i32c(8 * tys.len().max(1) as i32), i32c(8)],
+        &[ValTy::I32],
+    )[0];
+    b.call_fn(
+        &format!("{}{}", patina_ir::DATA_DECODE, st.name),
+        vec![l(p), l(n), l(cells)],
+        &[],
+    );
+    b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), l(n)));
+    (tys.into_iter().enumerate())
+        .map(|(k, vt)| {
+            let mt = match vt {
+                ValTy::I32 => MemTy::I32,
+                ValTy::I64 => MemTy::I64,
+                _ => MemTy::F64,
+            };
+            b.load(mt, l(cells), 8 * k as u32)
+        })
+        .collect()
+}
+
 /// Whether `f` is a forward: an offerer's function the trait's mod's default answers
 /// for, through the host ([`patina_sema::defaults::forward`]). The mod serves none,
 /// and its own calls of one go through the host.
 fn forwards(f: &patina_sema::FnSig) -> bool {
     f.default_of.as_ref().is_some_and(|d| d.in_its_mod)
+}
+
+/// Every `(trait, function)` `m`'s code calls through a trait value whose struct
+/// isn't the mod's own ([`patina_ir::DATA_CALL_STRUCT`]).
+fn struct_calls(m: &Module) -> Vec<(u16, usize)> {
+    scan::called_with_prefix(m, patina_ir::DATA_CALL_STRUCT)
+        .into_iter()
+        .filter_map(|tm| {
+            let (t, k) = tm.split_once('.')?;
+            Some((t.parse().ok()?, k.parse().ok()?))
+        })
+        .collect()
 }
 
 /// Every `q` of a name `m`'s code calls, `<prefix><q>`, that is another mod's

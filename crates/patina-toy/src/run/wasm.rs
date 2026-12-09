@@ -31,7 +31,7 @@ mod states;
 
 use std::collections::BTreeMap;
 
-use patina_link::generic::calls::Router;
+use patina_link::generic::calls::{Routed, Router};
 use patina_link::generic::sites::SiteTable;
 use wasmi::{Caller, Engine, Extern, Linker, Memory, Module, Store, TypedFunc};
 
@@ -166,6 +166,39 @@ fn call(
         .router
         .route(unit as u64, function as u64, handle as u64)
         .map_err(refused)?;
+    let args = bytes(c, p, n)?;
+    serve_routed(c, &routed, handle, &args, ret)
+}
+
+/// `mods.call-struct`: a call through a trait value whose struct is another mod's,
+/// routed by the struct's key to the mod that serves it, or to its trait's default
+/// for a value, served about no carrier.
+fn call_struct(
+    c: &mut Caller<'_, Host>,
+    (kp, kn): (i32, i32),
+    function: i64,
+    (p, n): (i32, i32),
+    ret: i32,
+) -> Result<(), wasmi::Error> {
+    let key = text(c, kp, kn)?;
+    let args = bytes(c, p, n)?;
+    let routed = c
+        .data()
+        .router
+        .route_struct(&key, function as u64, &args)
+        .map_err(refused)?;
+    serve_routed(c, &routed, 0, &args, ret)
+}
+
+/// A routed call served by its mod's `serve` about `handle`, `args` the call's
+/// bytes; the answer written to the caller's return area at `ret`.
+fn serve_routed(
+    c: &mut Caller<'_, Host>,
+    routed: &Routed,
+    handle: i64,
+    args: &[u8],
+    ret: i32,
+) -> Result<(), wasmi::Error> {
     // A default of the caller's own: it runs it itself.
     if routed.not_served {
         // `err` (case 1) of no bytes.
@@ -176,7 +209,7 @@ fn call(
             .write(&mut *c, ret as u32 as usize, &area)
             .map_err(|e| refused(format!("`call`'s return area: {e}")));
     }
-    let args = routed.args(&bytes(c, p, n)?);
+    let args = routed.args(args);
     let n = args.len() as i32;
     let (unit, function) = (routed.unit as i64, routed.function as i64);
     let target = routed.module;
@@ -525,6 +558,15 @@ fn linker(engine: &Engine, i: usize) -> Result<Linker<Host>, String> {
              p: i32,
              n: i32,
              ret: i32| { call(&mut c, (unit, function, handle), (p, n), ret) },
+        )
+        .map_err(wrap)?;
+    linker
+        .func_wrap(
+            MODS,
+            "call-struct",
+            |mut c: Caller<'_, Host>, kp: i32, kn: i32, function: i64, p: i32, n: i32, ret: i32| {
+                call_struct(&mut c, (kp, kn), function, (p, n), ret)
+            },
         )
         .map_err(wrap)?;
     linker

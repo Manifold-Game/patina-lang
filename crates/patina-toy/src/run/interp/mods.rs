@@ -28,7 +28,7 @@ use patina_interp::front::{Compiled, Typed};
 use patina_interp::world::alloc;
 use patina_interp::{Memory, Trap, Val};
 use patina_link::generic::UnitNames;
-use patina_link::generic::calls::{self, CallAbi, CallTable, OwnOffers, Router};
+use patina_link::generic::calls::{self, CallAbi, CallTable, OwnOffers, Routed, Router};
 use patina_sema::Ty;
 
 use super::super::outbox::Sent;
@@ -110,6 +110,10 @@ pub fn compile_mod_for(analysis: &Analysis, instances: bool) -> Result<ModCode, 
         f.path.clone_from(path);
     }
     patina_link::generic::trait_fns(&mut c.module, &c.prelude).map_err(Refused::Broken)?;
+    let structs = !c
+        .prelude
+        .limits
+        .lacks(patina_sema::limits::Lack::StructDefaults);
     let (units, foreign) = c.units.split_at(own);
     let abi = CallAbi {
         mod_id: &analysis.mod_id,
@@ -126,6 +130,9 @@ pub fn compile_mod_for(analysis: &Analysis, instances: bool) -> Result<ModCode, 
             .prelude
             .limits
             .lacks(patina_sema::limits::Lack::TraitsNear),
+        // A struct's value reaches another mod, where the host carries it
+        // (`guest.mods.call-struct`).
+        structs,
     };
     let mut table = abi.table(&c.module);
     // The toy carries events between mods (`guest.mods.raise`), and answers.
@@ -137,12 +144,22 @@ pub fn compile_mod_for(analysis: &Analysis, instances: bool) -> Result<ModCode, 
     };
     (table.raises, table.hears) =
         patina_link::generic::event_table_lines(&c.prelude, units, &between);
-    let fs = abi.functions(&c.module, false).map_err(Refused::Broken)?;
-    c.module.functions.extend(fs);
-    let waiting = calls::waiting_fns(&c.module, &analysis.mod_id, units, true, instances);
-    c.module.functions.extend(waiting);
-    let decoders = patina_link::generic::event_decoders(&c.module, units, foreign, &c.prelude);
-    c.module.functions.extend(decoders);
+    // A trait value crosses keyed by its struct's mod, where the host carries a
+    // struct's value to another mod, as the generic link keys it.
+    let keyed = structs.then(|| patina_link::generic::longest_key(&c.prelude).unwrap_or(0));
+    patina_link::wire::with_keyed_traits(keyed, || {
+        let fs = abi.functions(&mut c.module, false)?;
+        c.module.functions.extend(fs);
+        // What the call ABI's code asks of a call through a trait value: its
+        // structs' decoders, and the key a value crosses with.
+        patina_link::generic::trait_fns(&mut c.module, &c.prelude)?;
+        let waiting = calls::waiting_fns(&c.module, &analysis.mod_id, units, true, instances);
+        c.module.functions.extend(waiting);
+        let decoders = patina_link::generic::event_decoders(&c.module, units, foreign, &c.prelude);
+        c.module.functions.extend(decoders);
+        Ok::<(), String>(())
+    })
+    .map_err(Refused::Broken)?;
     let mut crossing = crossing(analysis, &c, &table);
     crossing.waits = mod_waits(&c.module, foreign);
     let names = UnitNames::of(&analysis.mod_id, units, foreign);
@@ -588,6 +605,7 @@ impl Mods<'_> {
         }
         Some(match name {
             calls::CALL => self.call(args, mem, heap),
+            calls::CALL_STRUCT => self.call_struct(args, mem, heap),
             calls::CURRENT_TASK => Ok(vec![Val::I64(self.host.borrow().current)]),
             // An answer, sent after the run as `tasks.send` sends it.
             calls::SIGNAL => mem
@@ -642,12 +660,49 @@ impl Mods<'_> {
             .borrow()
             .route(unit as u64, function as u64, handle as u64)
             .map_err(fault)?;
+        self.serve_routed(&routed, handle, &bytes, mem, heap)
+    }
+
+    /// [`calls::CALL_STRUCT`]: a call through a trait value whose struct is another
+    /// mod's, routed by the struct's key to the mod that serves it, or to its trait's
+    /// default for a value ([`patina_link::generic::calls::Router::route_struct`]),
+    /// served about no carrier.
+    fn call_struct(
+        &self,
+        args: &[Val],
+        mem: &mut Memory,
+        heap: &mut u32,
+    ) -> Result<Vec<Val>, Trap> {
+        self.put_back();
+        let key = text(mem, args[0], args[1])?;
+        let function = args[2].i64() as u64;
+        let bytes = mem
+            .read(args[3].i32() as u32, args[4].i32() as u32)?
+            .to_vec();
+        let routed = self
+            .router
+            .borrow()
+            .route_struct(&key, function, &bytes)
+            .map_err(fault)?;
+        self.serve_routed(&routed, 0, &bytes, mem, heap)
+    }
+
+    /// A routed call served in a run of its own by the world of its mod on
+    /// `handle`; its answer's bytes put in the caller's memory.
+    fn serve_routed(
+        &self,
+        routed: &Routed,
+        handle: i64,
+        bytes: &[u8],
+        mem: &mut Memory,
+        heap: &mut u32,
+    ) -> Result<Vec<Val>, Trap> {
         // A default of the caller's own: it runs it itself.
         if routed.not_served {
             let p = alloc(heap, mem, 1, 8);
             return Ok(vec![Val::I32(0), Val::I32(p as i32), Val::I32(0)]);
         }
-        let bytes = routed.args(&bytes);
+        let bytes = routed.args(bytes);
         let (unit, function) = (routed.unit as i64, routed.function as i64);
         let of = routed.module;
         let target = self

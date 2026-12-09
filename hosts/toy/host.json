@@ -42,6 +42,7 @@
     "mods": {
       "call": "toy:host/mods#call",
       "serve": "serve",
+      "call-struct": "toy:host/mods#call-struct",
       "loaded": "toy:host/mods#loaded",
       "things": "toy:host/mods#things",
       "near": "toy:host/mods#things-near",
