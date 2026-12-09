@@ -6601,3 +6601,216 @@ and burns them, and hands 3 back, which the ledger keeps.
   moved (615ddea48a to 45ec5b4a82): stage 34 changes the SDK, `cargo mod` and test mods,
   not the contract or the host description a Patina build reads, and core stages 34
   and 38 move no Manifold program's output.
+
+### Stage 39: Rust interop, the rest: defaults, trait events, trait values, unique structs and stacks, both ways (2026-12-09)
+
+What stage 34 deferred, approved by the owner on 2026-12-09: everything crosses between
+Rust and Patina mods, both ways, proven in a served session. Free functions stay out.
+Worked in the core (`exp/agnostic-core`), Manifold (`exp/agnostic-reach`) and the
+engine (`exp/agnostic-interop`).
+
+**The core:**
+
+- **A trait's default runs in its trait's mod** (`14fb28ff`). A dependency's trait's
+  default is no longer compiled into each offerer. An offerer in another mod forwards a
+  call of a default it leaves out through the host; the declaring mod has a defaults
+  holder per `pub trait` with defaults, each default a function whose receiver is the
+  offering thing, a bare call of a trait function in it a call through the trait on the
+  thing. On the generic backend the router routes such a call to the trait's mod, or,
+  when that mod is the caller, answers that it runs the default itself
+  (`conformance/mods/defaults*.pta`). Interface version 3 writes `@default` before a
+  defaulted function and none of its code.
+- **Values hold defaults too, and trait values cross keyed** (`775a3e35`). A host that
+  carries a struct's value to another mod gets a values holder beside each defaults
+  holder (the receiver the trait's value). A trait value written to another mod is keyed
+  `<namespace>::<Name>` by its struct's mod, its fields after their length, so any mod
+  receiving it calls through it.
+- **Another toolchain may declare it all.** A unique struct, a struct offering a trait,
+  a unit leaving a function to its trait's default, a trait's events: P0235 and P0237
+  are retired; only code is refused (P0239).
+- **Stage 39's fixes.** Another toolchain's offers are checked alone
+  (`items::check_unit_offers`), and a trait event's thing is written untyped (P0503's
+  words and help) (`3a08326c`). A defaults holder's mistakes are said once, and a
+  unit's forward is built only where its mod calls it (`11cf43c8`). The holders come
+  before editor code (`d0959b45`). Docs: interfaces version 3, value encoding (keyed trait values,
+  unique structs), items (defaults, trait events, no coercion at a return), the status
+  page and the Deferred lists.
+
+**Manifold** (`exp/agnostic-reach`, pushed): a mod serves each default of its `pub` traits
+under the engine's default offer (a thing receiver) and value default offer (a
+struct's value), and offers nothing for a forward. Every struct offering a trait other
+mods name is offered to the host, and a trait value crosses keyed. An item leaving a
+dependency's default is refused: a stack is no thing, so a default has no receiver to
+call back. `e2e/manifold/tests/defaults.rs` proves it on the engine. Its tests read the new rule
+(an offerer's surface, offers and bytes without a copy of a dependency's default;
+`call-struct` bytes length first; interface version 3), and `brushes_build` builds a mod
+with editor code and a trait's defaults. The pin moves to `d0959b45`.
+
+**The engine** (`exp/agnostic-interop`, not pushed):
+
+- **Defaults.** The host reroutes a call of a method an offer leaves out to the trait's
+  declaring mod, on the trait's default offer (`default_offer_id`, a thing receiver) or
+  value default offer (`value_default_offer_id`, a struct's value).
+  `call-struct`'s arguments start with the struct's bytes, their length first
+  (protocol note `call-struct-self-length`). `#[pub_trait]` takes `&self` default
+  bodies; the SDK serves them under those offers, and a Rust declaring mod's receiver
+  runs its own default locally for an offerer that leaves it out.
+- **Trait events.** `#[pub_trait(events(…))]` and `#[trait_event(Trait)]` declare
+  them; `raise_on(entity, component)` raises one (`raise-trait`), reading the durable
+  id. Bindings give each a `Hearable` + `TraitEvent` struct in the trait's module, which
+  `hears!` names.
+- **Structs offering a trait.** `#[pub_struct(offers = Trait)]` on an impl of `&self`
+  methods; the value crosses as `TraitValue<T>`, keyed, and a call through the trait on
+  it is a `call-struct` to its mod. `Thing<T>` is a thing of a trait no struct offers.
+- **Unique structs and stacks.** `#[pub_struct(unique)]`, `Unique<T>` (not `Clone`; a
+  drop traps the run) and the SDK's `ItemStack`, which bindings now give the host's
+  stack. A call hands its arguments on only when the function answered: `call` drops
+  them when it did nothing (so a unique value or amount among them fails the run),
+  `call_keeping` / `call_on_keeping` hand them back.
+- **Platform domains on a Rust function.** `#[pub_fn]` takes the domain clauses a
+  system does (`entity(read)`), declared as a Patina function's are
+  (`function_domains`): `raise_on` needs the entity's durable id, and a function had no
+  way to read it.
+- **Interfaces and bindings.** Interface records version 4 (struct shapes, trait
+  defaults and events, the names traits are written by); `cargo mod` reads and writes
+  interface version 3 (`@default`, `pub unique struct`, `pub struct S: T`, trait
+  `event` lines, `trait <key>` and `thing <key>` types). The "left out" notes for
+  unique structs, trait values and item stacks are gone.
+
+**Calls made:**
+
+1. **A trait's default runs in its trait's mod, in both languages** (the owner's
+   decision, 2026-12-09). Until now a Patina default was compiled into each offerer, so
+   it ran as the offerer's own code, with the offerer's access, and a Rust offerer had
+   none to run (stage 34, call 4). The finding: a default's code then belonged to every
+   dependent's build, its access was whatever the offerer had, and a fix to it shipped
+   only when every offerer rebuilt. Now the declaring mod runs it, with the offering
+   thing as its receiver, which it reaches only through the trait's functions and the
+   host; an offerer elsewhere has a forward. One rule for both languages; a core
+   change, so the pins moved.
+2. **A forward exists only where it is called.** A unit's forward is built only when
+   the mod's own code calls the function (or it is `pub`): otherwise the host's
+   reroute answers a caller elsewhere, and the forward would cost a call through the
+   trait for nothing. A struct's forward stays: a call on its value in its own mod
+   answers with it.
+3. **A holder's mistakes are said once.** The defaults holders (a thing's and a
+   value's) are checked like units, so a default reading a name its trait doesn't
+   promise said P0203 twice beside the trait's own P0435. The holders' diagnostics are
+   now weighed against what the trait's default already says, and against each other.
+4. **A trait value crossing mods is keyed by its struct** (`<namespace>::<Name>`, the
+   fields after their length): the receiver calls through it with `call-struct` to the
+   struct's mod, whatever mod it came from.
+5. **A struct's bytes go length first in `call-struct`** (protocol note
+   `call-struct-self-length`): the callee reads its own value without knowing a
+   dependent's fields.
+6. **The unique modifier stays on the surface** (`pub unique struct`): a dependent
+   hands a unique value over and never copies it.
+7. **Another toolchain's offers are checked alone.** `check_traits` checked a foreign
+   interface's offers against the dependent's structs too, so a dependent with a
+   struct of the same name failed (`items::check_unit_offers`).
+8. **No trait coercion at a return.** Returning a struct where a trait value is
+   promised stays P0301. A parameter of a trait's type takes any struct offering it;
+   a result is written as its own type, and the caller hands it on where the trait is
+   wanted, so a function's surface says what it gives.
+9. **An item can't leave a dependency's default.** A stack is no thing, so a default
+   has no receiver to call back; an item offering a trait offers every function.
+10. **A Rust call hands its arguments on only when the function answered.** `call`
+    drops them when the callee did nothing, so a `Unique` or amount among them fails
+    the caller's run (nothing duplicated); `call_keeping` / `call_on_keeping` hand
+    them back, and a callee's trap traps the caller's run (nothing lost).
+11. **A Rust declaring mod runs its own defaults locally** for an offerer of its own
+    that leaves one out; the host reroutes only between mods.
+12. **A Rust `#[pub_fn]` takes domain clauses** (`entity(read)`), declared as a Patina
+    function's are: `raise_on` reads the entity's durable id through `ref-of`, and a
+    Rust function ran with no platform domains at all.
+13. **P0503 names a trait event's thing as a thing.** `on Trait.event(t, …)` takes
+    the thing untyped; written with the trait as its type, the message said "a value
+    of `T`" for both sides.
+14. **The holders are units of the game.** They go in before the mod's editor units,
+    which keep their place last [E1]: a mod with both (base-logic, with its hinge's
+    gizmo and `Freezable`'s default) failed Manifold's order rule (P0990), which the
+    oracle found.
+
+**The oracle** (`target/oracle/s39.json`, Manifold's CLI at `d0959b45`'s pin, engine
+`exp/agnostic-interop` with stage 39's work, committed since as `385779e7c9`, against
+`s34.json`): 153 of 262 cases differ,
+all from the compiler. The stage 36 CLI against the same engine and base
+(`s36-bin-s39-engine.json`) gives no difference from `s34.json`, so the engine input
+moves nothing. The 153:
+
+- **139 components of the same size and nothing else.** The bytes that differ are the
+  sha256 the source table keeps of a dependency's interface (`deps/base-logic.pta`,
+  `deps/base-quests.pta`), whose defaults interface version 3 writes `@default`
+  without their code (checked byte by byte on `conformance/A1`: 64 bytes, two hashes).
+- **A trait's mod serves its defaults** (larger): base-logic 49,506 → 52,876 (`Burnable`'s,
+  `Freezable`'s and `Powered`'s defaults, for a thing and for a value), base-quests 166,349 →
+  174,990, `conformance/X3#base` 7,350 → 11,385, `09-freeze-spell#base` 7,261 →
+  10,200 (the contract gains the holders' entries: 680 → 709 bytes).
+- **An offerer compiles no copy of a dependency's default** (smaller):
+  `X3#emberrails` 20,115 → 19,617, `X3#frostbelts` 13,999 → 13,599, `X3#frostcraft`
+  36,068 → 35,646, `mods/patina-belt` 29,347 → 28,979 (one check fewer each).
+- **The questbook example declares `QuestTask`** (two defaults): it serves them, four
+  checks more, 91,073 → 94,220.
+- **A struct offering a dependency's trait is offered whole** (larger, fewer checks):
+  `conformance/Q1`, `Q2`, `Q5` and `Q7`. Each struct offering
+  base-quests' `QuestTask` or `QuestReward` is offered to the host for every function
+  it has (its value may reach another mod as the trait), and a default it leaves out
+  is a forward, not a checked copy (Q5: 24 checks to 9, the same 24 lowered).
+
+**Deferred:**
+
+- **Quantities and `text` in Rust bindings.** A bound signature with a `distance`,
+  `time` or other quantity, or Patina's `text`, has no SDK type to spell it: the SDK
+  has no unit types, and choosing them (newtypes or a units crate, and how they
+  convert) is an SDK design of its own, not a carrier for the interop.
+- **Free functions callable across toolchains:** the owner's decision; an interface
+  declares functions of units only.
+- **A struct carried by the generic backend** (P0984): the generic backend's
+  `call-struct` path is Manifold's only; the core's own host has no data structs to
+  carry. Its plan is on the status page.
+- **`patina-wire` on crates.io:** the owner's.
+- **base-logic's prebuilt component in the base checkout** is older than the engine's
+  mod-reach payloads (`entity-op`), so e2e `base_traits` refuses to boot it until the
+  base library is rebuilt against this engine. Not this stage's: no stage 39 commit
+  changes a payload shape.
+
+**Commits:**
+
+- Core (`exp/agnostic-core`, pushed for the pins): `14fb28ff`, `775a3e35`,
+  `3a08326c`, `11cf43c8`, `d0959b45`; and this log.
+- Manifold (`exp/agnostic-reach`, pushed): `55fc565` a trait's defaults run in its
+  trait's mod, trait values cross keyed; `812b982`, `022d627` and `d0fea7a` the pins
+  and the tests that read the new rule; `6f4dfa7` the e2e lock.
+- Engine (`exp/agnostic-interop`, not pushed): `6031844b02` a method an offer leaves out
+  runs its trait's mod's default; `12b8e0b7d1` that route in the defaults module
+  (source size, ceilings lowered); `2a77d1aadf` the SDK and `cargo mod`; `385779e7c9`
+  the pins, test mods, fixtures and the interop proof.
+
+**Verification:**
+
+- Core: `cargo test --workspace --no-fail-fast` 618 passed, 0 failed, 1 ignored (at
+  `11cf43c8`); patina-toy and patina-db again at `d0959b45`, all passing. clippy `-D
+  warnings` on patina-db, -sema and -toy (`--all-targets`), `cargo fmt --all --check`,
+  `split_tests.py --check crates`, `git diff --check`: clean.
+- Manifold at the `d0959b45` pin: the workspace 2165 passed, 0 failed, 3 ignored. e2e
+  with `--locked` against the engine checkout: defaults 1, `horde_port` 10, crossmod 24.
+- Engine, the touched crates: `interop` 3 of 3; server-state's `mod_calls*` and gates
+  (data reference, determinism guard, engine content, module layers, persisted
+  components) 35, 1 ignored; cargo-mod 181; manifold-mod-substrate, -macros, -core and
+  -types 235; manifold-wasm-host-core 393; manifold-wasm-host's suite 208 (with
+  `rust_trap_lines`); contract-describe 36 (the contract description regenerated for
+  `call-struct`'s doc); the layer guards, source size and the rest of
+  manifold-test-support 88; the tick-rate tests 6. clippy `-D warnings` on every touched
+  crate and both test mods (native and wasm32); `cargo fmt`, `fmt-standalone`,
+  `check-standalone-locks` (7 current), the docs-site lint (148 pages), `git diff
+  --check`. `./dev sdk-canary` (at `385779e7c9`): every step passed.
+- The layer diff (`--layer-diff origin/next`) is `needs-approval` for the earlier
+  mod-reach stages' entries, defaults and gate sources (`manifold-server:script-walk`,
+  `manifold:shown-to`, five changed justifications, the `manifold:command` default,
+  `engine_content.rs` and `engine_registry_probes.rs`); debt 0 to 0. Stage 39 touches
+  none of them.
+- The games: `manifold-dedicated` and `manifold-launcher` at `local-release`;
+  `play-patina.ps1 circuit -Check` and `horde -Check` each listened and ran 30 s with no
+  script problem (horde's one log line is a tick over budget in the console at boot);
+  `patina check` of Circuit TD (`circuit-screen-open`, `agnostic`) builds clean (148
+  KiB).

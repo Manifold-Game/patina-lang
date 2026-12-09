@@ -340,5 +340,9 @@ The engine's `docs/architecture/rust-and-patina.md` is the guide.
 - **A free function callable from Patina:** out by the owner's decision (stage 39's
   brief). An interface declares functions of units, and of structs through traits.
 - **`patina-wire` from crates.io:** the owner's to publish.
+- **A quantity or `text` in a Rust binding:** the SDK has no Rust types for `time`,
+  `distance` and the other quantities, or for `text`, and choosing them (newtypes or a
+  units crate, and how they convert) is an SDK design of its own; the bindings leave
+  such a function out and say why. The SDK's unit types come first.
 - **No version field on the wire:** version 1 is all any compiler writes, and a later
   version must say how a reader tells them apart.

@@ -199,13 +199,18 @@ How a host plugs in:
   [mod-interfaces proposal](2026-12-07-mod-interfaces.md#deferred):
   - a free function callable from Patina: out by the owner's decision (stage 39's
     brief); an interface declares functions of units, and of structs through traits;
-  - `patina-wire` on crates.io: the owner's to publish.
+  - `patina-wire` on crates.io: the owner's to publish;
+  - a quantity (`time`, `distance`) or `text` in a Rust binding: the SDK has no Rust
+    types for them, and choosing them (newtypes or a units crate, and how they convert)
+    is an SDK design of its own. *Plan:* the SDK's unit types first, then the bindings
+    spell them.
 - **The Bevy plugin doesn't watch its script files:** a game compiles and calls
   `PatinaControl::swap`. *Plan:* a file watcher behind a feature, for the community to
   add to the starter.
 - **`e2e/manifold`** last ran at stage 16 (545 passed, the 2 known `magpie` flakes);
-  stage 17 changed no format the engine reads, so it didn't run again. The release gates
-  and browser tests weren't run in this migration.
+  stage 17 changed no format the engine reads, so it didn't run again; stages 34 to 39
+  ran the suites they touch (stage 39: defaults, `horde_port` and crossmod). The release
+  gates and browser tests weren't run in this migration.
 - **Pins** (stage 39). The core's stage 39 commits are pushed on `exp/agnostic-core`;
   Manifold (`exp/agnostic-reach`, pushed) pins them; the engine (`exp/agnostic-interop`,
   not pushed) pins the core and Manifold, one copy of each core crate. The stage 39 log
