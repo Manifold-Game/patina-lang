@@ -20,9 +20,13 @@
 //! one was the old one's (`struct Gather was Collect`), whether or not its cases
 //! carry values.
 //!
-//! What a list, a map or an optional holds is compared deeply ([`deep`]): a struct
-//! by its fields' names and types, an enum by its cases, in order. A list of a
-//! struct given a field is another type, and its var starts again.
+//! What a list or a map holds is carried the same way, item by item: a list of a
+//! struct given a field keeps its items, each given the field. An item has no
+//! starting value of its own, so a part of it with nothing to carry (a new field, a
+//! field saved as a type it can't take, a case its enum lost) starts at its
+//! default, and with none the item drops out of its list or map, as an entity that
+//! is gone does ([`Carried::ItemsDrop`]). A list or a map of plain values (ints,
+//! strings) is compared whole, as its type written deeply ([`deep`]).
 //!
 //! A paused call goes on in the new build when the new build has the wait it is
 //! stopped at, and every wait of the calls it is inside: the same function, the
@@ -60,6 +64,9 @@ pub struct VarShape {
     pub inside: Inside,
     /// Whether it keeps conserved amounts in the host's ledger ([`keeps`]).
     pub keeps: bool,
+    /// Whether it has a starting value of its own: a var's, or a field's default. A
+    /// field without one, inside a list's or a map's item, has nothing to start at.
+    pub starts: bool,
 }
 
 /// The parts of a value that another build carries by name ([`VarShape::inside`]).
@@ -71,6 +78,10 @@ pub enum Inside {
     Fields(Vec<VarShape>),
     /// An enum's cases, in order.
     Cases(Vec<CaseShape>),
+    /// A list's item, carried item by item.
+    Items(Box<VarShape>),
+    /// A map's key and value, carried entry by entry.
+    Entries(Box<VarShape>, Box<VarShape>),
 }
 
 /// An enum's case, as another build reads it ([`Inside::Cases`]).
@@ -167,6 +178,27 @@ pub enum Carried {
     UnitDropped { unit: String },
     /// A function whose waits the new build changed: a call paused in it is dropped.
     PausedDropped { function: String },
+    /// A part of a list's or a map's item (`var`, its path: `Den.posts[].pin`,
+    /// `Den.by_mood[key]`) with nothing to carry and no default: an item saved so
+    /// drops out of its list or map.
+    ItemsDrop {
+        unit: String,
+        var: String,
+        why: Lost,
+        /// Whether the item is a map's entry, else a list's item.
+        entry: bool,
+    },
+}
+
+/// Why a part of an item has nothing to carry ([`Carried::ItemsDrop`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Lost {
+    /// The field is new, and has no default.
+    New,
+    /// The field was saved as a type it can't take, and has no default.
+    Retyped { from: String, to: String },
+    /// The enum lost this case.
+    Case(String),
 }
 
 /// A wait a paused call may be stopped at: its function, its place in it, and the
@@ -222,6 +254,7 @@ impl Carried {
                 | Carried::CaseDropped { .. }
                 | Carried::UnitDropped { .. }
                 | Carried::PausedDropped { .. }
+                | Carried::ItemsDrop { .. }
         )
     }
 
@@ -274,6 +307,25 @@ impl Carried {
             Carried::PausedDropped { function } => {
                 format!("`{function}` changed around a wait: a call paused in it is dropped")
             }
+            Carried::ItemsDrop {
+                unit,
+                var,
+                why,
+                entry,
+            } => {
+                let item = if *entry { "an entry" } else { "an item" };
+                match why {
+                    Lost::New => format!(
+                        "`{unit}.{var}` is new and has no default: {item} saved without it drops out"
+                    ),
+                    Lost::Retyped { from, to } => format!(
+                        "`{unit}.{var}` was `{from}` and is `{to}`, which can't hold it, and has no default: {item} saved so drops out"
+                    ),
+                    Lost::Case(case) => format!(
+                        "`{unit}.{var}` can't be `{case}` now: {item} saved as `{case}` drops out"
+                    ),
+                }
+            }
         }
     }
 }
@@ -317,11 +369,12 @@ pub fn deep(ty: Ty, prelude: &HostPrelude) -> String {
 }
 
 /// The type a value of `ty` is saved as, which another build compares: a struct's
-/// or an enum's kind and name (`struct Post`, `enum Mood`, an optional one's with
-/// `?`), its parts carried by name ([`crate::state::keyed`]), so an enum whose
-/// cases come to carry values is the same type; anything else written deeply
-/// ([`deep`]).
+/// or an enum's kind and name (`struct Post`, `enum Mood`; an optional one's with
+/// `?`, a list's `[struct Post]`, a map's `[int: struct Post]`), its parts carried
+/// by name ([`crate::state::keyed`]), so an enum whose cases come to carry values
+/// is the same type; anything else written deeply ([`deep`]).
 pub fn saved_type(ty: Ty, prelude: &HostPrelude) -> String {
+    use crate::state::keyed::keyed;
     match ty {
         Ty::Struct(s) => format!("struct {}", s.name),
         Ty::Payload(p) => format!("enum {}", p.name),
@@ -329,7 +382,13 @@ pub fn saved_type(ty: Ty, prelude: &HostPrelude) -> String {
             Some(e) => format!("enum {}", e.name),
             None => ty.to_string(),
         },
-        Ty::Opt(t) if crate::state::keyed::keyed(*t) => format!("{}?", saved_type(*t, prelude)),
+        Ty::Opt(t) if keyed(*t) => format!("{}?", saved_type(*t, prelude)),
+        Ty::List(t) if keyed(*t) => format!("[{}]", saved_type(*t, prelude)),
+        Ty::Map(kv) if keyed(ty) => format!(
+            "[{}: {}]",
+            saved_type(kv.0, prelude),
+            saved_type(kv.1, prelude)
+        ),
         other => deep(other, prelude),
     }
 }
@@ -356,46 +415,74 @@ pub fn sources(ty: Ty, prelude: &HostPrelude) -> Vec<(String, Carry)> {
 }
 
 /// The saved types ([`saved_type`]) that are `ty` as it is: its own, then, for a
-/// struct renamed (`struct Gather was Collect`) or an optional one, those of its old
-/// names, newest first.
+/// struct renamed (`struct Gather was Collect`), and an optional one, a list of one
+/// or a map of one, those of its old names, newest first.
 fn saved_types(ty: Ty, prelude: &HostPrelude) -> Vec<String> {
-    let mut out = vec![saved_type(ty, prelude)];
-    let (s, optional) = match ty {
-        Ty::Struct(s) => (s, ""),
-        Ty::Opt(t) => match *t {
-            Ty::Struct(s) => (s, "?"),
-            _ => return out,
-        },
-        _ => return out,
-    };
-    out.extend(
-        struct_was(prelude, &s.name)
+    use crate::state::keyed::keyed;
+    match ty {
+        Ty::Struct(s) => std::iter::once(saved_type(ty, prelude))
+            .chain(
+                struct_was(prelude, &s.name)
+                    .into_iter()
+                    .map(|old| format!("struct {old}")),
+            )
+            .collect(),
+        Ty::Opt(t) if keyed(*t) => saved_types(*t, prelude)
             .into_iter()
-            .map(|old| format!("struct {old}{optional}")),
-    );
-    out
+            .map(|s| format!("{s}?"))
+            .collect(),
+        Ty::List(t) if keyed(*t) => saved_types(*t, prelude)
+            .into_iter()
+            .map(|s| format!("[{s}]"))
+            .collect(),
+        Ty::Map(kv) if keyed(ty) => {
+            let values = saved_types(kv.1, prelude);
+            saved_types(kv.0, prelude)
+                .into_iter()
+                .flat_map(|k| values.iter().map(move |v| format!("[{k}: {v}]")))
+                .collect()
+        }
+        _ => vec![saved_type(ty, prelude)],
+    }
 }
 
 /// What of a value of `ty` is carried by name: a struct's fields, an enum's cases
-/// (an optional one's too, for the `T` it was saved as).
+/// (an optional one's too, for the `T` it was saved as), a list's item and a map's
+/// key and value when they are carried by name.
 fn inside(ty: Ty, prelude: &HostPrelude) -> Inside {
-    let fields = |fs: &[(String, Ty)]| -> Vec<VarShape> {
+    use crate::state::keyed::keyed;
+    // Each field, and whether it has a default to start at.
+    let fields = |fs: &[(String, Ty)], defaults: &[Option<patina_sema::items::Const>]| {
         fs.iter()
-            .map(|(n, t)| VarShape::of(n, &[], *t, prelude))
-            .collect()
+            .enumerate()
+            .map(|(i, (n, t))| VarShape {
+                starts: matches!(defaults.get(i), Some(Some(_))),
+                ..VarShape::of(n, &[], *t, prelude)
+            })
+            .collect::<Vec<_>>()
     };
+    let part = |t: Ty| Box::new(VarShape::of("", &[], t, prelude));
     match ty {
-        Ty::Struct(s) => Inside::Fields(fields(&s.fields)),
+        Ty::Struct(s) => {
+            let defaults = prelude
+                .struct_of(ty)
+                .map(|sig| sig.defaults.clone())
+                .unwrap_or_default();
+            Inside::Fields(fields(&s.fields, &defaults))
+        }
         Ty::Payload(p) => Inside::Cases(
             p.cases
                 .iter()
-                .map(|(c, fs)| CaseShape {
+                .enumerate()
+                .map(|(ci, (c, fs))| CaseShape {
                     name: c.clone(),
                     was: case_was(prelude, &p.name, c),
-                    fields: fields(fs),
+                    fields: fields(fs, &prelude.case_defaults(ty, ci)),
                 })
                 .collect(),
         ),
+        Ty::List(t) if keyed(*t) => Inside::Items(part(*t)),
+        Ty::Map(kv) if keyed(ty) => Inside::Entries(part(kv.0), part(kv.1)),
         Ty::Enum(i) => Inside::Cases(
             prelude
                 .enums
@@ -447,6 +534,7 @@ impl VarShape {
             takes: sources(ty, prelude),
             inside: inside(ty, prelude),
             keeps: keeps(ty),
+            starts: true,
         }
     }
 
@@ -481,7 +569,7 @@ pub fn carry(old: &[UnitShape], new: &[UnitShape]) -> Vec<Carried> {
                 continue;
             };
             let renamed = (saved.name != v.name).then(|| saved.name.clone());
-            one(&unit, var, (saved, v), renamed, &mut out);
+            one(&unit, var, (saved, v), (renamed, Within::Var), &mut out);
         }
         if let Some(o) = was {
             for gone in o
@@ -506,13 +594,22 @@ pub fn carry(old: &[UnitShape], new: &[UnitShape]) -> Vec<Carried> {
     out
 }
 
-/// What becomes of one var or field (`var`, a path such as `pos.z` for a field)
-/// saved as `saved` and read as `v`, `renamed` when it was saved under an old name.
+/// Where a part is carried: in a var, whose starting value a part with nothing to
+/// carry keeps, or in a list's item or a map's entry, which has none.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Within {
+    Var,
+    Item { entry: bool },
+}
+
+/// What becomes of one var or part (`var`, a path such as `pos.z` for a field or
+/// `posts[]` for a list's item) saved as `saved` and read as `v`, `renamed` when it
+/// was saved under an old name.
 fn one(
     unit: &str,
     var: String,
     (saved, v): (&VarShape, &VarShape),
-    renamed: Option<String>,
+    (renamed, within): (Option<String>, Within),
     out: &mut Vec<Carried>,
 ) {
     let unit = unit.to_string();
@@ -525,7 +622,7 @@ fn one(
                     from: renamed,
                 });
             }
-            parts(&unit, &var, (&saved.inside, &v.inside), out);
+            parts(&unit, &var, (&saved.inside, &v.inside), within, out);
         }
         Some(_) => {
             out.push(Carried::Widened {
@@ -534,22 +631,39 @@ fn one(
                 from: saved.ty.clone(),
                 to: v.ty.clone(),
             });
-            parts(&unit, &var, (&saved.inside, &v.inside), out);
+            parts(&unit, &var, (&saved.inside, &v.inside), within, out);
         }
-        None => out.push(Carried::Reset {
-            unit,
-            var,
-            from: saved.ty.clone(),
-            to: v.ty.clone(),
-        }),
+        None => match within {
+            Within::Item { entry } if !v.starts => out.push(Carried::ItemsDrop {
+                unit,
+                var,
+                why: Lost::Retyped {
+                    from: saved.ty.clone(),
+                    to: v.ty.clone(),
+                },
+                entry,
+            }),
+            _ => out.push(Carried::Reset {
+                unit,
+                var,
+                from: saved.ty.clone(),
+                to: v.ty.clone(),
+            }),
+        },
     }
 }
 
 /// What becomes of the parts a value carries by name: a struct's fields, an enum's
-/// cases and their fields.
-fn parts(unit: &str, var: &str, (old, new): (&Inside, &Inside), out: &mut Vec<Carried>) {
+/// cases and their fields, a list's items and a map's keys and values.
+fn parts(
+    unit: &str,
+    var: &str,
+    (old, new): (&Inside, &Inside),
+    within: Within,
+    out: &mut Vec<Carried>,
+) {
     match (old, new) {
-        (Inside::Fields(o), Inside::Fields(n)) => fields(unit, var, (o, n), out),
+        (Inside::Fields(o), Inside::Fields(n)) => fields(unit, var, (o, n), within, out),
         (Inside::Cases(o), Inside::Cases(n)) => {
             for saved in o {
                 let case = &saved.name;
@@ -558,8 +672,8 @@ fn parts(unit: &str, var: &str, (old, new): (&Inside, &Inside), out: &mut Vec<Ca
                     .iter()
                     .find(|c| c.name == *case)
                     .or_else(|| n.iter().find(|c| c.takes(case)));
-                match now {
-                    Some(now) => {
+                match (now, within) {
+                    (Some(now), _) => {
                         if now.name != *case {
                             out.push(Carried::CaseRenamed {
                                 unit: unit.to_string(),
@@ -572,10 +686,17 @@ fn parts(unit: &str, var: &str, (old, new): (&Inside, &Inside), out: &mut Vec<Ca
                             unit,
                             &format!("{var}.{}", now.name),
                             (&saved.fields, &now.fields),
+                            within,
                             out,
                         )
                     }
-                    None => out.push(Carried::CaseDropped {
+                    (None, Within::Item { entry }) => out.push(Carried::ItemsDrop {
+                        unit: unit.to_string(),
+                        var: var.to_string(),
+                        why: Lost::Case(case.clone()),
+                        entry,
+                    }),
+                    (None, Within::Var) => out.push(Carried::CaseDropped {
                         unit: unit.to_string(),
                         var: var.to_string(),
                         case: case.clone(),
@@ -583,17 +704,38 @@ fn parts(unit: &str, var: &str, (old, new): (&Inside, &Inside), out: &mut Vec<Ca
                 }
             }
         }
+        (Inside::Items(o), Inside::Items(n)) => {
+            let item = Within::Item { entry: false };
+            one(unit, format!("{var}[]"), (o, n), (None, item), out);
+        }
+        (Inside::Entries(ok, ov), Inside::Entries(nk, nv)) => {
+            let entry = Within::Item { entry: true };
+            one(unit, format!("{var}[key]"), (ok, nk), (None, entry), out);
+            one(unit, format!("{var}[]"), (ov, nv), (None, entry), out);
+        }
         _ => {}
     }
 }
 
 /// What becomes of each field of `old` in `new`, by name.
-fn fields(unit: &str, var: &str, (old, new): (&[VarShape], &[VarShape]), out: &mut Vec<Carried>) {
+fn fields(
+    unit: &str,
+    var: &str,
+    (old, new): (&[VarShape], &[VarShape]),
+    within: Within,
+    out: &mut Vec<Carried>,
+) {
     for v in new {
         let path = format!("{var}.{}", v.name);
-        match old.iter().find(|o| o.name == v.name) {
-            Some(saved) => one(unit, path, (saved, v), None, out),
-            None => out.push(Carried::Added {
+        match (old.iter().find(|o| o.name == v.name), within) {
+            (Some(saved), _) => one(unit, path, (saved, v), (None, within), out),
+            (None, Within::Item { entry }) if !v.starts => out.push(Carried::ItemsDrop {
+                unit: unit.to_string(),
+                var: path,
+                why: Lost::New,
+                entry,
+            }),
+            (None, _) => out.push(Carried::Added {
                 unit: unit.to_string(),
                 var: path,
             }),

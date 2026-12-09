@@ -7,7 +7,7 @@
 //!
 //! The blob is a **record** for each unit that keeps state: the key of its name
 //! (`u64`, little-endian), the length of its bytes (`u32`), then the bytes. A unit's
-//! bytes are the format's name (`patina-state 3`, eight bytes), then a record for each
+//! bytes are the format's name (`patina-state 4`, eight bytes), then a record for each
 //! var: the key of its name, the length of the rest, the key of its saved type
 //! (`u64`), and its value. A plain value is written as patina-wire writes it: an
 //! `int` a zigzag varint, a `float` or a quantity eight bytes, a `bool` a varint.

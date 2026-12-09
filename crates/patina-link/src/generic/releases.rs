@@ -74,8 +74,8 @@ pub fn kind(ty: Ty) -> String {
 /// A kept var's kind in a copy's bytes, in the core's words for kinds, as the
 /// reload check converts them ([`patina_db`]'s `conversion`): `I64`, `F64`, `Bool`,
 /// `String`, `EntityRef`, `Option(…)`, `List(…)`, `Record(<struct>)` and
-/// `Enum(<enum>)`; a map is `List(Map(…,…))`, compared whole as the copy's codecs
-/// carry it, and any other value is `Value(<type>)`, which converts to nothing else.
+/// `Enum(<enum>)`; a map is `List(Map(…,…))`, its keys and values by their kinds
+/// as the copy's codecs carry them, and any other value is `Value(<type>)`, which converts to nothing else.
 pub fn copy_kind(ty: Ty, prelude: &HostPrelude) -> String {
     let named = |t: Ty| carry::saved_type(t, prelude).replace(' ', "_");
     match ty {

@@ -59,7 +59,8 @@ What the stages built, in order:
   the 19 untested core decisions gained a proof.
 - **Stage 19: a data-only host's lacks, lifted by what it declares.** `guest.random`
   draws numbers; `guest.find` (`all`, `near`) finds carriers, by distance too; saved state
-  (`patina-state 3`) carries a struct field by field and an enum by its case's name; a
+  (`patina-state 4` since stage 32) carries a struct field by field and an enum by its
+  case's name, in a var, a field, a list or a map; a
   unit's persisted vars are a saved part the shape ledger versions, so the reload checks
   run and `upgrade(old)` runs on a release (`release N` in a conformance plan). The toy
   declares all of it, the same on its three runners.
@@ -119,6 +120,13 @@ What the stages built, in order:
   refused, every copy put back, and a paused call outlives a release. The net runner
   runs one mod's versions or several mods
   at once, and timers at the core's interval, the same on all three tiers.
+- **Stage 32: lists and maps carried by their parts' names, and the fuzzers' two
+  findings.** A data-only host's saved state (`patina-state 4`) carries a list's items
+  and a map's entries by their parts' names, as a var's struct and enum are; an item
+  with a part that has nothing to carry and no default drops out. Every `patina-wire`
+  read is bounded: a length is at most the bytes left, and a list's items take a byte
+  or more (P0215 refuses a list of a struct with no fields across mods). `Coins.zero`
+  in code was already P0701 (D34); a second mistake keeps the fuzzer's form.
 
 How a host plugs in:
 
@@ -155,8 +163,6 @@ How a host plugs in:
     P0981): since stage 22b the net host carries them, and no test host keeps
     instances without `guest.tasks.signals`.
 - **What a data-only host can't do yet** (the checker refuses each where it is written):
-  - *carrying what a list or a map holds by its parts' names*: their items are in the
-    cell codecs Manifold's engine shares, so it waits for a format change on both sides;
   - *several mods on Bevy*: Bevy needs mods as assets with manifests, routed by its own
     `calls::Router`;
 - **Decisions not yet proved.** None: stage 24 proved the last (a host call's

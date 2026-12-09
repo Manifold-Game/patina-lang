@@ -12,8 +12,8 @@
 //! The format is eight bytes that name it ([`MAGIC`]), then a **record** for each
 //! var: the key of its name (`u64`, [`carry::key`]), the length of the rest (`u32`),
 //! the key of its saved type (`u64`, [`carry::saved_type`]), and its value, the
-//! postcard of the cell codecs ([`crate::codec`]), or, for a struct or an enum, its
-//! parts by name ([`keyed`]). Another build of the unit reads each of its vars from
+//! postcard of the cell codecs ([`crate::codec`]), or, for a struct or an enum and a
+//! list or a map that holds one, its parts by name ([`keyed`]). Another build of the unit reads each of its vars from
 //! the record of its name, or of an old name (`was`), and keeps, widens or starts it
 //! again as [`crate::carry`] says, a struct field by field and an enum by its case's
 //! name; bytes of another format read as none, and every var starts again. Settings
@@ -33,8 +33,8 @@ use crate::codec::{
 };
 
 /// The eight bytes a unit's state starts with: this format's name
-/// (`patina-state 3`, FNV-1a).
-pub const MAGIC: u64 = 0xc7d5_c491_4e17_0c0d;
+/// (`patina-state 4`, FNV-1a).
+pub const MAGIC: u64 = 0xc7d5_bd91_4e17_0028;
 
 /// `patina.state.find(at, end, key) -> (bytes, len)`: the record of `key` among the
 /// records from `at` to `end` (each a `u64` key, a `u32` length and that many
@@ -139,6 +139,15 @@ pub fn encoder(
     let size = b.set(ValTy::I32, patina_ir::Expr::Op(i32c(base)));
     for (i, v) in unit.vars.iter().enumerate() {
         let offset = layout.var(i).offset;
+        if keyed::keyed(v.ty) {
+            let add = keyed::size_var(&mut b, v.ty, prelude, f, offset);
+            let add = b.bin32(BinOp::Add, l(add), i32c(RECORD_HEAD + 8));
+            b.assign(
+                size,
+                patina_ir::Expr::Bin(BinOp::Add, ValTy::I32, l(size), l(add)),
+            );
+            continue;
+        }
         let add = match form(v.ty) {
             Form::Map(kv) => l(map_size(&mut b, kv, f, offset)),
             Form::List(item) => {
@@ -154,8 +163,7 @@ pub fn encoder(
             }
             Form::Plain(_) => i32c(10),
         };
-        let head = RECORD_HEAD + 8 + keyed::overhead(v.ty);
-        let add = b.bin32(BinOp::Add, add, i32c(head));
+        let add = b.bin32(BinOp::Add, add, i32c(RECORD_HEAD + 8));
         b.assign(
             size,
             patina_ir::Expr::Bin(BinOp::Add, ValTy::I32, l(size), l(add)),
@@ -177,7 +185,7 @@ pub fn encoder(
         );
         advance(&mut b, p, i32c(RECORD_HEAD + 8));
         if keyed::keyed(v.ty) {
-            keyed::encode(&mut b, v.ty, prelude, (p, f), layout.var(i).offset, &mut 0);
+            keyed::encode_var(&mut b, v.ty, prelude, (p, f), layout.var(i).offset);
         } else {
             encode_var(&mut b, v.ty, p, f, layout.var(i).offset);
         }
@@ -326,7 +334,8 @@ pub fn decoder(
 /// A saved value at `q` (`rest` bytes) into the var of type `ty` at `offset` of frame
 /// `f`, carried as `how` says. A struct or an enum, and a var of one made optional,
 /// is laid out as cells from the var's slot, and carried by its parts' names
-/// ([`keyed::carry_cells`]).
+/// ([`keyed::carry_cells`]); a list or a map of one, item by item
+/// ([`keyed::decode_var`]).
 fn carry_var(
     b: &mut FnBuilder,
     (ty, how): (Ty, Carry),
@@ -346,7 +355,11 @@ fn carry_var(
             let p = b.set(ValTy::I32, patina_ir::Expr::Op(l(buf)));
             decode_var(b, ty, p, f, offset);
         }
-        _ => keyed::carry_cells(b, ty, how, prelude, [q, rest], f, (offset, 0)),
+        (Carry::Same, t @ (Ty::List(_) | Ty::Map(_))) => {
+            let p = b.set(ValTy::I32, patina_ir::Expr::Op(l(q)));
+            keyed::decode_var(b, t, prelude, (p, f), offset);
+        }
+        _ => keyed::carry_cells(b, (ty, how), prelude, [q, rest], f, (offset, 0), None),
     }
 }
 

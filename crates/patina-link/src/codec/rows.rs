@@ -476,7 +476,7 @@ pub fn decode_map(b: &mut FnBuilder, (key, value): (Ty, Ty), p: Local, f: Local,
 /// Where in a map's row an entity is that drops the entry out when it is gone: an
 /// entity key's cell, and a thing value's first cell [A5; lang-core-4]. None for any
 /// other map: its rows are read as they are.
-fn gone_cells((key, value): (Ty, Ty)) -> Vec<u32> {
+pub fn gone_cells((key, value): (Ty, Ty)) -> Vec<u32> {
     let mut at = Vec::new();
     if key.is_carrier() {
         at.push(0);
@@ -488,7 +488,7 @@ fn gone_cells((key, value): (Ty, Ty)) -> Vec<u32> {
 }
 
 /// Whether the row at `row` names an entity that is gone, at any of `at`.
-fn row_gone(b: &mut FnBuilder, row: Local, at: &[u32]) -> Local {
+pub fn row_gone(b: &mut FnBuilder, row: Local, at: &[u32]) -> Local {
     let gone = b.set(ValTy::I32, patina_ir::Expr::Op(i32c(0)));
     for off in at {
         let handle = b.load(MemTy::I64, l(row), *off);
