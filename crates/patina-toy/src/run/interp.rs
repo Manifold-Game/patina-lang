@@ -93,7 +93,7 @@ pub fn compile_reading(
     c.module.functions.extend(fs);
     let waiting = patina_link::generic::calls::waiting_fns(&c.module, "", &c.units, false, false);
     c.module.functions.extend(waiting);
-    let decoders = patina_link::generic::event_decoders(&c.module, &c.units, &c.prelude);
+    let decoders = patina_link::generic::event_decoders(&c.module, &c.units, &[], &c.prelude);
     c.module.functions.extend(decoders);
     Ok(c)
 }
@@ -797,18 +797,29 @@ impl<'c> Interp<'c> {
                 // world's carrier, on a host of many (the toy's one spot is 0).
                 if let Some(id) = told {
                     let handle = self.world.m.host.carrier.map_or(0, |h| h as u64);
-                    self.host
-                        .borrow_mut()
-                        .outbox
-                        .send(super::outbox::Sent::Raised {
-                            from: self.index,
-                            event: id,
-                            handle,
-                            payload: bytes,
-                        });
+                    // And on its carrier's key, for other mods' waits, as the generic
+                    // backend's run sends it: the id is the hash of their name for it.
+                    let key = patina_ir::carrier_event_key(handle as i64, id as i64) as u64;
+                    let mut host = self.host.borrow_mut();
+                    host.outbox.send(super::outbox::Sent::Raised {
+                        from: self.index,
+                        event: id,
+                        handle,
+                        payload: bytes.clone(),
+                    });
+                    let payload = bytes;
+                    host.outbox
+                        .send(super::outbox::Sent::Answer { key, payload });
                 }
             }
         }
+    }
+
+    /// What the world's mod shares with others ([`mods::Crossing`]): its waits for
+    /// their events wait for the signals their runs send.
+    fn cross(&mut self, crossing: &mods::Crossing) {
+        self.crossing = crossing.clone();
+        self.world.m.host.mod_waits.clone_from(&crossing.waits);
     }
 
     /// Another mod's event of id `event`, its values `payload`'s wire bytes, as the

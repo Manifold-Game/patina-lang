@@ -1,0 +1,53 @@
+// A paused call waits for another mod's event: one of a unit it needs, of a mod
+// it uses (`wait belt.carried`), and takes its values. The raising mod's run sends
+// the event on to the host, which wakes the call in a run of its own after that
+// run ends. It hears only what is raised after its wait began; `at_most:` gives
+// `none` when the time runs out first, and an arm of `wait first` may be one.
+// run: ticks 30, call lamps::Lamp.report
+// mod belts
+pub actor Belt {
+    pub var moved = 0
+    pub event carried(load: int)
+
+    pub fn carry(load: int) -> int {
+        moved += load
+        emit carried(load: load)
+        return moved
+    }
+
+    on tick {
+        let now = clock.now()
+        if now == 4 || now == 9 || now == 20 {
+            moved += now
+            emit carried(load: now)
+        }
+    }
+}
+// mod lamps uses belts
+actor Lamp {
+    needs belt: Belt
+    var seen = 0
+
+    fn watch() {
+        let first = wait belt.carried
+        seen += first
+        print("lamp: first load {first} at {clock.now()}")
+        let next = wait belt.carried, at_most: 0.3s
+        print("lamp: next {next ?? -1} at {clock.now()}")
+        let how = wait first {
+            belt.carried => 1
+            2s => 2
+        }
+        print("lamp: race won by {how} at {clock.now()}")
+        belt.carry(1)
+        let after = wait belt.carried
+        seen += after
+        print("lamp: after its own carry, {after} at {clock.now()}")
+    }
+
+    on start {
+        start watch()
+    }
+
+    fn report() -> int => seen
+}

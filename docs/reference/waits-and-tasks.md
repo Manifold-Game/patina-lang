@@ -85,6 +85,47 @@ event of a unit on another carrier (`wait foe.Health.died`) is refused at the ev
 there (P0981), and so is any wait for an event on a host that resumes no paused calls.
 Manifold's engine wakes those too; see its reference.
 
+**Another mod's event** is waited for as the mod's own: of a unit it needs from a mod it
+uses (`wait belt.carried`), or of that mod's unit on an entity value (`wait
+d.Belt.carried`), alone or as an arm of `wait first`. The raising mod's run sends the
+event on when it ends, as it tells the mods that hear it, and the host wakes the call in
+a run of its own; so a wait hears what is sent after it began, including an event raised
+by a call it made just before, in its own run. It needs a host that carries events
+between mods and answers between runs (`guest.mods.raise`, `guest.tasks.signals`;
+otherwise P0981), and a backend that builds it: the generic backend's do, and
+Manifold's refuses it (P0820), where a handler hears the event instead.
+
+```patina mod=belts id=belts
+pub actor Belt {
+    pub event carried(load: int)
+
+    pub fn carry(load: int) {
+        emit carried(load: load)
+    }
+}
+```
+
+```patina mod=lamps deps=belts
+actor Lamp {
+    needs belt: Belt
+    var seen = 0
+
+    fn watch() {
+        let load = wait belt.carried
+        seen += load
+        let next = wait first {
+            belt.carried => 1
+            2s => 2
+        }
+        print("then {next}")
+    }
+
+    on start {
+        start watch()
+    }
+}
+```
+
 ## `wait first`
 
 `wait first { … }` waits for whichever arm happens first (P0810 for none). An arm is

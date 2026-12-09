@@ -28,6 +28,17 @@
 //! that mod's `hear` export ([`Events::hear`]), which queues it for its handlers as
 //! `fire` queues the host's own. A mod hears another's event only through the host,
 //! never inside the run that raised it.
+//!
+//! **Waits for another mod's event** (`wait belt.carried`, `wait d.Door.opened` of a
+//! dependency's unit), on a host that also carries answers between runs
+//! (`guest.tasks.signals`). The raising mod can't know which of the mods built
+//! against it wait for which of its events, so each event it tells other mods is
+//! also sent, with the same bytes, on the key of its carrier and its id
+//! ([`patina_ir::carrier_event_key`] of the handle and
+//! [`patina_sema::mod_event_name`]'s hash): an answer the host hands to whoever
+//! listens, and drops when no one does. A wait for it listens for that key, on its
+//! own carrier for a need's event and on the entity's for one on an entity value
+//! ([`super::paused`]'s `waits`).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -109,6 +120,19 @@ pub(super) struct Events {
     /// is given ([`Events::carrier_waits`]): each one a run raises is also sent on
     /// its carrier's key, for the pauses on other carriers that listen for it.
     carrier_keys: BTreeSet<i64>,
+    /// The host carries answers too: each event told to other mods is also sent on
+    /// its carrier's key, for the mods that wait for it.
+    tell_waiters: bool,
+    /// The dependencies' events the mod's code waits for (the module docs).
+    mod_waits: Vec<ModWait>,
+}
+
+/// A dependency's event the mod's code waits for: the name it crosses between mods
+/// under ([`patina_sema::mod_event_name`]), which its decoder is named after, and
+/// the values it carries.
+struct ModWait {
+    name: String,
+    values: Vec<Ty>,
 }
 
 /// `patina.generic.raise(event i64, handle i64, bytes i32, len i32)`: an event other
@@ -124,6 +148,9 @@ pub struct EventsBetween<'a> {
     pub foreign: &'a [UnitSig],
     /// The host names `guest.mods.raise` and `hear`.
     pub carried: bool,
+    /// The host carries answers between runs (`guest.tasks.signals`): with
+    /// `carried`, a mod waits for another mod's event.
+    pub signals: bool,
 }
 
 /// A body's own id: the third of its handler prefix's values
@@ -269,6 +296,7 @@ impl Events {
                 .heard_by
                 .push((f.name.clone(), takes.min(heard.flat.len()), ci));
         }
+        let mod_waits = mod_waits(between, &waited);
         Events {
             raised,
             fired,
@@ -278,7 +306,25 @@ impl Events {
             nested: Marks::new(m),
             raise: between.carried,
             carrier_keys: BTreeSet::new(),
+            tell_waiters: between.carried && between.signals,
+            mod_waits,
         }
+    }
+
+    /// The keys of the dependencies' events the mod's code waits for, as a pause is
+    /// given them ([`patina_ir::lower`]'s event key: the name's FNV-1a): each listens
+    /// on its carrier's key instead ([`super::paused`]'s `waits`).
+    pub(super) fn mod_wait_keys(&self) -> Vec<i64> {
+        (self.mod_waits.iter())
+            .map(|w| patina_host::fnv1a(w.name.as_bytes(), patina_host::FNV_OFFSET) as i64)
+            .collect()
+    }
+
+    /// Whether a run sends an event on its carrier's key for other mods' waits:
+    /// the mod tells other mods an event, on a host that carries answers.
+    pub(super) fn tells_waiters(&self) -> bool {
+        self.tell_waiters
+            && (self.raised.values()).any(|r| matches!(r.across, Some(Across::Told(_))))
     }
 
     /// The events of the mod's own units that its code (in `m`) waits for about an
@@ -498,6 +544,16 @@ impl Events {
                             vec![i64c(id as i64), handle.clone(), l(bytes), l(len)],
                             &[],
                         );
+                        // And on its carrier's key, for other mods' waits: the id is
+                        // the hash of the name they wait for it by.
+                        if self.tell_waiters {
+                            let to = b.call_fn(
+                                super::paused::CARRIER_KEY,
+                                vec![handle.clone(), i64c(id as i64)],
+                                &[ValTy::I64],
+                            )[0];
+                            b.call_fn(super::calls::SIGNAL, vec![l(to), l(bytes), l(len)], &[]);
+                        }
                     }
                     let size = SLOT as i32 * (1 + r.flat.len() as i32);
                     b.assign(
@@ -571,6 +627,7 @@ impl Events {
     pub(super) fn decoders(&self) -> Vec<Function> {
         self.all()
             .filter_map(|r| r.waited.as_ref().map(|(name, _)| decoder(name, &r.values)))
+            .chain(self.mod_waits.iter().map(|w| decoder(&w.name, &w.values)))
             .collect()
     }
 }
@@ -644,6 +701,26 @@ fn foreign_heard<'u>(
     out
 }
 
+/// Each event of a dependency's unit that the mod's code waits for (`waited`, the
+/// names its waits read values by), on a host that carries it.
+fn mod_waits(between: &EventsBetween<'_>, waited: &BTreeSet<String>) -> Vec<ModWait> {
+    if !(between.carried && between.signals) {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    for c in between.foreign.iter().filter(|c| c.is_attached()) {
+        let module = c.foreign.as_deref().unwrap_or_default();
+        for e in &c.events {
+            let name = patina_sema::mod_event_name(module, &c.name, &e.name);
+            if waited.contains(&name) {
+                let values = e.params.iter().map(|(_, t)| *t).collect();
+                out.push(ModWait { name, values });
+            }
+        }
+    }
+    out
+}
+
 /// A dependency's unit's name in its own mod: `Belt` of `belts.Belt`, the name a
 /// dependent holds it under when two mods' units share one.
 pub(super) fn own_name(held: &str) -> &str {
@@ -676,16 +753,30 @@ fn decoder(name: &str, values: &[Ty]) -> Function {
 /// The decoders of the events the code of `m` waits for, as a generic link adds
 /// them ([`task_rt::EVENT_TAKE`]): what a host that runs a mod's PIR itself adds
 /// to the module (the toy's interpreter tier), so a wait reads an event's values
-/// as the built module does. `units` are the mod's, and `prelude` the host's.
-pub fn event_decoders(m: &Module, units: &[UnitSig], prelude: &HostPrelude) -> Vec<Function> {
+/// as the built module does. `units` are the mod's, `foreign` its dependencies'
+/// (whose events it may wait for), and `prelude` the host's.
+pub fn event_decoders(
+    m: &Module,
+    units: &[UnitSig],
+    foreign: &[UnitSig],
+    prelude: &HostPrelude,
+) -> Vec<Function> {
     let mut out = Vec::new();
     for name in crate::scan::called_with_prefix(m, task_rt::EVENT_TAKE) {
-        let raise = units.iter().find_map(|c| {
+        let own = units.iter().find_map(|c| {
             c.events
                 .iter()
                 .find(|e| patina_sema::raise_name(prelude, &c.name, &e.name) == name)
                 .map(|e| e.params.iter().map(|(_, t)| *t).collect::<Vec<Ty>>())
         });
+        let across = foreign.iter().find_map(|c| {
+            let module = c.foreign.as_deref()?;
+            c.events
+                .iter()
+                .find(|e| patina_sema::mod_event_name(module, &c.name, &e.name) == name)
+                .map(|e| e.params.iter().map(|(_, t)| *t).collect::<Vec<Ty>>())
+        });
+        let raise = own.or(across);
         let fired = prelude
             .surface
             .events

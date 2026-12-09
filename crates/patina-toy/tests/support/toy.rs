@@ -29,3 +29,53 @@ pub fn toy_without(lines: &str) -> Arc<dyn HostBackend> {
     let backend = GenericBackend::new("toy", bundle, ToyHost.prelude_source()).expect("it loads");
     Arc::new(backend)
 }
+
+/// The toy's backend, saying it builds no wait for another mod's event
+/// ([`patina_sema::limits::Limits::mod_event_waits`] false): what a backend that
+/// doesn't, Manifold's, gives the checker.
+pub fn toy_without_mod_event_waits() -> Arc<dyn HostBackend> {
+    Arc::new(NoModEventWaits(ToyHost.backend()))
+}
+
+/// [`toy_without_mod_event_waits`]: the toy's backend, its prelude's limits less
+/// waits for another mod's event.
+struct NoModEventWaits(Arc<GenericBackend>);
+
+impl HostBackend for NoModEventWaits {
+    fn id(&self) -> &str {
+        self.0.id()
+    }
+
+    fn bundle(&self) -> &HostBundle {
+        self.0.bundle()
+    }
+
+    fn prelude(&self) -> patina_sema::HostPrelude {
+        let mut p = self.0.prelude();
+        p.limits.mod_event_waits = false;
+        p
+    }
+
+    fn prelude_source(&self) -> patina_backend::PreludeSource {
+        self.0.prelude_source()
+    }
+
+    fn debug_section(&self) -> &str {
+        self.0.debug_section()
+    }
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
+    fn dialect(&self) -> &dyn patina_sema::dialect::Dialect {
+        self.0.dialect()
+    }
+
+    fn link(
+        &self,
+        input: &patina_backend::LinkInput<'_>,
+    ) -> Result<patina_backend::Linked, String> {
+        self.0.link(input)
+    }
+}

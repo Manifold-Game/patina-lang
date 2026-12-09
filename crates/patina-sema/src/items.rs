@@ -1982,6 +1982,16 @@ pub fn raise_name(prelude: &crate::HostPrelude, unit: &str, event: &str) -> Stri
     format!("{module}:{}.{event}", snake(unit))
 }
 
+/// The name another mod's event crosses between mods under, as its id and as the
+/// key a wait for it listens on: `<mod>::<Unit>.<event>` (`belts::Belt.carried`),
+/// the unit by its own name in its own mod (`Belt` of a held `belts.Belt`). The
+/// raising mod and every mod that hears or waits for the event name it alike, from
+/// the dependency's interface alone.
+pub fn mod_event_name(module: &str, unit: &str, event: &str) -> String {
+    let unit = unit.rsplit('.').next().unwrap_or(unit);
+    format!("{module}::{unit}.{event}")
+}
+
 /// The name a host event of the profile's `surface.events` is waited for under:
 /// `host:<event>` (`host:knock`). It can be no raise's name, which has a `.`
 /// after its namespace's `:` and a unit.
