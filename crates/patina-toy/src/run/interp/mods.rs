@@ -637,11 +637,19 @@ impl Mods<'_> {
         let bytes = mem
             .read(args[3].i32() as u32, args[4].i32() as u32)?
             .to_vec();
-        let of = self
+        let routed = self
             .router
             .borrow()
-            .route(unit as u64, function as u64)
+            .route(unit as u64, function as u64, handle as u64)
             .map_err(fault)?;
+        // A default of the caller's own: it runs it itself.
+        if routed.not_served {
+            let p = alloc(heap, mem, 1, 8);
+            return Ok(vec![Val::I32(0), Val::I32(p as i32), Val::I32(0)]);
+        }
+        let bytes = routed.args(&bytes);
+        let (unit, function) = (routed.unit as i64, routed.function as i64);
+        let of = routed.module;
         let target = self
             .worlds_of(of, handle as u64)
             .into_iter()

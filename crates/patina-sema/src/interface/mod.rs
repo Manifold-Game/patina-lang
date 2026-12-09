@@ -4,8 +4,9 @@
 //! The surface is declarations, written as Patina: every `pub` enum, every `pub`
 //! struct's fields and which of the mod's own `pub` traits it offers, every `pub`
 //! kind of data file (`pub data Chapter in "quests/"`, whose files a dependent writes
-//! too [K5]), and every `pub` trait whole, a default's code included (a
-//! default is compiled into each offerer, so it is part of what the trait says).
+//! too [K5]), and every `pub` trait's functions and events, a function with a default
+//! marked `@default` and its code left out: a default runs in the trait's own mod,
+//! whoever offers the trait ([`marks::DEFAULT`]; stage 39).
 //! And each `pub` unit's `pub` functions, as signatures without bodies, each
 //! marked `@computes_only` when it and everything it calls changes nothing [H3]: what
 //! a dependent's brain file may name as `Script("mod:name")`, checked there by its
@@ -101,7 +102,7 @@ pub fn internal_fns(text: &str, words: &[&str]) -> BTreeSet<(String, String)> {
 pub struct Interface {
     /// The mod's id (`base`).
     pub module: String,
-    /// Its `pub` declarations, as Patina source, its marks as version 2 writes them
+    /// Its `pub` declarations, as Patina source, its marks as version 3 writes them
     /// ([`marks`]).
     pub text: String,
     /// The namespace it keys what it declares in, when its `mod.toml` names one
@@ -129,7 +130,7 @@ impl Interface {
         format!("{}\n{}", self.header().line(&self.module), self.text).into_bytes()
     }
 
-    /// The header this surface is written with: version 2, its producer, the
+    /// The header this surface is written with: version 3, its producer, the
     /// edition and its namespace.
     pub fn header(&self) -> Header {
         Header {
@@ -262,7 +263,7 @@ impl Interface {
                 items.push((a.syntax().range.start, slice(a.syntax()).to_string()));
             }
             for t in sf.traits().filter(|t| t.is_pub()) {
-                items.push((t.range().start, slice(t.syntax()).to_string()));
+                items.push((t.range().start, trait_surface(src, t)));
             }
             for s in sf.structs().filter(|s| s.is_pub()) {
                 let Some(name) = s.name() else { continue };
@@ -581,6 +582,49 @@ fn fill_marks(
     }
     out.push_str(rest);
     out
+}
+
+/// A `pub` trait as its surface writes it: as written, but each function with a
+/// default marked `@default` and its code left out, since the default runs in the
+/// trait's own mod and a dependent only needs to know that it may leave it out
+/// ([`marks::DEFAULT`]).
+fn trait_surface(src: &str, t: ast::TraitItem<'_>) -> String {
+    let range = t.syntax().range;
+    let (start, end) = (range.start as usize, range.end as usize);
+    // Each default's edit, as a range of the trait's text and what replaces it.
+    let mut edits: Vec<(usize, usize, String)> = Vec::new();
+    for f in t.fns() {
+        // Where its code starts (its block, or its `=>`) and ends.
+        let code = match (f.body(), f.arrow_value()) {
+            (Some(b), _) => Some((
+                b.syntax().range.start as usize,
+                b.syntax().range.end as usize,
+            )),
+            (None, Some(e)) => f
+                .syntax()
+                .tokens()
+                .find(|tok| tok.text == "=>")
+                .map(|tok| (tok.range.start as usize, e.range().end as usize)),
+            (None, None) => None,
+        };
+        let (Some((code, code_end)), Some(fn_word)) =
+            (code, f.syntax().tokens().find(|tok| tok.text == "fn"))
+        else {
+            continue;
+        };
+        let fn_at = fn_word.range.start as usize;
+        let sig = src[fn_at..code].trim_end();
+        edits.push((fn_at, code_end, format!("@{} {sig}", marks::DEFAULT)));
+    }
+    let mut out = String::new();
+    let mut at = start;
+    for (from, to, with) in edits {
+        out.push_str(&src[at..from]);
+        out.push_str(&with);
+        at = to;
+    }
+    out.push_str(&src[at..end]);
+    out.trim().to_string()
 }
 
 /// `deprecated("why") ` as an item or member writes it, for a surface that writes

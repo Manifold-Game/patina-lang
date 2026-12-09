@@ -612,12 +612,33 @@ pub enum Got {
 /// says nothing of its going.
 pub const TIMER_VAR: &str = "every__";
 
-/// Where a default's code is: the file that declares its trait (a dependency's
-/// surface, for a dependency's trait) and the trait's name.
+/// Where a default's code is: the file that declares its trait and the trait's
+/// name.
+///
+/// A default runs in the mod that declares its trait [X3; stage 39, the owner's
+/// decision, 2026-12-09]. An offerer in that mod has the default compiled in as its
+/// own function (`in_its_mod` false, its code read from `file`). An offerer in
+/// another mod has a *forward* instead (`in_its_mod` true): a function of no code of
+/// its own, whose call goes through the host to the trait's mod, where the default
+/// runs with the offerer as its receiver ([`crate::made::forward`]).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct DefaultOf {
     pub file: String,
     pub trait_name: String,
+    /// The default runs in the trait's own mod, another than the offerer's: this
+    /// function forwards its call there.
+    pub in_its_mod: bool,
+    /// The trait's function it is the default of (a defaults holder's function is
+    /// named apart from it, [`crate::defaults`]).
+    pub function: String,
+}
+
+impl DefaultOf {
+    /// Whether the function is the trait's code, compiled in the offerer's mod (the
+    /// trait's own): one whose body is the default's syntax.
+    pub fn compiled_here(&self) -> bool {
+        !self.in_its_mod
+    }
 }
 
 /// What holds a set of functions: a unit of one of the host's kinds (a unit, a
@@ -4571,12 +4592,20 @@ pub fn check_traits(
     out
 }
 
+/// Whether trait `tr`'s defaults run in another mod than the one being built: a
+/// dependency's trait, whose code stays in its own mod [stage 39].
+pub fn defaults_elsewhere(prelude: &HostPrelude, tr: &crate::prelude::TraitSig) -> bool {
+    crate::interface::Interface::is_surface(&tr.file) || prelude.is_foreign(&tr.name)
+}
+
 /// The functions a unit leaves to its traits' defaults, added to it as its own
-/// [X3]: the trait's code, compiled into each offerer that did not write the
-/// function. A struct offering a trait too: a call through the trait on a data
-/// value reaches its default as it reaches the struct's own [rung 13]. Run once
-/// every file's items are known and before anything reads the units'
-/// functions.
+/// [X3]. A default runs in the mod that declares its trait [stage 39]: for a trait
+/// of the mod's own, the trait's code is compiled into each offerer that did not
+/// write the function; for a dependency's trait, the offerer gets a forward, whose
+/// call goes through the host to the trait's mod ([`DefaultOf::in_its_mod`]). A
+/// struct offering a trait too: a call through the trait on a data value reaches its
+/// default as it reaches the struct's own [rung 13]. Run once every file's items are
+/// known and before anything reads the units' functions.
 pub fn offered_defaults(prelude: &HostPrelude, units: &mut [UnitSig]) {
     for c in units
         .iter_mut()
@@ -4609,7 +4638,13 @@ pub fn offered_defaults(prelude: &HostPrelude, units: &mut [UnitSig]) {
                     Holder::Struct(ty) | Holder::Extend(ty) => Some(("self".to_string(), ty)),
                     _ => None,
                 };
-                c.fns.push(trait_fn_sig(tr, tf, at, qualified, me));
+                let mut f = trait_fn_sig(tr, tf, at, qualified, me);
+                if defaults_elsewhere(prelude, tr)
+                    && let Some(d) = f.default_of.as_mut()
+                {
+                    d.in_its_mod = true;
+                }
+                c.fns.push(f);
             }
         }
     }
@@ -4617,7 +4652,7 @@ pub fn offered_defaults(prelude: &HostPrelude, units: &mut [UnitSig]) {
 
 /// Trait `tr`'s function `tf` as a function of an offerer that leaves it out (its
 /// default) or of a holder that stands for every offerer: its own code is the trait's.
-fn trait_fn_sig(
+pub(crate) fn trait_fn_sig(
     tr: &crate::prelude::TraitSig,
     tf: &crate::prelude::TraitFn,
     at: TextRange,
@@ -4661,6 +4696,8 @@ fn trait_fn_sig(
         default_of: Some(DefaultOf {
             file: tr.file.clone(),
             trait_name: tr.name.clone(),
+            in_its_mod: false,
+            function: tf.name.clone(),
         }),
         timer: None,
         getter: None,

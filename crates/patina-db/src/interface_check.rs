@@ -41,7 +41,7 @@ pub fn check_interface(
                     TextRange::new(0, header_len.saturating_sub(1)),
                     format!("the interface's header can't be read: {why}"),
                 )
-                .help("a header is `patina-interface 2 producer=<tool>/<version> edition=<edition> ns=<namespace>`")
+                .help("a header is `patina-interface 3 producer=<tool>/<version> edition=<edition> ns=<namespace>`")
                 .in_file(path),
             ];
         }

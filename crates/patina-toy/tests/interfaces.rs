@@ -1,4 +1,4 @@
-//! Interface format version 2 on the toy host: what Patina writes, what another
+//! Interface format version 3 on the toy host: what Patina writes, what another
 //! toolchain may write, and how `patina interface check` reads each
 //! (`docs/reference/interfaces.md`).
 
@@ -52,12 +52,12 @@ pub actor Belt {
 ";
 
 #[test]
-fn patina_writes_a_version_2_header_and_marks_as_syntax() {
+fn patina_writes_a_version_3_header_and_marks_as_syntax() {
     let iface = written("belts", &[("scripts/belts.pta", BELTS)]);
     let section = String::from_utf8(iface.to_section()).unwrap();
     let header = section.lines().next().unwrap();
     assert!(
-        header.starts_with("patina-interface 2 producer=patina/")
+        header.starts_with("patina-interface 3 producer=patina/")
             && header.ends_with(" edition=2026 ns=belts"),
         "{header}"
     );
@@ -73,19 +73,46 @@ fn patina_writes_a_version_2_header_and_marks_as_syntax() {
 }
 
 #[test]
-fn only_version_2_is_read() {
-    let v1 =
-        "patina-interface 1 -\npub actor Belt {\n    pub fn fast() -> int // computes only\n}\n";
-    assert!(Interface::read_section("belts", v1.as_bytes()).is_err());
+fn only_version_3_is_read() {
+    let v2 = "patina-interface 2 producer=patina/0.4.0 edition=2026 ns=belts\npub actor Belt {\n    pub fn fast() -> int\n}\n";
+    assert!(Interface::read_section("belts", v2.as_bytes()).is_err());
     assert_eq!(
-        codes(v1),
+        codes(v2),
         [
-            "P0239 the interface's header can't be read: `1` is not an interface version this compiler reads (2)"
+            "P0239 the interface's header can't be read: `2` is not an interface version this compiler reads (3)"
         ]
     );
 }
 
-const FOREIGN: &str = "patina-interface 2 producer=cargo-mod/0.3.1 edition=2026 ns=belts\n";
+#[test]
+fn a_traits_default_is_marked_and_its_code_stays_home() {
+    // A default runs in its trait's mod [stage 39]: the surface says a function has
+    // one, and a dependent may leave it out, but carries none of its code.
+    let shapes = "\
+pub trait Shape {
+    fn area() -> int
+    fn twice() -> int => area() * 2
+    fn quad() -> int {
+        return twice() * 2
+    }
+    event grew(by: int)
+}
+";
+    let iface = written("shapes", &[("scripts/shapes.pta", shapes)]);
+    let section = String::from_utf8(iface.to_section()).unwrap();
+    for line in [
+        "    fn area() -> int\n",
+        "    @default fn twice() -> int\n",
+        "    @default fn quad() -> int\n",
+        "    event grew(by: int)\n}",
+    ] {
+        assert!(section.contains(line), "{line:?} in {section}");
+    }
+    assert!(!section.contains("area() * 2"), "{section}");
+    assert!(codes(&section).is_empty(), "{:?}", codes(&section));
+}
+
+const FOREIGN: &str = "patina-interface 3 producer=cargo-mod/0.3.1 edition=2026 ns=belts\n";
 
 #[test]
 fn another_toolchains_plain_interface_reads_clean() {
@@ -109,9 +136,11 @@ fn has(found: &[String], code: &str) -> bool {
 }
 
 #[test]
-fn another_toolchain_may_not_declare_a_unique_struct() {
+fn another_toolchain_may_declare_a_unique_struct() {
+    // Its side keeps the rule: a Rust mod's type is handed over, never copied
+    // [stage 39].
     let found = foreign("pub sole struct Key {\n    id: int\n}\n");
-    assert!(has(&found, "P0235"), "{found:?}");
+    assert!(found.is_empty(), "{found:?}");
 }
 
 #[test]
@@ -147,7 +176,7 @@ pub actor Belt {
 }
 
 #[test]
-fn another_toolchain_may_not_take_or_give_a_unique_struct() {
+fn another_toolchain_may_take_or_give_a_unique_struct() {
     let found = foreign(
         "pub struct Ticket {
     id: int
@@ -173,12 +202,7 @@ pub actor Belt {
 }
 ",
     );
-    assert!(
-        found.iter().any(
-            |d| d.starts_with("P0235") && d.contains("`Belt.cut` take or give a unique struct")
-        ),
-        "{found:?}"
-    );
+    assert!(found.is_empty(), "a unique struct crosses: {found:?}");
 }
 
 #[test]
@@ -369,15 +393,15 @@ fn another_toolchains_unit_may_offer_a_trait_it_keeps_whole() {
 }
 
 #[test]
-fn another_toolchains_unit_declares_what_a_trait_leaves_to_its_default() {
-    // The trait is a Patina contract's, whose default is Patina code; the unit that
-    // offers it is built in another language, which runs no Patina code.
+fn another_toolchains_unit_may_leave_a_function_to_its_traits_default() {
+    // The trait is a Patina mod's, whose default runs in that mod, whoever offers
+    // the trait [stage 39].
     let shapes = Interface::read_section(
         "shapes",
-        b"patina-interface 2 producer=patina/0.1.0 edition=2026 ns=shapes
+        b"patina-interface 3 producer=patina/0.1.0 edition=2026 ns=shapes
 pub trait Fast {
     fn fast() -> int
-    fn label() -> string => \"fast\"
+    @default fn label() -> string
 }
 ",
     )
@@ -408,16 +432,11 @@ pub trait Fast {
         .filter(|d| d.is_error())
         .map(|d| format!("{} {}", d.code, d.message))
         .collect();
-    assert!(
-        found
-            .iter()
-            .any(|d| d.starts_with("P0237") && d.contains("without its `label`")),
-        "{found:?}"
-    );
+    assert!(found.is_empty(), "{found:?}");
 }
 
 #[test]
-fn another_toolchains_struct_may_not_offer_a_trait() {
+fn another_toolchains_struct_may_offer_a_trait() {
     let found = foreign(
         "pub trait Fast {
     fn fast() -> int
@@ -428,7 +447,7 @@ pub struct Speed: Fast {
 }
 ",
     );
-    assert!(has(&found, "P0237"), "{found:?}");
+    assert!(found.is_empty(), "{found:?}");
 }
 
 #[test]
@@ -436,7 +455,7 @@ fn a_mark_no_one_declares_is_refused_whoever_wrote_it() {
     let found = foreign("pub actor Belt {\n    @shiny pub fn fast() -> int\n}\n");
     assert!(has(&found, "P0238"), "{found:?}");
     let patina = codes(
-        "patina-interface 2 producer=patina/0.1.0 edition=2026 ns=belts\npub actor Belt {\n    @shiny pub fn fast() -> int\n}\n",
+        "patina-interface 3 producer=patina/0.1.0 edition=2026 ns=belts\npub actor Belt {\n    @shiny pub fn fast() -> int\n}\n",
     );
     assert!(patina.iter().any(|d| d.starts_with("P0238")), "{patina:?}");
 }
@@ -449,19 +468,19 @@ fn another_toolchains_interface_holds_no_code() {
 }
 
 #[test]
-fn patina_may_write_what_another_toolchain_may_not() {
-    let data = "patina-interface 2 producer=patina/0.1.0 edition=2026 ns=belts\npub sole struct Key {\n    id: int\n}\n\npub actor Belt {\n    @waits pub fn settle()\n}\n";
+fn patina_writes_what_another_toolchain_may() {
+    let data = "patina-interface 3 producer=patina/0.1.0 edition=2026 ns=belts\npub sole struct Key {\n    id: int\n}\n\npub actor Belt {\n    @waits pub fn settle()\n}\n";
     assert!(codes(data).is_empty(), "{:?}", codes(data));
 }
 
 #[test]
 fn a_header_that_cant_be_read_is_p0239() {
     for bad in [
-        "patina-interface 2 producer=cargo-mod/0.3.1 ns=belts\n",
-        "patina-interface 2 producer=cargo-mod/0.3.1 edition=2026 ns=belts ns=belts\n",
-        "patina-interface 2 producer=cargo-mod/0.3.1 edition=1999 ns=belts\n",
-        "patina-interface 2 producer=cargo-mod/0.3.1 edition=2026 ns=belts colour=red\n",
-        "patina-interface 3 producer=cargo-mod/0.3.1 edition=2026 ns=belts\n",
+        "patina-interface 3 producer=cargo-mod/0.3.1 ns=belts\n",
+        "patina-interface 3 producer=cargo-mod/0.3.1 edition=2026 ns=belts ns=belts\n",
+        "patina-interface 3 producer=cargo-mod/0.3.1 edition=1999 ns=belts\n",
+        "patina-interface 3 producer=cargo-mod/0.3.1 edition=2026 ns=belts colour=red\n",
+        "patina-interface 4 producer=cargo-mod/0.3.1 edition=2026 ns=belts\n",
         "interface 2\n",
     ] {
         let found = codes(bad);
@@ -508,7 +527,7 @@ fn the_reference_pages_interfaces_read_clean() {
     let mut found = 0;
     for block in page.split("```text\n").skip(1) {
         let block = block.split("```").next().unwrap();
-        if !block.starts_with("patina-interface 2 ") || !block.contains("\npub ") {
+        if !block.starts_with("patina-interface 3 ") || !block.contains("\npub ") {
             continue;
         }
         found += 1;

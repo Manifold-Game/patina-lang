@@ -898,12 +898,13 @@ way, and its own code starts it as any call that waits.
 
 A toolchain for another language joins in two directions:
 
-1. **It writes an interface** for the mods it builds: version 2 text whose header names
+1. **It writes an interface** for the mods it builds: version 3 text whose header names
    it as the producer (`producer=cargo-mod/0.3.1`). It says what a Patina mod's says,
-   but for what only the Patina checker keeps: no unique struct (P0235), no struct
-   offering a trait and no function left to a trait's default (P0237). Conserved
-   amounts and the host's unique values cross as handles the host keeps, and a function
-   may wait where the host's calls between mods can pause.
+   code apart (P0239): a unique struct, whose rule (handed over, never copied) its own
+   side keeps; a struct offering a trait, whose calls the host routes to its mod; and a
+   unit leaving a function to a trait's default, which runs in the trait's mod.
+   Conserved amounts and the host's unique values cross as handles the host keeps, and
+   a function may wait where the host's calls between mods can pause.
    `patina interface check <file>` runs on it the checks a dependent's build runs, for
    the toolchain's own tests.
 2. **It reads an interface** to call a Patina mod: it generates its language's types and

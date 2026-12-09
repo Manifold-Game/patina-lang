@@ -393,10 +393,16 @@ fn call(
     (unit, function, handle, args): (u64, u64, u64, Vec<u8>),
 ) -> wasmtime::Result<(Answer,)> {
     let h = s.data_mut();
-    let target = h
+    let routed = h
         .router
-        .route(unit, function)
+        .route(unit, function, handle)
         .map_err(wasmtime::Error::msg)?;
+    // A default of the caller's own: it runs it itself.
+    if routed.not_served {
+        return Ok((Err(Vec::new()),));
+    }
+    let args = routed.args(&args);
+    let (unit, function, target) = (routed.unit, routed.function, routed.module);
     h.router
         .enter(target, handle)
         .map_err(wasmtime::Error::msg)?;

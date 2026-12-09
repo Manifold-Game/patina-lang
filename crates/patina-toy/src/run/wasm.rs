@@ -161,12 +161,25 @@ fn call(
     (p, n): (i32, i32),
     ret: i32,
 ) -> Result<(), wasmi::Error> {
-    let args = bytes(c, p, n)?;
-    let target = c
+    let routed = c
         .data()
         .router
-        .route(unit as u64, function as u64)
+        .route(unit as u64, function as u64, handle as u64)
         .map_err(refused)?;
+    // A default of the caller's own: it runs it itself.
+    if routed.not_served {
+        // `err` (case 1) of no bytes.
+        let mut area = [0u8; 12];
+        area[0] = 1;
+        area[4..8].copy_from_slice(&give(c, &[], 1)?.to_le_bytes());
+        return memory(c)?
+            .write(&mut *c, ret as u32 as usize, &area)
+            .map_err(|e| refused(format!("`call`'s return area: {e}")));
+    }
+    let args = routed.args(&bytes(c, p, n)?);
+    let n = args.len() as i32;
+    let (unit, function) = (routed.unit as i64, routed.function as i64);
+    let target = routed.module;
     c.data_mut()
         .router
         .enter(target, handle as u64)

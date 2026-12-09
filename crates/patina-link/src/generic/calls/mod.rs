@@ -31,6 +31,14 @@
 //! mod it doesn't declare, a dependency that isn't loaded (unless optional), and a
 //! function whose signature differs from the one it was built against.
 //!
+//! **Defaults.** A trait's default runs in the trait's mod ([`patina_sema::defaults`]).
+//! That mod serves each as a `default` line, by the trait's [`find_id`] and the
+//! function's [`method_id`]; an offerer that leaves the function out serves nothing
+//! for it. The host routes a call of it to the default, the offering thing put
+//! before the call's arguments as the default's receiver ([`Router::route`]), or,
+//! when the default's mod is the one calling, answers [`NOT_SERVED`] and the caller
+//! runs its default itself.
+//!
 //! **Re-entry.** A mod already running (the one whose run made the call, or one
 //! further out) can't be called again: the host refuses the call, which traps the
 //! caller ([`Router::enter`]). So a call into another mod never touches the caller's
@@ -51,7 +59,7 @@ pub use abi::{CallAbi, OwnOffers};
 pub(super) use glue::glue_fns;
 pub use load::ModCalls;
 pub(super) use load::mod_calls;
-pub use router::Router;
+pub use router::{Routed, Router};
 pub use waiting::{ANSWER_KEY, CURRENT_TASK, SIGNAL, waiting_fns};
 
 use patina_sema::{HostPrelude, Ty, UnitSig};
@@ -79,6 +87,12 @@ pub const THINGS_NEAR: &str = "patina.generic.things_near";
 /// run on the frames `ctx` (the serve export's run makes them). A pair of ids the mod
 /// doesn't serve traps.
 pub const SERVE: &str = "patina.generic.serve";
+/// The answer to a call that names a trait's function its offerer leaves out, whose
+/// default is the calling mod's own: a failure with no error's value (`err` of no
+/// bytes), which no failure has, since an error's value is at least its case. The
+/// caller runs its default itself, on the thing, since the host can't call back into
+/// a mod that is running ([`Router::route`]; [`patina_sema::defaults`]).
+pub const NOT_SERVED: &[u8] = &[];
 
 /// A unit's id: the hash of its identity, `<mod>::<Unit>`, the mod named by its id
 /// ([`patina_sema::unit_identity`], [`super::UnitNames`]).
@@ -246,6 +260,7 @@ pub struct Hears {
 /// ```text
 /// serve <unit> <function> <signature> <name>
 /// own <unit> <function> <signature> <name>
+/// default <find> <method> <signature> <name>
 /// call <mod> <unit> <function> <signature> <name>
 /// offer <unit> <find> <trait key>
 /// raise <event> <signature> <name>
@@ -255,11 +270,14 @@ pub struct Hears {
 /// each id sixteen hex digits. An `own` line is a function of the mod's own that
 /// its code calls onto another carrier's unit, through the host, on a host that keeps
 /// instances ([`CallAbi::carrier_fns`]): served only to the mod itself
-/// ([`Router::route`]).
+/// ([`Router::route`]). A `default` line is a trait's default the mod serves for an
+/// offerer that leaves the function out: its unit the trait's [`find_id`], its
+/// function the [`method_id`], and its first parameter the receiver.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CallTable {
     pub serves: Vec<Served>,
     pub owns: Vec<Served>,
+    pub defaults: Vec<Served>,
     pub calls: Vec<Called>,
     pub offers: Vec<Offer>,
     pub raises: Vec<Raises>,
@@ -279,6 +297,12 @@ impl CallTable {
         for s in &self.owns {
             out.push_str(&format!(
                 "own {:016x} {:016x} {:016x} {}\n",
+                s.unit, s.function, s.signature, s.name
+            ));
+        }
+        for s in &self.defaults {
+            out.push_str(&format!(
+                "default {:016x} {:016x} {:016x} {}\n",
                 s.unit, s.function, s.signature, s.name
             ));
         }
@@ -309,7 +333,7 @@ impl CallTable {
         out
     }
 
-    /// A table from its text; a line that isn't one of the six is refused.
+    /// A table from its text; a line that isn't one of the seven is refused.
     pub fn read(text: &str) -> Result<CallTable, String> {
         let mut t = CallTable::default();
         for line in text.lines().filter(|l| !l.trim().is_empty()) {
@@ -321,7 +345,7 @@ impl CallTable {
             let mut words = line.splitn(2, ' ');
             let (kind, rest) = (words.next(), words.next().unwrap_or(""));
             match kind {
-                Some(kind @ ("serve" | "own")) => {
+                Some(kind @ ("serve" | "own" | "default")) => {
                     let w: Vec<&str> = rest.splitn(4, ' ').collect();
                     let served = Served {
                         unit: id(w.first().copied())?,
@@ -331,7 +355,8 @@ impl CallTable {
                     };
                     match kind {
                         "serve" => t.serves.push(served),
-                        _ => t.owns.push(served),
+                        "own" => t.owns.push(served),
+                        _ => t.defaults.push(served),
                     }
                 }
                 Some("call") => {

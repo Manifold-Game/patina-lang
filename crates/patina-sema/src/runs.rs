@@ -151,7 +151,7 @@ pub fn fn_syntax<'a>(
             .traits()
             .find(|t| t.name().is_some_and(|n| n.text == d.trait_name))?
             .fns()
-            .find(|x| x.name().is_some_and(|n| n.text == f.name))?;
+            .find(|x| x.name().is_some_and(|n| n.text == d.function))?;
         return Some(BodySyntax::Fn(fi, fs));
     }
     let members = members_of(file(&comp.file)?, words, comp)?;

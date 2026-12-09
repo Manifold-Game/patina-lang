@@ -1271,6 +1271,10 @@ impl Db {
         // game's units keep the places they have in a mod without it, so its
         // frame table, and every byte of the game's code, is the same.
         units.append(&mut editor);
+        // A default runs in its trait's mod: the mod's own `pub` traits' defaults,
+        // each a function of the trait's defaults holder, one of the mod's own units
+        // [stage 39].
+        units.extend(patina_sema::defaults::holders(&prelude));
         // A dependency's `pub` units, as its surface declares them: their
         // `pub` functions, which the mod's code calls on another entity through the
         // host [X4; rung 13]. After the mod's own, each flagged as its mod's and
@@ -1388,20 +1392,17 @@ impl Db {
                 if !iface.producer.is_patina() {
                     diagnostics.extend(items.diagnostics.iter().cloned().map(|d| d.or_file(path)));
                 }
-                let found_refs: Vec<&UnitSig> = found.iter().collect();
                 diagnostics.extend(patina_sema::interface::foreign::check(
                     iface,
                     &parse.tree,
                     host,
                     &prelude,
-                    &found_refs,
                     &items.units,
                 ));
             }
             units.extend(found);
         }
-        // The dependencies' surfaces come after the mod's own files: a default's
-        // code is in one, and its lines are that file's.
+        // The dependencies' surfaces come after the mod's own files.
         let own_files = parsed.len();
         for (path, _, text, parse) in surfaces {
             parsed.push((path, text, parse));
@@ -1783,6 +1784,13 @@ impl Db {
                     ));
                     continue;
                 }
+                // A forward: its call, through the host, to the trait's mod [stage 39].
+                if f.default_of.as_ref().is_some_and(|d| d.in_its_mod) {
+                    if let Some(body) = patina_sema::defaults::forward(ci, comp, fi, &prelude) {
+                        bodies.push((ci, BodyRef::Fn(fi), body, comp.file.clone()));
+                    }
+                    continue;
+                }
                 if let Some(d) = &f.default_of {
                     // The trait's own function, in the file that declares it.
                     let found = parsed.iter().find(|(p, ..)| *p == d.file).and_then(
@@ -1791,7 +1799,7 @@ impl Db {
                                 .traits()
                                 .find(|t| t.name().is_some_and(|n| n.text == d.trait_name))?
                                 .fns()
-                                .find(|x| x.name().is_some_and(|n| n.text == f.name))?;
+                                .find(|x| x.name().is_some_and(|n| n.text == d.function))?;
                             Some((fs, path.as_str(), text.as_str()))
                         },
                     );
@@ -1942,7 +1950,7 @@ impl Db {
                                 .traits()
                                 .find(|t| t.name().is_some_and(|n| n.text == d.trait_name))?
                                 .fns()
-                                .find(|x| x.name().is_some_and(|n| n.text == f.name))
+                                .find(|x| x.name().is_some_and(|n| n.text == d.function))
                         })
                 else {
                     continue;

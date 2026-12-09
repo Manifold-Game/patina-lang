@@ -535,9 +535,15 @@ toy host's `decisions` test checks every one.
 - `extend T { fn … }` adds functions to a host's type or a struct within a mod: inside,
   the value is `self` and the type's functions are called bare; outside they are called
   on a value like the type's own [decided under the owner's delegation, 2026-11-11]. <!-- proof: conformance conformance/core/extend.pta -->
-- A trait's default function is compiled into each offerer that leaves it out, as its
-  own function, and is checked once, in the trait, against the trait alone. A trait's
-  events are the offerer's own [decided under the owner's delegation, 2026-11-14]. <!-- proof: conformance conformance/core/traits.pta -->
+- A trait's default function runs in the mod that declares the trait, whoever offers
+  it, and is checked once, in the trait, against the trait alone. An offerer in that
+  mod has it compiled in as its own function; an offerer in another mod, of any
+  language, serves nothing for it, and the host runs the trait's mod's default with the
+  offering thing as its receiver, reached only through the trait's functions, so an
+  offerer's own function is the one a default's bare call reaches. The interface marks
+  the function `@default` and carries none of its code. A trait's events are the
+  offerer's own [decided under the owner's delegation, 2026-11-14; the default's mod,
+  the owner's decision, 2026-12-09, stage 39]. <!-- proof: conformance conformance/core/traits.pta; conformance conformance/mods/defaults.pta; conformance conformance/mods/defaults_reenter.pta; test crates/patina-toy/tests/interfaces.rs::a_traits_default_is_marked_and_its_code_stays_home -->
 
 ## Mods working together
 
@@ -594,21 +600,22 @@ toy host's `decisions` test checks every one.
   edition and namespace; a bad header or an unknown edition is P0239. Marks are syntax
   (`@waits`, `@computes_only`, `@key(ns:name)`, a host's own in its profile), written
   only in an interface: a mark in a mod's own script is P0234, since the checker works
-  out what each says from the code [stage 15, 2026-12-07]. <!-- proof: test crates/patina-toy/tests/interfaces.rs::patina_writes_a_version_2_header_and_marks_as_syntax; test crates/patina-syntax/tests/marks_syntax.rs::a_mark_stands_before_an_item_and_names_a_key; test crates/patina-toy/tests/interfaces.rs::a_header_that_cant_be_read_is_p0239; error P0234 -->
+  out what each says from the code [stage 15, 2026-12-07]. <!-- proof: test crates/patina-toy/tests/interfaces.rs::patina_writes_a_version_3_header_and_marks_as_syntax; test crates/patina-syntax/tests/marks_syntax.rs::a_mark_stands_before_an_item_and_names_a_key; test crates/patina-toy/tests/interfaces.rs::a_header_that_cant_be_read_is_p0239; error P0234 -->
 - Another toolchain may write an interface. Its producer is named in diagnostics but
-  graded alike, and it says what a Patina mod's says, with what only the Patina checker
-  keeps refused: a unique struct (P0235), a struct's offer of a trait and a unit's
-  function left to a trait's default (P0237), and code (P0239). A mark no one declares
+  graded alike, and it says what a Patina mod's says: a unique struct (its side keeps
+  the rule, never copying one), a struct's offer of a trait, and a unit's function left
+  to a trait's default (which runs in the trait's mod) cross as a Patina mod's do; only
+  code is refused (P0239) [stage 39, 2026-12-09]. A mark no one declares
   is P0238 from any producer. A dependency with no interface is P0233 at each use that
-  needs it [stage 15, 2026-12-07]. <!-- proof: test crates/patina-toy/tests/interfaces.rs::another_toolchains_plain_interface_reads_clean; test crates/patina-toy/tests/interfaces.rs::another_toolchain_may_not_declare_a_unique_struct; test crates/patina-toy/tests/interfaces.rs::another_toolchains_struct_may_not_offer_a_trait; test crates/patina-toy/tests/interfaces.rs::another_toolchains_interface_holds_no_code; test crates/patina-toy/tests/interfaces.rs::a_mark_no_one_declares_is_refused_whoever_wrote_it; test crates/patina-toy/tests/interfaces.rs::a_dependency_with_no_interface_fails_only_its_uses -->
+  needs it [stage 15, 2026-12-07]. <!-- proof: test crates/patina-toy/tests/interfaces.rs::another_toolchains_plain_interface_reads_clean; test crates/patina-toy/tests/interfaces.rs::another_toolchain_may_declare_a_unique_struct; test crates/patina-toy/tests/interfaces.rs::another_toolchains_struct_may_offer_a_trait; test crates/patina-toy/tests/interfaces.rs::another_toolchains_unit_may_leave_a_function_to_its_traits_default; test crates/patina-toy/tests/interfaces.rs::another_toolchains_interface_holds_no_code; test crates/patina-toy/tests/interfaces.rs::a_mark_no_one_declares_is_refused_whoever_wrote_it; test crates/patina-toy/tests/interfaces.rs::a_dependency_with_no_interface_fails_only_its_uses -->
 - What the host keeps, another toolchain's interface may say: a conserved amount and a
   host's unique value cross as the handle the run holds them by, kept by the host's
   ledger, not the producer; a function marked `@waits` waits whoever built it, and a
   host whose calls between mods can't pause refuses the call where the dependent makes
   it (P0980), as it does a Patina mod's; a unit offers a trait, checked as a Patina offer
-  is, declaring every function the trait promises. A trait's shape, what offerer and
+  is, and may leave a function to the trait's default, which runs in the trait's mod. A trait's shape, what offerer and
   caller agree on, is a published text hashed as a signature is [stage 23, 2026-12-08,
-  decided under the owner's delegation]. <!-- proof: test crates/patina-toy/tests/interfaces.rs::another_toolchains_function_may_wait; test crates/patina-toy/tests/interfaces.rs::a_call_of_another_toolchains_waiting_function_is_the_hosts_to_allow; test crates/patina-toy/tests/interfaces.rs::another_toolchains_unit_may_offer_a_trait_it_keeps_whole; test crates/patina-toy/tests/interfaces.rs::another_toolchain_may_not_take_or_give_a_unique_struct; test crates/patina-wire/tests/signature.rs::trait_shapes -->
+  decided under the owner's delegation]. <!-- proof: test crates/patina-toy/tests/interfaces.rs::another_toolchains_function_may_wait; test crates/patina-toy/tests/interfaces.rs::a_call_of_another_toolchains_waiting_function_is_the_hosts_to_allow; test crates/patina-toy/tests/interfaces.rs::another_toolchains_unit_may_offer_a_trait_it_keeps_whole; test crates/patina-toy/tests/interfaces.rs::another_toolchain_may_take_or_give_a_unique_struct; test crates/patina-wire/tests/signature.rs::trait_shapes -->
 - Values cross between mods in patina-wire, a positional encoding with no tags: every
   integer a zigzag varint, a `T?` untagged only where its type has a niche, a case by its
   position. It is published as a versioned spec with a Rust crate, so a mod in another

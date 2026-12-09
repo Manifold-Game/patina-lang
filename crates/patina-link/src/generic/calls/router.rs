@@ -171,20 +171,59 @@ impl Router {
         self.index(id).is_some()
     }
 
-    /// The mod that serves function `function` of unit `unit`: one that serves it
-    /// to other mods, or the innermost running mod, when it is one of that mod's
-    /// own that its code calls onto another carrier (an `own` line).
-    pub fn route(&self, unit: u64, function: u64) -> Result<usize, String> {
+    /// Where a call of function `function` of unit `unit`, about `handle`, goes: the
+    /// mod that serves it to other mods; the innermost running mod, when it is one of
+    /// that mod's own that its code calls onto another carrier (an `own` line); or,
+    /// for a trait's function the offer `unit` leaves out, the trait's mod's default
+    /// (a `default` line), the offering thing its receiver ([`Routed`]).
+    pub fn route(&self, unit: u64, function: u64, handle: u64) -> Result<Routed, String> {
         let is = |s: &super::Served| s.unit == unit && s.function == function;
+        let to = |module| Routed {
+            module,
+            unit,
+            function,
+            receiver: Vec::new(),
+            not_served: false,
+        };
         if let Some(m) = self.mods.iter().position(|(_, t)| t.serves.iter().any(is)) {
-            return Ok(m);
+            return Ok(to(m));
         }
-        match self.running.last() {
-            Some(&(m, _)) if self.mods.get(m).is_some_and(|(_, t)| t.owns.iter().any(is)) => Ok(m),
-            _ => Err(format!(
+        if let Some(&(m, _)) = self.running.last()
+            && self.mods.get(m).is_some_and(|(_, t)| t.owns.iter().any(is))
+        {
+            return Ok(to(m));
+        }
+        // The traits the offer offers, and the mod that serves one's default of the
+        // function.
+        let finds: Vec<u64> = (self.mods.iter())
+            .flat_map(|(_, t)| t.offers.iter())
+            .filter(|o| o.unit == unit)
+            .map(|o| o.find)
+            .collect();
+        let default = self.mods.iter().enumerate().find_map(|(m, (_, t))| {
+            t.defaults
+                .iter()
+                .find(|d| d.function == function && finds.contains(&d.unit))
+                .map(|d| (m, d.unit))
+        });
+        let Some((module, find)) = default else {
+            return Err(format!(
                 "no mod serves function {function:016x} of unit {unit:016x}"
-            )),
+            ));
+        };
+        // The receiver: the thing, an entity's (case 0), its handle, its offer and its
+        // lasting id, which a generic host's handle is (`docs/reference/value-encoding.md`).
+        let mut thing = patina_wire::Writer::new();
+        for v in [0, handle, unit, handle] {
+            thing.varint(v);
         }
+        Ok(Routed {
+            module,
+            unit: find,
+            function,
+            receiver: thing.into_bytes(),
+            not_served: self.running.last().is_some_and(|&(m, _)| m == module),
+        })
     }
 
     /// Every unit that offers the trait `find` names, with its mod, in the order
@@ -247,5 +286,34 @@ impl Router {
     /// The mods, by index: each one's id.
     pub fn ids(&self) -> impl Iterator<Item = &str> {
         self.mods.iter().map(|(m, _)| m.as_str())
+    }
+}
+
+/// Where a call goes ([`Router::route`]): the mod that serves it, and the unit and
+/// function the host calls its `serve` with, its arguments' bytes after `receiver`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Routed {
+    /// The mod, by its index.
+    pub module: usize,
+    /// The unit `serve` is called with: the call's own, or, for a trait's default,
+    /// the trait's [`super::find_id`].
+    pub unit: u64,
+    /// The function `serve` is called with.
+    pub function: u64,
+    /// Bytes the call's arguments follow: a trait default's receiver, the offering
+    /// thing; empty for any other call.
+    pub receiver: Vec<u8>,
+    /// The call is of a default of the innermost running mod, which can't be called
+    /// back into: the host answers [`super::NOT_SERVED`] (a failure of no bytes),
+    /// enters nothing, and the caller runs its default itself.
+    pub not_served: bool,
+}
+
+impl Routed {
+    /// The bytes `serve` is given: the receiver's, then the call's `args`.
+    pub fn args(&self, args: &[u8]) -> Vec<u8> {
+        let mut out = self.receiver.clone();
+        out.extend_from_slice(args);
+        out
     }
 }

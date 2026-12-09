@@ -471,7 +471,10 @@ fn typed(
                 let fs = sf
                     .traits()
                     .find(|t| t.name().is_some_and(|n| n.text == d.trait_name))
-                    .and_then(|t| t.fns().find(|x| x.name().is_some_and(|n| n.text == f.name)));
+                    .and_then(|t| {
+                        t.fns()
+                            .find(|x| x.name().is_some_and(|n| n.text == d.function))
+                    });
                 if let Some(fs) = fs {
                     todo.push((BodySyntax::Fn(fi, fs), f.waits));
                 }

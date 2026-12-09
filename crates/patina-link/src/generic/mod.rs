@@ -324,7 +324,9 @@ pub(super) struct Declared<'a> {
 /// event itself ([`ModEventWaits::Sent`]). The checker refuses each where it is written,
 /// so none reaches [`link`] as its refusal.
 pub(super) fn limits(d: &Declared<'_>) -> Limits {
-    let mut lacks: BTreeSet<Lack> = [Lack::KeptVars].into();
+    // A struct's value never crosses to another mod: a call through a trait value
+    // reaches the mod's own structs alone.
+    let mut lacks: BTreeSet<Lack> = [Lack::KeptVars, Lack::StructDefaults].into();
     let lacking = [
         (d.mods.call.is_none(), Lack::ModCalls),
         (d.mods.loaded.is_none(), Lack::ModsLoaded),

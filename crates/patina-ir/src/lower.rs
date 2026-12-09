@@ -4409,6 +4409,7 @@ impl Lw<'_> {
             thing,
             method,
             args,
+            forward,
             ..
         } = &e.kind
         else {
@@ -4470,7 +4471,12 @@ impl Lw<'_> {
         let taken = self.temp(ValTy::I32);
         self.emit(Inst::Set(taken, Expr::Op(Operand::I32(0))));
         let fname = self.names.trait_fns[t as usize][*method].clone();
-        let offers = self.names.trait_offers[t as usize].clone();
+        // A forward's call goes to the trait's mod, never to the struct's own
+        // function, which is the forward [stage 39].
+        let offers = match forward {
+            true => Vec::new(),
+            false => self.names.trait_offers[t as usize].clone(),
+        };
         for (i, (sname, sty)) in offers.into_iter().enumerate() {
             let eq = self.set(
                 ValTy::I32,

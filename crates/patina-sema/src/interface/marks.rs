@@ -10,6 +10,8 @@
 //!   unit by [X5].
 //! - `@reads(…)` and `@changes(…)`: what a function reads and changes, in a released
 //!   interface ([`crate::effects`]); a dependent never reads them.
+//! - `@default`: a trait's function has a default, which runs in the trait's own mod,
+//!   so an offerer may leave it out. The default's code stays with that mod.
 //!
 //! A host adds its own (Manifold's `@predicted`) in its profile's `marks`
 //! ([`crate::surface::Words::fn_marks`]). A mark is written only in an interface: in a
@@ -37,8 +39,13 @@ pub const READS: &str = "reads";
 /// `@changes(…)`: what a function changes, in a released interface [Q40].
 pub const CHANGES: &str = "changes";
 
+/// `@default`: a trait's function has a default, served by the trait's own mod; an
+/// offerer of another mod may leave it out [X3; stage 39, the owner's decision,
+/// 2026-12-09].
+pub const DEFAULT: &str = "default";
+
 /// The marks the core gives meaning to, whatever the host.
-pub const CORE: &[&str] = &[COMPUTES_ONLY, WAITS, KEY, READS, CHANGES];
+pub const CORE: &[&str] = &[COMPUTES_ONLY, WAITS, KEY, READS, CHANGES, DEFAULT];
 
 /// The words of the marks before `node` (an item or a member), in order.
 pub fn words(node: &SyntaxNode) -> Vec<String> {

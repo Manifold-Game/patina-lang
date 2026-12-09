@@ -29,6 +29,7 @@
 //! | P0984 | a call onto another carrier's unit whose code starts a task or emits, on a host that runs it inside the caller's run | the call's name |
 //! | P0984 | `if mod`, on a host that doesn't say which mods are loaded | the mod's name |
 //! | P0984 | a handler of another mod's event, on a host that tells a mod only its own | the event |
+//! | P0984 | a struct that leaves a dependency's trait's function to its default, on a host that carries no struct to another mod | the struct's name |
 //! | P0985 | a var whose value the backend can't keep between runs (a unique value, without a ledger) | the var |
 //! | P0986 | an `upgrade(old)`, once nothing else is wrong with it | the `upgrade` |
 //! | P0987 | a persisted var of a type the host doesn't keep | the var |
@@ -138,6 +139,11 @@ pub enum Lack {
     /// Hearing another mod's event (P0984): `on vault.paid(…)` where `vault` is a
     /// dependency's unit. The host tells a mod only the events its own units raise.
     ModEvents,
+    /// A struct of the mod's that offers a dependency's trait and leaves one of its
+    /// functions to the trait's default (P0984): the default runs in the trait's mod
+    /// ([`crate::defaults`]), and the host carries no struct's value to another mod
+    /// as the receiver (the generic backend's).
+    StructDefaults,
 }
 
 /// Which persisted vars (a var a persist modifier marks, such as the toy's `saved
@@ -365,6 +371,12 @@ pub fn refusal(lack: Lack, at: TextRange, what: &str) -> Option<Diagnostic> {
             format!("`{what}` is another mod's event, and this host carries no event from another mod's run to a paused call"),
         )
         .help("hear the event in a handler that sets a var, and `wait until` the var"),
+        Lack::StructDefaults => Diagnostic::error(
+            "P0984",
+            at,
+            format!("{what}, whose default runs in the trait's mod, and this host carries no struct's value to another mod"),
+        )
+        .help("write the function in the struct, or offer the trait from a unit, whose thing the host carries"),
         Lack::ModEvents => Diagnostic::error(
             "P0984",
             at,
@@ -611,6 +623,27 @@ pub fn check_mod(
         for v in &u.vars {
             if let Some(d) = var_refusal(limits, persist_word, u, v) {
                 out.push((u.file.clone(), d));
+            }
+        }
+        // A struct's function left to a dependency's trait's default [stage 39].
+        if limits.lacks(Lack::StructDefaults) && matches!(u.holder, crate::items::Holder::Struct(_))
+        {
+            for f in &u.fns {
+                let Some(d) = f.default_of.as_ref().filter(|d| d.in_its_mod) else {
+                    continue;
+                };
+                let Some(t) = prelude.traits.iter().position(|t| t.name == d.trait_name) else {
+                    continue;
+                };
+                let what = format!(
+                    "struct `{}` leaves `{}` to `{}`'s default",
+                    u.name,
+                    d.function,
+                    prelude.trait_name(t as u16)
+                );
+                if let Some(diag) = refusal(Lack::StructDefaults, u.name_range, &what) {
+                    out.push((u.file.clone(), diag));
+                }
             }
         }
     }

@@ -15,12 +15,12 @@ version 2, for anyone writing one.
 The first line names the format and who wrote the rest:
 
 ```text
-patina-interface 2 producer=cargo-mod/0.3.1 edition=2026 ns=belts
+patina-interface 3 producer=cargo-mod/0.3.1 edition=2026 ns=belts
 ```
 
 | Part | Says |
 |---|---|
-| `patina-interface 2` | the format and its version |
+| `patina-interface 3` | the format and its version |
 | `producer=<tool>/<version>` | the tool that wrote it. Diagnostics about the interface name it ("declared by cargo-mod 0.3.1"); grading a release treats every producer alike |
 | `edition=<edition>` | the language edition the declarations are written in: `2026` |
 | `ns=<namespace>` | the namespace the mod keys what it declares in: its `mod.toml`'s, or its id |
@@ -35,7 +35,7 @@ After the header, the text is Patina declarations, as a script writes them, with
 bodies:
 
 ```text
-patina-interface 2 producer=patina/0.4.0 edition=2026 ns=belts
+patina-interface 3 producer=patina/0.4.0 edition=2026 ns=belts
 pub enum Speed { slow, fast }
 pub enum Jam { full, stuck }
 
@@ -134,7 +134,7 @@ A hand-written interface for a mod built in Rust, which the toy host's `patina` 
 clean:
 
 ```text
-patina-interface 2 producer=cargo-mod/0.3.1 edition=2026 ns=belts
+patina-interface 3 producer=cargo-mod/0.3.1 edition=2026 ns=belts
 /// How fast a belt runs.
 pub enum Speed { slow, fast }
 pub enum Jam { full, stuck }

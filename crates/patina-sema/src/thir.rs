@@ -426,6 +426,10 @@ pub enum ExprKind {
         /// What it fails with, when the trait's function can fail and the thing is
         /// another entity's (its failure crosses as its error's value; crossmod-1).
         fails: Option<Ty>,
+        /// A forward's call ([`crate::made::forward`]): through the host whatever
+        /// the thing is, never straight to a function of the mod's own, since the
+        /// mod's own function of that name is this forward [stage 39].
+        forward: bool,
     },
     /// The entity a thing is on: `thing.entity` [X3].
     ThingEntity(Box<Expr>),
@@ -1425,6 +1429,7 @@ fn clone_pair(k: &ExprKind) -> ExprKind {
             name,
             args,
             fails,
+            forward,
         } => K::TraitCall {
             thing: thing.clone(),
             trait_id: *trait_id,
@@ -1432,6 +1437,7 @@ fn clone_pair(k: &ExprKind) -> ExprKind {
             name: name.clone(),
             args: args.clone(),
             fails: *fails,
+            forward: *forward,
         },
         _ => unreachable!("not one of these"),
     }

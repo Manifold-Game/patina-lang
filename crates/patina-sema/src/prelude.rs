@@ -2634,7 +2634,13 @@ pub fn declare_types_from(
                     fails: f
                         .fails()
                         .and_then(|t| resolve(prelude, file, &alias_types, 0, Some(t))),
-                    has_default: f.body().is_some() || f.arrow_value().is_some(),
+                    // Its code, in the mod that declares it; a dependency's surface
+                    // marks it `@default` instead (stage 39).
+                    has_default: f.body().is_some()
+                        || f.arrow_value().is_some()
+                        || crate::interface::marks::words(f.syntax())
+                            .iter()
+                            .any(|w| w == crate::interface::marks::DEFAULT),
                     acts: f.acts(),
                     doc: ast::doc_before(t.0, f.0),
                 });

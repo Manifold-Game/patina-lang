@@ -1,0 +1,20 @@
+// An offerer's own call of a default it leaves out goes to the trait's mod through
+// the host, and the default's call of the trait's other functions comes back to the
+// offerer, which is running: a generic host refuses a call back into a running mod
+// (`reenter.pta`), so the run faults. An offerer that runs a default on itself
+// writes the function; a host that serves a call back from a spare instance
+// (Manifold's) runs it.
+// run: call shop::Tile.double
+// mod shapes
+pub trait Shape {
+    fn area() -> int
+    fn twice() -> int => area() * 2
+}
+// mod shop uses shapes
+pub actor Tile: Shape {
+    fn area() -> int => 3
+
+    pub fn double() -> int {
+        return twice()
+    }
+}

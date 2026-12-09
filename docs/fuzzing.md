@@ -19,7 +19,7 @@ runner on stable Rust, on every platform: no `cargo fuzz`, no nightly.
   formatted already.
 - **What a build reads beside scripts** (`tests/never_crash.rs`). Interface text
   (`src/iface.rs`: the interfaces of the toy's programs of several mods and the
-  examples of `docs/reference/interfaces.md`, their `patina-interface 2` header changed
+  examples of `docs/reference/interfaces.md`, their `patina-interface 3` header changed
   — another producer or toolchain, another version, a key dropped, doubled or unknown,
   another namespace — or their declarations mutated) goes through `patina interface
   check` on both hosts and through a dependent's reader, and a dependent builds

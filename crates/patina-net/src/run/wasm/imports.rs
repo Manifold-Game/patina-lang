@@ -162,10 +162,18 @@ fn call(
     ret: i32,
 ) -> Result<(), wasmi::Error> {
     let h = c.data_mut();
-    let target = h
+    let routed = h
         .router
-        .route(unit as u64, function as u64)
+        .route(unit as u64, function as u64, handle as u64)
         .map_err(refused)?;
+    // A default of the caller's own: it runs it itself.
+    if routed.not_served {
+        // `err` (case 1) of no bytes.
+        return give_case(c, 1, &[], ret);
+    }
+    let args = routed.args(&args);
+    let (unit, function) = (routed.unit as i64, routed.function as i64);
+    let target = routed.module;
     h.router.enter(target, handle as u64).map_err(refused)?;
     let depth = h.router.depth();
     let t = (h.pools.get(target))

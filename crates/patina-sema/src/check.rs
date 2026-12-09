@@ -7376,6 +7376,7 @@ impl Cx<'_> {
                 name,
                 args,
                 fails,
+                forward: false,
             },
             ty: f.ret,
             range,

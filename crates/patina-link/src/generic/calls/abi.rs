@@ -117,6 +117,10 @@ struct Serving {
     ret: Ty,
     fails: Option<Ty>,
     params: Vec<Ty>,
+    /// A trait's default, served by the trait's mod for an offerer that leaves it
+    /// out ([`patina_sema::defaults`]): a `default` line of the table, its unit the
+    /// trait's [`super::find_id`] and its first parameter the receiver.
+    default: bool,
 }
 
 impl CallAbi<'_> {
@@ -172,8 +176,11 @@ impl CallAbi<'_> {
     /// The mod's [`CallTable`]: what it serves, what of other mods `m`'s code calls,
     /// and the traits its units offer.
     pub fn table(&self, m: &Module) -> CallTable {
+        let (defaults, serves): (Vec<Serving>, Vec<Serving>) =
+            self.serving(m).into_iter().partition(|s| s.default);
         let mut t = CallTable {
-            serves: self.serving(m).into_iter().map(|s| s.entry).collect(),
+            serves: serves.into_iter().map(|s| s.entry).collect(),
+            defaults: defaults.into_iter().map(|s| s.entry).collect(),
             // A call the module can't make is refused by [`CallAbi::functions`].
             owns: self.own_lines(&self.own_calls(m).unwrap_or_default()),
             ..CallTable::default()
@@ -277,9 +284,23 @@ impl CallAbi<'_> {
             .filter(|u| u.offers.iter().any(|(x, _)| *x == t))
             .filter_map(|u| {
                 let (_, f) = u.func(method)?;
-                Some((self.offer_of(u), f.qualified.clone()))
+                // A forward is the trait's mod's default, through the host.
+                (!forwards(f)).then(|| (self.offer_of(u), f.qualified.clone()))
             })
             .collect()
+    }
+
+    /// The mod's own default of trait `t`'s function `method`, when the mod declares
+    /// the trait and serves its defaults: its defaults holder's function.
+    fn own_default(&self, t: u16, method: &str) -> Option<&patina_sema::FnSig> {
+        let holder = self
+            .units
+            .iter()
+            .find(|u| patina_sema::defaults::holder_trait(u) == Some(t))?;
+        holder
+            .fns
+            .iter()
+            .find(|f| f.default_of.as_ref().is_some_and(|d| d.function == method))
     }
 
     /// `patina.trait.<Trait.fn>(handle, id, offer, params…) -> results`: the function
@@ -335,8 +356,31 @@ impl CallAbi<'_> {
             });
         }
         let key = super::trait_key(self.prelude, t);
+        let default = self.own_default(t, method).map(|f| f.qualified.clone());
         let method = super::method_id(&key, method);
-        let outs = call_through_offer(&mut b, method, offer, l(handle), &tys, &args, tf, &results);
+        // The trait's own default, when the host says the offerer leaves it out and
+        // the default is this mod's, which is running ([`super::NOT_SERVED`]): called
+        // here, the thing as its receiver.
+        let fallback = default.map(|q| {
+            let ctx = match self.own {
+                OwnOffers::Direct(ctx) => Operand::Global(ctx),
+                OwnOffers::Remote => i32c(0),
+            };
+            let mut call_args = vec![ctx, l(handle), l(id)];
+            call_args.extend((0..shape.width()).map(|i| l(b.param(i))));
+            call_args.extend(args.iter().map(|a| l(*a)));
+            (q, call_args)
+        });
+        let outs = call_through_offer(
+            &mut b,
+            method,
+            offer,
+            l(handle),
+            (&tys, &args),
+            tf,
+            &results,
+            fallback,
+        );
         b.ret(outs.into_iter().map(l).collect());
         Ok(b.finish())
     }
@@ -511,6 +555,7 @@ impl CallAbi<'_> {
                     ret: f.ret,
                     fails: f.fails,
                     params,
+                    default: false,
                 });
             }
             for &(t, _) in u.offers.iter().filter(|(t, _)| self.crosses(*t)) {
@@ -520,7 +565,7 @@ impl CallAbi<'_> {
                     let Some((_, f)) = u.func(&tf.name) else {
                         continue;
                     };
-                    if f.waits || m.function(&f.qualified).is_none() {
+                    if f.waits || forwards(f) || m.function(&f.qualified).is_none() {
                         continue;
                     }
                     let params: Vec<Ty> = tf.params.iter().map(|(_, t)| *t).collect();
@@ -536,9 +581,49 @@ impl CallAbi<'_> {
                         ret: tf.ret,
                         fails: tf.fails,
                         params,
+                        default: false,
                     });
                 }
             }
+            out.extend(self.defaults_served(m, u));
+        }
+        out
+    }
+
+    /// The defaults unit `u` holds, when it is a defaults holder: each served as its
+    /// trait's default of the function, to the host, which calls it for an offerer
+    /// that leaves the function out, the offering thing first ([`patina_sema::defaults`]).
+    fn defaults_served(&self, m: &Module, u: &UnitSig) -> Vec<Serving> {
+        let Some(t) = patina_sema::defaults::holder_trait(u) else {
+            return Vec::new();
+        };
+        let key = super::trait_key(self.prelude, t);
+        let tr = &self.prelude.traits[t as usize];
+        let mut out = Vec::new();
+        for f in &u.fns {
+            let Some(d) = &f.default_of else { continue };
+            let Some(tf) = tr.fns.iter().find(|x| x.name == d.function) else {
+                continue;
+            };
+            if m.function(&f.qualified).is_none() {
+                continue;
+            }
+            let mut params = vec![Ty::Thing(t)];
+            params.extend(tf.params.iter().map(|(_, t)| *t));
+            out.push(Serving {
+                entry: Served {
+                    unit: super::find_id(self.prelude, t),
+                    function: super::method_id(&key, &tf.name),
+                    signature: self.sig(&tf.name, &params, tf.ret, tf.fails, false),
+                    name: format!("{}::{key} default {}", self.mod_id, tf.name),
+                },
+                qualified: f.qualified.clone(),
+                waits: false,
+                ret: tf.ret,
+                fails: tf.fails,
+                params,
+                default: true,
+            });
         }
         out
     }
@@ -567,6 +652,7 @@ impl CallAbi<'_> {
             ret: c.ret,
             fails: c.fails,
             params: c.params.clone(),
+            default: false,
         });
         for s in self.serving(m).into_iter().chain(owned) {
             let results = m
@@ -604,6 +690,13 @@ impl CallAbi<'_> {
         b.ret(vec![i32c(0), i32c(0), i32c(0)]);
         Ok(b.finish())
     }
+}
+
+/// Whether `f` is a forward: an offerer's function the trait's mod's default answers
+/// for, through the host ([`patina_sema::defaults::forward`]). The mod serves none,
+/// and its own calls of one go through the host.
+fn forwards(f: &patina_sema::FnSig) -> bool {
+    f.default_of.as_ref().is_some_and(|d| d.in_its_mod)
 }
 
 /// Every `q` of a name `m`'s code calls, `<prefix><q>`, that is another mod's
@@ -678,17 +771,19 @@ pub(super) fn call_through(
 }
 
 /// [`call_through`] a trait's function on another mod's offer: the unit is the
-/// thing's offer, a value the call is given.
+/// thing's offer, a value the call is given. With `fallback`, the mod's own default
+/// of the function and its arguments: called when the host answers that the offerer
+/// leaves the function out and the default is the caller's ([`super::NOT_SERVED`]).
 #[allow(clippy::too_many_arguments)]
 fn call_through_offer(
     b: &mut FnBuilder,
     method: u64,
     offer: Local,
     handle: Operand,
-    tys: &[Ty],
-    args: &[Local],
+    (tys, args): (&[Ty], &[Local]),
     tf: &patina_sema::prelude::TraitFn,
     results: &[ValTy],
+    fallback: Option<(String, Vec<Operand>)>,
 ) -> Vec<Local> {
     let (buf, len) = encode(b, tys, args);
     let r = b.call_fn(
@@ -697,7 +792,24 @@ fn call_through_offer(
         &[ValTy::I32; 3],
     );
     let outs: Vec<Local> = results.iter().map(|t| b.local(*t)).collect();
-    decode_answer(b, tf.ret, tf.fails, r[0], r[1], &outs);
+    let Some((callee, call_args)) = fallback else {
+        decode_answer(b, tf.ret, tf.fails, r[0], r[1], &outs);
+        return outs;
+    };
+    // [`super::NOT_SERVED`]: failed, with no error's value, which no failure has.
+    let failed = b.bin32(BinOp::Eq, l(r[0]), i32c(0));
+    let empty = b.bin32(BinOp::Eq, l(r[2]), i32c(0));
+    let mine = b.bin32(BinOp::And, l(failed), l(empty));
+    b.if_else(
+        l(mine),
+        |b| {
+            let got = b.call_fn(&callee, call_args, results);
+            for (o, g) in outs.iter().zip(got) {
+                b.assign(*o, Expr::Op(l(g)));
+            }
+        },
+        |b| decode_answer(b, tf.ret, tf.fails, r[0], r[1], &outs),
+    );
     outs
 }
 

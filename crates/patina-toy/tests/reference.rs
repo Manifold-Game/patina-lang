@@ -851,7 +851,7 @@ fn a_fence_says_what_its_example_is() {
     assert_eq!(ex[1].fails.as_deref(), Some("P0301"));
     let ex = examples(
         "```patina-interface mod=belts id=belts
-patina-interface 2 producer=x/1 edition=2026 ns=belts
+patina-interface 3 producer=x/1 edition=2026 ns=belts
 ```
          ```patina deps=belts missing=old optional=belts contract=yes
 actor A {}
@@ -864,7 +864,7 @@ actor A {}
         ex[0]
             .interface
             .as_deref()
-            .is_some_and(|t| t.starts_with("patina-interface 2"))
+            .is_some_and(|t| t.starts_with("patina-interface 3"))
     );
     assert_eq!(
         (ex[1].missing.clone(), ex[1].contract),
