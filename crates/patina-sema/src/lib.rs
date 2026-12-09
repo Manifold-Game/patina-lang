@@ -30,6 +30,7 @@ pub mod trait_stub;
 pub mod ty;
 pub mod unique;
 pub mod waiting;
+pub mod waits;
 
 pub use body_ref::BodyRef;
 pub use check::{BodySyntax, CheckCx, Checked, check_body, check_handler};

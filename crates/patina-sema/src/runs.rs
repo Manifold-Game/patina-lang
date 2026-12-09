@@ -128,3 +128,39 @@ pub fn members_of<'a>(
         _ => sf.top_fns().map(Member::Fn).collect(),
     })
 }
+
+/// The code function `fi` of `comp` was read from, to check it alone: its own
+/// member, the handler whose code it became (a handler or a timer whose code may
+/// wait, [`crate::check::BodySyntax::HandlerFn`]), or a trait's default, in the file
+/// that declares the trait. `file` gives a file's tree by its path. None for a
+/// function made from no code of its own (a getter, a held call, a task's wrapper)
+/// or whose file no longer declares it.
+pub fn fn_syntax<'a>(
+    comp: &crate::items::UnitSig,
+    fi: usize,
+    words: Words<'_>,
+    file: impl Fn(&str) -> Option<ast::SourceFile<'a>>,
+) -> Option<crate::check::BodySyntax<'a>> {
+    use crate::check::BodySyntax;
+    let f = comp.fns.get(fi)?;
+    if f.held.is_some() || f.getter.is_some() {
+        return None;
+    }
+    if let Some(d) = &f.default_of {
+        let fs = file(&d.file)?
+            .traits()
+            .find(|t| t.name().is_some_and(|n| n.text == d.trait_name))?
+            .fns()
+            .find(|x| x.name().is_some_and(|n| n.text == f.name))?;
+        return Some(BodySyntax::Fn(fi, fs));
+    }
+    let members = members_of(file(&comp.file)?, words, comp)?;
+    match (f.of_handler, members.get(f.member_index).copied()?) {
+        (Some(hi), _) => match members.get(comp.handlers.get(hi)?.member_index).copied()? {
+            Member::Handler(hs) => Some(BodySyntax::HandlerFn(fi, hs)),
+            _ => None,
+        },
+        (None, Member::Fn(fs)) => Some(BodySyntax::Fn(fi, fs)),
+        _ => None,
+    }
+}

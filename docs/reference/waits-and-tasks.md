@@ -142,7 +142,11 @@ These can't wait at all:
 ## Calling a function that waits
 
 A call to a function that waits makes the caller wait with it, as one task: if the task
-is stopped, every function in it stops. Calls that wait nest at most 32 deep; the call
+is stopped, every function in it stops. That holds whoever's function it is: the unit's
+own, a need's, another entity's unit's by its name (`bell.Bell.toll(3)`), or one called
+through a handle (`if let b = e.Bell? { b.toll(3) }`, or a var that keeps one). So a
+function whose one call that waits goes through a handle waits too: `start` takes it,
+and the same places refuse it (a function that can fail, a `defer`). Calls that wait nest at most 32 deep; the call
 that would make the 33rd fails the run at that call.
 
 ## `start` and `Task`

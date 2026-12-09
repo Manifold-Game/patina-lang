@@ -529,13 +529,14 @@ pub struct FnSig {
     pub qualified: String,
     pub member_index: usize,
     /// It pauses: it waits itself, or calls a function that does, so its caller
-    /// waits with it [M3]. Set for the whole mod by [`mark_waits`].
+    /// waits with it [M3]. Set for the whole mod by [`crate::waits::settle`].
     pub waits: bool,
     /// Its body has a `wait` of its own.
     pub waits_itself: bool,
-    /// The functions of the mod it calls, as written: `count_down` (its own
-    /// unit's) or `hinge.toggle` (a needed one's), for [`mark_waits`].
-    pub calls: Vec<(Option<String>, String)>,
+    /// The calls it makes, as written: `count_down()` (its own unit's),
+    /// `hinge.toggle()` (a needed one's), `b.toll()` (through a value), for
+    /// [`crate::waits::mark_waits`].
+    pub calls: Vec<crate::waits::CallTo>,
     /// The body of handler `i` of the unit, when that handler's code may wait:
     /// the handler starts this function, which runs as a task [M2].
     pub of_handler: Option<usize>,
@@ -2007,68 +2008,6 @@ pub fn snake(name: &str) -> String {
     out
 }
 
-/// Which functions of the mod wait: those with a `wait`, and their callers [M3],
-/// closed over the calls between them ([`crate::summary`]).
-pub fn mark_waits(units: &mut [UnitSig]) {
-    // Every function of the mod, in order, and each one's callees: a call names its
-    // callee by its name on a unit (its own, a need's, or one called on another
-    // entity), and every function of that name there is one it may run.
-    let nodes: Vec<(usize, usize)> = units
-        .iter()
-        .enumerate()
-        .flat_map(|(ci, c)| (0..c.fns.len()).map(move |fi| (ci, fi)))
-        .collect();
-    let starts: Vec<usize> = units
-        .iter()
-        .scan(0, |at, c| {
-            let here = *at;
-            *at += c.fns.len();
-            Some(here)
-        })
-        .collect();
-    let first = &starts;
-    let calls: Vec<Vec<crate::summary::Call<()>>> = nodes
-        .iter()
-        .map(|&(ci, fi)| {
-            let c = &units[ci];
-            c.fns[fi]
-                .calls
-                .iter()
-                .filter_map(|(need, name)| {
-                    let target = match need {
-                        None => Some(ci),
-                        Some(n) => c
-                            .need(n)
-                            .and_then(|(_, nd)| units.iter().position(|x| x.name == nd.unit))
-                            // Not a need: a unit by its name, called on another
-                            // entity [M3; patina-1.0.md 166].
-                            .or_else(|| units.iter().position(|x| x.is_attached() && x.name == *n)),
-                    }?;
-                    Some((target, name))
-                })
-                .flat_map(|(t, name)| {
-                    units[t]
-                        .fns
-                        .iter()
-                        .enumerate()
-                        .filter(move |(_, g)| g.name == *name)
-                        .map(move |(gi, _)| crate::summary::Call::to(first[t] + gi))
-                })
-                .collect()
-        })
-        .collect();
-    let own: Vec<bool> = nodes
-        .iter()
-        .map(|&(ci, fi)| units[ci].fns[fi].waits_itself)
-        .collect();
-    for ((ci, fi), waits) in nodes
-        .into_iter()
-        .zip(crate::summary::summarize(own, &calls))
-    {
-        units[ci].fns[fi].waits = waits;
-    }
-}
-
 /// The hidden var that keeps a waiting timer's task: `task#` and a hash of the
 /// timer's name, which no var a script writes can be called (T5).
 pub fn timer_task_var(timer: &str) -> String {
@@ -2088,7 +2027,7 @@ pub fn timer_body_name(timer: &str) -> String {
 /// of its own, `<timer>#body`, that the timer's run starts as a task owned by the
 /// unit and keeps in a hidden var, `task#…`. While that var holds a task the
 /// timer's runs skip; the task system lets it go when the task ends, however it
-/// ends. The timer's run itself waits for nothing. Run after [`mark_waits`].
+/// ends. The timer's run itself waits for nothing. Run after [`crate::waits::settle`].
 pub fn waiting_timers(units: &mut [UnitSig]) {
     for c in units.iter_mut() {
         if c.is(KindClass::PerHandle) {
@@ -2139,54 +2078,6 @@ pub fn waiting_timers(units: &mut [UnitSig]) {
             c.vars.push(var);
         }
     }
-}
-
-/// What a body does that matters to its signature: whether it has a `wait` of its
-/// own, and the functions of the mod it calls (a `start f()` is not a call: it runs
-/// alongside).
-fn body_calls(body: &SyntaxNode) -> (bool, Vec<(Option<String>, String)>) {
-    let mut waits = false;
-    let mut calls = Vec::new();
-    fn walk(n: &SyntaxNode, waits: &mut bool, calls: &mut Vec<(Option<String>, String)>) {
-        match n.kind {
-            SyntaxKind::WaitExpr => *waits = true,
-            SyntaxKind::StartExpr => return,
-            SyntaxKind::CallExpr => {
-                if let Some(e) = ast::Expr::cast(n)
-                    && let ExprKind::Call {
-                        callee: Some(c), ..
-                    } = e.kind()
-                {
-                    match c.kind() {
-                        ExprKind::Name(t) => calls.push((None, t.text.clone())),
-                        ExprKind::Field {
-                            base: Some(b),
-                            name: Some(m),
-                        } => match b.kind() {
-                            ExprKind::Name(t) => calls.push((Some(t.text.clone()), m.text.clone())),
-                            // A call on another entity's unit (`bell.Bell.toll()`),
-                            // by the unit's name: one that waits makes this
-                            // function wait with it [M3; patina-1.0.md 166].
-                            ExprKind::Field {
-                                base: Some(_),
-                                name: Some(c),
-                            } => calls.push((Some(c.text.clone()), m.text.clone())),
-                            _ => {}
-                        },
-                        _ => {}
-                    }
-                }
-            }
-            _ => {}
-        }
-        for c in n.nodes() {
-            walk(c, waits, calls);
-        }
-    }
-    walk(body, &mut waits, &mut calls);
-    calls.sort();
-    calls.dedup();
-    (waits, calls)
 }
 
 /// The item tree and signatures of one parsed file.
@@ -2760,7 +2651,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                             }
                             let calls = h
                                 .body()
-                                .map(|b| body_calls(b.syntax()).1)
+                                .map(|b| crate::waits::body_calls(b.syntax()).1)
                                 .unwrap_or_default();
                             sig.fns.push(FnSig {
                                 marks: Vec::new(),
@@ -2821,7 +2712,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                             && !sig.on_editor()
                             && let Some(body) = h.body()
                         {
-                            let (waits_itself, calls) = body_calls(body.syntax());
+                            let (waits_itself, calls) = crate::waits::body_calls(body.syntax());
                             if waits_itself || !calls.is_empty() {
                                 sig.fns.push(FnSig {
                                     marks: Vec::new(),
@@ -4808,7 +4699,7 @@ pub fn unoffered_trait_holders(prelude: &HostPrelude, units: &[UnitSig]) -> Vec<
 }
 
 /// A trait's function can't `wait` [X3]: whoever calls it through the trait is in
-/// the middle of its own run. Run after [`mark_waits`].
+/// the middle of its own run. Run after [`crate::waits::settle`].
 pub fn trait_waits(prelude: &HostPrelude, units: &[UnitSig]) -> Vec<(String, Diagnostic)> {
     let mut out = Vec::new();
     for c in units.iter().filter(|c| c.runs()) {
@@ -8345,7 +8236,7 @@ fn fn_sig(
         .ret()
         .map_or(Some(Ty::Unit), |t| cx.type_ref(t, diags))
         .unwrap_or(Ty::Error);
-    let (waits_itself, calls) = code.map(body_calls).unwrap_or_default();
+    let (waits_itself, calls) = code.map(crate::waits::body_calls).unwrap_or_default();
     let fails = f.fails().and_then(|t| param_type(Some(t), cx, diags));
     // An enum of reasons, whose cases may carry values (`too_poor(need: int)`) [A1, A3].
     if let Some(e) = fails
