@@ -127,6 +127,13 @@ What the stages built, in order:
   read is bounded: a length is at most the bytes left, and a list's items take a byte
   or more (P0215 refuses a list of a struct with no fields across mods). `Coins.zero`
   in code was already P0701 (D34); a second mistake keeps the fuzzer's form.
+- **Stage 34: Rust's side of the interop.** On the engine, a Rust mod declares and
+  passes conserved amounts (`Amount<K>`, `#[pub_amount]`), declares, offers and finds
+  traits (`#[pub_trait]`, `#[pub_fn(offers = …)]`), and hears another mod's public
+  events through its bindings (`hears!`), under the rules a Patina mod's follow. A Rust
+  trap names its source line: `cargo mod build` writes the debug section from DWARF
+  through the core's `patina_wasm::debug::Writer`. A Rust mod and a Patina mod trade all
+  three both ways in a served session.
 
 How a host plugs in:
 
@@ -175,18 +182,12 @@ How a host plugs in:
   the `Unnecessary` tag on a hint, which greys in an editor without custom modifiers,
   would work the marks out on every check rather than when a file is coloured. *Plan:*
   send it from the colouring request's results, if an editor without modifiers needs it.
-- **Interop** (stage 23 built the rest), each with its plan in the
+- **Interop** (stages 23 and 34 built the rest), each with its plan in the
   [mod-interfaces proposal](2026-12-07-mod-interfaces.md#deferred):
-  - conserved amounts and traits written from Rust: the core reads both from any
-    producer, but the Rust SDK has no `Amount<K>` type and keeps no trait records;
-  - a Rust mod hearing another mod's events through its bindings;
-  - line tables for a Rust trap. *Plan:* the core's site table is the `patina.debug`
-    section (`patina_wasm::debug`), and its line rows (kind 4) map a code offset to a
-    file and line. A Rust mod's toolchain writes the same section from its DWARF
-    lines, a host whose runtime gives a trap's code offset (wasmtime's backtrace)
-    reads it with `SiteTable::line_at(function, offset)`, and a Rust panic hook says
-    its message through the host's `guest.fault(none, why)` before it traps, as a
-    Patina run's end-of-run check does;
+  - a Rust mod hearing a trait's events on the things that offer it, and raising one;
+  - a Rust trait with a default function or events, and a Rust struct offering a trait;
+  - a unique struct, a trait value or an item stack in a Rust signature;
+  - a free function callable from Patina;
   - `patina-wire` on crates.io: the owner's to publish.
 - **The Bevy plugin doesn't watch its script files:** a game compiles and calls
   `PatinaControl::swap`. *Plan:* a file watcher behind a feature, for the community to
@@ -194,11 +195,11 @@ How a host plugs in:
 - **`e2e/manifold`** last ran at stage 16 (545 passed, the 2 known `magpie` flakes);
   stage 17 changed no format the engine reads, so it didn't run again. The release gates
   and browser tests weren't run in this migration.
-- **Pins.** Core `20d74f44` (stage 32's code, pushed on `exp/agnostic-core`; its
-  stage log follows, unpushed). Manifold `3819d6a` (on `exp/agnostic-reach`, not pushed)
-  pins core `20d74f44`. Bevy `68ed7bc` pins core `a366c3a2`. The engine `615ddea48a`
-  (`exp/agnostic-interop`) pins core `a366c3a2` and Manifold `335d02c8`, one copy of
-  each core crate; it moves to `20d74f44` with a pushed Manifold commit that pins it.
+- **Pins** (stage 34). Core `d1f7d191` (pushed on `exp/agnostic-core`; the stage 34
+  log after it is not pushed). Manifold `c54f537` (pushed on `exp/agnostic-reach`) pins
+  core `d1f7d191`. Bevy is as stage 38 left it (pinned to `80f1d1eb`). The engine
+  `45ec5b4a82` (`exp/agnostic-interop`, not pushed) pins core `d1f7d191` and Manifold
+  `d11abc1`, one copy of each core crate.
 
 ## Decisions taken under the owner's delegation
 

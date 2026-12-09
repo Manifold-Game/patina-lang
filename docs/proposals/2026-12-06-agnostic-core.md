@@ -6465,3 +6465,139 @@ unit to its host by its identity; and this log (not pushed).
 - `patina-net`: `src/run/build.rs`, `interp.rs`, `wasm.rs`; `tests/support/component.rs`.
 - Docs: `hosts.md`, `reference/modules.md`, the toy's and the net host's READMEs and
   WIT comments.
+
+### Stage 34: Rust's side of the interop: amounts, traits, hearing and line tables (2026-12-09)
+
+The interop items stage 23 left: a Rust mod could call and be called, but it could not
+pass a conserved amount, declare or find a trait, hear another mod's events, or name
+its source line when it trapped. Each now goes through the host's existing mechanism,
+under the rules a Patina mod's follow, so the host gained nothing. Worked in the engine
+(`exp/agnostic-interop`), with one core change and Manifold's pin.
+
+**The core** (`d1f7d191`, pushed): `patina_wasm::debug::Writer` writes the debug
+section's records one at a time, so a toolchain with no Patina module writes the same
+section. `section` writes a Patina module's through it, with the same bytes.
+
+**Manifold** (`d11abc1` on `exp/agnostic-reach`, pushed): pins the core at `d1f7d191`
+(with stage 38). Its profile says P0212's two phrases in Manifold's words, so its
+messages don't change.
+
+**The engine:**
+
+- **Line tables.** `cargo mod build` compiles the mod crate alone with line tables
+  (`debug = "line-tables-only"` for its package only) and turns the DWARF line program
+  into `manifold.debug` rows through the core's `Writer`:
+  - a row's code address becomes its function and body offset, as the host's frames
+    give them;
+  - a file is the mod's own when its remapped path is relative and under the mod's
+    root, and its id is the FNV-1a the SDK's labels already use;
+  - each function with rows gets a record, and the name section gets readable names.
+
+  A library's code inlined into the mod's own (a panic's machinery, an arithmetic
+  helper) takes the line of the mod's call: the innermost inlined call whose call site
+  is in the mod's files. So a panic names `src/lib.rs:40` above the runtime's frames,
+  and a trap with no panic (out of fuel) is placed by the rows (`rust_trap_lines`).
+- **Conserved amounts.** `Amount<K>` is a held amount whose kind `K` is a unit struct
+  carrying its key, so it spells `amount <key>` and a `#[pub_fn]` taking or giving one
+  gets Patina's signature. `#[pub_amount]` declares a kind of the mod's own, and the
+  build writes its data file.
+- **Traits.** `#[pub_trait]` declares a trait (its functions' signatures, `#[acts]`
+  where one may change its offerer); `#[pub_fn(offers = Trait)]` offers a function of
+  it. The SDK writes the trait declarations and offers that `declare_traits!` and
+  `declare_calls!` carried by hand. The interface records are version 3 (amounts, trait
+  shapes, offers), so the interface says `pub trait Weighs { … }` and
+  `pub component Purse: Weighs`.
+- **Hearing.** A bound mod's `pub event` becomes a struct in the bindings, and
+  `hears!(system: [Event])` makes the handler declarations a Patina `on dep.event`
+  handler makes.
+- **Bindings.** `cargo mod bindings` reads a bound mod's amounts (a kind type), traits
+  (a type with a `Remote` per function, and its shape) and events (a `Hearable`
+  struct).
+
+**Calls made:**
+
+1. **An empty amount stands for Patina's "none".** Rust has no optional amount, so an
+   amount of 0 holds no handle: a mint, take or split of 0 gives one, and a merge into
+   one takes the other over. Patina refuses a merge into none; the result here is the
+   same amount either way, and no host call is spent on nothing.
+2. **A kind's key is at its type.** `Amount<K>` takes its key from `K: AmountKind`, so
+   the writer spells it without a registry, and two mods' kinds are two Rust types.
+   A kind from bindings is registered as foreign (`own: false`, named
+   `<module>.<Name>`), so the writer names it by its key and never declares it.
+3. **`#[pub_amount]` writes the kind's data file.** A Patina `pub amount` does, so a
+   Rust mod's kind exists to the data stage the same way. The build refuses to write
+   over a file the author wrote (the generated file says so in its first line).
+4. **A Rust trait has no default bodies, and only components offer one.** A Patina
+   offerer runs no Rust code, so a default has nowhere to run; struct offers stay
+   Patina's (P0237 already refuses one from another toolchain).
+5. **The writer checks an offer the way Patina checks one.** Every promise offered,
+   each with the trait's exact signature, and a promise that isn't `acts` offered by a
+   function that changes nothing (`computes_only`, or reads only). The host already
+   enforces declared access, so this is where a mistake is cheapest to name.
+6. **Hearing is declarations, not a new import.** `hears!` writes the script-event
+   kind and a scope naming each key, exactly what a Patina handler declares, so the
+   host's one rule (a mod hears a public event of a mod it depends on) covers both.
+7. **A trait's events on its offerers aren't bound for Rust yet.** They need a
+   `TraitEvent` record keyed by the trait and `raise-trait` from Rust; nothing in this
+   stage needed them (deferred, below).
+8. **Line rows go through the core's writer, not a second encoder.** One writer means
+   one byte format, and the host reads a Rust mod's section with the reader a Patina
+   run's uses.
+
+**The proof** (`manifold-mod-test`'s `interop.rs`, a served session): three mods on one
+entity. `call-provider` (Rust) declares `Coin` and `Weighs`, which its purse offers.
+`patina-ledger` (Patina, a checked-in fixture) finds the purse with `world.all(Weighs)`
+and calls `weight` through the trait (10), is paid 3 `Coin`s, refunds 1 (the purse burns
+and counts it: 11), keeps 2, and raises its public `weighed(10)`. It declares `Mark` and
+`Glows`, which its ledger offers. `call-patina` (Rust) hears `weighed` through its
+bindings, finds the ledger by `Glows` and calls `glow` (7), takes 5 `Mark`s, splits 2 off
+and burns them, and hands 3 back, which the ledger keeps.
+
+**Deferred:**
+
+- A Rust mod hearing a trait's events on the things that offer it, and raising one (a
+  `TraitEvent` binding and `raise-trait` from Rust): no mod needs it yet.
+- A Rust trait with a default function or events, and a Rust struct offering a trait:
+  see call 4.
+- A unique struct, a trait value or an item stack in a Rust signature: the bindings
+  leave each out, named.
+- A free function callable from Patina: an interface declares functions of units only.
+- `patina-wire` on crates.io: the owner's.
+
+**Commits:**
+
+- Core (`exp/agnostic-core`, pushed for the pin): `d1f7d191` wasm: the debug section's
+  records written one at a time (`debug::Writer`); and this log (not pushed).
+- Manifold (`exp/agnostic-reach`, pushed): `d11abc1` pins the core at `d1f7d191`;
+  `c54f537` e2e: the lock takes the engine checkout at stage 34.
+- Engine (`exp/agnostic-interop`, not pushed): `c58d14def1` pins the core and Manifold;
+  `5f526b931e` a Rust mod's trap names its line; `b62bf3ac92` a library's inlined code
+  takes the line that called it; `01eb8bd057` the wasm-bindgen stand-ins in their own
+  module (source size) and the line tables' types named; `45ec5b4a82` amounts, traits
+  and events between Rust and Patina mods, both ways.
+
+**Verification:**
+
+- Core: `cargo test --workspace --no-fail-fast` once: 613 passed, 0 failed, 1 ignored.
+  clippy `-D warnings` (`--all-targets`) on patina-wasm, `cargo fmt --all --check`,
+  `split_tests --check`, `git diff --check`: clean.
+- Engine, the touched crates only: cargo-mod (lib 109, bin 29, publish 8, round trip
+  18, suite 14 and the scaffold test the canary covers), manifold-mod-substrate,
+  -macros, -core and -types all pass; `interop` 1 of 1; server-state's `mod_calls*` 17
+  (and the hand-run cost measurement, ignored); `rust_trap_lines` 1 of 1; the
+  server-state gates (data reference, determinism guard, engine content, module
+  layers, persisted components) 18; contract-describe (golden, `script_reach`, gate,
+  frozen) 36; the layer guards, source size and tick-rate guard 34. clippy `-D
+  warnings` on every touched crate and both test mods; `cargo fmt` and `fmt-standalone`;
+  `check-standalone-locks`; the docs-site lint (148 pages); `./dev sdk-canary`: every
+  step passed. No tick code changed, so no det-soak.
+- The layer diff (`--layer-diff origin/next`) is `needs-approval` for entries,
+  defaults and gate sources from the earlier mod-reach stages on this branch; stage
+  34's commits touch none of them (no content entry, debt, default or gate).
+- Manifold: `horde_port` 10 of 10 (a fresh `MANIFOLD_HOME`, muted). patina-manifold
+  and its db-tests ran at the pin (1803 passed) and nothing in them changed since.
+- **The oracle** (`target/oracle/s34.json`, Manifold's CLI at `d11abc1`, engine
+  `45ec5b4a82`, against `s36.json`): no difference in 262 cases. Only the engine input
+  moved (615ddea48a to 45ec5b4a82): stage 34 changes the SDK, `cargo mod` and test mods,
+  not the contract or the host description a Patina build reads, and core stages 34
+  and 38 move no Manifold program's output.

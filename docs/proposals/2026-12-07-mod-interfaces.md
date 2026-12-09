@@ -291,21 +291,41 @@ Data keys don't go in the interface section: a dependent's checker reads them fr
 dependency's own folder, whoever built it. They are in the release record, where grading
 reads them.
 
+### Stage 34: amounts, traits, hearing and line tables from Rust (engine `exp/agnostic-interop`, 2026-12-09)
+
+Built in the engine, with no change to what the core reads. The engine's
+`docs/superpowers/specs/2026-12-07-typed-mod-calls.md` has the design.
+
+- **Conserved amounts.** `Amount<K>` is a held amount whose kind `K` carries the kind's
+  key, so it spells `amount <key>`. `#[pub_amount]` declares a kind of the mod's own; the
+  interface says `pub amount Coin` and the build writes the kind's data file.
+- **Traits.** `#[pub_trait]` declares one, and `#[pub_fn(offers = Trait)]` offers its
+  functions. The interface records are version 3 (amounts, trait shapes, offers), so the
+  writer says `pub trait Weighs { … }` and `pub component Purse: Weighs`, after checking
+  the offer as a Patina offer is checked. Bindings turn a bound mod's trait into a type
+  with a `Remote` per function and its shape, found with `OfferingOf::trait_of`.
+- **Hearing events.** A bound mod's `pub event` becomes a struct a handler names in
+  `hears!`, which makes the handler declarations a Patina `on dep.event` handler makes;
+  `Heard::of` reads a record.
+- **Line tables.** `cargo mod build` writes a Rust mod's `manifold.debug` from its DWARF
+  line program, through the core's `patina_wasm::debug::Writer` (core `d1f7d191`), so a
+  Rust trap names its line. Library code inlined into the mod's own takes the line of the
+  mod's call.
+
+The proof is a served session where a Rust mod and a Patina mod find and call each
+other's traits, pass each other's amounts, and hear each other's events.
+
 ### Deferred
 
-- **Conserved amounts and traits in a Rust surface** (the core reads both; the Rust SDK
-  can't write them yet).
-  - *Amounts:* an `Amount<K>` type over a held handle, whose spelling is `amount <kind
-    key>`, so the kind's key must be at the type.
-  - *Traits:* a trait declaration or offer needs records the SDK doesn't keep
-    (`declare_traits!` keeps a key and a shape id). The writer would say `pub trait` and
-    `: Trait` from records that list each function's shape.
-- **A Rust mod hearing another mod's events through its bindings:** a handler scope and a
-  typed decoder for each `pub event`.
+- **A Rust mod hearing a trait's events on its offerers, and raising one:** a
+  `TraitEvent` binding keyed by the trait, and `raise-trait` from Rust.
+- **A Rust trait with a default function or events, or a struct offering one:** a Patina
+  offerer runs no Rust code, so a default body has nowhere to run; only components offer
+  traits from Rust.
+- **A unique struct, a trait value or an item stack in a Rust signature:** the bindings
+  leave each out, named.
 - **A free function callable from Patina:** an interface declares functions of units
   only.
-- **`manifold.debug` line tables for a Rust mod:** planned in the engine's typed-calls
-  spec, from DWARF via `gimli`.
 - **`patina-wire` from crates.io:** the owner's to publish.
 - **The engine on the stage 23 core:** its pins stay at `8657d60b`. The core's changes
   reach it at the next pin; the engine's own tests don't depend on them.
