@@ -20,7 +20,7 @@ How a host adds them is [Writing a host](../hosts.md); the syntax alone is
 | [Unique values](unique.md) | values that can't be copied, and conserved amounts |
 | [Modules](modules.md) | a mod's files and namespace, `pub`, and building against another mod |
 | [A host's words](host-words.md) | how the words a host declares appear in code: kinds, modifiers, sides, handler forms, the prelude |
-| [Interfaces](interfaces.md) | patina-interface 3: the declarations a mod's dependents read, its header and marks, and what another toolchain may write |
+| [Interfaces](interfaces.md) | patina-interface 4: the declarations a mod's dependents read, its header and marks, and what another toolchain may write |
 | [Value encoding](value-encoding.md) | patina-wire 1: the bytes a value is across a call between mods or from a host, for any toolchain |
 | [Signatures](signatures.md) | the hash a call between mods is checked by, and how a type is spelled for it |
 | [Error codes](errors/README.md) | every core diagnostic, `P0100` to `P0991`, with an example that gives it and the fix |

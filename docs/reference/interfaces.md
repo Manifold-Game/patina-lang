@@ -8,26 +8,28 @@ against it and nothing else of the dependency ([Modules](modules.md#building-aga
 
 The format is open: another toolchain (a Rust mod's `cargo mod`) writes the same text for
 the mods it builds, and Patina mods call them with full checking. This page is the format,
-version 3, for anyone writing one.
+version 4, for anyone writing one.
 
 ## The header
 
 The first line names the format and who wrote the rest:
 
 ```text
-patina-interface 3 producer=cargo-mod/0.3.1 edition=2026 ns=belts
+patina-interface 4 producer=cargo-mod/0.3.1 edition=2026 ns=belts
 ```
 
 | Part | Says |
 |---|---|
-| `patina-interface 3` | the format and its version |
+| `patina-interface 4` | the format and its version |
 | `producer=<tool>/<version>` | the tool that wrote it. Diagnostics about the interface name it ("declared by cargo-mod 0.3.1"); grading a release treats every producer alike |
 | `edition=<edition>` | the language edition the declarations are written in: `2026` |
 | `ns=<namespace>` | the namespace the mod keys what it declares in: its `mod.toml`'s, or its id |
 
 Every key is required, each once, in any order, and no other key is read. A header that
 breaks one of these rules is refused (P0239), and so is an edition the compiler doesn't
-read. Version 3 is the only version a compiler reads; any other is refused (P0239).
+read. Version 4 is the only version a compiler reads; any other is refused (P0239).
+Version 4 writes a trait of values as `value trait` (see below); version 3 left it for
+each dependent to work out, which two dependents could do differently.
 
 ## The declarations
 
@@ -35,7 +37,7 @@ After the header, the text is Patina declarations, as a script writes them, with
 bodies:
 
 ```text
-patina-interface 3 producer=patina/0.4.0 edition=2026 ns=belts
+patina-interface 4 producer=patina/0.4.0 edition=2026 ns=belts
 pub enum Speed { slow, fast }
 pub enum Jam { full, stuck }
 
@@ -44,7 +46,7 @@ pub struct Load {
     label: string = ""
 }
 
-pub trait Weighs {
+pub value trait Weighs {
     fn weight() -> int
     @default fn heavy() -> int
     event tipped(by: int)
@@ -72,9 +74,12 @@ pub actor Belt {
   `pub fn`s. A function is its signature: no `{ }` body, no `=> value`.
 - **Structs and enums** are written whole: a struct's fields and their defaults, an
   enum's cases. A unique struct is `pub unique struct`.
-- **Traits** are written whole: each function's signature, `@default` before one the
-  trait gives a body, and its events (`event tipped(by: int)`). A unit or a struct that
-  offers one names it (`pub actor Door: Opens`, `pub struct Crate: Weighs`); a struct's
+- **Traits** are written whole: `value` before `trait` for a value trait (one structs
+  offer, whose parameters hold a struct's value), each function's signature,
+  `@default` before one the trait gives a body, and its events (`event tipped(by:
+  int)`). Every dependent reads the trait's kind from here, as the declaring mod does:
+  a struct of any mod offers only a value trait (P0436). A unit or a struct that offers
+  one names it (`pub actor Door: Opens`, `pub struct Crate: Weighs`); a struct's
   functions are left out, as a unit's code is.
 - `deprecated("why")` before a declaration is kept: a dependent's use of it warns.
 - A per-handle unit's type key is a mark before it: `@key(belts:conveyor)`.
@@ -123,10 +128,10 @@ difference.
 | a host's unique value (Manifold's item stack) | read as from Patina | the host keeps it, as it does an amount |
 | a function marked `@waits` | read as from Patina | a call of it waits, as a call of a Patina mod's does. A host whose calls between mods can't pause refuses the call where the dependent makes it (P0980), whoever built the callee |
 | a unit that offers a trait | checked as a Patina offer is (P0425 to P0428): it may leave out a function the trait gives a default | a call through the trait goes to the offering mod, and a call of a default it leaves out runs in the trait's mod, with the offerer as its receiver |
-| a trait, its defaults and its events | read as from Patina | a default runs in the trait's mod, whoever offers the trait ([Traits](items.md#traits)); an event is raised by an offerer and heard on whatever offers the trait |
+| a trait, its kind (`value trait`), its defaults and its events | read as from Patina | a default runs in the trait's mod, whoever offers the trait ([Traits](items.md#traits)); an event is raised by an offerer and heard on whatever offers the trait |
 | a `pub event` of a unit | read as from Patina | its values are written as a call's arguments are |
 | a unique struct, or a function that takes or gives one | read as from Patina | it crosses as its bytes, and its ownership with them: the side that holds it keeps its rule (never copied, never lost) in its own code, as Patina's checker does in a Patina mod's |
-| a struct that offers a trait | checked as a Patina offer is | a call through the trait on a value of it runs in the struct's own mod, which the host asks for it |
+| a struct that offers a trait | checked as a Patina offer is: only a value trait (P0436) | a call through the trait on a value of it runs in the struct's own mod, which the host asks for it |
 | code: a function's body, a handler | refused (P0239) | an interface declares; the code runs on its own side |
 
 A trait's shape, what an offerer and a caller agree on, is hashed by the rule in
@@ -152,7 +157,7 @@ A hand-written interface for a mod built in Rust, which the toy host's `patina` 
 clean:
 
 ```text
-patina-interface 3 producer=cargo-mod/0.3.1 edition=2026 ns=belts
+patina-interface 4 producer=cargo-mod/0.3.1 edition=2026 ns=belts
 /// How fast a belt runs.
 pub enum Speed { slow, fast }
 pub enum Jam { full, stuck }
@@ -183,7 +188,7 @@ code. The lines the format adds to the language's grammar:
 
 ```ebnf
 interface    = header NL { item } ;
-header       = 'patina-interface' version { ' ' key '=' value } ;   (* version 3: producer, edition, ns *)
+header       = 'patina-interface' version { ' ' key '=' value } ;   (* version 4: producer, edition, ns *)
 prefixes     = { deprecated | mark } ;                              (* before an item or a member *)
 mark         = '@' name [ '(' { any token except ')' } ')' ] ;
 ```

@@ -170,6 +170,17 @@ How a host plugs in:
   another mod part of the caller's; with `guest.ledger` (stage 19b), conserved amounts
   and the unique values vars keep.
 
+**A trait's kind is its declaration's** (stage 41, resolving what stage 40 found). A
+trait was a value only where a struct the mod could see offered it, so a `pub trait`
+whose mod had no struct offering it was a thing there, and a dependent's struct passed
+to it faulted when it ran. Now `value trait Shape` declares a trait structs offer, whose
+slots hold a struct's value, and any other trait is a trait of things. The interface
+(format version 4) writes `pub value trait`, and every mod, the Rust SDK
+(`#[pub_trait(value)]`, `PubTrait::VALUE`) and `cargo mod` bindings read the kind from
+there. A struct offering a trait of things is P0436, at its declaration, a dependency's
+surface included; a struct held as a trait of things, or a thing as a value trait, is
+P0437. The stage 41 log has the design calls.
+
 [Writing a host](../hosts.md) is the guide, with the toy's and Bevy's READMEs.
 
 ## Deferred, each with its plan
@@ -199,16 +210,6 @@ How a host plugs in:
   the `Unnecessary` tag on a hint, which greys in an editor without custom modifiers,
   would work the marks out on every check rather than when a file is coloured. *Plan:*
   send it from the colouring request's results, if an editor without modifiers needs it.
-- **A trait that is a value only in a dependent** (found at stage 40). Whether a trait
-  is a value or a thing is read from the structs a mod can see
-  (`HostPrelude::is_value_trait`): a mod declaring `pub trait Shape` and no struct
-  offering it takes `fn measure(s: Shape)` as a thing, while a dependent that declares
-  `struct Tile: Shape` sees a value, and its `ruler.measure(Tile(…))` faults when it runs
-  instead of being refused. Its declaring mod's own struct (or a `pub data` kind's
-  record holding the trait) makes it a value everywhere, as
-  `conformance/mods/struct_values.pta` does. *Plan:* the interface says which a `pub`
-  trait is, and the checker refuses a struct offering a dependency's thing-trait where
-  it is declared.
 - **Interop** (stages 23, 34, 39 and 40 built the rest), each with its reason in the
   [mod-interfaces proposal](2026-12-07-mod-interfaces.md#deferred):
   - a free function callable from Patina: out by the owner's decision (stage 39's
@@ -218,16 +219,17 @@ How a host plugs in:
   `PatinaControl::swap`. *Plan:* a file watcher behind a feature, for the community to
   add to the starter.
 - **`e2e/manifold`** last ran at stage 16 (545 passed, the 2 known `magpie` flakes);
-  stage 17 changed no format the engine reads, so it didn't run again; stages 34 to 40
-  ran the suites they touch (stage 40: defaults, `horde_port`, crossmod and
+  stage 17 changed no format the engine reads, so it didn't run again; stages 34 to 41
+  ran the suites they touch (stages 40 and 41: defaults, `horde_port`, crossmod and
   `base_traits`, the last after the base's code packs were rebuilt with
   `e2e/manifold/rebuild-base.sh`). The release
   gates and browser tests weren't run in this migration.
-- **Pins** (stage 40). The core's commits are pushed on `exp/agnostic-core`; Manifold
-  (`exp/agnostic-reach`) pins `ab1583d9`; the engine (`exp/agnostic-interop`) pins the
+- **Pins** (stage 41). The core's commits are pushed on `exp/agnostic-core`; Manifold
+  (`exp/agnostic-reach`) pins `CORE_PIN`; the engine (`exp/agnostic-interop`) pins the
   core and Manifold, one copy of each core crate; the base's code packs
-  (`exp/agnostic-base`) are built for that engine. The stage 40 log has the revisions. Bevy is as stage 38 left it (pinned to `80f1d1eb`): it reads no
-  interface and runs one mod.
+  (`exp/agnostic-base`) are built for that engine, with interface version 4. The stage
+  41 log has the revisions. Bevy is as stage 38 left it (pinned to `80f1d1eb`): it
+  reads no interface and runs one mod.
 
 ## Decisions taken under the owner's delegation
 

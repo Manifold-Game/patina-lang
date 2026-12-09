@@ -29,7 +29,7 @@ their own repositories: the Bevy host in
 - [Unique values](docs/reference/unique.md): values never copied, conserved amounts
 - [Modules](docs/reference/modules.md): a mod's namespace, pub, dependencies
 - [A host's words](docs/reference/host-words.md): how host-declared words appear in code
-- [Interfaces](docs/reference/interfaces.md): patina-interface 2, the declarations a dependent reads, for any toolchain (`patina interface check`)
+- [Interfaces](docs/reference/interfaces.md): patina-interface 4, the declarations a dependent reads, for any toolchain (`patina interface check`)
 - [Value encoding](docs/reference/value-encoding.md): patina-wire 1, the bytes of a value across a call, for any toolchain (crate `patina-wire`)
 - [Signatures](docs/reference/signatures.md): the FNV-1a hash a call is checked by, and the type spelling it hashes
 - [Error codes](docs/reference/errors/README.md): every core diagnostic with an example, or why the toy can't give it
@@ -148,10 +148,11 @@ actor Shop {
 - Enums: `enum Reward { coins(count: int), nothing }`; `.case` where the type is known,
   `Enum.case` elsewhere. A `match` must cover every case or use `else`.
 - Traits: a trait lists function signatures, one a line, each optionally with a default
-  body (`fn name() -> string => "shape"`); structs and units offer it with `: Shape`. `acts` marks a trait
-  function that may change state.
-- Generics: no type parameters. A parameter of trait type takes any struct offering it,
-  monomorphised per struct: `fn add(s: Shape)`.
+  body (`fn name() -> string => "shape"`); units offer it with `: Shape`. `acts` marks a trait
+  function that may change state. A `trait` holds things found in the world; a
+  `value trait` is offered by structs too, and holds a struct's value (P0436, P0437).
+- Generics: no type parameters. A parameter of value-trait type takes any struct offering
+  it, monomorphised per struct: `fn add(s: Shape)` with `value trait Shape`.
 - `type Scores = [string: int]`; `extend Score { fn doubled() -> int => self.points * 2 }`;
   top-level `let base = 40` and `fn cost(n: int) -> int => base + n`.
 
@@ -261,7 +262,7 @@ actor Shop {
 - A command line over a host: `patina_cli::main_with(&[&MyHost])` with a
   `HostFactory`.
 - Calls between mods in any language: each mod ships its interface (Patina
-  declarations, `patina-interface 2`, in the component's `patina:interface` section or
+  declarations, `patina-interface 4`, in the component's `patina:interface` section or
   `interface.pta`), values cross in `patina-wire 1`, and caller and callee agree by a
   signature hash. Another toolchain writes version 2 with its own `producer=` and may not
   declare conserved or unique values, waiting functions or offered traits (P0235–P0237).

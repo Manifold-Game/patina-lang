@@ -36,7 +36,7 @@ fn the_net_host_loads_and_lacks_what_the_toy_has() {
 fn a_struct_leaving_a_dependencys_default_is_refused_without_call_struct() {
     let src = "// run: node 1 shop::Counter, beats 1
 // mod shapes
-pub trait Shape {
+pub value trait Shape {
     fn area() -> int
     fn twice() -> int => area() * 2
 }

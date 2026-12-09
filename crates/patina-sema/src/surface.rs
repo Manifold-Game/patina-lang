@@ -383,7 +383,13 @@ pub fn check(profile: &SurfaceProfile, tree: &SyntaxNode) -> Vec<Diagnostic> {
                 } else {
                     "an enum"
                 };
-                for m in node.nodes().filter_map(ast::Modifier::cast) {
+                // `value trait` is the core's own word; a trait takes no other, and
+                // an enum none.
+                for m in node
+                    .nodes()
+                    .filter_map(ast::Modifier::cast)
+                    .filter(|m| node.kind != K::TraitItem || !m.is(ast::TRAIT_VALUE_WORD))
+                {
                     misplaced(m, what, &mut out);
                 }
             }

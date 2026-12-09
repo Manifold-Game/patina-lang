@@ -517,6 +517,14 @@ toy host's `decisions` test checks every one.
   functions. Trait functions can't `wait` (use `start`) and may `fail` if the trait says
   so. A unit or a struct offers traits with `: Name, Other` and must have every function
   with exactly its types (P0425, P0426) [X3]. <!-- proof: conformance conformance/core/traits.pta; error P0425; error P0426; error P0435; error P0818; error P0101 -->
+- A trait's kind is its declaration's. `value trait Shape` is offered by structs, and
+  what holds a `Shape` holds a struct's value; any other trait is a trait of things,
+  offered by units, and what holds it holds a thing found in the world. A unit may offer
+  a value trait too, found and called through it. Every mod reads the kind from the
+  declaration or its interface (`pub value trait`), never from the structs it happens
+  to see. A struct offering a trait of things is P0436; a struct held as a thing, or a
+  thing held as a value trait's value, is P0437 [the owner approved the fix of the
+  defect stage 40 found, 2026-12-09; explicit over inferred decided in stage 41]. <!-- proof: conformance conformance/mods/value_trait.pta; error P0436; error P0437; test crates/patina-toy/tests/trait_kinds.rs::a_value_trait_with_no_struct_of_its_mods_takes_a_dependents_struct; test crates/patina-toy/tests/trait_kinds.rs::a_dependents_struct_offering_a_trait_of_things_is_refused -->
 - A trait's function that may change the world is marked `acts`, in the trait and in
   each type that offers it; every other one computes only, for every offerer (P0491)
   [extends the owner's 2026-11-16 `acts` to every offerer, 2026-11-22]. <!-- proof: error P0444; error P0491 -->
@@ -600,7 +608,7 @@ toy host's `decisions` test checks every one.
   edition and namespace; a bad header or an unknown edition is P0239. Marks are syntax
   (`@waits`, `@computes_only`, `@key(ns:name)`, a host's own in its profile), written
   only in an interface: a mark in a mod's own script is P0234, since the checker works
-  out what each says from the code [stage 15, 2026-12-07]. <!-- proof: test crates/patina-toy/tests/interfaces.rs::patina_writes_a_version_3_header_and_marks_as_syntax; test crates/patina-syntax/tests/marks_syntax.rs::a_mark_stands_before_an_item_and_names_a_key; test crates/patina-toy/tests/interfaces.rs::a_header_that_cant_be_read_is_p0239; error P0234 -->
+  out what each says from the code [stage 15, 2026-12-07]. <!-- proof: test crates/patina-toy/tests/interfaces.rs::patina_writes_a_version_4_header_and_marks_as_syntax; test crates/patina-syntax/tests/marks_syntax.rs::a_mark_stands_before_an_item_and_names_a_key; test crates/patina-toy/tests/interfaces.rs::a_header_that_cant_be_read_is_p0239; error P0234 -->
 - Another toolchain may write an interface. Its producer is named in diagnostics but
   graded alike, and it says what a Patina mod's says: a unique struct (its side keeps
   the rule, never copying one), a struct's offer of a trait, and a unit's function left

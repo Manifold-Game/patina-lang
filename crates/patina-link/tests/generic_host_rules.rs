@@ -59,7 +59,7 @@ host fn Console.print(msg: string) = "Console.print"
 host fn Console.flash(x: float) = "Console.flash"
 host type Flash: handle
 
-trait Gait {
+value trait Gait {
     fn pace() -> float
 }
 "#;

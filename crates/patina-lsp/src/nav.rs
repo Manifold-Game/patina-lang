@@ -1399,7 +1399,11 @@ fn name_sig(a: &Analysis, rel: &str, tok: &SyntaxToken) -> Option<(String, Optio
         let doc = (!t.file.is_empty())
             .then(|| member_doc(a, &t.file, t.name_range))
             .flatten();
-        return Some((format!("trait {} {{\n{}\n}}", t.name, fns.join("\n")), doc));
+        let kind = match t.kind {
+            patina_sema::prelude::TraitKind::Value => "value trait",
+            patina_sema::prelude::TraitKind::Thing => "trait",
+        };
+        return Some((format!("{kind} {} {{\n{}\n}}", t.name, fns.join("\n")), doc));
     }
     if let Some(e) = a.prelude.enums.iter().find(|e| e.name == name) {
         return Some((

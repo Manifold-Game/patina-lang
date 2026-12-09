@@ -80,7 +80,7 @@ field        = deprecated? 'any'? name ':' type [ '=' expr ] ( ',' | NL ) ;
                                          (* A4; any: a one-of list of refs, Q39 *)
 enum         = 'pub'? 'enum' Name '{' { case ( ',' | NL ) } '}' ;
 case         = name [ '(' params ')' ] ;
-trait        = 'pub'? 'trait' Name '{' { deprecated? ( function | event ) } '}' ;
+trait        = 'pub'? 'value'? 'trait' Name '{' { deprecated? ( function | event ) } '}' ;
 extend       = 'extend' Name { '.' Name } traits? '{' { function } '}' ;
 data_kind    = 'pub'? 'data' Name 'in' text_lit NL ;
 amount       = 'pub'? 'amount' Name NL ;
@@ -258,6 +258,6 @@ above.
 
 - **Number literals:** hexadecimal, exponents and character literals.
 - **Strings:** multi-line literals.
-- **Generics:** only the host's types are generic, and a parameter whose type is a trait
+- **Generics:** only the host's types are generic, and a parameter whose type is a value trait
   takes any struct offering it; whether creators write generic functions or structs.
 - **Tests:** a way to write tests in Patina (`test "…" { }`).

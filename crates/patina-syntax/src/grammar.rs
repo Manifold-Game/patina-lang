@@ -1250,7 +1250,7 @@ impl Parser {
         self.finish();
     }
 
-    /// `trait Motion { fn step(body: Body, input: StepInput) -> Step }` [X3].
+    /// `value trait Motion { fn step(body: Body, input: StepInput) -> Step }` [X3].
     fn trait_item(&mut self, modifiers: usize) {
         self.start(K::TraitItem);
         self.eat("pub");

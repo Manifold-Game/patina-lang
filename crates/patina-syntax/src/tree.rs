@@ -239,7 +239,7 @@ pub enum SyntaxKind {
     StructItem,
     /// `toward: Vec3` or `count: int = 1` in a struct [A4, Q2].
     FieldMember,
-    /// `trait Motion { fn step(…) -> Step }`: what a type promises [X3].
+    /// `value trait Motion { fn step(…) -> Step }`: what a type promises [X3].
     TraitItem,
     /// `extend Motions { fn pull(…) … }`: functions added to a type.
     ExtendItem,

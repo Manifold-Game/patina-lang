@@ -1,122 +1,21 @@
-//! The traits a mod's `pub` kinds of data hold [R9-1; the owner's decision,
-//! 2026-12-05].
+//! A trait of things held in data [R9-1; stage 41].
 //!
-//! A `pub` trait named as the type of a field that a `pub data` kind's records hold,
-//! through any struct or enum they hold, is a value: any struct offering it, a
-//! dependent's too (base-quests' `QuestReward`, which a game's `CoinReward` offers),
-//! though no struct of the mod's own offers it. Without this a trait no struct
-//! offers was a thing found in the world, which a data file can't hold, and its
-//! field went to the engine's schema as a string, which a dependent's struct is not.
-//!
-//! Any other trait a kind of data holds, that no struct offers, is P0632: a data file
-//! can't write a thing found in the world, and nothing else could fill the field.
+//! A field of a `value trait` holds any struct offering it, a dependent's too
+//! (base-quests' `QuestReward`, which a game's `CoinReward` offers), so a data file
+//! writes it as that struct. A field of any other trait holds a thing found in the
+//! world, which a data file can't write: P0632, wherever a kind of data's records
+//! hold it. Whether a trait is a value is its declaration's to say (`value trait`),
+//! never what holds it, so every mod reads it alike.
 
-use std::collections::{BTreeMap, BTreeSet};
-
-use patina_syntax::{SyntaxNode, TextRange, ast};
+use patina_syntax::TextRange;
 
 use crate::diag::Diagnostic;
-use crate::prelude::{AliasTypes, HostPrelude, alias_named};
+use crate::prelude::HostPrelude;
 use crate::ty::Ty;
 
-/// The traits, by the name the mod holds them under, that a `pub data` kind's
-/// records hold in a field, the mod's or a dependency's (its surface's), each `pub`.
-/// Read from the syntax, before any struct is declared: whether such a trait is a
-/// value decides what its fields are.
-pub(crate) fn data_held(
-    p: &HostPrelude,
-    files: &[(&str, &SyntaxNode)],
-    declared_as: &dyn Fn(&str, &str) -> String,
-    aliases: &AliasTypes<'_>,
-) -> BTreeSet<String> {
-    let mut structs: BTreeMap<String, (&str, ast::StructItem<'_>)> = BTreeMap::new();
-    let mut enums: BTreeMap<String, (&str, ast::EnumItem<'_>)> = BTreeMap::new();
-    let mut todo: Vec<String> = Vec::new();
-    for (file, tree) in files {
-        let Some(sf) = ast::SourceFile::cast(tree) else {
-            continue;
-        };
-        for s in sf.structs() {
-            if let Some(n) = s.name() {
-                structs
-                    .entry(declared_as(file, &n.text))
-                    .or_insert((*file, s));
-            }
-        }
-        for e in sf.enums() {
-            if let Some(n) = e.name() {
-                enums
-                    .entry(declared_as(file, &n.text))
-                    .or_insert((*file, e));
-            }
-        }
-        let records = p.words().items(sf, crate::surface::KindClass::Records);
-        for d in records.filter(|d| d.is_pub()) {
-            if let Some(n) = d.name() {
-                todo.push(declared_as(file, &n.text));
-            }
-        }
-    }
-    let mut seen: BTreeSet<String> = BTreeSet::new();
-    while let Some(name) = todo.pop() {
-        if !seen.insert(name.clone()) {
-            continue;
-        }
-        let types: Vec<(&str, ast::TypeRef<'_>)> = if let Some((file, s)) = structs.get(&name) {
-            s.fields().filter_map(|f| Some((*file, f.ty()?))).collect()
-        } else if let Some((file, e)) = enums.get(&name) {
-            e.cases()
-                .flat_map(|c| c.params().collect::<Vec<_>>())
-                .filter_map(|prm| Some((*file, prm.ty()?)))
-                .collect()
-        } else {
-            continue;
-        };
-        for (file, t) in types {
-            names_held(p, aliases, file, t, 0, &mut todo);
-        }
-    }
-    p.traits
-        .iter()
-        .filter(|t| t.public && seen.contains(&t.name))
-        .map(|t| t.name.clone())
-        .collect()
-}
-
-/// The names written type `t` (in `file`) holds, as the mod holds them: its own, a
-/// list's item's, a map's key's and value's, and what an alias spells out. A `ref`
-/// holds a record's id, not the record.
-fn names_held(
-    p: &HostPrelude,
-    aliases: &AliasTypes<'_>,
-    file: &str,
-    t: ast::TypeRef<'_>,
-    depth: usize,
-    out: &mut Vec<String>,
-) {
-    if t.is_ref() {
-        return;
-    }
-    if t.is_map() || t.is_list() {
-        for inner in [t.item(), t.map_value()].into_iter().flatten() {
-            names_held(p, aliases, file, inner, depth, out);
-        }
-        return;
-    }
-    if let Some((at_file, at)) = alias_named(p, aliases, t) {
-        if depth < aliases.len() {
-            names_held(p, aliases, at_file, at, depth + 1, out);
-        }
-        return;
-    }
-    if let Some(named) = p.type_written(file, t) {
-        out.push(named.to_string());
-    }
-}
-
 /// P0632 for each field of a struct the mod's own kinds of data hold, through any
-/// struct or enum, that holds a thing found in the world: a trait no struct offers,
-/// which only a `pub` trait in a `pub` kind may be (a dependent's struct offers it).
+/// struct or enum, that holds a thing found in the world: a trait not declared
+/// `value trait`.
 pub(crate) fn things_in_data(p: &HostPrelude) -> Vec<(String, Diagnostic)> {
     let mut out = Vec::new();
     let mut seen: Vec<Ty> = Vec::new();
@@ -199,20 +98,25 @@ fn thing_error(
         "P0632",
         at,
         format!(
-            "`{field}` holds a `{bare}`, which no struct offers: a data file can't write a thing found in the world"
+            "`{field}` holds a `{bare}`, a trait of things: a data file can't write a thing found in the world"
         ),
     );
-    if p.is_foreign(name) {
+    if !p.is_own_trait(t) {
+        let by = if p.is_host_trait(t) {
+            "the host".to_string()
+        } else {
+            format!("`{}`", p.trait_mod(t))
+        };
         d.help(format!(
-            "offer `{bare}` with a struct of this mod's, which a data file writes"
+            "{by} declares `{bare}` a trait of things, which no struct offers: hold a value trait here, or a struct"
         ))
     } else if !public_kind {
         d.help(format!(
-            "offer `{bare}` with a struct of this mod's; or make the kind `pub data` and the trait `pub trait {bare}`, so a mod that depends on this one offers it with a struct of its own"
+            "declare it `value trait {bare}`, so a struct offers it and a data file writes that struct"
         ))
     } else {
         d.help(format!(
-            "make the trait `pub trait {bare}`, so a mod that depends on this one offers it with a struct of its own, or offer it with a struct here"
+            "declare it `pub value trait {bare}`, so a struct offers it, a dependent's too, and a data file writes that struct"
         ))
     }
 }

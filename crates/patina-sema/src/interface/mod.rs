@@ -102,7 +102,7 @@ pub fn internal_fns(text: &str, words: &[&str]) -> BTreeSet<(String, String)> {
 pub struct Interface {
     /// The mod's id (`base`).
     pub module: String,
-    /// Its `pub` declarations, as Patina source, its marks as version 3 writes them
+    /// Its `pub` declarations, as Patina source, its marks as version 4 writes them
     /// ([`marks`]).
     pub text: String,
     /// The namespace it keys what it declares in, when its `mod.toml` names one
@@ -130,7 +130,7 @@ impl Interface {
         format!("{}\n{}", self.header().line(&self.module), self.text).into_bytes()
     }
 
-    /// The header this surface is written with: version 3, its producer, the
+    /// The header this surface is written with: version 4, its producer, the
     /// edition and its namespace.
     pub fn header(&self) -> Header {
         Header {

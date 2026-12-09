@@ -4,7 +4,7 @@
 // given two different structs. One that no code calls builds and is left out.
 // run: call Game.go
 
-trait Scored {
+value trait Scored {
     fn score() -> int
 }
 

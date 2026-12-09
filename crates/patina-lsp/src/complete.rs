@@ -778,7 +778,10 @@ pub fn names(a: &Analysis, rel: &str, offset: u32) -> Vec<Item> {
         out.push(Item::new(
             t.name.clone(),
             kind::INTERFACE,
-            format!("trait {}", t.name),
+            match t.kind {
+                patina_sema::prelude::TraitKind::Value => format!("value trait {}", t.name),
+                patina_sema::prelude::TraitKind::Thing => format!("trait {}", t.name),
+            },
         ));
     }
     for t in &a.prelude.types {

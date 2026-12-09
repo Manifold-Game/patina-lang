@@ -53,7 +53,7 @@ host fn Batch.mint(count: int, reason: string) -> int = "Batch.mint"
 
 // A curve a struct offers the host, which runs it on the local machines: the host
 // takes one as 16 bytes at most (`host.json`'s `types.traits`).
-trait Tween {
+value trait Tween {
     fn at(t: float) -> float
 }
 

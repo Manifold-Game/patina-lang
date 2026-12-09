@@ -414,9 +414,9 @@ fn trait_sig(t: &TraitSig, s: &mut Sides) {
         public,
         file,
         name_range,
-        data_held,
+        kind,
     } = t;
-    s.what(&(name, events, public, file, fns.len(), data_held));
+    s.what(&(name, events, public, file, fns.len(), kind));
     s.place(name_range);
     for f in fns {
         let TraitFn {

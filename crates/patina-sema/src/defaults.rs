@@ -21,10 +21,10 @@
 //!   of the trait's functions is a call through the trait on the receiver, so an
 //!   offerer's own function is the one that runs. The backend serves each to the
 //!   host as the trait's default for that function.
-//! - **The trait's mod, on a host that carries a struct's value to another mod**,
-//!   has a *values holder* beside it ([`VALUES_SUFFIX`]): the same defaults, their
-//!   receiver the offering value (`self`, the trait's value), for a struct that
-//!   leaves one out.
+//! - **The trait's mod, for a `value trait`, on a host that carries a struct's value
+//!   to another mod**, has a *values holder* beside it ([`VALUES_SUFFIX`]): the same
+//!   defaults, their receiver the offering value (`self`, the trait's value), for a
+//!   struct that leaves one out. A trait of things has none: no struct offers it.
 
 use crate::items::{FnSig, Holder, UnitSig};
 use crate::prelude::HostPrelude;
@@ -84,9 +84,9 @@ fn serves_defaults(prelude: &HostPrelude, tr: &crate::prelude::TraitSig) -> bool
 
 /// The mod's defaults holders: one for each of its `pub` traits with a default, its
 /// receiver a thing that offers the trait, holding a function for each default
-/// ([`FN_SUFFIX`]), checked and built as the mod's own code is; and, where the host
-/// carries a struct's value to another mod, a values holder beside each, its
-/// receiver the trait's value.
+/// ([`FN_SUFFIX`]), checked and built as the mod's own code is; and, for a value
+/// trait where the host carries a struct's value to another mod, a values holder
+/// beside it, its receiver the trait's value.
 pub fn holders(prelude: &HostPrelude) -> Vec<UnitSig> {
     let values = !prelude.limits.lacks(crate::limits::Lack::StructDefaults);
     let mut out = Vec::new();
@@ -95,7 +95,8 @@ pub fn holders(prelude: &HostPrelude) -> Vec<UnitSig> {
             continue;
         }
         out.push(holder(tr, Ty::Thing(t as u16), holder_name(&tr.name)));
-        if values {
+        // Only a value trait has values: a struct offers no other [stage 41].
+        if values && tr.kind == crate::prelude::TraitKind::Value {
             let name = format!("{}{VALUES_SUFFIX}", tr.name);
             out.push(holder(tr, Ty::Trait(t as u16), name));
         }

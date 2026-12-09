@@ -327,9 +327,10 @@ offer. All three are declared in [Items](items.md).
 - A var may hold an enum whose cases carry values. It starts at the case written out,
   with its values when it carries some (`var phase: Phase = .running(3)`), or at its
   first case when none is written and that case carries nothing (P0434).
-- A parameter whose type is a trait takes any struct offering it
+- A parameter whose type is a `value trait` takes any struct offering it
   ([generic functions](items.md#generic-functions)). A trait value is its struct's name
-  in a `string` (`"{shape}"` is `"Square"`).
+  in a `string` (`"{shape}"` is `"Square"`). One whose type is any other trait holds a
+  thing found in the world that offers it ([Traits](items.md#traits)).
 
 ```patina
 enum Phase { waiting, playing, done }

@@ -306,6 +306,16 @@ impl<'a> TraitItem<'a> {
     pub fn is_pub(self) -> bool {
         has_pub(self.0)
     }
+    /// The modifiers before `trait`: `value` of `value trait Shape`.
+    pub fn modifiers(self) -> impl Iterator<Item = Modifier<'a>> {
+        modifiers_of(self.0)
+    }
+    /// Whether it is written `value trait`: what holds it holds a struct's value,
+    /// and structs offer it. Any other trait is a trait of things found in the
+    /// world, which only units offer [`TRAIT_VALUE_WORD`].
+    pub fn is_value(self) -> bool {
+        self.modifiers().any(|m| m.is(TRAIT_VALUE_WORD))
+    }
     pub fn fns(self) -> impl Iterator<Item = FnMember<'a>> {
         self.0.nodes().filter_map(FnMember::cast)
     }
@@ -885,6 +895,10 @@ impl<'a> KindItem<'a> {
 }
 
 /// The [`Modifier`]s among a node's children, in order.
+/// The core's one modifier of a trait: `value trait Shape` declares a trait of
+/// values, which structs offer and a parameter of which holds a struct's value.
+pub const TRAIT_VALUE_WORD: &str = "value";
+
 fn modifiers_of(node: &SyntaxNode) -> impl Iterator<Item = Modifier<'_>> {
     node.nodes().filter_map(Modifier::cast)
 }

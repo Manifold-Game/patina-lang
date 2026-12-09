@@ -87,7 +87,7 @@ fn interface_check_reads_a_hand_written_interface() {
     let good = dir.join("belts.pta");
     std::fs::write(
         &good,
-        "patina-interface 3 producer=cargo-mod/0.3.1 edition=2026 ns=belts\npub actor Belt {\n    @computes_only pub fn fast() -> int\n}\n",
+        "patina-interface 4 producer=cargo-mod/0.3.1 edition=2026 ns=belts\npub actor Belt {\n    @computes_only pub fn fast() -> int\n}\n",
     )
     .unwrap();
     let (code, out, err) = toy(&["interface", "check", good.to_str().unwrap()]);
@@ -99,7 +99,7 @@ fn interface_check_reads_a_hand_written_interface() {
     let bad = dir.join("code.pta");
     std::fs::write(
         &bad,
-        "patina-interface 3 producer=cargo-mod/0.3.1 edition=2026 ns=belts\npub actor Belt {\n    pub fn fast() -> int => 2\n}\n",
+        "patina-interface 4 producer=cargo-mod/0.3.1 edition=2026 ns=belts\npub actor Belt {\n    pub fn fast() -> int => 2\n}\n",
     )
     .unwrap();
     let (code, _, err) = toy(&[

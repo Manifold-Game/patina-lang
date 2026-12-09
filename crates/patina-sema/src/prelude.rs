@@ -219,10 +219,25 @@ pub struct TraitSig {
     pub public: bool,
     pub file: String,
     pub name_range: TextRange,
-    /// A `pub` trait a `pub data` kind's records hold in a field: a value of any
-    /// struct offering it, a dependent's too, though no struct of the mod's offers it
-    /// [R9-1; the owner's decision, 2026-12-05].
-    pub data_held: bool,
+    /// What holds it holds, as its declaration says: every mod reads a trait alike,
+    /// from its own declaration or its interface's [stage 41].
+    pub kind: TraitKind,
+}
+
+/// What a trait's slot (a parameter, a field, a result) holds, as the trait's
+/// declaration says: `value trait Shape` or `trait Glows` [X3; stage 41].
+///
+/// Units offer either kind; structs offer only a value trait (P0436). A thing that
+/// offers a value trait is still found (`world.all(T)`), raises its events and is
+/// called through it, as a thing ([`Ty::Thing`]); a slot written with the trait's
+/// name holds a struct's value ([`Ty::Trait`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum TraitKind {
+    /// A thing found in the world that offers it: a unit, a block.
+    #[default]
+    Thing,
+    /// Any struct's value that offers it, a dependent's too.
+    Value,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -840,12 +855,39 @@ impl HostPrelude {
             .or_else(|| self.structs.iter().find(|x| x.name == s.name))
     }
 
-    /// Whether trait `t` is a value: a struct offers it, or a `pub data` kind's
-    /// records hold it, which a dependent's struct offers [X3; lang-core-4; R9-1].
-    /// Any other trait is a thing found in the world.
+    /// Whether trait `t` is a value trait: its declaration says `value trait`, which
+    /// every mod reads alike [X3; stage 41]. Any other trait is a thing found in the
+    /// world.
     pub fn is_value_trait(&self, t: u16) -> bool {
-        self.traits.get(t as usize).is_some_and(|tr| tr.data_held)
-            || self.structs.iter().any(|s| s.traits.contains(&t))
+        self.traits
+            .get(t as usize)
+            .is_some_and(|tr| tr.kind == TraitKind::Value)
+    }
+
+    /// Whether trait `t` is declared by the mod being built: not the host's, nor a
+    /// dependency's.
+    pub fn is_own_trait(&self, t: u16) -> bool {
+        self.traits.get(t as usize).is_some_and(|tr| {
+            !self.is_host_trait(t)
+                && !crate::interface::Interface::is_surface(&tr.file)
+                && !self.is_foreign(&tr.name)
+        })
+    }
+
+    /// The mod that declares trait `t`, for messages: a dependency's by its surface,
+    /// the mod being built for its own (and the host's).
+    pub fn trait_mod(&self, t: u16) -> String {
+        let Some(tr) = self.traits.get(t as usize) else {
+            return self.module.clone();
+        };
+        match tr
+            .file
+            .strip_prefix("deps/")
+            .and_then(|f| f.strip_suffix(".pta"))
+        {
+            Some(module) => module.to_string(),
+            None => self.mod_of(&tr.name).to_string(),
+        }
     }
 
     /// Whether type `ty` offers trait `t` [X3].
@@ -1724,12 +1766,36 @@ pub struct TypeFile<'a> {
     pub origin: Option<&'a str>,
 }
 
-/// [`declare_types`], with the surfaces of the mod's dependencies among the files
-/// [X1]. A dependency's types are in scope by their bare names. The mod's own
-/// names win, so adding a dependency never changes existing code; a name two
-/// dependencies both declare is in scope from neither ([`HostPrelude::clashes`]).
-/// A dependency's own mistakes are its build's to report: nothing is said of them
-/// here.
+/// P0436: struct `name` offers trait `t`, a trait of things, at `at`. The help says
+/// where the trait is declared, and how to make it a value trait when it is the
+/// mod's own.
+fn offers_a_thing_trait(p: &HostPrelude, name: &str, t: u16, at: TextRange) -> Diagnostic {
+    let tname = p.trait_name(t);
+    let tr = &p.traits[t as usize];
+    let bare = HostPrelude::bare(&tr.name);
+    let d = Diagnostic::error(
+        "P0436",
+        at,
+        format!(
+            "`{name}` can't offer `{tname}`: it is a trait of things, which units offer, and a struct is a value"
+        ),
+    );
+    if p.is_host_trait(t) {
+        d.help(format!(
+            "the host declares `{bare}` a trait of things; a struct offers only a `value trait`"
+        ))
+    } else if !p.is_own_trait(t) {
+        d.help(format!(
+            "`{}` declares `{bare}` a trait of things; a struct offers only a `value trait`",
+            p.trait_mod(t)
+        ))
+    } else {
+        d.help(format!(
+            "declare it `value trait {bare}`: structs offer it, and what holds a `{bare}` holds a struct's value"
+        ))
+    }
+}
+
 /// An enum's cases written with `was` [O5; versioning-1]: each old name is no case
 /// it has now (P0976) and is given once (P0977); the rest join
 /// [`HostPrelude::case_were`].
@@ -1789,6 +1855,13 @@ fn was_twice(old: &patina_syntax::SyntaxToken) -> Diagnostic {
     .help("a value saved under an old name becomes one thing: keep the `was` where it belongs")
 }
 
+/// [`declare_types`], with the surfaces of the mod's dependencies among the files
+/// [X1]. A dependency's types are in scope by their bare names. The mod's own
+/// names win, so adding a dependency never changes existing code; a name two
+/// dependencies both declare is in scope from neither ([`HostPrelude::clashes`]).
+/// A dependency's own mistakes are its build's to report: nothing is said of them
+/// here, but for its struct offering a trait of things (P0436), which no Patina
+/// build writes, and its private names on its surface.
 pub fn declare_types_from(
     prelude: &mut HostPrelude,
     all: &[TypeFile<'_>],
@@ -2043,7 +2116,11 @@ pub fn declare_types_from(
                 public: t.is_pub(),
                 file: file.to_string(),
                 name_range: name.range,
-                data_held: false,
+                kind: if t.is_value() {
+                    TraitKind::Value
+                } else {
+                    TraitKind::Thing
+                },
             });
         }
     }
@@ -2056,33 +2133,15 @@ pub fn declare_types_from(
     let mut pending: Vec<Pending<'_>> = Vec::new();
     // The structs written with `was`, checked once every struct is known.
     let mut renamed_structs: Vec<(String, String, Vec<&patina_syntax::SyntaxToken>)> = Vec::new();
-    // The traits some struct offers, the mod's or its dependencies': a field of one is
-    // any struct offering it (a data record's); a field of any other trait is a thing
-    // found in the world, which units and blocks offer [X3; lang-core-4, PROVISIONAL].
-    let mut struct_offered: std::collections::BTreeSet<String> = prelude
-        .structs
+    // The value traits, the mod's or its dependencies' or the host's: a field of one
+    // is any struct offering it (a data record's); a field of any other trait is a
+    // thing found in the world, which units and blocks offer [X3; stage 41].
+    let struct_offered: std::collections::BTreeSet<String> = prelude
+        .traits
         .iter()
-        .flat_map(|s| s.traits.iter())
-        .filter_map(|t| prelude.traits.get(*t as usize).map(|t| t.name.clone()))
+        .filter(|t| t.kind == TraitKind::Value)
+        .map(|t| t.name.clone())
         .collect();
-    // A `pub` trait a `pub data` kind's records hold is a value too, which a
-    // dependent's struct offers [R9-1].
-    let data_held = crate::data_traits::data_held(prelude, files, &declared_as, &alias_types);
-    for t in prelude.traits.iter_mut() {
-        t.data_held = data_held.contains(&t.name);
-    }
-    struct_offered.extend(data_held);
-    for (file, tree) in files {
-        if let Some(sf) = ast::SourceFile::cast(tree) {
-            for s in sf.structs() {
-                struct_offered.extend(
-                    s.traits()
-                        .iter()
-                        .map(|t| prelude.type_name_in(file, &t.text).to_string()),
-                );
-            }
-        }
-    }
     // The host's data script type (`Script`) is a function the data names, unless
     // the mod names a type so [Q1].
     let script_name = prelude.script().map(|d| d.name.clone());
@@ -2551,8 +2610,10 @@ pub fn declare_types_from(
             break;
         }
     }
-    // What each struct offers, before the traits' signatures: a parameter naming a
-    // trait a struct offers is a value of any such struct, any other a thing [X3].
+    // What each struct offers, before the traits' signatures [X3]. A dependency's
+    // struct offering a trait of things is told at its declaration in the surface,
+    // whoever wrote it, as [`private_on_surfaces`] tells what a surface can't hold.
+    let mut surface_offers: Vec<(String, Diagnostic)> = Vec::new();
     for (file, tree) in files {
         let Some(sf) = ast::SourceFile::cast(tree) else {
             continue;
@@ -2576,6 +2637,22 @@ pub fn declare_types_from(
                     _ => prelude.trait_named(named),
                 };
                 match found {
+                    // Only a value trait is a struct's to offer: a trait of things
+                    // holds things wherever it is held, so a struct's value would
+                    // never be held as it [stage 41].
+                    Some(i) if !prelude.is_value_trait(i) => {
+                        let told = match origin_of(file) {
+                            Some(_) => &mut surface_offers,
+                            None => &mut diags,
+                        };
+                        told.push((
+                            file.to_string(),
+                            offers_a_thing_trait(prelude, &name.text, i, t.range),
+                        ));
+                        // Kept as offered, so its functions aren't refused again
+                        // for offering nothing.
+                        offered.push(i);
+                    }
                     Some(i) => offered.push(i),
                     // A dependency's struct offering a trait of a mod this one doesn't
                     // depend on: it offers nothing this mod can name (K1c).
@@ -2949,6 +3026,7 @@ pub fn declare_types_from(
     declare_aliases(prelude, &alias_decls, &stuck, &mut diags);
     diags.retain(|(file, _)| origin_of(file).is_none());
     diags.extend(private_on_surfaces(prelude, files, origin_of));
+    diags.extend(surface_offers);
     diags
 }
 

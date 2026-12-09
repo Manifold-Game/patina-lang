@@ -6,12 +6,14 @@
 //! first line says which format the rest is in and who wrote it:
 //!
 //! ```text
-//! patina-interface 3 producer=patina/0.4.0 edition=2026 ns=belts
+//! patina-interface 4 producer=patina/0.4.0 edition=2026 ns=belts
 //! ```
 //!
-//! - `3` is the format's version, and the only one read. Version 3 writes a trait's
-//!   default as `@default` before its function's signature, never its code: the
-//!   default runs in the trait's own mod ([`super::marks::DEFAULT`]).
+//! - `4` is the format's version, and the only one read. It writes a trait's default
+//!   as `@default` before its function's signature, never its code: the default runs
+//!   in the trait's own mod ([`super::marks::DEFAULT`]); since version 4, a trait of
+//!   values as `value trait`, which every dependent reads as its declaring mod does
+//!   (stage 41).
 //! - `producer` is the tool that wrote it and the tool's version. Diagnostics about
 //!   the interface name it ("declared by cargo-mod 0.3"); grading treats every
 //!   producer alike.
@@ -25,7 +27,7 @@
 use std::fmt;
 
 /// The format's version this compiler writes.
-pub const VERSION: u32 = 3;
+pub const VERSION: u32 = 4;
 
 /// What every interface section's first line starts with.
 const MAGIC: &str = "patina-interface";
@@ -81,7 +83,7 @@ impl fmt::Display for Producer {
 /// An interface section's first line, read.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Header {
-    /// The format's version: 3, the only one read.
+    /// The format's version: 4, the only one read.
     pub version: u32,
     /// Who wrote it.
     pub producer: Producer,
@@ -92,7 +94,7 @@ pub struct Header {
 }
 
 impl Header {
-    /// The line as this compiler writes it, for mod `module`: version 3, every key
+    /// The line as this compiler writes it, for mod `module`: version 4, every key
     /// in order.
     pub fn line(&self, module: &str) -> String {
         format!(
@@ -105,7 +107,7 @@ impl Header {
     }
 
     /// Read the first line of mod `module`'s section, or say why it can't be
-    /// read: not an interface, a version this compiler doesn't know, or a version 3
+    /// read: not an interface, a version this compiler doesn't know, or a version 4
     /// line missing a key, naming one it doesn't know, or giving one twice.
     pub fn read(line: &str, module: &str) -> Result<Header, String> {
         let mut words = line.split_whitespace();
@@ -114,7 +116,7 @@ impl Header {
         }
         let version = words.next().unwrap_or("");
         match version {
-            "3" => {
+            "4" => {
                 let (mut producer, mut edition, mut ns) = (None, None, None);
                 for word in words {
                     let (key, value) = word
@@ -126,7 +128,7 @@ impl Header {
                         "ns" => &mut ns,
                         _ => {
                             return Err(format!(
-                                "`{key}` is not a key of a version 3 header (`producer`, `edition`, `ns`)"
+                                "`{key}` is not a key of a version 4 header (`producer`, `edition`, `ns`)"
                             ));
                         }
                     };

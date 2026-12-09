@@ -148,7 +148,7 @@ actor Tag: Named {
 
 #[test]
 fn a_stub_goes_inside_braces_on_one_line_and_into_a_struct() {
-    let text = "trait Named {
+    let text = "value trait Named {
     fn name() -> string
 }
 
@@ -156,7 +156,7 @@ struct Pin: Named {}
 ";
     assert_eq!(
         stubbed(text),
-        "trait Named {
+        "value trait Named {
     fn name() -> string
 }
 

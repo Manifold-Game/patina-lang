@@ -2,7 +2,7 @@
 // function whose parameter is the trait takes any struct that does.
 // run: call Board.go
 
-trait Shape {
+value trait Shape {
     fn area() -> int
     fn name() -> string => "shape"
 }

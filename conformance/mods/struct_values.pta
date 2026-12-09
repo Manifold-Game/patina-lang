@@ -6,7 +6,7 @@
 // default itself. A struct of the trait's own mod (`Dot`) crosses the same way.
 // run: call gauge::Gauge.check
 // mod shapes
-pub trait Shape {
+pub value trait Shape {
     fn area() -> int
     fn twice() -> int => area() * 2
 }

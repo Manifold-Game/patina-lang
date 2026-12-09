@@ -1,4 +1,4 @@
-//! Interface format version 3 on the toy host: what Patina writes, what another
+//! Interface format version 4 on the toy host: what Patina writes, what another
 //! toolchain may write, and how `patina interface check` reads each
 //! (`docs/reference/interfaces.md`).
 
@@ -52,12 +52,12 @@ pub actor Belt {
 ";
 
 #[test]
-fn patina_writes_a_version_3_header_and_marks_as_syntax() {
+fn patina_writes_a_version_4_header_and_marks_as_syntax() {
     let iface = written("belts", &[("scripts/belts.pta", BELTS)]);
     let section = String::from_utf8(iface.to_section()).unwrap();
     let header = section.lines().next().unwrap();
     assert!(
-        header.starts_with("patina-interface 3 producer=patina/")
+        header.starts_with("patina-interface 4 producer=patina/")
             && header.ends_with(" edition=2026 ns=belts"),
         "{header}"
     );
@@ -73,13 +73,14 @@ fn patina_writes_a_version_3_header_and_marks_as_syntax() {
 }
 
 #[test]
-fn only_version_3_is_read() {
-    let v2 = "patina-interface 2 producer=patina/0.4.0 edition=2026 ns=belts\npub actor Belt {\n    pub fn fast() -> int\n}\n";
-    assert!(Interface::read_section("belts", v2.as_bytes()).is_err());
+fn only_version_4_is_read() {
+    // Version 3 left a trait's kind for each dependent to work out (stage 41).
+    let v3 = "patina-interface 3 producer=patina/0.4.0 edition=2026 ns=belts\npub actor Belt {\n    pub fn fast() -> int\n}\n";
+    assert!(Interface::read_section("belts", v3.as_bytes()).is_err());
     assert_eq!(
-        codes(v2),
+        codes(v3),
         [
-            "P0239 the interface's header can't be read: `2` is not an interface version this compiler reads (3)"
+            "P0239 the interface's header can't be read: `3` is not an interface version this compiler reads (4)"
         ]
     );
 }
@@ -152,7 +153,7 @@ pub sole struct Key {
     assert!(codes(&section).is_empty(), "{:?}", codes(&section));
 }
 
-const FOREIGN: &str = "patina-interface 3 producer=cargo-mod/0.3.1 edition=2026 ns=belts\n";
+const FOREIGN: &str = "patina-interface 4 producer=cargo-mod/0.3.1 edition=2026 ns=belts\n";
 
 #[test]
 fn another_toolchains_plain_interface_reads_clean() {
@@ -438,7 +439,7 @@ fn another_toolchains_unit_may_leave_a_function_to_its_traits_default() {
     // the trait [stage 39].
     let shapes = Interface::read_section(
         "shapes",
-        b"patina-interface 3 producer=patina/0.1.0 edition=2026 ns=shapes
+        b"patina-interface 4 producer=patina/0.1.0 edition=2026 ns=shapes
 pub trait Fast {
     fn fast() -> int
     @default fn label() -> string
@@ -478,7 +479,7 @@ pub trait Fast {
 #[test]
 fn another_toolchains_struct_may_offer_a_trait() {
     let found = foreign(
-        "pub trait Fast {
+        "pub value trait Fast {
     fn fast() -> int
 }
 
@@ -490,12 +491,33 @@ pub struct Speed: Fast {
     assert!(found.is_empty(), "{found:?}");
 }
 
+/// A struct offers only a value trait, whoever declared it: the interface says the
+/// trait's kind, and every dependent reads it so (stage 41).
+#[test]
+fn another_toolchains_struct_may_not_offer_a_trait_of_things() {
+    let found = foreign(
+        "pub trait Fast {
+    fn fast() -> int
+}
+
+pub struct Speed: Fast {
+    value: int
+}
+",
+    );
+    assert!(
+        found.iter().any(|d| d
+            == "P0436 `Speed` can't offer `Fast`: it is a trait of things, which units offer, and a struct is a value"),
+        "{found:?}"
+    );
+}
+
 #[test]
 fn a_mark_no_one_declares_is_refused_whoever_wrote_it() {
     let found = foreign("pub actor Belt {\n    @shiny pub fn fast() -> int\n}\n");
     assert!(has(&found, "P0238"), "{found:?}");
     let patina = codes(
-        "patina-interface 3 producer=patina/0.1.0 edition=2026 ns=belts\npub actor Belt {\n    @shiny pub fn fast() -> int\n}\n",
+        "patina-interface 4 producer=patina/0.1.0 edition=2026 ns=belts\npub actor Belt {\n    @shiny pub fn fast() -> int\n}\n",
     );
     assert!(patina.iter().any(|d| d.starts_with("P0238")), "{patina:?}");
 }
@@ -509,18 +531,18 @@ fn another_toolchains_interface_holds_no_code() {
 
 #[test]
 fn patina_writes_what_another_toolchain_may() {
-    let data = "patina-interface 3 producer=patina/0.1.0 edition=2026 ns=belts\npub sole struct Key {\n    id: int\n}\n\npub actor Belt {\n    @waits pub fn settle()\n}\n";
+    let data = "patina-interface 4 producer=patina/0.1.0 edition=2026 ns=belts\npub sole struct Key {\n    id: int\n}\n\npub actor Belt {\n    @waits pub fn settle()\n}\n";
     assert!(codes(data).is_empty(), "{:?}", codes(data));
 }
 
 #[test]
 fn a_header_that_cant_be_read_is_p0239() {
     for bad in [
-        "patina-interface 3 producer=cargo-mod/0.3.1 ns=belts\n",
-        "patina-interface 3 producer=cargo-mod/0.3.1 edition=2026 ns=belts ns=belts\n",
-        "patina-interface 3 producer=cargo-mod/0.3.1 edition=1999 ns=belts\n",
-        "patina-interface 3 producer=cargo-mod/0.3.1 edition=2026 ns=belts colour=red\n",
-        "patina-interface 4 producer=cargo-mod/0.3.1 edition=2026 ns=belts\n",
+        "patina-interface 4 producer=cargo-mod/0.3.1 ns=belts\n",
+        "patina-interface 4 producer=cargo-mod/0.3.1 edition=2026 ns=belts ns=belts\n",
+        "patina-interface 4 producer=cargo-mod/0.3.1 edition=1999 ns=belts\n",
+        "patina-interface 4 producer=cargo-mod/0.3.1 edition=2026 ns=belts colour=red\n",
+        "patina-interface 5 producer=cargo-mod/0.3.1 edition=2026 ns=belts\n",
         "interface 2\n",
     ] {
         let found = codes(bad);
@@ -567,7 +589,7 @@ fn the_reference_pages_interfaces_read_clean() {
     let mut found = 0;
     for block in page.split("```text\n").skip(1) {
         let block = block.split("```").next().unwrap();
-        if !block.starts_with("patina-interface 3 ") || !block.contains("\npub ") {
+        if !block.starts_with("patina-interface 4 ") || !block.contains("\npub ") {
             continue;
         }
         found += 1;
@@ -591,7 +613,7 @@ fn grading_reads_an_interface_without_what_its_functions_read_and_change() {
 #[test]
 fn another_toolchains_offers_are_checked_without_a_dependents_structs() {
     let found = dependent(
-        "pub trait Fast {
+        "pub value trait Fast {
     fn fast() -> int
 }
 
@@ -599,7 +621,7 @@ pub struct Speed: Fast {
     value: int
 }
 ",
-        "pub trait Glows {
+        "pub value trait Glows {
     fn glow() -> int
 }
 
@@ -623,7 +645,7 @@ actor Door {
 /// (stage 39).
 #[test]
 fn a_traits_event_is_heard_with_its_thing_untyped() {
-    let fast = "pub trait Fast {
+    let fast = "pub value trait Fast {
     fn fast() -> int
     event sped(by: int)
 }

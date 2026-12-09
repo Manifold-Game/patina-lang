@@ -1313,6 +1313,12 @@ fn error_expr(range: TextRange) -> Expr {
 }
 
 impl<'a> Cx<'a> {
+    /// Whether trait `t` is declared by the mod being checked, so its kind is the
+    /// mod's to change.
+    fn own_trait(&self, t: u16) -> bool {
+        self.cx.prelude.is_own_trait(t)
+    }
+
     /// The host's noun for `role` in a message ([`crate::surface::Words::noun`]):
     /// `holder` reads `component` on Manifold and `actor` on the toy.
     fn noun(&self, role: &str) -> &'a str {
@@ -3929,19 +3935,37 @@ impl Cx<'_> {
         if e.ty.fits(want) {
             return;
         }
+        // A trait's declaration says what holds it holds (`value trait`), alike in
+        // every mod: a struct isn't a thing, nor a thing a struct's value [stage 41].
         if let (Ty::Thing(t), Ty::Struct(_)) = (want.inner().unwrap_or(want), e.ty) {
             let name = self.cx.prelude.trait_name(t);
             let holder = self.noun("holder");
+            let own = self.own_trait(t);
             self.report(diag(|| {
+                let mut help = format!(
+                    "A `{name}` here is an entity's {holder} that offers it, as `world.all({name})` finds them."
+                );
+                if own {
+                    help.push_str(&format!(
+                        " To hold a struct's value, declare it `value trait {name}`."
+                    ));
+                }
                 Diagnostic::error(
                     "P0437",
                     e.range,
                     format!(
-                        "A struct can't be held as a `{name}`: no struct offers it, so it holds only a thing found in the world."
+                        "A struct can't be held as a `{name}`: `{name}` is a trait of things, so it holds only a thing found in the world."
                     ),
                 )
-                .help(format!("A `{name}` here is an entity's {} that offers it, as `world.all({name})` finds them.", holder))
+                .help(help)
             }));
+            return;
+        }
+        if let (Ty::Trait(t), Ty::Thing(_)) =
+            (want.inner().unwrap_or(want), e.ty.inner().unwrap_or(e.ty))
+        {
+            let name = self.cx.prelude.trait_name(t);
+            self.report(diag(|| thing_as_value(&name, e.range)));
             return;
         }
         if want.is_quantity() && matches!(e.ty, Ty::Int | Ty::Float) {
@@ -12199,6 +12223,13 @@ impl Cx<'_> {
             }));
             return out.push(error_expr(e.range));
         }
+        // A thing found in the world isn't a value trait's: what holds one holds a
+        // struct's value, as the trait's declaration says [stage 41].
+        if matches!(e.ty.inner().unwrap_or(e.ty), Ty::Thing(_)) {
+            let tn = self.cx.prelude.trait_name(t);
+            self.report(diag(|| thing_as_value(&tn, e.range)));
+            return out.push(error_expr(e.range));
+        }
         if !e.ty.is_error() && !self.cx.prelude.offers(e.ty, t) {
             let tn = self.cx.prelude.trait_name(t);
             let what = self.a(e.ty);
@@ -16752,6 +16783,21 @@ fn body_of(e: Expr, want: Ty) -> Expr {
 /// dependency's unit whose name another has [X1].
 fn local_part(unit: &str) -> &str {
     unit.rsplit('.').next().unwrap_or(unit)
+}
+
+/// P0437: a thing found in the world, held where value trait `name` is: what holds
+/// one holds a struct's value [stage 41].
+fn thing_as_value(name: &str, at: TextRange) -> Diagnostic {
+    Diagnostic::error(
+        "P0437",
+        at,
+        format!(
+            "A thing found in the world can't be held as a `{name}`: `{name}` is a value trait, so it holds a struct's value."
+        ),
+    )
+    .help(format!(
+        "Call the thing through the trait where it is found, or hold a struct that offers `{name}`."
+    ))
 }
 
 fn noun_words(unit: &str) -> String {

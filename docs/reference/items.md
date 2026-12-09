@@ -10,7 +10,7 @@ also declare functions and constants at its top, named in lowercase
 | `<kind> Name { … }` | a **unit**: state and behaviour of one of the host's kinds (the toy's `actor`) |
 | `struct Name { … }` | plain data |
 | `enum Name { … }` | one of a fixed set of cases |
-| `trait Name { … }` | functions that others offer |
+| `trait Name { … }` | functions that units offer; `value trait Name { … }`: that structs offer |
 | `extend Type { … }` | functions added to a type |
 | `type Name = Type` | another name for a type |
 | `fn name(…) { … }`, `let name = value` | a function or a constant any of the mod's code names |
@@ -206,8 +206,8 @@ or the end of the line parts them, so a short struct fits on one line
 (`Listing(seller, price)`). A struct is a value, compared field by field with `==`.
 
 A struct may have functions. They compute from its fields, which they read by their bare
-names (`self` is the whole value), and change nothing. A struct offers traits after a
-`:`, with each function the trait promises.
+names (`self` is the whole value), and change nothing. A struct offers value traits
+after a `:`, with each function the trait promises.
 
 ```patina
 struct Pos { x: int, y: int }
@@ -291,12 +291,21 @@ A trait may declare events (`event tipped(by: int)`), which what offers it raise
 `emit` and any mod hears on whatever offers it: `on Weighs.tipped(w, by: int)`, the thing
 that raised it first, written without a type.
 
-A function whose parameter is a trait takes any struct that offers it. A result is
-written as its own type: a function that makes a struct returns the struct, and its
-caller hands it on where the trait is wanted.
+A trait is a trait of **things** unless its declaration says `value trait`. Units
+offer a trait of things, and a parameter, var or field of it holds a thing found in the
+world that offers it (`world.all(Glows)` finds them). A **value trait** is offered by
+structs, and a parameter of it takes any struct that offers it, a dependent mod's too.
+Units may offer a value trait as well: such a thing is found and called through the
+trait, and raises its events, but what is written with the trait's name holds a struct's
+value. A struct offers only a value trait (P0436). Every mod reads a trait as its
+declaration says, so a mod that declares `pub value trait Shape` and no struct of its own
+takes a dependent's struct in `fn measure(s: Shape)`.
+
+A result is written as its own type: a function that makes a struct returns the struct,
+and its caller hands it on where the trait is wanted.
 
 ```patina
-trait Scored {
+value trait Scored {
     fn points() -> int
     fn bonus() -> int => points() * 2
 }
@@ -328,15 +337,15 @@ actor Tracker: Resettable {
 
 ## Generic functions
 
-Patina has no type parameters. A function is generic by taking a trait: a parameter
-whose type is a trait takes any struct offering it. Inside, only what the trait promises
+Patina has no type parameters. A function is generic by taking a value trait: a
+parameter whose type is a `value trait` takes any struct offering it. Inside, only what the trait promises
 is called on it, and each call is its struct's own function. The compiler makes a copy
 of the function for each struct type it is called with, so a call on the parameter goes
 straight to that struct's function, with no lookup at run time. Two trait parameters may
 be given two different structs.
 
 ```patina
-trait Shape {
+value trait Shape {
     fn area() -> int
     fn name() -> string => "shape"
 }
