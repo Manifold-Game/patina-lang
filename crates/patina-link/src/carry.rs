@@ -25,7 +25,7 @@
 //! starting value of its own, so a part of it with nothing to carry (a new field, a
 //! field saved as a type it can't take, a case its enum lost) starts at its
 //! default, and with none the item drops out of its list or map, as an entity that
-//! is gone does ([`Carried::ItemsDrop`]). A list or a map of plain values (ints,
+//! is gone does ([`Carried::DropsOut`]). A list or a map of plain values (ints,
 //! strings) is compared whole, as its type written deeply ([`deep`]).
 //!
 //! A paused call goes on in the new build when the new build has the wait it is
@@ -181,7 +181,7 @@ pub enum Carried {
     /// A part of a list's or a map's item (`var`, its path: `Den.posts[].pin`,
     /// `Den.by_mood[key]`) with nothing to carry and no default: an item saved so
     /// drops out of its list or map.
-    ItemsDrop {
+    DropsOut {
         unit: String,
         var: String,
         why: Lost,
@@ -190,7 +190,7 @@ pub enum Carried {
     },
 }
 
-/// Why a part of an item has nothing to carry ([`Carried::ItemsDrop`]).
+/// Why a part of an item has nothing to carry ([`Carried::DropsOut`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Lost {
     /// The field is new, and has no default.
@@ -254,7 +254,7 @@ impl Carried {
                 | Carried::CaseDropped { .. }
                 | Carried::UnitDropped { .. }
                 | Carried::PausedDropped { .. }
-                | Carried::ItemsDrop { .. }
+                | Carried::DropsOut { .. }
         )
     }
 
@@ -307,7 +307,7 @@ impl Carried {
             Carried::PausedDropped { function } => {
                 format!("`{function}` changed around a wait: a call paused in it is dropped")
             }
-            Carried::ItemsDrop {
+            Carried::DropsOut {
                 unit,
                 var,
                 why,
@@ -634,7 +634,7 @@ fn one(
             parts(&unit, &var, (&saved.inside, &v.inside), within, out);
         }
         None => match within {
-            Within::Item { entry } if !v.starts => out.push(Carried::ItemsDrop {
+            Within::Item { entry } if !v.starts => out.push(Carried::DropsOut {
                 unit,
                 var,
                 why: Lost::Retyped {
@@ -690,7 +690,7 @@ fn parts(
                             out,
                         )
                     }
-                    (None, Within::Item { entry }) => out.push(Carried::ItemsDrop {
+                    (None, Within::Item { entry }) => out.push(Carried::DropsOut {
                         unit: unit.to_string(),
                         var: var.to_string(),
                         why: Lost::Case(case.clone()),
@@ -729,7 +729,7 @@ fn fields(
         let path = format!("{var}.{}", v.name);
         match (old.iter().find(|o| o.name == v.name), within) {
             (Some(saved), _) => one(unit, path, (saved, v), (None, within), out),
-            (None, Within::Item { entry }) if !v.starts => out.push(Carried::ItemsDrop {
+            (None, Within::Item { entry }) if !v.starts => out.push(Carried::DropsOut {
                 unit: unit.to_string(),
                 var: path,
                 why: Lost::New,
