@@ -124,9 +124,10 @@ fn the_backend_says_what_it_cant_carry() {
         !limits.lacks(Lack::Printing),
         "the host names `guest.print`"
     );
-    assert!(
+    assert_eq!(
         limits.mod_event_waits,
-        "the backend builds a wait for another mod's event, where its host carries it"
+        patina_sema::limits::ModEventWaits::Sent,
+        "the backend builds a wait for another mod's event, carrying it itself"
     );
     assert_eq!(limits.persisted, Persisted::Nothing);
     assert_ne!(limits.persisted, Persisted::Only(Ty::Int));

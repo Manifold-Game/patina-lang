@@ -171,14 +171,42 @@ pub struct Limits {
     pub lacks: BTreeSet<Lack>,
     /// Which persisted vars it keeps.
     pub persisted: Persisted,
-    /// Whether the backend builds a wait for another mod's event (`wait
-    /// belt.carried`, `wait d.Door.opened` of a dependency's unit). It must carry
-    /// the event from the raising mod's run to the waiting call, so a backend
-    /// builds one only by saying so: false, the default, refuses every such wait as
-    /// not built (P0820), Manifold's backend among them. The generic backend says
-    /// it does; where its host can't carry the event, the wait is
-    /// [`Lack::ModEventWaits`].
-    pub mod_event_waits: bool,
+    /// Whether, and how, the backend builds a wait for another mod's event (`wait
+    /// belt.carried`, `wait d.Door.opened` of a dependency's unit). The event must
+    /// be carried from the raising mod's run to the waiting call, so a backend
+    /// builds one only by saying how ([`ModEventWaits`]); the default refuses every
+    /// such wait as not built (P0820).
+    pub mod_event_waits: ModEventWaits,
+}
+
+/// How a backend builds a wait for another mod's event ([`Limits::mod_event_waits`]):
+/// who carries the event from the raising mod's run to the waiting call, which
+/// settles the name the wait listens for.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ModEventWaits {
+    /// It doesn't: every such wait is refused as not built (P0820).
+    #[default]
+    NotBuilt,
+    /// The backend carries the event: the raising mod's run sends each event it
+    /// tells other mods on, under the event's name across mods
+    /// ([`crate::items::mod_event_name`], `belts::Belt.carried`), and the wait
+    /// listens for that name. The generic backend; where its host can't carry the
+    /// send, the wait is [`Lack::ModEventWaits`].
+    Sent,
+    /// The host carries the event: it wakes a dependent's paused call on a
+    /// dependency's `pub` event itself, as it hands the raise to the dependent's
+    /// handlers, so the wait names the raise as the raising mod keys it
+    /// ([`crate::items::raise_name_in`], `belts:belt.carried`). A host whose task
+    /// system wakes a paused call on another mod's raise, as Manifold's engine does
+    /// (`tasks.pause-on`).
+    Raised,
+}
+
+impl ModEventWaits {
+    /// Whether the backend builds the wait at all.
+    pub fn built(self) -> bool {
+        self != Self::NotBuilt
+    }
 }
 
 impl Limits {

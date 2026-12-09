@@ -6,6 +6,7 @@ use std::sync::Arc;
 use patina_backend::HostBackend;
 use patina_host::{HostBundle, WitSources};
 use patina_link::generic::GenericBackend;
+use patina_sema::limits::ModEventWaits;
 use patina_toy::ToyHost;
 
 /// The toy's `guest.mods` lines that carry events between mods.
@@ -30,18 +31,18 @@ pub fn toy_without(lines: &str) -> Arc<dyn HostBackend> {
     Arc::new(backend)
 }
 
-/// The toy's backend, saying it builds no wait for another mod's event
-/// ([`patina_sema::limits::Limits::mod_event_waits`] false): what a backend that
-/// doesn't, Manifold's, gives the checker.
-pub fn toy_without_mod_event_waits() -> Arc<dyn HostBackend> {
-    Arc::new(NoModEventWaits(ToyHost.backend()))
+/// The toy's backend, saying it builds a wait for another mod's event as `how`
+/// says ([`patina_sema::limits::Limits::mod_event_waits`]): what a backend that
+/// builds none, or one whose host carries the raise itself, gives the checker.
+pub fn toy_with_mod_event_waits(how: ModEventWaits) -> Arc<dyn HostBackend> {
+    Arc::new(WithModEventWaits(ToyHost.backend(), how))
 }
 
-/// [`toy_without_mod_event_waits`]: the toy's backend, its prelude's limits less
-/// waits for another mod's event.
-struct NoModEventWaits(Arc<GenericBackend>);
+/// [`toy_with_mod_event_waits`]: the toy's backend, its prelude's limits saying how
+/// a wait for another mod's event is built.
+struct WithModEventWaits(Arc<GenericBackend>, ModEventWaits);
 
-impl HostBackend for NoModEventWaits {
+impl HostBackend for WithModEventWaits {
     fn id(&self) -> &str {
         self.0.id()
     }
@@ -52,7 +53,7 @@ impl HostBackend for NoModEventWaits {
 
     fn prelude(&self) -> patina_sema::HostPrelude {
         let mut p = self.0.prelude();
-        p.limits.mod_event_waits = false;
+        p.limits.mod_event_waits = self.1;
         p
     }
 

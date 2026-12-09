@@ -39,7 +39,7 @@ pub use interface::Interface;
 pub use items::{
     Assets, Audience, Const, FileItems, FnSig, Got, HandlerSig, Held, Holder, ItemCx, SOURCE,
     SettingSig, TIMER_VAR, UnitSig, UpgradeSig, VarSig, file_items, host_event_name,
-    mod_event_name, raise_name, timer_body_name, timer_task_var,
+    mod_event_name, raise_name, raise_name_in, timer_body_name, timer_task_var,
 };
 pub use kinds::{KindId, UnitExt};
 pub use patina_host::roles::{AssetRole, GlobalRole, SavedKindRole, TypeRole};

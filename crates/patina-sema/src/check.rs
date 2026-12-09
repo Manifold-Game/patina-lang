@@ -15833,11 +15833,11 @@ impl Cx<'_> {
             _ => None,
         };
         let (w, gives, owner) = found?;
-        // Another mod's event: waited for by the name it crosses between mods
-        // under, where the backend builds such a wait ([`Cx::mod_event_wait`]).
+        // Another mod's event: waited for by the name the backend's carrier of it
+        // gives it, where the backend builds such a wait ([`Cx::mod_event_wait`]).
         if let Some(c) = owner
             && let Some(module) = &c.foreign
-            && self.cx.prelude.limits.mod_event_waits
+            && self.cx.prelude.limits.mod_event_waits.built()
         {
             return Some(self.mod_event_wait(w, gives, module, &c.name, e));
         }
@@ -15871,10 +15871,12 @@ impl Cx<'_> {
         Some(Ok((w, gives)))
     }
 
-    /// A wait for event `w` of `unit`, another mod's (`module`'s) unit: named as the
-    /// event crosses between mods ([`crate::items::mod_event_name`]), which the
-    /// raising mod's run sends it on and the dependent's wait listens for; refused
-    /// where the host carries no event between mods to a paused call
+    /// A wait for event `w` of `unit`, another mod's (`module`'s) unit, named by
+    /// what carries the event to it ([`crate::limits::ModEventWaits`]): as it
+    /// crosses between mods ([`crate::items::mod_event_name`]), which the raising
+    /// mod's run sends it on, or as the raising mod raises it
+    /// ([`crate::items::raise_name_in`]), which the host wakes the wait on.
+    /// Refused where the host carries no event between mods to a paused call
     /// ([`crate::limits::Lack::ModEventWaits`]).
     fn mod_event_wait(
         &mut self,
@@ -15886,7 +15888,12 @@ impl Cx<'_> {
     ) -> Result<(EventWait, Ty), ()> {
         // A raise's name ends in its event's (`game:belt.carried`).
         let event = w.name.rsplit('.').next().unwrap_or_default().to_string();
-        let name = crate::items::mod_event_name(module, unit, &event);
+        let name = match self.cx.prelude.limits.mod_event_waits {
+            crate::limits::ModEventWaits::Raised => {
+                crate::items::raise_name_in(self.cx.prelude, module, unit, &event)
+            }
+            _ => crate::items::mod_event_name(module, unit, &event),
+        };
         w.decoder.clone_from(&name);
         w.name = name;
         match self.lacks(crate::limits::Lack::ModEventWaits, e.range(), &e.0.text()) {

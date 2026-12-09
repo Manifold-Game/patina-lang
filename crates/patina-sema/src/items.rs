@@ -1978,8 +1978,21 @@ pub fn placed_things(prelude: &HostPrelude, units: &mut [UnitSig]) {
 /// (`game:door.opened`), the namespace the one the mod keys what it declares in
 /// [K1]. A backend that wakes paused calls on events names a raise by it.
 pub fn raise_name(prelude: &crate::HostPrelude, unit: &str, event: &str) -> String {
-    let module = prelude.key_ns(&prelude.module);
-    format!("{module}:{}.{event}", snake(unit))
+    raise_name_in(prelude, &prelude.module, unit, event)
+}
+
+/// The name an event of `module`'s unit `unit` is raised under, as that mod keys
+/// it: [`raise_name`] in `module`'s namespace (`belts:belt.carried` for `belts`'
+/// `Belt`). A wait for a dependency's event listens for it where the host itself
+/// wakes a dependent's paused call on the raise
+/// ([`crate::limits::ModEventWaits::Raised`]).
+pub fn raise_name_in(
+    prelude: &crate::HostPrelude,
+    module: &str,
+    unit: &str,
+    event: &str,
+) -> String {
+    format!("{}:{}.{event}", prelude.key_ns(module), snake(unit))
 }
 
 /// The name another mod's event crosses between mods under, as its id and as the

@@ -107,7 +107,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use patina_backend::{HostBackend, LinkInput, Linked, PartKinds, PreludeSource, SavedPart};
 use patina_host::{BindingId, HostBundle};
-use patina_sema::limits::{Lack, Limits, Persisted};
+use patina_sema::limits::{Lack, Limits, ModEventWaits, Persisted};
 use patina_sema::{HostPrelude, UnitSig};
 use wit_parser::{Resolve, WorldId};
 
@@ -318,8 +318,8 @@ pub(super) struct Declared<'a> {
 /// trait without `guest.mods.things`, hearing another mod's event without
 /// `guest.mods.raise`, and calling another mod's function that waits, or waiting
 /// for another mod's event, without `guest.tasks.signals` (the latter also without
-/// `guest.mods.raise`). It builds waits for another mod's event
-/// ([`Limits::mod_event_waits`]). The checker refuses each where it is written,
+/// `guest.mods.raise`). It builds waits for another mod's event, carrying the
+/// event itself ([`ModEventWaits::Sent`]). The checker refuses each where it is written,
 /// so none reaches [`link`] as its refusal.
 pub(super) fn limits(d: &Declared<'_>) -> Limits {
     let mut lacks: BTreeSet<Lack> = [Lack::KeptVars].into();
@@ -378,7 +378,7 @@ pub(super) fn limits(d: &Declared<'_>) -> Limits {
     Limits {
         lacks,
         persisted,
-        mod_event_waits: true,
+        mod_event_waits: ModEventWaits::Sent,
     }
 }
 

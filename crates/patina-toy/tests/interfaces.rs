@@ -13,6 +13,7 @@ use std::sync::Arc;
 use patina_backend::{HostBackend, ShapeLedger};
 use patina_db::{Db, check_interface};
 use patina_sema::interface::{Interface, marks};
+use patina_sema::limits::ModEventWaits;
 use patina_toy::ToyHost;
 
 fn backend() -> Arc<dyn HostBackend> {
@@ -276,13 +277,67 @@ fn a_wait_for_another_mods_event_is_the_hosts_to_allow() {
             "{found:?}"
         );
     }
-    // A backend that doesn't say it builds the wait (Manifold's) refuses it as not
-    // built, whatever its host carries.
-    let found = dependent_on(support::toy::toy_without_mod_event_waits(), belts, door);
+    // A backend that doesn't say it builds the wait refuses it as not built,
+    // whatever its host carries.
+    let found = dependent_on(
+        support::toy::toy_with_mod_event_waits(ModEventWaits::NotBuilt),
+        belts,
+        door,
+    );
     assert!(
         found.len() == 2 && found.iter().all(|f| f.starts_with("P0820")),
         "{found:?}"
     );
+}
+
+#[test]
+fn a_wait_for_another_mods_event_is_named_by_what_carries_it() {
+    // The generic backend carries the event itself, under its name across mods; a
+    // host that wakes a dependent's paused call on the raise (Manifold's engine)
+    // has the wait name the raise as its raising mod keys it.
+    let (belts, door) = (
+        "pub actor Belt {
+    pub event carried(load: int)
+}
+",
+        "actor Door {
+    needs belt: Belt
+    var seen = 0
+
+    fn watch() {
+        seen += wait belt.carried
+    }
+}
+",
+    );
+    for (how, name, not) in [
+        (
+            ModEventWaits::Sent,
+            "belts::Belt.carried",
+            "belts:belt.carried",
+        ),
+        (
+            ModEventWaits::Raised,
+            "belts:belt.carried",
+            "belts::Belt.carried",
+        ),
+    ] {
+        let data = format!("{FOREIGN}{belts}");
+        let mut db = Db::new(support::toy::toy_with_mod_event_waits(how));
+        db.set_interfaces(vec![
+            Interface::read_section("belts", data.as_bytes()).unwrap(),
+        ]);
+        db.set_file("scripts/door.pta", door.to_string());
+        db.set_keep_analysis(true);
+        let built = db.check("door", &ShapeLedger::default());
+        assert!(!built.has_errors(), "{how:?}: {:?}", built.diagnostics);
+        let analysis = db.analysis().expect("the check's analysis");
+        let bodies = format!("{:?}", analysis.bodies);
+        assert!(
+            bodies.contains(&format!("{name:?}")) && !bodies.contains(&format!("{not:?}")),
+            "{how:?} waits for `{name}`"
+        );
+    }
 }
 
 #[test]

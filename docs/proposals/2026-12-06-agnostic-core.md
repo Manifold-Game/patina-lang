@@ -6293,3 +6293,38 @@ an uncommitted `tools/link-core.sh`, removed after, `Cargo.lock` put back):
   before trapped or gave P0813. Run it with the Manifold pin above.
 - **Bevy can't reach another mod's script on another entity** (above). That is a Bevy
   host change, outside this stage.
+
+### Stage 36 (core part): a wait for another mod's event, named by what carries it (2026-12-08)
+
+Manifold's stage 36 builds the wait stage 35 left refused there (P0820). Manifold's engine
+already wakes a dependent's paused call on a dependency's `pub` raise (`tasks.pause-on`,
+crossmod-1 E1), by the raise's own key: `<namespace>:<unit>.<event>`, as the raising mod
+keys it. The generic backend's name across mods (`<mod>::<Unit>.<event>`) is a key no
+Manifold raise has. So the name a wait listens for is the backend's to say.
+
+- `Limits::mod_event_waits` is now `ModEventWaits` (`patina_sema::limits`), not a bool:
+  `NotBuilt` (the default, P0820), `Sent` (the backend carries the event and names it
+  across mods: the generic backend, so nothing of it moves) or `Raised` (the host wakes
+  the call on the raise, named by `items::raise_name_in`, the raising mod's namespace:
+  Manifold). `ModEventWaits::built` says whether either builds it.
+- `items::raise_name_in(prelude, module, unit, event)`: `raise_name` in another mod's
+  namespace; `raise_name` is it for the mod being built.
+- The checker's `mod_event_wait` names the wait by the variant. `Lack::ModEventWaits`
+  is asked either way (a backend whose host carries nothing still says so).
+- Tests: the toy's support takes a `ModEventWaits` (`toy_with_mod_event_waits`, which
+  replaces `toy_without_mod_event_waits`); `interfaces.rs` gains
+  `a_wait_for_another_mods_event_is_named_by_what_carries_it` (`Sent` and `Raised`
+  name the wait as each says); `generic_limits` asserts `Sent`.
+- Docs: `waits-and-tasks.md` and P0820's entry say Manifold builds the wait on its
+  engine's wake, and refuses the other three cases.
+
+**Call:** the naming rides on the limits' one fact, who carries the event, rather than a
+dialect hook or Manifold rewriting typed bodies: the same answer settles whether the wait
+is built and what it listens for, and a host reads it from data, as it reads the rest of
+its limits.
+
+**Verification:** `cargo test --workspace --no-fail-fast` once: 610 passed, 0 failed, 1
+ignored (stage 35's 608, this stage's naming test, and one more counted since); clippy
+`-D warnings` (`--all-targets`) on patina-sema, -link and -toy; `cargo fmt --all`;
+`split_tests --check`; `git diff --check`: clean. Manifold's side (its pin, its tests,
+the oracle) is in its `docs/proposals/2026-12-08-mod-event-waits.md`.

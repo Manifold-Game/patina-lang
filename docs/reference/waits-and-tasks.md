@@ -92,8 +92,10 @@ event on when it ends, as it tells the mods that hear it, and the host wakes the
 a run of its own; so a wait hears what is sent after it began, including an event raised
 by a call it made just before, in its own run. It needs a host that carries events
 between mods and answers between runs (`guest.mods.raise`, `guest.tasks.signals`;
-otherwise P0981), and a backend that builds it: the generic backend's do, and
-Manifold's refuses it (P0820), where a handler hears the event instead.
+otherwise P0981), and a backend that builds it: the generic backend's do. Manifold's
+builds it on its engine's own wake, which hands a dependency's `pub` raise to the
+dependent's paused call as it does to its handlers; see its reference. A backend that
+builds neither refuses it (P0820), where a handler hears the event instead.
 
 ```patina mod=belts id=belts
 pub actor Belt {
