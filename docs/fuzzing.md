@@ -130,16 +130,22 @@ it is in `target/fuzz/last-<test>.pta`, written before each case.
 
 ## Findings
 
-What the campaigns found that stays as it is, with a reproducer:
+What the campaigns found, and how each was settled; each keeps its reproducer as a
+plain test:
 
-- **A list of items that take no bytes reads its whole length.** `Vec<()>` (or a list
-  of an empty struct) read from a length of 2^64 − 1 and nothing after reads that many
-  items one by one, which never ends in practice: the specification lets an item take
-  no bytes, so the length can't be checked against what is left. Reproducer:
+- **A list of items that take no bytes read its whole length** (fixed, stage 32).
+  `Vec<()>` (or a list of an empty struct) read from a length of 2^64 − 1 and nothing
+  after read that many items one by one, which never ended. The specification now says
+  a list's item takes a byte or more, so a reader refuses a length longer than the bytes
+  left (`Reader::length`, `End`), and Patina hands no list of a struct with no fields to
+  another mod (P0215). `tests/wire.rs` reads `Vec<()>` and `Vec<Empty>` with the rest,
+  and `a_list_of_nothing_reads_no_further_than_its_bytes` keeps the reproducer:
   `patina_wire::from_bytes::<Vec<()>>(&[0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
-  0xff, 0xff, 0x01])`. No Patina type has such a list today (`nothing` is no list's
-  item), so `tests/wire.rs` leaves those two types out.
-- **`Coins.zero` outside a var's start says "there is nothing called `Coins` here"
-  (P0203)**, where the reference names P0701 for it (`docs/reference/unique.md`):
-  `return Coins.zero` in a function of a mod that declares `pub stock Coins`. The
-  ledger's generator writes `Coins.mint(0, reason: "none")` instead.
+  0xff, 0xff, 0x01])`.
+- **`Coins.zero` outside a var's start said "there is nothing called `Coins` here"
+  (P0203)**, where the reference names P0701 (`docs/reference/unique.md`): `return
+  Coins.zero` in a function of a mod that declares `pub stock Coins`. Fixed by D34
+  (`cea4799c`): it is P0701, with what to write instead. The toy's mistakes
+  `zero_in_code` and `zero_returned` keep both forms. `Coins.zero` stays an error in
+  code, so the ledger's generator still writes `Coins.mint(0, reason: "none")` for an
+  empty amount.

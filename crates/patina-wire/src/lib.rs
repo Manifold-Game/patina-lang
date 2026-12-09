@@ -20,7 +20,7 @@
 //! | `nothing` | `()` | no bytes |
 //! | a struct | `#[derive(Wire)] struct` | its fields in order |
 //! | an enum | `#[derive(Wire)] enum` | its case's position, then that case's values |
-//! | `[T]` | `Vec<T>` | length, then each item |
+//! | `[T]` | `Vec<T>` | length, then each item (a `T` that takes a byte or more) |
 //! | `[K: V]` | `BTreeMap<K, V>` | length, then each key and its value |
 //! | `T?` | `Option<T>` | a tag byte, then the value; none for an enum without values (see [`NONE_CASE`]) |
 //!

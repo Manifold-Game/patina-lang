@@ -69,6 +69,13 @@ knows the type from the signature.
 
 Rows nest: a list of optional ints, `[1, none]` as `[int?]`, is `02 01 02 00`.
 
+A list's item takes a byte or more. A type whose values take none (`nothing`, a struct
+with no fields, or one whose fields are all such) is no list's item, so the items of a
+list never outnumber the bytes after its length; a map's key always takes a byte. A
+Patina mod can't hand such a list to another mod (the checker refuses it where the
+value would cross), and a reader refuses one ([Reading](#reading)), so a read is
+bounded by the bytes it is given.
+
 A Rust type stands for each row as the `patina-wire` crate's table says: `i64` for
 `int`, `f64` for `float`, `String`, `Vec<T>`, `BTreeMap<K, V>`, `Option<T>`, and
 `#[derive(Wire)]` structs and enums, whose declaration order is the order here.
@@ -181,6 +188,9 @@ A reader:
 - reads a bool or a tag byte other than `00` as true (Patina's reader does; the crate
   does too). A writer writes `00` or `01`.
 - refuses an enum's case past its last case (the crate: `UnknownCase`).
+- refuses a length longer than the bytes left after it, of a text, a list or a map
+  (the crate: `End`): a text's bytes, a list's items and a map's entries each take a
+  byte or more.
 - reads text as UTF-8; Patina writes only UTF-8.
 - may refuse a map that names one key twice (the crate does, `DuplicateKey`).
 - may refuse bytes left after the last value (the crate's `from_bytes` does).

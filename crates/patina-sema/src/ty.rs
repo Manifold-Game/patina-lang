@@ -827,6 +827,21 @@ impl Ty {
         )
     }
 
+    /// Whether a value of this type takes no bytes in the value encoding
+    /// (`docs/reference/value-encoding.md`): `nothing`, a host type carried as
+    /// nothing, and a struct whose fields all take none (one with no fields). Such a
+    /// type is no list's item where a list crosses between mods: a reader bounds a
+    /// list's items by the bytes after its length.
+    pub fn takes_no_bytes(self) -> bool {
+        match self {
+            Ty::Unit => true,
+            Ty::Host(h) => h.repr == Repr::Unit,
+            Ty::Struct(s) => s.fields.iter().all(|(_, t)| t.takes_no_bytes()),
+            Ty::Opt(t) if t.has_niche() => t.takes_no_bytes(),
+            _ => false,
+        }
+    }
+
     /// Whether `none` of `T?` is a value `T` never takes (a task id of 0, an enum
     /// case of -1, a placed thing's id of 0), so `T?` is carried as a `T`. Any other
     /// optional carries whether it is there first [F1].

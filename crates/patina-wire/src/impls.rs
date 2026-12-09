@@ -88,7 +88,9 @@ impl<T: Wire> Wire for Option<T> {
     }
 }
 
-/// `[T]`: its length, then each item.
+/// `[T]`: its length, then each item. An item takes a byte or more: `()`, and a
+/// struct with no fields, are no list's items (a list of them longer than the bytes
+/// after its length doesn't read, [`Reader::length`]).
 impl<T: Wire> Wire for Vec<T> {
     fn encode(&self, w: &mut Writer) {
         w.length(self.len());
@@ -97,10 +99,9 @@ impl<T: Wire> Wire for Vec<T> {
         }
     }
     fn decode(r: &mut Reader<'_>) -> Result<Self, Error> {
+        // At most the bytes left: each item takes a byte or more ([`Reader::length`]).
         let n = r.length()?;
-        // An item takes a byte or more but for `nothing`: never reserve past what
-        // the bytes could hold.
-        let mut out = Vec::with_capacity(n.min(r.remaining()));
+        let mut out = Vec::with_capacity(n);
         for _ in 0..n {
             out.push(T::decode(r)?);
         }

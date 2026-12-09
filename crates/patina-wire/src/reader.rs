@@ -106,11 +106,16 @@ impl<'a> Reader<'a> {
         u32::try_from(self.varint()?).map_err(|_| Error::OutOfRange)
     }
 
-    /// A length. One longer than what is left can't be a text's, and is
-    /// [`Error::End`] there; a list's items may take no bytes, so a list reads its
-    /// items one by one.
+    /// A length: a text's bytes, a list's items or a map's entries. Each takes a
+    /// byte or more (the specification lets no type that takes none be a list's
+    /// item, and a map's key always takes one), so a length longer than the bytes
+    /// left is [`Error::End`], and no read of a list loops past its bytes.
     pub fn length(&mut self) -> Result<usize, Error> {
-        usize::try_from(self.varint()?).map_err(|_| Error::OutOfRange)
+        let n = usize::try_from(self.varint()?).map_err(|_| Error::OutOfRange)?;
+        if n > self.remaining() {
+            return Err(Error::End);
+        }
+        Ok(n)
     }
 
     /// An optional value's tag: one byte, any but 0 meaning the value follows.

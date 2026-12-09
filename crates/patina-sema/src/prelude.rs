@@ -1105,8 +1105,9 @@ impl HostPrelude {
             Ty::Opt(t) => self.crosses_as(*t, text),
             // A list or a map of what crosses, each side building its own rows
             // [crossmod-1]; a list of entities at an entity row's width
-            // [lists-seams S1].
-            Ty::List(t) => self.crosses_as(*t, text),
+            // [lists-seams S1]. Not a list of items that take no bytes: a reader
+            // bounds a list's items by the bytes after its length (value encoding).
+            Ty::List(t) => !t.takes_no_bytes() && self.crosses_as(*t, text),
             Ty::Map(kv) => self.crosses_as(kv.0, text) && self.crosses_as(kv.1, text),
             _ => false,
         }
@@ -1154,7 +1155,7 @@ impl HostPrelude {
             || matches!(ty, Ty::Opt(t) if matches!(*t, Ty::Thing(_)))
             || matches!(ty, Ty::Conserved(_))
             || ty.is_unique_host()
-            || matches!(ty, Ty::List(t) if in_rows(*t))
+            || matches!(ty, Ty::List(t) if in_rows(*t) && !t.takes_no_bytes())
             || matches!(ty, Ty::Map(kv) if in_rows(kv.0) && in_rows(kv.1))
             // Such a list or map that may be missing (X4 batch).
             || matches!(ty, Ty::Opt(t) if matches!(*t, Ty::List(_) | Ty::Map(_)) && self.travels_as(*t, text))

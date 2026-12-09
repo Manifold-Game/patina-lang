@@ -110,9 +110,11 @@ const LAWS: &[(&str, Law)] = &[
     ("Unnamed", law::<Unnamed>),
     ("Level", law::<Level>),
     ("Never", law::<Never>),
-    // Not `Vec<()>` or `Vec<Empty>`: a list of items that take no bytes reads its
-    // length's worth of them one by one, as the specification says, and ten bytes of
-    // length are 2^64 of them (docs/fuzzing.md, "Findings").
+    // Lists of items that take no bytes, which no list may hold: a length past the
+    // bytes left doesn't read, so these read at most what the bytes hold
+    // (`a_list_of_nothing_reads_no_further_than_its_bytes`).
+    ("Vec<()>", law::<Vec<()>>),
+    ("Vec<Empty>", law::<Vec<Empty>>),
 ];
 
 /// The reader's primitives in any order on any bytes: none panics, and the reader
@@ -291,6 +293,30 @@ fn the_wire_readers_never_crash() {
         check,
         smaller,
         show,
+    );
+}
+
+/// The finding the campaign made (docs/fuzzing.md, "Findings"): a list of items that
+/// take no bytes, read from a length of 2^64 − 1 and nothing after, read that many
+/// items one by one, which never ended. A length past the bytes left is refused, so
+/// the read stops at once; a list of none still reads.
+#[test]
+fn a_list_of_nothing_reads_no_further_than_its_bytes() {
+    let huge = [0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x01];
+    assert_eq!(from_bytes::<Vec<()>>(&huge), Err(patina_wire::Error::End));
+    assert_eq!(
+        from_bytes::<Vec<Empty>>(&[0x02]),
+        Err(patina_wire::Error::End)
+    );
+    assert_eq!(from_bytes::<Vec<()>>(&[0x00]), Ok(Vec::new()));
+    // A length is at most the bytes left, for a list of anything.
+    assert_eq!(
+        from_bytes::<Vec<bool>>(&[0x03, 1, 0]),
+        Err(patina_wire::Error::End)
+    );
+    assert_eq!(
+        from_bytes::<Vec<bool>>(&[0x02, 1, 0]),
+        Ok(vec![true, false])
     );
 }
 
