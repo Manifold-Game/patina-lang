@@ -80,9 +80,10 @@ pub const THINGS_NEAR: &str = "patina.generic.things_near";
 /// doesn't serve traps.
 pub const SERVE: &str = "patina.generic.serve";
 
-/// A unit's id: the hash of `<mod>::<Unit>`, the mod named by its id.
+/// A unit's id: the hash of its identity, `<mod>::<Unit>`, the mod named by its id
+/// ([`patina_sema::unit_identity`], [`super::UnitNames`]).
 pub fn unit_id(mod_id: &str, unit: &str) -> u64 {
-    fnv(&format!("{mod_id}::{unit}"))
+    fnv(&patina_sema::unit_identity(mod_id, unit))
 }
 
 /// A unit's offer: the value a thing of it carries, so the id the host lists it by

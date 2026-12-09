@@ -4,7 +4,9 @@
 //!
 //! Lowering calls `patina.query.unit.<Unit>(region, within, x, y, z) -> (rows, n)`
 //! for each, `region` 1 when the code names a place; this module provides it for
-//! each unit the mod's code finds, over the two imports. The host answers handles;
+//! each unit the mod's code finds, over the two imports, which name the unit by its
+//! identity (`bells::Bell`, [`super::UnitNames`]), however the code wrote it. The
+//! host answers handles;
 //! each becomes an entity's row of the list (its handle, its lasting id, which a
 //! generic host's handle is, and no player). A host of singletons finds carriers
 //! too: its units' one copy is on the carriers it lists, which code may count, keep
@@ -23,6 +25,7 @@ use patina_ir::{
 use patina_wasm::abi::CoreSig;
 use wit_parser::Resolve;
 
+use super::UnitNames;
 use crate::scan;
 
 /// The prefix of the entries lowering calls to find a unit's carriers.
@@ -74,12 +77,14 @@ pub(super) fn found(m: &Module) -> Vec<String> {
 }
 
 /// What `m`'s code finds (`units`, [`found`]), made: each unit's entry and the
-/// glue under them, and the imports. Refused when the code finds a way the host
-/// doesn't: every carrier without `all`, by distance without `near`.
+/// glue under them, and the imports, each unit named to the host by its identity
+/// in `names`. Refused when the code finds a way the host doesn't: every carrier
+/// without `all`, by distance without `near`.
 pub(super) fn functions(
     m: &mut Module,
     units: &[String],
     calls: &FindCalls,
+    names: &UnitNames,
 ) -> Result<(Vec<Function>, Vec<Import>), String> {
     if units.is_empty() {
         return Ok((Vec::new(), Vec::new()));
@@ -110,7 +115,8 @@ pub(super) fn functions(
         imports.push(n.import());
     }
     for unit in units {
-        out.push(query_fn(m, unit, plain, near));
+        let identity = names.of_held(unit)?;
+        out.push(query_fn(m, (unit, identity), plain, near));
     }
     Ok((out, imports))
 }
@@ -178,12 +184,13 @@ fn list_glue(name: &str, sig: &CoreSig, params: usize) -> Function {
 
 /// `patina.query.unit.<Unit>(region, within, x, y, z) -> (rows, n)`: the unit's
 /// carriers near the place when `region` is 1 ([`NEAR`]), else every one ([`ALL`]).
-/// `plain` and `near` say which of the two the module calls at all.
-fn query_fn(m: &mut Module, unit: &str, plain: bool, near: bool) -> Function {
+/// The unit is named as the mod holds it (`chimes.Bell`) and as the host knows it,
+/// by its identity (`chimes::Bell`). `plain` and `near` say which of the two the
+/// module calls at all.
+fn query_fn(m: &mut Module, (unit, identity): (&str, &str), plain: bool, near: bool) -> Function {
     let params = vec![ValTy::I32, ValTy::F64, ValTy::F64, ValTy::F64, ValTy::F64];
     let mut b = FnBuilder::new(format!("{QUERY}{unit}"), params, vec![ValTy::I32; 2]);
-    let d = m.data(unit.as_bytes().to_vec());
-    let (name, len) = (Operand::Data(d), i32c(unit.len() as i32));
+    let (name, len) = super::identity::data(m, identity);
     let (rows, n) = (b.local(ValTy::I32), b.local(ValTy::I32));
     let found = |b: &mut FnBuilder, r: Vec<Local>| {
         b.assign(rows, Expr::Op(l(r[0])));

@@ -43,13 +43,14 @@ pub fn compile(analysis: &patina_db::Analysis) -> Result<ModCode, String> {
     })
 }
 
-/// Each node's handle and the parts it carries, by name, in the order made: shared
-/// with the find hook, which a node taken away leaves.
+/// Each node's handle and the parts it carries, by identity (`bells::Bell`), in the
+/// order made: shared with the find hook, which a node taken away leaves.
 pub type Named = Rc<RefCell<Vec<(u64, BTreeSet<String>)>>>;
 
-/// `world.all(Unit)` answered from `nodes`: every node that carries the unit, in
-/// the order they were made, a row of [`patina_ir::ENTITY_BYTES`] each (its handle,
-/// its lasting id, which is its handle, and no generation).
+/// `world.all(Unit)` answered from `nodes`: every node that carries the unit, named
+/// by its identity as the link names it to the host, in the order they were made, a
+/// row of [`patina_ir::ENTITY_BYTES`] each (its handle, its lasting id, which is its
+/// handle, and no generation).
 pub fn find(nodes: Named) -> FindHook {
     Box::new(
         move |name: &str, _args: &[Val], mem: &mut Memory, heap: &mut u32| {
@@ -108,10 +109,7 @@ impl<'c> NetInterp<'c> {
                 .collect::<Result<BTreeSet<_>, String>>()?;
             placed.push((*h, parts));
         }
-        let named = (nodes.iter())
-            .map(|(h, cs)| (*h, cs.iter().map(|(_, name)| name.clone()).collect()))
-            .collect();
-        let named = Rc::new(RefCell::new(named));
+        let named = Rc::new(RefCell::new(program.node_identities()?));
         let router = program.router(0)?;
         let mut mods =
             InterpMods::on_carriers(&first, router, &placed, &profile(), find(named.clone()))?;

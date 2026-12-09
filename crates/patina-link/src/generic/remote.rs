@@ -64,6 +64,7 @@ use patina_ir::{
 };
 use patina_sema::UnitSig;
 
+use super::UnitNames;
 use super::keep::{self, Keeping, Record, Scope, Tasks};
 use super::paused::Paused;
 use crate::{guards, scan};
@@ -87,6 +88,9 @@ pub(super) struct Reach<'a> {
     /// Calls onto another carrier go through the host, whose call ABI makes their
     /// entries (the module docs).
     pub through_host: bool,
+    /// Each unit the code names, by its identity: how the host is asked whether a
+    /// carrier has one.
+    pub names: &'a UnitNames,
 }
 
 /// The entries `m`'s code calls of other handles' units, made. Nothing when its code reaches no other handle. Refused, with the reason,
@@ -132,11 +136,11 @@ pub(super) fn functions(m: &mut Module, r: &Reach<'_>) -> Result<Vec<Function>, 
             ));
         }
         if called.frames {
-            out.extend(keep::flush_fns(m, record, r.units, r.paused));
+            out.extend(keep::flush_fns(m, (record, r.names), r.units, r.paused));
         }
     }
     for name in &called.has {
-        out.push(has_fn(m, name));
+        out.push(has_fn(m, name, r.names.of_held(name)?));
     }
     for q in &called.bulk {
         let (_, f) = callee(m, r.units, q)?;
@@ -376,10 +380,11 @@ pub(super) fn kept_carrier_fns(m: &Module) -> Vec<Function> {
 }
 
 /// `patina.has.<Unit>(handle) -> bool`: whether the host holds the unit's state for
-/// the handle, as `guest.instances.load` answers.
-fn has_fn(m: &mut Module, unit: &str) -> Function {
+/// the handle, as `guest.instances.load` answers, asked by the unit's identity
+/// (`chimes::Bell` of a unit the mod holds as `chimes.Bell`).
+fn has_fn(m: &mut Module, unit: &str, identity: &str) -> Function {
     let mut b = FnBuilder::new(format!("{HAS}{unit}"), vec![ValTy::I64], vec![ValTy::I32]);
-    let (name, len) = data(m, unit);
+    let (name, len) = super::identity::data(m, identity);
     let handle = l(b.param(0));
     let r = b.call_fn(keep::LOAD, vec![name, len, handle], &[ValTy::I32; 3]);
     b.ret(vec![l(r[0])]);
@@ -435,10 +440,4 @@ fn each(b: &mut FnBuilder, n: Local, body: impl FnOnce(&mut FnBuilder, Local)) {
         b.assign(i, Expr::Bin(BinOp::Add, ValTy::I32, l(i), i32c(1)));
         b.emit(Inst::Br(0));
     });
-}
-
-/// A unit's name, as data of the module.
-fn data(m: &mut Module, name: &str) -> (Operand, Operand) {
-    let d = m.data(name.as_bytes().to_vec());
-    (Operand::Data(d), i32c(name.len() as i32))
 }

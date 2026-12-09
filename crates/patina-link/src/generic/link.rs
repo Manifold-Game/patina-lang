@@ -16,7 +16,8 @@ use super::keep::{self, Keeping, Tasks};
 use super::paused::{self, Paused};
 use super::releases::{self, Releases};
 use super::{
-    DEBUG_SECTION, GenericBackend, calls, find, guest, ledger, remote, transactions, undo,
+    DEBUG_SECTION, GenericBackend, UnitNames, calls, find, guest, ledger, remote, transactions,
+    undo,
 };
 use crate::{abi, frames, rewrite, scan, start};
 
@@ -59,7 +60,9 @@ pub(super) fn link(be: &GenericBackend, input: &LinkInput<'_>) -> Result<Linked,
     guest::check_persisted(units, be.guest.persist.as_ref())?;
     crate::state::check(units, be.ledger.is_some())?;
     let releases = Releases::of(input, be.releasing());
-    let keeping = Keeping::of(be, &mut m, &releases);
+    // Each unit the code names, as the host knows it: by its identity.
+    let names = UnitNames::of(input.mod_id, units, input.foreign);
+    let keeping = Keeping::of(be, &mut m, &releases, &names);
     let layouts: Vec<FrameLayout> = units.iter().map(frame::layout).collect();
     let lowered: Vec<&Lowered> = input.bodies.iter().map(|(_, _, lw)| *lw).collect();
     let mut entries = Vec::new();
@@ -209,12 +212,13 @@ pub(super) fn link(be: &GenericBackend, input: &LinkInput<'_>) -> Result<Linked,
         paused: paused.as_ref(),
         frames: FRAMES,
         through_host: carriers,
+        names: &names,
     };
     let reached = remote::functions(&mut m, &reach)?;
     m.functions.extend(reached);
     // What code finds of carriers.
     let found = find::found(&m);
-    let (finds, imports) = find::functions(&mut m, &found, &be.find)?;
+    let (finds, imports) = find::functions(&mut m, &found, &be.find, &names)?;
     m.functions.extend(finds);
     m.imports.extend(imports);
     let run = Around {

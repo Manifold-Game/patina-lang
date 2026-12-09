@@ -9,14 +9,14 @@
 //! against the interfaces of the mods before it that it uses; a program of several
 //! mods has one version of each.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use patina_backend::{HostBackend, Linked, ShapeLedger};
 use patina_db::{Analysis, Db};
 use patina_link::generic::GenericLinked;
 use patina_link::generic::calls::{CallTable, Router};
-use patina_sema::{Diagnostic, UnitSig};
+use patina_sema::{Diagnostic, UnitSig, unit_identity};
 use patina_toy::mods;
 use patina_toy::run::{NEXT_VERSION, versions};
 
@@ -177,6 +177,17 @@ impl Program {
     /// version.
     pub fn nodes(&self) -> Result<Nodes, String> {
         self.plan.carried(&self.parts(0))
+    }
+
+    /// Each node's handle, with the identities of the parts it carries
+    /// (`bells::Bell`, [`patina_sema::unit_identity`]): how the net host knows each
+    /// part, and finds and keeps it by, whichever mod's code asks and however it
+    /// wrote the part's name.
+    pub fn node_identities(&self) -> Result<Vec<(u64, BTreeSet<String>)>, String> {
+        let identity = |(m, name): (usize, String)| unit_identity(&self.mods[m].id, &name);
+        Ok((self.nodes()?.into_iter())
+            .map(|(h, cs)| (h, cs.into_iter().map(identity).collect()))
+            .collect())
     }
 
     /// The schedule of each version, the first then each a release takes up, at the

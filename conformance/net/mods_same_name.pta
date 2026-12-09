@@ -1,0 +1,53 @@
+// Three mods each have a part named `Bell`: the user's own, and a `pub` one in each
+// of two mods it uses. The bare name is the user's own; another mod's is named by
+// that mod (`bells.Bell`), found, narrowed (`Node with chimes.Bell`) and called the
+// same as the user's own. The host finds each by its mod, so no mod's `Bell` is
+// taken for another's.
+// run: node 1 bells::Bell, node 2 chimes::Bell, node 3 bells::Bell chimes::Bell user::Bell user::Counter, beats 1, call 3 user::Counter.report
+// mod bells
+pub part Bell {
+    pub var rung = 1
+
+    pub fn ring() -> int => rung
+}
+// mod chimes
+pub part Bell {
+    pub var rung = 20
+
+    pub fn ring() -> int => rung
+}
+// mod user uses bells, chimes
+part Bell {
+    var rung = 300
+
+    pub fn ring() -> int => rung
+}
+
+part Counter {
+    var total = 0
+
+    on start {
+        let own = world.all(Bell)
+        let rung = world.all(bells.Bell)
+        let chimed = world.all(chimes.Bell)
+        log.line("own {own.count}, bells {rung.count}, chimes {chimed.count}")
+        for e in own {
+            if let b: Node with Bell = e {
+                total += b.Bell.ring()
+            }
+        }
+        for e in rung {
+            if let b: Node with bells.Bell = e {
+                total += b.bells.Bell.ring()
+            }
+        }
+        for e in chimed {
+            if let c: Node with chimes.Bell = e {
+                total += c.chimes.Bell.ring()
+            }
+        }
+        log.line("rung {total}")
+    }
+
+    fn report() -> int => total
+}

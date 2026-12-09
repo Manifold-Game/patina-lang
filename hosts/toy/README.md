@@ -158,6 +158,10 @@ load: func(unit: string, handle: u64) -> option<list<u8>>;
 save: func(unit: string, handle: u64, state: list<u8>);
 ```
 
+The `unit` is the unit's identity, `<mod>::<Unit>` (`counter::Counter`): its mod's id
+and its own name there, however the script wrote it, so a host never guesses which
+mod's `Counter` is meant ([Writing a host](../../docs/hosts.md#instances)).
+
 The entry then takes the handle a run is for: `run(entry: string, handle: u64) -> s64`.
 The kind names the handle in `receivers` (`"entity": "carrier"`), so a script writes
 `entity.translate(…)`.
@@ -410,7 +414,7 @@ interpreter, wasmi and wasmtime alike (`crates/patina-toy/tests/mods.rs`); each 
   `.south`, one metre long, scaled and added.
 
 Section 6's host of instances names `find` the same way, its `all` listing every entity
-that carries the unit.
+that carries the unit, which it names by the unit's identity as `load` does.
 
 ## 12. Stocks: `ledger`
 

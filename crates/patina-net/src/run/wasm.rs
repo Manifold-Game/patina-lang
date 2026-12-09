@@ -89,7 +89,8 @@ struct Host {
     /// Each mod's site table, which a fault's site is read in.
     sites: Vec<SiteTable>,
     now: i64,
-    /// Each node's handle and the parts it carries, by name, in the order made.
+    /// Each node's handle and the parts it carries, by identity (`bells::Bell`), in
+    /// the order made: what `find.all` and `instances.load` match exactly.
     nodes: Vec<(u64, BTreeSet<String>)>,
     /// Each part's copy on each node.
     copies: BTreeMap<CopyKey, Vec<u8>>,
@@ -161,9 +162,7 @@ impl NetWasm {
             .iter()
             .map(|c| module(c))
             .collect::<Result<Vec<_>, _>>()?;
-        let nodes = (program.nodes()?.into_iter())
-            .map(|(h, cs)| (h, cs.into_iter().map(|(_, name)| name).collect()))
-            .collect();
+        let nodes = program.node_identities()?;
         let host = Host {
             lines: Vec::new(),
             fault: None,

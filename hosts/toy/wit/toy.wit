@@ -58,7 +58,8 @@ interface random {
 /// The toy has one spot, handle 0, at the origin: every actor stands on it.
 interface find {
     /// Every spot an actor of the unit `unit` stands on: what `world.all(Counter)`
-    /// finds.
+    /// finds. `unit` is the actor's identity, `<mod>::<Actor>` (`counter::Counter`),
+    /// here and in `near`.
     all: func(unit: string) -> list<u64>;
     /// The spots an actor of `unit` stands on within `within` metres of `(x, y,
     /// z)`, nearest first: what `world.all(Counter, within:, of:)` finds.

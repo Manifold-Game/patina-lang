@@ -27,6 +27,7 @@ use patina_db::Analysis;
 use patina_interp::front::{Compiled, Typed};
 use patina_interp::world::alloc;
 use patina_interp::{Memory, Trap, Val};
+use patina_link::generic::UnitNames;
 use patina_link::generic::calls::{self, CallAbi, CallTable, OwnOffers, Router};
 use patina_sema::Ty;
 
@@ -48,6 +49,9 @@ pub struct ModCode {
     pub table: CallTable,
     /// The events it tells other mods and hears from them.
     pub crossing: Crossing,
+    /// Each unit its code names, by its identity (`bells::Bell`): how the host it
+    /// runs on is asked about one, as the generic link names it.
+    pub names: UnitNames,
 }
 
 /// The events that cross between one mod and others, by the names its code waits
@@ -141,6 +145,7 @@ pub fn compile_mod_for(analysis: &Analysis, instances: bool) -> Result<ModCode, 
     c.module.functions.extend(decoders);
     let mut crossing = crossing(analysis, &c, &table);
     crossing.waits = mod_waits(&c.module, foreign);
+    let names = UnitNames::of(&analysis.mod_id, units, foreign);
     c.units.truncate(own);
     c.layouts.truncate(own);
     Ok(ModCode {
@@ -148,6 +153,7 @@ pub fn compile_mod_for(analysis: &Analysis, instances: bool) -> Result<ModCode, 
         compiled: c,
         table,
         crossing,
+        names,
     })
 }
 
@@ -202,8 +208,10 @@ fn mod_waits(m: &patina_ir::Module, foreign: &[patina_sema::UnitSig]) -> BTreeSe
     out
 }
 
-/// Answers a call nothing else does: finding carriers (`patina.query.unit.<Unit>`),
-/// as the host the worlds stand for lists them.
+/// Answers a call nothing else does: finding carriers, as the host the worlds stand
+/// for lists them. A world's `patina.query.unit.<Unit>` reaches it named by the
+/// unit's identity, `patina.query.unit.<mod>::<Unit>`, as the generic link names the
+/// unit to its host ([`UnitNames`]).
 pub type FindHook =
     Box<dyn Fn(&str, &[Val], &mut Memory, &mut u32) -> Option<Result<Vec<Val>, Trap>>>;
 
@@ -220,8 +228,8 @@ struct Mods<'c> {
     /// What an upgrade running on a released version reads of the older copy
     /// ([`release`]), by `<Unit>.<name>`.
     reads: RefCell<BTreeMap<String, release::Old>>,
-    /// Each carrier's handle, with the names of the units it carries, of every mod:
-    /// none on a host of singletons.
+    /// Each carrier's handle, with the identities of the units it carries
+    /// (`bells::Bell`), of every mod: none on a host of singletons.
     carries: Rc<BTreeMap<u64, BTreeSet<String>>>,
     /// The worlds whose copies the host keeps, on carriers: each a run about its
     /// carrier kept, as a built module's run saves its copies at its end. A copy
@@ -268,7 +276,7 @@ impl<'c> InterpMods<'c> {
                     let mut w =
                         Interp::on(&code.compiled, host.clone(), i, &code.id, &Profile::toy());
                     w.cross(&code.crossing);
-                    answer_through(&mut w, me);
+                    answer_through(&mut w, me, &code.names);
                     w.load_saved();
                     RefCell::new(w)
                 })
@@ -480,8 +488,9 @@ impl<'c> InterpMods<'c> {
     }
 }
 
-/// Each node's handle, with the names of the units it carries, of every mod: what a
-/// world's carrier check (`Node with Bell`) reads, whichever mod's code asks.
+/// Each node's handle, with the identities of the units it carries, of every mod
+/// (`bells::Bell`): what a world's carrier check (`Node with bells.Bell`) reads,
+/// whichever mod's code asks, by the unit's identity.
 fn carried_names(
     codes: &[&ModCode],
     nodes: &[(u64, BTreeSet<(usize, usize)>)],
@@ -490,7 +499,7 @@ fn carried_names(
         .map(|(h, cs)| {
             let names = cs
                 .iter()
-                .map(|(m, ci)| codes[*m].compiled.units[*ci].name.clone())
+                .map(|(m, ci)| codes[*m].names.own(&codes[*m].compiled.units[*ci]))
                 .collect();
             (*h, names)
         })
@@ -512,24 +521,36 @@ fn carrier_world<'c>(
     let mut w = Interp::on(&code.compiled, host.clone(), i, &code.id, profile);
     w.cross(&code.crossing);
     w.carried = Some(mine);
-    answer_through(&mut w, me);
+    answer_through(&mut w, me, &code.names);
     let stub = &mut w.world.m.host;
     stub.carrier = Some(handle as i64);
     let carries = carries.clone();
-    stub.has =
-        Box::new(move |unit, h| carries.get(&(h as u64)).is_some_and(|us| us.contains(unit)));
+    let names = code.names.clone();
+    stub.has = Box::new(move |unit, h| {
+        let carried = carries.get(&(h as u64));
+        (names.identity(unit)).is_some_and(|id| carried.is_some_and(|us| us.contains(id)))
+    });
     // A generic host's handle is its lasting id.
     stub.again = Some(Box::new(Some));
     w
 }
 
 /// World `w`'s calls of what its backend's link would give it answered by the mods'
-/// runner, `me`.
-fn answer_through<'c>(w: &mut Interp<'c>, me: &Weak<Mods<'c>>) {
+/// runner, `me`: a search for a unit's carriers named by the unit's identity in
+/// `names`, as the link names it to the host.
+fn answer_through<'c>(w: &mut Interp<'c>, me: &Weak<Mods<'c>>, names: &UnitNames) {
     let me = me.clone();
+    let names = names.clone();
     w.world.m.host.calls = Some(Box::new(move |name, args, mem, heap| {
         let mods = me.upgrade()?;
-        mods.answer(name, args, mem, heap)
+        let query = patina_ir::query_unit_entry("");
+        match name.strip_prefix(&query) {
+            Some(held) => {
+                let identity = names.identity(held)?;
+                mods.answer(&patina_ir::query_unit_entry(identity), args, mem, heap)
+            }
+            None => mods.answer(name, args, mem, heap),
+        }
     }));
 }
 

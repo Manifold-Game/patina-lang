@@ -88,7 +88,13 @@ thing Watcher {
 }
 "#;
 
-/// What the host keeps: each unit's bytes for each handle it is attached to.
+/// The identity of the mod `things`' unit `unit`: how the module names it to the host.
+fn identity(unit: &str) -> String {
+    patina_sema::unit_identity("things", unit)
+}
+
+/// What the host keeps: each unit's bytes for each handle it is attached to, by the
+/// unit's identity.
 #[derive(Default)]
 struct Host {
     states: BTreeMap<(String, u64), Vec<u8>>,
@@ -190,13 +196,18 @@ impl Instance {
         }
     }
 
+    /// `unit` of the mod `things` attached to `handle`: kept under its identity
+    /// (`things::Counter`), as the module names it.
     fn attach(&mut self, unit: &str, handle: u64) {
         let states = &mut self.store.data_mut().states;
-        states.insert((unit.into(), handle), Vec::new());
+        states.insert((identity(unit), handle), Vec::new());
     }
 
     fn detach(&mut self, unit: &str, handle: u64) {
-        self.store.data_mut().states.remove(&(unit.into(), handle));
+        self.store
+            .data_mut()
+            .states
+            .remove(&(identity(unit), handle));
     }
 
     fn run(&mut self, entry: &str, handle: u64) -> i64 {
@@ -263,7 +274,12 @@ fn each_handle_has_its_own_copy_of_a_unit() {
     // A handle that doesn't carry the unit runs it on a fresh copy, kept nowhere.
     assert_eq!(i.run("Counter.bump", 7), 1);
     assert_eq!(i.run("Counter.bump", 7), 1);
-    assert!(!i.store.data().states.contains_key(&("Counter".into(), 7)));
+    assert!(
+        !i.store
+            .data()
+            .states
+            .contains_key(&(identity("Counter"), 7))
+    );
 }
 
 #[test]

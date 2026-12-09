@@ -360,6 +360,15 @@ load: func(unit: string, handle: u64) -> option<list<u8>>;
 save: func(unit: string, handle: u64, state: list<u8>);
 ```
 
+The `unit` is the unit's **identity**, `<mod>::<Unit>` (`bells::Bell`): the mod that
+declares it, by its id, and the unit by its own name there. Every name the module hands
+its host of a unit is its identity (`load`, `save`, and `find`'s `all` and `near`
+below), however the code wrote it: code names another mod's unit `Bell`, or
+`bells.Bell` where its own mod or another dependency also has a `Bell`, and that
+spelling never reaches the host. Split it at `::` to find the mod and its unit; never
+match the name alone, or one mod's `Bell` is taken for another's. The call ABI's unit
+id is the identity's FNV-1a hash.
+
 The entry then takes the handle: `run(entry: string, handle: u64) -> s64`, and the kind
 names the handle among its `receivers` (`"entity": "carrier"`). A run:
 
@@ -376,7 +385,9 @@ code](#swapping-a-running-mods-code)). A host can't keep both `instances` and
 `persist`. The Bevy host keeps each copy on the entity's `Scripts` component.
 
 A host of instances also carries code that reaches past its own carrier: `other.Health?`
-and `with Health` ask `load` whether a carrier has the unit, and a call of its `pub fn`,
+and `with Health` ask `load` whether a carrier has the unit, by its identity, whichever
+mod's unit it is (another mod's state is its own module's to read: a host may answer
+another mod's unit with an empty list), and a call of its `pub fn`,
 or a read or write of its `pub var`, runs inside the caller's run on that carrier's
 copy, loaded and saved around it. `world.all(Health)` is [`guest.find`'s](#finding-carriers).
 
@@ -396,7 +407,9 @@ each depth (`crates/patina-net/src/run`).
 
 A var keeps an entity between runs as its handle, on any host: a generic host's handle
 is its lasting id. On a host of singletons, reaching another carrier's unit is refused
-where it is written (P0984).
+where it is written (P0984), and so is asking whether a carrier has one, through a handle
+(`e.Health?`) or a narrowing (`if let x: Entity with Health`, a loop's or an arm's
+`with`).
 
 ## Finding carriers
 
@@ -408,7 +421,8 @@ all: func(unit: string) -> list<u64>;
 near: func(unit: string, x: f64, y: f64, z: f64, within: f64) -> list<u64>;
 ```
 
-`all` lists every handle that carries the unit, in the host's order: what
+Each names the unit by its identity (`bells::Bell`, [Instances](#instances)). `all`
+lists every handle that carries the unit, in the host's order: what
 `world.all(Health)` and `world.count(Health)` find. `near` lists those within `within`
 metres of the place `(x, y, z)`, nearest first: what `world.all(Health, within: 6m, of:
 place)` and `nearby` find, the place being the type whose role is `place` (three

@@ -120,9 +120,7 @@ impl ComponentTier {
         let components = (firsts.iter())
             .map(|c| Component::new(&engine, c).map_err(err))
             .collect::<Result<Vec<_>, _>>()?;
-        let nodes = (program.nodes()?.into_iter())
-            .map(|(h, cs)| (h, cs.into_iter().map(|(_, name)| name).collect()))
-            .collect();
+        let nodes = program.node_identities()?;
         let host = Host {
             lines: Vec::new(),
             fault: None,
