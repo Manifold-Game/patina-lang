@@ -8,7 +8,7 @@ against it and nothing else of the dependency ([Modules](modules.md#building-aga
 
 The format is open: another toolchain (a Rust mod's `cargo mod`) writes the same text for
 the mods it builds, and Patina mods call them with full checking. This page is the format,
-version 2, for anyone writing one.
+version 3, for anyone writing one.
 
 ## The header
 
@@ -27,7 +27,7 @@ patina-interface 3 producer=cargo-mod/0.3.1 edition=2026 ns=belts
 
 Every key is required, each once, in any order, and no other key is read. A header that
 breaks one of these rules is refused (P0239), and so is an edition the compiler doesn't
-read. Version 2 is the only version a compiler reads; any other is refused (P0239).
+read. Version 3 is the only version a compiler reads; any other is refused (P0239).
 
 ## The declarations
 
@@ -44,6 +44,20 @@ pub struct Load {
     label: string = ""
 }
 
+pub trait Weighs {
+    fn weight() -> int
+    @default fn heavy() -> int
+    event tipped(by: int)
+}
+
+pub struct Crate: Weighs {
+    grams: int
+}
+
+pub unique struct Ticket {
+    n: int
+}
+
 pub actor Belt {
     pub let length = 4
     pub event jammed(at: int)
@@ -57,9 +71,11 @@ pub actor Belt {
   written with the kind word its host declares, its `pub` settings, `pub` events and
   `pub fn`s. A function is its signature: no `{ }` body, no `=> value`.
 - **Structs and enums** are written whole: a struct's fields and their defaults, an
-  enum's cases.
-- **Traits** are written whole, and a unit that offers one names it (`pub actor Door:
-  Opens`).
+  enum's cases. A unique struct is `pub unique struct`.
+- **Traits** are written whole: each function's signature, `@default` before one the
+  trait gives a body, and its events (`event tipped(by: int)`). A unit or a struct that
+  offers one names it (`pub actor Door: Opens`, `pub struct Crate: Weighs`); a struct's
+  functions are left out, as a unit's code is.
 - `deprecated("why")` before a declaration is kept: a dependent's use of it warns.
 - A per-handle unit's type key is a mark before it: `@key(belts:conveyor)`.
 
@@ -72,6 +88,7 @@ brackets.
 | Mark | On | Says |
 |---|---|---|
 | `@computes_only` | a function | it changes nothing, nor does anything it calls: code that may only compute can call it |
+| `@default` | a trait's function | the trait gives it a body. An offerer may leave it out, and a call of it on one that does runs the body in the trait's own mod, with the offerer as its receiver |
 | `@waits` | a function | it waits, so a call of it waits with it; a caller that can't wait is refused, and so is a call from another mod on a host whose calls between mods can't pause (P0980) |
 | `@key(ns:name)` | a per-handle unit | the type key a dependent asks a found unit by |
 | `@reads(…)`, `@changes(…)` | a function, in a released interface | what it reads and changes; for readers, never checked against |
@@ -105,10 +122,11 @@ difference.
 | a conserved kind, and a function that takes or gives a conserved amount | read as from Patina | the host keeps an amount: it crosses as the handle the run holds it by, and the host's ledger keeps its count ([host-run handles](value-encoding.md#host-run-handles)) |
 | a host's unique value (Manifold's item stack) | read as from Patina | the host keeps it, as it does an amount |
 | a function marked `@waits` | read as from Patina | a call of it waits, as a call of a Patina mod's does. A host whose calls between mods can't pause refuses the call where the dependent makes it (P0980), whoever built the callee |
-| a unit that offers a trait | checked as a Patina offer is (P0425 to P0428), and it declares every function the trait promises, a default's too (P0237) | a call through the trait goes to the offering mod, and a default is Patina code |
+| a unit that offers a trait | checked as a Patina offer is (P0425 to P0428): it may leave out a function the trait gives a default | a call through the trait goes to the offering mod, and a call of a default it leaves out runs in the trait's mod, with the offerer as its receiver |
+| a trait, its defaults and its events | read as from Patina | a default runs in the trait's mod, whoever offers the trait ([Traits](items.md#traits)); an event is raised by an offerer and heard on whatever offers the trait |
 | a `pub event` of a unit | read as from Patina | its values are written as a call's arguments are |
-| a unique struct, or a function that takes or gives one | refused (P0235) | its rule (never copied, never lost) is kept by the Patina checker in the bodies that hold it, which the other side doesn't run |
-| a struct that offers a trait | refused (P0237) | a trait value's functions are served through Patina's trait-value table |
+| a unique struct, or a function that takes or gives one | read as from Patina | it crosses as its bytes, and its ownership with them: the side that holds it keeps its rule (never copied, never lost) in its own code, as Patina's checker does in a Patina mod's |
+| a struct that offers a trait | checked as a Patina offer is | a call through the trait on a value of it runs in the struct's own mod, which the host asks for it |
 | code: a function's body, a handler | refused (P0239) | an interface declares; the code runs on its own side |
 
 A trait's shape, what an offerer and a caller agree on, is hashed by the rule in
@@ -165,7 +183,7 @@ code. The lines the format adds to the language's grammar:
 
 ```ebnf
 interface    = header NL { item } ;
-header       = 'patina-interface' version { ' ' key '=' value } ;   (* version 2: producer, edition, ns *)
+header       = 'patina-interface' version { ' ' key '=' value } ;   (* version 3: producer, edition, ns *)
 prefixes     = { deprecated | mark } ;                              (* before an item or a member *)
 mark         = '@' name [ '(' { any token except ')' } ')' ] ;
 ```

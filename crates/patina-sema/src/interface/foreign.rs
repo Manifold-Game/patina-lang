@@ -127,7 +127,7 @@ fn offers_of_units(prelude: &HostPrelude, declared: &[UnitSig]) -> Vec<Diagnosti
         .filter(|u| u.runs() && !u.offers.is_empty())
         .cloned()
         .collect();
-    crate::items::check_traits(prelude, &offering, &[])
+    crate::items::check_unit_offers(prelude, &offering)
         .into_iter()
         .map(|(_, d)| d)
         .collect()

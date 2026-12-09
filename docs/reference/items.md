@@ -281,6 +281,20 @@ and in each type that offers it (`fn freeze(duration: time) acts`); every other 
 computes only, whatever offers it. The documentation comment of a trait's function is
 its rule's words: when an offerer breaks it, the first sentence is the error's reason.
 
+A trait's default runs in the mod that declares the trait, whoever offers it: an
+offerer in another mod that leaves the function out gets the trait's body, run by the
+trait's mod with the offerer as its receiver, reaching it only through the trait's
+functions. Another language's mod offering the trait gets the same body, so the default
+is one rule wherever the trait is offered.
+
+A trait may declare events (`event tipped(by: int)`), which what offers it raises with
+`emit` and any mod hears on whatever offers it: `on Weighs.tipped(w, by: int)`, the thing
+that raised it first, written without a type.
+
+A function whose parameter is a trait takes any struct that offers it. A result is
+written as its own type: a function that makes a struct returns the struct, and its
+caller hands it on where the trait is wanted.
+
 ```patina
 trait Scored {
     fn points() -> int

@@ -134,6 +134,14 @@ What the stages built, in order:
   trap names its source line: `cargo mod build` writes the debug section from DWARF
   through the core's `patina_wasm::debug::Writer`. A Rust mod and a Patina mod trade all
   three both ways in a served session.
+- **Stage 39: everything else crosses, both ways.** A trait's default runs in the mod
+  that declares the trait, whoever offers it and in whichever language (interface
+  version 3 marks it `@default`). A trait's events are raised by an offerer of either
+  language and heard by the other on whatever offers the trait. A struct offers a trait
+  in either language, and its value crosses keyed by its mod, so a call through the trait
+  on it runs in that mod. Unique structs and the host's item stacks cross with their
+  ownership, and a refused or trapped call loses and duplicates none of them. Another
+  toolchain's interface may now declare all of it; only code is refused.
 
 How a host plugs in:
 
@@ -172,6 +180,11 @@ How a host plugs in:
 - **What a data-only host can't do yet** (the checker refuses each where it is written):
   - *several mods on Bevy*: Bevy needs mods as assets with manifests, routed by its own
     `calls::Router`;
+  - *a struct's value across mods on the generic backend* (P0984): a struct that leaves
+    a dependency's trait's default to it needs its value carried to the trait's mod,
+    which the generic backend's `guest.mods` doesn't do.
+    *Plan:* `guest.mods.call-struct`, as Manifold's `calls.call-struct`, with the keyed
+    trait value stage 39 writes; the toy declares it and `conformance/mods/` proves it;
 - **Decisions not yet proved.** None: stage 24 proved the last (a host call's
   refusal, read with the host's reason); `decision-proofs.md` says 0 untested.
 - **Host names the core still holds:** none. Stage 21, part 2 moved the globals, types
@@ -182,12 +195,10 @@ How a host plugs in:
   the `Unnecessary` tag on a hint, which greys in an editor without custom modifiers,
   would work the marks out on every check rather than when a file is coloured. *Plan:*
   send it from the colouring request's results, if an editor without modifiers needs it.
-- **Interop** (stages 23 and 34 built the rest), each with its plan in the
+- **Interop** (stages 23, 34 and 39 built the rest), each with its reason in the
   [mod-interfaces proposal](2026-12-07-mod-interfaces.md#deferred):
-  - a Rust mod hearing a trait's events on the things that offer it, and raising one;
-  - a Rust trait with a default function or events, and a Rust struct offering a trait;
-  - a unique struct, a trait value or an item stack in a Rust signature;
-  - a free function callable from Patina;
+  - a free function callable from Patina: out by the owner's decision (stage 39's
+    brief); an interface declares functions of units, and of structs through traits;
   - `patina-wire` on crates.io: the owner's to publish.
 - **The Bevy plugin doesn't watch its script files:** a game compiles and calls
   `PatinaControl::swap`. *Plan:* a file watcher behind a feature, for the community to
@@ -195,11 +206,11 @@ How a host plugs in:
 - **`e2e/manifold`** last ran at stage 16 (545 passed, the 2 known `magpie` flakes);
   stage 17 changed no format the engine reads, so it didn't run again. The release gates
   and browser tests weren't run in this migration.
-- **Pins** (stage 34). Core `d1f7d191` (pushed on `exp/agnostic-core`; the stage 34
-  log after it is not pushed). Manifold `c54f537` (pushed on `exp/agnostic-reach`) pins
-  core `d1f7d191`. Bevy is as stage 38 left it (pinned to `80f1d1eb`). The engine
-  `45ec5b4a82` (`exp/agnostic-interop`, not pushed) pins core `d1f7d191` and Manifold
-  `d11abc1`, one copy of each core crate.
+- **Pins** (stage 39). The core's stage 39 commits are pushed on `exp/agnostic-core`;
+  Manifold (`exp/agnostic-reach`, pushed) pins them; the engine (`exp/agnostic-interop`,
+  not pushed) pins the core and Manifold, one copy of each core crate. The stage 39 log
+  has the revisions. Bevy is as stage 38 left it (pinned to `80f1d1eb`): it reads no
+  interface and runs one mod.
 
 ## Decisions taken under the owner's delegation
 
@@ -234,6 +245,9 @@ Each is recorded with its reason in the proposal's stage log:
 - A code belongs to one catalogue, and a decision to one `decisions.md`: the language's in
   the core, a host's in its own, which links the core's.
 - An interface is Patina declaration text (the `.d.ts` model), the same for every
-  producer. What the host keeps (a wait, an amount, its own unique value) any producer
-  may declare; what only the Patina checker keeps (a unique struct, a struct's trait
-  offer) is refused from another.
+  producer. Any producer may declare what the host keeps (a wait, an amount, its own
+  unique value) and, since stage 39, a unique struct and a struct's trait offer, whose
+  rules each side keeps in its own code; only code is refused.
+- A trait's default runs in the mod that declares the trait (the owner, 2026-12-09):
+  the offerer is its receiver, reached only through the trait's functions and the host,
+  one rule for every language.

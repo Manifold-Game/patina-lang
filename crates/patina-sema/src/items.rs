@@ -1892,12 +1892,25 @@ pub fn event_values(prelude: &HostPrelude, units: &mut [UnitSig]) -> Vec<(String
                         "{} takes a `{replicate}` event's values as the event gives them: write `Entity`, and match the value for a player",
                         words.noun("local code")
                     ));
+                    // A trait's event's thing is written without its type: the trait
+                    // names a value where a struct offers it [stage 39].
+                    let help = help.or_else(|| {
+                        matches!(ty, Ty::Thing(_))
+                            .then(|| format!("write the thing without a type: `{}`", p.name))
+                    });
+                    // A trait, by its name: "a thing offering `Weighs`", "a value of
+                    // `Weighs`".
+                    let a = |t: &Ty| match t {
+                        Ty::Thing(_) => format!("a thing offering `{}`", type_name(prelude, *t)),
+                        Ty::Trait(_) => format!("a value of `{}`", type_name(prelude, *t)),
+                        _ => t.a(),
+                    };
                     let d = crate::diag::common::value_is_not(
                         p.name_range,
                         &event_name,
                         value,
-                        &ty.a(),
-                        &p.ty.a(),
+                        &a(ty),
+                        &a(&p.ty),
                     );
                     out.push((
                         file.clone(),
@@ -4374,6 +4387,23 @@ pub fn check_traits(
     units: &[UnitSig],
     files: &[crate::trait_stub::SourceFile<'_>],
 ) -> Vec<(String, Diagnostic)> {
+    check_offers(prelude, units, files, true)
+}
+
+/// The offers of `units` alone, checked as [`check_traits`] checks them: a
+/// dependency's units, which another toolchain declared. The dependent's own
+/// structs, in `prelude` beside them, are its own check's [stage 39].
+pub fn check_unit_offers(prelude: &HostPrelude, units: &[UnitSig]) -> Vec<(String, Diagnostic)> {
+    check_offers(prelude, units, &[], false)
+}
+
+/// [`check_traits`], the mod's structs checked too when `structs` says so.
+fn check_offers(
+    prelude: &HostPrelude,
+    units: &[UnitSig],
+    files: &[crate::trait_stub::SourceFile<'_>],
+    structs: bool,
+) -> Vec<(String, Diagnostic)> {
     let mut out = Vec::new();
     // Who offers what: each struct (its functions take `self` first) and each
     // unit that names a trait.
@@ -4386,7 +4416,11 @@ pub fn check_traits(
         traits: Vec<u16>,
     }
     let mut offerers: Vec<Offerer<'_>> = Vec::new();
-    for s in prelude.structs.iter().filter(|s| !s.file.is_empty()) {
+    for s in prelude
+        .structs
+        .iter()
+        .filter(|s| structs && !s.file.is_empty())
+    {
         if prelude.is_foreign(&s.name) {
             continue;
         }

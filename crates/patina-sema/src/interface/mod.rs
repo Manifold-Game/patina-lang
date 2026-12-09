@@ -284,8 +284,15 @@ impl Interface {
                 } else {
                     format!(": {}", offers.join(", "))
                 };
+                // Its modifiers, as written: a unique struct is one on the surface too,
+                // so a dependent hands it over and never copies it [A6; stage 39].
+                let modifiers: String = s
+                    .modifiers()
+                    .filter_map(|m| m.word())
+                    .map(|w| format!("{} ", w.text))
+                    .collect();
                 let mut item = format!(
-                    "{}pub struct {}{offers} {{\n",
+                    "{}pub {modifiers}struct {}{offers} {{\n",
                     deprecated(s.syntax()),
                     name.text
                 );

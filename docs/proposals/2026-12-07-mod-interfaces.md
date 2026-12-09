@@ -139,9 +139,10 @@ The checker refuses the rest at the producer's interface with a clear code. Late
 this list, each with its spec row.
 
 *Stage 23 widened it:* functions that wait, conserved amounts, the host's unique values
-and units that offer traits are read from any producer, as from Patina. Only a unique
-*struct* (P0235), a struct that offers a trait (P0237) and code (P0239) stay refused. See
-the Stage 23 entry below, and [Interfaces](../reference/interfaces.md#what-another-toolchain-may-write).
+and units that offer traits are read from any producer, as from Patina. *Stage 39
+widened it to the rest:* a unique struct, a struct that offers a trait, a trait's
+defaults and events. Only code (P0239) is refused. See the entries below, and
+[Interfaces](../reference/interfaces.md#what-another-toolchain-may-write).
 
 ### 5. Shared types: Patina contract mods, with generated Rust bindings
 
@@ -315,19 +316,29 @@ Built in the engine, with no change to what the core reads. The engine's
 The proof is a served session where a Rust mod and a Patina mod find and call each
 other's traits, pass each other's amounts, and hear each other's events.
 
+### Stage 39: defaults, trait events, trait values, unique structs and stacks, both ways (core, Manifold, engine `exp/agnostic-interop`, 2026-12-09)
+
+- **Defaults run in the trait's mod** (the owner's decision). An offerer leaves a
+  defaulted function out; a call of it goes to the declaring mod, which runs the body
+  with the offerer as its receiver. Interface version 3 marks the function `@default`,
+  for every producer. `#[pub_trait]` takes `&self` default bodies.
+- **Trait events.** `#[pub_trait(events(…))]` and `#[trait_event(Trait)]` declare
+  them; a Rust offerer raises one with `raise_on`, and bindings give each a
+  `TraitEvent` struct a Rust handler hears; a Patina mod hears one with
+  `on Trait.event(thing, …)`.
+- **Structs offering a trait.** `#[pub_struct(offers = Trait)]`; the value crosses as
+  `TraitValue<T>`, keyed by its mod, and a call through the trait on it runs there.
+- **Unique structs and item stacks.** `#[pub_struct(unique)]` and the host's
+  `ItemStack` cross with their ownership (`Unique<T>`, which can't be copied and fails
+  the run if dropped). A call that did nothing hands its arguments back
+  (`call_keeping`), and a plain `call` drops them, which fails the run.
+
+The engine's `docs/architecture/rust-and-patina.md` is the guide.
+
 ### Deferred
 
-- **A Rust mod hearing a trait's events on its offerers, and raising one:** a
-  `TraitEvent` binding keyed by the trait, and `raise-trait` from Rust.
-- **A Rust trait with a default function or events, or a struct offering one:** a Patina
-  offerer runs no Rust code, so a default body has nowhere to run; only components offer
-  traits from Rust.
-- **A unique struct, a trait value or an item stack in a Rust signature:** the bindings
-  leave each out, named.
-- **A free function callable from Patina:** an interface declares functions of units
-  only.
+- **A free function callable from Patina:** out by the owner's decision (stage 39's
+  brief). An interface declares functions of units, and of structs through traits.
 - **`patina-wire` from crates.io:** the owner's to publish.
-- **The engine on the stage 23 core:** its pins stay at `8657d60b`. The core's changes
-  reach it at the next pin; the engine's own tests don't depend on them.
 - **No version field on the wire:** version 1 is all any compiler writes, and a later
   version must say how a reader tells them apart.

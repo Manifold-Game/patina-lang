@@ -112,6 +112,24 @@ pub trait Shape {
     assert!(codes(&section).is_empty(), "{:?}", codes(&section));
 }
 
+#[test]
+fn a_unique_struct_stays_unique_on_the_surface() {
+    // A dependent hands it over and never copies it, so its surface says what it is
+    // [A6; stage 39]: the modifier is kept with its fields.
+    let keys = "\
+pub sole struct Key {
+    id: int
+}
+";
+    let iface = written("keys", &[("scripts/keys.pta", keys)]);
+    let section = String::from_utf8(iface.to_section()).unwrap();
+    assert!(
+        section.contains("pub sole struct Key {\n    id: int\n}"),
+        "{section}"
+    );
+    assert!(codes(&section).is_empty(), "{:?}", codes(&section));
+}
+
 const FOREIGN: &str = "patina-interface 3 producer=cargo-mod/0.3.1 edition=2026 ns=belts\n";
 
 #[test]
@@ -542,5 +560,79 @@ fn grading_reads_an_interface_without_what_its_functions_read_and_change() {
     assert_eq!(
         marks::without(text, &[marks::READS, marks::CHANGES]),
         "pub actor A {\n    @computes_only pub fn f()\n    @waits pub fn g()\n}\n"
+    );
+}
+
+/// Another toolchain's offers are checked alone: a dependent's own struct offering
+/// its own trait is checked with the dependent's code, its functions found (stage
+/// 39).
+#[test]
+fn another_toolchains_offers_are_checked_without_a_dependents_structs() {
+    let found = dependent(
+        "pub trait Fast {
+    fn fast() -> int
+}
+
+pub struct Speed: Fast {
+    value: int
+}
+",
+        "pub trait Glows {
+    fn glow() -> int
+}
+
+pub struct Lamp: Glows {
+    lux: int
+
+    fn glow() -> int => lux
+}
+
+actor Door {
+    fn shine(l: Glows) -> int => l.glow()
+    fn go() -> int => shine(Lamp(lux: 2))
+}
+",
+    );
+    assert!(found.is_empty(), "{found:?}");
+}
+
+/// A trait's event is heard on whatever offers the trait, its thing first and
+/// written without a type: the trait's name is a value where a struct offers it
+/// (stage 39).
+#[test]
+fn a_traits_event_is_heard_with_its_thing_untyped() {
+    let fast = "pub trait Fast {
+    fn fast() -> int
+    event sped(by: int)
+}
+
+pub struct Speed: Fast {
+    value: int
+}
+";
+    let heard = dependent(
+        fast,
+        "actor Door {
+    var sped = 0
+    on Fast.sped(thing, by: int) {
+        sped += by
+    }
+}
+",
+    );
+    assert!(heard.is_empty(), "{heard:?}");
+    let typed = dependent(
+        fast,
+        "actor Door {
+    var sped = 0
+    on Fast.sped(thing: Fast, by: int) {
+        sped += by
+    }
+}
+",
+    );
+    assert_eq!(
+        typed,
+        ["P0503 `Fast.sped`'s thing is a thing offering `Fast`, so it can't be a value of `Fast`"]
     );
 }

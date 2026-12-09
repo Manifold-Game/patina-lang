@@ -21,8 +21,8 @@ const PROBE: &str = "interface-check";
 
 /// What is wrong with the interface file at `path`, whose bytes are `data`, read as
 /// mod `module`'s on `backend`'s host: P0239 when its header can't be read, then its
-/// text's syntax errors, then what a dependent's check of it says (P0235–P0239 for
-/// what its producer may not declare, P0238 for a mark no one declares, a name it
+/// text's syntax errors, then what a dependent's check of it says (P0236 and P0239
+/// for what its producer may not declare, P0238 for a mark no one declares, a name it
 /// gives no type for). Every diagnostic is in `path`, at its place in the file.
 pub fn check_interface(
     backend: Arc<dyn HostBackend>,

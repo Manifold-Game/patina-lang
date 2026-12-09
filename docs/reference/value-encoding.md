@@ -122,9 +122,10 @@ the run holds them by, a varint, and the callee holds the value from then on:
 ledger counts an amount and holds a unique value of its own, and it refuses a handle the
 run doesn't hold, so a mod built in another language holds the handle and works the
 value through the host's own operations (merge, split, burn, put) as a Patina mod's
-code does. A unique *struct* is another matter: it is plain bytes, and its rule is kept
-by the Patina checker alone, so another toolchain's interface may not declare one
-([Interfaces](interfaces.md#what-another-toolchain-may-write), P0235).
+code does. A unique *struct* is plain bytes, written as a struct's are: handing one over
+moves it, and the side that holds it keeps its rule in its own code (Patina's checker in
+a Patina mod; a type that can't be copied in a Rust one), so any producer may declare
+one ([Interfaces](interfaces.md#what-another-toolchain-may-write)).
 
 What a host's handle types are written as is the host's, from the roles the core gives
 them:
@@ -136,11 +137,12 @@ them:
 | `placed` (a placed thing, a team), and a `handle` type the profile names in `"crossing"` (Manifold's `ItemId`) | its value as a varint; niche `00` |
 | `asset` | its key, as a `string` |
 | a thing (a trait's carrier, Manifold's entity or block cell) | the host's reference to it (Manifold: an enum, `00` an entity's handle, offer and lasting id; `01` a block cell's handle, offer, world and zigzagged `x`, `y`, `z`) |
-| a trait value | its struct's name as a `string`, then its bytes as **bytes** |
+| a trait value | its struct's name as a `string`, then its bytes as **bytes**; crossing to another mod on a host that keys them (Manifold), the name is keyed by the struct's mod, `<namespace>::<Name>`, and the bytes are the fields after their length |
 
 A thing is a reference, which any producer reads and writes. A trait value's
-functions are served by its struct's own mod through Patina's trait-value table, so a
-struct another toolchain declares doesn't offer a trait (P0237).
+functions run in its struct's own mod, whoever holds it: a call through the trait on one
+goes to that mod with the value's bytes as the receiver, so any producer may declare a
+struct that offers a trait.
 
 ## Host value types
 
