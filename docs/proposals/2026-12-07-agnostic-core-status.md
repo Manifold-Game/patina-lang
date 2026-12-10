@@ -225,7 +225,7 @@ P0437. The stage 41 log has the design calls.
   `e2e/manifold/rebuild-base.sh`). The release
   gates and browser tests weren't run in this migration.
 - **Pins** (stage 41). The core's commits are pushed on `exp/agnostic-core`; Manifold
-  (`exp/agnostic-reach`) pins `CORE_PIN`; the engine (`exp/agnostic-interop`) pins the
+  (`exp/agnostic-reach`) pins `243df0fa`; the engine (`exp/agnostic-interop`) pins the
   core and Manifold, one copy of each core crate; the base's code packs
   (`exp/agnostic-base`) are built for that engine, with interface version 4. The stage
   41 log has the revisions. Bevy is as stage 38 left it (pinned to `80f1d1eb`): it

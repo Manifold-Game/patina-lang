@@ -6911,3 +6911,137 @@ out. The interop proof's fourth test passes a quantity and a `text` both ways.
   `patina` in Manifold. `play-patina.ps1 circuit -Check` and `horde -Check` each
   listened and ran 30 s with no script problem; horde logged one tick over budget in
   the console.
+
+### Stage 41: a trait's kind is its declaration's (2026-12-09)
+
+This fixes the defect stage 40 found, with the owner's approval of 2026-12-09. A trait was
+treated as a value trait only where a struct the mod could see offered it. As a result:
+
+- a `pub trait` that no struct in its own mod offered was read as a trait of things;
+- a dependent's struct passed to it faulted at run time instead of being refused;
+- two mods could read the same trait differently.
+
+The work spans the core (`exp/agnostic-core`), Manifold (`exp/agnostic-reach`), the
+engine (`exp/agnostic-interop`) and the base library (`exp/agnostic-base`).
+
+**The kind is declared.** `value trait Shape { … }` declares a value trait. A plain
+`trait` is a trait of things, the default. `value` is a core modifier word and is allowed
+only on traits. The kind lives on the trait's signature (`TraitSig::kind`,
+`TraitKind::{Thing, Value}`). The interface writes it as `pub value trait`, so every dependent, the Rust SDK and
+the bindings read the trait's own answer. Nothing infers the kind from which structs
+happen to be in sight.
+
+The checker refuses each mismatch where it is written:
+
+- **P0436 (new)** is raised at a struct's declaration that offers a trait of things,
+  including a trait from a dependency or a foreign surface. Example message:
+  "`Tile` can't offer `Shape`: it is a trait of things, which units offer, and a struct
+  is a value". It carries the note "`shapes` declares `Shape` a trait of things; a struct
+  offers only a `value trait`".
+- **P0437** now covers both directions: a struct held where a trait of things is
+  expected, and a thing held where a value trait is expected.
+
+Units may offer value traits. They are then found with `world.all`, called as things, and
+raise the trait's events. Values holders (`T#values`) and their defaults are emitted only
+for value traits. Interface format version 4 carries the kind, and version 3 is refused
+(P0239).
+
+**Rust.**
+
+- `#[pub_trait(value)]` declares a value trait. `PubTrait::VALUE` carries the kind into
+  the engine's interface records (`TraitShape::value`, records version 5).
+- `TraitValue<T>` and `#[pub_struct(offers = T)]` need `T::VALUE`, and `Thing<T>` needs
+  `!T::VALUE`. Each is a compile-time assertion.
+- `cargo mod`'s writer refuses a struct offering a trait of things, and a function that
+  takes a trait of things as a `TraitValue`.
+- The bindings choose `TraitValue` or `Thing` by the declared kind and emit `const
+  VALUE`.
+- The generic `guest.mods.call-struct` needed no change: it reaches only traits whose
+  kind is now declared `value`.
+
+**Calls made:**
+
+- **The kind is declared, not inferred.** Inference can't express a library value trait
+  with no struct of its own. Adding a struct shouldn't change other mods' signatures.
+  This also replaces R9-1's data-held inference.
+- **The default is a trait of things**, the common case and the old meaning of `trait`.
+  `value` is a modifier word rather than a new keyword, so it costs no identifier.
+- **A value trait may be offered by units as well as by structs.** Its slots then hold
+  either a struct's value or a thing.
+- **P0436 is raised at the struct**, the place the author can fix. The offer is still
+  recorded, so later uses don't raise further errors.
+- **P0437 covers both directions** rather than adding a second code.
+- **The kind is part of the trait's db shape fingerprint, but not of its wire shape
+  hash.** A trait changing kind already changes the interface version.
+- **Interface version 4 and engine records version 5**, with no reader for the old
+  formats (no compatibility before launch).
+- **Rust refuses mismatches at compile time:** const assertions after monomorphization,
+  plus the writer's refusals. A misuse fails `cargo build`, not a run.
+- **The base library's `QuestTask` and `QuestReward` are now `value trait`s.** Only
+  structs offer them. The base's released `.patina/interface.pta` (v0.5.0) is a release
+  record and stays as released.
+
+**Tests that fail without the fix:**
+
+- core `patina-toy/tests/trait_kinds.rs` (8 tests: P0436, P0437 both ways, and a
+  dependent's struct passed to a value trait its mod never offers);
+- `interfaces.rs` (only version 4 is read, and another toolchain's struct may not
+  offer a trait of things);
+- conformance `mods/value_trait.pta`;
+- the interop proof's new test,
+  `value_traits_no_struct_of_their_mod_offers_cross_both_ways`:
+  - Rust's `Rings` is offered by Patina's `Chime`, and `rung` is 90;
+  - Patina's `Sounds` is offered by Rust's `Bell`, and `hear` is 70;
+- `cargo mod` writer tests (an unoffered value trait, and each refusal);
+- `receiver_test` (a `Thing` of a trait of things).
+
+**Oracle** (the stage 40 CLI, `b6bb381`, against this one, both on stage 41 inputs): 149
+of 262 cases differ, all explained.
+
+- **141 cases differ only in component bytes, at the same size.** Each is the 32-byte
+  hash of a dependency's interface (`deps/<pack>.pta`), which changes with the v4
+  header. Checked byte by byte on conformance A1.
+- **base-logic, conformance X3#base and example 09's base shrink** (52876 to 51372
+  bytes, and so on). They check and lower fewer functions (16 to 13 in base-logic)
+  because their traits (`Burnable`, `Freezable`, `Powered` and the like) are traits of
+  things and no longer get a values holder.
+- **base-quests, example 11-questbook and `mods/patina-proofs-e` now build.** The stage
+  40 CLI refused `value trait` (P0101). Their mistakes `u1` and `u2` lose only those
+  P0101 errors and keep their intended errors.
+
+**Commits:**
+
+- Core (`exp/agnostic-core`, pushed): `243df0fa`; and this log.
+- Manifold (`exp/agnostic-reach`, pushed): `a08eb47` (the pin, the prelude's `value
+  trait Motion`, tests and docs), `e7ed9e1` (the e2e and bench locks), `fc893be` (the
+  sketchbook, so `examples/` is what it exports).
+- Engine (`exp/agnostic-interop`, pushed): `931b54acf1` (the SDK, macros, cargo-mod,
+  pins, fixtures, the interop proof and docs).
+- Base (`exp/agnostic-base`, pushed): `9d8bf1a` (base-quests' value traits; the code
+  packs rebuilt).
+
+**Verification:**
+
+- Core workspace: 628 passed, 0 failed, 1 ignored (conformance included). clippy
+  `-D warnings` native on the touched crates; `cargo fmt --check`, `split_tests --check`
+  and `git diff --check` are clean.
+- Manifold workspace (`--locked`): 2165 passed, 0 failed, 4 ignored. The first run found
+  that `examples/` had been edited by hand rather than exported from the sketchbook;
+  `fc893be` changes the sketchbook, and `patina-corpus` passes again. e2e with `--locked`:
+  defaults 1, `horde_port` 10, crossmod 24, `base_traits` 2. clippy `-D warnings` on
+  `patina` and `patina-corpus`.
+- Engine:
+  - the SDK, macros, mod-core, mod-types, cargo-mod, wasm-host-core, wasm-host,
+    contract-describe and test-support (layer guards, source size): 1222 passed, 0
+    failed, 66 ignored;
+  - interop 5 of 5;
+  - server-state `mod_calls` 17 (1 ignored);
+  - clippy `-D warnings` native and wasm32 on the SDK, macros and both test mods, and
+    native on cargo-mod;
+  - `fmt-standalone` and `check-standalone-locks`: clean. `./dev sdk-canary`:
+    every step passed.
+- The games: `manifold-dedicated` and `manifold-launcher` at `local-release`, and
+  `patina` in Manifold. `play-patina.ps1 circuit -Check` and `horde -Check` each
+  listened and ran 30 s with no script problem. Horde logged one tick over budget in
+  the console, as in stage 40.
+- Oracle: above. The release gates and browser tests weren't run in this migration.
