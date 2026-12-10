@@ -11,7 +11,7 @@ use patina_fuzz::{base_seed, cases};
 use patina_interp::Val;
 use patina_interp::world::World;
 
-const SRC: &str = "component M {
+const SRC: &str = "actor M {
     pub fn sin_of(x: float) -> float { return sin(x * 1rad) }
     pub fn cos_of(x: float) -> float { return cos(x * 1rad) }
     pub fn tan_of(x: float) -> float { return tan(x * 1rad) }
@@ -90,7 +90,7 @@ fn same(a: u64, b: u64) -> bool {
 
 #[test]
 fn the_maths_gives_libms_bits_everywhere() {
-    let compiled = patina_interp::front::compile(SRC);
+    let compiled = patina_fuzz::stages::front().compile(SRC);
     let mut world = World::new(&compiled);
     let mut wasm = Instance::new(&compiled).expect("the wasm");
     let n = cases(1500);
@@ -168,7 +168,7 @@ fn huge(r: &mut Rng) -> f64 {
 /// (libm: 0.7533, -0.8823, 0.2582).
 #[test]
 fn a_huge_angle_still_has_a_sine() {
-    let compiled = patina_interp::front::compile(SRC);
+    let compiled = patina_fuzz::stages::front().compile(SRC);
     let mut world = World::new(&compiled);
     let mut wasm = Instance::new(&compiled).expect("the wasm");
     let n = cases(1500);

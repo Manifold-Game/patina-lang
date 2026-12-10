@@ -1,0 +1,14 @@
+sold 1, 9 left
+sold 2, 8 left
+~ `Shop.price` was `int` and is `float`: its value is kept
+~ `Shop.name` was `string` and is `string?`: its value is kept
+~ `Shop.left` kept the value of `stock`
+~ `Shop.label` was `string` and is `int`, which can't hold it: it starts again
+~ `Shop.fresh` is new: it starts at its starting value
+~ `Shop.gone` is gone: its value is dropped
+sold 3, 7 left
+sold 4, 6 left
+corner: label 1, fresh 5
+the price is still 3
+still busy
+= 4

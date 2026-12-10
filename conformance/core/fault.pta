@@ -1,0 +1,18 @@
+// A fault the code foresees (an int that overflows) ends the run at its line; what
+// the run changed is not saved, and nothing after it runs.
+// run: ticks 3, call Doomed.after
+
+actor Doomed {
+    saved var ticks = 0
+    var big = 9223372036854775806
+
+    on tick {
+        ticks += 1
+        print("tick {clock.now()}")
+        big += 1
+    }
+
+    fn after() -> int {
+        return ticks
+    }
+}

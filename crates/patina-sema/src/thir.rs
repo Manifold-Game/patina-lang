@@ -97,6 +97,18 @@ pub struct Expr {
     pub range: TextRange,
 }
 
+impl Expr {
+    /// An expression that is a mistake, already reported: of no type, so nothing
+    /// said of it again.
+    pub fn error(range: TextRange) -> Expr {
+        Expr {
+            kind: ExprKind::Error,
+            ty: Ty::Error,
+            range,
+        }
+    }
+}
+
 #[derive(Debug, PartialEq, Eq, Hash)]
 pub enum ExprKind {
     Int(i64),
@@ -112,34 +124,34 @@ pub enum ExprKind {
     /// A case of a prelude enum.
     EnumCase(u16, u16),
     Local(LocalId),
-    /// A var of the body's own component, by its index.
+    /// A var of the body's own unit, by its index.
     Var(usize),
-    /// A setting of the body's own component, by its index.
+    /// A setting of the body's own unit, by its index.
     Setting(usize),
-    /// The entity the component is on: `entity`.
+    /// The entity the unit is on: `entity`.
     SelfEntity,
-    /// `team`: in a team kind's component, the team it is on (its entity's lasting
-    /// id as a `Team`) [base-lib-4; the owner's Sides decision].
-    OwnTeam,
-    /// A needed component (`hinge`), by its index in the mod: only a call's receiver.
+    /// A node of the host's own ([`HostExpr`]): its dialect builds it, its backend
+    /// lowers it.
+    Host(Box<HostExpr>),
+    /// A needed unit (`hinge`), by its index in the mod: only a call's receiver.
     Need(u16),
-    /// A synced var of a needed component, read by client code [P6].
+    /// A synced var of a needed unit, read by client code [P6].
     NeedVar {
-        component: u16,
+        unit: u16,
         var: usize,
     },
-    /// A needed component's setting, read by client code [D2]: its settings part
+    /// A needed unit's setting, read by client code [D2]: its settings part
     /// goes to every machine that sees the entity.
     NeedSetting {
-        component: u16,
+        unit: u16,
         setting: usize,
     },
-    /// A synced var (or, with `setting`, a setting) of component `component` on
+    /// A synced var (or, with `setting`, a setting) of `unit` on
     /// another entity, read by client code as this machine holds it: `tower.Part.reach`,
     /// `world.Board.playing` [D3]. `member` is the var's or the setting's index.
     RemoteRead {
         entity: Box<Expr>,
-        component: u16,
+        unit: u16,
         member: usize,
         setting: bool,
     },
@@ -174,11 +186,11 @@ pub enum ExprKind {
         level: u8,
         text: Box<Expr>,
     },
-    /// `entity.add(C)`: the mod's own component `component` added to the entity
+    /// `entity.add(C)`: the mod's own `unit` added to the entity
     /// with its starting values, when the entity has none [rung 13].
-    AddComponent {
+    AddUnit {
         entity: Box<Expr>,
-        component: u16,
+        unit: u16,
     },
     /// `out.add(q)`: an item added to the end of a list a run keeps in a `var`
     /// local [rung 13].
@@ -225,10 +237,10 @@ pub enum ExprKind {
         /// Why the host cannot run it, when it has no target: the call fails the run.
         missing: Option<String>,
     },
-    /// A function of the mod on the same entity: the body's own component's, or a
+    /// A function of the mod on the same entity: the body's own unit's, or a
     /// needed one's (`hinge.toggle()`).
     Call {
-        component: u16,
+        unit: u16,
         func: usize,
         qualified: String,
         args: Vec<Expr>,
@@ -238,9 +250,9 @@ pub enum ExprKind {
         /// (`count_down()`) [M3].
         waits: Option<String>,
     },
-    /// `start f()`: a task running `f` alongside, owned by the component [M3].
+    /// `start f()`: a task running `f` alongside, owned by the unit [M3].
     Start {
-        component: u16,
+        unit: u16,
         func: usize,
         qualified: String,
         args: Vec<Expr>,
@@ -257,10 +269,6 @@ pub enum ExprKind {
     },
     /// An enum value's case name, as players read it: `winner.name`.
     EnumName(Box<Expr>),
-    /// An item of the mod the local player holds, read on their machine by client
-    /// code (`me.Wand`), by the item's index: its synced vars as a struct, `none`
-    /// when they hold none [items-1, R12.3].
-    HeldItem(u16),
     /// A data record's trait value in a `string`: its struct's name (`"Collect"`)
     /// [rung 13, after stage 6].
     TraitName(Box<Expr>),
@@ -271,10 +279,10 @@ pub enum ExprKind {
     Interp(Vec<InterpPart>),
     /// `wait …`: the run pauses here [M2, O4].
     Wait(Box<Wait>),
-    /// A function of a mod component on another entity: `player.CoinPurse.earn(1)`.
+    /// A function of a mod unit on another entity: `player.CoinPurse.earn(1)`.
     RemoteCall {
         entity: Box<Expr>,
-        component: u16,
+        unit: u16,
         func: usize,
         qualified: String,
         args: Vec<Expr>,
@@ -284,25 +292,16 @@ pub enum ExprKind {
         /// [X4, M3; crossmod-1 W]. None for any other.
         waits: Option<String>,
     },
-    /// A `Script` value none of the mod's own functions answers to, called with a
-    /// player for a `bool` [Q1; the owner's decision, 2026-12-05]: a name another
-    /// mod's data wrote, keyed by that mod (`<mod>::world.Farm.ripe`), is that mod's
-    /// function, which the engine calls in it (`calls.call-script`); any other name,
-    /// and a call the engine can't make, gives `false`. It computes only, as the
-    /// function it calls must.
+    /// A data script value ([`crate::HostPrelude::script`]) none of the mod's own
+    /// functions answers to, called with its one value for a `bool` [Q1; the owner's
+    /// decision, 2026-12-05]: a name another mod's data wrote, keyed by that mod
+    /// (`<mod>::world.Farm.ripe`), is that mod's function, which the host calls in it;
+    /// any other name, and a call the host can't make, gives `false`. It computes
+    /// only, as the function it calls must.
     ScriptCall {
         name: Box<Expr>,
-        player: Box<Expr>,
-    },
-    /// `block.stage`: a property of the block this run is about, by its index in
-    /// the block's definition [B2].
-    BlockProp(u16),
-    /// `soil.moisture`: property `name` of a block read as type `key`
-    /// (`world.block_at(p, as: @base:farmland)`) [B6; blocks-1].
-    BlockOf {
-        value: Box<Expr>,
-        key: String,
-        name: String,
+        /// The value it is called with, of the type the host's data script takes.
+        arg: Box<Expr>,
     },
     /// `random(in: 2..4)`: a whole number from `low` to `high`, both ends in, drawn
     /// from the world's seed so replays match [T4].
@@ -310,23 +309,24 @@ pub enum ExprKind {
         low: Box<Expr>,
         high: Box<Expr>,
     },
-    /// `Coins.mint(n, reason: …)`.
+    /// `Coins.mint(n, reason: …)`: a new value of the mod's conserved type `kind`
+    /// (its index among the mod's conserved types).
     Mint {
-        amount: u16,
+        kind: u16,
         count: Box<Expr>,
         reason: Box<Expr>,
     },
     /// An amount op on the body's own amount var (its cell): `balance.merge(c)`.
-    AmountVar {
-        op: AmountOp,
+    ConservedVar {
+        op: ConservedUse,
         var: usize,
         /// The var's name: its cell's path.
         name: String,
         args: Vec<Expr>,
     },
     /// An amount op on a value in flight: `coins.burn(reason: …)`.
-    AmountHeld {
-        op: AmountOp,
+    ConservedHeld {
+        op: ConservedUse,
         target: Box<Expr>,
         args: Vec<Expr>,
     },
@@ -408,7 +408,7 @@ pub enum ExprKind {
         name: String,
     },
     /// `world.all(Freezable, within: 6m, of: place)`: everything that offers a
-    /// trait or carries a component, nearest first when a place is given, in the
+    /// trait or carries a unit, nearest first when a place is given, in the
     /// order of their ids when not [T1, X3].
     Query {
         of: QueryOf,
@@ -416,7 +416,7 @@ pub enum ExprKind {
         region: Option<(Box<Expr>, Box<Expr>)>,
     },
     /// A function a trait promises, called on a thing that offers it: whichever
-    /// mod's component that is [X3]. `name` is `Freezable.freeze`.
+    /// mod's unit that is [X3]. `name` is `Freezable.freeze`.
     TraitCall {
         thing: Box<Expr>,
         trait_id: u16,
@@ -426,38 +426,32 @@ pub enum ExprKind {
         /// What it fails with, when the trait's function can fail and the thing is
         /// another entity's (its failure crosses as its error's value; crossmod-1).
         fails: Option<Ty>,
+        /// A forward's call ([`crate::made::forward`]): through the host whatever
+        /// the thing is, never straight to a function of the mod's own, since the
+        /// mod's own function of that name is this forward [stage 39].
+        forward: bool,
     },
     /// The entity a thing is on: `thing.entity` [X3].
     ThingEntity(Box<Expr>),
-    /// The block a thing is, or none when it is an entity's: `thing.block` [X3,
-    /// X5]. A [`crate::Ty::FoundBlock`].
-    ThingBlock(Box<Expr>),
-    /// A found block when it is of block type `key` (`belt.Conveyor`), else none
-    /// [X5].
-    BlockAs {
-        value: Box<Expr>,
-        key: String,
-    },
-    /// Where a found block is: its cell's centre (`belt.position`) [X5].
-    BlockCentre(Box<Expr>),
-    /// A found block's cell (`self.cell`), a `BlockPos` [A6; the owner's decision,
-    /// 2026-12-05].
-    BlockCell(Box<Expr>),
+    /// The unit of a per-handle kind a thing is, or none when it is an entity's:
+    /// `thing.<kind word>` (Manifold's `thing.block`) [X3, X5]. A
+    /// [`crate::Ty::FoundHandle`].
+    ThingHandle(Box<Expr>),
     /// `entity.Freezable?`: the thing on the entity that offers trait `.1` (by its
     /// index in the prelude's traits), or none, as the engine answers
     /// (`entity.offering-on`) [C2, X3; crossmod-1 T, the engine's E6].
     ThingOn(Box<Expr>, u16),
-    /// `self` where a trait the component offers is wanted: the thing of the
-    /// component on `entity` (its own), whose offer is the component's type id
+    /// `self` where a trait the unit offers is wanted: the thing of the
+    /// unit on `entity` (its own), whose offer is the unit's type id
     /// (the `fnv1a` of its key), as a kept thing's is.
     OwnThing {
         entity: Box<Expr>,
         offer: u64,
     },
     /// `player.CoinPurse?`: the entity (a player's body) when it carries the
-    /// component named `.1` (the mod's or a dependency's), else none: a
+    /// unit named `.1` (the mod's or a dependency's), else none: a
     /// `Remote?` [C2].
-    ComponentOn(Box<Expr>, String),
+    UnitOn(Box<Expr>, String),
     /// How many a list holds: `things.count`.
     Count(Box<Expr>),
     /// `random(from: list)`: the list's item at `index` (a place drawn from 0 to
@@ -476,7 +470,7 @@ pub enum ExprKind {
         param: Option<LocalId>,
         arg: Option<Box<Expr>>,
     },
-    /// What a map in var `var` of the body's own component is asked [A5]: an entry
+    /// What a map in var `var` of the body's own unit is asked [A5]: an entry
     /// by its key (`listings[id]`, a `V?`; a look when `V` is unique), the entry
     /// taken out (`remove`), whether it has one (`contains`). `key` is the key.
     MapKey {
@@ -489,7 +483,7 @@ pub enum ExprKind {
         op: MapAll,
         var: usize,
     },
-    /// What a map that is not read through its component var is asked: an entry
+    /// What a map that is not read through its unit var is asked: an entry
     /// by its key (a `V?`; a `V` with `or`, the default worked out only when the
     /// key has none), whether it has one, or the entry taken out of a map a `var`
     /// local holds [A5; lang-core-2].
@@ -631,6 +625,10 @@ pub enum StrOp {
     MomentText,
     /// Not written: a time of day (`s`) as it stands in text, `20:00` [A8].
     ClockText,
+    /// Not written: a float, or a quantity's number in its own unit (`s`), as it
+    /// stands in text and strings, `3.5` (`patina_ir::strings::FLOAT_TEXT`) [the
+    /// owner's decision, 2026-12-04].
+    FloatText,
     /// Not written: a text's key, where only words can go (client code's label,
     /// screens-text-1 ask E6) [C11].
     TextKey,
@@ -672,7 +670,11 @@ impl StrOp {
             StrOp::Split => "split",
             StrOp::Lowercased => "lowercased",
             StrOp::Uppercased => "uppercased",
-            StrOp::MomentText | StrOp::ClockText | StrOp::TextKey | StrOp::At => "",
+            StrOp::MomentText
+            | StrOp::ClockText
+            | StrOp::FloatText
+            | StrOp::TextKey
+            | StrOp::At => "",
         }
     }
 
@@ -697,7 +699,7 @@ impl StrOp {
             StrOp::Last => "fn string.last(n: int) -> string",
             StrOp::Split => "fn string.split(by: string) -> [string]",
             StrOp::At => "string[i: int] -> string?",
-            StrOp::MomentText | StrOp::ClockText | StrOp::TextKey => "",
+            StrOp::MomentText | StrOp::ClockText | StrOp::FloatText | StrOp::TextKey => "",
         }
     }
 
@@ -744,7 +746,7 @@ impl StrOp {
                  values), as a string of that one character: `\"Zoë\"[2]` is `\"ë\"`. `none` \
                  when `i` is outside the string."
             }
-            StrOp::MomentText | StrOp::ClockText | StrOp::TextKey => "",
+            StrOp::MomentText | StrOp::ClockText | StrOp::FloatText | StrOp::TextKey => "",
         }
     }
 
@@ -836,8 +838,126 @@ impl ListFn {
 pub enum QueryOf {
     /// A trait, by its index in the prelude's traits: things of any mod.
     Trait(u16),
-    /// A component of the mod, by its index.
-    Component(u16),
+    /// A unit of the mod, by its index.
+    Unit(u16),
+}
+
+/// A node of a host's own in typed code: something its scripts write that only it
+/// gives meaning (Manifold's `team`, the team a team kind's unit is on). The
+/// host's dialect builds it and its backend lowers it; the core walks its `args` and
+/// reads what its [`HostNode`] says of it, and nothing else.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct HostExpr {
+    /// Which of the host's nodes it is.
+    pub node: &'static HostNode,
+    /// The values it works on, worked out first, in order.
+    pub args: Vec<Expr>,
+    /// What it is about that no run works out (a property's name, a type's key, the
+    /// backend's function it calls), in the order its node's docs give: the fixed
+    /// values its lowering hands the backend.
+    pub imm: Vec<HostImm>,
+}
+
+impl HostExpr {
+    /// A node of kind `node` on values `args`, with no fixed values.
+    pub fn new(node: &'static HostNode, args: Vec<Expr>) -> Self {
+        HostExpr {
+            node,
+            args,
+            imm: Vec::new(),
+        }
+    }
+
+    /// Fixed value `i` as text, if it is.
+    pub fn text(&self, i: usize) -> Option<&str> {
+        match self.imm.get(i)? {
+            HostImm::Text(s) => Some(s),
+            HostImm::Int(_) => None,
+        }
+    }
+
+    /// Fixed value `i` as a number, if it is.
+    pub fn int(&self, i: usize) -> Option<u64> {
+        match self.imm.get(i)? {
+            HostImm::Int(n) => Some(*n),
+            HostImm::Text(_) => None,
+        }
+    }
+}
+
+/// A fixed value of a host node ([`HostExpr::imm`]).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum HostImm {
+    Int(u64),
+    Text(String),
+}
+
+/// What the core's passes need to know of a kind of host node ([`HostExpr`]). A
+/// dialect declares each of its nodes as a `static` and builds them with it; its
+/// backend tells them apart by [`HostNode::name`], and lowering makes the code
+/// [`HostNode::lowering`] says.
+#[derive(Debug, PartialEq, Eq, Hash)]
+pub struct HostNode {
+    /// Its name, one of the host's own: what the backend lowers it by.
+    pub name: &'static str,
+    /// How a message names a value of it, where the core says what code reads
+    /// (`team`); `None` for one a message says `…` of.
+    pub shown: Option<&'static str>,
+    /// Whether its value, given its `args`' values, can't change while a run lasts
+    /// (the entity a unit is on, the team it is on): a `wait until` reading it
+    /// needn't watch it, and a loop whose condition reads only such values never
+    /// ends unless its code changes one.
+    pub steady: bool,
+    /// The code a node of it lowers to ([`NodeLowering`]).
+    pub lowering: NodeLowering,
+    /// What of the host's a node of it reads, as a function's published effects
+    /// name it (Manifold's `block`, for a property of the run's block): a function
+    /// that reads it doesn't compute only, and one that writes a place of it
+    /// ([`HostPlace`]) "changes its block". `None` for a node that reads only its
+    /// values.
+    pub reads: Option<&'static str>,
+}
+
+/// A place of the host's own that code assigns to (Manifold's `block.stage = 1`):
+/// read and written through host nodes the host's backend lowers. Its dialect makes
+/// it ([`crate::dialect::Dialect::place`]); the core reads its type and flags.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct HostPlace {
+    /// The node a read of it is (`+=` reads it first), lowered as its
+    /// [`HostNode::lowering`] says with [`Self::key`] as its one fixed value.
+    pub read: &'static HostNode,
+    /// The node a write of it is, its value the one arg.
+    pub write: &'static HostNode,
+    /// Which of the host's places it is (a property's name): both nodes' fixed
+    /// value.
+    pub key: crate::ty::Interned<String>,
+    /// Its type.
+    pub ty: Ty,
+}
+
+/// The code a host node lowers to: one of the computations the core knows, so
+/// lowering reads what a node does, never its name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum NodeLowering {
+    /// The lasting id of the run's carrier, with no code: the node is the carrier
+    /// itself, read as another type (Manifold's `team`, the entity a team kind's
+    /// unit is on, as a `Team`). It takes no values.
+    CarrierId,
+    /// An op of the host's own (`patina_ir::Inst::HostOp`), named the node's name:
+    /// its fixed values as the op's, its args' values in, its type's values out.
+    /// The host's backend lowers the op.
+    Op,
+    /// A call of the backend's function the node's first fixed value names (text):
+    /// its args' values in, its type's values out. With `carrier_at`, the run's
+    /// carrier (its handle and lasting id) goes in before arg `carrier_at`.
+    Call { carrier_at: Option<u8> },
+    /// Code the host's backend writes in place, through the lowering the backend
+    /// gives (`patina_ir::lower::Names::inline`, a
+    /// `patina_ir::inline::InlineLowering`): its args' values in, its type's values
+    /// out, with no call. For what is worked out from values the core lays out but
+    /// only the host reads (where a found handle's cell is). A backend that gives no
+    /// lowering for it gets a trap.
+    Inline,
 }
 
 // Written out, not derived: a derived `clone` is one function holding the temporaries
@@ -856,24 +976,22 @@ impl Clone for ExprKind {
             K::EnumCase(e, c) => K::EnumCase(*e, *c),
             K::Local(id) => K::Local(*id),
             K::Var(i) => K::Var(*i),
-            K::BlockProp(i) => K::BlockProp(*i),
             K::Setting(i) => K::Setting(*i),
             K::SelfEntity => K::SelfEntity,
-            K::OwnTeam => K::OwnTeam,
+            K::Host(h) => K::Host(h.clone()),
             K::Need(c) => K::Need(*c),
-            K::NeedVar { component, var } => K::NeedVar {
-                component: *component,
+            K::NeedVar { unit, var } => K::NeedVar {
+                unit: *unit,
                 var: *var,
             },
-            K::NeedSetting { component, setting } => K::NeedSetting {
-                component: *component,
+            K::NeedSetting { unit, setting } => K::NeedSetting {
+                unit: *unit,
                 setting: *setting,
             },
             K::DataAll { kind } => K::DataAll { kind: *kind },
             K::DataRevision { kind } => K::DataRevision { kind: *kind },
             K::EmptyList => K::EmptyList,
             K::None => K::None,
-            K::HeldItem(c) => K::HeldItem(*c),
             K::MapAll { op, var } => K::MapAll { op: *op, var: *var },
             K::EmptyMap => K::EmptyMap,
             K::Error => K::Error,
@@ -894,16 +1012,13 @@ impl Clone for ExprKind {
             | K::VecWith(..)
             | K::ScriptCall { .. }
             | K::ThingEntity(_)
-            | K::ThingBlock(_)
-            | K::BlockAs { .. }
-            | K::BlockCentre(_)
-            | K::BlockCell(_)
+            | K::ThingHandle(_)
             | K::ThingOn(..)
             | K::OwnThing { .. }
-            | K::ComponentOn(..)
+            | K::UnitOn(..)
             | K::Count(_)
             | K::ListDraw { .. }
-            | K::AddComponent { .. }
+            | K::AddUnit { .. }
             | K::ListAdd { .. }
             | K::ListAt { .. }
             | K::ListItem { .. }
@@ -918,7 +1033,6 @@ impl Clone for ExprKind {
             | K::Wait(_)
             | K::OldField(_)
             | K::StructLit { .. }
-            | K::BlockOf { .. }
             | K::MapKey { .. }
             | K::MapAt { .. }
             | K::MapPut { .. }
@@ -929,8 +1043,8 @@ impl Clone for ExprKind {
             | K::Call { .. }
             | K::Start { .. }
             | K::RemoteCall { .. }
-            | K::AmountVar { .. }
-            | K::AmountHeld { .. } => clone_call(self),
+            | K::ConservedVar { .. }
+            | K::ConservedHeld { .. } => clone_call(self),
             K::OptChain { .. }
             | K::Mint { .. }
             | K::OrElse { .. }
@@ -968,12 +1082,12 @@ fn clone_nested(k: &ExprKind) -> ExprKind {
         K::EnumName(x) => K::EnumName(x.clone()),
         K::RemoteRead {
             entity,
-            component,
+            unit,
             member,
             setting,
         } => K::RemoteRead {
             entity: entity.clone(),
-            component: *component,
+            unit: *unit,
             member: *member,
             setting: *setting,
         },
@@ -986,32 +1100,26 @@ fn clone_nested(k: &ExprKind) -> ExprKind {
         K::Some(x) => K::Some(x.clone()),
         K::VecOp(op, x) => K::VecOp(*op, x.clone()),
         K::VecWith(op, a, b) => K::VecWith(*op, a.clone(), b.clone()),
-        K::ScriptCall { name, player } => K::ScriptCall {
+        K::ScriptCall { name, arg } => K::ScriptCall {
             name: name.clone(),
-            player: player.clone(),
+            arg: arg.clone(),
         },
         K::ThingEntity(x) => K::ThingEntity(x.clone()),
-        K::ThingBlock(x) => K::ThingBlock(x.clone()),
-        K::BlockAs { value, key } => K::BlockAs {
-            value: value.clone(),
-            key: key.clone(),
-        },
-        K::BlockCentre(x) => K::BlockCentre(x.clone()),
-        K::BlockCell(x) => K::BlockCell(x.clone()),
+        K::ThingHandle(x) => K::ThingHandle(x.clone()),
         K::ThingOn(x, t) => K::ThingOn(x.clone(), *t),
         K::OwnThing { entity, offer } => K::OwnThing {
             entity: entity.clone(),
             offer: *offer,
         },
-        K::ComponentOn(x, c) => K::ComponentOn(x.clone(), c.clone()),
+        K::UnitOn(x, c) => K::UnitOn(x.clone(), c.clone()),
         K::Count(x) => K::Count(x.clone()),
         K::ListDraw { list, index } => K::ListDraw {
             list: list.clone(),
             index: index.clone(),
         },
-        K::AddComponent { entity, component } => K::AddComponent {
+        K::AddUnit { entity, unit } => K::AddUnit {
             entity: entity.clone(),
-            component: *component,
+            unit: *unit,
         },
         K::ListAdd { local, item } => K::ListAdd {
             local: *local,
@@ -1057,11 +1165,6 @@ fn clone_owned(k: &ExprKind) -> ExprKind {
     match k {
         K::Str(s) => K::Str(s.clone()),
         K::Asset(s) => K::Asset(s.clone()),
-        K::BlockOf { value, key, name } => K::BlockOf {
-            value: value.clone(),
-            key: key.clone(),
-            name: name.clone(),
-        },
         K::Random { low, high } => K::Random {
             low: low.clone(),
             high: high.clone(),
@@ -1177,14 +1280,14 @@ fn clone_call(k: &ExprKind) -> ExprKind {
             missing: missing.clone(),
         },
         K::Call {
-            component,
+            unit,
             func,
             qualified,
             args,
             fails,
             waits,
         } => K::Call {
-            component: *component,
+            unit: *unit,
             func: *func,
             qualified: qualified.clone(),
             args: args.clone(),
@@ -1192,13 +1295,13 @@ fn clone_call(k: &ExprKind) -> ExprKind {
             waits: waits.clone(),
         },
         K::Start {
-            component,
+            unit,
             func,
             qualified,
             args,
             params,
         } => K::Start {
-            component: *component,
+            unit: *unit,
             func: *func,
             qualified: qualified.clone(),
             args: args.clone(),
@@ -1206,7 +1309,7 @@ fn clone_call(k: &ExprKind) -> ExprKind {
         },
         K::RemoteCall {
             entity,
-            component,
+            unit,
             func,
             qualified,
             args,
@@ -1214,25 +1317,25 @@ fn clone_call(k: &ExprKind) -> ExprKind {
             waits,
         } => K::RemoteCall {
             entity: entity.clone(),
-            component: *component,
+            unit: *unit,
             func: *func,
             qualified: qualified.clone(),
             args: args.clone(),
             fails: *fails,
             waits: waits.clone(),
         },
-        K::AmountVar {
+        K::ConservedVar {
             op,
             var,
             name,
             args,
-        } => K::AmountVar {
+        } => K::ConservedVar {
             op: *op,
             var: *var,
             name: name.clone(),
             args: args.clone(),
         },
-        K::AmountHeld { op, target, args } => K::AmountHeld {
+        K::ConservedHeld { op, target, args } => K::ConservedHeld {
             op: *op,
             target: target.clone(),
             args: args.clone(),
@@ -1251,11 +1354,11 @@ fn clone_pair(k: &ExprKind) -> ExprKind {
             then: then.clone(),
         },
         K::Mint {
-            amount,
+            kind,
             count,
             reason,
         } => K::Mint {
-            amount: *amount,
+            kind: *kind,
             count: count.clone(),
             reason: reason.clone(),
         },
@@ -1326,6 +1429,7 @@ fn clone_pair(k: &ExprKind) -> ExprKind {
             name,
             args,
             fails,
+            forward,
         } => K::TraitCall {
             thing: thing.clone(),
             trait_id: *trait_id,
@@ -1333,6 +1437,7 @@ fn clone_pair(k: &ExprKind) -> ExprKind {
             name: name.clone(),
             args: args.clone(),
             fails: *fails,
+            forward: *forward,
         },
         _ => unreachable!("not one of these"),
     }
@@ -1439,7 +1544,7 @@ pub enum WaitKind {
     /// `wait 7s`.
     Time(Expr),
     /// `wait until c`: rechecked when what it reads changes, if that is only its
-    /// component's state ([`watched_reads`]); every tick if not [I5].
+    /// unit's state ([`watched_reads`]); every tick if not [I5].
     Until(Expr),
     /// `wait first { … }`: the first arm that happens wins; the others are cancelled
     /// [O4].
@@ -1447,10 +1552,13 @@ pub enum WaitKind {
     /// `wait mover.arrived`, `wait foe.Health.died`: an event about an entity, its
     /// values given back [T6; lang-core-3 I4c].
     Event(Box<EventWait>),
-    /// `wait world.fill(area, with: @kind)`: the host's fill (its `HostCall`, the
-    /// area and the block), the count of cells it changed given back, or its
-    /// failure [B6; world-fill].
-    Fill(Box<Expr>),
+    /// A host job waited for: the call (a `HostCall`) of a member the profile's
+    /// lowering says is a `job` ([`patina_host::lowering::MemberLowering::job`]),
+    /// started when the wait starts, its result or its failure (the member's
+    /// `fails`) given back when the host says it is done. A host's dialect builds
+    /// it ([`crate::dialect::Dialect::wait_for`]): Manifold's world edits,
+    /// `wait world.fill(area, with: @kind)` [B6; world-fill].
+    Job(Box<Expr>),
 }
 
 /// An event a call waits on (`wait e`, or an arm `e => …` of `wait first`) [T6;
@@ -1494,7 +1602,7 @@ pub enum Trigger {
 
 /// What a conserved amount does (decisions: things that can't be copied, O7).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum AmountOp {
+pub enum ConservedUse {
     /// `into.merge(other)`: `other` joins `into`.
     Merge,
     /// `from.split(n)`: `n` of it in flight; fails `.not_enough` or `.busy`.
@@ -1518,9 +1626,11 @@ pub enum Pat {
         case: u16,
         binds: Vec<Option<LocalId>>,
     },
-    /// `Player =>`, `who: Player =>`: the entity is a player's body; the local is
-    /// that player, when the arm names it [F2].
-    Player(Option<LocalId>),
+    /// The host's narrowed handle, matched on a carrier (Manifold's `Player =>`,
+    /// `who: Player =>`: the entity is a player's body) [F2]: the pattern the
+    /// profile declares with its narrowed handle and the entry that tests for it
+    /// (`types.narrow`). The local is the narrowed value, when the arm names it.
+    Narrowed(Option<LocalId>),
     /// Any value, the whole of it given to the local when there is one: `n =>`,
     /// `e: Entity =>`, `Entity with Effects =>`, and an arm whose pattern is a
     /// literal (`3 =>`), whose test is then its guard [C18].
@@ -1551,8 +1661,8 @@ pub struct Arm {
 pub enum Place {
     Local(LocalId),
     Var(usize),
-    /// `block.stage = …`: a property of the block this run is about [B2].
-    BlockProp(u16),
+    /// A place of the host's own ([`HostPlace`]): Manifold's `block.stage = …`.
+    Host(HostPlace),
 }
 
 // `Clone` by hand, below: a statement nests once a level of the code, and a body is
@@ -1579,7 +1689,7 @@ pub enum Stmt {
         range: TextRange,
     },
     Expr(Expr),
-    /// `emit opened`: an event of the body's own component, by its index.
+    /// `emit opened`: an event of the body's own unit, by its index.
     Emit {
         event: usize,
         name: String,
@@ -1651,7 +1761,7 @@ pub enum Stmt {
         body: Vec<Stmt>,
         range: TextRange,
     },
-    /// `for k, v in m` over a map that is not read through its component var:
+    /// `for k, v in m` over a map that is not read through its unit var:
     /// each entry as the map was when the loop began [A5; lang-core-2].
     ForMapAt {
         key: LocalId,
@@ -1669,15 +1779,18 @@ pub enum Stmt {
     IfLet {
         local: LocalId,
         value: Expr,
-        /// The components the value must have (`if let t: Entity with Effects`),
+        /// The units the value must have (`if let t: Entity with Effects`),
         /// by name [F2].
         with: Vec<String>,
         then: Vec<Stmt>,
         otherwise: Vec<Stmt>,
         range: TextRange,
     },
-    /// `server { … }` in predicted code: run only on the server [P2].
-    Server {
+    /// A context block of the host's (`server { … }` in Manifold's predicted code,
+    /// which runs only on the server [P2]), by its word: the profile's context
+    /// says where its code runs and what lowering calls around it.
+    Context {
+        context: String,
         body: Vec<Stmt>,
         range: TextRange,
     },
@@ -1694,7 +1807,7 @@ impl Clone for Stmt {
             Stmt::For { .. } | Stmt::ForIn { .. } | Stmt::ForMap { .. } | Stmt::ForMapAt { .. } => {
                 clone_for(self)
             }
-            Stmt::Defer { .. } | Stmt::Server { .. } => clone_block(self),
+            Stmt::Defer { .. } | Stmt::Context { .. } => clone_block(self),
             _ => clone_flat(self),
         }
     }
@@ -1828,11 +1941,16 @@ fn clone_block(s: &Stmt) -> Stmt {
             body: body.clone(),
             range: *range,
         },
-        Stmt::Server { body, range } => Stmt::Server {
+        Stmt::Context {
+            context,
+            body,
+            range,
+        } => Stmt::Context {
+            context: context.clone(),
             body: body.clone(),
             range: *range,
         },
-        _ => unreachable!("`clone_block` copies a `defer` or a `server`"),
+        _ => unreachable!("`clone_block` copies a `defer` or a context block"),
     }
 }
 
@@ -1913,7 +2031,7 @@ impl Stmt {
             | Stmt::ForIn { range, .. }
             | Stmt::Defer { range, .. }
             | Stmt::IfLet { range, .. }
-            | Stmt::Server { range, .. }
+            | Stmt::Context { range, .. }
             | Stmt::MapSet { range, .. }
             | Stmt::ForMap { range, .. }
             | Stmt::ForMapAt { range, .. }
@@ -1932,7 +2050,7 @@ pub enum BodyKind {
     Handler,
     /// A function: called.
     Fn,
-    /// A component's `upgrade(old)`: run once per saved copy from an older
+    /// A unit's `upgrade(old)`: run once per saved copy from an older
     /// release, with no world [O5].
     Upgrade,
 }
@@ -1942,9 +2060,9 @@ pub enum BodyKind {
 pub struct TypedBody {
     /// `Counter.use`, `Hinge.toggle`.
     pub qualified: String,
-    pub component: String,
-    /// The component's index in the mod.
-    pub component_index: u16,
+    pub unit: String,
+    /// The unit's index in the mod.
+    pub unit_index: u16,
     pub kind: BodyKind,
     /// The handler's event (empty for a function).
     pub event: String,
@@ -1972,6 +2090,7 @@ pub struct TypedBody {
 /// the upgrade rules once missed the default of a `??`.
 pub fn children<'e>(e: &'e Expr, ex: &mut dyn FnMut(&'e Expr), st: &mut dyn FnMut(&'e [Stmt])) {
     match &e.kind {
+        ExprKind::Host(h) => h.args.iter().for_each(ex),
         ExprKind::Binary(_, a, b) => {
             ex(a);
             ex(b);
@@ -1987,13 +2106,10 @@ pub fn children<'e>(e: &'e Expr, ex: &mut dyn FnMut(&'e Expr), st: &mut dyn FnMu
         | ExprKind::ToInt(_, a)
         | ExprKind::ToFloat(a)
         | ExprKind::ThingEntity(a)
-        | ExprKind::ThingBlock(a)
-        | ExprKind::BlockAs { value: a, .. }
-        | ExprKind::BlockCentre(a)
-        | ExprKind::BlockCell(a)
+        | ExprKind::ThingHandle(a)
         | ExprKind::ThingOn(a, _)
         | ExprKind::OwnThing { entity: a, .. }
-        | ExprKind::ComponentOn(a, _)
+        | ExprKind::UnitOn(a, _)
         | ExprKind::Count(a)
         | ExprKind::Some(a)
         | ExprKind::MapKey { key: a, .. } => ex(a),
@@ -2075,7 +2191,7 @@ pub fn children<'e>(e: &'e Expr, ex: &mut dyn FnMut(&'e Expr), st: &mut dyn FnMu
         }
         ExprKind::Call { args, .. }
         | ExprKind::Start { args, .. }
-        | ExprKind::AmountVar { args, .. }
+        | ExprKind::ConservedVar { args, .. }
         | ExprKind::StructLit { fields: args, .. }
         | ExprKind::CaseValue { args, .. }
         | ExprKind::ListOf(args) => args.iter().for_each(&mut *ex),
@@ -2087,18 +2203,17 @@ pub fn children<'e>(e: &'e Expr, ex: &mut dyn FnMut(&'e Expr), st: &mut dyn FnMu
         }
         ExprKind::Destroy(v) => ex(v),
         ExprKind::Field { base: a, .. }
-        | ExprKind::BlockOf { value: a, .. }
         | ExprKind::VecOp(_, a)
         | ExprKind::ToTrait { value: a, .. } => ex(a),
         ExprKind::RemoteCall { entity, args, .. } => {
             ex(entity);
             args.iter().for_each(&mut *ex);
         }
-        ExprKind::VecWith(_, a, b) | ExprKind::ScriptCall { name: a, player: b } => {
+        ExprKind::VecWith(_, a, b) | ExprKind::ScriptCall { name: a, arg: b } => {
             ex(a);
             ex(b);
         }
-        ExprKind::AddComponent { entity, .. } => ex(entity),
+        ExprKind::AddUnit { entity, .. } => ex(entity),
         ExprKind::Print { text, .. } => ex(text),
         ExprKind::StrOp { s, arg, .. } => {
             ex(s);
@@ -2106,7 +2221,7 @@ pub fn children<'e>(e: &'e Expr, ex: &mut dyn FnMut(&'e Expr), st: &mut dyn FnMu
                 ex(a);
             }
         }
-        ExprKind::AmountHeld { target, args, .. } => {
+        ExprKind::ConservedHeld { target, args, .. } => {
             ex(target);
             args.iter().for_each(&mut *ex);
         }
@@ -2165,7 +2280,7 @@ pub fn children<'e>(e: &'e Expr, ex: &mut dyn FnMut(&'e Expr), st: &mut dyn FnMu
         }
         ExprKind::Wait(w) => match &w.kind {
             WaitKind::Time(x) | WaitKind::Until(x) => ex(x),
-            WaitKind::Fill(call) => ex(call),
+            WaitKind::Job(call) => ex(call),
             WaitKind::Event(ev) => {
                 ev.on.iter().chain(&ev.limit).for_each(&mut *ex);
             }
@@ -2184,7 +2299,6 @@ pub fn children<'e>(e: &'e Expr, ex: &mut dyn FnMut(&'e Expr), st: &mut dyn FnMu
         },
         // What holds no code.
         ExprKind::Int(_)
-        | ExprKind::BlockProp(_)
         | ExprKind::Float(_)
         | ExprKind::Bool(_)
         | ExprKind::ModLoaded(_)
@@ -2195,7 +2309,6 @@ pub fn children<'e>(e: &'e Expr, ex: &mut dyn FnMut(&'e Expr), st: &mut dyn FnMu
         | ExprKind::Var(_)
         | ExprKind::Setting(_)
         | ExprKind::SelfEntity
-        | ExprKind::OwnTeam
         | ExprKind::DataAll { .. }
         | ExprKind::DataRevision { .. }
         | ExprKind::EmptyList
@@ -2206,13 +2319,12 @@ pub fn children<'e>(e: &'e Expr, ex: &mut dyn FnMut(&'e Expr), st: &mut dyn FnMu
         | ExprKind::OldField(_)
         | ExprKind::MapAll { .. }
         | ExprKind::EmptyMap
-        | ExprKind::HeldItem(_)
         | ExprKind::Error => {}
     }
 }
 
 /// What a `wait until`'s condition reads that can change while its call waits
-/// [I5]: its component's own vars and settings, by index. Only a run changes
+/// [I5]: its unit's own vars and settings, by index. Only a run changes
 /// them, and the engine says when one has.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Watched {
@@ -2223,7 +2335,7 @@ pub struct Watched {
 /// [`Watched`] of a `wait until`'s condition, or `None` when it reads anything
 /// else that can change while its call waits: a call, the clock, the world,
 /// another entity, a block, data, a conserved amount or an item stack (each kept
-/// apart from its component's state). Such a condition is checked every tick
+/// apart from its unit's state). Such a condition is checked every tick
 /// (dec:502-505). A local or a constant can't change while the call waits: only
 /// its own code sets one. A condition that reads nothing that can change is
 /// `None` too: it is checked every tick, as before.
@@ -2253,6 +2365,8 @@ pub fn watched_reads(e: &Expr) -> Option<Watched> {
             {
                 w.vars.insert(*var);
             }
+            // A host's node that can't change while a run lasts, its values aside.
+            K::Host(h) if h.node.steady => {}
             K::Int(_)
             | K::Float(_)
             | K::Bool(_)
@@ -2265,7 +2379,6 @@ pub fn watched_reads(e: &Expr) -> Option<Watched> {
             | K::EmptyList
             | K::EmptyMap
             | K::SelfEntity
-            | K::OwnTeam
             | K::Binary(..)
             | K::Unary(..)
             | K::EnumName(_)
@@ -2314,11 +2427,11 @@ pub fn watched_reads(e: &Expr) -> Option<Watched> {
     (ok && (!w.vars.is_empty() || !w.settings.is_empty())).then_some(w)
 }
 
-/// Whether a value of this type is kept with its component's vars: not a
+/// Whether a value of this type is kept with its unit's vars: not a
 /// conserved amount or an item stack, which are kept apart [A6, O7].
 fn kept_with_vars(t: Ty) -> bool {
     match t {
-        Ty::Amount(_) => false,
+        Ty::Conserved(_) => false,
         Ty::Opt(i) | Ty::List(i) => kept_with_vars(*i),
         Ty::Map(kv) => kept_with_vars(kv.0) && kept_with_vars(kv.1),
         Ty::Struct(s) => s.fields.iter().all(|(_, t)| kept_with_vars(*t)),
@@ -2385,7 +2498,7 @@ pub fn stmt_children<'s>(
             ex(key);
             ex(value);
         }
-        Stmt::ForMap { body, .. } | Stmt::Defer { body, .. } | Stmt::Server { body, .. } => {
+        Stmt::ForMap { body, .. } | Stmt::Defer { body, .. } | Stmt::Context { body, .. } => {
             st(body)
         }
         Stmt::Emit { args, .. } | Stmt::Fail { values: args, .. } => args.iter().for_each(ex),
@@ -2398,6 +2511,28 @@ pub fn stmt_children<'s>(
 pub enum Node<'s> {
     Stmt(&'s Stmt),
     Expr(&'s Expr),
+}
+
+/// Whether `stmts` wait for an event (or a job's end): alone, or as an arm of
+/// `wait first`. A backend's lowering of a race over calls then drops the events
+/// the calls paused on when it resolves [I4c] (`patina_ir::lower::Names::event_waits`).
+pub fn waits_for_event(stmts: &[Stmt]) -> bool {
+    let mut found = false;
+    walk(stmts, &mut |n| {
+        if let Node::Expr(e) = n
+            && let ExprKind::Wait(w) = &e.kind
+        {
+            found |= match &w.kind {
+                WaitKind::Event(_) | WaitKind::Job(_) => true,
+                WaitKind::First(arms) => {
+                    arms.iter().any(|a| matches!(a.trigger, Trigger::Event(_)))
+                }
+                _ => false,
+            };
+        }
+        !found
+    });
+    found
 }
 
 /// Visit every statement and expression of `stmts`, each before what is inside it.
@@ -2448,6 +2583,7 @@ pub fn visit_mut(stmts: &mut [Stmt], f: &mut dyn FnMut(Mut<'_>)) {
 
 fn map_expr(e: &mut Expr, f: &mut dyn FnMut(Mut<'_>)) {
     match &mut e.kind {
+        ExprKind::Host(h) => h.args.iter_mut().for_each(|a| map_expr(a, f)),
         ExprKind::Binary(_, a, b) => {
             map_expr(a, f);
             map_expr(b, f);
@@ -2456,13 +2592,10 @@ fn map_expr(e: &mut Expr, f: &mut dyn FnMut(Mut<'_>)) {
         | ExprKind::BodyOf(a)
         | ExprKind::PlacedEntity(a)
         | ExprKind::ThingEntity(a)
-        | ExprKind::ThingBlock(a)
-        | ExprKind::BlockAs { value: a, .. }
-        | ExprKind::BlockCentre(a)
-        | ExprKind::BlockCell(a)
+        | ExprKind::ThingHandle(a)
         | ExprKind::ThingOn(a, _)
         | ExprKind::OwnThing { entity: a, .. }
-        | ExprKind::ComponentOn(a, _)
+        | ExprKind::UnitOn(a, _)
         | ExprKind::Count(a)
         | ExprKind::MapKey { key: a, .. } => map_expr(a, f),
         ExprKind::ListFn { list, arg, .. } => {
@@ -2525,7 +2658,7 @@ fn map_expr(e: &mut Expr, f: &mut dyn FnMut(Mut<'_>)) {
                 map_expr(v, f);
             }
         }
-        ExprKind::AddComponent { entity, .. } => map_expr(entity, f),
+        ExprKind::AddUnit { entity, .. } => map_expr(entity, f),
         ExprKind::Print { text, .. } => map_expr(text, f),
         ExprKind::StrOp { s, arg, .. } => {
             map_expr(s, f);
@@ -2534,7 +2667,7 @@ fn map_expr(e: &mut Expr, f: &mut dyn FnMut(Mut<'_>)) {
             }
         }
         ExprKind::Call { args, .. }
-        | ExprKind::AmountVar { args, .. }
+        | ExprKind::ConservedVar { args, .. }
         | ExprKind::Start { args, .. }
         | ExprKind::StructLit { fields: args, .. }
         | ExprKind::CaseValue { args, .. }
@@ -2547,14 +2680,13 @@ fn map_expr(e: &mut Expr, f: &mut dyn FnMut(Mut<'_>)) {
         }
         ExprKind::Destroy(v) => map_expr(v, f),
         ExprKind::Field { base: x, .. }
-        | ExprKind::BlockOf { value: x, .. }
         | ExprKind::VecOp(_, x)
         | ExprKind::ToTrait { value: x, .. }
         | ExprKind::CaseIs { value: x, .. }
         | ExprKind::CaseField { value: x, .. }
         | ExprKind::Has { value: x, .. }
         | ExprKind::RandomIn(x) => map_expr(x, f),
-        ExprKind::VecWith(_, a, b) | ExprKind::ScriptCall { name: a, player: b } => {
+        ExprKind::VecWith(_, a, b) | ExprKind::ScriptCall { name: a, arg: b } => {
             map_expr(a, f);
             map_expr(b, f);
         }
@@ -2586,7 +2718,7 @@ fn map_expr(e: &mut Expr, f: &mut dyn FnMut(Mut<'_>)) {
         }
         ExprKind::Wait(w) => match &mut w.kind {
             WaitKind::Time(x) | WaitKind::Until(x) => map_expr(x, f),
-            WaitKind::Fill(call) => map_expr(call, f),
+            WaitKind::Job(call) => map_expr(call, f),
             WaitKind::Event(ev) => {
                 for x in ev.on.iter_mut().chain(&mut ev.limit) {
                     map_expr(x, f);
@@ -2610,7 +2742,7 @@ fn map_expr(e: &mut Expr, f: &mut dyn FnMut(Mut<'_>)) {
             }
         },
         ExprKind::RemoteCall { entity, args, .. }
-        | ExprKind::AmountHeld {
+        | ExprKind::ConservedHeld {
             target: entity,
             args,
             ..
@@ -2744,7 +2876,7 @@ fn map_stmts(v: &mut [Stmt], f: &mut dyn FnMut(Mut<'_>)) {
                 f(Mut::Range(range));
             }
             Stmt::Defer { body, range }
-            | Stmt::Server { body, range }
+            | Stmt::Context { body, range, .. }
             | Stmt::ForMap { body, range, .. } => {
                 map_stmts(body, f);
                 f(Mut::Range(range));

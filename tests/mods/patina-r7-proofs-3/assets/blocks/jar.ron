@@ -1,8 +1,0 @@
-// Keeps coins and stacks; its break puts more (scripts/cells.pta).
-Block(
-    name: "patina-r7-proofs-3:jar",
-    is_solid: true,
-    render_pass: Opaque,
-    textures: All("patina-r7-proofs-3:block/plain"),
-    traits: { "manifold:usable": true },
-)

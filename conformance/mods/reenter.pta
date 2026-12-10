@@ -1,0 +1,30 @@
+// A mod that is running can't be called back into: the call traps, and the run
+// that started it all ends there.
+// run: call door::Door.total
+// mod belts
+pub trait Pings {
+    fn ping() -> int
+}
+
+pub actor Belt {
+    pub fn carry() -> int {
+        var n = 0
+        for p in world.all(Pings) {
+            n += p.ping()
+        }
+        return n
+    }
+}
+// mod door uses belts
+pub actor Door: Pings {
+    needs belt: Belt
+
+    fn ping() -> int => 1
+
+    on start {
+        print("door starts")
+        print("{belt.carry()}")
+    }
+
+    fn total() -> int => 5
+}

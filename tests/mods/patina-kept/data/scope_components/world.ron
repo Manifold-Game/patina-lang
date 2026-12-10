@@ -1,7 +1,0 @@
-// The experience's world components: the watch, one per world
-// (Studio › Experience › World components) [M1].
-ScopeComponents(
-    id: "patina-kept:world",
-    scope: World,
-    components: ["patina-kept:watch"],
-)

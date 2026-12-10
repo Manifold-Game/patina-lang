@@ -1,8 +1,0 @@
-// A hive: the script's Hive (its base part and its synced part), saved with the
-// world.
-Archetype(id: "patina-catchup:hive", persistence: Saved,
-    components: {
-        "manifold-sim:position": (),
-        "patina-catchup:hive": (),
-        "patina-catchup:hive--public": (),
-    })

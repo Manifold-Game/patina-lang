@@ -2,12 +2,12 @@
 //! if anything did. A panic is caught by the [`crate::runner`]; these return the
 //! properties a stage breaks without panicking.
 
-use std::path::PathBuf;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
+use patina_backend::HostBackend;
 use patina_db::Db;
-use patina_manifold::Backend;
 use patina_sema::Assets;
+use patina_toy::ToyHost;
 
 /// The lossless lexer gives back every byte: its tokens, end to end, are the text.
 pub fn lex(text: &str) -> Result<(), String> {
@@ -30,14 +30,12 @@ pub fn lex(text: &str) -> Result<(), String> {
 }
 
 /// The tree parser keeps every byte (the tree's text is the file's), and the
-/// recogniser and the expression parser take any text.
+/// expression parser takes any text.
 pub fn parse(text: &str) -> Result<(), String> {
     let p = patina_syntax::parse_file(text);
     if p.tree.text() != text {
         return Err("parse: the tree's text is not the file's".into());
     }
-    let _ = patina_syntax::parse(text, patina_syntax::Mode::File);
-    let _ = patina_syntax::parse(text, patina_syntax::Mode::Fragment);
     let _ = patina_syntax::parse_expr(text);
     Ok(())
 }
@@ -58,72 +56,50 @@ pub fn format(text: &str) -> Result<(), String> {
     }
 }
 
-/// The checker and lowering, with no engine (`patina_interp::front`: the parser,
+/// The front end the backend-free stages check with (`patina_interp::front`): the
+/// toy host's prelude and profile, with no rules of a host's own, and none of what its
+/// link can't carry refused ([`patina_sema::limits`]): these stages have no link.
+pub fn front() -> patina_interp::front::Front {
+    ToyHost
+        .front()
+        .with_limits(patina_sema::limits::Limits::default())
+}
+
+/// The checker and lowering, with no backend (`patina_interp::front`: the parser,
 /// the items, the checker, the wait rule and the lowering of every body).
 pub fn check(text: &str) -> Result<(), String> {
-    let _ = patina_interp::front::check(text);
+    let _ = front().check(text);
     Ok(())
 }
 
-// ---- the engine's host bundle ---------------------------------------------------
+// ---- a host's backend --------------------------------------------------------
 
-/// The engine checkout: `PATINA_MANIFOLD_ENGINE`, else the one linked at `engine/`.
-/// With neither a test that needs it fails; `PATINA_SKIP_ENGINE_TESTS=1` skips it,
-/// and says so (the rule of every engine test of this repository).
-pub fn engine() -> Option<PathBuf> {
-    let engine = std::env::var_os("PATINA_MANIFOLD_ENGINE")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| crate::root().join("engine"));
-    if engine.join("crates/manifold-wit/wit/host.json").exists() {
-        return Some(engine);
-    }
-    if std::env::var_os("PATINA_SKIP_ENGINE_TESTS").is_some_and(|v| v == "1") {
-        eprintln!("PATINA_SKIP_ENGINE_TESTS=1: skipped, nothing checked");
-        return None;
-    }
-    panic!(
-        "no engine: set PATINA_MANIFOLD_ENGINE to a Manifold checkout (or link one at engine/); \
-         PATINA_SKIP_ENGINE_TESTS=1 skips the tests that need it"
-    );
+/// The toy host's backend and its catalog (none): what a whole build and the language
+/// server are fuzzed against in the core. A host fuzzes its own backend with the same
+/// stages ([`build`], [`crate::lsp::session`]).
+pub fn backend() -> (Arc<dyn HostBackend>, Assets) {
+    (ToyHost.backend(), Assets::default())
 }
 
-/// The engine's backend and the corpus's catalog (its assets and the engine's
-/// blocks, as the conformance ladder builds with), read once.
-pub fn backend() -> Option<(Arc<Backend>, Assets)> {
-    static ONCE: OnceLock<Option<(Arc<Backend>, Assets)>> = OnceLock::new();
-    ONCE.get_or_init(|| {
-        let engine = engine()?;
-        let bundle =
-            patina_host::HostBundle::read_manifold_checkout(&engine).expect("the host bundle");
-        let backend = Arc::new(Backend::new(bundle).expect("the backend"));
-        let text = std::fs::read_to_string(crate::root().join("examples/assets.txt"))
-            .expect("examples/assets.txt");
-        let mut assets = Assets::parse(&text);
-        patina_manifold::assets::add_model_sockets(
-            &mut assets,
-            "assets/base/models/player/default.model.ron",
-            "(sockets: { \"hand_r\": (node: \"rightItem\") })",
-        );
-        let content = patina_host::read_engine_content(&engine).expect("the engine's content list");
-        patina_manifold::assets::add_engine(&mut assets, &content);
-        patina_manifold::assets::finish(&mut assets);
-        Some((backend, assets))
-    })
-    .clone()
+/// The net host's backend (`hosts/net`), the second test host: what the never-crash
+/// tests also build against, so the words and the lacks the toy doesn't have are
+/// fuzzed too.
+pub fn net_backend() -> (Arc<dyn HostBackend>, Assets) {
+    (patina_net::NetHost.backend(), Assets::default())
 }
 
 /// The mod id the fuzzed mods have.
 pub const MOD: &str = "game";
 
-/// A whole build against the engine's host bundle: the database's every stage, the
-/// Manifold backend's glue, the wasm and the link. `files` are paths under
+/// A whole build against `backend`: the database's every stage, the backend's
+/// glue, the wasm and the link. `files` are paths under
 /// `scripts/` and their text.
 pub fn build(
-    backend: &Arc<Backend>,
+    backend: &Arc<dyn HostBackend>,
     assets: &Assets,
     files: &[(String, String)],
 ) -> Result<(), String> {
-    let mut db = Db::new(Arc::clone(backend));
+    let mut db = Db::new(backend.clone());
     db.set_assets(assets.clone());
     for (path, text) in files {
         db.set_file(&format!("scripts/{path}"), text.clone());

@@ -1,2 +1,0 @@
-on placed { schedule(8min) }
-on scheduled { … }

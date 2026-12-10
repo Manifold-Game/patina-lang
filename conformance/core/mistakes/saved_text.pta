@@ -1,0 +1,6 @@
+// The toy's store keeps whole numbers, so a `saved` var of another type is refused at
+// the var.
+
+actor Greeter {
+    saved var name = "stranger"
+}

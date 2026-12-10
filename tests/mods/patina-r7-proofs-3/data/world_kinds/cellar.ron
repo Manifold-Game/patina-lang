@@ -1,6 +1,0 @@
-// A cellar: a world of the default realm, kept when it closes (unloaded, not gone).
-WorldKind(
-    id: "patina-r7-proofs-3:cellar",
-    lifetime: Permanent,
-    open: OnDemand,
-)

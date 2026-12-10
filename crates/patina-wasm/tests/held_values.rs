@@ -7,12 +7,18 @@
 use patina_ir::build::{FnBuilder, i32c, l};
 use patina_ir::{BinOp, Expr, Function, Inst, MemTy, Module, ValTy};
 
+/// How these tests assemble: no host reads the debug section here.
+const TEST_ASSEMBLY: patina_wasm::AssembleOptions<'static> = patina_wasm::AssembleOptions {
+    producer: "test",
+    debug_section: "test.debug",
+};
+
 /// The operators of the module's function `name`, as text, without its `end`.
 fn emitted(f: Function) -> Vec<String> {
     use wasmparser::{Parser, Payload};
     let mut m = Module::new();
     m.functions.push(f);
-    let core = patina_wasm::assemble(&m, "test").expect("it assembles");
+    let core = patina_wasm::assemble(&m, &TEST_ASSEMBLY).expect("it assembles");
     wasmparser::Validator::new_with_features(wasmparser::WasmFeatures::all())
         .validate_all(&core.bytes)
         .expect("a valid module");

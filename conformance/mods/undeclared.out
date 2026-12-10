@@ -1,0 +1,1 @@
+! refused: `door` calls `belts::Belt.fast`, and its manifest doesn't declare `belts`

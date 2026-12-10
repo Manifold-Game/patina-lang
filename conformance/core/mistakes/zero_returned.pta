@@ -1,0 +1,13 @@
+// Conserved amounts (D34; the fuzzer's finding): `Coins.zero` returned from a
+// function of the mod that declares `pub stock Coins` is P0701, with what to write
+// instead, as a `let` of it is, not "there is nothing called `Coins` here".
+
+pub stock Coins
+
+pub actor Bank {
+    var vault: Coins = Coins.zero
+
+    fn grab() -> Coins {
+        return Coins.zero
+    }
+}

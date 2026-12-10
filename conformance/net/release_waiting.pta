@@ -1,0 +1,35 @@
+// A paused call outlives a release: the copy's bytes keep it, the new build takes
+// it up by its function's name, and it ends in the new version's code after the
+// copy's upgrade ran.
+// run: node 1 Oven, node 2 Oven, beats 6, release 2, call 1 Oven.report
+part Oven {
+    var heat = 0
+
+    on start {
+        heat = 20
+        start bake()
+    }
+
+    fn bake() {
+        wait 0.4s
+        heat += 1
+        log.line("baked at {clock.now()}, heat {heat}")
+    }
+}
+// next version
+part Oven {
+    var heat = 0
+    var level = 0
+
+    upgrade(old) {
+        level = (old.heat ?? 0) div 10
+    }
+
+    fn bake() {
+        wait 0.4s
+        heat += 1
+        log.line("baked at {clock.now()}, heat {heat}, level {level}")
+    }
+
+    fn report() -> int => heat * 10 + level
+}

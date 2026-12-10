@@ -1,4 +1,0 @@
-on press(@game:grapple) { … }            // the server (the default)
-predicted on press(@game:grapple) { … }  // your machine at once, then the server
-server { … }                             // inside predicted: the server only
-client component GrappleRope { … }       // every machine: looks only

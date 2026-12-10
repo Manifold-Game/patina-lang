@@ -1,7 +1,0 @@
-{
-  "line": 14,
-  "token": "beltworks",
-  "message": "frostcraft doesn't depend on beltworks.",
-  "help": "Use the shared `Freezable` from the base library, so the nova freezes any mod's freezable things, or add beltworks as an optional dependency (X5).",
-  "fix": "Use Freezable"
-}

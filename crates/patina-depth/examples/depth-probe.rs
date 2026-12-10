@@ -2,9 +2,8 @@
 //! shape ([`patina_depth::SHAPES`]) at the deepest the language allows, in KiB, and per
 //! level; exits 1 when a stage needs more than [`patina_syntax::STAGE_STACK`].
 //! Natively (`cargo run --example depth-probe`, either profile) and on wasm32-wasip1
-//! (`probe-wasm.sh`, under node, the engine mapped at `/engine`). With no engine
-//! (`PATINA_MANIFOLD_ENGINE`, else `engine/` beside the workspace) the link is not
-//! measured.
+//! (`probe-wasm.sh`, under node), on the toy host; the link on the shapes that don't
+//! wait.
 
 #[path = "../stages.rs"]
 mod stages;

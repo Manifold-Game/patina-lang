@@ -1,7 +1,0 @@
-// Q1: the world component a `Check(Script("world.Homes.has_bed"))` task names. Written out whole from examples/decisions/Q1/01-chapters-are-data-task-and-reward-kinds-are-code.decided.pta.
-
-component Homes {
-    let bed = @base:bread
-
-    pub fn has_bed(player: Player) -> bool => player.inventory.count(bed) > 0
-}

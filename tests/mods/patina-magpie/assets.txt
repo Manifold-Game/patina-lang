@@ -1,3 +1,0 @@
-# Plays are names in a graph, not data a build reads: the one the script plays,
-# which the graph in assets/patina-magpie/animations names.
-animation patina-magpie:magpie_tuck

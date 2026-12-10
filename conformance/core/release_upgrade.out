@@ -1,0 +1,7 @@
+~ released
+visits 1, gold 10
+= 10
+store Tally--version = 2
+store Tally.coins = 5
+store Tally.gold = 10
+store Tally.visits = 3

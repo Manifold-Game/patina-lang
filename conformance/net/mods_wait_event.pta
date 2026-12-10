@@ -1,0 +1,70 @@
+// A paused call waits for another mod's event: of a part its node carries (`wait
+// bell.rang`), or of a part on another node (`wait b.Bell.rang`). The raising mod's
+// run sends the event to the host, which wakes the call on its own node in a run of
+// its own; only the node the event is about wakes it (node 2's bell rings a beat
+// after node 1's), and an arm of `wait first` may be one. A wait on a node that goes away first ends with `none`.
+// run: node 1 bells::Bell lamps::Lamp, node 2 bells::Bell, node 3 bells::Bell, beats 12, gone 3 after 2, call 1 lamps::Lamp.report
+// mod bells
+pub part Bell {
+    pub var rung = 0
+    var shift = 0
+    pub event rang(times: int)
+
+    pub fn delay(by: int) {
+        shift = by
+    }
+
+    pub fn ring(times: int) -> int {
+        rung += times
+        emit rang(times: times)
+        return rung
+    }
+
+    on beat {
+        let now = clock.now()
+        if now == 4 + shift {
+            emit rang(times: 40 + now)
+        }
+        if now == 6 + shift {
+            emit rang(times: 60 + now)
+        }
+    }
+}
+// mod lamps uses bells
+part Lamp {
+    needs bell: bells.Bell
+    var heard = 0
+
+    fn here() {
+        log.line("lamp waits on its own node at {clock.now()}")
+        let t = wait bell.rang
+        heard += t
+        log.line("lamp heard {t} on its own node at {clock.now()}")
+    }
+
+    fn far(at: int) {
+        let all = world.all(bells.Bell)
+        if let b: Node with bells.Bell = all[at] {
+            b.Bell.delay(at)
+            log.line("lamp waits on node {at + 1} at {clock.now()}")
+            let t = wait b.Bell.rang ?? -1
+            log.line("lamp heard {t} on node {at + 1} at {clock.now()}")
+            if t < 0 {
+                return
+            }
+            let how = wait first {
+                b.Bell.rang => 1
+                0.5s => 2
+            }
+            log.line("lamp: node {at + 1}'s race won by {how} at {clock.now()}")
+        }
+    }
+
+    on start {
+        start here()
+        start far(1)
+        start far(2)
+    }
+
+    fn report() -> int => heard
+}

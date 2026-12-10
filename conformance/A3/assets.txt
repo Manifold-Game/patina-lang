@@ -1,5 +1,0 @@
-# What this experience declares besides the corpus's catalog: the sword a reward
-# gives (the sketch's `@base:iron_sword`; the base library has no sword item), and
-# every player's body carries the base library's purse (C1).
-item game:iron_sword
-player_component base:coin_purse

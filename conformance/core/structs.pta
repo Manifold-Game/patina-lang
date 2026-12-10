@@ -1,0 +1,26 @@
+// Structs are values: a copy is its own, fields are read, a struct is remade with
+// new fields, and a struct has functions of its own.
+// run: call Shapes.go
+
+struct Point {
+    x: int
+    y: int
+
+    fn sum() -> int {
+        return x + y
+    }
+}
+
+actor Shapes {
+    fn moved(p: Point, by: int) -> Point {
+        return Point(x: p.x + by, y: p.y)
+    }
+
+    fn go() -> int {
+        let a = Point(x: 1, y: 2)
+        var b = a
+        b = moved(b, by: 9)
+        print("a {a.x},{a.y} b {b.x},{b.y}")
+        return a.sum() + b.sum()
+    }
+}

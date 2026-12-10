@@ -1,0 +1,50 @@
+// `wait first` takes the arm that ends first, and the others are cancelled with
+// it. `wait until` checks its condition at every resume.
+// run: ticks 40, call Race.winner
+
+actor Race {
+    var won = 0
+
+    fn slow() {
+        wait 3s
+        print("slow ended")
+    }
+
+    fn quick() {
+        wait 1s
+    }
+
+    fn go() {
+        won = wait first {
+            slow() => 1
+            quick() => 2
+            5s => 3
+        }
+        print("won {won} at {clock.now()}")
+    }
+
+    on start {
+        start go()
+    }
+
+    fn winner() -> int {
+        return won
+    }
+}
+
+actor Gate {
+    var ticks = 0
+
+    on tick {
+        ticks += 1
+    }
+
+    fn open() {
+        wait until ticks >= 7
+        print("open at {clock.now()}")
+    }
+
+    on start {
+        start open()
+    }
+}

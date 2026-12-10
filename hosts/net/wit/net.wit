@@ -1,0 +1,109 @@
+package net:host@0.1.0;
+
+/// The net host's log: lines a script writes with `log.line`. The core's `print`
+/// has nowhere to go on this host (it names no `guest.print`).
+interface log {
+    /// Write one line.
+    line: func(msg: string);
+    /// Why a run is about to trap, and where: at `site`, a site of the module's
+    /// debug section (its file and line), then its reason; no site for a check at
+    /// the run's end. The module calls it; scripts never do.
+    fault: func(site: option<u32>, why: string);
+}
+
+/// The host's clock.
+interface clock {
+    /// The beat the host is on: 0 before the first, then 1, 2, …
+    now: func() -> s64;
+}
+
+/// What a node is. Every function takes the node's handle.
+interface node {
+    /// How bright the node is lit, from 0: the host only sets it.
+    glow: func(node: u64, to: f64);
+}
+
+/// Numbers the host counts out in batches.
+interface batch {
+    /// `count` counted out, for `reason`: the batch's number.
+    mint: func(count: s64, reason: string) -> s64;
+}
+
+/// Each part's copy on each node, kept by the host as bytes. The module calls these;
+/// scripts never do.
+interface instances {
+    /// The bytes of `unit`'s copy on `handle`: none when the node carries no such
+    /// part, an empty list when it was just added. `unit` is the part's identity,
+    /// `<mod>::<Part>` (`bells::Bell`), here and in `save` and `find.all`.
+    load: func(unit: string, handle: u64) -> option<list<u8>>;
+    /// Keep `state` as `unit`'s copy on `handle`.
+    save: func(unit: string, handle: u64, state: list<u8>);
+}
+
+/// When each node's paused calls are next due, and the answers between runs. The
+/// module calls these; scripts never do.
+interface tasks {
+    /// The earliest beat the paused calls on `handle` wait for: -1 when none waits,
+    /// 0 for the next resume.
+    wake: func(handle: u64, at: s64);
+    /// An answer sent on `key`, to the paused call that listens for it.
+    send: func(key: u64, payload: list<u8>);
+    /// Every key the paused calls on `handle` wait for an answer on.
+    listen: func(handle: u64, keys: list<u64>);
+}
+
+/// Finding nodes. The module calls this; scripts never do.
+interface find {
+    /// Every node that carries the part `unit` (its identity, `<mod>::<Part>`), in
+    /// the order they were made: what `world.all(Door)` finds.
+    all: func(unit: string) -> list<u64>;
+}
+
+/// Mods running together, and parts on other nodes. The module calls these;
+/// scripts never do. Every value crosses as patina-wire 1 bytes.
+interface mods {
+    /// Call function `function` of unit `unit` about `handle`, its arguments as
+    /// `args`: its result's bytes, or `err` with what it failed with.
+    call: func(unit: u64, function: u64, handle: u64, args: list<u8>) -> result<list<u8>, list<u8>>;
+    /// Whether the mod `name` is loaded: what `if mod name` asks.
+    loaded: func(name: string) -> bool;
+    /// An event other mods may hear, raised about `handle`.
+    raise: func(event: u64, handle: u64, payload: list<u8>);
+}
+
+/// Every run is a transaction: a call that can fail is one inside it. The module
+/// calls these; scripts never do.
+interface transactions {
+    /// A run, or a call within one that can fail, starts.
+    begin: func();
+    /// The transaction begun last ends: kept when `keep`, else undone.
+    end: func(keep: bool) -> bool;
+}
+
+/// What a mod's component is to the net host: it calls `run` with a body's
+/// qualified name and the node it runs about.
+world net-guest {
+    import log;
+    import clock;
+    import node;
+    import batch;
+    import instances;
+    import tasks;
+    import find;
+    import mods;
+    import transactions;
+    export run: func(entry: string, handle: u64) -> s64;
+    /// A call of this mod's function, routed by the host: a run of its own on
+    /// `handle`.
+    export serve: func(unit: u64, function: u64, handle: u64, args: list<u8>) -> result<list<u8>, list<u8>>;
+    /// Another mod's event, as `mods.raise` told it.
+    export hear: func(event: u64, handle: u64, payload: list<u8>);
+    /// An answer sent on `key`, for a paused call on `handle`.
+    export deliver: func(handle: u64, key: u64, payload: list<u8>);
+    /// Run the paused calls on `handle` due at beat `now`.
+    export resume: func(handle: u64, now: s64);
+    /// Upgrade the copies on `handle` that an older release of the mod kept, each
+    /// part's `upgrade(old)` run on it: the host calls it for each node when it
+    /// releases a new build, and may call it again (a copy already upgraded is left).
+    export upgrade: func(handle: u64);
+}

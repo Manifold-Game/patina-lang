@@ -1,2 +1,0 @@
-sync(owner) var coins = 0
-player.CoinPurse.add(1000)

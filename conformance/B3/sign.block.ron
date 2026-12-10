@@ -1,5 +1,0 @@
-// The sign's definition: no properties; its words are the SignText it needs.
-Block(
-    name: "game:sign",
-    is_solid: false,
-)

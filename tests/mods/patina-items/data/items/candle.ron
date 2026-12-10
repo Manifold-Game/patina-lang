@@ -1,3 +1,0 @@
-// The candle's kind: the build's patch adds its state component and makes it active
-// anywhere in its holder's bag (`Carried`).
-ItemKind(id: "patina-items:candle", components: { "manifold:max_stack": 16 })

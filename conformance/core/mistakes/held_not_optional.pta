@@ -1,0 +1,10 @@
+// A var that keeps another unit keeps it as optional: it is `none` until code sets it,
+// and again once what carries it is gone. The message says the host's own words.
+
+actor Hill {
+    var height = 3
+}
+
+actor Watcher {
+    var hill: Hill
+}

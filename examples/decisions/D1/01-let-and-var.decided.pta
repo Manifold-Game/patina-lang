@@ -1,2 +1,0 @@
-let key = @base:brass_key   // setting
-var open = false             // state

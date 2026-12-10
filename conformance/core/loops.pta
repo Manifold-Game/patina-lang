@@ -1,0 +1,24 @@
+// M8: `while` and `for` are the loops; `break` and `continue` leave and skip; a range
+// counts up to its end, not including it.
+// run: call Loops.go
+
+actor Loops {
+    fn go() -> int {
+        var sum = 0
+        for i in 0..10 {
+            if i % 3 == 0 {
+                continue
+            }
+            if i > 7 {
+                break
+            }
+            sum += i
+        }
+        var n = 1
+        while n < 100 {
+            n *= 3
+        }
+        print("sum {sum}, n {n}")
+        return sum + n
+    }
+}

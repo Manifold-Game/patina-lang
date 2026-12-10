@@ -1,12 +1,12 @@
 //! Lowering a typed body to PIR.
 //!
 //! A handler or function becomes one function: `Counter.use(ctx, self_handle, self_id,
-//! params…)`. `ctx` points at the run's frame table: one `i32` per component of the mod,
-//! the address of that component's state frame ([`crate::frame`]) on the run's entity,
-//! filled by the host backend for the components the run can reach. `self_handle` and
+//! params…)`. `ctx` points at the run's frame table: one `i32` per unit of the mod,
+//! the address of that unit's state frame ([`crate::frame`]) on the run's entity,
+//! filled by the host backend for the units the run can reach. `self_handle` and
 //! `self_id` are the entity the run is about; the values follow, flattened. A call to a
 //! function of the mod (`hinge.toggle()`) passes the same table and entity, so sibling
-//! components share one run. Statements start with a [`Inst::Pos`], so the line table
+//! units share one run. Statements start with a [`Inst::Pos`], so the line table
 //! has a row for each. Integer arithmetic that overflows faults (decisions, "Types and
 //! values": the run fails, the same way in dev and release); `div` and `%` round down
 //! [B8] and fault on a zero divisor, saying so before they trap. Floats and quantities
@@ -18,8 +18,10 @@
 
 use std::collections::BTreeMap;
 
+use patina_host::surface::ContextEntries;
+use patina_host::types::{Kept, Slot as LayoutSlot};
 use patina_sema::thir::{
-    AmountOp, BinOp as TB, BodyKind, Expr as TE, ExprKind as TK, InterpPart, ListEdit, ListFn,
+    BinOp as TB, BodyKind, ConservedUse, Expr as TE, ExprKind as TK, InterpPart, ListEdit, ListFn,
     LocalId, MapAll, MapOp, Pat, Place, QueryOf, RangeKind, RoundMode, Stmt, StrOp, Trigger,
     UnOp as TU, WaitKind,
 };
@@ -29,8 +31,8 @@ use patina_syntax::{LineIndex, TextRange};
 use crate::frame::{FrameLayout, Slot, Stored, stored};
 use crate::suspend::{self, Analysis, Hidden, Live};
 use crate::{
-    BinOp, Callee, DataId, Expr, Function, Inst, Local, MemTy, Operand, SrcPos, UnOp, ValTy,
-    WorldInst,
+    BinOp, Callee, ConservedOp, DataId, Expr, Function, HostOp, Imm, Inst, Local, MemTy, Operand,
+    SrcPos, UnOp, ValTy, host_ops,
 };
 
 /// A lowered function with its own data segments and fault sites.
@@ -72,43 +74,57 @@ pub struct WaitSite {
 pub struct Names {
     /// Each enum's name and its cases' names, by enum id.
     pub enums: Vec<(String, Vec<String>)>,
-    /// The host's `Block` [B1]: in a brush's code a block is its value and its type
-    /// [rung 16].
-    pub block: Option<Ty>,
-    /// The host's `Blueprint`: in a brush's code its number in the stroke [rung 16].
-    pub blueprint: Option<Ty>,
+    /// The host type a tool's code reads as a value and its type (the profile's
+    /// `lowering.tool.value`; Manifold's `Block` in a brush's code) [rung 16].
+    pub tool_value: Option<Ty>,
+    /// The host type a tool's code reads as its number in the stroke (the profile's
+    /// `lowering.tool.index`; Manifold's `Blueprint`) [rung 16].
+    pub tool_index: Option<Ty>,
+    /// The backend's entries a tool's code calls for a value it names and for a
+    /// draw (the profile's `lowering.tool.named` and `.random`) [rung 16; E2, E3].
+    pub tool_named: Option<String>,
+    pub tool_random: Option<String>,
     /// The host's types, by id.
     pub host_types: Vec<String>,
-    /// The mod's components (and other holders of functions), by index.
-    pub components: Vec<String>,
+    /// The host's enum of areas (the profile's `types.roles.area`; Manifold's
+    /// `Area`): two are the same when they hold the same cells.
+    pub area: Option<Ty>,
+    /// The mod's units (and other holders of functions), by index.
+    pub units: Vec<String>,
     /// The mod's amount types, by index.
-    pub amounts: Vec<String>,
+    pub conserved: Vec<String>,
     /// Traits, by index.
     pub traits: Vec<String>,
     /// The host's functions that can fail, and what with [A1]: their status comes
     /// first among what they give.
     pub fails: Vec<(patina_host::BindingId, Ty)>,
-    /// Each component's vars' names, by component and var: a map entry's cell is
+    /// Each unit's vars' names, by unit and var: a map entry's cell is
     /// named after its var (`listings/7`) [A5].
     pub vars: Vec<Vec<String>>,
-    /// Each block's properties' names, by holder and property, in its
-    /// definition's order (none for anything else) [B2].
-    pub props: Vec<Vec<String>>,
-    /// The host's members the compiled code works out itself: a block's place's
-    /// parts and steps, `random_offset`, and what is carried as nothing [B6].
+    /// The host's context blocks whose code runs between two entries of the
+    /// backend's, by their word (the profile's `contexts`, [`ContextEntries`]).
+    pub contexts: BTreeMap<String, ContextEntries>,
+    /// The host's members the compiled code works out itself (the profile's
+    /// `inline` members): a place's parts and steps, a random offset, an area's
+    /// cells, and what is carried as nothing [B6].
     pub pure: Vec<(patina_host::BindingId, Pure)>,
-    /// The edits of the world a script waits for, each with the glue that starts
-    /// it: [`FILL`], [`REPLACE`] or [`REVERT`] [B6; world-fill; TIER-2 A6].
-    pub edits: Vec<(patina_host::BindingId, &'static str)>,
+    /// The jobs a script waits for (the profile's `job` members), each with the
+    /// backend's glue that starts it [B6; world-fill; TIER-2 A6].
+    pub edits: Vec<(patina_host::BindingId, JobStart)>,
     /// A var of the mod can keep a player: one read from it is their id until
     /// their body is needed [A5]. A mod with none has no code for it.
     pub keeps_players: bool,
+    /// The backend's entry a match on a carrier calls to narrow it to the host's
+    /// narrowed handle (the profile's `types.narrow`): given the carrier's handle,
+    /// `(found, three values)`. `None` for a host with no narrowed handle, whose
+    /// carriers never narrow.
+    pub narrow: Option<String>,
     /// The mod's things are wide ([`wide_things`]): it keeps one past the tick,
     /// or its own blocks offer a trait it searches [X3, E7].
     pub wide_things: bool,
     /// The functions (qualified) whose guard, called on another entity, reads the
     /// caller's frame table: their code reaches further, but only to some of the
-    /// mod's components (`patina_sema::access::Access::guard_reads_frames`).
+    /// mod's units (`patina_sema::access::Access::guard_reads_frames`).
     pub framed_guards: std::collections::BTreeSet<String>,
     /// The mod's own functions (qualified) that answer from a task of their own
     /// (`patina_sema::waiting::answers_from_task`): a waiting call of one on another
@@ -122,35 +138,37 @@ pub struct Names {
     /// record's trait field may hold, and the trait's functions' names [Q2].
     pub trait_offers: Vec<Vec<(String, Ty)>>,
     pub trait_fns: Vec<Vec<String>>,
-    /// The frames of the components client code reads, by component: those it needs
+    /// The frames of the units client code reads, by unit: those it needs
     /// in the run's frame table [P6; rung 14], and any other on another entity, in
-    /// the frame its part is read into [D3]. Every component's, in a mod with
+    /// the frame its part is read into [D3]. Every unit's, in a mod with
     /// client code.
     pub need_layouts: BTreeMap<u16, crate::frame::FrameLayout>,
-    /// Of those components' vars, the ones only the entity's owner's machine has
-    /// (`sync(owner)`), by component and var: a read asks first whether this
+    /// Of those units' vars, the ones only the entity's owner's machine has
+    /// (`sync(owner)`), by unit and var: a read asks first whether this
     /// machine has them ([`crate::OWNERS_PART`]).
     pub need_owners: std::collections::BTreeSet<(u16, usize)>,
-    /// Client code's drawing bindings, each with the arguments that are a shape's
-    /// ends (places it may anchor at a socket), and the binding of a model's
-    /// socket [P6; rung 14].
+    /// The members with anchored arguments (the profile's `anchors`: Manifold's
+    /// drawing calls), each with the arguments that are a shape's ends (places it
+    /// may anchor at a socket), and the member a call of which in such an argument
+    /// is an anchor (the profile's `anchor`: Manifold's model socket) [P6; rung 14].
     pub draw_points: Vec<(patina_host::BindingId, Vec<usize>)>,
     pub socket: Option<patina_host::BindingId>,
-    /// Client code's calls whose refusal by the engine ends the run with the
-    /// engine's reason in the script log, as a fault does: each is handed, after its
-    /// arguments, its site and the run's entity, for the problem's line and subject
-    /// ([`reports_refusal`]) [tier 1].
+    /// The calls whose refusal by the host ends the run with the host's reason in
+    /// the script log, as a fault does (the profile's `sited` members): each is
+    /// handed, after its arguments, its site and the run's entity, for the
+    /// problem's line and subject [tier 1].
     pub sited: Vec<patina_host::BindingId>,
-    /// `world` and `realm`: each use is handed the run's entity, so the backend
-    /// knows whose world and realm they are, the code's entity's [O8; reach].
+    /// The members handed the run's entity after their arguments (the profile's
+    /// `carrier` members: Manifold's `world` and `realm`), so the backend knows
+    /// whose they are, the code's entity's [O8; reach].
     pub here: Vec<patina_host::BindingId>,
-    /// Each handle's `drag` (an arc's, an arrow's) and the place of its `sets:` among
-    /// its arguments: the setting it ties is passed as its index, not its value [E5;
-    /// rung 18].
+    /// The members with an argument that names a setting (the profile's
+    /// `setting_arg`: Manifold's handle `drag`), and its place among their
+    /// arguments: the setting is passed as its index, not its value [E5; rung 18].
     pub drag: Vec<(patina_host::BindingId, usize)>,
-    /// Where each component's vars and settings are kept, when the host wakes a
+    /// Where each unit's vars and settings are kept, when the host wakes a
     /// paused call on a change to one (`task_watch_same_tick`) [I5]: by
-    /// component, the engine's type id of each var's part and of the settings
+    /// unit, the engine's type id of each var's part and of the settings
     /// part. Told by the host's backend; empty when it doesn't, and then every
     /// `wait until` is checked each tick, as before.
     pub watch_parts: BTreeMap<String, WatchParts>,
@@ -166,45 +184,40 @@ pub struct Names {
     /// value is then the host's message, a key and its arguments [C11;
     /// screens-text-1]. `None`: text is its words, as a string is.
     pub text: Option<crate::text::TextForm>,
-    /// Each component's settings' names, and each host member's name by its binding:
+    /// Each unit's settings' names, and each host member's name by its binding:
     /// what a value in text is named by in the catalog [C11; screens-text-1].
     pub settings: Vec<Vec<String>>,
     pub member_names: BTreeMap<patina_host::BindingId, String>,
+    /// The host backend's code for its nodes lowered in place
+    /// ([`patina_sema::thir::NodeLowering::Inline`]; [`crate::inline`]). None for a
+    /// backend that has no such nodes: one met traps.
+    pub inline: crate::inline::HostInline,
 }
 
-/// Where one component's state is kept ([`Names::watch_parts`]) [I5].
+/// Where one unit's state is kept ([`Names::watch_parts`]) [I5].
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct WatchParts {
     /// Each var's part, by var; `None` for one that can't be watched.
     pub vars: Vec<Option<u64>>,
-    /// The settings part, when the component has settings.
+    /// The settings part, when the unit has settings.
     pub settings: Option<u64>,
 }
 
-/// A member of the host's the compiled code works out itself ([`Names::pure`]).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Pure {
-    /// Carried as nothing (`block`, `world.clock`): nothing to work out.
-    Nothing,
-    /// A place's `x`, `y` or `z`.
-    Axis(usize),
-    /// The place one step that way: `above` is `[0, 1, 0]`, `north` `[0, 0, -1]`.
-    Step([i64; 3]),
-    /// `random_offset(within: n)`: each axis drawn from `-n` to `n`.
-    RandomOffset,
-    /// A direction one metre long: `.up` is `[0, 1, 0]`, `.north` `[0, 0, -1]`
-    /// [E5; rung 18].
-    Direction([i8; 3]),
-    /// Whether an area holds a place [B6; areas].
-    AreaContains,
-    /// Every cell an area holds, at most [`AREA_CELLS`] [B6; areas].
-    AreaCells,
-    /// The smallest box that holds an area, its smaller corner first [B6; areas].
-    AreaBounds,
-    /// The block a place is in: each number rounded down [TIER-2 A1].
-    VecBlock,
-    /// The place at a block's centre [TIER-2 A1].
-    PosCentre,
+/// A member of the host's the compiled code works out itself ([`Names::pure`]): what
+/// the host's profile declares it is (`lowering.members.<target>.inline`).
+pub use patina_host::lowering::Inline as Pure;
+
+/// A job a script waits for ([`Names::edits`]): the backend's glue that starts it,
+/// and whether that glue takes the call's receiver before its arguments.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct JobStart {
+    pub glue: String,
+    pub receiver: bool,
+    /// The glue that reads the job's end from the event that woke the call
+    /// (`lowering.members.<target>.done`).
+    pub done: String,
+    /// The host event the job's end wakes the call with (`<Type>.<event>`).
+    pub event: String,
 }
 
 /// The most cells an area's `cells` lists: as many as a fill takes [B6; areas].
@@ -219,43 +232,10 @@ pub const AREA_AT: [usize; 3] = [1, 7, 11];
 /// any world, and small enough that a square of an offset within one can't wrap.
 pub const AREA_REACH: i64 = 1 << 30;
 
-impl Pure {
-    /// The member a host target names, when the compiled code works it out.
-    pub fn of_target(target: &str) -> Option<Pure> {
-        Some(match target {
-            "guest:block" | "guest:world.clock" | "guest:item" => Pure::Nothing,
-            "guest:pos.x" => Pure::Axis(0),
-            "guest:pos.y" => Pure::Axis(1),
-            "guest:pos.z" => Pure::Axis(2),
-            "guest:pos.above" => Pure::Step([0, 1, 0]),
-            "guest:pos.below" => Pure::Step([0, -1, 0]),
-            // North is towards the lower z, as the engine's maps have it.
-            "guest:pos.north" => Pure::Step([0, 0, -1]),
-            "guest:pos.south" => Pure::Step([0, 0, 1]),
-            "guest:pos.east" => Pure::Step([1, 0, 0]),
-            "guest:pos.west" => Pure::Step([-1, 0, 0]),
-            "guest:world.random_offset" => Pure::RandomOffset,
-            // The same ways, as directions in metres.
-            "guest:vec.up" => Pure::Direction([0, 1, 0]),
-            "guest:vec.down" => Pure::Direction([0, -1, 0]),
-            "guest:vec.north" => Pure::Direction([0, 0, -1]),
-            "guest:vec.south" => Pure::Direction([0, 0, 1]),
-            "guest:vec.east" => Pure::Direction([1, 0, 0]),
-            "guest:vec.west" => Pure::Direction([-1, 0, 0]),
-            "guest:shape.contains" => Pure::AreaContains,
-            "guest:shape.cells" => Pure::AreaCells,
-            "guest:shape.bounds" => Pure::AreaBounds,
-            "guest:vec.block" => Pure::VecBlock,
-            "guest:pos.centre" => Pure::PosCentre,
-            _ => return None,
-        })
-    }
-}
-
 /// Whether a value of type `ty` holds a player.
 fn holds_player(ty: Ty) -> bool {
     match ty {
-        Ty::Player => true,
+        t if t.is_narrowed() => true,
         Ty::Opt(t) => holds_player(*t),
         Ty::Struct(s) => s.fields.iter().any(|(_, t)| holds_player(*t)),
         Ty::Map(kv) => holds_player(kv.0) || holds_player(kv.1),
@@ -267,20 +247,39 @@ fn holds_player(ty: Ty) -> bool {
 impl Names {
     pub fn of(
         prelude: &patina_sema::HostPrelude,
-        components: &[patina_sema::ComponentSig],
-        amounts: &[String],
+        units: &[patina_sema::UnitSig],
+        conserved: &[String],
     ) -> Names {
+        // What the host's profile says lowering does for its members beyond a call.
+        let lowering = &prelude.surface.lowering;
+        let lowered = || {
+            prelude.all_members().filter_map(|m| {
+                let l = lowering.member(m.target.as_deref()?)?;
+                Some((m, l))
+            })
+        };
         Names {
             enums: prelude
                 .enums
                 .iter()
                 .map(|e| (e.name.clone(), e.cases.clone()))
                 .collect(),
-            block: prelude.host_ty("Block"),
-            blueprint: prelude.host_ty("Blueprint"),
+            tool_value: lowering
+                .tool
+                .value
+                .as_deref()
+                .and_then(|n| prelude.host_ty(n)),
+            tool_index: lowering
+                .tool
+                .index
+                .as_deref()
+                .and_then(|n| prelude.host_ty(n)),
+            tool_named: lowering.tool.named.clone(),
+            tool_random: lowering.tool.random.clone(),
             host_types: prelude.types.iter().map(|t| t.name.clone()).collect(),
-            components: components.iter().map(|c| c.name.clone()).collect(),
-            amounts: amounts.to_vec(),
+            area: prelude.role_ty(patina_host::roles::TypeRole::Area),
+            units: units.iter().map(|c| c.name.clone()).collect(),
+            conserved: conserved.to_vec(),
             traits: prelude.traits.iter().map(|t| t.name.clone()).collect(),
             fails: prelude
                 .members
@@ -288,42 +287,42 @@ impl Names {
                 .chain(&prelude.globals)
                 .filter_map(|m| Some((m.id, m.fails?)))
                 .collect(),
-            vars: components
+            vars: units
                 .iter()
                 .map(|c| c.vars.iter().map(|v| v.name.clone()).collect())
                 .collect(),
-            pure: prelude
-                .all_members()
-                .filter_map(|m| Some((m.id, Pure::of_target(m.target.as_deref()?)?)))
-                .collect(),
-            edits: prelude
-                .all_members()
-                .filter_map(|m| {
-                    let glue = match m.target.as_deref()? {
-                        patina_sema::check::WORLD_FILL => FILL,
-                        patina_sema::check::WORLD_REPLACE => REPLACE,
-                        patina_sema::check::EDIT_REVERT => REVERT,
-                        _ => return None,
-                    };
-                    Some((m.id, glue))
-                })
-                .collect(),
-            props: components
+            contexts: prelude
+                .surface
+                .contexts
                 .iter()
-                .map(|c| {
-                    c.block
-                        .as_ref()
-                        .and_then(|b| b.def.as_ref())
-                        .map(|d| d.properties.iter().map(|p| p.name.clone()).collect())
-                        .unwrap_or_default()
+                .filter_map(|(w, c)| Some((w.clone(), c.entries.clone()?)))
+                .collect(),
+            pure: lowered()
+                .filter_map(|(m, l)| Some((m.id, l.inline?)))
+                .collect(),
+            edits: lowered()
+                .filter_map(|(m, l)| {
+                    let glue = l.job.clone()?;
+                    let receiver = l.job_receiver;
+                    let (done, event) = (l.job_done.clone()?, l.job_event.clone()?);
+                    Some((
+                        m.id,
+                        JobStart {
+                            glue,
+                            receiver,
+                            done,
+                            event,
+                        },
+                    ))
                 })
                 .collect(),
-            keeps_players: components
+            narrow: prelude.surface.types.narrow.clone(),
+            keeps_players: units
                 .iter()
                 .any(|c| c.vars.iter().any(|v| holds_player(v.ty))),
             // Told by whoever knows what each function reaches: none, until then.
             framed_guards: Default::default(),
-            answered_in_task: components
+            answered_in_task: units
                 .iter()
                 .flat_map(|c| {
                     c.fns
@@ -333,6 +332,7 @@ impl Names {
                 })
                 .collect(),
             wide_things: false,
+            inline: crate::inline::HostInline::default(),
             reads: prelude
                 .all_members()
                 .filter(|m| m.reads)
@@ -346,36 +346,24 @@ impl Names {
                 .iter()
                 .map(|t| t.fns.iter().map(|f| f.name.clone()).collect())
                 .collect(),
-            draw_points: prelude
-                .all_members()
-                .filter_map(|m| {
-                    let ends = match m.target.as_deref()? {
-                        "guest:draw.rope" | "guest:draw.line" => vec![0, 1],
-                        "guest:draw.ring" => vec![0],
-                        "guest:draw.text" => vec![1],
-                        _ => return None,
-                    };
-                    Some((m.id, ends))
+            draw_points: lowered()
+                .filter(|(_, l)| !l.anchors.is_empty())
+                .map(|(m, l)| (m.id, l.anchors.clone()))
+                .collect(),
+            socket: lowered().find(|(_, l)| l.anchor).map(|(m, _)| m.id),
+            sited: lowered()
+                .filter(|(_, l)| l.sited)
+                .map(|(m, _)| m.id)
+                .collect(),
+            here: lowered()
+                .filter(|(_, l)| l.carrier)
+                .map(|(m, _)| m.id)
+                .collect(),
+            drag: lowered()
+                .filter_map(|(m, l)| {
+                    let label = l.setting_arg.as_deref()?;
+                    Some((m.id, m.params.iter().position(|p| p.name == label)?))
                 })
-                .collect(),
-            socket: prelude
-                .all_members()
-                .find(|m| m.target.as_deref() == Some("guest:socket"))
-                .map(|m| m.id),
-            sited: prelude
-                .all_members()
-                .filter(|m| m.target.as_deref().is_some_and(reports_refusal))
-                .map(|m| m.id)
-                .collect(),
-            here: prelude
-                .all_members()
-                .filter(|m| matches!(m.target.as_deref(), Some(HERE_WORLD | HERE_REALM)))
-                .map(|m| m.id)
-                .collect(),
-            drag: prelude
-                .all_members()
-                .filter(|m| m.target.as_deref() == Some(patina_sema::editor::DRAG))
-                .filter_map(|m| Some((m.id, m.params.iter().position(|p| p.name == "sets")?)))
                 .collect(),
             // Told by the host's backend when the host can wake a paused call on a
             // change: none, until then.
@@ -385,7 +373,7 @@ impl Names {
             kept_assets: Default::default(),
             // Told by the host's backend: none, until then.
             text: None,
-            settings: components
+            settings: units
                 .iter()
                 .map(|c| c.settings.iter().map(|s| s.name.clone()).collect())
                 .collect(),
@@ -393,20 +381,20 @@ impl Names {
                 .all_members()
                 .map(|m| (m.id, m.name.clone()))
                 .collect(),
-            need_layouts: if components.iter().any(|c| c.client.is_some()) {
-                components
+            need_layouts: if units.iter().any(|c| c.local_side.is_some()) {
+                units
                     .iter()
                     .enumerate()
-                    .filter(|(_, c)| c.is_component() && c.client.is_none())
+                    .filter(|(_, c)| c.is_attached() && c.local_side.is_none())
                     .map(|(i, c)| (i as u16, crate::frame::layout(c)))
                     .collect()
             } else {
                 BTreeMap::new()
             },
-            need_owners: (0..components.len())
-                .filter(|_| components.iter().any(|c| c.client.is_some()))
+            need_owners: (0..units.len())
+                .filter(|_| units.iter().any(|c| c.local_side.is_some()))
                 .flat_map(|i| {
-                    components[i]
+                    units[i]
                         .vars
                         .iter()
                         .enumerate()
@@ -434,11 +422,20 @@ impl Names {
     }
 }
 
+/// The machine value of one slot of a host's flat layout.
+fn val_ty(slot: LayoutSlot) -> ValTy {
+    match slot {
+        LayoutSlot::I32 => ValTy::I32,
+        LayoutSlot::I64 => ValTy::I64,
+        LayoutSlot::F64 => ValTy::F64,
+    }
+}
+
 /// The machine values a language type is flattened into.
 pub fn flat(ty: Ty) -> Vec<ValTy> {
     match ty {
         // A moment is milliseconds since 1970, UTC [A8].
-        Ty::Int | Ty::Moment | Ty::TimeOfDay => vec![ValTy::I64],
+        Ty::Int | Ty::Moment => vec![ValTy::I64],
         Ty::Float
         | Ty::Angle
         | Ty::Time
@@ -450,11 +447,11 @@ pub fn flat(ty: Ty) -> Vec<ValTy> {
         | Ty::Squared(_) => vec![ValTy::F64],
         Ty::Bool | Ty::Enum(_) => vec![ValTy::I32],
         // A block read as a type: the cell's value [B6; blocks-1].
-        Ty::BlockState(_) => vec![ValTy::I32],
+        Ty::Keyed(_) => vec![ValTy::I32],
         // A block a query found: its type's offer id, then its cell as a wide
         // thing's lasting form holds it (its world's two halves, x and y in one
         // value, z and the case in the last) [X5].
-        Ty::FoundBlock => vec![ValTy::I64; 5],
+        Ty::FoundHandle => vec![ValTy::I64; 5],
         // A struct is its fields in order [A4].
         Ty::Struct(s) => s.fields.iter().flat_map(|(_, t)| flat(*t)).collect(),
         // An enum whose cases carry values: its case, then every case's values.
@@ -468,49 +465,28 @@ pub fn flat(ty: Ty) -> Vec<ValTy> {
             v
         }
         Ty::Str | Ty::Text => vec![ValTy::I32, ValTy::I32],
-        Ty::Entity => vec![ValTy::I64, ValTy::I64],
-        // peer, durable id high and low, and its body's handle and durable id.
-        Ty::Player => vec![ValTy::I64; 5],
         Ty::Host(h) => match h.repr {
+            // A handle's layout is its role's, which the core defines, as it does
+            // the task runtime's that keeps one across a wait: the carrier is its
+            // handle and its lasting id; the narrowed carrier is where it is
+            // connected, its lasting id high and low, and its carrier's handle and
+            // lasting id. A host names the types and their roles, not the layouts.
+            Repr::Carrier(_) => vec![ValTy::I64, ValTy::I64],
+            Repr::Narrowed(_) => vec![ValTy::I64; 5],
+            // A time of day: whole seconds from midnight.
+            Repr::Clock(_) => vec![ValTy::I64],
+            // The host's own layout, slot by slot.
+            Repr::Flat(l) => l.slots.iter().map(|s| val_ty(*s)).collect(),
             Repr::Asset => vec![ValTy::I32, ValTy::I32],
             Repr::Entity => vec![ValTy::I64, ValTy::I64],
             Repr::EntityName => vec![ValTy::I64, ValTy::I64, ValTy::I32, ValTy::I32],
             Repr::Unit => vec![],
             Repr::Placed => vec![ValTy::I64],
-            // x, y, z.
-            Repr::Point => vec![ValTy::F64; 3],
-            // Its point, its distance, its entity as an `Entity?`, then the way the
-            // surface faces as a `Vec3`, the block's cell as a `BlockPos?` and the
-            // region of the rig it hit as a `HitRegion?` (whether there is one, then
-            // its key) [P5; the owner's decision 6, 2026-12-04].
-            Repr::Hit => vec![
-                ValTy::F64,
-                ValTy::F64,
-                ValTy::F64,
-                ValTy::F64,
-                ValTy::I32,
-                ValTy::I64,
-                ValTy::I64,
-                ValTy::F64,
-                ValTy::F64,
-                ValTy::F64,
-                ValTy::I32,
-                ValTy::I64,
-                ValTy::I64,
-                ValTy::I64,
-                ValTy::I32,
-                ValTy::I32,
-                ValTy::I32,
-            ],
-            // The engine's held value, the kind's key, and how many [A6].
-            Repr::Stack => vec![ValTy::I32, ValTy::I32, ValTy::I32, ValTy::I64],
-            // x, y, z, in blocks.
-            Repr::BlockPos => vec![ValTy::I64; 3],
             // What the host named it by [tags-and-cues].
             Repr::Handle => vec![ValTy::I64],
         },
         Ty::Remote(_) => vec![ValTy::I64, ValTy::I64],
-        Ty::Amount(_) => vec![ValTy::I32],
+        Ty::Conserved(_) => vec![ValTy::I32],
         // A task by its id; `none` is 0 (ids are never 0) [M3].
         Ty::Task => vec![ValTy::I64],
         // A `T?` whose `T` has a value it never takes is carried as a `T`; any
@@ -524,7 +500,7 @@ pub fn flat(ty: Ty) -> Vec<ValTy> {
         // A value passed where a trait is wanted: its type's name, then its bytes.
         Ty::Trait(_) => vec![ValTy::I32; 4],
         // A thing: its entity (handle and lasting id) and the type id of the
-        // component on it that offers the trait [X3]. In a mod whose things are
+        // unit on it that offers the trait [X3]. In a mod whose things are
         // wide: its handle, its offer and its lasting form ([`wide_things`]).
         Ty::Thing(_) if wide_things() => vec![ValTy::I64; 6],
         Ty::Thing(_) => vec![ValTy::I64; 3],
@@ -536,7 +512,7 @@ pub fn flat(ty: Ty) -> Vec<ValTy> {
         // end, its high end and whether the high end is in [T4].
         Ty::Range(of) if *of == Ty::Int => vec![ValTy::I64; 3],
         Ty::Range(_) => vec![ValTy::F64, ValTy::F64, ValTy::I32],
-        Ty::Component(_) | Ty::Unit | Ty::Error | Ty::None => vec![],
+        Ty::Needed(_) | Ty::Unit | Ty::Error | Ty::None => vec![],
     }
 }
 
@@ -586,16 +562,10 @@ pub fn none_of(ty: Ty) -> Vec<Operand> {
     }
 }
 
-/// `server { }` begins: true on the server, where the block runs; false on the
-/// presser's machine, which skips it [P2]. The host backend provides it.
-pub const SERVER_BEGIN: &str = "patina.predicted.server_begin";
-/// `server { }` ends.
-pub const SERVER_END: &str = "patina.predicted.server_end";
-
 /// `patina.has.<Component>(handle) -> bool`: whether an entity carries one of the
-/// mod's components (an `if let … with` narrows by it) [F2].
-pub fn has_component(component: &str) -> String {
-    format!("patina.has.{component}")
+/// mod's units (an `if let … with` narrows by it) [F2].
+pub fn has_unit_entry(unit: &str) -> String {
+    format!("patina.has.{unit}")
 }
 
 /// What a function gives back, flattened: a function that can fail gives its
@@ -627,7 +597,7 @@ pub fn fail_flat(fails: Option<Ty>) -> Vec<ValTy> {
 pub fn list_stride(item: Ty) -> u32 {
     match item {
         Ty::Thing(_) if wide_things() => crate::WIDE_THING_BYTES,
-        Ty::Entity | Ty::Thing(_) => crate::ENTITY_BYTES,
+        t if t.is_carrier() || matches!(t, Ty::Thing(_)) => crate::ENTITY_BYTES,
         other => 8 * flat(other).len() as u32,
     }
 }
@@ -723,33 +693,16 @@ fn zero_of(t: ValTy) -> Operand {
     }
 }
 
-/// `patina.world.fill(area…, key, len) -> (status, job, words, len)`: the engine
-/// asked to fill an area with a block, as a `world.fill` acts; -1 and the job, or
-/// the `FillError` case and its words [B6; world-fill].
-pub const FILL: &str = "patina.world.fill";
-/// `patina.world.fill_done(ptr, len) -> (status, changed, words, len)`: a
-/// `FillDone` read [world-fill].
-pub const FILL_DONE: &str = "patina.world.fill_done";
-/// `patina.world.replace(of_key, of_len, to_key, to_len, area…, undo) -> (status, job,
-/// words, len)`: as [`FILL`], each cell holding a block of the first type given the
-/// second's value [TIER-2 A6].
-pub const REPLACE: &str = "patina.world.replace";
-/// `patina.edit.revert(changed, id) -> (status, job, words, len)`: an `Edit` undone,
-/// as [`FILL`] [TIER-2 A6].
-pub const REVERT: &str = "patina.edit.revert";
-/// The engine's event a fill's end wakes its task with.
-pub const FILL_EVENT: &str = "World.fill_done";
-
 /// The parameters every handler and function takes before its own: the frame table,
 /// the entity's handle and its durable id.
 pub const HANDLER_PREFIX: [ValTy; 3] = [ValTy::I32, ValTy::I64, ValTy::I64];
 
-/// The frame table's slot for component `index`.
+/// The frame table's slot for unit `index`.
 pub fn ctx_offset(index: u16) -> u32 {
     u32::from(index) * 4
 }
 
-/// Lower a body of the component whose frame is `layout`.
+/// Lower a body of the unit whose frame is `layout`.
 pub fn lower_handler(
     body: &TypedBody,
     layout: &FrameLayout,
@@ -761,19 +714,13 @@ pub fn lower_handler(
 
 /// Lower a body; `resumable` for a function that waits (module docs of
 /// [`crate::suspend`]).
-/// `patina.upgrade.mark(var)`: an upgrade set component var `var` [O5].
-/// The backend's function answering `me.<item>` for item component `c` (its
-/// `T?`, flat) [items-1, R12.3].
-pub fn held_item_name(c: usize) -> String {
-    format!("patina.held.{c}")
-}
-
+/// `patina.upgrade.mark(var)`: an upgrade set unit var `var` [O5].
 pub const UPGRADE_MARK: &str = "patina.upgrade.mark";
 
-/// `patina.upgrade.old.<Component>.<name>() -> (there, value…)`: an older copy's
+/// `patina.upgrade.old.<Unit>.<name>() -> (there, value…)`: an older copy's
 /// var [O5].
-pub fn upgrade_old(component: &str, name: &str) -> String {
-    format!("patina.upgrade.old.{component}.{name}")
+pub fn upgrade_old(unit: &str, name: &str) -> String {
+    format!("patina.upgrade.old.{unit}.{name}")
 }
 
 thread_local! {
@@ -782,7 +729,7 @@ thread_local! {
 
 /// Whether the things of the mod being built are wide: 48 bytes (handle, offer,
 /// and the lasting form: an entity's id or a cell), not 24 (handle, lasting id,
-/// component). A mod's things are wide when it can need a block's lasting form:
+/// unit). A mod's things are wide when it can need a block's lasting form:
 /// it keeps one past the tick, or its own blocks offer a trait it searches
 /// [X3, E7]. Set for the mod by [`with_thing_width`].
 pub fn wide_things() -> bool {
@@ -853,7 +800,7 @@ fn lower_body_in(
             slots[i] = flat(l.ty).into_iter().map(|t| f.local(t)).collect();
         }
     }
-    // The component's own frame, from the run's table.
+    // The unit's own frame, from the run's table.
     let frame = f.local(ValTy::I32);
     let analysis = resumable.then(|| suspend::analyze(body, names));
     let mut lw = Lw {
@@ -866,7 +813,7 @@ fn lower_body_in(
         sites: Vec::new(),
         out: vec![Vec::new()],
         frame,
-        component: &body.component,
+        unit: &body.unit,
         ret: body.ret,
         fails: body.fails,
         body,
@@ -878,7 +825,7 @@ fn lower_body_in(
         defer_blocks: Vec::new(),
         plain: 0,
         names,
-        server_blocks: Vec::new(),
+        context_ends: Vec::new(),
         loops: Vec::new(),
         next_label: 0,
         texts: Vec::new(),
@@ -889,7 +836,7 @@ fn lower_body_in(
         Expr::Load {
             ty: MemTy::I32,
             addr: Operand::Local(CTX),
-            offset: ctx_offset(body.component_index),
+            offset: ctx_offset(body.unit_index),
         },
     ));
     // Every `for` and `defer` of the body has its slot from the start, found by its
@@ -978,10 +925,10 @@ struct Lw<'a> {
     sites: Vec<SrcPos>,
     /// Instruction lists being filled, innermost last.
     out: Vec<Vec<Inst>>,
-    /// The component's frame.
+    /// The unit's frame.
     frame: Local,
-    /// The body's component's name.
-    component: &'a str,
+    /// The body's unit's name.
+    unit: &'a str,
     ret: Ty,
     fails: Option<Ty>,
     body: &'a TypedBody,
@@ -1004,10 +951,11 @@ struct Lw<'a> {
     /// The mod's names: an enum's cases (for `.name`), and how a layout spells a
     /// type.
     names: &'a Names,
-    /// The `server { }` blocks the code being lowered is in, innermost last: for
-    /// each, how many blocks were open when it began. A `return` ends each after
-    /// the defers of the blocks inside it and before those of the blocks around.
-    server_blocks: Vec<usize>,
+    /// The context blocks with entries ([`Names::contexts`]) the code being lowered
+    /// is in, innermost last: for each, how many `defer` blocks were open when it
+    /// began, and its end entry. A `return` ends each after the defers of the
+    /// blocks inside it and before those of the blocks around.
+    context_ends: Vec<(usize, String)>,
     /// The loops the code being lowered is in, innermost last [M8].
     loops: Vec<LoopLabels>,
     /// The next label a `break` or `continue` can go to.
@@ -1140,23 +1088,6 @@ struct Res {
 
 const CTX: Local = Local(0);
 const SELF_HANDLE: Local = Local(1);
-/// The prelude's `world` and `realm`: the world and realm the code's entity is in
-/// ([`Names::here`]) [O8; reach].
-pub const HERE_WORLD: &str = "guest:world";
-pub const HERE_REALM: &str = "guest:realm";
-/// Whether a client call's refusal by the engine is reported with its line, so it
-/// is handed its site and the run's entity ([`Names::sited`]): switching an input
-/// context and moving the camera [tier 1].
-pub fn reports_refusal(target: &str) -> bool {
-    matches!(
-        target,
-        "guest:client.input.enter"
-            | "guest:camera.set_mode"
-            | "guest:camera.move_to"
-            | "guest:camera.set_fly_speed"
-    )
-}
-
 const SELF_ID: Local = Local(2);
 
 impl Lw<'_> {
@@ -1198,7 +1129,7 @@ impl Lw<'_> {
     /// `stmt_plain`, `block`): each keeps only what it needs across the level
     /// below, and what a statement emits before and after is built in functions
     /// that have returned by then (call K).
-    fn block_here(&mut self, stmts: &[Stmt]) {
+    fn statements_here(&mut self, stmts: &[Stmt]) {
         self.open_block();
         for s in stmts {
             self.stmt(s);
@@ -1250,11 +1181,11 @@ impl Lw<'_> {
         match labels.cont {
             Some(id) => {
                 self.out.push(vec![label_mark(id)]);
-                self.block_here(body);
+                self.statements_here(body);
                 let b = self.out.pop().expect("the body");
                 self.emit(Inst::Block(b));
             }
-            None => self.block_here(body),
+            None => self.statements_here(body),
         }
         self.loops.pop();
     }
@@ -1330,7 +1261,8 @@ impl Lw<'_> {
         );
     }
 
-    fn block(&mut self, stmts: &[Stmt]) -> Vec<Inst> {
+    /// The statements of a block of code, lowered in order.
+    fn statements(&mut self, stmts: &[Stmt]) -> Vec<Inst> {
         self.out.push(Vec::new());
         self.open_block();
         for s in stmts {
@@ -1391,7 +1323,7 @@ impl Lw<'_> {
             Stmt::Defer { .. } => self.stmt_defer(s),
             Stmt::IfLet { .. } => self.stmt_if_let(s),
             Stmt::Fail { .. } => self.stmt_fail(s),
-            Stmt::Server { .. } => self.stmt_server(s),
+            Stmt::Context { .. } => self.stmt_context(s),
             Stmt::Break { .. } | Stmt::Continue { .. } => self.stmt_loop_exit(s),
             Stmt::MapSet { .. } => self.stmt_map_set(s),
             Stmt::ForMap { .. } => self.stmt_for_map(s),
@@ -1572,9 +1504,9 @@ impl Lw<'_> {
         let at = self.temp(ValTy::I32);
         let (find, key) = match key_ty {
             Ty::Str => (crate::maps::FIND_TEXT, key.get(..2)),
-            Ty::Player => (crate::maps::FIND_PLAYER, key.get(1..3)),
+            t if t.is_narrowed() => (crate::maps::FIND_NARROWED, key.get(1..3)),
             // An entity by its lasting id, not this run's handle [lang-core-4].
-            Ty::Entity => (crate::maps::FIND_ENTITY, key.get(1..2)),
+            t if t.is_carrier() => (crate::maps::FIND_ENTITY, key.get(1..2)),
             _ => (crate::maps::FIND, key.get(..1)),
         };
         let mut args = vec![rows, n, Operand::I32(stride as i32)];
@@ -1625,11 +1557,11 @@ impl Lw<'_> {
         }
     }
 
-    /// The name of var `var` of the body's component.
+    /// The name of var `var` of the body's unit.
     fn var_name(&self, var: usize) -> String {
         self.names
             .vars
-            .get(usize::from(self.body.component_index))
+            .get(usize::from(self.body.unit_index))
             .and_then(|v| v.get(var))
             .cloned()
             .unwrap_or_default()
@@ -1645,9 +1577,9 @@ impl Lw<'_> {
                 .get(usize::from(h.id))
                 .cloned()
                 .unwrap_or_default(),
-            Ty::Amount(a) => self
+            Ty::Conserved(a) => self
                 .names
-                .amounts
+                .conserved
                 .get(usize::from(a))
                 .cloned()
                 .unwrap_or_default(),
@@ -1704,10 +1636,10 @@ impl Lw<'_> {
             let (m, (k_text, range)) = (self.var_name(var), said);
             let reason = match (leaf, field) {
                 // Coins are a quantity: "already holds coins".
-                (Ty::Amount(a), None) => format!(
+                (Ty::Conserved(a), None) => format!(
                     "`{m}[{k_text}]` already holds {}: putting more there would lose them.",
                     self.names
-                        .amounts
+                        .conserved
                         .get(usize::from(a))
                         .map_or(String::new(), |n| n.to_lowercase())
                 ),
@@ -1724,9 +1656,9 @@ impl Lw<'_> {
                 let field = field.as_deref().filter(|_| own_cells);
                 let (p, len) = self.entry_cell(var, k.clone(), field);
                 if let Some(held) = value.get(*off).cloned() {
-                    self.emit(Inst::Amount {
-                        op: crate::AmountInst::PutAt {
-                            component: self.component.to_string(),
+                    self.emit(Inst::Conserved {
+                        op: ConservedOp::PutAt {
+                            unit: self.unit.to_string(),
                         },
                         args: vec![Operand::Local(SELF_ID), p, len, held],
                         results: vec![],
@@ -1863,7 +1795,7 @@ impl Lw<'_> {
         self.loop_close(labels);
     }
 
-    /// `for k, v in m` over a map that is not read through its component var: each
+    /// `for k, v in m` over a map that is not read through its unit var: each
     /// entry in the order it was put in, from the rows the map had when the loop
     /// began [A5; lang-core-2].
     fn stmt_for_map_at(&mut self, s: &Stmt) {
@@ -1962,9 +1894,9 @@ impl Lw<'_> {
                 Ty::Host(_) => vals.get(off + 3).cloned().unwrap_or(Operand::I64(0)),
                 _ => {
                     let v = self.temp(ValTy::I64);
-                    self.emit(Inst::Amount {
-                        op: crate::AmountInst::ValueOfAt {
-                            component: self.component.to_string(),
+                    self.emit(Inst::Conserved {
+                        op: ConservedOp::ValueOfAt {
+                            unit: self.unit.to_string(),
                         },
                         args: vec![Operand::Local(SELF_ID), p.clone(), len.clone()],
                         results: vec![v],
@@ -1973,9 +1905,9 @@ impl Lw<'_> {
                 }
             };
             let (status, held) = (self.temp(ValTy::I32), self.temp(ValTy::I32));
-            self.emit(Inst::Amount {
-                op: crate::AmountInst::TakeAt {
-                    component: self.component.to_string(),
+            self.emit(Inst::Conserved {
+                op: ConservedOp::TakeAt {
+                    unit: self.unit.to_string(),
                 },
                 args: vec![Operand::Local(SELF_ID), p, len, count],
                 results: vec![status, held],
@@ -2003,9 +1935,9 @@ impl Lw<'_> {
             let m = self.var_name(*var);
             let k_text = self.key_text(key);
             let what = match leaf {
-                Ty::Amount(a) => self
+                Ty::Conserved(a) => self
                     .names
-                    .amounts
+                    .conserved
                     .get(usize::from(a))
                     .map_or(String::new(), |n| n.to_lowercase()),
                 _ => self.a_named(leaf),
@@ -2133,8 +2065,8 @@ impl Lw<'_> {
             unreachable!("`stmt_if` lowers its own kind")
         };
         let c = self.expr(cond);
-        let then = self.block(then);
-        let otherwise = self.block(otherwise);
+        let then = self.statements(then);
+        let otherwise = self.statements(otherwise);
         self.emit_if(c[0].clone(), then, otherwise);
     }
 
@@ -2157,7 +2089,7 @@ impl Lw<'_> {
             values.extend(self.expr(a));
         }
         self.emit(Inst::Emit {
-            component: self.component.to_string(),
+            unit: self.unit.to_string(),
             event: name.clone(),
             public: *public,
             subject: Operand::Local(SELF_ID),
@@ -2273,12 +2205,12 @@ impl Lw<'_> {
         let (some, inner) = self.let_some(value.ty, v, with);
         self.out.push(Vec::new());
         self.bind(*local, inner);
-        let t = self.block(then);
+        let t = self.statements(then);
         for x in t {
             self.emit(x);
         }
         let then = self.out.pop().expect("the branch");
-        let otherwise = self.block(otherwise);
+        let otherwise = self.statements(otherwise);
         self.emit_if(some, then, otherwise);
     }
 
@@ -2308,27 +2240,35 @@ impl Lw<'_> {
             self.emit(Inst::Return(kept));
             return;
         }
-        self.end_server_blocks();
+        self.end_context_blocks();
         self.emit(Inst::Return(vals));
     }
 
-    fn stmt_server(&mut self, s: &Stmt) {
-        let Stmt::Server { body, .. } = s else {
-            unreachable!("`stmt_server` lowers its own kind")
+    /// A context block of the host's: between its begin and end entries, run only
+    /// when the begin gives nonzero (Manifold's `server { }` runs on the server and
+    /// the presser's machine skips it [P2]); a context with no entries always runs
+    /// where its code does.
+    fn stmt_context(&mut self, s: &Stmt) {
+        let Stmt::Context { context, body, .. } = s else {
+            unreachable!("`stmt_context` lowers its own kind")
         };
-        // On the server the block runs, between `server-begin` and
-        // `server-end`; the presser's machine skips it [P2].
+        let Some(entries) = self.names.contexts.get(context) else {
+            let b = self.statements(body);
+            self.emit(Inst::Block(b));
+            return;
+        };
         let begin = self.temp(ValTy::I32);
         self.emit(Inst::Call {
-            callee: Callee::Func(SERVER_BEGIN.into()),
+            callee: Callee::Func(entries.begin.clone()),
             args: vec![],
             results: vec![begin],
         });
-        self.server_blocks.push(self.defer_blocks.len());
-        let mut b = self.block(body);
-        self.server_blocks.pop();
+        self.context_ends
+            .push((self.defer_blocks.len(), entries.end.clone()));
+        let mut b = self.statements(body);
+        self.context_ends.pop();
         b.push(Inst::Call {
-            callee: Callee::Func(SERVER_END.into()),
+            callee: Callee::Func(entries.end.clone()),
             args: vec![],
             results: vec![],
         });
@@ -2368,21 +2308,22 @@ impl Lw<'_> {
         }
     }
 
-    /// Before leaving the function from inside `server { }` blocks: end each.
-    fn end_server_blocks(&mut self) {
-        for _ in 0..self.server_blocks.len() {
+    /// Before leaving the function from inside context blocks with entries: end
+    /// each, innermost first.
+    fn end_context_blocks(&mut self) {
+        for (_, end) in self.context_ends.clone().into_iter().rev() {
             self.emit(Inst::Call {
-                callee: Callee::Func(SERVER_END.into()),
+                callee: Callee::Func(end),
                 args: vec![],
                 results: vec![],
             });
         }
     }
 
-    /// `if let x = v` (with components `with`): whether the branch runs, and the
+    /// `if let x = v` (with units `with`): whether the branch runs, and the
     /// value it binds.
     fn let_some(&mut self, ty: Ty, v: Vec<Operand>, with: &[String]) -> (Operand, Vec<Operand>) {
-        // A value that is always there is narrowed by its components alone [F2].
+        // A value that is always there is narrowed by its units alone [F2].
         let some = match ty {
             Ty::Opt(_) => self.is_some(ty, &v),
             _ => Operand::I32(1),
@@ -2391,13 +2332,13 @@ impl Lw<'_> {
         if with.is_empty() {
             return (some, inner);
         }
-        // Its components are its body's: a player kept by id is found first.
+        // Its units are its body's: a player kept by id is found first.
         let inner = self.found_player(ty.inner().unwrap_or(ty), inner);
         // An entity is its handle and durable id; the handle reaches its parts. A
         // player's parts are its body's: the last two of its values, where a call
         // on it goes too ([`TK::BodyOf`]).
         let handle = match ty.inner().unwrap_or(ty) {
-            Ty::Player => inner.get(inner.len().saturating_sub(2)),
+            t if t.is_narrowed() => inner.get(inner.len().saturating_sub(2)),
             _ => inner.first(),
         }
         .cloned()
@@ -2411,7 +2352,7 @@ impl Lw<'_> {
                 cond: Operand::Local(ok),
                 then: vec![
                     Inst::Call {
-                        callee: Callee::Func(has_component(c)),
+                        callee: Callee::Func(has_unit_entry(c)),
                         args: vec![handle.clone()],
                         results: vec![has],
                     },
@@ -2466,81 +2407,31 @@ impl Lw<'_> {
                 .map(|l| Operand::Local(*l))
                 .collect(),
             Place::Var(i) => self.load_slot(self.layout.var(i)),
-            Place::BlockProp(i) => {
-                let ty = self.prop_ty(i);
-                self.get_prop(i, ty)
+            // A place of the host's own: read as its read node, its key the node's
+            // fixed value.
+            Place::Host(p) => {
+                let node = patina_sema::thir::HostExpr {
+                    node: p.read,
+                    args: Vec::new(),
+                    imm: vec![patina_sema::thir::HostImm::Text((*p.key).clone())],
+                };
+                self.host_node(&node, &[], p.ty)
             }
         }
     }
 
-    /// The name of property `i` of the body's block [B2].
-    fn prop_name(&self, i: u16) -> String {
-        self.names
-            .props
-            .get(self.body.component_index as usize)
-            .and_then(|p| p.get(i as usize))
-            .cloned()
-            .unwrap_or_default()
-    }
-
-    /// How property `i` is carried: an `i64`, or an `i32` for a bool.
-    fn prop_ty(&self, i: u16) -> ValTy {
-        let mut ty = ValTy::I64;
-        patina_sema::thir::walk(&self.body.stmts, &mut |n| match n {
-            patina_sema::thir::Node::Expr(e) if matches!(e.kind, TK::BlockProp(j) if j == i) => {
-                ty = flat(e.ty).first().copied().unwrap_or(ValTy::I64);
-                false
-            }
-            _ => true,
-        });
-        ty
-    }
-
-    /// `soil.moisture`: a property of a block read as a type, from the host [B6;
-    /// blocks-1]. Out of line, as every arm of `expr` that holds values of its own
-    /// (call K).
-    #[inline(never)]
-    fn expr_block_of(&mut self, e: &TE) -> Vec<Operand> {
-        let TK::BlockOf { value, key, name } = &e.kind else {
-            return vec![];
-        };
-        let ty = flat(e.ty).first().copied().unwrap_or(ValTy::I64);
-        let v = self.expr(value);
-        let out = self.temp(ty);
-        self.emit(Inst::World {
-            op: WorldInst::PropOf {
-                key: key.clone(),
-                name: name.clone(),
-            },
-            args: v,
-            results: vec![out],
-        });
-        vec![Operand::Local(out)]
-    }
-
-    /// `block.stage`: the property's value, read from the host [B2].
-    fn get_prop(&mut self, i: u16, ty: ValTy) -> Vec<Operand> {
-        let out = self.temp(ty);
-        self.emit(Inst::World {
-            op: WorldInst::GetProp {
-                name: self.prop_name(i),
-            },
-            args: vec![],
-            results: vec![out],
-        });
-        vec![Operand::Local(out)]
-    }
-
     fn write_place(&mut self, place: Place, vals: Vec<Operand>) {
         match place {
-            // `block.stage = …`: set as the mod, checked by the host [B2].
-            Place::BlockProp(i) => self.emit(Inst::World {
-                op: WorldInst::SetProp {
-                    name: self.prop_name(i),
-                },
-                args: vals,
-                results: vec![],
-            }),
+            // A place of the host's own: written as its write node, the value its
+            // one arg.
+            Place::Host(p) => {
+                let node = patina_sema::thir::HostExpr {
+                    node: p.write,
+                    args: Vec::new(),
+                    imm: vec![patina_sema::thir::HostImm::Text((*p.key).clone())],
+                };
+                self.host_node(&node, &vals, Ty::Unit);
+            }
             Place::Local(id) => {
                 let ls = self.slots[id.0 as usize].clone();
                 for (l, v) in ls.into_iter().zip(vals) {
@@ -2600,7 +2491,7 @@ impl Lw<'_> {
         }
     }
 
-    /// In a component with a map var, var `var` is marked written, so its part is
+    /// In a unit with a map var, var `var` is marked written, so its part is
     /// written back ([`crate::frame::FrameLayout::dirty`]).
     fn mark_written(&mut self, var: usize) {
         let Some(at) = self.layout.dirty else { return };
@@ -2639,7 +2530,7 @@ impl Lw<'_> {
         // A setting pointing at a placed thing (or a team) is never optional: read
         // unset, it fails the run naming it [M1]. Not a read the checker made itself
         // (an empty range: whether an event came from it), which only compares.
-        if !self.layout.brush
+        if !self.layout.tool
             && !at.is_empty()
             && matches!(slot.ty, Ty::Host(h) if h.repr == Repr::Placed)
         {
@@ -2657,9 +2548,9 @@ impl Lw<'_> {
         v
     }
 
-    /// The name of setting `i` of the component being lowered.
+    /// The name of setting `i` of the unit being lowered.
     fn setting_name(&self, i: usize) -> String {
-        let ci = self.body.component_index as usize;
+        let ci = self.body.unit_index as usize;
         self.names
             .settings
             .get(ci)
@@ -2672,7 +2563,7 @@ impl Lw<'_> {
     /// ([`Names::kept_assets`]), make it its key now, once a run (criterion 4's C05).
     /// Its slot says whether it still is: a negative length (or count).
     fn asset_setting(&mut self, slot: Slot) {
-        if self.layout.brush || self.names.kept_assets.is_empty() {
+        if self.layout.tool || self.names.kept_assets.is_empty() {
             return;
         }
         let kept = |t: Ty| matches!(t, Ty::Host(h) if self.names.kept_assets.contains(&h.id));
@@ -3052,15 +2943,14 @@ impl Lw<'_> {
             TK::ToTrait { .. } => self.expr_to_trait(e),
             TK::VecOp(..) => self.expr_vec_op(e),
             TK::VecWith(..) => self.expr_vec_with(e),
-            TK::ScriptCall { name, player } => self.expr_script_call(name, player),
+            TK::ScriptCall { name, arg } => self.expr_script_call(name, arg),
             TK::Local(..) => self.expr_local(e),
             TK::Var(i) => self.expr_var(*i),
             TK::Setting(i) => self.expr_setting(*i, e.range),
             TK::SelfEntity => vec![Operand::Local(SELF_HANDLE), Operand::Local(SELF_ID)],
-            // A team is its entity by lasting id [base-lib-4].
-            TK::OwnTeam => vec![Operand::Local(SELF_ID)],
+            TK::Host(h) => self.expr_host(h, e.ty),
             TK::Need(_) => vec![],
-            // Client code's read of a needed component's var: client components are
+            // Client code's read of a needed unit's var: client units are
             // not built yet (the build refuses them before lowering), so this never
             // runs.
             TK::NeedVar { .. } | TK::NeedSetting { .. } => self.expr_need_var(e),
@@ -3083,13 +2973,11 @@ impl Lw<'_> {
             TK::ListEdit { .. } => self.expr_list_edit(e),
             TK::Print { level, text } => self.expr_print(*level, text, e.range),
             TK::StrOp { op, s, arg } => self.expr_str_op(*op, s, arg.as_deref()),
-            TK::AddComponent { entity, component } => self.expr_add(entity, *component),
+            TK::AddUnit { entity, unit } => self.expr_add(entity, *unit),
             TK::PlacedEntity(p) => self.expr_placed_entity(p),
             TK::HostCall {
                 missing: Some(..), ..
             } => self.expr_host_call_missing(e),
-            TK::BlockProp(..) => self.expr_leaf(e),
-            TK::BlockOf { .. } => self.expr_block_of(e),
             TK::Random { .. } => self.expr_random(e),
             TK::HostCall { missing: None, .. } => self.expr_host_call(e),
             TK::Call {
@@ -3101,8 +2989,8 @@ impl Lw<'_> {
             TK::Call { .. } => self.expr_call(e),
             TK::RemoteCall { .. } => self.expr_remote_call(e),
             TK::Mint { .. } => self.expr_mint(e),
-            TK::AmountVar { .. } => self.expr_amount_var(e),
-            TK::AmountHeld { .. } => self.expr_amount_held(e),
+            TK::ConservedVar { .. } => self.expr_conserved_var(e),
+            TK::ConservedHeld { .. } => self.expr_conserved_held(e),
             TK::Try(..) => self.expr_try(e),
             TK::OrElse { .. } => self.expr_or_else(e),
             TK::OrExit { .. } => self.expr_or_exit(e),
@@ -3111,7 +2999,6 @@ impl Lw<'_> {
             TK::None => self.expr_leaf(e),
             TK::OptChain { .. } => self.expr_opt_chain(e),
             TK::EnumName(..) => self.expr_enum_name(e),
-            TK::HeldItem(..) => self.expr_held_item(e),
             TK::TraitName(x) => self.expr_trait_name(x),
             TK::TraitNames(x) => self.expr_trait_names(x),
             TK::Interp(parts) => self.interp(parts, e),
@@ -3120,11 +3007,9 @@ impl Lw<'_> {
             TK::Query { .. } => self.expr_query(e),
             TK::TraitCall { .. } => self.expr_trait_call(e),
             TK::ThingEntity(..) => self.expr_thing_entity(e),
-            TK::ThingBlock(..) | TK::BlockAs { .. } | TK::BlockCentre(..) | TK::BlockCell(..) => {
-                self.expr_found_block(e)
-            }
+            TK::ThingHandle(..) => self.expr_thing_handle(e),
             TK::ThingOn(..) => self.expr_thing_on(e),
-            // `self` as a thing of its component: the entity, and its component's
+            // `self` as a thing of its unit: the entity, and its unit's
             // offer (a wide thing: its handle, its offer and its lasting id).
             TK::OwnThing { entity, offer } => {
                 let v = self.expr(entity);
@@ -3143,7 +3028,7 @@ impl Lw<'_> {
                     vec![v[0].clone(), v[1].clone(), offer]
                 }
             }
-            TK::ComponentOn(..) => self.expr_component_on(e),
+            TK::UnitOn(..) => self.expr_unit_on(e),
             TK::Count(..) => self.expr_count(e),
             TK::ListFn { .. } => self.expr_list_fn(e),
             TK::ListDraw { .. } => self.expr_list_draw(e),
@@ -3179,10 +3064,6 @@ impl Lw<'_> {
             }
             // `[]`: no rows yet.
             TK::EmptyList | TK::EmptyMap => vec![Operand::I32(0), Operand::I32(0)],
-            TK::BlockProp(i) => {
-                let ty = flat(e.ty).first().copied().unwrap_or(ValTy::I64);
-                self.get_prop(*i, ty)
-            }
             TK::None => none_of(e.ty),
             _ => unreachable!("`expr_leaf` lowers the kinds with nothing inside"),
         }
@@ -3198,11 +3079,11 @@ impl Lw<'_> {
         vec![]
     }
 
-    /// A thing is its entity (handle and lasting id), then the component that
+    /// A thing is its entity (handle and lasting id), then the unit that
     /// offers. A wide thing is its handle for the tick (what the engine's search
     /// calls it by, not the entity's), its offer, then its lasting form, whose
     /// first value is an entity's lasting id (the engine's `found-lasting::entity`):
-    /// the entity is found again by that id, as a wide thing's own component is
+    /// the entity is found again by that id, as a wide thing's own unit is
     /// called, or is gone.
     #[inline(never)]
     fn expr_thing_entity(&mut self, e: &TE) -> Vec<Operand> {
@@ -3224,86 +3105,33 @@ impl Lw<'_> {
         vec![Operand::Local(handle), Operand::Local(id)]
     }
 
-    /// A found block [X5]. `thing.block`: whether a wide thing's lasting form is a
-    /// cell (bit 32 of its last value), then its offer and cell; a narrow thing is
-    /// never one (a mod that asks has wide things). `found.Conveyor`: whether its
-    /// offer is the type's (`block_offer_id`, the type id of `<key>#block`), then
-    /// the same block. `found.position`: its cell's centre, as `cell.centre` is.
+    /// The unit of a per-handle kind a thing is, or none [X5]: whether a wide
+    /// thing's lasting form is a cell (bit 32 of its last value), then its offer and
+    /// cell, a [`Ty::FoundHandle`]. A narrow thing is never one (a mod that asks has
+    /// wide things).
     #[inline(never)]
-    fn expr_found_block(&mut self, e: &TE) -> Vec<Operand> {
-        match &e.kind {
-            TK::ThingBlock(thing) => {
-                let v = self.expr(thing);
-                if !wide_things() {
-                    let mut none = vec![Operand::I32(0)];
-                    none.extend((0..5).map(|_| Operand::I64(0)));
-                    return none;
-                }
-                let top = self.set(
-                    ValTy::I64,
-                    Expr::Bin(BinOp::ShrU, ValTy::I64, v[5].clone(), Operand::I64(32)),
-                );
-                let top = self.set(ValTy::I32, Expr::Un(UnOp::Wrap, ValTy::I64, top));
-                let cell = self.set(
-                    ValTy::I32,
-                    Expr::Bin(BinOp::And, ValTy::I32, top, Operand::I32(1)),
-                );
-                let mut out = vec![cell];
-                out.extend(v[1..6].iter().cloned());
-                out
-            }
-            TK::BlockAs { value, key } => {
-                let v = self.expr(value);
-                let id =
-                    patina_host::fnv1a(format!("{key}#block").as_bytes(), patina_host::FNV_OFFSET)
-                        as i64;
-                let is = self.set(
-                    ValTy::I32,
-                    Expr::Bin(BinOp::Eq, ValTy::I64, v[0].clone(), Operand::I64(id)),
-                );
-                let mut out = vec![is];
-                out.extend(v);
-                out
-            }
-            TK::BlockCentre(value) => {
-                let v = self.expr(value);
-                let (xy, zc) = (v[3].clone(), v[4].clone());
-                let y = self.set(
-                    ValTy::I64,
-                    Expr::Bin(BinOp::ShrU, ValTy::I64, xy.clone(), Operand::I64(32)),
-                );
-                [xy, y, zc]
-                    .into_iter()
-                    .map(|w| {
-                        let k = self.set(ValTy::I32, Expr::Un(UnOp::Wrap, ValTy::I64, w));
-                        let k = self.set(ValTy::I64, Expr::Un(UnOp::ExtendS, ValTy::I32, k));
-                        let at = self.set(ValTy::F64, Expr::Un(UnOp::I64ToF64, ValTy::I64, k));
-                        self.set(
-                            ValTy::F64,
-                            Expr::Bin(BinOp::Add, ValTy::F64, at, Operand::F64(0.5f64.to_bits())),
-                        )
-                    })
-                    .collect()
-            }
-            // Its cell: x, y and z as the search keeps them, each a whole number
-            // [A6; the owner's decision, 2026-12-05].
-            TK::BlockCell(value) => {
-                let v = self.expr(value);
-                let (xy, zc) = (v[3].clone(), v[4].clone());
-                let y = self.set(
-                    ValTy::I64,
-                    Expr::Bin(BinOp::ShrU, ValTy::I64, xy.clone(), Operand::I64(32)),
-                );
-                [xy, y, zc]
-                    .into_iter()
-                    .map(|w| {
-                        let k = self.set(ValTy::I32, Expr::Un(UnOp::Wrap, ValTy::I64, w));
-                        self.set(ValTy::I64, Expr::Un(UnOp::ExtendS, ValTy::I32, k))
-                    })
-                    .collect()
-            }
-            _ => unreachable!("`expr_found_block` lowers its own kinds"),
+    fn expr_thing_handle(&mut self, e: &TE) -> Vec<Operand> {
+        let TK::ThingHandle(thing) = &e.kind else {
+            unreachable!("`expr_thing_handle` lowers its own kind")
+        };
+        let v = self.expr(thing);
+        if !wide_things() {
+            let mut none = vec![Operand::I32(0)];
+            none.extend((0..5).map(|_| Operand::I64(0)));
+            return none;
         }
+        let top = self.set(
+            ValTy::I64,
+            Expr::Bin(BinOp::ShrU, ValTy::I64, v[5].clone(), Operand::I64(32)),
+        );
+        let top = self.set(ValTy::I32, Expr::Un(UnOp::Wrap, ValTy::I64, top));
+        let cell = self.set(
+            ValTy::I32,
+            Expr::Bin(BinOp::And, ValTy::I32, top, Operand::I32(1)),
+        );
+        let mut out = vec![cell];
+        out.extend(v[1..6].iter().cloned());
+        out
     }
 
     /// A list's count: a list is where it is and how many it holds.
@@ -3464,8 +3292,8 @@ impl Lw<'_> {
         );
         let draw = |me: &mut Self, lo: Operand, hi: Operand| {
             let out = me.temp(ValTy::I64);
-            me.emit(Inst::World {
-                op: WorldInst::Random { site },
+            me.emit(Inst::HostOp {
+                op: HostOp::new(host_ops::RANDOM, vec![Imm::Int(site)]),
                 args: vec![lo, hi, Operand::Local(SELF_ID)],
                 results: vec![out],
             });
@@ -3622,7 +3450,7 @@ impl Lw<'_> {
 
     /// What a nested pattern reads [C18]: whether a value is a case (its first
     /// value, the case's number), one value of a case (its cells, whichever case
-    /// the value is), or whether an entity carries components (as `if let … with`
+    /// the value is), or whether an entity carries units (as `if let … with`
     /// tests it).
     fn expr_pattern_part(&mut self, e: &TE) -> Vec<Operand> {
         match &e.kind {
@@ -3718,7 +3546,7 @@ impl Lw<'_> {
     }
 
     /// A list operation over entities whose closure only reads one var of one of
-    /// the mod's components on its item (and constants, locals, its own vars),
+    /// the mod's units on its item (and constants, locals, its own vars),
     /// with every read made at once before it [lists-seams S7]: one call of
     /// [`crate::bulk_entry`] for the getter, its answer read where the closure
     /// reads the var. The meaning is the per-item reads': the closure changes
@@ -3735,7 +3563,7 @@ impl Lw<'_> {
         let (Some(param), Some(body)) = (param, body) else {
             return None;
         };
-        if item != Ty::Entity
+        if !item.is_carrier()
             || !matches!(
                 kind,
                 ListFn::MaxBy
@@ -3766,7 +3594,7 @@ impl Lw<'_> {
                     ..
                 } if args.is_empty()
                     && qualified.ends_with("#get")
-                    // The mod's own component: a dependency's (`mod::Component`) is
+                    // The mod's own unit: a dependency's (`mod::Component`) is
                     // read through a call between mods, its part another mod's.
                     && !qualified.contains("::")
                     && matches!(entity.kind, TK::Local(l) if l == param) =>
@@ -4389,9 +4217,7 @@ impl Lw<'_> {
         };
         let callee = match of {
             QueryOf::Trait(t) => crate::query_trait_entry(&self.names.traits[*t as usize]),
-            QueryOf::Component(c) => {
-                crate::query_component_entry(&self.names.components[*c as usize])
-            }
+            QueryOf::Unit(c) => crate::query_unit_entry(&self.names.units[*c as usize]),
         };
         let args = match region {
             Some((within, of)) => {
@@ -4451,7 +4277,7 @@ impl Lw<'_> {
         };
         let v = self.expr(entity);
         // A player's body is its entity: its handle after its peer and id.
-        let handle = if entity.ty == Ty::Player {
+        let handle = if entity.ty.is_narrowed() {
             v[3].clone()
         } else {
             v[0].clone()
@@ -4478,18 +4304,18 @@ impl Lw<'_> {
         }
     }
 
-    /// `player.CoinPurse?` [C2]: whether the entity carries the component, then the
+    /// `player.CoinPurse?` [C2]: whether the entity carries the unit, then the
     /// entity (its handle and lasting id), as an `if let … with` asks it.
     #[inline(never)]
-    fn expr_component_on(&mut self, e: &TE) -> Vec<Operand> {
-        let TK::ComponentOn(entity, component) = &e.kind else {
+    fn expr_unit_on(&mut self, e: &TE) -> Vec<Operand> {
+        let TK::UnitOn(entity, unit) = &e.kind else {
             unreachable!("expr_component_on on {:?}", e.kind)
         };
         let v = self.expr(entity);
         let handle = v.first().cloned().unwrap_or(Operand::I64(0));
         let has = self.temp(ValTy::I32);
         self.emit(Inst::Call {
-            callee: Callee::Func(has_component(component)),
+            callee: Callee::Func(has_unit_entry(unit)),
             args: vec![handle],
             results: vec![has],
         });
@@ -4514,8 +4340,8 @@ impl Lw<'_> {
         }
         // On the item run's own stack (`item.Glowing?.glow()`), which is carried
         // as nothing: through the host, by the stack's place [items-1, R12.5].
-        if matches!(thing.ty, Ty::Host(_)) {
-            return self.expr_item_trait_call(e);
+        if matches!(thing.ty, Ty::Host(h) if h.repr.name().is_none()) {
+            return self.expr_own_handle_trait_call(e);
         }
         // A call that can fail and its arguments are one nested run, as a remote
         // call's are [A2; crossmod-1].
@@ -4549,20 +4375,20 @@ impl Lw<'_> {
     }
 
     /// `item.Glowing?.glow(…)`: the trait's function on the item run's own stack,
-    /// through the host ([`crate::item_trait_entry`]), which calls the one item
-    /// component of its kind that offers it and does nothing when none does
+    /// through the host ([`crate::own_handle_trait_entry`]), which calls the one item
+    /// unit of its kind that offers it and does nothing when none does
     /// [items-1, R12.5]. It gives nothing and can't fail (P0908).
     #[inline(never)]
-    fn expr_item_trait_call(&mut self, e: &TE) -> Vec<Operand> {
+    fn expr_own_handle_trait_call(&mut self, e: &TE) -> Vec<Operand> {
         let TK::TraitCall { name, args, .. } = &e.kind else {
-            unreachable!("`expr_item_trait_call` lowers a trait call")
+            unreachable!("`expr_own_handle_trait_call` lowers a trait call")
         };
         let mut flat_args = Vec::new();
         for a in args {
             flat_args.extend(self.expr(a));
         }
         self.call_fn_in(
-            Callee::Func(crate::item_trait_entry(name)),
+            Callee::Func(crate::own_handle_trait_entry(name)),
             flat_args,
             e.ty,
             None,
@@ -4583,6 +4409,7 @@ impl Lw<'_> {
             thing,
             method,
             args,
+            forward,
             ..
         } = &e.kind
         else {
@@ -4644,7 +4471,12 @@ impl Lw<'_> {
         let taken = self.temp(ValTy::I32);
         self.emit(Inst::Set(taken, Expr::Op(Operand::I32(0))));
         let fname = self.names.trait_fns[t as usize][*method].clone();
-        let offers = self.names.trait_offers[t as usize].clone();
+        // A forward's call goes to the trait's mod, never to the struct's own
+        // function, which is the forward [stage 39].
+        let offers = match forward {
+            true => Vec::new(),
+            false => self.names.trait_offers[t as usize].clone(),
+        };
         for (i, (sname, sty)) in offers.into_iter().enumerate() {
             let eq = self.set(
                 ValTy::I32,
@@ -4744,8 +4576,8 @@ impl Lw<'_> {
             );
             return (Operand::Local(sel), rest);
         }
-        if ty == Ty::Entity
-            && !arms.iter().any(|a| matches!(a.pat, Pat::Player(_)))
+        if ty.is_carrier()
+            && !arms.iter().any(|a| matches!(a.pat, Pat::Narrowed(_)))
             && arms.iter().any(|a| matches!(a.pat, Pat::Bind(_)))
         {
             return (Operand::I32(1), v);
@@ -4754,7 +4586,7 @@ impl Lw<'_> {
     }
 
     fn match_subject(&mut self, ty: Ty, v: Vec<Operand>) -> (Operand, Vec<Operand>) {
-        if ty != Ty::Entity {
+        if !ty.is_carrier() {
             return (v[0].clone(), v[1..].to_vec());
         }
         let found = self.temp(ValTy::I32);
@@ -4763,11 +4595,21 @@ impl Lw<'_> {
             self.temp(ValTy::I64),
             self.temp(ValTy::I64),
         ];
-        self.emit(Inst::Call {
-            callee: Callee::Func(crate::PLAYER_OF.into()),
-            args: vec![v[0].clone()],
-            results: vec![found, player[0], player[1], player[2]],
-        });
+        // The host's test of whether it is the narrowed handle's (Manifold's: a
+        // player's body); a host with none never narrows.
+        match &self.names.narrow {
+            Some(test) => self.emit(Inst::Call {
+                callee: Callee::Func(test.clone()),
+                args: vec![v[0].clone()],
+                results: vec![found, player[0], player[1], player[2]],
+            }),
+            None => {
+                self.emit(Inst::Set(found, Expr::Op(Operand::I32(0))));
+                for p in player {
+                    self.emit(Inst::Set(p, Expr::Op(Operand::I64(0))));
+                }
+            }
+        }
         let sel = self.set(
             ValTy::I32,
             Expr::Un(UnOp::Eqz, ValTy::I32, Operand::Local(found)),
@@ -4784,7 +4626,7 @@ impl Lw<'_> {
     fn match_binds(&mut self, pat: &Pat, (cases, ok, carried, whole): &ArmValues) {
         let cases = *cases;
         match pat {
-            Pat::Ok(Some(id)) | Pat::Player(Some(id)) => self.bind(*id, ok.to_vec()),
+            Pat::Ok(Some(id)) | Pat::Narrowed(Some(id)) => self.bind(*id, ok.to_vec()),
             // The whole value matched on [C18].
             Pat::Bind(Some(id)) => self.bind(*id, whole.to_vec()),
             Pat::CaseOf { case, binds } => {
@@ -4802,7 +4644,7 @@ impl Lw<'_> {
                 }
             }
             Pat::Ok(None)
-            | Pat::Player(None)
+            | Pat::Narrowed(None)
             | Pat::Bind(None)
             | Pat::Case(_)
             | Pat::None
@@ -4853,7 +4695,7 @@ impl Lw<'_> {
     /// What `wait world.fill(…)` fails with, when `e` is one [world-fill].
     fn fill_fails(&self, e: &TE) -> Option<Ty> {
         let TK::Wait(w) = &e.kind else { return None };
-        let WaitKind::Fill(call) = &w.kind else {
+        let WaitKind::Job(call) = &w.kind else {
             return None;
         };
         match &call.kind {
@@ -4893,7 +4735,7 @@ impl Lw<'_> {
         tys.extend(flat(inner));
         let outs: Vec<Local> = tys.iter().map(|t| self.temp(*t)).collect();
         self.emit(Inst::Call {
-            callee: Callee::Func(upgrade_old(self.component, name)),
+            callee: Callee::Func(upgrade_old(self.unit, name)),
             args: vec![],
             results: outs.clone(),
         });
@@ -5083,11 +4925,14 @@ impl Lw<'_> {
         let d = self.data(s.as_bytes().to_vec());
         // A block a brush's code names: its value and type, through the stroke's
         // table [rung 16].
-        if self.layout.brush && Some(e.ty) == self.names.block {
+        if self.layout.tool
+            && Some(e.ty) == self.names.tool_value
+            && let Some(named) = self.names.tool_named.clone()
+        {
             let value = self.temp(ValTy::I32);
             let ty = self.temp(ValTy::I32);
             self.emit(Inst::Call {
-                callee: Callee::Func(crate::BRUSH_NAMED.into()),
+                callee: Callee::Func(named),
                 args: vec![Operand::Data(d), Operand::I32(len)],
                 results: vec![value, ty],
             });
@@ -5121,7 +4966,7 @@ impl Lw<'_> {
         out
     }
 
-    /// A component var's value. A map read as a value is held twice from here on
+    /// A unit var's value. A map read as a value is held twice from here on
     /// ([`Self::share_map`]) [lang-core-2].
     fn expr_var(&mut self, i: usize) -> Vec<Operand> {
         let slot = self.layout.var(i);
@@ -5199,7 +5044,7 @@ impl Lw<'_> {
     }
 
     /// `m[k]`, `m[k, or: d]`, `m.contains(k)` and, from a `var` local,
-    /// `m.remove(k)` on a map that is not read through its component var
+    /// `m.remove(k)` on a map that is not read through its unit var
     /// [A5; lang-core-2].
     fn expr_map_at(&mut self, e: &TE) -> Vec<Operand> {
         let TK::MapAt { op, home, key, or } = &e.kind else {
@@ -5461,16 +5306,16 @@ impl Lw<'_> {
         vec![Operand::Data(d), Operand::I32(len), Operand::Local(buf), n]
     }
 
-    /// A `Script` value none of the mod's own functions answers to, called with a
-    /// player for a `bool`: [`crate::DATA_CALL_SCRIPT`], which the backend makes [Q1;
-    /// the owner's decision, 2026-12-05].
-    fn expr_script_call(&mut self, name: &TE, player: &TE) -> Vec<Operand> {
+    /// A data script value none of the mod's own functions answers to, called with
+    /// its one value for a `bool`: [`crate::DATA_CALL_SCRIPT`], which the backend
+    /// makes [Q1; the owner's decision, 2026-12-05].
+    fn expr_script_call(&mut self, name: &TE, arg: &TE) -> Vec<Operand> {
         let mut args = self.expr(name);
         // The run's entity, handle and lasting id: the world the script reads is
         // the one it is in, as `world` is the run's [O8; reach].
         args.push(Operand::Local(SELF_HANDLE));
         args.push(Operand::Local(SELF_ID));
-        args.extend(self.expr(player));
+        args.extend(self.expr(arg));
         let out = self.temp(ValTy::I32);
         self.emit(Inst::Call {
             callee: Callee::Func(crate::DATA_CALL_SCRIPT.into()),
@@ -5654,23 +5499,22 @@ impl Lw<'_> {
             .collect()
     }
 
-    /// A needed component's synced var, read by client code [P6; rung 14]: from that
-    /// component's frame in the run's table, which the run decodes from the part the
-    /// entity carries, as a call to the needed component's function finds it. A
+    /// A needed unit's synced var, read by client code [P6; rung 14]: from that
+    /// unit's frame in the run's table, which the run decodes from the part the
+    /// entity carries, as a call to the needed unit's function finds it. A
     /// `sync(owner)` var is on its owner's machine only: the backend is asked first,
     /// and ends the run on a machine without it ([`crate::OWNERS_PART`]).
     fn expr_need_var(&mut self, e: &TE) -> Vec<Operand> {
-        let (component, slot) = match &e.kind {
-            TK::NeedVar { component, var } => (
-                component,
-                self.names.need_layouts.get(component).map(|l| l.var(*var)),
-            ),
+        let (unit, slot) = match &e.kind {
+            TK::NeedVar { unit, var } => {
+                (unit, self.names.need_layouts.get(unit).map(|l| l.var(*var)))
+            }
             // A setting [D2]: in the same frame, after the vars.
-            TK::NeedSetting { component, setting } => (
-                component,
+            TK::NeedSetting { unit, setting } => (
+                unit,
                 self.names
                     .need_layouts
-                    .get(component)
+                    .get(unit)
                     .map(|l| l.setting(*setting)),
             ),
             _ => unreachable!("`expr_need_var` lowers its own kinds"),
@@ -5680,10 +5524,10 @@ impl Lw<'_> {
             return flat(e.ty).into_iter().map(zero_of).collect();
         };
         if let TK::NeedVar { var, .. } = &e.kind
-            && self.names.need_owners.contains(&(*component, *var))
+            && self.names.need_owners.contains(&(*unit, *var))
         {
             self.emit(Inst::Call {
-                callee: Callee::Func(format!("{}{component}", crate::OWNERS_PART)),
+                callee: Callee::Func(format!("{}{unit}", crate::OWNERS_PART)),
                 args: vec![Operand::Local(CTX)],
                 results: vec![],
             });
@@ -5694,7 +5538,7 @@ impl Lw<'_> {
             Expr::Load {
                 ty: MemTy::I32,
                 addr: Operand::Local(CTX),
-                offset: ctx_offset(*component),
+                offset: ctx_offset(*unit),
             },
         ));
         let own = std::mem::replace(&mut self.frame, frame);
@@ -5708,12 +5552,12 @@ impl Lw<'_> {
 
     /// `other.Part.reach` in client code [D3]: the part holding the member, read
     /// from the entity as this machine holds it into a fresh frame of the
-    /// component ([`crate::REMOTE_PART`]), and the member's slot of that frame.
+    /// unit ([`crate::REMOTE_PART`]), and the member's slot of that frame.
     #[inline(never)]
     fn expr_remote_read(&mut self, e: &TE) -> Vec<Operand> {
         let TK::RemoteRead {
             entity,
-            component,
+            unit,
             member,
             setting,
         } = &e.kind
@@ -5721,20 +5565,20 @@ impl Lw<'_> {
             unreachable!("`expr_remote_read` lowers its own kind")
         };
         let on = self.expr(entity);
-        let Some(layout) = self.names.need_layouts.get(component).cloned() else {
+        let Some(layout) = self.names.need_layouts.get(unit).cloned() else {
             self.emit(Inst::Trap);
             return flat(e.ty).into_iter().map(zero_of).collect();
         };
         let (slot, part) = if *setting {
             (layout.setting(*member), "settings")
-        } else if self.names.need_owners.contains(&(*component, *member)) {
+        } else if self.names.need_owners.contains(&(*unit, *member)) {
             (layout.var(*member), "owner")
         } else {
-            (layout.var(*member), "sync")
+            (layout.var(*member), "replicated")
         };
         let frame = self.temp(ValTy::I32);
         self.emit(Inst::Call {
-            callee: Callee::Func(crate::remote_part_name(*component, part)),
+            callee: Callee::Func(crate::remote_part_name(*unit, part)),
             args: vec![on[0].clone()],
             results: vec![frame],
         });
@@ -5916,13 +5760,13 @@ impl Lw<'_> {
                 let args = self.expr(s);
                 call(self, crate::text::KEY, args, &pair)
             }
-            // A moment or a time of day as it stands in text [A8].
-            (StrOp::MomentText | StrOp::ClockText, _) => {
+            // A moment, a time of day or a float as it stands in text [A8].
+            (StrOp::MomentText | StrOp::ClockText | StrOp::FloatText, _) => {
                 let args = self.expr(s);
-                let f = if op == StrOp::MomentText {
-                    rt::MOMENT_TEXT
-                } else {
-                    rt::CLOCK_TEXT
+                let f = match op {
+                    StrOp::MomentText => rt::MOMENT_TEXT,
+                    StrOp::ClockText => rt::CLOCK_TEXT,
+                    _ => rt::FLOAT_TEXT,
                 };
                 call(self, f, args, &pair)
             }
@@ -6108,12 +5952,12 @@ impl Lw<'_> {
         ]
     }
 
-    /// `entity.add(C)`: the backend's add for component `c` [rung 13].
+    /// `entity.add(C)`: the backend's add for unit `c` [rung 13].
     #[inline(never)]
     fn expr_add(&mut self, entity: &TE, c: u16) -> Vec<Operand> {
         let args = self.expr(entity);
         self.emit(Inst::Call {
-            callee: Callee::Func(format!("{}{c}", crate::ADD_COMPONENT)),
+            callee: Callee::Func(format!("{}{c}", crate::ADD_UNIT)),
             args,
             results: vec![],
         });
@@ -6492,7 +6336,7 @@ impl Lw<'_> {
         match place {
             Place::Local(id) => self.body.local(id).ty,
             Place::Var(i) => self.layout.var(i).ty,
-            Place::BlockProp(_) => Ty::Error,
+            Place::Host(_) => Ty::Error,
         }
     }
 
@@ -6512,7 +6356,7 @@ impl Lw<'_> {
         // A setting's thing gone before the engine cleared the setting fails the run
         // naming the setting, as an unset one does [M1].
         if let TK::Setting(i) = p.kind
-            && !self.layout.brush
+            && !self.layout.tool
             && !p.range.is_empty()
         {
             let gone = self.set(
@@ -6548,7 +6392,7 @@ impl Lw<'_> {
     /// then they are found as a kept player is (rung 9), once [A5]. Only in a mod
     /// whose vars keep players; elsewhere a player is always found already.
     fn found_player(&mut self, ty: Ty, v: Vec<Operand>) -> Vec<Operand> {
-        if !self.names.keeps_players || ty != Ty::Player || v.len() != 5 {
+        if !self.names.keeps_players || !ty.is_narrowed() || v.len() != 5 {
             return v;
         }
         let ls: Vec<Local> = (0..5).map(|_| self.temp(ValTy::I64)).collect();
@@ -6567,7 +6411,7 @@ impl Lw<'_> {
         self.emit_if(
             unknown,
             vec![Inst::Call {
-                callee: Callee::Func(task_rt::PLAYER_AGAIN.into()),
+                callee: Callee::Func(task_rt::NARROWED_AGAIN.into()),
                 args: vec![Operand::Local(ls[1]), Operand::Local(ls[2])],
                 results: vec![ls[0], ls[3], ls[4]],
             }],
@@ -6780,8 +6624,8 @@ impl Lw<'_> {
                             patina_host::FNV_OFFSET,
                         );
                         let out = self.temp(ValTy::I64);
-                        self.emit(Inst::World {
-                            op: WorldInst::Random { site },
+                        self.emit(Inst::HostOp {
+                            op: HostOp::new(host_ops::RANDOM, vec![Imm::Int(site)]),
                             args: vec![lo.clone(), n.clone(), Operand::Local(SELF_ID)],
                             results: vec![out],
                         });
@@ -6802,17 +6646,17 @@ impl Lw<'_> {
                 out.extend((out.len()..r.len()).map(|_| Operand::I64(0)));
                 out
             }
-            Pure::AreaCells => self.area_cells(&r, e.range),
+            Pure::AreaCells => self.area_cells(&r, e.ty.item().unwrap_or(Ty::Error), e.range),
             // Rounded down, then held as a whole number (saturating: a place past
             // the world's reach is no block anyone reads).
-            Pure::VecBlock => (0..3)
+            Pure::FloorCell => (0..3)
                 .map(|k| {
                     let down =
                         self.set(ValTy::F64, Expr::Un(UnOp::FFloor, ValTy::F64, r[k].clone()));
                     self.set(ValTy::I64, Expr::Un(UnOp::F64ToI64, ValTy::F64, down))
                 })
                 .collect(),
-            Pure::PosCentre => (0..3)
+            Pure::CellCentre => (0..3)
                 .map(|k| {
                     let at = self.set(
                         ValTy::F64,
@@ -7017,7 +6861,7 @@ impl Lw<'_> {
     /// Area `r`'s cells as a list in this run's memory, from its smaller corner:
     /// along `x`, then `z`, then up `y`. One with more than [`AREA_CELLS`] fails the
     /// run [B6; areas].
-    fn area_cells(&mut self, r: &[Operand], at: TextRange) -> Vec<Operand> {
+    fn area_cells(&mut self, r: &[Operand], item: Ty, at: TextRange) -> Vec<Operand> {
         let ends = self.area_ends(r);
         // Each axis' width. A span past the cap is refused before the product,
         // which then can't wrap; the larger end less the smaller, unsigned, is the
@@ -7062,10 +6906,6 @@ impl Lw<'_> {
             format!("an area's `cells` lists at most {AREA_CELLS} cells, and this area holds more"),
             at,
         );
-        let item = Ty::Host(patina_sema::HostTy {
-            id: 0,
-            repr: Repr::BlockPos,
-        });
         let stride = list_stride(item) as i32;
         let n32 = self.set(ValTy::I32, Expr::Un(UnOp::Wrap, ValTy::I64, n.clone()));
         let bytes = self.set(
@@ -7239,7 +7079,7 @@ impl Lw<'_> {
         // nested run of one that can fail, has ended. A call chain that comes back
         // to this run's entity then sees its changes and loses none. A callee that
         // cannot come back (it is called on another entity, and its code stays
-        // there or reaches only components this run holds no frame of) needs
+        // there or reaches only units this run holds no frame of) needs
         // neither: its guard says which, from the frame table when it reaches
         // further.
         let mut guard_args = vec![Operand::Local(SELF_HANDLE), on];
@@ -7317,9 +7157,11 @@ impl Lw<'_> {
         let out = self.temp(ValTy::I64);
         // A brush draws from the stroke's seed and the position, the same on every
         // machine, so the preview is the result [E2, E3].
-        if self.layout.brush {
+        if self.layout.tool
+            && let Some(random) = self.names.tool_random.clone()
+        {
             self.emit(Inst::Call {
-                callee: Callee::Func(crate::BRUSH_RANDOM.into()),
+                callee: Callee::Func(random),
                 args: vec![lo, hi],
                 results: vec![out],
             });
@@ -7329,23 +7171,24 @@ impl Lw<'_> {
             format!("{}@{}", self.body.qualified, e.range.start).as_bytes(),
             patina_host::FNV_OFFSET,
         );
-        self.emit(Inst::World {
-            op: WorldInst::Random { site },
+        self.emit(Inst::HostOp {
+            op: HostOp::new(host_ops::RANDOM, vec![Imm::Int(site)]),
             args: vec![lo, hi, Operand::Local(SELF_ID)],
             results: vec![out],
         });
         vec![Operand::Local(out)]
     }
 
-    /// `a == b` (or `!=`) of two blocks in a brush's code: the same value, or the
-    /// same type the editor gave both [B6; rung 16].
-    fn brush_block_eq(&mut self, eq: bool, a: &[Operand], b: &[Operand]) -> Operand {
+    /// `a == b` (or `!=`) of two values of the tool's value type in a tool's code
+    /// (two blocks in Manifold's brush): the same value, or the same type the tool
+    /// gave both [B6; rung 16].
+    fn tool_value_eq(&mut self, eq: bool, a: &[Operand], b: &[Operand]) -> Operand {
         let i32_op = |o, x: &Operand, y: &Operand| Expr::Bin(o, ValTy::I32, x.clone(), y.clone());
         let value = self.set(ValTy::I32, i32_op(BinOp::Eq, &a[0], &b[0]));
         let ty = self.set(ValTy::I32, i32_op(BinOp::Eq, &a[1], &b[1]));
         let typed = self.set(
             ValTy::I32,
-            i32_op(BinOp::Ne, &a[1], &Operand::I32(crate::BRUSH_NO_TYPE)),
+            i32_op(BinOp::Ne, &a[1], &Operand::I32(crate::TOOL_NO_TYPE)),
         );
         let ty = self.set(ValTy::I32, i32_op(BinOp::And, &ty, &typed));
         let same = self.set(ValTy::I32, i32_op(BinOp::Or, &value, &ty));
@@ -7358,7 +7201,7 @@ impl Lw<'_> {
 
     fn expr_mint(&mut self, e: &TE) -> Vec<Operand> {
         let TK::Mint {
-            amount: _,
+            kind: _,
             count,
             reason,
         } = &e.kind
@@ -7375,72 +7218,72 @@ impl Lw<'_> {
         let held = self.temp(ValTy::I32);
         let mut args = vec![n[0].clone()];
         args.extend(r);
-        let kind = self.amount_name(e.ty);
-        self.emit(Inst::Amount {
-            op: crate::AmountInst::Mint { kind },
+        let kind = self.conserved_name(e.ty);
+        self.emit(Inst::Conserved {
+            op: ConservedOp::Mint { kind },
             args,
             results: vec![held],
         });
         vec![Operand::Local(held)]
     }
 
-    fn expr_amount_var(&mut self, e: &TE) -> Vec<Operand> {
-        let TK::AmountVar { op, name, args, .. } = &e.kind else {
+    fn expr_conserved_var(&mut self, e: &TE) -> Vec<Operand> {
+        let TK::ConservedVar { op, name, args, .. } = &e.kind else {
             unreachable!("`expr_amount_var` lowers its own kind")
         };
-        let (component, var) = (self.component.to_string(), name.clone());
+        let (unit, var) = (self.unit.to_string(), name.clone());
         let vals: Vec<Vec<Operand>> = args.iter().map(|a| self.expr(a)).collect();
         let id = Operand::Local(SELF_ID);
         match op {
-            AmountOp::Merge => {
-                self.emit(Inst::Amount {
-                    op: crate::AmountInst::Put { component, var },
+            ConservedUse::Merge => {
+                self.emit(Inst::Conserved {
+                    op: ConservedOp::Put { unit, var },
                     args: vec![id, vals[0][0].clone()],
                     results: vec![],
                 });
                 vec![]
             }
-            AmountOp::Split => {
+            ConservedUse::Split => {
                 let n = vals[0][0].clone();
                 self.negative_count(n.clone(), e.range);
                 let (s, h) = (self.temp(ValTy::I32), self.temp(ValTy::I32));
-                self.emit(Inst::Amount {
-                    op: crate::AmountInst::Take { component, var },
+                self.emit(Inst::Conserved {
+                    op: ConservedOp::Take { unit, var },
                     args: vec![id, n],
                     results: vec![s, h],
                 });
                 vec![Operand::Local(s), Operand::Local(h)]
             }
-            AmountOp::Value => {
+            ConservedUse::Value => {
                 let v = self.temp(ValTy::I64);
-                self.emit(Inst::Amount {
-                    op: crate::AmountInst::ValueOf { component, var },
+                self.emit(Inst::Conserved {
+                    op: ConservedOp::ValueOf { unit, var },
                     args: vec![id],
                     results: vec![v],
                 });
                 vec![Operand::Local(v)]
             }
-            AmountOp::Burn => {
+            ConservedUse::Burn => {
                 // The cell's whole value, taken and burned.
                 let (s, h) = (self.temp(ValTy::I32), self.temp(ValTy::I32));
                 let all = self.temp(ValTy::I64);
-                self.emit(Inst::Amount {
-                    op: crate::AmountInst::ValueOf {
-                        component: component.clone(),
+                self.emit(Inst::Conserved {
+                    op: ConservedOp::ValueOf {
+                        unit: unit.clone(),
                         var: var.clone(),
                     },
                     args: vec![id.clone()],
                     results: vec![all],
                 });
-                self.emit(Inst::Amount {
-                    op: crate::AmountInst::Take { component, var },
+                self.emit(Inst::Conserved {
+                    op: ConservedOp::Take { unit, var },
                     args: vec![id, Operand::Local(all)],
                     results: vec![s, h],
                 });
                 let mut a = vec![Operand::Local(h)];
                 a.extend(vals[0].clone());
-                self.emit(Inst::Amount {
-                    op: crate::AmountInst::Burn,
+                self.emit(Inst::Conserved {
+                    op: ConservedOp::Burn,
                     args: a,
                     results: vec![],
                 });
@@ -7463,35 +7306,35 @@ impl Lw<'_> {
         }
     }
 
-    fn expr_amount_held(&mut self, e: &TE) -> Vec<Operand> {
-        let TK::AmountHeld { op, target, args } = &e.kind else {
+    fn expr_conserved_held(&mut self, e: &TE) -> Vec<Operand> {
+        let TK::ConservedHeld { op, target, args } = &e.kind else {
             unreachable!("`expr_amount_held` lowers its own kind")
         };
         let t = self.expr(target);
         let vals: Vec<Vec<Operand>> = args.iter().map(|a| self.expr(a)).collect();
         match op {
-            AmountOp::Merge => {
-                self.emit(Inst::Amount {
-                    op: crate::AmountInst::Merge,
+            ConservedUse::Merge => {
+                self.emit(Inst::Conserved {
+                    op: ConservedOp::Merge,
                     args: vec![t[0].clone(), vals[0][0].clone()],
                     results: vec![],
                 });
                 // A stack keeps its count beside its held value: the one merged
                 // into holds both counts now [A6].
-                if target.ty.is_stack() {
+                if target.ty.is_unique_host() {
                     self.stack_count_by(target, BinOp::Add, vals[0][3].clone());
                 }
                 vec![]
             }
-            AmountOp::Split => {
+            ConservedUse::Split => {
                 // A value the run holds can't be busy: the one way a split of it
                 // fails is asking for more than it holds, and that ends the run at
                 // the line, saying both (Q1).
                 let n = vals[0][0].clone();
                 self.negative_count(n.clone(), e.range);
                 let (s, h) = (self.temp(ValTy::I32), self.temp(ValTy::I32));
-                self.emit(Inst::Amount {
-                    op: crate::AmountInst::Split,
+                self.emit(Inst::Conserved {
+                    op: ConservedOp::Split,
                     args: vec![t[0].clone(), n.clone()],
                     results: vec![s, h],
                 });
@@ -7501,8 +7344,8 @@ impl Lw<'_> {
                 );
                 self.out.push(Vec::new());
                 let have = self.temp(ValTy::I64);
-                self.emit(Inst::Amount {
-                    op: crate::AmountInst::HeldValue,
+                self.emit(Inst::Conserved {
+                    op: ConservedOp::HeldValue,
                     args: vec![t[0].clone()],
                     results: vec![have],
                 });
@@ -7511,8 +7354,8 @@ impl Lw<'_> {
                     _ => "it".to_string(),
                 };
                 let units = match e.ty {
-                    Ty::Amount(a) => self.names.amounts.get(a as usize).cloned(),
-                    t if t.is_stack() => Some("items".to_string()),
+                    Ty::Conserved(a) => self.names.conserved.get(a as usize).cloned(),
+                    t if t.is_unique_host() => Some(t.count_word()),
                     _ => None,
                 }
                 .map_or(String::new(), |n| n.to_lowercase());
@@ -7537,26 +7380,26 @@ impl Lw<'_> {
                 self.emit_if(failed, short, vec![]);
                 // A stack's new value is the held one, its kind and the count
                 // split off; the stack it came from holds that many fewer [A6].
-                if target.ty.is_stack() {
+                if target.ty.is_unique_host() {
                     self.stack_count_by(target, BinOp::Sub, n.clone());
                     return vec![Operand::Local(h), t[1].clone(), t[2].clone(), n];
                 }
                 vec![Operand::Local(h)]
             }
-            AmountOp::Burn => {
+            ConservedUse::Burn => {
                 let mut a = vec![t[0].clone()];
                 a.extend(vals[0].clone());
-                self.emit(Inst::Amount {
-                    op: crate::AmountInst::Burn,
+                self.emit(Inst::Conserved {
+                    op: ConservedOp::Burn,
                     args: a,
                     results: vec![],
                 });
                 vec![]
             }
-            AmountOp::Value => {
+            ConservedUse::Value => {
                 let v = self.temp(ValTy::I64);
-                self.emit(Inst::Amount {
-                    op: crate::AmountInst::HeldValue,
+                self.emit(Inst::Conserved {
+                    op: ConservedOp::HeldValue,
                     args: vec![t[0].clone()],
                     results: vec![v],
                 });
@@ -7627,7 +7470,7 @@ impl Lw<'_> {
             ValTy::I32,
             Expr::Bin(BinOp::Ne, ValTy::I32, v[0].clone(), Operand::I32(-1)),
         );
-        let then = self.block(std::slice::from_ref(exit));
+        let then = self.statements(std::slice::from_ref(exit));
         self.emit_if(failed, then, vec![]);
         // The success alone: what a failure carries is the way out's to drop.
         let n = flat(value.ty).len();
@@ -7770,7 +7613,7 @@ impl Lw<'_> {
         let want = match pat {
             Pat::Ok(_) => -1,
             Pat::Case(c) | Pat::CaseOf { case: c, .. } => i32::from(*c),
-            Pat::Player(_) => 0,
+            Pat::Narrowed(_) => 0,
             Pat::None => NONE_ARM,
             // Any value that is there [C18, dec:235].
             Pat::Bind(_) if optional => {
@@ -7878,22 +7721,85 @@ impl Lw<'_> {
         out.into_iter().map(Operand::Local).collect()
     }
 
-    /// `me.Wand` [items-1, R12.3]: the backend's function for the item answers its
-    /// `Wand?`, whether the player holds one first, then its synced vars. Out of line:
-    /// [`Self::expr`] recurses through every nested expression, and its frame is the
-    /// depth limit's (review_depth).
+    /// A node of the host's own: the code its declaration says
+    /// ([`patina_sema::thir::NodeLowering`]).
     #[inline(never)]
-    fn expr_held_item(&mut self, e: &TE) -> Vec<Operand> {
-        let TK::HeldItem(component) = e.kind else {
-            unreachable!("`expr_held_item` lowers its own kind")
-        };
-        let results: Vec<_> = flat(e.ty).into_iter().map(|t| self.temp(t)).collect();
-        self.emit(Inst::Call {
-            callee: Callee::Func(held_item_name(component as usize)),
-            args: vec![],
-            results: results.clone(),
-        });
-        results.into_iter().map(Operand::Local).collect()
+    fn expr_host(&mut self, h: &patina_sema::thir::HostExpr, ty: Ty) -> Vec<Operand> {
+        let mut args = Vec::new();
+        for (i, a) in h.args.iter().enumerate() {
+            if let patina_sema::thir::NodeLowering::Call {
+                carrier_at: Some(at),
+            } = h.node.lowering
+                && usize::from(at) == i
+            {
+                args.push(Operand::Local(SELF_HANDLE));
+                args.push(Operand::Local(SELF_ID));
+            }
+            args.extend(self.expr(a));
+        }
+        self.host_node(h, &args, ty)
+    }
+
+    /// What host node `h` lowers to, its args' values `args` worked out (the run's
+    /// carrier among them where its lowering takes it), giving a value of type `ty`.
+    fn host_node(
+        &mut self,
+        h: &patina_sema::thir::HostExpr,
+        args: &[Operand],
+        ty: Ty,
+    ) -> Vec<Operand> {
+        use patina_sema::thir::{HostImm, NodeLowering};
+        match h.node.lowering {
+            // The carrier by its lasting id: nothing to compute [base-lib-4].
+            NodeLowering::CarrierId => vec![Operand::Local(SELF_ID)],
+            NodeLowering::Op => {
+                let results: Vec<Local> = flat(ty).into_iter().map(|t| self.temp(t)).collect();
+                let imm = h
+                    .imm
+                    .iter()
+                    .map(|i| match i {
+                        HostImm::Int(n) => Imm::Int(*n),
+                        HostImm::Text(t) => Imm::Text(t.clone()),
+                    })
+                    .collect();
+                self.emit(Inst::HostOp {
+                    op: HostOp::new(h.node.name, imm),
+                    args: args.to_vec(),
+                    results: results.clone(),
+                });
+                results.into_iter().map(Operand::Local).collect()
+            }
+            // The backend's own code, written here [`crate::inline`].
+            NodeLowering::Inline => {
+                let lowered = self
+                    .names
+                    .inline
+                    .get()
+                    .and_then(|l| l.lower(h, args, ty, &mut *self));
+                match lowered {
+                    Some(v) => v,
+                    None => {
+                        self.emit(Inst::Trap);
+                        flat(ty).into_iter().map(zero_of).collect()
+                    }
+                }
+            }
+            NodeLowering::Call { carrier_at } => {
+                // The carrier goes last when no arg comes after it.
+                let mut args = args.to_vec();
+                if carrier_at.is_some_and(|at| usize::from(at) >= h.args.len()) {
+                    args.push(Operand::Local(SELF_HANDLE));
+                    args.push(Operand::Local(SELF_ID));
+                }
+                let results: Vec<Local> = flat(ty).into_iter().map(|t| self.temp(t)).collect();
+                self.emit(Inst::Call {
+                    callee: Callee::Func(h.text(0).unwrap_or_default().to_string()),
+                    args,
+                    results: results.clone(),
+                });
+                results.into_iter().map(Operand::Local).collect()
+            }
+        }
     }
 
     #[inline(never)]
@@ -7950,7 +7856,7 @@ impl Lw<'_> {
 
     fn expr_start(&mut self, e: &TE) -> Vec<Operand> {
         let TK::Start {
-            component,
+            unit,
             qualified,
             args,
             params,
@@ -7963,7 +7869,7 @@ impl Lw<'_> {
         let mut vals: Vec<(Ty, Vec<Local>)> = Vec::new();
         for (x, ty) in args.iter().zip(params) {
             let v = self.expr(x);
-            let v = if *ty == Ty::Entity && x.ty == Ty::Player {
+            let v = if ty.is_carrier() && x.ty.is_narrowed() {
                 v[v.len().saturating_sub(2)..].to_vec()
             } else {
                 v
@@ -8056,9 +7962,9 @@ impl Lw<'_> {
         }
         let id = self.temp(ValTy::I64);
         self.emit(Inst::Call {
-            callee: Callee::Func(SPAWN.into()),
+            callee: Callee::Func(START_TASK.into()),
             args: vec![
-                Operand::I32(i32::from(*component)),
+                Operand::I32(i32::from(*unit)),
                 Operand::Local(SELF_ID),
                 Operand::I32(suspend::function_id(qualified) as i32),
                 Operand::I32(suspend::start_site_id(qualified) as i32),
@@ -8082,9 +7988,9 @@ impl Lw<'_> {
     }
 
     /// The amount type's name for a `Ty::Amount`: the guest names kinds by it.
-    fn amount_name(&self, ty: Ty) -> String {
+    fn conserved_name(&self, ty: Ty) -> String {
         match ty {
-            Ty::Amount(a) => format!("#{a}"),
+            Ty::Conserved(a) => format!("#{a}"),
             _ => String::new(),
         }
     }
@@ -8117,7 +8023,9 @@ impl Lw<'_> {
             TK::HostCall { binding, .. } => {
                 self.names.pure_of(*binding).is_none() && !self.names.reads.contains(binding)
             }
-            TK::AmountVar { op, .. } | TK::AmountHeld { op, .. } => *op != AmountOp::Value,
+            TK::ConservedVar { op, .. } | TK::ConservedHeld { op, .. } => {
+                *op != ConservedUse::Value
+            }
             TK::MapKey { op, .. } => *op == patina_sema::thir::MapOp::Remove,
             _ => false,
         };
@@ -8268,7 +8176,7 @@ impl Lw<'_> {
         // nests no further and has frames of its own (call K).
         let av = self.expr(a);
         let bv = self.expr(b);
-        if matches!(op, TB::Eq | TB::Ne) && (is_blockpos(a.ty) || a.ty.is_area()) {
+        if matches!(op, TB::Eq | TB::Ne) && (is_blockpos(a.ty) || self.is_area(a.ty)) {
             return self.binary_cells(op, a.ty, av, bv);
         }
         if is_blockpos(a.ty) || is_blockpos(b.ty) {
@@ -8304,8 +8212,7 @@ impl Lw<'_> {
         let Ty::Opt(inner) = x.ty else {
             return None;
         };
-        let compared =
-            matches!(*inner, Ty::Entity) || matches!(*inner, Ty::Host(h) if h.repr == Repr::Asset);
+        let compared = inner.is_carrier() || matches!(*inner, Ty::Host(h) if h.repr == Repr::Asset);
         if !matches!(none.kind, TK::None) || compared {
             return None;
         }
@@ -8340,6 +8247,11 @@ impl Lw<'_> {
     /// holding the same cells. A box holds each axis from the smaller of its corners'
     /// to the larger, whichever was written first, so two boxes are the same when
     /// each axis has the same two ends [B6; areas].
+    /// Whether `ty` is the host's enum of areas ([`Names::area`]).
+    fn is_area(&self, ty: Ty) -> bool {
+        self.names.area == Some(ty)
+    }
+
     fn binary_cells(&mut self, op: TB, ty: Ty, av: Vec<Operand>, bv: Vec<Operand>) -> Vec<Operand> {
         let eq = |me: &mut Self, x: &Operand, y: &Operand| {
             me.set(
@@ -8350,7 +8262,7 @@ impl Lw<'_> {
         let and = |me: &mut Self, x: Operand, y: Operand| {
             me.set(ValTy::I32, Expr::Bin(BinOp::And, ValTy::I32, x, y))
         };
-        let mut same = if ty.is_area() {
+        let mut same = if self.is_area(ty) {
             // The case, then that shape's values: a box's corners (`from`'s axes,
             // then `to`'s, either way round), a sphere's centre and radius, a
             // column's base, radius and height, each size as the shape takes it.
@@ -8616,7 +8528,7 @@ impl Lw<'_> {
         }
         // Two block places or two areas, as `==` has them (a list's `contains`
         // too) [B6; areas].
-        if matches!(op, TB::Eq | TB::Ne) && (is_blockpos(aty) || aty.is_area()) {
+        if matches!(op, TB::Eq | TB::Ne) && (is_blockpos(aty) || self.is_area(aty)) {
             return self.binary_cells(op, aty, av, bv);
         }
         // `min`, `max`: one of the two, whichever the comparison picks; the first
@@ -8667,7 +8579,7 @@ impl Lw<'_> {
             return self.binary_moment(op, (aty, bty), av, bv);
         }
         // Two players: one player when their lasting ids are the same.
-        if aty == Ty::Player && bty == Ty::Player {
+        if aty.is_narrowed() && bty.is_narrowed() {
             let half = |me: &mut Self, k: usize| {
                 me.set(
                     ValTy::I32,
@@ -8684,7 +8596,7 @@ impl Lw<'_> {
         }
         // Two entities: the same entity when their lasting ids are (a handle is
         // only this run's name for it) [H6].
-        if aty == Ty::Entity && bty == Ty::Entity {
+        if aty.is_carrier() && bty.is_carrier() {
             let same = self.set(
                 ValTy::I32,
                 Expr::Bin(BinOp::Eq, ValTy::I64, av[1].clone(), bv[1].clone()),
@@ -8717,11 +8629,11 @@ impl Lw<'_> {
             // In a brush's code a block is its value and its type: two blocks are
             // the same when their types are, so grass in any state is grass [B6;
             // rung 16]. A value the editor gave no type is the same only as itself.
-            (TB::Eq | TB::Ne, t) if self.layout.brush && Some(t) == self.names.block => {
-                vec![self.brush_block_eq(op == TB::Eq, &av, &bv)]
+            (TB::Eq | TB::Ne, t) if self.layout.tool && Some(t) == self.names.tool_value => {
+                vec![self.tool_value_eq(op == TB::Eq, &av, &bv)]
             }
             // A blueprint in a brush's code is its number in the stroke [rung 16].
-            (TB::Eq | TB::Ne, t) if self.layout.brush && Some(t) == self.names.blueprint => {
+            (TB::Eq | TB::Ne, t) if self.layout.tool && Some(t) == self.names.tool_index => {
                 let o = if op == TB::Eq { BinOp::Eq } else { BinOp::Ne };
                 vec![self.set(
                     ValTy::I32,
@@ -8886,18 +8798,19 @@ impl Lw<'_> {
 }
 
 /// The most bytes [`Lw::postcard_out`] writes for a value of type `ty`: the
-/// checker's own measure, which refuses a motion past the engine's limit (P0851).
+/// checker's own measure, which refuses a struct past the size its host trait
+/// takes (P0851).
 fn postcard_size(ty: Ty) -> u32 {
     ty.postcard_size()
 }
 
 /// A place (`Vec3`): three floats.
 fn is_vec(ty: Ty) -> bool {
-    matches!(ty, Ty::Host(h) if h.repr == Repr::Point)
+    ty.is_float_vector()
 }
 
 fn is_blockpos(ty: Ty) -> bool {
-    matches!(ty, Ty::Host(h) if h.repr == Repr::BlockPos)
+    ty.is_whole_vector()
 }
 
 /// A case name as players read it: `red` is `Red`, `in_out` is `In out`.
@@ -8910,16 +8823,20 @@ pub fn display_name(case: &str) -> String {
     }
 }
 
-/// `spawn(component, owner, function, site, layout, locals, len) -> task`: the
-/// host backend's entry that starts a task.
-pub const SPAWN: &str = "patina.task.spawn";
+/// `start(unit, owner, function, site, layout, locals, len) -> task`: the
+/// host backend's entry that starts a task (`start f()`).
+pub const START_TASK: &str = "patina.task.start";
 
 /// The task runtime the host backend provides (module docs of [`crate::suspend`]).
 pub mod task_rt {
     /// `() -> (site, locals_ptr)`: the frame being resumed, and move to the next.
     pub const NEXT_FRAME: &str = "patina.task.next_frame";
     /// `(function, site, layout, ptr, len)`: push this call's frame (innermost first).
+    /// A push past [`MAX_FRAMES`] fails the run: calls that wait nest 32 deep at most.
     pub const PUSH_FRAME: &str = "patina.task.push_frame";
+    /// The most frames a paused call's stack holds: the call that would make one
+    /// more fails the run at that call.
+    pub const MAX_FRAMES: i32 = 32;
     /// `() -> i32`: the task is being cancelled.
     pub const CANCELLING: &str = "patina.task.cancelling";
     pub const SET_CANCELLING: &str = "patina.task.set_cancelling";
@@ -8979,11 +8896,12 @@ pub mod task_rt {
     /// for this run. No id (0) is no entity (0); one that is gone is [`GONE`].
     pub const AGAIN: &str = "patina.task.again";
     /// `(id high i64, id low i64) -> (peer i64, body handle i64, body id i64)`: the
-    /// player a paused call kept, as they are now: where they are connected, and
-    /// their body. One who has left has no peer (0) and the body [`GONE`].
-    pub const PLAYER_AGAIN: &str = "patina.task.player_again";
+    /// narrowed handle (a player, on Manifold) a paused call kept, as it is now: where
+    /// it is connected, and its body. One that has left has no peer (0) and the body
+    /// [`GONE`].
+    pub const NARROWED_AGAIN: &str = "patina.task.narrowed_again";
     /// `(stored handle i64, lasting id i64) -> handle i64`: the entity a var holds,
-    /// as its component's state is read from the engine. Its handle in this run;
+    /// as its unit's state is read from the engine. Its handle in this run;
     /// 0 when it was spawned in this tick and is not in the world yet; [`GONE`]
     /// when it is gone, which the var then reads as `none`. On a player's machine,
     /// which cannot look an entity up, the handle it was sent.
@@ -9171,8 +9089,8 @@ impl Lw<'_> {
     /// The reached `defer`s of open blocks `from..to` (outermost is 0), innermost
     /// first.
     fn run_defers(&mut self, from: usize, to: usize) {
-        let blocks = self.defer_blocks[from..to].to_vec();
-        for b in blocks.iter().rev() {
+        let deferred = self.defer_blocks[from..to].to_vec();
+        for b in deferred.iter().rev() {
             for d in b.iter().rev() {
                 self.run_defer(*d);
             }
@@ -9198,11 +9116,11 @@ impl Lw<'_> {
             }
         }
         let mut upto = self.defer_blocks.len();
-        for mark in self.server_blocks.clone().into_iter().rev() {
+        for (mark, end) in self.context_ends.clone().into_iter().rev() {
             let mark = mark.min(upto);
             self.run_defers(mark, upto);
             self.emit(Inst::Call {
-                callee: Callee::Func(SERVER_END.into()),
+                callee: Callee::Func(end),
                 args: vec![],
                 results: vec![],
             });
@@ -9393,7 +9311,7 @@ impl Lw<'_> {
 
     /// Write flat values `vals` (from `*k`) of a value of type `ty` at `p` as
     /// postcard, advancing `p`: what the host and the value's own decoder in the
-    /// guest read (`patina-manifold`'s cell codec, `decode_cells`, which this
+    /// guest read (`patina_link::codec`'s cell codec, `decode_cells`, which this
     /// mirrors kind for kind). Plain values, places, structs of them, a `T?` as
     /// whether it is there and then its value, an enum with values as its case and
     /// that case's values. The checker keeps anything else out of a value handed
@@ -9441,7 +9359,7 @@ impl Lw<'_> {
                     self.postcard_out(*t, vals, k, p, at);
                 }
             }
-            Ty::Host(h) if h.repr == Repr::Point => {
+            Ty::Host(h) if h.repr.layout().is_some_and(|l| l.plain) => {
                 for _ in 0..3 {
                     float(self, vals[*k].clone());
                     *k += 1;
@@ -9507,7 +9425,7 @@ impl Lw<'_> {
                 if n > 0 {
                     self.fault_if(
                         Operand::I32(1),
-                        "this value holds something the engine can't carry as plain values".into(),
+                        "this value holds something the host can't take as plain values".into(),
                         at,
                     );
                 }
@@ -9580,14 +9498,14 @@ impl Lw<'_> {
     /// How a type's flat values cross a frame: varints, floats, strings.
     fn shape(ty: Ty) -> Vec<Piece> {
         match ty {
-            Ty::Int | Ty::Task | Ty::Moment | Ty::TimeOfDay => vec![Piece::Long],
+            Ty::Int | Ty::Task | Ty::Moment => vec![Piece::Long],
             Ty::Opt(t) if t.has_niche() => Self::shape(*t),
             Ty::Opt(t) => {
                 let mut v = vec![Piece::Int];
                 v.extend(Self::shape(*t));
                 v
             }
-            Ty::Bool | Ty::Enum(_) | Ty::Amount(_) | Ty::BlockState(_) => vec![Piece::Int],
+            Ty::Bool | Ty::Enum(_) | Ty::Conserved(_) | Ty::Keyed(_) => vec![Piece::Int],
             Ty::Float
             | Ty::Angle
             | Ty::Time
@@ -9612,45 +9530,50 @@ impl Lw<'_> {
             Ty::Str | Ty::Text => vec![Piece::Str],
             // An entity is kept by its lasting id alone, and found again when the
             // call goes on: its handle is only good inside one run [T6].
-            Ty::Entity | Ty::Remote(_) => vec![Piece::Handle, Piece::Long],
-            // A thing: its entity, and which of its components offers the trait.
+            Ty::Remote(_) => vec![Piece::Handle, Piece::Long],
+            t if t.is_carrier() => vec![Piece::Handle, Piece::Long],
+            // A thing: its entity, and which of its units offers the trait.
             // A wide thing is kept as it is: its lasting form finds it again.
             Ty::Thing(_) if wide_things() => vec![Piece::Long; 6],
             Ty::Thing(_) => vec![Piece::Handle, Piece::Long, Piece::Long],
             // A found block is kept as it is: its cell is lasting.
-            Ty::FoundBlock => vec![Piece::Long; 5],
+            Ty::FoundHandle => vec![Piece::Long; 5],
             // A player is kept by who they are: where they are connected and
             // their body are asked for again when the call goes on.
-            Ty::Player => vec![Piece::Player],
+            t if t.is_narrowed() => vec![Piece::Player],
             Ty::Host(h) => match h.repr {
+                Repr::Clock(_) => vec![Piece::Long],
+                Repr::Carrier(_) | Repr::Narrowed(_) => unreachable!("handled above"),
                 Repr::Asset => vec![Piece::Str],
                 Repr::Entity => vec![Piece::Handle, Piece::Long],
                 Repr::EntityName => vec![Piece::Handle, Piece::Long, Piece::Str],
                 Repr::Placed => vec![Piece::Long],
                 Repr::Unit => vec![],
-                Repr::Point => vec![Piece::Float; 3],
-                Repr::Hit => vec![
-                    Piece::Float,
-                    Piece::Float,
-                    Piece::Float,
-                    Piece::Float,
-                    Piece::Int,
-                    Piece::Handle,
-                    Piece::Long,
-                    Piece::Float,
-                    Piece::Float,
-                    Piece::Float,
-                    Piece::Int,
-                    Piece::Long,
-                    Piece::Long,
-                    Piece::Long,
-                    // Its region: whether there is one, then its key.
-                    Piece::Int,
-                    Piece::Str,
-                ],
+                // A layout the host keeps its own way: an entity's handle in it
+                // is found again by the lasting id after it.
+                Repr::Flat(l) if l.kept.is_some() => l
+                    .kept
+                    .iter()
+                    .flatten()
+                    .map(|k| match k {
+                        Kept::F64 => Piece::Float,
+                        Kept::I64 => Piece::Long,
+                        Kept::I32 => Piece::Int,
+                        Kept::Handle => Piece::Handle,
+                        Kept::Str => Piece::Str,
+                    })
+                    .collect(),
                 // A held value lasts one run: the checker keeps a stack from a wait.
-                Repr::Stack => vec![],
-                Repr::BlockPos => vec![Piece::Long; 3],
+                Repr::Flat(l) if l.unique => vec![],
+                Repr::Flat(l) => l
+                    .slots
+                    .iter()
+                    .map(|s| match s {
+                        LayoutSlot::F64 => Piece::Float,
+                        LayoutSlot::I64 => Piece::Long,
+                        LayoutSlot::I32 => Piece::Int,
+                    })
+                    .collect(),
                 Repr::Handle => vec![Piece::Long],
             },
             // A range: its first, last and step; or its ends and whether the high
@@ -9953,7 +9876,7 @@ impl Lw<'_> {
             n,
             Expr::Bin(BinOp::Add, ValTy::I32, Operand::Local(n), Operand::I32(1)),
         ));
-        if matches!(item, Ty::Entity | Ty::Thing(_)) {
+        if item.is_carrier() || matches!(item, Ty::Thing(_)) {
             let there = self.set(
                 ValTy::I32,
                 Expr::Bin(
@@ -10069,7 +9992,7 @@ impl Lw<'_> {
                         self.emit(Inst::Set(ls[half], Expr::Op(v)));
                     }
                     self.emit(Inst::Call {
-                        callee: Callee::Func(task_rt::PLAYER_AGAIN.into()),
+                        callee: Callee::Func(task_rt::NARROWED_AGAIN.into()),
                         args: vec![Operand::Local(ls[k + 1]), Operand::Local(ls[k + 2])],
                         results: vec![ls[k], ls[k + 3], ls[k + 4]],
                     });
@@ -10301,10 +10224,10 @@ impl Lw<'_> {
     }
 
     /// The parts of this entity a `wait until c` is woken by, when the host can
-    /// wake a paused call on a change and `c` reads only its component's state
+    /// wake a paused call on a change and `c` reads only its unit's state
     /// ([`patina_sema::thir::watched_reads`]) [I5]: their type ids, in order.
     fn watches(&self, c: &TE) -> Option<Vec<u64>> {
-        let parts = self.names.watch_parts.get(self.component)?;
+        let parts = self.names.watch_parts.get(self.unit)?;
         let read = patina_sema::thir::watched_reads(c)?;
         let mut out = std::collections::BTreeSet::new();
         for v in read.vars {
@@ -10326,13 +10249,14 @@ impl Lw<'_> {
 
     /// A statement holding sites.
     fn stmt_sites(&mut self, s: &Stmt) {
-        // A predicted handler never waits: its `server { }` holds no sites.
-        if let Stmt::Server { .. } = s {
+        // A context block holds no sites: code that waits can't open one (Manifold's
+        // `server { }` stands only in a predicted handler, which never waits).
+        if let Stmt::Context { .. } = s {
             return self.stmt_plain(s);
         }
         self.emit_pos(s.range());
         match s {
-            Stmt::Server { .. } => {}
+            Stmt::Context { .. } => {}
             Stmt::Let { .. } => self.sites_let(s),
             Stmt::Assign { .. } => self.sites_assign(s),
             Stmt::Expr(..) => self.sites_expr(s),
@@ -10433,8 +10357,8 @@ impl Lw<'_> {
         self.emit(Inst::Set(c, Expr::Op(into)));
         let when_resuming = self.out.pop().expect("the resume");
         self.emit_if(running, when_running, when_resuming);
-        let then = self.block(then);
-        let otherwise = self.block(otherwise);
+        let then = self.statements(then);
+        let otherwise = self.statements(otherwise);
         self.emit_if(Operand::Local(c), then, otherwise);
     }
 
@@ -10466,8 +10390,8 @@ impl Lw<'_> {
         self.emit(Inst::Set(c, Expr::Op(into)));
         let when_resuming = self.out.pop().expect("the resume");
         self.emit_if(running, when_running, when_resuming);
-        let then = self.block(then);
-        let otherwise = self.block(otherwise);
+        let then = self.statements(then);
+        let otherwise = self.statements(otherwise);
         self.emit_if(Operand::Local(c), then, otherwise);
     }
 
@@ -10559,7 +10483,7 @@ impl Lw<'_> {
             TK::OrElse { value: x, .. }
             | TK::OrExit { value: x, .. }
             | TK::Match { scrutinee: x, .. }
-                if suspend::is_fill_wait(x) =>
+                if suspend::is_job_wait(x) =>
             {
                 self.site_fill_handled(e)
             }
@@ -10648,7 +10572,7 @@ impl Lw<'_> {
             }
             WaitKind::First(arms) => self.race(e, arms),
             WaitKind::Event(ev) => self.site_event(e, ev),
-            WaitKind::Fill(call) => self.site_fill(e, call),
+            WaitKind::Job(call) => self.site_fill(e, call),
         }
     }
 
@@ -10729,7 +10653,7 @@ impl Lw<'_> {
             ValTy::I32,
             Expr::Bin(BinOp::Ne, ValTy::I32, v[0].clone(), Operand::I32(-1)),
         );
-        let then = self.block(std::slice::from_ref(exit));
+        let then = self.statements(std::slice::from_ref(exit));
         self.emit_if(failed, then, vec![]);
         // The success alone: what a failure carries is the way out's to drop.
         let n = flat(value.ty).len();
@@ -10778,11 +10702,12 @@ impl Lw<'_> {
     }
 
     /// `wait world.fill(area, with: @kind)` [B6; world-fill]. Starting, the mod's
-    /// glue asks the engine to fill ([`FILL`]: the area's flat values, the block's
-    /// key): a refusal is the wait's failure at once, else the job is kept and the
-    /// call pauses on `(job, World.fill_done)` (I4c's `on_event`). Resumed with that
-    /// event, its `FillDone` is the count changed or the failure ([`FILL_DONE`]); a
-    /// resume of anything else pauses again. Gives the status (-1 a success, else
+    /// glue asks the engine to fill (the job's glue, [`Names::edits`]: the area's
+    /// flat values, the block's key): a refusal is the wait's failure at once, else the job is kept and the
+    /// call pauses on `(job, <its event>)` (I4c's `on_event`; Manifold's
+    /// `World.fill_done`). Resumed with that event, the job's reader of its end
+    /// ([`JobStart::done`]) gives the count changed or the failure; a resume of
+    /// anything else pauses again. Gives the status (-1 a success, else
     /// the `FillError` case), the count and what the failure carries.
     fn site_fill(&mut self, e: &TE, call: &TE) -> Vec<Operand> {
         let k = self.site_at(e);
@@ -10799,11 +10724,20 @@ impl Lw<'_> {
         let outs: Vec<Local> = tys.into_iter().map(|t| self.temp(t)).collect();
         let done = self.temp(ValTy::I32);
         self.emit(Inst::Set(done, Expr::Op(Operand::I32(0))));
-        let Some(job) = job else {
+        let start = match &call.kind {
+            TK::HostCall { binding, .. } => self
+                .names
+                .edits
+                .iter()
+                .find(|(b, _)| b == binding)
+                .map(|(_, j)| j.clone()),
+            _ => None,
+        };
+        let (Some(job), Some(start)) = (job, start) else {
             self.emit(Inst::Trap);
             return outs.into_iter().map(Operand::Local).collect();
         };
-        let key = Operand::I64(Self::event_key(FILL_EVENT));
+        let key = Operand::I64(Self::event_key(&start.event));
         let is = self.rs_is(k);
         // -- resumed: the fill done, or something else --
         self.out.push(Vec::new());
@@ -10823,7 +10757,7 @@ impl Lw<'_> {
         let mut done_outs = vec![outs[0], outs[1]];
         done_outs.extend(outs[1 + gives..].iter().copied());
         let mut on_done = vec![Inst::Call {
-            callee: Callee::Func(FILL_DONE.into()),
+            callee: Callee::Func(start.done.clone()),
             args: vec![Operand::Local(ptr), Operand::Local(len)],
             results: done_outs,
         }];
@@ -10837,22 +10771,18 @@ impl Lw<'_> {
         self.out.push(Vec::new());
         self.plain += 1;
         let mut args = Vec::new();
-        let mut glue = FILL;
+        let mut glue = String::new();
         if let TK::HostCall {
             binding,
             receiver,
             args: given,
             ..
         } = &call.kind
+            && let Some((_, job)) = self.names.edits.iter().find(|(b, _)| b == binding)
         {
-            glue = self
-                .names
-                .edits
-                .iter()
-                .find(|(b, _)| b == binding)
-                .map_or(FILL, |(_, g)| *g);
+            glue.clone_from(&job.glue);
             // A revert's edit is its receiver [TIER-2 A6].
-            if glue == REVERT {
+            if job.receiver {
                 args.extend(self.expr(receiver));
             }
             for a in given {
@@ -10864,7 +10794,7 @@ impl Lw<'_> {
         let mut results = vec![outs[0], asked];
         results.extend(outs[1 + gives..].iter().copied());
         self.emit(Inst::Call {
-            callee: Callee::Func(glue.into()),
+            callee: Callee::Func(glue),
             args,
             results,
         });
@@ -11361,7 +11291,7 @@ impl Lw<'_> {
             let case = match arm.pat {
                 Pat::Case(c) | Pat::CaseOf { case: c, .. } => i32::from(c),
                 Pat::Ok(_) => -1,
-                Pat::Player(_) => 0,
+                Pat::Narrowed(_) => 0,
                 Pat::None => NONE_ARM,
                 Pat::Bind(_) | Pat::Else => -2,
             };
@@ -11396,7 +11326,7 @@ impl Lw<'_> {
             let want = match arm.pat {
                 Pat::Case(c) | Pat::CaseOf { case: c, .. } => Some(i32::from(c)),
                 Pat::Ok(_) => Some(-1),
-                Pat::Player(_) => Some(0),
+                Pat::Narrowed(_) => Some(0),
                 Pat::None => Some(NONE_ARM),
                 Pat::Bind(_) | Pat::Else => None,
             };
@@ -12646,7 +12576,7 @@ impl Lw<'_> {
             .clone()
             .expect("text is made for each reader");
         let locals = &self.body.locals;
-        let ci = self.body.component_index as usize;
+        let ci = self.body.unit_index as usize;
         let vars = self.names.vars.get(ci);
         let settings = self.names.settings.get(ci);
         let members = &self.names.member_names;
@@ -12851,7 +12781,7 @@ enum Piece {
     Handle,
     /// A player (five values): the two halves of their id are kept, and where
     /// they are connected, their body and its lasting id are found again when the
-    /// frame is read ([`task_rt::PLAYER_AGAIN`]).
+    /// frame is read ([`task_rt::NARROWED_AGAIN`]).
     Player,
     /// A zigzag varint of an `i64`.
     Long,
@@ -12955,8 +12885,8 @@ fn renumber_flat(i: &mut Inst, data: &[DataId], sites: &[u32]) {
         }
         Inst::Call { args, .. }
         | Inst::HostCall { args, .. }
-        | Inst::Amount { args, .. }
-        | Inst::World { args, .. }
+        | Inst::Conserved { args, .. }
+        | Inst::HostOp { args, .. }
         | Inst::Return(args) => args.iter_mut().for_each(fix),
         Inst::Emit { subject, args, .. } => {
             fix(subject);
@@ -12980,5 +12910,12 @@ fn renumber_flat(i: &mut Inst, data: &[DataId], sites: &[u32]) {
         Inst::RunBegin | Inst::Br(_) | Inst::Trap | Inst::Pos(_) => {}
         // The kinds that hold lists: `renumber` takes them.
         Inst::Block(_) | Inst::Loop(_) | Inst::If { .. } => {}
+    }
+}
+
+/// The lowerer lends itself to a host's inline code ([`crate::inline`]).
+impl crate::inline::Builder for Lw<'_> {
+    fn set(&mut self, ty: ValTy, e: Expr) -> Operand {
+        Lw::set(self, ty, e)
     }
 }

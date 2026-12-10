@@ -7,7 +7,7 @@ struct Pt {
     b: float
 }
 
-component L {
+actor L {
     var oi0: int = 0
     var oi1: int = 0
     var oi2: int = 0

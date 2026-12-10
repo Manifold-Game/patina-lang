@@ -5,21 +5,21 @@
 //! end, memory out of bounds), IEEE floats, saturating float-to-int. Whatever the
 //! module does not hold goes to a [`Host`] the test supplies: a call to a function that
 //! is not in the module (the task runtime, the host backend's glue, an import), and the
-//! host instructions lowering leaves for a backend (`HostCall`, `Amount`, `Emit`,
-//! `RunBegin`, `RunEnd`). A `Fault` ends the run as [`Trap::Fault`], with its reason
+//! host instructions lowering leaves for a backend (`HostCall`, `HostOp`, `Conserved`,
+//! `Emit`, `RunBegin`, `RunEnd`). A `Fault` ends the run as [`Trap::Fault`], with its reason
 //! and the line of the statement it stands in.
 //!
 //! [`world`] is a host for lowered Patina code with no backend: the task runtime
 //! (`patina.task.*`) and a task system that resumes paused calls as
-//! `patina-manifold`'s does, with a clock a test moves. [`front`] takes source text to
+//! a host's runtime does, with a clock a test moves. [`front`] takes source text to
 //! lowered functions through the real parser, checker and lowering.
 //!
 //! This crate is a second reading of what PIR means. The engine's end-to-end tests are
 //! the first; where the two disagree, this one is wrong.
 
-pub mod creature;
 pub mod front;
-pub mod scripted;
+pub mod swap;
+pub mod waits;
 pub mod world;
 
 use std::collections::HashMap;
@@ -82,9 +82,16 @@ impl Val {
 /// Why a run ended without returning.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Trap {
-    /// A fault the code foresaw (`Inst::Fault`): its reason, and the line its site
-    /// names.
-    Fault { reason: String, line: u32 },
+    /// A fault the code foresaw (`Inst::Fault`): its reason, and the file (an index
+    /// of the module's `files`) and line its site names. A fault of the runtime's own
+    /// (calls that wait nested too deep, a call the host refused), which a host gives
+    /// with line 0, is placed at the statement in progress; line 0 is left for one
+    /// that no statement made.
+    Fault {
+        reason: String,
+        file: u32,
+        line: u32,
+    },
     /// `Inst::Trap`: code the compiler says is never reached.
     Unreachable { line: u32 },
     /// One of wasm's own traps.
@@ -175,8 +182,9 @@ pub trait Host {
         results: &[ValTy],
     ) -> Result<Reply, Trap>;
 
-    /// A host instruction lowering left for a backend: `HostCall`, `Amount`, `Emit`
-    /// (its one argument is the subject), `RunBegin`, `RunEnd` (its argument is `ok`).
+    /// A host instruction lowering left for a backend: `HostCall`, `HostOp`,
+    /// `Conserved`, `Emit` (its one argument is the subject), `RunBegin`, `RunEnd` (its
+    /// argument is `ok`).
     /// `args` are the instruction's operands, evaluated.
     fn inst(
         &mut self,
@@ -222,6 +230,8 @@ pub struct Machine<'m, H> {
     pub fuel: u64,
     /// The line of the last statement begun.
     pub line: u32,
+    /// The file (an index of the module's `files`) of the last statement begun.
+    pub file: u32,
     /// When set, the steps taken in each function's own body, by its name: what a
     /// cost test reads to say where a call's steps go.
     pub profile: Option<std::collections::BTreeMap<&'m str, u64>>,
@@ -259,6 +269,7 @@ impl<'m, H: Host> Machine<'m, H> {
             host,
             fuel: 10_000_000,
             line: 0,
+            file: 0,
             profile: None,
             by_name: module
                 .functions
@@ -288,9 +299,9 @@ impl<'m, H: Host> Machine<'m, H> {
         }
         let mut locals: Vec<Val> = f.locals.iter().map(|t| Val::zero(*t)).collect();
         locals[..args.len()].copy_from_slice(args);
-        let line = self.line;
+        let (line, file) = (self.line, self.file);
         let flow = self.run(f, &mut locals, &f.body)?;
-        self.line = line;
+        (self.line, self.file) = (line, file);
         let out = match flow {
             Flow::Return(v) => v,
             Flow::Normal if f.results.is_empty() => Vec::new(),
@@ -319,6 +330,22 @@ impl<'m, H: Host> Machine<'m, H> {
             Operand::F32(b) => Val::F32(f32::from_bits(*b)),
             Operand::Data(d) => Val::I32(self.data_at[d.0 as usize] as i32),
             Operand::Global(g) => Val::I32(self.globals[g.0 as usize]),
+        }
+    }
+
+    /// A trap the host gave, placed: a fault of the runtime's own with no site of
+    /// its own (line 0: calls that wait nested too deep, a call the host refused) is
+    /// at the statement in progress, as the generic backend's site register puts it.
+    fn placed(&self, t: Trap) -> Trap {
+        match t {
+            Trap::Fault {
+                reason, line: 0, ..
+            } if self.line > 0 => Trap::Fault {
+                reason,
+                file: self.file,
+                line: self.line,
+            },
+            t => t,
         }
     }
 
@@ -447,7 +474,8 @@ impl<'m, H: Host> Machine<'m, H> {
                     } else {
                         let tys: Vec<ValTy> =
                             results.iter().map(|l| f.locals[l.0 as usize]).collect();
-                        match self.host.call(&mut self.mem, callee, &vals, &tys)? {
+                        let reply = self.host.call(&mut self.mem, callee, &vals, &tys);
+                        match reply.map_err(|t| self.placed(t))? {
                             Reply::Values(v) => v,
                             Reply::Call(name, args) => self.call(&name, &args)?,
                         }
@@ -495,16 +523,16 @@ impl<'m, H: Host> Machine<'m, H> {
                     ));
                 }
                 Inst::Trap => return Err(Trap::Unreachable { line: self.line }),
-                Inst::Pos(p) => self.line = p.line,
+                Inst::Pos(p) => (self.line, self.file) = (p.line, p.file),
                 Inst::Fault {
                     reason, site, text, ..
                 } => {
                     // The fault's own place, as the engine reports it.
-                    let line = self
+                    let (file, line) = self
                         .module
                         .sites
                         .get(*site as usize)
-                        .map_or(self.line, |s| s.pos.line);
+                        .map_or((0, self.line), |s| (s.pos.file, s.pos.line));
                     // A reason the run worked out, with its values in it.
                     let reason = match text {
                         Some([p, n]) => {
@@ -513,14 +541,17 @@ impl<'m, H: Host> Machine<'m, H> {
                         }
                         None => reason.clone(),
                     };
-                    return Err(Trap::Fault { reason, line });
+                    return Err(Trap::Fault { reason, file, line });
                 }
                 Inst::HostCall { args, results, .. }
-                | Inst::Amount { args, results, .. }
-                | Inst::World { args, results, .. } => {
+                | Inst::Conserved { args, results, .. }
+                | Inst::HostOp { args, results, .. } => {
                     let vals: Vec<Val> = args.iter().map(|a| self.op(locals, a)).collect();
                     let tys: Vec<ValTy> = results.iter().map(|l| f.locals[l.0 as usize]).collect();
-                    let out = self.host.inst(&mut self.mem, i, &vals, &tys)?;
+                    let out = self
+                        .host
+                        .inst(&mut self.mem, i, &vals, &tys)
+                        .map_err(|t| self.placed(t))?;
                     Self::set_results(f, locals, results, out, &|| format!("{i:?}"))?;
                 }
                 // The subject, then the values the event carries, flat.
@@ -679,6 +710,7 @@ fn un(op: UnOp, ty: ValTy, a: Val) -> Result<Val, Trap> {
         (UnOp::F64Bits, _, Val::F64(a)) => Val::I64(a.to_bits() as i64),
         (UnOp::F64FromBits, _, Val::I64(a)) => Val::F64(f64::from_bits(a as u64)),
         (UnOp::F64ToF32, _, Val::F64(a)) => Val::F32(a as f32),
+        (UnOp::F32ToF64, _, Val::F32(a)) => Val::F64(f64::from(a)),
         _ => return Err(Trap::Wasm(format!("{op:?}.{ty:?} of {a:?}"))),
     })
 }

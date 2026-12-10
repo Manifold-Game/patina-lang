@@ -1,0 +1,46 @@
+// The toy host's prelude: what a mod's scripts can call. Each `host fn` is a
+// function of `wit/toy.wit`, named by `host.json`; the generic backend calls it
+// the canonical ABI's way, and the toy runner answers it.
+
+host type Console: unit
+host let console: Console = "toy:console"
+// Show one line.
+host fn Console.print(msg: string) = "Console.print"
+
+host type Store: unit
+host let store: Store = "toy:store"
+// The number kept under `key`, if one is.
+host fn Store.get(key: string) -> int? = "Store.get"
+// Keep `value` under `key`.
+host fn Store.set(key: string, value: int) = "Store.set"
+// Take `count` from the number kept under `key`, giving what is left. The toy
+// refuses when the key keeps less: the run ends at the call, with the toy's reason.
+host fn Store.spend(key: string, count: int) -> int = "Store.spend"
+
+host type Clock: unit
+host let clock: Clock = "toy:clock"
+// The tick the host is on: 0 before the first, then 1, 2, …
+host fn Clock.now() -> int = "Clock.now"
+
+// A place, its axes as distances: `.east * 3m + .up * 4m` where a `Vec3` is
+// wanted. `.east` is +X, `.up` +Y and `.south` +Z, one metre long.
+host type Vec3: vec3
+host let Vec3.east: Vec3 = "toy:vec.east"
+host let Vec3.up: Vec3 = "toy:vec.up"
+host let Vec3.south: Vec3 = "toy:vec.south"
+
+// The world the mods run in. Every actor stands on the toy's one `Spot` (handle 0,
+// at the origin): `world.all(Counter)` finds the spots a unit's actors stand on
+// (`host.json`'s `guest.find.all`), `world.all(Counter, within: 5m, of: place)`
+// those near a place (`guest.find.near`), and `world.all(Trait)` what offers a
+// trait, among every loaded mod's actors (`guest.mods.things`).
+host type World: unit
+host let world: World = "toy:world"
+
+// Why a `var`'s stock can't be split (`try purse.split(5)`): it holds less. The toy
+// keeps a stock in its ledger (`host.json`'s `guest.ledger`), whose runs never
+// overlap, so a cell is never busy and this is the one case.
+enum StockError { not_enough }
+
+// Stop a started task: it unwinds at the next resume. The backend answers it.
+host fn Task.cancel() = "Task.cancel"

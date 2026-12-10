@@ -1,0 +1,9 @@
+lamp waits on its own node at 0
+lamp waits on node 2 at 0
+lamp waits on node 3 at 0
+~ node 3 is gone
+lamp heard -1 on node 3 at 3
+lamp heard 44 on its own node at 4
+lamp heard 45 on node 2 at 5
+lamp: node 2's race won by 1 at 7
+= 44

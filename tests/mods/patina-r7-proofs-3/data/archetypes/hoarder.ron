@@ -1,6 +1,0 @@
-Archetype(id: "patina-r7-proofs-3:hoarder", persistence: Saved,
-    components: {
-        "manifold-sim:position": (),
-        "patina-r7-proofs-3:hoarder": (),
-        "patina-r7-proofs-3:stash": (),
-    })

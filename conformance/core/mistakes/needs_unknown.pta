@@ -1,0 +1,18 @@
+// `needs` names one of the mod's units: a name that is none is refused there, in the
+// host's own words, with the closest name.
+
+actor Door {
+    var open = false
+
+    pub fn toggle() {
+        open = !open
+    }
+}
+
+actor Lever {
+    needs door: Dor
+
+    on start {
+        door.toggle()
+    }
+}

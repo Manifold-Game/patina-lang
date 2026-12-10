@@ -1,6 +1,0 @@
-// Every world's watch, on the world's own carrier.
-ScopeComponents(
-    id: "patina-worlds:every-world",
-    scope: World,
-    components: ["patina-worlds:world_watch"],
-)

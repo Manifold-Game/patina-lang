@@ -7,7 +7,7 @@ the counter's subset of the language. This page records what each stage does now
 was verified and how, the decisions taken, the engine change the slice needed, and what
 comes next.
 
-The slice's mod is [`tests/mods/patina-counter`](../tests/mods/patina-counter):
+The slice's mod is [`tests/mods/patina-counter`](https://github.com/Manifold-Game/patina-manifold/blob/HEAD/tests/mods/patina-counter):
 
 ```rust
 // A click counter: every use counts, and every tenth one says so.

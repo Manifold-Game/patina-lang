@@ -18,14 +18,16 @@
 //! - **Definition** goes to the declaration: within the mod, a local, a member, a
 //!   function (a trait's default in the trait's file), an event, an enum case (one
 //!   nested in an arm's pattern is its case value's type's), a struct and its
-//!   fields, a trait, a component; outside it, a [`Place`] the server finds: the
+//!   fields, a trait, a unit; outside it, a [`Place`] the server finds: the
 //!   host's prelude (a member, an event, a type, an enum's case) or a dependency's
 //!   declaration (its own files when its folder is known, else its surface).
 
+use patina_backend::BodyRef;
 use patina_db::Analysis;
-use patina_manifold::BodyRef;
+use patina_sema::items::Holder;
+use patina_sema::surface::{KindClass, ModifierClass, SurfaceProfile};
 use patina_sema::thir::{ExprKind, Node, QueryOf, Stmt, TypedBody};
-use patina_sema::{ComponentSig, FnSig, Names, Ty};
+use patina_sema::{FnSig, Names, Ty, UnitSig};
 use patina_syntax::ast::{self, SourceFile};
 use patina_syntax::{SyntaxElement, SyntaxKind, SyntaxNode, SyntaxToken, TextRange};
 use serde_json::{Value, json};
@@ -62,7 +64,7 @@ enum Target<'a> {
 
 /// Whether `r` holds the cursor at `offset`: inside it, or just after its end (the
 /// cursor after the last letter of a name is still on it).
-pub(crate) fn holds(r: TextRange, offset: u32) -> bool {
+pub fn holds(r: TextRange, offset: u32) -> bool {
     r.start <= offset && offset <= r.end
 }
 
@@ -301,7 +303,7 @@ pub(crate) fn path_to(tree: &SyntaxNode, offset: u32) -> Vec<&SyntaxNode> {
 fn is_decl(a: &Analysis, rel: &str, tok: &SyntaxToken) -> bool {
     let r = tok.range;
     let members = a
-        .components
+        .units
         .iter()
         .filter(|c| c.file == rel && c.foreign.is_none())
         .any(|c| {
@@ -337,8 +339,7 @@ fn is_decl(a: &Analysis, rel: &str, tok: &SyntaxToken) -> bool {
     let named = |t: Option<&SyntaxToken>| t.is_some_and(|t| t.range == r);
     sf.enums()
         .any(|e| named(e.name()) || e.cases().any(|c| named(c.name())))
-        || sf.amounts().any(|x| named(x.name()))
-        || sf.data_kinds().any(|x| named(x.name()))
+        || sf.kind_items().any(|x| named(x.name()))
         || sf.type_aliases().any(|x| named(x.name()))
         || sf.structs().any(|x| x.fields().any(|f| named(f.name())))
         || sf.traits().any(|t| t.fns().any(|f| named(f.name())))
@@ -373,14 +374,14 @@ pub fn hover(
             origin(a, l.ty, version_of, &mut out.markdown);
         }
         Some(Target::Emit(body, event, range)) => {
-            let c = &a.components[body.component_index as usize];
+            let c = &a.units[body.unit_index as usize];
             let e = c.events.get(event)?;
             out.range = range;
             out.markdown = code(&event_sig(e, &cx));
         }
         Some(Target::Expr(e, body)) => {
             out.range = e.range;
-            let comp = &a.components[body.component_index as usize];
+            let comp = &a.units[body.unit_index as usize];
             let (sig, doc) = expr_sig(a, e, comp, body);
             out.markdown = code(&sig.unwrap_or_else(|| e.ty.name(&cx)));
             if let Some(doc) = doc.filter(|d| !d.is_empty()) {
@@ -402,10 +403,10 @@ pub fn hover(
                 out.markdown.push_str("\n\n");
                 out.markdown.push_str(&doc);
             }
-            // A dependency's type by its name, or its component, unless the mod's own
+            // A dependency's type by its name, or its unit, unless the mod's own
             // of the name wins [X1].
             let module = a.prelude.origins.get(&tok.text).cloned().or_else(|| {
-                let named = || a.components.iter().filter(|c| c.name == tok.text);
+                let named = || a.units.iter().filter(|c| c.name == tok.text);
                 if named().any(|c| c.foreign.is_none()) {
                     return None;
                 }
@@ -445,7 +446,8 @@ pub fn hover(
     (!out.markdown.is_empty()).then_some(out)
 }
 
-pub(crate) fn code(s: &str) -> String {
+/// `s` as a fenced Patina block, as a hover shows a signature.
+pub fn code(s: &str) -> String {
     format!("```patina\n{s}\n```")
 }
 
@@ -461,9 +463,7 @@ fn origin(
         t => t,
     };
     let module = match inner {
-        Ty::Component(c) | Ty::Remote(c) => {
-            a.components.get(c as usize).and_then(|c| c.foreign.clone())
-        }
+        Ty::Needed(c) | Ty::Remote(c) => a.units.get(c as usize).and_then(|c| c.foreign.clone()),
         _ => {
             let name = inner.name(&a.names());
             a.prelude.origins.get(&name).cloned()
@@ -475,7 +475,7 @@ fn origin(
 }
 
 /// "Deprecated: …", for what a dependency marks `deprecated("…")`: a type or
-/// component by its name, a member as `Component.member` [X6; crossmod-1 I].
+/// unit by its name, a member as `Component.member` [X6; crossmod-1 I].
 fn deprecated_note(a: &Analysis, key: &str, md: &mut String) {
     if let Some(why) = a.prelude.deprecated.get(key) {
         md.push_str("\n\n**Deprecated**");
@@ -500,7 +500,7 @@ fn from_mod(module: &str, version_of: &mut dyn FnMut(&str) -> Option<String>, md
 fn expr_sig(
     a: &Analysis,
     e: &patina_sema::thir::Expr,
-    comp: &ComponentSig,
+    comp: &UnitSig,
     body: &TypedBody,
 ) -> (Option<String>, Option<String>) {
     let cx = a.names();
@@ -510,58 +510,59 @@ fn expr_sig(
     match &e.kind {
         ExprKind::Var(i) => match comp.vars.get(*i) {
             Some(v) => (
-                Some(var_sig(v, &cx)),
+                Some(var_sig(v, &cx, &a.prelude.surface)),
                 member_doc(a, &comp.file, v.name_range),
             ),
             None => (None, None),
         },
-        ExprKind::NeedVar { component, var } => {
-            let c = &a.components[*component as usize];
+        ExprKind::NeedVar { unit, var } => {
+            let c = &a.units[*unit as usize];
             match c.vars.get(*var) {
                 Some(v) => (
-                    Some(format!("{}.{}", c.name, var_sig(v, &cx))),
+                    Some(format!(
+                        "{}.{}",
+                        c.name,
+                        var_sig(v, &cx, &a.prelude.surface)
+                    )),
                     member_doc(a, &c.file, v.name_range),
                 ),
                 None => (None, None),
             }
         }
-        ExprKind::NeedSetting { component, setting } => {
-            let c = &a.components[*component as usize];
+        ExprKind::NeedSetting { unit, setting } => {
+            let c = &a.units[*unit as usize];
             match c.settings.get(*setting) {
                 Some(s) => (
                     Some(format!("{}.{}", c.name, setting_sig(s, &cx))),
-                    setting_doc(c, s),
+                    setting_doc(c, s, &a.prelude.surface),
                 ),
                 None => (None, None),
             }
         }
-        ExprKind::AmountVar { var, .. }
+        ExprKind::ConservedVar { var, .. }
         | ExprKind::MapKey { var, .. }
         | ExprKind::MapAll { var, .. } => match comp.vars.get(*var) {
             Some(v) if e.ty == v.ty => (
-                Some(var_sig(v, &cx)),
+                Some(var_sig(v, &cx, &a.prelude.surface)),
                 member_doc(a, &comp.file, v.name_range),
             ),
             _ => (None, None),
         },
         ExprKind::Setting(i) => match comp.settings.get(*i) {
-            Some(s) => (Some(setting_sig(s, &cx)), setting_doc(comp, s)),
+            Some(s) => (
+                Some(setting_sig(s, &cx)),
+                setting_doc(comp, s, &a.prelude.surface),
+            ),
             None => (None, None),
         },
         ExprKind::Need(i) => match comp.needs.get(*i as usize) {
-            Some(n) => (Some(format!("needs {}: {}", n.name, n.component)), None),
+            Some(n) => (Some(format!("needs {}: {}", n.name, n.unit)), None),
             None => (None, None),
         },
-        ExprKind::Call {
-            component, func, ..
-        }
-        | ExprKind::Start {
-            component, func, ..
-        }
-        | ExprKind::RemoteCall {
-            component, func, ..
-        } => {
-            let c = &a.components[*component as usize];
+        ExprKind::Call { unit, func, .. }
+        | ExprKind::Start { unit, func, .. }
+        | ExprKind::RemoteCall { unit, func, .. } => {
+            let c = &a.units[*unit as usize];
             match c.fns.get(*func) {
                 Some(f) => (Some(fn_sig(&a.prelude, c, f, &cx)), fn_doc(a, c, f)),
                 None => (None, None),
@@ -575,17 +576,19 @@ fn expr_sig(
                 .chain(&a.prelude.globals)
                 .find(|m| m.id == *binding);
             match m {
-                // `world.block_at(p, as: @kind)` is written as `block_at`, its answer
-                // typed by the kind [B6; blocks-1].
-                Some(m) if m.name == BLOCK_AS => {
+                // A member code writes under another's name (the profile's
+                // `written_as`) shows as written, its answer typed as the call's
+                // (Manifold's `world.block_at(p, as: @kind)`, typed by the kind [B6;
+                // blocks-1]).
+                Some(m) if a.prelude.surface.written_as(&m.name).is_some() => {
                     let mut written = m.clone();
-                    written.name = "block_at".into();
+                    written.name = a
+                        .prelude
+                        .surface
+                        .written_as(&m.name)
+                        .unwrap_or_default()
+                        .into();
                     written.result = e.ty;
-                    (Some(host_sig(&written, &cx)), Some(m.doc.clone()))
-                }
-                Some(m) if m.name == OPEN_BLOCK_SCREEN => {
-                    let mut written = m.clone();
-                    written.name = "open_screen".into();
                     (Some(host_sig(&written, &cx)), Some(m.doc.clone()))
                 }
                 Some(m) => (Some(host_sig(m, &cx)), Some(m.doc.clone())),
@@ -593,13 +596,8 @@ fn expr_sig(
             }
         }
         // `soil.moisture`: a property of a block read as a type [B6; blocks-1].
-        ExprKind::BlockOf { key, name, .. } => block_of_sig(a, key, name, e.ty),
-        // `block.stage`: the run's own block's property, and what its definition
-        // gives each value: light, looks, loot [B2; blocks E6].
-        ExprKind::BlockProp(i) => match comp.block.as_ref().and_then(|b| b.def.as_ref()) {
-            Some(def) => block_prop_sig(def, *i as usize, e.ty, &cx),
-            None => (None, None),
-        },
+        // A node of the host's own: what its dialect says of it.
+        ExprKind::Host(h) => a.backend.dialect().describe(h, e.ty, comp, &a.assets, &cx),
         ExprKind::TraitCall {
             trait_id, method, ..
         } => {
@@ -800,7 +798,7 @@ pub(crate) fn map_ops(map: &str, key: &str, value: &str) -> Vec<Op> {
 /// the table completion lists [T3, A5; lang-core-2]. None for anything else.
 fn list_or_map_sig(
     e: &patina_sema::thir::Expr,
-    comp: &ComponentSig,
+    comp: &UnitSig,
     body: &TypedBody,
     cx: &dyn Names,
 ) -> Option<(Option<String>, Option<String>)> {
@@ -842,7 +840,7 @@ fn list_or_map_sig(
             let list = match place {
                 Place::Local(id) => body.locals.get(id.0 as usize).map(|l| l.ty),
                 Place::Var(i) => var_ty(*i),
-                Place::BlockProp(_) => None,
+                Place::Host(_) => None,
             }?;
             let name = match edit {
                 ListEdit::Insert => "insert",
@@ -897,38 +895,63 @@ fn map_op_name(op: patina_sema::thir::MapOp) -> &'static str {
     }
 }
 
-/// How an item of the mod is declared: `component Door`, `block Nightbloom`,
-/// `brush Strata`, `gizmo for Hinge` (a gizmo's name says it) [B1, E1].
-pub(crate) fn item_sig(c: &ComponentSig) -> String {
-    use patina_sema::items::Holder;
-    match c.holder {
-        Holder::Gizmo => c.name.clone(),
-        Holder::Brush => format!("brush {}", c.name),
-        Holder::Block => format!("block {}", c.name),
-        _ => format!("component {}", c.name),
+/// The word the host declares `holder`'s kind of item with (`component`, `block`),
+/// as its surface profile names it: an attached kind's for what is of no kind.
+pub(crate) fn kind_word<'p>(surface: &'p SurfaceProfile, holder: &Holder) -> &'p str {
+    match holder.kind().and_then(|k| k.word(surface)) {
+        Some(word) => word,
+        None => surface
+            .kind_words(KindClass::Attached)
+            .next()
+            .unwrap_or_default(),
     }
 }
 
+/// The host's word for the modifier of `class` (`sync`), as its surface profile
+/// names it.
+pub(crate) fn modifier_word(surface: &SurfaceProfile, class: ModifierClass) -> &str {
+    surface
+        .modifiers
+        .iter()
+        .find(|(_, m)| m.class == class)
+        .map_or("", |(w, _)| w.as_str())
+}
+
+/// How an item of the mod is declared: `component Door`, `block Nightbloom`,
+/// `brush Strata`, `gizmo for Hinge` (one declared for a type is named for it), in
+/// the host's words `surface` [B1, E1].
+pub(crate) fn item_sig(c: &UnitSig, surface: &SurfaceProfile) -> String {
+    if c.for_type.is_some() {
+        return c.name.clone();
+    }
+    format!("{} {}", kind_word(surface, &c.holder), c.name)
+}
+
 /// An item's doc: its `///` lines; for editor code, also where it runs [E1, E5].
-fn item_doc(a: &Analysis, c: &ComponentSig) -> Option<String> {
+fn item_doc(a: &Analysis, c: &UnitSig) -> Option<String> {
     let mut doc = member_doc(a, &c.file, c.name_range).unwrap_or_default();
-    let runs = if c.is_brush() {
-        "Editor code: it paints the world in the editor, never in a player's game. Its settings are its options in Tool Options."
-    } else if c.is_gizmo() {
-        "Editor code: it draws handles in the editor on every entity with the component, never in a player's game. It reads the component's settings and its parts' places, not its vars, which are the running game's; a handle's drag sets a setting."
+    let words = a.prelude.words();
+    let runs = if c.is(KindClass::Tool) {
+        "Editor code: it paints the world in the editor, never in a player's game. Its settings are its options in Tool Options.".to_string()
+    } else if c.is(KindClass::AttachmentFor) {
+        let holder = words.noun("holder");
+        format!(
+            "Editor code: it draws handles in the editor on every {} with the {holder}, never in a player's game. It reads the {holder}'s settings and its parts' places, not its vars, which are the running game's; a handle's drag sets a setting.",
+            words.noun("carrier")
+        )
     } else {
         return (!doc.is_empty()).then_some(doc);
     };
     if !doc.is_empty() {
         doc.push_str("\n\n");
     }
-    doc.push_str(runs);
+    doc.push_str(&runs);
     Some(doc)
 }
 
 /// A setting as declared: `let density: 0.0..0.2 = 0.02`. A range is its type as
 /// written, ends and step [E6].
-pub(crate) fn setting_sig(s: &patina_sema::items::SettingSig, cx: &dyn Names) -> String {
+pub fn setting_sig(s: &patina_sema::items::SettingSig, cx: &dyn Names) -> String {
     let ty = match &s.range {
         Some(r) => r.text.clone(),
         None => s.ty.name(cx),
@@ -937,26 +960,33 @@ pub(crate) fn setting_sig(s: &patina_sema::items::SettingSig, cx: &dyn Names) ->
 }
 
 /// A setting's doc: its tooltip (the comment at the end of its line), then the
-/// control it gives: a slider with its ends and notches for a range, and in a brush
-/// an option in the editor's Tool Options, an angle in degrees there [E6; rung 16].
-pub(crate) fn setting_doc(c: &ComponentSig, s: &patina_sema::items::SettingSig) -> Option<String> {
+/// control it gives: a slider with its ends and notches for a range, and in a unit
+/// of a tool kind (Manifold's `brush`, the word `surface` declares it with) an option
+/// in the editor's Tool Options, an angle in degrees there [E6; rung 16].
+pub fn setting_doc(
+    c: &UnitSig,
+    s: &patina_sema::items::SettingSig,
+    surface: &SurfaceProfile,
+) -> Option<String> {
     let mut doc = s.tooltip.clone().unwrap_or_default();
-    let place = if c.is_brush() {
-        "An option of the brush, in the editor's Tool Options"
-    } else if c.is_gizmo() {
-        // A gizmo reads its component's settings; the inspector edits them.
-        "A setting of the component, in the inspector"
+    let mut said = if c.is(KindClass::Tool) {
+        format!(
+            "An option of the {}, in the editor's Tool Options",
+            kind_word(surface, &c.holder)
+        )
+    } else if let (true, Some((of, _))) = (c.is(KindClass::AttachmentFor), &c.for_type) {
+        // It reads the settings of the unit it is for; the inspector edits them.
+        format!("A setting of `{of}`, in the inspector")
     } else {
-        "A setting, in the inspector"
+        "A setting, in the inspector".to_string()
     };
-    let mut said = place.to_string();
     if let Some(r) = &s.range {
         said.push_str(&format!(
             ": a slider over `{}`, which keeps the value inside",
             r.text
         ));
     }
-    if c.is_brush() {
+    if c.is(KindClass::Tool) {
         let unit = match s.ty {
             Ty::Angle => Some("degrees (°)"),
             Ty::Distance => Some("metres (m)"),
@@ -975,20 +1005,31 @@ pub(crate) fn setting_doc(c: &ComponentSig, s: &patina_sema::items::SettingSig) 
     Some(doc)
 }
 
-pub(crate) fn var_sig(v: &patina_sema::VarSig, cx: &dyn Names) -> String {
-    let word = match v.audience {
-        patina_sema::Audience::Server => "var",
-        patina_sema::Audience::Public => "sync var",
-        patina_sema::Audience::Owner => "sync(owner) var",
-        patina_sema::Audience::Viewers => "sync(viewers) var",
-        patina_sema::Audience::Team(_) => "sync(team) var",
+/// A var as declared, with the host's modifier that says who else it reaches
+/// (`sync(owner) var`), in the host's words `surface`.
+pub(crate) fn var_sig(v: &patina_sema::VarSig, cx: &dyn Names, surface: &SurfaceProfile) -> String {
+    // bridge(stage 4): the audiences are still Manifold's; stage 4 reads them from
+    // the replicate modifier's declared arguments.
+    let audience = match v.audience {
+        patina_sema::Audience::Authority => None,
+        patina_sema::Audience::Public => Some(String::new()),
+        patina_sema::Audience::Owner => Some("(owner)".to_string()),
+        patina_sema::Audience::Viewers => Some("(viewers)".to_string()),
+        patina_sema::Audience::Group(_) => Some(format!("({})", surface.group_word())),
+    };
+    let word = match audience {
+        None => "var".to_string(),
+        Some(arg) => format!(
+            "{}{arg} var",
+            modifier_word(surface, ModifierClass::Replicate)
+        ),
     };
     format!("{word} {}: {}", v.name, v.ty.name(cx))
 }
 
 pub(crate) fn fn_sig(
     prelude: &patina_sema::HostPrelude,
-    c: &ComponentSig,
+    c: &UnitSig,
     f: &FnSig,
     cx: &dyn Names,
 ) -> String {
@@ -1027,99 +1068,6 @@ pub(crate) fn fn_sig(
         s.push_str("  // waits");
     }
     s
-}
-
-/// The binding `world.block_at(p, as: @kind)` reaches: it is written `block_at`, so
-/// completion offers that name alone and hover and signature help say it so [B6;
-/// blocks-1].
-pub(crate) const BLOCK_AS: &str = "block_as";
-
-/// The binding `player.open_screen(@s, on: block)` reaches in a block's code: it is
-/// written `open_screen`, so completion never offers it and hover says it so
-/// [screens-text-1].
-pub(crate) const OPEN_BLOCK_SCREEN: &str = "open_block_screen";
-
-/// What a property of a block read as a type is (`soil.moisture`): its type and range
-/// from the kind's definition, the mod's own or a dependency's [B6; blocks-1].
-pub(crate) fn block_of_sig(
-    a: &Analysis,
-    key: &str,
-    name: &str,
-    ty: Ty,
-) -> (Option<String>, Option<String>) {
-    let cx = a.names();
-    let sig = format!("let @{key}.{name}: {}", ty.name(&cx));
-    let Some(def) = a.assets.block_def(key) else {
-        return (Some(sig), None);
-    };
-    let range = match def
-        .properties
-        .iter()
-        .find(|p| p.name == name)
-        .map(|p| &p.kind)
-    {
-        Some(patina_sema::blocks::PropKind::Int { min, max }) => format!(", from {min} to {max}"),
-        _ => String::new(),
-    };
-    (
-        Some(sig),
-        Some(format!(
-            "A property of `@{key}`{range}, as its definition gives it ({}). It reads as the cell held it when `world.block_at(p, as:)` read it: a read value, not the block.",
-            def.file_name()
-        )),
-    )
-}
-
-/// What `block.<name>` is, property `i` of the run's block's definition `def`: its
-/// type, its values, and each state and part of its model that switches on it, as
-/// the definition gives them [B2; blocks E6]:
-///
-/// ```text
-/// A property of `game:glowcap`, from 0 to 2 (glowcap.block.ron).
-///
-/// Per state:
-/// - `stage 0`: its own model
-/// - `stage 2`: light 10 `#40C0FF`, loot `game:glowcap`
-///
-/// 1 part of its model is drawn only on some of its values.
-/// ```
-pub(crate) fn block_prop_sig(
-    def: &patina_sema::blocks::BlockDef,
-    i: usize,
-    ty: Ty,
-    cx: &dyn Names,
-) -> (Option<String>, Option<String>) {
-    let Some(p) = def.properties.get(i) else {
-        return (None, None);
-    };
-    let sig = format!("block.{}: {}", p.name, ty.name(cx));
-    let values = match &p.kind {
-        patina_sema::blocks::PropKind::Int { min, max } => format!(", from {min} to {max}"),
-        patina_sema::blocks::PropKind::Bool => String::new(),
-        patina_sema::blocks::PropKind::Enum(cases) => format!(", one of {}", cases.join(", ")),
-    };
-    let mut doc = format!("A property of `{}`{values} ({}).", def.key, def.file_name());
-    let states: Vec<String> = def
-        .states
-        .iter()
-        .filter(|s| s.when.names(&p.name))
-        .map(|s| format!("- `{}`: {}", s.when.words(), s.changes()))
-        .collect();
-    if !states.is_empty() {
-        doc.push_str("\n\nPer state:\n");
-        doc.push_str(&states.join("\n"));
-    }
-    let parts = def.parts.iter().filter(|w| w.names(&p.name)).count();
-    if parts > 0 {
-        let (n, are) = match parts {
-            1 => ("1 part".to_string(), "is"),
-            n => (format!("{n} parts"), "are"),
-        };
-        doc.push_str(&format!(
-            "\n\n{n} of its model {are} drawn only on some of its values."
-        ));
-    }
-    (Some(sig), Some(doc))
 }
 
 /// A host parameter's default as the prelude writes it (`none`, `true`, `.chat`), when
@@ -1256,10 +1204,16 @@ pub(crate) fn host_sig(
             if let Some(e) = m.fails {
                 s.push_str(&format!(" fails {}", e.name(cx)));
             }
-            // A fill is only waited, as a function that waits is marked [M2;
-            // world-fill].
-            if m.target.as_deref() == Some(patina_sema::check::WORLD_FILL) {
-                s.push_str("  // waits: `wait world.fill(…)`");
+            // A host's job is only waited, as a function that waits is marked [M2;
+            // world-fill]: `wait world.fill(…)`.
+            let job = m
+                .target
+                .as_deref()
+                .and_then(|t| cx.prelude.surface.lowering.member(t))
+                .is_some_and(|l| l.job.is_some());
+            if job {
+                let on = on.to_lowercase();
+                s.push_str(&format!("  // waits: `wait {on}{}(…)`", m.name));
             }
             s
         }
@@ -1291,7 +1245,7 @@ pub(crate) fn written(f: &FnSig) -> bool {
 fn handler_event(a: &Analysis, h: &patina_sema::HandlerSig) -> Option<(String, Option<String>)> {
     let cx = a.names();
     if let Some((comp, event)) = &h.script {
-        let c = a.components.iter().find(|c| c.name == *comp)?;
+        let c = a.units.iter().find(|c| c.name == *comp)?;
         let e = c.events.iter().find(|e| e.name == *event)?;
         return Some((event_sig(e, &cx), member_doc(a, &c.file, e.name_range)));
     }
@@ -1308,7 +1262,7 @@ fn handler_event(a: &Analysis, h: &patina_sema::HandlerSig) -> Option<(String, O
 }
 
 /// A function's doc: its `///` lines, in the file its code is in.
-pub(crate) fn fn_doc(a: &Analysis, c: &ComponentSig, f: &FnSig) -> Option<String> {
+pub(crate) fn fn_doc(a: &Analysis, c: &UnitSig, f: &FnSig) -> Option<String> {
     let file = f
         .default_of
         .as_ref()
@@ -1363,18 +1317,21 @@ fn name_sig(a: &Analysis, rel: &str, tok: &SyntaxToken) -> Option<(String, Optio
     let cx = a.names();
     // A member's own name, in its declaration.
     for c in a
-        .components
+        .units
         .iter()
         .filter(|c| c.file == rel && c.foreign.is_none())
     {
         if c.name_range == tok.range {
-            return Some((item_sig(c), item_doc(a, c)));
+            return Some((item_sig(c, &a.prelude.surface), item_doc(a, c)));
         }
         if let Some(v) = c.vars.iter().find(|v| v.name_range == tok.range) {
-            return Some((var_sig(v, &cx), member_doc(a, rel, v.name_range)));
+            return Some((
+                var_sig(v, &cx, &a.prelude.surface),
+                member_doc(a, rel, v.name_range),
+            ));
         }
         if let Some(s) = c.settings.iter().find(|s| s.name_range == tok.range) {
-            return Some((setting_sig(s, &cx), setting_doc(c, s)));
+            return Some((setting_sig(s, &cx), setting_doc(c, s, &a.prelude.surface)));
         }
         if let Some(f) = c
             .fns
@@ -1387,7 +1344,7 @@ fn name_sig(a: &Analysis, rel: &str, tok: &SyntaxToken) -> Option<(String, Optio
             return Some((event_sig(e, &cx), member_doc(a, rel, e.name_range)));
         }
         if let Some(n) = c.needs.iter().find(|n| n.name_range == tok.range) {
-            return Some((format!("needs {}: {}", n.name, n.component), None));
+            return Some((format!("needs {}: {}", n.name, n.unit), None));
         }
         // The event a handler hears (`on use(…)`, `on hinge.opened`).
         if let Some(h) = c
@@ -1398,18 +1355,19 @@ fn name_sig(a: &Analysis, rel: &str, tok: &SyntaxToken) -> Option<(String, Optio
             return handler_event(a, h);
         }
     }
-    // A type, wherever it is named: a component or block (not the holder of a
+    // A type, wherever it is named: a unit or block (not the holder of a
     // struct's functions, which has the struct's name).
     let name = tok.text.as_str();
-    if let Some(c) = a
-        .components
-        .iter()
-        .find(|c| c.name == name && (c.is_component() || c.is_block() || c.is_item()))
-    {
+    if let Some(c) = a.units.iter().find(|c| {
+        c.name == name
+            && (c.is_attached()
+                || c.is(KindClass::PerHandle)
+                || c.is(KindClass::PerHandleWithState))
+    }) {
         let doc = (c.foreign.is_none())
             .then(|| member_doc(a, &c.file, c.name_range))
             .flatten();
-        return Some((item_sig(c), doc));
+        return Some((item_sig(c, &a.prelude.surface), doc));
     }
     // A type alias, as it is declared [F12].
     if let Some(t) = a.prelude.alias(name) {
@@ -1441,7 +1399,11 @@ fn name_sig(a: &Analysis, rel: &str, tok: &SyntaxToken) -> Option<(String, Optio
         let doc = (!t.file.is_empty())
             .then(|| member_doc(a, &t.file, t.name_range))
             .flatten();
-        return Some((format!("trait {} {{\n{}\n}}", t.name, fns.join("\n")), doc));
+        let kind = match t.kind {
+            patina_sema::prelude::TraitKind::Value => "value trait",
+            patina_sema::prelude::TraitKind::Thing => "trait",
+        };
+        return Some((format!("{kind} {} {{\n{}\n}}", t.name, fns.join("\n")), doc));
     }
     if let Some(e) = a.prelude.enums.iter().find(|e| e.name == name) {
         return Some((
@@ -1449,8 +1411,9 @@ fn name_sig(a: &Analysis, rel: &str, tok: &SyntaxToken) -> Option<(String, Optio
             None,
         ));
     }
-    if a.amounts.iter().any(|x| x == name) {
-        return Some((format!("amount {name}"), None));
+    if a.conserved.iter().any(|x| x == name) {
+        let word = a.prelude.surface.kind_words(KindClass::Conserved).next();
+        return Some((format!("{} {name}", word.unwrap_or_default()), None));
     }
     if let Some(t) = a.prelude.types.iter().find(|t| t.name == name) {
         return Some((format!("host type {}", t.name), None));
@@ -1552,10 +1515,10 @@ fn range_note(tree: &SyntaxNode, text: &str, offset: u32) -> Option<(TextRange, 
 /// host's prelude, or a dependency's own files.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Decl {
-    /// A type: a component or block, a struct, an enum, a trait, an amount, a data
+    /// A type: a unit or block, a struct, an enum, a trait, an amount, a data
     /// kind, a host type.
     Type(String),
-    /// A type's member: a component's var, setting, function, event or need; a
+    /// A type's member: a unit's var, setting, function, event or need; a
     /// struct's field; a trait's function; a host member on that type (`Player.tell`).
     Member(String, String),
     /// A host member on no type (`play_sound`).
@@ -1583,7 +1546,7 @@ pub fn definition(a: &Analysis, rel: &str, _text: &str, offset: u32) -> Option<P
     let found = match target(a, rel, offset)? {
         Target::Local(body, i) => Some((rel.to_string(), body.locals[i].range)),
         Target::Emit(body, event, _) => {
-            let c = &a.components[body.component_index as usize];
+            let c = &a.units[body.unit_index as usize];
             c.events.get(event).map(|e| (c.file.clone(), e.name_range))
         }
         Target::Expr(e, body) => match expr_def(a, e, body, rel) {
@@ -1631,7 +1594,7 @@ fn handler_at<'a>(
     rel: &str,
     tok: &SyntaxToken,
 ) -> Option<&'a patina_sema::HandlerSig> {
-    a.components
+    a.units
         .iter()
         .filter(|c| c.file == rel && c.foreign.is_none())
         .flat_map(|c| &c.handlers)
@@ -1642,7 +1605,7 @@ fn handler_at<'a>(
 /// the host's.
 fn handler_place(a: &Analysis, h: &patina_sema::HandlerSig) -> Option<Place> {
     if let Some((comp, event)) = &h.script {
-        let c = a.components.iter().find(|c| c.name == *comp)?;
+        let c = a.units.iter().find(|c| c.name == *comp)?;
         let e = c.events.iter().find(|e| e.name == *event)?;
         return match &c.foreign {
             None => Some(Place::Mod(c.file.clone(), e.name_range)),
@@ -1662,7 +1625,7 @@ fn elsewhere(a: &Analysis, owner: &str, decl: Decl) -> Option<Place> {
     if let Some(m) = a.prelude.origins.get(owner) {
         return Some(Place::Dep(m.clone(), decl));
     }
-    if let Some(c) = a.components.iter().find(|c| c.name == owner)
+    if let Some(c) = a.units.iter().find(|c| c.name == owner)
         && let Some(m) = &c.foreign
     {
         return Some(Place::Dep(m.clone(), decl));
@@ -1716,32 +1679,26 @@ fn elsewhere_expr(a: &Analysis, e: &patina_sema::thir::Expr) -> Option<Place> {
             let t = a.prelude.traits.get(*trait_id as usize)?;
             elsewhere(a, &t.name, Decl::Member(t.name.clone(), name.clone()))
         }
-        ExprKind::Call {
-            component, func, ..
-        }
-        | ExprKind::Start {
-            component, func, ..
-        }
-        | ExprKind::RemoteCall {
-            component, func, ..
-        } => {
-            let c = a.components.get(*component as usize)?;
+        ExprKind::Call { unit, func, .. }
+        | ExprKind::Start { unit, func, .. }
+        | ExprKind::RemoteCall { unit, func, .. } => {
+            let c = a.units.get(*unit as usize)?;
             let f = c.fns.get(*func)?;
             Some(Place::Dep(
                 c.foreign.clone()?,
                 Decl::Member(c.name.clone(), f.name.clone()),
             ))
         }
-        ExprKind::NeedVar { component, var } => {
-            let c = a.components.get(*component as usize)?;
+        ExprKind::NeedVar { unit, var } => {
+            let c = a.units.get(*unit as usize)?;
             let v = c.vars.get(*var)?;
             Some(Place::Dep(
                 c.foreign.clone()?,
                 Decl::Member(c.name.clone(), v.name.clone()),
             ))
         }
-        ExprKind::NeedSetting { component, setting } => {
-            let c = a.components.get(*component as usize)?;
+        ExprKind::NeedSetting { unit, setting } => {
+            let c = a.units.get(*unit as usize)?;
             let s = c.settings.get(*setting)?;
             Some(Place::Dep(
                 c.foreign.clone()?,
@@ -1763,8 +1720,8 @@ fn elsewhere_expr(a: &Analysis, e: &patina_sema::thir::Expr) -> Option<Place> {
 /// The declaration whose name is at `range` in `tree`, by what it is.
 pub fn decl_at(tree: &SyntaxNode, range: TextRange) -> Option<Decl> {
     let sf = SourceFile::cast(tree)?;
-    let at = |t: Option<&SyntaxToken>| t.is_some_and(|t| t.range == range);
-    for c in sf.components() {
+    // The host's declarations (`component`, `amount`): each a type, with members.
+    for c in sf.kind_items() {
         let Some(name) = c.name() else { continue };
         if name.range == range {
             return Some(Decl::Type(name.text.clone()));
@@ -1812,11 +1769,7 @@ pub fn decl_at(tree: &SyntaxNode, range: TextRange) -> Option<Decl> {
             return Some(Decl::Member(name.text.clone(), f.text.clone()));
         }
     }
-    sf.amounts()
-        .filter_map(|x| x.name())
-        .chain(sf.data_kinds().filter_map(|x| x.name()))
-        .find(|n| at(Some(n)))
-        .map(|n| Decl::Type(n.text.clone()))
+    None
 }
 
 fn member_name(m: ast::Member<'_>) -> Option<&SyntaxToken> {
@@ -1837,32 +1790,23 @@ pub fn find_decl(tree: &SyntaxNode, decl: &Decl) -> Option<TextRange> {
     let named = |t: Option<&SyntaxToken>, n: &str| t.filter(|t| t.text == n).map(|t| t.range);
     match decl {
         Decl::Type(n) => sf
-            .components()
+            .kind_items()
             .find_map(|c| named(c.name(), n))
-            .or_else(|| sf.blocks().find_map(|b| named(b.name(), n)))
-            .or_else(|| sf.item_kinds().find_map(|i| named(i.name(), n)))
             .or_else(|| sf.structs().find_map(|s| named(s.name(), n)))
             .or_else(|| sf.enums().find_map(|e| named(e.name(), n)))
             .or_else(|| sf.traits().find_map(|t| named(t.name(), n)))
-            .or_else(|| sf.amounts().find_map(|x| named(x.name(), n)))
-            .or_else(|| sf.data_kinds().find_map(|x| named(x.name(), n)))
             .or_else(|| {
                 sf.host_items()
                     .filter(|h| h.kind() == Some(ast::HostKind::Type))
                     .find_map(|h| named(h.names().first().copied(), n))
             }),
         Decl::Member(owner, n) => {
-            let in_component = sf
-                .components()
+            let in_unit = sf
+                .kind_items()
                 .filter(|c| c.name().is_some_and(|x| x.text == *owner))
                 .flat_map(|c| c.members())
-                .chain(
-                    sf.blocks()
-                        .filter(|b| b.name().is_some_and(|x| x.text == *owner))
-                        .flat_map(|b| b.members()),
-                )
                 .find_map(|m| named(member_name(m), n));
-            in_component
+            in_unit
                 .or_else(|| {
                     sf.structs()
                         .filter(|s| s.name().is_some_and(|x| x.text == *owner))
@@ -1913,34 +1857,28 @@ fn expr_def(
     body: &TypedBody,
     rel: &str,
 ) -> Option<(String, TextRange)> {
-    let comp = &a.components[body.component_index as usize];
-    let member = |c: &ComponentSig, r: TextRange| Some((c.file.clone(), r));
+    let comp = &a.units[body.unit_index as usize];
+    let member = |c: &UnitSig, r: TextRange| Some((c.file.clone(), r));
     match &e.kind {
         ExprKind::Local(id) => Some((rel.to_string(), body.locals.get(id.0 as usize)?.range)),
         ExprKind::Var(i)
-        | ExprKind::AmountVar { var: i, .. }
+        | ExprKind::ConservedVar { var: i, .. }
         | ExprKind::MapKey { var: i, .. }
         | ExprKind::MapAll { var: i, .. } => member(comp, comp.vars.get(*i)?.name_range),
         ExprKind::Setting(i) => member(comp, comp.settings.get(*i)?.name_range),
         ExprKind::Need(i) => member(comp, comp.needs.get(*i as usize)?.name_range),
-        ExprKind::NeedVar { component, var } => {
-            let c = a.components.get(*component as usize)?;
+        ExprKind::NeedVar { unit, var } => {
+            let c = a.units.get(*unit as usize)?;
             member(c, c.vars.get(*var)?.name_range)
         }
-        ExprKind::NeedSetting { component, setting } => {
-            let c = a.components.get(*component as usize)?;
+        ExprKind::NeedSetting { unit, setting } => {
+            let c = a.units.get(*unit as usize)?;
             member(c, c.settings.get(*setting)?.name_range)
         }
-        ExprKind::Call {
-            component, func, ..
-        }
-        | ExprKind::Start {
-            component, func, ..
-        }
-        | ExprKind::RemoteCall {
-            component, func, ..
-        } => {
-            let c = a.components.get(*component as usize)?;
+        ExprKind::Call { unit, func, .. }
+        | ExprKind::Start { unit, func, .. }
+        | ExprKind::RemoteCall { unit, func, .. } => {
+            let c = a.units.get(*unit as usize)?;
             let f = c.fns.get(*func)?;
             match &f.default_of {
                 // A trait's default: its code is the trait's.
@@ -1976,22 +1914,18 @@ fn expr_def(
         }
         ExprKind::Query { of, .. } => match of {
             QueryOf::Trait(t) => name_def(a, &a.prelude.traits.get(*t as usize)?.name),
-            QueryOf::Component(c) => name_def(a, &a.components.get(*c as usize)?.name),
+            QueryOf::Unit(c) => name_def(a, &a.units.get(*c as usize)?.name),
         },
-        ExprKind::AddComponent { component, .. } => {
-            name_def(a, &a.components.get(*component as usize)?.name)
-        }
+        ExprKind::AddUnit { unit, .. } => name_def(a, &a.units.get(*unit as usize)?.name),
         _ => None,
     }
 }
 
 /// A mod's own declaration of the type `name`.
 fn name_def(a: &Analysis, name: &str) -> Option<(String, TextRange)> {
-    if let Some(c) = a
-        .components
-        .iter()
-        .find(|c| c.name == name && c.foreign.is_none() && (c.is_component() || c.is_block()))
-    {
+    if let Some(c) = a.units.iter().find(|c| {
+        c.name == name && c.foreign.is_none() && (c.is_attached() || c.is(KindClass::PerHandle))
+    }) {
         return Some((c.file.clone(), c.name_range));
     }
     if let Some(s) = a
@@ -2010,14 +1944,14 @@ fn name_def(a: &Analysis, name: &str) -> Option<(String, TextRange)> {
     {
         return Some((t.file.clone(), t.name_range));
     }
-    // Enums and amounts are found in the trees.
+    // Enums and the host's declarations with no signature (`amount`) are found in
+    // the trees.
     for (path, _, parse) in &a.files[..a.own_files] {
         let sf = SourceFile::cast(&parse.tree)?;
         for n in sf
             .enums()
             .filter_map(|e| e.name())
-            .chain(sf.amounts().filter_map(|x| x.name()))
-            .chain(sf.data_kinds().filter_map(|x| x.name()))
+            .chain(sf.kind_items().filter_map(|x| x.name()))
         {
             if n.text == name {
                 return Some((path.clone(), n.range));

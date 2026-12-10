@@ -1,7 +1,0 @@
-{
-  "line": 10,
-  "token": "anchor",
-  "message": "Client code can only change how things look.",
-  "help": "`anchor` is game state: only the server (or predicted code) changes it. To ask the server for something, send a `request` (A7).",
-  "fix": "Draw the rope"
-}

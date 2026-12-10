@@ -1,0 +1,29 @@
+// A case's values may have defaults: `.failed` is `.failed(.other)`.
+// run: call Jobs.go
+
+enum Fail { other, timeout }
+
+enum Outcome { done, failed(reason: Fail = .other, tries: int = 1) }
+
+actor Jobs {
+    fn say(o: Outcome) -> int {
+        match o {
+            .done => {
+                print("done")
+                return 0
+            }
+            .failed(reason, tries) => {
+                print("failed: {reason.name}, {tries} tries")
+                return tries
+            }
+        }
+    }
+
+    fn go() -> int {
+        let a = say(.failed)
+        let b = say(.failed(.timeout))
+        let c = say(.failed(tries: 3))
+        let d = say(.failed(reason: .other, tries: 1))
+        return a + b + c + d
+    }
+}

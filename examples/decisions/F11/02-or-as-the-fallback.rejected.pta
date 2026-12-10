@@ -1,1 +1,0 @@
-let name = player.nickname or player.username

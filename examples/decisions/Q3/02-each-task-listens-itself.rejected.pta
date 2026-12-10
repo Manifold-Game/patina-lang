@@ -1,1 +1,0 @@
-on player.picked_up(…) { … }   // inside every task

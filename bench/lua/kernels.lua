@@ -1,4 +1,4 @@
--- The speed benchmark's Lua rows (docs/performance.md): the five kernels as a Lua
+-- The speed benchmark's Lua rows (patina-manifold's docs/performance.md): the five kernels as a Lua
 -- programmer writes them, for Lua 5.4 and LuaJIT 2.1 alike. LuaJIT is Lua 5.1, which
 -- has no `//`: run.lua turns each `a // b` here into `math.floor(a / b)` before
 -- LuaJIT loads this file, so neither pays for a helper call.

@@ -1,3 +1,0 @@
-wait count_down()
-wait play_round()
-wait show_results()

@@ -1,0 +1,48 @@
+// A function that fails leaves no trace: its changes, those of what it called, what
+// it raised, and the tasks it started, which never run. A task started before the
+// failing call, and one started after it, run.
+// run: ticks 12, call T.report
+
+enum E { bad }
+
+actor T {
+    var a = 0
+    var b = 0
+    var heard = 0
+    var ran = 0
+    event ping
+
+    on ping {
+        heard += 1
+    }
+
+    fn inner() {
+        b += 1
+    }
+
+    fn job(n: int) {
+        wait 0.5s
+        ran += n
+        print("task {n} ran")
+    }
+
+    fn f() -> int fails E {
+        a += 1
+        inner()
+        emit ping
+        start job(10)
+        fail .bad
+    }
+
+    on start {
+        start job(1)
+        let x = f() ?? -1
+        start job(100)
+        print("x {x} a {a} b {b}")
+    }
+
+    fn report() -> int {
+        print("a {a} b {b} heard {heard} ran {ran}")
+        return a + b + heard + ran
+    }
+}

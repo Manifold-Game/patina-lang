@@ -116,29 +116,52 @@ pub struct Shape {
     pub body: fn(usize) -> String,
 }
 
-/// A component around `body`: what the shapes read and call.
-pub fn component(body: &str, waits: bool) -> String {
+/// What a host's script wraps a shape's code in: the declaration kind whose unit holds
+/// the code (`actor` on the toy host) and the handler that starts it (`on start`).
+/// Shapes are written in the core's words; only their wrapping is the host's.
+#[derive(Clone, Copy, Debug)]
+pub struct Around {
+    /// The declaration word of a unit with vars and functions.
+    pub kind: &'static str,
+    /// A handler of that kind, header and all, that runs with no values to read.
+    pub handler: &'static str,
+}
+
+/// The toy host's wrapping (`hosts/toy`): an `actor` and its `on start`.
+pub const TOY: Around = Around {
+    kind: "actor",
+    handler: "on start",
+};
+
+/// A unit of `host`'s kind around `body`: what the shapes read and call.
+pub fn unit(body: &str, waits: bool, host: Around) -> String {
     let (go, start) = if waits {
         (
-            format!("    fn go() {{\n        {body}\n    }}\n"),
+            format!(
+                "    fn go() {{
+        {body}
+    }}
+"
+            ),
             "running = start go()".to_string(),
         )
     } else {
         (String::new(), body.to_string())
     };
+    let Around { kind, handler } = host;
     format!(
         "enum Phase {{ a, b }}
 struct P {{
     a: int
     fn plus(x: int) -> int {{ return a + x }}
 }}
-component Deep {{
+{kind} Deep {{
     var n = 0
     var phase = Phase.a
     var flag = false
     var running: Task? = none
     fn id(x: int) -> int {{ return x }}
-{go}    on use(user: Player) {{
+{go}    {handler} {{
         {start}
     }}
 }}
@@ -147,15 +170,19 @@ component Deep {{
 }
 
 impl Shape {
-    /// The component with this shape nested `k` times.
-    pub fn source(&self, k: usize) -> String {
-        component(&(self.body)(k), self.waits)
+    /// The unit with this shape nested `k` times, wrapped as `host` wraps code.
+    pub fn source(&self, k: usize, host: Around) -> String {
+        unit(&(self.body)(k), self.waits, host)
     }
 
-    /// The most times the parser takes the shape, and the component: as deep as the
+    /// The most times the parser takes the shape, and the unit: as deep as the
     /// language allows this shape to go.
-    pub fn deepest(&self) -> (usize, String) {
-        let fits = |k: usize| patina_syntax::parse_file(&self.source(k)).errors.is_empty();
+    pub fn deepest(&self, host: Around) -> (usize, String) {
+        let fits = |k: usize| {
+            patina_syntax::parse_file(&self.source(k, host))
+                .errors
+                .is_empty()
+        };
         let (mut lo, mut hi) = (1, MAX_NESTING);
         assert!(fits(lo), "{}", self.name);
         while lo < hi {
@@ -166,7 +193,7 @@ impl Shape {
                 hi = mid - 1;
             }
         }
-        (lo, self.source(lo))
+        (lo, self.source(lo, host))
     }
 }
 

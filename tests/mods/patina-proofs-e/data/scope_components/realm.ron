@@ -1,6 +1,0 @@
-// The lodge, on the default realm's carrier.
-ScopeComponents(
-    id: "patina-proofs-e:realm",
-    scope: Realm("manifold:default"),
-    components: ["patina-proofs-e:lodge"],
-)

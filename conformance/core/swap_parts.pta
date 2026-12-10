@@ -1,0 +1,82 @@
+// A running mod's code swapped for a new version carries a struct field by field
+// and an enum by its case's name. A field keeps, widens or starts again as a var
+// does, a new field starts at its starting value, and a field gone is dropped; a
+// struct a field holds is carried the same way. An enum keeps its case when the new
+// version still has one of its name, wherever it now stands, and a case's values
+// are carried as fields; a case the enum lost starts again.
+// run: ticks 2, swap 1, call Den.report
+
+struct Home {
+    rooms: int
+}
+
+struct Post {
+    x: int
+    y: int
+    home: Home
+}
+
+enum Mood { calm, busy, tired }
+
+enum Job { idle, carry(load: int, mood: Mood) }
+
+actor Den {
+    var at: Post? = none
+    var mood: Mood = .calm
+    var lost: Mood = .calm
+    var job: Job = .idle
+
+    on tick {
+        at = Post(x: 2, y: 1, home: Home(rooms: 3))
+        mood = .tired
+        lost = .busy
+        job = .carry(load: 3, mood: .tired)
+        print("moved in")
+    }
+}
+// next version
+struct Home {
+    doors: int
+    rooms: int
+}
+
+struct Post {
+    x: float
+    z: int
+    home: Home
+}
+
+enum Mood { tired, calm }
+
+enum Job { carry(mood: Mood, load: float, far: int), idle }
+
+actor Den {
+    var at: Post? = none
+    var mood: Mood = .calm
+    var lost: Mood = .tired
+    var job: Job = .idle
+
+    fn report() -> int {
+        if let p: Post = at {
+            print("z {p.z}, {p.home.rooms} rooms and {p.home.doors} doors")
+            if p.x > 1.5 {
+                print("x kept as a float")
+            }
+        }
+        if mood == .tired {
+            print("still tired")
+        }
+        if lost == .tired {
+            print("lost its case")
+        }
+        match job {
+            .carry(m, load, far) => {
+                if load > 2.5 && m == .tired {
+                    print("carrying, far {far}")
+                }
+            }
+            .idle => print("idle")
+        }
+        return 1
+    }
+}

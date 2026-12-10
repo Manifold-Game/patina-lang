@@ -1,7 +1,0 @@
-{
-  "line": 25,
-  "token": "return",
-  "message": "`hide_treasure` is a task: every way out says how it went.",
-  "help": "Return `.done` or `.failed`, so the brain knows whether to carry on or choose again.",
-  "fix": "Return .failed"
-}

@@ -1,5 +1,0 @@
-let foes = entity.nearby(Enemy, within: range)   // [Entity with Enemy]
-foes.first?.Health.current          // fine: every Enemy has Health
-foes.first?.PathFollower.progress
-
-// inside Enemy it's `health`; outside it's `foe.Health`

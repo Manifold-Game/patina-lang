@@ -1,7 +1,0 @@
-{
-  "line": 13,
-  "token": "fire_rate",
-  "message": "`every` takes a time, but `fire_rate` is a rate (per second).",
-  "help": "The time between shots is one over the rate: `every 1 / fire_rate`. With 2/s, that's every 0.5s.",
-  "fix": "Use 1 / fire_rate"
-}

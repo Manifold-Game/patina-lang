@@ -1,8 +1,0 @@
-fn min(values: ..int) -> int     // `..` means "any number of these"
-
-coins = min(coins + amount, max)
-let total = sum(gold, silver, copper)
-play_sound(random_of(@base:step_1, @base:step_2))
-
-// different meanings keep their labels
-let hp = clamp(hp, low: 0, high: 100)

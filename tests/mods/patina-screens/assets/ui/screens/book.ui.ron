@@ -1,6 +1,0 @@
-// The player's own book: a screen about them, opened by the server.
-UiDocument(format_version: 1, root: Screen(
-    title: Literal("Book"),
-    subject: Me,
-    root: Label(text: Literal("A book")),
-))

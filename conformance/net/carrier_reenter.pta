@@ -1,0 +1,34 @@
+// A node whose run is in progress can't be called back into, by the node it called
+// or by one further on: the call traps, and the run that started it all ends there.
+// A call between two other nodes inside it is no call back, and neither is a call
+// on the run's own node, which runs in the run itself.
+// run: node 1 Ping, node 2 Ping, node 3 Ping, beats 0, call 1 Ping.report
+part Ping {
+    var calls = 0
+
+    pub fn pass(to: int, hops: int) -> int {
+        calls += 1
+        log.line("pass {hops} at {calls}")
+        if hops == 0 {
+            return 0
+        }
+        let all = world.all(Ping)
+        if let next: Node with Ping = all[to] {
+            return next.Ping.pass((to + 1) % 3, hops: hops - 1) + 1
+        }
+        return -1
+    }
+
+    on start {
+        if calls == 0 {
+            calls = 100
+            let all = world.all(Ping)
+            if let me: Node with Ping = all[0] {
+                log.line("{me.Ping.pass(1, hops: 1)} hops")
+                log.line("{me.Ping.pass(1, hops: 3)} hops")
+            }
+        }
+    }
+
+    fn report() -> int => calls
+}

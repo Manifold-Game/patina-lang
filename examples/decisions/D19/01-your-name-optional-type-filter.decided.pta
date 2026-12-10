@@ -1,2 +1,0 @@
-on use(player: Player) { … }      // only players
-on use(other) { … }               // anything else

@@ -262,12 +262,17 @@ pub fn type_text(names: &Names, ty: Ty) -> String {
                 .collect::<Vec<_>>()
                 .join(",")
         ),
-        // A hit carries the region of the rig it hit (the owner's decision 6,
-        // 2026-12-04): a frame kept before it had one is not one of these.
-        Ty::Host(h) if h.repr == patina_sema::Repr::Hit => format!(
-            "{} as {:?} by id, with its region",
+        // A layout the host keeps its own way says how (Manifold's hit, which
+        // carries the region of the rig it hit: a frame kept before it had one is
+        // not one of these).
+        Ty::Host(h) if h.repr.layout().is_some_and(|l| l.kept_note.is_some()) => format!(
+            "{} as {:?} {}",
             named(&names.host_types, h.id, "host"),
+            h.repr,
             h.repr
+                .layout()
+                .and_then(|l| l.kept_note.clone())
+                .unwrap_or_default()
         ),
         Ty::Host(h)
             if matches!(
@@ -281,20 +286,20 @@ pub fn type_text(names: &Names, ty: Ty) -> String {
                 h.repr
             )
         }
+        // An entity is kept by its lasting id alone (it was once its handle too:
+        // a frame of that shape is not one of these); a player likewise. The time
+        // of day says its own name.
+        Ty::Host(h) if h.repr.name().is_some() => match h.repr {
+            patina_sema::Repr::Clock(n) => n.to_string(),
+            _ => format!("{} by id", ty),
+        },
         // How a host type is carried is part of what its bytes mean.
         Ty::Host(h) => format!("{} as {:?}", named(&names.host_types, h.id, "host"), h.repr),
-        Ty::Component(c) => named(&names.components, c, "component"),
-        Ty::Amount(a) => named(&names.amounts, a, "amount"),
+        Ty::Needed(c) => named(&names.units, c, "unit"),
+        Ty::Conserved(a) => named(&names.conserved, a, "conserved"),
         Ty::Trait(t) => named(&names.traits, t, "trait"),
         Ty::Thing(t) => format!("{} found", named(&names.traits, t, "trait")),
-        // An entity is kept by its lasting id alone (it was once its handle too:
-        // a frame of that shape is not one of these).
-        Ty::Entity => "Entity by id".to_string(),
-        Ty::Player => "Player by id".to_string(),
-        Ty::Remote(c) => format!(
-            "{} by id",
-            named(&names.components, c, "component on an entity")
-        ),
+        Ty::Remote(c) => format!("{} by id", named(&names.units, c, "unit on a carrier")),
         Ty::Opt(t) => format!("{}?", type_text(names, *t)),
         // A list by what it holds, each item as it is kept [lang-core-2].
         Ty::List(t) => format!("[{}]", type_text(names, *t)),
@@ -356,10 +361,10 @@ fn first_site_in(stmts: &[Stmt]) -> Option<TextRange> {
     found.get()
 }
 
-/// Whether `e` is `wait world.fill(…)`, whose failure is handled where it stands
-/// (`??`, `match`) [world-fill].
-pub fn is_fill_wait(e: &Expr) -> bool {
-    matches!(&e.kind, ExprKind::Wait(w) if matches!(w.kind, WaitKind::Fill(_)))
+/// Whether `e` is a host job waited for (`wait world.fill(…)`), whose failure is
+/// handled where it stands (`??`, `match`) [world-fill].
+pub fn is_job_wait(e: &Expr) -> bool {
+    matches!(&e.kind, ExprKind::Wait(w) if matches!(w.kind, WaitKind::Job(_)))
 }
 
 /// Whether `e` is a wait, or a call that waits, whose value a `??` right after it
@@ -394,7 +399,7 @@ pub fn misplaced_site(stmts: &[Stmt]) -> Option<TextRange> {
             ExprKind::OrElse { value: x, .. }
             | ExprKind::OrExit { value: x, .. }
             | ExprKind::Match { scrutinee: x, .. }
-                if is_fill_wait(x) =>
+                if is_job_wait(x) =>
             {
                 fill_top(e)
             }
@@ -409,7 +414,7 @@ pub fn misplaced_site(stmts: &[Stmt]) -> Option<TextRange> {
                 fill_top(e)
             }
             ExprKind::Wait(w) => match &w.kind {
-                WaitKind::Fill(_) => fill_top(e),
+                WaitKind::Job(_) => fill_top(e),
                 WaitKind::Time(x) | WaitKind::Until(x) => first_site(x),
                 WaitKind::Event(ev) => ev.on.iter().chain(&ev.limit).find_map(first_site),
                 WaitKind::First(arms) => arms.iter().find_map(|a| {
@@ -463,7 +468,7 @@ pub fn misplaced_site(stmts: &[Stmt]) -> Option<TextRange> {
                 })
             }),
             ExprKind::Wait(w) => match &w.kind {
-                WaitKind::Fill(call) => match &call.kind {
+                WaitKind::Job(call) => match &call.kind {
                     ExprKind::HostCall { args, .. } => args.iter().find_map(first_site),
                     _ => first_site(call),
                 },
@@ -502,7 +507,7 @@ pub fn misplaced_site(stmts: &[Stmt]) -> Option<TextRange> {
             Stmt::ForMap { body, .. } => misplaced_site(body),
             Stmt::ForMapAt { map, body, .. } => first_site(map).or_else(|| misplaced_site(body)),
             Stmt::Defer { .. } => None,
-            Stmt::Server { body, .. } => misplaced_site(body),
+            Stmt::Context { body, .. } => misplaced_site(body),
             Stmt::IfLet {
                 value,
                 then,
@@ -652,7 +657,8 @@ impl Walk<'_> {
             .push((name, range, p, self.open_loops.clone(), extra));
     }
 
-    fn block(&mut self, stmts: &[Stmt]) {
+    /// The statements of a block of code, in a scope of their own.
+    fn statements(&mut self, stmts: &[Stmt]) {
         self.open();
         for s in stmts {
             self.stmt(s);
@@ -681,8 +687,8 @@ impl Walk<'_> {
                 ..
             } => {
                 self.expr(cond);
-                self.block(then);
-                self.block(otherwise);
+                self.statements(then);
+                self.statements(otherwise);
             }
             Stmt::Expr(e) => self.expr(e),
             Stmt::Return { value, .. } => {
@@ -709,7 +715,7 @@ impl Walk<'_> {
             } => {
                 self.loop_start();
                 self.expr(cond);
-                self.block(body);
+                self.statements(body);
                 for st in step {
                     self.stmt(st);
                 }
@@ -809,7 +815,7 @@ impl Walk<'_> {
                 // The body's reads happen when the block ends.
                 let mut reads = Vec::new();
                 let before = self.reads.len();
-                self.block(body);
+                self.statements(body);
                 for (l, _) in self.reads.drain(before..) {
                     reads.push(l);
                 }
@@ -832,9 +838,9 @@ impl Walk<'_> {
                     self.stmt(st);
                 }
                 self.close();
-                self.block(otherwise);
+                self.statements(otherwise);
             }
-            Stmt::Server { body, .. } => self.block(body),
+            Stmt::Context { body, .. } => self.statements(body),
         }
     }
 
@@ -859,7 +865,7 @@ impl Walk<'_> {
                     self.expr(x);
                     self.site(w.site.clone(), e.range, Vec::new());
                 }
-                WaitKind::Fill(call) => self.fill_site(call, &w.site, e.range),
+                WaitKind::Job(call) => self.fill_site(call, &w.site, e.range),
                 WaitKind::Event(ev) => {
                     // Worked out when the wait starts and kept: the entity's lasting
                     // id and when the limit runs out.
@@ -977,7 +983,7 @@ impl Walk<'_> {
                     // The names the arm's pattern gives values to.
                     match &a.pat {
                         patina_sema::thir::Pat::Ok(Some(id))
-                        | patina_sema::thir::Pat::Player(Some(id))
+                        | patina_sema::thir::Pat::Narrowed(Some(id))
                         | patina_sema::thir::Pat::Bind(Some(id)) => self.declare(Live::Local(*id)),
                         patina_sema::thir::Pat::CaseOf { binds, .. } => {
                             for id in binds.iter().flatten() {

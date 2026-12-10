@@ -1,0 +1,5 @@
+// The host's words come from its profile: a word it doesn't declare opens no item.
+
+widget Gadget {
+    var n = 1
+}

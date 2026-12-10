@@ -1,0 +1,58 @@
+// A paused call goes on in the new version's code when the new version has its
+// wait: the same function, the wait at the same place in it, and the same locals.
+// It carries on from that wait in the new code. A paused call whose function the
+// new version changed around its wait (here a local added) is dropped (M4).
+// run: ticks 12, swap 4, call Baker.count
+
+actor Baker {
+    var loaves = 0
+
+    fn bake() {
+        while loaves < 4 {
+            wait 0.3s
+            loaves += 1
+            print("loaf {loaves} at {clock.now()}")
+        }
+    }
+
+    fn knead() {
+        wait 1s
+        print("kneaded at {clock.now()}")
+    }
+
+    on start {
+        start bake()
+        start knead()
+    }
+
+    fn count() -> int {
+        return loaves
+    }
+}
+// next version
+actor Baker {
+    var loaves = 0
+
+    fn bake() {
+        while loaves < 4 {
+            wait 0.3s
+            loaves += 1
+            print("bread {loaves} at {clock.now()}")
+        }
+    }
+
+    fn knead() {
+        let turns = 3
+        wait 1s
+        print("kneaded {turns} times at {clock.now()}")
+    }
+
+    on start {
+        start bake()
+        start knead()
+    }
+
+    fn count() -> int {
+        return loaves
+    }
+}

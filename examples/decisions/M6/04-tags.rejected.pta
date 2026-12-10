@@ -1,1 +1,0 @@
-player.has_tag(@game:tag/red)

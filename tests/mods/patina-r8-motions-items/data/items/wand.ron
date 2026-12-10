@@ -1,4 +1,0 @@
-// The wand's kind: one of a kind, so two wands are two active items; the build's
-// patch adds its state components and makes it active anywhere in its holder's bag
-// (`Carried`).
-ItemKind(id: "patina-r8-motions-items:wand", components: { "manifold:identity": Unique })

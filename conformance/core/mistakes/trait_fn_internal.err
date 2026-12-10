@@ -1,0 +1,1 @@
+5:5 P0429 a trait's function is as open as the trait, so it can't be `internal`

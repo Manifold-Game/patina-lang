@@ -1,2 +1,0 @@
-none => caster.tell("Nothing in range.")
-else => caster.tell("You can't freeze that.")

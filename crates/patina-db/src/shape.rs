@@ -3,7 +3,7 @@
 //!
 //! A body's check reads the whole mod's signatures, so its key holds a hash of them.
 //! That hash must leave nothing out, or a save reuses a stale check and writes a
-//! component that does not match the source. So every signature struct is taken apart
+//! unit that does not match the source. So every signature struct is taken apart
 //! here with a **full pattern**, with no `..`: a field added to one of them stops this
 //! file compiling until it is put on one of two sides.
 //!
@@ -18,8 +18,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 
 use patina_sema::HostPrelude;
 use patina_sema::items::{
-    ComponentSig, EventDecl, FnSig, HandlerParam, HandlerSig, NeedSig, SettingSig, UpgradeSig,
-    VarSig,
+    EventDecl, FnSig, HandlerParam, HandlerSig, NeedSig, SettingSig, UnitSig, UpgradeSig, VarSig,
 };
 use patina_sema::prelude::{DataKindSig, EnumSig, StructSig, TraitFn, TraitSig};
 
@@ -103,7 +102,7 @@ fn param(p: &HandlerParam, s: &mut Sides) {
     } = p;
     s.what(&(name, label, ty, filter, with, default));
     s.place(&(name_range, with_at, with_ranges));
-    // The component a parameter takes (`d: Door`) [the owner's decision,
+    // The unit a parameter takes (`d: Door`) [the owner's decision,
     // 2026-12-05].
     if let Some((c, at)) = held {
         s.what(c);
@@ -121,10 +120,11 @@ fn var(v: &VarSig, s: &mut Sides) {
         was,
         public,
         held,
+        persist,
     } = v;
-    s.what(&(name, ty, audience, init, was, public));
+    s.what(&(name, ty, audience, init, was, public, persist));
     s.place(name_range);
-    // The component a var keeps (`var hill: Zone?`) [M1].
+    // The unit a var keeps (`var hill: Zone?`) [M1].
     if let Some((c, at)) = held {
         s.what(c);
         s.place(at);
@@ -178,11 +178,11 @@ fn need(n: &NeedSig, s: &mut Sides) {
     let NeedSig {
         name,
         name_range,
-        component,
-        component_range,
+        unit,
+        unit_range,
     } = n;
-    s.what(&(name, component));
-    s.place(&(name_range, component_range));
+    s.what(&(name, unit));
+    s.place(&(name_range, unit_range));
 }
 
 fn event(e: &EventDecl, s: &mut Sides) {
@@ -195,7 +195,7 @@ fn event(e: &EventDecl, s: &mut Sides) {
     } = e;
     s.what(&(name, public, params));
     if let Some(a) = synced {
-        s.what(&format!("sync {a:?}"));
+        s.what(&format!("replicated {a:?}"));
     }
     s.place(name_range);
 }
@@ -224,7 +224,7 @@ fn function(f: &FnSig, s: &mut Sides) {
         getter,
         held,
         rest,
-        predictable,
+        marks,
     } = f;
     // An `internal fn` is said only when it is one, so every other function's
     // shape is what it was.
@@ -242,7 +242,7 @@ fn function(f: &FnSig, s: &mut Sides) {
         acts,
     ));
     s.what(&(waits, waits_itself, calls, of_handler, params.len(), rest));
-    s.what(&(default_of, timer, getter, held, predictable));
+    s.what(&(default_of, timer, getter, held, marks));
     s.place(&(name_range, ret_range, wait_at));
     for p in params {
         param(p, s);
@@ -258,19 +258,28 @@ fn handler(h: &HandlerSig, s: &mut Sides) {
         params,
         qualified,
         member_index,
-        predicted,
+        rollback,
         action,
         source,
         every,
-        request,
-        block_timer,
+        interval,
+        call_name,
+        ext,
     } = h;
-    s.what(&(event, event_id, script, qualified, member_index, every));
-    s.what(request);
-    s.what(block_timer);
+    s.what(&(
+        event,
+        event_id,
+        script,
+        qualified,
+        member_index,
+        every,
+        interval,
+    ));
+    s.what(call_name);
+    ext.shape(&mut s.what, &mut s.places);
     s.what(source);
-    s.what(&(predicted.is_some(), action, params.len()));
-    s.place(&(event_range, predicted));
+    s.what(&(rollback.is_some(), action, params.len()));
+    s.place(&(event_range, rollback));
     for p in params {
         param(p, s);
     }
@@ -283,15 +292,17 @@ fn upgrade(u: &UpgradeSig, s: &mut Sides) {
         keyword_range,
         member_index,
         old_fields,
+        old_unread,
         // What the body reads: its own text, which keys it.
         reads: _,
+        again,
     } = u;
-    s.what(&(old, member_index, old_fields));
+    s.what(&(old, member_index, old_fields, old_unread, again));
     s.place(&(old_range, keyword_range));
 }
 
-fn component(c: &ComponentSig, s: &mut Sides) {
-    let ComponentSig {
+fn unit(c: &UnitSig, s: &mut Sides) {
+    let UnitSig {
         name,
         name_range,
         file,
@@ -303,39 +314,45 @@ fn component(c: &ComponentSig, s: &mut Sides) {
         handlers,
         upgrade: up,
         holder,
-        client,
+        local_side,
+        side,
         offers,
         // Read only by the mod's own check, which its file's text reruns.
         unknown_offers: _,
-        block,
-        item,
-        brains,
-        hooks,
-        brain_events,
+        ext,
         public,
         foreign,
         internal_fns,
-        gizmo_for,
+        for_type,
         glue_for,
         consts,
     } = c;
-    // An item's merge rules and `Carried` [items-1]: said only for an item.
-    if let Some(item) = item {
-        s.what(&(item.carried, &item.merge));
-        s.place(&item.keyword);
+    // The host's kind data (an item's merge rules and `Carried` [items-1], a block's
+    // definition, what Manifold's brain files name of it [H2]): said only when the
+    // host keeps some.
+    if !ext.is_empty() {
+        ext.shape(&mut s.what, &mut s.places);
     }
-    s.what(&(name, file, holder, client.is_some(), up.is_some(), foreign));
+    s.what(&(
+        name,
+        file,
+        holder,
+        side,
+        local_side.is_some(),
+        up.is_some(),
+        foreign,
+    ));
     // A dependency's `internal fn`s: said only when it has some.
     if !internal_fns.is_empty() {
         s.what(internal_fns);
     }
-    // A gizmo's component [E5]: said only for a gizmo, so every other shape is what
-    // it was.
-    if let Some((target, at)) = gizmo_for {
+    // The type a `for` declaration is for (a gizmo's unit [E5]): said only for
+    // one, so every other shape is what it was.
+    if let Some((target, at)) = for_type {
         s.what(target);
         s.place(at);
     }
-    // A glue mod's dependency component and the traits it offers for it
+    // A glue mod's dependency unit and the traits it offers for it
     // [crossmod-1 G]: said only for a glue.
     if let Some(g) = glue_for {
         s.what(&(
@@ -345,35 +362,12 @@ fn component(c: &ComponentSig, s: &mut Sides) {
         ));
         s.place(&(g.at, g.traits.iter().map(|(_, at)| *at).collect::<Vec<_>>()));
     }
-    // What brain files name of it: which brains are its, and each hook's place
-    // and shape [H2].
-    s.what(&(brains, hooks, public));
-    // The events a brain hears [H6]: said only when there are some, so every
-    // other shape is what it was.
-    if !brain_events.is_empty() {
-        s.what(brain_events);
-    }
-    // A block's definition: what it declares, and where each part is written.
-    if let Some(b) = block {
-        s.place(&b.keyword);
-        if let Some(d) = &b.def {
-            s.what(&(&d.key, &d.file, &d.traits, d.has_properties, d.needs_comma));
-            s.place(&(d.key_range, d.add_at));
-            for p in &d.properties {
-                s.what(&(&p.name, &p.kind, &p.default));
-                s.place(&p.range);
-            }
-            for v in &d.settings {
-                s.what(&(&v.name, &v.value));
-                s.place(&(v.name_range, v.value_range));
-            }
-        }
-    }
+    s.what(public);
     s.what(&offers.iter().map(|(t, _)| *t).collect::<Vec<_>>());
     s.place(&offers.iter().map(|(_, at)| *at).collect::<Vec<_>>());
     s.what(&(vars.len(), settings.len(), needs.len(), events.len()));
     s.what(&(fns.len(), handlers.len()));
-    s.place(&(name_range, client));
+    s.place(&(name_range, local_side));
     vars.iter().for_each(|v| var(v, s));
     settings.iter().for_each(|x| setting(x, s));
     // A file's top-level constants [D4]: said only when there are some, so every
@@ -420,9 +414,9 @@ fn trait_sig(t: &TraitSig, s: &mut Sides) {
         public,
         file,
         name_range,
-        data_held,
+        kind,
     } = t;
-    s.what(&(name, events, public, file, fns.len(), data_held));
+    s.what(&(name, events, public, file, fns.len(), kind));
     s.place(name_range);
     for f in fns {
         let TraitFn {
@@ -449,12 +443,15 @@ pub fn host(prelude: &HostPrelude) -> Key {
         members,
         events,
         globals,
-        server_assets,
+        authority_assets,
+        surface,
+        limits,
         // What a mod's build adds: none of the host's own.
         module: _,
         deps: _,
+        no_interface: _,
         optional: _,
-        amount_names: _,
+        conserved_names: _,
         case_were: _,
         struct_were: _,
         origins: _,
@@ -474,13 +471,13 @@ pub fn host(prelude: &HostPrelude) -> Key {
         // A mod's own and its dependencies' ([`types`]).
         data_kinds: _,
         dep_data_kinds: _,
-        component_keys: _,
-        screens: _,
+        unit_keys: _,
+        views: _,
         key_namespaces: _,
         aliases: _,
         text_per_reader,
         imports: _,
-        dep_components: _,
+        dep_units: _,
         dep_viewers: _,
         data_scripts: _,
         scripts_offered: _,
@@ -488,7 +485,7 @@ pub fn host(prelude: &HostPrelude) -> Key {
     // These hold no source positions of the mod, and their `Debug` text names every
     // field they have.
     key(&format!(
-        "{types:?}{members:?}{events:?}{globals:?}{server_assets:?}{text_per_reader}"
+        "{types:?}{members:?}{events:?}{globals:?}{authority_assets:?}{text_per_reader}{surface:?}{limits:?}"
     ))
 }
 
@@ -504,11 +501,15 @@ pub fn types(prelude: &HostPrelude, host: Key, s: &mut Sides) {
         members,
         events,
         globals,
-        server_assets: _,
+        authority_assets: _,
+        // The host's words and limits: hashed in [`host`].
+        surface: _,
+        limits: _,
         module,
         deps,
+        no_interface,
         optional,
-        amount_names,
+        conserved_names,
         case_were,
         struct_were,
         origins,
@@ -526,13 +527,13 @@ pub fn types(prelude: &HostPrelude, host: Key, s: &mut Sides) {
         case_sums,
         data_kinds,
         dep_data_kinds,
-        component_keys,
-        screens,
+        unit_keys,
+        views,
         key_namespaces,
         aliases,
         text_per_reader: _,
         imports,
-        dep_components,
+        dep_units,
         dep_viewers,
         data_scripts,
         scripts_offered,
@@ -544,21 +545,21 @@ pub fn types(prelude: &HostPrelude, host: Key, s: &mut Sides) {
     // is a warning [X6].
     s.what(&(
         module,
-        (deps, optional),
-        amount_names,
+        (deps, no_interface, optional),
+        conserved_names,
         origins,
         publics,
         deprecated,
         clashes,
         shadowed,
-        component_keys,
-        screens,
+        unit_keys,
+        views,
         key_namespaces,
         // And a dependency's `sync(viewers)` vars: which screens client code opens
         // [A5].
         (
             imports,
-            dep_components,
+            dep_units,
             data_scripts,
             scripts_offered,
             dep_viewers,
@@ -646,7 +647,7 @@ pub fn types(prelude: &HostPrelude, host: Key, s: &mut Sides) {
 }
 
 /// Everything a body's check reads of the mod besides its own text.
-pub fn components(all: &[ComponentSig], s: &mut Sides) {
+pub fn units(all: &[UnitSig], s: &mut Sides) {
     s.what(&all.len());
-    all.iter().for_each(|c| component(c, s));
+    all.iter().for_each(|c| unit(c, s));
 }

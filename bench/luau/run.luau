@@ -1,4 +1,4 @@
--- The speed benchmark's Luau rows (docs/performance.md): lua/kernels.lua, which Luau
+-- The speed benchmark's Luau rows (patina-manifold's docs/performance.md): lua/kernels.lua, which Luau
 -- runs as it is (Luau has `//`, and its numbers are doubles, exact to 2^53, past every
 -- value these kernels make). The Luau CLI has no `io` and no `os.getenv`, so the
 -- warm-up and measured counts and the row's name come as arguments, and each kernel
@@ -7,7 +7,7 @@
 --   luau -O2 luau/run.luau -a <warm> <runs> luau
 --   luau -O2 --codegen luau/run.luau -a <warm> <runs> luau-codegen
 --
--- Not yet run: Luau is not installed on the benchmark machine (docs/performance.md,
+-- Not yet run: Luau is not installed on the benchmark machine (patina-manifold's docs/performance.md,
 -- "Not measured").
 
 local warmArg, runsArg, langArg = ...

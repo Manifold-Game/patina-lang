@@ -1,8 +1,0 @@
-// X3: beltworks' conveyor, which has never heard of Freezable; a glue mod offers it. Written out whole from examples/decisions/X3/01-trait-offered-with-name-used-like-a-component.decided.pta.
-
-pub component Conveyor {
-    pub var speed = 2
-
-    pub fn stop() { speed = 0 }
-    pub fn run() { speed = 2 }
-}

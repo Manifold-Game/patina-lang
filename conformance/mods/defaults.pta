@@ -1,0 +1,50 @@
+// A trait's default runs in the trait's mod, whoever offers it: an offerer of
+// another mod that leaves a function out serves nothing for it, and the host runs
+// the trait's mod's default with the offering thing as its receiver. A bare call
+// of the trait's function in a default reaches the offerer's own, where it has one
+// (`Crate.twice`). The trait's mod calling a default of its own on another mod's
+// thing runs it itself, since the host can't call back into it.
+// run: call gauge::Gauge.check
+// mod shapes
+pub trait Shape {
+    fn area() -> int
+    fn twice() -> int => area() * 2
+    fn quad() -> int => twice() * 2
+}
+
+pub actor Disc: Shape {
+    fn area() -> int => 1
+}
+
+pub actor Ruler {
+    pub fn measure() -> int {
+        var sum = 0
+        for s in world.all(Shape) {
+            sum += s.quad()
+        }
+        return sum
+    }
+}
+// mod shop uses shapes
+pub actor Tile: Shape {
+    fn area() -> int => 3
+}
+
+pub actor Crate: Shape {
+    fn area() -> int => 5
+    fn twice() -> int => 100
+}
+// mod gauge uses shapes
+actor Gauge {
+    needs ruler: Ruler
+
+    fn check() -> int {
+        var sum = 0
+        for s in world.all(Shape) {
+            let q = s.quad()
+            print("quad {q}")
+            sum += q
+        }
+        return sum + ruler.measure()
+    }
+}

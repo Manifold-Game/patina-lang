@@ -270,7 +270,9 @@ impl Server {
                 Ok(self
                     .with_analysis(&uri, out, |s, a, path, rel| {
                         let text = &s.docs[&uri].text;
-                        let hover = if rel.ends_with(".ron") {
+                        let hover = if rel.ends_with(".ron") && s.mods.data_file_is_own(a, rel) {
+                            s.mods.data_hover(a, rel, text, offset)
+                        } else if rel.ends_with(".ron") {
                             data::hover(a, rel, text, offset)
                         } else {
                             nav::hover(a, rel, text, offset, &mut |m| s.mods.version_of(path, m))
@@ -283,7 +285,9 @@ impl Server {
                 let (uri, offset) = self.at(params)?;
                 let found = self.with_analysis(&uri, out, |s, a, root, rel| {
                     let text = &s.docs[&uri].text;
-                    let place = if rel.ends_with(".ron") {
+                    let place = if rel.ends_with(".ron") && s.mods.data_file_is_own(a, rel) {
+                        s.mods.data_definition(a, rel, text, offset)
+                    } else if rel.ends_with(".ron") {
                         data::definition(a, rel, text, offset)
                     } else {
                         nav::definition(a, rel, text, offset)
@@ -859,10 +863,10 @@ impl Server {
         match place {
             Place::Mod(file, range) => self.location(&root.join(file), range),
             Place::Prelude(decl) => {
-                let text = self.mods.prelude_text(root)?;
-                let tree = patina_syntax::parse_file(&text).tree;
+                let prelude = self.mods.prelude(root)?;
+                let tree = patina_syntax::parse_file(&prelude.text).tree;
                 let range = nav::find_decl(&tree, &decl)?;
-                self.kept("manifold.pta", &text, range)
+                self.kept(&prelude.name, &prelude.text, range)
             }
             Place::Dep(module, decl) => {
                 if let Some(dir) = self.mods.folder_of(root, &module) {
@@ -961,7 +965,11 @@ impl Server {
         if rel.ends_with(".ron") {
             self.refresh(&root, out);
             let a = self.roots.get(&root)?.analysis.clone()?;
-            let (from, items) = data::completion(&a, &rel, &text, offset)?;
+            let (from, items) = if self.mods.data_file_is_own(&a, &rel) {
+                self.mods.data_completion(&a, &rel, &text, offset)?
+            } else {
+                data::completion(&a, &rel, &text, offset)?
+            };
             let range =
                 Lines::new(&text).range_json(patina_syntax::TextRange::new(from, offset), self.enc);
             return Some(complete::items_json(&items, range));
@@ -981,8 +989,14 @@ impl Server {
                             self.probe(&root, &path, &rel, &text, recv, (recv.1, offset))?;
                         // What the code at the cursor may call: a brush's or a
                         // gizmo's own members there, and no others [E1].
-                        let holder = complete::holder_at(&a, &rel, offset);
-                        (from, complete::members(&probed, ty, holder))
+                        let code = complete::unit_at(&a, &rel, offset);
+                        let mut items = complete::members(&probed, ty, code);
+                        // A keyed data type's members beyond the core's are the
+                        // host's (Manifold's block read as a kind) [B6].
+                        if let patina_sema::Ty::Keyed(key) = ty {
+                            items.extend(self.mods.keyed_members(&probed, &key));
+                        }
+                        (from, items)
                     }
                 }
             }
@@ -1113,8 +1127,8 @@ fn doc_uri(params: &Value) -> Result<String, (i64, String)> {
 fn rel_path(root: &Path, path: &Path) -> Option<String> {
     let rel = path.strip_prefix(root).ok()?;
     Some(
-        rel.components()
-            .map(|c| c.as_os_str().to_string_lossy())
+        rel.iter()
+            .map(|c| c.to_string_lossy())
             .collect::<Vec<_>>()
             .join("/"),
     )

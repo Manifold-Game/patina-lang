@@ -1,0 +1,62 @@
+// The net host's prelude: what a mod's scripts can call. Each `host fn` with a key is
+// a function of `wit/net.wit`, named by `host.json`.
+
+host type Log: unit
+host let log: Log = "net:log"
+// Write one line to the host's log.
+host fn Log.line(msg: string) = "Log.line"
+// Keep the log's lines from now on. The net host hasn't built it yet: it names no
+// function, so a call of it fails the run.
+host fn Log.keep()
+
+host type Clock: unit
+host let clock: Clock = "net:clock"
+// The beat the host is on: 0 before the first, then 1, 2, …
+host fn Clock.now() -> int = "Clock.now"
+
+// How bright a node is lit. The host only sets it: a script can't read it back.
+host set Node.glow: float = "Node.glow"
+
+// A place, its axes as distances.
+host type Vec3: vec3
+host let Vec3.east: Vec3 = "net:vec.east"
+host let Vec3.up: Vec3 = "net:vec.up"
+
+// The world the mods run in.
+host type World: unit
+host let world: World = "net:world"
+
+// The mod's tables of records, read: `data.all(Step)`.
+host type Data: unit
+host let data: Data = "net:data"
+
+// What a mod's assets can be: an input action a player presses, a sound and an
+// image. A mod's catalogue says which of its keys is which.
+host type Action: asset(action)
+host type Sound: asset(sound)
+host type Image: asset(image)
+
+// A kind of crew: a group of peers that a crew-kind file declares. A var shared
+// with a crew (`shared(Watch) var`) names a part whose key is one.
+host type CrewKind: asset(crew_kind)
+
+// One crew of peers. A setting holds one by its lasting id, as it holds an anchor,
+// but no editor places a crew (`host.json`'s `types.roles.group`).
+host type Crew: placed
+
+// A spot an editor marks in the world: a setting holds one the editor gives.
+host type Anchor: placed
+
+// Numbers the host counts out in batches: `Batch.mint(3, reason: "start")`.
+host type Batch: unit
+host fn Batch.mint(count: int, reason: string) -> int = "Batch.mint"
+
+// A curve a struct offers the host, which runs it on the local machines: the host
+// takes one as 16 bytes at most (`host.json`'s `types.traits`).
+value trait Tween {
+    fn at(t: float) -> float
+}
+
+// A peer pressed an input action, or let it go: `on press(@game:jump)`.
+host event press(action: Action) = "net:press"
+host event release(action: Action) = "net:release"

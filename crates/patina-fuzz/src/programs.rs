@@ -1,11 +1,11 @@
 //! Well-typed programs, and what they must give.
 //!
-//! [`program`] writes a mod of one component whose `go()` computes with ints,
+//! [`program`] writes a mod of one unit whose `go()` computes with ints,
 //! floats, bools, quantities (time, distance, speed), lists, maps, optionals, a
 //! struct and an enum, through `let` and `var`, `if`, `match`, `for` over ranges,
 //! lists and maps, `while` with `break` and `continue`, closures, the maths
 //! functions, functions of its own and functions that `fail` (handled with `??`,
-//! `match` and `try`, their work undone), and leaves its answers in the component's
+//! `match` and `try`, their work undone), and leaves its answers in the unit's
 //! vars. [`Program::expected`] is the oracle: the same program evaluated in Rust as
 //! the language reference says (docs/reference/expressions.md, statements.md,
 //! types.md), the maths by `libm`, the engine's deterministic maths.
@@ -140,7 +140,7 @@ pub enum E {
     /// A maths function of plain floats: `sqrt`, `exp`, `ln`, `pow`, and `sin`, `cos`,
     /// `tan` of `x * 1rad`, `asin`, `acos`, `atan`, `atan2` divided by `1rad`.
     Maths(&'static str, Vec<E>),
-    /// A function of the component's, by its index: `h0(a, b: c)`.
+    /// A function of the unit's, by its index: `h0(a, b: c)`.
     Call(usize, Vec<E>),
     /// A failing function's call with `?? d`.
     FailOr(usize, Vec<E>, Box<E>),
@@ -232,7 +232,7 @@ pub enum S {
     Return,
 }
 
-/// A function of the component: `fn h0(a: int, b: float) -> int`, maybe `fails
+/// A function of the unit: `fn h0(a: int, b: float) -> int`, maybe `fails
 /// Oops`, its body, and what it returns.
 #[derive(Clone, Debug)]
 pub struct Func {
@@ -242,7 +242,7 @@ pub struct Func {
     pub ret: E,
 }
 
-/// A component var the answers are left in.
+/// A unit var the answers are left in.
 #[derive(Clone, Debug)]
 pub struct Out {
     pub name: String,
@@ -492,8 +492,11 @@ fn stmt(out: &mut String, s: &S, d: usize) {
     }
 }
 
-/// The component's name.
+/// The unit's name.
 pub const COMPONENT: &str = "L";
+
+/// The declaration word of the unit the program is (the toy host's `actor`).
+pub const KIND: &str = "actor";
 
 impl Program {
     /// The program as a Patina script.
@@ -501,7 +504,7 @@ impl Program {
         FUNCS.with(|f| *f.borrow_mut() = self.funcs.clone());
         let mut out = String::new();
         out += "enum Kind { p, q, r }\n\nenum Oops { bad, worse }\n\nstruct Pt {\n    a: int\n    b: float\n}\n\n";
-        let _ = writeln!(out, "component {COMPONENT} {{");
+        let _ = writeln!(out, "{KIND} {COMPONENT} {{");
         for o in &self.outs {
             let zero = match o.ty {
                 Ty::Int => "0",
@@ -554,7 +557,7 @@ struct Gen<'r> {
     /// Generating function `Some(i)`'s body; `None` for `go`.
     func: Option<usize>,
     /// A closure's parameter is in scope: nothing but a pure value may be written
-    /// (no calls of the component's functions).
+    /// (no calls of the unit's functions).
     in_closure: bool,
     /// The function being generated fails (`try` may stand in it).
     fails_now: bool,
@@ -606,7 +609,7 @@ impl Gen<'_> {
             .filter(|n| n.ty == ty)
             .cloned()
             .collect();
-        // The component's vars are names too.
+        // The unit's vars are names too.
         out.extend(self.outs.iter().filter(|o| o.ty == ty).map(|o| Name {
             name: o.name.clone(),
             ty,

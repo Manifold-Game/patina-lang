@@ -1,2 +1,0 @@
-count_down()     // returns at once
-play_round()     // starts during the countdown

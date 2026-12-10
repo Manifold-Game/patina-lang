@@ -1,3 +1,0 @@
-# What a build leaves beside mod.toml (the e2e test builds a copy in a temp folder).
-*.component.wasm
-contract.toml

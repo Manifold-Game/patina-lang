@@ -1,0 +1,40 @@
+// A call through a trait reaches whichever mod's unit offers it: the mod's own
+// unit straight, another mod's through the host, even one that doesn't depend on
+// the caller's mod.
+// run: call lamps::Panel.count
+// mod lamps
+pub trait Glows {
+    fn glow(power: int) -> int acts
+}
+
+pub actor Lamp: Glows {
+    var lit = 0
+
+    fn glow(power: int) -> int acts {
+        lit += power
+        return lit
+    }
+}
+
+actor Panel {
+    fn count() -> int {
+        var sum = 0
+        for g in world.all(Glows) {
+            sum += g.glow(2)
+        }
+        for g in world.all(Glows) {
+            sum += g.glow(1)
+        }
+        return sum
+    }
+}
+// mod bulbs uses lamps
+pub actor Bulb: Glows {
+    var lit = 10
+
+    fn glow(power: int) -> int acts {
+        lit += power * 3
+        print("bulb glows {lit}")
+        return lit
+    }
+}

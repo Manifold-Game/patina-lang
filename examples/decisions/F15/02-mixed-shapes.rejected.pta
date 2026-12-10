@@ -1,7 +1,0 @@
-match hit {
-    Player => hit.Effects.apply(slow, for: 2s)
-    none => {
-        caster.tell("Nothing in range.")
-        return
-    }
-}

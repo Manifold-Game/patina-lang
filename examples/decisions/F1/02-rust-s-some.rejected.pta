@@ -1,1 +1,0 @@
-if let Some(target) = caster.entity_within(range) { … }

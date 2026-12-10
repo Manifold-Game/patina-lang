@@ -1,0 +1,20 @@
+// A task cancelled before its first lines run never runs them.
+// run: ticks 3
+
+actor Starter {
+    var ran = 0
+
+    fn work() {
+        ran += 1
+        print("work ran")
+        wait 0.1s
+        print("work went on")
+    }
+
+    on start {
+        let t = start work()
+        t.cancel()
+        print("cancelled at once, ran {ran}")
+        start work()
+    }
+}

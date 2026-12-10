@@ -1,0 +1,15 @@
+// Finding carriers: every actor stands on the toy's one spot, at the origin.
+// `world.all(Unit)` finds the spots a unit's actors stand on (`guest.find.all`),
+// and `world.all(Unit, within:, of:)` those within a distance of a place
+// (`guest.find.near`), here five metres from the origin.
+// run: call Finder.go
+
+actor Finder {
+    fn go() -> int {
+        let every = world.all(Finder)
+        let close = world.all(Finder, within: 5m, of: .east * 3m + .up * 4m)
+        let far = world.all(Finder, within: 4m, of: .east * 3m + .up * 4m)
+        print("every {every.count}, within 5m {close.count}, within 4m {far.count}")
+        return every.count + close.count + far.count
+    }
+}

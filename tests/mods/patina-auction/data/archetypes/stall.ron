@@ -1,8 +1,0 @@
-// A market stall carrying the auction house: requests are about an entity, and a
-// player sends one to a stall near them (open question 13). Saved with the world.
-Archetype(id: "patina-auction:stall", persistence: Saved,
-    components: {
-        "manifold-sim:position": (),
-        "patina-auction:auction_house": (),
-        "patina-auction:auction_house--public": (),
-    })

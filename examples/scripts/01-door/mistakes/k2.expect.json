@@ -1,7 +1,0 @@
-{
-  "line": 9,
-  "token": "player",
-  "message": "`player` could be any entity, but this block calls `player.tell` and `player.inventory`, which only players have.",
-  "help": "Add `: Player` so this block only runs when a player uses the door.",
-  "fix": "Add : Player"
-}

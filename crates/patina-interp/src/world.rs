@@ -1,7 +1,7 @@
 //! A world for lowered Patina code with no backend: one entity carrying every
-//! component of the mod, the task runtime a function that waits calls
+//! unit of the mod, the task runtime a function that waits calls
 //! (`patina.task.*`), and a task system that resumes paused calls the way
-//! `patina-manifold`'s does (`tasks.rs`): a task's frames are handed over outermost
+//! the core task runtime does (`patina_link::tasks`): a task's frames are handed over outermost
 //! first, the function is called in mode 1 with zeroed arguments, the frames it pushes
 //! (innermost first) become the task's new stack, and status 1 means it paused again.
 //!
@@ -50,20 +50,34 @@ pub struct Task {
     pub cancelled: bool,
     /// It has not run since it was started.
     pub fresh: bool,
+    /// What it waits for of events, and the event that woke it.
+    pub events: crate::waits::TaskEvents,
 }
 
 /// A host function a test scripts: the binding's name (`Player.tell`), its
 /// arguments and the memory; `None` leaves the default (zeros).
 pub type HostHook = Box<dyn FnMut(&str, &[Val], &mut Memory) -> Option<Vec<Val>>>;
 
-/// Whether the entity with a handle carries a component of the mod, by its name.
+/// Says whether the host refuses a call of one of its members ([`Stub::refusals`]):
+/// the member's name and values, then the host's reason when it refuses, none when
+/// it lets the call go to [`Stub::hook`].
+pub type RefusalHook = Box<dyn FnMut(&str, &[Val], &mut Memory) -> Option<String>>;
+
+/// Answers an op on a conserved value in place of the world's own cells
+/// ([`Stub::ledger`]): the op, its values (as [`patina_ir::Inst::Conserved`] lists
+/// them) and the memory its text is in; what it gives, or its trap.
+pub type LedgerHook =
+    Box<dyn FnMut(&patina_ir::ConservedOp, &[Val], &Memory) -> Result<Vec<Val>, Trap>>;
+
+/// Whether the entity with a handle carries a unit of the mod, by its name.
 pub type HasHook = Box<dyn FnMut(&str, i64) -> bool>;
 
 /// The player whose body the entity with a handle is: their peer and id
-/// (`patina.host.find_player`), by the handle.
+/// (the profile's narrowing entry, `types.narrow`), by the handle.
 pub type PlayersHook = Box<dyn FnMut(i64) -> Option<(i64, i64, i64)>>;
 
-/// The block a block's run is about, in a test [B2]: its properties by name, and
+/// The unit a run is about, in a test [B2]: values by name the host's own ops read
+/// and write through the test's [`Stub::ops`] (Manifold's block properties), and
 /// the draws `random(in:)` gives, in order (none: each draw is its range's low
 /// end) [T4].
 #[derive(Clone, Debug, Default)]
@@ -72,16 +86,16 @@ pub struct Cell {
     pub draws: std::collections::VecDeque<i64>,
 }
 
-/// Conserved amounts as the engine keeps them [O7]: what each cell of the one
+/// Conserved values as a host keeps them [O7]: what each cell of the one
 /// entity holds, by its path (`balance`, `listings/7`), and what runs hold, by
 /// handle (from 1). A run is balanced when it ends holding nothing.
 #[derive(Clone, Debug, Default)]
-pub struct Amounts {
+pub struct ConservedCells {
     pub cells: BTreeMap<String, i64>,
     pub held: Vec<Option<i64>>,
 }
 
-impl Amounts {
+impl ConservedCells {
     /// A value a run holds now: its handle.
     pub fn hold(&mut self, v: i64) -> i32 {
         self.held.push(Some(v));
@@ -109,15 +123,22 @@ impl Amounts {
     }
 }
 
-/// The host of a [`World`].
-pub struct Stub {
+/// A call of a function the module doesn't define and the stub doesn't know
+/// ([`Stub::calls`]): its name, its arguments, the memory and the heap's next free
+/// byte ([`alloc`] takes from it). `None` leaves it to the stub, which refuses it;
+/// else the call's results, or its trap.
+pub type CallHook<'h> =
+    Box<dyn FnMut(&str, &[Val], &mut Memory, &mut u32) -> Option<Result<Vec<Val>, Trap>> + 'h>;
+
+/// The host of a [`World`]. `'h` is what its [`Stub::calls`] hook may borrow.
+pub struct Stub<'h> {
     pub log: Vec<Event>,
     /// The world's tick and its rate.
     pub now: i64,
     pub rate: i64,
     /// The next free byte of the heap (a bump allocator; nothing is freed).
     pub heap: u32,
-    /// The frame table and each component's frame (address, size).
+    /// The frame table and each unit's frame (address, size).
     pub ctx: u32,
     pub frames: Vec<(u32, u32)>,
     saved: Vec<Vec<Vec<u8>>>,
@@ -129,27 +150,115 @@ pub struct Stub {
     wake: (i64, i32),
     /// Tasks `start` made that the world has not taken yet.
     pub spawned: Vec<Task>,
-    next_task: i64,
-    /// Whether this machine is the server (`server { }` runs).
-    pub server: bool,
-    /// Whether the entity with this handle carries the component.
+    /// How many of [`Stub::spawned`] there were at each open nested run's begin: a
+    /// task started inside a call that can fail joins its transaction, and is
+    /// dropped when it fails (`docs/decisions.md`, Failure).
+    start_marks: Vec<usize>,
+    /// The keys of the events the pause being built waits for.
+    pub(crate) waiting: Vec<i64>,
+    /// The event the task being resumed was woken by: its key, and where its bytes
+    /// are and how many, until its wait takes it.
+    pub(crate) woke: Option<(i64, u32, u32)>,
+    pub(crate) next_task: i64,
+    /// Whether this machine is the authority: a context block of the host's runs
+    /// (Manifold's `server { }`).
+    pub authority: bool,
+    /// The entries lowering calls around the host's context blocks
+    /// (`patina_host::surface::ContextEntries`), from the prelude's profile.
+    contexts: Vec<patina_host::surface::ContextEntries>,
+    /// The profile's entry that narrows a carrier ([`Stub::players`] answers it).
+    narrow: Option<String>,
+    /// Whether the entity with this handle carries the unit.
     pub has: HasHook,
     /// The player whose body the entity with this handle is: their peer and id
-    /// (`patina.host.find_player`); none by default.
+    /// (the profile's `types.narrow`); none by default.
     pub players: PlayersHook,
     /// The handle of another entity a paused call kept, by its lasting id; `None`
     /// (and no hook) is an entity that is gone.
     pub again: Option<Box<dyn FnMut(i64) -> Option<i64>>>,
     pub hook: Option<HostHook>,
-    pub amounts: Amounts,
-    /// The block a block's code runs for [B2].
+    /// Asked before [`Stub::hook`]: a host that may refuse a call of a member
+    /// (`"refuses": true`) says so here, and the run faults at the call's line with
+    /// what was refused and the host's reason, as the generic backend's glue reads a
+    /// refusal. None by default: no call is refused.
+    pub refusals: Option<RefusalHook>,
+    pub conserved: ConservedCells,
+    /// Answers the ops on conserved values instead of [`Stub::conserved`]: how a
+    /// host built on this world keeps them in its own ledger, with its own undo (the
+    /// nested runs' marks reach it through [`Stub::hook`]). None by default.
+    pub ledger: Option<LedgerHook>,
+    /// The unit a run's code is about: its values and draws [B2, T4].
     pub cell: Cell,
+    /// Answers the host's own ops ([`patina_ir::host_ops`]) beside `random(in:)`,
+    /// on the test's [`Cell`]: none answers none.
+    pub ops: Option<OpHook>,
     bindings: HashMap<BindingId, String>,
     /// The lines `print` wrote, each with its level (0 info, 1 warn, 2 error).
     pub printed: Vec<(u8, String)>,
+    /// Told each line `print` writes as it is written, with its level: how a host
+    /// built on this world keeps the lines in order with what its own members
+    /// write ([`Stub::hook`]). None by default.
+    pub on_print: Option<PrintHook>,
+    /// Answers a call of a function no one else does: how a host built on this world
+    /// gives a module what its own backend's link would (a call into another mod,
+    /// through the host). None by default.
+    pub calls: Option<CallHook<'h>>,
+    /// The handle of the one carrier this world's runs are about, which is also its
+    /// lasting id: what a host of many carriers sets, one world for each, as a
+    /// generic host's handle is its lasting id. None for [`HANDLE`] and [`ENTITY_ID`].
+    /// With it, a wait on another carrier's event waits for that carrier's signal
+    /// ([`patina_ir::carrier_event_key`]), as the generic backend's does.
+    pub carrier: Option<i64>,
+    /// Whether the host sends a carrier's gone notice (`guest.instances.gone`): a
+    /// wait on another carrier's event also waits for it
+    /// ([`patina_ir::carrier_gone_key`]), and the resume it makes finds that carrier
+    /// gone, as the generic backend's does. False by default.
+    pub gone: bool,
+    /// The keys of the dependencies' events this world's code waits for: a wait for
+    /// one waits for the signal the raising mod's run sends on the carrier it is
+    /// about ([`patina_ir::carrier_event_key`]: the entity named, else this world's
+    /// carrier, 0 on a host of singletons), as the generic backend's does. Empty
+    /// by default.
+    pub mod_waits: std::collections::BTreeSet<i64>,
 }
 
-fn alloc(heap: &mut u32, mem: &mut Memory, size: u32, align: u32) -> u32 {
+impl Stub<'_> {
+    /// The handle and the lasting id every run is about.
+    pub fn me(&self) -> (i64, i64) {
+        self.carrier.map_or((HANDLE, ENTITY_ID), |h| (h, h))
+    }
+
+    /// The key a pause waits on for event `key` about the entity of lasting id `on`:
+    /// that carrier's signal, when this world is one carrier of many and `on` is
+    /// another; else none, and the event's own.
+    /// A wait for a dependency's event ([`Stub::mod_waits`]) always waits for a
+    /// signal, on the carrier it is about.
+    fn carrier_key(&self, on: i64, key: i64) -> Option<i64> {
+        if self.mod_waits.contains(&(key & i64::MAX)) {
+            let own = self.carrier.unwrap_or(0);
+            let about = if on == 0 || self.carrier.is_none() {
+                own
+            } else {
+                on
+            };
+            return Some(patina_ir::carrier_event_key(about, key));
+        }
+        let h = self.carrier?;
+        (on != 0 && on != h).then(|| patina_ir::carrier_event_key(on, key))
+    }
+}
+
+/// A host's op a test answers ([`Stub::ops`]): the op, its values, the types of
+/// what it gives and the test's cell; `None` for an op it doesn't know.
+pub type OpHook =
+    Box<dyn FnMut(&patina_ir::HostOp, &[Val], &[ValTy], &mut Cell) -> Option<Vec<Val>>>;
+
+/// Told each line `print` writes, with its level ([`Stub::on_print`]).
+pub type PrintHook = Box<dyn FnMut(u8, &str)>;
+
+/// `size` bytes of `mem`'s heap, aligned to `align`, `heap` its next free byte: what a
+/// [`CallHook`] puts a value it hands the module in.
+pub fn alloc(heap: &mut u32, mem: &mut Memory, size: u32, align: u32) -> u32 {
     let a = align.max(1);
     let p = (*heap + a - 1) & !(a - 1);
     *heap = p + size;
@@ -157,7 +266,20 @@ fn alloc(heap: &mut u32, mem: &mut Memory, size: u32, align: u32) -> u32 {
     p
 }
 
-impl Stub {
+impl Stub<'_> {
+    /// `size` bytes of the heap, aligned to `align`.
+    pub(crate) fn alloc(&mut self, mem: &mut Memory, size: u32, align: u32) -> u32 {
+        alloc(&mut self.heap, mem, size, align)
+    }
+
+    /// `bytes` put on the heap: where they are. How a host hands the module a
+    /// value's bytes.
+    pub fn alloc_bytes(&mut self, mem: &mut Memory, bytes: &[u8]) -> u32 {
+        let p = alloc(&mut self.heap, mem, (bytes.len() as u32).max(1), 8);
+        mem.write(p, bytes).expect("room the heap just gave");
+        p
+    }
+
     fn event(&mut self, name: impl Into<String>, args: &[Val]) {
         self.log.push(Event {
             name: name.into(),
@@ -177,7 +299,7 @@ fn zeros(results: &[ValTy]) -> Vec<Val> {
     results.iter().map(|t| Val::zero(*t)).collect()
 }
 
-impl Host for Stub {
+impl Host for Stub<'_> {
     fn call(
         &mut self,
         mem: &mut Memory,
@@ -237,6 +359,18 @@ impl Host for Stub {
                 vals(vec![Val::I32(f.site as i32), Val::I32(p as i32)])
             }
             task_rt::PUSH_FRAME => {
+                // The call that would make one frame past the most fails the run, as
+                // the backend's task runtime fails it.
+                if self.frames_out.len() >= task_rt::MAX_FRAMES as usize {
+                    return Err(Trap::Fault {
+                        reason: format!(
+                            "calls that wait are nested too deep (at most {})",
+                            task_rt::MAX_FRAMES
+                        ),
+                        file: 0,
+                        line: 0,
+                    });
+                }
                 let bytes = mem
                     .read(args[3].i32() as u32, args[4].i32() as u32)?
                     .to_vec();
@@ -268,9 +402,14 @@ impl Host for Stub {
             // is of something gone.
             task_rt::AGAIN => {
                 let id = args[0].i64();
+                let (me, my_id) = self.me();
+                let gone_now = self.carrier.is_some()
+                    && self.gone
+                    && matches!(self.woke, Some((k, ..)) if k == patina_ir::carrier_gone_key(id));
                 let handle = match id {
                     0 => 0,
-                    ENTITY_ID => HANDLE,
+                    _ if gone_now => task_rt::GONE,
+                    id if id == my_id => me,
                     other => match self.again.as_mut().and_then(|f| f(other)) {
                         Some(h) => h,
                         None => task_rt::GONE,
@@ -280,12 +419,42 @@ impl Host for Stub {
             }
             // The one player here, as they were handed to the handler; anyone else
             // has left.
-            task_rt::PLAYER_AGAIN => {
+            task_rt::NARROWED_AGAIN => {
                 if [args[0], args[1]] == [PLAYER[1], PLAYER[2]] {
                     vals(vec![PLAYER[0], PLAYER[3], PLAYER[4]])
                 } else {
                     vals(vec![Val::I64(0), Val::I64(task_rt::GONE), Val::I64(0)])
                 }
+            }
+            task_rt::ON_EVENT => {
+                match self.carrier_key(args[0].i64(), args[1].i64()) {
+                    Some(k) => self.on_signal(k)?,
+                    None => self.on_event(args[1].i64())?,
+                }
+                vals(vec![])
+            }
+            task_rt::TAKE_EVENT => vals(match self.carrier_key(args[1].i64(), args[0].i64()) {
+                Some(k) => self.take_signal(k),
+                None => self.take_event(args[0].i64()),
+            }),
+            // The run in progress, on the one carrier this world is about.
+            patina_ir::RUN_HANDLE => vals(vec![Val::I64(self.me().0)]),
+            patina_ir::RUN_CTX => vals(vec![Val::I32(self.ctx as i32)]),
+            // A carrier's handle is its lasting id; one gone isn't listed here.
+            task_rt::GONE_ON if self.carrier.is_some() => {
+                if self.gone {
+                    self.on_signal(patina_ir::carrier_gone_key(args[0].i64()))?;
+                }
+                vals(vec![])
+            }
+            task_rt::ON_SIGNAL => {
+                self.on_signal(args[0].i64())?;
+                vals(vec![])
+            }
+            task_rt::TAKE_SIGNAL => vals(self.take_signal(args[0].i64())),
+            task_rt::EVENTS_CLEAR => {
+                self.waiting.clear();
+                vals(vec![])
             }
             task_rt::KEEP_INNER => {
                 for i in (self.cursor..self.frames_in.len()).rev() {
@@ -317,7 +486,7 @@ impl Host for Stub {
                 self.cursor = 0;
                 vals(vec![])
             }
-            lower::SPAWN => {
+            lower::START_TASK => {
                 let bytes = mem
                     .read(args[5].i32() as u32, args[6].i32() as u32)?
                     .to_vec();
@@ -335,6 +504,7 @@ impl Host for Stub {
                     every: false,
                     cancelled: false,
                     fresh: true,
+                    events: Default::default(),
                 });
                 self.event(name.clone(), &args[..5]);
                 vals(vec![Val::I64(id)])
@@ -356,11 +526,13 @@ impl Host for Stub {
                 }
                 vals(vec![])
             }
-            lower::SERVER_BEGIN => {
+            // A context block of the host's opens (Manifold's `server { }`): it runs
+            // on the authority, which this world is unless a test says otherwise.
+            n if self.contexts.iter().any(|c| c.begin == n) => {
                 self.event(name.clone(), args);
-                vals(vec![Val::I32(i32::from(self.server))])
+                vals(vec![Val::I32(i32::from(self.authority))])
             }
-            lower::SERVER_END | lower::UPGRADE_MARK => {
+            n if n == lower::UPGRADE_MARK || self.contexts.iter().any(|c| c.end == n) => {
                 self.event(name.clone(), args);
                 vals(vec![])
             }
@@ -373,11 +545,14 @@ impl Host for Stub {
                     .and_then(|l| l.parse().ok())
                     .unwrap_or(0);
                 let text = mem.read(args[0].i32() as u32, args[1].i32() as u32)?;
-                self.printed
-                    .push((level, String::from_utf8_lossy(text).into_owned()));
+                let line = String::from_utf8_lossy(text).into_owned();
+                if let Some(tell) = self.on_print.as_mut() {
+                    tell(level, &line);
+                }
+                self.printed.push((level, line));
                 vals(vec![])
             }
-            patina_ir::PLAYER_OF => {
+            n if self.narrow.as_deref() == Some(n) => {
                 self.event(name.clone(), args);
                 match (self.players)(args[0].i64()) {
                     Some((a, b, c)) => {
@@ -398,7 +573,13 @@ impl Host for Stub {
                 a.extend_from_slice(args);
                 Ok(Reply::Call(n["patina.remote.".len()..].to_string(), a))
             }
-            other => Err(Trap::Host(format!("no stub for `{other}`"))),
+            other => {
+                let heap = &mut self.heap;
+                match self.calls.as_mut().and_then(|f| f(other, args, mem, heap)) {
+                    Some(r) => r.map(Reply::Values),
+                    None => Err(Trap::Host(format!("no stub for `{other}`"))),
+                }
+            }
         }
     }
 
@@ -417,20 +598,32 @@ impl Host for Stub {
                     .cloned()
                     .unwrap_or_else(|| format!("{binding:?}"));
                 self.event(format!("host:{name}"), args);
+                if let Some(why) = self.refusals.as_mut().and_then(|r| r(&name, args, mem)) {
+                    // At the statement in progress: the machine places it.
+                    return Err(Trap::Fault {
+                        reason: format!("{}{why}", patina_ir::refused_words(&name)),
+                        file: 0,
+                        line: 0,
+                    });
+                }
                 let scripted = self.hook.as_mut().and_then(|h| h(&name, args, mem));
                 Ok(scripted.unwrap_or_else(|| zeros(results)))
             }
-            Inst::Emit {
-                component, event, ..
-            } => {
-                self.event(format!("emit:{component}.{event}"), args);
+            Inst::Emit { unit, event, .. } => {
+                self.event(format!("emit:{unit}.{event}"), args);
                 Ok(vec![])
             }
-            Inst::Amount { op, .. } => self.amount(mem, op, args),
-            Inst::World { op, .. } => self.world_op(op, args, results),
+            Inst::Conserved { op, .. } if self.ledger.is_some() => {
+                self.event(format!("conserved:{op:?}"), args);
+                let answer = self.ledger.as_mut().expect("the arm's guard");
+                answer(op, args, mem)
+            }
+            Inst::Conserved { op, .. } => self.conserved(mem, op, args),
+            Inst::HostOp { op, .. } => self.host_op(op, args, results),
             // A nested run's marks: a scripted host that keeps state of its own
             // hears them too, so a failed run undoes what it did there [A2].
             Inst::RunBegin => {
+                self.start_marks.push(self.spawned.len());
                 self.event("run_begin", args);
                 if let Some(h) = self.hook.as_mut() {
                     h("run_begin", args, mem);
@@ -438,6 +631,10 @@ impl Host for Stub {
                 Ok(vec![])
             }
             Inst::RunEnd { .. } => {
+                let mark = self.start_marks.pop().unwrap_or(0);
+                if args.first().is_some_and(|ok| ok.i32() == 0) {
+                    self.spawned.truncate(mark);
+                }
                 self.event("run_end", args);
                 if let Some(h) = self.hook.as_mut() {
                     h("run_end", args, mem);
@@ -449,41 +646,27 @@ impl Host for Stub {
     }
 }
 
-impl Stub {
-    /// An op on the world the run is in: the test's block, its draws [B2, T4].
-    fn world_op(
+impl Stub<'_> {
+    /// An op of the host's own ([`patina_ir::host_ops`]): the draws of the test's
+    /// unit [T4], and what the test's [`Stub::ops`] answers [B2]. Logged as
+    /// `op:<name> <fixed values>`.
+    fn host_op(
         &mut self,
-        op: &patina_ir::WorldInst,
+        op: &patina_ir::HostOp,
         args: &[Val],
         results: &[ValTy],
     ) -> Result<Vec<Val>, Trap> {
-        use patina_ir::WorldInst as W;
-        self.event(format!("world:{op:?}"), args);
-        Ok(match op {
-            W::GetProp { name } => {
-                let v = self.cell.props.get(name).copied().unwrap_or(0);
-                match results.first() {
-                    Some(ValTy::I32) => vec![Val::I32(v as i32)],
-                    _ => vec![Val::I64(v)],
-                }
-            }
-            W::PropOf { name, .. } => {
-                let v = self.cell.props.get(name).copied().unwrap_or(0);
-                match results.first() {
-                    Some(ValTy::I32) => vec![Val::I32(v as i32)],
-                    _ => vec![Val::I64(v)],
-                }
-            }
-            W::SetProp { name } => {
-                let v = match args.first() {
-                    Some(Val::I32(b)) => i64::from(*b),
-                    Some(v) => v.i64(),
-                    None => 0,
-                };
-                self.cell.props.insert(name.clone(), v);
-                vec![]
-            }
-            W::Random { .. } => {
+        use patina_ir::host_ops as H;
+        self.event(format!("op:{} {:?}", op.name, op.imm), args);
+        if let Some(answer) = self
+            .ops
+            .as_mut()
+            .and_then(|h| h(op, args, results, &mut self.cell))
+        {
+            return Ok(answer);
+        }
+        Ok(match op.name.as_str() {
+            H::RANDOM => {
                 let (lo, hi) = (args[0].i64(), args[1].i64());
                 let v = self.cell.draws.pop_front().unwrap_or(lo);
                 if v < lo || v > hi {
@@ -493,24 +676,25 @@ impl Stub {
                 }
                 vec![Val::I64(v)]
             }
+            other => return Err(Trap::Host(format!("no stub for the host op `{other}`"))),
         })
     }
 
-    /// An amount op, on the one entity's cells [O7]. A status is -1, or the case of
-    /// `AmountError` (`not_enough` 0).
-    fn amount(
+    /// An op on a conserved value, on the one entity's cells [O7]. A status is -1,
+    /// or the case of the prelude's error (`not_enough` 0).
+    fn conserved(
         &mut self,
         mem: &mut Memory,
-        op: &patina_ir::AmountInst,
+        op: &patina_ir::ConservedOp,
         args: &[Val],
     ) -> Result<Vec<Val>, Trap> {
-        use patina_ir::AmountInst as A;
-        self.event(format!("amount:{op:?}"), args);
+        use patina_ir::ConservedOp as A;
+        self.event(format!("conserved:{op:?}"), args);
         let path = |p: Val, n: Val| -> Result<String, Trap> {
             Ok(String::from_utf8_lossy(mem.read(p.i32() as u32, n.i32() as u32)?).into_owned())
         };
-        let a = &mut self.amounts;
-        let taken = |a: &mut Amounts, cell: String, count: i64| {
+        let a = &mut self.conserved;
+        let taken = |a: &mut ConservedCells, cell: String, count: i64| {
             let have = a.cells.get(&cell).copied().unwrap_or(0);
             if count < 0 || count > have {
                 return vec![Val::I32(0), Val::I32(0)];
@@ -596,7 +780,7 @@ pub enum Resumed {
 }
 
 pub struct World<'m> {
-    pub m: Machine<'m, Stub>,
+    pub m: Machine<'m, Stub<'m>>,
     pub mod_: &'m Compiled,
     pub tasks: Vec<Task>,
     /// What the world was told is wrong, as the engine's problems say it.
@@ -604,13 +788,17 @@ pub struct World<'m> {
 }
 
 impl<'m> World<'m> {
-    /// A world with one entity carrying every component, each var and setting at
+    /// A world with one entity carrying every unit, each var and setting at
     /// its starting value. Ticks are 20 a second.
     pub fn new(c: &'m Compiled) -> World<'m> {
         let mut bindings = HashMap::new();
         for m in c.prelude.all_members() {
-            let receiver = c.prelude_type_name(m.receiver);
-            bindings.insert(m.id, format!("{receiver}.{}", m.name));
+            // A global (`host let`) by its own name; a member after its receiver's.
+            let name = match m.receiver {
+                Ty::Unit => m.name.clone(),
+                r => format!("{}.{}", c.prelude_type_name(r), m.name),
+            };
+            bindings.insert(m.id, name);
         }
         let stub = Stub {
             log: Vec::new(),
@@ -626,23 +814,42 @@ impl<'m> World<'m> {
             cancelling: false,
             wake: (-1, 0),
             spawned: Vec::new(),
+            start_marks: Vec::new(),
+            waiting: Vec::new(),
+            woke: None,
             next_task: 0,
-            server: true,
+            authority: true,
+            contexts: c
+                .prelude
+                .surface
+                .contexts
+                .values()
+                .filter_map(|x| x.entries.clone())
+                .collect(),
+            narrow: c.prelude.surface.types.narrow.clone(),
             has: Box::new(|_, _| true),
             players: Box::new(|_| None),
             again: None,
             hook: None,
-            amounts: Amounts::default(),
+            refusals: None,
+            ledger: None,
+            conserved: ConservedCells::default(),
             cell: Cell::default(),
+            ops: None,
             bindings,
             printed: Vec::new(),
+            on_print: None,
+            calls: None,
+            carrier: None,
+            gone: false,
+            mod_waits: Default::default(),
         };
         let mut m = Machine::new(&c.module, stub);
         m.host.heap = m.heap_base();
         let ctx = alloc(
             &mut m.host.heap,
             &mut m.mem,
-            (c.components.len() as u32 * 4).max(4),
+            (c.units.len() as u32 * 4).max(4),
             8,
         );
         m.host.ctx = ctx;
@@ -652,7 +859,7 @@ impl<'m> World<'m> {
             tasks: Vec::new(),
             problems: Vec::new(),
         };
-        for (ci, comp) in c.components.iter().enumerate() {
+        for (ci, comp) in c.units.iter().enumerate() {
             let layout = &c.layouts[ci];
             let size = layout.size.max(8);
             let at = alloc(&mut w.m.host.heap, &mut w.m.mem, size, 8);
@@ -712,11 +919,10 @@ impl<'m> World<'m> {
             }
             // A struct setting: each field's values in turn.
             // A place setting: its three axes [A2].
-            Const::Struct(axes) if matches!(inner, Ty::Host(h) if h.repr == patina_sema::Repr::Point) => {
-                axes.iter()
-                    .flat_map(|c| self.const_vals(Ty::Distance, c))
-                    .collect()
-            }
+            Const::Struct(axes) if inner.is_float_vector() => axes
+                .iter()
+                .flat_map(|c| self.const_vals(Ty::Distance, c))
+                .collect(),
             Const::Struct(fields) => {
                 let Ty::Struct(st) = inner else {
                     panic!("a struct's type: {ty:?}")
@@ -798,9 +1004,9 @@ impl<'m> World<'m> {
         }
     }
 
-    fn slot(&self, component: &str, name: &str) -> (u32, Ty) {
-        let ci = self.mod_.component(component);
-        let comp = &self.mod_.components[ci];
+    fn slot(&self, unit: &str, name: &str) -> (u32, Ty) {
+        let ci = self.mod_.unit(unit);
+        let comp = &self.mod_.units[ci];
         let layout = &self.mod_.layouts[ci];
         let i = comp
             .vars
@@ -812,14 +1018,14 @@ impl<'m> World<'m> {
                     .position(|s| s.name == name)
                     .map(|j| layout.vars + j)
             })
-            .unwrap_or_else(|| panic!("`{component}` has no `{name}`"));
+            .unwrap_or_else(|| panic!("`{unit}` has no `{name}`"));
         let s = layout.slots[i];
         (self.m.host.frames[ci].0 + s.offset, s.ty)
     }
 
     /// A var's or setting's flat values.
-    pub fn var(&self, component: &str, name: &str) -> Vec<Val> {
-        let (at, ty) = self.slot(component, name);
+    pub fn var(&self, unit: &str, name: &str) -> Vec<Val> {
+        let (at, ty) = self.slot(unit, name);
         let mem = &self.m.mem;
         let cell = |t: ValTy, at: u32| {
             let mt = match t {
@@ -842,12 +1048,12 @@ impl<'m> World<'m> {
     }
 
     /// An int var.
-    pub fn int(&self, component: &str, name: &str) -> i64 {
-        self.var(component, name)[0].i64()
+    pub fn int(&self, unit: &str, name: &str) -> i64 {
+        self.var(unit, name)[0].i64()
     }
 
-    pub fn set_var(&mut self, component: &str, name: &str, vals: &[Val]) {
-        let (at, ty) = self.slot(component, name);
+    pub fn set_var(&mut self, unit: &str, name: &str, vals: &[Val]) {
+        let (at, ty) = self.slot(unit, name);
         self.store_slot(at, ty, vals);
     }
 
@@ -857,8 +1063,8 @@ impl<'m> World<'m> {
         let body = self.mod_.body(qualified);
         let mut a = vec![
             Val::I32(self.m.host.ctx as i32),
-            Val::I64(HANDLE),
-            Val::I64(ENTITY_ID),
+            Val::I64(self.m.host.me().0),
+            Val::I64(self.m.host.me().1),
         ];
         a.extend_from_slice(args);
         if body.resumable {
@@ -879,6 +1085,8 @@ impl<'m> World<'m> {
         h.frames_out.clear();
         h.cancelling = false;
         h.wake = (-1, 0);
+        h.waiting.clear();
+        h.woke = None;
         let out = self.call(qualified, args)?;
         if out.first() != Some(&Val::I32(1)) {
             return Ok(None);
@@ -886,14 +1094,17 @@ impl<'m> World<'m> {
         let h = &mut self.m.host;
         h.next_task += 1;
         let id = h.next_task;
-        self.tasks.push(Task {
+        let mut task = Task {
             id,
             stack: h.frames_out.drain(..).rev().collect(),
             wake_at: h.wake.0,
             every: h.wake.1 != 0,
             cancelled: false,
             fresh: false,
-        });
+            events: Default::default(),
+        };
+        h.keep_events(&mut task);
+        self.tasks.push(task);
         Ok(Some(id))
     }
 
@@ -904,7 +1115,9 @@ impl<'m> World<'m> {
             .iter()
             .position(|t| t.id == id)
             .unwrap_or_else(|| panic!("no task {id}"));
-        let task = self.tasks[at].clone();
+        let mut task = self.tasks[at].clone();
+        self.m.host.begin_events(&mut self.m.mem, &mut task)?;
+        self.tasks[at].events.woke = None;
         let outer = task.stack.first().expect("a frame").function;
         let body = self
             .mod_
@@ -921,8 +1134,8 @@ impl<'m> World<'m> {
         h.wake = (-1, 0);
         let mut args = vec![
             Val::I32(h.ctx as i32),
-            Val::I64(HANDLE),
-            Val::I64(ENTITY_ID),
+            Val::I64(h.me().0),
+            Val::I64(h.me().1),
         ];
         args.extend(
             f.params[3..f.params.len() - 1]
@@ -941,6 +1154,7 @@ impl<'m> World<'m> {
                 t.wake_at = h.wake.0;
                 t.every = h.wake.1 != 0;
                 t.fresh = false;
+                h.keep_events(t);
                 Resumed::Paused
             }
             2 => {
@@ -963,7 +1177,13 @@ impl<'m> World<'m> {
         let due: Vec<i64> = self
             .tasks
             .iter()
-            .filter(|t| t.fresh || t.cancelled || t.every || (t.wake_at >= 0 && now >= t.wake_at))
+            .filter(|t| {
+                t.fresh
+                    || t.cancelled
+                    || t.every
+                    || t.events.woke.is_some()
+                    || (t.wake_at >= 0 && now >= t.wake_at)
+            })
             .map(|t| t.id)
             .collect();
         for id in due {
@@ -1035,7 +1255,6 @@ impl Compiled {
     fn prelude_type_name(&self, ty: Ty) -> String {
         match ty {
             Ty::Host(h) => self.prelude.type_name(h.id),
-            Ty::Unit => "world".into(),
             other => other.to_string(),
         }
     }
@@ -1119,10 +1338,8 @@ impl World<'_> {
             }
             Ty::Opt(t) => self.target_of(*t, v),
             // A player is their body.
-            Ty::Player => Target::Entity(v[3].i64()),
-            Ty::Host(h) if h.repr == Repr::Point => {
-                Target::Position([v[0].f64(), v[1].f64(), v[2].f64()])
-            }
+            t if t.is_narrowed() => Target::Entity(v[3].i64()),
+            t if t.is_float_vector() => Target::Position([v[0].f64(), v[1].f64(), v[2].f64()]),
             // A placed thing, by its lasting id: its entity now.
             Ty::Host(h) if h.repr == Repr::Placed => match v[0].i64() {
                 0 => Target::None,
@@ -1234,8 +1451,8 @@ impl World<'_> {
         h.wake = (-1, 0);
         let mut args = vec![
             Val::I32(h.ctx as i32),
-            Val::I64(HANDLE),
-            Val::I64(ENTITY_ID),
+            Val::I64(h.me().0),
+            Val::I64(h.me().1),
         ];
         args.extend(
             f.params[3..f.params.len() - 1]

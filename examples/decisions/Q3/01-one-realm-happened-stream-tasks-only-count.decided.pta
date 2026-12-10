@@ -1,9 +1,0 @@
-on realm.happened(player: Player, what: Happened) { … }   // the questbook listens once
-
-fn counts(what: Happened) -> int => match what {
-    .picked_up(kind, amount) where kind == item => amount
-    else => 0
-}
-fn on_open(player: Player) -> int => player.inventory.count(item)
-
-realm.report(player, @beltworks:items_moved, amount: 64)   // a mod adds its own

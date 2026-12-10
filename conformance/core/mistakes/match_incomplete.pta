@@ -1,0 +1,13 @@
+// A3: a `match` names every case.
+
+enum Weather { sun, rain }
+
+actor A {
+    var w: Weather = .sun
+
+    on start {
+        match w {
+            .sun => print("sun")
+        }
+    }
+}

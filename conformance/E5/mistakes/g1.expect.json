@@ -1,7 +1,0 @@
-{
-  "line": 8,
-  "token": "open",
-  "message": "Handles set settings (`let`), and `open` is state (`var`).",
-  "help": "State belongs to the running game. Handles change what a designer would type in the inspector.",
-  "fix": "Set open_angle"
-}

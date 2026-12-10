@@ -200,14 +200,23 @@ fn gap_lines(
 /// R6: whether a space goes between two tokens on one line.
 fn spaced(f: &Flat, a: &Tok, b: &Tok) -> bool {
     let (pa, pb) = (f.nodes[a.node].kind, f.nodes[b.node].kind);
+    // Inside a mark, what it names is written as it reads: a space after a comma
+    // only (`@key(belts:conveyor)`, `@reads(count, Entity.position)`).
+    if pa == K::Mark && a.node == b.node {
+        return a.is(",");
+    }
     if b.kind == K::Punct {
         match b.text.as_str() {
             // A parameter that takes any number of values: `values: ..int` [C12].
             ".." if pb == K::Param => return true,
             "," | ";" | ")" | "]" | ":" | "?" | ".." => return false,
+            // An asset's path takes a `.` with a name after it, so a member's dot
+            // after an asset keeps the space it was written with:
+            // `@base:key .name` touching would read as the asset `@base:key.name`.
+            "." if a.kind == K::Asset => return true,
             // A member's dot; a case's dot (`.waiting`) and a merge rule's
             // (`merge .mean`, items-1) are spaced like any value.
-            "." | "?." if !matches!(pb, K::DotCase | K::Pattern | K::MergeClause) => {
+            "." | "?." if !matches!(pb, K::DotCase | K::Pattern | K::VarClause) => {
                 return false;
             }
             // A call's, a declaration's or a case's own brackets.
@@ -216,7 +225,7 @@ fn spaced(f: &Flat, a: &Tok, b: &Tok) -> bool {
                 K::ArgList
                     | K::ParamList
                     | K::UpgradeMember
-                    | K::SyncModifier
+                    | K::Modifier
                     | K::Pattern
                     | K::HostItem
             ) =>

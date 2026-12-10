@@ -41,9 +41,8 @@ const JUNK: &[&str] = &[
 fn scripts() -> Vec<PathBuf> {
     let here = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut stack = vec![
-        here.join("../../examples"),
-        here.join("../../tests/mods"),
-        here.join("../patina-manifold/prelude"),
+        here.join("../../conformance/core"),
+        here.join("../../hosts/toy"),
     ];
     let mut out = Vec::new();
     while let Some(dir) = stack.pop() {
@@ -149,7 +148,7 @@ fn check(src: &str, what: &str) {
 #[test]
 fn every_script_broken_in_seeded_ways_keeps_every_byte() {
     let files = scripts();
-    assert!(files.len() > 100, "found only {} scripts", files.len());
+    assert!(files.len() >= 30, "found only {} scripts", files.len());
     let mut mutants = 0;
     for (i, path) in files.iter().enumerate() {
         let src = std::fs::read_to_string(path).unwrap();
@@ -161,7 +160,7 @@ fn every_script_broken_in_seeded_ways_keeps_every_byte() {
             mutants += 1;
         }
     }
-    assert!(mutants > 1600);
+    assert!(mutants >= 30 * 16);
 }
 
 /// Inputs written to be awkward, one per kind of trouble the review found.

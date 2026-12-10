@@ -1,0 +1,45 @@
+// A trait's kind is its declaration's, read alike by every mod: `shapes` declares
+// `pub value trait Shape` and no struct of its own, so its `measure(s: Shape)` takes
+// a struct's value, and a dependent's struct crosses to it through the host's
+// `call-struct`, its default run in `shapes` (stage 41; at stage 40 `shapes` read the
+// trait as a thing and the call faulted). A unit offering the value trait is a thing
+// found through it.
+// run: call gauge::Gauge.check
+// mod shapes
+pub value trait Shape {
+    fn area() -> int
+    fn twice() -> int => area() * 2
+}
+
+pub actor Ruler {
+    pub fn measure(s: Shape) -> int {
+        let a = s.area()
+        let t = s.twice()
+        print("measured {a} and {t}")
+        return a + t
+    }
+}
+// mod shop uses shapes
+pub struct Tile: Shape {
+    side: int
+
+    fn area() -> int => side * side
+}
+
+pub actor Plot: Shape {
+    fn area() -> int => 7
+}
+// mod gauge uses shapes, shop
+actor Gauge {
+    needs ruler: Ruler
+
+    fn check() -> int {
+        var sum = ruler.measure(Tile(side: 3))
+        for s in world.all(Shape) {
+            let a = s.area()
+            print("found {a} twice {s.twice()}")
+            sum += a
+        }
+        return sum
+    }
+}

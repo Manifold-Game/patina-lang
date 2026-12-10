@@ -1,6 +1,0 @@
-// A screen about the world.
-UiDocument(format_version: 1, root: Screen(
-    title: Literal("Hall"),
-    subject: World,
-    root: Label(text: Literal("The hall")),
-))

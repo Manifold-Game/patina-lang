@@ -1,0 +1,17 @@
+// `on start` is a timer that runs once, and timers written alike are each their own:
+// two `on start` handlers in one actor both run, in the order written.
+// run: ticks 1
+
+actor Opener {
+    var steps = 0
+
+    on start {
+        steps += 1
+        print("first start, step {steps}")
+    }
+
+    on start {
+        steps += 1
+        print("second start, step {steps}")
+    }
+}

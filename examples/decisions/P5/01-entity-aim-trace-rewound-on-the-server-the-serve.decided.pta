@@ -1,3 +1,0 @@
-let hit = entity.aim.trace(within: range, hits: .blocks) ?? return
-entity.aim.trace(within: 40m, hits: .entities, shape: .sphere(0.3m))   // forgiving aim
-world.trace(from: a, to: b, hits: .anything)                           // not from a player

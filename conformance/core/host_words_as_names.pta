@@ -1,0 +1,18 @@
+// A host's words (decided 2026-12-08): each is known by where it stands, so a name may
+// be spelled as one the host doesn't reserve. The toy reserves `actor` and `saved`;
+// `tick`, `sole` and `stock` are its words too, and names here.
+// run: ticks 2, call Counter.total
+
+actor Counter {
+    var tick = 0
+
+    on tick {
+        tick += 1
+    }
+
+    fn total() -> int {
+        let sole = 10
+        let stock = 2
+        return tick * sole + stock
+    }
+}

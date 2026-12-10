@@ -9,7 +9,9 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 
 /// How a host type's values are carried in code (its machine slots follow from it).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+/// The core's carriages are the first six; a host's handle types, its clock type and
+/// its own flat layouts come from its surface profile (`types`), named there.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Repr {
     /// A reference to one of the host's assets by key (`@base:brass_key`): a string.
     Asset,
@@ -23,19 +25,136 @@ pub enum Repr {
     Unit,
     /// A placed thing a setting points at, by its durable id (`let hill: Zone`).
     Placed,
-    /// A place in the world: three floats, in metres [P5].
-    Point,
-    /// What a trace hit: its point, its distance and the entity, if one [P5].
-    Hit,
-    /// Items of one kind the run holds (`ItemStack`): the engine's held value, its
-    /// kind and its count. Unique [A6].
-    Stack,
-    /// A block's place, or how far one is from another: three whole numbers, in
-    /// blocks [B6].
-    BlockPos,
     /// Something the host gave this machine to name it by later (a cue it played): a
     /// `u64`, carried as an int, 0 for none [P6; tags-and-cues].
     Handle,
+    /// The host's carrier handle (its profile's `carrier`, Manifold's `Entity`), by
+    /// its name: what units are on.
+    Carrier(Interned<String>),
+    /// The host's narrowed carrier (its profile's `narrowed`, Manifold's `Player`),
+    /// by its name: a carrier too, and what a match on a carrier narrows to.
+    Narrowed(Interned<String>),
+    /// The type of the host's clock literal (`20:00`; its profile's `clock`,
+    /// Manifold's `TimeOfDay`), by its name: whole seconds from midnight, 0 to
+    /// 86,399 [A8; dec:186-187].
+    Clock(Interned<String>),
+    /// A flat value of a layout the host declares ([`FlatLayout`]).
+    Flat(Interned<FlatLayout>),
+}
+
+/// A flat layout a host declares (`"point": { "flat": ["f64", "f64", "f64"],
+/// "vector": true }` in its profile): the profile's word for it, its machine values
+/// and what the core may do with it.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct FlatLayout {
+    /// The profile's representation word (`point`): a host's own code finds its
+    /// layouts by it.
+    pub word: String,
+    /// Its name where a kept value's shape is spelled out (`Point`): what
+    /// [`Repr`]'s `Debug` says, which a kept frame's layout hashes.
+    pub name: String,
+    /// The machine values, in order.
+    pub slots: Vec<patina_host::types::Slot>,
+    /// Can't be copied, only handed over, and can't vanish [A6].
+    pub unique: bool,
+    /// What a unique value's count is in (`patina_host::types::FlatDecl::counts`).
+    pub counts: Option<String>,
+    /// A vector of three numbers: adds, subtracts and compares axis by axis.
+    pub vector: bool,
+    /// Carried to the host as plain values (postcard), counted by its slots.
+    pub plain: bool,
+    /// How a value is kept across a wait, when not as its slots are
+    /// (`patina_host::types::FlatDecl::kept`).
+    pub kept: Option<Vec<patina_host::types::Kept>>,
+    /// What a kept frame's shape says of the value after its name, when it is
+    /// kept so (`patina_host::types::FlatDecl::kept_note`).
+    pub kept_note: Option<String>,
+    /// How a value is written in a call between mods (`FlatDecl::wire`).
+    pub wire: Option<Vec<patina_host::types::WirePart>>,
+}
+
+/// A carriage by its name, as a kept frame's layout spells it (`Point`, `Asset`):
+/// the core's by their own names, a flat layout by its declared name.
+impl fmt::Debug for Repr {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Repr::Asset => f.write_str("Asset"),
+            Repr::Entity => f.write_str("Entity"),
+            Repr::EntityName => f.write_str("EntityName"),
+            Repr::Unit => f.write_str("Unit"),
+            Repr::Placed => f.write_str("Placed"),
+            Repr::Handle => f.write_str("Handle"),
+            Repr::Carrier(n) => write!(f, "Carrier({})", **n),
+            Repr::Narrowed(n) => write!(f, "Narrowed({})", **n),
+            Repr::Clock(n) => write!(f, "Clock({})", **n),
+            Repr::Flat(l) => f.write_str(&l.name),
+        }
+    }
+}
+
+impl Repr {
+    /// The carriage of the host's representation `decl` (by its word `word`), as its
+    /// profile declares it; `None` for a core carriage this compiler doesn't know.
+    pub fn of(word: &str, decl: Option<&patina_host::types::ReprDecl>) -> Option<Repr> {
+        use patina_host::types::ReprDecl;
+        let core = match decl {
+            None => word,
+            Some(ReprDecl::Core(c)) => c.as_str(),
+            Some(ReprDecl::Flat(f)) => {
+                return Some(Repr::Flat(intern(
+                    &LAYOUTS,
+                    FlatLayout {
+                        word: word.to_string(),
+                        name: f.name.clone().unwrap_or_else(|| word.to_string()),
+                        slots: f.slots.clone(),
+                        unique: f.unique,
+                        counts: f.counts.clone(),
+                        vector: f.vector,
+                        plain: f.plain,
+                        kept: f.kept.clone(),
+                        kept_note: f.kept_note.clone(),
+                        wire: f.wire.clone(),
+                    },
+                )));
+            }
+        };
+        Some(match core {
+            "asset" => Repr::Asset,
+            "entity" => Repr::Entity,
+            "entity_name" => Repr::EntityName,
+            "unit" => Repr::Unit,
+            "placed" => Repr::Placed,
+            "handle" => Repr::Handle,
+            _ => return None,
+        })
+    }
+
+    /// A handle or the clock's type, by its name in the profile.
+    pub fn named(role: fn(Interned<String>) -> Repr, name: &str) -> Repr {
+        role(intern(&NAMES, name.to_string()))
+    }
+
+    /// The flat layout, if the host declared this one.
+    pub fn layout(self) -> Option<Interned<FlatLayout>> {
+        match self {
+            Repr::Flat(l) => Some(l),
+            _ => None,
+        }
+    }
+
+    /// Whether this is the host's flat layout of word `word` (`point`): how a host's
+    /// own code knows its types.
+    pub fn is_layout(self, word: &str) -> bool {
+        self.layout().is_some_and(|l| l.word == word)
+    }
+
+    /// The name of a handle or of the clock's type, which the type is called by.
+    pub fn name(self) -> Option<Interned<String>> {
+        match self {
+            Repr::Carrier(n) | Repr::Narrowed(n) | Repr::Clock(n) => Some(n),
+            _ => None,
+        }
+    }
 }
 
 /// A struct's shape: its name and its fields in order [A4]. Interned, so a [`Ty`]
@@ -173,7 +292,9 @@ static RANGES: Store<Ty> = store();
 static SQUARES: Store<Ty> = store();
 static STRUCTS: Store<StructTy> = store();
 static PAYLOADS: Store<PayloadTy> = store();
-static BLOCK_STATES: Store<String> = store();
+static KEYED: Store<String> = store();
+static NAMES: Store<String> = store();
+static LAYOUTS: Store<FlatLayout> = store();
 
 fn lock<T>(store: &Store<T>) -> MutexGuard<'_, Table<T>> {
     // A panic while interning leaves the table whole (a value is added at the end).
@@ -215,6 +336,12 @@ fn free<T>(table: &mut Table<T>) {
     table.count = 0;
 }
 
+/// A name kept as a `Copy` handle, interned with the host's type names: what a
+/// host's place says it is ([`crate::thir::HostPlace::key`]).
+pub fn intern_name(name: &str) -> Interned<String> {
+    intern(&NAMES, name.to_string())
+}
+
 /// How many values are interned now: what [`collect`] would free.
 pub fn interned() -> usize {
     lock(&OPTS).count
@@ -224,7 +351,9 @@ pub fn interned() -> usize {
         + lock(&SQUARES).count
         + lock(&STRUCTS).count
         + lock(&PAYLOADS).count
-        + lock(&BLOCK_STATES).count
+        + lock(&KEYED).count
+        + lock(&NAMES).count
+        + lock(&LAYOUTS).count
 }
 
 /// Free every interned value (struct shapes, enums whose cases carry values, the
@@ -254,8 +383,9 @@ pub unsafe fn collect() {
         lock(&STRUCTS),
         lock(&PAYLOADS),
     );
-    let mut block_states = lock(&BLOCK_STATES);
+    let mut keyed = lock(&KEYED);
     let mut squares = lock(&SQUARES);
+    let (mut names, mut layouts) = (lock(&NAMES), lock(&LAYOUTS));
     GENERATION.fetch_add(1, Ordering::Relaxed);
     free(&mut opts);
     free(&mut lists);
@@ -263,11 +393,15 @@ pub unsafe fn collect() {
     free(&mut ranges);
     free(&mut structs);
     free(&mut payloads);
-    free(&mut block_states);
+    free(&mut keyed);
     free(&mut squares);
+    free(&mut names);
+    free(&mut layouts);
 }
 
-/// A type of the host's prelude (`host type Item: asset(item)`), by its index there.
+/// A type of the host's: one its prelude declares (`host type Item: asset(item)`) or
+/// one its profile builds in (a handle, the clock's type), by its index in the
+/// prelude's types, and how it is carried.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct HostTy {
     pub id: u16,
@@ -306,9 +440,6 @@ pub enum Ty {
     Squared(Interned<Ty>),
     /// A point in real-world time (`now()`), in milliseconds since 1970 UTC [A8].
     Moment,
-    /// A time of the world's day (`world.clock.now`, `20:00`), in whole seconds from
-    /// midnight, 0 to 86,399 [A8; dec:186-187].
-    TimeOfDay,
     /// A struct value [A4].
     Struct(Interned<StructTy>),
     /// A value of an enum whose cases carry values [A3].
@@ -317,7 +448,7 @@ pub enum Ty {
     /// instantiated for each [X3]. By its index in the prelude's traits.
     Trait(u16),
     /// A thing that offers a trait, whatever mod it is from (`thing: Freezable`):
-    /// an entity and the component on it that offers the trait, by reference [X3].
+    /// an entity and the unit on it that offers the trait, by reference [X3].
     /// Only what the trait promises can be called on it. By the trait's index in
     /// the prelude's traits.
     Thing(u16),
@@ -330,31 +461,36 @@ pub enum Ty {
     /// by what it counts [T4]. No type is written for one: a local holds it, and
     /// `in`, `for` and `random(in:)` take it.
     Range(Interned<Ty>),
-    Entity,
-    Player,
-    /// Another type of the host's prelude.
+    /// A type of the host's: its prelude's, a handle its profile builds in (the
+    /// carrier, Manifold's `Entity`, and the carrier narrowed, its `Player`) or its
+    /// clock literal's type ([`Repr`]).
     Host(HostTy),
     /// An enum of the host's prelude, by its index there.
     Enum(u16),
-    /// A component of the mod (what a `needs` names), by its index in the mod.
-    Component(u16),
-    /// A component of the mod on another entity (`player.CoinPurse`), by its index:
+    /// A unit of the mod (what a `needs` names), by its index in the mod.
+    Needed(u16),
+    /// A unit of the mod on another entity (`player.CoinPurse`), by its index:
     /// carried as that entity.
     Remote(u16),
-    /// A conserved amount type of the mod (`pub amount Coins`), by its index: a
-    /// value in flight (the host's `held`) [O7].
-    Amount(u16),
+    /// A unit of a conserved kind the mod declares (a host's
+    /// [`patina_host::surface::KindClass::Conserved`] kind, Manifold's `pub amount
+    /// Coins`), by its index: a value in flight, which can't be copied or vanish
+    /// [O7].
+    Conserved(u16),
     /// A paused call running alongside (`start f()`), by its task id [M3].
     Task,
-    /// A block read as one type (`world.block_at(p, as: @base:farmland)`), by the
-    /// type's key: the cell's value as read, whose properties are read as the
-    /// type's definition gives them [B6; blocks-1]. No type a script writes.
-    BlockState(Interned<String>),
-    /// A block in the world that a query found (`thing.block`): its type's offer
-    /// id and its cell, the thing's lasting form [X3, X5]. Asked whether it is a
-    /// block type (`.Conveyor`, the same block or none) and where it is
-    /// (`.position`, its centre). No type a script writes.
-    FoundBlock,
+    /// A host value read as the data type keyed `key` (Manifold's block read as
+    /// one type, `world.block_at(p, as: @base:farmland)`): one whole number the
+    /// host gives meaning, whose members its dialect gives, from the type's data
+    /// [B6; blocks-1]. A dialect makes it ([`crate::dialect::Dialect::call_member`]);
+    /// no type a script writes.
+    Keyed(Interned<String>),
+    /// A unit of a per-handle kind ([`patina_host::surface::KindClass::PerHandle`])
+    /// that a query found, as a thing's handle part (`thing.<kind word>`): its
+    /// type's offer id and its cell, the thing's lasting form [X3, X5]. What else it
+    /// is asked (its type, where it is) is the host's dialect's to say
+    /// ([`crate::dialect::Query::Member`]). No type a script writes.
+    FoundHandle,
     /// A value that may be missing (`Task?`, `Team?`) [F1].
     Opt(Interned<Ty>),
     /// `none` before the context says what it is missing.
@@ -366,8 +502,9 @@ pub enum Ty {
 }
 
 impl Ty {
-    /// A built-in type written in source: `int`, `Player`. Host and component types are
-    /// looked up by the checker.
+    /// A type of the language written in source: `int`, `time`. The host's types
+    /// (its prelude's, and the handles and clock type its profile builds in) and the
+    /// mod's are looked up by the checker.
     pub fn builtin(name: &str) -> Option<Ty> {
         Some(match name {
             "int" => Ty::Int,
@@ -383,13 +520,7 @@ impl Ty {
             "spin" => Ty::Spin,
             "rate" => Ty::Rate,
             "Moment" => Ty::Moment,
-            "TimeOfDay" => Ty::TimeOfDay,
-            "Entity" => Ty::Entity,
-            "Player" => Ty::Player,
             "Task" => Ty::Task,
-            // A player or a team: the entity that holds their components (the
-            // body, or the team's own) [Q4, rung 13].
-            "Holder" => Ty::Entity,
             _ => return None,
         })
     }
@@ -427,13 +558,13 @@ impl Ty {
         Ty::Map(intern(&MAPS, (key, value)))
     }
 
-    /// A range of `of`: ints, or a float or quantity. Range types are interned, so
-    /// a type stays `Copy` [T4].
-    /// A block read as the type `key` [B6; blocks-1].
-    pub fn block_state(key: &str) -> Ty {
-        Ty::BlockState(intern(&BLOCK_STATES, key.to_string()))
+    /// A host value read as the data type `key` ([`Ty::Keyed`]) [B6; blocks-1].
+    pub fn keyed(key: &str) -> Ty {
+        Ty::Keyed(intern(&KEYED, key.to_string()))
     }
 
+    /// A range of `of`: ints, or a float or quantity. Range types are interned, so
+    /// a type stays `Copy` [T4].
     pub fn range(of: Ty) -> Ty {
         if of.is_error() {
             return of;
@@ -499,18 +630,77 @@ impl Ty {
         }
     }
 
-    /// An item stack (`ItemStack`) [A6].
-    pub fn is_stack(self) -> bool {
-        matches!(self, Ty::Host(h) if h.repr == Repr::Stack)
+    /// A host type of a flat layout the host declares unique (Manifold's
+    /// `ItemStack`) [A6].
+    pub fn is_unique_host(self) -> bool {
+        matches!(self, Ty::Host(h) if h.repr.layout().is_some_and(|l| l.unique))
+    }
+
+    /// What a unique value's count is in, as a split's messages and the reload
+    /// shape say it: its host layout's `counts` word (Manifold's `items`), else
+    /// [`Ty::COUNT_WORD`].
+    pub fn count_word(self) -> String {
+        match self {
+            Ty::Host(h) => h.repr.layout().and_then(|l| l.counts.clone()),
+            _ => None,
+        }
+        .unwrap_or_else(|| Ty::COUNT_WORD.to_string())
+    }
+
+    /// What a unique value's count is in when nothing names it.
+    pub const COUNT_WORD: &str = "pieces";
+
+    /// The host's carrier (Manifold's `Entity`): what units are on.
+    pub fn is_carrier(self) -> bool {
+        matches!(self, Ty::Host(h) if matches!(h.repr, Repr::Carrier(_)))
+    }
+
+    /// The host's narrowed carrier (Manifold's `Player`): a carrier too.
+    pub fn is_narrowed(self) -> bool {
+        matches!(self, Ty::Host(h) if matches!(h.repr, Repr::Narrowed(_)))
+    }
+
+    /// The carrier or the narrowed carrier: a value that is a carrier.
+    pub fn is_a_carrier(self) -> bool {
+        self.is_carrier() || self.is_narrowed()
+    }
+
+    /// The type of the host's clock literal (Manifold's `TimeOfDay`).
+    pub fn is_clock(self) -> bool {
+        matches!(self, Ty::Host(h) if matches!(h.repr, Repr::Clock(_)))
+    }
+
+    /// A host type of a vector layout of floats (Manifold's `Vec3`).
+    pub fn is_float_vector(self) -> bool {
+        self.vector_of(patina_host::types::Slot::F64)
+    }
+
+    /// A host type of a vector layout of whole numbers (Manifold's `BlockPos`).
+    pub fn is_whole_vector(self) -> bool {
+        self.vector_of(patina_host::types::Slot::I64)
+    }
+
+    /// A unique host value written as a handle, its kind's name and a count
+    /// (`"wire": ["handle", "text", "int"]`; Manifold's item stack): a row or a
+    /// setting holds it as its kind and count, never the handle.
+    pub fn is_counted_kind(self) -> bool {
+        use patina_host::types::WirePart as W;
+        matches!(self, Ty::Host(h) if h.repr.layout().is_some_and(|l| l.unique
+            && l.wire.as_deref() == Some(&[W::Handle, W::Text, W::Int][..])))
+    }
+
+    fn vector_of(self, slot: patina_host::types::Slot) -> bool {
+        matches!(self, Ty::Host(h)
+            if h.repr.layout().is_some_and(|l| l.vector && l.slots.first() == Some(&slot)))
     }
 
     /// Whether a value of this type can't be copied, only handed over, and can't
-    /// vanish [A6, A9]: an amount, an item stack, and a struct, an optional or a
-    /// list holding one [B7].
+    /// vanish [A6, A9]: a conserved unit, a host type of a unique layout (an item
+    /// stack), and a struct, an optional or a list holding one [B7].
     pub fn is_unique(self) -> bool {
         match self {
-            Ty::Amount(_) => true,
-            Ty::Host(h) => h.repr == Repr::Stack,
+            Ty::Conserved(_) => true,
+            Ty::Host(_) => self.is_unique_host(),
             // A list of stacks (`Loot.roll(…)` kept in a local) is in one place at a
             // time, as each of its items is [A6; B7].
             Ty::Opt(t) | Ty::List(t) => t.is_unique(),
@@ -589,7 +779,19 @@ impl Ty {
                 .map(|(_, t)| t.postcard_size())
                 .sum::<u32>()
                 .max(1),
-            Ty::Host(h) if h.repr == Repr::Point => 24,
+            // Eight bytes a float, ten at most a whole number.
+            Ty::Host(h) if h.repr.layout().is_some_and(|l| l.plain) => {
+                h.repr.layout().map_or(0, |l| {
+                    l.slots
+                        .iter()
+                        .map(|s| match s {
+                            patina_host::types::Slot::F64 => 8,
+                            patina_host::types::Slot::I64 => 10,
+                            patina_host::types::Slot::I32 => 5,
+                        })
+                        .sum()
+                })
+            }
             Ty::Int => 10,
             Ty::Bool => 1,
             Ty::Enum(_) => 5,
@@ -625,17 +827,19 @@ impl Ty {
         )
     }
 
-    /// Whether this is the prelude's `Area` (`enum Area { box(from, to),
-    /// sphere(centre, radius), column(base, radius, height) }`): an enum named so
-    /// whose every case's values are block places or whole numbers. A struct of the
-    /// same shape is the same type, so the shape says it [B6; areas; TIER-2 A6].
-    pub fn is_area(self) -> bool {
-        matches!(self, Ty::Payload(p) if p.name == "Area"
-        && p.cases.iter().all(|(_, fs)| {
-            fs.iter().all(|(_, t)| {
-                matches!(t, Ty::Int) || matches!(t, Ty::Host(h) if h.repr == Repr::BlockPos)
-            })
-        }))
+    /// Whether a value of this type takes no bytes in the value encoding
+    /// (`docs/reference/value-encoding.md`): `nothing`, a host type carried as
+    /// nothing, and a struct whose fields all take none (one with no fields). Such a
+    /// type is no list's item where a list crosses between mods: a reader bounds a
+    /// list's items by the bytes after its length.
+    pub fn takes_no_bytes(self) -> bool {
+        match self {
+            Ty::Unit => true,
+            Ty::Host(h) => h.repr == Repr::Unit,
+            Ty::Struct(s) => s.fields.iter().all(|(_, t)| t.takes_no_bytes()),
+            Ty::Opt(t) if t.has_niche() => t.takes_no_bytes(),
+            _ => false,
+        }
     }
 
     /// Whether `none` of `T?` is a value `T` never takes (a task id of 0, an enum
@@ -649,15 +853,16 @@ impl Ty {
         }
     }
 
-    /// Whether a value of type `self` may stand where `want` is expected. A `Player` is
-    /// an `Entity` (its body), and anything goes with an earlier error.
+    /// Whether a value of type `self` may stand where `want` is expected. The
+    /// narrowed carrier is a carrier (a `Player` is an `Entity`, its body), and
+    /// anything goes with an earlier error.
     pub fn fits(self, want: Ty) -> bool {
         self == want
             || self.is_error()
             || want.is_error()
-            || (self == Ty::Player && want == Ty::Entity)
+            || (self.is_narrowed() && want.is_carrier())
             // A placed thing or a team is an entity by its lasting id [M1, M6].
-            || (matches!(self, Ty::Host(h) if h.repr == Repr::Placed) && want == Ty::Entity)
+            || (matches!(self, Ty::Host(h) if h.repr == Repr::Placed) && want.is_carrier())
             || (self == Ty::None && matches!(want, Ty::Opt(_)))
             || want.inner().is_some_and(|w| self.fits(w))
     }
@@ -667,8 +872,9 @@ impl Ty {
 pub trait Names {
     fn host_type_name(&self, id: u16) -> String;
     fn enum_name(&self, id: u16) -> String;
-    fn component_name(&self, id: u16) -> String;
-    fn amount_name(&self, id: u16) -> String;
+    fn unit_name(&self, id: u16) -> String;
+    /// The name of the mod's conserved unit `id` ([`Ty::Conserved`]).
+    fn conserved_name(&self, id: u16) -> String;
     fn trait_name(&self, id: u16) -> String {
         format!("trait {id}")
     }
@@ -678,6 +884,55 @@ pub trait Names {
     fn hidden(&self, _ty: Ty) -> bool {
         false
     }
+    /// The name of the host's own type `name` where the mod's hides it, marked for
+    /// messages ([`crate::diag::host_named`]) in the host's words.
+    fn host_named(&self, name: &str) -> String {
+        crate::diag::host_named(crate::diag::HostWords::NEUTRAL, name)
+    }
+    /// What a message calls a [`Ty::FoundHandle`]: the host's word for its
+    /// per-handle kind, or `handle`.
+    fn found_handle(&self) -> String {
+        "handle".into()
+    }
+}
+
+/// [`Names`] as an editor shows them outside a message: a host's type the mod's own
+/// of its name hides reads "engine's Body" ([`crate::diag::plain`]), where a message
+/// reads "the engine's `Body`". Derefs to the names it shows.
+pub struct Shown<N>(pub N);
+
+impl<N> std::ops::Deref for Shown<N> {
+    type Target = N;
+    fn deref(&self) -> &N {
+        &self.0
+    }
+}
+
+impl<N: Names> Names for Shown<N> {
+    fn host_type_name(&self, id: u16) -> String {
+        crate::diag::plain(&self.0.host_type_name(id))
+    }
+    fn enum_name(&self, id: u16) -> String {
+        crate::diag::plain(&self.0.enum_name(id))
+    }
+    fn unit_name(&self, id: u16) -> String {
+        self.0.unit_name(id)
+    }
+    fn conserved_name(&self, id: u16) -> String {
+        self.0.conserved_name(id)
+    }
+    fn trait_name(&self, id: u16) -> String {
+        crate::diag::plain(&self.0.trait_name(id))
+    }
+    fn hidden(&self, ty: Ty) -> bool {
+        self.0.hidden(ty)
+    }
+    fn host_named(&self, name: &str) -> String {
+        crate::diag::plain(&self.0.host_named(name))
+    }
+    fn found_handle(&self) -> String {
+        self.0.found_handle()
+    }
 }
 
 impl Ty {
@@ -686,16 +941,17 @@ impl Ty {
         match self {
             Ty::Host(h) => n.host_type_name(h.id),
             Ty::Enum(e) => n.enum_name(e),
-            Ty::Component(c) | Ty::Remote(c) => n.component_name(c),
-            Ty::Amount(a) => n.amount_name(a),
+            Ty::Needed(c) | Ty::Remote(c) => n.unit_name(c),
+            Ty::Conserved(a) => n.conserved_name(a),
             Ty::Trait(t) | Ty::Thing(t) => n.trait_name(t),
             Ty::List(t) => format!("[{}]", t.name(n)),
             Ty::Map(kv) => format!("[{}: {}]", kv.0.name(n), kv.1.name(n)),
             Ty::Opt(t) => format!("{}?", t.name(n)),
             Ty::Range(t) => format!("range of {}s", t.name(n)),
             Ty::Squared(t) => format!("squared {}", t.name(n)),
-            Ty::Payload(p) if n.hidden(self) => crate::diag::engines(&p.name),
-            Ty::Struct(s) if n.hidden(self) => crate::diag::engines(&s.name),
+            Ty::Payload(p) if n.hidden(self) => n.host_named(&p.name),
+            Ty::Struct(s) if n.hidden(self) => n.host_named(&s.name),
+            Ty::FoundHandle => n.found_handle(),
             other => other.to_string(),
         }
     }
@@ -708,7 +964,7 @@ impl Ty {
                 let name = self.name(n);
                 // A host type whose name the mod's own type took
                 // (`HostPrelude::shadowed`): "the engine's Aim".
-                if name.starts_with("engine's ") {
+                if crate::diag::is_host_named(&name) {
                     return format!("the {name}");
                 }
                 let vowel = name
@@ -724,9 +980,13 @@ impl Ty {
     pub fn a(self) -> String {
         match self {
             Ty::Int => "an int".into(),
-            Ty::Entity => "an Entity".into(),
             Ty::Angle => "an angle".into(),
             Ty::Unit => "nothing".into(),
+            // A handle or the clock's type, by its name: "an Entity", "a Player".
+            Ty::Host(h) if let Some(n) = h.repr.name() => {
+                let vowel = n.starts_with(|c: char| "aeiouAEIOU".contains(c));
+                format!("{} {}", if vowel { "an" } else { "a" }, *n)
+            }
             other => format!("a {other}"),
         }
     }
@@ -748,7 +1008,6 @@ impl fmt::Display for Ty {
             Ty::Spin => "spin",
             Ty::Rate => "rate",
             Ty::Moment => "Moment",
-            Ty::TimeOfDay => "TimeOfDay",
             Ty::Struct(s) => return f.write_str(&s.name),
             Ty::Payload(p) => return f.write_str(&p.name),
             Ty::Trait(_) | Ty::Thing(_) => "{trait}",
@@ -756,15 +1015,16 @@ impl fmt::Display for Ty {
             Ty::Map(kv) => return write!(f, "[{}: {}]", kv.0, kv.1),
             Ty::Range(t) => return write!(f, "range of {t}s"),
             Ty::Squared(t) => return write!(f, "squared {t}"),
-            Ty::Entity => "Entity",
-            Ty::Player => "Player",
-            Ty::Host(_) => "{host type}",
+            Ty::Host(h) => match h.repr.name() {
+                Some(n) => return f.write_str(&n),
+                None => "{host type}",
+            },
             Ty::Enum(_) => "{enum}",
-            Ty::Component(_) | Ty::Remote(_) => "{component}",
-            Ty::Amount(_) => "{amount}",
+            Ty::Needed(_) | Ty::Remote(_) => "{unit}",
+            Ty::Conserved(_) => "{conserved}",
             Ty::Task => "Task",
-            Ty::BlockState(k) => return write!(f, "@{} as read", **k),
-            Ty::FoundBlock => "block",
+            Ty::Keyed(k) => return write!(f, "@{} as read", **k),
+            Ty::FoundHandle => "{found handle}",
             Ty::Opt(t) => return write!(f, "{t}?"),
             Ty::None => "none",
             Ty::Unit => "nothing",

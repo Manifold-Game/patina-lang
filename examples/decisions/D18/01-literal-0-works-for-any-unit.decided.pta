@@ -1,3 +1,0 @@
-let target = if open { open_angle } else { 0 }
-
-let open_angle = 90      // error: write 90deg

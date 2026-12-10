@@ -1,0 +1,121 @@
+{
+  "contract_version": "0.1.0",
+  "types": {
+    "Log": {
+      "members": {
+        "line": { "function": "net:host/log#line", "sides": "main", "call_modes": ["write"] }
+      }
+    },
+    "Clock": {
+      "members": {
+        "now": { "function": "net:host/clock#now", "sides": "main", "call_modes": ["read", "write"] }
+      }
+    },
+    "Node": {
+      "members": {
+        "glow": { "function": "net:host/node#glow", "sides": "main", "call_modes": ["write"] }
+      }
+    },
+    "Batch": {
+      "members": {
+        "mint": { "function": "net:host/batch#mint", "sides": "main", "call_modes": ["write"] }
+      }
+    }
+  },
+  "guest": {
+    "world": "net:host/net-guest",
+    "entry": "run",
+    "fault": "net:host/log#fault",
+    "instances": { "load": "net:host/instances#load", "save": "net:host/instances#save", "gone": true, "upgrade": "upgrade" },
+    "tasks": {
+      "resume": "resume",
+      "wake": "net:host/tasks#wake",
+      "rate": 10,
+      "signals": { "send": "net:host/tasks#send", "listen": "net:host/tasks#listen", "deliver": "deliver" }
+    },
+    "find": { "all": "net:host/find#all" },
+    "mods": {
+      "call": "net:host/mods#call",
+      "serve": "serve",
+      "loaded": "net:host/mods#loaded",
+      "raise": "net:host/mods#raise",
+      "hear": "hear"
+    },
+    "transactions": "net:host/transactions"
+  },
+  "surface": {
+    "version": 1,
+    "globals": { "world": "world", "data": "data" },
+    "kinds": {
+      "part": {
+        "class": "attached",
+        "shape": "body",
+        "hears": { "forms": ["beat"] },
+        "receivers": { "node": "carrier" }
+      },
+      "slot": { "class": "per_handle", "shape": "body" },
+      "credit": { "class": "conserved", "shape": "bare" },
+      "table": { "class": "records", "shape": "in_folder" }
+    },
+    "modifiers": {
+      "local": { "class": "side", "side": "local", "on": ["kind:part", "kind:slot"] },
+      "shared": {
+        "class": "replicate",
+        "on": ["var", "event"],
+        "arg": { "optional": true, "words": { "owner": "owner", "viewers": "viewers" }, "names": true }
+      },
+      "ahead": { "class": "rollback", "on": ["handler"], "events": ["press", "release"] },
+      "adds": { "class": "tick_sum", "on": ["case_field"] },
+      "either": { "class": "ref_way_out", "on": ["field"] },
+      "sole": { "class": "affine", "on": ["struct"] }
+    },
+    "sides": {
+      "main": { "role": "authority" },
+      "local": { "role": "local" }
+    },
+    "contexts": {
+      "main": { "side": "main", "within": "rollback" }
+    },
+    "trigger_families": {
+      "ask": { "class": "call" }
+    },
+    "handler_forms": {
+      "beat": { "class": "every_tick" }
+    },
+    "groups": {
+      "crew_kind": { "word": "crew", "files": "crew_kinds" }
+    },
+    "types": {
+      "reprs": {
+        "vec3": { "name": "Vec3", "flat": ["f64", "f64", "f64"], "vector": true, "plain": true }
+      },
+      "handles": { "Node": "carrier", "Peer": "narrowed" },
+      "narrow": "patina.net.peer_of",
+      "type_calls": ["Batch"],
+      "traits": { "Tween": { "bytes": 16 } },
+      "roles": { "place": "Vec3", "group": "Crew" }
+    },
+    "reserved": ["part", "shared"],
+    "words": {
+      "holder": "part",
+      "holders": "parts",
+      "carrier": "node",
+      "host": "net",
+      "host's": "net's",
+      "authority": "the main machine",
+      "authority code": "main code",
+      "local machine": "a local machine",
+      "local machines": "local machines"
+    },
+    "lowering": {
+      "members": {
+        "net:log": { "inline": "nothing" },
+        "net:clock": { "inline": "nothing" },
+        "net:world": { "inline": "nothing" },
+        "net:data": { "inline": "nothing" },
+        "net:vec.east": { "inline": { "direction": [1, 0, 0] } },
+        "net:vec.up": { "inline": { "direction": [0, 1, 0] } }
+      }
+    }
+  }
+}

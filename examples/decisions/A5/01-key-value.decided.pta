@@ -1,6 +1,0 @@
-sync var listings: [int: Listing] = [:]    // empty
-listings[7]                                 // Listing? (none if missing)
-listings[7] = listing
-listings.remove(7)                          // takes it out: Listing?
-scores[team, or: 0] += 1                    // a default for missing keys
-for id, listing in listings { … }

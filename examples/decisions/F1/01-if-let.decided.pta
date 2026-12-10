@@ -1,5 +1,0 @@
-if let target: Entity with Effects = caster.entity_within(range) {
-    …
-} else {
-    caster.tell("Nothing in range.")
-}

@@ -1,7 +1,0 @@
-{
-  "line": 10,
-  "token": "return",
-  "message": "a `defer` can't `return`: it runs as its block ends, when the function's result is already decided",
-  "help": "a `defer` only cleans up; decide the result before it, in the function's own lines",
-  "fix": "Remove the return"
-}

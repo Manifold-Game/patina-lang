@@ -1,8 +1,0 @@
-enum Phase { waiting, countdown, playing, results }
-
-sync var phase = Phase.waiting   // the starting value names the type
-phase = .countdown               // known from here on
-match phase {
-    .waiting => …
-}
-world.tell("Go!", as: .title)

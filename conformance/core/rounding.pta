@@ -1,0 +1,18 @@
+// `round`, `floor` and `ceil` make a plain float whole: `round` takes halves away
+// from zero, exactly, for every float; a quantity is made plain first; a value past
+// the largest int saturates.
+// run: call Edges.go
+
+actor Edges {
+    fn go() -> int {
+        print("{round(0.5)} {round(-0.5)} {round(1.5)} {round(2.5)} {round(-2.5)}")
+        print("{round(0.49999999999999994)} {round(-0.49999999999999994)}")
+        print("{round(4503599627370495.5)} {round(-4503599627370495.5)}")
+        print("{floor(-0.5)} {ceil(-0.5)} {floor(2.0)} {ceil(2.000001)}")
+        let huge = 9223372036854775807.0 * 4.0
+        print("{round(huge)} {round(-huge)} {floor(huge)} {ceil(-huge)}")
+        let t = 2.5s
+        print("{round(t / 1s)}")
+        return round(-3.5)
+    }
+}

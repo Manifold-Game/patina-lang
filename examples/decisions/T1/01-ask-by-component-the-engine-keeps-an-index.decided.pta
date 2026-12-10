@@ -1,3 +1,0 @@
-entity.nearby(Enemy, within: 12m)   // [Entity with Enemy], closest first
-world.all(Enemy)
-world.count(Enemy)

@@ -1,0 +1,62 @@
+// A function that waits, called on another node's part through a handle (`if let
+// b = e.Bell?`): the caller waits with it as it does through a checked node
+// (`carrier_wait`), so a function that makes only that call waits too, is started,
+// and its caller's paused call resumes with the result. A handler whose code makes
+// such a call runs as a task its event starts, and a handle kept in a var reaches
+// the part the same way.
+// run: node 1 Ringer, node 2 Bell, beats 10, call 1 Ringer.report
+part Bell {
+    var tolled = 0
+
+    pub fn toll(n: int) -> int {
+        log.line("bell tolls {n} at {clock.now()}")
+        wait 0.3s
+        tolled += n
+        log.line("bell tolled {n} at {clock.now()}")
+        return tolled
+    }
+}
+
+part Ringer {
+    var heard = 0
+    var kept: Bell? = none
+
+    fn ask(n: int) -> int {
+        let bells = world.all(Bell)
+        if let node = bells[0] {
+            if let b = node.Bell? {
+                return b.toll(n)
+            }
+        }
+        return -1
+    }
+
+    fn ring(n: int) {
+        log.line("ringer asks {n} at {clock.now()}")
+        let total = ask(n)
+        heard += total
+        log.line("ringer heard {total} at {clock.now()}")
+    }
+
+    fn again() {
+        if let b = kept {
+            let total = b.toll(5)
+            log.line("the kept bell tolled {total} at {clock.now()}")
+        }
+    }
+
+    on start {
+        start ring(3)
+        let bells = world.all(Bell)
+        if let node = bells[0] {
+            kept = node.Bell?
+            if let b = node.Bell? {
+                let total = b.toll(4)
+                log.line("the start heard {total} at {clock.now()}")
+            }
+        }
+        start again()
+    }
+
+    fn report() -> int => heard
+}

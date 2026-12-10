@@ -1,0 +1,5 @@
+bank adds 5: 5
+undone: bank adds 5: 10
+! fault in shop::Shop.tick: scripts/main.pta:7: `+` overflowed: the result doesn't fit in an int
+store Bank--version = 1
+store Bank.total = 5

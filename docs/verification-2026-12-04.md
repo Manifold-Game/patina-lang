@@ -1,11 +1,11 @@
 # Verification, 2026-12-04: what the proofs and the conformance programs found
 
 Items 1 and 2 of the verification plan, run on `lang/combined-tonight` (round 2 merged).
-Item 1 gave every entry of [decisions.md](decisions.md) a proof, read against the tests
+Item 1 gave every entry of [decisions.md](https://github.com/Manifold-Game/patina-manifold/blob/HEAD/docs/decisions.md) a proof, read against the tests
 by five auditors that did not build what they checked; the counts are
-[decision-proofs.md](decision-proofs.md). Item 2 wrote each decided sketch of the
-sketchbook out whole in [conformance/](../conformance/README.md); the ladder is
-[ladder.md](ladder.md). The auditors' notes per entry are under "Audit notes" below.
+[decision-proofs.md](https://github.com/Manifold-Game/patina-manifold/blob/HEAD/docs/decision-proofs.md). Item 2 wrote each decided sketch of the
+sketchbook out whole in [conformance/](https://github.com/Manifold-Game/patina-manifold/blob/HEAD/conformance/README.md); the ladder is
+[ladder.md](https://github.com/Manifold-Game/patina-manifold/blob/HEAD/docs/ladder.md). The auditors' notes per entry are under "Audit notes" below.
 Each finding here is the auditors' or the conformance writers' claim, checked by the
 compiler where a program shows it; read the cited test or program before acting on one.
 

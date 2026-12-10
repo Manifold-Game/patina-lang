@@ -5,7 +5,7 @@
 //!
 //! - **breaking:** something a dependent built against the last one could be using is
 //!   gone or changed: a `pub` item, a function's signature or what its surface marks
-//!   (`// waits`, `// computes only`, `// predicted` lost), an enum's case, a struct's field
+//!   (`@waits`, `@computes_only`, `@predicted` lost), an enum's case, a struct's field
 //!   (or its `any` mark, Q39), a trait's
 //!   function; or a trait function or a struct field added with no default, which an
 //!   offerer or a data file must now write;
@@ -16,13 +16,13 @@
 //! - **internal:** the surface is the same.
 //!
 //! A `pub type` alias is graded by the type it spells out, every alias it names
-//! spelled out and its components a set [F12, F16]: one gone (or no longer `pub`) or
+//! spelled out and its units a set [F12, F16]: one gone (or no longer `pub`) or
 //! naming another type is breaking, one added compatible, and one written another way
 //! that spells out the same type (`Entity with Mood, Stats` for `Entity with Stats,
 //! Mood`) compatible.
 //!
 //! A release's public data keys are graded too (decisions.md X6, "public data keys"):
-//! the record of a release ([`data_keys_block`]) lists each key its own data declares,
+//! the record of a release ([`data_keys_lines`]) lists each key its own data declares,
 //! with its kind. A key gone is breaking, unless the entry that took its place lists it
 //! as an alias (`was`), which is compatible; a key added is compatible. A record
 //! written before keys were listed has no `// data keys` line, and its keys are not
@@ -35,8 +35,10 @@
 //! a new major version (a new minor one below 1.0), a compatible one a new minor one (a
 //! new patch below 1.0), and any release a version above the last.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
+use crate::interface::marks;
+use crate::surface::{KindClass, Words};
 use patina_syntax::{SyntaxKind as K, SyntaxNode, ast, parse_file};
 
 /// What a release's surface is to the last one's.
@@ -59,12 +61,12 @@ pub struct Graded {
 #[derive(Debug, Default)]
 struct Item {
     /// What it is, as said in words (`struct`, `enum`).
-    kind: &'static str,
+    kind: String,
     /// Its parts by name: a struct's fields, an enum's cases, a trait's functions and
-    /// events, a component's functions, events and vars. A part's text is what is
+    /// events, a unit's functions, events and vars. A part's text is what is
     /// compared; whether it has a default says whether adding it breaks.
     parts: BTreeMap<String, (String, bool)>,
-    /// The rest of its head (what a component offers, an amount's line, the type an
+    /// The rest of its head (what a unit offers, an amount's line, the type an
     /// alias spells out).
     head: String,
     /// A type alias as written, spaces collapsed: written another way, with the same
@@ -106,8 +108,11 @@ fn by_id(text: &str) -> String {
 
 /// The surface's declarations by name (`Short`, `Ledger`), each mod a type is
 /// qualified by named by its id ([`by_id`]).
-fn items(text: &str) -> BTreeMap<String, Item> {
-    let parse = parse_file(&by_id(text));
+fn items(text: &str, host: Words<'_>) -> BTreeMap<String, Item> {
+    // Every mark on its declaration's line, without what a released interface says a function reads and changes: those
+    // marks are for readers, and grading ignores them [Q40].
+    let text = marks::without(&marks::normalize(text), &[marks::READS, marks::CHANGES]);
+    let parse = parse_file(&by_id(&text));
     let mut out = BTreeMap::new();
     let Some(sf) = ast::SourceFile::cast(&parse.tree) else {
         return out;
@@ -115,7 +120,7 @@ fn items(text: &str) -> BTreeMap<String, Item> {
     for e in sf.enums() {
         let Some(name) = e.name() else { continue };
         let mut item = Item {
-            kind: "enum",
+            kind: "enum".into(),
             ..Item::default()
         };
         for (i, case) in e.cases().enumerate() {
@@ -129,7 +134,7 @@ fn items(text: &str) -> BTreeMap<String, Item> {
     for s in sf.structs() {
         let Some(name) = s.name() else { continue };
         let mut item = Item {
-            kind: "struct",
+            kind: "struct".into(),
             ..Item::default()
         };
         for f in s.fields() {
@@ -143,7 +148,7 @@ fn items(text: &str) -> BTreeMap<String, Item> {
     for t in sf.traits() {
         let Some(name) = t.name() else { continue };
         let mut item = Item {
-            kind: "trait",
+            kind: "trait".into(),
             ..Item::default()
         };
         for m in t.syntax().nodes() {
@@ -183,30 +188,31 @@ fn items(text: &str) -> BTreeMap<String, Item> {
         out.insert(
             name.text.clone(),
             Item {
-                kind: "type alias",
+                kind: "type alias".into(),
                 head: a.ty().map(|t| spelled(&aliases, t, 0)).unwrap_or_default(),
                 written: words(a.syntax()),
                 ..Item::default()
             },
         );
     }
-    for a in sf.amounts() {
+    let word_of = |k: ast::KindItem<'_>| k.word().map(|w| w.text.clone()).unwrap_or_default();
+    for a in host.items(sf, KindClass::Conserved) {
         let Some(name) = a.name() else { continue };
         out.insert(
             name.text.clone(),
             Item {
-                kind: "amount",
+                kind: word_of(a),
                 head: words(a.syntax()),
                 ..Item::default()
             },
         );
     }
-    // A component, with what it offers, and each line of its body: a function's
+    // A unit, with what it offers, and each line of its body: a function's
     // signature with its marks, an event, a var.
-    for c in sf.components() {
+    for c in host.items(sf, KindClass::Attached) {
         let Some(name) = c.name() else { continue };
         let mut item = Item {
-            kind: "component",
+            kind: word_of(c),
             head: c
                 .traits()
                 .iter()
@@ -217,11 +223,15 @@ fn items(text: &str) -> BTreeMap<String, Item> {
         };
         let src = c.syntax().text();
         for line in src.lines().map(str::trim) {
-            let key = if let Some(rest) = line.strip_prefix("pub fn ") {
+            // Its marks before it (`@computes_only pub fn`) are compared with it.
+            let (_, line_code) = marks::split_line(line);
+            // A `pub` member after the host's modifiers (`pub sync(owner) var`).
+            let bare = line
+                .strip_prefix("pub ")
+                .map(|rest| after_modifiers(host, rest));
+            let key = if let Some(rest) = line_code.strip_prefix("pub fn ") {
                 rest.split('(').next().map(|n| format!("fn {}", n.trim()))
-            } else if line.starts_with("pub event ")
-                || line.starts_with("pub sync") && line.contains(" event ")
-            {
+            } else if bare.is_some_and(|b| b.starts_with("event ")) {
                 line.split(" event ").nth(1).map(|r| {
                     format!(
                         "event {}",
@@ -239,7 +249,7 @@ fn items(text: &str) -> BTreeMap<String, Item> {
                 rest.split(|c: char| !c.is_alphanumeric() && c != '_')
                     .next()
                     .map(|n| format!("let {n}"))
-            } else if line.starts_with("pub var ") || line.starts_with("pub sync") {
+            } else if bare.is_some_and(|b| b.starts_with("var ")) {
                 line.split(" var ").nth(1).map(|r| {
                     format!(
                         "var {}",
@@ -263,16 +273,16 @@ fn items(text: &str) -> BTreeMap<String, Item> {
     // A `pub block`, with what it offers, and its type's key: a dependent asks a
     // found block by it, so another key is breaking, and one first named (by a
     // surface written before keys were) compatible [X5].
-    for b in sf.blocks() {
+    for b in host.items(sf, KindClass::PerHandle) {
         let Some(name) = b.name() else { continue };
         let mut parts = BTreeMap::new();
-        if let Some(k) = crate::interface::block_key(text, &name.text) {
+        if let Some(k) = marks::key(b.syntax()) {
             parts.insert("key".to_string(), (k, true));
         }
         out.insert(
             name.text.clone(),
             Item {
-                kind: "block",
+                kind: word_of(b),
                 head: b
                     .traits()
                     .iter()
@@ -287,8 +297,26 @@ fn items(text: &str) -> BTreeMap<String, Item> {
     out
 }
 
+/// `rest` of a member's line after the host's modifiers that start it: `var load`
+/// of `sync(owner) var load`.
+fn after_modifiers<'a>(host: Words<'_>, mut rest: &'a str) -> &'a str {
+    loop {
+        let word_end = rest
+            .find(|c: char| !c.is_alphanumeric() && c != '_')
+            .unwrap_or(rest.len());
+        if host.0.modifier(&rest[..word_end]).is_none() {
+            return rest;
+        }
+        let mut after = &rest[word_end..];
+        if after.starts_with('(') {
+            after = after.find(')').map_or("", |i| &after[i + 1..]);
+        }
+        rest = after.trim_start();
+    }
+}
+
 /// Written type `t` spelled out: each alias of `aliases` it names replaced by the
-/// type that alias names, its components and theirs a set, sorted (`Critter with
+/// type that alias names, its units and theirs a set, sorted (`Critter with
 /// Stone` is `Entity with Mood, Stats, Stone`). An alias naming itself stays a name.
 fn spelled(
     aliases: &BTreeMap<String, ast::TypeRef<'_>>,
@@ -336,25 +364,32 @@ fn spelled(
 }
 
 /// The marks a function's surface line `new` gained over `old`, when that is all
-/// that changed: `// computes only` [H3] and the predicted marks [K3], each kept by
-/// a dependent built against `old`. None when anything else changed or one was lost.
-fn gained_marks_only(old: &str, new: &str) -> Option<()> {
-    const GAINABLE: [&str; 3] = [
-        crate::interface::COMPUTES_ONLY,
-        "// predicted on its first",
-        "// predicted",
-    ];
-    let strip = |line: &str| {
-        GAINABLE
-            .iter()
-            .fold(line.to_string(), |l, m| l.replace(&format!(" {m}"), ""))
+/// that changed: `@computes_only` [H3] and the host's surface marks the profile
+/// declares (Manifold's `@predicted`, K3), each kept by a dependent built against
+/// `old`. None when anything else changed or a mark that breaks when lost was lost.
+fn gained_marks_only(old: &str, new: &str, host: Words<'_>) -> Option<()> {
+    let known: Vec<(&str, bool)> = std::iter::once((marks::COMPUTES_ONLY, true))
+        .chain(host.fn_marks())
+        .collect();
+    // The line's code, with any other mark (`@waits`) part of it, and its marks the
+    // profile declares.
+    let split = |line: &str| {
+        let (written, code) = marks::split_line(line);
+        let mut other = Vec::new();
+        let mut has = BTreeSet::new();
+        for m in written {
+            match known.iter().find(|(w, _)| *w == m) {
+                Some(&(w, breaking)) => {
+                    has.insert((w, breaking));
+                }
+                None => other.push(m),
+            }
+        }
+        (format!("{} {code}", other.join(" ")), has)
     };
-    let kept = GAINABLE.iter().all(|m| !old.contains(m) || new.contains(m));
-    // `// predicted` is in `// predicted on its first`: one becoming the other is a
-    // change of what is asked of the first parameter.
-    let same_predicted = !old.contains("// predicted")
-        || crate::items::Predictable::of_line(old) == crate::items::Predictable::of_line(new);
-    (kept && same_predicted && strip(old) == strip(new)).then_some(())
+    let ((old_code, old_marks), (new_code, new_marks)) = (split(old), split(new));
+    let kept = old_marks.iter().all(|m| !m.1 || new_marks.contains(m));
+    (kept && old_code == new_code).then_some(())
 }
 
 /// Whether struct field `new` is `old` marked `any` (Q39), and nothing else changed
@@ -379,11 +414,11 @@ fn signature_of(f: &SyntaxNode) -> String {
 
 /// What a surface marks `deprecated("…")`, by name (`Component.member` for a
 /// member).
-fn deprecated_in(text: &str) -> BTreeMap<String, String> {
+fn deprecated_in(text: &str, host: Words<'_>) -> BTreeMap<String, String> {
     let parse = parse_file(text);
     let mut out = BTreeMap::new();
     if let Some(sf) = ast::SourceFile::cast(&parse.tree) {
-        crate::prelude::deprecations(sf, &mut out);
+        crate::prelude::deprecations(sf, host, &mut out);
     }
     out
 }
@@ -434,7 +469,7 @@ const DATA_KEY: &str = "// data key ";
 /// A mod's public data keys as its release record lists them, after its surface:
 /// one comment line each, `(kind, key, aliases)` sorted, so the record reads the same
 /// on every machine. Comments, so the record still parses as the surface it holds.
-pub fn data_keys_block<'a>(
+pub fn data_keys_lines<'a>(
     keys: impl IntoIterator<Item = (&'a str, &'a str, &'a [String])>,
 ) -> String {
     let mut lines: Vec<String> = keys
@@ -479,7 +514,7 @@ fn data_keys(text: &str) -> Option<BTreeMap<(String, String), Vec<String>>> {
 }
 
 /// Grade the surface `new` against the last release's, `old`.
-pub fn grade(old: &str, new: &str) -> Graded {
+pub fn grade(old: &str, new: &str, host: Words<'_>) -> Graded {
     // Both records' keys, or neither's: one written before keys were listed
     // compares none.
     let (old_keys, new_keys) = match (data_keys(old), data_keys(new)) {
@@ -487,12 +522,12 @@ pub fn grade(old: &str, new: &str) -> Graded {
         _ => Default::default(),
     };
     let newly: Vec<String> = {
-        let (was, is) = (deprecated_in(old), deprecated_in(new));
+        let (was, is) = (deprecated_in(old, host), deprecated_in(new, host));
         is.into_keys().filter(|k| !was.contains_key(k)).collect()
     };
     let (old, new) = (
-        items(&without_deprecations(old)),
-        items(&without_deprecations(new)),
+        items(&without_deprecations(old), host),
+        items(&without_deprecations(new), host),
     );
     let mut grade = Grade::Internal;
     let mut why = None;
@@ -534,7 +569,7 @@ pub fn grade(old: &str, new: &str) -> Graded {
                     format!("`{name}`'s `{part}` is gone"),
                     &mut grade,
                 ),
-                // A function that keeps its signature and gains `// computes only` or
+                // A function that keeps its signature and gains `@computes_only` or
                 // a predicted mark (K3: predicted code in another mod may call it now)
                 // is still what a dependent was built against.
                 // A struct's field marked `any` (Q39) is a way out of a circle: a
@@ -544,7 +579,7 @@ pub fn grade(old: &str, new: &str) -> Graded {
                     format!("`{name}`'s `{part}` gained `any`"),
                     &mut grade,
                 ),
-                Some((t, _)) if t != text && gained_marks_only(text, t).is_none() => note(
+                Some((t, _)) if t != text && gained_marks_only(text, t, host).is_none() => note(
                     Grade::Breaking,
                     format!("`{name}`'s `{part}` changed"),
                     &mut grade,
@@ -562,7 +597,7 @@ pub fn grade(old: &str, new: &str) -> Graded {
                 continue;
             }
             // A struct's field, or a trait's function, a dependent must now write.
-            if !default && matches!(o.kind, "struct" | "trait") {
+            if !default && matches!(o.kind.as_str(), "struct" | "trait") {
                 note(
                     Grade::Breaking,
                     format!("`{name}` gained `{part}`, with no default"),
@@ -691,7 +726,3 @@ pub fn understated(old: &str, new: &str, graded: &Graded) -> Option<String> {
         _ => None,
     }
 }
-
-#[cfg(test)]
-#[path = "../tests/src/grade_test.rs"]
-mod tests;

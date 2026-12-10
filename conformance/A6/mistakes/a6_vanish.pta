@@ -1,9 +1,0 @@
-// A6 mistake: a stack still held when the run leaves: it would vanish.
-
-component Trade {
-    pub fn hand_over(player: Player, slot: int, price: int, to buyer: Player) fails BagFull {
-        let item = player.inventory.take(slot) ?? return
-        if price < 1 { return }            // error: `item` would vanish
-        try buyer.inventory.give(item)
-    }
-}

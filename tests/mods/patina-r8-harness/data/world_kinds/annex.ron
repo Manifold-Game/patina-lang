@@ -1,7 +1,0 @@
-// A second world space of the default realm, open from the start.
-WorldKind(
-    id: "patina-r8-harness:annex",
-    lifetime: Permanent,
-    open: AtStart,
-    spawn: Some((0.5, 64.0, 0.5)),
-)

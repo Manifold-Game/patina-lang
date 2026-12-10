@@ -1,1 +1,0 @@
-if hit is Player { … } else if hit has Effects { … }

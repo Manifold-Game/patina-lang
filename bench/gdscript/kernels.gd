@@ -1,4 +1,4 @@
-# The speed benchmark's GDScript rows (docs/performance.md): the five kernels as a
+# The speed benchmark's GDScript rows (patina-manifold's docs/performance.md): the five kernels as a
 # GDScript programmer writes them, typed (Godot 4), with the sizes and answers of every
 # other row. `structs` is a class with methods, as in every other language; Godot's
 # built-in Vector3 (C++) would be faster and is not what the kernel measures. Run
@@ -7,7 +7,7 @@
 #
 #   godot --headless --script gdscript/kernels.gd -- <warm> <runs>
 #
-# Not yet run: Godot is not installed on the benchmark machine (docs/performance.md,
+# Not yet run: Godot is not installed on the benchmark machine (patina-manifold's docs/performance.md,
 # "Not measured").
 extends SceneTree
 

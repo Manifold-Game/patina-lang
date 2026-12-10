@@ -1,6 +1,0 @@
-// The blocks the mod declares, as asset paths under assets/.
-[
-    "blocks/jar.ron",
-    "blocks/kettle.ron",
-    "blocks/crock.ron",
-]

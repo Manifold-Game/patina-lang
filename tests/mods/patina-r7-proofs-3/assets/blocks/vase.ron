@@ -1,7 +1,0 @@
-// Hears a screen close as the mod (scripts/urn.pta).
-Block(
-    name: "patina-r7-proofs-3:vase",
-    is_solid: true,
-    render_pass: Opaque,
-    textures: All("patina-r7-proofs-3:block/plain"),
-)

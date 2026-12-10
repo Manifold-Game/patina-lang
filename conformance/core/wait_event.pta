@@ -1,0 +1,77 @@
+// A paused call waits for an event: its own actor's (`wait opened`) or one of an
+// actor it needs (`wait door.opened`), and takes its values. It hears only what is
+// raised after its wait began. `at_most:` gives `none` when the time runs out
+// first, and an arm of `wait first` may be an event.
+// run: ticks 30, call Door.count
+
+actor Door {
+    var opens = 0
+    event opened(by: int)
+    event shut()
+
+    on tick {
+        let now = clock.now()
+        if now == 4 || now == 9 || now == 20 {
+            opens += 1
+            emit opened(by: now)
+        }
+        if now == 12 {
+            emit shut()
+        }
+    }
+
+    fn watch() {
+        let by = wait opened
+        print("door: opened by {by} at {clock.now()}")
+        wait shut
+        print("door: shut at {clock.now()}")
+    }
+
+    on start {
+        start watch()
+    }
+
+    fn count() -> int {
+        return opens
+    }
+}
+
+actor Bell {
+    needs door: Door
+
+    fn ring() {
+        let first = wait door.opened
+        print("bell: first ring for {first} at {clock.now()}")
+        let next = wait door.opened, at_most: 0.3s
+        print("bell: next {next ?? -1} at {clock.now()}")
+        let how = wait first {
+            door.opened => 1
+            2s => 2
+        }
+        print("bell: race won by {how} at {clock.now()}")
+    }
+
+    on start {
+        start ring()
+    }
+}
+
+actor Echo {
+    event ping(n: int)
+
+    fn listen() {
+        emit ping(n: 1)
+        let n = wait ping
+        print("echo: heard {n} at {clock.now()}")
+    }
+
+    on start {
+        start listen()
+    }
+
+    on tick {
+        if clock.now() == 6 {
+            emit ping(n: 2)
+        }
+    }
+}

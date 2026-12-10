@@ -1,10 +1,12 @@
-//! lang-core-1, item 5: a component var may be optional of any plain type, text, a
+//! lang-core-1, item 5: a unit var may be optional of any plain type, text, a
 //! moment or a player (dec:226-234), run by the interpreter; and what stays refused.
 
-use patina_interp::front::compile;
+mod support;
+
+use crate::support::compile;
 use patina_interp::world::World;
 
-const SRC: &str = "component Keep {
+const SRC: &str = "actor Keep {
     var best: int? = none
     var ratio: float? = 0.5
     var name: string? = \"first\"
@@ -41,12 +43,12 @@ fn optional_vars_are_written_and_read() {
 #[test]
 fn what_stays_refused() {
     let src = "pub amount Coins
-component Bad {
+actor Bad {
     var coins: Coins? = none
     var many: [int]? = none
 }
 ";
-    let got = patina_interp::front::render(src, &patina_interp::front::diagnostics(src));
+    let got = patina_interp::front::render(src, &crate::support::diagnostics(src));
     assert!(got.contains("3:"), "{got}");
     assert!(got.contains("4:"), "{got}");
 }

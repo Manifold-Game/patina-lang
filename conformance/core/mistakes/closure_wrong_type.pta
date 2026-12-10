@@ -1,0 +1,9 @@
+// Closures: what `filter` is given says yes or no, so a closure that gives a number
+// is the wrong one.
+
+actor A {
+    on start {
+        let xs = [1, 2, 3]
+        let ys = xs.filter(x => x + 1)
+    }
+}

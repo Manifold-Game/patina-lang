@@ -3,10 +3,12 @@
 //! [`SyntaxKind::Error`] node and parsing resumes at the next line or closing brace, so a
 //! half-typed file still has an item tree for the checker and the language server.
 //!
-//! It covers the first slice's subset of docs/grammar.md (components, `var` and `let`
-//! members, handlers, `let`, assignment, `if`, `return` and expressions) and grows rung
-//! by rung; the recogniser in `parser.rs` checks the rest of the grammar against the
-//! corpus until this parser covers it.
+//! It knows the core language's words and no host's. A host's words are read by the
+//! shape around them, never by their spelling ([`SyntaxKind::KindItem`],
+//! [`SyntaxKind::Modifier`], [`SyntaxKind::ContextBlock`], [`SyntaxKind::TriggerFamily`],
+//! [`SyntaxKind::TriggerOption`], [`SyntaxKind::VarClause`]): the checker asks the
+//! host's surface profile what each one is. So formatting, fuzzing and an editor's
+//! syntax features need no host.
 
 use crate::lex::lex_at;
 use crate::strings::{BadEscape, Sink, Unclosed, scan};
@@ -29,6 +31,9 @@ pub const TOO_DEEP: &str = "P0102";
 
 /// The code of a number glued to a word that is no unit (`30x`, `5%`) [P0902].
 pub const UNKNOWN_UNIT: &str = "P0902";
+
+/// The code of a trait's function written `internal` in the trait (P0429).
+pub const TRAIT_FN_INTERNAL: &str = "P0429";
 
 /// A parsed file: its tree and its syntax errors.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -115,30 +120,11 @@ fn binary_power(text: &str) -> Option<u8> {
 const ASSIGN_OPS: &[&str] = &["=", "+=", "-=", "*=", "/="];
 
 /// Words that start a member or statement: recovery stops before one that starts a
-/// line, so a broken line never swallows the handler after it.
+/// line, so a broken line never swallows the handler after it. A host's declaration
+/// or modifier starts one too, by its shape ([`Parser::at_host_anchor`]).
 const ANCHORS: &[&str] = &[
-    "component",
-    "on",
-    "predicted",
-    "var",
-    "sync",
-    "let",
-    "if",
-    "return",
-    "needs",
-    "event",
-    "emit",
-    "fn",
-    "pub",
-    "enum",
-    "host",
-    "fail",
-    "while",
-    "for",
-    "defer",
-    "wait",
-    "break",
-    "continue",
+    "on", "var", "let", "if", "return", "needs", "event", "emit", "fn", "pub", "enum", "host",
+    "fail", "while", "for", "defer", "wait", "break", "continue",
 ];
 
 struct Parser {
@@ -168,9 +154,41 @@ struct Parser {
     /// The head of a `wait first` arm, or a match arm's `where`, is being read:
     /// `name =>` there is the arm, not a closure.
     arm_head: bool,
-    /// A `deprecated("…")` read before an item or a member: the node that starts next
-    /// starts before it [X6; crossmod-1 I].
+    /// A `deprecated("…")` or a mark read before an item or a member
+    /// ([`Self::prefixes`]): the node that starts next starts before it [X6;
+    /// crossmod-1 I].
     marked: Option<crate::tree::Checkpoint>,
+}
+
+/// The core's items that modifiers may stand before (`unique struct`): words that
+/// end a run of modifiers, though each may be a name elsewhere.
+const MODIFIED_ITEMS: &[&str] = &["struct", "trait", "enum"];
+
+/// The core's member keywords: what a run of modifiers stands before in a member.
+const MEMBER_WORDS: &[&str] = &["var", "let", "on", "event", "fn", "needs"];
+
+/// How a declaration of a host's kind is written after its word, as the token after
+/// its name says ([`SyntaxKind::KindItem`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Shape {
+    /// `W Name: Traits { members }`.
+    Body,
+    /// `W for Type { members }`.
+    For,
+    /// `W Name in "folder/"`.
+    InFolder,
+    /// `W Name` alone on its line.
+    Bare,
+}
+
+/// A run of modifiers ahead ([`Parser::modifiers_ahead`]): how many, the index
+/// (counted by [`Parser::peek_nth`]) of the token after them, and whether the last
+/// had a word in brackets.
+#[derive(Clone, Copy, Debug)]
+struct Run {
+    count: usize,
+    next: usize,
+    last_has_arg: bool,
 }
 
 /// The brackets the parser is waiting to close, set aside while it reads a `{ … }`.
@@ -236,13 +254,6 @@ impl Parser {
 
     fn at_kind(&mut self, kind: K) -> bool {
         self.peek().is_some_and(|t| t.kind == kind)
-    }
-
-    /// At `any name:`, a struct's field marked as one of several records [Q39].
-    fn at_any_field(&mut self) -> bool {
-        self.at("any")
-            && self.peek_nth(1).is_some_and(|t| t.kind == K::Ident)
-            && self.peek_nth(2).is_some_and(|t| t.text == ":")
     }
 
     fn at_eof(&mut self) -> bool {
@@ -446,13 +457,37 @@ impl Parser {
         }
     }
 
-    /// `deprecated("why")` before an item or a member, on its line or the one before
-    /// [X6; crossmod-1 I]: read into the node of what it marks, which starts next.
-    fn deprecation(&mut self) {
-        if !(self.at("deprecated") && self.peek_nth(1).is_some_and(|t| t.text == "(")) {
-            return;
+    /// What may stand before an item or a member, each on its line or the one before,
+    /// read into the node of what it marks, which starts next: `deprecated("why")`
+    /// [X6; crossmod-1 I], and an interface's marks (`@waits`, `@key(belts:conveyor)`,
+    /// [`K::Mark`]), in any order.
+    fn prefixes(&mut self) {
+        let mut cp = None;
+        loop {
+            let deprecated =
+                self.at("deprecated") && self.peek_nth(1).is_some_and(|t| t.text == "(");
+            if !deprecated && !self.at_kind(K::MarkWord) {
+                break;
+            }
+            if cp.is_none() {
+                cp = Some(self.checkpoint());
+            }
+            if deprecated {
+                self.deprecation();
+            } else {
+                self.mark();
+            }
+            while self.at_newline() {
+                self.bump();
+            }
         }
-        let cp = self.checkpoint();
+        if cp.is_some() {
+            self.marked = cp;
+        }
+    }
+
+    /// `deprecated("why")`, its word at the parser.
+    fn deprecation(&mut self) {
         self.bump();
         self.bump();
         if self.at_kind(K::Str) {
@@ -464,10 +499,37 @@ impl Parser {
             ));
         }
         self.expect(")");
-        while self.at_newline() {
+    }
+
+    /// A mark ([`K::Mark`]), its word at the parser: the word, then what it names in
+    /// brackets touching it (`@reads(count, Entity.position)`), read as they are
+    /// written up to the bracket that closes them on the line.
+    fn mark(&mut self) {
+        self.flush_trivia();
+        self.builder.start(K::Mark);
+        self.bump();
+        if self.at("(") && self.glued() {
             self.bump();
+            let mut depth = 0u32;
+            loop {
+                if self.at_eof() || self.at_newline() {
+                    let found = self.found();
+                    self.error_here(format!("expected `)` to close the mark, found {found}"));
+                    break;
+                }
+                if self.at(")") && depth == 0 {
+                    self.bump();
+                    break;
+                }
+                if self.at("(") {
+                    depth += 1;
+                } else if self.at(")") {
+                    depth -= 1;
+                }
+                self.bump();
+            }
         }
-        self.marked = Some(cp);
+        self.finish();
     }
 
     fn finish(&mut self) {
@@ -589,12 +651,11 @@ impl Parser {
             } else {
                 None
             };
-            let anchor = kind == K::Ident && ANCHORS.contains(&t.text.as_str());
             if open.is_empty() {
                 if kind == K::Newline || punct == Some(b'}') {
                     break;
                 }
-                if anchor && self.at_line_start() {
+                if kind == K::Ident && self.at_line_start() && self.at_anchor() {
                     break;
                 }
                 if (punct == Some(b')') && self.parens > 0)
@@ -707,6 +768,116 @@ impl Parser {
         self.eat(closer);
     }
 
+    /// Whether a member or a statement starts at the next token: a core word of
+    /// [`ANCHORS`], or a host's word by its shape ([`Self::at_host_anchor`]).
+    fn at_anchor(&mut self) -> bool {
+        self.peek()
+            .is_some_and(|t| t.kind == K::Ident && ANCHORS.contains(&t.text.as_str()))
+            || self.at_host_anchor()
+    }
+
+    /// Whether a host's modifiers or declaration start here: modifiers before a
+    /// member keyword (`predicted on`, `sync(owner) var`), or two or more words
+    /// before a `{` or a `:` (`component Door {`, `client component Lamp: Glow {`).
+    fn at_host_anchor(&mut self) -> bool {
+        let run = self.modifiers_ahead(0);
+        if run.count == 0 {
+            return false;
+        }
+        match self.peek_nth(run.next) {
+            Some(t) if t.kind == K::Ident => MEMBER_WORDS.contains(&t.text.as_str()),
+            Some(t) if t.kind == K::Punct => {
+                run.count >= 2 && !run.last_has_arg && (t.text == "{" || t.text == ":")
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether a block in one of the host's contexts starts here: a word that is no
+    /// keyword, then `{` (`server { … }`). No expression starts so.
+    fn at_context_block(&mut self) -> bool {
+        self.peek()
+            .is_some_and(|t| t.kind == K::Ident && !is_reserved(&t.text))
+            && self.peek_nth(1).is_some_and(|t| t.text == "{")
+    }
+
+    /// The run of modifiers that starts `n` tokens ahead: words that are no keyword
+    /// ([`is_reserved`]), each perhaps with one word in brackets (`sync(owner)`). The
+    /// run ends at anything else, a keyword included; what a run stands before
+    /// decides what its words are (a declaration's last two words are its kind and
+    /// its name).
+    fn modifiers_ahead(&mut self, mut n: usize) -> Run {
+        let mut run = Run {
+            count: 0,
+            next: n,
+            last_has_arg: false,
+        };
+        loop {
+            let word = self.peek_nth(n).is_some_and(|t| {
+                t.kind == K::Ident
+                    && !is_reserved(&t.text)
+                    && !MODIFIED_ITEMS.contains(&t.text.as_str())
+            });
+            if !word {
+                return run;
+            }
+            // `sync(owner)`, or `sync()`, which [`Self::modifier`] says is missing
+            // its word.
+            let open = self.peek_nth(n + 1).is_some_and(|t| t.text == "(");
+            let width = if open && self.peek_nth(n + 2).is_some_and(|t| t.text == ")") {
+                3
+            } else if open
+                && self.peek_nth(n + 2).is_some_and(|t| t.kind == K::Ident)
+                && self.peek_nth(n + 3).is_some_and(|t| t.text == ")")
+            {
+                4
+            } else {
+                1
+            };
+            let arg = width > 1;
+            n += width;
+            run = Run {
+                count: run.count + 1,
+                next: n,
+                last_has_arg: arg,
+            };
+        }
+    }
+
+    /// The text of the token `n` ahead, when it is a word.
+    fn word_at(&mut self, n: usize) -> Option<String> {
+        self.peek_nth(n)
+            .filter(|t| t.kind == K::Ident)
+            .map(|t| t.text.clone())
+    }
+
+    /// One modifier: a word, and perhaps one word in brackets (`sync(owner)`). The
+    /// host's surface profile says what it is; a word in brackets that is not a word
+    /// is said here.
+    fn modifier(&mut self) {
+        self.start(K::Modifier);
+        let word = self.peek().map(|t| t.text.clone()).unwrap_or_default();
+        self.bump();
+        if self.at("(") {
+            self.bump();
+            if self.at_kind(K::Ident) {
+                self.bump();
+            } else {
+                let found = self.found();
+                self.error_here(format!("expected a name inside `{word}(…)`, found {found}"));
+            }
+            self.expect(")");
+        }
+        self.finish();
+    }
+
+    /// `count` modifiers ([`Self::modifier`]).
+    fn modifiers(&mut self, count: usize) {
+        for _ in 0..count {
+            self.modifier();
+        }
+    }
+
     /// Whether the next token is the first on its line.
     fn at_line_start(&mut self) -> bool {
         self.skip_trivia();
@@ -786,122 +957,166 @@ impl Parser {
             if self.at_eof() {
                 return;
             }
-            self.deprecation();
-            let modified = |p: &mut Self, word: &str| {
-                p.at(word)
-                    || ((p.at("pub") || p.at("client"))
-                        && p.peek_nth(1).is_some_and(|t| t.text == word))
-            };
-            if modified(self, "component") {
-                self.component(K::Component);
-            } else if modified(self, "block") {
-                // `block Nightbloom { … }` [B1], read as a component is. `block` is
-                // no keyword: inside a block's code it is the block a run is about.
-                self.component(K::BlockItem);
-            } else if modified(self, "item") && {
-                let name = usize::from(!self.at("item")) + 1;
-                self.peek_nth(name).is_some_and(|t| t.kind == K::Ident)
-            } {
-                // `item Lantern { … }` [O6; items-1], read as a component is. `item`
-                // is no keyword: inside an item's code it is the stack a run is about.
-                self.component(K::ItemItem);
-            } else if modified(self, "brush") && {
-                let name = usize::from(!self.at("brush")) + 1;
-                self.peek_nth(name).is_some_and(|t| t.kind == K::Ident)
-            } {
-                // `brush ScatterTrees { … }` [E1], read as a component is. `brush` is
-                // no keyword: anywhere else it is a name.
-                self.component(K::BrushItem);
-            } else if modified(self, "gizmo") && {
-                let word = usize::from(!self.at("gizmo")) + 1;
-                self.peek_nth(word).is_some_and(|t| t.text == "for")
-            } {
-                self.gizmo_item();
-            } else if modified(self, "struct") || self.unique_struct_ahead() {
-                self.struct_item();
-            } else if modified(self, "trait") {
-                self.trait_item();
-            } else if self.at("extend") {
-                self.extend_item();
-            } else if modified(self, "enum") {
-                self.enum_item();
-            } else if self.at("host") {
-                self.host_item();
-            } else if self.at("fn")
-                || (self.at("pub") && self.peek_nth(1).is_some_and(|t| t.text == "fn"))
-                || self.internal_fn_ahead()
-            {
-                // A function at the top of a file, which any of the mod's code may
-                // call by its name [D4]. `pub` or `internal` on it is read here and
-                // refused by the checker (P0419): it isn't offered to other mods yet.
-                self.fn_member();
-            } else if self.at("let") || self.top_let_ahead() {
-                // A constant at the top of a file [D4], written as a setting is; `pub`
-                // or `internal` on it as on a function.
-                self.setting();
-            } else if self.at_data_item() {
-                // `pub data Chapter in "quests/"` [Q2]. `data` is no keyword: in code it
-                // is the mod's data (`data.all(Chapter)`).
-                self.start(K::DataItem);
-                self.eat("pub");
-                self.bump();
-                self.declared_name();
-                if self.expect("in") {
-                    if self.at_kind(K::Str) {
-                        self.bump();
-                    } else {
-                        let found = self.found();
-                        self.error_here(format!(
-                            "expected the folder the files are in, as a string, found {found}"
-                        ));
-                    }
-                }
-                self.end_of_statement();
-                self.finish();
-            } else if self.at_type_alias() {
-                self.type_alias();
-            } else if self.at("import") {
-                // `import beltworks.Conveyor as Belt` [D6, X1]: the mod, its name, and
-                // the name this file gives it.
-                self.start(K::ImportItem);
-                self.bump();
+            self.prefixes();
+            self.item();
+        }
+    }
+
+    /// One item at the top of a file: the core's (`struct`, `trait`, `enum`,
+    /// `extend`, `host`, `fn`, `let`, `type`, `import`) by its word, and a host's
+    /// declaration ([`K::KindItem`]) by its shape.
+    fn item(&mut self) {
+        let lead = usize::from(self.at("pub"));
+        let run = self.modifiers_ahead(lead);
+        let after = self.word_at(run.next);
+        match after.as_deref() {
+            // Modifiers may stand before a core item: `unique struct Ticket` [A6].
+            Some("struct") => return self.struct_item(run.count),
+            Some("trait") => return self.trait_item(run.count),
+            Some("enum") => return self.enum_item(run.count),
+            _ => {}
+        }
+        if self.at("extend") {
+            self.extend_item();
+        } else if self.at("host") {
+            self.host_item();
+        } else if self.at("fn")
+            || (self.at("pub") && self.peek_nth(1).is_some_and(|t| t.text == "fn"))
+            || self.internal_fn_ahead()
+        {
+            // A function at the top of a file, which any of the mod's code may
+            // call by its name [D4]. `pub` or `internal` on it is read here and
+            // refused by the checker (P0419): it isn't offered to other mods yet.
+            self.fn_member();
+        } else if self.at("let") || self.top_let_ahead() {
+            // A constant at the top of a file [D4], written as a setting is; `pub`
+            // or `internal` on it as on a function.
+            self.setting();
+        } else if self.at_type_alias() {
+            self.type_alias();
+        } else if self.at("import") {
+            // `import beltworks.Conveyor as Belt` [D6, X1]: the mod, its name, and
+            // the name this file gives it.
+            self.start(K::ImportItem);
+            self.bump();
+            self.name();
+            if self.expect(".") {
                 self.name();
-                if self.expect(".") {
-                    self.name();
-                }
-                if self.eat("as") {
-                    self.declared_name();
-                }
-                self.end_of_statement();
-                self.finish();
-            } else if self.at("amount")
-                || (self.at("pub") && self.peek_nth(1).is_some_and(|t| t.text == "amount"))
-            {
-                self.start(K::AmountItem);
-                self.eat("pub");
-                self.bump();
+            }
+            if self.eat("as") {
                 self.declared_name();
-                self.end_of_statement();
+            }
+            self.end_of_statement();
+            self.finish();
+        } else if let Some((shape, modifiers)) = self.kind_item_shape(run) {
+            self.kind_item(shape, modifiers);
+        } else {
+            let found = self.found();
+            self.recover(format!("expected an item, found {found}"));
+            if self.at("}") {
+                self.start(K::Error);
+                self.bump();
                 self.finish();
-            } else {
-                let found = self.found();
-                self.recover(format!(
-                    "expected an item such as `component`, found {found}"
-                ));
-                if self.at("}") {
-                    self.start(K::Error);
-                    self.bump();
-                    self.finish();
-                }
             }
         }
     }
 
-    /// Whether a data kind's declaration starts here: `data Name` or `pub data Name`.
-    fn at_data_item(&mut self) -> bool {
-        let at = usize::from(self.at("pub"));
-        self.peek_nth(at).is_some_and(|t| t.text == "data")
-            && self.peek_nth(at + 1).is_some_and(|t| t.kind == K::Ident)
+    /// The shape of the host's declaration the run of words ahead starts, if it
+    /// starts one, and how many of the run's words are modifiers. Before `for` the
+    /// run's last word is the kind's; before anything else its last two are the
+    /// kind's word and the name. A keyword where the name goes is read as the name,
+    /// so [`Self::declared_name`] can say why it can't be one; a lone word before
+    /// `{` is a declaration whose name is missing.
+    fn kind_item_shape(&mut self, run: Run) -> Option<(Shape, usize)> {
+        if run.count == 0 || run.last_has_arg {
+            return None;
+        }
+        let word_at =
+            |p: &mut Self, n: usize, text: &str| p.peek_nth(n).is_some_and(|t| t.text == text);
+        if word_at(self, run.next, "for") {
+            return Some((Shape::For, run.count - 1));
+        }
+        let keyword_name = run.count == 1
+            && self.peek_nth(run.next).is_some_and(|t| {
+                t.kind == K::Ident
+                    && (is_reserved(&t.text) || matches!(t.text.as_str(), "true" | "false"))
+            });
+        let (follow, modifiers) = if run.count >= 2 {
+            (run.next, run.count - 2)
+        } else if keyword_name {
+            (run.next + 1, 0)
+        } else if word_at(self, run.next, "{") {
+            return Some((Shape::Body, 0));
+        } else {
+            return None;
+        };
+        let line_ends = self.peek_nth(follow).is_none_or(|t| {
+            t.kind == K::Newline || (t.kind == K::Punct && (t.text == ";" || t.text == "}"))
+        });
+        let shape = if word_at(self, follow, "{") || word_at(self, follow, ":") {
+            Shape::Body
+        } else if word_at(self, follow, "in") {
+            Shape::InFolder
+        } else if line_ends {
+            Shape::Bare
+        } else {
+            return None;
+        };
+        Some((shape, modifiers))
+    }
+
+    /// A declaration of one of the host's kinds ([`K::KindItem`]), in the shape
+    /// [`Self::kind_item_shape`] read: `pub`, its modifiers, its word, then what the
+    /// shape says.
+    fn kind_item(&mut self, shape: Shape, modifiers: usize) {
+        self.start(K::KindItem);
+        self.eat("pub");
+        self.modifiers(modifiers);
+        self.bump();
+        match shape {
+            Shape::Body => {
+                self.declared_name();
+                self.trait_list();
+                self.members_block();
+            }
+            Shape::For => {
+                self.bump();
+                self.type_ref();
+                self.members_block();
+            }
+            Shape::InFolder => {
+                self.declared_name();
+                self.bump();
+                if self.at_kind(K::Str) {
+                    self.bump();
+                } else {
+                    let found = self.found();
+                    self.error_here(format!(
+                        "expected the folder the files are in, as a string, found {found}"
+                    ));
+                }
+                self.end_of_statement();
+            }
+            Shape::Bare => {
+                self.declared_name();
+                self.end_of_statement();
+            }
+        }
+        self.finish();
+    }
+
+    /// `{ members }` of a declaration.
+    fn members_block(&mut self) {
+        if self.expect("{") {
+            loop {
+                self.skip_newlines();
+                if self.at("}") || self.at_eof() {
+                    break;
+                }
+                self.member();
+            }
+            self.expect("}");
+        }
     }
 
     /// Whether a type alias starts here: `type Name` or `pub type Name`. `type` is no
@@ -934,49 +1149,6 @@ impl Parser {
         self.finish();
     }
 
-    /// A component, or a block (`kind`): the same members either way.
-    fn component(&mut self, kind: K) {
-        self.start(kind);
-        self.eat("pub");
-        self.eat("client");
-        self.bump();
-        self.declared_name();
-        self.trait_list();
-        if self.expect("{") {
-            loop {
-                self.skip_newlines();
-                if self.at("}") || self.at_eof() {
-                    break;
-                }
-                self.member();
-            }
-            self.expect("}");
-        }
-        self.finish();
-    }
-
-    /// `gizmo for Hinge { … }` [E1, E5]: the component it is for, then a component's
-    /// members (the checker says which a gizmo may have).
-    fn gizmo_item(&mut self) {
-        self.start(K::GizmoItem);
-        self.eat("pub");
-        self.eat("client");
-        self.bump();
-        self.bump();
-        self.type_ref();
-        if self.expect("{") {
-            loop {
-                self.skip_newlines();
-                if self.at("}") || self.at_eof() {
-                    break;
-                }
-                self.member();
-            }
-            self.expect("}");
-        }
-        self.finish();
-    }
-
     /// `: Motion, Freezable` after a type's name [X3].
     fn trait_list(&mut self) {
         if !self.at(":") {
@@ -1006,19 +1178,12 @@ impl Parser {
         self.finish();
     }
 
-    /// `struct Pull: Motion { toward: Vec3 … fn step(…) { … } }` [A4].
-    /// `unique struct Ticket`, perhaps `pub` first [A6; lang-core-4]. `unique` is no
-    /// keyword: anywhere else it is a name.
-    fn unique_struct_ahead(&mut self) -> bool {
-        let at = usize::from(self.at("pub"));
-        self.peek_nth(at).is_some_and(|t| t.text == "unique")
-            && self.peek_nth(at + 1).is_some_and(|t| t.text == "struct")
-    }
-
-    fn struct_item(&mut self) {
+    /// `struct Pull: Motion { toward: Vec3 … fn step(…) { … } }` [A4], after `pub`
+    /// and `modifiers` modifiers (`unique struct Ticket` [A6; lang-core-4]).
+    fn struct_item(&mut self, modifiers: usize) {
         self.start(K::StructItem);
         self.eat("pub");
-        self.eat("unique");
+        self.modifiers(modifiers);
         self.bump();
         self.declared_name();
         self.trait_list();
@@ -1039,23 +1204,26 @@ impl Parser {
                 if self.at("}") || self.at_eof() {
                     break;
                 }
-                // A field or a function may be marked, as a component's members are
+                // A field or a function may be marked, as a unit's members are
                 // [X6].
-                self.deprecation();
+                self.prefixes();
+                let run = self.modifiers_ahead(0);
+                let modified = run.count >= 2
+                    && !run.last_has_arg
+                    && self.peek_nth(run.next).is_some_and(|t| t.text == ":");
                 if self.at("fn")
                     || (self.at("pub") && self.peek_nth(1).is_some_and(|t| t.text == "fn"))
                 {
                     self.fn_member();
-                } else if self.at_any_field()
+                } else if modified
                     || self.at_kind(K::Ident) && self.peek_nth(1).is_some_and(|t| t.text == ":")
                 {
                     self.start(K::FieldMember);
-                    // `any requires_any: [ref Quest]`: one of the records it names is
-                    // enough, so the circle check takes it as a way out [Q39; the
-                    // owner's decision, 2026-12-05]. A word only before a name and its
-                    // `:`: `any: int` is a field called `any`.
-                    if self.at_any_field() {
-                        self.bump();
+                    // `any requires_any: [ref Quest]`: modifiers before a field's name
+                    // and its `:` [Q39]. A word alone before `:` is the name: `any:
+                    // int` is a field called `any`.
+                    if modified {
+                        self.modifiers(run.count - 1);
                     }
                     self.name();
                     self.bump();
@@ -1082,10 +1250,11 @@ impl Parser {
         self.finish();
     }
 
-    /// `trait Motion { fn step(body: Body, input: StepInput) -> Step }` [X3].
-    fn trait_item(&mut self) {
+    /// `value trait Motion { fn step(body: Body, input: StepInput) -> Step }` [X3].
+    fn trait_item(&mut self, modifiers: usize) {
         self.start(K::TraitItem);
         self.eat("pub");
+        self.modifiers(modifiers);
         self.bump();
         self.declared_name();
         if self.expect("{") {
@@ -1094,9 +1263,22 @@ impl Parser {
                 if self.at("}") || self.at_eof() {
                     break;
                 }
-                // A function or an event may be marked, as a component's members
+                // A function or an event may be marked, as a unit's members
                 // are [X6].
-                self.deprecation();
+                self.prefixes();
+                // `internal fn` in a trait: a trait's function is as open as the
+                // trait, so the word is refused where it is written, and the
+                // function read on.
+                if self.at("internal") && self.peek_nth(1).is_some_and(|t| t.text == "fn") {
+                    let at = self.peek().map(|t| t.range).unwrap_or_default();
+                    self.error_coded_at(
+                        TRAIT_FN_INTERNAL,
+                        at,
+                        "a trait's function is as open as the trait, so it can't be `internal`"
+                            .to_string(),
+                    );
+                    self.bump();
+                }
                 if self.at("fn") {
                     self.fn_member();
                 } else if self.at("event") {
@@ -1104,7 +1286,7 @@ impl Parser {
                     self.bump();
                     self.declared_name();
                     if self.at("(") {
-                        self.param_list();
+                        self.param_list(false);
                     }
                     self.end_of_statement();
                     self.finish();
@@ -1136,6 +1318,8 @@ impl Parser {
                 if self.at("}") || self.at_eof() {
                     break;
                 }
+                // A function may be marked, as a unit's members are.
+                self.prefixes();
                 if self.at("fn")
                     || (self.at("pub") && self.peek_nth(1).is_some_and(|t| t.text == "fn"))
                 {
@@ -1144,102 +1328,71 @@ impl Parser {
                     let found = self.found();
                     self.recover(format!("expected a function, found {found}"));
                 }
+                self.marked = None;
             }
             self.expect("}");
         }
         self.finish();
     }
 
-    /// `sync event` or `sync(owner) event` ahead: an event its raises send to
-    /// players' machines too [C9].
-    fn sync_event_ahead(&mut self) -> bool {
-        if !self.at("sync") {
-            return false;
-        }
-        match self.peek_nth(1).map(|t| t.text.clone()).as_deref() {
-            Some("event") => true,
-            Some("(") => self.peek_nth(4).is_some_and(|t| t.text == "event"),
-            _ => false,
-        }
-    }
-
-    /// `pub var`, `pub sync var` or `pub sync(owner) var` ahead: a var other mods
-    /// read [C3, X4].
-    fn pub_var_ahead(&mut self) -> bool {
-        if !self.at("pub") {
-            return false;
-        }
-        match self.peek_nth(1).map(|t| t.text.clone()).as_deref() {
-            Some("var") => true,
-            Some("sync") => match self.peek_nth(2).map(|t| t.text.clone()).as_deref() {
-                Some("var") => true,
-                Some("(") => self.peek_nth(5).is_some_and(|t| t.text == "var"),
-                _ => false,
-            },
-            _ => false,
-        }
-    }
-
     fn member(&mut self) {
-        self.deprecation();
+        self.prefixes();
         self.member_marked();
         self.marked = None;
     }
 
     fn member_marked(&mut self) {
-        if ((self.at("sync") || self.at("var")) && !self.sync_event_ahead()) || self.pub_var_ahead()
-        {
-            self.var_member();
-        } else if self.at("let")
-            || (self.at("pub") && self.peek_nth(1).is_some_and(|t| t.text == "let"))
-        {
-            // `pub let speed = 2m/s`: a setting other mods read [X4].
-            self.setting();
-        } else if self.at("on")
-            || (self.at("predicted") && self.peek_nth(1).is_some_and(|t| t.text == "on"))
-        {
-            self.handler();
-        } else if self.at("upgrade") && self.peek_nth(1).is_some_and(|t| t.text == "(") {
-            self.upgrade_member();
-        } else if self.at("needs") {
-            self.start(K::NeedsMember);
-            self.bump();
-            self.declared_name();
-            if self.expect(":") {
-                self.type_ref();
-            }
-            self.end_of_statement();
-            self.finish();
-        } else if self.at("event")
-            || self.sync_event_ahead()
-            || (self.at("pub")
-                && self
-                    .peek_nth(1)
-                    .is_some_and(|t| t.text == "event" || t.text == "sync"))
-        {
-            self.start(K::EventMember);
-            self.eat("pub");
-            if self.at("sync") {
-                self.sync_modifier();
-            }
-            self.expect("event");
-            self.declared_name();
-            if self.at("(") {
-                self.param_list();
-            }
-            self.end_of_statement();
-            self.finish();
-        } else if self.at("fn")
-            || (self.at("pub") && self.peek_nth(1).is_some_and(|t| t.text == "fn"))
-            || self.internal_fn_ahead()
-        {
-            self.fn_member();
-        } else {
-            let found = self.found();
-            self.recover(format!(
-                "expected a member (`var`, `let`, `on`, `fn` or `needs`), found {found}"
-            ));
+        if self.at("upgrade") && self.peek_nth(1).is_some_and(|t| t.text == "(") {
+            return self.upgrade_member();
         }
+        if self.internal_fn_ahead() {
+            return self.fn_member();
+        }
+        // `pub`, then the host's modifiers (`sync(owner) var`, `predicted on`), then
+        // the member's keyword.
+        let lead = usize::from(self.at("pub"));
+        let run = self.modifiers_ahead(lead);
+        match self.word_at(run.next).as_deref() {
+            Some("var") => self.var_member(run.count),
+            Some("event") => self.event_member(run.count),
+            Some("on") if lead == 0 => self.handler(run.count),
+            Some("let") if run.count == 0 => {
+                // `pub let speed = 2m/s`: a setting other mods read [X4].
+                self.setting();
+            }
+            Some("fn") if run.count == 0 => self.fn_member(),
+            Some("needs") if lead + run.count == 0 => {
+                self.start(K::NeedsMember);
+                self.bump();
+                self.declared_name();
+                if self.expect(":") {
+                    self.type_ref();
+                }
+                self.end_of_statement();
+                self.finish();
+            }
+            _ => {
+                let found = self.found();
+                self.recover(format!(
+                    "expected a member (`var`, `let`, `on`, `fn` or `needs`), found {found}"
+                ));
+            }
+        }
+    }
+
+    /// `event opened`, `event died(by: Entity)`, after `pub` and `modifiers`
+    /// modifiers (`sync(owner) event`).
+    fn event_member(&mut self, modifiers: usize) {
+        self.start(K::EventMember);
+        self.eat("pub");
+        self.modifiers(modifiers);
+        self.bump();
+        self.declared_name();
+        if self.at("(") {
+            self.param_list(false);
+        }
+        self.end_of_statement();
+        self.finish();
     }
 
     /// `pub let` or `internal let` ahead, at the top of a file [D4].
@@ -1247,8 +1400,8 @@ impl Parser {
         (self.at("pub") || self.at("internal")) && self.peek_nth(1).is_some_and(|t| t.text == "let")
     }
 
-    /// `internal fn` ahead, or `pub internal fn`: a component's function every
-    /// component of its mod may call, and no other mod (`internal` is a keyword only
+    /// `internal fn` ahead, or `pub internal fn`: a unit's function every
+    /// unit of its mod may call, and no other mod (`internal` is a keyword only
     /// before `fn`, as `deprecated(…)` is before an item).
     fn internal_fn_ahead(&mut self) -> bool {
         let at = usize::from(self.at("pub"));
@@ -1259,7 +1412,7 @@ impl Parser {
     fn fn_member(&mut self) {
         self.start(K::FnMember);
         let public = self.eat("pub");
-        // `internal fn`: its mod's components may call it, no other mod.
+        // `internal fn`: its mod's units may call it, no other mod.
         if self.at("internal") && self.peek_nth(1).is_some_and(|t| t.text == "fn") {
             if public {
                 self.error_here(
@@ -1272,7 +1425,7 @@ impl Parser {
         self.bump();
         self.declared_name();
         if self.at("(") {
-            self.param_list();
+            self.param_list(false);
         } else {
             let found = self.found();
             self.error_here(format!(
@@ -1315,9 +1468,10 @@ impl Parser {
         self.finish();
     }
 
-    fn enum_item(&mut self) {
+    fn enum_item(&mut self, modifiers: usize) {
         self.start(K::EnumItem);
         self.eat("pub");
+        self.modifiers(modifiers);
         self.bump();
         self.declared_name();
         if self.expect("{") {
@@ -1329,7 +1483,7 @@ impl Parser {
                 self.start(K::EnumCase);
                 self.name();
                 if self.at("(") {
-                    self.param_list();
+                    self.param_list(true);
                 }
                 // `rain was drizzle`, `storm was [gale, squall]`: the names it had,
                 // newest first; several in brackets, as commas part the cases
@@ -1421,7 +1575,7 @@ impl Parser {
             }
             _ => {
                 if self.at("(") {
-                    self.param_list();
+                    self.param_list(false);
                 }
                 if self.at("->") {
                     self.start(K::RetType);
@@ -1475,31 +1629,13 @@ impl Parser {
         self.finish();
     }
 
-    /// `sync`, `sync(owner)`: who a var's value, or an event, reaches [C4, C9].
-    fn sync_modifier(&mut self) {
-        self.start(K::SyncModifier);
-        self.bump();
-        if self.eat("(") {
-            if self.at_kind(K::Ident) {
-                self.bump();
-            } else {
-                let found = self.found();
-                self.error_here(format!(
-                    "expected who sees it inside `sync(…)` (`owner`, `viewers` or a component), found {found}"
-                ));
-            }
-            self.expect(")");
-        }
-        self.finish();
-    }
-
-    fn var_member(&mut self) {
+    /// `var name: Type = value`, after `pub` and `modifiers` modifiers
+    /// (`sync(owner) var`), then the host's clauses and `was`.
+    fn var_member(&mut self, modifiers: usize) {
         self.start(K::VarMember);
         self.eat("pub");
-        if self.at("sync") {
-            self.sync_modifier();
-        }
-        self.expect("var");
+        self.modifiers(modifiers);
+        self.bump();
         self.declared_name();
         if self.eat(":") {
             self.type_ref();
@@ -1507,21 +1643,25 @@ impl Parser {
         if self.eat("=") {
             self.expr();
         }
-        // `merge .mean` [items-1, R2] and `was old` [O5], in either order.
+        // The host's clauses (`merge .mean`) and `was old` [O5], in any order.
         loop {
-            if self.at("merge") && self.peek_nth(1).is_some_and(|t| t.text == ".") {
-                self.start(K::MergeClause);
-                self.bump();
-                self.bump();
-                self.name();
-                self.finish();
-            } else if self.at("was") {
+            if self.at("was") {
                 self.start(K::WasClause);
                 self.bump();
                 self.name();
                 while self.eat(",") {
                     self.name();
                 }
+                self.finish();
+            } else if self
+                .peek()
+                .is_some_and(|t| t.kind == K::Ident && !is_reserved(&t.text))
+                && self.peek_nth(1).is_some_and(|t| t.text == ".")
+            {
+                self.start(K::VarClause);
+                self.bump();
+                self.bump();
+                self.name();
                 self.finish();
             } else {
                 break;
@@ -1578,10 +1718,10 @@ impl Parser {
         self.finish();
     }
 
-    fn handler(&mut self) {
+    /// `on event(…) { … }` after `modifiers` modifiers (`predicted on`).
+    fn handler(&mut self, modifiers: usize) {
         self.start(K::Handler);
-        // `predicted on press(@game:cast)` [P2].
-        self.eat("predicted");
+        self.modifiers(modifiers);
         self.bump();
         // `on every 0.5s`, `on every 1 / fire_rate`: a timer, and how often [T5]. On a
         // block also `on every ~8min` (the same small chance every tick, averaging
@@ -1596,8 +1736,9 @@ impl Parser {
             } else {
                 self.expr();
             }
-            if self.at(",") && self.peek_nth(1).is_some_and(|t| t.text == "chance") {
-                self.start(K::ChanceClause);
+            // The host's options on the timer: `, chance: 0.05` [B4].
+            while self.at(",") && self.peek_nth(1).is_some_and(|t| t.kind == K::Ident) {
+                self.start(K::TriggerOption);
                 self.bump();
                 self.bump();
                 if self.expect(":") {
@@ -1614,15 +1755,15 @@ impl Parser {
             self.finish();
             return;
         }
-        // `on request sell(player: Player, …)`: a request from a player's screen or
-        // client code, by its name [A7].
-        if self.at("request") && self.peek_nth(1).is_some_and(|t| t.kind == K::Ident) {
-            self.start(K::RequestRef);
+        // `on request sell(player: Player, …)`: a trigger of one of the host's
+        // families, by its name [A7]. `every` above is the core's.
+        if self.at_kind(K::Ident) && self.peek_nth(1).is_some_and(|t| t.kind == K::Ident) {
+            self.start(K::TriggerFamily);
             self.bump();
             self.name();
             self.finish();
             if self.at("(") {
-                self.param_list();
+                self.param_list(false);
             }
             if self.at("{") {
                 self.block();
@@ -1651,7 +1792,7 @@ impl Parser {
         }
         self.finish();
         if self.at("(") {
-            self.param_list();
+            self.param_list(false);
         }
         if self.at("{") {
             self.block();
@@ -1662,7 +1803,10 @@ impl Parser {
         self.finish();
     }
 
-    fn param_list(&mut self) {
+    /// `(name: Type, …)`. In an enum case's (`case_fields`), a word before a name
+    /// is a modifier (`picked_up(kind: Item, sum amount: int)` [rung 13, E4]);
+    /// anywhere else it is the label callers write (`for length: time` [C12]).
+    fn param_list(&mut self, case_fields: bool) {
         self.start(K::ParamList);
         self.open();
         while !self.at(")") && !self.at_eof() && !self.at_newline() {
@@ -1679,10 +1823,13 @@ impl Parser {
                 continue;
             }
             self.start(K::Param);
-            // `sum amount: int`: a case's field a raise sums [rung 13, E4]. A word
-            // only before a name: `sum: int` is a value called `sum`.
-            if self.at("sum") && self.peek_nth(1).is_some_and(|t| t.kind == K::Ident) {
-                self.bump();
+            // A word before a name and its `:`; `sum: int` is a value called `sum`.
+            if case_fields
+                && self.at_kind(K::Ident)
+                && self.peek_nth(1).is_some_and(|t| t.kind == K::Ident)
+                && self.peek_nth(2).is_some_and(|t| t.text == ":")
+            {
+                self.modifier();
             }
             self.name();
             // `for length: time`: the label callers write, then the name the body
@@ -1797,7 +1944,7 @@ impl Parser {
                 self.start(K::WithClause);
                 self.bump();
                 loop {
-                    // `with beltworks.Conveyor`: the mod, then the component [X1].
+                    // `with beltworks.Conveyor`: the mod, then the unit [X1].
                     let qualified = self.at_kind(K::Ident)
                         && self
                             .peek_nth(1)
@@ -1827,7 +1974,7 @@ impl Parser {
         self.finish();
     }
 
-    /// Whether the `,` here goes on with a `with` list: another component or trait
+    /// Whether the `,` here goes on with a `with` list: another unit or trait
     /// follows it. What follows decides: a `with` item is a name alone, where the
     /// next parameter is `name:` or `label name:` (`target: Entity with Effects, for
     /// length: time`), and a trailing comma (`with A,)`) ends the list too [F16].
@@ -1931,10 +2078,12 @@ impl Parser {
             self.block_or_error("after the list");
             self.end_of_statement();
             self.finish();
-        } else if self.at("server") && self.peek_nth(1).is_some_and(|t| t.text == "{") {
-            self.start(K::ServerStmt);
+        } else if self.at_context_block() {
+            // `server { … }`: a block that runs in one of the host's contexts [P2].
+            let word = self.peek().map(|t| t.text.clone()).unwrap_or_default();
+            self.start(K::ContextBlock);
             self.bump();
-            self.block_or_error("after `server`");
+            self.block_or_error(&format!("after `{word}`"));
             self.end_of_statement();
             self.finish();
         } else if self.at("defer") {
@@ -2151,6 +2300,20 @@ impl Parser {
         self.bump();
         let ok = self.expr();
         self.finish();
+        // `x => hits = x`: a closure is one expression, which works a value out; an
+        // assignment is a statement, and changes what is outside it.
+        if ok
+            && let Some(t) = self.peek()
+            && matches!(t.text.as_str(), "=" | "+=" | "-=" | "*=" | "/=")
+        {
+            let at = t.range;
+            self.error_coded_at(
+                NOT_PATINA,
+                at,
+                "a closure works out a value and changes nothing: an assignment can't stand in one"
+                    .to_string(),
+            );
+        }
         ok
     }
 
@@ -2535,6 +2698,27 @@ impl Parser {
                     self.error_coded_at(UNKNOWN_UNIT, at, message);
                     return false;
                 }
+                // `x++`: an operator twice, which reads as `+` with nothing after it.
+                // The language has no `++` or `--`: a var steps with `+= 1`.
+                if let Some((_, op)) = self.last_two()
+                    && let Some(t) = self.tokens.get(self.pos).cloned()
+                    && (op.text == "+" || op.text == "-")
+                    && t.text == op.text
+                    && op.range.end == t.range.start
+                {
+                    let message = format!(
+                        "there is no `{0}{0}` in Patina: write `{0}= 1` to step a var",
+                        op.text
+                    );
+                    let at = TextRange::new(op.range.start, t.range.end);
+                    self.error_coded_at(NOT_PATINA, at, message);
+                    // The second sign is taken, in an error node, so the line has
+                    // one mistake.
+                    self.start(K::Error);
+                    self.bump();
+                    self.finish();
+                    return true;
+                }
                 let found = self.found();
                 self.error_here(format!("expected an expression, found {found}"));
                 false
@@ -2663,7 +2847,7 @@ impl Parser {
             self.bump();
             self.type_ref();
         } else if self.at_kind(K::Ident) && next_is(self, 1, "with") {
-            // `Entity with Effects`: a type and the components it carries [F2].
+            // `Entity with Effects`: a type and the units it carries [F2].
             self.type_ref();
         } else if self.at("-")
             && self
@@ -2791,34 +2975,11 @@ impl Parser {
 /// calling itself, so there must be a bound; nothing in the corpus nests two.
 const MAX_LIST_TYPE_DEPTH: usize = 4;
 
-/// Words that never stand alone as a value.
+/// Words that never stand alone as a value: the core language's keywords
+/// ([`crate::words::KEYWORDS`]). A host's words are no keywords here; its surface
+/// profile reserves the ones it keeps.
 pub fn is_reserved(word: &str) -> bool {
-    matches!(
-        word,
-        "component"
-            | "fn"
-            | "let"
-            | "var"
-            | "if"
-            | "else"
-            | "return"
-            | "on"
-            | "sync"
-            | "for"
-            | "while"
-            | "in"
-            | "pub"
-            | "needs"
-            | "event"
-            | "emit"
-            | "try"
-            | "match"
-            | "fail"
-            | "defer"
-            | "wait"
-            | "break"
-            | "continue"
-    )
+    crate::words::KEYWORDS.contains(&word)
 }
 
 #[cfg(test)]

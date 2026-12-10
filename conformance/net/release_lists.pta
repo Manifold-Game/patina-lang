@@ -1,0 +1,47 @@
+// A release carries what a copy's lists and maps hold by their parts' names, item
+// by item, on every node: a list of a struct given a field with a default keeps its
+// items, each given the default; a map keyed by an enum keeps each entry under its
+// case's name, wherever the case now stands. An item with a case its enum lost drops
+// out.
+// run: node 1 Ward, node 2 Ward, beats 2, release 2, call 2 Ward.report
+enum Kind { scout, guard, cook }
+
+struct Watch {
+    who: string
+    kind: Kind
+}
+
+part Ward {
+    var watches: [Watch] = []
+    var counts: [Kind: int] = [:]
+
+    on beat {
+        watches.add(Watch(who: "n{clock.now()}", kind: .guard))
+        watches.add(Watch(who: "c{clock.now()}", kind: .cook))
+        counts[.scout] = (counts[.scout] ?? 0) + 1
+        counts[.cook] = (counts[.cook] ?? 0) + 2
+    }
+}
+// next version
+enum Kind { guard, scout }
+
+struct Watch {
+    who: string
+    kind: Kind
+    hours: int = 8
+}
+
+part Ward {
+    var watches: [Watch] = []
+    var counts: [Kind: int] = [:]
+
+    fn report() -> int {
+        for w in watches {
+            log.line("{w.who} {w.kind} {w.hours}")
+        }
+        for k, n in counts {
+            log.line("{k} {n}")
+        }
+        return watches.count * 10 + counts.count
+    }
+}

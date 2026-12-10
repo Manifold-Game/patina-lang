@@ -1,7 +1,0 @@
-{
-  "line": 24,
-  "token": "tell",
-  "message": "`petals` would vanish here: it's never given to anyone.",
-  "help": "Give it with `player.receive(petals)`, or `burn(\"…\")` it on purpose.",
-  "fix": "Give the petals"
-}

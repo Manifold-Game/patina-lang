@@ -1,4 +1,0 @@
-needs cooldown: Cooldown
-
-if !cooldown.ready_for(caster) { … }
-cooldown.start_for(caster)

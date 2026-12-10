@@ -1,3 +1,0 @@
-// The charm's kind, one of a kind: the build's patch adds its state component and
-// makes it active anywhere in its holder's bag (`Carried`).
-ItemKind(id: "patina-items:charm", components: { "manifold:identity": Unique })

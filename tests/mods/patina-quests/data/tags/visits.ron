@@ -1,3 +1,0 @@
-// The tag another mod reports visits by (scripts write `@game:tag/visits`; its key,
-// `game:visits`, is what the errands chapter's `Report` task names) (Q11).
-Tag(id: "game:visits")

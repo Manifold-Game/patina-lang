@@ -2,13 +2,15 @@
 //! values reach a `match` arm that names them, pass up through `try`, and are
 //! dropped by `??`; a moment goes on by a time, and two moments are a time apart.
 
+mod support;
+
+use crate::support::compile;
 use patina_interp::Val;
-use patina_interp::front::compile;
 use patina_interp::world::World;
 
 const SRC: &str = "enum BuyError { gone, too_poor(need: int, have: int), bag_full }
 
-component Shop {
+actor Shop {
     var said = 0
     var got = 0
     var seen: Moment

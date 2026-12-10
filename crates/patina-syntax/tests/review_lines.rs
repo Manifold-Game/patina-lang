@@ -36,7 +36,7 @@ fn sy4_a_byte_order_mark_is_trivia() {
 
 #[test]
 fn sy4_columns_on_the_first_line_are_the_ones_an_editor_shows() {
-    let src = format!("{BOM}compnent Counter {{\n}}\n");
+    let src = format!("{BOM}42 Counter {{\n}}\n");
     let p = parse_file(&src);
     assert_eq!(p.errors.len(), 1, "{:?}", p.errors);
     let index = LineIndex::new(&src);
@@ -46,7 +46,7 @@ fn sy4_columns_on_the_first_line_are_the_ones_an_editor_shows() {
     );
     assert_eq!(index.line_col(0), LineCol { line: 1, col: 1 });
     assert_eq!(index.line_col(3 + 9), LineCol { line: 1, col: 10 });
-    assert_eq!(index.line_text(1), "compnent Counter {");
+    assert_eq!(index.line_text(1), "42 Counter {");
     assert_eq!(
         index.line_col(src.len() as u32 - 2),
         LineCol { line: 2, col: 1 }

@@ -2,14 +2,15 @@
 //!
 //! A build names every function twice over: the core module's `name` section and
 //! the component's `component-name`. They are about a fifth of a mod and nothing
-//! reads them but a backtrace in the engine's log: a script problem's file and
-//! line come from `manifold.debug`, which stays, as does `patina:reload-shape`.
-//! `patina build --ship` writes a component through [`without_names`]; `build`
-//! and `watch` keep the names, which make a trap in a log readable.
+//! reads them but a backtrace in the host's log: a script problem's file and line
+//! come from the debug section (Manifold's `manifold.debug`), which stays, as does
+//! `patina:reload-shape`. `patina build --ship` writes a component through
+//! [`without_names`]; `build` and `watch` keep the names, which make a trap in a log
+//! readable.
 //!
-//! `patina publish --strip-debug` ships [`shipped`] with `strip_debug`: the
-//! `manifold.debug` section goes too, so a release keeps no file names or lines
-//! (dec:1790-1791); its errors name a function and an offset, not a line.
+//! `patina publish --strip-debug` ships [`shipped`] with the debug section's name:
+//! that section goes too, so a release keeps no file names or lines (dec:1790-1791);
+//! its errors name a function and an offset, not a line.
 
 /// A LEB128 `u32` at `at`: its value and where it ends.
 fn leb(bytes: &[u8], mut at: usize) -> Result<(u32, usize), String> {
@@ -92,17 +93,17 @@ const CORE_MODULE: u8 = 1;
 /// section of each core module in it. Everything else is byte for byte what it
 /// was.
 pub fn without_names(component: &[u8]) -> Result<Vec<u8>, String> {
-    shipped(component, false)
+    shipped(component, None)
 }
 
-/// `component` as it is shipped: [`without_names`], and with `strip_debug` without
-/// each core module's `manifold.debug` section either (`patina publish
-/// --strip-debug`). Everything else is byte for byte what it was.
-pub fn shipped(component: &[u8], strip_debug: bool) -> Result<Vec<u8>, String> {
-    let in_module: &[&[u8]] = if strip_debug {
-        &[b"name", crate::debug::SECTION.as_bytes()]
-    } else {
-        &[b"name"]
+/// `component` as it is shipped: [`without_names`], and with `strip_debug` (the
+/// debug section's name, as the host gave it to [`crate::assemble`]) without that
+/// section of each core module either (`patina publish --strip-debug`). Everything
+/// else is byte for byte what it was.
+pub fn shipped(component: &[u8], strip_debug: Option<&str>) -> Result<Vec<u8>, String> {
+    let in_module: &[&[u8]] = match strip_debug {
+        Some(section) => &[b"name", section.as_bytes()],
+        None => &[b"name"],
     };
     let mut out = Vec::with_capacity(component.len());
     sections(

@@ -1,2 +1,0 @@
-// What a door lets through without a key: scripts name it `@test:tag/opens_doors`.
-[ Tag(id: "test:opens_doors") ]

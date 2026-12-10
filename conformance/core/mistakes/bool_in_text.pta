@@ -1,0 +1,10 @@
+// Types (the owner's decision, 2026-12-04): a bool never goes in text; the code
+// chooses the words.
+
+actor Door {
+    var open = true
+
+    fn say() {
+        print("open: {open}")
+    }
+}

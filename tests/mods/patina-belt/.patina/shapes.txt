@@ -1,8 +1,0 @@
-# Patina's persist versions for this mod, one line per part and version: part version shape kinds.
-# Commit this file with the scripts. Do not edit or delete it: saved worlds are read by these versions.
-belt_log 1  -
-belt_log--public 1 thaws:int I64
-conveyor 1  -
-conveyor--public 1 frozen:bool Bool
-crate 1  -
-crate--public 1 chills:int I64

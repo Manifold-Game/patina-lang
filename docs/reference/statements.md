@@ -6,16 +6,16 @@ between two lines of a run: no other code sees a run half done.
 
 ## Locals
 
-`let name = value` declares a local that never changes; `var name = value` one that may.
-A type may be written (`var best: int? = none`). A local can't reuse the name of a
-member of its component, and neither can a parameter, a loop's name or an `if let`
-name, so a bare name always means one thing.
+`let name = value` declares a local that never changes (P0309); `var name = value` one
+that may. A type may be written (`var best: int? = none`). A local can't reuse the name
+of a member of its unit, and neither can a parameter, a loop's name or an `if let` name
+(P0202), so a bare name always means one thing.
 
 ```patina
-component Scorer {
+actor Scorer {
     var total = 0
 
-    on use(by: Player) {
+    on tick {
         let base = 10
         var bonus = 0
         if total > 100 { bonus = 5 }
@@ -28,38 +28,32 @@ component Scorer {
 
 `place = value` replaces what a place holds; `+=`, `-=`, `*=` and `/=` change it by a
 value. There is no `++` or `--`. In `x op= e`, `e` is worked out first, then `x` is read
-and changed. A place is a local declared with `var`, one of the component's own vars, a
-list's item (`xs[i]`), a map's entry (`m[k]`, `m[k, or: 0]`) or a block's property
-(`block.stage`). `x /= 2` on an `int` is an error: use `x = x div 2`.
+and changed. A place is a local declared with `var`, one of the unit's own vars, a
+struct's field in one of those, a list's item (`xs[i]`) or a map's entry (`m[k]`,
+`m[k, or: 0]`); anything else is P0310. `x /= 2` on an `int` is an error: use
+`x = x div 2` (P0304).
 
 ## `if`
 
 `if condition { … } else if … { … } else { … }`. The condition is a `bool`; there is no
-truthiness. An `if` with an `else` can be a value ([Expressions](expressions.md#if-and-match-as-values)).
+truthiness. An `if` with an `else` can be a value
+([Expressions](expressions.md#if-and-match-as-values)).
 
 `if let name = optional { … } else { … }` runs the first block when the value is there,
 with `name` holding it. `if let name: Type = value` runs it when the value is of that
-type, or carries the components named: `if let p: Player with Purse = who`. A trait
-alone binds the thing on the entity that offers it: `if let f: Freezable = who` runs
-when `who` offers `Freezable`, with `f` the thing.
+type: the success of a call that can fail ([Failure](failure.md)), or on a host with
+handles, a carrier of a narrower kind or one carrying the units named.
 
 ```patina
-component Purse {
-    var balance = 0
-
-    pub fn add(n: int) {
-        balance += n
-    }
-}
-
-component Fountain {
+actor Fountain {
     var wishes = 0
+    var last: string? = none
 
-    on use(by: Player) {
-        if let p: Player with Purse = by {
-            p.Purse.add(1)
+    on tick {
+        if let who = last {
+            print("{who} made a wish.")
         } else if wishes > 10 {
-            by.tell("The fountain is tired.")
+            print("The fountain is tired.")
         } else {
             wishes += 1
         }
@@ -67,20 +61,14 @@ component Fountain {
 }
 ```
 
-`if mod pumps { … } else { … }` runs its block when the optional dependency `pumps` is
-loaded, and its `else` when it isn't; the dependency's names exist only in the first
-block. Whether it loaded is the engine's answer for the load
-([Mods and dependencies](mods.md#dependencies)), which only the server is given: in a
-`predicted` handler an `if mod` goes in `server { }` (P0835).
-
 ## `match`
 
 `match value { arms }` runs the first arm whose pattern fits. An arm is
 `pattern => expression` or `pattern => { statements }`, and may add `where condition`.
-A `match` covers every case: an enum's every case, a `bool`'s two, an optional's `none`,
-or `else` for the rest. `else => {}` says the rest do nothing. A match on another mod's
-enum always needs `else`, so that mod can add a case. The quick fix "Add the missing arms"
-writes one arm for each case not covered.
+A `match` covers every case (P0712): an enum's every case, a `bool`'s two, an optional's
+`none`, or `else` for the rest. `else => {}` says the rest do nothing. A match on
+another mod's enum always needs `else` (P0715), so that mod can add a case. The quick
+fix "Add the missing arms" writes one arm for each case not covered.
 
 | Pattern | Fits |
 |---|---|
@@ -90,25 +78,31 @@ writes one arm for each case not covered.
 | `else` | anything not fitted above |
 | `_` | anything, as one of a case's values |
 | `3`, `true`, `"red"` | that literal |
-| `name: Type`, `Type`, `Entity with C` | a value of that type, named in the arm |
+| `name: Type`, `Type` | a value of that type, named in the arm |
 | `name` | anything, named in the arm |
 
-Matching on a name narrows it in each arm, and a `match` on a function that can fail
-takes its success as a type arm ([Failure](#fail)).
+Matching on a name narrows it in each arm, and a `match` on a call that can fail takes
+its success as a type arm ([Failure](failure.md#handling-a-failure)).
 
 ```patina
 enum Weather { clear, rain(heavy: bool), storm }
 
-component Forecast {
+actor Forecast {
     var umbrellas = 0
 
-    on use(by: Player) {
+    on start {
         let w = Weather.rain(heavy: true)
         match w {
-            .clear => by.tell("Clear skies.")
+            .clear => print("Clear skies.")
             .rain(heavy) where heavy => { umbrellas += 2 }
             .rain(_) => { umbrellas += 1 }
-            .storm => by.tell("Stay inside.")
+            .storm => print("Stay inside.")
+        }
+        let roll = 3
+        match roll {
+            1 => print("one")
+            2 => print("two")
+            else => print("many")
         }
     }
 }
@@ -119,27 +113,23 @@ component Forecast {
 `for name in list { … }` runs once for each item; `for key, value in map { … }` for each
 entry; `for n in a..b { … }` for each whole number from `a` to `b`, both in (none when
 `b` is below `a`). A loop goes over the list as it was when it began, so changing the
-list (or despawning what's in it) inside the loop is safe. A type after the loop's name
-skips the items that don't match it: `for foe: Entity with Health in found` runs only for
-the entities that carry `Health`. The filter names the type of the list's items, or
-`Entity` with components when they are entities (P0906). A trait works where a component
-does: over entities, `for f: Freezable in found` runs for those that offer it, `f` the
-thing on each that does, and `for e: Entity with Freezable in found` the same with
-`e.Freezable` the thing.
+list inside the loop is safe. A type after the loop's name skips the items that don't
+match it: on a host with handles, `for e: Entity with Health in found` runs only for the
+entities that carry `Health`.
 
 `while condition { … }` runs while the condition holds. A `while` that nothing in it can
 end (nothing inside changes what its condition reads) is an error (P0821). One none of
 whose turns waits is a warning (P0890), where a wait could stand: all its turns run in
-one tick, so a loop that waits for something should pause, and one that counts reads
+one run, so a loop that waits for something should pause, and one that counts reads
 better as a `for`. `break` leaves the innermost loop and `continue` goes to its next
-turn. There is no `loop`, C-style `for` or `repeat`; fuel metering stops any loop that
-runs too long, and the rest of the world keeps running.
+turn. There is no `loop`, C-style `for` or `repeat`. A host stops a run that goes on too
+long (fuel, on a wasm host), and the rest of the host keeps running.
 
 ```patina warns=P0890
-component Countdown {
+actor Countdown {
     var shown: [int] = []
 
-    on use(by: Player) {
+    on start {
         for n in [3, 2, 1] {
             shown.add(n)
         }
@@ -154,79 +144,35 @@ component Countdown {
 ```
 
 A `for` over a list may `wait` inside it, and goes on over the list as it was when it
-began; over a list of entities or things, or over a map, it may not
-([Waits and tasks](waits-and-tasks.md)).
+began; over a map it may not (P0819, [Waits and tasks](waits-and-tasks.md)).
 
 ## `return`
 
 `return` leaves the function, with a value when it gives one (`return total`). A body in
 `{ }` gives its result only with `return`: ending it with a bare value is an error, with a
-quick fix. Early exit is `if … { return }`; there is no `guard`.
+quick fix that adds the `return` (P0319). Early exit is `if … { return }`; there is no `guard`.
 
 ## `fail`
 
-A function declared `fails E` stops with a reason by `fail .reason`, and everything it
-did is undone. Its caller must handle the failure, in one of three ways:
-
-- `match` every case, with the success as a type arm (`n: int =>`);
-- `?? fallback`, as for `none` (`?? return`, `?? 0`, `?? fail .other_reason`);
-- `try f()`, which passes the failure up unchanged, in a function that `fails` with the
-  same enum.
-
-`if let x = f()` takes the success alone. Dropping the result is an error. Event
-handlers can't fail; they handle failures themselves.
-
-```patina
-enum Refusal { closed, too_poor }
-
-component Toll {
-    let open = true
-    let fee = 3
-    var collected = 0
-
-    fn charge(purse: int) -> int fails Refusal {
-        if !open { fail .closed }
-        if purse < fee { fail .too_poor }
-        return fee
-    }
-
-    fn charge_all(purse: int) -> int fails Refusal {
-        let paid = try charge(purse)
-        return paid
-    }
-
-    on use(by: Player) {
-        match charge(10) {
-            paid: int => { collected += paid }
-            .closed => by.tell("The gate is closed.")
-            .too_poor => by.tell("You can't pay.")
-        }
-        collected += charge_all(5) ?? 0
-    }
-}
-```
-
-A failure that is handled undoes the failed call together with the work of its
-arguments. A run that fails without a handler (a value that had to be there and wasn't,
-an `int` that overflowed, an engine refusal) is undone whole and reported with its line.
+`fail .reason` stops a function declared `fails E`, and undoes what it did. See
+[Failure](failure.md).
 
 ## `emit`
 
-`emit name` or `emit name(values)` raises one of the component's events. Handlers run
-after the emitting run, never inside it ([Events](events.md)).
+`emit name` or `emit name(values)` raises one of the unit's events. Handlers run after
+the emitting run, never inside it ([Events](events.md)).
 
 ## `defer`
 
 `defer { … }` runs its block when the block it is written in ends, however it ends: a
 `return`, reaching the end, a `break`, or being stopped while it waits (a cancelled task,
-a lost `wait first` arm, a resume that failed). An entity that unloads stops nothing: its
-paused calls go on when it's back ([Waits and tasks](waits-and-tasks.md#away-then-back)).
-It counts only once reached, several run last first, and in a loop each turn's runs at
-the end of that turn. A `defer` can't wait, and `return` and `fail`
-are errors inside one. If the function fails, the undo covers its defers too.
+a lost `wait first` arm). It counts only once reached, several run last first, and in a
+loop each turn's runs at the end of that turn. A `defer` can't wait (P0805), and
+`return` and `fail` are errors inside one (P0816). If the function fails, the undo
+covers its defers too.
 
 ```patina
-component Forge {
+actor Forge {
     var busy = false
     var made = 0
 
@@ -236,16 +182,21 @@ component Forge {
         wait 2s
         made += 1
     }
+
+    on start {
+        make()
+    }
 }
 ```
 
-## `server`
+## A host's context blocks
 
-`server { … }` in predicted code runs only on the server ([Events](events.md#predicted-handlers)).
+A host may declare a word that opens a block of code on another of its sides (Manifold's
+`server { … }` in predicted code). The toy has none. See
+[A host's words](host-words.md#sides-and-context-blocks).
 
 ## Other statements
 
 `wait …` and `start f()` are covered in [Waits and tasks](waits-and-tasks.md). Any
-expression may stand as a statement (a call). `print(…)`, `print.warn(…)` and
-`print.error(…)` write a line to the script log with the file and line; text printed
-shows its key and its arguments.
+expression may stand as a statement (a call); a value left unused on its own line is
+an error (P0308). `print(…)` writes a line where the host's `guest.print` sends it.

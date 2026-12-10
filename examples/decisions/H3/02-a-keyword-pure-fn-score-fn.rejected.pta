@@ -1,1 +1,0 @@
-pure fn shininess(drop: ItemDrop) -> float { … }

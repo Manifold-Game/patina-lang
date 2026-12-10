@@ -1,0 +1,35 @@
+// Three mods each have an actor named `Bell`: the user's own, and a `pub` one in
+// each of two mods it uses. The bare name is the user's own; another mod's is named
+// by that mod, in a need (`needs chime: chimes.Bell`) and a search (`world.all(
+// bells.Bell)`) alike, and each call reaches the one the name names. The toy's one
+// spot carries every mod's actors, and the toy runs an actor's code on its own spot
+// alone, so a narrowing (`Spot with chimes.Bell`) is the net host's
+// (`conformance/net/mods_same_name`).
+// run: call user::Ringer.report
+// mod bells
+pub actor Bell {
+    pub fn ring() -> int => 1
+}
+// mod chimes
+pub actor Bell {
+    pub fn ring() -> int => 20
+}
+// mod user uses bells, chimes
+actor Bell {
+    pub fn ring() -> int => 300
+}
+
+actor Ringer {
+    needs own: Bell
+    needs bell: bells.Bell
+    needs chime: chimes.Bell
+    var total = 0
+
+    on start {
+        total = own.ring() + bell.ring() + chime.ring()
+        let found = world.all(Bell).count + world.all(bells.Bell).count + world.all(chimes.Bell).count
+        print("rung {total}, found {found}")
+    }
+
+    fn report() -> int => total
+}

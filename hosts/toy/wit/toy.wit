@@ -1,0 +1,181 @@
+package toy:host@0.1.0;
+
+/// Lines of text the host shows.
+interface console {
+    /// Show one line.
+    print: func(msg: string);
+    /// Why a run is about to trap, and where: a fault the code foresaw (an int that
+    /// overflows, a split of more than a value holds) or one of the run's own checks
+    /// (calls that wait nested too deep, a call the toy refused), at `site`, a site of
+    /// the module's debug section (its file and line), then its reason. No site for a
+    /// check at the run's end. The module calls it; scripts never do.
+    fault: func(site: option<u32>, why: string);
+}
+
+/// Whole numbers the host keeps by key, outside any one run of a mod.
+interface store {
+    /// The number kept under `key`, if one is.
+    get: func(key: string) -> option<s64>;
+    /// Keep `value` under `key`.
+    set: func(key: string, value: s64);
+    /// Take `count` from the number kept under `key`, giving what is left: the
+    /// toy refuses, with its reason, when the key keeps less (`host.json` says the
+    /// member `refuses`).
+    spend: func(key: string, count: s64) -> result<s64, string>;
+}
+
+/// The host's clock.
+interface clock {
+    /// The tick the host is on: 0 before the first, then 1, 2, …
+    now: func() -> s64;
+}
+
+/// When the mod's paused calls are next due. The module calls it; scripts never do.
+interface tasks {
+    /// The earliest tick a paused call waits for: -1 when none waits, 0 for the
+    /// next resume (a call just started or cancelled, or a `wait until`).
+    wake: func(at: s64);
+    /// An answer to a paused call in another mod, sent on `key`: the result of a
+    /// function that waits, which another mod called. The toy hands it, after the
+    /// run that sent it ends, to the `deliver` export of each mod listening for it.
+    send: func(key: u64, payload: list<u8>);
+    /// Every key the mod's paused calls wait for an answer on: told at the end of a
+    /// run when the list changed, and after a load.
+    listen: func(keys: list<u64>);
+}
+
+/// The host's seeded draw: what `random(…)` takes its numbers from. The module
+/// calls it; scripts never do.
+interface random {
+    /// A whole number from `low` to `high`, both in, for the call's `site` (a hash
+    /// of its place in the mod's code) and the run's `subject` (its handle). The toy
+    /// draws from its seed and how many draws it has given, so a run draws the same
+    /// numbers each time it runs.
+    draw: func(site: u64, subject: u64, low: s64, high: s64) -> s64;
+}
+
+/// Finding the spots actors stand on. The module calls these; scripts never do.
+/// The toy has one spot, handle 0, at the origin: every actor stands on it.
+interface find {
+    /// Every spot an actor of the unit `unit` stands on: what `world.all(Counter)`
+    /// finds. `unit` is the actor's identity, `<mod>::<Actor>` (`counter::Counter`),
+    /// here and in `near`.
+    all: func(unit: string) -> list<u64>;
+    /// The spots an actor of `unit` stands on within `within` metres of `(x, y,
+    /// z)`, nearest first: what `world.all(Counter, within:, of:)` finds.
+    near: func(unit: string, x: f64, y: f64, z: f64, within: f64) -> list<u64>;
+}
+
+/// Mods running together. The module calls these; scripts never do. Every value
+/// crosses as patina-wire 1 bytes; the host reads none of them.
+interface mods {
+    /// Call function `function` of unit `unit` (each an id the mods' call tables
+    /// name) about `handle`, its arguments as `args`: the mod that serves the unit
+    /// answers its result's bytes, or `err` with what it failed with. A call the
+    /// host can't route (no such unit, or one whose mod is running already) traps.
+    call: func(unit: u64, function: u64, handle: u64, args: list<u8>) -> result<list<u8>, list<u8>>;
+    /// Call function `function` (a trait's function, by its id) on a value of the
+    /// struct `key` names (`<mod>::<Struct>`, keyed by the mod that declares it), its
+    /// arguments as `args`: the struct's fields, their length first, then the call's.
+    /// The mod that declares the struct serves it through `serve`; when the struct
+    /// leaves the function to its trait's default, the trait's mod serves the default
+    /// with the value as its receiver (or, when that mod is the one calling, the host
+    /// answers `err` of no bytes and it runs its default itself). Traps as `call`.
+    call-struct: func(key: string, function: u64, args: list<u8>) -> result<list<u8>, list<u8>>;
+    /// Whether the mod `name` is loaded: what `if mod name` asks.
+    loaded: func(name: string) -> bool;
+    /// What offers the trait `find` names (its key and shape, hashed), on `on` or on
+    /// every handle: each one's handle and offering unit.
+    things: func(find: u64, on: option<u64>) -> list<tuple<u64, u64>>;
+    /// What offers the trait `find` names within `within` metres of the place
+    /// `(x, y, z)`, nearest first: each one's handle and offering unit. The toy's
+    /// carriers all stand on its one spot, at the origin.
+    things-near: func(find: u64, x: f64, y: f64, z: f64, within: f64) -> list<tuple<u64, u64>>;
+    /// An event other mods may hear (a `pub` event of a `pub` actor), raised about
+    /// `handle`: its id (`<mod>::<Actor>.<event>`, hashed) and its values' bytes.
+    /// The toy hands it, after the run that raised it ends, to the `hear` export of
+    /// each loaded mod whose call table says it hears it.
+    raise: func(event: u64, handle: u64, payload: list<u8>);
+}
+
+/// Every run is a transaction: `begin` at its start, `end` at its end; a call that
+/// can fail is one inside it, so a call that fails undoes only its own part. What
+/// one undone puts back: the ledger's cells and held values, and each mod a call
+/// entered within it (its state, its saved vars, and what it sent other mods). The
+/// module calls these; scripts never do.
+interface transactions {
+    /// A run, or a call within one that can fail, starts.
+    begin: func();
+    /// The transaction begun last ends: kept when `keep`, else undone. The
+    /// outermost answers false when the run still holds a stock, which it would
+    /// lose: the toy undoes the whole run, and the run fails.
+    end: func(keep: bool) -> bool;
+}
+
+/// The toy's ledger: where a mod's stocks (its conserved amounts: `stock Coins`)
+/// are kept, outside any one run, changed by a run as part of its transaction. The
+/// module calls these; scripts never do.
+///
+/// A **cell** is where a var keeps a stock: its actor's name and the var's
+/// (`Bank.vault`), or a map entry's (`Bank.boxes/7`), about the run's `handle` (the
+/// toy's one spot, 0). Each mod's cells are its own. A **held** value is a stock a
+/// run holds out of any cell, a handle from 1 that lives for one run; it crosses
+/// into another mod's call as it is.
+interface ledger {
+    /// `count` of the stock `kind` made, for `reason` (`Coins.mint(5, reason:
+    /// "start")`): the value held.
+    mint: func(kind: string, count: s64, reason: string) -> u32;
+    /// `count` taken out of `cell`, held now; none when it holds less.
+    take: func(handle: u64, cell: string, count: s64) -> option<u32>;
+    /// `held` put into `cell`, joining what it holds.
+    put: func(handle: u64, cell: string, held: u32);
+    /// How much `cell` holds: 0 for a cell that holds nothing.
+    value: func(handle: u64, cell: string) -> s64;
+    /// `count` split off `held`, held on its own; none when it holds less.
+    split: func(held: u32, count: s64) -> option<u32>;
+    /// `other` joins `into`.
+    merge: func(into: u32, other: u32);
+    /// `held` ended, for `reason`.
+    burn: func(held: u32, reason: string);
+    /// How much `held` is.
+    held-value: func(held: u32) -> s64;
+}
+
+/// What a mod's component is to the toy host: it calls `run` with a body's
+/// qualified name (`Counter.start`, `Counter.tick`, `Counter.total`) and gets back
+/// the body's `int`, or 0. Each tick, after the bodies, it calls `resume` with the
+/// tick when the mod's last `wake` is due. `save-state` and `load-state` carry the
+/// mod's vars and paused calls into a fresh instance. `fire` tells the mod one of the
+/// toy's events happened (`surface.events`: `knock`). `serve` answers another mod's
+/// call.
+world toy-guest {
+    import console;
+    import store;
+    import clock;
+    import tasks;
+    import random;
+    import find;
+    import mods;
+    import transactions;
+    import ledger;
+    export run: func(entry: string) -> s64;
+    /// Another mod's call of this one's function, as `mods.call` routes it: a run
+    /// of its own, kept when it returns and undone when it fails.
+    export serve: func(unit: u64, function: u64, handle: u64, args: list<u8>) -> result<list<u8>, list<u8>>;
+    /// Another mod's event, as `mods.raise` told it: its handlers here hear it, in
+    /// a run of their own.
+    export hear: func(event: u64, handle: u64, payload: list<u8>);
+    /// An answer sent on `key`, which the mod listens for: the paused call that
+    /// waits for it is woken, and resumes at the next `resume`.
+    export deliver: func(key: u64, payload: list<u8>);
+    /// Run the paused calls due at tick `now`.
+    export resume: func(now: s64);
+    /// The toy's event `event` happened, its values as `payload`'s bytes: its
+    /// handlers hear it, and the paused calls that wait for it wake at the next
+    /// `resume`.
+    export fire: func(event: string, payload: list<u8>);
+    /// Every actor's vars and paused calls, as bytes.
+    export save-state: func() -> list<u8>;
+    /// Put back what `save-state` gave; an empty list starts the mod fresh.
+    export load-state: func(state: list<u8>);
+}

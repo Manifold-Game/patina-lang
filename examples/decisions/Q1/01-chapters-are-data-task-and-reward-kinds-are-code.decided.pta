@@ -1,6 +1,0 @@
-// harvest.quest.ron: quests, tasks, rewards, positions on the map
-kind: Collect(item: "base:wheat_seeds", count: 16)
-kind: Check(Script("world.Homes.has_bed"))   // a one-off condition
-
-// tasks.pta: what Collect means
-pub struct Collect: QuestTask { … }

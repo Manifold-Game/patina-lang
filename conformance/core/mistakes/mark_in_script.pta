@@ -1,0 +1,6 @@
+// Interfaces: a mark is an interface's, and the checker works out what one says, so
+// a mark in a mod's own script is P0234.
+
+actor Lamp {
+    @computes_only fn lit() -> bool => true
+}

@@ -16,6 +16,13 @@ use patina_ir::{Callee, Export, Import, Inst, Module, Operand, ValTy};
 
 use crate::programs::{COMPONENT, Outcome};
 
+/// How the wasm path assembles: no host reads its debug section, so it goes where a
+/// host-neutral module keeps it.
+const FUZZ_ASSEMBLY: patina_wasm::AssembleOptions<'static> = patina_wasm::AssembleOptions {
+    producer: "patina-fuzz",
+    debug_section: "patina.debug",
+};
+
 /// The bits of each answer, as [`Outcome`] has them.
 fn bits(v: &[Val]) -> u64 {
     match v.first() {
@@ -121,8 +128,8 @@ fn machine(mut m: Module) -> Result<(Module, Vec<String>), String> {
                     otherwise: walk(f, otherwise, defined, imports, reasons)?,
                 }),
                 i @ (Inst::HostCall { .. }
-                | Inst::Amount { .. }
-                | Inst::World { .. }
+                | Inst::Conserved { .. }
+                | Inst::HostOp { .. }
                 | Inst::Emit { .. }) => {
                     return Err(format!(
                         "a host instruction the fuzz host has no answer for: {i:?}"
@@ -220,7 +227,7 @@ impl Instance {
         use wasmi::{Caller, Engine, Linker, Store, Val as W};
 
         let (module, reasons) = machine(c.module.clone())?;
-        let core = patina_wasm::assemble(&module, "patina-fuzz")?;
+        let core = patina_wasm::assemble(&module, &FUZZ_ASSEMBLY)?;
         let engine = Engine::default();
         let wmod = wasmi::Module::new(&engine, &core.bytes[..])
             .map_err(|e| format!("wasmi refuses the module: {e}"))?;
@@ -266,8 +273,8 @@ impl Instance {
             memory,
             ctx: 0,
         };
-        // A table of each component's frame, and each frame zeroed.
-        me.ctx = me.setup((c.components.len() as u32 * 4).max(4), 8)?;
+        // A table of each unit's frame, and each frame zeroed.
+        me.ctx = me.setup((c.units.len() as u32 * 4).max(4), 8)?;
         for (ci, layout) in c.layouts.iter().enumerate() {
             let size = layout.size.max(8);
             let at = me.setup(size, 8)?;
@@ -334,10 +341,10 @@ impl Instance {
         }
     }
 
-    /// The bits of var `name` of `component`'s frame.
-    pub fn var(&self, c: &Compiled, component: &str, name: &str) -> Result<u64, String> {
-        let ci = c.component(component);
-        let i = c.components[ci]
+    /// The bits of var `name` of `unit`'s frame.
+    pub fn var(&self, c: &Compiled, unit: &str, name: &str) -> Result<u64, String> {
+        let ci = c.unit(unit);
+        let i = c.units[ci]
             .vars
             .iter()
             .position(|v| v.name == name)

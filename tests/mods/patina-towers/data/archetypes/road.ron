@@ -1,7 +1,0 @@
-// The road: a placed path, its points in metres from where it is put. Ten metres:
-// six along x, then four along z.
-Archetype(id: "patina-towers:road", persistence: Saved,
-    components: {
-        "manifold-sim:position": (),
-        "manifold-nav:path": (points: [(0.0, 0.0, 0.0), (6.0, 0.0, 0.0), (6.0, 0.0, 4.0)]),
-    })

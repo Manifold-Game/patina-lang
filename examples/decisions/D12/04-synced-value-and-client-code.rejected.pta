@@ -1,5 +1,0 @@
-sync var angle = 0deg
-
-client fn tick(dt: time) {
-    entity.model.part("hinge").yaw = angle
-}

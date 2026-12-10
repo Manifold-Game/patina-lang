@@ -1,0 +1,18 @@
+// In a unit, `self` is the unit: passed on where a trait it offers is wanted, a call
+// through the trait reaches the unit's own function.
+// run: call T.go
+
+trait Named {
+    fn name() -> string
+}
+
+actor T: Named {
+    fn name() -> string => "tee"
+
+    fn show(n: Named) -> string => n.name()
+
+    fn go() -> int {
+        print("{show(self)}")
+        return show(self).length
+    }
+}

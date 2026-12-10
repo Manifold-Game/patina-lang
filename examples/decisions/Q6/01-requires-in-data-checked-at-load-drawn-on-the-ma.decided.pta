@@ -1,8 +1,0 @@
-requires: ["first_seeds"]               // all of these first
-requires_any: ["fished", "farmed"]      // any one
-visible: WhenOpen                       // Always · WhenOpen · WhenDone (secret)
-optional: false
-repeat: Every("1d")                     // dailies, real time (A8)
-at: (2, 0)                              // its place on the map
-
-Chapter(id: "game:orchard", requires: ["game:harvest/night_gardener"], …)

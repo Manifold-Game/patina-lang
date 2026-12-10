@@ -1,139 +1,164 @@
 # Waits and tasks
 
 Code that has to wait says so where it stands: `wait 7s`. Only that code pauses; the rest
-of the world runs on, and nothing else runs between two of its lines, so there are no
-races. There is no `async`: a function that waits is an ordinary function, and the
-studio marks it.
+of the program runs on, and nothing else runs between two of its lines, so there are no
+races. There is no `async`: a function that waits is an ordinary function, and an
+editor marks it.
 
 ## `wait`
 
 | Form | Pauses until | Gives |
 |---|---|---|
-| `wait 7s`, `wait 500ms` | that much play time has passed | nothing |
+| `wait 7s`, `wait 500ms` | that much of the host's time has passed | nothing |
 | `wait until condition` | the condition holds | nothing |
 | `wait until condition, at_most: 2min` | the condition holds, or the time is up | `true` if it held |
-| `wait opened`, `wait door.moved` | the event is raised | its values |
-| `wait door.moved, at_most: 5s` | the event is raised, or the time is up | its values, or `none` |
 | `wait first { arms }` | the first arm happens | the winning arm's value |
 | `wait f()` (a call) | the function returns | its result |
-| `wait world.fill(area, with: @kind)` | the fill is done | the count of cells changed, or its failure |
+| `wait opened`, `wait door.moved` | the event is raised | its values |
 
-Waits count play time: they stop while the game is paused, the server is off, or a
-development session holds the world. `t` counts ticks. `wait 0s` pauses for one round of
-the task system, so other tasks run before the code goes on; a `0s` arm of a
-`wait first`, by contrast, already holds when the race starts, and wins at once.
+A wait is given a time, a condition, a call or an event (P0808). Time is the host's: it
+counts in its own ticks, says how many make a second (`guest.tasks.rate`: the toy's
+ten, Bevy's thousand) and passes the time when it resumes paused calls
+([Writing a host](../hosts.md#paused-calls)). So `wait 1s` on the toy is ten ticks.
+`wait 0s` pauses until the next resume.
 
-`wait until c` checks `c` first and doesn't pause when it already holds. When `c` reads
-only its component's own vars and settings (with locals, parameters and constants, which
-can't change while it waits), it is checked again only when one of those vars changes. A
-var's change counts for every var saved with it, so a wait over `aboard` may also wake,
-look again and pause again when a var kept beside it changes. Any other read (a call, the
-clock, the world, another entity, a block, data, an amount or an item stack) makes `c`
-checked once a tick at a fixed point in the tick, as is a `c` that reads nothing that can
-change, and every `wait until` in a race. Against an engine without
-`task_watch_same_tick`, every `wait until` is checked once a tick.
+`wait until c` checks `c` first and doesn't pause when it already holds; after that it
+is checked at every resume. Nothing tells a host what `c` reads, so a call that waits
+until polls: while it waits, a data-only host is told its paused calls are due at the
+next resume (`wake(0)`), and resumes it each tick.
 
 ```patina
-component Ferry {
-    let crossing = 30s
-    sync var docked = true
+actor Ferry {
+    let crossing = 3s
+    var docked = true
     var aboard = 0
 
-    on use(by: Player) {
+    on tick {
         aboard += 1
-        if aboard == 1 {
-            sail()
-        }
     }
 
     fn sail() {
-        let full = wait until aboard >= 4, at_most: 20s
+        let full = wait until aboard >= 4, at_most: 2s
         docked = false
         wait crossing
         docked = true
         aboard = 0
         if !full {
-            world.tell("The ferry left half empty.")
+            print("The ferry left half empty.")
         }
     }
+
+    on start {
+        sail()
+    }
 }
 ```
 
-## Waiting for an event
-
-`wait e` pauses until the event `e` is raised, and gives its values: one value as itself,
-several as a struct of the event's named values (`m.by`), nothing for an event with none.
-It waits for:
-
-- the component's own event: `wait opened`;
-- a needed component's: `wait door.moved`;
-- a component's event on an entity value: `wait foe.Door.opened`, where
-  `foe: Entity with Door`;
-- a needed `PathFollower`'s `arrived`: `wait mover.arrived`.
-
-On an entity value the wait gives an optional, `none` when the entity goes away first.
-With `at_most:` it gives `none` when the time runs out. For an event with no values,
-either gives a `bool`: `true` if the event came. An event raised before the wait began
-isn't seen.
+**Waiting for an event** pauses until the event is raised after the wait began, and
+gives its values: nothing for an event with none, its one value, or a struct named
+after the event with a field for each (`k.who`). The event is the unit's own (`wait
+opened`), one of a unit it needs (`wait door.opened`), or one its host fires (`wait
+knock`, the host's `surface.events`, [Events](events.md#host-events)). The run that
+hears the event wakes the call, after the event's handlers; the call takes it at the
+next resume. `at_most:` limits the wait: it gives an optional, `none` when the time ran
+out first.
 
 ```patina
-component Door {
-    sync var opens = 0
-    event opened
-    event moved(by: int, to: string)
+actor Door {
+    event opened(by: int)
 
-    on use(by: Player) {
-        opens += 1
-        emit opened
-        emit moved(by: 1, to: "up")
+    fn greet() {
+        let by = wait opened
+        print("welcome, {by}")
+        let next = wait opened, at_most: 2s
+        print("then {next ?? -1}")
     }
-}
 
-component Porter {
-    needs door: Door
-    var lifted = 0
-    var late = false
-
-    fn carry() {
-        let m = wait door.moved
-        lifted += m.by
-        let came = wait door.opened, at_most: 30s
-        late = !came
+    on start {
+        start greet()
     }
 }
 ```
 
-Waiting for another mod's component's events, for a placed thing's event
-(`wait listing.bought`), for a host event other than `PathFollower.arrived`, or from a
-block's code is refused (P0820): a handler hears each (`on listing.bought`), and a task
-that needs one waits `until` a var the handler sets. A brain's
-task can't wait for an event (P0492). A mod that waits for an event needs an engine with `task_event_waits`, or it
-doesn't build.
+On a data-only host a wait hears its own carrier's events and the host's: a wait for an
+event of a unit on another carrier (`wait foe.Health.died`) is refused at the event
+there (P0981), and so is any wait for an event on a host that resumes no paused calls.
+Manifold's engine wakes those too; see its reference.
+
+**Another mod's event** is waited for as the mod's own: of a unit it needs from a mod it
+uses (`wait belt.carried`), or of that mod's unit on an entity value (`wait
+d.Belt.carried`), alone or as an arm of `wait first`. The raising mod's run sends the
+event on when it ends, as it tells the mods that hear it, and the host wakes the call in
+a run of its own; so a wait hears what is sent after it began, including an event raised
+by a call it made just before, in its own run. It needs a host that carries events
+between mods and answers between runs (`guest.mods.raise`, `guest.tasks.signals`;
+otherwise P0981), and a backend that builds it: the generic backend's do. Manifold's
+builds it on its engine's own wake, which hands a dependency's `pub` raise to the
+dependent's paused call as it does to its handlers; see its reference. A backend that
+builds neither refuses it (P0820), where a handler hears the event instead.
+
+```patina mod=belts id=belts
+pub actor Belt {
+    pub event carried(load: int)
+
+    pub fn carry(load: int) {
+        emit carried(load: load)
+    }
+}
+```
+
+```patina mod=lamps deps=belts
+actor Lamp {
+    needs belt: Belt
+    var seen = 0
+
+    fn watch() {
+        let load = wait belt.carried
+        seen += load
+        let next = wait first {
+            belt.carried => 1
+            2s => 2
+        }
+        print("then {next}")
+    }
+
+    on start {
+        start watch()
+    }
+}
+```
 
 ## `wait first`
 
-`wait first { … }` waits for whichever arm happens first. An arm is `until condition =>`,
-a time (`10s =>`), an event (`yielded =>`, `door.opened =>`), or a call to a function
-that waits (`run() =>`), each followed by a value or a block. The winning arm gives the
+`wait first { … }` waits for whichever arm happens first (P0810 for none). An arm is
+`until condition =>`, a time (`10s =>`), an event (`door.opened =>`), or a call to a function that waits
+(`run() =>`), each followed by a value or a block (P0809). The winning arm gives the
 value, as a `match` does; the others are cancelled, so their `defer`s run. An arm that
-already holds when the wait is reached wins at once, and costs no tick; ties go to the
-first arm listed. An event arm wins when its event comes, and hands the arm none of the
-event's values: `let m = wait door.moved` reads them. A race over a call
-that waits for an event is looked at every tick.
+already holds when the wait is reached wins at once; ties go to the first arm listed.
 
 ```patina
-component Duel {
-    var hits = 0
-    var winner = 0
-    event yielded
+actor Race {
+    var won = 0
 
-    on use(by: Player) {
-        let result = wait first {
-            until hits >= 3 => 1
-            yielded => 3
-            30s => 2
+    fn slow() {
+        wait 3s
+    }
+
+    fn quick() {
+        wait 1s
+    }
+
+    fn go() {
+        won = wait first {
+            slow() => 1
+            quick() => 2
+            5s => 3
         }
-        winner = result
+        print("won {won} at {clock.now()}")
+    }
+
+    on start {
+        start go()
     }
 }
 ```
@@ -142,59 +167,61 @@ component Duel {
 
 A wait stands on a line of its own: a statement, or the value of a `let`, an assignment
 or a `return`; also at the top of an arm of a `match` or `wait first` that is itself such
-a line. It can't be inside an operand, an argument, a condition, a loop's list, a
+a line (P0811). It can't be inside an operand, an argument, a condition, a loop's list, a
 struct literal, a branch of an `if` used as a value, or the way out of a `??`.
 
 These can't wait at all:
 
-- a function that can fail (`fails E`), so its half-done state is never seen;
-- a `defer` block;
-- a closure, a struct's function, a trait's function, or code that computes only;
-- a started call's arguments (`start ring(count_ropes())`), worked out before its task
+- a function that can fail (`fails E`, P0807), so its half-done state is never seen;
+- a `defer` block (P0805);
+- a closure (P0822), a struct's function or an extension's (P0815), a trait's function
+  (P0818), or code that computes only;
+- a started call's arguments (`start ring(count_bells())`), worked out before its task
   starts;
-- predicted, client and editor code, and a block's timer (not built yet);
-- code holding a unique value: a wait ends the run, so a coin or stack the run holds
-  must be put somewhere first.
+- a loop over a map, which might change while it waits (P0819);
+- code holding a unique value: it must be put somewhere first (P0724);
+- code on a side or in a handler form the host says can't pause (P0806).
 
 ## Calling a function that waits
 
 A call to a function that waits makes the caller wait with it, as one task: if the task
-is stopped, every function in it stops. The function must be the component's own, or a
-`needs` component's on the same entity: a waiting function of a component on another
-entity, or of another mod, can't be called yet. Calls that wait nest at most 32 deep; the call
-that would make the 33rd fails the run at that call. In a mod that edits the world or calls
-another mod's functions, a task a player caused keeps that player as one of the 32, so its
-calls nest at most 31 deep. Calling the mod's own components on other entities is not
-calling another mod.
+is stopped, every function in it stops. That holds whoever's function it is: the unit's
+own, a need's, another entity's unit's by its name (`bell.Bell.toll(3)`), or one called
+through a handle (`if let b = e.Bell? { b.toll(3) }`, or a var that keeps one). So a
+function whose one call that waits goes through a handle waits too: `start` takes it,
+and the same places refuse it (a function that can fail, a `defer`). Calls that wait nest at most 32 deep; the call
+that would make the 33rd fails the run at that call.
 
 ## `start` and `Task`
 
 `start f()` runs a function that waits **alongside** the code that started it, and gives
-a `Task`. Its first lines run when the task system next runs, in the same tick or the
-next, in a run of their own. Starting a function that doesn't wait is an error, since
-it would be the same as calling it.
+a `Task`. Its first lines run when the host next resumes paused calls, never inside the
+run that started it. Starting a function that doesn't wait is an error, since it would
+be the same as calling it (P0813); so is starting one that can fail (P0812) or that isn't
+a function of the mod (P0814).
 
-A task belongs to the component it was started in, on that entity: it stops when the
-component or the entity goes away. `task.cancel()` stops it at its current wait; its
-`defer`s run. Keep a task in a `var` to stop it later.
+A task belongs to the unit's copy it was started in. `task.cancel()` stops it at its
+current wait; its `defer`s run. Keep a task in a `var` to stop it later.
 
 ```patina
 enum Phase { waiting, playing }
 
-component Round {
-    sync var phase = Phase.waiting
+actor Round {
+    var phase = Phase.waiting
     var timer: Task? = none
     var ticks = 0
 
-    on use(by: Player) {
+    on tick {
         match phase {
             .waiting => {
                 phase = .playing
                 timer = start run()
             }
             .playing => {
-                timer?.cancel()
-                phase = .waiting
+                if ticks >= 3 {
+                    timer?.cancel()
+                    phase = .waiting
+                }
             }
         }
     }
@@ -210,141 +237,69 @@ component Round {
 ```
 
 A handler or a timer whose code waits runs that code as a task its event starts, in the
-same way: its first lines run in the task system, not inside the event's run.
+same way: its first lines run at the next resume, not inside the event's run. A timer
+skips its runs while its last task is still going.
 
-A task started in a run a player caused (a use, a request, or a call one of those
-started) keeps that player: its edits (`world.set_block`, a fill) act as them, however
-many waits later, as the run's own would, so a script can't make an edit for them that
-they couldn't make. A player who has left by then is asked for by no connection, and the
-engine refuses the edit. A task a timer's run starts edits as the mod.
+```patina
+actor Alarm {
+    on every 4t {
+        print("set at {clock.now()}")
+        wait 1s
+        print("rings at {clock.now()}")
+    }
+}
+```
 
 ## When a resume fails
 
 A paused call runs in stretches: from its start to its first wait, then from one wait to
-the next. When a stretch fails or runs out of fuel, it is undone back to where it began,
-and the call is cancelled there: it runs once more, on a fresh grant of fuel, only to
-stop. The `defer`s it had reached run, innermost function first, and the call ends. That last run comes in the same tick, unless
-the mod's task system has already run again eight times in that tick for failures; then
-it comes in the next. If the last run fails too, the call is dropped without the rest of
-its `defer`s, and the problem says the call is gone. Other paused calls of the same
-function go on.
-
-```patina warns=P0890
-component Kiln {
-    let turns = 1000
-    sync var firing = false
-    sync var fired = 0
-
-    on use(by: Player) {
-        firing = true
-        defer { firing = false }
-        wait 10s
-        var n = 0
-        while n < turns {
-            n += 1
-        }
-        fired += 1
-    }
-}
-```
-
-If `turns` is set so high that the loop runs out of fuel, `fired` stays as it was, and
-the cancelled call's `defer` puts `firing` back to `false`. The loop never waits, so the
-build warns about it (P0890).
+the next. A stretch that faults is undone. What happens next is the host's: Manifold
+cancels the call and runs its `defer`s; on the generic backend the whole resume is
+undone and the call stays paused where it was, so the Bevy host stops resuming that
+entity and the toy ends the run.
 
 ## Paused calls through saves and edits
 
-A paused call is saved with the world, with the locals it still needs, and carries on
-after a load. A reference it keeps is saved as the thing's lasting id: when it is used
-after the wait and the thing is gone, the run fails at that line (a message to an
-offline player does nothing).
-
-An edit to a script keeps paused calls going where it can:
-
-- an edit that leaves a function's waits and kept locals alone carries its paused calls
-  on in the new code;
-- an edit that changes where a function waits, or what it keeps, lets the calls paused
-  in it finish on the old code; once they are past it, they carry on in the new;
-- in a release, a call whose wait changed is dropped, and the component's `on load`
-  runs.
-
-A wait is named by what it says (`wait 7s`, the call it waits for), so edits elsewhere
-keep it. Changing what a wait says, or adding or removing a wait that says the same
-thing as another in its function, is an edit to that wait.
-
-### Away, then back
-
-A paused call waits with the thing it belongs to. While that thing is away (its chunk
-unloaded, its player offline, its mod not running), nothing of it runs and play time goes
-on. Going away stops nothing, so no `defer` runs. When the thing is back after the call's
-time has passed, the call wakes once, at the first tick it is back. It doesn't catch up,
-and its next wait counts from then. An event raised while it was away isn't seen: the
-call goes on waiting.
-
-In a `wait first` that wakes late, every time arm whose time has passed has happened, and
-the first written of them wins, not the one that was due first. A timer (`on every`)
-doesn't catch up either: back after its time, it runs at its next place in its interval,
-never twice to make up.
+A paused call is kept with its unit's state, with the locals it still needs, and carries
+on after a save and a load: on a host of instances in the bytes the host keeps for the
+carrier, on a host of singletons in the module's own memory, carried out and back by the
+world's `save-state` and `load-state` ([Writing a host](../hosts.md#paused-calls)).
 
 ```patina
-component Oven {
-    sync var loaves = 0
-    sync var burnt = false
+actor Saver {
+    var total = 0
 
-    on use(by: Player) {
-        while loaves < 12 {
-            wait 5min
-            loaves += 1
+    fn count(from: int) {
+        var n = from
+        while n < from + 3 {
+            wait 0.5s
+            n += 1
+            total += n
         }
     }
 
-    pub fn tend() {
-        let late = wait first {
-            30min => true
-            5min  => false
-        }
-        burnt = late
+    on start {
+        start count(10)
     }
 }
 ```
 
-An oven away for an hour bakes one loaf when it's back, not twelve. A `tend` that wakes
-late finds both arms' times passed, and the first written wins: `burnt` is `true`.
+Each kept frame names its function, the place it paused and the shape of what it keeps.
+A new build that no longer has that place drops the call when the state is loaded, so a
+call never resumes into code that moved; the host is told the new wake. A build that
+has it carries the call on from that wait in the new code: a change to what the call
+prints after its wait shows at once. A function given a local, or a wait moved within
+it, drops the calls paused in it, and the host can say which functions those are
+(`patina_link::carry::paused_dropped`).
 
-### `on load`
+The vars go across by name, each on its own ([Items](items.md#state-var)): a var of the
+same type keeps its value, an `int` made a `float` and a `T` made a `T?` keep theirs
+widened, a var renamed `var left = 0 was stock` keeps the old name's, and any other
+change of type starts the var again. A new var starts at its starting value, and one the
+new build doesn't have is dropped. The toy shows both through a swap of a running mod's
+code (its runner's `swap`, `conformance/core/swap_vars.pta` and `swap_paused.pta`); the
+generic backend's hosts swap code the same way, its state saved from the old build and
+loaded into the new ([Writing a host](../hosts.md#swapping-a-running-mods-code)).
 
-`on load { … }` runs on a component that lost a paused call: a reload or a release
-changed where the call waited, so it could not carry on. It runs once per component that
-lost calls, before that tick's paused calls resume, and is handed nothing; the
-component's vars say what was going on.
-
-```patina
-enum Phase { idle, running }
-
-component Mill {
-    var phase = Phase.idle
-    var turns = 0
-    var job: Task? = none
-
-    on use(by: Player) {
-        if phase == .idle {
-            phase = .running
-            job = start grind()
-        }
-    }
-
-    on load {
-        if phase == .running {
-            job = start grind()
-        }
-    }
-
-    fn grind() {
-        while turns < 10 {
-            wait 5s
-            turns += 1
-        }
-        phase = .idle
-    }
-}
-```
+A host's own engine may do more: Manifold lets a call whose wait moved finish on its old
+code, and runs `on load` for a unit that lost one.

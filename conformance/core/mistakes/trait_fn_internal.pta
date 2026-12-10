@@ -1,0 +1,6 @@
+// Traits: a trait's function is as open as the trait, so `internal` before one in the
+// trait is P0429 at the word.
+
+trait Named {
+    internal fn name() -> string
+}

@@ -1,6 +1,0 @@
-// A Mark: what a Fussy's start looks for.
-Archetype(id: "patina-proofs-b:mark", persistence: Saved,
-    components: {
-        "manifold-sim:position": (),
-        "patina-proofs-b:mark": (),
-    })

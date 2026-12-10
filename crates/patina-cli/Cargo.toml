@@ -1,0 +1,9 @@
+[package]
+name = "patina-cli"
+description = "The patina command for any host: `main_with` picks the host that claims a project and runs its commands; formatting needs none."
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[dependencies]
+patina-syntax = { path = "../patina-syntax" }

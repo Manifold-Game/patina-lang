@@ -1,24 +1,37 @@
 [package]
 name = "patina-fuzz"
-description = "Fuzzing and differential testing of the compiler: inputs no stage may crash or hang on, and generated programs whose results the interpreter, the wasm backend and an oracle must agree on. Tests only."
+description = "Fuzzing and differential testing of the compiler: inputs no stage may crash or hang on, and generated programs whose results the interpreter, the wasm backend, the toy host's three runners and an oracle must agree on; projects of several mods and moves of a conserved amount on the toy's three runners; interface text, host profiles and patina-wire's bytes. Tests only."
 edition.workspace = true
 version.workspace = true
 publish.workspace = true
 
 [dependencies]
+patina-backend = { path = "../patina-backend" }
 patina-db = { path = "../patina-db" }
 patina-host = { path = "../patina-host" }
 patina-interp = { path = "../patina-interp" }
 patina-ir = { path = "../patina-ir" }
+patina-link = { path = "../patina-link" }
 patina-lsp = { path = "../patina-lsp" }
-patina-manifold = { path = "../patina-manifold" }
+# The core's second test host: whole builds against its bundle never crash.
+patina-net = { path = "../patina-net" }
+patina-toy = { path = "../patina-toy" }
 patina-sema = { path = "../patina-sema" }
 patina-syntax = { path = "../patina-syntax" }
 patina-wasm = { path = "../patina-wasm" }
+# The value encoding's decoders, fuzzed with the types its own tests derive; and the
+# reader of what a generic module keeps between runs.
+# (`patina-wire-derive` named apart rather than the `derive` feature, as the crate's
+# own tests do, so building this crate doesn't rebuild everything that uses it.)
+patina-wire = { path = "../patina-wire" }
+patina-wire-derive = { path = "../patina-wire-derive" }
 serde_json.workspace = true
 # A second, independent reading of the wasm the backend makes: an interpreter that
 # shares no code with `patina-interp` or the engine's wasmtime.
 wasmi.workspace = true
+# The third runner: a mod's built component on wasmtime, as the toy's own tests run it
+# (`patina-toy/tests/support/component.rs`, shared, not copied).
+wasmtime = { version = "48.0.6", default-features = false, features = ["component-model", "cranelift", "runtime", "std"] }
 # The engine's deterministic maths (`manifold-det` pins this version): the oracle's
 # `sin`, `exp`, `pow`…, compared with the compiled runtime bit for bit [P7].
 libm.workspace = true

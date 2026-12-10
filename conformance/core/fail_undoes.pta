@@ -1,0 +1,26 @@
+// A2: a function that fails leaves no trace: what it changed is undone, even when its
+// failure is handled.
+// run: call Bank.go
+
+enum NoFunds { short }
+
+actor Bank {
+    var balance = 10
+    var log = 0
+
+    fn take(n: int) -> int fails NoFunds {
+        balance -= n
+        log += 1
+        if balance < 0 {
+            fail .short
+        }
+        return balance
+    }
+
+    fn go() -> int {
+        let a = take(4) ?? -1
+        let b = take(20) ?? -1
+        print("after: {a} {b}, balance {balance}, log {log}")
+        return balance
+    }
+}

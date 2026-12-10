@@ -1,6 +1,0 @@
-(input: Script("shininess"), max: 1.0, …)    // a score: compute-only, -> number
-tasks: [Script("hide_treasure")]             // a step: -> Outcome
-MoveTo(target: Script("nest"))               // a setting, var or compute fn
-enter: Some(Script("is_hungry"))             // a condition: compute-only, -> bool
-on: Event([Script("befriended")])            // an event the component declares
-(input: Script("world.Seasons.grazing_factor"), …)   // a world component

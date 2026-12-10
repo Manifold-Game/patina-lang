@@ -1,3 +1,0 @@
-# Every player's body carries the currency's purse and this mod's progress.
-player_component base:coin_purse
-player_component game:quest_progress

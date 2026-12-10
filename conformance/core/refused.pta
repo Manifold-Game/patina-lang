@@ -1,0 +1,23 @@
+// A call the host may refuse (`Store.spend`, which `host.json` says `refuses`) gives
+// its value when the host lets it, and when the host refuses, the run ends at the
+// call's line with what was refused and the host's reason: what the run changed is
+// not kept, and nothing after the call runs.
+// run: ticks 3, call Purse.ticked
+
+actor Purse {
+    saved var spent = 0
+
+    on start {
+        store.set("coins", value: 7)
+    }
+
+    on tick {
+        spent += 1
+        let left = store.spend("coins", count: 3)
+        print("left {left}")
+    }
+
+    fn ticked() -> int {
+        return spent
+    }
+}

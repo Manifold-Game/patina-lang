@@ -1,0 +1,47 @@
+// A release whose upgrade faults on one node is refused: every copy is put back as
+// it was, the version running runs on, and the next release takes up the version
+// after the refused one, over the copies the version running kept.
+// run: node 1 Tally, node 2 Tally, beats 4, release 1, release 3, call 1 Tally.report
+part Tally {
+    var coins = 0
+
+    on start {
+        coins = 1
+    }
+
+    on beat {
+        coins += 5
+        log.line("beat {clock.now()}: coins {coins}")
+    }
+}
+// next version
+part Tally {
+    var coins = 0
+    var gold = 0
+
+    upgrade(old) {
+        gold = 60 div ((old.coins ?? 0) % 2)
+    }
+
+    on beat {
+        gold += 1
+    }
+
+    fn report() -> int => gold
+}
+// next version
+part Tally {
+    var coins = 0
+    var gold = 0
+
+    upgrade(old) {
+        gold = (old.coins ?? 0) * 10
+    }
+
+    on beat {
+        gold += 1
+        log.line("beat {clock.now()}: gold {gold}")
+    }
+
+    fn report() -> int => gold
+}

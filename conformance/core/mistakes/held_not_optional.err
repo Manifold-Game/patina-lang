@@ -1,0 +1,1 @@
+9:15 P0407 an actor var keeps a `Hill` as `Hill?`: it is `none` until code sets it, and again once its entity is gone

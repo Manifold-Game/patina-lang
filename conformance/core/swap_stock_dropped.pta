@@ -1,0 +1,37 @@
+// A version that drops the var that keeps a stock would lose its amount: the host
+// refuses the swap (P0975), and the mod runs on as it was.
+// run: ticks 2, swap 1, call Bank.report
+
+stock Coins
+
+actor Bank {
+    var vault: Coins = Coins.zero
+
+    on start {
+        vault.merge(Coins.mint(10, reason: "opening"))
+    }
+
+    on tick {
+        let fee = vault.split(1) ?? return
+        fee.burn("fee")
+        print("vault {vault.value}")
+    }
+
+    fn report() -> int {
+        return vault.value
+    }
+}
+// next version
+stock Coins
+
+actor Bank {
+    var count = 0
+
+    on tick {
+        count += 1
+    }
+
+    fn report() -> int {
+        return count
+    }
+}

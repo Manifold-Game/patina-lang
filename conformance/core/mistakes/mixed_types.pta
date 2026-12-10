@@ -1,0 +1,9 @@
+// Types are enforced: an int and a string don't add.
+
+actor A {
+    var n = 1
+
+    on start {
+        n = n + "two"
+    }
+}

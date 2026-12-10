@@ -1,0 +1,8 @@
+// The host reserves its words: `actor` is no name.
+
+actor A {
+    on start {
+        let actor = 3
+        print("{actor}")
+    }
+}

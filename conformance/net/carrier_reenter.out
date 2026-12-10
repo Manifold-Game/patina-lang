@@ -1,0 +1,7 @@
+pass 1 at 101
+pass 0 at 1
+1 hops
+pass 3 at 102
+pass 2 at 2
+pass 1 at 1
+! fault in Ping.start on node 1

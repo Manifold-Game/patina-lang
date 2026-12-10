@@ -1,2 +1,0 @@
-.pivot.turn(.axis, to: target)
-$pivot.turn($axis, to: target)

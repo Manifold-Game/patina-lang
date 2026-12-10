@@ -172,7 +172,7 @@ pub component Ledger {
     let e = sf.enums().next().unwrap();
     assert!(e.is_pub());
     assert_eq!(ast::deprecation(e.syntax()).as_deref(), Some("use `Lack`"));
-    let c = sf.components().next().unwrap();
+    let c = sf.kind_items().next().unwrap();
     assert!(c.is_pub());
     assert_eq!(ast::deprecation(c.syntax()).as_deref(), Some("use `Stock`"));
     let marks: Vec<(bool, Option<String>)> = c
@@ -231,7 +231,7 @@ fn internal_is_a_keyword_only_before_fn() {
 ";
     let p = clean(src);
     let sf = ast::SourceFile::cast(&p.tree).unwrap();
-    let c = sf.components().next().unwrap();
+    let c = sf.kind_items().next().unwrap();
     let fns: Vec<(String, bool, bool)> = c
         .members()
         .filter_map(|m| match m {

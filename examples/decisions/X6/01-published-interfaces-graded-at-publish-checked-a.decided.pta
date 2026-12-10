@@ -1,7 +1,0 @@
-beltworks 2.1.0 → ?
-  breaking:  pub fn reset() → pub fn reset(hard: bool)
-  added:     pub event jammed()
-  used by:   frostcraft 1.4 (frost_nova.pta:22)
-  → this release must be 3.0.0
-
-deprecated("use reset(hard:)") pub fn reset() { … }

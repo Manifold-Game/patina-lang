@@ -1,6 +1,0 @@
-gizmo for Hinge {
-    on draw(selected: bool) {
-        handle.arc(around: pivot, axis: .up, from: 0deg, to: open_angle, radius: 1m)
-            .drag(sets: open_angle, snap: 15deg)
-    }
-}

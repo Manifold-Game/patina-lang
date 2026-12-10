@@ -1,3 +1,0 @@
-async fn count_down() {
-    await wait(7s)
-}

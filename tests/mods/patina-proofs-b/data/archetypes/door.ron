@@ -1,8 +1,0 @@
-// A door: the script's Door, its `armed` setting at 0 until the test sets it.
-Archetype(id: "patina-proofs-b:door", persistence: Saved,
-    components: {
-        "manifold-sim:position": (),
-        "patina-proofs-b:door": (),
-        "patina-proofs-b:door--public": (),
-        "patina-proofs-b:door--settings": (),
-    })

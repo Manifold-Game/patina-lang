@@ -1,7 +1,0 @@
-{
-  "line": 16,
-  "token": "target",
-  "message": "`target` might be a dropped item or an arrow, which can't take effects.",
-  "help": "Add `: Entity with Effects` so this only runs for things that can be affected.",
-  "fix": "Add : Entity with Effects"
-}

@@ -1,0 +1,43 @@
+// A function called on another node's part may start a task and `emit`, each on its
+// own node: the host serves the call in a run about that node, which keeps the task
+// there and hears what it raised there, after the function returns. Called on the
+// caller's own node, it runs in the caller's run and does the same on that node.
+// run: node 1 Switch Lamp, node 2 Lamp, beats 4, call 2 Lamp.report
+part Lamp {
+    var level = 0
+    var heard = 0
+    event lit(to: int)
+
+    pub fn light(to: int) -> int {
+        level = to
+        start fade(to)
+        emit lit(to: to)
+        log.line("lamp lights to {to}")
+        return to * 2
+    }
+
+    fn fade(from: int) {
+        wait 0.2s
+        level -= 1
+        log.line("lamp fades from {from} at {clock.now()}")
+    }
+
+    on lit(to: int) {
+        heard += to
+        log.line("lamp heard lit {to}")
+    }
+
+    fn report() -> int => level * 100 + heard
+}
+
+part Switch {
+    on start {
+        let lamps = world.all(Lamp)
+        for at in [0, 1] {
+            if let l: Node with Lamp = lamps[at] {
+                let r = l.Lamp.light(at + 3)
+                log.line("switch got {r}")
+            }
+        }
+    }
+}

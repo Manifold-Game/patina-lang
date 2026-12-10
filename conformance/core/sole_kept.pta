@@ -1,0 +1,53 @@
+// A unique value kept in a var: a `sole` struct's plain fields are kept as a
+// struct's, and the checker keeps it from being copied; a stock it holds is in its
+// entry's cell of the ledger. Both are carried across a swap of the mod's code.
+// run: ticks 1, swap 1, call Vault.open
+
+stock Coins
+
+sole struct Key {
+    code: int
+}
+
+sole struct Purse {
+    owner: int
+    coins: Coins
+}
+
+actor Vault {
+    var keys: [int: Key] = [:]
+    var purses: [int: Purse] = [:]
+
+    on start {
+        keys[7] = Key(code: 21)
+        purses[1] = Purse(owner: 5, coins: Coins.mint(6, reason: "gift"))
+    }
+}
+// next version
+stock Coins
+
+sole struct Key {
+    code: int
+}
+
+sole struct Purse {
+    owner: int
+    coins: Coins
+}
+
+actor Vault {
+    var keys: [int: Key] = [:]
+    var purses: [int: Purse] = [:]
+    var melted = 0
+
+    fn open() -> int {
+        let k = keys.remove(7) ?? return -1
+        melted = k.code
+        k.destroy()
+        let p = purses.remove(1) ?? return -2
+        print("key {melted}, purse of {p.owner} with {p.coins.value}")
+        let n = p.coins.value
+        p.coins.burn("opened")
+        return melted * 10 + n
+    }
+}

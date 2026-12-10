@@ -1,0 +1,7 @@
+bank takes 3
+bank takes 4
+2 -1, the bank has 2
+bank takes 1
+the bank has 1 inside
+-1, the bank has 2 after the failed call
+= 21

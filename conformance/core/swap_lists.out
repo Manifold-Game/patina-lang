@@ -1,0 +1,40 @@
+filled
+~ `Den.posts[].x` was `int` and is `float`: its value is kept
+~ `Den.posts[].mood` saved as `busy` is `rested` now
+~ `Den.posts[].mood` saved as `cross` is `rested` now
+~ `Den.posts[].mood` can't be `sulky` now: an item saved as `sulky` drops out
+~ `Den.posts[].seen` is new: it starts at its starting value
+~ `Den.moods[]` saved as `busy` is `rested` now
+~ `Den.moods[]` saved as `cross` is `rested` now
+~ `Den.moods[]` can't be `sulky` now: an item saved as `sulky` drops out
+~ `Den.by_name[].x` was `int` and is `float`: its value is kept
+~ `Den.by_name[].mood` saved as `busy` is `rested` now
+~ `Den.by_name[].mood` saved as `cross` is `rested` now
+~ `Den.by_name[].mood` can't be `sulky` now: an entry saved as `sulky` drops out
+~ `Den.by_name[].seen` is new: it starts at its starting value
+~ `Den.counts[key]` saved as `busy` is `rested` now
+~ `Den.counts[key]` saved as `cross` is `rested` now
+~ `Den.counts[key]` can't be `sulky` now: an entry saved as `sulky` drops out
+~ `Den.shelf.posts[].x` was `int` and is `float`: its value is kept
+~ `Den.shelf.posts[].mood` saved as `busy` is `rested` now
+~ `Den.shelf.posts[].mood` saved as `cross` is `rested` now
+~ `Den.shelf.posts[].mood` can't be `sulky` now: an item saved as `sulky` drops out
+~ `Den.shelf.posts[].seen` is new: it starts at its starting value
+~ `Den.notes[].pinned` is new and has no default: an item saved without it drops out
+post 1.0 a Calm 9
+post 2.0 b Rested 9
+post 4.0 d Tired 9
+mood Tired
+mood Rested
+mood Calm
+mood Rested
+one: 1.0 Rested
+count Calm 1
+count Rested 2
+count Tired 5
+shelf 5.0 e Rested
+num 7
+num 8
+num 9
+0 notes
+= 343

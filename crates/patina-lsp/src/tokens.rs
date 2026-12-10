@@ -10,12 +10,24 @@
 //!   `declaration` modifier), old names in its `was` included: `enumMember`, which
 //!   has its own colour [M5].
 //!
-//! Labels and `.case`s are read from the tree alone, so they are coloured in a file
-//! that doesn't check. A case named in full needs to know which names are enums: the
+//! - **The host's words** (`component`, `client`, `sync`, `server { … }`, `on request`,
+//!   `chance:`, `merge`): `keyword`. The parser knows them by where they stand; with
+//!   a check of the mod, only the words the host's surface profile declares are
+//!   coloured, so a word it doesn't know reads as the mistake it is.
+//!
+//! - **Marked values** (a unique value where it is handed over and after, a value
+//!   from outside the server's trust not yet compared with anything): `variable`,
+//!   with the `spent` or `unchecked` modifier, which an editor greys or tints by
+//!   ([`patina_db::Analysis::value_marks`]: the core's unique-value pass, and the
+//!   host's rules through its dialect). Only with a check of this very text.
+//!
+//! Labels, `.case`s and the host's words are read from the tree alone, so they are
+//! coloured in a file that doesn't check. A case named in full needs to know which names are enums: the
 //! file's own, and with a check of the mod the prelude's and its dependencies', and
 //! the typed bodies' cases.
 
 use patina_db::Analysis;
+use patina_sema::dialect::ValueMark;
 use patina_sema::thir::{ExprKind as TK, Node};
 use patina_syntax::ast::{self, ExprKind as AK};
 use patina_syntax::{SyntaxKind as K, TextRange};
@@ -24,13 +36,17 @@ use serde_json::{Value, json};
 use crate::text::{Encoding, Lines};
 
 /// The token types, by index: the legend `initialize` gives.
-pub const TYPES: [&str; 2] = ["label", "enumMember"];
+pub const TYPES: [&str; 4] = ["label", "enumMember", "keyword", "variable"];
 /// The token modifiers, by bit.
-pub const MODIFIERS: [&str; 1] = ["declaration"];
+pub const MODIFIERS: [&str; 3] = ["declaration", "spent", "unchecked"];
 
 const LABEL: u32 = 0;
 const ENUM_MEMBER: u32 = 1;
+const KEYWORD: u32 = 2;
+const VARIABLE: u32 = 3;
 const DECLARATION: u32 = 1;
+const SPENT: u32 = 1 << 1;
+const UNCHECKED: u32 = 1 << 2;
 
 /// The legend, as `initialize`'s `semanticTokensProvider` says it.
 pub fn legend() -> Value {
@@ -72,7 +88,11 @@ pub fn tokens(text: &str, checked: Option<(&Analysis, &str)>) -> Vec<Token> {
             });
         }
     };
+    let surface = checked.map(|(a, _)| &a.prelude.surface);
     for n in tree.descendants() {
+        if let Some(word) = host_word(n, surface) {
+            add(word.range, KEYWORD, 0);
+        }
         match n.kind {
             K::Label => {
                 if let Some(t) = n.token_kind(K::Ident) {
@@ -147,10 +167,60 @@ pub fn tokens(text: &str, checked: Option<(&Analysis, &str)>) -> Vec<Token> {
                 true
             });
         }
+        // A value the check marks: one token for each place, with every mark it has.
+        let mut marked: Vec<Token> = Vec::new();
+        for m in a.value_marks(rel) {
+            let bit = match m.mark {
+                ValueMark::Spent => SPENT,
+                ValueMark::Unchecked => UNCHECKED,
+            };
+            match marked.iter_mut().find(|t| t.range == m.range) {
+                Some(t) => t.modifiers |= bit,
+                None => marked.push(Token {
+                    range: m.range,
+                    ty: VARIABLE,
+                    modifiers: bit,
+                }),
+            }
+        }
+        out.extend(marked.into_iter().filter(|t| !t.range.is_empty()));
     }
     out.sort_by_key(|t| (t.range.start, t.range.end));
     out.dedup_by_key(|t| t.range.start);
     out
+}
+
+/// The host's word that node `n` is written with, if it is one: a declaration's word
+/// (`component`), a modifier's (`sync`), a context block's (`server`), a trigger
+/// family's (`request`), a trigger option's (`chance`) or a var clause's (`merge`).
+/// With the host's surface profile, only a word it declares there.
+fn host_word<'a>(
+    n: &'a patina_syntax::SyntaxNode,
+    surface: Option<&patina_sema::surface::SurfaceProfile>,
+) -> Option<&'a patina_syntax::SyntaxToken> {
+    let (word, known): (_, fn(&patina_sema::surface::SurfaceProfile, &str) -> bool) = match n.kind {
+        K::KindItem => (ast::KindItem::cast(n)?.word(), |p, w| {
+            p.kinds.contains_key(w)
+        }),
+        K::Modifier => (ast::Modifier::cast(n)?.word(), |p, w| {
+            p.modifiers.contains_key(w)
+        }),
+        K::ContextBlock => (ast::ContextBlock::cast(n)?.keyword(), |p, w| {
+            p.contexts.contains_key(w)
+        }),
+        K::TriggerFamily => (ast::TriggerFamily::cast(n)?.word(), |p, w| {
+            p.trigger_families.contains_key(w)
+        }),
+        K::TriggerOption => (ast::TriggerOption::cast(n)?.word(), |p, w| {
+            p.trigger_options.contains_key(w)
+        }),
+        K::VarClause => (ast::VarClause::cast(n)?.word(), |p, w| {
+            p.var_clauses.contains_key(w)
+        }),
+        _ => return None,
+    };
+    let word = word?;
+    surface.is_none_or(|p| known(p, &word.text)).then_some(word)
 }
 
 /// `tokens` as the protocol sends them: five numbers each, the line and start

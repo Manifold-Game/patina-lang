@@ -1,0 +1,111 @@
+{
+  "contract_version": "0.1.0",
+  "types": {
+    "Console": {
+      "members": {
+        "print": { "function": "toy:host/console#print", "sides": "stage", "call_modes": ["write"] }
+      }
+    },
+    "Store": {
+      "members": {
+        "get": { "function": "toy:host/store#get", "sides": "stage", "call_modes": ["read", "write"] },
+        "set": { "function": "toy:host/store#set", "sides": "stage", "call_modes": ["write"] },
+        "spend": { "function": "toy:host/store#spend", "sides": "stage", "call_modes": ["write"], "refuses": true }
+      }
+    },
+    "Clock": {
+      "members": {
+        "now": { "function": "toy:host/clock#now", "sides": "stage", "call_modes": ["read", "write"] }
+      }
+    }
+  },
+  "guest": {
+    "world": "toy:host/toy-guest",
+    "entry": "run",
+    "print": "Console.print",
+    "fault": "toy:host/console#fault",
+    "persist": { "load": "Store.get", "save": "Store.set" },
+    "tasks": {
+      "resume": "resume",
+      "wake": "toy:host/tasks#wake",
+      "rate": 10,
+      "cancel": "Task.cancel",
+      "signals": { "send": "toy:host/tasks#send", "listen": "toy:host/tasks#listen", "deliver": "deliver" }
+    },
+    "snapshot": { "save": "save-state", "load": "load-state" },
+    "fire": "fire",
+    "random": "toy:host/random#draw",
+    "find": {
+      "all": "toy:host/find#all",
+      "near": "toy:host/find#near"
+    },
+    "mods": {
+      "call": "toy:host/mods#call",
+      "serve": "serve",
+      "call-struct": "toy:host/mods#call-struct",
+      "loaded": "toy:host/mods#loaded",
+      "things": "toy:host/mods#things",
+      "near": "toy:host/mods#things-near",
+      "raise": "toy:host/mods#raise",
+      "hear": "hear"
+    },
+    "transactions": "toy:host/transactions",
+    "ledger": "toy:host/ledger"
+  },
+  "surface": {
+    "version": 1,
+    "globals": { "world": "world" },
+    "kinds": {
+      "actor": {
+        "class": "attached",
+        "shape": "body",
+        "hears": { "forms": ["tick"] }
+      },
+      "stock": { "class": "conserved", "shape": "bare" }
+    },
+    "modifiers": {
+      "saved": { "class": "persist", "on": ["var"] },
+      "sole": { "class": "affine", "on": ["struct"] }
+    },
+    "sides": {
+      "stage": { "role": "authority" }
+    },
+    "handler_forms": {
+      "tick": { "class": "every_tick" }
+    },
+    "events": {
+      "knock": {
+        "values": [
+          { "name": "times", "type": "int" },
+          { "name": "who", "type": "string" }
+        ]
+      }
+    },
+    "types": {
+      "reprs": {
+        "vec3": { "name": "Vec3", "flat": ["f64", "f64", "f64"], "vector": true, "plain": true }
+      },
+      "handles": { "Spot": "carrier" },
+      "units": { "t": "ticks" },
+      "roles": { "place": "Vec3", "conserved_error": "StockError" }
+    },
+    "reserved": ["actor", "saved"],
+    "words": {
+      "holder": "actor",
+      "holders": "actors",
+      "host": "toy",
+      "host's": "toy's"
+    },
+    "lowering": {
+      "members": {
+        "toy:console": { "inline": "nothing" },
+        "toy:store": { "inline": "nothing" },
+        "toy:clock": { "inline": "nothing" },
+        "toy:world": { "inline": "nothing" },
+        "toy:vec.east": { "inline": { "direction": [1, 0, 0] } },
+        "toy:vec.up": { "inline": { "direction": [0, 1, 0] } },
+        "toy:vec.south": { "inline": { "direction": [0, 0, 1] } }
+      }
+    }
+  }
+}

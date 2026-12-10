@@ -1,2 +1,0 @@
-let pivot = entity.model.part("hinge")
-pivot.turn(Axis.yaw, to: target, over: 0.4s)

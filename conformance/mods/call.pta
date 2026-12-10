@@ -1,0 +1,30 @@
+// A call into another mod's `pub fn`: a run of its own on that mod's state, which
+// it keeps when the call returns; a `pub var` read through its getter.
+// run: call door::Door.report
+// mod belts
+pub actor Belt {
+    pub var moved = 0
+
+    pub fn carry(load: int) -> int {
+        moved += load
+        print("belt carries {load}")
+        return moved
+    }
+
+    pub fn label(of: string) -> string => "belt of {of}"
+}
+// mod door uses belts
+actor Door {
+    needs belt: Belt
+    var total = 0
+
+    on start {
+        total = belt.carry(3)
+        total = belt.carry(4)
+        print(belt.label("seven"))
+    }
+
+    fn report() -> int {
+        return total + belt.moved
+    }
+}

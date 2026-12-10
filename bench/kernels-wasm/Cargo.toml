@@ -1,6 +1,6 @@
 [package]
 name = "patina-bench-kernels-wasm"
-description = "bench/kernels as a bare wasm module, for the sandbox's decomposition (e2e/manifold/tests/speed.rs, `sandbox`): the same code with and without the engine's fuel meter and NaN rewrite."
+description = "bench/kernels as a bare wasm module, for taking a host sandbox's costs apart (patina-manifold's e2e speed test, `sandbox`): the same code with and without a fuel meter and NaN rewrite."
 edition = "2024"
 version = "0.0.0"
 publish = false

@@ -1,0 +1,7 @@
+door: opened by 4 at 4
+bell: first ring for 4 at 4
+echo: heard 2 at 6
+bell: next -1 at 7
+bell: race won by 1 at 9
+door: shut at 12
+= 3

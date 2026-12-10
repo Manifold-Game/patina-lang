@@ -1,0 +1,23 @@
+[package]
+name = "patina-net"
+description = "The net host: a second test host described in data alone (hosts/net), with many nodes, a local side beside the authority, and the profile words the toy doesn't declare. The reference test builds its examples on it."
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[dependencies]
+patina-backend = { path = "../patina-backend" }
+patina-db = { path = "../patina-db" }
+patina-host = { path = "../patina-host" }
+patina-interp = { path = "../patina-interp" }
+patina-ir = { path = "../patina-ir" }
+patina-link = { path = "../patina-link" }
+patina-sema = { path = "../patina-sema" }
+# The runner shares the toy's: its interpreter tier's worlds, its outbox, its
+# transcript and how a run stops.
+patina-toy = { path = "../patina-toy" }
+wasmi.workspace = true
+
+[dev-dependencies]
+# The component itself, run as a host runs it: the third tier of the conformance.
+wasmtime = { version = "48.0.6", default-features = false, features = ["component-model", "cranelift", "runtime", "std"] }

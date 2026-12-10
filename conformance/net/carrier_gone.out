@@ -1,0 +1,6 @@
+guard 0 waits at 0
+guard 1 waits at 0
+~ node 3 is gone
+guard 1 saw -1 at 3
+guard 0 saw 5 at 5
+= 4

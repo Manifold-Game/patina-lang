@@ -1,7 +1,0 @@
-// Placed, it holds an 8 KiB string across a ten-minute wait (scripts/tasks.pta).
-Block(
-    name: "patina-r7-proofs-3:glutton",
-    is_solid: true,
-    render_pass: Opaque,
-    textures: All("patina-r7-proofs-3:block/plain"),
-)

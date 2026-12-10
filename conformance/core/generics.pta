@@ -1,0 +1,46 @@
+// X3, generics: a function whose parameters are a trait takes any struct offering
+// it, one call a copy for each struct type it is given; a copy's call of another
+// generic function is that function's copy too, and two trait parameters may be
+// given two different structs. One that no code calls builds and is left out.
+// run: call Game.go
+
+value trait Scored {
+    fn score() -> int
+}
+
+struct Coin: Scored {
+    v: int
+
+    fn score() -> int {
+        return v
+    }
+}
+
+struct Gem: Scored {
+    cut: int
+
+    fn score() -> int {
+        return cut * 10
+    }
+}
+
+actor Game {
+    fn never_called(s: Scored) -> int {
+        return s.score() + 1
+    }
+
+    fn twice(s: Scored) -> int {
+        return s.score() * 2
+    }
+
+    fn both(a: Scored, b: Scored) -> int {
+        return twice(a) + twice(b)
+    }
+
+    fn go() -> int {
+        let x = both(Coin(v: 3), b: Gem(cut: 2))
+        let y = both(Gem(cut: 1), b: Gem(cut: 4))
+        print("{x} {y} {twice(Coin(v: 5))}")
+        return x + y
+    }
+}

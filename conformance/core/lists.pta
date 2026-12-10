@@ -1,0 +1,33 @@
+// T3, lists: a list is a value; it grows with `add` and `insert`, gives `T?` by
+// place, and its functions take closures (`filter`, `sort_by`, `any`).
+// run: call Bag.go
+
+actor Bag {
+    var items: [int] = []
+
+    fn go() -> int {
+        items.add(5)
+        items.add(1)
+        items.insert(9, at: 0)
+        let copy = items
+        items.add(7)
+        print("items {items.count}, copy {copy.count}")
+        print("first {items.first ?? -1}, at 2 {items[2] ?? -1}, at 9 {items[9] ?? -1}")
+        let big = items.filter(x => x > 4)
+        let sorted = items.sort_by(x => x)
+        var text = ""
+        for x in sorted {
+            text = "{text} {x}"
+        }
+        print("big {big.count}, sorted{text}")
+        if items.contains(7) {
+            print("has 7")
+        }
+        let gone = items.remove(at: 1) ?? -1
+        print("removed {gone}")
+        if items.any(x => x > 8) {
+            print("one is over 8")
+        }
+        return items.count
+    }
+}

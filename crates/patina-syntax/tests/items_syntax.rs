@@ -1,19 +1,16 @@
 //! items-1: what the tree parser reads for item behaviour [O6].
 //!
 //! - `item Lantern { … }` and `item Lantern: Carried { … }`: behaviour for an item
-//!   kind, with a component's members.
+//!   kind, with a unit's members.
 //! - `item` stays a name: inside an item's code it is the stack a run is about.
 //! - `merge .mean` after an item var's starting value, before or after `was`.
 
-use patina_syntax::{Mode, Parse, SyntaxKind as K, ast, parse, parse_file};
+use patina_syntax::{Parse, ast, parse_file};
 
 fn clean(src: &str) -> Parse {
     let p = parse_file(src);
     assert_eq!(p.tree.text(), src);
     assert!(p.errors.is_empty(), "{src}\n{:?}", p.errors);
-    if let Err(e) = parse(src, Mode::File) {
-        panic!("the recogniser: {}:{}: {}\n{src}", e.line, e.col, e.message);
-    }
     p
 }
 
@@ -36,7 +33,10 @@ const LANTERN: &str = "item Lantern: Carried {
 fn an_item_reads_as_a_component_does() {
     let p = clean(LANTERN);
     let sf = ast::SourceFile::cast(&p.tree).unwrap();
-    let items: Vec<_> = sf.item_kinds().collect();
+    let items: Vec<_> = sf
+        .kind_items()
+        .filter(|k| k.word().is_some_and(|w| w.text == "item"))
+        .collect();
     assert_eq!(items.len(), 1);
     let item = items[0];
     assert_eq!(item.name().unwrap().text, "Lantern");
@@ -56,7 +56,11 @@ fn an_item_reads_as_a_component_does() {
         .collect();
     let rules: Vec<_> = vars
         .iter()
-        .map(|v| v.merge_rule().map(|t| t.text.clone()))
+        .map(|v| {
+            let clause = v.clauses().next()?;
+            assert_eq!(clause.word().unwrap().text, "merge");
+            clause.case().map(|t| t.text.clone())
+        })
         .collect();
     assert_eq!(
         rules,
@@ -68,7 +72,7 @@ fn an_item_reads_as_a_component_does() {
         p.tree
             .descendants()
             .iter()
-            .filter(|n| n.kind == K::ItemItem)
+            .filter_map(|n| ast::KindItem::cast(n))
             .count(),
         1
     );
@@ -88,7 +92,8 @@ fn item_stays_a_name_and_merge_a_method() {
         p.tree
             .descendants()
             .iter()
-            .filter(|n| n.kind == K::ItemItem)
+            .filter_map(|n| ast::KindItem::cast(n))
+            .filter(|k| k.word().is_some_and(|w| w.text == "item"))
             .count(),
         0
     );

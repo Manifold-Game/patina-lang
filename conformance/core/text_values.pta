@@ -1,0 +1,40 @@
+// Types (the owner's decision, 2026-12-04): a float and every quantity go in text and
+// strings, written the same on every host: six places at most, a point always, and
+// from 10^12 a power of ten; a quantity as its number in its own unit and the unit.
+// A trait value is its struct's name in a string, and `print` takes a string.
+// run: call Shown.go
+
+value trait Shape {
+    fn area() -> int
+}
+
+struct Square: Shape {
+    side: int
+    fn area() -> int => side * side
+}
+
+actor Shown {
+    fn show(s: Shape) {
+        print("a {s} of {s.area()}")
+    }
+
+    fn go() -> int {
+        let third = 1.0 / 3.0
+        let tiny = -0.0000001
+        print("{3.5} {2.0} {third} {0.1} {-2.25} {tiny} {100000.0}")
+        let big = 1500000000000.0
+        let huge = big * big
+        print("{big} {huge} {-huge}")
+        let zero = 0.0
+        print("{zero / zero} {1.0 / zero} {-1.0 / zero}")
+        let t = 90s
+        let d = 3m
+        let v = 5m/s
+        let r = 30/min
+        print("{t} {d} {v} {r} {180deg/s} {90deg}")
+        let line: string = "{1.25} {2s}"
+        print(line)
+        show(Square(side: 2))
+        return 0
+    }
+}

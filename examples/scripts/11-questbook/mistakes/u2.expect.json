@@ -1,7 +1,0 @@
-{
-  "line": 9,
-  "token": "night_gardener",
-  "message": "first_seeds requires night_gardener, which requires first_seeds.",
-  "help": "Quests can't depend on each other in a circle: neither could ever open.",
-  "fix": "Remove the requirement"
-}

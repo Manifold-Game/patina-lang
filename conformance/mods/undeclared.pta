@@ -1,0 +1,15 @@
+// A mod that calls a mod its manifest doesn't declare is refused when the host
+// loads it, and nothing runs.
+// run: undeclare door belts, call door::Door.total
+// mod belts
+pub actor Belt {
+    pub fn fast() -> int => 3
+}
+// mod door uses belts
+actor Door {
+    needs belt: Belt
+
+    fn total() -> int {
+        return belt.fast()
+    }
+}

@@ -38,16 +38,16 @@ use patina_syntax::TextRange;
 
 use crate::check::CheckCx;
 use crate::diag::Diagnostic;
-use crate::items::ComponentSig;
+use crate::items::UnitSig;
 use crate::thir::{
-    AmountOp, BodyKind, Expr, ExprKind, InterpPart, ListEdit, ListFn, Local, LocalId, MapAll,
+    BodyKind, ConservedUse, Expr, ExprKind, InterpPart, ListEdit, ListFn, Local, LocalId, MapAll,
     MapOp, Node, Pat, Place, Stmt, Trigger, WaitKind, walk,
 };
 use crate::ty::Ty;
 
 /// A body to check.
 pub struct BodyIn<'a> {
-    pub component: &'a ComponentSig,
+    pub unit: &'a UnitSig,
     pub kind: BodyKind,
     /// `AuctionHouse.purchase`.
     pub qualified: &'a str,
@@ -62,8 +62,28 @@ pub struct BodyIn<'a> {
 
 /// What the body does with its unique values that it may not, in source order.
 pub fn check(cx: CheckCx<'_>, b: &BodyIn<'_>) -> Vec<Diagnostic> {
+    walked(cx, b).map_or_else(Vec::new, |mut p| {
+        p.diags.sort_by_key(|d| d.range.start);
+        p.diags
+    })
+}
+
+/// Where the body's unique values are spent, in source order: each place written
+/// where its value is handed over (`stack` in `nest.put(stack)`, `let a = b`'s
+/// `b`), and each place written after that (P0721, P0722). An editor greys them
+/// out (the language server's `spent` modifier), so what is no longer there reads
+/// as gone.
+pub fn spent(cx: CheckCx<'_>, b: &BodyIn<'_>) -> Vec<TextRange> {
+    let mut out = walked(cx, b).map_or_else(Vec::new, |p| p.spent);
+    out.sort_by_key(|r| (r.start, r.end));
+    out.dedup();
+    out
+}
+
+/// The pass, walked over the body; `None` for a body that holds nothing unique.
+fn walked<'a>(cx: CheckCx<'a>, b: &'a BodyIn<'a>) -> Option<Pass<'a>> {
     if b.kind == BodyKind::Upgrade || !holds_any(b) {
-        return Vec::new();
+        return None;
     }
     let mut p = Pass {
         cx,
@@ -78,13 +98,15 @@ pub fn check(cx: CheckCx<'_>, b: &BodyIn<'_>) -> Vec<Diagnostic> {
         took: Vec::new(),
         returning: false,
         closure: 0,
+        closure_took: Vec::new(),
         rolls: Vec::new(),
+        spent: Vec::new(),
     };
     // A parameter of a unique type takes what it is given (Q7). A struct's own
     // function reads its parameters, `self` among them: it changes nothing, so it
     // hands nothing on (dec:621-627) [unique into generics].
     let own = matches!(
-        b.component.holder,
+        b.unit.holder,
         crate::items::Holder::Struct(_) | crate::items::Holder::Free
     ) && b.kind == BodyKind::Fn;
     for id in b.params {
@@ -108,8 +130,7 @@ pub fn check(cx: CheckCx<'_>, b: &BodyIn<'_>) -> Vec<Diagnostic> {
     }
     let end = b.stmts.last().map_or(b.range, Stmt::range);
     p.close_scope_in(b.stmts, end);
-    p.diags.sort_by_key(|d| d.range.start);
-    p.diags
+    Some(p)
 }
 
 /// Whether anything in the body is unique: a body with nothing unique has nothing
@@ -249,12 +270,18 @@ struct Pass<'a> {
     returning: bool,
     /// Inside a closure, which computes only.
     closure: u32,
+    /// What a closure handed over (P0725), and where: counted as handed over once
+    /// the closure is read, so its mistake is the one said, not that the value is
+    /// lost after it.
+    closure_took: Vec<(LocalId, Vec<usize>, TextRange)>,
     /// The loops over a roll's stacks (`for stack in Loot.roll(…)`), or over a list
     /// of unique values a local keeps, open here, by their place among
     /// [`Self::loops`], and what still has stacks to hand on (`the roll`,
     /// `` `drops` ``): each stack is handed on in its turn, so none may stop early
     /// or wait [B7; blocks-1b].
     rolls: Vec<(usize, String)>,
+    /// Each place written where its value is handed over, or after ([`spent`]).
+    spent: Vec<TextRange>,
 }
 
 fn merge(a: Option<Flow>, b: Option<Flow>) -> Option<Flow> {
@@ -316,6 +343,14 @@ fn last_name(range: TextRange, name: &str) -> TextRange {
 }
 
 impl Pass<'_> {
+    /// `r` is written where its value is spent, or after ([`spent`]): kept on the
+    /// walk that is said, not on a loop's turns that only find its state.
+    fn spend(&mut self, r: TextRange) {
+        if self.quiet == 0 {
+            self.spent.push(r);
+        }
+    }
+
     fn say(&mut self, kind: u8, key: TextRange, d: Diagnostic) {
         if self.quiet > 0 || !self.told.insert((kind, key)) {
             return;
@@ -400,7 +435,7 @@ impl Pass<'_> {
                 format!("{}.{name}", self.render(receiver))
             }
             ExprKind::MapKey { op, var, key } => {
-                let (m, k) = (&self.b.component.vars[*var].name, self.render(key));
+                let (m, k) = (&self.b.unit.vars[*var].name, self.render(key));
                 match op {
                     MapOp::Get => format!("{m}[{k}]"),
                     MapOp::Remove => format!("{m}.remove({k})"),
@@ -408,7 +443,7 @@ impl Pass<'_> {
                 }
             }
             ExprKind::MapAll { op, var } => {
-                let m = &self.b.component.vars[*var].name;
+                let m = &self.b.unit.vars[*var].name;
                 match op {
                     MapAll::Count => format!("{m}.count"),
                     MapAll::Keys => format!("{m}.keys"),
@@ -416,10 +451,10 @@ impl Pass<'_> {
                 }
             }
             ExprKind::Int(n) => n.to_string(),
-            ExprKind::Var(i) => self.b.component.vars[*i].name.clone(),
-            ExprKind::Setting(i) => self.b.component.settings[*i].name.clone(),
+            ExprKind::Var(i) => self.b.unit.vars[*i].name.clone(),
+            ExprKind::Setting(i) => self.b.unit.settings[*i].name.clone(),
             ExprKind::SelfEntity => "entity".into(),
-            ExprKind::OwnTeam => "team".into(),
+            ExprKind::Host(h) => h.node.shown.unwrap_or("…").into(),
             _ => "…".into(),
         }
     }
@@ -503,6 +538,7 @@ impl Pass<'_> {
             };
             self.set(k.clone(), State::Given(gift));
         }
+        self.spend(range);
         State::Held
     }
 
@@ -589,6 +625,7 @@ impl Pass<'_> {
                     format!("a closure only computes: `{place}` can't be handed over in it"),
                 ),
             );
+            self.closure_took.push((id, path, at));
             return;
         }
         for k in self.under(id, &path) {
@@ -596,6 +633,7 @@ impl Pass<'_> {
                 Some(State::Held) => {
                     self.took.push((k.clone(), State::Held));
                     self.set(k, State::Given(Gift { at, to: to.clone() }));
+                    self.spend(range);
                 }
                 Some(State::Given(g)) => self.gone(id, &path, range, &g, None),
                 Some(State::Maybe(g)) => {
@@ -629,7 +667,7 @@ impl Pass<'_> {
                 ),
             };
             let d = Diagnostic::error("P0720", at, message).help(
-                "Hand it on where the value is held, outside the struct's function: a component's function can take it.",
+                "Hand it on where the value is held, outside the struct's function: a function of what holds it can take it.",
             );
             return self.say(0, at, d);
         }
@@ -677,6 +715,7 @@ impl Pass<'_> {
         g: &Gift,
         outer: Option<&Expr>,
     ) {
+        self.spend(range);
         // In a loop, given on an earlier turn.
         if self.in_loop_since(id, g.at) {
             return self.every_turn(id, path, range);
@@ -723,6 +762,7 @@ impl Pass<'_> {
 
     /// A place given on one branch, used after.
     fn maybe(&mut self, id: LocalId, path: &[usize], range: TextRange, g: &Gift) {
+        self.spend(range);
         if self.in_loop_since(id, g.at) {
             return self.every_turn(id, path, range);
         }
@@ -799,11 +839,11 @@ impl Pass<'_> {
                     )
                 };
                 let help = match self.local(id).ty {
-                    Ty::Amount(_) => {
+                    Ty::Conserved(_) => {
                         "Give it with a call that takes it, merge it into a var, or `burn(\"…\")` it on purpose."
                     }
                     Ty::List(_) => {
-                        "Loop over it and hand each stack on, give it to a function that takes it, or return it."
+                        "Loop over it and hand each value on, give it to a function that takes it, or return it."
                     }
                     _ => "Give it with a call that takes it, put it in a map, or return it.",
                 }
@@ -814,7 +854,7 @@ impl Pass<'_> {
                 // An item stack and a player in reach: give it to them [B7].
                 if held
                     && k.1.is_empty()
-                    && matches!(self.local(id).ty, Ty::Host(h) if h.repr == crate::ty::Repr::Stack)
+                    && self.local(id).ty.is_unique_host()
                     && let Some((_, stmt)) = after
                     && let Some(player) = self.player_before(stmt.start)
                 {
@@ -911,7 +951,7 @@ impl Pass<'_> {
         self.b
             .locals
             .iter()
-            .find(|l| l.ty == Ty::Player && l.range.start < at)
+            .find(|l| l.ty.is_narrowed() && l.range.start < at)
             .map(|l| l.name.clone())
     }
 
@@ -938,7 +978,9 @@ impl Pass<'_> {
         Some((start, indent))
     }
 
-    fn block(&mut self, stmts: &[Stmt], at: TextRange) {
+    /// The statements of a block of code, in a scope of their own, closed at the last
+    /// of them (at `at` when there is none).
+    fn statements(&mut self, stmts: &[Stmt], at: TextRange) {
         self.scopes.push(Vec::new());
         for s in stmts {
             self.stmt(s);
@@ -970,13 +1012,6 @@ impl Pass<'_> {
         }
     }
 
-    /// Whether `list` is a roll of a loot table (`Loot.roll(…)`) [B7; blocks-1b].
-    fn rolls_loot(&self, list: &Expr) -> bool {
-        matches!(&list.kind, ExprKind::HostCall { binding, .. }
-            if self.cx.prelude.binding(*binding).and_then(|m| m.target.as_deref())
-                == Some(crate::check::LOOT_ROLL))
-    }
-
     /// P0726: code inside a loop over a roll's stacks that `does` (returns, breaks
     /// out, waits) while stacks are still to come [B7; blocks-1b].
     fn roll_left(&mut self, at: TextRange, does: &str) {
@@ -989,9 +1024,9 @@ impl Pass<'_> {
         let d = Diagnostic::error(
             "P0726",
             at,
-            format!("this {does} while {whose} still has stacks to hand on: each one would vanish"),
+            format!("this {does} while {whose} still has unique values to hand on: each one would vanish"),
         )
-        .help("hand each stack on in its turn and let the loop end: put what comes after the loop, or test before rolling");
+        .help("hand each value on in its turn and let the loop end: put what comes after the loop, or test before rolling");
         self.say(2, at, d);
     }
 
@@ -1013,10 +1048,13 @@ impl Pass<'_> {
             ExprKind::HostCall { binding, .. } => {
                 self.cx.prelude.binding(*binding).and_then(|m| m.fails)
             }
-            ExprKind::AmountVar {
-                op: AmountOp::Split,
+            ExprKind::ConservedVar {
+                op: ConservedUse::Split,
                 ..
-            } => self.cx.prelude.host_ty("AmountError"),
+            } => self
+                .cx
+                .prelude
+                .role_ty(patina_host::roles::TypeRole::ConservedError),
             _ => None,
         }?;
         match fails {
@@ -1096,7 +1134,7 @@ impl Pass<'_> {
                         self.bind(*id, v, *range);
                     }
                     Place::Var(i) if value.ty.is_unique() => {
-                        let to = Some(format!("`{}`", self.b.component.vars[*i].name));
+                        let to = Some(format!("`{}`", self.b.unit.vars[*i].name));
                         self.take(v, to, value.range);
                     }
                     _ => self.read(&v, None),
@@ -1111,10 +1149,10 @@ impl Pass<'_> {
                 let c = self.value(cond);
                 self.read(&c, None);
                 let before = self.flow.clone();
-                self.block(then, *range);
+                self.statements(then, *range);
                 let a = self.flow.take();
                 self.flow = before;
-                self.block(otherwise, *range);
+                self.statements(otherwise, *range);
                 self.flow = merge(a, self.flow.take());
             }
             Stmt::Expr(e) => {
@@ -1221,10 +1259,13 @@ impl Pass<'_> {
                 // A roll's stacks, or a list of them a local keeps: the loop takes
                 // the list, and each item is the turn's to hand on [B7; blocks-1b].
                 let spends = list.ty.is_unique() && !matches!(v, Val::Look(_));
-                let whose = match &v {
-                    _ if self.rolls_loot(list) => "the roll".to_string(),
-                    Val::Place(id, path, _) => format!("`{}`", self.place_text(*id, path)),
-                    _ => "its list".to_string(),
+                let named = self.cx.dialect.list_named(self.cx.prelude, list);
+                let whose = match (&v, named) {
+                    (_, Some(name)) => name.to_string(),
+                    (Val::Place(id, path, _), None) => {
+                        format!("`{}`", self.place_text(*id, path))
+                    }
+                    (_, None) => "its list".to_string(),
                 };
                 let item = match &v {
                     Val::Look(s) => Val::Look(s.clone()),
@@ -1267,7 +1308,7 @@ impl Pass<'_> {
                 self.read(&k, None);
                 let v = self.value(value);
                 if value.ty.is_unique() {
-                    let to = Some(format!("`{}`", self.b.component.vars[*var].name));
+                    let to = Some(format!("`{}`", self.b.unit.vars[*var].name));
                     self.take(v, to, value.range);
                 } else {
                     self.read(&v, None);
@@ -1283,7 +1324,7 @@ impl Pass<'_> {
                 let ty = self.local(*value).ty;
                 let item = if ty.is_unique() {
                     Val::Look(Rc::new(Source {
-                        map: self.b.component.vars[*var].name.clone(),
+                        map: self.b.unit.vars[*var].name.clone(),
                         key: self.local(*key).name.clone(),
                         value: words(&ty.name(&self.cx)),
                         name: None,
@@ -1307,7 +1348,7 @@ impl Pass<'_> {
             Stmt::Defer { body, range } => {
                 let saved = self.flow.clone();
                 self.quiet += 1;
-                self.block(body, *range);
+                self.statements(body, *range);
                 self.quiet -= 1;
                 self.flow = saved;
             }
@@ -1330,10 +1371,10 @@ impl Pass<'_> {
                 let a = self.flow.take();
                 self.flow = before;
                 self.emptied(&v);
-                self.block(otherwise, *range);
+                self.statements(otherwise, *range);
                 self.flow = merge(a, self.flow.take());
             }
-            Stmt::Server { body, range } => self.block(body, *range),
+            Stmt::Context { body, range, .. } => self.statements(body, *range),
         }
     }
 
@@ -1453,8 +1494,6 @@ impl Pass<'_> {
                 _ => fresh(e.ty),
             },
             ExprKind::None => Val::Empty,
-            // A held item's synced vars: plain values read from the player's machine.
-            ExprKind::HeldItem(_) => Val::Plain,
             ExprKind::Some(x) => self.value(x),
             ExprKind::HostCall {
                 binding,
@@ -1464,7 +1503,7 @@ impl Pass<'_> {
             } => {
                 let rv = self.value(receiver);
                 // `stack.burn(reason)`: the stack is handed to the sink [B7].
-                let burns = matches!(receiver.ty, Ty::Host(h) if h.repr == crate::ty::Repr::Stack)
+                let burns = receiver.ty.is_unique_host()
                     && self
                         .cx
                         .prelude
@@ -1493,23 +1532,16 @@ impl Pass<'_> {
                 fresh(e.ty)
             }
             ExprKind::Call {
-                component,
-                args,
-                waits,
-                ..
+                unit, args, waits, ..
             } => {
                 // A struct's own function reads what it is given, the struct among
                 // it (dec:621-627).
-                let reads = self
-                    .cx
-                    .components
-                    .get(usize::from(*component))
-                    .is_some_and(|c| {
-                        matches!(
-                            c.holder,
-                            crate::items::Holder::Struct(_) | crate::items::Holder::Free
-                        )
-                    });
+                let reads = self.cx.units.get(usize::from(*unit)).is_some_and(|c| {
+                    matches!(
+                        c.holder,
+                        crate::items::Holder::Struct(_) | crate::items::Holder::Free
+                    )
+                });
                 if reads {
                     for a in args {
                         let v = self.value(a);
@@ -1545,7 +1577,7 @@ impl Pass<'_> {
                 }
                 Val::Plain
             }
-            ExprKind::AddComponent { entity, .. } | ExprKind::Print { text: entity, .. } => {
+            ExprKind::AddUnit { entity, .. } | ExprKind::Print { text: entity, .. } => {
                 let v = self.value(entity);
                 self.read(&v, None);
                 Val::Plain
@@ -1572,7 +1604,6 @@ impl Pass<'_> {
                 }
                 Val::Fresh
             }
-            ExprKind::BlockProp(_) => Val::Plain,
             ExprKind::Random { low, high } => {
                 for x in [low, high] {
                     let v = self.value(x);
@@ -1580,16 +1611,16 @@ impl Pass<'_> {
                 }
                 Val::Plain
             }
-            ExprKind::AmountVar { op, name, args, .. } => {
+            ExprKind::ConservedVar { op, name, args, .. } => {
                 let vals: Vec<Val> = args.iter().map(|a| self.value(a)).collect();
                 match op {
-                    AmountOp::Merge => {
+                    ConservedUse::Merge => {
                         for (v, a) in vals.into_iter().zip(args) {
                             self.take(v, Some(format!("`{name}`")), a.range);
                         }
                         Val::Plain
                     }
-                    AmountOp::Split => {
+                    ConservedUse::Split => {
                         vals.iter().for_each(|v| self.read(v, None));
                         Val::Fresh
                     }
@@ -1599,30 +1630,30 @@ impl Pass<'_> {
                     }
                 }
             }
-            ExprKind::AmountHeld { op, target, args } => {
+            ExprKind::ConservedHeld { op, target, args } => {
                 let t = self.value(target);
                 let vals: Vec<Val> = args.iter().map(|a| self.value(a)).collect();
                 match op {
                     // `into.merge(other)` keeps `into`.
-                    AmountOp::Merge => {
+                    ConservedUse::Merge => {
                         self.read(&t, None);
                         for (v, a) in vals.into_iter().zip(args) {
                             self.take(v, None, a.range);
                         }
                         Val::Plain
                     }
-                    AmountOp::Burn => {
+                    ConservedUse::Burn => {
                         vals.iter().for_each(|v| self.read(v, None));
                         self.take(t, None, target.range);
                         Val::Plain
                     }
                     // A split keeps the rest where it was.
-                    AmountOp::Split => {
+                    ConservedUse::Split => {
                         self.read(&t, None);
                         vals.iter().for_each(|v| self.read(v, None));
                         Val::Fresh
                     }
-                    AmountOp::Value => {
+                    ConservedUse::Value => {
                         self.read(&t, Some(e));
                         Val::Plain
                     }
@@ -1703,12 +1734,12 @@ impl Pass<'_> {
                     self.flow = match arm.pat {
                         Pat::Case(_) | Pat::CaseOf { .. } => failed.clone(),
                         Pat::Else => otherwise.clone(),
-                        Pat::Ok(_) | Pat::Player(_) | Pat::Bind(_) | Pat::None => ok.clone(),
+                        Pat::Ok(_) | Pat::Narrowed(_) | Pat::Bind(_) | Pat::None => ok.clone(),
                     };
                     self.scopes.push(Vec::new());
                     match &arm.pat {
                         Pat::Ok(Some(id)) => self.bind(*id, sv.clone(), scrutinee.range),
-                        Pat::Player(Some(id)) | Pat::Bind(Some(id)) => {
+                        Pat::Narrowed(Some(id)) | Pat::Bind(Some(id)) => {
                             self.bind(*id, Val::Plain, scrutinee.range)
                         }
                         Pat::CaseOf { binds, .. } => {
@@ -1778,7 +1809,7 @@ impl Pass<'_> {
                         self.read(&v, None);
                         self.wait_check(e.range);
                     }
-                    WaitKind::Fill(call) => {
+                    WaitKind::Job(call) => {
                         let v = self.value(call);
                         self.read(&v, None);
                         self.wait_check(e.range);
@@ -1852,8 +1883,8 @@ impl Pass<'_> {
                 self.read(&k, None);
                 match op {
                     MapOp::Get if e.ty.is_unique() => {
-                        let map = self.b.component.vars[*var].name.clone();
-                        let value = match self.b.component.vars[*var].ty {
+                        let map = self.b.unit.vars[*var].name.clone();
+                        let value = match self.b.unit.vars[*var].ty {
                             Ty::Map(kv) => words(&kv.1.name(&self.cx)),
                             _ => "value".into(),
                         };
@@ -1875,9 +1906,9 @@ impl Pass<'_> {
                     _ => Val::Plain,
                 }
             }
-            ExprKind::MapAll { op, var } => match (op, self.b.component.vars[*var].ty) {
+            ExprKind::MapAll { op, var } => match (op, self.b.unit.vars[*var].ty) {
                 (MapAll::Values, Ty::Map(kv)) if kv.1.is_unique() => Val::Look(Rc::new(Source {
-                    map: self.b.component.vars[*var].name.clone(),
+                    map: self.b.unit.vars[*var].name.clone(),
                     key: "…".into(),
                     value: words(&kv.1.name(&self.cx)),
                     name: None,
@@ -1922,6 +1953,13 @@ impl Pass<'_> {
                         self.scopes.pop();
                         self.closure -= 1;
                         self.flow = saved;
+                        for (id, path, at) in std::mem::take(&mut self.closure_took) {
+                            for k in self.under(id, &path) {
+                                if let Some(State::Held) = self.get(&k) {
+                                    self.set(k, State::Given(Gift { at, to: None }));
+                                }
+                            }
+                        }
                     }
                     (None, Some(a)) => {
                         let v = self.value(a);
@@ -2056,8 +2094,8 @@ impl Pass<'_> {
                         self.read(&Val::Place(*id, Vec::new(), e.range), None);
                         Some(format!("`{}`", self.local(*id).name))
                     }
-                    Place::Var(i) => Some(format!("`{}`", self.b.component.vars[*i].name)),
-                    Place::BlockProp(_) => None,
+                    Place::Var(i) => Some(format!("`{}`", self.b.unit.vars[*i].name)),
+                    Place::Host(_) => None,
                 };
                 if let Some(x) = value {
                     let v = self.value(x);
@@ -2082,15 +2120,11 @@ impl Pass<'_> {
             | ExprKind::ToInt(_, x)
             | ExprKind::ToFloat(x)
             | ExprKind::VecOp(_, x)
-            | ExprKind::BlockOf { value: x, .. }
             | ExprKind::ThingEntity(x)
-            | ExprKind::ThingBlock(x)
-            | ExprKind::BlockAs { value: x, .. }
-            | ExprKind::BlockCentre(x)
-            | ExprKind::BlockCell(x)
+            | ExprKind::ThingHandle(x)
             | ExprKind::ThingOn(x, _)
             | ExprKind::OwnThing { entity: x, .. }
-            | ExprKind::ComponentOn(x, _)
+            | ExprKind::UnitOn(x, _)
             | ExprKind::Count(x)
             | ExprKind::ToTrait { value: x, .. }
             | ExprKind::CaseIs { value: x, .. }
@@ -2101,6 +2135,14 @@ impl Pass<'_> {
                 self.read(&v, Some(e));
                 Val::Plain
             }
+            // A host's node reads its values, and gives a plain one.
+            ExprKind::Host(h) => {
+                for x in &h.args {
+                    let v = self.value(x);
+                    self.read(&v, Some(e));
+                }
+                Val::Plain
+            }
             ExprKind::Maths(_, xs) => {
                 for x in xs {
                     let v = self.value(x);
@@ -2108,7 +2150,7 @@ impl Pass<'_> {
                 }
                 Val::Plain
             }
-            ExprKind::VecWith(_, a, b) | ExprKind::ScriptCall { name: a, player: b } => {
+            ExprKind::VecWith(_, a, b) | ExprKind::ScriptCall { name: a, arg: b } => {
                 for x in [a, b] {
                     let v = self.value(x);
                     self.read(&v, Some(e));
@@ -2180,7 +2222,6 @@ impl Pass<'_> {
             | ExprKind::Var(_)
             | ExprKind::Setting(_)
             | ExprKind::SelfEntity
-            | ExprKind::OwnTeam
             | ExprKind::DataAll { .. }
             | ExprKind::DataRevision { .. }
             | ExprKind::EmptyList

@@ -1,0 +1,45 @@
+// Two mods' timers and paused calls on the same nodes: each mod's paused calls on a
+// node are resumed when that mod's wake is due, the mods in the order they load,
+// and each timer runs on the nodes that carry its part. A body run last is named
+// by its mod.
+// run: node 1 clocks::Tick chimes::Chime, node 2 chimes::Chime, beats 6, reload 3, call 2 chimes::Chime.report
+// mod clocks
+part Tick {
+    var ticks = 0
+
+    on start {
+        start late()
+    }
+
+    fn late() {
+        wait 0.3s
+        log.line("clocks wakes at {clock.now()}")
+    }
+
+    on every 0.3s {
+        ticks += 1
+        log.line("tick {ticks} at {clock.now()}")
+    }
+}
+// mod chimes
+part Chime {
+    var rung = 0
+
+    on start {
+        start later()
+    }
+
+    fn later() {
+        wait 0.2s
+        log.line("chimes wakes at {clock.now()}")
+        wait 0.2s
+        rung += 100
+    }
+
+    on every 0.2s {
+        rung += 1
+        log.line("chime {rung} at {clock.now()}")
+    }
+
+    fn report() -> int => rung
+}

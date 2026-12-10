@@ -14,6 +14,7 @@
 
 pub mod build;
 pub mod frame;
+pub mod inline;
 pub mod lists;
 pub mod lower;
 pub mod maps;
@@ -136,6 +137,8 @@ pub enum UnOp {
     F64FromBits,
     /// An `f64` rounded to the nearest `f32`.
     F64ToF32,
+    /// An `f32` as the `f64` of the same value (exact): a host's `f32` result.
+    F32ToF64,
 }
 
 /// How a load or store reads memory.
@@ -233,7 +236,10 @@ pub enum Inst {
         subject: Option<Operand>,
         text: Option<[Operand; 2]>,
     },
-    /// A conserved amount op (decisions O7). `args` and `results` by op:
+    /// An op on a conserved value (a `Ty::Conserved`: a host kind of the
+    /// `conserved` class, Manifold's `amount`; decisions O7), which the host keeps:
+    /// made, moved between a unit's var and the run, split, merged and spent, never
+    /// copied or lost. `args` and `results` by op:
     ///
     /// | Op | args | results |
     /// |---|---|---|
@@ -250,30 +256,26 @@ pub enum Inst {
     /// | `ValueOfAt` | entity id `i64`, cell (ptr, len) | value `i64` |
     ///
     /// The `…At` ops are on a cell the run names: a map entry's, `listings/7` [A5].
-    /// A status is -1 for success, else the case of `AmountError` (`not_enough`,
-    /// `busy`); any other failure is a fault of the run.
-    Amount {
-        op: AmountInst,
+    /// A status is -1 for success, else the case of the prelude's error enum for
+    /// conserved values (Manifold's `AmountError`: `not_enough`, `busy`); any other
+    /// failure is a fault of the run. The backend lowers each onto the host's store.
+    Conserved {
+        op: ConservedOp,
         args: Vec<Operand>,
         results: Vec<Local>,
     },
-    /// An op on the world the run is in, answered by the host [B2, T4]:
-    ///
-    /// | Op | Args | Results |
-    /// |---|---|---|
-    /// | `GetProp` | | value (`i64`, or `i32` for a bool) |
-    /// | `SetProp` | value | |
-    /// | `PropOf` | a block's value (`i32`) | value (`i64`, or `i32` for a bool) |
-    /// | `Random` | low `i64`, high `i64`, the run's subject (`i64`) | value `i64` |
-    World {
-        op: WorldInst,
+    /// An op only the host gives meaning ([`HostOp`]), by its name: the backend
+    /// rewrites it into calls before code generation. `args` are the run's values
+    /// it takes and `results` what it gives, flat.
+    HostOp {
+        op: HostOp,
         args: Vec<Operand>,
         results: Vec<Local>,
     },
     /// `emit event` on the entity whose durable id is `subject`: handlers run
     /// after this run, as runs of their own; a failed run emits nothing (D4).
     Emit {
-        component: String,
+        unit: String,
         event: String,
         public: bool,
         subject: Operand,
@@ -383,24 +385,24 @@ impl Inst {
                 subject: subject.clone(),
                 text: text.clone(),
             },
-            Inst::Amount { op, args, results } => Inst::Amount {
+            Inst::Conserved { op, args, results } => Inst::Conserved {
                 op: op.clone(),
                 args: args.clone(),
                 results: results.clone(),
             },
-            Inst::World { op, args, results } => Inst::World {
+            Inst::HostOp { op, args, results } => Inst::HostOp {
                 op: op.clone(),
                 args: args.clone(),
                 results: results.clone(),
             },
             Inst::Emit {
-                component,
+                unit,
                 event,
                 public,
                 subject,
                 args,
             } => Inst::Emit {
-                component: component.clone(),
+                unit: unit.clone(),
                 event: event.clone(),
                 public: *public,
                 subject: subject.clone(),
@@ -414,56 +416,99 @@ impl Inst {
     }
 }
 
-/// Which op on the world the run is in ([`Inst::World`]).
+/// An op of the host's own ([`Inst::HostOp`]): its name, which the host's backend
+/// matches on, and its fixed values, which are no run's (a property's name, a type's
+/// key, a site). The core gives it no meaning beyond its values going in and out.
+///
+/// Lowering emits the names [`host_ops`] lists, and a host node's whose lowering is
+/// an op by its node's name (`patina_sema::thir::NodeLowering::Op`); a host's
+/// backend lowers each it is given, and a backend that meets an op it doesn't know
+/// refuses the build.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub enum WorldInst {
-    /// A property of the block the run is about, by its name in the block's
-    /// definition [B2]: a whole number, or a bool as 0 or 1.
-    GetProp { name: String },
-    /// Set it to the value in `args`, as the mod [B2].
-    SetProp { name: String },
-    /// Property `name` of a block read as type `key`, its value in `args`
-    /// (`world.block_at(p, as: @base:farmland)?.moisture`) [B6; blocks-1].
-    PropOf { key: String, name: String },
-    /// A whole number from the first arg to the second, both in, drawn from the
-    /// world's seed for the run's subject and `site`, the call's place in the
-    /// mod's code [T4].
-    Random { site: u64 },
+pub struct HostOp {
+    /// The op's name (`random`, or a host node's).
+    pub name: String,
+    /// Its fixed values, in the order its name's docs give.
+    pub imm: Vec<Imm>,
 }
 
-/// Which conserved amount op ([`Inst::Amount`]).
+/// A fixed value of a [`HostOp`].
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub enum AmountInst {
-    /// Of the amount type named `kind` (`Coins`).
+pub enum Imm {
+    Text(String),
+    Int(u64),
+}
+
+impl HostOp {
+    /// Op `name` with fixed values `imm`.
+    pub fn new(name: &str, imm: Vec<Imm>) -> Self {
+        HostOp {
+            name: name.to_string(),
+            imm,
+        }
+    }
+
+    /// Fixed value `i` as text, if it is.
+    pub fn text(&self, i: usize) -> Option<&str> {
+        match self.imm.get(i)? {
+            Imm::Text(s) => Some(s),
+            Imm::Int(_) => None,
+        }
+    }
+
+    /// Fixed value `i` as a number, if it is.
+    pub fn int(&self, i: usize) -> Option<u64> {
+        match self.imm.get(i)? {
+            Imm::Int(n) => Some(*n),
+            Imm::Text(_) => None,
+        }
+    }
+}
+
+/// The names of the [`HostOp`]s lowering emits, each with its fixed values, its
+/// args and its results.
+pub mod host_ops {
+    /// `random(in:)`: a whole number from the first arg to the second, both in,
+    /// drawn by the host for the run's subject (the third arg, its lasting id) and
+    /// the call's site (fixed value 0, an `Int`: a hash of the call's place in the
+    /// mod's code), the same on every machine that runs it [T4]. Every host that
+    /// runs code calling `random(in:)` answers it.
+    pub const RANDOM: &str = "random";
+}
+
+/// Which op on a conserved value ([`Inst::Conserved`]).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum ConservedOp {
+    /// Of the conserved type named `kind` (`Coins`).
     Mint {
         kind: String,
     },
-    /// From the cell of var `var` of component `component`.
+    /// From the cell of var `var` of unit `unit`.
     Take {
-        component: String,
+        unit: String,
         var: String,
     },
     Put {
-        component: String,
+        unit: String,
         var: String,
     },
     ValueOf {
-        component: String,
+        unit: String,
         var: String,
     },
     Split,
     Merge,
     Burn,
     HeldValue,
-    /// [`AmountInst::Take`] from a cell of component `component` the run names.
+    /// [`ConservedOp::Take`] from a cell of unit `unit` the run names.
     TakeAt {
-        component: String,
+        unit: String,
     },
     PutAt {
-        component: String,
+        unit: String,
     },
     ValueOfAt {
-        component: String,
+        unit: String,
     },
 }
 
@@ -476,10 +521,17 @@ pub const RESTORE_FRAMES: &str = "patina.frames.restore";
 /// what that call reads of this run's entity is what the run has made of it. The
 /// host backend provides it.
 pub const FLUSH_FRAMES: &str = "patina.frames.flush";
+/// `() -> i64`: the handle the run in progress is about. A backend that routes a
+/// call onto another carrier through its host calls the mod's own function directly
+/// when the target is this handle ([`RUN_CTX`] its frames). The host backend
+/// provides it; an interpreter answers it from its world.
+pub const RUN_HANDLE: &str = "patina.run.handle";
+/// `() -> i32`: the frame table of the run in progress ([`RUN_HANDLE`]).
+pub const RUN_CTX: &str = "patina.run.ctx";
 /// Read the run's frames again after a call on another entity: the call may have
 /// come back to this run's entity and changed it, or failed and been undone.
 pub const RELOAD_FRAMES: &str = "patina.frames.reload";
-/// The entry the host backend provides for calling component function `f` of the
+/// The entry the host backend provides for calling unit function `f` of the
 /// mod on another entity: `patina.remote.CoinPurse.earn(handle, id, params…)`.
 /// `(id ptr, id len) -> bool`: whether the dependency with that id loaded
 /// (`calls.is-loaded`), which `if mod` asks [crossmod-1 O, the engine's E2].
@@ -487,7 +539,7 @@ pub const MOD_LOADED: &str = "patina.host.mod_loaded";
 
 /// The entry the host backend provides for `entity.Trait?` of trait `t` (by its index
 /// in the prelude's traits): `(handle i64) -> (found i32, thing…)`, the first
-/// offering component the engine names for the entity (`entity.offering-on`)
+/// offering unit the engine names for the entity (`entity.offering-on`)
 /// [crossmod-1 T, the engine's E6].
 pub fn thing_on_entry(t: u16) -> String {
     format!("patina.thing_on.{t}")
@@ -503,6 +555,35 @@ pub fn remote_entry(qualified: &str) -> String {
 pub fn remote_wait_entry(qualified: &str) -> String {
     format!("patina.remote_wait.{qualified}")
 }
+/// The key a wait on another carrier's event listens on: the event's key (less its
+/// top bit, as a pause keeps it) mixed with the carrier's handle, FNV-style, the top
+/// bit set, as an answer's key is ([`lower::task_rt::ON_SIGNAL`]). A host that keeps
+/// instances and carries answers between runs wakes such a wait with a signal: the
+/// run whose unit raised the event sends its values on this key, and the host hands
+/// them to whoever listens. The generic backend's link computes the same in the
+/// module; an interpreter calls this.
+pub fn carrier_event_key(handle: i64, event_key: i64) -> i64 {
+    let mut k = event_key & i64::MAX;
+    for part in [handle, CARRIER_EVENT_DOMAIN] {
+        k = (k ^ part).wrapping_mul(FNV_PRIME);
+    }
+    k | i64::MIN
+}
+/// The key a carrier's gone notice comes on ([`carrier_event_key`] of
+/// [`GONE_EVENT_KEY`]): a host that keeps instances and says `guest.instances.gone`
+/// sends an answer with no values on it when the carrier `handle` goes away, and each
+/// call waiting on one of that carrier's events ends with `none`.
+pub fn carrier_gone_key(handle: i64) -> i64 {
+    carrier_event_key(handle, GONE_EVENT_KEY)
+}
+/// What [`carrier_gone_key`] mixes as the event: `carrier gone`'s FNV-1a hash, less
+/// its top bit, which no event a script raises is named.
+pub const GONE_EVENT_KEY: i64 = 0x3bde_f9f3_d857_a43e;
+/// FNV-1a's 64-bit prime, what [`carrier_event_key`] mixes with.
+pub const FNV_PRIME: i64 = 0x0000_0100_0000_01b3;
+/// What [`carrier_event_key`] mixes in last, so no answer's key (its unit, task and
+/// handle mixed) is likely to be one: `carrier event`'s FNV-1a hash.
+pub const CARRIER_EVENT_DOMAIN: i64 = 0xde88_99d9_5885_632f_u64 as i64;
 /// The entry that reads the result a waiting call's signal brought (a
 /// `CallResult`'s bytes): `(ptr i32, len i32) -> results…` [crossmod-1 W].
 pub fn remote_answer_entry(qualified: &str) -> String {
@@ -513,7 +594,7 @@ pub fn remote_answer_entry(qualified: &str) -> String {
 /// `patina.guard.remote.CoinPurse.earn(own handle, target's handle) -> bool`. The
 /// host backend provides it, since the answer is the callee's: code that cannot
 /// reach beyond its own entity cannot see or change the caller's, unless the two
-/// are one entity. Code that reaches further but only to some components
+/// are one entity. Code that reaches further but only to some units
 /// (`Names::framed_guards`) is also given the caller's frame table first: it sees
 /// and changes only those, of which the table says which the run holds.
 pub fn remote_guard(qualified: &str) -> String {
@@ -526,7 +607,7 @@ pub fn trait_guard(name: &str) -> String {
 }
 
 /// The entry the host backend provides for a list operation's bulk read of one var
-/// of one of the mod's components on each entity of a list [lists-seams S7]:
+/// of one of the mod's units on each entity of a list [lists-seams S7]:
 /// `patina.bulk.Health.hp#get(rows, n) -> values`, one row a list item: whether it
 /// was read, then the var's flat values (eight bytes each), as the getter would give
 /// each.
@@ -544,18 +625,18 @@ pub fn trait_each_entry(name: &str) -> String {
 }
 
 /// The entry the host backend provides for a function a trait promises, called on
-/// a thing that offers it, whichever mod's component that is [X3]:
+/// a thing that offers it, whichever mod's unit that is [X3]:
 /// `patina.trait.Freezable.freeze(handle, id, component, params…)`. One per
 /// function of a trait the mod calls, never one per offerer.
 pub fn trait_entry(name: &str) -> String {
     format!("patina.trait.{name}")
 }
 /// The entry the host backend provides for a function a trait promises, called on
-/// the item run's own stack through the one item component of its kind that
-/// offers it [items-1, R12.5]: `patina.item_trait.Glowing.glow(params…)`, which
-/// does nothing when none does.
-pub fn item_trait_entry(name: &str) -> String {
-    format!("patina.item_trait.{name}")
+/// the run's own handle (Manifold's item stack) through the one unit of its kind
+/// that offers it [items-1, R12.5]: `patina.own_handle_trait.Glowing.glow(params…)`,
+/// which does nothing when none does.
+pub fn own_handle_trait_entry(name: &str) -> String {
+    format!("patina.own_handle_trait.{name}")
 }
 /// The entry the host backend provides for finding everything that offers a
 /// trait: `patina.query.trait.Freezable(has_region, within, x, y, z) -> (ptr, len)`,
@@ -563,14 +644,11 @@ pub fn item_trait_entry(name: &str) -> String {
 pub fn query_trait_entry(name: &str) -> String {
     format!("patina.query.trait.{name}")
 }
-/// The same for every entity carrying a component of the mod: a list of entities
+/// The same for every entity carrying a unit of the mod: a list of entities
 /// ([`ENTITY_BYTES`] each).
-pub fn query_component_entry(name: &str) -> String {
-    format!("patina.query.component.{name}")
+pub fn query_unit_entry(name: &str) -> String {
+    format!("patina.query.unit.{name}")
 }
-/// `(found, peer, id high, id low)` of the connected player whose body an entity
-/// (by its handle) is. The host backend provides it.
-pub const PLAYER_OF: &str = "patina.host.find_player";
 /// `patina.data.decode.<Struct>(bytes, len, cells)`: a struct a data record holds,
 /// decoded from its canonical bytes into eight-byte cells, one a flat value (the
 /// backend makes one for each struct a trait call names) [Q2; rung 13].
@@ -594,7 +672,15 @@ pub const DATA_OFFER: &str = "patina.data.offer.";
 /// trait-remainders]. A bare name the mod doesn't know fails the run in words. The
 /// backend makes one for each such call.
 pub const DATA_CALL_STRUCT: &str = "patina.data.call_struct.";
-/// `patina.data.call_script(name, len, entity, id, player…) -> bool`: a `Script`
+/// `patina.trait.key.<trait>(name, len, bytes, n) -> (name, len, bytes, n)`: a trait
+/// value as it crosses to another mod, on a host that keys them
+/// (`patina_link::wire::with_keyed_traits`): a struct the mod names bare, keyed
+/// `<namespace>::<Name>` by the mod that declares it, its fields after their length,
+/// as base-lib-4 E19 keys a data value; a keyed one as it is [stage 39]. So any mod
+/// receiving it calls through it, its own struct's or another's. The backend makes
+/// it.
+pub const TRAIT_KEY: &str = "patina.trait.key.";
+/// `patina.data.call_script(name, len, entity, id, arg…) -> bool`: a data script
 /// value none of the mod's own functions answers to, with the run's entity (whose
 /// world the script reads) [Q1; the owner's decision, 2026-12-05]. A
 /// name keyed by another mod (`<mod>::world.Farm.ripe`), as the engine keys a
@@ -622,47 +708,57 @@ pub const ASSET_ID_MARK: i32 = i32::MIN;
 /// `patina.print.<level>(text, len, site)`: a line in the script log, at level 0
 /// (info), 1 (warn) or 2 (error), with the print's site.
 pub const PRINT: &str = "patina.print.";
+/// What a line printed at each level starts with where a host's print takes one
+/// string (a data-only host's `guest.print`): nothing at level 0, then `warning: `
+/// and `error: `, so the level shows on every host.
+pub const PRINT_LEVEL_WORDS: [&str; 3] = ["", "warning: ", "error: "];
+/// The words [`PRINT_LEVEL_WORDS`] gives a line printed at `level` (the error's for
+/// any level above it).
+pub fn print_level_words(level: usize) -> &'static str {
+    PRINT_LEVEL_WORDS[level.min(PRINT_LEVEL_WORDS.len() - 1)]
+}
+
+/// How a run that a host refused begins its reason, before the host's own words:
+/// what was refused, by the member's name (`` `Store.spend` was refused: ``). A
+/// backend that reads a refusal and an interpreter that answers one say the same.
+pub fn refused_words(member: &str) -> String {
+    format!("`{member}` was refused: ")
+}
+
 /// `patina.print_text.<level>(message, len, site)`: [`PRINT`] of text for each
 /// reader, the host's message (its key and arguments, in the host's wire form). The
 /// host backend writes it to the log as its key and arguments where the host takes
 /// text, else as its key [C11; screens-text-1 E5].
 pub const PRINT_TEXT: &str = "patina.print_text.";
-/// `patina.client.owners.<c>(ctx)`: client code is about to read a `sync(owner)` var
-/// of the needed component `c` (by index), which only its owner's machine is sent.
+/// `patina.local.owners.<c>(ctx)`: local code is about to read a `sync(owner)` var
+/// of the needed unit `c` (by index), which only its owner's machine is sent.
 /// The host backend provides it, since it knows what the run's table says of the
 /// part: on a machine that doesn't have the part it ends the run, as reading `me`
 /// before there is one does [P6; the owner's rule, 2026-11-24].
-pub const OWNERS_PART: &str = "patina.client.owners.";
-/// `patina.client.remote.<c>.<part>(handle) -> frame`: component `c`'s part on another
+pub const OWNERS_PART: &str = "patina.local.owners.";
+/// `patina.local.remote.<c>.<part>(handle) -> frame`: unit `c`'s part on another
 /// entity as this machine holds it, decoded into a fresh frame of `c`, for client
-/// code's `other.Part.reach` [D3]. `<part>` is `sync`, `owner` or `settings`. The
+/// code's `other.Part.reach` [D3]. `<part>` is `replicated`, `owner` or `settings`. The
 /// host backend provides it; when the machine doesn't hold the part (the entity is
-/// out of view or lacks the component, or the part is its owner's) it ends the run
+/// out of view or lacks the unit, or the part is its owner's) it ends the run
 /// quietly, as reading `me` before there is one does.
-pub const REMOTE_PART: &str = "patina.client.remote.";
+pub const REMOTE_PART: &str = "patina.local.remote.";
 
-/// [`REMOTE_PART`]'s name for component `c`'s part `part`.
+/// [`REMOTE_PART`]'s name for unit `c`'s part `part`.
 pub fn remote_part_name(c: u16, part: &str) -> String {
     format!("{REMOTE_PART}{c}.{part}")
 }
-/// `patina.add.<c>(handle, id)`: the mod's component `c` (by index) added to the
+/// `patina.add.<c>(handle, id)`: the mod's unit `c` (by index) added to the
 /// entity with its starting values when the entity has none (the backend makes one
-/// for each component code adds) [rung 13].
-pub const ADD_COMPONENT: &str = "patina.add.";
+/// for each unit code adds) [rung 13].
+pub const ADD_UNIT: &str = "patina.add.";
 
-/// `patina.brush.named(key, len) -> (value, type)`: a block a brush's code names.
-/// The lowering calls it; the backend turns each call into a read of the stroke's
-/// table of the brush's named blocks, which the editor resolves when the stroke
-/// starts (Enki K10) [rung 16, stage 4 decision A].
-pub const BRUSH_NAMED: &str = "patina.brush.named";
-/// The type of a block whose value the editor gave no type: it is the same block
-/// only as itself [rung 16].
-pub const BRUSH_NO_TYPE: i32 = -1;
-/// `patina.brush.random(low, high) -> i64`: a draw in a brush's code, from the
-/// stroke's seed and the position [E2, E3].
-pub const BRUSH_RANDOM: &str = "patina.brush.random";
+/// The type of a value a tool's code names that its host gave no type: it is the
+/// same value only as itself [rung 16].
+pub const TOOL_NO_TYPE: i32 = -1;
+
 /// A thing in a list: its entity's handle and lasting id, and the type id of the
-/// component on it that offers the trait, eight bytes each.
+/// unit on it that offers the trait, eight bytes each.
 pub const THING_BYTES: u32 = 24;
 /// A thing in a mod that can need a block's lasting form ([`lower::wide_things`]):
 /// its handle, its offer, and its lasting form (an entity's id, or a cell), six
@@ -670,7 +766,7 @@ pub const THING_BYTES: u32 = 24;
 pub const WIDE_THING_BYTES: u32 = 48;
 /// An entity in a list: its handle and its lasting id, in a row as wide as a
 /// thing's. A list is the host's answer as it gave it (`entity.offering`'s rows),
-/// and a row there also holds the component it was found by, which a list of
+/// and a row there also holds the unit it was found by, which a list of
 /// entities does not read.
 pub const ENTITY_BYTES: u32 = THING_BYTES;
 
@@ -736,18 +832,22 @@ pub struct Label {
     pub pos: SrcPos,
 }
 
-/// Where a predicted handler's code makes one effect the engine predicts and
-/// compares (script diagnostics: a divergence names it).
+/// A record of the host's own in the debug section (script-diagnostics §3.1): its
+/// kind and its bytes, written after the core's records, in order. What it says is
+/// the host's, and so is the runtime that reads it (Manifold's effect records say
+/// where a predicted handler's code makes each effect the engine compares). The
+/// core's kinds are 1 to 6, so a host's is [`HostRecord::FIRST_KIND`] or more.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct EffectRecord {
-    /// The handler's declared name: `FrostStaff.on press(@game:cast)`.
-    pub handler: String,
-    /// 0 a synced write, 1 a cooldown start, 2 a tag, 3 a motion start, 4 a motion
-    /// stop, 5 a sound cue, 6 an effect cue.
+pub struct HostRecord {
+    /// The record's kind: [`HostRecord::FIRST_KIND`] or more.
     pub kind: u8,
-    pub key: String,
-    pub field: u32,
-    pub pos: SrcPos,
+    /// Its bytes, as the host's runtime reads them.
+    pub payload: Vec<u8>,
+}
+
+impl HostRecord {
+    /// The first kind a host's record may take: the core's are below it.
+    pub const FIRST_KIND: u8 = 7;
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -778,8 +878,9 @@ pub struct Module {
     pub files: Vec<SourceFile>,
     pub sites: Vec<Site>,
     pub labels: Vec<Label>,
-    /// Predicted handlers' effects, by where their code makes them.
-    pub effects: Vec<EffectRecord>,
+    /// The host's own debug records ([`HostRecord`]), in the order they are
+    /// written.
+    pub host_records: Vec<HostRecord>,
 }
 
 /// The heap pointer: where the next allocation goes.

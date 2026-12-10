@@ -1,9 +1,0 @@
-// D8: Patina files end in `.pta`. Written out whole from examples/decisions/D8/01-pta.decided.pta: the sketch's three file names, each a script of this mod.
-
-component CoinPurse {
-    var coins = 0
-
-    pub fn add(count: int) {
-        coins += count
-    }
-}

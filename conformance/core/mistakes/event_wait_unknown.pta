@@ -1,0 +1,14 @@
+// A wait is given an event the code can name: its own actor's, one of an actor it
+// needs, or one the host fires (its profile's `surface.events`). The toy fires
+// `knock`, not `knok`.
+
+actor Porch {
+    fn answer() {
+        wait knok
+        print("answered")
+    }
+
+    on start {
+        start answer()
+    }
+}

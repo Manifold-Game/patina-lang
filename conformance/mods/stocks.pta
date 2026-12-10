@@ -1,0 +1,64 @@
+// A stock handed from one mod to another and back: the bank's `withdraw` takes it
+// out of the bank's cell, and the shop puts it into its own; the shop's `deposit`
+// hands one to the bank. A call into another mod that fails
+// undoes only its own part; a call of the shop's own that fails undoes what the bank
+// did for it too, since that call was inside it. Each mod's cells are its own.
+// run: call shop::Shop.report
+// mod bank
+pub stock Coins
+
+pub actor Bank {
+    var vault: Coins = Coins.zero
+
+    on start {
+        vault.merge(Coins.mint(10, reason: "opening"))
+    }
+
+    pub fn withdraw(n: int) -> Coins fails StockError {
+        let c = try vault.split(n)
+        print("the bank pays {n}")
+        return c
+    }
+
+    pub fn deposit(c: Coins) {
+        vault.merge(c)
+    }
+
+    pub fn holds() -> int {
+        return vault.value
+    }
+}
+// mod shop uses bank
+enum Refused { too_dear }
+
+actor Shop {
+    needs teller: Bank
+    var till: Coins = Coins.zero
+
+    fn buy(price: int) fails Refused {
+        let paid = teller.withdraw(price) ?? fail .too_dear
+        till.merge(paid)
+        if price > 3 {
+            fail .too_dear
+        }
+    }
+
+    on start {
+        let first = teller.withdraw(2) ?? return
+        till.merge(first)
+        if let more: Coins = teller.withdraw(50) {
+            teller.deposit(more)
+        } else {
+            print("a withdrawal of 50 is refused")
+        }
+        let back = till.split(1) ?? return
+        teller.deposit(back)
+        buy(price: 3) ?? print("3 refused")
+        buy(price: 4) ?? print("4 refused")
+    }
+
+    fn report() -> int {
+        print("the till {till.value}, the bank {teller.holds()}")
+        return till.value * 100 + teller.holds()
+    }
+}

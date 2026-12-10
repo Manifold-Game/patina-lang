@@ -1,0 +1,13 @@
+// A1: a caller must handle a failure; dropping it is an error.
+
+enum Oops { bad }
+
+actor A {
+    fn risky() -> int fails Oops {
+        fail .bad
+    }
+
+    on start {
+        risky()
+    }
+}

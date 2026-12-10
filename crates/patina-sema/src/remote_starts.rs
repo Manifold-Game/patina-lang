@@ -2,9 +2,9 @@
 //! arm of `wait first`) [X4, M3; lists-seams S4, S5].
 //!
 //! The checker writes such a call as a start, or a call, of a function of the
-//! caller's own component whose index isn't known yet ([`PENDING`]), its one argument
+//! caller's own unit whose index isn't known yet ([`PENDING`]), its one argument
 //! the dependency's call as written. [`add`] makes that function, one for each
-//! component and dependency function: it takes the entity the call is made on and
+//! unit and dependency function: it takes the entity the call is made on and
 //! the call's arguments, makes the call and waits with it (a waiting
 //! [`ExprKind::RemoteCall`], the host's `call-waiting`), and gives back what it gives.
 //! Then the start or the race is of a function of the mod's own: the started `Task` is
@@ -13,29 +13,26 @@
 //! the engine's rule for a call between mods that waits.
 
 use crate::Ty;
-use crate::items::{ComponentSig, HandlerParam};
+use crate::items::{HandlerParam, UnitSig};
 use crate::thir::{BodyKind, Expr, ExprKind, Local, LocalId, Mut, Stmt, TypedBody, visit_mut};
 
 /// The function index the checker writes before [`add`] has made the function.
 pub const PENDING: usize = usize::MAX;
 
-/// The function component `component` makes for its started or raced calls of the
+/// The function `unit` makes for its started or raced calls of the
 /// dependency's function `callee` (its qualified name).
-pub fn wrapper_name(component: &str, callee: &str) -> String {
-    format!("{component}.{}~started", callee.replace(['.', ':'], "_"))
+pub fn wrapper_name(unit: &str, callee: &str) -> String {
+    format!("{unit}.{}~started", callee.replace(['.', ':'], "_"))
 }
 
-/// Make the function each pending start or call names, in the component of the
+/// Make the function each pending start or call names, in the unit of the
 /// body it is written in, and give every pending start or call its index and its
 /// arguments (the entity, then the call's own). The new functions, with their
-/// bodies (the component's index, the function's, the body).
-pub fn add(
-    components: &mut [ComponentSig],
-    bodies: &mut [&mut TypedBody],
-) -> Vec<(usize, usize, TypedBody)> {
+/// bodies (the unit's index, the function's, the body).
+pub fn add(units: &mut [UnitSig], bodies: &mut [&mut TypedBody]) -> Vec<(usize, usize, TypedBody)> {
     let mut out: Vec<(usize, usize, TypedBody)> = Vec::new();
     for body in bodies.iter_mut() {
-        let ci = body.component_index as usize;
+        let ci = body.unit_index as usize;
         visit_mut(&mut body.stmts, &mut |m| {
             let Mut::Expr(e) = m else { return };
             let (func, wrapper, args) = match &mut e.kind {
@@ -57,7 +54,7 @@ pub fn add(
                 kind:
                     ExprKind::RemoteCall {
                         entity,
-                        component: dc,
+                        unit: dc,
                         func: df,
                         qualified: dq,
                         args: given,
@@ -70,12 +67,11 @@ pub fn add(
             else {
                 return;
             };
-            let found = components[ci]
-                .fns
-                .iter()
-                .position(|f| f.qualified == wrapper);
+            let found = units[ci].fns.iter().position(|f| f.qualified == wrapper);
             let wi = found.unwrap_or_else(|| {
-                let (wi, made) = make(components, ci, &wrapper, dc, df, &dq, waits, range);
+                // The entity the call is made on: the host's carrier.
+                let carrier = entity.ty;
+                let (wi, made) = make(units, ci, &wrapper, (dc, df, &dq), carrier, waits, range);
                 out.push((ci, wi, made));
                 wi
             });
@@ -87,25 +83,24 @@ pub fn add(
     out
 }
 
-/// The function `wrapper` of component `ci`: dependency function `df` of component
+/// The function `wrapper` of unit `ci`: dependency function `df` of unit
 /// `dc` called on the entity it is given, waited on, its result given back.
 #[allow(clippy::too_many_arguments)]
 fn make(
-    components: &mut [ComponentSig],
+    units: &mut [UnitSig],
     ci: usize,
     wrapper: &str,
-    dc: u16,
-    df: usize,
-    dq: &str,
+    (dc, df, dq): (u16, usize, &str),
+    carrier: Ty,
     waits: Option<String>,
     at: patina_syntax::TextRange,
 ) -> (usize, TypedBody) {
-    let f = components[dc as usize].fns[df].clone();
+    let f = units[dc as usize].fns[df].clone();
     let target = HandlerParam {
         name: "target".into(),
         name_range: at,
         label: None,
-        ty: Ty::Entity,
+        ty: carrier,
         filter: None,
         with: Vec::new(),
         with_at: at.end,
@@ -136,7 +131,7 @@ fn make(
     sig.getter = None;
     sig.held = None;
     sig.rest = false;
-    let comp = &mut components[ci];
+    let comp = &mut units[ci];
     let wi = comp.fns.len();
     comp.fns.push(sig.clone());
 
@@ -158,7 +153,7 @@ fn make(
     let call = Expr {
         kind: ExprKind::RemoteCall {
             entity: Box::new(local(0)),
-            component: dc,
+            unit: dc,
             func: df,
             qualified: dq.to_string(),
             args: (1..locals.len()).map(local).collect(),
@@ -178,8 +173,8 @@ fn make(
     };
     let body = TypedBody {
         qualified: wrapper.to_string(),
-        component: comp.name.clone(),
-        component_index: ci as u16,
+        unit: comp.name.clone(),
+        unit_index: ci as u16,
         kind: BodyKind::Fn,
         event: String::new(),
         params: (0..locals.len() as u32).map(LocalId).collect(),

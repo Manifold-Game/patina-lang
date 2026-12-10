@@ -1,6 +1,0 @@
-on request buy(player: Player with CoinPurse, id: int) {
-    …
-}
-
-// auction_panel.ui: the Buy button sends
-//   request buy(listing id)

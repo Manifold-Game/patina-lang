@@ -1,6 +1,0 @@
-# What this experience declares besides the corpus's catalog: the chest's screen
-# (the sketch's `@base:chest_screen`; the base library's is `base:chest`, a key its
-# chest block shares).
-screen game:chest_screen
-# What the screen is about: a block (its document's `subject: Block(with: …)`).
-screen_subject game:chest_screen#block

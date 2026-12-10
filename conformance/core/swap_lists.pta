@@ -1,0 +1,100 @@
+// A running mod's code swapped carries what a list or a map holds by its parts'
+// names, item by item, as a var's struct and enum are carried: a list of a struct
+// given a field keeps its items, each given the field's default, and a field
+// widened is widened in each; an enum's case is kept by its name, wherever it now
+// stands, or as the case it was renamed to. An item has no starting value of its
+// own, so one with a part that has nothing to carry and no default (a case its enum
+// lost, a new field with no default) drops out, and a map's entry whose key's case
+// another entry kept already holds (two cases renamed into one) does too. A list
+// of plain values is kept whole.
+// run: ticks 1, swap 1, call Den.report
+
+enum Mood { calm, busy, tired, cross, sulky }
+
+struct Post {
+    x: int
+    tag: string
+    mood: Mood
+}
+
+struct Note {
+    text: string
+}
+
+struct Shelf {
+    posts: [Post]
+}
+
+actor Den {
+    var posts: [Post] = []
+    var moods: [Mood] = []
+    var by_name: [string: Post] = [:]
+    var counts: [Mood: int] = [:]
+    var shelf: Shelf? = none
+    var notes: [Note] = []
+    var nums: [int] = []
+
+    on tick {
+        posts = [Post(x: 1, tag: "a", mood: .calm), Post(x: 2, tag: "b", mood: .busy), Post(x: 3, tag: "c", mood: .sulky), Post(x: 4, tag: "d", mood: .tired)]
+        moods = [.tired, .sulky, .busy, .calm, .cross]
+        by_name = ["one": Post(x: 1, tag: "a", mood: .busy), "two": Post(x: 2, tag: "b", mood: .sulky)]
+        counts = [.calm: 1, .busy: 2, .cross: 3, .sulky: 4, .tired: 5]
+        shelf = Shelf(posts: [Post(x: 5, tag: "e", mood: .cross), Post(x: 6, tag: "f", mood: .sulky)])
+        notes = [Note(text: "hi"), Note(text: "there")]
+        nums = [7, 8, 9]
+        print("filled")
+    }
+}
+// next version
+enum Mood { tired, calm, rested was [busy, cross] }
+
+struct Post {
+    x: float
+    tag: string
+    mood: Mood
+    seen: int = 9
+}
+
+struct Note {
+    text: string
+    pinned: bool
+}
+
+struct Shelf {
+    posts: [Post]
+}
+
+actor Den {
+    var posts: [Post] = []
+    var moods: [Mood] = []
+    var by_name: [string: Post] = [:]
+    var counts: [Mood: int] = [:]
+    var shelf: Shelf? = none
+    var notes: [Note] = []
+    var nums: [int] = []
+
+    fn report() -> int {
+        for p in posts {
+            print("post {p.x} {p.tag} {p.mood} {p.seen}")
+        }
+        for m in moods {
+            print("mood {m}")
+        }
+        for k, p in by_name {
+            print("{k}: {p.x} {p.mood}")
+        }
+        for m, n in counts {
+            print("count {m} {n}")
+        }
+        if let s = shelf {
+            for p in s.posts {
+                print("shelf {p.x} {p.tag} {p.mood}")
+            }
+        }
+        for n in nums {
+            print("num {n}")
+        }
+        print("{notes.count} notes")
+        return posts.count * 100 + moods.count * 10 + counts.count
+    }
+}

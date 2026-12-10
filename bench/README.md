@@ -1,28 +1,28 @@
-# The speed benchmark
+# The speed benchmark's neutral rows
 
-Patina against native Rust, the same Rust as a wasm guest in the engine's sandbox,
-LuaJIT, Lua 5.4 and CPython, on five compute kernels and one gameplay workload. The
-results, what they mean and how to read them are in
-[docs/performance.md](../docs/performance.md).
+Five compute kernels in native Rust, Lua 5.4 and LuaJIT, Luau, CPython and GDScript: the
+rows any host's figures are read against. Each row prints one JSON line a kernel. A host
+adds its own rows (Patina in its sandbox, a Rust guest): Manifold's run of the whole
+benchmark, its tables and what they mean are in the
+[patina-manifold](https://github.com/Manifold-Game/patina-manifold) repository
+(`bench/run.sh`, `docs/performance.md`), which reads these files through its `core/` link.
 
 | Path | What it is |
 |---|---|
-| `kernels/` | The five kernels in Rust: one source for the native row and the Rust guest |
+| `kernels/` | The five kernels in Rust: one source for the native row and any Rust guest |
 | `native/` | The native row: each kernel timed in-process |
-| `rust-guest/` | The Rust wasm guest, a mod built by the engine's `cargo-mod` |
-| `patina/` | The Patina mod: the kernels, the scouts and an idle timer |
+| `kernels-wasm/` | The kernels as a bare wasm module, for taking a sandbox's costs apart |
 | `python/kernels.py` | The CPython row |
 | `lua/kernels.lua`, `lua/run.lua` | The Lua 5.4 and LuaJIT rows (one source) |
-| `luau/run.luau` | The Luau rows, interpreted and `--codegen`, over `lua/kernels.lua`; run where `luau` is installed |
-| `gdscript/kernels.gd` | The GDScript row (Godot 4, `--headless`); run where `godot` is installed |
-| `../e2e/manifold/tests/speed.rs` | Patina and the Rust guest in one headless server |
-| `run.sh` | Builds and runs every row, pinned; writes `results/` and prints the tables |
-| `table.py` | The tables from a results file |
-| `results/` | One file a run, one JSON line a row |
-| `compile-tiers/` | Cranelift against Winch on the bytes the engine compiles ([performance.md](../docs/performance.md), "The two compile tiers") |
-| `browser-calls/` | A call between two Patina mods, native and in the browser ([its README](browser-calls/README.md)) |
+| `luau/run.luau` | The Luau rows, interpreted and `--codegen`, over `lua/kernels.lua` |
+| `gdscript/kernels.gd` | The GDScript row (Godot 4, `--headless`) |
+
+This folder is its own workspace: the compiler's workspace never builds it.
 
 ```sh
-bench/run.sh            # measure (the machine to itself)
-bench/run.sh --check    # each row once: do the answers agree?
+cargo run --release -p patina-bench-native      # in bench/
+python3 -I python/kernels.py
+lua5.4 lua/run.lua lua/kernels.lua
 ```
+
+`BENCH_WARM` and `BENCH_RUNS` set the warm-up and measured runs (3 and 9).

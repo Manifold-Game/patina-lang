@@ -5,7 +5,9 @@
 //! struct's field, a list's item and another map's value; enum cases as keys.
 //! Against an oracle in Rust that keeps entries in the order they were added.
 
-use patina_interp::front::compile;
+mod support;
+
+use crate::support::compile;
 use patina_interp::world::World;
 
 struct Lcg(u64);
@@ -134,7 +136,7 @@ fn a_map_and_its_copies_match_an_ordered_map() {
             names.push(name);
         }
         let src = format!(
-            "component M {{
+            "actor M {{
     var read = 0
 {vars}
 {CHECKSUM}
@@ -157,7 +159,7 @@ struct Book {
     counts: [string: int]
 }
 
-component M {
+actor M {
     var sides = 0
     var nested = 0
     var books = 0
@@ -235,7 +237,7 @@ fn maps_are_values() {
 }
 
 fn said(src: &str) -> String {
-    patina_interp::front::render(src, &patina_interp::front::diagnostics(src))
+    patina_interp::front::render(src, &crate::support::diagnostics(src))
 }
 
 /// What a map as a value refuses, in words.
@@ -253,12 +255,12 @@ fn what_map_values_refuse() {
         // A map written out with entries is built (lang-core-4); one of floats isn't.
         (
             "let m = [1.5: 2]",
-            "a map's keys are ints, strings, players, entities, enum cases, teams or item ids",
+            "a map's keys are ints, strings, enum cases or `Spot`s",
         ),
         ("let m = [:]", "`[:]` is an empty map"),
         (
             "var m: [float: int] = [:]",
-            "a map's keys are ints, strings, players, entities, enum cases, teams or item ids",
+            "a map's keys are ints, strings, enum cases or `Spot`s",
         ),
         (
             "var m: [int: string] = [:]\n        m[1, or: \"a\"] += \"b\"",
@@ -267,7 +269,7 @@ fn what_map_values_refuse() {
     ];
     for (body, words) in cases {
         let src = format!(
-            "component M {{
+            "actor M {{
     var n = 0
 
     pub fn go() {{
@@ -283,55 +285,10 @@ fn what_map_values_refuse() {
 
 // ---- stage 5: maps across a wait and into a task ------------------------------------
 
-use patina_interp::world::PLAYER;
-
-const HELD: &str = "enum Side { left, right }
-
-component Hold {
-    var got = 0
-    var running: Task? = none
-
-    fn later(m: [string: int]) {
-        var by: [Side: [int]] = [:]
-        by[.left] = [1, 2]
-        by[.right] = [3]
-        var mine = m
-        wait 1s
-        mine[\"z\", or: 0] += 100
-        got = mine[\"a\", or: 0] + mine[\"z\", or: 0] * 10 + mine.count * 10000
-        got += (by[.left] ?? []).count * 100000 + (by[.right] ?? []).count * 1000000
-        for k in mine.keys {
-            wait 0.1s
-            got += mine[k, or: 0] * 0
-        }
-    }
-
-    on use(player: Player) {
-        var m: [string: int] = [:]
-        m[\"a\"] = 7
-        m[\"b\"] = 8
-        running = start later(m)
-    }
-}
-";
-
-/// A map a task is started with, and maps made before a wait (an enum's keys, list
-/// values), kept with the paused call and read again as they were; a loop over a
-/// map's keys may wait.
-#[test]
-fn maps_cross_a_wait_and_start_a_task() {
-    let c = compile(HELD);
-    let mut w = World::new(&c);
-    w.call("Hold.use", &PLAYER).unwrap();
-    w.run(400).unwrap();
-    // a 7, z 100, three entries, two lists of 2 and 1.
-    assert_eq!(w.int("Hold", "got"), 7 + 1000 + 30000 + 200000 + 1000000);
-}
-
 /// A loop over a map can't wait inside it: loop over its keys.
 #[test]
 fn a_loop_over_a_map_that_waits_is_refused() {
-    let src = "component Hunt {
+    let src = "actor Hunt {
     var n = 0
 
     fn chase() {
@@ -348,57 +305,4 @@ fn a_loop_over_a_map_that_waits_is_refused() {
         out.contains("loop over its keys, `for k in m.keys { … m[k] … }`"),
         "{out}"
     );
-}
-
-/// A list or a map read or changed after a wait only through its name (`add`,
-/// `insert`, `m[k]`, `m[k] = v`) is kept by the paused call: the liveness reads the
-/// local those name (found while building stage 5: the map came back empty).
-#[test]
-fn a_local_named_only_by_its_changes_is_kept_across_a_wait() {
-    let cases = [
-        (
-            "var by: [int: int] = [:]\n        by[3] = 5\n        wait 1s\n        got = by[3] ?? 9",
-            5,
-        ),
-        (
-            "var by: [Side: int] = [:]\n        by[.left] = 5\n        wait 1s\n        got = by[.left] ?? 9",
-            5,
-        ),
-        (
-            "var xs = [1, 2]\n        wait 1s\n        xs.add(3)\n        got = xs.count",
-            3,
-        ),
-        (
-            "var xs = [1, 2]\n        wait 1s\n        xs.insert(3, at: 0)\n        got = xs.count",
-            3,
-        ),
-        (
-            "var by: [int: int] = [:]\n        by[3] = 5\n        wait 1s\n        by[4] = 6\n        got = by.count",
-            2,
-        ),
-    ];
-    for (body, want) in cases {
-        let src = format!(
-            "enum Side {{ left, right }}
-
-component Hold {{
-    var got = 0
-    var running: Task? = none
-
-    fn later() {{
-        {body}
-    }}
-
-    on use(player: Player) {{
-        running = start later()
-    }}
-}}
-"
-        );
-        let c = compile(&src);
-        let mut w = World::new(&c);
-        w.call("Hold.use", &PLAYER).unwrap();
-        w.run(400).unwrap();
-        assert_eq!(w.int("Hold", "got"), want, "{body}");
-    }
 }

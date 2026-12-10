@@ -1,1 +1,0 @@
-on every 0.5s { if sees_drop() { … } else if hurt { … } }

@@ -1,0 +1,43 @@
+// Structs and lists: a struct may hold a list, built in code and compared field by
+// field; every type has an optional, so a struct with an optional field is kept in a
+// var, in an optional var and in a kept list, as is one holding a list.
+// run: call Shelf.go
+
+struct Row {
+    xs: [int]
+    name: string = "row"
+}
+
+struct Slot {
+    v: int
+    w: int? = none
+}
+
+actor Shelf {
+    var rows: [Row] = []
+    var kept: Row? = none
+    var last: Slot? = none
+    var slots: [Slot] = []
+
+    fn go() -> int {
+        let a = Row(xs: [1, 2])
+        let b = Row(xs: [1, 2], name: "row")
+        if a == b {
+            print("same rows")
+        }
+        if a != Row(xs: [1, 3]) {
+            print("another row")
+        }
+        rows.add(a)
+        kept = Row(xs: [7, 8], name: "kept")
+        rows.add(Row(xs: [4, 5, 6], name: "long"))
+        last = Slot(v: 4, w: 9)
+        slots.add(Slot(v: 1))
+        slots.add(Slot(v: 2, w: 5))
+        let w = last?.w ?? -1
+        let first = slots[0]?.w ?? -1
+        let second = slots[1]?.w ?? -1
+        print("{rows[1]?.xs.count ?? 0} {w} {first} {second} {kept?.name ?? "-"} {kept?.xs.count ?? 0}")
+        return rows.count
+    }
+}

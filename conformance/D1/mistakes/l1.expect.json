@@ -1,7 +1,0 @@
-{
-  "line": 9,
-  "token": "key",
-  "message": "`key` is a setting: code reads it but can't change it",
-  "help": "make it a `var` if it changes while the game runs",
-  "fix": ""
-}

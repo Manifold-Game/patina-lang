@@ -4,8 +4,10 @@
 //! arm but `else`; `Entity with X` and `Player with X` arms; and a guarded arm whose
 //! code waits.
 
+mod support;
+
+use crate::support::compile;
 use patina_interp::Val;
-use patina_interp::front::compile;
 use patina_interp::world::World;
 
 fn call(w: &mut World, q: &str, args: &[i64]) -> i64 {
@@ -13,7 +15,7 @@ fn call(w: &mut World, q: &str, args: &[i64]) -> i64 {
     w.call(q, &vals).unwrap()[0].i64()
 }
 
-const LITERALS: &str = "component Lit {
+const LITERALS: &str = "actor Lit {
     fn of(n: int) -> int => match n {
         0 => 100
         -1 => 101
@@ -92,7 +94,7 @@ enum Move {
     stop
 }
 
-component Walk {
+actor Walk {
     fn make(n: int) -> Move {
         if n == 0 { return .go(.fast, steps: 3) }
         if n == 1 { return .go(.slow, steps: 3) }
@@ -129,7 +131,7 @@ fn patterns_inside_a_cases_values_test_and_name_them() {
 
 const FAILING: &str = "enum Why { short, busy }
 
-component Shop {
+actor Shop {
     var got = 0
 
     fn take(n: int) -> int fails Why {
@@ -159,52 +161,9 @@ fn a_where_on_a_success_arm_is_read() {
     }
 }
 
-const ENTITIES: &str = "component Effects {
-    var level = 0
-}
-component Enemy {
-    var hp = 0
-}
-component Purse {
-    var coins = 0
-}
-
-component Look {
-    fn of(target: Entity) -> int => match target {
-        who: Player with Purse => 1
-        Player => 2
-        foe: Entity with Effects, Enemy => 3
-        Entity with Effects => 4
-        e where e == target => 5
-        else => 6
-    }
-}
-";
-
-#[test]
-fn entity_arms_test_what_it_carries() {
-    let c = compile(ENTITIES);
-    // Handles 10 and 11 are players' bodies; 11 carries a purse. 20 carries
-    // effects and an enemy, 21 effects alone, 30 nothing.
-    for (handle, want) in [(10, 2), (11, 1), (20, 3), (21, 4), (30, 5)] {
-        let mut w = World::new(&c);
-        w.m.host.players = Box::new(|h| (h == 10 || h == 11).then_some((h, 1, h)));
-        w.m.host.has = Box::new(|comp, h| match comp {
-            "Purse" => h == 11,
-            "Effects" => h == 20 || h == 21,
-            "Enemy" => h == 20,
-            _ => false,
-        });
-        let got = w
-            .call("Look.of", &[Val::I64(handle), Val::I64(handle)])
-            .unwrap();
-        assert_eq!(got[0].i64(), want, "of({handle})");
-    }
-}
-
 const WAITING: &str = "enum Seen { picked(kind: int, amount: int), other }
 
-component Book {
+actor Book {
     var arm = 0
 
     fn seen(n: int) -> Seen {
@@ -244,7 +203,7 @@ fn a_guarded_arm_that_waits_reads_its_guard_and_resumes_in_it() {
 }
 
 fn said(src: &str) -> String {
-    patina_interp::front::render(src, &patina_interp::front::diagnostics(src))
+    patina_interp::front::render(src, &crate::support::diagnostics(src))
 }
 
 /// What the checker says of patterns it can't take, and of matches that don't
@@ -253,7 +212,7 @@ fn said(src: &str) -> String {
 fn what_a_match_in_full_refuses() {
     let src = "enum Speed { slow, fast }
 enum Move { go(speed: Speed, steps: int), stop }
-component Bad {
+actor Bad {
     fn a(n: int) -> int => match n {
         1 => 1
         2 => 2
@@ -309,7 +268,7 @@ component Bad {
         "P0711 this value is an int, so it can't be a string",
         "P0717 `else` takes whatever the arms above leave, so it has no `where`",
         "P0711 `s` is a Speed, so an arm can't be a literal",
-        "P0903 this compiler matches on an enum, an entity, an int, a bool, a string or a call that can fail, and this is a float",
+        "P0903 `match` takes an enum, an entity, an int, a bool, a string or a call that can fail, and this is a float",
         "P0713 this arm can never run: the `else` above takes everything left",
     ];
     for w in want {
@@ -322,7 +281,7 @@ component Bad {
 const NONE: &str = "enum Phase { waiting, playing }
 enum Hit { at(x: int), miss }
 
-component Opt {
+actor Opt {
     var out = 0
 
     fn phase(n: int) -> Phase? {
@@ -391,7 +350,7 @@ fn none_is_an_arm_of_a_value_that_may_be_none() {
 #[test]
 fn what_none_refuses() {
     let src = "enum Phase { waiting, playing }
-component Bad {
+actor Bad {
     fn a(p: Phase?) -> int => match p {
         .waiting => 1
         .playing => 2

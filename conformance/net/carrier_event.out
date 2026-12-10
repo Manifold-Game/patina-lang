@@ -1,0 +1,5 @@
+guard waits at 0
+guard saw 5 at 5
+guard: quick race won by 2 at 8
+guard: slow race won by 1 at 10
+= 5

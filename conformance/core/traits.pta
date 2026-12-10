@@ -1,0 +1,42 @@
+// X3, generics: a trait lists functions, with defaults; structs offer it, and a
+// function whose parameter is the trait takes any struct that does.
+// run: call Board.go
+
+value trait Shape {
+    fn area() -> int
+    fn name() -> string => "shape"
+}
+
+struct Square: Shape {
+    side: int
+
+    fn area() -> int {
+        return side * side
+    }
+
+    fn name() -> string => "square"
+}
+
+struct Rect: Shape {
+    w: int
+    h: int
+
+    fn area() -> int {
+        return w * h
+    }
+}
+
+actor Board {
+    var total = 0
+
+    fn add(s: Shape) {
+        print("a {s.name()} of {s.area()}")
+        total += s.area()
+    }
+
+    fn go() -> int {
+        add(Square(side: 3))
+        add(Rect(w: 2, h: 5))
+        return total
+    }
+}

@@ -1,3 +1,0 @@
-pub fn set_open(open: bool) {
-    self.open = open
-}

@@ -1,7 +1,0 @@
-// A bell: the script's Bell.
-Archetype(id: "patina-proofs-b:bell", persistence: Saved,
-    components: {
-        "manifold-sim:position": (),
-        "patina-proofs-b:bell": (),
-        "patina-proofs-b:bell--public": (),
-    })

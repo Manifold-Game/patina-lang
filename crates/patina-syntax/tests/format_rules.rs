@@ -540,6 +540,31 @@ fn c11_a_comment_s_words_are_kept() {
 
 // ---- R6: spacing within a line -----------------------------------------------------------
 
+/// An asset's path takes `.name`, so a member of an asset keeps its space: touching,
+/// the two would read as one longer asset (found porting a real mod).
+#[test]
+fn r6_a_member_of_an_asset_keeps_its_space() {
+    same(
+        "component A {
+    fn y() -> Asset {
+        return @test:horde_walker .name
+    }
+}
+",
+    );
+    fmt(
+        &in_handler("let n = @base:key   .name"),
+        &in_handler("let n = @base:key .name"),
+    );
+    // A chain broken before the dot stays so.
+    same(&in_handler(
+        "let n = @base:key
+    .name",
+    ));
+    same(&in_handler("let n = (@base:key).name"));
+    same(&in_handler("let n = @base:key.name"));
+}
+
 #[test]
 fn r6_spacing() {
     fmt(
@@ -719,8 +744,9 @@ fn malformed_input_is_left_with_its_error() {
         FormatError::Syntax { line, col, .. } => assert_eq!((line, col), (3, 13)),
         other => panic!("{other:?}"),
     }
-    // An item no parser reads (a brush was one before rung 16).
-    assert!(format("widget Scatter {\n}\n").is_err());
+    // A declaration with no name. (A word the parser doesn't know, `widget Scatter
+    // { }`, is a host's declaration by its shape, and formats as one.)
+    assert!(format("struct {\n}\n").is_err());
 }
 
 #[test]
@@ -884,7 +910,7 @@ fn c02_a_strings_operations_are_spaced_as_members_and_calls() {
     ));
 }
 
-/// Rung 16's syntax [E1, E6]: a brush and a gizmo are spaced as a component is; a range
+/// Rung 16's syntax [E1, E6]: a brush and a gizmo are spaced as a unit is; a range
 /// as a setting's type touches its ends, a minus touches its number, `step` is spaced.
 #[test]
 fn a_brush_a_gizmo_and_range_settings_format() {
@@ -911,21 +937,13 @@ fn lists_and_maps_written_out_format() {
 
 /// Rung 18's gizmo as built [E5]: a direction is a leading-dot name (`.up`), and
 /// `handle.arc`'s five labelled arguments stay as written, one per line or (as the
-/// example writes them) on one line (R1, the owner's decision of 2026-11-21).
+/// example writes them) on one line (R1, the owner's decision of 2026-11-21). The
+/// example's own file is formatted by the Manifold host's tests, beside it.
 #[test]
 fn a_gizmos_handle_and_directions_format() {
     same(
         "gizmo for Hinge {\n    on draw(selected: bool) {\n        let at = pivot.position\n        handle.arc(\n            around: at,\n            axis: .up,\n            from: 0deg,\n            to: open_angle,\n            radius: 1m,\n        ).drag(sets: open_angle, snap: 15deg)\n        if selected {\n            draw.label(\"{open_angle}\", at: at + 1.2m * .up)\n        }\n    }\n}\n",
     );
-    let example = std::fs::read_to_string(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../examples/scripts/10-scatter-brush/hinge_gizmo.pta"),
-    )
-    .unwrap();
-    assert_eq!(format(&example).unwrap(), example);
-    assert!(example.contains(
-        "        handle.arc(around: at, axis: .up, from: 0deg, to: open_angle, radius: 1m)\n"
-    ));
 }
 
 /// blocks-1's names [B1, B3, B6, B7]: a block's events and their values, a block read
@@ -980,7 +998,7 @@ fn map_literals_unique_structs_ticks_and_loot_rolls_format() {
     );
 }
 
-/// items-1: an item formats as a component does, and its merge rule keeps the space
+/// items-1: an item formats as a unit does, and its merge rule keeps the space
 /// before its dot (`merge.mean` would read as a member).
 #[test]
 fn an_item_and_its_merge_rules_format_as_written() {

@@ -1,9 +1,0 @@
-// rails' conveyor: whether it is frozen, which rails__conveyor.pta reads as block.frozen.
-Block(
-    name: "rails:conveyor",
-    render_pass: Cutout,
-    properties: [
-        (name: "frozen", kind: Bool, default: false),
-    ],
-    drops: [(item: "rails:conveyor", count: 1)],
-)

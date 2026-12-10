@@ -3,7 +3,7 @@
 Patina's grammar as the compiler reads it. The authority is the tree parser,
 `crates/patina-syntax/src/grammar.rs`; this page is written from it, and says where the
 checker narrows what the grammar allows. What each construct means is in the
-[language reference](reference/README.md). Syntax that is decided and not yet in the
+[language reference](https://github.com/Manifold-Game/patina-manifold/blob/HEAD/docs/reference/README.md). Syntax that is decided and not yet in the
 parser is listed at the end, with the questions still open.
 
 Notation: `X?` optional, `X*` zero or more, `X+` one or more, `( … )` grouping, `|`
@@ -57,10 +57,12 @@ path         = word { ( '/' | '.' ) word } ;
 ```ebnf
 file         = { import | item } ;
 import       = 'import' name '.' Name [ 'as' Name ] NL ;           (* D6, X1 *)
-item         = deprecated? ( component | block | item_kind | brush | gizmo | struct
+item         = prefixes ( component | block | item_kind | brush | gizmo | struct
              | enum | trait | extend | data_kind | amount | type_alias | function
              | constant ) ;
 deprecated   = 'deprecated' '(' text_lit ')' ;                     (* X6: its line or the one before *)
+prefixes     = { deprecated | mark } ;
+mark         = '@' name [ '(' { any token except ')' } ')' ] ;     (* an interface's; P0234 in a script *)
 constant     = ( 'pub' | 'internal' )? 'let' name [ ':' type ] '=' expr NL ;  (* D4 *)
 (* `pub` or `internal` on a constant or a function at the top of a file is read, and   *)
 (* refused by the checker (P0419): neither is offered to other mods yet.              *)
@@ -78,7 +80,7 @@ field        = deprecated? 'any'? name ':' type [ '=' expr ] ( ',' | NL ) ;
                                          (* A4; any: a one-of list of refs, Q39 *)
 enum         = 'pub'? 'enum' Name '{' { case ( ',' | NL ) } '}' ;
 case         = name [ '(' params ')' ] ;
-trait        = 'pub'? 'trait' Name '{' { deprecated? ( function | event ) } '}' ;
+trait        = 'pub'? 'value'? 'trait' Name '{' { deprecated? ( function | event ) } '}' ;
 extend       = 'extend' Name { '.' Name } traits? '{' { function } '}' ;
 data_kind    = 'pub'? 'data' Name 'in' text_lit NL ;
 amount       = 'pub'? 'amount' Name NL ;
@@ -92,7 +94,7 @@ properties) and no `on tick`; a brush has settings, `on stroke` and `fn cell`; a
 ## Members
 
 ```ebnf
-member       = deprecated? ( setting | state | needs | event | function | handler | upgrade ) ;
+member       = prefixes ( setting | state | needs | event | function | handler | upgrade ) ;
 
 setting      = 'pub'? 'let' name [ ':' type ] [ '=' expr ] [ 'was' name { ',' name } ] NL ;
 state        = 'pub'? sync? 'var' name [ ':' type ] [ '=' expr ] [ 'was' name { ',' name } ] NL ;
@@ -256,6 +258,6 @@ above.
 
 - **Number literals:** hexadecimal, exponents and character literals.
 - **Strings:** multi-line literals.
-- **Generics:** only the host's types are generic, and a parameter whose type is a trait
+- **Generics:** only the host's types are generic, and a parameter whose type is a value trait
   takes any struct offering it; whether creators write generic functions or structs.
 - **Tests:** a way to write tests in Patina (`test "…" { }`).

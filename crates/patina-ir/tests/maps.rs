@@ -3,8 +3,10 @@
 //! loop over the map reads it as it was when the loop began; and `count(test)` on
 //! a list. The checker's words for what a map is not are at the end.
 
+mod support;
+
+use crate::support::{compile, diagnostics};
 use patina_interp::Val;
-use patina_interp::front::{compile, diagnostics};
 use patina_interp::world::World;
 use patina_syntax::LineIndex;
 
@@ -14,7 +16,7 @@ const SRC: &str = "struct Listing {
     sold: bool
 }
 
-component House {
+actor House {
     var listings: [int: Listing] = [:]
     var scores: [int: int] = [:]
     var next = 1
@@ -251,7 +253,7 @@ fn errors(src: &str) -> Vec<(&'static str, u32, String)> {
 #[test]
 fn what_a_map_is_not() {
     let e = errors(
-        "component M {
+        "actor M {
     var a: [float: int] = [:]
     var b: [int: int] = [1: 2]
     var c: [int: int] = [:]
@@ -279,7 +281,7 @@ fn what_a_map_is_not() {
     );
     assert_eq!(
         e[0].2,
-        "a map's keys are ints, strings, players, entities, enum cases, teams or item ids in this compiler, and this is a float"
+        "a map's keys are ints, strings, enum cases or `Spot`s, and this is a float"
     );
     assert_eq!(e[1].2, "a map starts empty in this compiler: `[:]`");
     assert_eq!(

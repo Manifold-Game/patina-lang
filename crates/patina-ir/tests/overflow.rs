@@ -8,7 +8,8 @@ use patina_sema::{Assets, HostPrelude, ItemCx, check_handler, file_items};
 use patina_syntax::{LineIndex, ast, parse_file};
 
 fn prelude() -> HostPrelude {
-    patina_sema::prelude::read("host event use(user: Entity)\n").0
+    let toy = patina_toy::ToyHost;
+    patina_sema::prelude::read(patina_toy::PRELUDE, &toy.bundle().description.surface).0
 }
 
 /// How a run ended.
@@ -201,7 +202,7 @@ impl Machine<'_> {
 /// Run `r = <expr>` (or the statements `body`) over state `a` and `b`.
 fn run(body: &str, a: i64, b: i64) -> End {
     let src = format!(
-        "component C {{\n    var a = 0\n    var b = 0\n    var r = 0\n\n    on use(by: Player) {{\n        {body}\n    }}\n}}\n"
+        "actor C {{\n    var a = 0\n    var b = 0\n    var r = 0\n\n    on start {{\n        {body}\n    }}\n}}\n"
     );
     let parse = parse_file(&src);
     assert!(parse.errors.is_empty(), "{:?}", parse.errors);
@@ -214,14 +215,19 @@ fn run(body: &str, a: i64, b: i64) -> End {
             prelude: &prelude,
             assets: &assets,
             src: &src,
-            amounts: &[],
+            conserved: &[],
             file: "",
+            dialect: patina_sema::dialect::data_only(),
         },
     );
     assert!(items.diagnostics.is_empty(), "{:?}", items.diagnostics);
-    let comp = &items.components[0];
+    let comp = &items.units[0];
     let sf = ast::SourceFile::cast(&parse.tree).unwrap();
-    let syntax = sf.components().next().unwrap();
+    let syntax = prelude
+        .words()
+        .items(sf, patina_sema::surface::KindClass::Attached)
+        .next()
+        .unwrap();
     let members: Vec<_> = syntax.members().collect();
     let h = &comp.handlers[0];
     let ast::Member::Handler(hs) = members[h.member_index] else {
@@ -238,7 +244,7 @@ fn run(body: &str, a: i64, b: i64) -> End {
         mem: vec![0; 4096],
         line: 0,
     };
-    // The frame table at 512 holds the one component's frame, at 1024.
+    // The frame table at 512 holds the one unit's frame, at 1024.
     let frame = 1024i64;
     m.locals[0] = 512;
     m.mem[512..516].copy_from_slice(&(frame as i32).to_le_bytes());

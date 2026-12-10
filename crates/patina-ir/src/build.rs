@@ -88,7 +88,8 @@ impl FnBuilder {
             | UnOp::FSqrt
             | UnOp::I64ToF64
             | UnOp::F64FromBits
-            | UnOp::F32BitsToF64 => ValTy::F64,
+            | UnOp::F32BitsToF64
+            | UnOp::F32ToF64 => ValTy::F64,
         };
         self.set(out, Expr::Un(op, ty, a))
     }
@@ -153,7 +154,7 @@ impl FnBuilder {
     pub fn block_(&mut self, body: impl FnOnce(&mut Self)) {
         self.out.push(Vec::new());
         body(self);
-        let b = self.out.pop().expect("block");
+        let b = self.out.pop().expect("the body of the block");
         self.emit(Inst::Block(b));
     }
 

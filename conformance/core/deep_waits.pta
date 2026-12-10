@@ -1,0 +1,24 @@
+// A call that waits may be nested 32 deep; the call that would make a 33rd frame
+// fails at that call.
+// run: ticks 3
+
+actor Diver {
+    fn dive(n: int) {
+        if n == 0 {
+            wait 0.1s
+            print("bottom reached")
+            return
+        }
+        dive(n - 1)
+    }
+
+    on start {
+        start dive(31)
+    }
+
+    on tick {
+        if clock.now() == 2 {
+            start dive(32)
+        }
+    }
+}

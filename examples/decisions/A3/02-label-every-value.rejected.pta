@@ -1,2 +1,0 @@
-fail .too_poor(need: listing.price)
-.coins(amount: 50)

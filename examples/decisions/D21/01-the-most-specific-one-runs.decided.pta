@@ -1,2 +1,0 @@
-on use(player: Player) { … }   // a player runs this one
-on use(user) { … }             // everything else runs this one

@@ -15,7 +15,7 @@
 //! - [`nav`]: what is under the cursor: hover and go to definition.
 //! - [`data`]: the same in data and screen files.
 //! - [`complete`]: completion and signature help.
-//! - [`rename`]: a component, or a component's var, renamed in scripts and screens.
+//! - [`rename`]: a unit, or a unit's var, renamed in scripts and screens.
 //! - [`tokens`]: semantic tokens: labels dimmed, enum values coloured.
 //! - [`convert`]: diagnostics and their fixes as the protocol says them.
 //! - [`serve`]: the two threads around a [`server::Server`].
@@ -78,9 +78,9 @@ pub trait Mods {
     fn version_of(&mut self, _root: &Path, _module: &str) -> Option<String> {
         None
     }
-    /// The host prelude's text, as the checker of the mod in `root` reads it: where
-    /// a definition in the host goes.
-    fn prelude_text(&mut self, _root: &Path) -> Option<String> {
+    /// The host prelude as source, as the checker of the mod in `root` reads it:
+    /// where a definition in the host goes.
+    fn prelude(&mut self, _root: &Path) -> Option<patina_backend::PreludeSource> {
         None
     }
     /// The folder of the dependency `module` of the mod in `root`, when it is known:
@@ -99,6 +99,51 @@ pub trait Mods {
     /// asks. Whether it collected.
     fn collect_types(&mut self) -> bool {
         false
+    }
+    /// Whether `rel`, a `.ron` file of the analysed mod, is one of the host's own data
+    /// files, whose hover, definition and completion are the host's (Manifold's block
+    /// definitions): the server then asks [`Mods::data_hover`],
+    /// [`Mods::data_definition`] and [`Mods::data_completion`] in place of reading it
+    /// as a data kind's file. None is, by default.
+    fn data_file_is_own(&mut self, _a: &Analysis, _rel: &str) -> bool {
+        false
+    }
+    /// The hover at `offset` in the host's own data file `rel` holding `text`.
+    fn data_hover(
+        &mut self,
+        _a: &Analysis,
+        _rel: &str,
+        _text: &str,
+        _offset: u32,
+    ) -> Option<nav::Hover> {
+        None
+    }
+    /// The definition of what stands at `offset` in the host's own data file `rel`.
+    fn data_definition(
+        &mut self,
+        _a: &Analysis,
+        _rel: &str,
+        _text: &str,
+        _offset: u32,
+    ) -> Option<nav::Place> {
+        None
+    }
+    /// What may be typed at `offset` in the host's own data file `rel`: where the word
+    /// being typed starts, and the items.
+    fn data_completion(
+        &mut self,
+        _a: &Analysis,
+        _rel: &str,
+        _text: &str,
+        _offset: u32,
+    ) -> Option<(u32, Vec<complete::Item>)> {
+        None
+    }
+    /// The members a value of the keyed data type `key` offers after a `.`
+    /// (`patina_sema::Ty::Keyed`: Manifold's block read as a kind offers its
+    /// definition's properties), beside what the core offers for it.
+    fn keyed_members(&mut self, _a: &Analysis, _key: &str) -> Vec<complete::Item> {
+        Vec::new()
     }
 }
 

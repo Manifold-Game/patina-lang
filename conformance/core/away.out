@@ -1,0 +1,7 @@
+set off at 0
+step 1 at 13
+heard bo at 15
+every 4t at 16
+step 2 at 18
+walk ends at 18
+every 4t at 20

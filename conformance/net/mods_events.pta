@@ -1,0 +1,45 @@
+// Several mods on the nodes: each node carries parts of both, and a body is named
+// by its mod. A call onto another mod's part goes through the host, and an event
+// a mod raises about a node is heard by the other mod's parts on that node, in a
+// run of its own after the run that raised it.
+// run: node 1 bells::Bell lamps::Lamp, node 2 bells::Bell, beats 2, call 1 lamps::Lamp.report
+// mod bells
+pub part Bell {
+    pub var rung = 0
+    pub event rang(times: int)
+
+    pub fn ring(times: int) -> int {
+        rung += times
+        emit rang(times: times)
+        log.line("bell rings {times} at {clock.now()}")
+        return rung
+    }
+
+    on beat {
+        if clock.now() == 2 {
+            emit rang(times: 10)
+        }
+    }
+}
+// mod lamps uses bells
+part Lamp {
+    needs bell: bells.Bell
+    var heard = 0
+
+    on start {
+        let r = bell.ring(1)
+        log.line("lamp got {r} from its own node's bell")
+        let all = world.all(bells.Bell)
+        if let b: Node with bells.Bell = all[1] {
+            let far = b.Bell.ring(2)
+            log.line("lamp got {far} from node 2's bell")
+        }
+    }
+
+    on bell.rang(times: int) {
+        heard += times
+        log.line("lamp hears {times} at {clock.now()}")
+    }
+
+    fn report() -> int => heard
+}

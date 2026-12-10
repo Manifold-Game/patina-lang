@@ -1,6 +1,0 @@
-// The bench, one per world.
-ScopeComponents(
-    id: "patina-calls-trait-none:world",
-    scope: World,
-    components: ["patina-calls-trait-none:bench"],
-)

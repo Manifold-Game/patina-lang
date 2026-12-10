@@ -1,8 +1,9 @@
 use super::*;
 
 fn ok(src: &str) {
-    if let Err(e) = parse(src, Mode::File) {
-        panic!("{}:{}: {}\n{src}", e.line, e.col, e.message);
+    let parse = parse_file(src);
+    if let Some(e) = parse.errors.first() {
+        panic!("{:?}: {}\n{src}", e.range, e.message);
     }
 }
 
@@ -28,7 +29,10 @@ fn method_chain_and_match_arms() {
 }
 
 fn bad(src: &str) {
-    assert!(parse(src, Mode::File).is_err(), "should not parse:\n{src}");
+    assert!(
+        !parse_file(src).errors.is_empty(),
+        "should not parse:\n{src}"
+    );
 }
 
 #[test]
@@ -38,38 +42,5 @@ fn rejected_syntax_is_refused() {
     bad("component C {\n    let = 5\n}\n");
     bad("component C {\n    on use() { let x = 8 min }\n}\n"); // units are glued
     bad("component C {\n    on use() { x++ }\n}\n"); // no ++ [C6]
-    bad("component C {\n    on use() { … }\n}\n"); // … only in fragments
-}
-
-#[test]
-fn every_example_script_parses() {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/scripts");
-    let mut n = 0;
-    let mut stack = vec![root];
-    while let Some(dir) = stack.pop() {
-        for e in std::fs::read_dir(dir).unwrap().flatten() {
-            let p = e.path();
-            if p.is_dir() {
-                if !p.ends_with("mistakes") {
-                    stack.push(p);
-                }
-            } else if p.extension().is_some_and(|x| x == "pta") {
-                let src = std::fs::read_to_string(&p).unwrap();
-                if let Err(e) = parse(&src, Mode::File) {
-                    panic!("{}:{}:{}: {}", p.display(), e.line, e.col, e.message);
-                }
-                n += 1;
-            }
-        }
-    }
-    assert!(n >= 20, "found only {n} scripts");
-}
-
-#[test]
-fn fragment_with_ellipsis() {
-    parse(
-        "block Nightbloom {\n    on use(player: Player) { … }\n}\nblock.position\n",
-        Mode::Fragment,
-    )
-    .unwrap();
+    bad("component C {\n    on use() { … }\n}\n"); // … only in design fragments
 }

@@ -1,7 +1,0 @@
-// The prefab a hatch spawns: `Bug` with data of its own, which the spawn's values
-// replace whole.
-Archetype(id: "patina-proofs-f:bug", persistence: Session,
-    components: {
-        "manifold-sim:position": (),
-        "patina-proofs-f:bug": (lane: 3, hue: 4),
-    })

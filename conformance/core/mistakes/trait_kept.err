@@ -1,0 +1,1 @@
+10:9 P0985 this host can't keep a var of type `[{trait}]` between runs: it keeps numbers, quantities, bools, strings, enums, structs, entities, optionals, lists and maps of these, and its handles and points

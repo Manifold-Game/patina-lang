@@ -1,5 +1,0 @@
-[
-    ItemKind(id: "game:wheat", components: { "manifold:max_stack": 64 }),
-    ItemKind(id: "game:night_petal", components: { "manifold:max_stack": 64 }),
-    ItemKind(id: "game:moon_lantern", components: { "manifold:max_stack": 1 }),
-]

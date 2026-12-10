@@ -1,4 +1,0 @@
-component CoinPurse { … }   // types: Capitalized
-var coins = 0               // values: lowercase
-
-var Coins = 0               // error: values start lowercase

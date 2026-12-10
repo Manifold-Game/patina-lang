@@ -1,0 +1,42 @@
+// A release upgrades only the copies an older version kept. Node 2's part has never
+// run, so the host keeps no copy of it: the release finds no older copy there, runs
+// no upgrade, and the part starts at its starting values. Node 3's was kept by a
+// call served there, so its upgrade runs.
+// run: node 1 Starter, node 2 Tally, node 3 Tally, beats 2, release 1, call 3 Tally.report
+part Tally {
+    var coins = 0
+
+    pub fn add(n: int) -> int {
+        coins += n
+        return coins
+    }
+}
+
+part Starter {
+    on start {
+        let tallies = world.all(Tally)
+        if let t: Node with Tally = tallies[1] {
+            log.line("node 3 holds {t.Tally.add(7)}")
+        }
+    }
+}
+// next version
+part Tally {
+    var coins = 0
+    var gold = 0
+    var upgrades = 0
+
+    upgrade(old) {
+        gold = (old.coins ?? 0) + 100
+        upgrades += 1
+    }
+
+    on beat {
+        log.line("beat {clock.now()}: coins {coins}, gold {gold}, upgrades {upgrades}")
+    }
+
+    fn report() -> int => gold
+}
+
+part Starter {
+}

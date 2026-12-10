@@ -1,5 +1,0 @@
-Archetype(id: "patina-proofs-e:giver", persistence: Saved,
-    components: {
-        "manifold-sim:position": (),
-        "patina-proofs-e:giver": (),
-    })

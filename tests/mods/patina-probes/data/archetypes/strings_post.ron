@@ -1,9 +1,0 @@
-// A post carrying the script's Strings (every part of it), to use.
-Archetype(id: "patina-probes:strings_post", persistence: Saved,
-    components: {
-        "manifold-sim:position": (),
-        "manifold-gameplay:usable": (action: "patina-probes:use",
-            volumes: [(min: (-3.0, -2.0, -3.0), max: (3.0, 3.0, 3.0), reach: 6.0, from_inside: true)]),
-        "patina-probes:strings": (),
-        "patina-probes:strings--public": (),
-    })

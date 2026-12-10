@@ -1,97 +1,131 @@
 # Patina
 
-Patina is a scripting language for games. It is meant to be as easy to pick up as
-GDScript while reading like Rust, to compile to WebAssembly, and to apply edits to
-a running game the moment you save. It is built for
-[Manifold](https://github.com/Manifold-Game/manifold) and designed so other engines
-could host it.
+Patina is a host-neutral scripting language for games. It is meant to be as easy to
+pick up as GDScript while reading like Rust, to compile to WebAssembly, and to apply
+edits to a running game the moment you save. The compiler knows no engine: a host
+describes itself in data, and the compiler builds against that description.
 
-> **Status: on the way to 1.0.** Every script of the design's twelve example games
-> (a door, a coin purse, a round-based minigame, a tower defense, an auction house,
-> crops, a creature's hooks, a grapple, a freeze spell across mods, editor brushes and
-> gizmos, a questbook and a predicted frost staff) compiles to a component Manifold
-> loads, and each deliberate mistake gives its designed first error
-> ([conformance ladder](docs/ladder.md): 27 of 27 scripts, 36 of 36 mistakes). Code
-> reloads live on save with its state kept; paused calls (`wait`, `wait first`, tasks)
-> survive reloads, saves and releases; predicted code runs on the player's machine and the
-> server from one source, natively and in the browser; blocks, creatures' brain hooks,
-> traits across mods, lists, maps, conserved amounts and items, data files and screens
-> are checked against the scripts. The tools are `patina build`, `check`, `watch`,
-> `publish`, `fmt` and `lsp` (a language server), installable as one archive with its SDK
-> ([install](docs/install.md)). What is left before 1.0 is the
-> [1.0 checklist](docs/patina-1.0.md).
->
-> **The language** is described as it is in the [reference](docs/reference/README.md),
-> whose every example is compiled by the test suite, with every error code explained in
-> its [catalogue](docs/reference/errors/README.md); the syntax is [the grammar](docs/grammar.md),
-> and what a script meets at the compiler's and the engine's limits is
-> [limits](docs/limits.md). The design record, with the reasons, is
-> [decisions](docs/decisions.md); the [example corpus](examples/README.md) holds every
-> script and expected error from the design, generated from the sketchbook
-> (`design/sketchbook.html`). How the compiler works is its
-> [architecture](docs/compiler-architecture.md), and how it was built the slice reports
-> ([1](docs/slice-1-report.md) to [17](docs/slice-17-report.md)).
-> [The host API page](docs/host-api.md) says how Patina compiles onto Manifold's host;
-> [performance](docs/performance.md) measures it against its
-> [goals](docs/performance-goals.md) (`bench/`).
->
 > **Patina is a working name.** It has not been cleared as a trademark, so keep this
 > repository private and don't announce the name before legal review. Use `patina-lang`
 > for package and crate names.
 
 ## A taste
 
-```rust
-// A door that opens for players carrying the right key.
-component LockedDoor {
-    needs hinge: Hinge
-    let key = @base:brass_key        // a setting: pick a different item in the inspector
+On the toy host, the core's own small test host:
 
-    on use(player: Player) {
-        if player.inventory.has(key) { hinge.toggle() } else { player.tell("It's locked.") }
+```rust
+actor Counter {
+    saved var count = 0          // `saved`: the host keeps it between runs
+
+    on start { print("starting at {count}") }
+
+    on tick {
+        count += 1
+        print("tick {clock.now()}: count {count}")
     }
 }
 ```
 
-## What lives here, and what doesn't
+```sh
+cargo run -p patina-toy --bin patina -- run hosts/toy/examples/counter Counter.total --ticks 3
+```
 
-This repository will hold the language itself:
+On the Bevy host, the same language with Bevy's words: a script component turns its
+entity every frame.
 
-| Piece | Purpose |
-|---|---|
-| `patina-syntax` | Lossless syntax trees, the parser and the formatter (`patina fmt`) for `.pta` files |
-| `patina-host` | The host bundle a host gives the compiler, as typed tables |
-| `patina-sema` | Names, type checking, errors and quick fixes |
-| `patina-ir` | PIR, the mid-level IR, and the runtime library |
-| `patina-wasm` | Code generation to WebAssembly and components, and the debug section |
-| `patina-manifold` | Manifold's backend: bindings, parts, declarations, glue, the package |
-| `patina-db` | The incremental database the build and the language server share |
-| `patina` | The command: `build`, `check`, `watch`, `publish`, `fmt`, `lsp` |
-| `patina-lsp` | The language server (`patina lsp`): diagnostics as you type with their quick fixes, completion and signature help, hover and go to definition (in scripts, data and screen files; into the host's prelude and a dependency) and formatting, over the same database as the build |
-| `std/` | The standard library, mostly written in Patina |
-| `docs/` | The specification and design records |
-| `tests/` | Source files paired with their expected errors or output; `tests/mods/` holds mods the tests build |
-| `e2e/` | End-to-end tests against a host engine, in their own workspace |
-| `examples/` | The design corpus: example scripts, deliberate mistakes with their expected errors, and decision fragments |
-| `design/`, `tools/` | The design sketchbook, and the script that exports it into `examples/` |
+```rust
+script Spinner {
+    let speed = 90deg/s
 
-The compiler must itself compile to `wasm32-unknown-unknown`, so the studio and the
-browser can run it.
+    on update {
+        entity.rotate_y(by: speed * time.delta)
+    }
+}
+```
 
-The runtime stays with the host. In Manifold's case, that is the engine repository: it
-loads Patina's WebAssembly, carries components and events across the sandbox, saves
-paused code with the world, and swaps code into a running game.
+`actor`, `saved`, `on tick`, `script` and `on update` are words a host declares; `let`,
+`var`, `fn`, `on start`, quantities such as `90deg/s` and everything else are the
+language's, the same on every host.
+
+## Documentation
+
+- **[The language reference](docs/reference/README.md)**: every construct, type and
+  rule, for any host. Every example on it is built by the test suite on the toy host.
+- **[Error codes](docs/reference/errors/README.md)**: each core diagnostic, with a toy
+  example that gives it and the fix, or why no toy script can give it.
+- **[Interfaces](docs/reference/interfaces.md)**, **[the value
+  encoding](docs/reference/value-encoding.md)** and **[signatures](docs/reference/signatures.md)**:
+  what another language's toolchain writes and reads so its mods and Patina's call each
+  other.
+- **[Writing a host](docs/hosts.md)**: from nothing to scripts running in your engine:
+  the host bundle, the profile of words, instances, paused calls, memory, and mods that
+  call each other across languages.
+- **[Design decisions](docs/decisions.md)**: why the language is as it is, each decision
+  with the test that proves it.
+- **[The toy host](hosts/toy/README.md)** and **[the Bevy
+  host](https://github.com/Manifold-Game/patina-bevy)**: two hosts to copy.
+- **[Conformance](conformance/core/)**: programs with their expected output, run on the
+  interpreter, the core module on wasmi and the component on wasmtime, which must agree.
+- **[The grammar](docs/grammar.md)** and **[the compiler's
+  architecture](docs/compiler-architecture.md)**.
+- **[`llms.txt`](llms.txt)**: a compact summary of the language and the host model for
+  AI assistants.
 
 ## Hosts
 
-The compiler knows nothing about any particular engine. A host gives it a
-**host description**: which built-in kinds exist (Manifold has `Entity`, `Player` and
-`Team`, and the scopes `World`, `Realm` and `Experience`) and their members, which events
-the engine raises (with their channels, scopes and payloads), which asset namespaces `@`
-literals may name, the effect class, side and call modes of every host function, the
-payload schemas, and which features are available (`sync` is one; `predicted` joins it).
-Manifold is the first host; its description is `host.json`, generated in the engine
-repository. Until Manifold ships with Patina, it is the only host we support.
+A host is the program that runs Patina code. It gives the compiler a **host bundle**:
+the WIT of the functions a script may call, a prelude naming them in Patina, and a
+`host.json` joining the two, with the words its scripts write and how it runs a script.
+
+- **The toy host** (`hosts/toy`, `crates/patina-toy`) is a complete host in four files,
+  small enough to read in a sitting. It is the core's own test host, and its binary is
+  this repository's `patina` command (`check`, `build`, `run`).
+- **The Bevy host** runs scripts as components on Bevy entities: per-entity state,
+  `Transform`, time, input, spawning, waits. It lives in its own repository,
+  [patina-bevy](https://github.com/Manifold-Game/patina-bevy), and depends on this one
+  by git. It is a starter that shows hosting Patina is easy; full Bevy support is for
+  the community to grow from it.
+- **Manifold** is the first game host. Its layer (the Manifold backend, its `patina`
+  command with `publish` and `watch`, its conformance ladder and its end-to-end tests)
+  lives in its own repository,
+  [patina-manifold](https://github.com/Manifold-Game/patina-manifold), which depends on
+  this one by git.
+- **Your own.** [Writing a host](docs/hosts.md) says how; copy the toy to start.
+
+## What lives here
+
+| Piece | Purpose |
+|---|---|
+| `patina-syntax` | Lossless syntax trees, the parser and the formatter for `.pta` files |
+| `patina-host` | The host bundle a host gives the compiler, as typed tables |
+| `patina-sema` | Names, type checking, errors and quick fixes; the dialect a host's words form |
+| `patina-ir` | PIR, the mid-level IR, and the runtime library |
+| `patina-interp` | The PIR interpreter: the reference tier every program is checked on |
+| `patina-wasm` | Code generation to WebAssembly and components, and the debug section |
+| `patina-backend` | What the core sees of a host's backend (`HostBackend`) |
+| `patina-link` | The generic half of a backend: codecs, glue and the link for any host bundle |
+| `patina-db` | The incremental database the build and the language server share |
+| `patina-lsp` | The language server: diagnostics, completion, hover, definition and formatting |
+| `patina-cli` | The command line any host's binary wraps (`main_with` over its hosts) |
+| `patina-toy` | The toy host, and the `patina` binary over it |
+| `patina-depth` | How deep a program may nest in every stage before the compiler's stack runs out |
+| `patina-fuzz` | Never-crash and differential testing on generated inputs ([fuzzing](docs/fuzzing.md)) |
+| `conformance/core` | Programs with their expected output, run on every tier of the toy host |
+| `bench/` | Compute kernels in native Rust, Lua, Luau, Python and GDScript, for comparison |
+| `docs/` | The grammar, the compiler's architecture, the slice reports and the proposals |
+
+The compiler must itself compile to `wasm32-unknown-unknown`, so a studio and the
+browser can run it. The runtime stays with the host: it loads Patina's WebAssembly,
+carries values across the sandbox, saves paused code and swaps code into a running game.
+
+How the compiler was built is in the slice reports ([1](docs/slice-1-report.md) to
+[17](docs/slice-17-report.md)) and the [proposals](docs/proposals/).
+
+## A guard on game words
+
+The core names no game. `crates/patina-syntax/tests/game_words.rs` counts the game words
+and old names each core crate still holds (`game_words.allow`), and a count may only
+fall: `PATINA_REGEN_GAME_WORDS=1` lowers the file after a change removes some.
 
 ## Licence
 

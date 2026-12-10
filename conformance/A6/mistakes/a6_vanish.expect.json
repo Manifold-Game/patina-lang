@@ -1,7 +1,0 @@
-{
-  "line": 6,
-  "token": "return",
-  "message": "`item` would vanish here: it's never given to anyone.",
-  "help": "Give it with a call that takes it, put it in a map, or return it.",
-  "fix": ""
-}

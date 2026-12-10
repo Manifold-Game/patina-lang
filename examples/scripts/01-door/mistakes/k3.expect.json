@@ -1,7 +1,0 @@
-{
-  "line": 11,
-  "token": "toogle",
-  "message": "`Hinge` has no function named `toogle`.",
-  "help": "Did you mean `toggle`?",
-  "fix": "Use toggle"
-}

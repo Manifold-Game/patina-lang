@@ -1,0 +1,38 @@
+// A var that keeps a stock, renamed with `was` in the next version: the swap moves
+// its ledger cells to the new name, so the amount is the renamed var's. A map of
+// stocks moves each entry's cell with it.
+// run: ticks 2, swap 1, call Bank.report
+
+stock Coins
+
+actor Bank {
+    var vault: Coins = Coins.zero
+    var jars: [int: Coins] = [:]
+
+    on start {
+        vault.merge(Coins.mint(10, reason: "opening"))
+        jars[7] = Coins.mint(4, reason: "tips")
+    }
+
+    on tick {
+        let fee = vault.split(1) ?? return
+        fee.burn("fee")
+    }
+}
+// next version
+stock Coins
+
+actor Bank {
+    var purse: Coins = Coins.zero was vault
+    var pots: [int: Coins] = [:] was jars
+
+    on tick {
+        let fee = purse.split(2) ?? return
+        fee.burn("fee")
+        print("purse {purse.value}")
+    }
+
+    fn report() -> int {
+        return purse.value
+    }
+}

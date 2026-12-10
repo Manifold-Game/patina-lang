@@ -1,6 +1,0 @@
-# What cargo mod build leaves beside mod.toml.
-/target/
-*.component.wasm
-*.mod
-contract.toml
-provenance.toml

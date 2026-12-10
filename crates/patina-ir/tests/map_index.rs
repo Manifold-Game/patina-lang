@@ -50,7 +50,7 @@ fn module() -> Module {
 enum Kind {
     Int,
     Text,
-    Player,
+    Narrowed,
 }
 
 impl Kind {
@@ -58,14 +58,14 @@ impl Kind {
         match self {
             Kind::Int => 16,
             Kind::Text => 24,
-            Kind::Player => 48,
+            Kind::Narrowed => 48,
         }
     }
     fn find(self) -> &'static str {
         match self {
             Kind::Int => maps::FIND,
             Kind::Text => maps::FIND_TEXT,
-            Kind::Player => maps::FIND_PLAYER,
+            Kind::Narrowed => maps::FIND_NARROWED,
         }
     }
 }
@@ -119,7 +119,7 @@ impl<'m> Map<'m> {
                 self.texts.insert(key, (at as i32, text.len() as i32));
                 vec![Val::I32(at as i32), Val::I32(text.len() as i32)]
             }
-            Kind::Player => vec![
+            Kind::Narrowed => vec![
                 Val::I64((key >> 3) as i64 ^ 0x5555),
                 Val::I64(key.wrapping_mul(0x9E37_79B9) as i64),
             ],
@@ -180,7 +180,7 @@ impl<'m> Map<'m> {
                         .store(patina_ir::MemTy::I32, addr + 8, Val::I32(len))
                         .unwrap();
                 }
-                Kind::Player => {
+                Kind::Narrowed => {
                     let a = self.key_args(key);
                     self.m
                         .mem
@@ -320,9 +320,9 @@ fn string_keys_are_found_by_their_bytes() {
 }
 
 #[test]
-fn player_keys_are_found_by_their_lasting_id() {
+fn narrowed_keys_are_found_by_their_lasting_id() {
     for keys in [7, 10, 200] {
-        churn(Kind::Player, keys, 2_500);
+        churn(Kind::Narrowed, keys, 2_500);
     }
 }
 

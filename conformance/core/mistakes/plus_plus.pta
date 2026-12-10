@@ -1,0 +1,10 @@
+// Statements: there is no `++` or `--`; a var steps with `+= 1`, and the error says
+// so where the two signs stand.
+
+actor Counter {
+    var n = 3
+
+    on start {
+        n++
+    }
+}

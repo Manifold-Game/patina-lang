@@ -1,0 +1,5 @@
+vault 9
+~ the swap is refused: `Bank.vault` keeps conserved amounts, and this build drops it: they can't leave the mod's hands (P0975)
+vault 8
+= 8
+ledger Bank.vault = 8

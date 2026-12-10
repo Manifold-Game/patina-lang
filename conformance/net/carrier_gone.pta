@@ -1,0 +1,34 @@
+// A paused call waits for an event of a part on another node, and that node goes
+// away first: the host sends the node's gone notice, and the wait ends with `none`,
+// as a wait whose carrier is gone does. A wait on a node that stays is untouched.
+// run: node 1 Guard, node 2 Door, node 3 Door, beats 6, gone 3 after 2, call 1 Guard.report
+part Door {
+    event opened(by: int)
+
+    on beat {
+        if clock.now() == 5 {
+            emit opened(by: 5)
+        }
+    }
+}
+
+part Guard {
+    var seen = 0
+
+    fn watch(i: int) {
+        let doors = world.all(Door)
+        if let d: Node with Door = doors[i] {
+            log.line("guard {i} waits at {clock.now()}")
+            let by = wait d.Door.opened ?? -1
+            seen += by
+            log.line("guard {i} saw {by} at {clock.now()}")
+        }
+    }
+
+    on start {
+        start watch(0)
+        start watch(1)
+    }
+
+    fn report() -> int => seen
+}

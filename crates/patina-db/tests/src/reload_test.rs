@@ -1,8 +1,9 @@
 use super::*;
 
 #[test]
-fn kinds_convert_as_the_engine_converts_them() {
+fn kinds_convert_as_the_host_converts_them() {
     use Conversion::{Same, Widen};
+    let conversion = |old: &str, new: &str| conversion(old, new, HostKinds::default());
     assert_eq!(conversion("I64", "I64"), Some(Same));
     assert_eq!(conversion("F64", "F64"), Some(Same));
     assert_eq!(conversion("I64", "F64"), Some(Widen));
@@ -22,14 +23,38 @@ fn kinds_convert_as_the_engine_converts_them() {
         Some(Same)
     );
     assert_eq!(conversion("Record(x:I64)", "Enum(x)"), None);
+    // A host's words play no role unless its profile gives them one.
+    assert_eq!(conversion("Actor", "Actor"), None);
+    assert_eq!(conversion("Asset(toy:sound)", "Asset(toy:sound)"), None);
+}
+
+/// A host's handle and asset kinds convert by the roles its profile's `saved_kinds`
+/// gives them, in any word (stage 25).
+#[test]
+fn a_hosts_saved_kinds_convert_by_their_roles() {
+    use Conversion::{Same, Widen};
+    let host = HostKinds {
+        handle: Some("Actor"),
+        asset: Some("Asset"),
+    };
+    let conversion = |old: &str, new: &str| conversion(old, new, host);
+    assert_eq!(conversion("Actor", "Actor"), Some(Same));
+    assert_eq!(conversion("Actor", "Option(Actor)"), Some(Widen));
+    assert_eq!(conversion("List(Actor)", "List(Actor)"), Some(Same));
+    assert_eq!(conversion("Actor", "I64"), None);
     assert_eq!(
-        conversion("AssetRef(manifold:item)", "AssetRef(manifold:item)"),
+        conversion("Asset(toy:sound)", "Asset(toy:sound)"),
         Some(Same)
     );
+    assert_eq!(conversion("Asset(toy:sound)", "Asset(toy:tune)"), None);
     assert_eq!(
-        conversion("AssetRef(manifold:item)", "AssetRef(manifold:tag)"),
+        conversion("AssetRef(toy:sound)", "AssetRef(toy:sound)"),
         None
     );
+    let mut surface = patina_sema::surface::SurfaceProfile::default();
+    surface.saved_kinds.insert("handle".into(), "Actor".into());
+    surface.saved_kinds.insert("asset".into(), "Asset".into());
+    assert_eq!(HostKinds::of(&surface), host);
 }
 
 #[test]
@@ -43,11 +68,11 @@ fn a_shape_reads_back_from_its_text() {
     };
     let mut shape = ReloadShape {
         uses: Some(vec!["gameplay.presentation".into(), "entity.others".into()]),
-        amounts: Some(vec![]),
+        conserved: Some(vec![]),
         offers: vec![],
         ..Default::default()
     };
-    shape.components.insert(
+    shape.units.insert(
         "door_log".into(),
         ("DoorLog".into(), "scripts/my door log.pta".into()),
     );
@@ -75,30 +100,21 @@ fn a_shape_reads_back_from_its_text() {
     let text = shape.to_text();
     assert_eq!(
         text,
-        "patina-reload-shape 2\nuses gameplay.presentation entity.others\namounts \ncomponent door_log DoorLog scripts/my door log.pta\npart door_log server ?\npart door_log--public replicated 3 draft\nfield openings int I64\nfield phase Phase? Option(Enum(a|b))\nfield old time ?\n"
+        "patina-reload-shape 3\nuses gameplay.presentation entity.others\nconserved \nunit door_log DoorLog scripts/my door log.pta\npart door_log authority ?\npart door_log--public replicated 3 draft\nfield openings int I64\nfield phase Phase? Option(Enum(a|b))\nfield old time ?\n"
     );
-    assert_eq!(ReloadShape::from_text(&text), Some(shape.clone()));
-    // Format 1, from before D09, gives no versions.
-    let one = text
-        .replace("patina-reload-shape 2", "patina-reload-shape 1")
-        .replace(" server ?", " server")
-        .replace(" replicated 3 draft", " replicated");
-    let mut unversioned = shape;
-    for part in unversioned.parts.values_mut() {
-        part.version = None;
-        part.draft = false;
-    }
-    assert_eq!(ReloadShape::from_text(&one), Some(unversioned));
+    assert_eq!(ReloadShape::from_text(&text), Some(shape));
     assert_eq!(
-        ReloadShape::from_text("patina-reload-shape 2\npart a server 1 drafted\n"),
+        ReloadShape::from_text("patina-reload-shape 3\npart a authority 1 drafted\n"),
         None
     );
     // Permissions not known are not "none".
     let unknown = ReloadShape::default();
     assert_eq!(ReloadShape::from_text(&unknown.to_text()), Some(unknown));
-    assert_eq!(ReloadShape::from_text("patina-reload-shape 3\n"), None);
+    // Only this format is read: an older one, or a newer, is no shape.
+    assert_eq!(ReloadShape::from_text("patina-reload-shape 2\n"), None);
+    assert_eq!(ReloadShape::from_text("patina-reload-shape 4\n"), None);
     assert_eq!(
-        ReloadShape::from_text("patina-reload-shape 1\nwhat\n"),
+        ReloadShape::from_text("patina-reload-shape 3\nwhat\n"),
         None
     );
 }
@@ -112,7 +128,7 @@ fn a_shape_says_which_cells_a_var_keeps_its_items_in() {
         name: name.into(),
         ty: "[int:Sale]".into(),
         kind: Some("List(Record(key:I64|value:U64))".into()),
-        holds: Some("items".into()),
+        holds: Some("pieces".into()),
         cells: Some(cells.iter().map(|c| c.to_string()).collect()),
     };
     let mut shape = ReloadShape::default();
@@ -128,7 +144,7 @@ fn a_shape_says_which_cells_a_var_keeps_its_items_in() {
     let text = shape.to_text();
     assert_eq!(
         text,
-        "patina-reload-shape 2\npart house server 1\nfield lots [int:Sale] List(Record(key:I64|value:U64)) items\nfield sales [int:Sale] List(Record(key:I64|value:U64)) items @price,item\n"
+        "patina-reload-shape 3\npart house authority 1\nfield lots [int:Sale] List(Record(key:I64|value:U64)) pieces\nfield sales [int:Sale] List(Record(key:I64|value:U64)) pieces @price,item\n"
     );
     assert_eq!(ReloadShape::from_text(&text), Some(shape));
     let named = |cells: &[&str]| cells.iter().map(|c| c.to_string()).collect::<Vec<_>>();
@@ -158,266 +174,16 @@ fn a_shape_says_which_cells_a_var_keeps_its_items_in() {
     );
 }
 
-/// Names for a shape with no type of the host's in it.
-struct Plain;
-impl patina_sema::Names for Plain {
-    fn host_type_name(&self, _: u16) -> String {
-        "?".into()
-    }
-    fn enum_name(&self, _: u16) -> String {
-        "?".into()
-    }
-    fn component_name(&self, _: u16) -> String {
-        "?".into()
-    }
-    fn amount_name(&self, _: u16) -> String {
-        "?".into()
-    }
-}
-
-/// The block `Bloom`'s components, its timers written as `timers`.
-fn bloom(timers: &str, grow_time: &str) -> Vec<ComponentSig> {
-    use patina_sema::blocks::{BlockDef, PropDef, PropKind};
-    let src = format!(
-        "block Bloom {{
-    let grow_time = {grow_time}
-{timers}}}
-"
-    );
-    let mut assets = patina_sema::Assets::default();
-    assets.add_block(BlockDef {
-        key: "t:bloom".into(),
-        file: "bloom.ron".into(),
-        key_range: Default::default(),
-        properties: vec![PropDef {
-            name: "stage".into(),
-            kind: PropKind::Int { min: 0, max: 4 },
-            default: "0".into(),
-            range: Default::default(),
-        }],
-        add_at: None,
-        has_properties: true,
-        needs_comma: false,
-        settings: vec![],
-        traits: vec![],
-        states: vec![],
-        parts: vec![],
-    });
-    let t = patina_interp::front::typed(&src, &assets);
-    let errors: Vec<_> = t.diagnostics.iter().filter(|d| d.is_error()).collect();
-    assert!(errors.is_empty(), "{errors:#?}");
-    t.components
-}
-
-fn shape(components: &[ComponentSig]) -> ReloadShape {
-    ReloadShape::of(
-        components,
-        &Plain,
-        &[],
-        &[],
-        &BTreeMap::new(),
-        &[],
-        &[],
-        &BTreeMap::new(),
-        &[],
-    )
-}
-
-#[test]
-fn a_block_timer_is_kept_until_a_restart() {
-    let both = "    on every ~grow_time {
-        return
-    }
-    on every 2s {
-        return
-    }
-";
-    let before = shape(&bloom(both, "8min"));
-    assert_eq!(
-        before
-            .block_timers
-            .get("Bloom.every ~grow_time")
-            .map(String::as_str),
-        Some("memoryless:grow_time*1@480")
-    );
-    // The forms go with the component and read back.
-    assert_eq!(
-        ReloadShape::from_text(&before.to_text()),
-        Some(before.clone())
-    );
-    // The same code: nothing to say.
-    let same = bloom(both, "8min");
-    assert!(
-        check(
-            &before,
-            &shape(&same),
-            &same,
-            &Plain,
-            &[],
-            &BTreeMap::new(),
-            Live::default()
-        )
-        .diagnostics
-        .is_empty()
-    );
-    // The setting's default changed, and the exact timer went: the engine keeps
-    // both as they were until a restart (E10).
-    let one = "    on every ~grow_time {
-        return
-    }
-";
-    let after = bloom(one, "10min");
-    let said = check(
-        &before,
-        &shape(&after),
-        &after,
-        &Plain,
-        &[],
-        &BTreeMap::new(),
-        Live::default(),
-    );
-    // The engine takes the code: these wait for a start, and the reload is not
-    // refused.
-    assert!(!said.refused);
-    let messages: Vec<&str> = said
-        .diagnostics
-        .iter()
-        .map(|d| d.message.as_str())
-        .collect();
-    assert_eq!(
-        messages,
-        [
-            "this edit needs a restart: `Bloom.every 2s` goes on running: the engine takes a block's timers when the mod loads, and keeps them",
-            "this edit needs a restart: `Bloom.every ~grow_time` runs as it did: the engine takes a block's timers when the mod loads",
-        ],
-        "{said:#?}"
-    );
-    assert!(
-        said.diagnostics
-            .iter()
-            .all(|d| d.code == "P0970" && d.file == "scripts/t.pta")
-    );
-}
-
-/// The components of a script that declares them as `src`.
-fn typed(src: &str) -> Vec<ComponentSig> {
-    let t = patina_interp::front::typed(src, &patina_sema::Assets::default());
-    let errors: Vec<_> = t.diagnostics.iter().filter(|d| d.is_error()).collect();
-    assert!(errors.is_empty(), "{errors:#?}");
-    t.components
-}
-
-#[test]
-fn an_engine_that_adds_components_is_not_said_to_need_a_restart_for_one() {
-    let before = shape(&typed(
-        "component Pot {
-    var soil = 0
-}
-",
-    ));
-    // A first synced var (a new part, `pot--public`) and a new component.
-    let after = typed(
-        "component Pot {
-    var soil = 0
-    sync var bloom = 0
-}
-
-component Lid {
-    var shut = false
-}
-",
-    );
-    let older = check(
-        &before,
-        &shape(&after),
-        &after,
-        &Plain,
-        &[],
-        &BTreeMap::new(),
-        Live::default(),
-    );
-    assert!(older.refused);
-    let messages: Vec<&str> = older
-        .diagnostics
-        .iter()
-        .map(|d| d.message.as_str())
-        .collect();
-    assert_eq!(
-        messages,
-        [
-            "this edit needs a restart: `bloom` is `Pot`'s first var for this audience, which adds a part (`pot--public`) to the component",
-            "this edit needs a restart: `Lid` is a new component, and the engine adds components only at a start",
-        ],
-        "{older:#?}"
-    );
-    let live = Live {
-        adds_components: true,
-        ..Live::default()
-    };
-    let said = check(
-        &before,
-        &shape(&after),
-        &after,
-        &Plain,
-        &[],
-        &BTreeMap::new(),
-        live,
-    );
-    assert!(!said.refused);
-    assert!(said.diagnostics.is_empty(), "{said:#?}");
-}
-
-#[test]
-fn an_engine_that_reapproves_uses_is_not_said_to_need_a_restart_for_them() {
-    let pot = typed(
-        "component Pot {
-    var soil = 0
-}
-",
-    );
-    let mut before = shape(&pot);
-    before.uses = Some(vec!["entity.others".into()]);
-    let mut after = shape(&pot);
-    after.uses = Some(vec![]);
-    let older = check(
-        &before,
-        &after,
-        &pot,
-        &Plain,
-        &[],
-        &BTreeMap::new(),
-        Live::default(),
-    );
-    assert!(older.refused);
-    assert_eq!(
-        older
-            .diagnostics
-            .iter()
-            .map(|d| d.message.as_str())
-            .collect::<Vec<_>>(),
-        [
-            "this edit needs a restart: the mod's permissions (`[permissions] uses` in mod.toml) changed"
-        ]
-    );
-    let live = Live {
-        reapproves_uses: true,
-        ..Live::default()
-    };
-    let said = check(&before, &after, &pot, &Plain, &[], &BTreeMap::new(), live);
-    assert!(!said.refused);
-    assert!(said.diagnostics.is_empty(), "{said:#?}");
-}
-
 #[test]
 fn an_engines_flags_say_what_it_takes_live() {
     let mut features = BTreeMap::new();
     assert_eq!(Live::of(&features), Live::default());
-    features.insert(Live::ADDS_COMPONENTS.to_string(), true);
+    features.insert(Live::ADDS_UNITS.to_string(), true);
     features.insert(Live::REAPPROVES_USES.to_string(), false);
     assert_eq!(
         Live::of(&features),
         Live {
-            adds_components: true,
+            adds_units: true,
             reapproves_uses: false
         }
     );

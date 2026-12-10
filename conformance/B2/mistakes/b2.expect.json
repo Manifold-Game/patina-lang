@@ -1,7 +1,0 @@
-{
-  "line": 4,
-  "token": "var",
-  "message": "Blocks keep their state in their definition, not in the script.",
-  "help": "Add `watered: bool` to the properties in nightbloom.block.ron, then use `block.watered`.",
-  "fix": "Add it to the definition"
-}

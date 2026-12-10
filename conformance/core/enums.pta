@@ -1,0 +1,38 @@
+// A3, A9: enum cases carry named values, made like a call and taken apart by position;
+// a `match` names every case.
+// run: call Mood.go
+
+enum Weather { sun, rain(mm: int), wind(speed: int, gusty: bool) }
+
+actor Mood {
+    var today: Weather = .sun
+
+    fn say(w: Weather) -> int {
+        match w {
+            .sun => {
+                print("sunny")
+                return 0
+            }
+            .rain(mm) => {
+                print("rain, {mm} mm")
+                return mm
+            }
+            .wind(speed, gusty) => {
+                if gusty {
+                    print("gusts to {speed}")
+                } else {
+                    print("steady {speed}")
+                }
+                return speed
+            }
+        }
+    }
+
+    fn go() -> int {
+        var total = say(today)
+        today = .rain(mm: 4)
+        total += say(today)
+        total += say(.wind(speed: 30, gusty: true))
+        return total
+    }
+}

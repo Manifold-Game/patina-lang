@@ -79,6 +79,9 @@ pub enum SyntaxKind {
     Str,
     /// `@base:door_creak`
     Asset,
+    /// `@waits`: a mark's word, with its `@` ([`SyntaxKind::Mark`]). An `@` before a
+    /// word with no `:namespace` after it.
+    MarkWord,
     /// `20:00`
     Clock,
     /// Punctuation and operators (`+=`, `{`, `=>`); the text says which.
@@ -95,21 +98,29 @@ pub enum SyntaxKind {
 
     // ---- nodes ----
     SourceFile,
-    Component,
-    /// `block Nightbloom { … }`: behaviour for a type of block [B1]. Its members are
-    /// read as a component's; the checker says which a block may have.
-    BlockItem,
-    /// `item Lantern { … }`: behaviour for an item kind [O6; items-1]. Its members are
-    /// read as a component's; the checker says which an item may have.
-    ItemItem,
-    /// `, chance: 0.05` after an `on every` interval: a roll each time [B4].
-    ChanceClause,
-    /// `brush ScatterTrees { … }`: editor code that paints the world [E1]. Its members
-    /// are read as a component's; the checker says which a brush may have.
-    BrushItem,
-    /// `gizmo for Hinge { … }`: handles for a component in the editor [E1, E5]. Its
-    /// members are read as a component's.
-    GizmoItem,
+    /// A declaration of one of the host's kinds, read by its shape: a word, then a
+    /// name and members (`component Door { … }`), `for` a type and members
+    /// (`gizmo for Hinge { … }`), a name `in` a folder (`data Chapter in "quests/"`)
+    /// or a name alone (`amount Coins`). [`SyntaxKind::Modifier`]s may stand before
+    /// the word. The host's surface profile says what the word declares.
+    KindItem,
+    /// A word that marks what follows it, perhaps with one word in brackets:
+    /// `client` of `client component`, `sync(owner)` of `sync(owner) var`, `unique`
+    /// of `unique struct`. The host's surface profile says what it means and where
+    /// it may stand.
+    Modifier,
+    /// `word { … }` as a statement: a block that runs in one of the host's contexts
+    /// (`server { … }`).
+    ContextBlock,
+    /// `request sell` in `on request sell(…)`: a trigger of one of the host's
+    /// families, by its name. `every` is the core's word, never a family.
+    TriggerFamily,
+    /// `, chance: 0.05` after an `on every` interval: one of the host's options on
+    /// a trigger.
+    TriggerOption,
+    /// `merge .mean` after a var's starting value: one of the host's clauses on a
+    /// var, a word and a `.case`.
+    VarClause,
     /// `0.0..0.2`, `1..8`, `0..100 step 5` as a setting's type: a slider's ends, and
     /// its notches [E6].
     RangeType,
@@ -117,17 +128,12 @@ pub enum SyntaxKind {
     StepClause,
     /// `sync var clicks = 0` (state) or `var` alone.
     VarMember,
-    /// `sync`, `sync(owner)`.
-    SyncModifier,
     /// `was items_on_belt, load`: a var's old names, newest first [O5].
     WasClause,
-    /// `merge .mean` after an item var's starting value: what a merged stack holds
-    /// [items-1, R2].
-    MergeClause,
-    /// `upgrade(old) { … }`: how a saved component from an older release becomes
+    /// `upgrade(old) { … }`: how a saved unit from an older release becomes
     /// this one [O5].
     UpgradeMember,
-    /// `let name = …` in a component: a setting.
+    /// `let name = …` in a unit: a setting.
     SettingMember,
     Handler,
     /// The event a handler reacts to: `use`, `entity.motion.ended`.
@@ -159,7 +165,7 @@ pub enum SyntaxKind {
     EnumItem,
     /// One case of an enum.
     EnumCase,
-    /// `needs hinge: Hinge`: a sibling component.
+    /// `needs hinge: Hinge`: a sibling unit.
     NeedsMember,
     /// `event opened`.
     EventMember,
@@ -173,16 +179,11 @@ pub enum SyntaxKind {
     IfExpr,
     /// A host prelude item: `host fn Player.tell(message: text) = "Player.tell"`.
     HostItem,
-    /// `pub amount Coins`: a conserved amount type [O7].
-    AmountItem,
     /// `import beltworks.Conveyor` or `import beltworks.Conveyor as Belt`: a
     /// dependency's `pub` name, named in this file by the last word [D6, X1].
     ImportItem,
-    /// `pub data Chapter in "quests/"`: a kind of data file, every file in the
-    /// folder one `Chapter` [Q2].
-    DataItem,
     /// `pub type Critter = Entity with Stats, Brain`: a name for a type and the
-    /// components it carries [F12, F16].
+    /// units it carries [F12, F16].
     TypeAlias,
     /// `ref` before a type: the id of a record of that type in the same data [Q6].
     RefMark,
@@ -217,8 +218,6 @@ pub enum SyntaxKind {
     ForStmt,
     /// `defer { … }`: runs when its block ends, however it ends [H5].
     DeferStmt,
-    /// `server { … }`: in predicted code, runs only on the server [P2].
-    ServerStmt,
     /// `let name = value` after `if`: `if let team = hill.only_team(Side) { … }` [F1].
     IfLet,
     /// `mod name` after `if`: `if mod beltworks { … }`, which runs when an optional
@@ -240,11 +239,11 @@ pub enum SyntaxKind {
     StructItem,
     /// `toward: Vec3` or `count: int = 1` in a struct [A4, Q2].
     FieldMember,
-    /// `trait Motion { fn step(…) -> Step }`: what a type promises [X3].
+    /// `value trait Motion { fn step(…) -> Step }`: what a type promises [X3].
     TraitItem,
     /// `extend Motions { fn pull(…) … }`: functions added to a type.
     ExtendItem,
-    /// `: Motion, Freezable` after a struct's or component's name [X3].
+    /// `: Motion, Freezable` after a struct's or unit's name [X3].
     TraitList,
     /// `beltworks.` before a type's name: the mod it belongs to [X1].
     ModQualifier,
@@ -259,9 +258,6 @@ pub enum SyntaxKind {
     BreakStmt,
     /// `continue` [M8].
     ContinueStmt,
-    /// `request sell` in `on request sell(…)`: a request from a player's screen or
-    /// client code [A7].
-    RequestRef,
     /// Text with `{…}` in it, where a value stands: its [`SyntaxKind::TextPiece`]s and
     /// an [`SyntaxKind::Interp`] for each `{…}`, so the code inside is in the tree as
     /// any code is [C11; FL C33]. Text with no `{…}` is a [`SyntaxKind::Str`] token
@@ -269,6 +265,11 @@ pub enum SyntaxKind {
     Text,
     /// One `{…}` of a [`SyntaxKind::Text`]: the braces and the expression between.
     Interp,
+    /// `@reads(count, Entity.position)` before an item or a member of an interface:
+    /// a mark, its word and what it names in brackets ([`crate::ast::Mark`]). An
+    /// interface's text says with marks what a mod's checker works out of its code
+    /// (`@computes_only`, `@waits`) and what the host's marks say (`@predicted`).
+    Mark,
     /// Something the parser could not read; its tokens are kept.
     Error,
 }

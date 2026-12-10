@@ -1,3 +1,0 @@
-on player_joined(player: Player) {
-    player.add(CoinPurse)
-}

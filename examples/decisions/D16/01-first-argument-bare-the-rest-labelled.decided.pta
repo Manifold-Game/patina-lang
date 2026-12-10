@@ -1,8 +1,0 @@
-play_sound(sound)
-inventory.has(key)
-set_open(!open)
-pivot.turn(
-    axis,
-    to: target,
-    over: duration,
-)

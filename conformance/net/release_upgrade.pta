@@ -1,0 +1,35 @@
+// A release takes up the mod's next version over the copies the host keeps: the
+// host calls the module's `upgrade` for each node in turn, and each copy the older
+// version kept runs its part's `upgrade(old)` once, reading that copy's old vars by
+// the names they had then. A var both versions have is carried by name.
+// run: node 1 Tally, node 2 Tally, beats 4, release 2, call 2 Tally.report
+part Tally {
+    var visits = 0
+    var coins = 0
+
+    on start {
+        coins = 10
+    }
+
+    on beat {
+        visits += 1
+        coins += 5
+    }
+}
+// next version
+part Tally {
+    var visits = 0
+    var gold = 0
+
+    upgrade(old) {
+        gold = (old.coins ?? 0) * 2
+    }
+
+    on beat {
+        visits += 1
+        gold += 1
+        log.line("beat {clock.now()}: visits {visits}, gold {gold}")
+    }
+
+    fn report() -> int => gold * 100 + visits
+}

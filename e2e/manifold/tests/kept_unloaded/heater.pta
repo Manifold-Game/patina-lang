@@ -1,3 +1,0 @@
-pub trait Warm {
-    fn warm(by: int) acts
-}

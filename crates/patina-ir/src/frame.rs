@@ -1,17 +1,18 @@
-//! A component's state frame: where each var and setting lives in linear memory while
+//! A unit's state frame: where each var and setting lives in linear memory while
 //! a run is working on it. The host backend fills the frame from the engine's parts
 //! before a handler runs and writes it back after; code reads and writes the frame.
 //! Every slot is eight bytes: an int is an `i64`, a float or quantity an `f64`, a bool
 //! or enum case an `i32`, a string, asset key or part name its pointer and length as
 //! two `i32`s. Vars come first, then settings.
 //!
-//! A component with a map or list var has one more slot at the end: which vars the run has
+//! A unit with a map or list var has one more slot at the end: which vars the run has
 //! written ([`FrameLayout::dirty`]), a bit a var (`1 << (var % 64)`). Writing a part
 //! back re-encodes it to see whether it changed, which for a map is the whole map; a
 //! part none of whose vars was written is left as it is instead. A bit is never
 //! cleared during a run, so a part can only be thought changed when it is not.
 
-use patina_sema::{ComponentSig, Ty};
+use patina_sema::kinds::KindClass;
+use patina_sema::{Ty, UnitSig};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Slot {
@@ -27,14 +28,15 @@ pub struct FrameLayout {
     /// How many of the slots are vars; the settings follow.
     pub vars: usize,
     pub size: u32,
-    /// Where the vars the run wrote are marked, in a component with a map or list
+    /// Where the vars the run wrote are marked, in a unit with a map or list
     /// var.
     pub dirty: Option<u32>,
-    /// A brush's frame [E3; rung 16]: its code runs in the editor's sandbox, where a
-    /// block is the host's value and its type (two `i32`s, where an asset key's
-    /// pointer and length are), its blocks are named through the stroke's table,
-    /// and `random` draws from the stroke's seed.
-    pub brush: bool,
+    /// A frame of a unit of the tool class ([`KindClass::Tool`], Manifold's brush)
+    /// [E3; rung 16]: its code runs in the tool's sandbox, where a value of the
+    /// tool's value type is the host's value and its type (two `i32`s, where an asset
+    /// key's pointer and length are), named through the tool's table
+    /// ([`crate::lower::Names::tool_value`]), and `random` draws from the tool's seed.
+    pub tool: bool,
 }
 
 impl FrameLayout {
@@ -68,7 +70,8 @@ pub enum Stored {
 
 pub fn stored(ty: Ty) -> Stored {
     match ty {
-        Ty::Int | Ty::Amount(_) | Ty::Task | Ty::Moment | Ty::TimeOfDay => Stored::I64,
+        Ty::Int | Ty::Conserved(_) | Ty::Task | Ty::Moment => Stored::I64,
+        t if t.is_clock() => Stored::I64,
         Ty::Host(h)
             if matches!(
                 h.repr,
@@ -78,17 +81,12 @@ pub fn stored(ty: Ty) -> Stored {
             Stored::I64
         }
         // A place, or a block's place [B6; areas].
-        Ty::Host(h)
-            if matches!(
-                h.repr,
-                patina_sema::Repr::Point | patina_sema::Repr::BlockPos
-            ) =>
-        {
+        Ty::Host(h) if h.repr.layout().is_some_and(|l| l.vector) => {
             Stored::Cells(crate::lower::flat(ty).len() as u32)
         }
         Ty::Struct(_) | Ty::Payload(_) => Stored::Cells(crate::lower::flat(ty).len() as u32),
         // An entity: its handle in this run, and its lasting id.
-        Ty::Entity => Stored::Cells(2),
+        t if t.is_carrier() => Stored::Cells(2),
         Ty::Opt(t) if t.has_niche() => stored(*t),
         Ty::Opt(t) if matches!(stored(*t), Stored::Cells(_)) => {
             Stored::Cells(crate::lower::flat(ty).len() as u32)
@@ -126,10 +124,10 @@ pub fn cells(ty: Ty) -> u32 {
     }
 }
 
-pub fn layout(component: &ComponentSig) -> FrameLayout {
+pub fn layout(unit: &UnitSig) -> FrameLayout {
     let mut slots: Vec<Slot> = Vec::new();
     let mut at = 0u32;
-    for (i, v) in component.vars.iter().enumerate() {
+    for (i, v) in unit.vars.iter().enumerate() {
         slots.push(Slot {
             var: i,
             ty: v.ty,
@@ -138,7 +136,7 @@ pub fn layout(component: &ComponentSig) -> FrameLayout {
         at += cells(v.ty) * SLOT;
     }
     let vars = slots.len();
-    for (j, s) in component.settings.iter().enumerate() {
+    for (j, s) in unit.settings.iter().enumerate() {
         slots.push(Slot {
             var: j,
             ty: s.ty,
@@ -146,7 +144,7 @@ pub fn layout(component: &ComponentSig) -> FrameLayout {
         });
         at += cells(s.ty) * SLOT;
     }
-    let dirty = component
+    let dirty = unit
         .vars
         .iter()
         .any(|v| matches!(v.ty, Ty::Map(_) | Ty::List(_)))
@@ -156,6 +154,6 @@ pub fn layout(component: &ComponentSig) -> FrameLayout {
         vars,
         slots,
         dirty,
-        brush: component.is_brush(),
+        tool: unit.is(KindClass::Tool),
     }
 }

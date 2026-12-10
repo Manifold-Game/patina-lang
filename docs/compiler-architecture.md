@@ -6,9 +6,11 @@ of a prototype. The first slice (a click counter, end to end) builds every stage
 shape, each handling a small part of the language, and later work widens the stages
 rather than replacing them.
 
-The language itself is in [decisions](decisions.md) and [the grammar](grammar.md); the
-host surface is in [the host API page](host-api.md); the speed and iteration targets are
-in [performance goals](performance-goals.md).
+The syntax is [the grammar](grammar.md). The language's decision record, Manifold's host
+surface (its host API page), the speed and iteration targets, and the half of this page
+about the Manifold backend live with the Manifold host, in the
+[patina-manifold](https://github.com/Manifold-Game/patina-manifold) repository
+(`docs/compiler-architecture.md` there).
 
 ## What the compiler must do
 
@@ -24,8 +26,10 @@ in [performance goals](performance-goals.md).
 - **Serve a language server from the same code.** Hovers, completions, diagnostics as
   you type and quick fixes come from the same front end the build uses, over the same
   database, so the editor and the build never disagree.
-- **Know nothing about one engine.** The compiler reads a host description. Manifold is
-  the first host; everything Manifold-specific sits in one backend crate.
+- **Know nothing about one engine.** The compiler reads a host description. A host's
+  backend is its own crate in its own repository: the toy host's is `patina-toy` here,
+  and Manifold, the first game host, keeps everything Manifold-specific in
+  patina-manifold.
 - **Keep the engine's guarantees.** Determinism (P7), the effect classes (H3), runs and
   undo (A2), and the engine's scratch-memory contract (guest-runtime §1.4) are the
   compiler's rules too.
@@ -66,23 +70,27 @@ it touched.
 
 | Crate | Role | Depends on |
 |---|---|---|
+| `patina-wire` | The value encoding, patina-wire 1 ([spec](reference/value-encoding.md)): `Writer`, `Reader`, the `Wire` trait, the signature hash and type spelling ([signatures](reference/signatures.md)), and a host layout's `wire` parts; `no_std`, for any Rust producer (`#[derive(Wire, Spell)]` from `patina-wire-derive`) | nothing |
 | `patina-syntax` | Lexer, lossless syntax tree, error-tolerant parser, typed AST views, the formatter (`format`) | nothing |
-| `patina-host` | The host model: reads the host bundle into typed tables (kinds, members, events, effects, sides, call modes, payload schemas, WIT packages, signatures); schema-driven postcard values | `serde_json`, `wit-parser` |
+| `patina-host` | The host model: reads the host bundle into typed tables (kinds, members, events, effects, sides, call modes, payload schemas, WIT packages, signatures); schema-driven postcard values | wire, `serde_json`, `wit-parser` |
 | `patina-sema` | Item trees, name resolution, the type checker, effect inference, diagnostics with quick fixes; produces typed bodies | syntax, host |
 | `patina-ir` | PIR: the mid-level IR, lowering from typed bodies, its verifier and passes (runs, later suspension and the optimiser) | sema |
 | `patina-wasm` | PIR to a core module: instruction selection, the runtime library, the canonical ABI, the name section and `manifold.debug`; component encoding | ir, `wasm-encoder`, `wit-component` |
-| `patina-manifold` | The Manifold host backend: event and handler wiring, component parts, declarations, the package (component, `contract.toml`, persist rows), screen-binding checks | host, ir, wasm |
-| `patina-db` | The incremental database every tool queries | all of the above |
-| `patina` (CLI) | `patina build`, `patina check`, `patina watch`, `patina fmt`, `patina lsp` (the server over the folders on disk) | db, lsp |
+| `patina-interp` | The PIR interpreter, the reference tier every program is checked on | ir |
+| `patina-backend` | The seam between the core and a host's backend: `HostBackend`, which body is which, what a link takes and gives | host, ir |
+| `patina-link` | The generic half of a backend: payload codecs, values across calls (generated from patina-wire's primitives) and their signatures' spelling, starting values, the glue and the link for any host bundle (`GenericBackend`), the task runtime | backend, wasm, wire |
+| `patina-db` | The incremental database every tool queries, over a host's backend | all of the above |
 | `patina-lsp` | The language server's protocol and features, reading mods through a `Mods` trait the command line implements with its sessions (and a browser studio can implement over its own files) | db |
-| `patina-corpus` | The conformance ladder over `examples/` | syntax, db |
+| `patina-cli` | The command line any host's binary wraps: `main_with` picks the host that claims a project | db |
+| `patina-toy` | The toy host (`hosts/toy`) on the generic backend, and the core's `patina` binary | cli, link |
+| `patina-depth`, `patina-fuzz` | How deep a program may nest in every stage; never-crash and differential testing | the stages they measure |
 
 Why this split:
 
 - **Stages are crates because their dependencies differ.** The syntax crate has none, so
   the formatter and the studio's highlighter take it alone. The wasm backend is the only
-  crate that knows WebAssembly, and the Manifold backend the only one that knows Manifold.
-  A second host is a second backend crate beside `patina-manifold`.
+  crate that knows WebAssembly, and a host's backend the only one that knows its host.
+  A host is a backend crate in its own repository, depending on the core's crates.
 - **The host model is separate from the checker** because the corpus tools, the studio's
   API browser and the backend read it too, and because it is the one place that knows
   the host bundle's file formats.
@@ -91,10 +99,9 @@ Why this split:
   and the wasm-only dependencies leak into the language server's build. The split costs
   some `pub` surface; it is worth it.
 
-The existing `patina-syntax` recogniser (written to check the grammar against the corpus)
-stays until the tree-building parser accepts the whole corpus; the corpus runner then
-switches over and the recogniser is deleted. Until then the gap report keeps measuring
-the grammar.
+The first `patina-syntax` recogniser (written to check the grammar against the corpus)
+is gone: the tree-building parser accepts the whole corpus, and the ladder's first rung
+measures it.
 
 ## Front end
 
@@ -357,9 +364,10 @@ host bundle, written in a small foreign-function form that names WIT functions a
 types directly. Rust's standard library over `libc` is the model. That keeps the compiler
 generic: it knows WIT and the canonical ABI, and the host prelude knows the host.
 
-**As built (second slice).** The surface is Patina source now: the host prelude
-(`patina-manifold/prelude/manifold.pta`) declares the host's types, enums, events and
-functions as `host` items, each naming its target by the host description's own names:
+**As built (second slice).** The surface is Patina source now: the host prelude (the
+toy's `hosts/toy/toy.pta`; Manifold's ships with its backend) declares the host's types,
+enums, events and functions as `host` items, each naming its target by the host
+description's own names:
 
 ```text
 host type Item: asset(item)
@@ -381,56 +389,15 @@ the call, and fails the run that reaches it, so a prelude can describe what a ho
 have before it has it. The prelude ships with the backend for now; when the engine ships
 it in the host bundle, it moves there unchanged.
 
-### The Manifold backend
+### A host's backend
 
-`patina-manifold` decides how Patina's constructs become a Manifold mod, as agreed in
-the engine specs (host-api, "Compiling onto the host"):
-
-- **Components become parts.** `<mod>:<component>` holds the server-only vars and always
-  exists; each synced audience in use is a part `<mod>:<component>--<audience>`; the
-  settings (`let`) are a settings-only part `<mod>:<component>--settings`, with each
-  setting's metadata (its tooltip, the control its type picks, its unit), which the
-  inspector and `/entity set` edit and code only reads. Every part is a
-  `ComponentDeclWire` with its field schema, replication, default, and persist row;
-  `ScriptDecls.parts` names the logical component and its members, so screens and
-  diagnostics never see a part key.
-- **A run reaches its entity's components through a frame table.** A component's code
-  takes a pointer to one `i32` per component of the mod: the address of that
-  component's state frame on the run's entity. The dispatch fills it for the component
-  and everything it `needs`, so `hinge.toggle()` is a direct call with the same table
-  and entity, and every frame it changed is written back when the run ends.
-- **Handlers become systems.** Each component's handlers for one channel are one server
-  system, in the declarations, with the component access and domains the handlers need.
-  The system takes its events, opens a nested run per event (`journal.begin`), loads the
-  target's state, calls the handler, writes the state back, and commits. A failed event
-  undoes only its own run.
-- **Events come from the host's channels, to declared handlers.** The handler system is
-  declared in `ScriptDecls.handlers` with the kinds it handles: host events (block,
-  world, request) by the mask's low half, entity events (`use`, `touch`, `died`) by its
-  high half (script-host-access §1.1, as built). The engine fills the system's inbox, and
-  an entity event arrives as a `HostEvent::Entity` record holding the postcard
-  `EntityEvent`. Each record runs in its own nested run and is marked handled there: a
-  record whose run fails is dropped with a strike, and the records the failed call took
-  after it are delivered again. Nothing is subscribed at run time, so nothing has to be
-  remembered across a reload or a restart. (The first slice subscribed through a
-  runtime resource, which lost the events a failed call had taken; it is gone.)
-- **The most specific handler runs.** A component may handle `use` once for players
-  (`on use(player: Player)`) and once for anything (`on use(other)`); its dispatch gives
-  a player's use to the first and anything else's to the second [D21].
-- **Declarations are compiled, not computed at run time.** The backend builds the
-  `ModDeclarations` value and encodes it with the schema-driven encoder at its envelope
-  version; the `declarations` export returns the constant bytes. From declarations v16
-  (the engine's D07) they claim the payload shapes the mod was built against: each
-  `track` payload whose bytes cross a function the module imports (the contract's
-  `sites`) or a resource one of its systems reads, with its shape's hash in this
-  contract (`decls::payload_claims`). An engine whose shape of one differs refuses the
-  mod at load, naming the payload, instead of misreading its bytes; a payload the mod
-  never touches is not claimed. Against an engine before v16 the field is left out.
-- **The package** is the mod folder the engine loads with `--dev-mod`: the component,
-  `contract.toml` (written from the component's imports and the signature list), and the
-  creator's own `mod.toml`, `data/` and `assets/`. Writes are atomic (a temporary file
-  renamed into place, the summary before the component), so the engine's code watch never
-  reads half a build.
+A host's backend decides how Patina's constructs become what its runtime loads: which
+bodies are entry points, what glue its runtime calls, what it declares, and how the
+package is written. The core asks it through `patina_backend::HostBackend`; the generic
+half every backend shares is `patina-link`, and `GenericBackend` is a complete backend
+for any host bundle (the toy host runs on it). Manifold's backend, with its parts,
+frame tables, handler systems, declarations and package, is described in the
+patina-manifold repository (`docs/compiler-architecture.md`, "The Manifold backend").
 
 ## The debug section
 
@@ -491,9 +458,10 @@ to the new layout, and the swap happens at a tick boundary. The compiler's part:
    The two declarations are this build's and the last build's of the session; a session
    that has built nothing yet reads the earlier one from the folder's component, which
    carries its shape in a custom section, `patina:reload-shape` (text; appended by
-   `Db::build` after the component's last section; first line `patina-reload-shape 1`,
-   then `uses`, `amounts`, and a `component`, `part` and `field` line for each). A
-   component without the section leaves the comparison to the ledger.
+   `Db::build` after the component's last section; first line `patina-reload-shape 3`,
+   the only version read, then `uses`, `conserved`, `offers`, and a `unit`, `load_form`,
+   `part` and `field` line for each). A component without the section leaves the
+   comparison to the ledger.
 6. **Build what the folder holds.** Every build reads every input again and records what
    it read; `patina watch` rebuilds when that record no longer matches the disk, once
    the files are still for a poll, and writes a file only when its bytes differ. A read
@@ -633,7 +601,7 @@ with `server { }` blocks only on the server.
 - **Room.** One source handler becomes two PIR functions, split at `server { }`:
   the predicted half (callable, declared in `ScriptDecls.predicted_handlers`) and a
   server half that also runs the blocks. The effect checker already computes, per
-  expression, whether it is predictable (P3, from `host.json`'s `predicted` column), so
+  expression, whether it is predictable (P3, from `host.json`'s `rollback` column), so
   the split is a lowering decision, not a new analysis.
 - **The risk.** Both halves must make bit-identical decisions (P7), so they must share
   code for everything outside `server { }`; and a reload must swap the client's copy
@@ -646,7 +614,7 @@ with `server { }` blocks only on the server.
   answer "run" only on the server, so everything outside the blocks is the same code by
   construction and P7 reduces to the host's inputs (the call's body, aim and seed, what
   each machine stages, the session's tick rate). P3 is a pass over typed bodies
-  (`patina_sema::predict`) using the host description's `predicted` column for host
+  (`patina_sema::predict`) using the host description's `rollback` column for host
   bindings and per-function summaries closed over calls for the mod's own functions;
   the same pass finds where each predicted effect is made, which the debug section
   carries (`effect` records) so a divergence names its line. The engine now swaps a
@@ -726,7 +694,7 @@ found. What it added, by stage:
 |---|---|
 | Syntax | `pub amount`, `pub event`, `pub component`; `with` after a type; `fails` after a result; `try`, `??` (with a value, `return` or `fail` on its right), `match` with `.case`, `name: Type`, `else` and `_` arms; `.case` where the enum is known; `fail` |
 | Checking | amount types (`Coins.mint`, `merge`, `split`, `burn`, `value`; an amount var starts at `Coins.zero` and is never assigned or added to); functions that fail and the three ways to handle them, a failing call nobody handles being an error; another entity's component (`player.CoinPurse`), required by a `with` on the parameter; `on need.event` and own events; the designed messages of the coin's three mistakes |
-| PIR | `Amount` ops (drafted host calls with a status for `.not_enough` and `.busy`), `Emit`, nested runs (`RunBegin`/`RunEnd`) around calls that can fail, frames saved and restored by the backend, calls on other entities through the backend's `patina.remote.<fn>` entries, results with a status first for functions that fail |
+| PIR | `Conserved` ops (drafted host calls with a status for `.not_enough` and `.busy`), `Emit`, nested runs (`RunBegin`/`RunEnd`) around calls that can fail, frames saved and restored by the backend, calls on other entities through the backend's `patina.remote.<fn>` entries, results with a status first for functions that fail |
 | Manifold | `manifold:item/amounts` with cells (`<mod>:<component>` and the var's name) and an owner part's `U64` mirror (`ScriptDecls.field_roles`); the amount kind declared as data (`data/amount_kinds/<name>.ron`, written with the package); the `touch` event; dispatch by event (use, touch, script events by key) with `with` checked on the other entity; `emit` through `messages.raise` and handlers hearing `HostEvent::ScriptEvent`; `has_tag` through `entity.has-tag`; despawn and turns checked at the call (`entity.check-ops`), late refusals logged from `entity.take-results`; asset settings as `AssetRef` with a picker, defaults as `default_data`, ids turned back into keys (`entity.asset-key`) |
 | Driver | data files a build declares are written with the package |
 
@@ -860,9 +828,9 @@ mods. What it added, by stage:
 | Stage | The slice handles |
 |---|---|
 | Syntax | `[Type]` (nested at most four deep), `mod.Type`, a case's values in a pattern (`.go(steps, fast: f)`, `_`), `pub enum` |
-| Declarations | a mod's `pub` surface as one value (`sema::Interface`, from `Db::interface`): its `pub` enums, structs and traits as text, checked by a dependent as a file of declarations of its own (`deps/<mod>.pta`); `declare_types_from` over the mod's files and its dependencies' surfaces, each name with the mod it is from; what each component offers (`ComponentSig.offers`); a trait's defaults copied to the offerers that leave them out (`FnSig.default_of`); a trait's events merged into the offerer's |
-| Checking | `Ty::Thing` (a trait as a value's type) and `Ty::List`; `world.all` (`ExprKind::Query`), a call through a trait (`TraitCall`), `.entity`, `.position`, `.count`, `for … in` over a list; `match` on a case's values (`Pat::CaseOf`) and on what an entity is (`Pat::Player`); things live inside one run; a press without `predicted` is a server handler; the predict pass refuses `world.all` and trait calls |
-| PIR | a thing is three `i64`s (handle, lasting id, the offering component's type id), 24 bytes in a list; a list is a pointer and a length into scratch memory; a trait call lowers to `patina.trait.<Trait>.<fn>` and a query to `patina.query.trait.<Trait>` or `patina.query.component.<Component>`, with the frames written back before and read again after |
+| Declarations | a mod's `pub` surface as one value (`sema::Interface`, from `Db::interface`): its `pub` enums, structs and traits as text, checked by a dependent as a file of declarations of its own (`deps/<mod>.pta`); `declare_types_from` over the mod's files and its dependencies' surfaces, each name with the mod it is from; what each component offers (`UnitSig.offers`); a trait's defaults copied to the offerers that leave them out (`FnSig.default_of`); a trait's events merged into the offerer's |
+| Checking | `Ty::Thing` (a trait as a value's type) and `Ty::List`; `world.all` (`ExprKind::Query`), a call through a trait (`TraitCall`), `.entity`, `.position`, `.count`, `for … in` over a list; `match` on a case's values (`Pat::CaseOf`) and on what an entity is (`Pat::Narrowed`, the profile's narrowing entry); things live inside one run; a press without `predicted` is a server handler; the predict pass refuses `world.all` and trait calls |
+| PIR | a thing is three `i64`s (handle, lasting id, the offering component's type id), 24 bytes in a list; a list is a pointer and a length into scratch memory; a trait call lowers to `patina.trait.<Trait>.<fn>` and a query to `patina.query.trait.<Trait>` or `patina.query.unit.<Unit>`, with the frames written back before and read again after |
 | Manifold | the switch per trait function called (own offerers directly, others through `calls.call`); the queries (one `entity.offering`, by a trait's key and shape or by component types; its rows are the list); an entry per offered function behind `plugin-calls` (`patina.offer.<Component>.<fn>`), and the offers in `CallDecls`; what the mod has to do with each trait other mods can name (declares, offers, uses), with the id of its shape, in the declarations' `traits`; values across a call as postcard (`wire`); a server press as a relay (a hidden predicted handler that raises a hidden event); the reload shape's `offers` |
 | Driver | the surfaces of the mods under `[deps]`, read from their `--with` folders through the same reads as the mod's own scripts |
 | Ladder | a folder whose `mod.toml` sketches several mods is built as those mods |
@@ -932,4 +900,4 @@ a frame or a var that outlives one holds the id and asks for the handle again.
 
 [The slice-9 report](slice-9-report.md) records what was verified, what each part costs
 in bytes, fuel and time, and what happens at the engine's limits;
-[limits.md](limits.md) is the same for a creator.
+[limits.md](https://github.com/Manifold-Game/patina-manifold/blob/HEAD/docs/limits.md) is the same for a creator.

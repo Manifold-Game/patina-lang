@@ -1,5 +1,0 @@
-if !buyer.inventory.give(listing.item) {
-    buyer.CoinPurse.add(listing.price)
-    listings[id] = listing
-    …
-}

@@ -1,6 +1,6 @@
 //! A map's entries in this run's memory [A5]: rows of one width side by side, in
 //! the order they were put in. A row is its key's flat values (an int's one, a
-//! string's pointer and length, a player's five) and then its value's, eight bytes
+//! string's pointer and length, a narrowed handle's five) and then its value's, eight bytes
 //! each ([`crate::lower::map_stride`]). A var holding a
 //! map keeps where its rows are and how many there are; none (0) is an empty map
 //! no row was ever put in.
@@ -69,9 +69,9 @@ pub const FIND: &str = "patina.map.find";
 /// `find_text(rows, n, stride, ptr, len) -> at`: the row whose string key has
 /// these bytes, or -1 [rung 13].
 pub const FIND_TEXT: &str = "patina.map.find_text";
-/// `find_player(rows, n, stride, high, low) -> at`: the row whose player key has
+/// `find_narrowed(rows, n, stride, high, low) -> at`: the row whose narrowed-handle key has
 /// this lasting id, or -1 [rung 13].
-pub const FIND_PLAYER: &str = "patina.map.find_player";
+pub const FIND_NARROWED: &str = "patina.map.find_narrowed";
 /// `find_entity(rows, n, stride, id) -> at`: the row whose entity key has this
 /// lasting id, or -1 [lang-core-4].
 pub const FIND_ENTITY: &str = "patina.map.find_entity";
@@ -80,8 +80,8 @@ pub const FIND_ENTITY: &str = "patina.map.find_entity";
 pub const INDEX: &str = "patina.map.index";
 /// [`INDEX`] for string keys.
 pub const INDEX_TEXT: &str = "patina.map.index_text";
-/// [`INDEX`] for player keys.
-pub const INDEX_PLAYER: &str = "patina.map.index_player";
+/// [`INDEX`] for narrowed-handle keys (a player's, on Manifold).
+pub const INDEX_NARROWED: &str = "patina.map.index_narrowed";
 /// [`INDEX`] for entity keys.
 pub const INDEX_ENTITY: &str = "patina.map.index_entity";
 /// `hash_text(ptr, len) -> hash`: a string's bytes hashed.
@@ -100,7 +100,7 @@ pub const COLUMN: &str = "patina.map.column";
 /// The odd constant a key is multiplied by to hash it (2^64 over the golden ratio):
 /// the product's high half is spread over every bit of the key.
 const GOLDEN: i64 = 0x9E37_79B9_7F4A_7C15_u64 as i64;
-/// Another odd constant, to mix a player's two halves.
+/// Another odd constant, to mix a narrowed handle's two halves.
 const MIX: i64 = 0xC2B2_AE3D_27D4_EB4F_u64 as i64;
 /// FNV-1a's start and prime, for a string's bytes.
 const FNV_START: i64 = 0xCBF2_9CE4_8422_2325_u64 as i64;
@@ -111,11 +111,11 @@ pub fn functions() -> Vec<Function> {
     vec![
         find(Kind::Int),
         find(Kind::Text),
-        find(Kind::Player),
+        find(Kind::Narrowed),
         find(Kind::Entity),
         index(Kind::Int),
         index(Kind::Text),
-        index(Kind::Player),
+        index(Kind::Narrowed),
         index(Kind::Entity),
         hash_text(),
         room(),
@@ -159,7 +159,7 @@ pub fn used(fns: &[Function]) -> Vec<Function> {
         (FIND_TEXT, INDEX_TEXT),
         (FIND_TEXT, HASH_TEXT),
         (INDEX_TEXT, HASH_TEXT),
-        (FIND_PLAYER, INDEX_PLAYER),
+        (FIND_NARROWED, INDEX_NARROWED),
         (FIND_ENTITY, INDEX_ENTITY),
     ];
     for (f, needed) in needs {
@@ -180,8 +180,9 @@ enum Kind {
     Int,
     /// A string: its pointer and length, the row's first two cells.
     Text,
-    /// A player: five values, whose lasting id is the second and third.
-    Player,
+    /// The narrowed handle (Manifold's player): five values, whose lasting id is the
+    /// second and third.
+    Narrowed,
     /// An entity: its handle and its lasting id, the row's second cell, which is
     /// what is compared [lang-core-4].
     Entity,
@@ -192,7 +193,7 @@ impl Kind {
         match self {
             Kind::Int => FIND,
             Kind::Text => FIND_TEXT,
-            Kind::Player => FIND_PLAYER,
+            Kind::Narrowed => FIND_NARROWED,
             Kind::Entity => FIND_ENTITY,
         }
     }
@@ -201,7 +202,7 @@ impl Kind {
         match self {
             Kind::Int => INDEX,
             Kind::Text => INDEX_TEXT,
-            Kind::Player => INDEX_PLAYER,
+            Kind::Narrowed => INDEX_NARROWED,
             Kind::Entity => INDEX_ENTITY,
         }
     }
@@ -211,7 +212,7 @@ impl Kind {
         match self {
             Kind::Int | Kind::Entity => vec![ValTy::I64],
             Kind::Text => vec![ValTy::I32, ValTy::I32],
-            Kind::Player => vec![ValTy::I64, ValTy::I64],
+            Kind::Narrowed => vec![ValTy::I64, ValTy::I64],
         }
     }
 
@@ -221,7 +222,7 @@ impl Kind {
             Kind::Int => vec![b.load(MemTy::I64, l(row), 0)],
             Kind::Entity => vec![b.load(MemTy::I64, l(row), 8)],
             Kind::Text => vec![b.load(MemTy::I32, l(row), 0), b.load(MemTy::I32, l(row), 8)],
-            Kind::Player => vec![
+            Kind::Narrowed => vec![
                 b.load(MemTy::I64, l(row), 8),
                 b.load(MemTy::I64, l(row), 16),
             ],
@@ -248,7 +249,7 @@ impl Kind {
                     &[ValTy::I32],
                 )[0]
             }
-            Kind::Player => {
+            Kind::Narrowed => {
                 let h = b.load(MemTy::I64, l(row), 8);
                 let lo = b.load(MemTy::I64, l(row), 16);
                 let sh = b.bin64(BinOp::Eq, l(h), l(key[0]));
@@ -263,7 +264,7 @@ impl Kind {
         match self {
             Kind::Int | Kind::Entity => spread(b, key[0]),
             Kind::Text => b.call_fn(HASH_TEXT, vec![l(key[0]), l(key[1])], &[ValTy::I32])[0],
-            Kind::Player => {
+            Kind::Narrowed => {
                 let low = b.bin64(BinOp::Mul, l(key[1]), i64c(MIX));
                 let both = b.bin64(BinOp::Xor, l(key[0]), l(low));
                 spread(b, both)
@@ -279,7 +280,7 @@ fn spread(b: &mut FnBuilder, x: Local) -> Local {
     b.un(UnOp::Wrap, ValTy::I64, l(hi))
 }
 
-/// `find`, `find_text` or `find_player`: the row whose key is the one given, or -1.
+/// `find`, `find_text` or `find_narrowed`: the row whose key is the one given, or -1.
 fn find(kind: Kind) -> Function {
     let mut params = vec![ValTy::I32, ValTy::I32, ValTy::I32];
     params.extend(kind.key_params());
@@ -395,7 +396,7 @@ fn look_through(
     b.ret(vec![i32c(-1)]);
 }
 
-/// `index`, `index_text` or `index_player`: the rows' index holding all `n` rows.
+/// `index`, `index_text` or `index_narrowed`: the rows' index holding all `n` rows.
 /// One that would be more than half full is made anew, four times the rows' slots
 /// (at least sixteen); then the rows it does not hold yet are put in it.
 fn index(kind: Kind) -> Function {

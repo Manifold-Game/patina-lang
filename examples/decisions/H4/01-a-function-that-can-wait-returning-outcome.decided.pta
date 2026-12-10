@@ -1,8 +1,0 @@
-fn hide_treasure() -> Outcome {
-    let loot = beak.held ?? return .failed
-    wait 0.6s
-    nest.put(beak.take()) ?? return .failed(.full)
-    return .done
-}
-
-fn peck(at: Entity) -> Outcome { … }   // takes the target, typed from data

@@ -1,0 +1,20 @@
+// Timers: `on start` runs once, `on tick` at every tick, and an actor's vars are kept
+// from one run to the next; the host's clock says which tick it is.
+// run: ticks 3, call Clockwork.seen
+
+actor Clockwork {
+    var count = 0
+
+    on start {
+        print("started at {clock.now()}")
+    }
+
+    on tick {
+        count += 1
+        print("tick {clock.now()}: count {count}")
+    }
+
+    fn seen() -> int {
+        return count
+    }
+}

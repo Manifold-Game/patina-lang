@@ -1,8 +1,0 @@
-// B2: a block's state is declared in its definition (`properties` in the `.block.ron`) and used as `block.stage`, typed from it; a `var` in a block is an error. Written out whole from examples/decisions/B2/01-declared-in-the-definition-used-as-block-stage.decided.pta.
-
-block Nightbloom {
-    on use(player: Player) {
-        if block.stage == 4 { return }
-        block.stage += 1          // typed 0..4, from the definition
-    }
-}

@@ -1,8 +1,0 @@
-// The clock: the script's Clock (its base part and its synced part), saved with the
-// world.
-Archetype(id: "patina-proofs-b:clock", persistence: Saved,
-    components: {
-        "manifold-sim:position": (),
-        "patina-proofs-b:clock": (),
-        "patina-proofs-b:clock--public": (),
-    })

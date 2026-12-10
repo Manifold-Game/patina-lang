@@ -1,7 +1,0 @@
-// Puts stone above it, saying when that is busy (scripts/edits.pta).
-Block(
-    name: "patina-r7-proofs-3:pusher",
-    is_solid: true,
-    render_pass: Opaque,
-    textures: All("patina-r7-proofs-3:block/plain"),
-)

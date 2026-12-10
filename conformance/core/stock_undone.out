@@ -1,0 +1,7 @@
+2 refused
+3 refused
+a split of 50 is refused
+box 1 held 2, the vault 9, 1 boxes left
+= 9
+ledger Bank.boxes/4 = 1
+ledger Bank.vault = 9

@@ -1,0 +1,59 @@
+// Another mod's event: a `pub` event of a `pub` actor is heard by every loaded mod
+// with a handler of it, after the run that raised it ends, each in a run of its
+// own, in the order the mods were loaded; its own mod's handlers hear it first,
+// inside that run. What a hearer raises is heard after, and a hearer may call into
+// the mod that raised the event, which is no longer running.
+// run: call door::Door.report
+// mod belts
+pub actor Belt {
+    pub var moved = 0
+    pub event carried(load: int, by: string)
+
+    pub fn carry(load: int) -> int {
+        moved += load
+        emit carried(load: load, by: "a call")
+        print("belt carries {load}")
+        return moved
+    }
+
+    on carried(load: int, by: string) {
+        print("belt heard itself carry {load}")
+    }
+
+    on start {
+        emit carried(load: 1, by: "the start")
+    }
+}
+// mod lamps uses belts
+pub actor Lamp {
+    needs belt: Belt
+    pub event lit(times: int)
+
+    on belt.carried(load: int, by: string) {
+        print("lamp lights for {load}")
+        emit lit(times: load)
+    }
+}
+// mod door uses belts, lamps
+actor Door {
+    needs belt: Belt
+    needs lamp: Lamp
+    var heard = 0
+
+    on start {
+        print("door starts")
+        belt.carry(3)
+        print("door started")
+    }
+
+    on belt.carried(load: int, by: string) {
+        heard += load
+        print("door heard {by} carry {load}; the belt has moved {belt.moved}")
+    }
+
+    on lamp.lit(times: int) {
+        print("door saw the lamp light {times}")
+    }
+
+    fn report() -> int => heard
+}

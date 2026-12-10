@@ -1,23 +1,33 @@
 //! The host model (docs/compiler-architecture.md, "The host").
 //!
-//! A **host bundle** is four generated files from the engine: the host description
-//! (`host.json`), the WIT packages, the payload schemas (`contract.json`'s `payloads`)
-//! and the signature list (`signatures.txt`). [`HostBundle`] holds them as typed tables,
-//! with the engine's content list (`docs/engine-content`: the keys it ships).
-//! The bundle is read from text, never from a file system path, so the compiler runs
-//! the same in a browser worker; [`HostBundle::read_dir`] is the native convenience.
+//! A **host bundle** is what a host publishes of itself: the host description
+//! (`host.json`, its surface profile included: [`surface`]) and the WIT packages,
+//! which every host has, and two parts a host may add: the payload schemas (`contract.json`'s `payloads`) and the signature list
+//! (`signatures.txt`). Manifold publishes both, and its backend requires them.
+//! [`HostBundle`] holds them as typed tables, with the engine's content list
+//! (`docs/engine-content`: the keys it ships). The bundle is read from text, never
+//! from a file system path, so the compiler runs the same in a browser worker;
+//! [`HostBundle::read_dir`] is the native convenience.
 
 pub mod binding;
 pub mod description;
+pub mod events;
+pub mod groups;
+pub mod lowering;
+pub mod roles;
 pub mod schema;
+pub mod surface;
+pub mod types;
 pub mod value;
+pub mod words;
 
 use std::collections::BTreeMap;
 use std::path::Path;
 
 pub use binding::{BindingId, EventParam, EventSig, MethodSig, ParamSig, Prelude, SurfaceTy};
-pub use description::{Effect, HostDescription};
+pub use description::{Effect, HostDescription, HostType};
 pub use schema::Schemas;
+pub use surface::SurfaceProfile;
 pub use value::Value;
 
 /// The WIT packages of a host, in dependency order: each a directory name and its
@@ -51,9 +61,12 @@ impl WitSources {
 #[derive(Clone, Debug)]
 pub struct HostBundle {
     pub description: HostDescription,
+    /// The payload schemas (`contract.json`'s `payloads`): empty when the host
+    /// publishes none.
     pub schemas: Schemas,
     pub wit: WitSources,
-    /// `manifold:core/logging.log` to `sig1:…`.
+    /// Each host function's signature hash (`manifold:core/logging.log` to
+    /// `sig1:…`): empty when the host publishes no signature list.
     pub signatures: BTreeMap<String, String>,
     /// The engine's content list (`docs/engine-content/<crate>.ron`, each file's name
     /// and text, by name): every key the engine ships with no packs loaded. The
@@ -64,32 +77,36 @@ pub struct HostBundle {
     pub digest: u64,
 }
 
-/// FNV-1a over bytes: a stable digest that needs no dependency.
-pub fn fnv1a(bytes: &[u8], mut hash: u64) -> u64 {
-    for b in bytes {
-        hash ^= u64::from(*b);
-        hash = hash.wrapping_mul(0x100_0000_01b3);
-    }
-    hash
-}
+/// FNV-1a over bytes, from a running hash: a stable digest, and the hash a
+/// signature is (`docs/reference/signatures.md`). Start from [`FNV_OFFSET`].
+pub use patina_wire::signature::fnv1a_from as fnv1a;
 
-pub const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
+/// FNV-1a's 64-bit offset basis.
+pub use patina_wire::signature::FNV_OFFSET;
 
 impl HostBundle {
-    /// Build a bundle from its files' text. `wit_order` is the WIT directory's `ORDER`
-    /// file (package directories, dependencies first).
+    /// Build a bundle from its files' text: the host description, the payload
+    /// schemas' `contract.json` and the signature list when the host publishes them,
+    /// and the WIT packages in dependency order. A host without a contract or a
+    /// signature list has empty [`HostBundle::schemas`] and
+    /// [`HostBundle::signatures`]; a backend that needs them says so when it is made.
     pub fn from_texts(
         host_json: &str,
-        contract_json: &str,
-        signatures_txt: &str,
+        contract_json: Option<&str>,
+        signatures_txt: Option<&str>,
         wit: WitSources,
     ) -> Result<Self, String> {
         let description = HostDescription::parse(host_json)?;
-        let contract: serde_json::Value =
-            serde_json::from_str(contract_json).map_err(|e| format!("contract.json: {e}"))?;
-        let schemas = Schemas::from_contract(&contract)?;
+        let schemas = match contract_json {
+            Some(text) => {
+                let contract: serde_json::Value =
+                    serde_json::from_str(text).map_err(|e| format!("contract.json: {e}"))?;
+                Schemas::from_contract(&contract)?
+            }
+            None => Schemas::default(),
+        };
         let mut signatures = BTreeMap::new();
-        for line in signatures_txt.lines() {
+        for line in signatures_txt.unwrap_or("").lines() {
             let line = line.trim();
             if line.is_empty() || line.starts_with('#') {
                 continue;
@@ -99,7 +116,10 @@ impl HostBundle {
             }
         }
         let mut digest = FNV_OFFSET;
-        for part in [host_json, contract_json, signatures_txt] {
+        for part in [Some(host_json), contract_json, signatures_txt]
+            .into_iter()
+            .flatten()
+        {
             digest = fnv1a(part.as_bytes(), digest);
         }
         for (_, files) in &wit.packages {
@@ -127,6 +147,15 @@ impl HostBundle {
         }
         self.engine_content = files;
         self
+    }
+
+    /// The bundle with `surface` (a `surface` section's JSON text) as its surface
+    /// profile, in place of the one its `host.json` has: how a host layer supplies
+    /// the words of a host whose own description has none yet. The digest covers it.
+    pub fn with_surface(mut self, surface: &str) -> Result<Self, String> {
+        self.description.surface = SurfaceProfile::parse(surface)?;
+        self.digest = fnv1a(surface.as_bytes(), fnv1a(b"surface", self.digest));
+        Ok(self)
     }
 
     /// Read a bundle from a WIT directory holding `host.json`, `contract.json`, `ORDER`
@@ -160,20 +189,10 @@ impl HostBundle {
         }
         HostBundle::from_texts(
             &read(&wit_dir.join("host.json"))?,
-            &read(&wit_dir.join("contract.json"))?,
-            &read(signatures)?,
+            Some(&read(&wit_dir.join("contract.json"))?),
+            Some(&read(signatures)?),
             wit,
         )
-    }
-
-    /// Manifold's bundle, from an engine checkout: its contract's files and its
-    /// content list.
-    pub fn read_manifold_checkout(engine: &Path) -> Result<Self, String> {
-        let bundle = HostBundle::read_dir(
-            &engine.join("crates/manifold-wit/wit"),
-            &engine.join("crates/manifold-contract/signatures.txt"),
-        )?;
-        Ok(bundle.with_engine_content(read_engine_content(engine)?))
     }
 
     /// `manifold:entity/messages` + `tell` to its signature hash.
@@ -182,31 +201,4 @@ impl HostBundle {
             .get(&format!("{interface}.{function}"))
             .map(String::as_str)
     }
-}
-
-/// Where an engine checkout keeps its content list.
-pub const ENGINE_CONTENT_DIR: &str = "docs/engine-content";
-
-/// The `.ron` files of an engine checkout's content list, by name.
-pub fn read_engine_content(engine: &Path) -> Result<Vec<(String, String)>, String> {
-    let dir = engine.join(ENGINE_CONTENT_DIR);
-    let entries = std::fs::read_dir(&dir).map_err(|e| {
-        format!(
-            "{}: {e}: the engine's content list, which says which keys the engine ships",
-            dir.display()
-        )
-    })?;
-    let mut paths: Vec<_> = entries
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|x| x == "ron"))
-        .collect();
-    paths.sort();
-    paths
-        .into_iter()
-        .map(|p| {
-            let text = std::fs::read_to_string(&p).map_err(|e| format!("{}: {e}", p.display()))?;
-            Ok((p.file_name().unwrap().to_string_lossy().into_owned(), text))
-        })
-        .collect()
 }
