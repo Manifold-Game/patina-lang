@@ -85,9 +85,10 @@ actor Toll {
 
 ## What a failure undoes
 
-A function that fails leaves no trace: what it changed (the vars of the mod's units, the
-events it raised) is undone, even when its caller handles the
-failure, together with the work of its arguments. Its `defer`s ran, and their changes
+A function that fails leaves no trace: what it changed (the vars of the mod's units, every
+change to a list or map they hold, a value put in place of a key's included, and the
+events it raised) is undone, even when its caller handles the failure, together with the
+work of its arguments. Its `defer`s ran, and their changes
 are undone with the rest.
 
 ```patina

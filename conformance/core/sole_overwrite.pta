@@ -1,0 +1,25 @@
+// A unique value is never lost: writing a `sole` struct into a map's entry that
+// already holds one faults at the line, as an amount does (Q8), and the run is
+// undone. Check with `contains`, or `remove` the old value first.
+// run: call Booth.go
+
+sole struct Ticket {
+    seat: int
+}
+
+actor Booth {
+    var sold: [int: Ticket] = [:]
+
+    on start {
+        sold[4] = Ticket(seat: 4)
+    }
+
+    fn go() -> int {
+        let old = sold.remove(4) ?? return -1
+        print("seat {old.seat} taken back")
+        old.destroy()
+        sold[4] = Ticket(seat: 40)
+        sold[4] = Ticket(seat: 41)
+        return 1
+    }
+}
