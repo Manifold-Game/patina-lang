@@ -1,4 +1,5 @@
-//! The language reference (`docs/reference/`), held to the compiler on the toy host.
+//! The language reference (`docs/reference/`) and the book (`docs/book/`), held to the
+//! compiler on the toy host.
 //!
 //! - **Every example compiles.** Each ```` ```patina ```` block on a reference page is a
 //!   whole script, built through every stage, the link included, against the toy
@@ -406,22 +407,32 @@ fn has_word(text: &str, word: &str) -> bool {
     })
 }
 
-/// Every page of the reference, by its path under `docs/reference/`.
+/// Every page of the reference, by its path under `docs/reference/`, then every page of
+/// the book (`docs/book/`), by its path there behind `book/`: the book's examples are
+/// held to the compiler the same way.
 fn pages() -> Vec<(String, String)> {
     let mut out = Vec::new();
-    let mut stack = vec![reference()];
-    while let Some(dir) = stack.pop() {
-        for e in std::fs::read_dir(&dir).expect("docs/reference").flatten() {
-            let p = e.path();
-            if p.is_dir() {
-                stack.push(p);
-            } else if p.extension().is_some_and(|x| x == "md") {
-                let rel = p
-                    .strip_prefix(reference())
-                    .unwrap()
-                    .to_string_lossy()
-                    .replace('\\', "/");
-                out.push((rel, std::fs::read_to_string(&p).unwrap()));
+    for (top, prefix) in [(reference(), ""), (root().join("docs/book"), "book/")] {
+        if !top.is_dir() {
+            continue;
+        }
+        let mut stack = vec![top.clone()];
+        while let Some(dir) = stack.pop() {
+            for e in std::fs::read_dir(&dir).expect("a docs folder").flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    stack.push(p);
+                } else if p.extension().is_some_and(|x| x == "md") {
+                    let rel = p
+                        .strip_prefix(&top)
+                        .unwrap()
+                        .to_string_lossy()
+                        .replace('\\', "/");
+                    out.push((
+                        format!("{prefix}{rel}"),
+                        std::fs::read_to_string(&p).unwrap(),
+                    ));
+                }
             }
         }
     }
