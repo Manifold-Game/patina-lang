@@ -5,9 +5,7 @@ pick up as GDScript while reading like Rust, to compile to WebAssembly, and to a
 edits to a running game the moment you save. The compiler knows no engine: a host
 describes itself in data, and the compiler builds against that description.
 
-> **Patina is a working name.** It has not been cleared as a trademark, so keep this
-> repository private and don't announce the name before legal review. Use `patina-lang`
-> for package and crate names.
+Packages and crates are named `patina-lang`.
 
 ## A taste
 
