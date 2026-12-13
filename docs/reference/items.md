@@ -71,7 +71,7 @@ actor Sprinkler {
 ### State: `var`
 
 `var name = value` declares state: it changes while the host runs and is kept with the
-copy. A var's starting value is a literal: a number, a quantity, a bool, text, an enum
+copy. A var's starting value is written out: a number, a quantity, a bool, text, an enum
 case, `none`, `[]` or `[:]` (P0409); a var that starts `none` or empty says its type
 (`var target: int? = none`).
 
@@ -203,7 +203,10 @@ A struct is plain data: named fields, each with a type and, optionally, a defaul
 or the end of the line parts them, so a short struct fits on one line
 (`struct Pos { x: int, y: int }`). It is built by labelling every field
 (`Listing(seller: "ada", price: 5)`), and a local with a field's name is written once
-(`Listing(seller, price)`). A struct is a value, compared field by field with `==`.
+(`Listing(seller, price)`). A struct is a value, compared field by field with `==`, and
+changed whole: a field isn't assigned on its own (`l.price = 5` is P0310), so code
+builds a new value and assigns that
+(`l = Listing(seller: l.seller, price: 5, fee: l.fee)`).
 A field's type is its values' type: a range is a setting's type only (P0933). This
 compiler can't yet hold a field that is a list of lists or a list of optionals, or a
 case's value that is a list or a map; each is refused at the field (P0201).

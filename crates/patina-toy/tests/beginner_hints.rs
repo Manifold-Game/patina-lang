@@ -290,6 +290,6 @@ fn a_loop_that_never_waits_offers_both_fixes() {
     let said = lines(&script);
     assert_eq!(
         said[0],
-        "P0821 This loop never waits, so it would run forever in one tick. | help: If the loop should change `fuel`, change it inside the loop, as in `fuel -= 1`. If it waits for something else to change it, use `wait until fuel <= 0`: it pauses until then, and the rest of the world carries on meanwhile."
+        "P0821 This loop never waits, so it would run forever in one tick. | help: if the loop should change `fuel`, change it inside the loop, as in `fuel -= 1`; if it waits for something else to change it, use `wait until fuel <= 0`, which pauses until then while the rest of the world carries on"
     );
 }

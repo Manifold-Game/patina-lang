@@ -128,7 +128,7 @@ fn failed(path: &Path, e: &std::io::Error) -> String {
 /// Every `.pta` under `dir`, by its path from `root`, in order.
 fn scripts(root: &Path, dir: &Path, out: &mut Vec<(String, String)>) -> Result<(), String> {
     let mut entries: Vec<PathBuf> = std::fs::read_dir(dir)
-        .map_err(|e| failed(&dir, &e))?
+        .map_err(|e| failed(dir, &e))?
         .filter_map(|e| e.ok().map(|e| e.path()))
         .collect();
     entries.sort();

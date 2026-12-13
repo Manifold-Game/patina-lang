@@ -195,11 +195,13 @@ actor Lookout {
 
 ```text
 scripts/lookout.pta:2:16 P0412 `best` starts as `none`, so say what it holds otherwise
+  help: give it a type, `var best: Type? = none`, with `Type` what it holds when it isn't `none`, such as `int`
 ```
 
-A help line follows, with an example that uses other names. Lesson 4 said a box keeps
-the type of its first value. None has no type of its own, so Patina asks you to write
-one: `var best: int? = none`.
+Lesson 4 said a box keeps the type of its first value. None has no type of its own, so
+Patina asks you to write one. Nothing in this script puts a value in `best` yet, so the
+help can't tell which type you mean: `Type` is for you to fill in. For a count of ships,
+that is `var best: int? = none`.
 
 ## Leaving early when there is nothing
 

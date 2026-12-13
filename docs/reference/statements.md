@@ -29,9 +29,11 @@ actor Scorer {
 `place = value` replaces what a place holds; `+=`, `-=`, `*=` and `/=` change it by a
 value. There is no `++` or `--`. In `x op= e`, `e` is worked out first, then `x` is read
 and changed. A place is a local declared with `var`, one of the unit's own vars, a
-struct's field in one of those, a list's item (`xs[i]`) or a map's entry (`m[k]`,
-`m[k, or: 0]`); anything else is P0310. `x /= 2` on an `int` is an error: use
-`x = x div 2` (P0304).
+list's item (`xs[i]`) or a map's entry (`m[k]`, `m[k, or: 0]`); anything else is P0310.
+A struct's field is not a place: `pet.hunger += 1` is P0310, and the struct is changed
+whole, `pet = Pet(name: pet.name, hunger: pet.hunger + 1)`
+([Structs](items.md#structs)). `x /= 2` on an `int` is an error: use `x = x div 2`
+(P0304).
 
 ## `if`
 

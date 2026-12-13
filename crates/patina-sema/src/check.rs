@@ -144,6 +144,7 @@ pub fn check_body(cx: CheckCx<'_>, unit: usize, body: BodySyntax<'_>) -> Checked
         unwrapping: Vec::new(),
         closure_waits: false,
         loops: 0,
+        loop_lists: Vec::new(),
         context_loops: 0,
         map_ok: false,
         member_mod: None,
@@ -810,6 +811,9 @@ struct Cx<'a> {
     /// How many loops the code being checked is inside, within its own body (a
     /// `defer` starts again from none): where `break` and `continue` may stand [M8].
     loops: u32,
+    /// Each loop's item over a list, and the list as written (`for pet in pets`):
+    /// where P0310's help says to put a changed struct back.
+    loop_lists: Vec<(LocalId, String)>,
     /// Inside a context block: how many loops were around the block.
     context_loops: u32,
     /// The next expression checked is where a map may stand: what it is asked of,
@@ -1277,6 +1281,71 @@ fn node_text(e: ast::Expr<'_>) -> String {
     e.0.text().trim().to_string()
 }
 
+/// The values given to `print` as one string, for P0221's help: a string written
+/// out as its words, any other value in `{…}`, all joined by spaces
+/// (`print(name, "is here")` is `{name} is here`).
+fn one_string(args: &[ast::Arg<'_>]) -> String {
+    let parts: Vec<String> = args
+        .iter()
+        .filter_map(|a| a.value().map(node_text))
+        .map(|v| {
+            match v
+                .strip_prefix('"')
+                .and_then(|s| s.strip_suffix('"'))
+                .filter(|s| !s.contains('"'))
+            {
+                Some(words) => words.to_string(),
+                None => format!("{{{v}}}"),
+            }
+        })
+        .collect();
+    if parts.is_empty() {
+        "…".to_string()
+    } else {
+        parts.join(" ")
+    }
+}
+
+/// P0710: `left ?? right` where `left` always has a value, so `right` is never
+/// needed.
+fn never_needed(at: TextRange, left: &str, right: &str, never: &str) -> Diagnostic {
+    Diagnostic::error(
+        "P0710",
+        at,
+        format!("`{left}` always has a value, so `?? {right}` {never}"),
+    )
+    .help(format!("leave out `?? {right}`: `{left}` is enough"))
+}
+
+/// What P0328 says of a value `{…}` can't show, written `written`, and how to show
+/// it: a bool by words the code chooses with it (never shown as `true` or `false`,
+/// for any reader [C11; the owner's decision, 2026-12-04]), the rest by its parts.
+fn not_shown(ty: Ty, what: &str, written: &str) -> (String, String) {
+    let message = format!("text can't show `{written}`, which is {what}");
+    let help = match ty {
+        Ty::Bool => {
+            return (
+                format!("text can't show `{written}`, which is a bool: choose words for it"),
+                format!(
+                    "an `if` picks them, `if {written} {{ \"yes\" }} else {{ \"no\" }}`, in a `let` or right inside the `{{…}}`"
+                ),
+            );
+        }
+        Ty::List(_) => {
+            format!("show its items one at a time: `for item in {written} {{ … }}`")
+        }
+        Ty::Opt(_) => {
+            format!("say what to show when it is `none`: `{written} ?? …`")
+        }
+        Ty::Struct(s) => match s.fields.first() {
+            Some((f, _)) => format!("show its fields one at a time, such as `{written}.{f}`"),
+            None => "show its fields one at a time".to_string(),
+        },
+        _ => "show the parts of it that text can show".to_string(),
+    };
+    (message, help)
+}
+
 /// Where an assignment to a `pub var` of another unit of the mod goes: the
 /// entity it is on (none for a needed unit, on this one), the unit, and
 /// the var [C3].
@@ -1471,6 +1540,17 @@ impl Cx<'_> {
 
     fn a(&self, ty: Ty) -> String {
         ty.a_named(&self.cx)
+    }
+
+    /// The name a value is read by, when it is a local, a var or a setting of the
+    /// unit: for a help line in the reader's own words (`name.length`).
+    fn written_name(&self, e: &Expr) -> Option<String> {
+        match e.kind {
+            ExprKind::Local(id) => self.locals.get(id.0 as usize).map(|l| l.name.clone()),
+            ExprKind::Var(i) => self.unit.vars.get(i).map(|v| v.name.clone()),
+            ExprKind::Setting(i) => self.unit.settings.get(i).map(|s| s.name.clone()),
+            _ => None,
+        }
     }
 
     /// A one-line function's body, `=> value`: the value is what the function gives
@@ -1744,7 +1824,7 @@ impl Cx<'_> {
                 if let Some(st) = self.foreign_assign(place_expr, a.value(), range) {
                     return st;
                 }
-                self.place(place_expr)?
+                self.place(place_expr, Some((op_tok.text.as_str(), a.value())))?
             }
         };
         if self.effect(
@@ -2186,28 +2266,26 @@ impl Cx<'_> {
                     at,
                     "This loop never waits, so it would run forever in one tick.",
                 );
-                let wait = until.as_ref().map(|until| {
-                    format!(
-                        "use `wait until {until}`: it pauses until then, and the rest of the world carries on meanwhile."
-                    )
-                });
+                // Both fixes, each in the loop's own words: change what the
+                // condition reads inside the loop, or wait for something else to.
                 let change = read.as_ref().map(|(name, ty)| match ty {
                     Ty::Int => format!(
-                        "If the loop should change `{name}`, change it inside the loop, as in `{name} -= 1`."
+                        "if the loop should change `{name}`, change it inside the loop, as in `{name} -= 1`"
                     ),
-                    _ => format!("If the loop should change `{name}`, change it inside the loop."),
+                    _ => format!("if the loop should change `{name}`, change it inside the loop"),
+                });
+                let wait = until.as_ref().map(|until| {
+                    format!(
+                        "use `wait until {until}`, which pauses until then while the rest of the world carries on"
+                    )
                 });
                 match (change, wait) {
                     (Some(change), Some(wait)) => {
                         d = d.help(format!(
-                            "{change} If it waits for something else to change it, {wait}"
+                            "{change}; if it waits for something else to change it, {wait}"
                         ));
                     }
-                    (None, Some(wait)) => {
-                        let mut w = wait;
-                        w.replace_range(..1, "U");
-                        d = d.help(w);
-                    }
+                    (None, Some(wait)) => d = d.help(wait),
                     (Some(change), None) => d = d.help(change),
                     (None, None) => {}
                 }
@@ -2517,6 +2595,9 @@ impl Cx<'_> {
                 };
                 self.scopes.push(Vec::new());
                 let (local, thing) = self.loop_local(f, name, item);
+                if let AK::Name(list_name) = l.kind() {
+                    self.loop_lists.push((local, list_name.text.clone()));
+                }
                 // What a query for a unit found has that unit, however
                 // the list came here; and what the loop's filter says each item it
                 // runs for has [M8].
@@ -3815,8 +3896,14 @@ impl Cx<'_> {
         ty
     }
 
-    /// An assignable place: its id, type and name.
-    fn place(&mut self, e: ast::Expr<'_>) -> Option<(Place, Ty, String)> {
+    /// An assignable place: its id, type and name. `change` is the assignment's
+    /// operator and value, when the place is an assignment's, for the help of an
+    /// assignment to a struct's field (P0310).
+    fn place(
+        &mut self,
+        e: ast::Expr<'_>,
+        change: Option<(&str, Option<ast::Expr<'_>>)>,
+    ) -> Option<(Place, Ty, String)> {
         // `base.field`: the host's own place, or its refusal, first
         // ([`crate::dialect::Dialect::place`]).
         if let AK::Field {
@@ -3908,16 +3995,106 @@ impl Cx<'_> {
                 None
             }
             _ => {
-                self.report(diag(|| {
+                let d = self.struct_field_change(e, change).unwrap_or_else(|| {
                     Diagnostic::error(
                         "P0310",
                         e.range(),
                         "only a local or a member can be assigned to",
                     )
-                }));
+                });
+                self.report(diag(|| d));
                 None
             }
         }
+    }
+
+    /// P0310 for `pet.hunger += 1`: a struct's field isn't a place of its own, so
+    /// the help builds the new value whole, with the reader's names. `None` when
+    /// `e` isn't a field of a struct a name holds.
+    #[inline(never)]
+    fn struct_field_change(
+        &mut self,
+        e: ast::Expr<'_>,
+        change: Option<(&str, Option<ast::Expr<'_>>)>,
+    ) -> Option<Diagnostic> {
+        let AK::Field {
+            base: Some(base),
+            name: Some(field),
+        } = e.kind()
+        else {
+            return None;
+        };
+        let AK::Name(b) = base.kind() else {
+            return None;
+        };
+        let (ty, mutable, local) = match self.lookup(&b.text) {
+            Some(id) => {
+                let l = &self.locals[id.0 as usize];
+                (l.ty, l.mutable, Some(id))
+            }
+            None => {
+                let (_, v) = self.unit.var(&b.text)?;
+                (self.var_ty(v), true, None)
+            }
+        };
+        let Ty::Struct(s) = ty else {
+            return None;
+        };
+        let changed = field.text.as_str();
+        s.field(changed)?;
+        let (base_name, struct_name) = (b.text.as_str(), s.name.as_str());
+        let new_value = match change {
+            Some((op, Some(v))) => {
+                let v = node_text(v);
+                match op.strip_suffix('=').filter(|o| !o.is_empty()) {
+                    Some(o) => format!("{base_name}.{changed} {o} {v}"),
+                    None => v,
+                }
+            }
+            _ => "…".to_string(),
+        };
+        let fields: Vec<String> = if s.fields.len() <= 4 {
+            s.fields
+                .iter()
+                .map(|(f, _)| {
+                    if f == changed {
+                        format!("{f}: {new_value}")
+                    } else {
+                        format!("{f}: {base_name}.{f}")
+                    }
+                })
+                .collect()
+        } else {
+            vec![format!("{changed}: {new_value}"), "…".to_string()]
+        };
+        let built = format!("{struct_name}({})", fields.join(", "));
+        let list = local.and_then(|id| {
+            self.loop_lists
+                .iter()
+                .find(|(l, _)| *l == id)
+                .map(|(_, list)| list.clone())
+        });
+        let help = match (mutable, list) {
+            (true, _) => {
+                format!("build a new `{struct_name}` and assign it whole: `{base_name} = {built}`")
+            }
+            (false, Some(list)) => format!(
+                "`{base_name}` is a copy of an item of `{list}`: loop over the places instead, `for i in 0 until {list}.count`, and put a new `{struct_name}` in each, `{list}[i] = {built}`"
+            ),
+            (false, None) => {
+                format!("build a new `{struct_name}`, `{built}`, and keep it in a `var`")
+            }
+        };
+        Some(
+            Diagnostic::error(
+                "P0310",
+                e.range(),
+                format!(
+                    "`{base_name}.{changed}` can't be changed on its own: a struct is changed whole"
+                ),
+            )
+            .help(help),
+        )
     }
 
     /// What the host's dialect makes of an assignment to `base.field`
@@ -5133,12 +5310,9 @@ impl Cx<'_> {
         }
         if self.fails_of(&x).is_none() {
             if !x.ty.is_error() {
+                let (left, right) = (node_text(lhs), node_text(rhs));
                 self.report(diag(|| {
-                    Diagnostic::error(
-                        "P0710",
-                        op.range,
-                        "`??` gives a value when the left side fails, but it can't fail",
-                    )
+                    never_needed(op.range, &left, &right, "is never used")
                 }));
             }
             return x;
@@ -5169,13 +5343,17 @@ impl Cx<'_> {
         let x = self.handled(lhs);
         let optional = x.ty.inner().filter(|_| self.fails_of(&x).is_none());
         if optional.is_none() && self.fails_of(&x).is_none() && !x.ty.is_error() {
-            self.report(diag(|| {
-                Diagnostic::error(
-                    "P0710",
-                    op.range,
-                    "`??` takes the way out when the left side fails, but it can't fail",
-                )
-            }));
+            let left = node_text(lhs);
+            let right = match exit {
+                ast::ArmBody::Expr(e) => e.0.text(),
+                ast::ArmBody::Block(b) => b.syntax().text(),
+                ast::ArmBody::Return(r) => r.0.text(),
+                ast::ArmBody::Fail(f) => f.0.text(),
+                ast::ArmBody::Continue(c) => c.0.text(),
+                ast::ArmBody::Break(b) => b.0.text(),
+            };
+            let right = right.trim().to_string();
+            self.report(diag(|| never_needed(op.range, &left, &right, "never runs")));
         }
         let exit = match exit {
             ast::ArmBody::Return(r) => self.stmt(AS::Return(r)),
@@ -5235,14 +5413,8 @@ impl Cx<'_> {
                 self.direction(n, range)
             }
             _ => {
-                self.report(diag(|| {
-                    Diagnostic::error(
-                        "P0209",
-                        n.range,
-                        format!("`.{}` doesn't say which enum it comes from", n.text),
-                    )
-                    .help("write the enum's name before it, or use it where the type is known")
-                }));
+                let d = crate::items::bare_case(self.cx.prelude, &n.text, n.range);
+                self.report(diag(|| d));
                 error_expr(range)
             }
         }
@@ -7639,12 +7811,17 @@ impl Cx<'_> {
             self.args_alone(call);
             return error_expr(range);
         }
+        let own = self.written_name(&receiver);
         if op.is_property() {
             if let Some(args) = call {
                 let at = n.range;
+                let help = match &own {
+                    Some(r) => format!("write `{r}.{name}`, without `()`"),
+                    None => format!("write `{name}` without `()`"),
+                };
                 self.report(diag(|| {
                     Diagnostic::error("P0224", at, format!("`{name}` is read, not called"))
-                        .help(format!("write `key.{name}`, without `()`"))
+                        .help(help)
                 }));
                 self.args_alone(Some(args));
             }
@@ -7663,10 +7840,11 @@ impl Cx<'_> {
                 range,
             };
         }
+        let r = own.as_deref().unwrap_or("words");
         let example = match op {
-            StrOp::Split => "key.split(by: \"/\")".to_string(),
-            StrOp::First | StrOp::Last => format!("name.{name}(3)"),
-            _ => format!("key.{name}(\"{{quest}}/\")"),
+            StrOp::Split => format!("{r}.split(by: \"/\")"),
+            StrOp::First | StrOp::Last => format!("{r}.{name}(3)"),
+            _ => format!("{r}.{name}(\"…\")"),
         };
         let Some(args) = call else {
             let at = n.range;
@@ -7790,7 +7968,15 @@ impl Cx<'_> {
             return error_expr(range);
         }
         let Some(v) = value else {
-            let msg = format!("`{name}` takes one string to write: `print(\"{{count}} left\")`");
+            let call = if level == 0 {
+                "print".to_string()
+            } else {
+                format!("print.{name}")
+            };
+            let msg = format!(
+                "`{call}` takes one string, with the values in it: `{call}(\"{}\")`",
+                one_string(args)
+            );
             self.report(diag(|| Diagnostic::error("P0221", range, msg)));
             self.args_alone(Some(args));
             return error_expr(range);
@@ -12916,14 +13102,8 @@ impl Cx<'_> {
         match expected.map(|t| t.inner().unwrap_or(t)) {
             Some(ty @ Ty::Payload(_)) => self.case_value(ty, n, Some(args), range),
             _ => {
-                self.report(diag(|| {
-                    Diagnostic::error(
-                        "P0209",
-                        n.range,
-                        format!("`.{}` doesn't say which enum it comes from", n.text),
-                    )
-                    .help("write the enum's name before it, or use it where the type is known")
-                }));
+                let d = crate::items::bare_case(self.cx.prelude, &n.text, n.range);
+                self.report(diag(|| d));
                 for a in args {
                     if let Some(v) = a.value() {
                         self.expr(v, None);
@@ -13668,7 +13848,7 @@ impl Cx<'_> {
         value: Option<ast::Expr<'_>>,
         range: TextRange,
     ) -> Option<Stmt> {
-        let (place, ty, name) = self.place(base)?;
+        let (place, ty, name) = self.place(base, None)?;
         let item = ty.item()?;
         let read = Expr {
             kind: match place {
@@ -13765,14 +13945,34 @@ impl Cx<'_> {
             _ => at_arg.is_some() && args.len() == 1,
         };
         if !shape_ok {
-            let help = if edit == ListEdit::Insert {
-                "as in `queue.insert(next, at: 0)`"
-            } else {
-                "as in `queue.remove(at: 0)`: a list's items go by their place"
+            // Said with the reader's own list and values: `items.remove(at: 1)`.
+            let list_name = match &place {
+                Place::Local(id) => self.locals[id.0 as usize].name.clone(),
+                Place::Var(i) => self
+                    .unit
+                    .vars
+                    .get(*i)
+                    .map_or("list", |v| &v.name)
+                    .to_string(),
+                Place::Host(_) => "list".to_string(),
             };
-            self.report(diag(|| {
-                Diagnostic::error("P0206", range, format!("{what} takes {help}"))
-            }));
+            let values: Vec<String> = args
+                .iter()
+                .filter_map(|a| a.value().map(node_text))
+                .collect();
+            let message = if edit == ListEdit::Insert {
+                let given = values.first().map_or("…", String::as_str);
+                let at = values.get(1).map_or("0", String::as_str);
+                format!(
+                    "`insert` takes the item, then its place labelled `at:`: `{list_name}.insert({given}, at: {at})`"
+                )
+            } else {
+                let at = values.first().map_or("0", String::as_str);
+                format!(
+                    "`remove` takes the item's place, labelled `at:`: `{list_name}.remove(at: {at})`"
+                )
+            };
+            self.report(diag(|| Diagnostic::error("P0206", range, message)));
             self.args_alone(Some(args));
             return error_expr(range);
         }
@@ -16474,7 +16674,7 @@ impl Cx<'_> {
                 ast::TextPart::Lit(s) => parts.push(InterpPart::Lit(s)),
                 ast::TextPart::Interp { value: Some(e), .. } => {
                     let x = Box::new(self.expr(e, None));
-                    let shown = self.shown(x, string);
+                    let shown = self.shown(x, string, &node_text(e));
                     // A quantity in text for each reader: its number, written for
                     // the reader, then its unit as the language writes it, never
                     // converted [C11; the owner's decision, 2026-12-04].
@@ -16498,7 +16698,7 @@ impl Cx<'_> {
     /// (`"{task.kind}"` is `"Collect"`), the value's identity in the data's own form
     /// [rung 13, after stage 6].
     #[inline(never)]
-    fn shown(&mut self, x: Box<Expr>, string: bool) -> Expr {
+    fn shown(&mut self, x: Box<Expr>, string: bool, written: &str) -> Expr {
         // Text for each reader [C11; screens-text-1]: a float, a time (a span), a
         // moment and an action's binding are written on the reader's machine; text
         // is never taken into a `string`.
@@ -16587,29 +16787,9 @@ impl Cx<'_> {
             }
             other => {
                 let what = self.a(other);
-                // A bool is never shown in text, for any reader: the code chooses
-                // the words [C11; the owner's decision, 2026-12-04].
-                let help = match other {
-                    Ty::Bool => {
-                        "a yes or no is never shown in text, so each reader reads words the mod chose (the owner's decision of 2026-12-04, decisions.md): choose them with the value, `if x { \"open\" } else { \"shut\" }`"
-                    }
-                    _ => "show the parts of it that text takes",
-                };
+                let (message, help) = not_shown(other, &what, written);
                 self.report(diag(|| {
-                    Diagnostic::error(
-                        "P0328",
-                        x.range,
-                        if self.cx.prelude.text_per_reader && !string {
-                            format!(
-                                "text shows ints, floats, quantities, strings, text, enum cases, angles, moments, times of day and actions, but this is {what}"
-                            )
-                        } else {
-                            format!(
-                                "text shows ints, floats, quantities, strings, enum cases, angles, moments and times of day, but this is {what}"
-                            )
-                        },
-                    )
-                    .help(help)
+                    Diagnostic::error("P0328", x.range, message).help(help)
                 }));
                 *x
             }

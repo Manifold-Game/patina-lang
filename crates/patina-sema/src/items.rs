@@ -2443,7 +2443,13 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                         sig.misnamed.extend(v.meant_names());
                         None
                     } else {
-                        var_sig(v, cx, sig.local_side.is_some(), &mut out.diagnostics)
+                        var_sig(
+                            v,
+                            &members,
+                            cx,
+                            sig.local_side.is_some(),
+                            &mut out.diagnostics,
+                        )
                     };
                     let broken = match read {
                         Some(var) => {
@@ -2547,7 +2553,10 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                                             pn.range,
                                             format!("`{}` needs a type", pn.text),
                                         )
-                                        .help("an event says what each value it carries is: `by: Entity`"),
+                                        .help(format!(
+                                            "write the type of value it carries after a colon, such as `{}: int`",
+                                            pn.text
+                                        )),
                                     );
                                     None
                                 }
@@ -4922,7 +4931,7 @@ fn type_name_check(kind: &str, name: &SyntaxToken, diags: &mut Vec<Diagnostic>) 
             name.range,
             format!("{kind} names are Capitalized: `{}`", name.text),
         )
-        .help("types and the declarations that make them start with a capital letter; values, fields and functions with a small one")
+        .help("start it with a capital letter: only values, fields and functions start with a small one")
         .fix(format!("rename it `{fixed}`"), name.range, fixed),
     );
 }
@@ -5022,20 +5031,24 @@ fn broken(node: &SyntaxNode) -> bool {
 
 /// A var's signature. `client`: the unit is a `client component`, whose vars
 /// are each machine's own (a cue may be kept in one) [P6; tags-and-cues].
+/// A var's signature. `members` are its unit's, whose code a help line reads for
+/// what the var holds (P0412).
 fn var_sig(
     v: ast::VarMember<'_>,
+    members: &[Member<'_>],
     cx: &ItemCx<'_>,
     local_side: bool,
     diags: &mut Vec<Diagnostic>,
 ) -> Option<VarSig> {
     if broken(v.syntax()) {
-        return var_sig_in(v, cx, local_side, &mut Vec::new());
+        return var_sig_in(v, members, cx, local_side, &mut Vec::new());
     }
-    var_sig_in(v, cx, local_side, diags)
+    var_sig_in(v, members, cx, local_side, diags)
 }
 
 fn var_sig_in(
     v: ast::VarMember<'_>,
+    members: &[Member<'_>],
     cx: &ItemCx<'_>,
     local_side: bool,
     diags: &mut Vec<Diagnostic>,
@@ -5265,7 +5278,7 @@ fn var_sig_in(
     }
     let init = v
         .init()
-        .and_then(|e| var_init(e, &name.text, declared.map(|d| d.0), cx, diags));
+        .and_then(|e| var_init(e, &name.text, declared.map(|d| d.0), members, cx, diags));
     let (ty, init) = match (declared, init) {
         (Some((ty, _)), Some((value, vty, range))) => match fit(value, vty, ty) {
             Some((value, _)) => (ty, value),
@@ -5319,6 +5332,7 @@ fn var_sig_in(
         }
         (None, Some((value, vty, range))) => {
             if vty == Ty::None {
+                let held = put_in(members, &name.text, false, cx.prelude);
                 diags.push(
                     Diagnostic::error(
                         "P0412",
@@ -5328,7 +5342,13 @@ fn var_sig_in(
                             name.text
                         ),
                     )
-                    .help("give it a type: `var rounds: Task? = none`"),
+                    .help(match held {
+                        Some(ty) => format!("give it a type: `var {}: {ty}? = none`", name.text),
+                        None => format!(
+                            "give it a type, `var {}: Type? = none`, with `Type` what it holds when it isn't `none`, such as `int`",
+                            name.text
+                        ),
+                    }),
                 );
                 return None;
             }
@@ -5679,6 +5699,7 @@ fn var_init(
     e: ast::Expr<'_>,
     var: &str,
     want: Option<Ty>,
+    members: &[Member<'_>],
     cx: &ItemCx<'_>,
     diags: &mut Vec<Diagnostic>,
 ) -> Option<(Const, Ty, TextRange)> {
@@ -5712,22 +5733,31 @@ fn var_init(
                         Diagnostic::error(
                             "P0409",
                             x.range(),
-                            "a list's starting items are values written out in this compiler",
+                            "a list's starting items must be written out: numbers, strings, bools or enum cases",
                         )
-                        .help("numbers, strings, bools or enum cases; add the rest in code"),
+                        .help(format!(
+                            "leave it out here, and add it in `on start`: `{var}.add({})`",
+                            x.0.text().trim()
+                        )),
                     );
                     return None;
                 }
             }
         }
         let Some(item) = item else {
+            let held = put_in(members, var, true, cx.prelude);
             diags.push(
                 Diagnostic::error(
                     "P0412",
                     e.range(),
                     format!("`{var}` starts empty, so say what it holds"),
                 )
-                .help("give it a type: `var names: [string] = []`"),
+                .help(match held {
+                    Some(ty) => format!("give it a type: `var {var}: [{ty}] = []`"),
+                    None => format!(
+                        "give it a type, `var {var}: [Type] = []`, with `Type` what each item is, such as `string`"
+                    ),
+                }),
             );
             return None;
         };
@@ -5739,43 +5769,144 @@ fn var_init(
         Written::BareCase(case, case_range) => {
             // The enum that has the case is the one meant: the help names it.
             let owner = cx.prelude.enums.iter().find(|en| en.cases.contains(&case));
-            let mut d = Diagnostic::error(
-                "P0209",
-                case_range,
-                format!("`.{case}` doesn't say which enum it comes from."),
+            let Some(en) = owner else {
+                diags.push(bare_case(cx.prelude, &case, case_range));
+                return None;
+            };
+            let full = format!("{}.{}", en.name, case);
+            let at = en.cases.iter().position(|c| *c == case).unwrap_or(0);
+            let other = en
+                .cases
+                .get(at + 1)
+                .or_else(|| en.cases.first())
+                .cloned()
+                .unwrap_or_default();
+            diags.push(
+                Diagnostic::error(
+                    "P0209",
+                    case_range,
+                    format!("`.{case}` doesn't say which enum it comes from"),
+                )
+                .help(format!(
+                    "name the enum in a starting value, `{full}`; after that, `{var} = .{other}` is enough"
+                ))
+                .fix(format!("Write {full}"), e.range(), full.clone()),
             );
-            if let Some(en) = owner {
-                let full = format!("{}.{}", en.name, case);
-                let at = en.cases.iter().position(|c| *c == case).unwrap_or(0);
-                let other = en
-                    .cases
-                    .get(at + 1)
-                    .or_else(|| en.cases.first())
-                    .cloned()
-                    .unwrap_or_default();
-                d = d
-                    .help(format!(
-                        "`{var}` gets its type from its starting value, so the starting value has to name it: `{full}`. After that, `.{other}` works anywhere `{var}` is used."
-                    ))
-                    .fix(format!("Write {full}"), e.range(), full.clone());
-            } else {
-                d = d.help("write the enum's name before it: `Phase.waiting`");
-            }
-            diags.push(d);
             None
         }
         Written::Not => {
+            let value = e.0.text().trim().to_string();
+            // A struct built by a call has no value written out: it starts as
+            // `none`, with its type written.
+            let built = match (want, e.kind()) {
+                (Some(Ty::Struct(s)), _) => Some(s.name.clone()),
+                (
+                    _,
+                    ExprKind::Call {
+                        callee: Some(c), ..
+                    },
+                ) => match c.kind() {
+                    ExprKind::Name(n) if matches!(cx.prelude.ty(&n.text), Some(Ty::Struct(_))) => {
+                        Some(n.text.clone())
+                    }
+                    _ => None,
+                },
+                _ => None,
+            };
+            let help = match built {
+                Some(s) => format!(
+                    "start it as `none`, `var {var}: {s}? = none`, and set it in `on start`: `{var} = {value}`"
+                ),
+                None => format!(
+                    "start it at a plain value, and set it in `on start`: `{var} = {value}`"
+                ),
+            };
             diags.push(
                 Diagnostic::error(
                     "P0409",
                     e.range(),
-                    "a starting value must be a literal in this compiler",
+                    format!(
+                        "`{var}` must start at a value written out, such as a number, a string, `true`, `[]` or `none`"
+                    ),
                 )
-                .help("write the value itself, such as `0`, `true` or `\"\"`"),
+                .help(help),
             );
             None
         }
     }
+}
+
+/// What the unit's code puts in the var `var` (`best = 3`), or adds to it when
+/// `list` (`items.add("rope")`), when that is a value written out: its type's
+/// name, for P0412's help.
+fn put_in(members: &[Member<'_>], var: &str, list: bool, prelude: &HostPrelude) -> Option<String> {
+    let is_var = |e: Option<ast::Expr<'_>>| matches!(e.map(|e| e.kind()), Some(ExprKind::Name(n)) if n.text == var);
+    for m in members {
+        let node = match m {
+            Member::Handler(h) => h.syntax(),
+            Member::Fn(f) => f.syntax(),
+            _ => continue,
+        };
+        for n in node.descendants() {
+            let value = if list {
+                let Some(e) = ast::Expr::cast(n) else {
+                    continue;
+                };
+                match e.kind() {
+                    ExprKind::Call {
+                        callee: Some(c),
+                        args,
+                    } => match c.kind() {
+                        ExprKind::Field {
+                            base,
+                            name: Some(f),
+                        } if f.text == "add" && is_var(base) => {
+                            args.first().and_then(|a| a.value())
+                        }
+                        _ => None,
+                    },
+                    _ => None,
+                }
+            } else {
+                let Some(a) = ast::AssignStmt::cast(n) else {
+                    continue;
+                };
+                if !is_var(a.place()) || a.op().is_none_or(|o| o.text != "=") {
+                    continue;
+                }
+                a.value()
+            };
+            let Some(value) = value else { continue };
+            if let Written::Value(_, ty, _) = written(value, None, prelude, &mut Vec::new())
+                && ty != Ty::None
+            {
+                return Some(type_name(prelude, ty));
+            }
+        }
+    }
+    None
+}
+
+/// P0209 for a bare `.case` where nothing says its enum: the help names the enums
+/// that have the case.
+pub(crate) fn bare_case(prelude: &HostPrelude, case: &str, at: TextRange) -> Diagnostic {
+    let owners: Vec<String> = prelude
+        .enums
+        .iter()
+        .filter(|en| en.cases.iter().any(|c| c == case))
+        .map(|en| format!("`{}.{case}`", en.name))
+        .collect();
+    let help = match owners.as_slice() {
+        [] => format!("write the enum's name before it: `Name.{case}`"),
+        [one] => format!("write the enum's name before it: {one}"),
+        many => format!("write the enum's name before it: {}", many.join(" or ")),
+    };
+    Diagnostic::error(
+        "P0209",
+        at,
+        format!("`.{case}` doesn't say which enum it comes from"),
+    )
+    .help(help)
 }
 
 /// What a value written in a declaration is: a var's start, a setting's or a
@@ -6204,14 +6335,7 @@ fn case_value_written(
         },
         Written::Reported => None,
         Written::BareCase(case, range) => {
-            diags.push(
-                Diagnostic::error(
-                    "P0209",
-                    range,
-                    format!("`.{case}` doesn't say which enum it comes from."),
-                )
-                .help("write the enum's name before it: `Phase.waiting`"),
-            );
+            diags.push(bare_case(prelude, &case, range));
             None
         }
         Written::Not => {
@@ -6319,6 +6443,7 @@ fn tooltip(src: &str, node: &SyntaxNode) -> Option<String> {
 /// refused with words.
 fn list_setting_type(
     t: ast::TypeRef<'_>,
+    setting: &str,
     cx: &ItemCx<'_>,
     diags: &mut Vec<Diagnostic>,
 ) -> Option<Ty> {
@@ -6327,16 +6452,57 @@ fn list_setting_type(
     if list_item_written(*item) {
         return Some(ty);
     }
-    let what = a_type(cx.prelude, *item);
-    diags.push(
-        Diagnostic::error(
-            "P0418",
-            t.range(),
-            format!("a list setting holds values written out: assets, numbers or enum cases, and this holds {what}"),
-        )
-        .help("a list of placed things or entities isn't built in this compiler yet: use a setting for each"),
-    );
+    diags.push(list_setting_refused(
+        t.range(),
+        *item,
+        Some(setting),
+        cx.prelude,
+    ));
     None
+}
+
+/// P0418 for a list setting of items it can't hold: a `let`'s list holds numbers,
+/// bools, enum cases and assets, and the help says where the rest go.
+fn list_setting_refused(
+    at: TextRange,
+    held: Ty,
+    setting: Option<&str>,
+    prelude: &HostPrelude,
+) -> Diagnostic {
+    let named = |s: &str| setting.map_or_else(|| s.to_string(), |n| format!("`{n}`"));
+    let help = if held == Ty::Str {
+        match setting {
+            Some(n) => format!(
+                "keep the list in a `var` instead, which can start with strings: `var {n} = […]`"
+            ),
+            None => "keep the list in a `var` instead, which can start with strings".to_string(),
+        }
+    } else if held.is_carrier() || matches!(held, Ty::Thing(_)) {
+        "a list of placed things or entities can't be a setting yet: use a setting for each"
+            .to_string()
+    } else {
+        format!(
+            "keep {} in a `var` that starts empty, and add the items in `on start`",
+            named("the list")
+        )
+    };
+    Diagnostic::error(
+        "P0418",
+        at,
+        format!(
+            "a list in a `let` holds only numbers, bools, enum cases and assets (`@…`), and this one holds {}",
+            plural(prelude, held)
+        ),
+    )
+    .help(help)
+}
+
+/// A type said of many values: "strings", "`Pet`s".
+fn plural(prelude: &HostPrelude, ty: Ty) -> String {
+    match ty {
+        Ty::Str => "strings".to_string(),
+        _ => format!("`{}`s", type_name(prelude, ty)),
+    }
 }
 
 /// Whether a list setting's items can be written out: an asset, a number (with
@@ -6404,14 +6570,7 @@ fn list_value(
     }
     let item_ty = item_ty?;
     if !list_item_written(item_ty) {
-        diags.push(Diagnostic::error(
-            "P0418",
-            e.range(),
-            format!(
-                "a list setting holds values written out: assets, numbers or enum cases, and this holds {}",
-                a_type(cx.prelude, item_ty)
-            ),
-        ));
+        diags.push(list_setting_refused(e.range(), item_ty, None, cx.prelude));
         return None;
     }
     ok.then(|| (Const::List(out), Ty::list(item_ty), false))
@@ -6448,7 +6607,7 @@ fn setting_sig_in(
         }
         // `let liked: [Item] = […]`: a list of written-out values [T3].
         if t.is_list() {
-            return list_setting_type(t, cx, diags);
+            return list_setting_type(t, &name.text, cx, diags);
         }
         let tn = t.name()?;
         match cx.prelude.ty(&tn.text) {
@@ -6965,14 +7124,7 @@ fn setting_value(
             }
             Written::Reported => None,
             Written::BareCase(case, range) => {
-                diags.push(
-                    Diagnostic::error(
-                        "P0209",
-                        range,
-                        format!("`.{case}` doesn't say which enum it comes from."),
-                    )
-                    .help("write the enum's name before it: `Phase.waiting`"),
-                );
+                diags.push(bare_case(cx.prelude, &case, range));
                 None
             }
             Written::Not => not_constant(e, diags),
@@ -7379,14 +7531,7 @@ fn field_setting_value(
         },
         Written::Reported => None,
         Written::BareCase(case, range) => {
-            diags.push(
-                Diagnostic::error(
-                    "P0209",
-                    range,
-                    format!("`.{case}` doesn't say which enum it comes from."),
-                )
-                .help("write the enum's name before it: `Phase.waiting`"),
-            );
+            diags.push(bare_case(cx.prelude, &case, range));
             None
         }
         Written::Not => {
@@ -8303,7 +8448,10 @@ fn fn_sig(
                         pname.range,
                         format!("`{}` needs a type", pname.text),
                     )
-                    .help("a function's parameters say what they take: `opening: bool`"),
+                    .help(format!(
+                        "write the type of value it takes after a colon, such as `{}: int`",
+                        pname.text
+                    )),
                 );
                 Ty::Error
             }

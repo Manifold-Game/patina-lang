@@ -189,17 +189,14 @@ actor Door {
 }
 ```
 
-The first line of the error is:
-
 ```text
-scripts/door.pta:5:23 P0328 text shows ints, floats, quantities, strings, enum cases, angles, moments and times of day, but this is a bool
+scripts/door.pta:5:23 P0328 text can't show `open`, which is a bool: choose words for it
+  help: an `if` picks them, `if open { "yes" } else { "no" }`, in a `let` or right inside the `{…}`
 ```
 
-That is a long list of kinds you haven't all met yet; the part that matters is the end:
-"but this is a bool". A bare `true` or `false` makes a poor message, so Patina asks you
-to choose the words. The `help:` line under it uses some words you haven't met either,
-but it ends with the way out: `if x { "open" } else { "shut" }`, where `x` stands for
-your bool. For this door, that is:
+A bare `true` or `false` makes a poor message, so Patina asks you to choose the words.
+The `help:` line shows the way out, with words you can change. For this door, "open" and
+"shut" read best:
 
 `let word = if open { "open" } else { "shut" }`
 

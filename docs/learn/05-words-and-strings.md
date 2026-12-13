@@ -115,11 +115,10 @@ actor Greeter {
 
 ```text
 scripts/greeter.pta:5:22 P0224 `length` is read, not called
-  help: write `key.length`, without `()`
+  help: write `name.length`, without `()`
 ```
 
-The help line's example uses another name, `key`, but the advice is the same: drop the
-`()` and write `name.length`.
+The help line says what to write instead: drop the `()`.
 
 **Try it:** add `print("{name.length * 2}")` at the end of `on start`. A slot can hold
 a sum that uses the dot, so the last line is `6`.
@@ -247,11 +246,10 @@ actor Greeter {
 ```
 
 ```text
-scripts/greeter.pta:5:9 P0221 `print` takes one string to write: `print("{count} left")`
+scripts/greeter.pta:5:9 P0221 `print` takes one string, with the values in it: `print("{name} is here")`
 ```
 
-The message shows the shape `print` wants, with `count` as a made-up name. For this
-script that is `print("{name} is here")`.
+The message shows the line rewritten as one string, with `name` in a slot.
 
 And it has to be a string. A number on its own isn't one:
 

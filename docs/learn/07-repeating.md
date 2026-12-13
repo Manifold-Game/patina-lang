@@ -306,7 +306,7 @@ actor Rocket {
 
 ```text
 scripts/rocket.pta:5:9 P0821 This loop never waits, so it would run forever in one tick.
-  help: If the loop should change `fuel`, change it inside the loop, as in `fuel -= 1`. If it waits for something else to change it, use `wait until fuel <= 0`: it pauses until then, and the rest of the world carries on meanwhile.
+  help: if the loop should change `fuel`, change it inside the loop, as in `fuel -= 1`; if it waits for something else to change it, use `wait until fuel <= 0`, which pauses until then while the rest of the world carries on
 ```
 
 Nothing in the loop ever makes `fuel > 0` false, so it would repeat forever and the game
