@@ -19,7 +19,9 @@ dropped with the rest of it.
 
 An event reaches handlers in its own mod: the unit's own (`on opened`) and those of
 units that need it (`on door.opened`). It reaches other mods only when it is a
-`pub event`.
+`pub event`. An event a unit raises as a trait's (one the trait declares) also reaches
+the handlers of it through the trait (`on Weighs.tipped`): in its own mod, and in every
+other mod that hears it, when the trait is `pub` or a dependency's.
 
 ## Handlers
 
@@ -28,6 +30,9 @@ units that need it (`on door.opened`). It reaches other mods only when it is a
 - **Own events** are plain: `on opened`.
 - **A needed unit's events** go through its name: `on door.opened`, with
   `needs door: Door`.
+- **A trait's events** go through the trait: `on Weighs.tipped(w, by: int)` hears every
+  unit that offers `Weighs` raise `tipped`, in any mod, and is given the thing that
+  raised it first, written without a type ([Traits](items.md#traits)).
 - **A host's events** are named as its prelude declares them, and a kind hears those
   its profile lets it ([A host's words](host-words.md#kinds)).
 

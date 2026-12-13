@@ -291,12 +291,18 @@ functions. Another language's mod offering the trait gets the same body, so the 
 is one rule wherever the trait is offered.
 
 A trait may declare events (`event tipped(by: int)`), which what offers it raises with
-`emit` and any mod hears on whatever offers it: `on Weighs.tipped(w, by: int)`, the thing
-that raised it first, written without a type.
+`emit` as its own and any mod that names the trait hears on whatever offers it:
+`on Weighs.tipped(w, by: int)`, the thing that raised it first, written without a type. A
+handler hears each offerer's raise in its own mod, `pub` trait or not, in the mod's order
+with the event's other handlers; and, for a `pub` trait or a dependency's, every other
+mod's offerer's, after the run that raised it, as a dependency's event is heard
+([Events](events.md#declaring-and-raising)). The hearer depends on the trait's mod
+alone, never on the offerer's.
 
 A trait is a trait of **things** unless its declaration says `value trait`. Units
 offer a trait of things, and a parameter, var or field of it holds a thing found in the
-world that offers it (`world.all(Glows)` finds them). A **value trait** is offered by
+world that offers it (`world.all(Glows)` finds them in every loaded mod; one of a trait
+without `pub`, which only its mod names, in that mod). A **value trait** is offered by
 structs, and a parameter of it takes any struct that offers it, a dependent mod's too.
 Units may offer a value trait as well: such a thing is found and called through the
 trait, and raises its events, but what is written with the trait's name holds a struct's

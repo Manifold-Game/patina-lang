@@ -206,7 +206,8 @@ This prints `Square: a shape of 4`, then `Circle: a circle`.
 
 `world.all(Named)` gives a list of every thing that offers a trait of things. Your code
 loops over it and calls each one through the trait. It finds offerers in every loaded
-mod, not only your own.
+mod, not only your own. A trait without `pub` is found the same way, but only your own
+mod can name it, so only your own mod's offerers are found.
 
 Here three mods work together. `shapes` declares the trait, `garden` offers it, and
 `yard` finds every offerer:
@@ -262,11 +263,6 @@ a pond
 - The things come in the order the mods were loaded.
 - `world.all(Shape, within: 5m, of: place)` finds those near a place. On the toy every
   actor stands at the origin, so it finds all or none.
-
-> [!NOTE]
-> On the toy today, `world.all` finds the offerers of a `pub trait` in a project run as
-> mods (the `// mod` lines). A plain project's run finds none, and so does a trait
-> without `pub`.
 
 ## A default runs in the trait's mod
 
@@ -374,13 +370,17 @@ actor Watcher {
 }
 ```
 
-The handler's first value, `w`, is the thing that raised the event, written without a
-type. The [Events](events.md) chapter covers handlers in full.
+Run for two ticks on the toy, it prints `tipped by 2, now 2`, then `tipped by 2, now 4`.
 
-> [!NOTE]
-> On the toy today, this example builds, but `Watcher`'s handler doesn't run when
-> `Scale` emits `tipped`, in one mod or across two. A trait without `pub` refuses the
-> handler (P0501).
+- The handler's first value, `w`, is the thing that raised the event, written without
+  a type. A call through it reaches that offerer, as a call through `world.all` does.
+- `Watcher` doesn't name `Scale`. It hears every offerer of `Weighs`, in every loaded mod.
+- A trait without `pub` works the same within its mod.
+- The other mods hear an event after the run that raised it, each in a run of its own,
+  as they hear a dependency's event ([Mods](mods.md)). The trait's mod is the only one
+  the hearer needs.
+
+The [Events](events.md) chapter covers handlers in full.
 
 ## Choosing a trait or an enum
 

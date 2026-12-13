@@ -223,8 +223,11 @@ To make another unit raise an event, call one of its functions that emits it.
 | The unit that declares it | `on opened` | nothing |
 | Another unit in the same mod | `on door.opened` | `needs door: Door` |
 | A unit in another mod | `on door.opened` | a `pub` unit and a `pub event`, and a dependency on that mod |
+| Any unit, for a trait's event | `on Weighs.tipped(w, by: int)` | the trait: your mod's, or a `pub trait` of a mod you depend on |
 
-Across mods only `pub` things exist, so a private event stays inside its mod. The
+Across mods only `pub` things exist, so a private event stays inside its mod. A trait's
+event is heard from every unit that offers the trait, and its handler is given the
+thing that raised it first ([Traits](traits.md#events-on-a-trait)). The
 [Mods](mods.md) chapter covers dependencies.
 
 ## Running code at the start: `on start`

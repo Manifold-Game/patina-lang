@@ -94,6 +94,7 @@ pub(super) fn link(be: &GenericBackend, input: &LinkInput<'_>) -> Result<Linked,
         foreign: input.foreign,
         carried: be.mods.raise.is_some(),
         signals: signals.is_some(),
+        wide: input.wide_things,
     };
     let mut events = Events::of(&mut m, units, &input.bodies, input.prelude, &between);
     m.functions.extend(events.emit_fns());

@@ -34,7 +34,8 @@ actor Busy {
 fn a_hundred_thousand_runs_keep_memory_bounded() {
     let built = patina_toy::build::build("busy", &[("scripts/busy.pta".into(), SCRIPT.into())])
         .unwrap_or_else(|d| panic!("{d:?}"));
-    let mut wasm = Wasm::new(&built.linked.core, Default::default()).expect("instantiates");
+    let mut wasm = Wasm::new(&built.linked.core, Default::default(), Default::default())
+        .expect("instantiates");
     for _ in 0..1_000 {
         wasm.run("Busy.tick").expect("a tick");
     }

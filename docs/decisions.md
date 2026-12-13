@@ -561,8 +561,10 @@ toy host's `decisions` test checks every one.
   offering thing as its receiver, reached only through the trait's functions, so an
   offerer's own function is the one a default's bare call reaches. The interface marks
   the function `@default` and carries none of its code. A trait's events are the
-  offerer's own [decided under the owner's delegation, 2026-11-14; the default's mod,
-  the owner's decision, 2026-12-09, stage 39]. <!-- proof: conformance conformance/core/traits.pta; conformance conformance/mods/defaults.pta; conformance conformance/mods/defaults_reenter.pta; test crates/patina-toy/tests/interfaces.rs::a_traits_default_is_marked_and_its_code_stays_home -->
+  offerer's own, and a handler of one through the trait hears every offerer raise it,
+  in any mod that names the trait, given the raising thing first [decided under the
+  owner's delegation, 2026-11-14; the default's mod, the owner's decision, 2026-12-09,
+  stage 39]. <!-- proof: conformance conformance/core/traits.pta; conformance conformance/mods/defaults.pta; conformance conformance/mods/defaults_reenter.pta; test crates/patina-toy/tests/interfaces.rs::a_traits_default_is_marked_and_its_code_stays_home; conformance conformance/core/trait_events.pta; conformance conformance/mods/trait_events.pta -->
 
 ## Mods working together
 

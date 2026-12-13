@@ -2,7 +2,8 @@
 //! paused call wakes with, or the host fires with: the wire format of
 //! [`patina_link::generic::Payload`], written in Rust so the tier shares no code
 //! with the module's own encoder. It carries what a fired event may carry, and a
-//! raise's values of the same types.
+//! raise's values of the same types, and the thing a trait's event is raised by (this
+//! tier's things are narrow: its handle, its lasting id and its offer).
 
 use patina_interp::world::World;
 use patina_interp::{Memory, Val};
@@ -28,12 +29,34 @@ fn is_float(ty: Ty) -> bool {
     )
 }
 
+/// `v` as an unsigned varint, after `out`.
+fn put_varint(out: &mut Vec<u8>, mut v: u64) {
+    loop {
+        let byte = (v & 0x7f) as u8;
+        v >>= 7;
+        if v == 0 {
+            out.push(byte);
+            return;
+        }
+        out.push(byte | 0x80);
+    }
+}
+
 /// The values `vals` (flat) of types `tys` as wire bytes; text is read from `mem`.
 pub fn encode(tys: &[Ty], vals: &[Val], mem: &Memory) -> Result<Vec<u8>, String> {
-    let mut p = Payload::new();
+    let mut out = Vec::new();
     let mut k = 0;
     for ty in tys {
-        p = match *ty {
+        // A thing: an entity's (case 0), its handle, its offer, its lasting id.
+        if let Ty::Thing(_) = ty {
+            for v in [0, vals[k].i64(), vals[k + 2].i64(), vals[k + 1].i64()] {
+                put_varint(&mut out, v as u64);
+            }
+            k += 3;
+            continue;
+        }
+        let p = Payload::new();
+        let p = match *ty {
             Ty::Int => p.int(vals[k].i64()),
             t if is_float(t) => p.float(vals[k].f64()),
             Ty::Bool => p.bool(vals[k].i32() != 0),
@@ -47,9 +70,10 @@ pub fn encode(tys: &[Ty], vals: &[Val], mem: &Memory) -> Result<Vec<u8>, String>
             }
             other => return Err(unsupported(other)),
         };
+        out.extend(p.into_bytes());
         k += 1;
     }
-    Ok(p.into_bytes())
+    Ok(out)
 }
 
 /// The wire bytes `bytes` as flat values of types `tys`; text is put in `world`'s
@@ -89,6 +113,21 @@ pub fn decode(tys: &[Ty], bytes: &[u8], world: &mut World<'_>) -> Result<Vec<Val
                 at += 1;
             }
             Ty::Enum(_) => out.push(Val::I32(varint(&mut at)? as i32)),
+            // A thing: an entity's, its handle, offer and lasting id; a block cell's,
+            // its handle and offer, and no lasting id here.
+            Ty::Thing(_) => {
+                let case = varint(&mut at)?;
+                let (handle, offer) = (varint(&mut at)?, varint(&mut at)?);
+                let mut id = 0;
+                if case == 0 {
+                    id = varint(&mut at)?;
+                } else {
+                    for _ in 0..5 {
+                        varint(&mut at)?;
+                    }
+                }
+                out.extend([handle, id, offer].map(|v| Val::I64(v as i64)));
+            }
             Ty::Str => {
                 let n = varint(&mut at)? as usize;
                 let text = bytes.get(at..at + n).ok_or_else(short)?;

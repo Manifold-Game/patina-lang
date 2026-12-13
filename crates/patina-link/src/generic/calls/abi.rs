@@ -226,7 +226,7 @@ impl CallAbi<'_> {
                 match u.holder {
                     // A struct is no thing: its value reaches another mod's code, and
                     // a call through it comes back here ([`super::Router::route_struct`]).
-                    Holder::Struct(_) if self.structs => {
+                    Holder::Struct(_) if self.structs && self.crosses(tr) => {
                         let key = super::struct_key(self.prelude, &u.name);
                         t.structs.push(Offer {
                             unit: super::struct_offer_id(&key),
@@ -246,17 +246,18 @@ impl CallAbi<'_> {
         t
     }
 
-    /// The traits unit `u` offers that other mods name: a struct's, as its
-    /// declaration says them; a thing's, as its unit does.
+    /// The traits unit `u` offers: a struct's, as its declaration says them; a
+    /// thing's, as its unit does. A thing is found by any trait it offers, `pub` or
+    /// not, so the mod's own finds list it too; a struct crosses to another mod only
+    /// for a trait other mods name ([`Self::crosses`]).
     fn offered(&self, u: &UnitSig) -> Vec<u16> {
-        let all: Vec<u16> = match u.holder {
+        match u.holder {
             Holder::Struct(ty) => (self.prelude.structs.iter())
                 .find(|s| s.ty == ty && !self.prelude.is_foreign(&s.name))
                 .map(|s| s.traits.clone())
                 .unwrap_or_default(),
             _ => u.offers.iter().map(|(t, _)| *t).collect(),
-        };
-        all.into_iter().filter(|t| self.crosses(*t)).collect()
+        }
     }
 
     /// Whether trait `t` is one other mods name: `pub`, or a dependency's.

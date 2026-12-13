@@ -379,10 +379,19 @@ Several mods run on the toy at once, each its own component, and call each other
   values, and after the outermost run ends the toy hands it to the `hear` export of each
   other mod that hears it, each a run of its own, in the order raised
   (`conformance/mods/events.pta`).
+- A trait's event is heard through the trait (`on Weighs.tipped(w, by: int)`) from
+  whatever offers it: the offerer's module also `raise`s it under the trait's id, the
+  raising thing before its values, and the toy hands it to the `hear` of every other mod
+  that hears it, which needs only the trait's mod (`conformance/mods/trait_events.pta`).
+  Within a mod its handlers hear it as they hear the mod's own events
+  (`conformance/core/trait_events.pta`).
 - A call of a dependency's function that waits pauses until the callee's task sends
   the result (section 7, `conformance/mods/wait_call.pta`).
 - `world.all(Named)` asks `mods.things` for every loaded mod's actor that offers the
-  trait, and a call through what it finds (`n.name()`) goes to the offering mod;
+  trait, and a call through what it finds (`n.name()`) goes to the offering mod. A
+  project run alone is registered with the router too, so it finds its own actors
+  (`conformance/core/find_own_trait.pta`), and a trait without `pub` finds its own
+  mod's (`conformance/mods/find_own_trait.pta`);
   `world.all(Named, within: 5m, of: place)` asks `mods.things-near` for those near a
   place, which is all of them or none, on the toy's one spot
   (`conformance/mods/find_trait_near.pta`).
