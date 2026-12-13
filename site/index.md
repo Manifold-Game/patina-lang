@@ -34,6 +34,7 @@ actor Counter {
 
 | I want to… | Go to |
 |---|---|
+| Learn to program, starting from nothing | [Learn to program with Patina](learn/index.md) |
 | See what Patina is and who it is for | [Introduction](book/introduction.md) |
 | Build the toolchain and run my first script | [Getting started](book/getting-started.md) |
 | Learn the language chapter by chapter | [The Patina book](book/units-and-state.md) |

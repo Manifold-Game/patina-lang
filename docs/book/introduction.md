@@ -40,6 +40,10 @@ Patina is for people who write game logic: gameplay programmers, modders and des
 who script. Many readers come from Roblox Luau, GDScript, Python or C#. You don't need
 to know Rust or how compilers work.
 
+This book assumes you have programmed before. If you haven't, start with
+[Learn to program with Patina](../learn/README.md): it teaches programming from nothing,
+in Patina, and hands you back to this book at the end.
+
 Patina is also for people who build engines. A host is a few data files and some glue
 code. The [Hosts](hosts.md) chapter starts you on that.
 
