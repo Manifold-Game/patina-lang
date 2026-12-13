@@ -70,6 +70,23 @@ bool, `none`, an enum case or `[]`. In this compiler it can't be worked out from
 values, even `1 + 2` (P0409): the compiler knows it before any code runs. A struct whose fields all have defaults is built
 with nothing: `Settings()`.
 
+### A field's type is its values' type
+
+A field holds values of one type: `int`, `float`, a quantity such as `distance`, a
+list, another struct. A range is not a field's type. Only a unit's setting takes a range
+as its type, to bound what a host may tune it to ([Units and state](units-and-state.md)).
+A field written with one is an error at the field (P0933). The same goes for an enum
+case's values.
+
+```patina fails=P0933
+struct Band {
+    level: 1..10
+}
+```
+
+The fix is the type the values have, `level: int`. To keep a level from 1 to 10, keep
+it in bounds where you build the struct: `Band(level: min(max(n, 1), 10))`.
+
 ## Structs are values
 
 A struct behaves like a number: assigning it copies it, and `==` compares it field by

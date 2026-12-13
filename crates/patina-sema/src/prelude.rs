@@ -2307,6 +2307,14 @@ pub fn declare_types_from(
                         let mut summed: Option<(u16, &patina_syntax::SyntaxToken)> = None;
                         for prm in c.params() {
                             let Some(pn) = prm.name() else { continue };
+                            // A range is refused at the value, the enum declared all
+                            // the same (P0933), as a struct's field is.
+                            if let Some(r) = range_in(prm.ty()) {
+                                found.push(crate::items::range_is_no_type(r));
+                                given.push(None);
+                                fields.push((pn.text.clone(), Ty::Error));
+                                continue;
+                            }
                             match resolve(prelude, file, &alias_types, 0, prm.ty()) {
                                 Some(ty) => {
                                     given.push(prm.default().and_then(|d| {
@@ -2385,6 +2393,20 @@ pub fn declare_types_from(
                             .any(|(have, _): &(String, Ty)| *have == fname.text)
                         {
                             found.push(twice(fname, &owner));
+                            continue;
+                        }
+                        // `level: 1..10` is refused at the range, and the struct is
+                        // declared all the same, the field of no type: what uses it
+                        // says nothing more of it (P0933).
+                        if let Some(r) = range_in(f.ty()) {
+                            found.push(crate::items::range_is_no_type(r));
+                            broken.push(false);
+                            defaults.push(None);
+                            field_ranges.push(f.ty().map_or(fname.range, |t| t.range()));
+                            any_of.push(false);
+                            fields.push((fname.text.clone(), Ty::Error));
+                            refs.push(None);
+                            scripts.push(false);
                             continue;
                         }
                         match resolve_field(
@@ -2504,22 +2526,41 @@ pub fn declare_types_from(
     }
     // What is left names a type that doesn't exist, a trait, or itself.
     for item in &pending {
-        let (file, owner, types): (&str, String, Vec<Option<ast::TypeRef<'_>>>) = match *item {
-            Pending::Struct(file, s) => (
-                file,
-                s.name().map(|n| n.text.clone()).unwrap_or_default(),
-                s.fields().map(|f| f.ty()).collect(),
-            ),
+        let (file, name, types): (
+            &str,
+            Option<&patina_syntax::SyntaxToken>,
+            Vec<Option<ast::TypeRef<'_>>>,
+        ) = match *item {
+            Pending::Struct(file, s) => (file, s.name(), s.fields().map(|f| f.ty()).collect()),
             Pending::Payload(file, e) => (
                 file,
-                e.name().map(|n| n.text.clone()).unwrap_or_default(),
+                e.name(),
                 e.cases()
                     .flat_map(|c| c.params().map(|p| p.ty()).collect::<Vec<_>>())
                     .collect(),
             ),
         };
+        let owner = name.map(|n| n.text.clone()).unwrap_or_default();
         let is_struct = matches!(item, Pending::Struct(..));
-        for t in types {
+        let told = diags.len();
+        // Whether this compiler holds what `t` writes, once what it names is known.
+        let held = |t: Option<ast::TypeRef<'_>>| {
+            if is_struct {
+                resolve_field(
+                    prelude,
+                    file,
+                    &struct_offered,
+                    script_builtin,
+                    &alias_types,
+                    0,
+                    t,
+                )
+                .is_some()
+            } else {
+                resolve(prelude, file, &alias_types, 0, t).is_some()
+            }
+        };
+        for t in types.iter().copied() {
             let whole = t;
             // What a list holds is what is looked for: `[Quest]` waits on `Quest`.
             let mut t = t;
@@ -2528,7 +2569,8 @@ pub fn declare_types_from(
                 t = Some(inner);
                 lists += 1;
             }
-            if let Some(m) = t.filter(|t| t.is_map()) {
+            // A map a struct's field holds, where it is what can't be held.
+            if let Some(m) = t.filter(|t| t.is_map() && is_struct && !held(whole)) {
                 diags.push((
                     file.to_string(),
                     Diagnostic::error(
@@ -2609,6 +2651,34 @@ pub fn declare_types_from(
             diags.push((file.to_string(), Diagnostic::error("P0201", n.range, msg)));
             break;
         }
+        // Nothing above is the reason: say it at the first field this compiler can't
+        // hold, so no struct or enum is ever left out unsaid. A field of no type is a
+        // syntax error, said already.
+        if diags.len() == told {
+            if types.iter().any(Option::is_none) {
+                continue;
+            }
+            let at = types.iter().flatten().find(|t| !held(Some(**t)));
+            let (range, msg) = match at {
+                Some(t) => (
+                    t.range(),
+                    format!(
+                        "{} can't be `{}` in this compiler",
+                        if is_struct {
+                            "a struct's field"
+                        } else {
+                            "a case's value"
+                        },
+                        t.syntax().text().trim()
+                    ),
+                ),
+                None => (
+                    name.map_or_else(TextRange::default, |n| n.range),
+                    format!("`{owner}` can't be declared in this compiler"),
+                ),
+            };
+            diags.push((file.to_string(), Diagnostic::error("P0201", range, msg)));
+        }
     }
     // What each struct offers, before the traits' signatures [X3]. A dependency's
     // struct offering a trait of things is told at its declaration in the surface,
@@ -2684,6 +2754,16 @@ pub fn declare_types_from(
                 continue;
             }
             let mut fns: Vec<TraitFn> = Vec::new();
+            // What its signatures' types say, at the trait: a type that names
+            // nothing, or a range, would otherwise leave its place of no type
+            // unsaid (P0201, P0933).
+            let mut found = Vec::new();
+            let conserved = prelude.conserved_names.clone();
+            let mut sig_type = |t: Option<ast::TypeRef<'_>>| match t {
+                None => Ty::Error,
+                Some(t) => crate::items::written_type_in(prelude, file, &conserved, t, &mut found)
+                    .unwrap_or(Ty::Error),
+            };
             for f in t.fns() {
                 let Some(name) = f.name() else { continue };
                 // One name, one function: the second is an error and is left out.
@@ -2697,13 +2777,16 @@ pub fn declare_types_from(
                     .params()
                     .filter_map(|prm| {
                         let pn = prm.name()?;
-                        Some((pn.text.clone(), signature_type(prelude, file, prm.ty())))
+                        Some((pn.text.clone(), sig_type(prm.ty())))
                     })
                     .collect();
                 let ret = match f.ret() {
                     None => Ty::Unit,
-                    Some(r) => signature_type(prelude, file, Some(r)),
+                    Some(r) => sig_type(Some(r)),
                 };
+                if f.fails().is_some() {
+                    sig_type(f.fails());
+                }
                 fns.push(TraitFn {
                     name: name.text.clone(),
                     params,
@@ -2730,12 +2813,13 @@ pub fn declare_types_from(
                         .params()
                         .filter_map(|p| {
                             let pn = p.name()?;
-                            Some((pn.text.clone(), signature_type(prelude, file, p.ty())))
+                            Some((pn.text.clone(), sig_type(p.ty())))
                         })
                         .collect();
                     Some(TraitEvent { name, params })
                 })
                 .collect();
+            diags.extend(found.into_iter().map(|d| (file.to_string(), d)));
             if let Some(tname) = t.name() {
                 for f in t.fns() {
                     default_uses(t, f, &tname.text, file, &mut diags);
@@ -3610,6 +3694,15 @@ fn type_names<'a>(t: Option<ast::TypeRef<'a>>, out: &mut Vec<&'a patina_syntax::
     {
         out.push(n);
     }
+}
+
+/// The range written as type `t`, or as what its lists and maps hold: `1..10` of
+/// `[1..10]`. A range is a setting's type only (P0933).
+fn range_in(t: Option<ast::TypeRef<'_>>) -> Option<ast::RangeType<'_>> {
+    let t = t?;
+    t.range_type()
+        .or_else(|| range_in(t.item()))
+        .or_else(|| range_in(t.map_value()))
 }
 
 /// The type names written types name, each list's and map's items' included.
