@@ -255,7 +255,12 @@ toy host's `decisions` test checks every one.
   call are one nested run, undone together, however the failure is handled [decided by
   the owner, 2026-11-16; amends A2]. A run stopped by fuel metering is undone back to its
   last `wait`, and a paused call whose stretch fails is cancelled at that wait, so its
-  `defer`s run [accepted 2026-11-10]. <!-- proof: conformance conformance/core/fail_undoes.pta; conformance conformance/core/fail_drops_task.pta; conformance conformance/net/carrier_fails.pta -->
+  `defer`s run [accepted 2026-11-10]. Every change to a map a var holds is undone with
+  the rest, a value put in place of a key's included: the frames a failed call puts back
+  name the map's rows as they were, since a nested run marks its maps' rows read and a
+  change inside it is made in new rows. A host's call that can fail puts the frames
+  back the same way when the work of its arguments is undone with it [fixed
+  2026-12-13]. <!-- proof: conformance conformance/core/fail_undoes.pta; conformance conformance/core/fail_drops_task.pta; conformance conformance/net/carrier_fails.pta; conformance conformance/core/map_replace_undone.pta; test crates/patina-ir/tests/proofs_kept.rs::a_failed_host_call_undoes_the_work_of_its_arguments -->
 - A function that can fail can't `wait`, so its half-done state is never seen. <!-- proof: error P0807 -->
 - A fault while running, such as a value that must be there and isn't, fails the run
   and is reported with its file, its line and its reason. A data-only host hears it
@@ -391,6 +396,12 @@ toy host's `decisions` test checks every one.
   "would vanish here". `destroy()` spends one; a struct holding a counted unique value
   isn't destroyed (P0727), and a unique struct isn't kept in a plain `var` (P0407),
   since nothing takes it out of one. It is kept in flight and in a map's entry. <!-- proof: conformance conformance/core/sole_kept.pta; error P0721; error P0407 -->
+- Putting a unique value into a map's entry that already holds one faults the run at the
+  line, which is undone: a unique struct of plain values as an amount or an item stack
+  already did (Q8), since the value put in its place would end the old one unseen. The
+  key is known only when the code runs, so the checker can't refuse it; a fault, not a
+  silent replace, keeps the rule that a unique value never vanishes, and the run's undo
+  puts everything back [decided 2026-12-13, when the owner asked for the book's defects to be fixed]. <!-- proof: conformance conformance/core/sole_overwrite.pta -->
 
 ## Lists
 
@@ -470,7 +481,7 @@ toy host's `decisions` test checks every one.
   ranges. A range lives in locals and in `in`, `for` and `random(in:)`; no range type is
   written, so a range is no parameter, field or var. `down_to` and `step` on a float
   range are refused, and a step worked out below 1 fails the run at the line [decided by
-  the owner, 2026-11-20]. <!-- proof: test crates/patina-ir/tests/ranges.rs::in_asks_whether_a_value_is_in_a_range; test crates/patina-ir/tests/ranges.rs::random_draws_from_every_range; test crates/patina-ir/tests/ranges.rs::a_float_range_says_whether_its_high_end_is_in; test crates/patina-ir/tests/ranges.rs::a_range_is_kept_across_a_wait; test crates/patina-ir/tests/ranges.rs::what_a_range_refuses; test crates/patina-ir/tests/ranges.rs::a_for_over_every_range_counts_what_it_holds; error P0921; test crates/patina-ir/tests/proofs_b_time.rs::a_step_worked_out_below_1_fails_the_run_at_the_line -->
+  the owner, 2026-11-20]. <!-- proof: test crates/patina-ir/tests/ranges.rs::in_asks_whether_a_value_is_in_a_range; test crates/patina-ir/tests/ranges.rs::random_draws_from_every_range; test crates/patina-ir/tests/ranges.rs::a_float_range_says_whether_its_high_end_is_in; test crates/patina-ir/tests/ranges.rs::a_range_is_kept_across_a_wait; test crates/patina-ir/tests/ranges.rs::what_a_range_refuses; test crates/patina-ir/tests/ranges.rs::a_for_over_every_range_counts_what_it_holds; error P0921; test crates/patina-ir/tests/proofs_b_time.rs::a_step_worked_out_below_1_fails_the_run_at_the_line; error P0933; test crates/patina-ir/tests/declared_or_refused.rs::a_range_as_a_fields_type_is_refused_at_the_field -->
 - A tool says whether a range's end is included, and the checker warns about
   `0..list.count` (P0922), which a Rust developer writes expecting the end left out, with
   `0 until list.count` as its fix [built 2026-12-05]. <!-- proof: error P0922 -->

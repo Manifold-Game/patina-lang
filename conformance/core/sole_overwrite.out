@@ -1,0 +1,2 @@
+undone: seat 4 taken back
+! fault in Booth.go: scripts/t.pta:22: `sold[4]` already holds a ticket: putting another there would lose it.

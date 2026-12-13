@@ -204,6 +204,9 @@ or the end of the line parts them, so a short struct fits on one line
 (`struct Pos { x: int, y: int }`). It is built by labelling every field
 (`Listing(seller: "ada", price: 5)`), and a local with a field's name is written once
 (`Listing(seller, price)`). A struct is a value, compared field by field with `==`.
+A field's type is its values' type: a range is a setting's type only (P0933). This
+compiler can't yet hold a field that is a list of lists or a list of optionals, or a
+case's value that is a list or a map; each is refused at the field (P0201).
 
 A struct may have functions. They compute from its fields, which they read by their bare
 names (`self` is the whole value), and change nothing. A struct offers value traits

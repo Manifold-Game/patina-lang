@@ -1,0 +1,43 @@
+// A2: a failed call undoes what it did to a map: a value put in place of a key's
+// (`m[k] = v`, `m[k, or: 0] += 1`), as well as an entry added or taken out. A call
+// that succeeds keeps its changes, and the rows the failed call left are changed in
+// place again after it.
+// run: call Tally.go
+
+enum Full { no_room }
+
+actor Tally {
+    var counts: [string: int] = [:]
+
+    on start {
+        counts["a"] = 1
+        counts["b"] = 2
+        counts["c"] = 3
+    }
+
+    fn bump(k: string, by: int) fails Full {
+        counts[k, or: 0] += by
+        counts["b"] = 99
+        counts.remove("a")
+        counts["d"] = 4
+        if by > 5 { fail .no_room }
+    }
+
+    fn show(when: string) {
+        var line = "{when}:"
+        for k, v in counts {
+            line = "{line} {k}={v}"
+        }
+        print(line)
+    }
+
+    fn go() -> int {
+        bump("c", by: 10) ?? print("bump failed")
+        show("after the failure")
+        bump("c", by: 1) ?? print("bump failed")
+        show("after the success")
+        counts["c", or: 0] += 100
+        show("then")
+        return counts["c"] ?? -1
+    }
+}

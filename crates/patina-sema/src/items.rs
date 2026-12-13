@@ -4528,7 +4528,10 @@ fn check_offers(
                         // Exactly its types, and it fails with exactly what the
                         // trait says, or not at all [X3]: a caller written against
                         // the trait takes what the trait's function gives.
-                        if params != wanted || f.fails != tf.fails || f.acts != tf.acts {
+                        let unknown = params.iter().chain(&wanted).any(|t| t.is_error());
+                        if unknown {
+                            // A type that names nothing is said where it is written.
+                        } else if params != wanted || f.fails != tf.fails || f.acts != tf.acts {
                             out.push((
                                 s.file.to_string(),
                                 Diagnostic::error(
@@ -7797,6 +7800,17 @@ pub fn written_type(
     written_type_in(prelude, "", conserved, t, diags)
 }
 
+/// P0933: a range written as the type of something other than a setting (a var, a
+/// parameter, a struct's field, a case's value), whose values are numbers [E6].
+pub(crate) fn range_is_no_type(r: ast::RangeType<'_>) -> Diagnostic {
+    Diagnostic::error(
+        "P0933",
+        r.range(),
+        "a range is a setting's type: it bounds the values a host's editor offers",
+    )
+    .help("here, write the type its values have: `int`, `float`, `distance` or `angle`")
+}
+
 /// [`written_type`], in file `file`, whose `import`s rename types [X1].
 pub fn written_type_in(
     prelude: &HostPrelude,
@@ -7861,14 +7875,7 @@ pub fn written_type_in(
     // `0..100 step 5` is what a setting may hold: a slider's ends [E6]. Anywhere
     // else a value of it is a number.
     if let Some(r) = t.range_type() {
-        diags.push(
-            Diagnostic::error(
-                "P0933",
-                r.range(),
-                "a range is a setting's type: it bounds the values a host's editor offers",
-            )
-            .help("here, write the type its values have: `int`, `float`, `distance` or `angle`"),
-        );
+        diags.push(range_is_no_type(r));
         return Some(Ty::Error);
     }
     let tn = t.name()?;

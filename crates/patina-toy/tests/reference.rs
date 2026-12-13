@@ -1,5 +1,5 @@
-//! The language reference (`docs/reference/`) and the book (`docs/book/`), held to the
-//! compiler on the toy host.
+//! The language reference (`docs/reference/`), the book (`docs/book/`) and the beginners'
+//! track (`docs/learn/`), held to the compiler on the toy host.
 //!
 //! - **Every example compiles.** Each ```` ```patina ```` block on a reference page is a
 //!   whole script, built through every stage, the link included, against the toy
@@ -408,11 +408,15 @@ fn has_word(text: &str, word: &str) -> bool {
 }
 
 /// Every page of the reference, by its path under `docs/reference/`, then every page of
-/// the book (`docs/book/`), by its path there behind `book/`: the book's examples are
-/// held to the compiler the same way.
+/// the book (`docs/book/`) and of the beginners' track (`docs/learn/`), by its path there
+/// behind `book/` or `learn/`: their examples are held to the compiler the same way.
 fn pages() -> Vec<(String, String)> {
     let mut out = Vec::new();
-    for (top, prefix) in [(reference(), ""), (root().join("docs/book"), "book/")] {
+    for (top, prefix) in [
+        (reference(), ""),
+        (root().join("docs/book"), "book/"),
+        (root().join("docs/learn"), "learn/"),
+    ] {
         if !top.is_dir() {
             continue;
         }

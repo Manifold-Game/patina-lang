@@ -182,12 +182,13 @@ seat 4 admitted
   the compiler offers a quick fix that writes `remove`.
 - `sold.remove(seat)` gives an optional. The second scan finds no ticket and returns.
 - If the run fails after `remove`, the ticket goes back into the map.
-- `sell` checks the seat first, because `sold[seat] = …` replaces what an entry holds.
+- `sell` checks the seat first, because `sold[seat] = …` on a seat already sold faults.
 
-Writing into an entry that already holds a unique value would lose the old one. For an
-amount, the toy faults at that line, with the words "putting more there would
-lose them". For a unique struct, the toy doesn't check this yet: the old ticket is
-replaced and gone. Check with `contains`, or `remove` the old value first.
+Writing into an entry that already holds a unique value would lose the old one, so the
+run faults at that line and is undone, on every host. For a unique struct the fault says
+"`sold[seat]` already holds a ticket: putting another there would lose it"; for an
+amount, "putting more there would lose them". Check with `contains`, or `remove` the old
+value first.
 
 A plain `var` can't hold a unique struct, since nothing could take the value out of it
 (P0407). Use a map. On the toy, the host keeps a map's unique values between runs in its

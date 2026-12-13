@@ -19,6 +19,12 @@ use patina_sema::surface::SurfaceProfile;
 /// (`points Gems`) and a carrier handle (`Thing`), and without the generic backend's
 /// limits: the rules here are the core's, for a host that keeps amounts and handles.
 fn front() -> Front {
+    front_with("")
+}
+
+/// [`front`] with more of the host's prelude after the toy's: a member the toy
+/// doesn't have.
+fn front_with(more: &str) -> Front {
     let surface = SurfaceProfile::parse(
         r#"{
           "version": 1,
@@ -51,7 +57,7 @@ fn front() -> Front {
     )
     .expect("the profile");
     Front::new(
-        patina_toy::ToyHost.prelude_source().text,
+        format!("{}\n{more}", patina_toy::ToyHost.prelude_source().text),
         surface,
         Arc::new(DataOnlyDialect),
     )
@@ -251,4 +257,57 @@ fn a_loop_over_handles_may_not_wait_and_one_over_numbers_may() {
 }
 ";
     assert_eq!(codes(numbers), Vec::<String>::new());
+}
+
+/// A host member that can fail (`Store.take`), for a nested run the host's call
+/// opens.
+const TAKES: &str = "enum Refusal { short, closed }
+
+host fn Store.take(n: int) -> int fails Refusal = \"Store.take\"
+";
+
+const TAKE: &str = "actor Bank {
+    var balance = 10
+    var seen: [string: int] = [:]
+
+    fn ask() -> int {
+        balance -= 4
+        seen[\"asks\", or: 0] += 1
+        seen[\"last\"] = balance
+        return 4
+    }
+
+    pub fn go() -> int {
+        seen[\"asks\"] = 0
+        let got = store.take(ask()) ?? -1
+        print(\"got {got}, balance {balance}, asks {seen[\"asks\"] ?? -1}, {seen.count} seen\")
+        return balance
+    }
+}
+";
+
+/// A host call that can fail and the work of its arguments are one nested run
+/// [A2]: when the host answers with a failure, what the arguments did to the run's
+/// vars, a map's replaced value included, is undone with it; when it answers with
+/// a value, it is kept.
+#[test]
+fn a_failed_host_call_undoes_the_work_of_its_arguments() {
+    let c = front_with(TAKES).compile(TAKE);
+    for (fails, want) in [
+        (true, "got -1, balance 10, asks 0, 1 seen"),
+        (false, "got 7, balance 6, asks 1, 2 seen"),
+    ] {
+        let mut w = World::new(&c);
+        w.m.host.hook = Some(Box::new(move |name, _, _| {
+            (name == "Store.take").then(|| {
+                if fails {
+                    vec![Val::I32(0), Val::I64(0)]
+                } else {
+                    vec![Val::I32(-1), Val::I64(7)]
+                }
+            })
+        }));
+        w.call("Bank.go", &[]).expect("the failure is handled");
+        assert_eq!(printed(&w), [want], "the host's call failed: {fails}");
+    }
 }
