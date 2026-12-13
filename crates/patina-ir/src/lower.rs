@@ -6497,14 +6497,13 @@ impl Lw<'_> {
             unreachable!("`expr_host_call` lowers its own kind")
         };
         // A call that can fail and its arguments are one nested run: when it
-        // fails, what they did is undone with it [A2, open question 2 of rung 12].
+        // fails, what they did is undone with it, the run's frames put back as a
+        // failed call of the mod's puts them [A2, open question 2 of rung 12].
         let fails = self.names.fails_of(*binding);
-        let nested = fails.is_some()
+        let nested = (fails.is_some()
             && self.names.pure_of(*binding).is_none()
-            && (self.works(receiver) || args.iter().any(|a| self.works(a)));
-        if nested {
-            self.emit(Inst::RunBegin);
-        }
+            && (self.works(receiver) || args.iter().any(|a| self.works(a))))
+        .then(|| self.open_nested(true));
         let r = self.expr(receiver);
         if let Some(p) = self.names.pure_of(*binding) {
             return self.pure(p, r, args, e);
@@ -6574,19 +6573,16 @@ impl Lw<'_> {
             args: flat_args,
             results: results.clone(),
         });
-        if nested {
+        let out: Vec<Operand> = results.into_iter().map(Operand::Local).collect();
+        if let Some(saved) = nested {
             let ok = self.set(
                 ValTy::I32,
-                Expr::Bin(
-                    BinOp::Eq,
-                    ValTy::I32,
-                    Operand::Local(results[0]),
-                    Operand::I32(-1),
-                ),
+                Expr::Bin(BinOp::Eq, ValTy::I32, out[0].clone(), Operand::I32(-1)),
             );
             self.emit(Inst::RunEnd { ok });
+            self.restore_if_failed(&out, saved);
         }
-        results.into_iter().map(Operand::Local).collect()
+        out
     }
 
     /// A member of the host's the compiled code works out itself [B6]: a place's

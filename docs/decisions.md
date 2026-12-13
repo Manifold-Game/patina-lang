@@ -258,7 +258,9 @@ toy host's `decisions` test checks every one.
   `defer`s run [accepted 2026-11-10]. Every change to a map a var holds is undone with
   the rest, a value put in place of a key's included: the frames a failed call puts back
   name the map's rows as they were, since a nested run marks its maps' rows read and a
-  change inside it is made in new rows [fixed 2026-12-13]. <!-- proof: conformance conformance/core/fail_undoes.pta; conformance conformance/core/fail_drops_task.pta; conformance conformance/net/carrier_fails.pta; conformance conformance/core/map_replace_undone.pta -->
+  change inside it is made in new rows. A host's call that can fail puts the frames
+  back the same way when the work of its arguments is undone with it [fixed
+  2026-12-13]. <!-- proof: conformance conformance/core/fail_undoes.pta; conformance conformance/core/fail_drops_task.pta; conformance conformance/net/carrier_fails.pta; conformance conformance/core/map_replace_undone.pta; test crates/patina-ir/tests/proofs_kept.rs::a_failed_host_call_undoes_the_work_of_its_arguments -->
 - A function that can fail can't `wait`, so its half-done state is never seen. <!-- proof: error P0807 -->
 - A fault while running, such as a value that must be there and isn't, fails the run
   and is reported with its file, its line and its reason. A data-only host hears it
@@ -399,7 +401,7 @@ toy host's `decisions` test checks every one.
   already did (Q8), since the value put in its place would end the old one unseen. The
   key is known only when the code runs, so the checker can't refuse it; a fault, not a
   silent replace, keeps the rule that a unique value never vanishes, and the run's undo
-  puts everything back [decided under the owner's delegation, 2026-12-13]. <!-- proof: conformance conformance/core/sole_overwrite.pta -->
+  puts everything back [decided 2026-12-13, when the owner asked for the book's defects to be fixed]. <!-- proof: conformance conformance/core/sole_overwrite.pta -->
 
 ## Lists
 
