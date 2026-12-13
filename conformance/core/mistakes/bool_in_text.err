@@ -1,1 +1,1 @@
-8:23 P0328 text shows ints, floats, quantities, strings, enum cases, angles, moments and times of day, but this is a bool
+8:23 P0328 text can't show `open`, which is a bool: choose words for it

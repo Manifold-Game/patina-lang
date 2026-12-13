@@ -83,8 +83,10 @@ actor Backpack {
 
 ```text
 scripts/backpack.pta:2:17 P0412 `items` starts empty, so say what it holds
-  help: give it a type: `var names: [string] = []`
+  help: give it a type: `var items: [string] = []`
 ```
+
+Patina saw `items.add("rope")`, so its help guesses `string`.
 
 A list that starts with items needs no type: `var pouches = [12, 40, 7]` is an `[int]`,
 because its first items are ints.
@@ -142,7 +144,7 @@ So `remove(at: 1)` takes out the rope, and everything after it moves up one plac
 
 `at:` is a label, as in lesson 8. Here even the first argument has one: `remove` is made
 that way so a place can't be mistaken for an item. Writing `items.remove(1)` is an
-error, and Patina points you to `remove(at: 0)`.
+error, and Patina shows the line with its label: `items.remove(at: 1)`.
 
 **Try it:** change `remove(at: 1)` to `remove(at: 0)`. Now the map goes, and the rope
 is back in the list.
@@ -200,14 +202,12 @@ actor Backpack {
 ```
 
 ```text
-scripts/backpack.pta:6:25 P0328 text shows ints, floats, quantities, strings, enum cases, angles, moments and times of day, but this is a [string]
-  help: show the parts of it that text takes
+scripts/backpack.pta:6:25 P0328 text can't show `items`, which is a [string]
+  help: show its items one at a time: `for item in items { … }`
 ```
 
-The message is long, so read it from the end: "this is a `[string]`", a whole list, and
-a slot can't show one. ("text" is the kind of words shown to players, from lesson 5,
-and you won't need most of the other kinds in that list in this track.) The help line
-says to show the parts: the items, one at a time.
+`items` is a whole list, and a slot can't show one. ("text" is the kind of words shown to
+players, from lesson 5.) The help line says to show the items one at a time.
 
 You've already seen one way: a `for` loop that prints each item. To get everything on
 one line, build the line in a var, item by item. A function is a good home for that

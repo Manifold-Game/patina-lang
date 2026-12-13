@@ -674,10 +674,7 @@ fn a_string_is_asked_in_its_own_words() {
     let (code, msg, _) = one("        if key.contains { n = 1 }");
     assert_eq!(
         (code, msg.as_str()),
-        (
-            "P0224",
-            "`contains` is called: `key.contains(\"{quest}/\")`"
-        )
+        ("P0224", "`contains` is called: `key.contains(\"…\")`")
     );
     // What a function takes.
     let (code, msg, _) = one("        for p in key.split(\"/\") { n += 1 }");
@@ -691,10 +688,7 @@ fn a_string_is_asked_in_its_own_words() {
     let (code, msg, _) = one("        n = key.first().length");
     assert_eq!(
         (code, msg.as_str()),
-        (
-            "P0222",
-            "`first` takes how many characters: `name.first(3)`"
-        )
+        ("P0222", "`first` takes how many characters: `key.first(3)`")
     );
     let (code, _, _) = one("        n = key.first(\"a\").length");
     assert_eq!(code, "P0301");

@@ -716,9 +716,23 @@ fn var_refusal(
         ),
     };
     let help = match limits.persisted {
-        Persisted::Only(t) => format!(
-            "keep a `{t}` (convert to it when you save, and back when you load), or don't mark the var `{persist_word}`"
-        ),
+        // A value of another type is kept as one it stands for, by the reader's
+        // own name: `saved var name_code = 0`.
+        Persisted::Only(t) => {
+            let kept = a(&t.to_string());
+            let (article, kept) = kept.split_once(' ').unwrap_or(("a", &kept));
+            let zero = match t {
+                Ty::Int => "0",
+                Ty::Float => "0.0",
+                Ty::Str => "\"\"",
+                Ty::Bool => "false",
+                _ => "…",
+            };
+            format!(
+                "save {article} `{kept}` that stands for it instead (`{persist_word} var {name}_code = {zero}`), change it whenever `{name}` changes, and set `{name}` from it when the script starts; or don't mark `{name}` `{persist_word}`",
+                name = v.name
+            )
+        }
         _ => format!(
             "don't mark the var `{persist_word}`: it is kept while the host runs the script, and starts again after"
         ),

@@ -316,11 +316,11 @@ fn what_list_changes_refuse() {
         ),
         (
             "var xs = [1, 2]\n        xs.insert(3)",
-            "`insert` takes as in `queue.insert(next, at: 0)`",
+            "`insert` takes the item, then its place labelled `at:`: `xs.insert(3, at: 0)`",
         ),
         (
             "var xs = [1, 2]\n        xs.remove(1)",
-            "`remove` takes as in `queue.remove(at: 0)`",
+            "`remove` takes the item's place, labelled `at:`: `xs.remove(at: 1)`",
         ),
         (
             "let xs = [true, false]\n        let s = xs.sort_by(x => x)",

@@ -134,7 +134,7 @@ actor Shop {
 ## Items
 
 - Units: `<kind> Name { members }`; kinds come from the host. Members: `let` settings,
-  `var` state (starting value must be a literal, or `none`/`[]`/`[:]` with a type),
+  `var` state (starting value must be written out, or `none`/`[]`/`[:]` with a type),
   `pub var` (writable by the mod's other units), `event name(values)`, functions,
   handlers, `needs name: OtherUnit` (another unit on the same carrier).
 - Functions: `fn name(first: T, second: U = default) -> R fails E { … }` or

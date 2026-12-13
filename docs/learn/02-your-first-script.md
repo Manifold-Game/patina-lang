@@ -158,13 +158,13 @@ actor hello {
 
 ```text
 scripts/hello.pta:1:7 P0401 actor names are Capitalized: `hello`
-  help: types and the declarations that make them start with a capital letter; values, fields and functions with a small one
+  help: start it with a capital letter: only values, fields and functions start with a small one
   fix: rename it `Hello`
 ```
 
-The `help:` line explains the rule. It uses words you haven't met yet; the part that
-matters here is "start with a capital letter". The `fix:` line says exactly what change
-would make it right: rename it `Hello`.
+The `help:` line explains the rule: an actor's name starts with a capital letter. (You'll
+meet values, fields and functions in the lessons ahead.) The `fix:` line says exactly
+what change would make it right: rename it `Hello`.
 
 Errors aren't a sign you are doing badly. They are `patina` catching a mistake before it
 can cause trouble in a game. Here are three more you'll likely meet:

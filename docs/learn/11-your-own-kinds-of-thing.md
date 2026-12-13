@@ -98,9 +98,9 @@ natural place: `var pets: [Pet] = []` is a list of pets that starts empty.
 
 Why not a member `var pet = Pet(name: "Rex")`? A member var's starting value must be
 a plain value written out, like `0`, `""` or `[]`. A pet is built by a call, so
-Patina refuses it with P0409. (Its message calls a plain value written out a
-"literal".) So you keep structs in a list, or in a maybe that starts empty:
-`var star: Pet? = none`.
+Patina refuses it with P0409, and its help says what to do: start it as `none`,
+`var pet: Pet? = none`, and build the pet in `on start`. So you keep structs in a list,
+or in a maybe that starts empty: `var star: Pet? = none`.
 
 There is one more rule. You can't change one field of a struct on its own. A struct
 is changed whole: you build a new one with the new values, and put it where the old
@@ -182,12 +182,13 @@ actor Shelter {
 ```
 
 ```text
-scripts/shelter.pta:11:13 P0310 only a local or a member can be assigned to
+scripts/shelter.pta:11:13 P0310 `pet.hunger` can't be changed on its own: a struct is changed whole
+  help: `pet` is a copy of an item of `pets`: loop over the places instead, `for i in 0 until pets.count`, and put a new `Pet` in each, `pets[i] = Pet(name: pet.name, hunger: pet.hunger + 1)`
 ```
 
-The message is short. It means: you can put a new value in a whole box, like a local
-or a member, but not into one field of a struct. Build a new pet instead, as the
-shelter's `on tick` does.
+The help is what the shelter's own `on tick` does: go through the places, and put a new
+pet in each, with one more hunger. (There, the pet at each place is `p`, from
+`let p = pets[i] ?? continue`.)
 
 ## One choice from a set: enum
 
@@ -241,8 +242,8 @@ actor Shelter {
 ```
 
 ```text
-scripts/shelter.pta:4:17 P0209 `.happy` doesn't say which enum it comes from.
-  help: `mood` gets its type from its starting value, so the starting value has to name it: `Mood.happy`. After that, `.hungry` works anywhere `mood` is used.
+scripts/shelter.pta:4:17 P0209 `.happy` doesn't say which enum it comes from
+  help: name the enum in a starting value, `Mood.happy`; after that, `mood = .hungry` is enough
   fix: Write Mood.happy
 ```
 
